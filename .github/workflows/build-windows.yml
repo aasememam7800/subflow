@@ -59,12 +59,37 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path 'dist\SubFlow4\SubFlow4.exe')) { Write-Error 'dist\SubFlow4\SubFlow4.exe was not produced'; exit 1 }
+          Get-Item 'dist\SubFlow4\SubFlow4.exe' | Select-Object FullName, Length
 
       - name: Build the installer (Inno Setup)
         shell: pwsh
         run: |
           choco install innosetup --no-progress -y
           & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' /DMyAppVersion=3.4.36 installer_qt.iss
+
+      - name: Check the installer file
+        shell: pwsh
+        run: |
+          $setup = 'dist\SubFlow4_Setup_v3.4.36.exe'
+          if (-not (Test-Path $setup)) { Write-Error "$setup was not produced"; exit 1 }
+          $f = Get-Item $setup
+          "size_bytes=$($f.Length)"
+          "sha256=$((Get-FileHash $setup -Algorithm SHA256).Hash)"
+          $bytes = [System.IO.File]::ReadAllBytes($setup)
+          "pe_header=$([System.Text.Encoding]::ASCII.GetString($bytes[0..1]))"
+          if ($f.Length -lt 5MB) { Write-Error 'the installer is suspiciously small'; exit 1 }
+
+      - name: Install the app from the installer (smoke test)
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path 'dist\SubFlow4_Setup_v3.4.36.exe').Path
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait -PassThru
+          "installer_exit_code=$($p.ExitCode)"
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\SubFlow4.exe'
+          if (-not (Test-Path $exe)) { Get-Content install.log -Tail 40; Write-Error "the installed exe was not found at $exe"; exit 1 }
+          $i = Get-Item $exe
+          "installed_exe_size_bytes=$($i.Length)"
+          if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Upload the app folder
         uses: actions/upload-artifact@v4
@@ -77,4 +102,4 @@ jobs:
         with:
           name: SubFlow4-setup
           path: dist/SubFlow4_Setup_*.exe
-          if-no-files-found: warn
+          if-no-files-found: error
