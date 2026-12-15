@@ -4,6 +4,57 @@ import sys
 import traceback
 
 
+def install_crash_hook(engine):
+    """أي استثناء غير متوقع: لوج، وحزمة تقرير جنب اللوج، ورسالة بمسارها.
+
+    من غير ده، الانهيار عند المستخدم بيسيب سطر واحد في اللوج ومفيش حاجة نبعت.
+    """
+    def hook(kind, value, trace):
+        text = "".join(traceback.format_exception(kind, value, trace))
+        try:
+            engine.log("Uncaught:\n" + text)
+        except BaseException:
+            pass
+        path = ""
+        try:
+            import report
+            path = report.write_crash(text)
+            engine.log("Crash report written: " + path)
+        except BaseException:
+            try:
+                engine.log_exception("writing the crash report failed")
+            except BaseException:
+                pass
+        try:
+            show_crash_dialog(path, str(value))
+        except BaseException:
+            try:
+                engine.log_exception("the crash dialog failed")
+            except BaseException:
+                pass
+
+    sys.excepthook = hook
+
+
+def show_crash_dialog(path, summary=""):
+    """رسالة صغيرة فيها مسار الحزمة وزرار نسخ. بترجع على طول لو مفيش واجهة."""
+    from PySide6 import QtWidgets
+    from subflow_qt.strings import tr
+    if QtWidgets.QApplication.instance() is None:
+        return
+    box = QtWidgets.QMessageBox()
+    box.setIcon(QtWidgets.QMessageBox.Critical)
+    box.setWindowTitle("SubFlow 4")
+    box.setText(tr("crash_body") % (path or "?"))
+    if summary:
+        box.setInformativeText(summary[:400])
+    copy = box.addButton(tr("crash_copy"), QtWidgets.QMessageBox.ActionRole)
+    box.addButton(QtWidgets.QMessageBox.Close)
+    box.exec()
+    if box.clickedButton() is copy and path:
+        QtWidgets.QApplication.clipboard().setText(path)
+
+
 def main():
     import multiprocessing
     multiprocessing.freeze_support()
@@ -18,7 +69,7 @@ def main():
     engine.start_log()
     from subflow_qt import UI_NAME, UI_VERSION
     engine.log("%s %s starting on engine %s" % (UI_NAME, UI_VERSION, engine.APP_VERSION))
-    sys.excepthook = lambda *args: engine.log("Uncaught:\n" + "".join(traceback.format_exception(*args)))
+    install_crash_hook(engine)
 
     settings = engine.load_settings()
     try:

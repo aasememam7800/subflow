@@ -13,7 +13,9 @@ import re
 import shutil
 import sys
 
-SECRET = re.compile(r"(api[_-]?key|token|secret|password|passwd|credential)", re.I)
+# أي اسم إعداد فيه key/token/secret... بيتشال. النمط القديم كان بيمسك "api_key"
+# بس، فمفتاح DeepL (deepl_key) كان بيطلع في التقرير زي ما هو.
+SECRET = re.compile(r"(key|token|secret|password|passwd|credential)", re.I)
 TAIL_LINES = 200
 
 
@@ -143,6 +145,34 @@ def write(path=None, info=None):
     target = path or default_path()
     with open(target, "w", encoding="utf-8") as handle:
         handle.write(render(data))
+    return target
+
+
+def crash_path(info=None):
+    """مسار حزمة الانهيار: جنب اللوج، عشان المستخدم يلاقيها من غير بحث."""
+    info = info or {}
+    folder = str(info.get("logs") or "")
+    if not folder:
+        try:
+            import engine
+            folder = engine.logs_dir()
+        except BaseException:
+            folder = ""
+    if not folder or not os.path.isdir(folder):
+        folder = os.path.expanduser("~")
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    return os.path.join(folder, "SubFlow-crash-%s.txt" % stamp)
+
+
+def write_crash(traceback_text, info=None, path=None):
+    """حزمة تقرير كاملة مع نص الانهيار، بنفس التنضيف بتاع write(). بترجع المسار."""
+    info = info or _from_engine()
+    data = collect(info)
+    crash = str(traceback_text or "").strip()
+    target = path or crash_path(info)
+    text = render(data) + "\ncrash:\n" + crash + "\n"
+    with open(target, "w", encoding="utf-8") as handle:
+        handle.write(text)
     return target
 
 
