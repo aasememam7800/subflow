@@ -342,11 +342,16 @@ class RealEngine(unittest.TestCase):
             seen["burn"] = (video, srt, top)
             return "/tmp/out/burned.mp4"
 
+        real_detected = engine.detected_language
+        # اللغة المكتشفة بتفضل من اختبار تاني في نفس العملية، ولو طلعت "en" الكود
+        # بيعتبرها نفس لغة الهدف ويتخطى الترجمة (سلوك صح)، فالاختبار يثبّتها هنا.
+        engine.detected_language = lambda: "ar"
         engine.translate_file, engine.burn = fake_translate, fake_burn
         engine.has_video_stream = lambda video: True
         self.addCleanup(lambda: (setattr(engine, "translate_file", real_translate),
                                  setattr(engine, "burn", real_burn),
-                                 setattr(engine, "has_video_stream", real_has)))
+                                 setattr(engine, "has_video_stream", real_has),
+                                 setattr(engine, "detected_language", real_detected)))
         settings = {"language": "ar", "auto_flow": True, "auto_translate_to": "en",
                     "translate_engine": "google", "auto_burn": True, "position": "Top"}
         out = engine.auto_after(media() or "/nonexistent.mp4", path, settings, lambda text: None)
