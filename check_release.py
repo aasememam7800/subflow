@@ -247,7 +247,7 @@ def rule_no_tk_in_workers():
 # المجلدات اللي ليها حق تكون في الشجرة. أي حاجة تانية (مجلد مؤقت، مسار ويندوز
 # اتكتب غلط، بقايا تشغيل) بتمنع الإصدار: الحاجة دي وصلت فعلاً لحزمة اتسلّمت.
 ALLOWED_DIRS = {"subflow_qt", "tests", "screenshots", "build", "dist", "assets",
-                "__pycache__", ".git", ".github", ".venv", ".venv-build", ".pytest_cache"}
+                "__pycache__", ".git", ".venv", ".venv-build", ".pytest_cache"}
 
 
 def rule_no_stray_files():

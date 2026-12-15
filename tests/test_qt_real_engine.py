@@ -51,6 +51,15 @@ class RealEngine(unittest.TestCase):
         i18n.load()
         i18n.set_language("ar")
 
+    def setUp(self):
+        # LAST_DETECTED عالمي في video_clean وبيفضل من اختبار لاختبار. من غير
+        # التصفير ده، auto_after بيعتمد على ترتيب التشغيل: لو اللغة اللي فاضلة
+        # "en" (نفس لغة الهدف) الترجمة بتتخطى والاختبار بيفشل من غير سبب واضح.
+        import video_clean
+        self._last_detected = getattr(video_clean, "LAST_DETECTED", "")
+        video_clean.LAST_DETECTED = ""
+        self.addCleanup(setattr, video_clean, "LAST_DETECTED", self._last_detected)
+
     def test_facade_exposes_what_the_ui_needs(self):
         for name in ("APP_VERSION", "Cancelled", "QUALITIES", "DEVICES", "LANGUAGES", "INPUT_EXTS",
                      "new_job", "process_one", "friendly_error", "log", "log_exception", "start_log",
@@ -338,20 +347,21 @@ class RealEngine(unittest.TestCase):
             seen["translate"] = (srt, src, dst, name)
             return translated, 1
 
+        # اللغة المكتشفة لازم تكون معروفة: لو رجعت "en" (= لغة الهدف) الترجمة
+        # بتتخطى والاختبار بيفشل من غير ما يبان السبب
+        real_detected = engine.detected_language
+        engine.detected_language = lambda: "ar"
+        self.addCleanup(setattr, engine, "detected_language", real_detected)
+
         def fake_burn(video, srt, job, on_status, style, top=False):
             seen["burn"] = (video, srt, top)
             return "/tmp/out/burned.mp4"
 
-        real_detected = engine.detected_language
-        # اللغة المكتشفة بتفضل من اختبار تاني في نفس العملية، ولو طلعت "en" الكود
-        # بيعتبرها نفس لغة الهدف ويتخطى الترجمة (سلوك صح)، فالاختبار يثبّتها هنا.
-        engine.detected_language = lambda: "ar"
         engine.translate_file, engine.burn = fake_translate, fake_burn
         engine.has_video_stream = lambda video: True
         self.addCleanup(lambda: (setattr(engine, "translate_file", real_translate),
                                  setattr(engine, "burn", real_burn),
-                                 setattr(engine, "has_video_stream", real_has),
-                                 setattr(engine, "detected_language", real_detected)))
+                                 setattr(engine, "has_video_stream", real_has)))
         settings = {"language": "ar", "auto_flow": True, "auto_translate_to": "en",
                     "translate_engine": "google", "auto_burn": True, "position": "Top"}
         out = engine.auto_after(media() or "/nonexistent.mp4", path, settings, lambda text: None)
