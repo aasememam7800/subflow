@@ -52,6 +52,12 @@ class ExportPage(QtWidgets.QWidget):
         self.hint = label("", "Muted", wrap=True)
         fl.addWidget(self.file_title)
         fl.addWidget(self.picker)
+        self.se_row = QtWidgets.QHBoxLayout()
+        self.edit_btn = button("")
+        self.edit_btn.clicked.connect(self.open_in_subtitle_edit)
+        self.se_row.addWidget(self.edit_btn)
+        self.se_row.addStretch(1)
+        fl.addLayout(self.se_row)
         fl.addWidget(self.hint)
         root.addWidget(self.file_card)
 
@@ -112,9 +118,23 @@ class ExportPage(QtWidgets.QWidget):
         self.formats_title.setText(tr("export_formats"))
         self.open_dir_btn.setText(tr("open_folder"))
         self.open_file_btn.setText(tr("open_file"))
+        self.edit_btn.setText(tr("open_in_se"))
         if not self.busy and not self.result_card.isVisible():
             self.status.setText(tr("export_ready"))
         self._sync()
+
+    def open_in_subtitle_edit(self):
+        """بيفتح الترجمة في Subtitle Edit. المحرك بيرجّع نص المشكلة، أو فاضي لو نجح."""
+        source = self.picker.path() or self.last_output
+        if not source:
+            self.status.setText(tr("se_no_file"))
+            return
+        problem = self.engine.open_in_subtitle_edit(source)
+        if not problem:
+            self.status.setText(tr("se_opened"))
+            return
+        self.status.setText(str(problem))
+        QtWidgets.QMessageBox.information(self, tr("open_in_se"), str(problem))
 
     # ---------- حالة ----------
     def is_busy(self):
@@ -138,6 +158,7 @@ class ExportPage(QtWidgets.QWidget):
 
     def _sync(self):
         ready = self.can_export() and not self.busy and not self.locked
+        self.edit_btn.setEnabled(bool(self.picker.path() or self.last_output))
         pdf_ok = True
         try:
             pdf_ok = bool(self.engine.pdf_available())

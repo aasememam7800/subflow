@@ -104,17 +104,73 @@ def _chevron(dark):
     return path.replace("\\", "/")
 
 
-def stylesheet(dark):
+_SIZE_RE = None
+
+
+def scale_css(text, font_scale=100):
+    """بيضرب كل المقاسات المكتوبة بالبكسل في الستايل بنسبة المستخدم.
+
+    من غير كده حجم الخط في الإعدادات بيأثر على الخط الأساسي بس، والعناوين
+    والأزرار والقايمة الجانبية تفضل بنفس الحجم لأنها متعرّفة بـpx في الـQSS.
+    """
+    global _SIZE_RE
+    import re
+    if _SIZE_RE is None:
+        # (?<![\w-]) عشان ما نصطادش border-width وmax-width وline-height
+        _SIZE_RE = re.compile(r"(?<![\w-])(-?font-size|-?min-height|-?min-width|width|height|"
+                              r"border-radius):\s*(-?[\d.]+)px")
+    try:
+        # 200% مسموح: ده تفضيل المستخدم لحجم الخط، مش تكبير الشاشة (اللي Qt بيتولاه).
+        factor = max(0.8, min(2.0, float(font_scale) / 100.0))
+    except (TypeError, ValueError):
+        factor = 1.0
+
+    def one(match):
+        prop, number = match.group(1), float(match.group(2))
+        if number == 0:
+            return match.group(0)
+        # int(x + 0.5) مش round(): بايثون بتقرّب 12.5 لـ12، والفرق بيكسر التناسب مع الخط
+        return "%s: %dpx" % (prop, max(1, int(number * factor + 0.5)))
+
+    # padding/margin ممكن يكونوا "10px 14px" — بنعالج كل رقم لوحده
+    def shorthand(match):
+        prop, values = match.group(1), match.group(2)
+        parts = []
+        for token in values.split():
+            if token.endswith("px"):
+                try:
+                    parts.append("%dpx" % max(1, int(float(token[:-2]) * factor + 0.5)))
+                    continue
+                except ValueError:
+                    pass
+            parts.append(token)
+        return "%s: %s" % (prop, " ".join(parts))
+
+    text = re.sub(r"(padding|margin):\s*([^;]+);", shorthand, text)
+    return _SIZE_RE.sub(one, text)
+
+
+def stylesheet(dark, font_scale=100):
     values = dict(palette(dark))
     values["arrow"] = _chevron(dark)
-    return _QSS.substitute(values)
+    return scale_css(_QSS.substitute(values), font_scale)
 
 
-def apply(app, dark):
+def font_point_size(font_scale=100):
+    """حجم الخط الأساسي بعد نسبة المستخدم (90–140%)، وبحد أدنى 8 نقط."""
+    try:
+        scale = float(font_scale)
+    except (TypeError, ValueError):
+        scale = 100.0
+    scale = max(80.0, min(200.0, scale))
+    return max(8, int(10 * scale / 100.0 + 0.5))
+
+
+def apply(app, dark, font_scale=100):
     app.setStyle("Fusion")
     font = QtGui.QFont()
     font.setFamilies(FONT_FAMILIES)
-    font.setPointSize(10)
+    font.setPointSize(font_point_size(font_scale))
     app.setFont(font)
     p = palette(dark)
     pal = QtGui.QPalette()
@@ -124,4 +180,4 @@ def apply(app, dark):
                       (QtGui.QPalette.Highlight, "accent"), (QtGui.QPalette.HighlightedText, "accent_text")):
         pal.setColor(role, QtGui.QColor(p[key]))
     app.setPalette(pal)
-    app.setStyleSheet(stylesheet(dark))
+    app.setStyleSheet(stylesheet(dark, font_scale))

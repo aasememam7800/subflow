@@ -1,0 +1,120 @@
+# -*- coding: utf-8 -*-
+"""Translation Memory: ترجمات معتمدة بتتخزن وتُرجع لو الجملة اتكررت.
+
+المفتاح مش الجملة لوحدها: (جملة مطبّعة + محرك + صيغة مخاطبة + نوع المحتوى)،
+عشان نفس الجملة في مشهدين مختلفين ما تاخدش ترجمة مش مناسبة.
+التطابق تام على النص المطبّع في الأول — المطابقة التقريبية بتيجي لما نعرف
+إن المعدل بيستحق.
+"""
+import hashlib
+import os
+import re
+import sqlite3
+import unicodedata
+
+DIACRITICS = re.compile(r"[\u064b-\u0652\u0670\u06d6-\u06ed]")
+SPACES = re.compile(r"\s+")
+PUNCT = {0x060c: ",", 0x061b: ";", 0x061f: "?", 0x2013: "-", 0x2014: "-",
+         0x201c: '"', 0x201d: '"', 0x2018: "'", 0x2019: "'"}
+# علامات الترقيم بتتشال خالص من مفتاح المقارنة: «Hello, world!» و«Hello world»
+# لازم يبقوا نفس الجملة، وإلا الـTM مش هيلقط حاجة من تفريغ آلي.
+PUNCT_CHARS = ".,!?;:'\"«»-–—()[]{}…"
+PUNCT_STRIP = re.compile("[" + re.escape(PUNCT_CHARS) + "]+")
+
+
+# توحيد الحروف اللي التفريغ الآلي بيكتبها بأشكال مختلفة (همزات، تاء مربوطة، ألف مقصورة)
+LETTER_FOLD = {"\u0623": "\u0627", "\u0625": "\u0627", "\u0622": "\u0627",
+               "\u0671": "\u0627", "\u0649": "\u064a", "\u0629": "\u0647",
+               "\u0624": "\u0648", "\u0626": "\u064a"}
+
+
+def normalize(text):
+    """تطبيع للمقارنة: تشكيل، ترقيم عربي، مسافات، وحروف لاتينية كبيرة."""
+    value = unicodedata.normalize("NFKC", str(text or ""))
+    value = value.translate(PUNCT)
+    value = DIACRITICS.sub("", value)
+    value = "".join(LETTER_FOLD.get(ch, ch) for ch in value)
+    value = PUNCT_STRIP.sub(" ", value)
+    value = SPACES.sub(" ", value).strip()
+    return value.casefold()
+
+
+def key_for(source, engine, formality="", content=""):
+    raw = "\x1f".join([normalize(source), str(engine or "").lower(),
+                       str(formality or ""), str(content or "")])
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tm (
+    key TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    target TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    formality TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    updated TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS tm_source ON tm(source);
+"""
+
+
+class Memory(object):
+    def __init__(self, path):
+        self.path = path
+        folder = os.path.dirname(path)
+        if folder and not os.path.isdir(folder):
+            os.makedirs(folder, exist_ok=True)
+        self.conn = sqlite3.connect(path)
+        self.conn.executescript(SCHEMA)
+        self.conn.commit()
+
+    def get(self, source, engine, formality="", content=""):
+        row = self.conn.execute("SELECT target FROM tm WHERE key = ?",
+                                (key_for(source, engine, formality, content),)).fetchone()
+        return row[0] if row else None
+
+    def put(self, source, target, engine, formality="", content=""):
+        if not str(source or "").strip() or not str(target or "").strip():
+            return False
+        self.conn.execute(
+            "INSERT INTO tm (key, source, target, engine, formality, content) VALUES (?,?,?,?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET target=excluded.target, updated=CURRENT_TIMESTAMP",
+            (key_for(source, engine, formality, content), normalize(source), str(target),
+             str(engine or "").lower(), str(formality or ""), str(content or "")))
+        self.conn.commit()
+        return True
+
+    def stats(self):
+        total = self.conn.execute("SELECT COUNT(*) FROM tm").fetchone()[0]
+        return {"entries": int(total)}
+
+    def close(self):
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+
+
+def open_memory(path):
+    """بيفتح الـTM، وبيرجّع None لو حصل خطأ (الميزة تتعطّل من غير ما الترجمة تقف)."""
+    try:
+        return Memory(path)
+    except Exception:
+        return None
+
+
+def merge_rows(rows, pending, engine_result, hits):
+    """بيرجّع قايمة بنفس ترتيب وطول rows: اللي جه من الذاكرة واللي اترجم دلوقتي.
+
+    pending: فهارس السطور اللي اتبعتت للمحرك (بالترتيب).
+    engine_result: نتيجة المحرك لنفس الفهارس.
+    """
+    by_index = dict(zip(pending, engine_result))
+    merged = []
+    for index, row in enumerate(rows):
+        if index in hits:
+            merged.append([row[0], row[1], hits[index]])
+        elif index in by_index:
+            merged.append(list(by_index[index]))
+    return merged

@@ -260,6 +260,208 @@ def translate_rows(models_dir, src, dst, rows, engine="google",
     return result
 
 
+# ---------- سلسلة البدائل ----------
+
+# ترتيب «تلقائي»: المحلي الأول (مش بيتأثر بالشبكة)، وبعده جوجل، وبعده MyMemory.
+# المحركات اللي ليها مفتاح (DeepL / Google Cloud) مش بتدخل السلسلة لوحدها:
+# المستخدم اختارها بنفسه، فلو فشلت بنقول السبب بدل ما نحوّل لنوع تاني من غير علمه.
+AUTO_ORDER = ("argos", "google", "mymemory")
+
+
+# رسايل بتوصل كنص ترجمة بحالة 200: حصة خلصت، حد طول، زوج لغات غلط.
+# من غير الفحص ده، السلسلة بتعتبر الرد «نجاح» وتكتب تحذير إنجليزي مكان الترجمة.
+REFUSAL_MARKERS = (
+    "MYMEMORY WARNING",
+    "YOU USED ALL AVAILABLE FREE TRANSLATIONS",
+    "QUERY LENGTH LIMIT",
+    "INVALID LANGUAGE PAIR",
+    "PLEASE SELECT TWO DISTINCT LANGUAGES",
+    "AUTOMATIC TRANSLATION IS NOT SUPPORTED",
+)
+
+
+def looks_like_refusal(text):
+    upper = str(text or "").upper()
+    return any(marker in upper for marker in REFUSAL_MARKERS)
+
+
+def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
+    """بيفحص نتيجة محرك قبل ما نعتبرها نجاح.
+
+    بيرجّع (تمام؟, السبب). الفحص: مفيش رسالة رفض، ومفيش سطور فاضية،
+    ومش معظم السطور طالعة زي المصدر بالحرف (علامة إن المحرك مابيرجمش فعلاً).
+    """
+    if len(translated) != len(rows):
+        return False, "engine returned %d lines for %d" % (len(translated), len(rows))
+    refusals = 0
+    same = 0
+    empty = 0
+    for row, text in zip(rows, translated):
+        value = str(text or "").strip()
+        source = str(row[2] or "").strip()
+        if not value:
+            empty += 1
+            continue
+        if looks_like_refusal(value):
+            refusals += 1
+            continue
+        if src and dst and src != dst and value == source:
+            same += 1
+    total = max(1, len(rows))
+    if refusals:
+        return False, "engine returned a limit or error message"
+    if empty > total / 2:
+        return False, "most lines came back empty"
+    if same / total >= min_same_ratio:
+        return False, "most lines came back unchanged"
+    return True, ""
+
+
+# ---------- قاموس الأسماء ----------
+
+# رموز غير لغوية: المترجم مش بيعرف يترجمها، وبترجع زي ما هي في أغلب المحركات.
+PLACEHOLDER_OPEN, PLACEHOLDER_CLOSE = "\u27e6", "\u27e7"
+PLACEHOLDER_RE = None
+
+
+def parse_glossary(text):
+    """بيقرا قاموس من نص: كل سطر «المصدر=الهدف». بيرجّع dict مرتب بالطول تنازليًا."""
+    pairs = {}
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        source, _, target = line.partition("=")
+        source, target = source.strip(), target.strip()
+        if source and target:
+            pairs[source] = target
+    return dict(sorted(pairs.items(), key=lambda item: -len(item[0])))
+
+
+def protect_names(text, glossary):
+    """بيحوّل أسماء القاموس لرموز قبل الترجمة. بيرجّع (النص, الخريطة)."""
+    if not glossary:
+        return str(text or ""), {}
+    value = str(text or "")
+    mapping = {}
+    for position, source in enumerate(glossary, start=1):
+        if source in value:
+            token = PLACEHOLDER_OPEN + str(position) + PLACEHOLDER_CLOSE
+            value = value.replace(source, token)
+            mapping[token] = glossary[source]
+    return value, mapping
+
+
+def restore_names(text, mapping):
+    """بيرجّع الأسماء بعد الترجمة. بيرجّع (النص, عدد الرموز اللي ضاعت)."""
+    if not mapping:
+        return str(text or ""), 0
+    value = str(text or "")
+    missing = 0
+    for token, target in mapping.items():
+        if token in value:
+            value = value.replace(token, target)
+        else:
+            missing += 1
+    return value, missing
+
+
+def parse_corrections(text):
+    """تصحيحات بعد الترجمة: «الغلط=الصح»، سطر لكل واحد.
+
+    دي مش قاموس أسماء: دي تصحيحات بيلاحظها المستخدم في الناتج (اسم اتكتب غلط،
+    لقب اتترجم حرفيًا) وبتتطبق على النص النهائي لأي محرك.
+    """
+    pairs = []
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        wrong, _, right = line.partition("=")
+        wrong, right = wrong.strip(), right.strip()
+        if wrong and right and wrong != right:
+            pairs.append((wrong, right))
+    # الأطول الأول: «ني يان الكبرى» لازم تتصلح قبل «ني يان»
+    return sorted(pairs, key=lambda item: -len(item[0]))
+
+
+def apply_corrections(text, pairs):
+    """بيطبّق التصحيحات. بيرجّع (النص, عدد التصحيحات اللي اشتغلت)."""
+    value = str(text or "")
+    applied = 0
+    for wrong, right in pairs or ():
+        if wrong not in value:
+            continue
+        if wrong.isascii() and wrong.replace(" ", "").isalnum():
+            import re
+            pattern = re.compile(r"(?<![\w])" + re.escape(wrong) + r"(?![\w])", re.IGNORECASE)
+            value, count = pattern.subn(right, value)
+        else:
+            count = value.count(wrong)
+            value = value.replace(wrong, right)
+        applied += count
+    return value, applied
+
+
+def engine_ready(engine, models_dir, src, dst):
+    """هل المحرك ده يقدر يشتغل دلوقتي من غير ما نبدأ ترجمة فعلية؟"""
+    if engine == "argos":
+        try:
+            return all(is_installed(models_dir, pair) for pair in route(src, dst))
+        except Exception:
+            return False
+    if engine == "google":
+        return bool(ALLOW_UNOFFICIAL_ENGINES)
+    if engine == "mymemory":
+        return True
+    return False
+
+
+def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
+                                 progress=None, cancel=None, log=None):
+    """زي translate_rows، بس «auto» بيجرّب المحركات بالترتيب.
+
+    بيرجّع (الصفوف, اسم المحرك اللي نجح, [(محرك, سبب الفشل), ...]).
+    الإلغاء مش فشل: لو المستخدم لغى بنوقف على طول ومش بنجرّب محرك تاني.
+    """
+    engine = str(engine or "auto").lower()
+    if engine not in ("auto", ""):
+        result = translate_rows(models_dir, src, dst, rows, engine=engine,
+                                progress=progress, cancel=cancel, log=log)
+        return result, engine, []
+
+    failures = []
+    for candidate in AUTO_ORDER:
+        if cancel is not None and cancel.is_set():
+            raise RuntimeError(t("Translation cancelled"))
+        if not engine_ready(candidate, models_dir, src, dst):
+            failures.append((candidate, t("not available")))
+            continue
+        try:
+            result = translate_rows(models_dir, src, dst, rows, engine=candidate,
+                                    progress=progress, cancel=cancel, log=log)
+        except Exception as error:
+            if cancel is not None and cancel.is_set():
+                raise
+            failures.append((candidate, str(error)[:200]))
+            if log:
+                log("Translation engine %s failed: %s" % (candidate, error))
+            continue
+        ok, reason = validate_output(rows, [row[2] for row in result], src, dst)
+        if not ok:
+            failures.append((candidate, reason))
+            if log:
+                log("Translation engine %s answered but the result is unusable: %s" % (candidate, reason))
+            continue
+        if failures and log:
+            log("Translated with %s after: %s" %
+                (candidate, ", ".join("%s (%s)" % pair for pair in failures)))
+        return result, candidate, failures
+
+    raise EngineError(t("No translation engine worked: ") +
+                      "; ".join("%s: %s" % pair for pair in failures))
+
+
 # ---------- محركات الترجمة ----------
 
 # المحركات غير الرسمية (جوجل بنفس طريقة Subtitle Edit) بتعتمد على نقطة وصول مش
@@ -270,6 +472,24 @@ ENGINES = ["argos", "mymemory"] + (["google"] if ALLOW_UNOFFICIAL_ENGINES else [
 DEFAULT_ENGINE = "google" if ALLOW_UNOFFICIAL_ENGINES else "argos"
 # محركات رسمية بمفتاح API بيدخله المستخدم (بتظهر في واجهة 4.x)
 CLOUD_ENGINES = ["deepl", "google_cloud"]
+# إيه اللي كل محرك بيعرفه فعلاً. البنود اللي مش هنا مش بتتفعّل في الواجهة،
+# بدل ما تظهر وتفشل بصمت (Argos وGoogle غير الرسمي وMyMemory مالهمش سياق ولا قاموس).
+CAPABILITIES = {
+    "argos": {"context": False, "glossary": False, "formality": False, "batch": 16},
+    "google": {"context": False, "glossary": False, "formality": False, "batch": 40},
+    "mymemory": {"context": False, "glossary": False, "formality": False, "batch": 1},
+    "deepl": {"context": True, "glossary": True, "formality": True, "batch": 50},
+    "google_cloud": {"context": True, "glossary": False, "formality": False, "batch": 100},
+}
+
+
+def capabilities(engine):
+    """قدرات المحرك، وافتراضي متحفظ لأي محرك جديد مش مسجّل."""
+    return dict(CAPABILITIES.get(str(engine or "").lower(),
+                                 {"context": False, "glossary": False,
+                                  "formality": False, "batch": 1}))
+
+
 ENGINE_LABEL = {"google": "Google (online)",
                 "argos": "Argos (offline)",
                 "mymemory": "MyMemory (online)",

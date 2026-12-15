@@ -563,7 +563,8 @@ class EditorPage(QtWidgets.QWidget):
             return
         parts = []
         for kind, text in (("too_long", tr("editor_issue_long")), ("too_fast", tr("editor_issue_fast")),
-                           ("too_short", tr("editor_issue_short")), ("overlap", tr("editor_issue_overlap"))):
+                           ("too_short", tr("editor_issue_short")), ("overlap", tr("editor_issue_overlap")),
+                           ("backwards", tr("editor_issue_backwards"))):
             if counts.get(kind):
                 parts.append(text % counts[kind])
         self.status.setText(tr("editor_check_result") % ", ".join(parts))

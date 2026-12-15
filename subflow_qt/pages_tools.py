@@ -322,6 +322,9 @@ class TranslatePage(_ToolPage):
                     self.note.setText(tr("model_ready"))
             else:
                 self.note.setText("")
+        elif name == "auto":
+            # السلسلة بتجرّب Argos الأول، ولو الموديل ناقص بتكمّل أونلاين، فمفيش حاجة ناقصة تمنع.
+            self.note.setText(tr("auto_note"))
         else:
             self.note.setText(tr("online_note"))
         if not self.busy:
@@ -354,7 +357,10 @@ class TranslatePage(_ToolPage):
         def work(ctx):
             def progress(step, steps, done, total):
                 ctx.progress(int(100 * (step + done / float(max(1, total))) / max(1, steps)))
-            return self.engine.translate_file(path, src, dst, name, progress, ctx.cancel)
+            glossary = self.engine.parse_glossary(self.settings.get("glossary_text"))
+            corrections = self.engine.parse_corrections(self.settings.get("corrections_text"))
+            return self.engine.translate_file(path, src, dst, name, progress, ctx.cancel,
+                                              glossary=glossary, corrections=corrections)
 
         self.runner.start(work, on_error=lambda error: self.engine.friendly_engine_error(name, error))
 

@@ -24,8 +24,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.engine = engine
         self.settings = settings
         self.setObjectName("Root")
-        self.setMinimumSize(900, 640)
-        self.resize(1060, 760)
+        # على شاشة 1080p بتكبير 200% المساحة المنطقية بتبقى 960x540 تقريبًا،
+        # فحجم أدنى ثابت 900x640 كان هيطلع بره الشاشة. بنحسب من المتاح فعلاً.
+        width, height, min_w, min_h = self._start_size()
+        # الحد الأدنى لازم يكون أصغر من أو يساوي حجم البداية، وإلا Qt بيكبّر النافذة
+        # عن الشاشة على 150% في شاشة 1366x768.
+        self.setMinimumSize(min(min_w, width), min(min_h, height))
+        self.resize(width, height)
         self.ask_quit = self._ask_quit
         self.session = {"video": "", "srt": "", "translated": ""}
         try:
@@ -40,9 +45,10 @@ class MainWindow(QtWidgets.QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
 
-        side = QtWidgets.QWidget()
+        self.side = QtWidgets.QWidget()
+        side = self.side
         side.setObjectName("Sidebar")
-        side.setFixedWidth(220)
+        side.setFixedWidth(self._sidebar_width())
         sl = QtWidgets.QVBoxLayout(side)
         sl.setContentsMargins(14, 22, 14, 18)
         sl.setSpacing(6)
@@ -94,6 +100,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.translate.translated.connect(self._on_translated)
         self.translate.burnRequested.connect(self._burn_after_translate)
         self.prefs.darkChanged.connect(self.set_dark)
+        self.prefs.fontScaleChanged.connect(self.set_font_scale)
         self.prefs.languageChanged.connect(self.set_language)
         self.prefs.keysChanged.connect(self.translate.refresh_engines)
         self._refresh_icons()
@@ -161,9 +168,77 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def set_dark(self, dark):
         self.settings["dark"] = bool(dark)
-        theme.apply(QtWidgets.QApplication.instance(), bool(dark))
+        theme.apply(QtWidgets.QApplication.instance(), bool(dark),
+                    self.settings.get("font_scale", 100))
         self._refresh_icons()
         self.engine.save_settings(self.settings)
+
+    def set_font_scale(self, scale):
+        """حجم خط جديد من الإعدادات: بنعيد تطبيق الثيم على طول."""
+        self.settings["font_scale"] = int(scale or 100)
+        theme.apply(QtWidgets.QApplication.instance(), bool(self.settings.get("dark")),
+                    self.settings["font_scale"])
+        self._refresh_icons()
+
+    # ---------- مقاسات الشاشة ----------
+    @staticmethod
+    def _available():
+        screen = QtWidgets.QApplication.primaryScreen()
+        if screen is None:
+            return None
+        try:
+            return screen.availableGeometry()
+        except Exception:
+            return None
+
+    def _start_size(self):
+        """حجم البداية والحد الأدنى، مقصوصين على المساحة المتاحة بعد التكبير."""
+        rect = self._available()
+        if rect is None or rect.width() < 200 or rect.height() < 200:
+            return 1060, 760, 900, 560
+        # 24 و60 بيسيبوا مساحة لإطار النافذة وشريط المهام
+        available_w = max(480, rect.width() - 24)
+        available_h = max(360, rect.height() - 60)
+        width = min(1060, available_w)
+        height = min(760, available_h)
+        return width, height, min(900, width), min(560, height)
+
+    def _sidebar_width(self):
+        """عرض القايمة الجانبية من أطول نص فيها، مش رقم ثابت.
+
+        على 200% والنص العربي الطويل، 220px كانت بتقطع «الإعدادات» و«التفريغ».
+        """
+        margin = 14 * 2
+        icon = 20 + 10
+        widest = 0
+        metrics = self.fontMetrics()
+        for key, _icon in self.NAV:
+            try:
+                widest = max(widest, metrics.horizontalAdvance(tr(key)))
+            except Exception:
+                widest = max(widest, 90)
+        wanted = widest + margin + icon + 18
+        rect = self._available()
+        ceiling = int(rect.width() * 0.34) if rect is not None and rect.width() > 400 else 320
+        # السقف بيكسب على الأرضية: في شاشة ضيقة، 190 ثابتة كانت بتكسر نسبة الـ34%
+        return max(170, min(ceiling, max(200, wanted)))
+
+    def showEvent(self, event):
+        """لو النافذة طلعت أكبر من الشاشة (شاشة تانية بتكبير مختلف)، بنصغّرها مرة واحدة."""
+        super().showEvent(event)
+        if getattr(self, "_fitted", False):
+            return
+        self._fitted = True
+        try:
+            rect = self._available()
+            if rect is None:
+                return
+            limit_w = max(480, rect.width() - 24)
+            limit_h = max(360, rect.height() - 60)
+            if self.width() > limit_w or self.height() > limit_h:
+                self.resize(min(self.width(), limit_w), min(self.height(), limit_h))
+        except Exception:
+            self.engine.log_exception("showEvent fit failed")
 
     def set_language(self, code):
         code = "en" if str(code).startswith("en") else "ar"
@@ -171,6 +246,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings["ui_language"] = code
         self.apply_direction()
         self.retranslate()
+        try:
+            self.side.setFixedWidth(self._sidebar_width())
+        except Exception:
+            self.engine.log_exception("sidebar width after language change failed")
         self.engine.save_settings(self.settings)
 
     # ---------- قفل ----------

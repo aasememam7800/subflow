@@ -27,14 +27,26 @@ def main():
         engine.log_exception("i18n.load failed")
     i18n.set_language(settings.get("ui_language", "ar"))
 
+    # تقريب DPI: من غير كده 125% و150% بيتقرّبوا لـ100% أو 200% والواجهة تبقى غلط الحجم
+    try:
+        from PySide6 import QtCore
+        QtWidgets.QApplication.setHighDpiScaleFactorRoundingPolicy(
+            QtCore.Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    except Exception:
+        engine.log_exception("high-DPI rounding policy failed")
+
     app = QtWidgets.QApplication(sys.argv)
     if not engine.claim_session():
-        # نسخة تانية ماسكة الجلسة: بنقولها للمستخدم ونقفل، من غير ما نلمس النسخة التانية
+        # نسخة تانية ماسكة الجلسة: بنجيب نافذتها لو نقدر، ونقول للمستخدم بوضوح،
+        # وبعدين نقفل من غير ما نلمس النسخة التانية ولا إعداداتها.
         engine.log("Another SubFlow window is open - leaving this copy")
         from subflow_qt.strings import tr
-        QtWidgets.QMessageBox.information(None, "SubFlow 4", tr("already_open"))
+        raised = engine.raise_other_window()
+        engine.log("Raised the other window: %s" % raised)
+        QtWidgets.QMessageBox.information(
+            None, "SubFlow 4", tr("already_open_raised") if raised else tr("already_open_manual"))
         return 0
-    theme.apply(app, bool(settings.get("dark")))
+    theme.apply(app, bool(settings.get("dark")), settings.get("font_scale", 100))
     window = MainWindow(engine, settings)
     window.apply_direction()
     window.show()

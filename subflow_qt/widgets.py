@@ -13,11 +13,17 @@ def card(layout_cls=QtWidgets.QVBoxLayout, margins=(18, 16, 18, 16), spacing=10)
     return frame, layout
 
 
-def label(text="", name=None, wrap=False):
+# العناوين بتلفّ دايمًا: على 200% والنص العربي الطويل كانت بتتقطع من الآخر.
+WRAPPING_NAMES = ("H1", "H2", "DropTitle")
+
+
+def label(text="", name=None, wrap=None):
     widget = QtWidgets.QLabel(text)
     if name:
         widget.setObjectName(name)
-    widget.setWordWrap(wrap)
+    if wrap is None:
+        wrap = name in WRAPPING_NAMES
+    widget.setWordWrap(bool(wrap))
     return widget
 
 

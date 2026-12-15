@@ -50,10 +50,13 @@ class CheckPage(QtWidgets.QWidget):
         buttons = QtWidgets.QHBoxLayout()
         self.check_btn = button("", "Primary")
         self.fix_btn = button("")
+        self.report_btn = button("")
         self.check_btn.clicked.connect(self.refresh)
         self.fix_btn.clicked.connect(self.fix)
+        self.report_btn.clicked.connect(self.write_report)
         buttons.addWidget(self.check_btn)
         buttons.addWidget(self.fix_btn)
+        buttons.addWidget(self.report_btn)
         buttons.addStretch(1)
         tl.addLayout(buttons)
         root.addStretch(1)
@@ -81,8 +84,21 @@ class CheckPage(QtWidgets.QWidget):
         self.title.setText(tr("nav_check"))
         self.check_btn.setText(tr("check_again"))
         self.fix_btn.setText(tr("check_fix"))
+        self.report_btn.setText(tr("report_btn"))
         # الصفوف بتتبني من المحرك باللغة الحالية، فبنعيد بناءها كلها مش القيم بس
         self.refresh()
+
+    # ---------- تقرير المشكلة ----------
+    def write_report(self):
+        """بيكتب ملف فيه نسخة البرنامج والأدوات وآخر اللوج، من غير أي مفاتيح."""
+        try:
+            import report
+            path = report.write()
+        except Exception as error:
+            self.status.setText(tr("report_failed") % str(error)[:160])
+            return
+        self.status.setText(tr("report_done") % path)
+        QtWidgets.QMessageBox.information(self, tr("report_btn"), tr("report_done") % path)
 
     # ---------- الحالة ----------
     def refresh(self):

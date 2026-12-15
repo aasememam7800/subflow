@@ -374,7 +374,7 @@
   "SubFlow needs its interface library": "ساب فلو محتاج مكتبة الواجهة",
   "SubFlow will not overwrite %s with an empty file.": "البرنامج مش هيكتب ملف فاضي فوق %s.",
   "Subtitle check: %d notes, %d lines": "فحص الترجمة: %d ملاحظة، %d سطر",
-  "Subtitle Edit is not in its default location": "Subtitle Edit مش موجود في مكانه الافتراضي",
+  "Subtitle Edit is not in its default location": "Subtitle Edit مش متثبت في مكانه المعتاد. نزّله من subtitleedit.net أو افتح ملف الترجمة من فولدر الإخراج.",
   "Subtitle Edit is not in its default location.": "Subtitle Edit مش موجود في مكانه الافتراضي.",
   "Subtitle Edit is not in its default location. Install it first, then try again.": "Subtitle Edit مش موجود في مكانه الافتراضي. نزّله الأول وبعدين جرّب تاني.",
   "Subtitle Edit is not in its default location. You can install it, or open the subtitle file from the output folder.": "Subtitle Edit مش موجود في مكانه الافتراضي. تقدر تنزّله، أو تفتح ملف الترجمة من فولدر output.",
@@ -499,7 +499,9 @@
   "unknown": "حاجة مش معروفة",
   "Another copy of SubFlow took over, so this window will close to avoid a conflict.": "فيه نسخة تانية فتحت البرنامج، فالتشغيل ده هيتقفل عشان ما يحصلش تعارض.",
   "Any edits you had not saved are gone.": "أي تعديل لسه ما اتحفظش راح.",
-  "The files on the disk were not changed.": "الملفات اللي على الجهاز ما اتغيّرتش."
+  "The files on the disk were not changed.": "الملفات اللي على الجهاز ما اتغيّرتش.",
+  "No translation engine worked: ": "مفيش محرك ترجمة اشتغل: ",
+  "not available": "مش متاح"
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -876,7 +878,7 @@
   "SubFlow needs its interface library": "SubFlow needs its interface library",
   "SubFlow will not overwrite %s with an empty file.": "SubFlow will not overwrite %s with an empty file.",
   "Subtitle check: %d notes, %d lines": "Subtitle check: %d notes, %d lines",
-  "Subtitle Edit is not in its default location": "Subtitle Edit is not in its default location",
+  "Subtitle Edit is not in its default location": "Subtitle Edit is not in its usual location. Get it from subtitleedit.net, or open the subtitle file from the output folder.",
   "Subtitle Edit is not in its default location.": "Subtitle Edit is not in its default location.",
   "Subtitle Edit is not in its default location. Install it first, then try again.": "Subtitle Edit is not in its default location. Install it first, then try again.",
   "Subtitle Edit is not in its default location. You can install it, or open the subtitle file from the output folder.": "Subtitle Edit is not in its default location. You can install it, or open the subtitle file from the output folder.",
@@ -1001,6 +1003,8 @@
   "unknown": "unknown",
   "Another copy of SubFlow took over, so this window will close to avoid a conflict.": "Another copy of SubFlow took over, so this window will close to avoid a conflict.",
   "Any edits you had not saved are gone.": "Any edits you had not saved are gone.",
-  "The files on the disk were not changed.": "The files on the disk were not changed."
+  "The files on the disk were not changed.": "The files on the disk were not changed.",
+  "No translation engine worked: ": "No translation engine worked: ",
+  "not available": "not available"
  }
 }

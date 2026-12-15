@@ -16,6 +16,7 @@ import exports as _exports
 import i18n as _i18n
 import video_clean as _vc
 import subtitles as _subtitles
+import tm as _tm
 import translate as _translate
 
 APP_VERSION = _vc.APP_VERSION
@@ -73,11 +74,40 @@ def output_dir():
 
 
 def load_settings():
-    return _vc.load_settings()
+    settings = _vc.load_settings()
+    try:
+        settings.setdefault("font_scale", 100)
+        settings.setdefault("glossary_text", "")
+        settings.setdefault("corrections_text", "")
+        # المفاتيح بتتجاب من الـCredential Manager في الذاكرة بس، والملف بيفضل نضيف
+        for field, value in load_keys(settings).items():
+            if value:
+                settings[field] = value
+    except Exception:
+        log_exception("load_settings: could not add font_scale/keys")
+    return settings
 
 
 def save_settings(settings):
-    _vc.save_settings(settings)
+    """بيحفظ الإعدادات على القرص، من غير أي مفتاح محفوظ في الـCredential Manager.
+
+    من غير الحجب ده، القيم المحقونة في الذاكرة كانت هتتكتب plaintext في الملف
+    وتلغي فايدة keyring من غير ما حد ياخد باله.
+    """
+    data = dict(settings)
+    store = _keyring()
+    if store is not None:
+        for field in KEY_FIELDS:
+            value = str(data.get(field) or "")
+            if not value:
+                continue
+            try:
+                stored = store.get_password(KEYRING_SERVICE, field) or ""
+            except Exception:
+                stored = ""
+            if stored == value:
+                data[field] = ""
+    return _vc.save_settings(data)
 
 
 def claim_session():
@@ -89,6 +119,30 @@ def claim_session():
     owner = bool(_vc.acquire_single_instance())
     _vc._OWNS_SETTINGS[0] = owner
     return owner
+
+
+def other_window_pid():
+    """رقم العملية للنسخة اللي ماسكة الجلسة، أو 0 لو مفيش."""
+    try:
+        return int(_vc._live_subflow_pid() or 0)
+    except Exception:
+        return 0
+
+
+def raise_other_window():
+    """بيحاول يجيب نافذة النسخة التانية قدام المستخدم. بيرجّع True لو نجح.
+
+    على غير ويندوز بيرجّع False من غير ما يرمي أي استثناء.
+    """
+    try:
+        pid = other_window_pid()
+        if not pid:
+            return False
+        hwnd = _vc._find_window_for_pid(pid)
+        return bool(hwnd) and bool(_vc._raise_window(hwnd))
+    except Exception:
+        log_exception("raise_other_window failed")
+        return False
 
 
 def session_lost():
@@ -120,23 +174,99 @@ def translate_languages():
 
 
 def translate_engines(settings=None):
-    """المحركات المتاحة دلوقتي: Argos/MyMemory/(جوجل لو مسموح)/ومحركات الـAPI لو المفتاح موجود."""
+    """المحركات المتاحة دلوقتي: تلقائي/Argos/MyMemory/(جوجل لو مسموح)/ومحركات الـAPI لو المفتاح موجود."""
     names = list(_translate.ENGINES)
     keys = settings or {}
     if str(keys.get("deepl_key") or "").strip():
         names.append("deepl")
     if str(keys.get("google_cloud_key") or "").strip():
         names.append("google_cloud")
-    return [(_translate.ENGINE_LABEL[name], name) for name in names]
+    rows = [(_translate.ENGINE_LABEL[name], name) for name in names]
+    if len(rows) > 1:
+        rows.insert(0, ("تلقائي (الأفضل المتاح)", "auto"))
+    return rows
+
+
+def engine_capabilities(name):
+    """قدرات المحرك: سياق/قاموس/صيغة مخاطبة/حجم دفعة."""
+    return _translate.capabilities(name)
 
 
 def default_engine():
     return _translate.DEFAULT_ENGINE
 
 
+KEYRING_SERVICE = "SubFlow"
+KEY_FIELDS = ("deepl_key", "google_cloud_key")
+
+
+def _keyring():
+    """keyring لو متاح، وإلا None. مفيش استثناء بيطلع للمستخدم."""
+    try:
+        import keyring
+        keyring.get_keyring()
+        return keyring
+    except Exception:
+        return None
+
+
+def load_keys(settings):
+    """مفاتيح الـAPI: من Windows Credential Manager الأول، وبعدها من ملف الإعدادات.
+
+    الترتيب ده بيخلّي النسخ القديمة اللي فيها مفاتيح في الملف شغالة، وفي نفس الوقت
+    أي مفتاح جديد مابيتكتبش في الملف.
+    """
+    store = _keyring()
+    values = {}
+    for field in KEY_FIELDS:
+        file_value = str(settings.get(field) or "")
+        stored = ""
+        if store is not None:
+            try:
+                stored = store.get_password(KEYRING_SERVICE, field) or ""
+            except Exception:
+                stored = ""
+        if file_value:
+            # قيمة في الملف معناها آخر حفظ مقدرش يوصل للـkeyring، فهي الأحدث
+            values[field] = file_value
+            if store is not None and stored != file_value:
+                try:
+                    store.set_password(KEYRING_SERVICE, field, file_value)
+                    log("Moved %s from the settings file into Credential Manager" % field)
+                except Exception:
+                    log_exception("could not move %s into Credential Manager" % field)
+            continue
+        values[field] = stored
+    return values
+
+
+def save_key(field, value):
+    """بيحفظ مفتاح في الـCredential Manager. بيرجّع False لو keyring مش متاح."""
+    store = _keyring()
+    if store is None:
+        return False
+    try:
+        if value:
+            store.set_password(KEYRING_SERVICE, field, value)
+        else:
+            try:
+                store.delete_password(KEYRING_SERVICE, field)
+            except Exception:
+                pass
+        return True
+    except Exception:
+        log_exception("save_key failed")
+        return False
+
+
+def keys_in_keyring():
+    return _keyring() is not None
+
+
 def configure_keys(settings):
-    _translate.configure({"deepl": settings.get("deepl_key"),
-                          "google_cloud": settings.get("google_cloud_key")})
+    keys = load_keys(settings)
+    _translate.configure({"deepl": keys.get("deepl_key"),
+                          "google_cloud": keys.get("google_cloud_key")})
 
 
 def translate_missing(src, dst):
@@ -152,13 +282,139 @@ def install_model(pair, progress, cancel):
     _translate.install(_vc.MODELS_DIR, pair, progress=progress, cancel=cancel)
 
 
-def translate_file(path, src, dst, engine, progress, cancel):
-    """نفس خطوات تاب الترجمة في Tk: قراءة، ترجمة، إعادة تقطيع، كتابة. بيرجّع (المسار، عدد السطور)."""
+def clean_rows(rows):
+    """تنضيف سطور الترجمة (تكرار الوصف الصوتي، سطور فاضية، أقواس مقطوعة)."""
+    return _subtitles.clean_rows(rows)
+
+
+def parse_glossary(text):
+    return _translate.parse_glossary(text)
+
+
+def parse_corrections(text):
+    return _translate.parse_corrections(text)
+
+
+_TM_HANDLE = []
+
+
+def memory_path():
+    """مسار ملف ذاكرة الترجمة (نفس المكان اللي tm_memory بيفتحه)."""
+    return os.path.join(_vc.APP_DATA, "tm.sqlite")
+
+
+def tm_memory():
+    """Translation Memory على القرص. لو فتحها فشل، الميزة تتعطّل والترجمة تكمل."""
+    if not _TM_HANDLE:
+        try:
+            _TM_HANDLE.append(_tm.open_memory(memory_path()))
+        except Exception:
+            log_exception("translation memory could not open")
+            _TM_HANDLE.append(None)
+    return _TM_HANDLE[0]
+
+
+def tm_stats():
+    memory = tm_memory()
+    return memory.stats() if memory is not None else {"entries": 0}
+
+
+def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glossary=None,
+                   corrections=None):
+    """نفس خطوات تاب الترجمة في Tk: قراءة، ترجمة، إعادة تقطيع، كتابة. بيرجّع (المسار، عدد السطور).
+
+    لو المحرك "auto" بيجرّب المحركات بالترتيب، وبيبلّغ اللي نجح عن طريق on_engine.
+    """
     rows = _subtitles.read_subs(path)
     if not rows:
         raise RuntimeError(_i18n.t("No subtitle lines in this file."))
-    result = _translate.translate_rows(_vc.MODELS_DIR, src, dst, rows, engine=engine,
-                                       progress=progress, cancel=cancel, log=_vc.log)
+    rows, _mapping, stats = _subtitles.clean_rows(rows)
+    if stats["dropped_repeat"] or stats["dropped_empty"] or stats["fixed_brackets"]:
+        _vc.log("Cleaned before translating: kept %d, dropped %d repeated description(s), "
+                "%d empty, fixed %d bracket(s)" % (stats["kept"], stats["dropped_repeat"],
+                                                   stats["dropped_empty"], stats["fixed_brackets"]))
+    if not rows:
+        raise RuntimeError(_i18n.t("No subtitle lines in this file."))
+    # الأسماء بتحول لرموز قبل الترجمة، وبترجع بعدها — وبنتحقق إن كل رمز رجع
+    protected = {}
+    if glossary:
+        guarded = []
+        for start, end, text in rows:
+            value, mapping = _translate.protect_names(text, glossary)
+            if mapping:
+                protected[len(guarded)] = mapping
+            guarded.append([start, end, value])
+        rows = guarded
+    auto = str(engine or "").lower() in ("auto", "")
+    memory = tm_memory()
+    hits = {}
+    if memory is not None and not auto:
+        # المحرك الصريح بس هو اللي بنقرا منه الذاكرة: الخلط بين محركين في ملف واحد
+        # بيطلّع ترجمة بأساليب مختلفة في نفس الملف.
+        pending = []
+        for index, row in enumerate(rows):
+            known = memory.get(row[2], engine)
+            if known:
+                hits[index] = known
+            else:
+                pending.append(index)
+        if hits:
+            _vc.log("Translation memory: %d of %d line(s) came from earlier runs" % (len(hits), len(rows)))
+        rows_for_engine = [rows[index] for index in pending]
+    else:
+        pending = list(range(len(rows)))
+        rows_for_engine = rows
+
+    if not rows_for_engine:
+        result = []
+        used = engine
+    elif auto:
+        result, used, failures = _translate.translate_rows_with_fallback(
+            _vc.MODELS_DIR, src, dst, rows_for_engine, engine="auto",
+            progress=progress, cancel=cancel, log=_vc.log)
+        _vc.log("Translation used %s%s" % (
+            used, ("; skipped: " + ", ".join("%s (%s)" % pair for pair in failures)) if failures else ""))
+        if on_engine:
+            try:
+                on_engine(used)
+            except Exception:
+                log_exception("on_engine failed")
+    else:
+        result = _translate.translate_rows(_vc.MODELS_DIR, src, dst, rows_for_engine, engine=engine,
+                                           progress=progress, cancel=cancel, log=_vc.log)
+        used = engine
+
+    engine_result = result
+    if hits:
+        result = _tm.merge_rows(rows, pending, engine_result, hits)
+
+    if memory is not None and engine_result:
+        try:
+            stored = 0
+            for index, translated in zip(pending, engine_result):
+                if index < len(rows) and memory.put(rows[index][2], translated[2], used):
+                    stored += 1
+            if stored:
+                _vc.log("Translation memory: stored %d new line(s)" % stored)
+        except Exception:
+            log_exception("translation memory store failed")
+
+    if protected:
+        missing = 0
+        for index, mapping in protected.items():
+            if index < len(result):
+                value, lost = _translate.restore_names(result[index][2], mapping)
+                result[index][2] = value
+                missing += lost
+        if missing:
+            _vc.log("Glossary: %d placeholder(s) did not come back from the engine" % missing)
+    if corrections:
+        applied = 0
+        for row in result:
+            row[2], count = _translate.apply_corrections(row[2], corrections)
+            applied += count
+        if applied:
+            _vc.log("Corrections: %d replacement(s) after translating" % applied)
     family = _subtitles.family_for(dst)
     result = _subtitles.reflow(_subtitles.fix_timings(result), family)
     name = os.path.splitext(os.path.basename(path))[0]

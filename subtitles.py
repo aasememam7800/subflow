@@ -325,6 +325,66 @@ def fix_timings(rows):
     return fixed
 
 
+# ---------- تنضيف قبل الترجمة ----------
+
+_BRACKET_ONLY = None
+
+
+def is_sound_description(text):
+    """سطر كله وصف صوتي بين أقواس: [موسيقى] أو (تصفيق) أو ♪ ... ♪."""
+    global _BRACKET_ONLY
+    import re
+    if _BRACKET_ONLY is None:
+        _BRACKET_ONLY = re.compile(r"^\s*([\[\(\{][^\]\}\)]*[\]\)\}]|♪.*♪)\s*$")
+    return bool(_BRACKET_ONLY.match(str(text or "")))
+
+
+def fix_brackets(text):
+    """بيقفل قوس مفتوح في آخر السطر أو بادي بقوس مقفول — نتيجة تقطيع التايم كودات."""
+    value = str(text or "").strip()
+    for opener, closer in (("[", "]"), ("(", ")"), ("{", "}")):
+        if value.count(opener) > value.count(closer) and not value.endswith(closer):
+            value = value + closer
+        if value.count(closer) > value.count(opener) and value.startswith(closer):
+            value = opener + value
+    return value
+
+
+def clean_rows(rows):
+    """بينضّف سطور الترجمة قبل الترجمة، وبيرجّع (السطور, خريطة الفهارس, إحصائية).
+
+    خريطة الفهارس هي اللي بتمنع أخطر عطل: أي سطر بيتشال لازم يفضل معروف
+    مكانه الأصلي، وإلا التوقيت بيتزحزح والترجمة ترجع على كروت غلط.
+    """
+    cleaned = []
+    mapping = []
+    seen_descriptions = set()
+    dropped_repeat = 0
+    dropped_empty = 0
+    fixed = 0
+    for index, row in enumerate(rows):
+        start, end, text = row[0], row[1], str(row[2] or "")
+        value = " ".join(text.split())
+        if not value:
+            dropped_empty += 1
+            continue
+        repaired = fix_brackets(value)
+        if repaired != value:
+            fixed += 1
+            value = repaired
+        if is_sound_description(value):
+            key = value.lower()
+            if key in seen_descriptions:
+                dropped_repeat += 1
+                continue
+            seen_descriptions.add(key)
+        cleaned.append([start, end, value])
+        mapping.append(index)
+    stats = {"kept": len(cleaned), "dropped_repeat": dropped_repeat,
+             "dropped_empty": dropped_empty, "fixed_brackets": fixed}
+    return cleaned, mapping, stats
+
+
 def issues(rows, family):
     """قايمة مشاكل: سطر طويل، سرعة قراءة عالية، كارت قصير جدًا، تعارض توقيتات."""
     info = limits_for(family)
@@ -342,6 +402,9 @@ def issues(rows, family):
         if duration < info["min_seconds"]:
             found.append({"index": index, "kind": "too_short",
                           "value": round(duration, 2), "limit": info["min_seconds"]})
+        if float(end) <= float(start):
+            # مدة سالبة أو صفر: كانت بتختفي جوه max(0.01) وتبان كأنها «قصيرة» بس
+            found.append({"index": index, "kind": "backwards", "value": round(float(end) - float(start), 2), "limit": 0})
         if float(start) < previous_end - 0.001:
             found.append({"index": index, "kind": "overlap", "value": 0, "limit": 0})
         previous_end = float(end)

@@ -718,6 +718,7 @@ class LogPage(QtWidgets.QWidget):
 class SettingsPage(QtWidgets.QWidget):
     darkChanged = QtCore.Signal(bool)
     languageChanged = QtCore.Signal(str)
+    fontScaleChanged = QtCore.Signal(int)
     keysChanged = QtCore.Signal()
 
     def __init__(self, engine, settings):
@@ -749,6 +750,21 @@ class SettingsPage(QtWidgets.QWidget):
         row.addWidget(self.lang_label)
         row.addWidget(self.lang_box, 1)
         ll.addLayout(row)
+        frow = QtWidgets.QHBoxLayout()
+        self.font_label = label()
+        self.font_box = QtWidgets.QComboBox()
+        for value in (90, 100, 110, 125, 140):
+            self.font_box.addItem("%d%%" % value, value)
+        try:
+            current = int(settings.get("font_scale", 100))
+        except (TypeError, ValueError):
+            current = 100
+        index = self.font_box.findData(current)
+        self.font_box.setCurrentIndex(index if index >= 0 else 1)
+        self.font_box.currentIndexChanged.connect(self._save_font_scale)
+        frow.addWidget(self.font_label)
+        frow.addWidget(self.font_box, 1)
+        ll.addLayout(frow)
         layout.addWidget(self.look_card)
 
         self.keys_card, kl = card()
@@ -769,6 +785,45 @@ class SettingsPage(QtWidgets.QWidget):
         kl.addWidget(self.gcloud_edit)
         layout.addWidget(self.keys_card)
 
+        self.glossary_card, gl = card()
+        self.glossary_title = label("", "H2")
+        self.glossary_hint = label("", "Muted", wrap=True)
+        self.glossary_edit = QtWidgets.QPlainTextEdit()
+        self.glossary_edit.setPlainText(str(settings.get("glossary_text") or ""))
+        self.glossary_edit.setMinimumHeight(110)
+        self.glossary_edit.setLayoutDirection(QtCore.Qt.LeftToRight)
+        # حفظ بعد توقف الكتابة: focusOutEvent مضمونش إنه بيتنفّذ من بايثون في PySide6
+        self._glossary_timer = QtCore.QTimer(self)
+        self._glossary_timer.setSingleShot(True)
+        self._glossary_timer.setInterval(700)
+        self._glossary_timer.timeout.connect(self._save_glossary)
+        self.glossary_edit.textChanged.connect(lambda: self._glossary_timer.start())
+        gl.addWidget(self.glossary_title)
+        gl.addWidget(self.glossary_hint)
+        gl.addWidget(self.glossary_edit)
+        self.corrections_title = label("", "H2")
+        self.corrections_hint = label("", "Muted", wrap=True)
+        self.corrections_edit = QtWidgets.QPlainTextEdit()
+        self.corrections_edit.setPlainText(str(settings.get("corrections_text") or ""))
+        self.corrections_edit.setMinimumHeight(90)
+        self.corrections_edit.setLayoutDirection(QtCore.Qt.LeftToRight)
+        self._corrections_timer = QtCore.QTimer(self)
+        self._corrections_timer.setSingleShot(True)
+        self._corrections_timer.setInterval(700)
+        self._corrections_timer.timeout.connect(self._save_corrections)
+        self.corrections_edit.textChanged.connect(lambda: self._corrections_timer.start())
+        gl.addWidget(self.corrections_title)
+        gl.addWidget(self.corrections_hint)
+        gl.addWidget(self.corrections_edit)
+        tm_row = QtWidgets.QHBoxLayout()
+        self.tm_label = label("", "Muted")
+        self.tm_clear_btn = button("")
+        self.tm_clear_btn.clicked.connect(self._clear_memory)
+        tm_row.addWidget(self.tm_label, 1)
+        tm_row.addWidget(self.tm_clear_btn)
+        gl.addLayout(tm_row)
+        layout.addWidget(self.glossary_card)
+
         self.about_card, al = card()
         self.about_title = label("", "H2")
         self.about_text = label("", "Muted", wrap=True)
@@ -782,20 +837,81 @@ class SettingsPage(QtWidgets.QWidget):
         outer.addWidget(_scroll(inner))
         self.retranslate()
 
+    def _save_corrections(self):
+        text = self.corrections_edit.toPlainText()
+        if text == str(self.settings.get("corrections_text") or ""):
+            return
+        self.settings["corrections_text"] = text
+        self.engine.save_settings(self.settings)
+
+    def _clear_memory(self):
+        answer = QtWidgets.QMessageBox.question(
+            self, tr("tm_clear"), tr("tm_clear_confirm"))
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        try:
+            import tm
+            memory = tm.open_memory(self.engine.memory_path())
+            memory.conn.execute("DELETE FROM tm")
+            memory.conn.commit()
+            memory.close()
+        except Exception as error:
+            self.tm_label.setText(tr("tm_clear_failed") % str(error)[:120])
+            return
+        self._refresh_memory_label()
+
+    def _refresh_memory_label(self):
+        try:
+            count = int(self.engine.tm_stats().get("entries", 0))
+        except Exception:
+            count = 0
+        self.tm_label.setText(tr("tm_entries") % count)
+
+    def _save_glossary(self):
+        text = self.glossary_edit.toPlainText()
+        if text == str(self.settings.get("glossary_text") or ""):
+            return
+        self.settings["glossary_text"] = text
+        self.engine.save_settings(self.settings)
+
+    def _save_font_scale(self, _index):
+        value = int(self.font_box.currentData() or 100)
+        if int(self.settings.get("font_scale", 100) or 100) == value:
+            return
+        self.settings["font_scale"] = value
+        self.engine.save_settings(self.settings)
+        self.fontScaleChanged.emit(value)
+
     def _save_keys(self):
         new = {"deepl_key": self.deepl_edit.text().strip(),
                "google_cloud_key": self.gcloud_edit.text().strip()}
-        if any(str(self.settings.get(k) or "") != v for k, v in new.items()):
-            self.settings.update(new)
-            self.engine.configure_keys(self.settings)
-            self.engine.save_settings(self.settings)
-            self.keysChanged.emit()
+        if not any(str(self.settings.get(k) or "") != v for k, v in new.items()):
+            return
+        plain = False
+        for field, value in new.items():
+            # المفتاح بيتحفظ في Windows Credential Manager، وملف الإعدادات بيفضل من غيره
+            if self.engine.save_key(field, value):
+                self.settings[field] = ""
+            else:
+                self.settings[field] = value
+                plain = True
+        self.engine.configure_keys(new)
+        self.engine.save_settings(self.settings)
+        self.keys_note.setText(tr("keys_plain_note") if plain else tr("keys_note"))
+        self.keysChanged.emit()
 
     def retranslate(self):
         self.title.setText(tr("nav_settings"))
         self.look_title.setText(tr("appearance"))
         self.dark_cb.setText(tr("dark_mode"))
         self.lang_label.setText(tr("ui_language"))
+        self.font_label.setText(tr("font_size"))
+        self.glossary_title.setText(tr("glossary"))
+        self.glossary_hint.setText(tr("glossary_hint"))
+        self.corrections_title.setText(tr("corrections"))
+        self.corrections_hint.setText(tr("corrections_hint"))
+        self.tm_clear_btn.setText(tr("tm_clear"))
+        self._refresh_memory_label()
         self.keys_title.setText(tr("keys"))
         self.keys_note.setText(tr("keys_note"))
         self.deepl_label.setText(tr("key_deepl"))
