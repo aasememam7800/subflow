@@ -81,6 +81,21 @@ class TestTiming(unittest.TestCase):
         self.assertGreaterEqual(fixed[0][1] - fixed[0][0], 0.79)
         self.assertIn("short", report[0]["problems"])
 
+    def test_a_split_card_never_ends_after_its_own_span(self):
+        """الكارت اللي بيتقسّم ما بيتمدّدش: التمديد كان بيخلي آخر جزء يتقصّ ويخفي كلام."""
+        rows = [[0.0, 2.4, "هذا كلام طويل جدا في كارت واحد، ويحتاج يتقسم على أكتر من كارت عشان القراءة"],
+                [2.5, 5.0, "كلام تاني"]]
+        fixed, _report = qc.fix(rows, "arabic")
+        last = max(end for start, end, text in fixed if end <= 2.4 + 0.001)
+        self.assertLessEqual(last, 2.4 + 0.001)
+
+    def test_no_degenerate_cards(self):
+        rows = [[0.0, 0.6, "كلمة كلمة كلمة كلمة كلمة كلمة كلمة كلمة كلمة"],
+                [0.7, 0.8, "أهلا"]]
+        fixed, _report = qc.fix(rows, "arabic")
+        for start, end, _text in fixed:
+            self.assertGreater(end - start, 0.05)
+
     def test_report_matches_the_final_timings(self):
         rows = [[0.0, 0.2, "أهلا"], [0.5, 3.0, "كلام بعديه"]]
         fixed, report = qc.fix(rows, "arabic")

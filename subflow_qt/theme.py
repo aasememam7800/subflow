@@ -149,7 +149,8 @@ def scale_css(text, font_scale=100):
         # «Could not parse application stylesheet» والتطبيق كله بيبقى من غير ستايل
         return "%s: %s;" % (prop, " ".join(parts))
 
-    text = re.sub(r"(padding|margin):\s*([^;]+);", shorthand, text)
+    # (?<![\w-]) زي الـregex التاني: عشان ما نصطادش scroll-padding ولا -qt-padding
+    text = re.sub(r"(?<![\w-])(padding|margin):\s*([^;]+);", shorthand, text)
     return _SIZE_RE.sub(one, text)
 
 

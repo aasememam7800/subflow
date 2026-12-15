@@ -127,7 +127,9 @@ class TranscribeWorker(QtCore.QObject):
                         if info["auto"]:
                             srt = info["auto"].get("srt") or srt
                     self.file_done.emit(video, srt, txt, int(rows), info)
-        except Exception:
+        except BaseException:
+            # BaseException مش Exception: SystemExit أو أي حاجة تانية كانت بتطلع
+            # من الخيط وتسيب Qt بيمسح QThread وهو شغال (abort للتطبيق كله)
             engine.log_exception("Worker crashed")
             failures += 1
         finally:

@@ -141,11 +141,40 @@ def _split_more(pieces, count, limit):
     return final
 
 
+def _merge_to(pieces, count):
+    """بيدمج الأجزاء المتجاورة لحد ما يوصل للعدد المطلوب (وقت مش كفاية للتقسيم)."""
+    pieces = list(pieces)
+    count = max(1, int(count))
+    while len(pieces) > count and len(pieces) > 1:
+        # بنلمّ أقصر جزء في اللي جنبه
+        shortest = min(range(len(pieces)), key=lambda i: subtitles.text_length(pieces[i]))
+        if shortest == 0:
+            neighbour = 1
+        elif shortest == len(pieces) - 1:
+            neighbour = shortest - 1
+        else:
+            neighbour = shortest - 1 if (subtitles.text_length(pieces[shortest - 1])
+                                          <= subtitles.text_length(pieces[shortest + 1])) else shortest + 1
+        first, second = sorted((shortest, neighbour))
+        joined = (pieces[first] + " " + pieces[second]).strip()
+        pieces[first:second + 1] = [joined]
+    return pieces
+
+
 def _allocate(start, end, pieces, info):
-    """بيوزّع الوقت على الأجزاء بنسبة الحروف، مع حد أدنى لكل كارت."""
+    """بيوزّع الوقت على الأجزاء بنسبة الحروف، مع حد أدنى لكل كارت.
+
+    الوقت **ما بيتمدّدش** بره نهاية الكارت الأصلي: التمديد كان بيخلي آخر جزء
+    يخلص بعد بداية الكارت اللي بعده، وfix_timings يقصّره، فالكلام يختفي قبل ما
+    يتقال. لو الوقت مش كفاية للحد الأدنى، بنوزّع اللي موجود بالتساوي.
+    """
     count = max(1, len(pieces))
     minimum = info["min_seconds"]
-    duration = max(float(end) - float(start), minimum * count)
+    available = max(MIN_CARD, float(end) - float(start))
+    # كارت واحد قصير: ينفع نمدّ وقته في الفراغ اللي بعده (de facto minimum duration).
+    # لكن كارت اتقسّم: التمديد بيخلي آخر جزء يخلص بعد بداية اللي بعده، فيتقصّ
+    # ويفضل جزء من الكلام مخفي — فبنقف عند الوقت الأصلي.
+    duration = max(available, minimum) if count == 1 else available
     lengths = [max(1, subtitles.text_length(piece)) for piece in pieces]
     total = float(sum(lengths)) or 1.0
     spans = [duration * length / total for length in lengths]
@@ -158,7 +187,12 @@ def _allocate(start, end, pieces, info):
             spans[i] = max(minimum, free * lengths[i] / other_total)
         for i in short:
             spans[i] = minimum
-    spans = [max(minimum, min(info["max_seconds"], span)) for span in spans]
+    spans = [max(MIN_CARD, min(info["max_seconds"], span)) for span in spans]
+    total = sum(spans)
+    if total > duration:
+        # مفيش وقت يكفي الحد الأدنى: بنوزّع الوقت الحقيقي بالتساوي بدل ما نمدّد
+        share = duration / float(count)
+        spans = [max(MIN_CARD, min(info["max_seconds"], share)) for _ in spans]
     out = []
     cursor = float(start)
     for span in spans:
@@ -187,8 +221,13 @@ def _plan(start, end, text, info):
 
     pieces = _split_text(value, limit)
     want = int(math.ceil(duration / info["max_seconds"])) if duration > info["max_seconds"] else 1
+    # أكتر من كده مفيش وقت يدّي كل جزء الحد الأدنى، فالتقسيم بيبقى ضرر مش فايدة
+    room = max(1, int(duration / info["min_seconds"])) if duration >= info["min_seconds"] else 1
+    want = max(1, min(want, room))
     if want > len(pieces):
         pieces = _split_more(pieces, want, limit)
+    if len(pieces) > room:
+        pieces = _merge_to(pieces, room)
     if length / max(duration, 0.01) > info["cps"] and duration >= info["min_seconds"] * 2:
         # سريع: التقسيم بيساعد بس لو فيه وقت كفاية لكل جزء
         pieces = _split_more(pieces, len(pieces) + 1, limit)
