@@ -34,18 +34,33 @@ class TestScaleCss(unittest.TestCase):
         self.assertIn("margin: 6px 12px;", out)
         self.assertIn("color: #fff;", out)
 
-    def test_every_declaration_ends_with_a_semicolon(self):
+    def test_every_declaration_has_exactly_one_property_and_a_value(self):
         css = theme.stylesheet(False, 140)
         for body in re.findall(r"\{([^}]*)\}", css):
             for declaration in [part for part in body.split(";") if part.strip()]:
                 # آخر جزء قبل القوس لازم يكون مكتمل (مفيش خاصية ملزوقة في اللي قبلها)
-                # القولونات اللي جوه url("C:/...") أو جوه علامات تنصيص مش فاصلة بين
-                # خاصيتين، فبنشيلها قبل العدّ. غير كده الاختبار بيفشل على ويندوز بس
-                # لأن مسار أيقونة السهم فيه حرف قرص (C:).
-                probe = re.sub(r'url\([^)]*\)', 'url()', declaration)
-                probe = re.sub(r'"[^"]*"', '""', probe)
-                self.assertEqual(probe.count(":"), 1,
+                self.assertEqual(self._colons(declaration), 1,
                                  "declaration looks merged: " + declaration.strip()[:80])
+
+    @staticmethod
+    def _colons(declaration):
+        """عدد القولونات في الإعلان بعد شيل url(...) والنصوص بين علامات تنصيص.
+
+        على ويندوز المسار فيه حرف قرص: image: url("C:/Users/.../chevron.svg")
+        فيه قولونين، والعدّ الساذج كان بيفشل على ويندوز بس.
+        """
+        text = re.sub(r"url\([^)]*\)", "url()", declaration)
+        text = re.sub(r'"[^"]*"', '""', text)
+        text = re.sub(r"'[^']*'", "''", text)
+        return text.count(":")
+
+    def test_a_windows_path_does_not_break_the_check(self):
+        """نفس اللي وقع على الـCI: حرف القرص في مسار الصورة."""
+        declaration = 'image: url("C:/Users/aasem/AppData/Local/Temp/subflow_qt_assets/chevron_light.svg")'
+        self.assertEqual(self._colons(declaration), 1)
+        merged = 'padding: 10px 14px text-align: start'
+        self.assertEqual(self._colons(merged), 2)
+        self.assertEqual(self._colons('font-family: Consolas, "DejaVu Sans Mono", monospace'), 1)
 
     def test_padding_between_px_and_the_next_property_is_not_merged(self):
         css = theme.stylesheet(True, 110)
