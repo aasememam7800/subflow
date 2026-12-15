@@ -244,21 +244,38 @@ def rule_no_tk_in_workers():
         ok("8 no widget reads in worker")
 
 
-# المجلدات اللي ليها حق تكون في الشجرة. أي حاجة تانية (مجلد مؤقت، مسار ويندوز
-# اتكتب غلط، بقايا تشغيل) بتمنع الإصدار: الحاجة دي وصلت فعلاً لحزمة اتسلّمت.
+# المجلدات المتوقعة في الشجرة (للتوثيق وللاختبار). القاعدة نفسها **مش** بتقفل
+# على مجلد جديد: الريبو فيه .github/workflows وأي مجلد مشروع جديد مسموح.
+# اللي بيمنع الإصدار هو أثر تشغيل: مسار ويندوز اتكتب غلط (C:)، أو مجلد من
+# مجلدات النظام اتعمل بالغلط، أو ملف اسمه فيه ":" أو "~$".
 ALLOWED_DIRS = {"subflow_qt", "tests", "screenshots", "build", "dist", "assets",
-                "__pycache__", ".git", ".venv", ".venv-build", ".pytest_cache"}
+                "docs", "tools", "scripts", "vendor", "node_modules",
+                "__pycache__", ".git", ".github", ".venv", ".venv-build", ".pytest_cache"}
+
+# أسماء مجلدات النظام: ظهورها في الشجرة يعني مسار ويندوز اتكتب على لينكس
+SUSPICIOUS_NAMES = {"users", "appdata", "temp", "tmp", "windows", "program files",
+                    "programdata", "system32"}
+
+
+def stray_names(entries):
+    """أسماء أثر التشغيل من قايمة (الاسم، هل هو مجلد؟). دالة نقية عشان تتختبر."""
+    strays = []
+    for name, is_dir in entries:
+        lowered = str(name).strip().lower()
+        if not lowered:
+            continue
+        if ":" in name or "\\" in name or name.startswith("~$"):
+            strays.append(name + ("/" if is_dir else ""))
+        elif is_dir and lowered in SUSPICIOUS_NAMES:
+            strays.append(name + "/")
+    return strays
 
 
 def rule_no_stray_files():
-    strays = []
+    entries = []
     for name in sorted(os.listdir(HERE)):
-        path = os.path.join(HERE, name)
-        if os.path.isdir(path):
-            if name not in ALLOWED_DIRS:
-                strays.append(name + "/")
-        elif ":" in name or name.startswith("~$"):
-            strays.append(name)
+        entries.append((name, os.path.isdir(os.path.join(HERE, name))))
+    strays = stray_names(entries)
     if strays:
         bad("12 no stray files", "outside the tree: " + ", ".join(strays))
     else:

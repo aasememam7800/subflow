@@ -87,6 +87,23 @@ class TestPackagingFixes(unittest.TestCase):
         self.assertIn("def rule_no_stray_files(", source)
         self.assertIn("rule_no_stray_files()", source.split("def main()")[1])
 
+    def test_a_github_folder_is_not_a_stray_file(self):
+        """الريبو فيه .github/workflows: القاعدة ما ينفعش تعتبره أثر تشغيل."""
+        import check_release
+        entries = [(".github", True), (".git", True), ("tests", True), ("docs", True),
+                   ("build", True), ("dist", True), ("qc.py", False)]
+        self.assertEqual(check_release.stray_names(entries), [])
+        self.assertIn(".github", check_release.ALLOWED_DIRS)
+
+    def test_a_leaked_windows_path_is_still_caught(self):
+        """اللي القاعدة اتعملت عشانه أصلاً: مجلد C: اللي دخل حزمة."""
+        import check_release
+        self.assertEqual(check_release.stray_names([("C:", True), ("tests", True)]), ["C:/"])
+        self.assertEqual(check_release.stray_names([("Users", True)]), ["Users/"])
+        self.assertEqual(check_release.stray_names([("AppData", True)]), ["AppData/"])
+        self.assertEqual(check_release.stray_names([("x:y.txt", False)]), ["x:y.txt"])
+        self.assertEqual(check_release.stray_names([("~$lock.docx", False)]), ["~$lock.docx"])
+
 
 class TestTestDoubleFixes(unittest.TestCase):
     """الـFakeEngine لازم يطابق توقيع المحرك، وإلا النداء بيفشل جوه الخيط."""
