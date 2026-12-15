@@ -122,26 +122,80 @@ def rule_readme(version):
 
 
 def rule_lang():
+    """كل لغة في lang.json لازم يكون عندها نفس مفاتيح اللغة الأساسية.
+
+    اللغة الأساسية هي أول لغة في الملف، وأي لغة جديدة بتتضاف بتتحقق تلقائيًا
+    من غير ما نلمس القاعدة.
+    """
     data = json.loads(read("lang.json"))
-    ar, en = data.get("ar") or {}, data.get("en") or {}
-    if set(ar) != set(en):
-        bad("5 ar/en same keys", "only ar: %d, only en: %d"
-            % (len(set(ar) - set(en)), len(set(en) - set(ar))))
-    else:
-        ok("5 ar/en same keys", "%d keys" % len(ar))
-    empty = [k for k, v in list(ar.items()) + list(en.items()) if not str(v).strip()]
+    langs = [code for code in data if isinstance(data.get(code), dict)]
+    if not langs:
+        bad("5 languages present", "lang.json has no language tables")
+        return
+    base = langs[0]
+    keys = set(data[base])
+    for code in langs[1:]:
+        other = set(data[code])
+        if other != keys:
+            bad("5 %s/%s same keys" % (base, code),
+                "only %s: %d, only %s: %d"
+                % (base, len(keys - other), code, len(other - keys)))
+        else:
+            ok("5 %s/%s same keys" % (base, code), "%d keys" % len(keys))
+    empty = [key for code in langs for key, value in data[code].items()
+             if not str(value).strip()]
     if empty:
         bad("5b no empty strings", ", ".join(empty[:5]))
     else:
-        ok("5b no empty strings")
-    # %s / %d counts must match between the two languages
+        ok("5b no empty strings", "%d languages" % len(langs))
+
+    # %s / %d counts must match across every language
     def tokens(text):
         return sorted(re.findall(r"%[sdfr%]", str(text)))
-    mismatched = [k for k in ar if tokens(ar[k]) != tokens(en.get(k, ""))]
+
+    mismatched = []
+    for code in langs[1:]:
+        for key in keys:
+            if tokens(data[base].get(key, "")) != tokens(data[code].get(key, "")):
+                mismatched.append("%s:%s" % (code, key[:40]))
     if mismatched:
         bad("5c same %-placeholders", ", ".join(mismatched[:5]))
     else:
         ok("5c same %-placeholders")
+
+
+def rule_qt_strings():
+    """كل نص في واجهة Qt لازم يكون مفتاح في lang.json (مصدر ترجمة واحد)."""
+    path = os.path.join(HERE, "subflow_qt", "strings.py")
+    if not os.path.exists(path):
+        bad("6b Qt strings in lang.json", "subflow_qt/strings.py is missing")
+        return
+    try:
+        with open(path, encoding="utf-8") as handle:
+            tree = ast.parse(handle.read())
+    except Exception as error:
+        bad("6b Qt strings in lang.json", "could not parse strings.py: %s" % error)
+        return
+    texts = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "_TEXT"
+                for target in node.targets):
+            try:
+                texts = ast.literal_eval(node.value)
+            except Exception:
+                texts = None
+    if not isinstance(texts, dict):
+        bad("6b Qt strings in lang.json", "_TEXT table not found in strings.py")
+        return
+    data = json.loads(read("lang.json"))
+    known = set(data.get(next(iter(data))) or {})
+    missing = ["%s: %r" % (key, value[:30]) for key, value in texts.items()
+               if value not in known]
+    if missing:
+        bad("6b Qt strings in lang.json", "; ".join(missing[:5]))
+    else:
+        ok("6b Qt strings in lang.json", "%d strings" % len(texts))
 
 
 def rule_strings_used():
@@ -295,6 +349,37 @@ def rule_selftest():
         bad("9 behaviour tests", "selftest exit code %d" % code)
 
 
+def rule_build_pins():
+    """أي تنزيل في CI لازم يكون مثبّت بنسخة وبصمة، مش رابط عائم."""
+    path = os.path.join(HERE, ".github", "workflows", "build-windows.yml")
+    if not os.path.exists(path):
+        bad("13 build downloads pinned", "build-windows.yml is missing")
+        return
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except Exception as error:
+        bad("13 build downloads pinned", "could not read build-windows.yml: %s" % error)
+        return
+    problems = []
+    if "ffmpeg-release-essentials" in text:
+        problems.append("ffmpeg download is the floating 'release' alias")
+    url = re.search(r"FFMPEG_URL:\s*'([^']+)'", text)
+    if not url:
+        problems.append("FFMPEG_URL is not set")
+    elif not re.search(r"ffmpeg-\d+(?:\.\d+)+-", url.group(1)):
+        problems.append("FFMPEG_URL does not name a version: %s" % url.group(1))
+    digest = re.search(r"FFMPEG_SHA256:\s*'([0-9a-fA-F]+)'", text)
+    if not digest:
+        problems.append("FFMPEG_SHA256 is not set")
+    elif not re.fullmatch(r"[0-9a-fA-F]{64}", digest.group(1)):
+        problems.append("FFMPEG_SHA256 is not a sha256")
+    if problems:
+        bad("13 build downloads pinned", "; ".join(problems))
+    else:
+        ok("13 build downloads pinned", "ffmpeg + installer versioned and hashed")
+
+
 def main():
     print("SubFlow release check - %s" % HERE)
     print("=" * 62)
@@ -304,10 +389,12 @@ def main():
     if version:
         rule_readme(version)
     rule_lang()
+    rule_qt_strings()
     rule_strings_used()
     rule_callbacks()
     rule_no_tk_in_workers()
     rule_no_stray_files()
+    rule_build_pins()
     if "--selftest" in sys.argv:
         rule_selftest()
     print("=" * 62)

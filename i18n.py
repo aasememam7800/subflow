@@ -29,13 +29,45 @@ if not os.path.exists(LANG_PATH):
             if os.path.exists(_candidate):
                 LANG_PATH = _candidate
                 break
-LANGS = ("ar", "en")
-# نص زرار تبديل اللغة: بيعرض اسم اللغة التانية بلغتها
-LANG_BUTTON = {"ar": "English", "en": "العربية"}
+# جدول اللغات: مصدر واحد للحقيقة. إضافة لغة = سطر هنا + نصوصها في lang.json.
+# label هو اللي بيتعرض في القايمة بلغتها، rtl بتقرر اتجاه التخطيط وعلامات النص.
+LANGUAGE_TABLE = (
+    {"code": "ar", "label": "العربية", "english": "Arabic", "rtl": True},
+    {"code": "en", "label": "English", "english": "English", "rtl": False},
+)
+LANGS = tuple(item["code"] for item in LANGUAGE_TABLE)
+RTL_LANGS = tuple(item["code"] for item in LANGUAGE_TABLE if item["rtl"])
+
+
+def language_label(code):
+    """اسم اللغة بلغتها، للقوايم."""
+    for item in LANGUAGE_TABLE:
+        if item["code"] == code:
+            return item["label"]
+    return str(code or "")
+
+
+def language_choices():
+    """(الاسم، الكود) لكل لغة في الجدول، جاهزة لأي قايمة اختيار."""
+    return [(item["label"], item["code"]) for item in LANGUAGE_TABLE]
+
+
+def normalize_language(code):
+    """يحوّل أي قيمة قديمة أو غريبة لكود لغة معروف.
+
+    بيقبل الكود (ar) أو الاسم الإنجليزي (Arabic)، وأي حاجة تانية بترجع لأول
+    لغة في الجدول زي السلوك القديم.
+    """
+    value = str(code or "").strip().lower()
+    for item in LANGUAGE_TABLE:
+        if value == item["code"] or value == item["english"].lower():
+            return item["code"]
+    return LANGUAGE_TABLE[0]["code"]
 
 _current = "ar"
 _previous = "ar"
 _strings = {}
+_raw = {}
 _reverse = {}
 _missing = []
 
@@ -54,7 +86,7 @@ def migrate_label(value, default):
 
 def load(path=None):
     """يقرا ملف الترجمة. لو مش موجود، البرنامج يشتغل بالإنجليزي من غير ما يقع."""
-    global _strings, _reverse
+    global _strings, _raw, _reverse
     path = path or LANG_PATH
     data = {}
     try:
@@ -65,6 +97,7 @@ def load(path=None):
     if not isinstance(data, dict):
         data = {}
     _strings = {}
+    _raw = {}
     _reverse = {}
     for lang in LANGS:
         table = data.get(lang) or {}
@@ -73,7 +106,10 @@ def load(path=None):
             for key, value in table.items():
                 if isinstance(key, str) and isinstance(value, str) and value.strip():
                     clean[key] = value
-        if lang == "ar":
+        # النص الخام بيتحفظ قبل أي معالجة: واجهة Qt بتشكّل العربي بنفسها
+        # ومش محتاجة علامات الاتجاه اللي Tk محتاجها.
+        _raw[lang] = dict(clean)
+        if lang in RTL_LANGS:
             # كل نص عربي بيتثبّت اتجاهه مرة واحدة وقت التحميل، فاللي بيتعرض
             # واللي بيتقارن في البحث العكسي بيمشوا على نفس النص بالظبط.
             clean = dict((key, bidi(value)) for key, value in clean.items())
@@ -114,6 +150,20 @@ def t(text):
     return text
 
 
+def t_raw(text):
+    """زي t() بالظبط، بس من غير علامات الاتجاه اللي Tk بيضيفها.
+
+    واجهة Qt بتشكّل العربي بنفسها، فبتقرا النص الخام. لو المفتاح مش موجود
+    بترجع لـt() عشان السلوك يفضل واحد.
+    """
+    if not isinstance(text, str):
+        return text
+    value = (_raw.get(_current) or {}).get(text)
+    if value:
+        return value
+    return t(text)
+
+
 def missing():
     return list(_missing)
 
@@ -146,12 +196,12 @@ def previous_language():
 def set_language(lang):
     global _current, _previous
     _previous = _current
-    _current = "en" if str(lang).strip().lower().startswith("en") else "ar"
+    _current = normalize_language(lang)
     return _current
 
 
 def is_rtl():
-    return _current == "ar"
+    return _current in RTL_LANGS
 
 
 def sep():

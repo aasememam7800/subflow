@@ -22,8 +22,9 @@ except Exception:      # بيشتغل من غير واجهة (اختبارات �
 import re
 
 FAMILY_OF_LANG = {
-    "ar": "arabic",
+    "ar": "arabic", "fa": "arabic", "ur": "arabic",
     "en": "latin", "fr": "latin", "de": "latin", "tr": "latin",
+    "es": "latin", "pt": "latin", "ru": "latin", "id": "latin", "it": "latin",
     "ko": "korean",
     "ja": "japanese",
 }

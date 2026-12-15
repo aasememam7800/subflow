@@ -177,14 +177,29 @@ class FrozenCliModes(unittest.TestCase):
 
 
 class GoogleEngineOption(unittest.TestCase):
-    """محرك واحد للنسختين: جوجل خيار متاح (يتشال قبل البيع)، والافتراضي زي ما هو
-    في النسخة المتسطّبة (Google) عشان تطبيق Tk ما يتغيّرش عليه حاجة."""
+    """محرك جوجل غير الرسمي: مقفول افتراضيًا، وبيتفعّل باختيار صريح بس.
 
-    def test_google_listed_and_default_matches_the_shipped_app(self):
+    نص الترجمة بيتبعت لجوجل في الحالة دي، فقرار DECISIONS.md (Argos افتراضي)
+    محتاج اختبار يمسكه لو حد رجّع الافتراضي بالغلط.
+    """
+
+    def test_google_is_off_by_default(self):
         import translate
-        self.assertIn("google", translate.ENGINES)
-        self.assertEqual(translate.DEFAULT_ENGINE, "google")
+        self.assertNotIn("google", translate.ENGINES)
+        self.assertEqual(translate.DEFAULT_ENGINE, "argos")
         self.assertIn("google", translate.ENGINE_LABEL)
+        self.assertFalse(translate.engine_ready("google", "models", "en", "ar"))
+
+    def test_google_comes_back_with_an_explicit_opt_in(self):
+        import translate
+        try:
+            translate.set_unofficial_allowed(True)
+            self.assertIn("google", translate.ENGINES)
+            self.assertTrue(translate.engine_ready("google", "models", "en", "ar"))
+        finally:
+            translate.set_unofficial_allowed(False)
+        self.assertNotIn("google", translate.ENGINES)
+        self.assertFalse(translate.engine_ready("google", "models", "en", "ar"))
 
     def test_google_rows_are_routed_to_google(self):
         import translate
@@ -192,11 +207,60 @@ class GoogleEngineOption(unittest.TestCase):
         original = translate.google_translate
         translate.google_translate = lambda texts, src, dst, **kw: seen.append(list(texts)) or ["x" for _ in texts]
         try:
+            translate.set_unofficial_allowed(True)
             rows = translate.translate_rows("models", "en", "ar", [[0.0, 1.0, "hello"]], engine="google")
         finally:
             translate.google_translate = original
+            translate.set_unofficial_allowed(False)
         self.assertEqual(seen, [["hello"]])
         self.assertEqual(len(rows), 1)
+
+
+class LanguageLayer(unittest.TestCase):
+    """طبقة اللغات: جدول واحد، وأي كود لغة معروف بيتقبل، وكل هدف ترجمة له عائلة."""
+
+    def test_language_table_is_the_only_source(self):
+        import i18n
+        codes = [item["code"] for item in i18n.LANGUAGE_TABLE]
+        self.assertTrue(codes)
+        self.assertEqual(i18n.LANGS, tuple(codes))
+        self.assertEqual([code for _label, code in i18n.language_choices()], codes)
+        self.assertEqual(i18n.normalize_language("English"), "en")
+        self.assertEqual(i18n.normalize_language("xx"), codes[0])
+        self.assertEqual(i18n.language_label(codes[0]), i18n.LANGUAGE_TABLE[0]["label"])
+
+    def test_rtl_follows_the_table(self):
+        import i18n
+        original = i18n.language()
+        try:
+            for item in i18n.LANGUAGE_TABLE:
+                i18n.set_language(item["code"])
+                self.assertEqual(i18n.is_rtl(), bool(item["rtl"]), item["code"])
+        finally:
+            i18n.set_language(original)
+
+    def test_persian_and_urdu_use_the_arabic_subtitle_family(self):
+        import subtitles
+        for code in ("ar", "fa", "ur"):
+            self.assertEqual(subtitles.family_for(code), "arabic", code)
+        for code in ("ru", "es", "pt", "id"):
+            self.assertEqual(subtitles.family_for(code), "latin", code)
+
+    def test_every_translate_target_has_a_subtitle_family(self):
+        # video_clean بيستورد tkinter، فبنقرا القايمة من المصدر بدل الاستيراد.
+        import ast as _ast
+        import subtitles
+        tree = _ast.parse(read("video_clean.py"))
+        codes = []
+        for node in tree.body:
+            if isinstance(node, _ast.Assign) and any(
+                    isinstance(target, _ast.Name) and target.id == "TRANSLATE_LANGS"
+                    for target in node.targets):
+                codes = [code for _label, code in _ast.literal_eval(node.value)]
+        self.assertTrue(codes, "TRANSLATE_LANGS not found")
+        for code in codes:
+            self.assertIn(code, subtitles.FAMILY_OF_LANG,
+                          "%s is a translate target with no subtitle family" % code)
 
 
 if __name__ == "__main__":

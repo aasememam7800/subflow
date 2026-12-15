@@ -214,6 +214,10 @@ class TranslatePage(_ToolPage):
         ol.addLayout(langs)
         ol.addWidget(self.engine_label)
         ol.addWidget(self.engine_box)
+        # اختيار صريح لمحرك جوجل غير الرسمي: نص الترجمة بيتبعت لجوجل، فالافتراضي مقفول.
+        self.unofficial_box = QtWidgets.QCheckBox()
+        self.unofficial_box.toggled.connect(self._on_unofficial)
+        ol.addWidget(self.unofficial_box)
         self.note = label("", "Muted", wrap=True)
         self.download_btn = button("")
         self.download_btn.clicked.connect(self.download_model)
@@ -249,6 +253,19 @@ class TranslatePage(_ToolPage):
         _fill(self.from_box, langs, src)
         _fill(self.to_box, langs, dst)
         _fill(self.engine_box, self.engine.translate_engines(self.settings), eng)
+        self.unofficial_box.blockSignals(True)
+        self.unofficial_box.setChecked(bool(self.settings.get("allow_unofficial_engines")))
+        self.unofficial_box.blockSignals(False)
+
+    def _on_unofficial(self, checked):
+        """اختيار صريح لمحرك جوجل غير الرسمي: بيتحفظ ويحدّث قايمة المحركات."""
+        allowed = bool(checked)
+        self.engine.set_unofficial_allowed(allowed)
+        self.settings["allow_unofficial_engines"] = allowed
+        if not allowed and self.engine_box.currentData() == "google":
+            self.settings["translate_engine"] = self.engine.default_engine()
+        self.engine.save_settings(self.settings)
+        self.refresh_engines()
 
     def refresh_engines(self):
         """بعد تغيير مفاتيح الـAPI في الإعدادات."""
@@ -267,6 +284,7 @@ class TranslatePage(_ToolPage):
         self.from_label.setText(tr("from_lang"))
         self.to_label.setText(tr("to_lang"))
         self.engine_label.setText(tr("engine"))
+        self.unofficial_box.setText(tr("allow_google"))
         self.download_btn.setText(tr("download_model"))
         self.start_btn.setText(tr("translate_start"))
         self.cancel_btn.setText(tr("cancel"))
@@ -315,7 +333,12 @@ class TranslatePage(_ToolPage):
                 except Exception:
                     self.engine.log_exception("translate_missing failed")
                     self.missing = []
-                if self.missing:
+                if not self.engine.translate_offline_available(src, dst):
+                    # الأوفلاين بيغطي زوجات محدودة، فبنقولها بدل ما نقول «جاهز» ونفشل
+                    self.missing = []
+                    self.note.setText(tr("offline_pair_missing"))
+                    self.download_btn.hide()
+                elif self.missing:
                     self.note.setText(tr("model_needed") % int(self.engine.translate_model_mb(self.missing)))
                     self.download_btn.show()
                 else:

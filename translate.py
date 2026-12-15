@@ -240,7 +240,7 @@ def translate_rows(models_dir, src, dst, rows, engine="google",
     elif engine == "google_cloud":
         translated = google_cloud_translate(texts, src, dst, progress=progress,
                                             cancel=cancel, log=log)
-    elif engine == "google" and ALLOW_UNOFFICIAL_ENGINES:
+    elif engine == "google" and unofficial_allowed():
         translated = google_translate(texts, src, dst, progress=progress,
                                       cancel=cancel, log=log)
     else:
@@ -411,7 +411,7 @@ def engine_ready(engine, models_dir, src, dst):
         except Exception:
             return False
     if engine == "google":
-        return bool(ALLOW_UNOFFICIAL_ENGINES)
+        return bool(unofficial_allowed())
     if engine == "mymemory":
         return True
     return False
@@ -432,6 +432,8 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
 
     failures = []
     for candidate in AUTO_ORDER:
+        if candidate not in ENGINES:
+            continue
         if cancel is not None and cancel.is_set():
             raise RuntimeError(t("Translation cancelled"))
         if not engine_ready(candidate, models_dir, src, dst):
@@ -465,11 +467,39 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
 # ---------- محركات الترجمة ----------
 
 # المحركات غير الرسمية (جوجل بنفس طريقة Subtitle Edit) بتعتمد على نقطة وصول مش
-# مضمونة وممكن تخالف شروط الخدمة. قرار المالك: تفضل خيار متاح في مرحلة التطوير دي،
-# وتتشال قبل البيع. للإيقاف فورًا: set SUBFLOW_ALLOW_UNOFFICIAL=0
-ALLOW_UNOFFICIAL_ENGINES = os.environ.get("SUBFLOW_ALLOW_UNOFFICIAL", "1") != "0"
-ENGINES = ["argos", "mymemory"] + (["google"] if ALLOW_UNOFFICIAL_ENGINES else [])
-DEFAULT_ENGINE = "google" if ALLOW_UNOFFICIAL_ENGINES else "argos"
+# مضمونة وممكن تخالف شروط الخدمة، ونص الترجمة كله بيتبعت لجوجل. القرار في
+# DECISIONS.md: Argos (أوفلاين) هو الافتراضي، وجودل غير الرسمي بيتفعّل بس باختيار
+# صريح من المستخدم في صفحة الترجمة، والاختيار ده بيتحفظ في الإعدادات.
+# للمطوّر: SUBFLOW_ALLOW_UNOFFICIAL=1 بيفعّله من غير الإعدادات.
+UNOFFICIAL_ENV = "SUBFLOW_ALLOW_UNOFFICIAL"
+DEFAULT_ENGINE = "argos"
+OFFICIAL_ENGINES = ("argos", "mymemory")
+_unofficial_allowed = os.environ.get(UNOFFICIAL_ENV, "0").strip().lower() in (
+    "1", "true", "yes", "on")
+ENGINES = []
+
+
+def unofficial_allowed():
+    """هل محرك جوجل غير الرسمي متفعّل باختيار صريح؟"""
+    return _unofficial_allowed
+
+
+def set_unofficial_allowed(allowed):
+    """يفعّل أو يقفل جوجل غير الرسمي، ويحدّث ENGINES في مكانها.
+
+    ENGINES بتتعدّل في مكانها (slice assignment) عشان أي قايمة اتبنت منها
+    بالفعل تفضل شايفة التغيير.
+    """
+    global _unofficial_allowed
+    _unofficial_allowed = bool(allowed)
+    names = list(OFFICIAL_ENGINES)
+    if _unofficial_allowed:
+        names.append("google")
+    ENGINES[:] = names
+    return _unofficial_allowed
+
+
+set_unofficial_allowed(_unofficial_allowed)
 # محركات رسمية بمفتاح API بيدخله المستخدم (بتظهر في واجهة 4.x)
 CLOUD_ENGINES = ["deepl", "google_cloud"]
 # إيه اللي كل محرك بيعرفه فعلاً. البنود اللي مش هنا مش بتتفعّل في الواجهة،

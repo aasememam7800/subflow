@@ -295,8 +295,17 @@ LANGUAGES = [
     ("Japanese", "ja"),
 ]
 TRANSLATE_LANGS = [("Arabic", "ar"), ("English", "en"),
-                   ("Korean", "ko"), ("Japanese", "ja")]
-ENGINE_PAIRS = [(translate.ENGINE_LABEL[name], name) for name in translate.ENGINES]
+                   ("Korean", "ko"), ("Japanese", "ja"),
+                   ("French", "fr"), ("German", "de"), ("Turkish", "tr"),
+                   ("Spanish", "es"), ("Portuguese", "pt"), ("Russian", "ru"),
+                   ("Indonesian", "id"), ("Persian", "fa"), ("Urdu", "ur")]
+def engine_pairs():
+    """(الاسم، الكود) للمحركات المتاحة دلوقتي.
+
+    بتُبنى كل مرة عشان محرك جوجل غير الرسمي يظهر ويختفي مع اختيار المستخدم
+    في صفحة الترجمة من غير ما يحتاج إعادة تشغيل.
+    """
+    return [(translate.ENGINE_LABEL[name], name) for name in translate.ENGINES]
 LANG_SCRIPT = {"ar": "arabic", "en": "latin", "fr": "latin", "de": "latin",
                "tr": "latin", "ko": "korean", "ja": "japanese"}
 
@@ -462,6 +471,8 @@ def load_settings():
                 "clean_video": False, "audio_only": False, "denoise": False,
                 "ui_language": "ar", "position": "Bottom", "font_color": "White",
                 "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
+                # محرك جوجل غير الرسمي بيتبعت له نص الترجمة، فمحتاج اختيار صريح
+                "allow_unofficial_engines": False,
                 "open_output_after": False, "open_output_after_user": False,
                 # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
                 "reading_pass": False, "skip_silence": False, "model_by_language": False}
@@ -485,7 +496,7 @@ def load_settings():
         saved["device"] = defaults["device"]
     if saved.get("language") not in [code for _, code in LANGUAGES]:
         saved["language"] = defaults["language"]
-    saved["ui_language"] = "en" if str(saved.get("ui_language", "ar")).lower().startswith("en") else "ar"
+    saved["ui_language"] = i18n.normalize_language(saved.get("ui_language", i18n.LANGS[0]))
     saved["position"] = i18n.migrate_label(saved.get("position"), "Bottom")
     saved["font_color"] = i18n.migrate_label(saved.get("font_color") or saved.get("font_color_label"), "White")
     if saved["font_color"] not in [label for label, _ in COLORS]:
@@ -494,6 +505,15 @@ def load_settings():
     log("Settings: using language=%s, dark=%s, quality=%s, device=%s"
         % (saved.get("ui_language"), bool(saved.get("dark")),
            saved.get("quality"), saved.get("device")))
+    # سياسة المحرك: Argos أوفلاين هو الافتراضي. جوجل غير الرسمي بيتفعّل بس لو
+    # المستخدم اختاره بنفسه (allow_unofficial_engines)، فأي إعداد قديم فيه
+    # translate_engine=google من غير الاختيار ده بيرجع لأوفلاين مع سطر في اللوج.
+    translate.set_unofficial_allowed(bool(saved.get("allow_unofficial_engines")))
+    if (str(saved.get("translate_engine") or "") == "google"
+            and not translate.unofficial_allowed()):
+        log("Settings: the unofficial Google engine is not allowed in this build "
+            "(no explicit opt-in), switching to %s" % translate.DEFAULT_ENGINE)
+        saved["translate_engine"] = translate.DEFAULT_ENGINE
     # an engine that is not allowed in this build (unofficial Google) falls back to offline
     if saved.get("translate_engine") not in translate.ENGINES:
         log("Settings: translation engine %r is not available in this build, using %s"
@@ -1918,9 +1938,12 @@ class App:
                        command=self.toggle_theme, bg="#ffffff", fg="#585254",
                        font=("Segoe UI", 11), anchor="e", activebackground="#ffffff",
                        selectcolor="#ffffff").pack(side="right")
-        self.language_btn = ttk.Button(topbar, text=i18n.LANG_BUTTON[i18n.language()],
-                                       command=self.toggle_language, width=10)
-        self.language_btn.pack(side="right", padx=(0, 14))
+        self.language_box = ttk.Combobox(
+            topbar, state="readonly", width=10,
+            values=[label for label, _code in i18n.language_choices()])
+        self.language_box.set(i18n.language_label(i18n.language()))
+        self.language_box.pack(side="right", padx=(0, 14))
+        self.language_box.bind("<<ComboboxSelected>>", self.on_language_pick)
 
         self.statusbar = tk.Label(root, text="SubFlow v" + APP_VERSION, bg="#f4efec",
                                   fg="#585254", font=("Segoe UI", 10), anchor="e",
@@ -2312,14 +2335,23 @@ class App:
         except Exception:
             diag.swallowed()
 
-    def toggle_language(self):
-        """تبديل لغة الواجهة من غير ما البرنامج يتقفل."""
+    def on_language_pick(self, event=None):
+        """اختيار لغة الواجهة من القايمة."""
+        for label, code in i18n.language_choices():
+            if label == self.language_box.get():
+                self.choose_language(code)
+                return
+
+    def choose_language(self, new):
+        """تغيير لغة الواجهة من غير ما البرنامج يتقفل."""
         before = self.root.geometry()
-        new = "en" if i18n.language() == "ar" else "ar"
-        # إحنا في العربي دلوقتي، فالحالة اللي على الشاشة هي الأصل. بنحدّث
-        # خريطة التخطيط بيها قبل أي قلب، عشان الرجوع للعربي يرجّع نفس الشكل
+        new = i18n.normalize_language(new)
+        if new == i18n.language():
+            return
+        # إحنا في اللغة الحالية دلوقتي، فالحالة اللي على الشاشة هي الأصل. بنحدّث
+        # خريطة التخطيط بيها قبل أي قلب، عشان الرجوع لنفس اللغة يرجّع نفس الشكل
         # بالظبط مش لقطة قديمة من وسط البناء.
-        if i18n.language() == "ar":
+        if i18n.is_rtl():
             try:
                 i18n.remember_layout(self.root, self._layout, overwrite=True)
             except Exception:
@@ -2339,7 +2371,7 @@ class App:
             ui.refresh_scroll_pages()
             ui.normalise_cards(self.root)
             i18n.run_rerender()
-            self.language_btn.configure(text=i18n.LANG_BUTTON[new])
+            self.language_box.set(i18n.language_label(new))
         except Exception:
             log("Language switch problem:\n" + traceback.format_exc())
         for key in i18n.missing():
@@ -5008,7 +5040,7 @@ class TranslateTab:
         tk.Label(self.frame, text=t("Translate"), bg="#ffffff", fg="#251f21",
                  font=("Segoe UI", 16, "bold"), anchor="e").pack(fill="x")
         tk.Label(self.frame,
-                 text=t("Translate the subtitle file on this PC. Nothing is uploaded."),
+                 text=t("Translate the subtitle file. Argos works offline; online engines send the text to their service."),
                  bg="#ffffff", fg="#585254", font=("Segoe UI", 10),
                  anchor="e", justify="right", wraplength=880).pack(fill="x", pady=(2, 10))
 
@@ -5046,15 +5078,23 @@ class TranslateTab:
         engine_row.pack(fill="x", pady=(8, 0))
         tk.Label(engine_row, text=t("Translation engine"), bg="#ffffff",
                  anchor="e").pack(side="right", padx=(0, 6))
-        self._engine = settings.get("translate_engine", "google")
+        self._engine = settings.get("translate_engine", translate.DEFAULT_ENGINE)
         self.engine_box = ttk.Combobox(
             engine_row, state="readonly", width=20,
             values=[t(translate.ENGINE_LABEL[name]) for name in translate.ENGINES])
-        fill_choices(self.engine_box, ENGINE_PAIRS, self._engine)
+        fill_choices(self.engine_box, engine_pairs(), self._engine)
         self.engine_box.pack(side="right")
         self.engine_box.bind("<<ComboboxSelected>>", self.on_engine)
         i18n.on_language_change(
-            lambda: fill_choices(self.engine_box, ENGINE_PAIRS, self._engine))
+            lambda: fill_choices(self.engine_box, engine_pairs(), self._engine))
+
+        self.unofficial_var = tk.BooleanVar(
+            value=bool(settings.get("allow_unofficial_engines")))
+        self.unofficial_chk = ttk.Checkbutton(
+            self.frame, variable=self.unofficial_var,
+            text=t("Allow the unofficial Google engine (the subtitle text is sent to Google)"),
+            command=self.on_unofficial)
+        self.unofficial_chk.pack(fill="x", pady=(6, 0))
 
         buttons = tk.Frame(self.frame, bg="#ffffff")
         buttons.pack(fill="x", pady=(12, 0))
@@ -5089,7 +5129,20 @@ class TranslateTab:
         self.refresh_info()
 
     def engine(self):
-        return getattr(self, "_engine", "google")
+        return getattr(self, "_engine", translate.DEFAULT_ENGINE)
+
+    def on_unofficial(self):
+        """اختيار صريح لمحرك جوجل غير الرسمي، والاختيار بيتحفظ في الإعدادات."""
+        allowed = bool(self.unofficial_var.get())
+        translate.set_unofficial_allowed(allowed)
+        self.settings["allow_unofficial_engines"] = allowed
+        if not allowed and self._engine == "google":
+            self._engine = translate.DEFAULT_ENGINE
+            self.settings["translate_engine"] = self._engine
+        save_settings(self.settings)
+        fill_choices(self.engine_box, engine_pairs(), self._engine)
+        log("Unofficial Google engine: " + ("on" if allowed else "off"))
+        self.refresh_info()
 
     def on_from(self, event=None):
         self.from_code = self.code_of(self.from_box.get(), self.from_code)
@@ -5123,9 +5176,11 @@ class TranslateTab:
         engine = self.engine()
         if engine != "argos":
             self.download_btn.state(["disabled"])
-            notes = [t("Google needs an internet connection. Argos works offline.")
-                     if engine == "google"
-                     else t("MyMemory needs an internet connection and has a daily limit.")]
+            notes = [t("This is an online service: the subtitle text is sent to an external service.")]
+            if engine == "google":
+                notes.append(t("Google needs an internet connection. Argos works offline."))
+            elif engine == "mymemory":
+                notes.append(t("MyMemory needs an internet connection and has a daily limit."))
             notes.append(t("Automatic translation of Egyptian dialect is rough. Read it before you use it."))
             self.info.configure(text="\n".join(notes),
                                 fg=theme_color(self.info.winfo_toplevel(),

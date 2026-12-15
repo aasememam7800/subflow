@@ -26,9 +26,20 @@ jobs:
 
       - name: Put ffmpeg and ffprobe in build\tools
         shell: pwsh
+        env:
+          # Pinned on purpose. Update the URL and the hash together, from
+          # https://www.gyan.dev/ffmpeg/builds/ (the .sha256 next to the package).
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
         run: |
           New-Item -ItemType Directory -Force -Path build\tools | Out-Null
-          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile ffmpeg.zip -UseBasicParsing
+          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip -UseBasicParsing
+          $actual = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          "ffmpeg_sha256=$actual"
+          if ($actual -ne $env:FFMPEG_SHA256.ToLower()) {
+            Write-Error "ffmpeg sha256 mismatch: got $actual, expected $env:FFMPEG_SHA256"
+            exit 1
+          }
           Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
           $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1
           $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -Filter ffprobe.exe | Select-Object -First 1
@@ -68,8 +79,13 @@ jobs:
           $version = $match.Matches[0].Groups[1].Value
           "app_version=$version"
           Add-Content -Path $env:GITHUB_ENV -Value "APP_VERSION=$version"
-          choco install innosetup --no-progress -y
-          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" installer_qt.iss
+          choco install innosetup --version=6.7.0 --allow-downgrade --no-progress -y
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { Write-Error 'ISCC.exe was not installed'; exit 1 }
+          $banner = (& $iscc 2>&1 | Out-String)
+          "iscc=$($banner.Split([Environment]::NewLine)[0])"
+          if ($banner -notmatch '6\.7\.0') { Write-Error 'Inno Setup is not the pinned 6.7.0'; exit 1 }
+          & $iscc "/DMyAppVersion=$version" installer_qt.iss
 
       - name: Check the installer file
         shell: pwsh

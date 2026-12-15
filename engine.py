@@ -84,6 +84,8 @@ def load_settings():
         settings.setdefault("reading_pass", False)
         settings.setdefault("model_by_language", False)
         settings.setdefault("skip_silence", False)
+        # محرك جوجل غير الرسمي محتاج اختيار صريح، والافتراضي مقفول
+        settings.setdefault("allow_unofficial_engines", False)
         # المفاتيح بتتجاب من الـCredential Manager في الذاكرة بس، والملف بيفضل نضيف
         for field, value in load_keys(settings).items():
             if value:
@@ -178,6 +180,15 @@ def translate_languages():
     return list(_vc.TRANSLATE_LANGS)
 
 
+def translate_offline_available(src, dst):
+    """هل Argos عنده مسار للزوج ده؟ مسارات الأوفلاين محدودة بعدد الحزم."""
+    try:
+        return bool(_translate.route(src, dst))
+    except Exception:
+        log_exception("translate_offline_available failed")
+        return False
+
+
 def translate_engines(settings=None):
     """المحركات المتاحة دلوقتي: تلقائي/Argos/MyMemory/(جوجل لو مسموح)/ومحركات الـAPI لو المفتاح موجود."""
     names = list(_translate.ENGINES)
@@ -199,6 +210,16 @@ def engine_capabilities(name):
 
 def default_engine():
     return _translate.DEFAULT_ENGINE
+
+
+def unofficial_allowed():
+    """هل محرك جوجل غير الرسمي متفعّل باختيار صريح؟"""
+    return _translate.unofficial_allowed()
+
+
+def set_unofficial_allowed(allowed):
+    """يفعّل أو يقفل جوجل غير الرسمي (الاختيار بيتحفظ في الإعدادات)."""
+    return _translate.set_unofficial_allowed(allowed)
 
 
 KEYRING_SERVICE = "SubFlow"
