@@ -39,7 +39,12 @@ class TestScaleCss(unittest.TestCase):
         for body in re.findall(r"\{([^}]*)\}", css):
             for declaration in [part for part in body.split(";") if part.strip()]:
                 # آخر جزء قبل القوس لازم يكون مكتمل (مفيش خاصية ملزوقة في اللي قبلها)
-                self.assertEqual(len(declaration.split(":")), 2,
+                # القولونات اللي جوه url("C:/...") أو جوه علامات تنصيص مش فاصلة بين
+                # خاصيتين، فبنشيلها قبل العدّ. غير كده الاختبار بيفشل على ويندوز بس
+                # لأن مسار الأيقونات فيه حرف قرص (C:).
+                probe = re.sub(r'url\([^)]*\)', 'url()', declaration)
+                probe = re.sub(r'"[^"]*"', '""', probe)
+                self.assertEqual(probe.count(":"), 1,
                                  "declaration looks merged: " + declaration.strip()[:80])
 
     def test_padding_between_px_and_the_next_property_is_not_merged(self):
