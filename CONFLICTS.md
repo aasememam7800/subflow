@@ -1,0 +1,42 @@
+# The two apps sharing one data folder
+
+SubFlow (Tk) and SubFlow 4 (Qt) are one engine with two windows. They share
+`%LOCALAPPDATA%\SubFlow` (settings, models, packages, work folder, logs, output) and, in a source
+install, the same program folder. This is what that sharing can do, what was tested, and what was
+not.
+
+"Tested here" means run on this machine (Linux, Python 3.11). "Code only" means the path was read
+and could not be run, because it needs Windows. Nothing was run on Windows.
+
+| # | Shared thing | What happens | Tested here | Code only | Residual risk |
+|---|---|---|---|---|---|
+| 1 | `settings.json` | Both apps read the whole file at start and write the whole dictionary back (`json.dump` to `.tmp`, then `os.replace`). A copy that loaded the file *before* the other app added a key writes its stale copy and that key disappears. | Yes. Stale writer: a preset saved by the other app was gone after the stale write, and its own `dark` key landed. Fresh load then save: the other app's keys survive, in both directions. A copy that does not own the session refuses to write at all (`_OWNS_SETTINGS`), tested. | The atomic replace behaves the same on Windows. | With the session lock in row 2 now holding, two copies cannot both run, so the stale-writer case needs the lock to be bypassed (an old version, or a copy started against a different data folder). Sequential use is safe. No file lock, no merge, no version field. |
+| 2 | the single-instance lock | Rewritten. The session is a lock file, `session.lock`, taken with `O_CREAT|O_EXCL` and holding the pid; the ports are only the channel a live copy answers on. A new copy: no file → it takes the session; file with a pid that answers on a lock port → **it does not start**; file with a pid that is alive but silent → **it does not start** (the ports may all be busy with something else); file with a dead pid, or with nonsense in it → treated as a stale lock, removed, and taken. There is no "continue without a lock" path any more, and the code that terminated another copy (`TerminateProcess`) has been deleted. | Yes, seven tests on temporary lock files and ports: free session taken; live copy blocks the newcomer; stale file with a dead pid taken; nonsense in the file taken; a live pid that does not answer still blocks; the session is taken again after the holder exits; `_kill_pid` is gone. Also end to end with the real apps: the Qt app started, a second copy was refused; a Tk-style copy holding the session refused the Qt app, and the Qt app holding it refused the Tk-style copy (log: "another SubFlow owns the session (pid N) - not starting"). | The window-raising call for the existing copy (`_raise_window`) runs in the Tk app's blocked path and is Windows-only, and a blocked copy shows a message box: in the Tk app `messagebox.showinfo` with his language ("The other SubFlow window is open now."), in SubFlow 4 `QMessageBox` with "برنامج SubFlow مفتوح بالفعل...". | If a pid is reused by an unrelated process, the app refuses to start until that process exits or the lock file is deleted. That is the deliberate trade: locking him out of one launch is better than two copies damaging each other's work. A clean exit removes the lock file: the Qt app through `atexit`, and the Tk app through `shutdown()` before its `os._exit(0)` (which skips `atexit`). A killed process leaves the file behind, and a dead pid in it is the "stale" case, which is tested. |
+| 3 | the work folder | `work\` holds `audio.wav`, `speech_clean.wav`, `sep\` and `burn\`. Every finished burn deletes the whole `work` folder (`shutil.rmtree(WORK_DIR)`, video_clean.py). | No concurrent run (the lock now prevents one, which is the point). Confirmed by reading the code that the deletion is unconditional and the folder is shared. | n/a | If two copies ever run together (old version, or a copy pointed at another data folder), one app's burn deletes the other's working audio and that run fails on a missing file. Output is safe: names go through `unique_path`. |
+| 4 | models, music pack, first run | Models are in the shared HuggingFace cache, the music pack in the shared `packages` folder; both apps ask the same functions, so neither re-downloads what the other has. `firstrun` still runs only from the Tk app, but SubFlow 4 no longer depends on it: the Check page's repair list is now built from `firstrun.REQUIRED` itself, so it covers every package firstrun installs, including fpdf2, arabic-reshaper and python-bidi (the PDF export ones that were missing before). The Transcribe page also says what is missing, before a run starts, and points at the Check page. | Yes: `engine.required_packages()` equals `firstrun.REQUIRED`, every required module has a row on the Check page, and `engine.missing_packages()` equals exactly the set of required modules that will not import. Not tested: an actual download or a first run on a clean machine. | n/a | The packages can be installed from SubFlow 4 alone now; the difference from `firstrun` is that nothing installs them automatically at startup. A clean machine started with SubFlow 4 shows the missing packages and can fix them in one click, but it does not do it behind his back. |
+| 5 | install and uninstall | `setup.bat` installs program files and data into `%LOCALAPPDATA%\SubFlow` and copies `subflow_qt\`, `engine.py` and `SubFlow4.bat` there, so both apps share it. `uninstall.bat` deletes the `.py` files and `subflow_qt\`, which removes the program files of **both** apps (data kept unless he says delete). `installer.nsi` (Tk exe) installs to `Programs\SubFlow`; `installer_qt.nsi` to `Programs\SubFlow4` with its own uninstall key, and it asks before touching `%LOCALAPPDATA%\SubFlow`. | Read line by line. Not run: no Windows. | Everything. | A source install is one folder for both apps: `uninstall.bat` removes both windows but keeps his models, settings and output unless he says otherwise. The two NSIS installers are independent of each other and of the source install; running both would leave two copies of the program, which do not fight, they just both exist. |
+| 6 | version identity | Both report engine `3.4.36`; SubFlow 4 shows `v4.0.0 · engine 3.4.36`; the Qt installer is `4.0.0`, the Tk one takes its version from `video_clean.APP_VERSION` (3.4.36). Separate registry keys (`SubFlow` and `SubFlow4`). | Yes, in the app: the sidebar and the About box read the same `APP_VERSION`, and nothing in either app stores or checks a version in `settings.json`. | The registry keys and the two installers. | Nothing in either app reads the other's version to decide anything, so a mismatch cannot change behaviour. The only confusion is human: two numbers for one engine. |
+
+## What changed in this pass
+
+1. The lock is a real block now (row 2), in both directions, and it was tested with both real apps,
+   not only with helper processes. A stale lock from a crash is still taken, which was the case worth
+   protecting: locking him out of his own app would be worse than the bug.
+2. The termination path is gone. A blocked copy shows a message in his language and exits.
+3. SubFlow 4 can stand on a clean machine on its own (row 4): its Check page installs exactly what
+   `firstrun` installs, from the same list, and a test fails if the two lists ever drift apart.
+
+## After the second review
+
+Row 2 changed again after this table was first written: the lock file now records the process start
+marker beside the pid, so a reused pid is detected and the session is taken instead of refused, the
+file is removed on a clean exit, and an empty file is waited on once before being treated as stale.
+Tested, including the reused-pid case and the crash case with the real apps.
+
+Row 3 is narrower now: a burn deletes only `work\burn`, its own subfolder, so a burn can no longer
+wipe a transcription's audio. Tested with a real burn while the transcription's files were in place.
+
+Row 5 changed: `setup.bat` now carries `subflow_qt_main.py` (the installed copy could not start
+without it), `installer_qt.nsi` no longer offers to delete the shared data folder at all, and
+`installer.nsi` now removes the whole old source install instead of leaving half a Qt app behind.
+The install itself is still unrun: no Windows.

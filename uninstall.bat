@@ -1,0 +1,99 @@
+@echo off
+setlocal
+set "DEST=%LOCALAPPDATA%\SubFlow"
+
+echo ==============================================
+echo   SubFlow - uninstall
+echo ==============================================
+echo This removes the program from: "%DEST%"
+echo.
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "foreach($p in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))){ if($p){ $f=Join-Path $p 'SubFlow.lnk'; if(Test-Path $f){ Remove-Item $f -Force; Write-Host ('Removed shortcut: ' + $f) } } }"
+REM The NSIS installer put its shortcuts inside a SubFlow folder, so remove that too
+REM The Start Menu folder is ours, so it goes. A folder called SubFlow on the
+REM Desktop may be the user's own, so only our shortcut is deleted there.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[Environment]::GetFolderPath('Programs'); if($s){ $sub=Join-Path $s 'SubFlow'; if(Test-Path $sub){ Remove-Item $sub -Recurse -Force -ErrorAction SilentlyContinue; Write-Host ('Removed start-menu folder: ' + $sub) } }"
+
+if not exist "%DEST%" (
+    echo The program folder was not found. Nothing to remove.
+    pause
+    exit /b 0
+)
+
+if not exist "%DEST%\output" goto removeall
+choice /c yn /n /m "Keep your output files (subtitles and videos)? [y/n] "
+if errorlevel 2 goto removeall
+
+set "KEEP=%USERPROFILE%\Desktop\SubFlow-output"
+if exist "%KEEP%" set "KEEP=%USERPROFILE%\Desktop\SubFlow-output-%RANDOM%"
+echo Moving your files to: "%KEEP%"
+move "%DEST%\output" "%KEEP%" >nul
+echo move exit code: %errorlevel%
+if exist "%DEST%\output" (
+    echo.
+    echo WARNING: could not move the output folder, so nothing was deleted.
+    echo Close any program using those files, then run uninstall.bat again.
+    pause
+    exit /b 1
+)
+echo Your files are safe in: "%KEEP%"
+
+:removeall
+cd /d "%TEMP%"
+REM Files are deleted one by one like the installer does it, never the whole
+REM folder in one blow: settings.json, the models and the logs may matter to the user.
+set "DELFAIL=0"
+if exist "%DEST%\subflow_qt" rmdir /s /q "%DEST%\subflow_qt"
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py translate.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py lang.json run.bat setup.bat app.ico SubFlow.vbs SubFlow4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py README.txt setup-log.txt startup-error.txt Uninstall.exe) do (
+    if exist "%DEST%\%%F" (
+        del /q "%DEST%\%%F" >nul 2>nul
+        if exist "%DEST%\%%F" (
+            echo   COULD NOT DELETE: %%F
+            set "DELFAIL=1"
+        )
+    )
+)
+if exist "%DEST%\__pycache__" rmdir /s /q "%DEST%\__pycache__" >nul 2>nul
+
+echo.
+echo Your models, settings and logs are in "%DEST%".
+choice /c yn /n /m "Delete them too? Press y to delete, n to keep. Nothing is deleted without y. [y/n] "
+if errorlevel 2 goto keep_data
+if errorlevel 1 goto delete_data
+goto keep_data
+
+:delete_data
+rmdir /s /q "%DEST%\models" >nul 2>nul
+rmdir /s /q "%DEST%\packages" >nul 2>nul
+rmdir /s /q "%DEST%\work" >nul 2>nul
+rmdir /s /q "%DEST%\logs" >nul 2>nul
+del /q "%DEST%\settings.json" >nul 2>nul
+echo Your models, settings and logs were deleted.
+goto after_data
+
+:keep_data
+echo Your models, settings and logs were kept in "%DEST%".
+
+:after_data
+REM The folder goes only if it is empty at the end (we never delete the user's files)
+rmdir "%DEST%" >nul 2>nul
+REM Without this a dead entry stays in Settings > Apps
+reg delete "HKCU\Software\SubFlow" /f >nul 2>nul
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow" /f >nul 2>nul
+if "%DELFAIL%"=="1" (
+    echo.
+    echo WARNING: some program files could not be deleted. Close SubFlow and try again.
+    pause
+    exit /b 1
+)
+echo.
+if exist "%DEST%\output" (
+    echo Done. SubFlow was removed, and your output folder was kept here:
+    echo   "%DEST%\output"
+    echo You can move it wherever you like and delete this folder yourself.
+) else (
+    echo Done. SubFlow was removed.
+)
+pause
+REM The script deletes itself last, after everything else is done
+(goto) 2>nul & del "%~f0"

@@ -1,0 +1,577 @@
+# -*- coding: utf-8 -*-
+"""اختبارات الواجهة الجديدة (PySide6) من غير شاشة: QT_QPA_PLATFORM=offscreen + محرك مزيّف."""
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+try:
+    from PySide6 import QtCore, QtWidgets
+    HAVE_QT = True
+except Exception:  # pragma: no cover
+    HAVE_QT = False
+
+
+def _seconds(text):
+    text = str(text).strip().replace(".", ",")
+    hours, minutes, rest = text.split(":")
+    seconds, millis = rest.split(",") if "," in rest else (rest, "0")
+    return int(hours) * 3600 + int(minutes) * 60 + int(seconds) + int((millis + "000")[:3]) / 1000.0
+
+
+def read_simple_srt(path):
+    """قارئ srt صغير للاختبارات بس (المحرك الحقيقي ليه قارئه)."""
+    rows = []
+    with open(path, encoding="utf-8-sig") as handle:
+        text = handle.read()
+    for block in text.split("\n\n"):
+        lines = [line for line in block.strip().splitlines() if line.strip()]
+        if len(lines) >= 2 and "-->" in lines[1]:
+            left, right = lines[1].split("-->")
+            rows.append([_seconds(left), _seconds(right), " ".join(lines[2:])])
+    return rows
+
+
+class FakeEngine:
+    """نفس شكل engine.py بس من غير ffmpeg ولا whisper."""
+    APP_VERSION = "9.9.9"
+    INPUT_EXTS = (".mp4", ".mp3", ".wav")
+    QUALITIES = [("Fast (small model)", "small"), ("More accurate, slower (medium model)", "medium")]
+    DEVICES = [("CPU only", "cpu"), ("GPU (CUDA)", "cuda")]
+    LANGUAGES = [("Automatic", "auto"), ("Arabic", "ar"), ("English", "en")]
+
+    class Cancelled(Exception):
+        pass
+
+    def __init__(self, behavior=None):
+        self.behavior = behavior or {}
+        self.session_is_lost = False
+        self.saved = []
+        self.logs = []
+        self.opened = []
+        self.calls = []
+        self.tmp = tempfile.mkdtemp()
+        self.log_file = os.path.join(self.tmp, "run.txt")
+        with open(self.log_file, "w", encoding="utf-8") as handle:
+            handle.write("App started\nمرحبا\n")
+
+    def new_job(self):
+        return {"cancel": threading.Event(), "proc": None}
+
+    def process_one(self, video, settings, job, on_status, on_progress):
+        self.calls.append((video, dict(settings)))
+        mode = self.behavior.get(os.path.basename(video), "ok")
+        on_status("Working on " + os.path.basename(video))
+        if mode == "fail":
+            raise RuntimeError("boom")
+        if mode == "slow":
+            for step in range(400):
+                if job["cancel"].is_set():
+                    raise self.Cancelled()
+                on_progress(step % 90, "0:10", "step", False)
+                time.sleep(0.01)
+        on_progress(50, "0:01", "half", False)
+        on_progress(0, None, "busy", True)
+        on_progress(100, None, "", False)
+        srt, txt = os.path.join(self.tmp, "a.srt"), os.path.join(self.tmp, "a.txt")
+        for path in (srt, txt):
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
+        return (srt, txt, {}, 7)
+
+
+    # ---- مرحلة 2: ترجمة وحرق ----
+    def translate_languages(self):
+        return [("Arabic", "ar"), ("English", "en"), ("Korean", "ko")]
+
+    def translate_engines(self, settings=None):
+        out = [("Argos (offline)", "argos"), ("Google (online)", "google")]
+        if (settings or {}).get("deepl_key"):
+            out.append(("DeepL (API key)", "deepl"))
+        return out
+
+    def default_engine(self):
+        return "argos"
+
+    def configure_keys(self, settings):
+        self.keys = (settings.get("deepl_key"), settings.get("google_cloud_key"))
+
+    def translate_missing(self, src, dst):
+        return list(self.missing_models) if (src, dst) == ("en", "ar") else []
+
+    missing_models = []
+
+    def translate_model_mb(self, pairs):
+        return 120
+
+    def install_model(self, pair, progress, cancel):
+        for step in range(5):
+            if cancel.is_set():
+                raise self.Cancelled()
+            progress(step * 20, 100)
+        self.missing_models = [p for p in self.missing_models if p != pair]
+
+    def translate_file(self, path, src, dst, engine, progress, cancel):
+        self.translate_calls = getattr(self, "translate_calls", []) + [(path, src, dst, engine)]
+        mode = self.behavior.get(os.path.basename(path), "ok")
+        for step in range(40 if mode == "slow" else 3):
+            if cancel.is_set():
+                raise self.Cancelled()
+            progress(0, 1, step, 40 if mode == "slow" else 3)
+            time.sleep(0.01)
+        if mode == "fail":
+            raise RuntimeError("engine down")
+        return os.path.join(self.tmp, "out_%s.srt" % dst), 12
+
+    def friendly_engine_error(self, engine, error):
+        return "[%s] %s" % (engine, error)
+
+    def download_reason(self, error):
+        return "net: %s" % error
+
+    def burn_colors(self):
+        return [("White", "#FFFFFF"), ("Yellow", "#FFE066")]
+
+    def burn_positions(self):
+        return [("Bottom", "Bottom"), ("Top", "Top")]
+
+    def burn_fonts(self):
+        return ["Arial", "Tahoma"]
+
+    def burn_style(self, size, color, position, outline, font=""):
+        return "FontSize=%d,%s,%s,%d,%s" % (size, color, position, outline, font)
+
+    # ---- آخر تشغيل ----
+    def last_run(self):
+        return list(getattr(self, "last_run_files", []))
+
+    def save_last_run(self, paths):
+        self.last_run_files = list(paths or [])
+        return True
+
+    def last_run_action(self, paths=None):
+        items = self.last_run() if paths is None else list(paths)
+        if len(items) == 1:
+            return ("open", items[0])
+        if len(items) > 1:
+            return ("folder", None)
+        return ("none", None)
+
+    # ---- المزامنة مع الصوت ----
+    def sync_available(self):
+        return bool(self.behavior.get("sync", False))
+
+    def sync_reason(self):
+        return "" if self.sync_available() else "Install ffsubsync first: pip install ffsubsync"
+
+    def sync_with_video(self, srt, video, on_status=None, cancel=None):
+        self.sync_calls = getattr(self, "sync_calls", []) + [(srt, video)]
+        if on_status:
+            on_status("syncing")
+        if self.behavior.get("sync") == "fail":
+            raise RuntimeError("ffsubsync is not here")
+        target = os.path.join(self.tmp, "synced.srt")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,500 --> 00:00:02,000\nsynced line\n")
+        return target
+
+    # ---- قبل التشغيل: الموديل والمساحة ----
+    model_sizes_map = {"small": 464, "medium": 1460, "large": 2948}
+
+    def model_sizes(self):
+        return dict(self.model_sizes_map)
+
+    def model_cached(self, quality):
+        return bool(self.behavior.get("cached", False))
+
+    def free_space_gb(self):
+        return float(self.behavior.get("free_gb", 50.0))
+
+    def quality_note(self, quality):
+        if self.behavior.get("cached", False):
+            return ""
+        return "First run downloads the model (about %d MB)." % self.model_sizes_map.get(quality, 464)
+
+    def video_hours(self, path):
+        return float(self.behavior.get("hours", 0.25))
+
+    def preflight(self, videos, settings):
+        quality = (settings or {}).get("quality", "small")
+        cached = self.model_cached(quality)
+        free = self.free_space_gb()
+        hours = self.video_hours(videos[0]) if videos else 0.0
+        needed = 1.0 + (0.0 if cached else self.model_sizes_map.get(quality, 464) / 1024.0) + hours * 1.2
+        return {"free_gb": round(free, 1), "needed_gb": round(needed, 1),
+                "model_mb": 0 if cached else self.model_sizes_map.get(quality, 464),
+                "model_cached": cached, "hours": round(hours, 2), "enough": free >= needed}
+
+    # ---- الخطوات التلقائية بعد التفريغ ----
+    def auto_after(self, video, srt, settings, on_status, job=None, progress=None):
+        self.auto_calls = getattr(self, "auto_calls", []) + [(video, srt, dict(settings))]
+        on_status("auto next steps")
+        return {"srt": srt, "lines": 4, "translated": "",
+                "burned": os.path.join(self.tmp, "video_subtitled.mp4"), "notes": []}
+
+
+    def font_for_srt(self, path):
+        return "Arial"
+
+    def burn(self, video, srt, job, on_status, style, top=False):
+        self.burn_calls = getattr(self, "burn_calls", []) + [(video, srt, style, bool(top))]
+        mode = self.behavior.get(os.path.basename(video), "ok")
+        on_status("burning")
+        for _ in range(60 if mode == "slow" else 2):
+            if job["cancel"].is_set():
+                raise self.Cancelled()
+            time.sleep(0.01)
+        if mode == "fail":
+            raise RuntimeError("ffmpeg exploded")
+        return os.path.join(self.tmp, "video_subtitled.mp4")
+
+    # ---- الفحص ----
+    def check_status(self):
+        rows = getattr(self, "status_rows", None)
+        if rows is None:
+            rows = [{"key": "python", "label": "Python 3.11", "value": "3.11.9", "state": "ok"},
+                    {"key": "ffmpeg", "label": "ffmpeg", "value": "/usr/bin/ffmpeg", "state": "ok"},
+                    {"key": "subs", "label": "pysubs2", "value": "not installed", "state": "missing"}]
+        return [dict(row) for row in rows]
+
+    def missing_packages(self):
+        return [row["label"] for row in self.check_status() if row["state"] == "missing"]
+
+    def fix_missing(self, progress=None, cancel=None):
+        self.fix_calls = getattr(self, "fix_calls", 0) + 1
+        if progress:
+            progress("Collecting pip")
+        if self.behavior.get("fix") == "fail":
+            raise RuntimeError("pip is not here")
+        if self.behavior.get("fix") == "slow":
+            for _ in range(300):
+                time.sleep(0.01)
+        self.status_rows = [{"key": "subs", "label": "pysubs2", "value": "installed", "state": "ok"}]
+        return "Successfully installed pysubs2"
+
+    # ---- حزمة فصل الموسيقى ----
+    def demucs_available(self):
+        return bool(self.behavior.get("demucs", False))
+
+    def musicpack_state(self):
+        return self.behavior.get("pack_state", "missing")
+
+    def musicpack_busy(self):
+        return bool(self.behavior.get("pack_busy", False))
+
+    def musicpack_elapsed(self):
+        return 7
+
+    def musicpack_phase(self):
+        return ("running", "installing")
+
+    def musicpack_start(self, model_only=False):
+        self.pack_starts = getattr(self, "pack_starts", []) + [bool(model_only)]
+        if self.behavior.get("pack_start", "ok") == "fail":
+            return False
+        self.behavior["pack_busy"] = True
+        return True
+
+    def musicpack_stop(self):
+        self.pack_stops = getattr(self, "pack_stops", 0) + 1
+        self.behavior["pack_busy"] = False
+
+    def musicpack_text(self, detail, seconds):
+        return "pack %s %ds" % (detail, seconds)
+
+    def musicpack_failure(self, detail):
+        return "failure %s" % detail
+
+    def read_subs(self, path):
+        self.read_calls = getattr(self, "read_calls", []) + [path]
+        if self.behavior.get(os.path.basename(path)) == "bad":
+            raise RuntimeError("broken file")
+        rows = getattr(self, "rows_for", {}).get(path)
+        if rows is not None:
+            return [list(row) for row in rows]
+        if os.path.isfile(path):
+            return read_simple_srt(path)
+        return [[0.0, 1.0, "first line"], [1.2, 2.0, "second line"]]
+
+    def save_subs(self, path, rows):
+        self.save_calls = getattr(self, "save_calls", []) + [path]
+        self.saved_rows = [list(row) for row in rows]
+        if self.behavior.get("save") == "fail":
+            raise RuntimeError("no room on the disk")
+        if not rows:
+            raise RuntimeError("There are no lines in this file.")
+        if os.path.splitext(str(path))[1].lower() not in (".srt", ".vtt"):
+            return os.path.splitext(str(path))[0] + ".srt"
+        return path
+
+    def tidy_rows(self, rows, family=None):
+        self.tidy_calls = getattr(self, "tidy_calls", 0) + 1
+        return [[row[0], row[1], "tidy " + str(row[2])] for row in rows]
+
+    def check_rows(self, rows, family=None):
+        return {"too_long": 1, "too_fast": 0, "lines": len(rows)}
+
+    def family_for_text(self, text):
+        return "arabic"
+
+    def open_in_subtitle_edit(self, path):
+        self.opened.append(("se", path))
+        return ""
+
+    def pdf_available(self):
+        return bool(self.behavior.get("pdf", True))
+
+    def export_subs(self, path, kind):
+        self.export_calls = getattr(self, "export_calls", []) + [(path, kind)]
+        mode = self.behavior.get(os.path.basename(path), "ok")
+        if mode == "fail":
+            raise RuntimeError("no room on the disk")
+        if mode == "slow":
+            for _ in range(300):
+                time.sleep(0.01)
+        return os.path.join(self.tmp, "out." + kind), 3
+
+    def friendly_error(self, error):
+        return "friendly: %s" % error
+
+    def log(self, text):
+        self.logs.append(text)
+
+    def log_exception(self, note):
+        self.logs.append(note)
+
+    def session_lost(self):
+        return bool(self.session_is_lost)
+
+    def run_log_path(self):
+        return self.log_file
+
+    def logs_dir(self):
+        return self.tmp
+
+    def output_dir(self):
+        return self.tmp
+
+    def load_settings(self):
+        return {"quality": "small", "device": "cpu", "language": "auto", "ui_language": "ar",
+                "word_times": True, "timing": "fast", "dark": False}
+
+    def save_settings(self, settings):
+        self.saved.append(dict(settings))
+
+    def open_folder(self, path):
+        self.opened.append(path)
+
+    def reveal(self, path):
+        self.opened.append(path)
+
+
+def wait_until(app, predicate, timeout=8.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    app.processEvents()
+    return predicate()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class QtUi(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import i18n
+        from subflow_qt import theme
+        cls.i18n, cls.theme = i18n, theme
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self, behavior=None, lang="ar"):
+        from subflow_qt.window import MainWindow
+        self.i18n.set_language(lang)
+        engine = FakeEngine(behavior)
+        settings = engine.load_settings()
+        settings["ui_language"] = lang
+        self.theme.apply(self.app, False)
+        window = MainWindow(engine, settings)
+        window.apply_direction()
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(self._dispose, window)
+        return window, engine
+
+    def _dispose(self, window):
+        window.close()
+        window.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        self.app.processEvents()
+
+    def files(self, *names):
+        folder = tempfile.mkdtemp()
+        out = []
+        for name in names:
+            path = os.path.join(folder, name)
+            with open(path, "wb") as handle:
+                handle.write(b"x")
+            out.append(path)
+        return folder, out
+
+    def test_builds_rtl_in_arabic_and_ltr_in_english(self):
+        window, _ = self.make(lang="ar")
+        self.assertEqual(self.app.layoutDirection(), QtCore.Qt.RightToLeft)
+        # الـsidebar أول عنصر: لازم يبقى على اليمين في العربي
+        self.assertGreater(window.centralWidget().layout().itemAt(0).widget().geometry().x(),
+                           window.stack.geometry().x())
+        window2, _ = self.make(lang="en")
+        self.assertEqual(self.app.layoutDirection(), QtCore.Qt.LeftToRight)
+        self.assertLess(window2.centralWidget().layout().itemAt(0).widget().geometry().x(),
+                        window2.stack.geometry().x())
+        self.make(lang="ar")  # يرجّع الاتجاه للعربي للاختبارات اللي بعده
+
+    def test_add_paths_filters_dedupes_and_expands_folders(self):
+        window, _ = self.make()
+        page = window.transcribe
+        folder, (a, b, c) = self.files("a.mp4", "b.MP3", "notes.txt")
+        self.assertEqual(page.add_paths([a, c, a]), 1)        # txt مرفوض، المكرر مرفوض
+        self.assertEqual(page.add_paths([folder]), 1)         # الفولدر: b بس (a موجود، txt مرفوض)
+        self.assertEqual(len(page.queue), 2)
+        self.assertEqual(page.list.count(), 2)
+        self.assertEqual(page.add_paths(["/no/such/file.mp4"]), 0)
+        self.assertTrue(page.start_btn.isEnabled())
+
+    def test_full_run_two_files_reports_progress_and_finishes(self):
+        window, engine = self.make()
+        page = window.transcribe
+        _, (a, b) = self.files("a.mp4", "b.mp3")
+        page.add_paths([a, b])
+        seen = {"busy": [], "ranges": set()}
+        page.busyChanged.connect(seen["busy"].append)
+        original = page.bar.setRange
+
+        def record(lo, hi):
+            seen["ranges"].add((lo, hi))
+            original(lo, hi)
+        page.bar.setRange = record
+        page.start()
+        self.assertTrue(page.is_busy())
+        self.assertFalse(page.start_btn.isEnabled())
+        self.assertTrue(wait_until(self.app, lambda: not page.is_busy() and page.thread is None))
+        self.assertEqual(seen["busy"], [True, False])
+        self.assertEqual(len(engine.calls), 2)
+        self.assertIn((0, 0), seen["ranges"])                  # الشريط اللي بيلف اتعرض
+        self.assertTrue(page.result_card.isVisible())
+        self.assertIn("2", page.result_text.text())
+        self.assertEqual(page.bar.value(), 100)
+        self.assertTrue(page.start_btn.isEnabled())
+        self.assertTrue(engine.saved)                           # الإعدادات اتحفظت
+
+    def test_settings_from_ui_reach_the_engine(self):
+        window, engine = self.make()
+        page = window.transcribe
+        _, (a,) = self.files("a.mp4")
+        page.add_paths([a])
+        page.q_box.setCurrentIndex(1)
+        page.l_box.setCurrentIndex(2)
+        page.precise_cb.setChecked(True)
+        page.words_cb.setChecked(False)
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
+        used = engine.calls[0][1]
+        self.assertEqual((used["quality"], used["language"], used["timing"], used["word_times"]),
+                         ("medium", "en", "precise", False))
+
+    def test_one_failure_does_not_stop_the_queue(self):
+        window, engine = self.make({"bad.mp4": "fail"})
+        page = window.transcribe
+        _, paths = self.files("bad.mp4", "good.mp4")
+        page.add_paths(paths)
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
+        self.assertEqual(len(engine.calls), 2)
+        self.assertTrue(page.result_card.isVisible())
+        self.assertTrue(any("Failed" in line for line in engine.logs))
+
+    def test_all_failed_shows_failure_not_success(self):
+        window, _ = self.make({"bad.mp4": "fail"})
+        page = window.transcribe
+        _, paths = self.files("bad.mp4")
+        page.add_paths(paths)
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
+        self.assertNotEqual(page.bar.value(), 100)
+        self.assertFalse(page.open_file_btn.isVisible())
+
+    def test_cancel_stops_and_ui_recovers(self):
+        window, engine = self.make({"slow.mp4": "slow"})
+        page = window.transcribe
+        _, paths = self.files("slow.mp4", "after.mp4")
+        page.add_paths(paths)
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: len(engine.calls) == 1))
+        page.cancel()
+        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
+        self.assertEqual(len(engine.calls), 1)                  # التاني ما اتشغّلش
+        self.assertTrue(page.start_btn.isEnabled())
+        self.assertFalse(page.cancel_btn.isVisible())
+
+    def test_close_while_busy_asks_then_cancels_cleanly(self):
+        window, engine = self.make({"slow.mp4": "slow"})
+        _, paths = self.files("slow.mp4")
+        window.transcribe.add_paths(paths)
+        window.transcribe.start()
+        self.assertTrue(wait_until(self.app, lambda: len(engine.calls) == 1))
+        window.ask_quit = lambda: False
+        self.assertFalse(window.close())                        # رفض: النافذة تفضل
+        self.assertTrue(window.transcribe.is_busy())
+        window.ask_quit = lambda: True
+        self.assertTrue(window.close())
+        self.assertIsNone(window.transcribe.thread)
+
+    def test_language_and_theme_switch_while_idle(self):
+        window, engine = self.make()
+        window.set_language("en")
+        self.assertEqual(window.nav[0][0].text().strip(), "Transcribe")
+        self.assertEqual(window.transcribe.start_btn.text(), "Start transcribing")
+        self.assertEqual(self.app.layoutDirection(), QtCore.Qt.LeftToRight)
+        window.set_dark(True)
+        self.assertIn("#1e2022", self.app.styleSheet())
+        self.assertEqual(engine.saved[-1]["ui_language"], "en")
+        self.assertTrue(engine.saved[-1]["dark"])
+        window.set_language("ar")
+        self.assertEqual(window.nav[0][0].text().strip(), "التفريغ")
+        self.assertEqual(window.transcribe.q_box.currentData(), "small")   # الاختيار ما اتمسحش
+
+    def test_log_page_shows_file_tail(self):
+        window, engine = self.make()
+        window.show_page(window.logs)
+        self.app.processEvents()
+        self.assertIn("App started", window.logs.view.toPlainText())
+        self.assertIn("مرحبا", window.logs.view.toPlainText())
+
+    def test_screenshots_are_not_blank(self):
+        out = os.environ.get("SUBFLOW_SHOT_DIR")
+        window, _ = self.make()
+        _, paths = self.files("lecture-1.mp4", "interview.mp3", "ep3.wav")
+        window.transcribe.add_paths(paths)
+        pix = window.grab()
+        self.assertFalse(pix.isNull())
+        image = pix.toImage()
+        colors = {image.pixel(x, y) for x in range(0, image.width(), 40) for y in range(0, image.height(), 40)}
+        self.assertGreater(len(colors), 3)
+        if out:
+            os.makedirs(out, exist_ok=True)
+            pix.save(os.path.join(out, "qt_ar_light.png"))
+
+
+if __name__ == "__main__":
+    unittest.main()

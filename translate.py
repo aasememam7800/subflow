@@ -1,0 +1,567 @@
+# -*- coding: utf-8 -*-
+"""
+ترجمة الترجمة محليًا بموديلات Argos الرسمية، من غير إنترنت بعد التنزيل.
+
+بنستخدم ctranslate2 + sentencepiece مباشرة (نفس اللي المكتبة بتستخدمه)،
+عشان منسحبش stanza وtorch (تقريبًا 2 جيجا) وميحصلش تعارض مع faster-whisper.
+
+مفيش زوج مباشر بين العربي والكوري/الياباني، فالطريق بيمشي على الإنجليزي:
+عربي → إنجليزي → كوري.
+"""
+
+import io
+import diag  # noqa: E402
+import os
+
+try:
+    from i18n import t
+except Exception:      # بيشتغل من غير واجهة (اختبارات أو سكربتات)
+    def t(text):
+        return text
+import urllib.request
+import zipfile
+
+INDEX_URL = "https://raw.githubusercontent.com/argosopentech/argospm-index/main/index.json"
+BASE_URL = "https://argos-net.com/v1/"
+
+# الحزم المتاحة اللي بنستخدمها (اسم الحزمة -> إصدارها)
+PACKAGES = {
+    "ar_en": "1_0",
+    "en_ar": "1_0",
+    "en_ko": "1_1",
+    "ko_en": "1_1",
+    "en_ja": "1_1",
+    "ja_en": "1_1",
+}
+
+# أحجام تقريبية بالميجا، للعرض قبل التنزيل
+SIZES_MB = {"ar_en": 78, "en_ar": 84, "en_ko": 115, "ko_en": 115,
+            "en_ja": 115, "ja_en": 115}
+
+LANG_NAMES = {"ar": "Arabic", "en": "English", "ko": "Korean", "ja": "Japanese"}
+
+_TRANSLATORS = {}
+
+
+def route(src, dst):
+    """أسماء الحزم المطلوبة للترجمة من لغة للغة."""
+    src = str(src or "").lower()
+    dst = str(dst or "").lower()
+    if not src or not dst or src == dst:
+        return []
+    direct = "%s_%s" % (src, dst)
+    if direct in PACKAGES:
+        return [direct]
+    if src != "en" and dst != "en":
+        first = "%s_en" % src
+        second = "en_%s" % dst
+        if first in PACKAGES and second in PACKAGES:
+            return [first, second]
+    return []
+
+
+def pivot_needed(src, dst):
+    return len(route(src, dst)) == 2
+
+
+def total_size_mb(pairs):
+    return sum(SIZES_MB.get(pair, 0) for pair in pairs)
+
+
+def model_path(models_dir, pair):
+    return os.path.join(models_dir, "translate-" + pair)
+
+
+def is_installed(models_dir, pair):
+    base = model_path(models_dir, pair)
+    return (os.path.exists(os.path.join(base, "model", "model.bin"))
+            and os.path.exists(os.path.join(base, "sentencepiece.model")))
+
+
+def missing(models_dir, src, dst):
+    return [pair for pair in route(src, dst) if not is_installed(models_dir, pair)]
+
+
+def download(pair, target_path, progress=None, cancel=None):
+    """بينزّل حزمة Argos ويفكها. بيرجع المسار."""
+    version = PACKAGES.get(pair)
+    if not version:
+        raise RuntimeError(t("No package for this pair: ") + pair)
+    url = "%s%s/translate-%s-%s.argosmodel" % (BASE_URL, "v1", pair, version)
+    url = BASE_URL + "translate-%s-%s.argosmodel" % (pair, version)
+    request = urllib.request.Request(url, headers={"User-Agent": "SubFlow"})
+    buffer = io.BytesIO()
+    with urllib.request.urlopen(request, timeout=60) as response:
+        length = int(response.headers.get("Content-Length") or 0)
+        read = 0
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise RuntimeError(t("Download cancelled"))
+            chunk = response.read(65536)
+            if not chunk:
+                break
+            buffer.write(chunk)
+            read += len(chunk)
+            if progress and length:
+                progress(read, length)
+    with zipfile.ZipFile(buffer) as archive:
+        archive.extractall(target_path)
+    return target_path
+
+
+def install(models_dir, pair, progress=None, cancel=None):
+    """بينزّل الحزمة ويفكها في مجلد الموديلات."""
+    os.makedirs(models_dir, exist_ok=True)
+    target = model_path(models_dir, pair)
+    if is_installed(models_dir, pair):
+        return target
+    temp = target + ".tmp"
+    if os.path.isdir(temp):
+        import shutil
+        shutil.rmtree(temp, ignore_errors=True)
+    os.makedirs(temp, exist_ok=True)
+    download(pair, temp, progress=progress, cancel=cancel)
+    if os.path.isdir(target):
+        import shutil
+        shutil.rmtree(target, ignore_errors=True)
+    os.replace(temp, target)
+    _flatten(target)
+    if not is_installed(models_dir, pair):
+        raise RuntimeError(t("The package downloaded but the files are incomplete: ") + pair)
+    return target
+
+
+def _flatten(target):
+    """الحزمة جواها فولدر بنفس الاسم، بنطلّع محتواه لفوق."""
+    if os.path.exists(os.path.join(target, "model")):
+        return target
+    try:
+        entries = [name for name in os.listdir(target)
+                   if os.path.isdir(os.path.join(target, name))]
+    except Exception:
+        return target
+    for name in entries:
+        inner = os.path.join(target, name)
+        if os.path.exists(os.path.join(inner, "model")):
+            import shutil
+            for item in os.listdir(inner):
+                shutil.move(os.path.join(inner, item), os.path.join(target, item))
+            shutil.rmtree(inner, ignore_errors=True)
+            return target
+    return target
+
+
+def _load(models_dir, pair):
+    if pair in _TRANSLATORS:
+        return _TRANSLATORS[pair]
+    import ctranslate2
+    import sentencepiece
+    base = model_path(models_dir, pair)
+    if not is_installed(models_dir, pair):
+        raise RuntimeError(t("The model is not installed: ") + pair)
+    translator = ctranslate2.Translator(os.path.join(base, "model"),
+                                        device="cpu", compute_type="int8")
+    tokenizer = sentencepiece.SentencePieceProcessor(
+        model_file=os.path.join(base, "sentencepiece.model"))
+    _TRANSLATORS[pair] = (translator, tokenizer)
+    return _TRANSLATORS[pair]
+
+
+def clear_cache():
+    _TRANSLATORS.clear()
+
+
+def _translate_batch(models_dir, pair, texts, beam_size=4):
+    translator, tokenizer = _load(models_dir, pair)
+    tokens = [tokenizer.encode(text, out_type=str) for text in texts]
+    results = translator.translate_batch(tokens, beam_size=beam_size,
+                                         max_batch_size=max(8, len(tokens)))
+    return [tokenizer.decode(result.hypotheses[0]) for result in results]
+
+
+def translate_texts(models_dir, src, dst, texts, progress=None, cancel=None):
+    """بيترجم قايمة نصوص، وبيمشي على الإنجليزي في النص لو مفيش زوج مباشر."""
+    pairs = route(src, dst)
+    if not pairs:
+        raise RuntimeError(t("No translation package for this direction"))
+    for pair in pairs:
+        if not is_installed(models_dir, pair):
+            raise RuntimeError(t("The model is not installed: ") + pair)
+    output = list(texts)
+    for position, pair in enumerate(pairs):
+        step = []
+        total = len(output)
+        for index in range(0, total, 16):
+            if cancel is not None and cancel.is_set():
+                raise RuntimeError(t("Translation cancelled"))
+            chunk = output[index:index + 16]
+            step.extend(_translate_batch(models_dir, pair, chunk))
+            if progress:
+                done = min(total, index + 16)
+                progress(position, len(pairs), done, total)
+        output = step
+    return output
+
+
+def _keep_format(original, translated):
+    """لو الأصل فيه تاج في الأول أو <i>، واتشال في الترجمة، نرجّعه."""
+    original = str(original)
+    translated = str(translated)
+    prefix = ""
+    if original.startswith("{"):
+        end = original.find("}")
+        if end > 0:
+            prefix = original[:end + 1]
+    if prefix and not translated.startswith(prefix):
+        translated = prefix + " " + translated.strip()
+    for tag in ("<i>", "<b>", "<u>"):
+        closing = tag[0] + "/" + tag[1:]
+        if tag in original and tag not in translated:
+            translated = tag + translated.strip() + closing
+    return translated
+
+
+def translate_rows(models_dir, src, dst, rows, engine="google",
+                   progress=None, cancel=None, log=None):
+    """بيترجم صفوف الترجمة (start, end, text) وبيرجع صفوف جديدة.
+
+    نفس عدد السطور ونفس الترتيب. أي سطر رجع فاضي بيرجع بنصه الأصلي.
+    """
+    texts = [str(row[2]) for row in rows]
+    engine = str(engine or "google").lower()
+    if engine == "argos":
+        translated = translate_texts(models_dir, src, dst, texts,
+                                     progress=progress, cancel=cancel)
+    elif engine == "mymemory":
+        translated = mymemory_translate(texts, src, dst, progress=progress,
+                                        cancel=cancel, log=log)
+    elif engine == "deepl":
+        translated = deepl_translate(texts, src, dst, progress=progress, cancel=cancel, log=log)
+    elif engine == "google_cloud":
+        translated = google_cloud_translate(texts, src, dst, progress=progress,
+                                            cancel=cancel, log=log)
+    elif engine == "google" and ALLOW_UNOFFICIAL_ENGINES:
+        translated = google_translate(texts, src, dst, progress=progress,
+                                      cancel=cancel, log=log)
+    else:
+        raise EngineError("translation engine %r is not available in this build" % engine)
+    if len(translated) != len(rows):
+        raise EngineError("engine returned %d lines for %d" % (len(translated), len(rows)))
+    result = []
+    for position, (row, text) in enumerate(zip(rows, translated)):
+        value = " ".join(str(text or "").split())
+        if not value:
+            if log:
+                log("Line %d came back empty, kept the original." % (position + 1))
+            value = " ".join(str(row[2]).split())
+        else:
+            value = _keep_format(row[2], value)
+        result.append([row[0], row[1], value])
+    return result
+
+
+# ---------- محركات الترجمة ----------
+
+# المحركات غير الرسمية (جوجل بنفس طريقة Subtitle Edit) بتعتمد على نقطة وصول مش
+# مضمونة وممكن تخالف شروط الخدمة. قرار المالك: تفضل خيار متاح في مرحلة التطوير دي،
+# وتتشال قبل البيع. للإيقاف فورًا: set SUBFLOW_ALLOW_UNOFFICIAL=0
+ALLOW_UNOFFICIAL_ENGINES = os.environ.get("SUBFLOW_ALLOW_UNOFFICIAL", "1") != "0"
+ENGINES = ["argos", "mymemory"] + (["google"] if ALLOW_UNOFFICIAL_ENGINES else [])
+DEFAULT_ENGINE = "google" if ALLOW_UNOFFICIAL_ENGINES else "argos"
+# محركات رسمية بمفتاح API بيدخله المستخدم (بتظهر في واجهة 4.x)
+CLOUD_ENGINES = ["deepl", "google_cloud"]
+ENGINE_LABEL = {"google": "Google (online)",
+                "argos": "Argos (offline)",
+                "mymemory": "MyMemory (online)",
+                "deepl": "DeepL (API key)",
+                "google_cloud": "Google Cloud (API key)"}
+API_KEYS = {}
+
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+GOOGLE_BATCH = "https://clients5.google.com/translate_a/t"
+GOOGLE_SINGLE = "https://translate.googleapis.com/translate_a/single"
+MYMEMORY_URL = "https://api.mymemory.translated.net/get"
+BATCH_SIZE = 40
+BATCH_DELAY = 0.4
+LINE_DELAY = 0.25
+RETRY_DELAYS = (1.5, 3.0, 6.0)
+# لو جوجل رافضة الطلبات (شبكة مقفولة، حظر مؤقت)، السطر الواحد بياخد لحد
+# 10 ثواني انتظار + 30 ثانية مهلة، وملف 500 سطر كان ممكن يقعد ساعات وهو
+# بيعيد المحاولة. بعد العدد ده من السطور الفاشلة ورا بعض بنوقف ونقول السبب.
+MAX_FAILED_LINES = 5
+
+
+class EngineError(RuntimeError):
+    pass
+
+
+def _fetch(url, params, timeout=30):
+    import urllib.parse
+    import urllib.request
+    full = url + "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(full, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read().decode("utf-8", "replace")
+
+
+def _sleep(seconds, cancel):
+    import time
+    end = time.time() + seconds
+    while time.time() < end:
+        if cancel is not None and cancel.is_set():
+            raise EngineError("cancelled")
+        time.sleep(0.05)
+
+
+def _google_batch(texts, src, dst):
+    """دفعة سطور في طلب واحد. بيرجع قايمة بنفس الطول أو يرمي استثناء."""
+    import json
+    params = [("client", "dict-chrome-ex"), ("sl", src), ("tl", dst)]
+    for text in texts:
+        params.append(("q", text))
+    data = json.loads(_fetch(GOOGLE_BATCH, params))
+    if isinstance(data, str):
+        data = [data]
+    if isinstance(data, dict):
+        raise EngineError("unexpected google reply")
+    result = []
+    for item in data:
+        if isinstance(item, str):
+            result.append(item)
+        elif isinstance(item, list) and item and isinstance(item[0], str):
+            result.append(item[0])
+        else:
+            result.append("")
+    if len(result) != len(texts):
+        raise EngineError("google returned %d of %d lines" % (len(result), len(texts)))
+    return result
+
+
+def _google_single(text, src, dst):
+    import json
+    params = [("client", "gtx"), ("sl", src), ("tl", dst), ("dt", "t"), ("q", text)]
+    data = json.loads(_fetch(GOOGLE_SINGLE, params))
+    parts = data[0] if data and isinstance(data[0], list) else []
+    return "".join(part[0] for part in parts if part and part[0])
+
+
+def google_translate(texts, src, dst, progress=None, cancel=None, log=None):
+    """ترجمة جوجل المجانية بنفس طريقة Subtitle Edit، بدفعات وretry."""
+    output = []
+    total = len(texts)
+    index = 0
+    while index < total:
+        if cancel is not None and cancel.is_set():
+            raise EngineError("cancelled")
+        chunk = texts[index:index + BATCH_SIZE]
+        translated = None
+        for attempt, delay in enumerate((0.0,) + RETRY_DELAYS):
+            if delay:
+                if log:
+                    log("Google retry %d in %.0fs" % (attempt, delay))
+                _sleep(delay, cancel)
+            try:
+                translated = _google_batch(chunk, src, dst)
+                break
+            except Exception as error:
+                if log:
+                    log("Google batch failed (%s)" % error)
+                translated = None
+        if translated is None:
+            translated = []
+            failed = 0
+            for line in chunk:
+                value = ""
+                for attempt, delay in enumerate((0.0,) + RETRY_DELAYS):
+                    if delay:
+                        _sleep(delay, cancel)
+                    try:
+                        value = _google_single(line, src, dst)
+                        break
+                    except Exception as error:
+                        if log:
+                            log("Google single line failed (%s)" % error)
+                        value = ""
+                if value.strip():
+                    failed = 0
+                else:
+                    failed += 1
+                    if failed >= MAX_FAILED_LINES:
+                        # مش بنكمل: الشغل كله هيطلع فاضي والانتظار هيطول بلا فايدة
+                        if log:
+                            log("Google failed %d lines in a row - stopping" % failed)
+                        raise EngineError("google refused the requests")
+                translated.append(value)
+                _sleep(LINE_DELAY, cancel)
+        output.extend(translated)
+        index += len(chunk)
+        if progress:
+            progress(0, 1, min(index, total), total)
+        _sleep(BATCH_DELAY, cancel)
+    if texts and not any(str(item).strip() for item in output):
+        raise EngineError("google refused the requests")
+    return output
+
+
+def mymemory_translate(texts, src, dst, progress=None, cancel=None, log=None):
+    """MyMemory كاحتياطي: سطر سطر، وحد أقصى 500 حرف في الطلب."""
+    import json
+    import urllib.parse
+    output = []
+    total = len(texts)
+    for position, text in enumerate(texts):
+        if cancel is not None and cancel.is_set():
+            raise EngineError("cancelled")
+        if not str(text).strip():
+            output.append("")
+            continue
+        value = ""
+        for attempt, delay in enumerate((0.0,) + RETRY_DELAYS):
+            if delay:
+                _sleep(delay, cancel)
+            try:
+                params = [("q", str(text)[:500]), ("langpair", "%s|%s" % (src, dst))]
+                data = json.loads(_fetch(MYMEMORY_URL, params))
+                status = data.get("responseStatus")
+                if str(status) != "200":
+                    raise EngineError("mymemory status %s" % status)
+                value = (data.get("responseData") or {}).get("translatedText") or ""
+                if data.get("quotaFinished"):
+                    raise EngineError("mymemory quota finished")
+                break
+            except Exception as error:
+                if log:
+                    log("MyMemory failed (%s)" % error)
+                value = ""
+        output.append(urllib.parse.unquote(value) if "%" in value else value)
+        if progress:
+            progress(0, 1, position + 1, total)
+        _sleep(LINE_DELAY, cancel)
+    if texts and not any(str(item).strip() for item in output):
+        raise EngineError("mymemory refused the requests")
+    return output
+
+
+# ---------- محركات رسمية (مفتاح API من المستخدم) ----------
+
+def configure(keys=None):
+    """بيحدّث مفاتيح الـAPI من الإعدادات: {"deepl": "...", "google_cloud": "..."}."""
+    API_KEYS.clear()
+    for name, value in (keys or {}).items():
+        value = str(value or "").strip()
+        if value:
+            API_KEYS[name] = value
+
+
+def _post_json(url, payload, headers, name, timeout=30):
+    """POST بـJSON على https بس. 401/403 و456 (حصة DeepL) بتتحول لـEngineError ومش بنعيد المحاولة."""
+    import json
+    import urllib.error
+    import urllib.request
+    if not url.startswith("https://"):
+        raise EngineError("%s: refusing a non-https address" % name)
+    request_headers = {"Content-Type": "application/json", "User-Agent": "SubFlow"}
+    request_headers.update(headers or {})
+    request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
+                                     headers=request_headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            raise EngineError("%s: the API key was rejected" % name)
+        if error.code in (456, 402):
+            raise EngineError("%s: quota exceeded" % name)
+        raise
+
+
+def _cloud_translate(name, texts, call, batch_size, progress, cancel, log):
+    output = []
+    total = len(texts)
+    index = 0
+    while index < total:
+        if cancel is not None and cancel.is_set():
+            raise EngineError("cancelled")
+        chunk = texts[index:index + batch_size]
+        result = None
+        last_error = None
+        for attempt, delay in enumerate((0.0,) + RETRY_DELAYS):
+            if delay:
+                if log:
+                    log("%s retry %d in %.0fs" % (name, attempt, delay))
+                _sleep(delay, cancel)
+            try:
+                result = call(chunk)
+                break
+            except EngineError:
+                raise
+            except Exception as error:
+                last_error = error
+                if log:
+                    log("%s batch failed (%s)" % (name, error))
+        if result is None or len(result) != len(chunk):
+            raise EngineError("%s failed: %s" % (name, last_error or "unexpected response"))
+        output.extend(result)
+        index += len(chunk)
+        if progress:
+            progress(0, 1, min(index, total), total)
+    return output
+
+
+def _deepl_code(code, target):
+    code = (code or "").lower()
+    special = {"en": "EN-US", "pt": "PT-BR"} if target else {}
+    return special.get(code, code.upper())
+
+
+def deepl_translate(texts, src, dst, progress=None, cancel=None, log=None):
+    key = API_KEYS.get("deepl", "")
+    if not key:
+        raise EngineError("DeepL: the API key is missing")
+    host = "api-free.deepl.com" if key.endswith(":fx") else "api.deepl.com"
+    url = "https://%s/v2/translate" % host
+
+    def call(chunk):
+        payload = {"text": chunk, "target_lang": _deepl_code(dst, True)}
+        if src and src != "auto":
+            payload["source_lang"] = _deepl_code(src, False)
+        data = _post_json(url, payload, {"Authorization": "DeepL-Auth-Key " + key}, "DeepL")
+        return [str(item.get("text", "")) for item in data.get("translations", [])]
+
+    return _cloud_translate("DeepL", texts, call, 50, progress, cancel, log)
+
+
+def google_cloud_translate(texts, src, dst, progress=None, cancel=None, log=None):
+    key = API_KEYS.get("google_cloud", "")
+    if not key:
+        raise EngineError("Google Cloud: the API key is missing")
+    url = "https://translation.googleapis.com/language/translate/v2"
+
+    def call(chunk):
+        payload = {"q": chunk, "target": dst, "format": "text"}
+        if src and src != "auto":
+            payload["source"] = src
+        data = _post_json(url, payload, {"X-goog-api-key": key}, "Google Cloud")
+        return [str(item.get("translatedText", ""))
+                for item in data.get("data", {}).get("translations", [])]
+
+    return _cloud_translate("Google Cloud", texts, call, 100, progress, cancel, log)
+
+
+def available():
+    """هل أدوات الترجمة موجودة على الجهاز؟"""
+    try:
+        import ctranslate2  # noqa: F401
+        import sentencepiece  # noqa: F401
+        return True, ""
+    except Exception as error:
+        return False, str(error)
+
+
+if __name__ == "__main__":
+    import sys
+    models = sys.argv[1] if len(sys.argv) > 1 else "models"
+    print("route ar->ja:", route("ar", "ja"), "pivot:", pivot_needed("ar", "ja"))
+    print("route en->ar:", route("en", "ar"))
+    print("installed:", {pair: is_installed(models, pair) for pair in PACKAGES})

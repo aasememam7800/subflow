@@ -1,0 +1,12 @@
+# SubFlow engine packages. Python 3.11 (64-bit) is what the app and the build target.
+# Resolved against PyPI for 3.11: `pip install --dry-run --python-version 3.11 -r requirements.txt`
+# prints "Would install ..." with no error. pysubs2 is held at 1.8.1 because 1.9.x needs
+# Python 3.12 and would make this file impossible to install on 3.11.
+faster-whisper==1.2.1
+ctranslate2==4.9.3
+sentencepiece==0.2.3
+pysubs2==1.8.1
+tkinterdnd2==0.7.0
+fpdf2==2.9.0
+arabic-reshaper==3.1.0
+python-bidi==0.6.12

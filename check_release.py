@@ -1,0 +1,284 @@
+# -*- coding: utf-8 -*-
+"""SubFlow release gate - static checks that run anywhere, no Windows needed.
+
+    py -3.11 check_release.py            # static checks only
+    py -3.11 check_release.py --selftest # static checks + the behaviour tests
+
+Exit code 0 means everything passed. Any failure prints the rule and the file.
+"""
+import ast
+import json
+import os
+import py_compile
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FAILS = []
+CHECKS = [0]
+
+
+def ok(name, detail=""):
+    CHECKS[0] += 1
+    print("  PASS  %-46s %s" % (name, detail))
+
+
+def bad(name, detail):
+    CHECKS[0] += 1
+    FAILS.append((name, detail))
+    print("  FAIL  %-46s %s" % (name, detail))
+
+
+REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
+            "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py",
+            "lastrun.py", "lang.json", "run.bat", "setup.bat", "uninstall.bat",
+            "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
+            "engine.py", "diag.py", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md"]
+
+
+def read(name):
+    with open(os.path.join(HERE, name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def rule_files():
+    missing = [name for name in REQUIRED if not os.path.exists(os.path.join(HERE, name))]
+    if missing:
+        bad("1 files present", "missing: " + ", ".join(missing))
+    else:
+        ok("1 files present", "%d files" % len(REQUIRED))
+
+
+def rule_compile():
+    broken = []
+    for name in sorted(os.listdir(HERE)):
+        if not name.endswith(".py"):
+            continue
+        try:
+            py_compile.compile(os.path.join(HERE, name), doraise=True,
+                               cfile=os.path.join(HERE, name + ".pyc"))
+        except Exception as error:
+            broken.append("%s: %s" % (name, error))
+    for name in os.listdir(HERE):
+        if name.endswith(".pyc"):
+            try:
+                os.remove(os.path.join(HERE, name))
+            except Exception:
+                pass
+    if broken:
+        bad("2 every file compiles", "; ".join(broken))
+    else:
+        ok("2 every file compiles")
+
+
+def rule_version():
+    app = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', read("video_clean.py"))
+    boot = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', read("bootstrap.py"))
+    if not app or not boot:
+        bad("3 version present", "APP_VERSION not found")
+        return None
+    version = app.group(1)
+    if app.group(1) != boot.group(1):
+        bad("3 version matches", "video_clean=%s bootstrap=%s" % (app.group(1), boot.group(1)))
+    else:
+        ok("3 version matches", version)
+    return version
+
+
+README_FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:exe|bat|zip|vbs)")
+README_INSTALLER = re.compile(r"[A-Za-z0-9_-]*[Ss]etup[A-Za-z0-9_.-]*\.exe")
+
+
+def rule_readme(version):
+    """الـREADME لازم يوصف الشكل اللي الباكدج فيه فعلاً، مش شكل تاني.
+
+    تلات حاجات: العنوان بيقول النسخة اللي البناء بيدّعيها، والـREADME بيسمّي ملف موجود
+    فعلاً في الباكدج، ومش بيسمّي ملف تسطيب مش موجود. القاعدة القديمة كانت بتطلب اسم
+    Setup exe، وده كان بيخلي الـREADME يعد بالحاجة الغلط (Setup مش موجود في الباكدج ده).
+    """
+    readme = read("README.txt")
+    lines = readme.splitlines() or [""]
+    header = " ".join(lines[:2])
+    named = sorted(set(README_FILE.findall(readme)))
+    present = [name for name in named if os.path.exists(os.path.join(HERE, name))]
+
+    problems = []
+    if version not in header:
+        problems.append("header does not name %s" % version)
+    if not present:
+        problems.append("names no file that is in the package")
+    if problems:
+        bad("4 README describes this build", "; ".join(problems))
+    else:
+        ok("4 README describes this build", "%s, %s" % (version, ", ".join(present[:3])))
+
+    phantom = [name for name in named
+               if README_INSTALLER.search(name) and not os.path.exists(os.path.join(HERE, name))]
+    if phantom:
+        bad("4b README names no missing installer", ", ".join(phantom))
+    else:
+        ok("4b README names no missing installer", "%d file names checked" % len(named))
+
+
+def rule_lang():
+    data = json.loads(read("lang.json"))
+    ar, en = data.get("ar") or {}, data.get("en") or {}
+    if set(ar) != set(en):
+        bad("5 ar/en same keys", "only ar: %d, only en: %d"
+            % (len(set(ar) - set(en)), len(set(en) - set(ar))))
+    else:
+        ok("5 ar/en same keys", "%d keys" % len(ar))
+    empty = [k for k, v in list(ar.items()) + list(en.items()) if not str(v).strip()]
+    if empty:
+        bad("5b no empty strings", ", ".join(empty[:5]))
+    else:
+        ok("5b no empty strings")
+    # %s / %d counts must match between the two languages
+    def tokens(text):
+        return sorted(re.findall(r"%[sdfr%]", str(text)))
+    mismatched = [k for k in ar if tokens(ar[k]) != tokens(en.get(k, ""))]
+    if mismatched:
+        bad("5c same %-placeholders", ", ".join(mismatched[:5]))
+    else:
+        ok("5c same %-placeholders")
+
+
+def rule_strings_used():
+    """Every string the code asks for must exist in lang.json."""
+    keys = set(json.loads(read("lang.json"))["ar"])
+    missing = []
+    for name in os.listdir(HERE):
+        if not name.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(read(name))
+        except Exception:
+            continue
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in ("t", "msg", "_") and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str) and node.args[0].value):
+                if node.args[0].value not in keys:
+                    missing.append("%s:%d %r" % (name, node.lineno, node.args[0].value))
+    if missing:
+        bad("6 every t() string exists", "; ".join(missing[:5]))
+    else:
+        ok("6 every t() string exists")
+
+
+def rule_callbacks():
+    """No widget callback may be wired with the wrong number of arguments."""
+    funcs = {}
+    trees = {}
+    for name in os.listdir(HERE):
+        if not name.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(read(name))
+        except Exception:
+            continue
+        trees[name] = tree
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef):
+                args = node.args
+                positional = args.posonlyargs + args.args
+                required = max(0, len(positional) - 1 - len(args.defaults))
+                funcs.setdefault(node.name, []).append(
+                    (required, args.vararg is not None))
+    problems = []
+    for name, tree in trees.items():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            handler = None
+            wanted = None
+            if isinstance(node.func, ast.Attribute) and node.func.attr in (
+                    "bind", "bind_all", "dnd_bind") and len(node.args) >= 2:
+                handler, wanted = node.args[1], 1
+            elif isinstance(node.func, ast.Attribute) and node.func.attr == "after" \
+                    and len(node.args) >= 2:
+                handler, wanted = node.args[1], 0
+            if handler is None:
+                continue
+            target = None
+            if isinstance(handler, ast.Attribute) and isinstance(handler.value, ast.Name):
+                target = handler.attr
+            elif isinstance(handler, ast.Name):
+                target = handler.id
+            if not target or target not in funcs:
+                continue
+            required = min(item[0] for item in funcs[target])
+            variadic = any(item[1] for item in funcs[target])
+            if required > wanted and not variadic:
+                problems.append("%s:%d %s needs %d" % (name, node.lineno, target, required))
+            # command= handlers must take no arguments
+            for keyword in node.keywords:
+                if keyword.arg == "command":
+                    call_target = None
+                    if isinstance(keyword.value, ast.Attribute) and \
+                            isinstance(keyword.value.value, ast.Name):
+                        call_target = keyword.value.attr
+                    elif isinstance(keyword.value, ast.Name):
+                        call_target = keyword.value.id
+                    if call_target and call_target in funcs:
+                        need = min(item[0] for item in funcs[call_target])
+                        if need > 0 and not any(item[1] for item in funcs[call_target]):
+                            problems.append("%s:%d command=%s needs %d"
+                                            % (name, node.lineno, call_target, need))
+    if problems:
+        bad("7 callback signatures", "; ".join(problems[:5]))
+    else:
+        ok("7 callback signatures")
+
+
+def rule_no_tk_in_workers():
+    """The burn/transcribe workers must not read widgets themselves."""
+    text = read("video_clean.py")
+    banned = [r"style or self\.style\(\)", r"self\.style\(\)\s*\n\s*threading"]
+    hits = [pattern for pattern in banned if re.search(pattern, text)]
+    if hits:
+        bad("8 no widget reads in worker", ", ".join(hits))
+    else:
+        ok("8 no widget reads in worker")
+
+
+def rule_selftest():
+    path = os.path.join(HERE, "selftest.py")
+    if not os.path.exists(path):
+        bad("9 behaviour tests", "selftest.py missing")
+        return
+    print("\n  running selftest.py ...")
+    code = subprocess.call([sys.executable, path])
+    if code == 0:
+        ok("9 behaviour tests", "selftest passed")
+    else:
+        bad("9 behaviour tests", "selftest exit code %d" % code)
+
+
+def main():
+    print("SubFlow release check - %s" % HERE)
+    print("=" * 62)
+    rule_files()
+    rule_compile()
+    version = rule_version()
+    if version:
+        rule_readme(version)
+    rule_lang()
+    rule_strings_used()
+    rule_callbacks()
+    rule_no_tk_in_workers()
+    if "--selftest" in sys.argv:
+        rule_selftest()
+    print("=" * 62)
+    print("%d checks, %d failed" % (CHECKS[0], len(FAILS)))
+    if FAILS:
+        print("NOT READY TO SHIP")
+        return 1
+    print("READY")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

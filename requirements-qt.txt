@@ -1,0 +1,4 @@
+# SubFlow 4 (PySide6 interface). Installed only for the Qt build, so the Tk exe
+# (build_exe.bat) does not carry Qt inside it.
+-r requirements.txt
+PySide6==6.12.1

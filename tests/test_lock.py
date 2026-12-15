@@ -1,0 +1,334 @@
+# -*- coding: utf-8 -*-
+"""قفل النسخة الواحدة: نسخة حية → مفيش تشغيل، قفل ميت → بيتاخد.
+
+كل حالة بتشتغل على ملف جلسة وبورتات مؤقتة في مجلد مؤقت، عشان ما نلمسش جلسة حقيقية.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "stubs"))
+
+import video_clean
+
+HOLDER = """
+import sys, time, os
+sys.path.insert(0, %r)
+import video_clean
+video_clean.LOCK_FILE = os.environ["LOCK_FILE"]
+video_clean.LOCK_PORTS = tuple(int(p) for p in os.environ["LOCK_PORTS"].split(","))
+video_clean.LOCK_SOCKET = None
+print("CLAIM", video_clean.acquire_single_instance(), flush=True)
+time.sleep(float(os.environ.get("HOLD", "10")))
+"""
+
+EXITING = """
+# نفس مسار خروج تاب Tk بالظبط: shutdown() وبعدها os._exit(0)
+import sys, os
+sys.path.insert(0, %r)
+import video_clean
+video_clean.LOCK_FILE = os.environ["LOCK_FILE"]
+video_clean.LOCK_PORTS = tuple(int(p) for p in os.environ["LOCK_PORTS"].split(","))
+video_clean.LOCK_SOCKET = None
+print("CLAIM", video_clean.acquire_single_instance(), flush=True)
+video_clean.shutdown()
+os._exit(0)
+"""
+
+HOLDER_BEAT = """
+# صاحب الجلسة وبيبعت نبض بسرعة الاختبار
+import sys, os, time
+sys.path.insert(0, %r)
+import video_clean
+video_clean.LOCK_FILE = os.environ["LOCK_FILE"]
+video_clean.LOCK_PORTS = tuple(int(p) for p in os.environ["LOCK_PORTS"].split(","))
+video_clean.LOCK_SOCKET = None
+video_clean.SESSION_HEARTBEAT = float(os.environ.get("BEAT", "0.1"))
+print("CLAIM", video_clean.acquire_single_instance(), flush=True)
+time.sleep(float(os.environ.get("HOLD", "10")))
+"""
+
+SLEEPER = """
+import time
+print("UP", flush=True)
+time.sleep(float(__import__("os").environ.get("HOLD", "10")))
+"""
+
+
+class LockTest(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.old = (video_clean.LOCK_FILE, video_clean.LOCK_PORTS, video_clean.LOCK_SOCKET)
+        video_clean.LOCK_FILE = os.path.join(self.home, "session.lock")
+        base = 52100 + (os.getpid() % 40) * 10
+        video_clean.LOCK_PORTS = (base, base + 1, base + 2)
+        video_clean.LOCK_SOCKET = None
+        video_clean._SESSION_LOST[0] = False
+        self._old_beat = (video_clean.SESSION_HEARTBEAT, video_clean.SESSION_STALE_SECONDS)
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        sock = video_clean.LOCK_SOCKET
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+        video_clean.LOCK_FILE, video_clean.LOCK_PORTS, video_clean.LOCK_SOCKET = self.old
+
+    def _run(self, source, hold="10"):
+        script = os.path.join(tempfile.mkdtemp(), "child.py")
+        with open(script, "w", encoding="utf-8") as handle:
+            handle.write(source % ROOT if "%r" in source else source)
+        env = dict(os.environ)
+        env.update({"LOCK_FILE": video_clean.LOCK_FILE,
+                    "LOCK_PORTS": ",".join(str(p) for p in video_clean.LOCK_PORTS),
+                    "HOLD": hold,
+                    "BEAT": os.environ.get("BEAT", "0.1")})
+        child = subprocess.Popen([sys.executable, script], env=env,
+                                 stdout=subprocess.PIPE, text=True)
+        first = child.stdout.readline().strip()
+        def cleanup():
+            child.kill()
+            child.wait(timeout=10)
+            child.stdout.close()
+        self.addCleanup(cleanup)
+        return child, first
+
+    def _age_the_file(self, seconds):
+        """بيرجّع وقت تعديل ملف الجلسة لورا، عشان يبقى «بايت من زمان»."""
+        stamp = time.time() - seconds
+        os.utime(video_clean.LOCK_FILE, (stamp, stamp))
+
+    def _holder(self, hold="10"):
+        child, line = self._run(HOLDER, hold)
+        self.assertEqual(line, "CLAIM True", "the helper could not take the session")
+        return child
+
+    def _sleeping_pid(self, hold="10"):
+        child, line = self._run(SLEEPER, hold)
+        self.assertEqual(line, "UP")
+        return child
+
+    def test_free_session_is_taken(self):
+        self.assertTrue(video_clean.acquire_single_instance())
+        with open(video_clean.LOCK_FILE, encoding="utf-8") as handle:
+            self.assertEqual(int(handle.read().split()[0]), os.getpid())
+
+    def test_a_live_copy_blocks_the_new_one(self):
+        self._holder()
+        self.assertFalse(video_clean.acquire_single_instance())
+
+    def test_a_stale_file_with_a_dead_pid_is_taken(self):
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write(str(dead.pid))
+        self.assertTrue(video_clean.acquire_single_instance())
+        with open(video_clean.LOCK_FILE, encoding="utf-8") as handle:
+            self.assertEqual(int(handle.read().split()[0]), os.getpid())
+
+    def test_a_file_with_nonsense_inside_is_taken(self):
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("not a pid")
+        self._age_the_file(200)
+        self.assertTrue(video_clean.acquire_single_instance())
+
+    def test_a_bare_pid_with_nobody_answering_is_taken(self):
+        """ملف قديم فيه pid لوحده (من غير بصمة) والـpid بقى لعملية تانية: قفل ميت.
+
+        كل البورتات اتسألت ومحدش رد، يعني اللي شايل الرقم ده مش SubFlow. قبل كده
+        البرنامج كان بيرفض يفتح ويقول «النسخة التانية مفتوحة» وهي مش مفتوحة.
+        """
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write(str(sleeper.pid))
+        self._age_the_file(200)          # ملف بايت من زمان: قفل ميت
+        self.assertTrue(video_clean.acquire_single_instance())
+        with open(video_clean.LOCK_FILE, encoding="utf-8") as handle:
+            self.assertEqual(int(handle.read().split()[0]), os.getpid())
+
+    def test_the_session_is_taken_again_after_the_holder_exits(self):
+        holder = self._holder(hold="1")
+        holder.wait(timeout=10)
+        time.sleep(0.2)
+        self.assertTrue(video_clean.acquire_single_instance())
+
+    def test_a_reused_pid_does_not_lock_him_out(self):
+        """نفس الرقم، عملية تانية (ويندوز بيعيد استخدام الـpid): بناخد الجلسة."""
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            # بصمة وقت بدء غلط: العملية اللي شايلة الرقم دي مش اللي كتبت الملف
+            handle.write("%d 123456789" % sleeper.pid)
+        self.assertTrue(video_clean.acquire_single_instance())
+        with open(video_clean.LOCK_FILE, encoding="utf-8") as handle:
+            self.assertEqual(int(handle.read().split()[0]), os.getpid())
+
+    def test_an_old_empty_file_is_not_a_lock(self):
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("")
+        self._age_the_file(200)          # فاضي وبايت من زمان: قفل ميت
+        self.assertTrue(video_clean.acquire_single_instance())
+
+    def test_a_fresh_empty_file_blocks_us(self):
+        """ملف لسه بيتكتب دلوقتي: ممكن يكون نسخة بتكتبه، فبنستنى بدل ما ناخده."""
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("")
+        self.assertFalse(video_clean.acquire_single_instance())
+
+    def test_a_clean_exit_releases_the_session(self):
+        child, line = self._run(EXITING, "1")
+        self.assertEqual(line, "CLAIM True")
+        child.wait(timeout=15)
+        self.assertFalse(os.path.exists(video_clean.LOCK_FILE),
+                         "the lock file survived a clean exit")
+
+    def test_a_marker_that_cannot_be_read_keeps_a_fresh_lock(self):
+        """بصمة مش مقروءة وملف طازج: بنرفض، لأن الرفض أرحم من نافذتين."""
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("%d 999999" % sleeper.pid)      # بصمة مخزّنة، ومش هتتقرا
+        real = video_clean._process_start_marker
+        video_clean._process_start_marker = lambda pid: ""
+        self.addCleanup(lambda: setattr(video_clean, "_process_start_marker", real))
+        self.assertFalse(video_clean.acquire_single_instance())
+
+    def test_a_marker_that_cannot_be_read_and_is_old_is_taken(self):
+        """نفس الحالة بس الملف بايت من زمان ومحدش بيرد على البورتات: قفل ميت."""
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("%d 999999" % sleeper.pid)
+        self._age_the_file(200)
+        real = video_clean._process_start_marker
+        video_clean._process_start_marker = lambda pid: ""
+        self.addCleanup(lambda: setattr(video_clean, "_process_start_marker", real))
+        self.assertTrue(video_clean.acquire_single_instance())
+
+    def test_a_session_taken_by_another_copy_is_refused(self):
+        """بعد الحجز بنقرا الملف تاني: لو بقى مش بتاعنا، بننسحب."""
+        real = video_clean._take_session_file
+
+        def thief():
+            real()
+            with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+                handle.write("424242 999")          # نسخة تانية كتبت اسمها
+            return True
+
+        video_clean._take_session_file = thief
+        self.addCleanup(lambda: setattr(video_clean, "_take_session_file", real))
+        self.assertFalse(video_clean.acquire_single_instance())
+
+    # ---------- نبض الجلسة ----------
+    def test_a_fresh_bare_pid_file_is_not_taken(self):
+        """ملف لسه بيتكتب حالًا (pid لوحده) مش دليل على قفل ميت: بنرفض نفتح."""
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write(str(sleeper.pid))
+        self.assertFalse(video_clean.acquire_single_instance())
+
+    def test_a_file_with_a_future_time_counts_as_fresh(self):
+        """تغيير ساعة أو توقيت صيفي ممكن يخلي الوقت في المستقبل: بنعتبره طازج."""
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write(str(sleeper.pid))
+        ahead = time.time() + 300
+        os.utime(video_clean.LOCK_FILE, (ahead, ahead))
+        self.assertFalse(video_clean.acquire_single_instance())
+
+    def test_an_old_bare_pid_file_is_taken(self):
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write(str(sleeper.pid))
+        self._age_the_file(200)
+        self.assertTrue(video_clean.acquire_single_instance())
+
+    def test_a_copy_that_answers_the_second_probe_blocks_us(self):
+        """سؤال البورتات بيتكرر بعد نص ثانية: نسخة صحيت من النوم بترد في التاني."""
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write(str(sleeper.pid))       # من غير بصمة
+        self._age_the_file(200)                  # ولا حتى طازج
+        real = video_clean._live_subflow_pid
+        answers = [0, sleeper.pid]
+        video_clean._live_subflow_pid = lambda: answers.pop(0) if answers else 0
+        self.addCleanup(lambda: setattr(video_clean, "_live_subflow_pid", real))
+        self.assertFalse(video_clean.acquire_single_instance())
+
+    def _fast_beat(self, beat=0.05, stale=60.0):
+        video_clean.SESSION_HEARTBEAT = beat
+        video_clean.SESSION_STALE_SECONDS = stale
+        self.addCleanup(self._restore_beat)
+        return beat
+
+    def _restore_beat(self):
+        video_clean.SESSION_HEARTBEAT, video_clean.SESSION_STALE_SECONDS = self._old_beat
+
+    def test_the_heartbeat_keeps_touching_the_file(self):
+        self._fast_beat()
+        self.assertTrue(video_clean.acquire_single_instance())
+        first = os.path.getmtime(video_clean.LOCK_FILE)
+        time.sleep(0.35)
+        second = os.path.getmtime(video_clean.LOCK_FILE)
+        self.assertGreater(second, first, "the heartbeat never touched the file")
+        self.assertFalse(video_clean.session_lost())
+
+    def test_the_holder_stands_down_when_the_file_names_another_pid(self):
+        self._fast_beat()
+        self.assertTrue(video_clean.acquire_single_instance())
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("424242 999")           # نسخة تانية خدت الجلسة
+        deadline = time.time() + 5
+        while time.time() < deadline and not video_clean.session_lost():
+            time.sleep(0.05)
+        self.assertTrue(video_clean.session_lost(), "the holder never stood down")
+
+    def test_an_unreadable_file_is_not_evidence_of_another_copy(self):
+        """قفل أنتي فيرس لحظي بيخلي الملف مش مقروء: بنفتكر إنه بتاعنا ونكمل."""
+        self._fast_beat()
+        self.assertTrue(video_clean.acquire_single_instance())
+        os.remove(video_clean.LOCK_FILE)
+        os.mkdir(video_clean.LOCK_FILE)          # القراءة بترمي استثناء
+        time.sleep(0.35)
+        self.assertFalse(video_clean.session_lost())
+
+    def test_a_file_that_cannot_be_touched_keeps_the_holder_running(self):
+        self._fast_beat()
+        self.assertTrue(video_clean.acquire_single_instance())
+        real = os.utime
+
+        def refuse(path, times=None, **kwargs):
+            raise OSError("locked")
+
+        os.utime = refuse
+        self.addCleanup(lambda: setattr(os, "utime", real))
+        time.sleep(0.35)
+        self.assertFalse(video_clean.session_lost(),
+                         "a file we cannot touch is not proof of another copy")
+
+    def test_a_beating_holder_blocks_a_new_copy_even_with_a_bare_pid(self):
+        """صاحب الجلسة بيبعت نبض والبورتات بترد: النسخة التانية ما تفتحش."""
+        child, line = self._run(HOLDER_BEAT, hold="12")
+        self.assertEqual(line, "CLAIM True")
+        first = os.path.getmtime(video_clean.LOCK_FILE)
+        time.sleep(0.4)
+        self.assertGreater(os.path.getmtime(video_clean.LOCK_FILE), first,
+                           "the helper was not heartbeating")
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write(str(sleeper.pid))       # ملف من غير بصمة، وصاحبه لسه شغال
+        self.assertFalse(video_clean.acquire_single_instance())
+        self.assertTrue(child.poll() is None, "the holder exited on its own")
+
+    def test_no_termination_path_is_left(self):
+        """مفيش مسار بيقفل نسخة تانية: الدالة القديمة اتشالت خلاص."""
+        self.assertFalse(hasattr(video_clean, "_kill_pid"))
+
+
+if __name__ == "__main__":
+    unittest.main()

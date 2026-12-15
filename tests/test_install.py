@@ -1,0 +1,104 @@
+# -*- coding: utf-8 -*-
+"""التركيب: setup.bat بينسخ اللي SubFlow4.bat بيشغّله، والمجلد المركّب بيفتح فعلاً.
+
+الحاجة اللي وقعت قبل كده: setup.bat كان بينسخ SubFlow4.bat وبينسى subflow_qt_main.py،
+فالنسخة المركّبة كانت بتفتح ولا حاجة، وتحت pythonw من غير أي رسالة.
+"""
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+
+import check_release
+
+
+def _read(name):
+    with io.open(os.path.join(ROOT, name), encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def _setup_bat_lists():
+    """قوايم setup.bat: (النسخ، التحقق)."""
+    text = _read("setup.bat")
+    found = re.findall(r"for %%F in \(([^)]*)\) do \(", text)
+    lists = []
+    for item in found:
+        lists.append([name.strip() for name in item.split() if name.strip()])
+    return lists
+
+
+def _launcher_files():
+    """كل ملف بيشغّله SubFlow4.bat."""
+    text = _read("SubFlow4.bat")
+    return sorted(set(re.findall(r"([A-Za-z0-9_.]+\.py)", text)))
+
+
+class InstallTest(unittest.TestCase):
+    def test_setup_copies_every_file_the_launcher_runs(self):
+        lists = _setup_bat_lists()
+        self.assertGreaterEqual(len(lists), 2, "setup.bat should copy and then verify")
+        for files in lists:
+            for name in _launcher_files():
+                self.assertIn(name, files, "setup.bat does not carry " + name)
+
+    def test_uninstall_deletes_what_setup_installs(self):
+        """setup بينسخ ملف، uninstall لازم يشيله — وإلا التركيب القديم يفضل نصّه."""
+        text = _read("uninstall.bat")
+        match = re.search(r"for %%F in \(([^)]*)\) do \(", text)
+        self.assertIsNotNone(match, "uninstall.bat has no delete list")
+        deleted = {name.strip() for name in match.group(1).split() if name.strip()}
+        # uninstall.bat بيشيل نفسه في آخر سطر، فمش لازم يكون في القايمة
+        self_delete = {"uninstall.bat"}
+        for files in _setup_bat_lists():
+            for name in files:
+                if name in self_delete:
+                    continue
+                self.assertIn(name, deleted, "uninstall.bat does not delete " + name)
+
+    def test_check_release_requires_what_the_launcher_runs(self):
+        for name in _launcher_files():
+            self.assertIn(name, check_release.REQUIRED, "check_release does not require " + name)
+        for name in ("engine.py", "diag.py"):
+            self.assertIn(name, check_release.REQUIRED)
+
+    def test_the_installed_folder_can_start_the_qt_app(self):
+        """بنعمل التركيب بنفس قايمة setup.bat في مجلد مؤقت، وبنشغّل النسخة المركّبة."""
+        dest = tempfile.mkdtemp()
+        for files in _setup_bat_lists()[:1]:
+            for name in files:
+                source = os.path.join(ROOT, name)
+                self.assertTrue(os.path.exists(source), "missing in the tree: " + name)
+                shutil.copy2(source, os.path.join(dest, name))
+        shutil.copytree(os.path.join(ROOT, "subflow_qt"), os.path.join(dest, "subflow_qt"),
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        home = tempfile.mkdtemp()
+        env = dict(os.environ)
+        env.update({"QT_QPA_PLATFORM": "offscreen", "LOCALAPPDATA": home,
+                    "PYTHONPATH": os.path.join(ROOT, "stubs")})
+        child = subprocess.Popen([sys.executable, "subflow_qt_main.py"], cwd=dest, env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            child.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            child.kill()                      # واجهة شغالة: ده هو المطلوب
+            child.wait(timeout=10)
+        logs = os.path.join(home, "SubFlow", "logs")
+        text = ""
+        if os.path.isdir(logs):
+            for name in sorted(os.listdir(logs)):
+                with io.open(os.path.join(logs, name), encoding="utf-8", errors="replace") as handle:
+                    text += handle.read()
+        self.assertIn("starting on engine", text,
+                      "the installed copy did not start: " + (text[-400:] or "no log"))
+
+
+if __name__ == "__main__":
+    unittest.main()

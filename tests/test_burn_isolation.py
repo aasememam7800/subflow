@@ -1,0 +1,251 @@
+# -*- coding: utf-8 -*-
+"""الحرق ما يمسحش شغل التفريغ: كل واحد ليه فولدره في work."""
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import video_clean
+
+
+class BurnIsolation(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.old = (video_clean.APP_DATA, video_clean.WORK_DIR, video_clean.OUT_DIR)
+        video_clean.APP_DATA = self.home
+        video_clean.WORK_DIR = os.path.join(self.home, "work")
+        video_clean.OUT_DIR = os.path.join(self.home, "output")
+        os.makedirs(video_clean.WORK_DIR, exist_ok=True)
+        os.makedirs(video_clean.OUT_DIR, exist_ok=True)
+        self.addCleanup(self._restore)
+
+    def _video(self):
+        """فيديو صغير بيتولّد هنا: الاختبار ما يعتمدش على ملف على جهاز واحد بعينه."""
+        ffmpeg = video_clean.tool_path("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("needs ffmpeg")
+        target = os.path.join(self.home, "clip.mp4")
+        subprocess.run([ffmpeg, "-y", "-loglevel", "error",
+                        "-f", "lavfi", "-i", "testsrc=size=320x180:rate=15:duration=2",
+                        "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                        "-shortest", target], check=True)
+        return target
+
+    def _restore(self):
+        video_clean.APP_DATA, video_clean.WORK_DIR, video_clean.OUT_DIR = self.old
+
+    def test_a_burn_keeps_the_transcription_files(self):
+        audio = os.path.join(video_clean.WORK_DIR, "audio.wav")
+        speech = os.path.join(video_clean.WORK_DIR, "speech_clean.wav")
+        sep = os.path.join(video_clean.WORK_DIR, "sep")
+        os.makedirs(sep, exist_ok=True)
+        for path in (audio, speech, os.path.join(sep, "vocals.wav")):
+            with open(path, "wb") as handle:
+                handle.write(b"transcription audio")
+        srt = os.path.join(self.home, "a.srt")
+        with io.open(srt, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nhello\n")
+        job = {"cancel": threading.Event(), "proc": None}
+        made = video_clean.burn_subs(self._video(), srt, job, lambda text: None)
+        self.assertTrue(os.path.exists(made))
+        self.assertTrue(os.path.exists(audio), "the burn deleted the transcription's audio.wav")
+        self.assertTrue(os.path.exists(speech), "the burn deleted speech_clean.wav")
+        self.assertTrue(os.path.exists(os.path.join(sep, "vocals.wav")),
+                        "the burn deleted the music separation folder")
+        self.assertFalse(os.path.exists(os.path.join(video_clean.WORK_DIR, "burn")),
+                         "the burn did not clean up after itself")
+
+    # ---------- الإلغاء ما يسيبش ملف ناقص بالاسم النهائي ----------
+    def _srt(self):
+        srt = os.path.join(self.home, "a.srt")
+        with io.open(srt, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nhello\n")
+        return srt
+
+    def _fake_half_written_run(self, suffix):
+        """بيسيب ملف ناقص زي ffmpeg ما بيسيب، وبعدين يرمي Cancelled."""
+        real = video_clean.run_cmd
+
+        def run(cmd, job=None, **kwargs):
+            target = str(cmd[-1])
+            if target.endswith(suffix):
+                with open(target, "wb") as handle:
+                    handle.write(b"\0" * 4096)
+                raise video_clean.Cancelled()
+            return real(cmd, job=job, **kwargs)
+
+        video_clean.run_cmd = run
+        self.addCleanup(lambda: setattr(video_clean, "run_cmd", real))
+
+    def test_a_cancelled_burn_leaves_nothing_under_the_finished_name(self):
+        """الإلغاء وسط الحرق كان بيسيب mp4 ناقص اسمه زي الناتج الجاهز بالظبط.
+
+        المشكلة الأوسخ: الحرق الجاي كان بياخد اسم _subtitled_2.mp4 عشان unique_path
+        شايف الاسم القديم، فالملف الناقص يفضل جنبه ويبان كأنه نتيجة.
+        """
+        job = {"cancel": threading.Event(), "proc": None}
+        self._fake_half_written_run("_subtitled.mp4")
+        with self.assertRaises(video_clean.Cancelled):
+            video_clean.burn_subs(self._video(), self._srt(), job, lambda text: None)
+        left = sorted(os.listdir(video_clean.OUT_DIR))
+        self.assertEqual(left, [], "a cancelled burn left %r in the output folder" % left)
+
+    def test_a_cancelled_clean_video_leaves_nothing_under_the_finished_name(self):
+        """نفس القاعدة في خطوة «الفيديو المنضّف»: mp4 ناقص مش ناتج."""
+        import types
+        import json
+
+        class FakeSegment:
+            start = 0.0
+            end = 1.0
+            text = "hello"
+
+        class FakeModel:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def transcribe(self, path, **kwargs):
+                info = types.SimpleNamespace(duration=2.0, language="en",
+                                             language_probability=0.9)
+                return [FakeSegment()], info
+
+        fake = types.SimpleNamespace(WhisperModel=FakeModel)
+        real_module = sys.modules.get("faster_whisper")
+        sys.modules["faster_whisper"] = fake
+        self.addCleanup(lambda: sys.modules.__setitem__("faster_whisper", real_module)
+                        if real_module is not None else sys.modules.pop("faster_whisper", None))
+        settings = {"quality": "small", "device": "cpu", "language": "auto",
+                    "clean_video": True, "demucs": False, "word_times": False}
+        self._fake_half_written_run("_clean.mp4")
+        job = {"cancel": threading.Event(), "proc": None}
+        with self.assertRaises(video_clean.Cancelled):
+            video_clean.process_one(self._video(), settings, job,
+                                    lambda text: None, lambda *args: None)
+        left = sorted(os.listdir(video_clean.OUT_DIR))
+        self.assertEqual(left, [], "a cancelled clean-video step left %r" % left)
+
+    def test_a_cancelled_separation_leaves_nothing_to_reuse(self):
+        """الإلغاء وسط فصل الموسيقى كان بيسيب vocals ناقص، والكاش بيتاخده بعدها كامل.
+
+        cache.json بيتكتب بعد استخراج الصوت وقبل الفصل، فالمحاولة الجاية لنفس الفيديو
+        كانت بتشوف reused=True وvocals موجود، وتفرّغ نص الصوت وتطلع ترجمة ناقصة
+        شكلها سليم. الحل: الفصل الملغي بيمسح فولدره قبل ما يرمي Cancelled.
+        """
+        real_available = video_clean.demucs_available
+        real_command = video_clean.demucs_command
+        sep_dir = os.path.join(video_clean.WORK_DIR, "sep")
+        vocals = os.path.join(sep_dir, "htdemucs", "audio", "vocals.wav")
+        writer = ("import os,sys,time;"
+                  "p=os.path.join(sys.argv[1],'htdemucs','audio');"
+                  "os.makedirs(p,exist_ok=True);"
+                  "open(os.path.join(p,'vocals.wav'),'wb').write(b'x'*1000);"
+                  "time.sleep(30)")
+        video_clean.demucs_available = lambda: True
+        video_clean.demucs_command = lambda args: [sys.executable, "-c", writer, sep_dir]
+        self.addCleanup(lambda: setattr(video_clean, "demucs_available", real_available))
+        self.addCleanup(lambda: setattr(video_clean, "demucs_command", real_command))
+
+        settings = {"quality": "small", "device": "cpu", "language": "auto", "demucs": True,
+                    "clean_video": False, "audio_only": False, "denoise": False,
+                    "word_times": False}
+        job = {"cancel": threading.Event(), "proc": None}
+        seen = {}
+
+        def work():
+            try:
+                video_clean.process_one(self._video(), settings, job,
+                                        lambda text: None, lambda *args: None)
+            except video_clean.Cancelled:
+                seen["cancelled"] = True
+            except Exception as error:
+                seen["error"] = repr(error)
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        deadline = time.time() + 30
+        while time.time() < deadline and not os.path.exists(vocals):
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(vocals), "the fake separation never wrote its partial file")
+        job["cancel"].set()
+        thread.join(30)
+        self.assertTrue(seen.get("cancelled"), seen)
+        self.assertFalse(os.path.exists(vocals),
+                         "a cancelled separation left a partial vocals.wav to be reused")
+        self.assertFalse(os.path.isdir(sep_dir), "the cancelled separation left its folder")
+
+    def test_the_cache_says_demucs_done_only_after_a_finished_separation(self):
+        """العلم هو اللي بيمنع إعادة استخدام vocals ناقص من مسار مش إلغاء.
+
+        الإلغاء بيمسح الفولدر بنفسه، لكن الفشل العادي (demucs بيرمي) وقتل العملية
+        من بره (Task Manager / انقطاع كهربا) مالهمش handler، فالحكم لازم يبقى في
+        الكاش: العلم بيتكتب بعد نجاح الفصل بس.
+        """
+        import types
+
+        real_available = video_clean.demucs_available
+        real_command = video_clean.demucs_command
+        sep_dir = os.path.join(video_clean.WORK_DIR, "sep")
+        cache_file = os.path.join(video_clean.WORK_DIR, "cache.json")
+
+        def fake_demucs(fail):
+            def command(args):
+                script = ("import os,sys;"
+                          "p=os.path.join(sys.argv[1],'htdemucs','audio');"
+                          "os.makedirs(p,exist_ok=True);"
+                          "open(os.path.join(p,'vocals.wav'),'wb').write(b'x'*1000);"
+                          "sys.exit(%d)" % (1 if fail else 0))
+                return [sys.executable, "-c", script, sep_dir]
+            return command
+
+        class FakeModel:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def transcribe(self, path, **kwargs):
+                return [], types.SimpleNamespace(duration=1.0, language="en",
+                                                 language_probability=0.9)
+
+        real_module = sys.modules.get("faster_whisper")
+        sys.modules["faster_whisper"] = types.SimpleNamespace(WhisperModel=FakeModel)
+        self.addCleanup(lambda: sys.modules.__setitem__("faster_whisper", real_module)
+                        if real_module is not None else sys.modules.pop("faster_whisper", None))
+        video_clean.demucs_available = lambda: True
+        self.addCleanup(lambda: setattr(video_clean, "demucs_available", real_available))
+        self.addCleanup(lambda: setattr(video_clean, "demucs_command", real_command))
+
+        settings = {"quality": "small", "device": "cpu", "language": "auto", "demucs": True,
+                    "clean_video": False, "audio_only": False, "denoise": False,
+                    "word_times": False}
+        video = self._video()
+
+        # فشل بعد ما كتب نص الملف: العلم ما يتكتبش
+        video_clean.demucs_command = fake_demucs(True)
+        with self.assertRaises(RuntimeError):
+            video_clean.process_one(video, settings, {"cancel": threading.Event(), "proc": None},
+                                    lambda text: None, lambda *args: None)
+        with io.open(cache_file, encoding="utf-8") as handle:
+            self.assertNotIn("demucs_done", json.load(handle),
+                             "a failed separation marked itself as done")
+
+        # نجاح: العلم بيتكتب
+        video_clean.demucs_command = fake_demucs(False)
+        with self.assertRaises(RuntimeError):
+            video_clean.process_one(video, settings, {"cancel": threading.Event(), "proc": None},
+                                    lambda text: None, lambda *args: None)
+        with io.open(cache_file, encoding="utf-8") as handle:
+            self.assertTrue(json.load(handle).get("demucs_done"),
+                            "a finished separation did not mark the cache")
+
+
+if __name__ == "__main__":
+    unittest.main()

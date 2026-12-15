@@ -1,0 +1,225 @@
+# -*- coding: utf-8 -*-
+"""شغل التفريغ في خيط لوحده. كل التواصل مع الواجهة بإشارات (thread-safe)."""
+import os
+import threading
+
+from PySide6 import QtCore
+
+
+def _text(value):
+    """رسالة المحرك بتوصل (مفتاح، معاملات) مؤجلة. بنعرضها باللغة الحالية
+    بدل ما تطلع تيوبل خام في الواجهة."""
+    try:
+        import engine
+        return engine.render(value)
+    except Exception:
+        return str(value or "")
+
+
+_GRAVEYARD = []
+_ALIVE = set()
+
+
+def track_thread(thread):
+    """مرجع قوي لكل QThread لحد ما release_thread تتأكد إنه خلص: مفيش مسار يقدر يمسحه وهو شغال."""
+    _ALIVE.add(thread)
+    return thread
+
+
+def release_thread(thread):
+    """بيتأكد إن الخيط خلص فعلاً قبل ما نفلت الـQThread.
+
+    إشارة finished بتتبعت قبل ما الخيط يخرج تمامًا. لو مسحنا الكائن في اللحظة دي Qt بيطبع
+    "QThread: Destroyed while thread is still running" وبيعمل abort (كراش). فبنستنى wait()
+    الأول، ولو الخيط لسه عايش بنسيبه في قايمة بدل ما نكرّش.
+    """
+    if thread is None:
+        return
+    try:
+        if thread.wait(5000):
+            _ALIVE.discard(thread)
+            thread.deleteLater()
+        else:
+            _GRAVEYARD.append(thread)
+    except RuntimeError:
+        _ALIVE.discard(thread)        # الكائن اتمسح قبل كده
+
+
+class TranscribeWorker(QtCore.QObject):
+    status = QtCore.Signal(str)
+    progress = QtCore.Signal(int, object, str, bool)   # نسبة، وقت متبقي، ملاحظة، شريط بيلف
+    file_started = QtCore.Signal(int, int, str)
+    file_done = QtCore.Signal(str, str, str, int, object)   # فيديو، srt، txt، عدد السطور، تفاصيل
+    file_failed = QtCore.Signal(str, str)
+    all_done = QtCore.Signal(bool, int, int)           # اتلغى؟، عدد الفاشل، عدد الناجح
+
+    def __init__(self, engine, queue, settings):
+        super().__init__()
+        self.engine = engine
+        self.queue = list(queue)
+        self.settings = dict(settings)
+        self.job = engine.new_job()
+
+    def cancel(self):
+        self.job["cancel"].set()
+
+    @QtCore.Slot()
+    def run(self):
+        engine = self.engine
+        cancelled, failures, successes = False, 0, 0
+        try:
+            total = len(self.queue)
+            for index, video in enumerate(self.queue, 1):
+                if self.job["cancel"].is_set():
+                    cancelled = True
+                    break
+                name = os.path.basename(video)
+                self.file_started.emit(index, total, name)
+                try:
+                    srt, txt, extras, rows = engine.process_one(
+                        video, self.settings, self.job,
+                        lambda text: self.status.emit(_text(text)),
+                        lambda percent, eta, note, busy=False: self.progress.emit(
+                            int(percent or 0), eta, _text(note), bool(busy)))
+                except engine.Cancelled:
+                    cancelled = True
+                    engine.log("Cancelled: " + video)
+                    break
+                except Exception as error:
+                    failures += 1
+                    engine.log_exception("Failed: " + video)
+                    try:
+                        message = engine.friendly_error(error)
+                    except Exception:
+                        message = str(error)
+                    self.file_failed.emit(video, str(message)[:300])
+                else:
+                    successes += 1
+                    engine.log("Done: %s and %s" % (srt, txt))
+                    info = {"extras": list(extras or []), "auto": None}
+                    if self.settings.get("auto_flow"):
+                        # نفس ترتيب تاب التفريغ في Tk: ترتيب السطور، وبعدين ترجمة، وبعدين حرق
+                        try:
+                            info["auto"] = engine.auto_after(
+                                video, srt, self.settings,
+                                lambda text: self.status.emit(_text(text)), self.job)
+                        except engine.Cancelled:
+                            cancelled = True
+                            engine.log("Cancelled: " + video)
+                            break
+                        except Exception:
+                            engine.log_exception("Automatic next steps failed: " + video)
+                        if info["auto"]:
+                            srt = info["auto"].get("srt") or srt
+                    self.file_done.emit(video, srt, txt, int(rows), info)
+        except Exception:
+            engine.log_exception("Worker crashed")
+            failures += 1
+        finally:
+            self.all_done.emit(cancelled, failures, successes)
+
+
+class _TaskContext:
+    """اللي بيوصل لدالة الشغل: إشارة إلغاء + طرق لإبلاغ الواجهة (thread-safe)."""
+
+    def __init__(self, cancel, status, progress):
+        self.cancel = cancel
+        self._status = status
+        self._progress = progress
+
+    def status(self, text):
+        self._status.emit(_text(text))
+
+    def progress(self, percent, note="", busy=False):
+        self._progress.emit(int(percent or 0), _text(note), bool(busy))
+
+
+class _TaskObject(QtCore.QObject):
+    status = QtCore.Signal(str)
+    progress = QtCore.Signal(int, str, bool)
+    result = QtCore.Signal(object)
+    failed = QtCore.Signal(str)
+    cancelled = QtCore.Signal()
+    finished_all = QtCore.Signal()
+
+    def __init__(self, func, cancel_event, on_error):
+        super().__init__()
+        self.func, self.cancel_event, self.on_error = func, cancel_event, on_error
+
+    @QtCore.Slot()
+    def run(self):
+        ctx = _TaskContext(self.cancel_event, self.status, self.progress)
+        try:
+            value = self.func(ctx)
+        except BaseException as error:               # الخيط لازم ما يموتش بصمت
+            if self.cancel_event.is_set():
+                self.cancelled.emit()
+            else:
+                try:
+                    message = self.on_error(error) if self.on_error else str(error)
+                except Exception:
+                    message = str(error)
+                self.failed.emit(str(message)[:300])
+        else:
+            self.result.emit(value)
+        finally:
+            self.finished_all.emit()
+
+
+class TaskRunner(QtCore.QObject):
+    """بيشغّل دالة واحدة في خيط. إشارات: status/progress/result/failed/cancelled ثم finished."""
+
+    status = QtCore.Signal(str)
+    progress = QtCore.Signal(int, str, bool)
+    result = QtCore.Signal(object)
+    failed = QtCore.Signal(str)
+    cancelled = QtCore.Signal()
+    finished = QtCore.Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._thread = None
+        self._task = None
+        self.cancel_event = threading.Event()
+
+    def is_running(self):
+        return self._thread is not None
+
+    def start(self, func, on_error=None):
+        if self._thread is not None:
+            return False
+        self.cancel_event = threading.Event()
+        self._thread = track_thread(QtCore.QThread())
+        self._task = _TaskObject(func, self.cancel_event, on_error)
+        self._task.moveToThread(self._thread)
+        self._thread.started.connect(self._task.run)
+        self._task.status.connect(self.status)
+        self._task.progress.connect(self.progress)
+        self._task.result.connect(self.result)
+        self._task.failed.connect(self.failed)
+        self._task.cancelled.connect(self.cancelled)
+        # مباشر: نفس سبب TranscribePage (الواجهة ممكن تكون واقفة في wait وقت القفل)
+        self._task.finished_all.connect(self._thread.quit, QtCore.Qt.DirectConnection)
+        self._thread.finished.connect(self._cleanup)
+        self._thread.start()
+        return True
+
+    def cancel(self):
+        self.cancel_event.set()
+
+    def wait(self, timeout_ms=8000):
+        thread = self._thread
+        if thread is None:
+            return True
+        done = thread.wait(timeout_ms)
+        QtCore.QCoreApplication.processEvents()
+        return bool(done)
+
+    def _cleanup(self):
+        task, thread = self._task, self._thread
+        if task is not None:
+            task.deleteLater()
+        release_thread(thread)
+        self._task = None
+        self._thread = None
+        self.finished.emit()

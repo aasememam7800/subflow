@@ -1,0 +1,71 @@
+# -*- mode: python ; coding: utf-8 -*-
+# PyInstaller spec for SubFlow 4 (Qt UI, EXPERIMENTAL - not tested on Windows yet).
+# Build with: pyinstaller --noconfirm subflow_qt.spec
+#
+# Why onedir and not onefile: onefile unpacks ~hundreds of MB to %TEMP% on every start
+# (slow launch, more antivirus false positives). The NSIS installer packs the onedir folder.
+import os
+from PyInstaller.utils.hooks import collect_all
+
+HERE = os.path.abspath(SPECPATH)
+TOOLS = os.path.join(HERE, "build", "tools")
+
+# ffmpeg / ffprobe must ship inside the app (video_clean.tool_path looks in tools/).
+for needed in ("ffmpeg.exe", "ffprobe.exe"):
+    if not os.path.exists(os.path.join(TOOLS, needed)):
+        raise SystemExit("MISSING build\\tools\\%s - run build_exe.bat (or copy it there)." % needed)
+
+datas = [
+    (os.path.join(HERE, "lang.json"), "."),
+    (os.path.join(HERE, "app.ico"), "."),
+    (os.path.join(HERE, "README.txt"), "."),
+    (os.path.join(TOOLS, "ffmpeg.exe"), "tools"),
+    (os.path.join(TOOLS, "ffprobe.exe"), "tools"),
+]
+binaries = []
+hiddenimports = ["engine", "diag", "video_clean", "subflow_qt", "subflow_qt.window", "subflow_qt.pages",
+                 "subflow_qt.widgets", "subflow_qt.worker", "subflow_qt.theme", "subflow_qt.strings",
+                 "subflow_qt.icons", "subflow_qt.pages_tools", "subflow_qt.pages_editor",
+                 "subflow_qt.pages_export", "subflow_qt.pages_music", "subflow_qt.pages_check",
+                 "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets", "PySide6.QtSvg", "ui", "i18n", "exports", "subtitles", "translate", "firstrun",
+                 "musicpack", "lastrun", "diag", "tkinter", "tkinter.ttk", "tkinter.filedialog",
+                 "tkinter.messagebox", "tkinter.simpledialog"]
+
+# Packages with native libs / data files that plain import analysis misses.
+# "pip" is bundled so SubFlow.exe --pip can install the optional add-ons (run_cli_mode).
+for package in ("faster_whisper", "ctranslate2", "tokenizers", "onnxruntime", "av",
+                "tkinterdnd2", "sentencepiece", "pysubs2", "fpdf", "arabic_reshaper",
+                "bidi", "huggingface_hub", "certifi", "pip"):
+    try:
+        pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
+    except Exception as error:
+        print("WARNING: could not collect %s: %s" % (package, error))
+        continue
+    datas += pkg_datas
+    binaries += pkg_binaries
+    hiddenimports += pkg_hidden
+
+# Optional add-ons are installed later into %LOCALAPPDATA%\SubFlow\packages, not bundled
+# (torch + demucs alone are ~2.5 GB).
+excludes = ["torch", "torchaudio", "demucs", "ffsubsync", "matplotlib", "IPython",
+            "pytest", "scipy.tests", "numpy.tests"]
+
+a = Analysis(
+    [os.path.join(HERE, "subflow_qt_main.py")],
+    pathex=[HERE],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    excludes=excludes,
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz, a.scripts, [],
+    exclude_binaries=True,
+    name="SubFlow4",
+    console=False,            # no black window
+    icon=os.path.join(HERE, "app.ico"),
+    upx=False,                # UPX-packed exes are flagged by antivirus far more often
+)
+coll = COLLECT(exe, a.binaries, a.datas, name="SubFlow4", upx=False)
