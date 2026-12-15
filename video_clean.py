@@ -52,7 +52,7 @@ _APP_FILES = ("ui.py", "i18n.py", "exports.py", "subtitles.py",
               "musicpack.py", "lastrun.py", "diag.py",
               # الموديولات دي بتستوردها الواجهة أو المحرك، ولو مش موجودة النسخة
               # المركّبة بتفشل في أول سطر من غير رسالة
-              "qc.py", "report.py", "tm.py", "engine.py")
+              "qc.py", "report.py", "tm.py", "updates.py", "engine.py")
 _APP_DIR = _os.path.dirname(_os.path.abspath(__file__))
 # جوّه حزمة PyInstaller الموديولات جوّه الأرشيف مش ملفات جنب video_clean.py،
 # فالفحص ده بيتعمل بس لما البرنامج بيشتغل من الكود المصدري.
@@ -71,6 +71,7 @@ try:
     import subtitles  # noqa: E402
     import qc  # noqa: E402
     import translate  # noqa: E402
+    import updates  # noqa: E402
     import ui  # noqa: E402
     import firstrun  # noqa: E402
     import musicpack  # noqa: E402
@@ -475,7 +476,9 @@ def load_settings():
                 "allow_unofficial_engines": False,
                 "open_output_after": False, "open_output_after_user": False,
                 # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
-                "reading_pass": False, "skip_silence": False, "model_by_language": False}
+                "reading_pass": False, "skip_silence": False, "model_by_language": False,
+                # فحص تحديث البرنامج عند البدء: مقفول افتراضيًا، ومش بينزّل حاجة لوحده
+                "auto_check_updates": False}
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as handle:
             saved = json.load(handle)
@@ -916,30 +919,12 @@ PACKAGE_RE = re.compile(
     r"([=<>!~]=?[A-Za-z0-9.*+!_\-]+(,[=<>!~]=?[A-Za-z0-9.*+!_\-]+)*)?$")
 
 
-# حزم لو اتحدّثت لوحدها ممكن البرنامج يقف: "حدّث الكل" بيعدّي عليها
-CORE_PACKAGES = {"ctranslate2", "faster-whisper", "av", "onnxruntime", "tokenizers", "numpy",
-                 "torch", "torchaudio", "demucs", "pip", "setuptools", "wheel"}
-
-
 def valid_package_names(text):
     """بيقسم اللي المستخدم كتبه لأسماء حزم. بيرفض أي حاجة شكلها خيار pip (بتبدأ بـ -)."""
     names = [part for part in re.split(r"[\s,;]+", str(text or "").strip()) if part]
     if not names or any(not PACKAGE_RE.match(name) for name in names):
         return []
     return names
-
-
-def pip_command(args, install=False):
-    """أمر pip. جوّه الحزمة مفيش بايثون: البرنامج نفسه بيشغّل pip بوضع --pip
-    وبيحط الإضافات في فولدر المستخدم (حزم wheel بس)."""
-    if FROZEN:
-        command = [sys.executable, "--pip"] + list(args)
-        if install:
-            command += ["--target", EXTRA_DIR, "--only-binary=:all:"]
-        else:
-            command += ["--path", EXTRA_DIR]
-        return command + ["--disable-pip-version-check"]
-    return [console_python(), "-m", "pip"] + list(args) + ["--disable-pip-version-check"]
 
 
 def friendly_error(error):
@@ -2439,6 +2424,29 @@ class App:
             ("Subtitle table", [2]),
             ("Editing tools", [3, 4, 5, 6, 7]),
         ], 8, pad=5, gap=2, max_pady=1)
+
+    def startup_update_check(self):
+        """فحص تحديث صامت عند البدء: بيعرض سطر في شريط الحالة بس لو فيه إصدار أحدث."""
+        def work():
+            try:
+                result = updates.check_for_update(APP_VERSION)
+            except Exception:
+                log("Startup update check failed:\n" + traceback.format_exc())
+                return
+            if result.get("state") != updates.OK:
+                log("Startup update check: " + str(result.get("state")))
+                return
+            text = t(updates.message(result))
+            log("Startup update check: " + text)
+
+            def show():
+                try:
+                    self.statusbar.configure(text=text, fg="#73a89a")
+                except Exception:
+                    diag.swallowed()
+            ui_call(self.root, show)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _build_burn_page(self, log):
         self.burn_tab = BurnTab(self._page_slots["burn"], log, self.settings,
@@ -5697,34 +5705,32 @@ class PackagesPanel:
         row = tk.Frame(self.frame, bg="#ffffff")
         row.pack(fill="x", pady=(8, 0))
         self.buttons = []
-        for text, command in ((t("Reload list"), self.reload),
-                              (t("Check for updates"), self.check_updates),
-                              (t("Update selected"), self.update_selected),
-                              (t("Update all"), self.update_all)):
-            button = ttk.Button(row, text=text, command=command)
-            button.pack(side="right", padx=(0, 6))
-            self.buttons.append(button)
-        if FROZEN:
-            # الحزمة بتشيل pip جوّاها وده بيكسر التشغيل، فالأزرار دي مقفولة
-            for button in self.buttons:
-                if button.cget("text") != t("Reload list"):
-                    button.configure(state="disabled")
-            tk.Label(self.frame,
-                     text=t("Installing or updating packages is not available in the exe version. "
-                            "Use the normal setup.bat version for that."),
-                     bg="#ffffff", fg="#585254", font=("Segoe UI", 9), anchor="e").pack(fill="x", pady=(6, 0))
-        row2 = tk.Frame(self.frame, bg="#ffffff")
-        row2.pack(fill="x", pady=(8, 0))
-        self.install_btn = ttk.Button(row2, text=t("Install"), command=self.install)
-        self.install_btn.pack(side="right")
-        if FROZEN:
-            self.install_btn.configure(state="disabled")
-        self.buttons.append(self.install_btn)
-        self.entry = ttk.Entry(row2, justify="right")
-        self.entry.pack(side="right", fill="x", expand=True, padx=(0, 8))
-        self.entry.bind("<Return>", lambda event: self.install())
-        tk.Label(row2, text=t("Add a package:"), bg="#ffffff", fg="#585254",
-                 font=("Segoe UI", 10), anchor="e").pack(side="right", padx=(0, 8))
+        reload_btn = ttk.Button(row, text=t("Reload list"), command=self.reload)
+        reload_btn.pack(side="right", padx=(0, 6))
+        self.buttons.append(reload_btn)
+
+        # ---------- تحديث البرنامج نفسه ----------
+        # مفيش تحديث باكجات وقت التشغيل: كان ممكن يخرّب نسخة مركّبة. التحديث
+        # بقى للبرنامج كله، من إصدارات GitHub، وببصمة على الملف.
+        update_row = tk.Frame(self.frame, bg="#ffffff")
+        update_row.pack(fill="x", pady=(10, 0))
+        self.update_btn = ttk.Button(update_row, text=t("Check for updates"),
+                                     command=self.check_app_update)
+        self.update_btn.pack(side="right")
+        self.buttons.append(self.update_btn)
+        self.install_update_btn = ttk.Button(update_row, text=t("Install the update"),
+                                             command=self.install_app_update)
+        self.auto_update_var = tk.BooleanVar(
+            value=bool(load_settings().get("auto_check_updates")))
+        self.auto_update_chk = ttk.Checkbutton(
+            update_row, variable=self.auto_update_var,
+            text=t("Check for updates on startup"), command=self.on_auto_update)
+        self.auto_update_chk.pack(side="right", padx=(0, 12))
+        self.update_note = tk.Label(self.frame, text="", bg="#ffffff", fg="#585254",
+                                    font=("Segoe UI", 9), anchor="e", justify="right",
+                                    wraplength=880)
+        self.update_note.pack(fill="x", pady=(6, 0))
+        self.update_result = {}
         self.reload()
 
     # ---------- القائمة (من غير pip: قراءة الـmetadata بتاعت بايثون)
@@ -5775,145 +5781,123 @@ class PackagesPanel:
     def say(self, text, color="#585254"):
         self.status_line.set(text, color)
 
-    # ---------- شغل pip في خيط
-    def start(self, label, work, done):
+    # ---------- تحديث البرنامج نفسه ----------
+    def update_say(self, message_text, color="#585254"):
+        try:
+            self.update_note.configure(text=message_text, fg=color)
+        except Exception:
+            diag.swallowed()
+
+    def check_app_update(self, silent=False):
+        """بيفحص إصدارات GitHub. مش بينزّل حاجة، ومش بيرمي استثناء."""
         if self.busy:
-            self.say(msg('Something is already running. Wait for it to finish.'), "#b4791a")
+            self.update_say(msg('Something is already running. Wait for it to finish.'), "#b4791a")
             return
+        try:
+            self.install_update_btn.pack_forget()
+        except Exception:
+            diag.swallowed()
+        self.update_result = {}
+        if not silent:
+            self.update_say(msg("Searching for updates (needs internet)..."), "#251f21")
         self.set_busy(True)
-        self.say(label, "#251f21")
+
+        def work():
+            return updates.check_for_update(APP_VERSION)
 
         def run():
             try:
                 result = work()
-            except Exception as error:
-                log("Package job failed:\n" + traceback.format_exc())
-                text = str(error)[:250]
-                log("Package job error shown to the user: " + text)
-                ui_call(self.frame, lambda: self.finish(t("Update failed: ") + text, "#ed313e"))
-            else:
-                ui_call(self.frame, lambda: done(result))
+            except Exception:
+                log("Update check failed:\n" + traceback.format_exc())
+                result = {"state": updates.BAD_REPLY}
+            ui_call(self.frame, lambda: self.finished_check(result, silent))
+
         threading.Thread(target=run, daemon=True).start()
 
-    def finish(self, text, color):
-        log("Package job finished: " + str(text)[:200])
+    def finished_check(self, result, silent=False):
         self.set_busy(False)
-        self.reload()
-        self.say(text, color)
-
-    def tail(self, output):
-        lines = [line for line in (output or "").strip().splitlines() if line.strip()][-3:]
-        log("pip output: " + " | ".join(lines))
-
-    def fetch_outdated(self, on_tick=None):
-        # --timeout/--retries بتمنع pip من إنه يعلّق على الشبكة، والمهلة الكبيرة
-        # دي شبكة أمان لو حصل حاجة تانية.
-        output = run_cmd(pip_command(["--timeout", "20", "--retries", "1",
-                                      "list", "--outdated", "--format=json"]),
-                         tick=on_tick, timeout=240)
-        start = output.find("[")
-        data = json.loads(output[start:]) if start >= 0 else []
-        return {str(item.get("name", "")).lower(): str(item.get("latest_version", "")) for item in data}
-
-    def check_updates(self):
-        started = time.time()
-
-        def tick():
-            # عدّاد بسيط في سطر الحالة، عشان يبان إن الشغل شغال مش واقف
-            text = msg("Searching for updates (needs internet)... %d s", int(time.time() - started))
-            ui_call(self.frame, lambda: self.say(text, "#251f21"))
-
-        def work():
-            return self.fetch_outdated(tick)
-
-        def done(result):
-            self.latest = result
-            log("Update check finished in %.1f s: %d package(s) have a newer version"
-                % (time.time() - started, len(result)))
-            self.finish(msg("%d packages can be updated.", len(result)) if result
-                        else msg("Everything is up to date."), "#73a89a")
-        self.log("Looking for package updates")
-        self.start(msg("Searching for updates (needs internet)..."), work, done)
-
-    def selected_names(self):
-        picked = []
-        for item in self.tree.selection():
-            if item in self.names:
-                picked.append(self.names[item])
-        return picked
-
-    def update_packages(self, names, label):
-        names = list(names)
-
-        def work():
-            output = run_cmd(pip_command(["install", "--upgrade"] + names, install=True))
-            self.tail(output)
-            return names
-
-        def done(result):
-            for name in result:
-                self.latest.pop(name.lower(), None)
-            self.finish(t("Done. Close the app and open it again so the change takes effect."), "#73a89a")
-        self.log("Updating packages: " + " ".join(names))
-        self.start(t("Updating: ") + sep().join(names), work, done)
-
-    def split_bundled(self, pairs):
-        """جوّه الحزمة: الحزم المدمجة مش بتتحدّث من هنا."""
-        if not FROZEN:
-            return [name for name, kind in pairs], []
-        ok_names = [name for name, kind in pairs if kind == t("Extra")]
-        blocked = [name for name, kind in pairs if kind != t("Extra")]
-        return ok_names, blocked
-
-    def update_selected(self):
-        picked = self.selected_names()
-        if not picked:
-            self.say(msg("Select one or more packages first."), "#b4791a")
+        state = result.get("state")
+        self.update_result = result if state == updates.OK else {}
+        log("App update check: %s %s" % (state, result.get("version") or ""))
+        if state == updates.OK:
+            self.update_say(t(updates.message(result)), "#73a89a")
+            try:
+                self.install_update_btn.pack(side="right", padx=(0, 8))
+            except Exception:
+                diag.swallowed()
             return
-        names, blocked = self.split_bundled(picked)
-        if blocked and not names:
-            self.say(msg("This package is part of the program itself and cannot be updated from here. "
-                         "Install the next SubFlow version instead."), "#b4791a")
+        if silent:
+            # الفحص التلقائي مش بيزعّج حد: بيسجّل وبس
+            self.update_say("")
             return
-        self.update_packages(names, "")
+        color = "#73a89a" if state == updates.CURRENT else "#b4791a"
+        self.update_say(t(updates.message(result)), color)
 
-    def update_all(self):
+    def install_app_update(self):
+        """بينزّل المثبّت ويتأكد من بصمته، وبعدين بيشغّله للمستخدم."""
+        result = dict(self.update_result or {})
+        if result.get("state") != updates.OK or not result.get("url"):
+            self.update_say(t(updates.MESSAGE_KEYS[updates.NO_ASSET]), "#b4791a")
+            return
         if self.busy:
-            self.say(msg('Something is already running. Wait for it to finish.'), "#b4791a")
+            self.update_say(msg('Something is already running. Wait for it to finish.'), "#b4791a")
             return
-        known = [(name, kind) for item, (name, kind) in self.names.items()
-                 if name.lower() in self.latest]
-        if not known:
-            self.say(msg("Press Check for updates first."), "#b4791a")
-            return
-        names, blocked = self.split_bundled(known)
-        # "حدّث الكل" بيسيب الحزم الأساسية (ممكن ترقيتها تكسر البرنامج). المستخدم يحدّثها بنفسه لو عايز.
-        protected = [name for name in names if name.lower() in CORE_PACKAGES]
-        names = [name for name in names if name.lower() not in CORE_PACKAGES]
-        if protected:
-            self.log("Update all skipped core packages: " + " ".join(protected))
-        if not names:
-            self.say(msg("This package is part of the program itself and cannot be updated from here. "
-                         "Install the next SubFlow version instead.") if blocked else
-                     msg("Only core packages have updates. Select them yourself to update them."), "#b4791a")
-            return
-        self.update_packages(names, "")
+        name = os.path.basename(result.get("url") or "SubFlow-setup.exe")
+        target = os.path.join(APP_DATA, "updates", name)
+        self.set_busy(True)
+        self.update_say(msg("Downloading the update..."), "#251f21")
 
-    def install(self):
-        names = valid_package_names(self.entry.get())
-        if not names:
-            self.say(msg("Type a valid package name first (letters, numbers and . _ - only)."), "#b4791a")
-            return
+        def progress(read, total):
+            percent = int(read * 100 / total) if total else 0
+            text = t("Downloading %s: %d%%") % (result.get("version") or "", percent)
+            ui_call(self.frame, lambda: self.update_say(text, "#251f21"))
 
         def work():
-            output = run_cmd(pip_command(["install"] + names, install=True))
-            self.tail(output)
-            return names
+            sha = result.get("sha256") or ""
+            get_sha = None
+            if not sha and result.get("sha_url"):
+                get_sha = lambda: updates.read_sha_file(result["sha_url"])
+            return updates.download_installer(result["url"], target, sha,
+                                              progress=progress,
+                                              size=result.get("size") or 0,
+                                              get_sha=get_sha)
 
-        def done(result):
-            self.finish(t("Done. Close the app and open it again so the change takes effect."), "#73a89a")
-        self.log("Installing packages: " + " ".join(names))
-        self.start(t("Installing: ") + sep().join(names), work, done)
+        def run():
+            try:
+                path = work()
+            except updates.UpdateError as error:
+                ui_call(self.frame, lambda: self.failed_download(error))
+            except Exception:
+                log("Update download failed:\n" + traceback.format_exc())
+                ui_call(self.frame, lambda: self.failed_download(
+                    updates.UpdateError(updates.BAD_REPLY)))
+            else:
+                ui_call(self.frame, lambda: self.downloaded(path))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def failed_download(self, error):
+        self.set_busy(False)
+        state = getattr(error, "state", updates.BAD_REPLY)
+        key = updates.MESSAGE_KEYS.get(state, updates.MESSAGE_KEYS[updates.BAD_REPLY])
+        self.update_say(t(key), "#ed313e")
+
+    def downloaded(self, path):
+        self.set_busy(False)
+        ok, _reason = updates.launch_installer(path)
+        if ok:
+            self.update_say(t("The update was downloaded and the installer started."), "#73a89a")
+        else:
+            self.update_say(t("The update was downloaded. Close SubFlow and run it.") + " " + path,
+                            "#73a89a")
+
+    def on_auto_update(self):
+        settings = load_settings()
+        settings["auto_check_updates"] = bool(self.auto_update_var.get())
+        save_settings(settings)
+        log("Automatic update check on startup: "
+            + ("on" if settings["auto_check_updates"] else "off"))
 
 
 class LogTab:
@@ -6285,6 +6269,13 @@ def main():
         root.after(5000, watch_session)
     except Exception:
         diag.swallowed()
+
+    if app.settings.get("auto_check_updates"):
+        # اختياري ومقفول افتراضيًا: فحص واحد عند البدء، من غير تنزيل ولا تثبيت
+        try:
+            root.after(3000, app.startup_update_check)
+        except Exception:
+            log("Could not schedule the startup update check:\n" + traceback.format_exc())
 
     root.mainloop()
     log("Exiting")

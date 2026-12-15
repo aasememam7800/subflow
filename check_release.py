@@ -417,6 +417,44 @@ def rule_model_pins():
         ok("13b local models pinned", "%d models + runtime, hashed" % (len(pins) - 1))
 
 
+def rule_updater():
+    """التحديث: مفيش تحديث باكجات وقت التشغيل، والمسار واحد، والاتفاق مع README_BUILD."""
+    problems = []
+    source = read("video_clean.py")
+    for needle in ("pip_command(", "--outdated", "pip install --upgrade"):
+        if needle in source:
+            problems.append("video_clean.py still has %r" % needle)
+    if "updates.check_for_update" not in source:
+        problems.append("video_clean.py does not call updates.check_for_update")
+    guide_path = os.path.join(HERE, "README_BUILD.md")
+    if not os.path.exists(guide_path):
+        problems.append("README_BUILD.md is missing")
+    else:
+        guide = read("README_BUILD.md")
+        for needle in ("SubFlow-", "setup.exe", ".sha256", "tag"):
+            if needle not in guide:
+                problems.append("README_BUILD.md does not mention %r" % needle)
+    try:
+        import updates as updater
+    except Exception as error:
+        problems.append("could not import updates: %s" % error)
+        updater = None
+    if updater is not None:
+        found = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', source)
+        if not found:
+            problems.append("APP_VERSION is not readable")
+        else:
+            asset = "SubFlow-%s-setup.exe" % found.group(1)
+            if not updater.ASSET_RE.match(asset):
+                problems.append("the updater would not see the current version's installer (%s)" % asset)
+            if updater.parse_version(found.group(1)) != updater.parse_version("v" + found.group(1)):
+                problems.append("version parsing disagrees with itself")
+    if problems:
+        bad("15 updater is first-party and documented", "; ".join(problems[:4]))
+    else:
+        ok("15 updater is first-party and documented", "no runtime pip, asset pattern matches")
+
+
 def rule_licences():
     """الرخصة والإشعارات: موجودة، وكل نص رخصة مذكور فيها موجود فعلًا في licenses/."""
     notices_path = os.path.join(HERE, "THIRD-PARTY-NOTICES.md")
@@ -466,6 +504,7 @@ def main():
     rule_no_stray_files()
     rule_build_pins()
     rule_model_pins()
+    rule_updater()
     rule_licences()
     if "--selftest" in sys.argv:
         rule_selftest()
