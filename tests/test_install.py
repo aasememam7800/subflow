@@ -63,6 +63,27 @@ class InstallTest(unittest.TestCase):
                     continue
                 self.assertIn(name, deleted, "uninstall.bat does not delete " + name)
 
+    def test_setup_copies_every_python_module_in_the_tree(self):
+        """أي موديول جديد في الجذر لازم يتنسخ ويتشال.
+
+        الحاجة اللي وقعت قبل كده: report.py وtm.py وqc.py اتضافوا والمحرك
+        بيستوردهم، وsetup.bat ما كانش بينسخهم — فالنسخة المركّبة كانت بتقف في
+        أول استيراد من غير أي رسالة، وده اللي وقّع test_install على الـCI.
+        """
+        modules = sorted(name for name in os.listdir(ROOT)
+                         if name.endswith(".py") and os.path.isfile(os.path.join(ROOT, name)))
+        self.assertIn("qc.py", modules)
+        copied = set(_setup_bat_lists()[0])
+        missing = [name for name in modules if name not in copied]
+        self.assertEqual(missing, [], "setup.bat does not copy: " + ", ".join(missing))
+
+        text = _read("uninstall.bat")
+        match = re.search(r"for %%F in \(([^)]*)\) do \(", text)
+        self.assertIsNotNone(match, "uninstall.bat has no delete list")
+        deleted = {name.strip() for name in match.group(1).split() if name.strip()}
+        not_deleted = [name for name in modules if name not in deleted]
+        self.assertEqual(not_deleted, [], "uninstall.bat does not delete: " + ", ".join(not_deleted))
+
     def test_check_release_requires_what_the_launcher_runs(self):
         for name in _launcher_files():
             self.assertIn(name, check_release.REQUIRED, "check_release does not require " + name)

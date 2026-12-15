@@ -117,8 +117,38 @@ class FakeEngine:
             progress(step * 20, 100)
         self.missing_models = [p for p in self.missing_models if p != pair]
 
-    def translate_file(self, path, src, dst, engine, progress, cancel):
+    def save_key(self, field, value):
+        """زي المحرك الحقيقي: بيرجّع False لو مفيش keyring، فالقيمة تتحفظ في الإعدادات."""
+        self.key_saves = getattr(self, "key_saves", []) + [(field, value)]
+        return False
+
+    def memory_path(self):
+        return os.path.join(self.tmp, "tm.db")
+
+    def tm_stats(self):
+        return {"entries": 0, "engines": 0}
+
+    def parse_glossary(self, text):
+        pairs = []
+        for line in str(text or "").replace("\r", "\n").split("\n"):
+            if "=" in line:
+                source, target = line.split("=", 1)
+                if source.strip() and target.strip():
+                    pairs.append((source.strip(), target.strip()))
+        return pairs
+
+    def parse_corrections(self, text):
+        return self.parse_glossary(text)
+
+    def quality_pass(self, rows, family, settings=None, target=""):
+        """تمريرة الجودة في المحرك الحقيقي؛ الاختبارات مش عايزة تشغّلها."""
+        return rows, ""
+
+    def translate_file(self, path, src, dst, engine, progress, cancel, **kwargs):
+        # المحرك الحقيقي بياخد glossary/corrections/quality؛ الاختبار بيتجاهلها
+        # بس لازم يقبلها، وإلا أي نداء من الواجهة كان بيرمي TypeError
         self.translate_calls = getattr(self, "translate_calls", []) + [(path, src, dst, engine)]
+        self.translate_kwargs = getattr(self, "translate_kwargs", []) + [dict(kwargs)]
         mode = self.behavior.get(os.path.basename(path), "ok")
         for step in range(40 if mode == "slow" else 3):
             if cancel.is_set():

@@ -23,7 +23,7 @@ datas = [
 ]
 binaries = []
 hiddenimports = ["ui", "i18n", "exports", "subtitles", "translate", "firstrun",
-                 "musicpack", "lastrun", "diag", "tkinter", "tkinter.ttk", "tkinter.filedialog",
+                 "musicpack", "lastrun", "diag", "qc", "report", "tm", "tkinter", "tkinter.ttk", "tkinter.filedialog",
                  "tkinter.messagebox", "tkinter.simpledialog"]
 
 # Packages with native libs / data files that plain import analysis misses.

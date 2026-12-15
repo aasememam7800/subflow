@@ -334,7 +334,7 @@ class RealEngine(unittest.TestCase):
         real_translate, real_burn, real_has = (engine.translate_file, engine.burn,
                                                engine.has_video_stream)
 
-        def fake_translate(srt, src, dst, name, progress, cancel):
+        def fake_translate(srt, src, dst, name, progress, cancel, **kwargs):
             seen["translate"] = (srt, src, dst, name)
             return translated, 1
 
@@ -360,12 +360,17 @@ class RealEngine(unittest.TestCase):
     def test_auto_after_reports_a_failed_translation_and_keeps_the_transcript(self):
         path = self._srt()
         real_translate, real_has = engine.translate_file, engine.has_video_stream
+        real_detected = engine.detected_language
         def boom(*args, **kwargs):
             raise RuntimeError("engine down")
         engine.translate_file = boom
         engine.has_video_stream = lambda video: False
+        # اللغة المكتشفة بتفضل من اختبار تاني في نفس العملية، فلازم تتثبت هنا:
+        # لو طلعت "en" الاختبار بيفتكره «نفس لغة الهدف» ويتخطى الترجمة من غير ملاحظة
+        engine.detected_language = lambda: "ar"
         self.addCleanup(lambda: (setattr(engine, "translate_file", real_translate),
-                                 setattr(engine, "has_video_stream", real_has)))
+                                 setattr(engine, "has_video_stream", real_has),
+                                 setattr(engine, "detected_language", real_detected)))
         settings = {"language": "ar", "auto_flow": True, "auto_translate_to": "en",
                     "translate_engine": "google", "auto_burn": False}
         out = engine.auto_after(media() or "/nonexistent.mp4", path, settings, lambda text: None)

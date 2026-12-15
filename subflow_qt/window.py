@@ -2,7 +2,7 @@
 from PySide6 import QtCore, QtWidgets
 
 import i18n
-from . import icons, theme
+from . import icons, theme, worker
 from . import UI_NAME, UI_VERSION
 from .pages import LogPage, SettingsPage, TranscribePage
 from .pages_editor import EditorPage
@@ -23,6 +23,10 @@ class MainWindow(QtWidgets.QMainWindow):
         super().__init__()
         self.engine = engine
         self.settings = settings
+        # عرض رسائل المحرك بيتسجّل هنا (الخيط الرئيسي) بدل استيراد engine جوّه الخيط
+        render = getattr(engine, "render", None)
+        if callable(render):
+            worker.set_renderer(render)
         self.setObjectName("Root")
         # على شاشة 1080p بتكبير 200% المساحة المنطقية بتبقى 960x540 تقريبًا،
         # فحجم أدنى ثابت 900x640 كان هيطلع بره الشاشة. بنحسب من المتاح فعلاً.

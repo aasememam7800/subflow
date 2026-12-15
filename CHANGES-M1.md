@@ -137,3 +137,36 @@
 - `check_release.py`: 11 فحص، 0 فشل.
 - الاختبارات المحلية: test_core 18/18، test_clean_rows 6/6، test_glossary 5/5، test_tm 8/8، test_corrections 5/5، test_translate_fallback 13/13، test_report 4/4، test_qc 16/16، test_bidi 7/7، test_silence 12/12.
 - اللي ما اتشغّلش هنا: اختبارات Qt (مفيش PySide6) واختبارات whisper الحقيقية (مفيش faster-whisper ولا موديلات).
+
+## إصلاح فشل الـCI التاني (15 ديسمبر)
+
+### عطل حقيقي في التركيب (كان بيوقّع test_install)
+- `qc.py` و`report.py` و`tm.py` ما كانوش في قايمة نسخ `setup.bat` ولا حذف `uninstall.bat` ولا `_APP_FILES` ولا الـspecs.
+- النتيجة: النسخة المركّبة (portable أو Setup) كانت بتقف في أول `import` من غير أي رسالة ولا لوج — بالظبط اللي الـCI شافه.
+- اتصلح في: setup.bat (القايمتين)، uninstall.bat، installer.nsi، video_clean._APP_FILES، subflow_qt.spec، subflow.spec.
+- حماية جديدة: `tests/test_install.py::test_setup_copies_every_python_module_in_the_tree` — أي موديول .py في الجذر لازم يكون في قايمة النسخ والحذف.
+
+### عطل حقيقي في الستايل (اتلقى بتشغيل Qt فعليًا)
+- `theme.scale_css` كان بيشيل الفاصلة المنقوطة بعد `padding`/`margin`، فالخاصية اللي بعدها بتتلزق فيها:
+  `padding: 10px 14px text-align: start;`
+- النتيجة: Qt بيرمي «Could not parse application stylesheet» والتطبيق كله بيشتغل من غير أي ستايل (14 مرة في كل جلسة اختبار).
+- اتصلح: الفاصلة المنقوطة بترجع في الناتج. اختبارات: `tests/test_theme.py` (6) — منها واحد بيشغّل Qt ويتأكد إن الستايل بيتقرا من غير أي تحذير على ٥ مقاسات × ثيمين.
+
+### عطل حقيقي في الخيوط (كراش)
+- `worker._text` كان بيعمل `import engine` جوّه خيط الشغل. أول استيراد لـengine بيسحب video_clean وtkinter؛ لو أي حاجة فيه فشلت، الاستثناء بيطلع جوّه الخيط والخيط بيموت قبل finished، وQt بيعمل abort للتطبيق كله: "QThread: Destroyed while thread is still running".
+- اتصلح: `worker.set_renderer()` بتتسجّل من الخيط الرئيسي وقت إنشاء النافذة، ومفيش استيراد للمحرك جوّه الخيط.
+- النتيجة: `test_qt_phase2` (16 اختبار) بيعدّي كامل، بما فيه اختبار الكراش اللي كان بيعمل abort للعملية كلها.
+
+### اختبارات كانت بتفشل بسبب النسخ المزيّفة (test doubles)
+- `FakeEngine` ما كانش فيه `save_key` (اتضاف في M1) → `_save_keys` كان بيرمي AttributeError، فوقت `keysChanged` وما كانش بيعمل refresh للمحركات → `test_api_key_in_settings_adds_engine`.
+- `FakeEngine.translate_file` ما كانش بيقبل `glossary`/`corrections`/`quality` → TypeError جوّه الخيط، فالترجمة ما كانتش بتوصل للمحرك أصلاً → `test_translate_cancel`, `test_close_while_translating_asks_then_cancels`, و`test_missing_model_blocks_until_download_finishes`.
+- `fake_translate` في `test_qt_real_engine` نفس الحكاية (مش بيقبل **kwargs) → `test_auto_after_translates_first_then_burns_the_translated_file`.
+- `test_auto_after_reports_a_failed_translation...` كان بيعتمد على `detected_language()` اللي بتفضل من اختبار تاني في نفس العملية؛ لو طلعت "en" الاختبار بيفتكره نفس لغة الهدف ويتخطى الترجمة. اتثبتت في الاختبار.
+- اتضاف لـFakeEngine كمان: `parse_glossary`, `parse_corrections`, `tm_stats`, `memory_path`, `quality_pass`.
+
+### التحقق المحلي (بعد تثبيت PySide6 في البيئة)
+- كل اختبارات Qt: 82 اختبار، كلها OK (11+7+6+23+7+8+7+16+9+4... إلخ).
+- `test_qt_real_engine`: 21 اختبار، 0 فشل، خطأ واحد بس لأن fpdf2 مش متثبت في بيئتي (متثبت في requirements.txt على الـCI).
+- `test_burn_isolation`: 5/5 (ffmpeg موجود هنا، فالفصل اتنفّذ فعلاً).
+- `test_install`: 4/5 — الفاشل هو تشغيل التطبيق المركّب، ومستحيل هنا لأن مفيش tkinter على لينكس؛ ده نفس الفشل الموجود في الحزمة الأصلية.
+- `check_release.py`: 11 فحص، 0 فشل.

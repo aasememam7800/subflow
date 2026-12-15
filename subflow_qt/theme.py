@@ -144,7 +144,10 @@ def scale_css(text, font_scale=100):
                 except ValueError:
                     pass
             parts.append(token)
-        return "%s: %s" % (prop, " ".join(parts))
+        # الفاصلة المنقوطة جزء من الـmatch، فلازم ترجع في الناتج: من غيرها
+        # الخاصية اللي بعدها بتتلزق فيها والـQSS كله ما يبقاش صالح، وQt بيرمي
+        # «Could not parse application stylesheet» والتطبيق كله بيبقى من غير ستايل
+        return "%s: %s;" % (prop, " ".join(parts))
 
     text = re.sub(r"(padding|margin):\s*([^;]+);", shorthand, text)
     return _SIZE_RE.sub(one, text)

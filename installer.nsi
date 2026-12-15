@@ -87,6 +87,9 @@ Function CleanOldSourceInstall
   ; SubFlow 4 files: leaving them behind makes a half-installed app that cannot run
   Delete "$1\engine.py"
   Delete "$1\diag.py"
+  Delete "$1\qc.py"
+  Delete "$1\report.py"
+  Delete "$1\tm.py"
   Delete "$1\lang.json"
   Delete "$1\SubFlow4.bat"
   Delete "$1\subflow_qt_main.py"

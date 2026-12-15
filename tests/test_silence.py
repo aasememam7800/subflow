@@ -83,5 +83,38 @@ class TestWiring(unittest.TestCase):
         self.assertIn('"vad_filter": True', self.source)
 
 
+class TestWorkerThreads(unittest.TestCase):
+    """مفيش استيراد engine جوّه خيط الشغل.
+
+    اللي وقع: `_text` كان بيعمل `import engine` جوّه الخيط، وأول استيراد لـengine
+    بيسحب video_clean وtkinter. لو أي حاجة فيه فشلت كان SystemExit بيطلع جوّه
+    الخيط، والخيط بيموت من غير finished، وQt بيعمل abort للتطبيق كله.
+    """
+
+    def setUp(self):
+        self.source = open(os.path.join(HERE, "subflow_qt", "worker.py"), encoding="utf-8").read()
+
+    def test_worker_does_not_import_the_engine(self):
+        code = [line.split("#")[0].strip() for line in self.source.splitlines()]
+        imports = [line for line in code if line in ("import engine", "from engine import")]
+        self.assertEqual(imports, [], "worker.py imports the engine inside the worker thread")
+
+    def test_the_renderer_is_registered_from_the_main_thread(self):
+        self.assertIn("def set_renderer(", self.source)
+        window = open(os.path.join(HERE, "subflow_qt", "window.py"), encoding="utf-8").read()
+        self.assertIn("worker.set_renderer(", window)
+
+    def test_missing_renderer_falls_back_to_the_raw_text(self):
+        sys.path.insert(0, HERE)
+        from subflow_qt import worker
+        worker.set_renderer(None)
+        self.assertEqual(worker._text("hello"), "hello")
+        worker.set_renderer(lambda value: "[" + str(value) + "]")
+        self.assertEqual(worker._text("hello"), "[hello]")
+        worker.set_renderer(lambda value: (_ for _ in ()).throw(RuntimeError("boom")))
+        self.assertEqual(worker._text("hello"), "hello")
+        worker.set_renderer(None)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

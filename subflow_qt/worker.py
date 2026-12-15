@@ -6,14 +6,29 @@ import threading
 from PySide6 import QtCore
 
 
+# دالة عرض الرسائل، بتتسجّل من الخيط الرئيسي وقت إنشاء النافذة.
+# قبل كده كان فيه `import engine` جوّه الخيط: أول استيراد لـengine بيسحب
+# video_clean وtkinter، ولو أي حاجة فيه فشلت (ملف ناقص، tkinter مش متاح)
+# كان SystemExit بيطلع جوّه الخيط، والخيط بيموت من غير finished،
+# وQt بيعمل abort للتطبيق كله برسالة "QThread: Destroyed while thread is still running".
+_RENDER = None
+
+
+def set_renderer(function):
+    """بتتندّه من الخيط الرئيسي مرة واحدة. أي حاجة تفشل بترجع النص زي ما هو."""
+    global _RENDER
+    _RENDER = function
+
+
 def _text(value):
     """رسالة المحرك بتوصل (مفتاح، معاملات) مؤجلة. بنعرضها باللغة الحالية
     بدل ما تطلع تيوبل خام في الواجهة."""
-    try:
-        import engine
-        return engine.render(value)
-    except Exception:
-        return str(value or "")
+    if _RENDER is not None:
+        try:
+            return _RENDER(value)
+        except Exception:
+            pass
+    return str(value or "")
 
 
 _GRAVEYARD = []
