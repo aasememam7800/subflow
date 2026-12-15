@@ -1,0 +1,58 @@
+name: Publish installer parts
+
+on:
+  workflow_run:
+    workflows: ["Build Windows exe"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id of a finished Build Windows exe run"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Work out which run to copy from
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run_id=${{ github.event.inputs.run_id }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_id=${{ github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: SubFlow4-setup
+          path: /tmp/artifact
+          run-id: ${{ steps.pick.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Split into parts and push to the builds branch
+        run: |
+          set -euo pipefail
+          ls -l /tmp/artifact
+          exe=$(ls /tmp/artifact/*.exe | head -1)
+          base=$(basename "$exe")
+          echo "publishing $base"
+          ( cd /tmp/artifact && sha256sum "$base" > setup.sha256 && cat setup.sha256 && split -b 90M -d "$base" part_ )
+          git config user.name "subflow-ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan builds
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          mkdir -p builds
+          cp /tmp/artifact/part_* /tmp/artifact/setup.sha256 builds/
+          ls -l builds
+          git add -A builds
+          git commit -q -m "Installer parts for run ${{ steps.pick.outputs.run_id }}"
+          git push --force origin builds
