@@ -34,6 +34,10 @@ if not os.path.exists(LANG_PATH):
 LANGUAGE_TABLE = (
     {"code": "ar", "label": "العربية", "english": "Arabic", "rtl": True},
     {"code": "en", "label": "English", "english": "English", "rtl": False},
+    {"code": "tr", "label": "Türkçe", "english": "Turkish", "rtl": False},
+    {"code": "fr", "label": "Français", "english": "French", "rtl": False},
+    {"code": "es", "label": "Español", "english": "Spanish", "rtl": False},
+    {"code": "ru", "label": "Русский", "english": "Russian", "rtl": False},
 )
 LANGS = tuple(item["code"] for item in LANGUAGE_TABLE)
 RTL_LANGS = tuple(item["code"] for item in LANGUAGE_TABLE if item["rtl"])

@@ -39,16 +39,40 @@ def test_auto_uses_first_working_engine():
 
 
 def test_auto_falls_through_in_order():
-    (rows, used, failures), calls = run(fail=("argos",))
-    assert used == "google"
-    assert calls == ["argos", "google"]
-    assert failures and failures[0][0] == "argos"
-    assert rows[1][2] == "google:world"
+    # جوجل مش في السلسلة غير بعد ما المستخدم يفعّله بنفسه، فالافتراضي بعد Argos هو MyMemory
+    was_allowed = translate.unofficial_allowed()
+    try:
+        translate.set_unofficial_allowed(False)
+        (rows, used, failures), calls = run(fail=("argos",))
+        assert used == "mymemory"
+        assert calls == ["argos", "mymemory"]
+        assert failures and failures[0][0] == "argos"
+        assert rows[1][2] == "mymemory:world"
+
+        # وبعد التفعيل الصريح، جوجل بيدخل السلسلة في مكانه من الترتيب
+        translate.set_unofficial_allowed(True)
+        (rows, used, failures), calls = run(fail=("argos",))
+        assert used == "google"
+        assert calls == ["argos", "google"]
+        assert failures and failures[0][0] == "argos"
+        assert rows[1][2] == "google:world"
+    finally:
+        translate.set_unofficial_allowed(was_allowed)
 
 
 def test_auto_skips_unready_engine():
-    (rows, used, _f), calls = run(ready=lambda name, *_a: name != "argos")
-    assert used == "google" and calls == ["google"]
+    # محرك مش جاهز بيتخطى من غير ما ننده عليه، واللي بعده في الترتيب هو اللي بيشتغل
+    was_allowed = translate.unofficial_allowed()
+    try:
+        translate.set_unofficial_allowed(False)
+        (rows, used, _f), calls = run(ready=lambda name, *_a: name != "argos")
+        assert used == "mymemory" and calls == ["mymemory"]
+
+        translate.set_unofficial_allowed(True)
+        (rows, used, _f), calls = run(ready=lambda name, *_a: name != "argos")
+        assert used == "google" and calls == ["google"]
+    finally:
+        translate.set_unofficial_allowed(was_allowed)
 
 
 def test_all_failing_raises_with_reasons():
@@ -82,8 +106,10 @@ def test_cancel_stops_the_chain():
 
 
 def test_refusal_text_is_not_success():
+    # رسالة رفض بتيجي كنص عادي مش بتتحسب نجاح، والسلسلة بتكمل للمحرك اللي بعدها
     real_rows = translate.translate_rows
     real_ready = translate.engine_ready
+    was_allowed = translate.unofficial_allowed()
     translate.engine_ready = lambda name, *_a: True
 
     def fake(models_dir, src, dst, rows, engine="google", progress=None, cancel=None, log=None):
@@ -93,11 +119,21 @@ def test_refusal_text_is_not_success():
 
     translate.translate_rows = fake
     try:
+        translate.set_unofficial_allowed(False)
         result, used, failures = translate.translate_rows_with_fallback("m", "ko", "ar", ROWS)
+        assert used == "mymemory", used
+        assert failures and failures[0][0] == "argos"
+        assert result[0][2] == "translated-hello"
+
+        # وبنفس المنطق مع التفعيل الصريح: جوجل هو اللي بياخد الدور بعد Argos
+        translate.set_unofficial_allowed(True)
+        result, used, failures = translate.translate_rows_with_fallback("m", "ko", "ar", ROWS)
+        assert used == "google", used
+        assert failures and failures[0][0] == "argos"
+        assert result[0][2] == "translated-hello"
     finally:
         translate.translate_rows, translate.engine_ready = real_rows, real_ready
-    assert used == "google", used
-    assert failures and failures[0][0] == "argos"
+        translate.set_unofficial_allowed(was_allowed)
 
 
 def test_unchanged_output_is_not_success():

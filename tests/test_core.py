@@ -229,6 +229,23 @@ class LanguageLayer(unittest.TestCase):
         self.assertEqual(i18n.normalize_language("xx"), codes[0])
         self.assertEqual(i18n.language_label(codes[0]), i18n.LANGUAGE_TABLE[0]["label"])
 
+    def test_every_language_in_lang_json_is_in_the_table(self):
+        # لغة في lang.json من غير سطر في الجدول مش هتظهر في القايمة، والعكس صحيح
+        import json
+        import i18n
+        with open(i18n.LANG_PATH, encoding="utf-8") as handle:
+            data = json.load(handle)
+        self.assertEqual(sorted(data), sorted(i18n.LANGS))
+        for item in i18n.LANGUAGE_TABLE:
+            self.assertIn(item["code"], data)
+
+    def test_new_languages_are_ltr(self):
+        import i18n
+        for code in ("tr", "fr", "es", "ru"):
+            self.assertIn(code, i18n.LANGS)
+            self.assertNotIn(code, i18n.RTL_LANGS)
+        self.assertEqual(i18n.RTL_LANGS, ("ar",))
+
     def test_rtl_follows_the_table(self):
         import i18n
         original = i18n.language()
