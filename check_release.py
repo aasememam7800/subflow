@@ -34,7 +34,8 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
             "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py",
             "lastrun.py", "lang.json", "run.bat", "setup.bat", "uninstall.bat",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
-            "engine.py", "diag.py", "report.py", "tm.py", "qc.py", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md"]
+            "engine.py", "diag.py", "report.py", "tm.py", "qc.py", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md",
+            "LICENSE", "THIRD-PARTY-NOTICES.md", "installer_qt.iss"]
 
 
 def read(name):
@@ -380,6 +381,39 @@ def rule_build_pins():
         ok("13 build downloads pinned", "ffmpeg + installer versioned and hashed")
 
 
+def rule_licences():
+    """الرخصة والإشعارات: موجودة، وكل نص رخصة مذكور فيها موجود فعلًا في licenses/."""
+    notices_path = os.path.join(HERE, "THIRD-PARTY-NOTICES.md")
+    if not os.path.exists(notices_path):
+        bad("14 licence files present", "THIRD-PARTY-NOTICES.md is missing")
+        return
+    with open(notices_path, encoding="utf-8") as handle:
+        notices = handle.read()
+    problems = []
+    for name in re.findall(r"licenses/([A-Za-z0-9._-]+\.txt)", notices):
+        if not os.path.exists(os.path.join(HERE, "licenses", name)):
+            problems.append("missing licenses/%s" % name)
+    for required in ("lgpl-3.0.txt", "gpl-3.0.txt"):
+        if not os.path.exists(os.path.join(HERE, "licenses", required)):
+            problems.append("missing licenses/%s" % required)
+    if "FFmpeg" not in notices or "GPLv3" not in notices:
+        problems.append("no ffmpeg GPLv3 notice")
+    if "written offer" not in notices.lower():
+        problems.append("no written offer for the GPL/LGPL sources")
+    licence = os.path.join(HERE, "LICENSE")
+    if not os.path.exists(licence) or os.path.getsize(licence) < 200:
+        problems.append("LICENSE is missing or empty")
+    else:
+        with open(licence, encoding="utf-8") as handle:
+            body = handle.read()
+        if "THIRD-PARTY-NOTICES.md" not in body:
+            problems.append("LICENSE does not point at the third-party notices")
+    if problems:
+        bad("14 licence files present", "; ".join(problems[:5]))
+    else:
+        ok("14 licence files present", "notices, texts and LICENSE")
+
+
 def main():
     print("SubFlow release check - %s" % HERE)
     print("=" * 62)
@@ -395,6 +429,7 @@ def main():
     rule_no_tk_in_workers()
     rule_no_stray_files()
     rule_build_pins()
+    rule_licences()
     if "--selftest" in sys.argv:
         rule_selftest()
     print("=" * 62)

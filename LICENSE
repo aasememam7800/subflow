@@ -1,0 +1,68 @@
+SubFlow - Proprietary Licence
+=============================
+
+Copyright (c) 2026 Aasem Emam. All rights reserved.
+
+This licence covers the SubFlow source code and the application built from it
+(together, "the Software"). It does not cover the third-party components listed
+in THIRD-PARTY-NOTICES.md, which stay under their own licences.
+
+1. No licence is granted
+   No permission is given to copy, modify, merge, publish, distribute,
+   sublicense or sell the Software, in whole or in part, except as stated in
+   section 2 or with the copyright holder's written permission.
+
+2. What you may do
+   a. Run the Software for your own use, including commercially, on machines you
+      control.
+   b. Keep a copy for backup.
+   c. Quote short excerpts for review, comment or teaching, with attribution.
+   d. If you were given the Software under a separate written agreement (for
+      example a customer or contractor agreement), that agreement wins over this
+      file wherever the two disagree.
+
+3. Third-party components
+   The Software bundles or uses components under their own licences, including
+   Qt/PySide6 (LGPL-3.0), fpdf2 and python-bidi (LGPL-3.0), FFmpeg (GPLv3) and
+   several MIT, BSD, Apache-2.0 and MPL-2.0 packages. Those licences still
+   govern those components, and they give you rights this file cannot take away,
+   including the right to the corresponding source of FFmpeg and of the Qt
+   libraries, and the right to replace the Qt libraries with a modified build of
+   the same version. THIRD-PARTY-NOTICES.md and the licenses/ folder contain the
+   details and the full licence texts.
+
+4. No warranty
+   The Software is provided "as is", without warranty of any kind, express or
+   implied, including but not limited to the warranties of merchantability,
+   fitness for a particular purpose and non-infringement. You use it at your own
+   risk.
+
+5. Limitation of liability
+   In no event shall the copyright holder be liable for any claim, damages or
+   other liability, whether in an action of contract, tort or otherwise, arising
+   from, out of or in connection with the Software or its use.
+
+6. Termination
+   Any rights under section 2 end automatically if you breach this licence. On
+   termination you must stop using the Software and delete the copies you hold,
+   except for copies you are required to keep by law.
+
+Questions about licensing, including commercial terms: contact the copyright
+holder.
+
+-------------------------------------------------------------------------------
+In plain English (this summary has no legal force; sections 1 to 6 above are the
+licence):
+
+- SubFlow is closed-source and proprietary. It is not free software and it is not
+  open source.
+- You can use it, including for paid work, on your own machines.
+- You cannot copy it, modify it, redistribute it, or sell it, or ship it inside
+  your own product.
+- The parts SubFlow borrows from other projects stay under those projects'
+  licences, and you keep every right those licences give you, including the
+  right to the source of FFmpeg and Qt.
+- It comes with no warranty, and the author is not liable for what it does to
+  your files.
+- If Aasem ever decides to open the source, this file gets replaced and the new
+  licence applies from then on.

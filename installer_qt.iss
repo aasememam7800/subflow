@@ -14,6 +14,8 @@ PrivilegesRequired=lowest
 OutputDir=dist
 OutputBaseFilename=SubFlow4_Setup_v{#MyAppVersion}
 SetupIconFile=app.ico
+; صفحة الرخصة بتتعرض قبل التسطيب، والنص من LICENSE في الريبو.
+LicenseFile=LICENSE
 UninstallDisplayIcon={app}\SubFlow4.exe
 Compression=lzma2
 SolidCompression=yes
@@ -29,6 +31,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "dist\SubFlow4\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; الإشعارات ورخص المكتبات بتتشحن جوّه فولدر البرنامج، جانب التطبيق.
+Source: "THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\SubFlow 4"; Filename: "{app}\SubFlow4.exe"

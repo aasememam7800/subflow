@@ -1,0 +1,39 @@
+Short notices for components under MIT and BSD-style licences.
+
+arabic-reshaper (MIT)
+    Copyright (c) 2019 Abdullah Diab
+
+av (BSD-3-Clause)
+    Copyright retained by original committers. All rights reserved.
+
+click (BSD-3-Clause)
+    Copyright 2014 Pallets
+
+faster-whisper (MIT)
+    Copyright (c) 2023 SYSTRAN
+
+httpcore2 (BSD-3-Clause)
+    Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
+    Copyright © 2020, [Encode OSS Ltd](https://www.encode.io/).
+
+httpx2 (BSD-3-Clause)
+    Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
+    Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).
+
+numpy (BSD-3-Clause)
+    Copyright (c) 2005-2025, NumPy Developers.
+    copyright notice, this list of conditions and the following
+    Copyright (c) 2011-2014, The OpenBLAS Project
+    Copyright (c) 1992-2013 The University of Tennessee and The University
+
+pip (MIT)
+    Copyright (c) 2008-present The pip developers (see AUTHORS.txt file)
+
+pysubs2 (MIT)
+    Copyright (c) 2014-2026 Tomas Karabela
+
+setuptools (MIT)
+    Copyright Jason R. Coombs
+
+tkinterdnd2 (MIT)
+    Copyright (c) 2020 Philippe Gagné
