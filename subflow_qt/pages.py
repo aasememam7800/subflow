@@ -824,6 +824,23 @@ class SettingsPage(QtWidgets.QWidget):
         gl.addLayout(tm_row)
         layout.addWidget(self.glossary_card)
 
+        self.lab_card, lab = card()
+        self.lab_title = label("", "H2")
+        self.lab_hint = label("", "Muted", wrap=True)
+        lab.addWidget(self.lab_title)
+        lab.addWidget(self.lab_hint)
+        # مفاتيح تجريبية: الافتراضي مقفول، والسلوك القديم هو اللي بيحصل
+        self.reading_pass_cb = QtWidgets.QCheckBox()
+        self.skip_silence_cb = QtWidgets.QCheckBox()
+        self.model_by_language_cb = QtWidgets.QCheckBox()
+        for box, key in ((self.reading_pass_cb, "reading_pass"),
+                         (self.skip_silence_cb, "skip_silence"),
+                         (self.model_by_language_cb, "model_by_language")):
+            box.setChecked(bool(settings.get(key)))
+            box.toggled.connect(lambda checked, name=key: self._save_flag(name, checked))
+            lab.addWidget(box)
+        layout.addWidget(self.lab_card)
+
         self.about_card, al = card()
         self.about_title = label("", "H2")
         self.about_text = label("", "Muted", wrap=True)
@@ -836,6 +853,12 @@ class SettingsPage(QtWidgets.QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(_scroll(inner))
         self.retranslate()
+
+    def _save_flag(self, key, checked):
+        if bool(self.settings.get(key)) == bool(checked):
+            return
+        self.settings[key] = bool(checked)
+        self.engine.save_settings(self.settings)
 
     def _save_corrections(self):
         text = self.corrections_edit.toPlainText()
@@ -908,6 +931,11 @@ class SettingsPage(QtWidgets.QWidget):
         self.font_label.setText(tr("font_size"))
         self.glossary_title.setText(tr("glossary"))
         self.glossary_hint.setText(tr("glossary_hint"))
+        self.lab_title.setText(tr("lab_title"))
+        self.lab_hint.setText(tr("lab_hint"))
+        self.reading_pass_cb.setText(tr("reading_pass"))
+        self.skip_silence_cb.setText(tr("skip_silence"))
+        self.model_by_language_cb.setText(tr("model_by_language"))
         self.corrections_title.setText(tr("corrections"))
         self.corrections_hint.setText(tr("corrections_hint"))
         self.tm_clear_btn.setText(tr("tm_clear"))

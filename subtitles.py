@@ -10,6 +10,7 @@
 """
 
 import math
+import unicodedata
 import diag  # noqa: E402
 import os
 
@@ -325,6 +326,52 @@ def fix_timings(rows):
     return fixed
 
 
+# ---------- اتجاه النص وقت الحرق ----------
+
+RLM = "\u200f"
+
+
+def is_arabic_char(char):
+    """حرف من نطاق عربي؟ (حروف وعلامات، مش أرقام لاتينية)"""
+    point = ord(char)
+    return (0x0600 <= point <= 0x06FF or 0x0750 <= point <= 0x077F
+            or 0x08A0 <= point <= 0x08FF or 0xFB50 <= point <= 0xFDFF
+            or 0xFE70 <= point <= 0xFEFF)
+
+
+def needs_rtl_mark(text):
+    """السطر عربي وبينتهي بحاجة محايدة (رقم أو قوس أو حرف لاتيني)؟
+
+    libass بيلخبط ترتيب الأقواس في الحالة دي: «نسخة 4.0.1 (2026)» بتطلع
+    والقوس في آخر السطر بدل ما يقفل على الرقم. علامة RLM في آخر السطر
+    بتثبّت الاتجاه (اتأكد بالحرق الفعلي، شوف tests/test_bidi.py).
+    """
+    value = str(text or "").strip()
+    if not value:
+        return False
+    if not any(is_arabic_char(char) for char in value):
+        return False
+    for char in reversed(value):
+        if char.isspace() or unicodedata.combining(char):
+            continue
+        return not is_arabic_char(char)
+    return False
+
+
+def mark_rtl(rows):
+    """نسخة الحرق بس: بيضيف RLM في آخر السطور اللي محتاجة، مرة واحدة.
+
+    ملف المستخدم ما بيتلمسش: دي نسخة مؤقتة بتتكتب جنب ffmpeg وبتتمسح بعده.
+    """
+    marked = []
+    for row in rows or []:
+        text = str(row[2] or "")
+        if text and not text.endswith(RLM) and needs_rtl_mark(text):
+            text = text + RLM
+        marked.append([row[0], row[1], text])
+    return marked
+
+
 # ---------- تنضيف قبل الترجمة ----------
 
 _BRACKET_ONLY = None
@@ -409,6 +456,61 @@ def issues(rows, family):
             found.append({"index": index, "kind": "overlap", "value": 0, "limit": 0})
         previous_end = float(end)
     return found
+
+
+# ---------- فلتر الهلوسة بعد التفريغ ----------
+
+_LOOP_SPLIT = None
+
+
+def looks_like_loop(text, max_repeat=4):
+    """نفس الكلمة مكرّرة ورا بعضها (وشوشة Whisper على الموسيقى)؟"""
+    global _LOOP_SPLIT
+    if _LOOP_SPLIT is None:
+        _LOOP_SPLIT = re.compile(r"\s+")
+    words = [word.strip("".join(NO_START) + "".join(NO_END)) for word in _LOOP_SPLIT.split(str(text or ""))]
+    words = [word for word in words if word]
+    if not words:
+        return False
+    run = 1
+    for index in range(1, len(words)):
+        if words[index] == words[index - 1]:
+            run += 1
+            if run >= max_repeat:
+                return True
+        else:
+            run = 1
+    return False
+
+
+def drop_repetitions(rows, max_identical=2):
+    """بيشيل السطور اللي Whisper بيولّدها على الصمت أو الموسيقى.
+
+    نوعين: سطر بيكرّر نفس الكلمة (looks_like_loop)، وسطر متطابق متكرر أكتر من
+    max_identical مرة ورا بعضه. بيرجّع (السطور, عدد اللي اتشال).
+    """
+    kept = []
+    dropped = 0
+    last_text = None
+    repeats = 0
+    for row in rows or []:
+        text = " ".join(str(row[2] or "").split())
+        if not text:
+            dropped += 1
+            continue
+        if looks_like_loop(text):
+            dropped += 1
+            continue
+        if text == last_text:
+            repeats += 1
+            if repeats >= max_identical:
+                dropped += 1
+                continue
+        else:
+            repeats = 0
+        last_text = text
+        kept.append([row[0], row[1], row[2]])
+    return kept, dropped
 
 
 # ---------- قراءة وكتابة الملفات ----------

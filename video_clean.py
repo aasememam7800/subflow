@@ -66,6 +66,7 @@ try:
     import i18n  # noqa: E402
     import exports  # noqa: E402
     import subtitles  # noqa: E402
+    import qc  # noqa: E402
     import translate  # noqa: E402
     import ui  # noqa: E402
     import firstrun  # noqa: E402
@@ -261,6 +262,13 @@ QUALITIES = [("Fast (small model)", "small"),
              ("More accurate, slower (medium model)", "medium"),
              ("Best, very slow (large model)", "large")]
 QUALITY_CODES = tuple(code for _, code in QUALITIES)
+# اختيار الموديل حسب اللغة: المنطق في qc.model_for_language (قابل للاختبار)،
+# وهنا بنمرّر له الفحص الحقيقي إن الموديل موجود على الجهاز.
+MODEL_FOR_LANGUAGE = qc.MODEL_FOR_LANGUAGE
+
+
+def model_for_language(language, current="small"):
+    return qc.model_for_language(language, current, model_cached)
 # طريقة الحساب: int8 هو الافتراضي (زي 3.4.34). اتقاس على صوت المستخدم إن float32
 # مش بيحسّن أرقام التوقيت (86% مقابل 87%) وبيبقى أبطأ 3 مرات، فمش هو الحل.
 TIMING_OPTIONS = [("Fast (default)", "fast"),
@@ -451,7 +459,9 @@ def load_settings():
                 "clean_video": False, "audio_only": False, "denoise": False,
                 "ui_language": "ar", "position": "Bottom", "font_color": "White",
                 "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
-                "open_output_after": False, "open_output_after_user": False}
+                "open_output_after": False, "open_output_after_user": False,
+                # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
+                "reading_pass": False, "skip_silence": False, "model_by_language": False}
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as handle:
             saved = json.load(handle)
@@ -1248,9 +1258,15 @@ def process_one(video, settings, job, on_status, on_progress):
     on_status(note)
     from faster_whisper import WhisperModel
 
+    chosen = settings["quality"]
+    if settings.get("model_by_language") and settings.get("language") not in (None, "", "auto"):
+        chosen = model_for_language(settings["language"], chosen)
+        if chosen != settings["quality"]:
+            log("Language %s: using the %s model instead of %s"
+                % (settings["language"], chosen, settings["quality"]))
     try:
         with Ticker(working, 14, note):
-            model = WhisperModel(settings["quality"], **model_args(settings))
+            model = WhisperModel(chosen, **model_args(settings))
     except Exception as error:
         if is_avx_error(error):
             log("Model load failed with a CPU instruction error:\n" + traceback.format_exc())
@@ -1263,6 +1279,13 @@ def process_one(video, settings, job, on_status, on_progress):
                           "Burning subtitles, editing and translation still work."))
         raise
     kwargs = {"beam_size": 5, "vad_filter": True}
+    if settings.get("skip_silence"):
+        # الهلوسة على الصمت/الموسيقى: مفيش اعتماد على النص السابق، وVAD أصرم،
+        # وعتبة «مفيش كلام» أعلى — وكل ده بعدين بيمر على فلتر التكرار
+        kwargs["condition_on_previous_text"] = False
+        kwargs["no_speech_threshold"] = 0.6
+        kwargs["vad_parameters"] = {"threshold": 0.5, "min_silence_duration_ms": 500,
+                                    "speech_pad_ms": 200}
     if settings.get("word_times"):
         # محاذاة الكلمات بcross-attention أدق من أرقام المقاطع، وبتنقذ int8 غالبًا
         kwargs["word_timestamps"] = True
@@ -1270,6 +1293,23 @@ def process_one(video, settings, job, on_status, on_progress):
         kwargs["language"] = settings["language"]
     log("Transcription timing: compute_type=%s, word_timestamps=%s, vad=on"
         % (model_args(settings).get("compute_type"), bool(settings.get("word_times"))))
+
+    if settings.get("model_by_language") and settings.get("language") in (None, "", "auto"):
+        # كشف اللغة بنداء خفيف (بدون تايم كودات) قبل ما نشغّل الموديل على الفيديو كله
+        try:
+            probe, probe_info = model.transcribe(speech, beam_size=1, vad_filter=True,
+                                                 without_timestamps=True,
+                                                 condition_on_previous_text=False)
+            del probe
+            probed = str(getattr(probe_info, "language", "") or "")
+            wanted = model_for_language(probed, chosen)
+            if probed and wanted != chosen:
+                log("Language %s: switching the model from %s to %s" % (probed, chosen, wanted))
+                chosen = wanted
+                model = WhisperModel(chosen, **model_args(settings))
+        except Exception:
+            log("Language probe failed, keeping the %s model:\n%s"
+                % (chosen, traceback.format_exc()))
 
     on_status(msg("Transcribing"))
     segments, info = model.transcribe(speech, **kwargs)
@@ -1293,6 +1333,11 @@ def process_one(video, settings, job, on_status, on_progress):
             report(14 + int(81 * share),
                    human_seconds(left) if left is not None else None,
                    msg("Finished %d%% of the audio", int(share * 100)))
+
+    if settings.get("skip_silence"):
+        rows, dropped = subtitles.drop_repetitions(rows)
+        if dropped:
+            log("Silence guard: dropped %d repeated or hallucinated line(s)" % dropped)
 
     if not rows:
         raise RuntimeError(t("No speech found in this file"))
@@ -1349,6 +1394,8 @@ def write_burnable_srt(source, target, top=False):
                 # {\an8} جوّه نص السطر بتتغلب على Alignment بتاع الستايل،
                 # وده الطريق الوحيد اللي بيطلع فوق فعلًا (شوف burn_style)
                 rows = [[row[0], row[1], TOP_TAG + str(row[2])] for row in rows]
+            # العربي اللي بينتهي برقم أو قوس: libass بيحرّك الأقواس، وRLM بتثبّتها
+            rows = subtitles.mark_rtl(rows)
             subtitles.write_srt(target, rows, newline="\n")
             return
     except Exception:

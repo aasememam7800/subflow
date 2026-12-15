@@ -360,7 +360,8 @@ class TranslatePage(_ToolPage):
             glossary = self.engine.parse_glossary(self.settings.get("glossary_text"))
             corrections = self.engine.parse_corrections(self.settings.get("corrections_text"))
             return self.engine.translate_file(path, src, dst, name, progress, ctx.cancel,
-                                              glossary=glossary, corrections=corrections)
+                                              glossary=glossary, corrections=corrections,
+                                              quality=bool(self.settings.get("reading_pass")))
 
         self.runner.start(work, on_error=lambda error: self.engine.friendly_engine_error(name, error))
 

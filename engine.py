@@ -16,6 +16,7 @@ import exports as _exports
 import i18n as _i18n
 import video_clean as _vc
 import subtitles as _subtitles
+import qc as _qc
 import tm as _tm
 import translate as _translate
 
@@ -79,6 +80,10 @@ def load_settings():
         settings.setdefault("font_scale", 100)
         settings.setdefault("glossary_text", "")
         settings.setdefault("corrections_text", "")
+        # تمريرة جودة القراءة: مقفولة افتراضيًا، والسلوك القديم هو اللي بيحصل
+        settings.setdefault("reading_pass", False)
+        settings.setdefault("model_by_language", False)
+        settings.setdefault("skip_silence", False)
         # المفاتيح بتتجاب من الـCredential Manager في الذاكرة بس، والملف بيفضل نضيف
         for field, value in load_keys(settings).items():
             if value:
@@ -319,8 +324,37 @@ def tm_stats():
     return memory.stats() if memory is not None else {"entries": 0}
 
 
+def quality_pass(rows, family, settings=None, target=""):
+    """تمريرة جودة القراءة (مقفولة افتراضيًا).
+
+    بترجّع (السطور, مسار تقرير CSV أو ""). لو المفتاح مقفول بترجّع السطور زي ما هي،
+    فأي عطل فيها ما يقدرش يوقف خط الإنتاج.
+    """
+    settings = settings or {}
+    if not settings.get("reading_pass"):
+        return rows, ""
+    try:
+        fixed, report = _qc.fix(rows, family)
+    except Exception:
+        log_exception("Reading pass failed, keeping the lines as they are")
+        return rows, ""
+    if not report:
+        return rows, ""
+    summary = _qc.stats(report)
+    path = ""
+    try:
+        base = os.path.splitext(target)[0] if target else os.path.join(_vc.OUT_DIR, "reading-pass")
+        path = _qc.write_report(base + "_quality.csv", report)
+    except Exception:
+        log_exception("Reading pass: could not write the report")
+    _vc.log("Reading pass: %d card(s), %d changed (%d split, %d fixed, %d dropped), %d fast"
+            % (summary["cards"], summary["changed"], summary["split"],
+               summary["fixed"], summary["dropped"], summary.get("fast", 0)))
+    return fixed, path
+
+
 def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glossary=None,
-                   corrections=None):
+                   corrections=None, quality=False):
     """نفس خطوات تاب الترجمة في Tk: قراءة، ترجمة، إعادة تقطيع، كتابة. بيرجّع (المسار، عدد السطور).
 
     لو المحرك "auto" بيجرّب المحركات بالترتيب، وبيبلّغ اللي نجح عن طريق on_engine.
@@ -420,6 +454,8 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     name = os.path.splitext(os.path.basename(path))[0]
     target = _vc.unique_path(os.path.join(_vc.OUT_DIR, "%s_%s.srt" % (name, dst)))
     os.makedirs(_vc.OUT_DIR, exist_ok=True)
+    if quality:
+        result, _report = quality_pass(result, family, {"reading_pass": True}, target)
     _subtitles.write_srt(target, result)
     return target, len(result)
 
@@ -519,6 +555,8 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
     try:
         rows = _subtitles.read_subs(srt)
         fixed = _subtitles.reflow(_subtitles.fix_timings(rows), family)
+        # بعد التفريغ: تمريرة جودة القراءة (مقفولة افتراضيًا)
+        fixed, _report = quality_pass(fixed, family, settings, srt)
         _subtitles.write_srt(srt, fixed)
         out["lines"] = len(fixed)
         _vc.log("Automatic tidy: %d lines" % len(fixed))
@@ -548,7 +586,8 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
             on_status(_i18n.t("Translating..."))
             try:
                 translated, _count = translate_file(srt, source, target, engine_name,
-                                                    progress, cancel)
+                                                    progress, cancel,
+                                                    quality=bool(settings.get("reading_pass")))
                 srt = translated
                 out["srt"] = translated
                 out["translated"] = translated
