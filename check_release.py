@@ -455,6 +455,32 @@ def rule_updater():
         ok("15 updater is first-party and documented", "no runtime pip, asset pattern matches")
 
 
+def rule_free_by_default():
+    """قاعدة المنتج: المجاني هو الافتراضي، والمدفوع اختياري بمفتاح المستخدم."""
+    problems = []
+    try:
+        import translate as tr
+    except Exception as error:
+        bad("16 free is the default", "could not import translate: %s" % error)
+        return
+    problems.extend(tr.free_by_default_problems())
+    if not tr.PAID_ENGINES:
+        problems.append("no paid engine is marked, so the rule cannot be checked")
+    for name in tr.PAID_ENGINES:
+        if name in tr.NO_CONFIG_ENGINES:
+            problems.append("paid engine %r is listed without configuration" % name)
+    strings = read("subflow_qt/strings.py")
+    if "optional_paid" not in strings:
+        problems.append("the UI has no optional/paid marker")
+    if "works with no key and no payment" not in strings:
+        problems.append("the settings note does not say the paid services are optional")
+    if problems:
+        bad("16 free is the default", "; ".join(problems[:4]))
+    else:
+        ok("16 free is the default",
+           "%d free engines, %d optional paid" % (len(tr.FREE_ENGINES), len(tr.PAID_ENGINES)))
+
+
 def rule_licences():
     """الرخصة والإشعارات: موجودة، وكل نص رخصة مذكور فيها موجود فعلًا في licenses/."""
     notices_path = os.path.join(HERE, "THIRD-PARTY-NOTICES.md")
@@ -505,6 +531,7 @@ def main():
     rule_build_pins()
     rule_model_pins()
     rule_updater()
+    rule_free_by_default()
     rule_licences()
     if "--selftest" in sys.argv:
         rule_selftest()

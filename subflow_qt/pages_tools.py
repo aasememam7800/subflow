@@ -279,10 +279,22 @@ class TranslatePage(_ToolPage):
         eng = (keep or {}).get("engine") or self.settings.get("translate_engine") or self.engine.default_engine()
         _fill(self.from_box, langs, src)
         _fill(self.to_box, langs, dst)
-        _fill(self.engine_box, self.engine.translate_engines(self.settings), eng)
+        _fill(self.engine_box, self._engine_pairs(), eng)
         self.unofficial_box.blockSignals(True)
         self.unofficial_box.setChecked(bool(self.settings.get("allow_unofficial_engines")))
         self.unofficial_box.blockSignals(False)
+
+    def _engine_pairs(self):
+        """(الاسم, الكود) لكل محرك، والمدفوع بيتعلّم إنه اختياري ومدفوع."""
+        pairs = []
+        marker = tr("optional_paid")
+        for label, name in self.engine.translate_engines(self.settings):
+            try:
+                paid = self.engine.translate_engine_paid(name)
+            except Exception:
+                paid = False
+            pairs.append(("%s (%s)" % (label, marker) if paid else label, name))
+        return pairs
 
     def _on_unofficial(self, checked):
         """اختيار صريح لمحرك جوجل غير الرسمي: بيتحفظ ويحدّث قايمة المحركات."""

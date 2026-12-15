@@ -190,7 +190,10 @@ def translate_offline_available(src, dst):
 
 
 def translate_engines(settings=None):
-    """المحركات المتاحة دلوقتي: تلقائي/Argos/MyMemory/(جوجل لو مسموح)/ومحركات الـAPI لو المفتاح موجود."""
+    """المحركات المتاحة دلوقتي: المجانية الأول، وبعدها المدفوعة لو المستخدم حط مفتاح.
+
+    القاعدة: المجاني هو الافتراضي، والمدفوع اختياري — مش شرط لتشغيل البرنامج.
+    """
     names = list(_translate.ENGINES)
     keys = settings or {}
     if str(keys.get("deepl_key") or "").strip():
@@ -246,6 +249,11 @@ def download_local_model(name, progress=None, cancel=None):
 def local_server_ready():
     """هل سيرفر llama.cpp المحلي شغال؟"""
     return _translate.local_server_ready()
+
+
+def translate_engine_paid(name):
+    """هل المحرك ده خدمة مدفوعة اختيارية؟ (الواجهة بتحط عليها علامة)"""
+    return _translate.is_paid(name)
 
 
 def engine_capabilities(name):

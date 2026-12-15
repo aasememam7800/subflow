@@ -709,7 +709,9 @@
   "The update server answered with something unexpected.": "سيرفر التحديث رد بحاجة مش متوقعة.",
   "The file did not match its checksum and was deleted.": "الملف مش مطابق للبصمة واتشال.",
   "SubFlow hit an unexpected error and wrote a report to:\n%s": "حصل خطأ غير متوقع في SubFlow، والتقرير اتكتب في:\n%s",
-  "Copy the path": "انسخ المسار"
+  "Copy the path": "انسخ المسار",
+  "Optional, paid: SubFlow works with no key and no payment. Add your own key only if you want one of these services.": "اختياري ومدفوع: البرنامج شغال من غير أي مفتاح ومن غير أي دفع. حط مفتاحك بنفسك بس لو انت عايز الخدمة دي.",
+  "optional, paid": "اختياري ومدفوع"
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1421,7 +1423,9 @@
   "The update server answered with something unexpected.": "The update server answered with something unexpected.",
   "The file did not match its checksum and was deleted.": "The file did not match its checksum and was deleted.",
   "SubFlow hit an unexpected error and wrote a report to:\n%s": "SubFlow hit an unexpected error and wrote a report to:\n%s",
-  "Copy the path": "Copy the path"
+  "Copy the path": "Copy the path",
+  "Optional, paid: SubFlow works with no key and no payment. Add your own key only if you want one of these services.": "Optional, paid: SubFlow works with no key and no payment. Add your own key only if you want one of these services.",
+  "optional, paid": "optional, paid"
  },
  "fr": {
   "\n\nContinue anyway?": "\n\nContinuer quand même ?",
@@ -2133,7 +2137,9 @@
   "The update server answered with something unexpected.": "Le serveur de mise à jour a répondu avec quelque chose d'inattendu.",
   "The file did not match its checksum and was deleted.": "Le fichier ne correspondait pas à sa somme de contrôle et a été supprimé.",
   "SubFlow hit an unexpected error and wrote a report to:\n%s": "%s",
-  "Copy the path": "Copiez le chemin"
+  "Copy the path": "Copiez le chemin",
+  "Optional, paid: SubFlow works with no key and no payment. Add your own key only if you want one of these services.": "Facultatif, payant : SubFlow fonctionne sans clé et sans paiement. Ajoutez votre propre clé uniquement si vous souhaitez l'un de ces services.",
+  "optional, paid": "facultatif, payant"
  },
  "tr": {
   "\n\nContinue anyway?": "\n\nYine de devam edilsin mi?",
@@ -2845,7 +2851,9 @@
   "The update server answered with something unexpected.": "Güncelleme sunucusu beklenmedik bir yanıt verdi.",
   "The file did not match its checksum and was deleted.": "Dosya, sağlama toplamıyla eşleşmedi ve silindi.",
   "SubFlow hit an unexpected error and wrote a report to:\n%s": "%s",
-  "Copy the path": "Yolu kopyala"
+  "Copy the path": "Yolu kopyala",
+  "Optional, paid: SubFlow works with no key and no payment. Add your own key only if you want one of these services.": "İsteğe bağlı, ücretli: SubFlow, anahtarsız ve ödemesiz çalışır. Yalnızca bu hizmetlerden birini istiyorsanız kendi anahtarınızı ekleyin.",
+  "optional, paid": "isteğe bağlı, ücretli"
  },
  "es": {
   "\n\nContinue anyway?": "\n\n¿Continuar de todos modos?",
@@ -3557,7 +3565,9 @@
   "The update server answered with something unexpected.": "El servidor de actualización respondió con algo inesperado.",
   "The file did not match its checksum and was deleted.": "El archivo no coincidió con su suma de comprobación y fue eliminado.",
   "SubFlow hit an unexpected error and wrote a report to:\n%s": "%s",
-  "Copy the path": "Copia la ruta"
+  "Copy the path": "Copia la ruta",
+  "Optional, paid: SubFlow works with no key and no payment. Add your own key only if you want one of these services.": "Opcional, de pago: SubFlow funciona sin clave ni pago. Agregue su propia clave solo si desea uno de estos servicios.",
+  "optional, paid": "opcional, pagado"
  },
  "ru": {
   "\n\nContinue anyway?": "\n\nВсе равно продолжить?",
@@ -4269,6 +4279,8 @@
   "The update server answered with something unexpected.": "Сервер обновлений ответил чем-то неожиданным.",
   "The file did not match its checksum and was deleted.": "Файл не соответствовал своей контрольной сумме и был удален.",
   "SubFlow hit an unexpected error and wrote a report to:\n%s": "%s",
-  "Copy the path": "Скопируйте путь"
+  "Copy the path": "Скопируйте путь",
+  "Optional, paid: SubFlow works with no key and no payment. Add your own key only if you want one of these services.": "Необязательно, платно: SubFlow работает без ключа и без оплаты. Добавляйте свой собственный ключ только в том случае, если вам нужна одна из этих услуг.",
+  "optional, paid": "опционально, платно"
  }
 }

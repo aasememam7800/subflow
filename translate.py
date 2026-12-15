@@ -547,15 +547,23 @@ ENGINE_SPECS = {
                  "batch": 1, "context": False, "glossary": False, "formality": False},
     "google": {"label": "Google (online)", "kind": "unofficial",
                "batch": 40, "context": False, "glossary": False, "formality": False},
+    # مدفوعة: بتشتغل بمفتاح المستخدم بس، ومش شرط لتشغيل البرنامج
     "deepl": {"label": "DeepL (API key)", "kind": "cloud_key", "needs_key": "deepl",
-              "batch": 50, "context": True, "glossary": True, "formality": True},
+              "paid": True, "batch": 50, "context": True, "glossary": True,
+              "formality": True},
     "google_cloud": {"label": "Google Cloud (API key)", "kind": "cloud_key",
-                     "needs_key": "google_cloud", "batch": 100,
+                     "needs_key": "google_cloud", "paid": True, "batch": 100,
                      "context": True, "glossary": False, "formality": False},
     "libretranslate": {"label": "LibreTranslate", "kind": "cloud_key",
                        "needs_key": "libretranslate_url", "batch": 20,
                        "context": False, "glossary": False, "formality": False},
 }
+
+# قاعدة المنتج: المجاني هو الافتراضي، والمدفوع اختيار صريح بمفتاح المستخدم.
+# أي محرك paid لازم يكون cloud_key بمفتاح، ومش مسموح يبقى الافتراضي ولا يدخل
+# المسار التلقائي ولا قايمة المحركات الجاهزة من غير إعداد.
+PAID_ENGINES = tuple(name for name, spec in ENGINE_SPECS.items() if spec.get("paid"))
+FREE_ENGINES = tuple(name for name, spec in ENGINE_SPECS.items() if not spec.get("paid"))
 
 ENGINE_LABEL = {name: spec["label"] for name, spec in ENGINE_SPECS.items()}
 CAPABILITIES = {name: {"context": spec["context"], "glossary": spec["glossary"],
@@ -599,6 +607,40 @@ def set_unofficial_allowed(allowed):
 set_unofficial_allowed(_unofficial_allowed)
 # محركات رسمية بمفتاح API بيدخله المستخدم (بتظهر في واجهة 4.x)
 CLOUD_ENGINES = ["deepl", "google_cloud"]
+
+
+def is_paid(engine):
+    """هل المحرك ده خدمة مدفوعة بمفتاح المستخدم؟"""
+    return str(engine or "").lower() in PAID_ENGINES
+
+
+def engine_label(engine, paid_marker=""):
+    """اسم المحرك للعرض. المدفوع بياخد علامة «اختياري ومدفوع» في الواجهة."""
+    name = str(engine or "").lower()
+    label = ENGINE_LABEL.get(name, str(engine or ""))
+    if paid_marker and is_paid(name):
+        return "%s (%s)" % (label, paid_marker)
+    return label
+
+
+def free_by_default_problems():
+    """قاعدة المجاني: بترجع قايمة مشاكل، فاضية يعني القاعدة متحققة."""
+    problems = []
+    if DEFAULT_ENGINE not in FREE_ENGINES:
+        problems.append("the default engine %r is not free" % DEFAULT_ENGINE)
+    for name in AUTO_ORDER:
+        if name in PAID_ENGINES:
+            problems.append("the automatic chain contains the paid engine %r" % name)
+    for name in ENGINES:
+        if name in PAID_ENGINES:
+            problems.append("the ready engine list contains the paid engine %r" % name)
+    for name in PAID_ENGINES:
+        spec = ENGINE_SPECS[name]
+        if spec.get("kind") != "cloud_key" or not spec.get("needs_key"):
+            problems.append("the paid engine %r is not a keyed cloud engine" % name)
+        if name in NO_CONFIG_ENGINES:
+            problems.append("the paid engine %r appears without configuration" % name)
+    return problems
 
 
 def capabilities(engine):
@@ -1151,7 +1193,7 @@ def engine_choices(src, dst, settings=None):
             continue
         status, note = coverage(name, src, dst)
         rows.append({"name": name, "label": ENGINE_LABEL[name],
-                     "status": status, "note": note})
+                     "status": status, "note": note, "paid": is_paid(name)})
     return rows
 
 
