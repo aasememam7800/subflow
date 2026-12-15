@@ -168,6 +168,8 @@ _TEXT = {
     'model_ready': 'The model is ready on this PC.',
     'model_needed': 'A model download is needed (about %d MB).',
     'download_model': 'Download the model',
+    'engine_not_covering': 'This engine does not cover %s → %s.',
+    'local_server_needed': 'Start the local llama.cpp server for this engine, then try again.',
     'online_note': 'This is an online service: the subtitle text is sent to an external service.',
     'key_note': 'This service needs an API key in Settings.',
     'translate_start': 'Start translating',

@@ -692,7 +692,9 @@
   "Indonesian": "الإندونيسية",
   "Persian": "الفارسية",
   "Urdu": "الأردية",
-  "Offline translation does not cover this direction. Pick an online engine.": "الترجمة الأوفلاين مش بتغطي الاتجاه ده. اختار محرك أونلاين."
+  "Offline translation does not cover this direction. Pick an online engine.": "الترجمة الأوفلاين مش بتغطي الاتجاه ده. اختار محرك أونلاين.",
+  "This engine does not cover %s → %s.": "المحرك ده مش بيغطي %s → %s.",
+  "Start the local llama.cpp server for this engine, then try again.": "شغّل سيرفر llama.cpp المحلي للمحرك ده الأول، وبعدين جرّب تاني."
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1387,7 +1389,9 @@
   "Indonesian": "Indonesian",
   "Persian": "Persian",
   "Urdu": "Urdu",
-  "Offline translation does not cover this direction. Pick an online engine.": "Offline translation does not cover this direction. Pick an online engine."
+  "Offline translation does not cover this direction. Pick an online engine.": "Offline translation does not cover this direction. Pick an online engine.",
+  "This engine does not cover %s → %s.": "This engine does not cover %s → %s.",
+  "Start the local llama.cpp server for this engine, then try again.": "Start the local llama.cpp server for this engine, then try again."
  },
  "fr": {
   "\n\nContinue anyway?": "\n\nContinuer quand même ?",
@@ -2082,7 +2086,9 @@
   "Indonesian": "Indonésien",
   "Persian": "Persan",
   "Urdu": "Ourdou",
-  "Offline translation does not cover this direction. Pick an online engine.": "La traduction hors ligne ne couvre pas cette direction. Choisissez un moteur en ligne."
+  "Offline translation does not cover this direction. Pick an online engine.": "La traduction hors ligne ne couvre pas cette direction. Choisissez un moteur en ligne.",
+  "This engine does not cover %s → %s.": "Ce moteur ne couvre pas %s → %s.",
+  "Start the local llama.cpp server for this engine, then try again.": "Démarrez le serveur llama.cpp local pour ce moteur, puis réessayez."
  },
  "tr": {
   "\n\nContinue anyway?": "\n\nYine de devam edilsin mi?",
@@ -2777,7 +2783,9 @@
   "Indonesian": "Endonezya dili",
   "Persian": "Farsça",
   "Urdu": "Urduca",
-  "Offline translation does not cover this direction. Pick an online engine.": "Çevrimdışı çeviri bu yönü kapsamaz. Çevrimiçi bir motor seçin."
+  "Offline translation does not cover this direction. Pick an online engine.": "Çevrimdışı çeviri bu yönü kapsamaz. Çevrimiçi bir motor seçin.",
+  "This engine does not cover %s → %s.": "Bu motor %s → %s kapsamına girmiyor.",
+  "Start the local llama.cpp server for this engine, then try again.": "Bu motor için yerel llama.cpp sunucusunu başlatın ve tekrar deneyin."
  },
  "es": {
   "\n\nContinue anyway?": "\n\n¿Continuar de todos modos?",
@@ -3472,7 +3480,9 @@
   "Indonesian": "Indonesio",
   "Persian": "Persa",
   "Urdu": "Urdu",
-  "Offline translation does not cover this direction. Pick an online engine.": "La traducción sin conexión no cubre esta dirección. Elija un motor en línea."
+  "Offline translation does not cover this direction. Pick an online engine.": "La traducción sin conexión no cubre esta dirección. Elija un motor en línea.",
+  "This engine does not cover %s → %s.": "Este motor no cubre %s → %s.",
+  "Start the local llama.cpp server for this engine, then try again.": "Inicie el servidor local llama.cpp para este motor y vuelva a intentarlo."
  },
  "ru": {
   "\n\nContinue anyway?": "\n\nВсе равно продолжить?",
@@ -4167,6 +4177,8 @@
   "Indonesian": "Индонезийский",
   "Persian": "Персидский",
   "Urdu": "Урду",
-  "Offline translation does not cover this direction. Pick an online engine.": "Офлайн-перевод не охватывает данное направление. Выберите онлайн-движок."
+  "Offline translation does not cover this direction. Pick an online engine.": "Офлайн-перевод не охватывает данное направление. Выберите онлайн-движок.",
+  "This engine does not cover %s → %s.": "Этот движок не охватывает %s → %s.",
+  "Start the local llama.cpp server for this engine, then try again.": "Запустите локальный сервер llama.cpp для этого механизма и повторите попытку."
  }
 }

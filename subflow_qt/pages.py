@@ -784,6 +784,15 @@ class SettingsPage(QtWidgets.QWidget):
         kl.addWidget(self.deepl_edit)
         kl.addWidget(self.gcloud_label)
         kl.addWidget(self.gcloud_edit)
+        # LibreTranslate: عنوان سيرفر (مش سر)، بيتحفظ في الإعدادات زي ما هو
+        self.libre_label = label()
+        self.libre_edit = QtWidgets.QLineEdit()
+        self.libre_edit.setLayoutDirection(QtCore.Qt.LeftToRight)
+        self.libre_edit.setPlaceholderText("http://127.0.0.1:5000")
+        self.libre_edit.setText(str(settings.get("libretranslate_url") or ""))
+        self.libre_edit.editingFinished.connect(self._save_libre)
+        kl.addWidget(self.libre_label)
+        kl.addWidget(self.libre_edit)
         layout.addWidget(self.keys_card)
 
         self.glossary_card, gl = card()
@@ -906,6 +915,16 @@ class SettingsPage(QtWidgets.QWidget):
         self.engine.save_settings(self.settings)
         self.fontScaleChanged.emit(value)
 
+    def _save_libre(self):
+        """عنوان سيرفر LibreTranslate: مش سر، فبيتحفظ في الإعدادات مباشرة."""
+        value = self.libre_edit.text().strip()
+        if str(self.settings.get("libretranslate_url") or "") == value:
+            return
+        self.settings["libretranslate_url"] = value
+        self.engine.save_settings(self.settings)
+        self.engine.configure_keys(self.settings)
+        self.keysChanged.emit()
+
     def _save_keys(self):
         new = {"deepl_key": self.deepl_edit.text().strip(),
                "google_cloud_key": self.gcloud_edit.text().strip()}
@@ -945,5 +964,7 @@ class SettingsPage(QtWidgets.QWidget):
         self.keys_note.setText(tr("keys_note"))
         self.deepl_label.setText(tr("key_deepl"))
         self.gcloud_label.setText(tr("key_google"))
+        # اسم المنتج مش بيترجم
+        self.libre_label.setText("LibreTranslate")
         self.about_title.setText(tr("about"))
         self.about_text.setText("SubFlow v%s\n%s" % (self.engine.APP_VERSION, self.engine.output_dir()))

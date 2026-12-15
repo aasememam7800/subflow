@@ -203,6 +203,51 @@ def translate_engines(settings=None):
     return rows
 
 
+def translate_engine_choices(src, dst, settings=None):
+    """كل محرك متاح مع تغطيته للزوج المختار: [{name, label, status, note}]."""
+    try:
+        return _translate.engine_choices(src, dst, settings or {})
+    except Exception:
+        log_exception("translate_engine_choices failed")
+        return []
+
+
+def translate_coverage(name, src, dst):
+    """(الحالة, ملاحظة) لتغطية محرك للزوج المختار.
+
+    ok / pivot / no / provider — الواجهة بتستخدمها عشان تحذّر قبل البدء بدل
+    ما الترجمة تفشل بعد ما المستخدم يستنى.
+    """
+    try:
+        return _translate.coverage(name, src, dst)
+    except Exception:
+        log_exception("translate_coverage failed")
+        return "no", ""
+
+
+def local_model_engines():
+    """المحركات اللي بتشغّل موديل محلي على سيرفر llama.cpp."""
+    return list(_translate.LOCAL_MODEL_ENGINES)
+
+
+def local_model_mb(name):
+    return _translate.local_model_mb(name)
+
+
+def local_model_ready(name):
+    return _translate.local_model_ready(_vc.MODELS_DIR, name)
+
+
+def download_local_model(name, progress=None, cancel=None):
+    """بينزّل موديل محلي ويتأكد من البصمة. بيرجع المسار."""
+    return _translate.download_model(_vc.MODELS_DIR, name, progress=progress, cancel=cancel)
+
+
+def local_server_ready():
+    """هل سيرفر llama.cpp المحلي شغال؟"""
+    return _translate.local_server_ready()
+
+
 def engine_capabilities(name):
     """قدرات المحرك: سياق/قاموس/صيغة مخاطبة/حجم دفعة."""
     return _translate.capabilities(name)
@@ -291,8 +336,12 @@ def keys_in_keyring():
 
 def configure_keys(settings):
     keys = load_keys(settings)
+    # عنوان LibreTranslate وعنوان سيرفر llama.cpp مش أسرار، فبيتحفظوا في الإعدادات
     _translate.configure({"deepl": keys.get("deepl_key"),
-                          "google_cloud": keys.get("google_cloud_key")})
+                          "google_cloud": keys.get("google_cloud_key"),
+                          "libretranslate_url": settings.get("libretranslate_url"),
+                          "libretranslate_key": keys.get("libretranslate_key"),
+                          "llama_server": settings.get("llama_server_url")})
 
 
 def translate_missing(src, dst):

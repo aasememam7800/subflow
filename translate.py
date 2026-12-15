@@ -225,26 +225,23 @@ def translate_rows(models_dir, src, dst, rows, engine="google",
                    progress=None, cancel=None, log=None):
     """بيترجم صفوف الترجمة (start, end, text) وبيرجع صفوف جديدة.
 
-    نفس عدد السطور ونفس الترتيب. أي سطر رجع فاضي بيرجع بنصه الأصلي.
+    العقد اللي كل محرك بيمشي عليه (ومتحقق منه في tests/test_engines.py):
+    - يرجّع نفس عدد السطور اللي اتبعتت، وإلا الدفعة بتتقسّم وتتعاد، ولو سطر
+      واحد لوحده رجع عدد غلط، ده خطأ — مفيش «تصليح صامت» للعدد.
+    - لو المحرك وقع، السلسلة بتكمّل على اللي بعده بدل ما الملف يتخرب.
+    - السطر اللي رجع فاضي بيرجع بنصه الأصلي (تصرّف مقصود ومعلن).
     """
     texts = [str(row[2]) for row in rows]
     engine = str(engine or "google").lower()
-    if engine == "argos":
-        translated = translate_texts(models_dir, src, dst, texts,
-                                     progress=progress, cancel=cancel)
-    elif engine == "mymemory":
-        translated = mymemory_translate(texts, src, dst, progress=progress,
-                                        cancel=cancel, log=log)
-    elif engine == "deepl":
-        translated = deepl_translate(texts, src, dst, progress=progress, cancel=cancel, log=log)
-    elif engine == "google_cloud":
-        translated = google_cloud_translate(texts, src, dst, progress=progress,
-                                            cancel=cancel, log=log)
-    elif engine == "google" and unofficial_allowed():
-        translated = google_translate(texts, src, dst, progress=progress,
-                                      cancel=cancel, log=log)
-    else:
+    if engine not in ENGINE_SPECS:
         raise EngineError("translation engine %r is not available in this build" % engine)
+    if engine == "google" and not unofficial_allowed():
+        raise EngineError("translation engine %r is not available in this build" % engine)
+    context = {"models_dir": models_dir, "src": src, "dst": dst,
+               "progress": progress, "cancel": cancel, "log": log}
+    call = ENGINE_CALLS[engine]
+    translated = _guarded(engine, lambda chunk: call(chunk, context), texts,
+                          batch=capabilities(engine)["batch"], log=log)
     if len(translated) != len(rows):
         raise EngineError("engine returned %d lines for %d" % (len(translated), len(rows)))
     result = []
@@ -405,15 +402,23 @@ def apply_corrections(text, pairs):
 
 def engine_ready(engine, models_dir, src, dst):
     """هل المحرك ده يقدر يشتغل دلوقتي من غير ما نبدأ ترجمة فعلية؟"""
-    if engine == "argos":
+    engine = str(engine or "").lower()
+    spec = ENGINE_SPECS.get(engine)
+    if spec is None:
+        return False
+    if spec["kind"] == "offline":
         try:
             return all(is_installed(models_dir, pair) for pair in route(src, dst))
         except Exception:
             return False
+    if spec["kind"] == "local_model":
+        return bool(local_model_ready(models_dir, engine) and local_server_ready())
     if engine == "google":
         return bool(unofficial_allowed())
-    if engine == "mymemory":
+    if spec["kind"] == "free_online":
         return True
+    if spec["kind"] == "cloud_key":
+        return bool(API_KEYS.get(spec["needs_key"]))
     return False
 
 
@@ -473,7 +478,99 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
 # للمطوّر: SUBFLOW_ALLOW_UNOFFICIAL=1 بيفعّله من غير الإعدادات.
 UNOFFICIAL_ENV = "SUBFLOW_ALLOW_UNOFFICIAL"
 DEFAULT_ENGINE = "argos"
-OFFICIAL_ENGINES = ("argos", "mymemory")
+
+# ---------- سجل المحركات ----------
+# مصدر واحد للحقيقة: كل محرك ليه سطر هنا، وكل حاجة تانية بتتبني منه — الأسماء
+# اللي بتظهر في الواجهة، القدرات، قايمة المحركات، والتغطية اللي بنقولها للمستخدم.
+#
+# kind:
+#   offline     موديل محلي بيشتغل جوّه البرنامج (Argos)
+#   local_model موديل GGUF على سيرفر llama.cpp محلي (Hy-MT3 / Index-Translate)
+#   free_online خدمة مجانية من غير مفتاح
+#   unofficial  نقطة وصول غير رسمية، بتتفعّل باختيار صريح
+#   cloud_key   محتاجة مفتاح أو عنوان من المستخدم
+
+# الموديلات المحلية بتتنزّل أول استخدام، مش بتتشحن في المثبّت. البصمة والحجم
+# متأكدين من المصدر الرسمي وقت كتابة السطور دي؛ أي تغيير في الملف بيوقف
+# التنزيل بدل ما نشغّل ملف تاني.
+MODEL_PINS = {
+    "hymt": {
+        "file": "Hy-MT3-1.8B-Q4_K_M.gguf",
+        "url": ("https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/"
+                "Hy-MT3-1.8B-Q4_K_M.gguf"),
+        "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+        "bytes": 1348432160,
+        "licence": "Apache-2.0",
+        "source": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF",
+        "languages": frozenset("""af am ar as az ba be bg bn bo ca ceb ckb cs cy da de
+            el en eo es et eu fa fi fr ga gd gl gu he hi hr ht hu hy id is it ja jv ka
+            kk km kn ko ku ky lb lo lt lv mg mk ml mn mr ms mt my nb ne nl nn or pa pl
+            ps pt ro ru sa sd si sk sl so sq sr su sv sw ta te tg th tk tl tr tt ug uk
+            ur uz vi war yi yue zh""".split()),
+        "prompt": ("Translate the following text into %s. Note that you should only "
+                   "output the translated result without any additional explanation:"
+                   "\n\n%s"),
+    },
+    "index": {
+        "file": "Index-Translate-2B.Q4_K_M.gguf",
+        "url": ("https://huggingface.co/IndexTeam/Index-Translate-2B-GGUF/resolve/main/"
+                "Index-Translate-2B.Q4_K_M.gguf"),
+        "sha256": "044b313d29342bd3b2c77cbb64023ca0d209bd9b3247763f9d162767ef2d746a",
+        "bytes": 1312164352,
+        "licence": "Apache-2.0",
+        "source": "https://huggingface.co/IndexTeam/Index-Translate-2B-GGUF",
+        # كارت الموديل بيقول 150 لغة من غير قايمة مفصّلة، فمش بنقول إننا عارفينها
+        "languages": None,
+        "prompt": ("请将以下文本翻译为%s，直接输出翻译结果，不要进行任何解释。\n\n%s"),
+    },
+}
+
+# مشغّل الموديل المحلي (llama.cpp). بيتنزّل بنفس الطريقة، مش بيتشحن.
+RUNTIME_PIN = {
+    "file": "llama-b12723-bin-win-cpu-x64.zip",
+    "url": ("https://github.com/ggml-org/llama.cpp/releases/download/b12723/"
+            "llama-b12723-bin-win-cpu-x64.zip"),
+    "sha256": "414e0f4e85b80a1b58d26904a2174016c9fdcf5d21b22130088e797673d9062f",
+    "bytes": 25227581,
+    "licence": "MIT",
+    "source": "https://github.com/ggml-org/llama.cpp/releases/tag/b12723",
+}
+
+ENGINE_SPECS = {
+    "argos": {"label": "Argos (offline)", "kind": "offline",
+              "batch": 16, "context": False, "glossary": False, "formality": False},
+    "hymt": {"label": "Hy-MT3", "kind": "local_model",
+             "batch": 8, "context": True, "glossary": True, "formality": True},
+    "index": {"label": "Index-Translate", "kind": "local_model",
+              "batch": 8, "context": True, "glossary": True, "formality": True},
+    "mymemory": {"label": "MyMemory (online)", "kind": "free_online",
+                 "batch": 1, "context": False, "glossary": False, "formality": False},
+    "google": {"label": "Google (online)", "kind": "unofficial",
+               "batch": 40, "context": False, "glossary": False, "formality": False},
+    "deepl": {"label": "DeepL (API key)", "kind": "cloud_key", "needs_key": "deepl",
+              "batch": 50, "context": True, "glossary": True, "formality": True},
+    "google_cloud": {"label": "Google Cloud (API key)", "kind": "cloud_key",
+                     "needs_key": "google_cloud", "batch": 100,
+                     "context": True, "glossary": False, "formality": False},
+    "libretranslate": {"label": "LibreTranslate", "kind": "cloud_key",
+                       "needs_key": "libretranslate_url", "batch": 20,
+                       "context": False, "glossary": False, "formality": False},
+}
+
+ENGINE_LABEL = {name: spec["label"] for name, spec in ENGINE_SPECS.items()}
+CAPABILITIES = {name: {"context": spec["context"], "glossary": spec["glossary"],
+                       "formality": spec["formality"], "batch": spec["batch"]}
+                for name, spec in ENGINE_SPECS.items()}
+LOCAL_MODEL_ENGINES = tuple(name for name, spec in ENGINE_SPECS.items()
+                            if spec["kind"] == "local_model")
+KEY_ENGINES = tuple(name for name, spec in ENGINE_SPECS.items()
+                    if spec["kind"] == "cloud_key")
+# المحركات اللي بتظهر من غير أي إعداد من المستخدم
+NO_CONFIG_ENGINES = tuple(name for name, spec in ENGINE_SPECS.items()
+                          if spec["kind"] in ("offline", "local_model", "free_online"))
+# الاسم القديم، نفس المعنى: كل محرك متاح من غير مفاتيح (جوجل غير الرسمي مش منهم)
+OFFICIAL_ENGINES = NO_CONFIG_ENGINES
+
 _unofficial_allowed = os.environ.get(UNOFFICIAL_ENV, "0").strip().lower() in (
     "1", "true", "yes", "on")
 ENGINES = []
@@ -502,15 +599,6 @@ def set_unofficial_allowed(allowed):
 set_unofficial_allowed(_unofficial_allowed)
 # محركات رسمية بمفتاح API بيدخله المستخدم (بتظهر في واجهة 4.x)
 CLOUD_ENGINES = ["deepl", "google_cloud"]
-# إيه اللي كل محرك بيعرفه فعلاً. البنود اللي مش هنا مش بتتفعّل في الواجهة،
-# بدل ما تظهر وتفشل بصمت (Argos وGoogle غير الرسمي وMyMemory مالهمش سياق ولا قاموس).
-CAPABILITIES = {
-    "argos": {"context": False, "glossary": False, "formality": False, "batch": 16},
-    "google": {"context": False, "glossary": False, "formality": False, "batch": 40},
-    "mymemory": {"context": False, "glossary": False, "formality": False, "batch": 1},
-    "deepl": {"context": True, "glossary": True, "formality": True, "batch": 50},
-    "google_cloud": {"context": True, "glossary": False, "formality": False, "batch": 100},
-}
 
 
 def capabilities(engine):
@@ -520,11 +608,9 @@ def capabilities(engine):
                                   "formality": False, "batch": 1}))
 
 
-ENGINE_LABEL = {"google": "Google (online)",
-                "argos": "Argos (offline)",
-                "mymemory": "MyMemory (online)",
-                "deepl": "DeepL (API key)",
-                "google_cloud": "Google Cloud (API key)"}
+# مفتاح الإعدادات اللي كل محرك بمفتاح بيقرا منه
+SETTING_KEYS = {"deepl": "deepl_key", "google_cloud": "google_cloud_key",
+                "libretranslate": "libretranslate_url"}
 API_KEYS = {}
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -704,12 +790,34 @@ def configure(keys=None):
             API_KEYS[name] = value
 
 
-def _post_json(url, payload, headers, name, timeout=30):
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
+
+
+def _is_local_address(url):
+    """عنوان على نفس الجهاز أو على الشبكة المحلية؟ (ده اللي بيسمح بـhttp)"""
+    try:
+        import urllib.parse
+        host = (urllib.parse.urlparse(url).hostname or "").strip("[]")
+    except Exception:
+        return False
+    if host in LOCAL_HOSTS or host.startswith("127."):
+        return True
+    if host.startswith("10.") or host.startswith("192.168."):
+        return True
+    if host.startswith("172."):
+        try:
+            return 16 <= int(host.split(".")[1]) <= 31
+        except Exception:
+            return False
+    return False
+
+
+def _post_json(url, payload, headers, name, timeout=30, allow_http=False):
     """POST بـJSON على https بس. 401/403 و456 (حصة DeepL) بتتحول لـEngineError ومش بنعيد المحاولة."""
     import json
     import urllib.error
     import urllib.request
-    if not url.startswith("https://"):
+    if not url.startswith("https://") and not (allow_http and _is_local_address(url)):
         raise EngineError("%s: refusing a non-https address" % name)
     request_headers = {"Content-Type": "application/json", "User-Agent": "SubFlow"}
     request_headers.update(headers or {})
@@ -797,6 +905,306 @@ def google_cloud_translate(texts, src, dst, progress=None, cancel=None, log=None
                 for item in data.get("data", {}).get("translations", [])]
 
     return _cloud_translate("Google Cloud", texts, call, 100, progress, cancel, log)
+
+
+# ---------- موديلات محلية على سيرفر llama.cpp ----------
+
+LOCAL_SERVER_DEFAULT = "http://127.0.0.1:8000"
+
+# أسماء اللغات اللي بتتحط في الطلب. الموديلات دي بتفهم الاسم الإنجليزي.
+LANG_NAMES_FOR_PROMPT = {
+    "ar": "Arabic", "en": "English", "ko": "Korean", "ja": "Japanese",
+    "tr": "Turkish", "fr": "French", "es": "Spanish", "ru": "Russian",
+    "de": "German", "it": "Italian", "pt": "Portuguese", "zh": "Chinese",
+    "hi": "Hindi", "fa": "Persian", "ur": "Urdu", "id": "Indonesian",
+    "nl": "Dutch", "pl": "Polish", "uk": "Ukrainian", "vi": "Vietnamese",
+    "th": "Thai", "he": "Hebrew", "ms": "Malay", "sv": "Swedish",
+    "da": "Danish", "fi": "Finnish", "no": "Norwegian", "cs": "Czech",
+    "el": "Greek", "hu": "Hungarian", "ro": "Romanian", "bg": "Bulgarian",
+    "tl": "Filipino", "bn": "Bengali", "ta": "Tamil", "sw": "Swahili",
+}
+
+
+def local_server_url():
+    """عنوان سيرفر llama.cpp المحلي (بيتغيّر من الإعدادات لو احتاج)."""
+    return str(API_KEYS.get("llama_server") or LOCAL_SERVER_DEFAULT).rstrip("/")
+
+
+def local_server_ready(timeout=2.0):
+    """هل سيرفر llama.cpp شغال ومحمّل موديل؟"""
+    import urllib.request
+    try:
+        request = urllib.request.Request(local_server_url() + "/health",
+                                         headers={"User-Agent": "SubFlow"})
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return 200 <= int(getattr(response, "status", 200)) < 300
+    except Exception:
+        return False
+
+
+def local_model_path(models_dir, name):
+    """مسار ملف الموديل المحلي."""
+    pin = MODEL_PINS.get(str(name or "").lower())
+    if not pin:
+        raise EngineError("unknown local model: %s" % name)
+    return os.path.join(models_dir, "llm", pin["file"])
+
+
+def local_model_ready(models_dir, name):
+    """هل ملف الموديل موجود بالحجم الصح؟ (البصمة الكاملة بتتحقق وقت التنزيل)"""
+    name = str(name or "").lower()
+    pin = MODEL_PINS.get(name)
+    if not pin:
+        return False
+    try:
+        return os.path.getsize(local_model_path(models_dir, name)) == int(pin["bytes"])
+    except Exception:
+        return False
+
+
+def local_model_mb(name):
+    """حجم التنزيل بالميجا، للعرض قبل ما المستخدم ينزّل."""
+    pin = MODEL_PINS.get(str(name or "").lower()) or {}
+    return int(round(int(pin.get("bytes") or 0) / (1024.0 * 1024.0)))
+
+
+def download_model(models_dir, name, progress=None, cancel=None):
+    """بينزّل موديل محلي ويتأكد من البصمة قبل ما يستخدمه. بيرجع المسار."""
+    import hashlib
+    name = str(name or "").lower()
+    pin = MODEL_PINS.get(name)
+    if not pin:
+        raise EngineError("unknown local model: %s" % name)
+    target = local_model_path(models_dir, name)
+    if local_model_ready(models_dir, name):
+        return target
+    folder = os.path.dirname(target)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
+    temp = target + ".part"
+    digest = hashlib.sha256()
+    request = urllib.request.Request(pin["url"], headers={"User-Agent": "SubFlow"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        total = int(response.headers.get("Content-Length") or pin["bytes"])
+        read = 0
+        with open(temp, "wb") as handle:
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise EngineError(t("Download cancelled"))
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                digest.update(chunk)
+                read += len(chunk)
+                if progress:
+                    progress(read, total)
+    if digest.hexdigest() != pin["sha256"] or os.path.getsize(temp) != int(pin["bytes"]):
+        try:
+            os.remove(temp)
+        except Exception:
+            pass
+        raise EngineError("the model file does not match the pinned checksum")
+    os.replace(temp, target)
+    return target
+
+
+def _local_model_translate(name, texts, src, dst, progress=None, cancel=None, log=None):
+    """ترجمة سطر سطر على سيرفر llama.cpp محلي (واجهة OpenAI-compatible).
+
+    سطر سطر مقصود: كل سطر بيترجم لوحده فمفيش سطر يضيع أو يتزحلق، وسيرفر
+    llama.cpp بيعيد استخدام الـprompt المشترك فالتكلفة مش أكبر بكتير.
+    """
+    pin = MODEL_PINS[name]
+    target = LANG_NAMES_FOR_PROMPT.get(str(dst or "").lower(), str(dst or ""))
+    if not local_server_ready():
+        raise EngineError("%s: the local server is not running at %s"
+                          % (ENGINE_LABEL[name], local_server_url()))
+    output = []
+    total = max(1, len(texts))
+    for position, text in enumerate(texts):
+        if cancel is not None and cancel.is_set():
+            raise EngineError("cancelled")
+        prompt = pin["prompt"] % (target, text)
+        payload = {"messages": [{"role": "user", "content": prompt}],
+                   "temperature": 0, "stream": False,
+                   "max_tokens": max(64, 4 * len(str(text)) + 32)}
+        data = _post_json(local_server_url() + "/v1/chat/completions", payload, {},
+                          ENGINE_LABEL[name], timeout=180, allow_http=True)
+        choices = data.get("choices") or []
+        content = ""
+        if choices:
+            content = str((choices[0].get("message") or {}).get("content") or "").strip()
+        output.append(content)
+        if progress:
+            progress(0, 1, position + 1, total)
+    return output
+
+
+# ---------- LibreTranslate ----------
+
+def libretranslate_translate(texts, src, dst, progress=None, cancel=None, log=None):
+    """LibreTranslate: عنوان سيرفر (محلي أو بعيد) ومفتاح اختياري."""
+    base = str(API_KEYS.get("libretranslate_url") or "").strip().rstrip("/")
+    if not base:
+        raise EngineError("LibreTranslate: the server address is missing")
+    key = str(API_KEYS.get("libretranslate_key") or "").strip()
+
+    def call(chunk):
+        payload = {"q": list(chunk), "source": src if src and src != "auto" else "auto",
+                   "target": dst, "format": "text"}
+        if key:
+            payload["api_key"] = key
+        data = _post_json(base + "/translate", payload, {}, "LibreTranslate",
+                          timeout=90, allow_http=True)
+        items = data.get("translatedText")
+        if isinstance(items, str):
+            items = [items]
+        if not isinstance(items, list):
+            raise EngineError("LibreTranslate: unexpected reply")
+        return [str(item) for item in items]
+
+    return _guarded("LibreTranslate", call, texts,
+                    batch=capabilities("libretranslate")["batch"], log=log)
+
+
+# ---------- عقد الاستقرار ----------
+
+def _guarded(name, call, texts, batch=1, log=None):
+    """بينادي محرك ويضمن إن اللي رجع بنفس عدد السطور اللي اتبعتت.
+
+    لو المحرك رجّع عدد مختلف، الدفعة بتتقسّم نصين وتتعاد (مرة ورا مرة لحد
+    سطر واحد). لو سطر واحد لوحده رجع عدد غلط، ده خطأ بنقوله — مش بنكمّل ولا
+    بنقصّ ولا بنحط سطور فاضية عشان العدد يظبط.
+    """
+    texts = list(texts)
+    if not texts:
+        return []
+
+    def run(chunk):
+        result = call(list(chunk))
+        if result is not None and len(result) == len(chunk):
+            return ["" if item is None else str(item) for item in result]
+        got = 0 if result is None else len(result)
+        if len(chunk) == 1:
+            raise EngineError("%s returned %d lines for 1" % (name, got))
+        if log:
+            log("%s returned %d lines for %d - splitting the batch and retrying"
+                % (name, got, len(chunk)))
+        middle = len(chunk) // 2
+        return run(chunk[:middle]) + run(chunk[middle:])
+
+    size = max(1, int(batch or 1))
+    output = []
+    for index in range(0, len(texts), size):
+        output.extend(run(texts[index:index + size]))
+    if len(output) != len(texts):
+        raise EngineError("%s returned %d lines for %d" % (name, len(output), len(texts)))
+    return output
+
+
+# ---------- التغطية ----------
+
+def coverage(engine, src, dst):
+    """هل المحرك ده بيغطي الزوج المطلوب؟ بيرجع (الحالة, ملاحظة).
+
+    ok       عارفين إنه بيغطي
+    pivot    بيغطي بس عن طريق لغة وسيطة
+    no       عارفين إنه مش بيغطي — الواجهة لازم تحذّر قبل ما المستخدم يبدأ
+    provider المزوّد هو اللي بيقرر، إحنا مش بنقول حاجة من عندنا
+    """
+    engine = str(engine or "").lower()
+    src = str(src or "").lower()
+    dst = str(dst or "").lower()
+    spec = ENGINE_SPECS.get(engine)
+    if spec is None:
+        return "no", ""
+    if not src or not dst or src == dst:
+        return "ok", ""
+    if spec["kind"] == "offline":
+        pairs = route(src, dst)
+        if len(pairs) == 1:
+            return "ok", ""
+        if len(pairs) == 2:
+            return "pivot", "via English"
+        return "no", ""
+    if spec["kind"] == "local_model":
+        languages = (MODEL_PINS.get(engine) or {}).get("languages")
+        if languages is None:
+            return "provider", ""
+        if src in languages and dst in languages:
+            return "ok", ""
+        return "no", ""
+    return "provider", ""
+
+
+def engine_choices(src, dst, settings=None):
+    """قايمة المحركات المتاحة دلوقتي مع تغطيتها للزوج المختار، للواجهة."""
+    settings = settings or {}
+    names = list(ENGINES)
+    for name, setting in SETTING_KEYS.items():
+        if str(settings.get(setting) or "").strip():
+            names.append(name)
+    rows = []
+    for name in names:
+        if name not in ENGINE_SPECS:
+            continue
+        status, note = coverage(name, src, dst)
+        rows.append({"name": name, "label": ENGINE_LABEL[name],
+                     "status": status, "note": note})
+    return rows
+
+
+# ---------- ربط كل محرك بدالته ----------
+
+def _call_argos(texts, ctx):
+    return translate_texts(ctx["models_dir"], ctx["src"], ctx["dst"], texts,
+                           progress=ctx["progress"], cancel=ctx["cancel"])
+
+
+def _call_mymemory(texts, ctx):
+    return mymemory_translate(texts, ctx["src"], ctx["dst"], progress=ctx["progress"],
+                              cancel=ctx["cancel"], log=ctx["log"])
+
+
+def _call_google(texts, ctx):
+    return google_translate(texts, ctx["src"], ctx["dst"], progress=ctx["progress"],
+                            cancel=ctx["cancel"], log=ctx["log"])
+
+
+def _call_deepl(texts, ctx):
+    return deepl_translate(texts, ctx["src"], ctx["dst"], progress=ctx["progress"],
+                           cancel=ctx["cancel"], log=ctx["log"])
+
+
+def _call_google_cloud(texts, ctx):
+    return google_cloud_translate(texts, ctx["src"], ctx["dst"], progress=ctx["progress"],
+                                  cancel=ctx["cancel"], log=ctx["log"])
+
+
+def _call_libretranslate(texts, ctx):
+    return libretranslate_translate(texts, ctx["src"], ctx["dst"],
+                                    progress=ctx["progress"], cancel=ctx["cancel"],
+                                    log=ctx["log"])
+
+
+def _call_hymt(texts, ctx):
+    return _local_model_translate("hymt", texts, ctx["src"], ctx["dst"],
+                                  progress=ctx["progress"], cancel=ctx["cancel"],
+                                  log=ctx["log"])
+
+
+def _call_index(texts, ctx):
+    return _local_model_translate("index", texts, ctx["src"], ctx["dst"],
+                                  progress=ctx["progress"], cancel=ctx["cancel"],
+                                  log=ctx["log"])
+
+
+ENGINE_CALLS = {"argos": _call_argos, "mymemory": _call_mymemory,
+                "google": _call_google, "deepl": _call_deepl,
+                "google_cloud": _call_google_cloud,
+                "libretranslate": _call_libretranslate,
+                "hymt": _call_hymt, "index": _call_index}
 
 
 def available():

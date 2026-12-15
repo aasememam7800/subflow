@@ -381,6 +381,42 @@ def rule_build_pins():
         ok("13 build downloads pinned", "ffmpeg + installer versioned and hashed")
 
 
+def rule_model_pins():
+    """الموديلات المحلية اللي بتتنزّل أول استخدام: رابط https + بصمة + حجم + رخصة."""
+    try:
+        import translate as tr
+    except Exception as error:
+        bad("13b local models pinned", "could not import translate: %s" % error)
+        return
+    problems = []
+    pins = dict(getattr(tr, "MODEL_PINS", {}) or {})
+    runtime = getattr(tr, "RUNTIME_PIN", {}) or {}
+    if runtime:
+        pins["llama.cpp runtime"] = runtime
+    if not pins:
+        bad("13b local models pinned", "MODEL_PINS is empty")
+        return
+    for name, pin in pins.items():
+        for field in ("file", "url", "sha256", "bytes", "licence", "source"):
+            if not pin.get(field):
+                problems.append("%s: %s is not set" % (name, field))
+        if not str(pin.get("url", "")).startswith("https://"):
+            problems.append("%s: url is not https" % name)
+        if not re.fullmatch(r"[0-9a-f]{64}", str(pin.get("sha256", ""))):
+            problems.append("%s: sha256 is not 64 lowercase hex characters" % name)
+        try:
+            if int(pin.get("bytes") or 0) <= 0:
+                problems.append("%s: size is not set" % name)
+        except Exception:
+            problems.append("%s: size is not a number" % name)
+        if name in getattr(tr, "MODEL_PINS", {}) and "%s" not in str(pin.get("prompt", "")):
+            problems.append("%s: prompt has no %%s placeholders" % name)
+    if problems:
+        bad("13b local models pinned", "; ".join(problems[:4]))
+    else:
+        ok("13b local models pinned", "%d models + runtime, hashed" % (len(pins) - 1))
+
+
 def rule_licences():
     """الرخصة والإشعارات: موجودة، وكل نص رخصة مذكور فيها موجود فعلًا في licenses/."""
     notices_path = os.path.join(HERE, "THIRD-PARTY-NOTICES.md")
@@ -429,6 +465,7 @@ def main():
     rule_no_tk_in_workers()
     rule_no_stray_files()
     rule_build_pins()
+    rule_model_pins()
     rule_licences()
     if "--selftest" in sys.argv:
         rule_selftest()

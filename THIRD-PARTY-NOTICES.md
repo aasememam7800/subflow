@@ -119,3 +119,20 @@ their versions are listed as not recorded rather than guessed.
 Whisper model weights, Argos translation packs and the optional demucs pack are not in
 the installer. They are downloaded at run time by the user, under their own licences,
 and the application does not redistribute them.
+
+
+## Downloaded at first use (not shipped in this build)
+
+These are not inside the installer. SubFlow downloads them only when the user picks the
+engine that needs them, and verifies the pinned SHA-256 before using the file.
+
+| Component | Version / file | Licence | Source |
+| --- | --- | --- | --- |
+| Hy-MT3-1.8B (translation model) | `Hy-MT3-1.8B-Q4_K_M.gguf`, 1,348,432,160 bytes, sha256 `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942` | Apache-2.0 | https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF |
+| Index-Translate-2B (translation model) | `Index-Translate-2B.Q4_K_M.gguf`, 1,312,164,352 bytes, sha256 `044b313d29342bd3b2c77cbb64023ca0d209bd9b3247763f9d162767ef2d746a` | Apache-2.0 | https://huggingface.co/IndexTeam/Index-Translate-2B-GGUF |
+| llama.cpp (local inference runtime) | `llama-b12723-bin-win-cpu-x64.zip`, 25,227,581 bytes, sha256 `414e0f4e85b80a1b58d26904a2174016c9fdcf5d21b22130088e797673d9062f` | MIT | https://github.com/ggml-org/llama.cpp/releases/tag/b12723 |
+
+Apache-2.0 and MIT both allow commercial redistribution of these files. Because they are
+downloaded rather than distributed with SubFlow, their full texts are not in `licenses/`;
+the model and runtime keep their own licence files in their repositories, and this table
+is the record of what the application can fetch.

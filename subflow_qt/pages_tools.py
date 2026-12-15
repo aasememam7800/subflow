@@ -147,6 +147,33 @@ class _ToolPage(QtWidgets.QWidget):
             self.bar.setRange(0, 100)
             self.bar.setValue(max(0, min(100, percent)))
 
+    def _download_local_model(self, name):
+        """تنزيل موديل محلي (Hy-MT3 / Index-Translate) والتأكد من بصمته."""
+        if self.busy or self.locked:
+            return
+        try:
+            size_mb = int(self.engine.local_model_mb(name))
+        except Exception:
+            size_mb = 0
+        self._begin("download", tr("translating"))
+        if size_mb:
+            self.status.setText(tr("downloading_size") % size_mb)
+
+        def work(ctx):
+            def progress(read, total):
+                percent = int(read * 100 / total) if total else 0
+                ctx.progress(percent)
+                if percent:
+                    ctx.status(tr("downloading") % (name, percent))
+                elif size_mb:
+                    ctx.status(tr("downloading_size") % size_mb)
+                else:
+                    ctx.status(name)
+            self.engine.download_local_model(name, progress, ctx.cancel)
+            return name
+
+        self.runner.start(work, on_error=lambda error: self.engine.download_reason(error))
+
     def _on_result(self, value):
         raise NotImplementedError
 
@@ -326,7 +353,32 @@ class TranslatePage(_ToolPage):
         src, dst, name = self.from_box.currentData(), self.to_box.currentData(), self.engine_box.currentData()
         self.missing = []
         self.download_btn.hide()
-        if name == "argos":
+        status = ""
+        try:
+            status, _note = self.engine.translate_coverage(name, src, dst)
+        except Exception:
+            self.engine.log_exception("translate_coverage failed")
+        if status == "no" and src and dst and src != dst:
+            # بنقولها قبل البدء بدل ما الترجمة تفشل بعد ما المستخدم استنى
+            self.note.setText(tr("engine_not_covering") % (self.from_box.currentText(),
+                                                           self.to_box.currentText()))
+        elif name in ("hymt", "index"):
+            # موديل محلي على سيرفر llama.cpp: بنقول الناقص بالظبط
+            try:
+                ready = self.engine.local_model_ready(name)
+                running = self.engine.local_server_ready()
+                size_mb = int(self.engine.local_model_mb(name))
+            except Exception:
+                self.engine.log_exception("local model state failed")
+                ready, running, size_mb = True, True, 0
+            if not ready:
+                self.note.setText(tr("model_needed") % size_mb)
+                self.download_btn.show()
+            elif not running:
+                self.note.setText(tr("local_server_needed"))
+            else:
+                self.note.setText(tr("model_ready"))
+        elif name == "argos":
             if src and dst and src != dst:
                 try:
                     self.missing = self.engine.translate_missing(src, dst)
@@ -372,6 +424,16 @@ class TranslatePage(_ToolPage):
         if name == "argos" and self.missing:
             self.status.setText(tr("need_model"))
             return
+        if name in ("hymt", "index"):
+            try:
+                if not self.engine.local_model_ready(name):
+                    self.status.setText(tr("need_model"))
+                    return
+                if not self.engine.local_server_ready():
+                    self.status.setText(tr("local_server_needed"))
+                    return
+            except Exception:
+                self.engine.log_exception("local model state failed")
         self._remember()
         self.engine.configure_keys(self.settings)
         self.engine.save_settings(self.settings)
@@ -389,6 +451,10 @@ class TranslatePage(_ToolPage):
         self.runner.start(work, on_error=lambda error: self.engine.friendly_engine_error(name, error))
 
     def download_model(self):
+        name = self.engine_box.currentData()
+        if name in ("hymt", "index"):
+            self._download_local_model(name)
+            return
         if self.busy or self.locked or not self.missing:
             return
         pairs = list(self.missing)
