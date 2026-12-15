@@ -91,17 +91,24 @@ def palette(dark):
 
 
 def _chevron(dark):
-    """سهم القوائم: ملف SVG صغير بلون الثيم (QSS مش بيقبل SVG inline)."""
+    """سهم القوائم: ملف SVG صغير بلون الثيم (QSS مش بيقبل SVG inline).
+
+    بيرجع "" لو مجلد المؤقت مقفول أو مش موجود: من غير كده أي مشكلة في %TEMP%
+    كانت بتوقع `apply` وتمنع التطبيق من الفتح. الستايل بيشيل الخاصية وقتها.
+    """
     color = palette(dark)["muted"]
-    folder = os.path.join(tempfile.gettempdir(), "subflow_qt_assets")
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "chevron_%s.svg" % ("dark" if dark else "light"))
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%s" '
-           'stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>'
-           % color)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(svg)
-    return path.replace("\\", "/")
+    try:
+        folder = os.path.join(tempfile.gettempdir(), "subflow_qt_assets")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "chevron_%s.svg" % ("dark" if dark else "light"))
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%s" '
+               'stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>'
+               % color)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(svg)
+        return path.replace("\\", "/")
+    except Exception:
+        return ""
 
 
 _SIZE_RE = None
@@ -157,7 +164,11 @@ def scale_css(text, font_scale=100):
 def stylesheet(dark, font_scale=100):
     values = dict(palette(dark))
     values["arrow"] = _chevron(dark)
-    return scale_css(_QSS.substitute(values), font_scale)
+    text = _QSS.substitute(values)
+    if not values["arrow"]:
+        # مفيش ملف سهم: نشيل الخاصية بدل ما نبعت url("") والستايل يبقى غلط
+        text = text.replace('image: url("");', "")
+    return scale_css(text, font_scale)
 
 
 def font_point_size(font_scale=100):

@@ -71,6 +71,35 @@ class TestScaleCss(unittest.TestCase):
         self.assertIn("font-size: 40px", out)
 
 
+class TestTempFolder(unittest.TestCase):
+    """مجلد المؤقت مقفول أو ناقص: التطبيق لازم يفتح من غير سهم القوائم."""
+
+    def test_the_stylesheet_still_works_without_the_arrow_file(self):
+        original = theme._chevron
+        theme._chevron = lambda dark: ""
+        try:
+            css = theme.stylesheet(False)
+        finally:
+            theme._chevron = original
+        self.assertNotIn('url("")', css)
+        self.assertNotIn("image:", css)
+        self.assertIn("QComboBox", css)
+
+    def test_a_broken_temp_folder_does_not_raise(self):
+        import tempfile
+        original_temp, original_chevron = tempfile.gettempdir, theme._chevron
+
+        def boom():
+            raise OSError("no temp")
+        tempfile.gettempdir = boom
+        theme._chevron = original_chevron     # النسخة الحقيقية
+        try:
+            self.assertEqual(theme._chevron(False), "")
+        finally:
+            tempfile.gettempdir = original_temp
+            theme._chevron = original_chevron
+
+
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class TestQtParsesTheStylesheet(unittest.TestCase):
     def test_the_app_stylesheet_parses_without_warnings(self):

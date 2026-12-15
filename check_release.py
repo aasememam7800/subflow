@@ -244,6 +244,27 @@ def rule_no_tk_in_workers():
         ok("8 no widget reads in worker")
 
 
+# المجلدات اللي ليها حق تكون في الشجرة. أي حاجة تانية (مجلد مؤقت، مسار ويندوز
+# اتكتب غلط، بقايا تشغيل) بتمنع الإصدار: الحاجة دي وصلت فعلاً لحزمة اتسلّمت.
+ALLOWED_DIRS = {"subflow_qt", "tests", "screenshots", "build", "dist", "assets",
+                "__pycache__", ".git", ".venv", ".venv-build", ".pytest_cache"}
+
+
+def rule_no_stray_files():
+    strays = []
+    for name in sorted(os.listdir(HERE)):
+        path = os.path.join(HERE, name)
+        if os.path.isdir(path):
+            if name not in ALLOWED_DIRS:
+                strays.append(name + "/")
+        elif ":" in name or name.startswith("~$"):
+            strays.append(name)
+    if strays:
+        bad("12 no stray files", "outside the tree: " + ", ".join(strays))
+    else:
+        ok("12 no stray files", "clean")
+
+
 def rule_selftest():
     path = os.path.join(HERE, "selftest.py")
     if not os.path.exists(path):
@@ -269,6 +290,7 @@ def main():
     rule_strings_used()
     rule_callbacks()
     rule_no_tk_in_workers()
+    rule_no_stray_files()
     if "--selftest" in sys.argv:
         rule_selftest()
     print("=" * 62)
