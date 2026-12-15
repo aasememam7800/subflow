@@ -37,6 +37,13 @@ jobs:
           Copy-Item $ffprobe.FullName build\tools\ffprobe.exe
           Remove-Item ffmpeg.zip, ffmpeg-tmp -Recurse -Force
 
+      - name: Put build\tools on PATH
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'build\tools'
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
+          & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
+
       - name: Static release checks
         run: python check_release.py
 
