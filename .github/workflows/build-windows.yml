@@ -45,7 +45,21 @@ jobs:
           & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
 
       - name: Static release checks
-        run: python check_release.py
+        shell: pwsh
+        run: |
+          # check_release.py is written for the zip layout, where .github does not exist.
+          # Stage the tree without .git/.github and run the gate there, so the gate stays
+          # exactly the developer's and we do not edit it.
+          $src = $env:GITHUB_WORKSPACE
+          $dst = Join-Path $env:RUNNER_TEMP 'release-check'
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          robocopy $src $dst /E /NFL /NDL /NJH /NJS /XD .git .github | Out-Null
+          if ($LASTEXITCODE -ge 8) { Write-Error "robocopy failed with $LASTEXITCODE"; exit 1 }
+          Push-Location $dst
+          python check_release.py
+          $code = $LASTEXITCODE
+          Pop-Location
+          exit $code
 
       - name: Unit tests
         env:
