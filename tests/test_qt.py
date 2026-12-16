@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """اختبارات الواجهة الجديدة (PySide6) من غير شاشة: QT_QPA_PLATFORM=offscreen + محرك مزيّف."""
+import json
 import os
 import sys
 import tempfile
@@ -69,6 +70,40 @@ class FakeEngine:
 
     def new_job(self):
         return {"cancel": threading.Event(), "proc": None}
+
+    PROJECT_EXTENSION = ".subflow"
+
+    # ---------- المشروع: نفس عقد المحرك بس على ملفات حقيقية صغيرة ----------
+    def project_new(self, settings=None, output_dir=""):
+        return {"format": "subflow-project", "version": 1, "created": "", "modified": "",
+                "output_dir": output_dir, "settings": dict(settings or {}), "files": []}
+
+    def project_add_file(self, data, video="", srt="", lines=None):
+        entry = {"video": str(video or ""), "srt": str(srt or ""), "txt": "", "mode": "",
+                 "lines": [[float(row[0]), float(row[1]), str(row[2])] for row in (lines or [])]}
+        data.setdefault("files", []).append(entry)
+        return entry
+
+    def project_summary(self, data):
+        return "%d file(s)" % len((data or {}).get("files") or [])
+
+    def project_is_project_file(self, path):
+        return str(path or "").lower().endswith(self.PROJECT_EXTENSION)
+
+    def project_open(self, path):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                return json.load(handle), ""
+        except (OSError, ValueError) as error:
+            return None, str(error)
+
+    def project_save(self, data, path):
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(data, handle)
+        except OSError as error:
+            return "", str(error)
+        return path, ""
 
     def process_one(self, video, settings, job, on_status, on_progress):
         self.calls.append((video, dict(settings)))

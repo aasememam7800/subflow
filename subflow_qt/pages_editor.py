@@ -59,6 +59,8 @@ class EditorPage(QtWidgets.QWidget):
         self.engine = engine
         self.settings = settings
         self.path = ""
+        self.project_path = ""
+        self.video_path = ""
         self.rows = []
         self.dirty = False
         self._loading = False
@@ -101,6 +103,20 @@ class EditorPage(QtWidgets.QWidget):
         file_row.addWidget(self.open_se_btn)
         file_row.addStretch(1)
         fl.addLayout(file_row)
+        project_row = QtWidgets.QHBoxLayout()
+        self.project_new_btn = button("")
+        self.project_open_btn = button("")
+        self.project_save_btn = button("")
+        self.project_save_as_btn = button("")
+        self.project_new_btn.clicked.connect(self.project_new)
+        self.project_open_btn.clicked.connect(self.project_open)
+        self.project_save_btn.clicked.connect(self.project_save)
+        self.project_save_as_btn.clicked.connect(self.project_save_as)
+        for btn in (self.project_new_btn, self.project_open_btn,
+                    self.project_save_btn, self.project_save_as_btn):
+            project_row.addWidget(btn)
+        project_row.addStretch(1)
+        fl.addLayout(project_row)
         root.addWidget(self.file_card)
 
         self.table_card, tl = card()
@@ -248,6 +264,10 @@ class EditorPage(QtWidgets.QWidget):
         self.save_btn.setText(tr("editor_save"))
         self.save_as_btn.setText(tr("editor_save_as"))
         self.open_se_btn.setText(tr("editor_open_se"))
+        self.project_new_btn.setText(tr("project_new"))
+        self.project_open_btn.setText(tr("project_open"))
+        self.project_save_btn.setText(tr("project_save"))
+        self.project_save_as_btn.setText(tr("project_save_as"))
         self.sync_btn.setText(tr("editor_sync"))
         self.table.setHorizontalHeaderLabels([tr("editor_col_index"), tr("editor_col_start"),
                                               tr("editor_col_end"), tr("editor_col_text")])
@@ -329,6 +349,100 @@ class EditorPage(QtWidgets.QWidget):
         else:
             self.status.setText(tr("editor_saved") % os.path.basename(target or path))
         self._sync()
+        return True
+
+    # ---------- المشروع (.subflow): جديد، فتح، حفظ، حفظ باسم ----------
+    def _project_data(self):
+        """المشروع من حالة المحرر: الفيديو والترجمة والسطور اللي في الجدول."""
+        data = self.engine.project_new()
+        self.engine.project_add_file(data, self.video_path, self.path, self.rows)
+        return data
+
+    def _confirm_discard(self):
+        """حارس التعديلات. True معناها كمّل (اتحفظ أو المستخدم اختار يرمي التعديلات)."""
+        if not self.dirty:
+            return True
+        answer = QtWidgets.QMessageBox.question(
+            self, "SubFlow", tr("project_unsaved"),
+            QtWidgets.QMessageBox.Save | QtWidgets.QMessageBox.Discard
+            | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Save)
+        if answer == QtWidgets.QMessageBox.Cancel:
+            return False
+        if answer == QtWidgets.QMessageBox.Save:
+            return bool(self.save())
+        return True
+
+    def project_new(self):
+        if not self._confirm_discard():
+            return False
+        self.project_path = ""
+        self.video_path = ""
+        self.path = ""
+        self.rows = []
+        self._undo, self._redo = [], []
+        self.dirty = False
+        self.picker.set_path("")
+        self._fill_table()
+        self.status.setText(tr("project_new_ready"))
+        self._sync()
+        return True
+
+    def project_open(self, path=""):
+        if not self._confirm_discard():
+            return False
+        target = str(path or "")
+        if not target:
+            target, _chosen = QtWidgets.QFileDialog.getOpenFileName(
+                self, tr("project_open"), self.engine.output_dir(),
+                "%s (*%s)" % (tr("project_file"), self.engine.PROJECT_EXTENSION))
+        if not target:
+            return False
+        data, reason = self.engine.project_open(target)
+        if reason:
+            self.status.setText(tr("project_open_failed") % str(reason)[:160])
+            return False
+        return self._apply_project(data, target)
+
+    def _apply_project(self, data, path):
+        """بيفتح أول ملف في المشروع في المحرر (المحرر بيحرّر ملف واحد في المرة)."""
+        files = (data or {}).get("files") or []
+        entry = files[0] if files else {}
+        self.project_path = str(path or "")
+        self.video_path = str(entry.get("video") or "")
+        self.path = str(entry.get("srt") or "")
+        self.picker.set_path(self.path)
+        self.rows = [[float(row[0]), float(row[1]), str(row[2])]
+                     for row in (entry.get("lines") or [])]
+        self._undo, self._redo = [], []
+        self.dirty = False
+        self._fill_table()
+        self.status.setText(tr("project_opened") % (os.path.basename(self.project_path),
+                                                    len(self.rows)))
+        self._sync()
+        return True
+
+    def project_save(self):
+        if not self.project_path:
+            return self.project_save_as()
+        return self._write_project(self.project_path)
+
+    def project_save_as(self):
+        target, _chosen = QtWidgets.QFileDialog.getSaveFileName(
+            self, tr("project_save_as"), self.project_path or "",
+            "%s (*%s)" % (tr("project_file"), self.engine.PROJECT_EXTENSION))
+        if not target:
+            return False
+        if not self.engine.project_is_project_file(target):
+            target += self.engine.PROJECT_EXTENSION
+        return self._write_project(target)
+
+    def _write_project(self, path):
+        saved, reason = self.engine.project_save(self._project_data(), path)
+        if reason:
+            self.status.setText(tr("project_save_failed") % str(reason)[:160])
+            return False
+        self.project_path = saved or path
+        self.status.setText(tr("project_saved") % os.path.basename(self.project_path))
         return True
 
     def open_in_editor(self):
@@ -737,6 +851,7 @@ class EditorPage(QtWidgets.QWidget):
             "%s (%s)" % (tr("editor_sync_video"), pattern))
         if not video:
             return
+        self.video_path = video
         path = self.path
         self.status.setText(tr("editor_syncing"))
         self.busyChanged.emit(True)
@@ -751,6 +866,7 @@ class EditorPage(QtWidgets.QWidget):
             btn.setEnabled(has_rows or key == "add")
         self.save_btn.setEnabled(bool(self.path) and self.dirty)
         self.save_as_btn.setEnabled(has_rows)
+        self.project_save_btn.setEnabled(bool(self.project_path))
         self.open_se_btn.setEnabled(bool(self.path))
         try:
             reason = self.engine.sync_reason()
