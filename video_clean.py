@@ -1323,11 +1323,13 @@ def process_one(video, settings, job, on_status, on_progress):
     log("Detected language: %s (%d%%)" % (LAST_DETECTED, int(probability * 100)))
 
     rows = []
+    signals = []
     transcribe_started = time.time()
     for segment in segments:
         if job["cancel"].is_set():
             raise Cancelled()
         rows.append((segment.start, segment.end, segment.text))
+        signals.append(qc.confidence_signal(segment))
         if duration:
             share = min(segment.end / duration, 1.0)
             elapsed = max(0.001, time.time() - transcribe_started)
@@ -1338,7 +1340,9 @@ def process_one(video, settings, job, on_status, on_progress):
                    msg("Finished %d%% of the audio", int(share * 100)))
 
     if settings.get("skip_silence"):
-        rows, dropped = subtitles.drop_repetitions(rows)
+        kept_rows, dropped = subtitles.drop_repetitions(rows)
+        signals = qc.align_signals(rows, kept_rows, signals)
+        rows = kept_rows
         if dropped:
             log("Silence guard: dropped %d repeated or hallucinated line(s)" % dropped)
 
@@ -1355,6 +1359,18 @@ def process_one(video, settings, job, on_status, on_progress):
         handle.write(build_srt(rows))
     with open(txt_path, "w", encoding="utf-8") as handle:
         handle.write(build_txt(rows))
+    # إشارات الثقة الحقيقية جنب الترجمة، بلا نسبة مخترعة؛ فشلها لا يوقع الشغل
+    try:
+        report = qc.confidence_report(rows, signals)
+        confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
+        with open(confidence_path, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, ensure_ascii=False, indent=1)
+        if report["needs_review"]:
+            log("Confidence: %d of %d line(s) need review (see %s)"
+                % (report["needs_review"], report["total"],
+                   os.path.basename(confidence_path)))
+    except Exception:
+        log("Writing the confidence report failed:\n" + traceback.format_exc())
 
     clear_own_work()
     report(100)
