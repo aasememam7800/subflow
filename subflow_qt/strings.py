@@ -78,6 +78,8 @@ _TEXT = {
     'project_save_failed': 'Could not save the project: %s',
     'project_autosaved': 'Autosaved: %s',
     'project_autosave_failed': 'Autosave failed: %s',
+    'project_recover': 'An autosave newer than the project was found. Restore it?',
+    'project_recovered': 'Restored the autosave of %s (not saved to the project yet)',
     'nav_check': 'Check',
     'check_again': 'Check again',
     'check_fix': 'Fix what is missing',

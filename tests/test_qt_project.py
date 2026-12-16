@@ -185,6 +185,61 @@ class EditorProjectTest(unittest.TestCase):
         self.assertTrue(self.page.autosave_timer.isActive())
         self.assertGreaterEqual(self.page.autosave_timer.interval(), 10000)
 
+    def _project_with_newer_autosave(self, name="recover"):
+        target = os.path.join(self.tmp, name + ".subflow")
+        self.page._write_project(target)
+        self.page.rows = [[0.0, 1.0, "work after the crash"]]
+        self.page.dirty = True
+        self.assertTrue(self.page.autosave_now())
+        os.utime(target, (0, 0))          # المشروع نفسه بقى أقدم من نسخة الحفظ التلقائي
+        self.page.settings["last_project"] = target
+        return target
+
+    def test_recovery_offered_and_accepted_restores_the_autosave(self):
+        target = self._project_with_newer_autosave()
+        self.page.rows = []
+        with mock.patch.object(QtWidgets.QMessageBox, "question",
+                               return_value=QtWidgets.QMessageBox.Yes):
+            self.assertTrue(self.page.offer_recovery())
+        self.assertEqual(self.page.rows, [[0.0, 1.0, "work after the crash"]])
+        self.assertEqual(self.page.project_path, target)
+        # المسترجع لسه مش مكتوب في المشروع، فلازم يفضل «فيه تعديلات»
+        self.assertTrue(self.page.dirty)
+        self.assertTrue(os.path.isfile(target + ".autosave"))
+
+    def test_recovery_declined_discards_the_autosave_and_keeps_the_document(self):
+        target = self._project_with_newer_autosave("declined")
+        self.page.rows = [list(row) for row in ROWS]      # المستند زي ما كان قبل السؤال
+        with mock.patch.object(QtWidgets.QMessageBox, "question",
+                               return_value=QtWidgets.QMessageBox.No):
+            self.assertFalse(self.page.offer_recovery())
+        self.assertEqual(self.page.rows, ROWS)
+        self.assertFalse(os.path.isfile(target + ".autosave"))
+
+    def test_no_recovery_question_without_a_newer_autosave(self):
+        target = os.path.join(self.tmp, "plain.subflow")
+        self.page._write_project(target)
+        self.page.settings["last_project"] = target
+        with mock.patch.object(QtWidgets.QMessageBox, "question") as asked:
+            self.assertFalse(self.page.offer_recovery())
+        self.assertEqual(asked.call_count, 0)
+
+    def test_a_corrupt_autosave_is_dropped_without_a_question(self):
+        target = self._project_with_newer_autosave("corrupt")
+        with open(target + ".autosave", "w", encoding="utf-8") as handle:
+            handle.write("{not json")
+        with mock.patch.object(QtWidgets.QMessageBox, "question") as asked:
+            self.assertFalse(self.page.offer_recovery())
+        self.assertEqual(asked.call_count, 0)
+        self.assertFalse(os.path.isfile(target + ".autosave"))
+        self.assertTrue(self.page.status.text().strip())
+
+    def test_saving_remembers_the_project_for_recovery(self):
+        target = os.path.join(self.tmp, "remember.subflow")
+        self.page._write_project(target)
+        self.assertEqual(self.page.settings["last_project"], target)
+        self.assertTrue(self.engine.saved)
+
     def test_has_unsaved_follows_the_dirty_flag(self):
         self.assertFalse(self.page.has_unsaved())
         self.page.dirty = True

@@ -63,6 +63,7 @@ class EditorPage(QtWidgets.QWidget):
         self.path = ""
         self.project_path = ""
         self.video_path = ""
+        self._recovery_checked = False
         self.rows = []
         self.dirty = False
         self._loading = False
@@ -359,6 +360,48 @@ class EditorPage(QtWidgets.QWidget):
         return True
 
     # ---------- المشروع (.subflow): جديد، فتح، حفظ، حفظ باسم ----------
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._recovery_checked:
+            self._recovery_checked = True
+            self.offer_recovery()
+
+    def _remember_project(self):
+        """آخر مشروع بيتحفظ في الإعدادات، عشان الاسترجاع بعد انهيار يعرف يفتحه."""
+        if not self.project_path:
+            return
+        try:
+            self.settings["last_project"] = self.project_path
+            self.engine.save_settings(self.settings)
+        except Exception:
+            self.engine.log_exception("remember last project failed")
+
+    def offer_recovery(self):
+        """لو فيه حفظ تلقائي أحدث من المشروع: نسأل، والجواب بيحدد مصيره."""
+        path = str(self.settings.get("last_project") or "")
+        if not path:
+            return False
+        newer = self.engine.project_newer_autosave(path)
+        if not newer:
+            return False
+        data, reason = self.engine.project_open(newer)
+        if reason:
+            # نسخة تالفة ما تسدّش الطريق: بتتشال والمشروع بيفتح عادي بعدها
+            self.engine.project_discard_autosave(path)
+            self.status.setText(tr("project_open_failed") % str(reason)[:160])
+            return False
+        answer = QtWidgets.QMessageBox.question(
+            self, "SubFlow", tr("project_recover"),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.Yes)
+        if answer != QtWidgets.QMessageBox.Yes:
+            self.engine.project_discard_autosave(path)
+            return False
+        self._apply_project(data, path)
+        # المسترجع مش مكتوب في المشروع نفسه، فالسطور دي تعديلات لسه ما اتحفظتش
+        self.dirty = True
+        self.status.setText(tr("project_recovered") % os.path.basename(path))
+        return True
+
     def _project_data(self):
         """المشروع من حالة المحرر: الفيديو والترجمة والسطور اللي في الجدول."""
         data = self.engine.project_new()
@@ -423,6 +466,7 @@ class EditorPage(QtWidgets.QWidget):
         self._undo, self._redo = [], []
         self.dirty = False
         self._fill_table()
+        self._remember_project()
         self.status.setText(tr("project_opened") % (os.path.basename(self.project_path),
                                                     len(self.rows)))
         self._sync()
@@ -451,6 +495,7 @@ class EditorPage(QtWidgets.QWidget):
         self.project_path = saved or path
         # المشروع نفسه بقى أحدث من نسخة الحفظ التلقائي، فمش محتاجينها تاني
         self.engine.project_discard_autosave(self.project_path)
+        self._remember_project()
         self.status.setText(tr("project_saved") % os.path.basename(self.project_path))
         return True
 

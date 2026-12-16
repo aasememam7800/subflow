@@ -1,5 +1,7 @@
 {
  "ar": {
+  "An autosave newer than the project was found. Restore it?": "فيه حفظ تلقائي أحدث من المشروع. تحب أرجّعه؟",
+  "Restored the autosave of %s (not saved to the project yet)": "اترجّع الحفظ التلقائي بتاع %s (لسه ما اتحفظش في المشروع)",
   "Autosaved: %s": "حفظ تلقائي: %s",
   "Autosave failed: %s": "الحفظ التلقائي فشل: %s",
   "New project": "مشروع جديد",
@@ -727,6 +729,8 @@
   "optional, paid": "اختياري ومدفوع"
  },
  "en": {
+  "An autosave newer than the project was found. Restore it?": "An autosave newer than the project was found. Restore it?",
+  "Restored the autosave of %s (not saved to the project yet)": "Restored the autosave of %s (not saved to the project yet)",
   "Autosaved: %s": "Autosaved: %s",
   "Autosave failed: %s": "Autosave failed: %s",
   "New project": "New project",
@@ -1454,6 +1458,8 @@
   "optional, paid": "optional, paid"
  },
  "fr": {
+  "An autosave newer than the project was found. Restore it?": "Un enregistrement automatique plus récent que le projet a été trouvé. Le restaurer ?",
+  "Restored the autosave of %s (not saved to the project yet)": "Enregistrement automatique de %s restauré (pas encore enregistré dans le projet)",
   "Autosaved: %s": "Enregistré automatiquement : %s",
   "Autosave failed: %s": "Échec de l'enregistrement automatique : %s",
   "New project": "Nouveau projet",
@@ -2181,6 +2187,8 @@
   "optional, paid": "facultatif, payant"
  },
  "tr": {
+  "An autosave newer than the project was found. Restore it?": "Projeden daha yeni bir otomatik kayıt bulundu. Geri yüklensin mi?",
+  "Restored the autosave of %s (not saved to the project yet)": "%s otomatik kaydı geri yüklendi (henüz projeye kaydedilmedi)",
   "Autosaved: %s": "Otomatik kaydedildi: %s",
   "Autosave failed: %s": "Otomatik kaydetme başarısız: %s",
   "New project": "Yeni proje",
@@ -2908,6 +2916,8 @@
   "optional, paid": "isteğe bağlı, ücretli"
  },
  "es": {
+  "An autosave newer than the project was found. Restore it?": "Se encontró un guardado automático más reciente que el proyecto. ¿Restaurarlo?",
+  "Restored the autosave of %s (not saved to the project yet)": "Guardado automático de %s restaurado (todavía no guardado en el proyecto)",
   "Autosaved: %s": "Guardado automático: %s",
   "Autosave failed: %s": "Error al guardar automáticamente: %s",
   "New project": "Proyecto nuevo",
@@ -3635,6 +3645,8 @@
   "optional, paid": "opcional, pagado"
  },
  "ru": {
+  "An autosave newer than the project was found. Restore it?": "Найдено автосохранение новее проекта. Восстановить его?",
+  "Restored the autosave of %s (not saved to the project yet)": "Автосохранение %s восстановлено (в проект ещё не сохранено)",
   "Autosaved: %s": "Автосохранение: %s",
   "Autosave failed: %s": "Не удалось сохранить автоматически: %s",
   "New project": "Новый проект",

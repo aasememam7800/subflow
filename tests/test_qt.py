@@ -123,6 +123,14 @@ class FakeEngine:
         except OSError:
             return False
 
+    def project_newer_autosave(self, path):
+        target = str(path or "") + ".autosave"
+        if not os.path.isfile(target):
+            return ""
+        if not os.path.isfile(str(path or "")):
+            return target
+        return target if os.path.getmtime(target) > os.path.getmtime(str(path or "")) else ""
+
     def process_one(self, video, settings, job, on_status, on_progress):
         self.calls.append((video, dict(settings)))
         mode = self.behavior.get(os.path.basename(video), "ok")
