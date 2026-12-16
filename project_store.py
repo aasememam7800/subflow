@@ -22,8 +22,8 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-SCHEMA_VERSION = 1
-MIN_READER_VERSION = 1
+SCHEMA_VERSION = 2
+MIN_READER_VERSION = 2
 PIPELINE_STEPS = ("extract", "denoise", "separate", "transcribe",
                   "translate", "timing", "burn")
 STEP_STATES = ("pending", "running", "done", "failed", "skipped")
@@ -124,6 +124,42 @@ CREATE TABLE IF NOT EXISTS ui_state (
     key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
+# v2: طابور مهام محفوظ لكل ملف. jobs حالة حالية، وjob_attempts سجل كل
+# محاولة (attempt_id) بحيث لا يضيع أثر محاولة منقطعة ولا تُستأنف صامتًا.
+_SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS jobs (
+    job_id TEXT PRIMARY KEY,
+    seq INTEGER NOT NULL UNIQUE,
+    kind TEXT NOT NULL DEFAULT 'file',
+    input_path TEXT NOT NULL,
+    input_fingerprint TEXT NOT NULL DEFAULT '',
+    settings TEXT NOT NULL DEFAULT '{}',
+    state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN
+        ('queued','running','completed','failed','cancelled','interrupted')),
+    attempt_id TEXT,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    checkpoint TEXT NOT NULL DEFAULT '{}',
+    outputs TEXT NOT NULL DEFAULT '[]',
+    error TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER,
+    finished_at INTEGER);
+CREATE INDEX IF NOT EXISTS jobs_state_seq ON jobs(state, seq);
+CREATE TABLE IF NOT EXISTS job_attempts (
+    attempt_id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+    attempt_no INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'running' CHECK (state IN
+        ('running','completed','failed','cancelled','interrupted')),
+    worker_id TEXT NOT NULL DEFAULT '',
+    checkpoint TEXT NOT NULL DEFAULT '{}',
+    outputs TEXT NOT NULL DEFAULT '[]',
+    error TEXT NOT NULL DEFAULT '',
+    started_at INTEGER NOT NULL DEFAULT 0,
+    finished_at INTEGER,
+    UNIQUE(job_id, attempt_no));
+"""
 
 class ProjectStore:
     """فتح/إنشاء ملف مشروع وحفظه وتحميله. كل كتابة داخل transaction."""
@@ -158,12 +194,15 @@ class ProjectStore:
             # نسخة .bak قبل أي ترحيل، دائمًا.
             self._db.commit()
             shutil.copyfile(self.path, self.path + ".bak")
-        # ترحيل متسلسل: كل خطوة داخل transaction. v1 هو الأساس الحالي،
-        # والخطوات المستقبلية تُضاف هنا كدوال _migrate_to_N.
+        # ترحيل متسلسل v1 -> v2. .bak مأخوذة أعلاه قبل أي تغيير،
+        # وكل خطوة idempotent (IF NOT EXISTS) فإعادة التشغيل بعد انقطاع
+        # وسط الترحيل تكمل ولا تفسد.
         with self._db:
             if version < 1:
                 self._db.executescript(_SCHEMA_V1)
-                self._db.execute("PRAGMA user_version = 1")
+            if version < 2:
+                self._db.executescript(_SCHEMA_V2)
+                self._db.execute("PRAGMA user_version = 2")
             self._db.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES"
                 " ('min_reader_version', ?)", (str(MIN_READER_VERSION),))
@@ -345,6 +384,18 @@ class ProjectStore:
             snap = ProjectStore(tmp)
             try:
                 snap.save(project)
+                # الطابور جزء من حالة المشروع: اللقطة تحمل jobs ومحاولاتها
+                # كما هي، وإلا ضاع الطابور عند استرداد autosave.
+                for table in ("jobs", "job_attempts"):
+                    cols = [r[1] for r in self._db.execute(
+                        "PRAGMA table_info(%s)" % table)]
+                    rows = self._db.execute(
+                        "SELECT %s FROM %s" % (", ".join(cols), table)).fetchall()
+                    if rows:
+                        with snap._db:
+                            snap._db.executemany(
+                                "INSERT OR REPLACE INTO %s VALUES (%s)"
+                                % (table, ", ".join("?" * len(cols))), rows)
                 project.revision = self.revision  # save المؤقت لا يغيّر الأصل
                 project.project_id = project.project_id or self.project_id
                 with snap._db:
