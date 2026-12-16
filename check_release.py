@@ -456,15 +456,56 @@ def rule_updater():
         ok("15 updater is first-party and documented", "no runtime pip, asset pattern matches")
 
 
+# المحرك الأول في المسار التلقائي مقيس للزوج اللي المنتج بيقوم عليه (en→ar):
+# FLORES-200 devtest، chrF 55.34 لـHy-MT3 مقابل 45.42 لأرجوس، فرق +10.77 بفاصل
+# ثقة [7.09, 15.00] (DECISIONS.md). تغيير ترتيب AUTO_ORDER لازم يغيّر السطر ده
+# معاه، وإلا القاعدة هتفضل بتوافق على ترتيب مش هو اللي بيتنفّذ فعلًا.
+MEASURED_FIRST_ENGINE = "hymt"
+
+
+def chain_problems(translate_module=None):
+    """عقد المسار التلقائي: أول محرك مجاني ومحلي ومقيس، والافتراضي أوفلاين وجوّه السلسلة، ومفيش مدفوع.
+
+    الدالة صافية وقابلة للاختبار لوحدها (tests/test_free_by_default.py) عشان
+    القاعدة نفسها تبقى محمية، مش بس المحركات.
+    """
+    tr = translate_module
+    if tr is None:
+        import translate as tr
+    problems = list(tr.free_by_default_problems())
+    chain = list(tr.AUTO_ORDER)
+    if not chain:
+        problems.append("the automatic chain is empty")
+        return problems
+    first = chain[0]
+    first_spec = tr.ENGINE_SPECS.get(first) or {}
+    if first_spec.get("kind") not in ("offline", "local_model"):
+        problems.append("the first engine %r is not a local one" % first)
+    if first != MEASURED_FIRST_ENGINE:
+        problems.append("the chain starts with %r, not the measured best %r"
+                        % (first, MEASURED_FIRST_ENGINE))
+    default_spec = tr.ENGINE_SPECS.get(tr.DEFAULT_ENGINE) or {}
+    if default_spec.get("kind") != "offline":
+        problems.append("the default engine %r needs a download"
+                        % tr.DEFAULT_ENGINE)
+    if tr.DEFAULT_ENGINE not in chain:
+        problems.append("the default engine %r is not in the automatic chain"
+                        % tr.DEFAULT_ENGINE)
+    for name in chain:
+        if name in tr.PAID_ENGINES:
+            problems.append("the automatic chain contains the paid engine %r" % name)
+    return problems
+
+
 def rule_free_by_default():
-    """قاعدة المنتج: المجاني هو الافتراضي، والمدفوع اختياري بمفتاح المستخدم."""
+    """قاعدة المنتج: أول محرك مجاني ومحلي ومقيس، والافتراضي أوفلاين، والمدفوع اختياري بمفتاح المستخدم."""
     problems = []
     try:
         import translate as tr
     except Exception as error:
         bad("16 free is the default", "could not import translate: %s" % error)
         return
-    problems.extend(tr.free_by_default_problems())
+    problems.extend(chain_problems(tr))
     if not tr.PAID_ENGINES:
         problems.append("no paid engine is marked, so the rule cannot be checked")
     for name in tr.PAID_ENGINES:
@@ -479,14 +520,14 @@ def rule_free_by_default():
         problems.append("the ready list is empty")
     if tr.DEFAULT_ENGINE not in tr.READY_ENGINES:
         problems.append("the default engine %r is not in the ready list" % tr.DEFAULT_ENGINE)
-    if list(tr.AUTO_ORDER)[:1] != [tr.DEFAULT_ENGINE]:
-        problems.append("the automatic chain does not start with the default engine")
     if problems:
         bad("16 free is the default", "; ".join(problems[:4]))
     else:
         ok("16 free is the default",
-           "default %s, %d ready, %d optional paid"
-           % (tr.DEFAULT_ENGINE, len(tr.READY_ENGINES), len(tr.PAID_ENGINES)))
+           "chain starts with %s (the measured best for en->ar), default %s needs no "
+           "download and is in the chain, %d ready, %d optional paid"
+           % (list(tr.AUTO_ORDER)[0], tr.DEFAULT_ENGINE, len(tr.READY_ENGINES),
+              len(tr.PAID_ENGINES)))
 
 
 def rule_local_engine_setup():

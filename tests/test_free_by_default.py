@@ -153,6 +153,39 @@ class QualityBar(unittest.TestCase):
         self.assertNotIn(translate.AUTO_ORDER[0], translate.PAID_ENGINES)
 
 
+class TheReleaseRuleFollowsTheChain(unittest.TestCase):
+    """قاعدة 16 نفسها محمية: العقد اللي بتحرسه هو اللي في translate."""
+
+    def test_the_rule_accepts_the_real_chain(self):
+        import check_release
+        self.assertEqual(check_release.chain_problems(translate), [])
+
+    def test_the_rule_fails_when_the_chain_starts_with_another_engine(self):
+        import check_release
+        with mock.patch.object(translate, "AUTO_ORDER", ("index", "argos")):
+            problems = check_release.chain_problems(translate)
+        self.assertTrue(any("measured best" in item for item in problems), problems)
+
+    def test_the_rule_fails_when_the_default_needs_a_download(self):
+        import check_release
+        with mock.patch.object(translate, "DEFAULT_ENGINE", "hymt"):
+            problems = check_release.chain_problems(translate)
+        self.assertTrue(any("needs a download" in item for item in problems), problems)
+
+    def test_the_rule_fails_when_the_default_leaves_the_chain(self):
+        import check_release
+        with mock.patch.object(translate, "AUTO_ORDER", ("hymt", "index")):
+            problems = check_release.chain_problems(translate)
+        self.assertTrue(any("not in the automatic chain" in item for item in problems),
+                        problems)
+
+    def test_the_rule_fails_when_a_paid_engine_is_in_the_chain(self):
+        import check_release
+        with mock.patch.object(translate, "AUTO_ORDER", ("hymt", "argos", "deepl")):
+            problems = check_release.chain_problems(translate)
+        self.assertTrue(any("paid engine" in item for item in problems), problems)
+
+
 class RuleCatchesRegressions(unittest.TestCase):
     """لو حد ضاف محرك مدفوع للمسار الافتراضي، القاعدة لازم تقول."""
 
