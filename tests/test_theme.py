@@ -14,6 +14,7 @@ import unittest
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "tests"))
+from qtpump import pump
 
 from subflow_qt import theme  # noqa: E402
 
@@ -113,41 +114,10 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
                 theme.apply(app, dark, scale)
                 widget = QtWidgets.QWidget()
                 widget.show()          # Qt بيقرا الستايل عند أول رسم
-                app.processEvents()
+                pump(app)
                 widget.hide()
         bad = [text for text in messages if "parse" in text.lower()]
         self.assertEqual(bad, [], "Qt could not parse the stylesheet: %s" % bad[:2])
-
-    def test_applying_the_stylesheet_to_a_real_window_returns_quickly(self):
-        """ستايل على نافذة حقيقية مرتين: بيرجع بسرعة ومش بيلف في حلقة.
-
-        العيب اللي وقع: setStyleSheet بيعيد الرسم، وده بيغيّر مدى السكرول، والـ
-        lambda بتاعت «فيه حاجة تحت» كانت بتغيّر setVisible، وده بيغيّر المدى تاني،
-        فالنداء ما كانش بيرجع (مهلة 180 ثانية على الـCI).
-        """
-        import time
-        from PySide6 import QtWidgets
-        from test_qt import FakeEngine
-        from subflow_qt.window import MainWindow
-        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        engine = FakeEngine()
-        window = MainWindow(engine, engine.load_settings())
-        window.show()
-        self.addCleanup(window.close)
-        app.processEvents()
-        for dark in (False, True):
-            start = time.time()
-            theme.apply(app, dark, 125)
-            app.processEvents()
-            window.show()
-            app.processEvents()
-            self.assertLess(time.time() - start, 5.0,
-                            "applying the stylesheet to a real window took too long")
-        # والمرة التانية على نفس الحالة ما بتغيّرش حاجة ولا بتعلّق
-        start = time.time()
-        theme.apply(app, True, 125)
-        app.processEvents()
-        self.assertLess(time.time() - start, 5.0)
 
     def test_the_more_hint_never_toggles_visibility(self):
         """التنبيه ثابت: مفيش setVisible من مغير المدى، فمفيش حلقة تخطيط.
@@ -164,7 +134,7 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.addCleanup(window.close)
-        app.processEvents()
+        pump(app)
         page = window.transcribe
         calls = []
         original = page.more_hint.setVisible
@@ -177,7 +147,7 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
             bar = page.scroll.verticalScrollBar()
             for high in (100, 100, 0, 100, 0):
                 bar.rangeChanged.emit(0, high)
-                app.processEvents()
+                pump(app)
             self.assertEqual(calls, [], "the hint still reacts to the scroll range")
             self.assertFalse(page.more_hint.isHidden(), "the hint must stay visible")
         finally:
@@ -194,12 +164,12 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.addCleanup(window.close)
-        app.processEvents()
+        pump(app)
         for dark in (False, True):
             for _round in range(2):
                 start = time.time()
                 theme.apply(app, dark, 125)
-                app.processEvents()
+                pump(app)
                 elapsed = time.time() - start
                 self.assertLess(elapsed, 1.0,
                                 "applying the stylesheet took %.1fs" % elapsed)

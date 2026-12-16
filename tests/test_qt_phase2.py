@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+from qtpump import pump
 
 from test_qt import FakeEngine, HAVE_QT, wait_until  # noqa: E402
 
@@ -57,7 +58,7 @@ class Phase2(unittest.TestCase):
         window = MainWindow(engine, settings)
         window.apply_direction()
         window.show()
-        self.app.processEvents()
+        pump(self.app)
         self.addCleanup(self._dispose, window)
         return window, engine
 
@@ -65,7 +66,7 @@ class Phase2(unittest.TestCase):
         window.close()
         window.deleteLater()
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
-        self.app.processEvents()
+        pump(self.app)
 
     # ---------- بنية ----------
     def test_every_page_has_an_icon(self):

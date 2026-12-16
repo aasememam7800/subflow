@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+from qtpump import pump
 
 from PySide6 import QtWidgets
 
@@ -30,7 +31,7 @@ class PrecheckTest(unittest.TestCase):
         engine = FakeEngine(behavior or {})
         window = MainWindow(engine, engine.load_settings() if settings is None else settings)
         window.show()
-        self.app.processEvents()
+        pump(self.app)
         return engine, window
 
     def video(self):
@@ -118,7 +119,7 @@ class PrecheckTest(unittest.TestCase):
                       "outline": 1, "font_name": ""}}})
         page = window.burn
         page.preset_box.setCurrentIndex(page.preset_box.findData("Small"))
-        self.app.processEvents()
+        pump(self.app)
         self.assertEqual(page.size_box.value(), 14)
         self.assertEqual(page.outline_box.value(), 1)
         self.assertEqual(page.color_box.currentData(), "Yellow")

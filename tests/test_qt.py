@@ -10,6 +10,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from qtpump import pump
 
 try:
     from PySide6 import QtCore, QtWidgets
@@ -453,11 +454,11 @@ class FakeEngine:
 def wait_until(app, predicate, timeout=8.0):
     end = time.time() + timeout
     while time.time() < end:
-        app.processEvents()
+        pump(app)
         if predicate():
             return True
         time.sleep(0.01)
-    app.processEvents()
+    pump(app)
     return predicate()
 
 
@@ -481,7 +482,7 @@ class QtUi(unittest.TestCase):
         window = MainWindow(engine, settings)
         window.apply_direction()
         window.show()
-        self.app.processEvents()
+        pump(self.app)
         self.addCleanup(self._dispose, window)
         return window, engine
 
@@ -489,7 +490,7 @@ class QtUi(unittest.TestCase):
         window.close()
         window.deleteLater()
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
-        self.app.processEvents()
+        pump(self.app)
 
     def files(self, *names):
         folder = tempfile.mkdtemp()
@@ -629,7 +630,7 @@ class QtUi(unittest.TestCase):
     def test_log_page_shows_file_tail(self):
         window, engine = self.make()
         window.show_page(window.logs)
-        self.app.processEvents()
+        pump(self.app)
         self.assertIn("App started", window.logs.view.toPlainText())
         self.assertIn("مرحبا", window.logs.view.toPlainText())
 

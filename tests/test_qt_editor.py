@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+from qtpump import pump
 
 from PySide6 import QtWidgets
 
@@ -39,12 +40,12 @@ class EditorTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         window.show_page(window.editor)
-        self.app.processEvents()
+        pump(self.app)
         return engine, window.editor
 
     def load(self, page, path=None):
         page.picker.set_path(path or make_srt())
-        self.app.processEvents()
+        pump(self.app)
 
     def test_loading_fills_the_table(self):
         engine, page = self.make()
@@ -231,7 +232,7 @@ class SyncTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         window.show_page(window.editor)
-        self.app.processEvents()
+        pump(self.app)
         return engine, window.editor
 
     def srt(self):

@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+from qtpump import pump
 
 from PySide6 import QtWidgets
 
@@ -31,7 +32,7 @@ class LastRunTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings() if settings is None else settings)
         window.show()
         window.show_page(window.transcribe)
-        self.app.processEvents()
+        pump(self.app)
         return engine, window.transcribe
 
     def video(self):

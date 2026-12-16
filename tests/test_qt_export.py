@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+from qtpump import pump
 
 from PySide6 import QtWidgets
 
@@ -39,7 +40,7 @@ class ExportPageTest(unittest.TestCase):
         engine = FakeEngine(behavior or {})
         window = MainWindow(engine, engine.load_settings())
         window.show()
-        self.app.processEvents()
+        pump(self.app)
         return window, engine, window.export_page
 
     def idle(self, page):
@@ -54,7 +55,7 @@ class ExportPageTest(unittest.TestCase):
     def test_picking_a_file_enables_the_buttons(self):
         window, _engine, page = self.make()
         page.picker.set_path(make_srt())
-        self.app.processEvents()
+        pump(self.app)
         for button in page.buttons.values():
             self.assertTrue(button.isEnabled())
 
@@ -81,7 +82,7 @@ class ExportPageTest(unittest.TestCase):
     def test_pdf_button_is_disabled_when_the_library_is_missing(self):
         window, _engine, page = self.make({"pdf": False})
         page.picker.set_path(make_srt())
-        self.app.processEvents()
+        pump(self.app)
         self.assertFalse(page.buttons["pdf"].isEnabled())
         self.assertTrue(page.buttons["vtt"].isEnabled())
         self.assertTrue(page.note.text())
