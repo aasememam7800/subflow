@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""اختبارات نوافذ الشاشة الواحدة: قبل البدء، أسلوب الحرق، شريط الأدوات، السجل، والقالب."""
+import os
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import tkstub  # noqa: E402
+
+tkstub.install()
+
+from PySide6 import QtCore, QtWidgets  # noqa: E402
+
+import i18n  # noqa: E402
+from subflow_qt import theme  # noqa: E402
+from subflow_qt.preflight import PreflightDialog  # noqa: E402
+from subflow_qt.state import MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE  # noqa: E402
+from subflow_qt.window import MainWindow  # noqa: E402
+from test_qt import FakeEngine, make_srt, make_video, wait_until  # noqa: E402
+
+
+class PanelsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self, lang="ar", settings=None):
+        i18n.set_language(lang)
+        engine = FakeEngine()
+        values = engine.load_settings() if settings is None else settings
+        values["ui_language"] = lang
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, values)
+        window.apply_direction()
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        return engine, window
+
+    def with_files(self, window, count=3):
+        folder = tempfile.mkdtemp()
+        paths = [make_video(folder, "clip%d.mp4" % index) for index in range(count)]
+        window.add_paths(paths)
+        for entry in window.batch.files:
+            entry.duration = 760.0
+            entry.expected = 950.0
+        window.batch.changed.emit()
+        return paths
+
+    # ---------- قبل البدء ----------
+    def test_preflight_lists_every_file_with_its_own_row(self):
+        engine, window = self.make()
+        self.with_files(window, 3)
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.table.rowCount(), 3)
+        self.assertIn("3", dialog.total.text())
+        self.assertIn("0:38:00", dialog.total.text())        # 3 × 12:40
+        self.assertIn("0:47:30", dialog.foot_note.text())    # الوقت المتوقع للدفعة
+        self.assertIn("Whisper", dialog.foot_note.text())
+
+    def test_a_per_file_language_override_reaches_the_worker_settings(self):
+        engine, window = self.make()
+        self.with_files(window, 2)
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        box = dialog.table.cellWidget(1, 2)
+        index = box.findData("en")
+        box.setCurrentIndex(index)
+        self.assertEqual(window.batch.files[1].language, "en")
+        window.batch.files[0].srt = make_srt(None, "one.srt", lines=1)
+        dialog._start()
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        self.assertEqual(engine.calls[1][1].get("language"), "en")
+
+    def test_mode_chips_have_three_states_and_the_same_language_branch_is_closed(self):
+        engine, window = self.make()
+        self.with_files(window, 1)
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(len(dialog.modes.buttons), 3)
+        self.assertTrue(dialog.modes.buttons[MODE_TRANSCRIBE_TRANSLATE].isEnabled())
+        window.batch.preset.dst = window.batch.preset.src
+        dialog._sync_modes()
+        self.assertFalse(dialog.modes.buttons[MODE_TRANSCRIBE_TRANSLATE].isEnabled())
+        self.assertEqual(dialog.modes.mode, MODE_TRANSCRIBE)
+        self.assertIn("عربي", dialog.modes.hint.text())
+
+    def test_the_preset_card_writes_back_and_is_saved(self):
+        engine, window = self.make()
+        self.with_files(window, 1)
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.preset_card.name.setText("عميل جديد")
+        dialog.preset_card.out.setText("D:\\خارج")
+        dialog.preset_card._collect()
+        self.assertEqual(window.batch.preset.name, "عميل جديد")
+        self.assertEqual(window.batch.preset.out_dir, "D:\\خارج")
+        self.assertEqual(engine.settings_saved.get("client_preset", {}).get("name"), "عميل جديد")
+        self.assertIn("عميل جديد", window.workspace.preset_chip.text())
+
+    def test_the_preset_chip_switches_between_saved_presets(self):
+        engine, window = self.make()
+        window.batch.store_preset(__import__("subflow_qt.state", fromlist=["Preset"]).Preset(
+            name="الليل ميديا", out_dir="D:\\a"))
+        self.assertTrue(window.batch.switch_preset("الليل ميديا"))
+        window.workspace.refresh()
+        self.assertIn("الليل ميديا", window.workspace.preset_chip.text())
+
+    # ---------- أسلوب الحرق ----------
+    def test_the_burn_panel_changes_the_style_and_the_preview_follows(self):
+        engine, window = self.make()
+        panel = window.workspace.burn_panel
+        panel.size.setCurrentIndex(panel.size.findData(42))
+        self.app.processEvents()
+        self.assertEqual(window.settings["font_size"], 42)
+        self.assertEqual(window.workspace.player.surface.style["font_size"], 42)
+        self.assertEqual(window.workspace.detail.style["font_size"], 42)
+
+    def test_burn_presets_are_saved_and_deleted(self):
+        engine, window = self.make()
+        panel = window.workspace.burn_panel
+        panel.size.setCurrentIndex(panel.size.findData(48))
+        window.settings.setdefault("presets", {})["البيل"] = panel.style()
+        panel._fill_presets("البيل")
+        self.assertEqual(panel.preset.currentData(), "البيل")
+        panel.size.setCurrentIndex(panel.size.findData(18))
+        panel._apply_preset()
+        self.assertEqual(panel.size.currentData(), 48)
+        window.settings["presets"].pop("البيل")
+        panel._fill_presets("")
+        self.assertEqual(panel.preset.currentData(), "")
+
+    def test_the_thirty_second_preview_calls_the_engine(self):
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        window.add_paths([make_video(folder, "clip.mp4")])
+        window.batch.files[0].srt = make_srt(folder, "clip.srt", lines=2)
+        window.show_file(0)
+        window.workspace.previewRequested.emit()
+        self.assertTrue(wait_until(self.app, lambda: bool(engine.previews), timeout=10))
+        self.assertEqual(engine.previews[0][2], 30)
+
+    # ---------- شريط الأدوات ----------
+    def test_the_tools_strip_is_hidden_when_nothing_is_missing(self):
+        engine, window = self.make()
+        self.assertFalse(window.workspace.tools.isVisible())
+
+    def test_a_missing_tool_shows_a_warning_with_a_fix_button(self):
+        engine, window = self.make()
+        engine.check_rows = [{"key": "ffmpeg", "label": "ffmpeg", "value": "not found",
+                              "state": "missing"}]
+        engine.missing = ["faster-whisper"]
+        window.workspace.tools.refresh()
+        self.app.processEvents()
+        self.assertTrue(window.workspace.tools.isVisible())
+        self.assertIn("ffmpeg", window.workspace.tools.text.text())
+        self.assertTrue(window.workspace.tools.fix_btn.isEnabled())
+        window.workspace.tools.fix()
+        self.assertTrue(wait_until(self.app, lambda: not window.workspace.tools.is_busy(), timeout=15))
+        self.assertFalse(window.workspace.tools.isVisible())   # اختفى بعد الإصلاح
+
+    # ---------- السجل ----------
+    def test_the_log_dialog_shows_the_tail_and_copies_it(self):
+        from subflow_qt.logview import LogDialog
+        engine, window = self.make()
+        with open(engine.run_log_path(), "a", encoding="utf-8") as handle:
+            handle.write("Failed: clip.mp4\n")
+        dialog = LogDialog(engine, engine.run_log_path(), window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertIn("Failed: clip.mp4", dialog.view.toPlainText())
+        dialog.copy_all()
+        self.assertIn("Failed", QtWidgets.QApplication.clipboard().text())
+
+    # ---------- مجاني افتراضيًا ----------
+    def test_only_free_engines_until_the_user_stores_a_key(self):
+        engine, window = self.make()
+        self.with_files(window, 1)
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        names = [dialog.preset_card.engine.itemData(index)
+                 for index in range(dialog.preset_card.engine.count())]
+        self.assertEqual(names, ["argos"])
+        engine.settings_saved["deepl_key"] = "k"
+        window.settings["deepl_key"] = "k"
+        dialog.preset_card.refresh()
+        names = [dialog.preset_card.engine.itemData(index)
+                 for index in range(dialog.preset_card.engine.count())]
+        self.assertIn("deepl", names)
+        labels = [dialog.preset_card.engine.itemText(index)
+                  for index in range(dialog.preset_card.engine.count())]
+        self.assertTrue(any("DeepL" in label for label in labels))
+
+
+if __name__ == "__main__":
+    unittest.main()

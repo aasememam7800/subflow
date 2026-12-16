@@ -81,6 +81,16 @@ _BORDERS = (
 )
 
 
+def write_txt(path, rows):
+    """الترجمة كنص عادي: سطر لكل كارت، من غير تايم كود. نفس ترتيب الملف."""
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        for row in rows:
+            text = str(row[2] if len(row) > 2 else "").replace("\r", "").strip()
+            if text:
+                handle.write(text + "\n")
+    return path
+
+
 def _docx_paragraph(text, bold=False, size=None, align="right"):
     run_props = "<w:rtl/>" + ("<w:b/>" if bold else "")
     if size:

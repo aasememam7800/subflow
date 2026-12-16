@@ -1,0 +1,364 @@
+# -*- coding: utf-8 -*-
+"""الشاشة الواحدة: رأس، شريط حالة، تلات أعمدة، وشريط تصدير تحت.
+
+مفيش ويزارد ومفيش تاب لكل خطوة: الطابور على اليمين (في العربي)، السطور في النص،
+الفيديو والموجة وتفاصيل السطر على الشمال، والتصدير تحت. أي حاجة عايزها المستخدم
+موجودة في نفس الشاشة.
+"""
+import os
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from . import bidi, theme
+from .lines import LinesPanel
+from .pipeline_view import PipelineStrip
+from .logview import LogDialog
+from .media import LineDetail, PlayerCard, Waveform
+from .burnpanel import BurnSettings
+from .preflight import PreflightDialog
+from .queue import QueuePanel
+from .state import (DONE, FAILED, REVIEW, RUNNING, MODE_TRANSCRIBE,
+                    MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE)
+from .statusstrip import ToolsStrip
+from .strings import tr
+from .widgets import button, label
+
+MODE_KEYS = {MODE_TRANSCRIBE: "mode_transcribe_chip",
+             MODE_TRANSCRIBE_TRANSLATE: "mode_transcribe_translate_short",
+             MODE_TRANSLATE: "mode_translate_short"}
+
+FORMATS = (("mp4", "fmt_mp4"), ("srt", "fmt_srt"), ("vtt", "fmt_vtt"),
+           ("txt", "fmt_txt"), ("docx", "fmt_docx"))
+
+
+class ExportBar(QtWidgets.QWidget):
+    """الشريط السفلي: المسار، الصيغ، عدد السطور المنخفضة، وزرار تصدير واحد."""
+
+    exportRequested = QtCore.Signal(list)
+    burnStyleToggled = QtCore.Signal(bool)
+    pathRequested = QtCore.Signal()
+    openFileRequested = QtCore.Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("ExportBar")
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(10)
+
+        self.export_btn = button("", "PrimaryBlue")
+        self.export_btn.setMinimumHeight(38)
+        self.export_btn.clicked.connect(self._export)
+        self.path = label("", "ExportPath")
+        self.path.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.path.setMinimumWidth(120)
+        self.path.mouseReleaseEvent = lambda _e: self.pathRequested.emit()
+        self.count = label("", "ExportCount")
+        self.title = label("", "DetailMeta")
+        self.checks = {}
+        for key, text_key in FORMATS:
+            box = QtWidgets.QCheckBox()
+            box.setObjectName("ExportCheck")
+            box.setProperty("text_key", text_key)
+            box.setChecked(key in ("mp4", "srt"))
+            self.checks[key] = box
+        self.style_btn = QtWidgets.QPushButton("\u2699")
+        self.style_btn.setObjectName("Mini")
+        self.style_btn.setCheckable(True)
+        self.style_btn.setToolTip(tr("burn_style"))
+        self.style_btn.toggled.connect(self.burnStyleToggled.emit)
+
+        layout.addWidget(self.export_btn)
+        layout.addWidget(self.path, 1)
+        layout.addStretch(0)
+        layout.addWidget(self.count)
+        for key, _text in reversed(FORMATS):
+            layout.addWidget(self.checks[key])
+        layout.addWidget(self.style_btn)
+        layout.addWidget(self.title)
+        self.retranslate()
+
+    def retranslate(self):
+        self.title.setText(tr("export_word"))
+        self.export_btn.setText(tr("burn_and_export"))
+        for key, text_key in FORMATS:
+            self.checks[key].setText(tr(text_key))
+        self.style_btn.setToolTip(tr("burn_style"))
+
+    def set_path(self, path):
+        self._full = str(path or "")
+        self.path.setText(tr("to_path") % bidi.path_segments(self._full))
+        self.path.setToolTip(self._full)
+
+    def set_counts(self, low, total):
+        if low:
+            self.count.setText("\u25cf " + (tr("low_left") % int(low)))
+        else:
+            self.count.setText(tr("low_none"))
+
+    def chosen(self):
+        return [key for key, _text in FORMATS if self.checks[key].isChecked()]
+
+    def _export(self):
+        self.exportRequested.emit(self.chosen())
+
+
+class Workspace(QtWidgets.QWidget):
+    """النافذة كلها من جوه. MainWindow بيلفّها وبيوصلها بالمحرك."""
+
+    addFilesRequested = QtCore.Signal()
+    startRequested = QtCore.Signal()
+    cancelRequested = QtCore.Signal()
+    fileSelected = QtCore.Signal(int)
+    logRequested = QtCore.Signal(int)
+    retryRequested = QtCore.Signal(int)
+    exportRequested = QtCore.Signal(list)
+    previewRequested = QtCore.Signal()
+    seekRequested = QtCore.Signal(float)
+    settingsRequested = QtCore.Signal()
+    presetRequested = QtCore.Signal()
+    pathRequested = QtCore.Signal()
+    openFileRequested = QtCore.Signal(str)
+
+    def __init__(self, engine, settings, batch, lineset, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.settings = settings
+        self.batch = batch
+        self.lineset = lineset
+        self.setObjectName("Root")
+
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        root.addWidget(self._build_header())
+
+        self.tools = ToolsStrip(engine)
+        wrap = QtWidgets.QWidget()
+        wrap_layout = QtWidgets.QVBoxLayout(wrap)
+        wrap_layout.setContentsMargins(10, 0, 10, 0)
+        wrap_layout.setSpacing(4)
+        wrap_layout.addWidget(self.tools)
+        root.addWidget(wrap)
+
+        body = QtWidgets.QWidget()
+        body_layout = QtWidgets.QHBoxLayout(body)
+        body_layout.setContentsMargins(10, 6, 10, 6)
+        body_layout.setSpacing(10)
+        self.queue = QueuePanel(batch)
+        self.queue.addRequested.connect(self.addFilesRequested.emit)
+        self.queue.fileSelected.connect(self.fileSelected.emit)
+        self.queue.logRequested.connect(self.logRequested.emit)
+        self.queue.openFileRequested.connect(self.openFileRequested.emit)
+        self.queue.retryRequested.connect(self.retryRequested.emit)
+        self.lines = LinesPanel(lineset)
+        self.pipeline_strip = PipelineStrip()
+        self.pipeline_strip.openRequested.connect(self.openFileRequested.emit)
+        self.lines.add_header_widget(self.pipeline_strip)
+        self.lines.seekRequested.connect(self.seekRequested.emit)
+        self.lines.undoRequested.connect(self._undo)
+        self.lines.redoRequested.connect(self._redo)
+        self.media = self._build_media()
+        body_layout.addWidget(self.queue)
+        body_layout.addWidget(self.lines, 1)
+        body_layout.addWidget(self.media)
+        root.addWidget(body, 1)
+
+        self.burn_panel = BurnSettings(engine, settings)
+        self.burn_panel.hide()
+        self.burn_panel.styleChanged.connect(self._style_changed)
+        self.burn_panel.previewRequested.connect(self.previewRequested.emit)
+        self.burn_panel.burnRequested.connect(lambda: self.exportRequested.emit(["mp4"]))
+        panel_wrap = QtWidgets.QWidget()
+        panel_layout = QtWidgets.QVBoxLayout(panel_wrap)
+        panel_layout.setContentsMargins(10, 0, 10, 6)
+        panel_layout.setSpacing(0)
+        panel_layout.addWidget(self.burn_panel)
+        root.addWidget(panel_wrap)
+
+        self.export_bar = ExportBar()
+        self.export_bar.exportRequested.connect(self.exportRequested.emit)
+        self.export_bar.burnStyleToggled.connect(self._toggle_burn_panel)
+        self.export_bar.pathRequested.connect(self.pathRequested.emit)
+        root.addWidget(self.export_bar)
+
+        self.batch.changed.connect(self.refresh)
+        self.lineset.changed.connect(self.refresh_counts)
+        self.lineset.selectionChanged.connect(self._selection)
+        self.retranslate()
+        self.refresh()
+
+    # ---------- بناء ----------
+    def _build_header(self):
+        header = QtWidgets.QWidget()
+        header.setObjectName("Header")
+        header.setFixedHeight(44)
+        layout = QtWidgets.QHBoxLayout(header)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(8)
+        self.brand = label("SubFlow", "Brand")
+        self.preset_chip = QtWidgets.QPushButton()
+        self.preset_chip.setObjectName("HeaderChip")
+        self.preset_chip.setCursor(QtCore.Qt.PointingHandCursor)
+        self.preset_chip.clicked.connect(self.presetRequested.emit)
+        self.mode_chip = QtWidgets.QPushButton()
+        self.mode_chip.setObjectName("HeaderChip")
+        self.mode_chip.setProperty("mode", "true")
+        self.mode_chip.setCursor(QtCore.Qt.PointingHandCursor)
+        self.mode_chip.clicked.connect(self.presetRequested.emit)
+        self.settings_btn = QtWidgets.QPushButton("\u2699")
+        self.settings_btn.setObjectName("HeaderChip")
+        self.settings_btn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.settings_btn.clicked.connect(self.settingsRequested.emit)
+        layout.addWidget(self.brand)
+        layout.addWidget(self.preset_chip)
+        layout.addWidget(self.mode_chip)
+        layout.addStretch(1)
+        layout.addWidget(self.settings_btn)
+        return header
+
+    def _build_media(self):
+        panel = QtWidgets.QWidget()
+        panel.setObjectName("MediaPanel")
+        layout = QtWidgets.QVBoxLayout(panel)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
+        self.player = PlayerCard()
+        self.player.followChanged.connect(self._follow_changed)
+        layout.addWidget(self.player)
+        self.waveform = Waveform()
+        self.waveform.seekRequested.connect(self.seekRequested.emit)
+        self.waveform.lineClicked.connect(self.lines.select_source)
+        layout.addWidget(self.waveform)
+        self.detail = LineDetail()
+        self.detail.timeChanged.connect(self._time_changed)
+        self.detail.flagToggled.connect(self.lineset.toggle_flag)
+        layout.addWidget(self.detail, 1)
+        return panel
+
+    # ---------- نصوص ----------
+    def retranslate(self):
+        self.queue.retranslate()
+        self.lines.retranslate()
+        self.player.retranslate()
+        self.detail.retranslate()
+        self.burn_panel.retranslate()
+        self.export_bar.retranslate()
+        self.tools.retranslate()
+        self.settings_btn.setToolTip(tr("nav_settings"))
+        self.refresh()
+
+    def refresh(self):
+        preset = self.batch.preset
+        self.preset_chip.setText((preset.name or tr("preset_none")) + "  \u25be")
+        self.mode_chip.setText(tr(MODE_KEYS.get(self.batch.mode, "mode_transcribe_chip")))
+        self.export_bar.set_path(preset.out_dir or self._default_out())
+        self.refresh_counts()
+        self.player.set_style(self._style())
+        self.detail.set_style(self._style())
+
+    def refresh_counts(self):
+        self.export_bar.set_counts(self.lineset.low_count(), len(self.lineset))
+
+    def _default_out(self):
+        try:
+            return self.engine.output_dir()
+        except Exception:
+            return ""
+
+    def _style(self):
+        style = self.burn_panel.style()
+        style["color"] = dict(self._colors()).get(style.get("color_label"), "#FFFFFF")
+        style["outline_pct"] = int(style.get("outline", 3) or 0) * 2
+        style["label"] = self.burn_panel.preset.currentText() or tr("style_word")
+        return style
+
+    def _colors(self):
+        try:
+            return list(self.engine.burn_colors())
+        except Exception:
+            return [("White", "#FFFFFF")]
+
+    # ---------- أحداث ----------
+    def _toggle_burn_panel(self, shown):
+        self.burn_panel.setVisible(bool(shown))
+
+    def _style_changed(self, _style):
+        self.player.set_style(self._style())
+        self.detail.set_style(self._style())
+
+    def _undo(self):
+        if self.lineset.undo():
+            self.refresh_counts()
+
+    def _redo(self):
+        if self.lineset.redo():
+            self.refresh_counts()
+
+    def _time_changed(self, index, field, seconds):
+        self.lineset.set_time(index, field, seconds)
+        self.show_line(index)
+
+    def _follow_changed(self, follow):
+        if follow:
+            self._selection(self.lineset.selected)
+
+    def _selection(self, index):
+        line = self.lineset.at(index)
+        self.detail.show_line(index, line, self._style())
+        self.detail.set_style(self._style())
+        self.waveform.set_selected(index + 1)
+        if line is not None:
+            self.player.set_text(line.text)
+            self.waveform.set_position(line.start)
+            if self.player.follow:
+                self.player.seek(line.start)
+
+    def refresh_pipeline(self, entry):
+        """المراحل بتتحدّث في الطابور وفي النص مع بعض."""
+        self.queue.refresh_stages(entry)
+        if entry is not None and self.batch.current() is entry:
+            self.pipeline_strip.refresh(entry)
+
+    # ---------- تحميل ملف في الشاشة ----------
+    def show_line(self, index):
+        line = self.lineset.at(index)
+        self.detail.show_line(index, line, self._style())
+
+    def load_file(self, entry):
+        """ملف اتختار من الطابور: نحمّل ترجمته ونرسم موجته وفيديوه."""
+        if entry is None:
+            return
+        if entry.srt and os.path.isfile(entry.srt):
+            self.lineset.load(entry.srt)
+        else:
+            self.lineset.clear()
+        rows = self.lineset.lines
+        self.waveform.set_data(rows, entry.duration or (rows[-1].end if rows else 0.0),
+                              selected=self.lineset.selected + 1)
+        self.player.set_duration(entry.duration or (rows[-1].end if rows else 0.0))
+        self.player.set_position(0)
+        self.player.load_video(entry.path)
+        if rows:
+            self.lines.select_source(0)
+            self._selection(0)
+        else:
+            self.detail.show_line(-1, None, self._style())
+            self.player.set_text("")
+        self.refresh_counts()
+        self.pipeline_strip.refresh(entry)
+
+    def set_waveform_peaks(self, peaks):
+        self.waveform.peaks = list(peaks or [])
+        self.waveform.update()
+
+    # ---------- الحجم ----------
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = self.width()
+        queue = max(280, min(340, int(width * 0.22)))
+        media = max(340, min(480, int(width * 0.33)))
+        self.queue.setFixedWidth(queue)
+        self.media.setFixedWidth(media)
+        self.player.surface.setFixedHeight(int(max(150, (media - 20) * 9 / 16.0)))

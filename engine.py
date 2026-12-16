@@ -1046,7 +1046,7 @@ def sync_with_video(srt, video, on_status=None, cancel=None):
     _vc.log("Synced: " + target)
     return target
 
-EXPORT_KINDS = ("vtt", "ass", "docx", "pdf")
+EXPORT_KINDS = ("vtt", "ass", "docx", "pdf", "txt")
 
 
 def pdf_available():
@@ -1074,6 +1074,8 @@ def export_subs(path, kind):
         _vc.write_ass_file(target, rows, _vc.load_settings())
     elif kind == "docx":
         _exports.write_docx(target, rows, title=base)
+    elif kind == "txt":
+        _exports.write_txt(target, rows)
     else:
         if not pdf_available():
             raise RuntimeError(_i18n.t("PDF export needs one extra library (fpdf2) - run the setup again to install it"))
@@ -1090,3 +1092,109 @@ def font_for_srt(path):
         return _subtitles.font_for(_subtitles.family_from_text(text))
     except Exception:
         return "Arial"
+
+
+# ---------- معاينة 30 ثانية (نفس أمر الحرق بمدة محدودة) ----------
+def preview_burn(video, srt, job, on_status, style, top=False, seconds=30):
+    """بيحرق أول 30 ثانية بس. نفس أسلوب burn_subs بالظبط، بس بـ-t.
+
+    الحرق الكامل في video_clean.burn_subs ومش بيتغيّر؛ ده مدخل زيادة للواجهة
+    عشان المستخدم يشوف الشكل قبل ما يستنى حرق الملف كله.
+    """
+    import shutil
+    ffmpeg = _vc.tool_path("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError(_i18n.t("ffmpeg is not in PATH"))
+    if not _vc.has_video_stream(video):
+        raise RuntimeError(_i18n.t("Burning needs a file with a video track, and this file has none"))
+    os.makedirs(_vc.OUT_DIR, exist_ok=True)
+    burn_dir = os.path.join(_vc.WORK_DIR, "burn")
+    shutil.rmtree(burn_dir, ignore_errors=True)
+    os.makedirs(burn_dir, exist_ok=True)
+    _vc.write_burnable_srt(srt, os.path.join(burn_dir, "subs.srt"), top=bool(top))
+    name = _vc.fit_name(os.path.splitext(os.path.basename(video))[0])
+    target = _vc.unique_path(os.path.join(_vc.OUT_DIR, name + "_preview.mp4"))
+    if on_status:
+        on_status(_i18n.t("Burning the subtitles into the video (re-encode, takes time)"))
+    command = [ffmpeg, "-y", "-t", str(int(seconds)), "-i", video,
+               "-vf", "subtitles=subs.srt:force_style='%s'" % (style or "FontName=Arial,FontSize=18"),
+               "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
+               "-c:a", "aac", "-b:a", "160k", target]
+    try:
+        _vc.run_cmd(command, job, cwd=burn_dir)
+    except BaseException:
+        _vc._remove_quietly(target)
+        raise
+    shutil.rmtree(burn_dir, ignore_errors=True)
+    _vc.log("Preview burned: " + target)
+    return target
+
+
+def audio_peaks(path, buckets=220):
+    """أعمدة الموجة من الصوت نفسه (ffmpeg → pcm)، مرجّعة 0..1.
+
+    لو ffmpeg مش موجود أو الملف مش مقروء بترجع قايمة فاضية، والواجهة بترسم
+    شكل من السطور بدل ما الشاشة تبقى فاضية.
+    """
+    import struct
+    import subprocess
+    ffmpeg = _vc.tool_path("ffmpeg")
+    if not ffmpeg or not path:
+        return []
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-v", "quiet", "-i", path, "-ac", "1", "-ar", "4000",
+             "-f", "s16le", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+    except Exception:
+        log_exception("audio_peaks failed")
+        return []
+    data = proc.stdout or b""
+    count = len(data) // 2
+    if count < buckets:
+        return []
+    step = max(1, count // buckets)
+    peaks = []
+    for index in range(buckets):
+        start = index * step
+        chunk = data[start * 2:(start + step) * 2]
+        total = 0
+        values = struct.unpack("<%dh" % (len(chunk) // 2), chunk[:len(chunk) // 2 * 2]) if chunk else ()
+        for value in values:
+            total += abs(value)
+        peaks.append(total / float(max(1, len(values))) / 32768.0)
+    top = max(peaks) or 1.0
+    return [min(1.0, value / top) for value in peaks]
+
+
+def outputs_for(video, srt="", txt="", extras=(), burned=""):
+    """اللي الملف ده طلّعه فعلًا، بمسارات موجودة على الجهاز بس.
+
+    المصادر هي نفس مخارج المحرك: الصوت المستخرج، نسخة الصوت المنزوع الضوضاء،
+    فصل demucs (vocals / music)، نسخة الصوت النضيف، الترجمة، النص، والفيديو
+    المحروق. أي ملف مش موجود مش بيتحط في القايمة.
+    """
+    out = []
+
+    def add(kind, path):
+        path = str(path or "")
+        if path and os.path.isfile(path):
+            out.append({"kind": kind, "path": path})
+
+    add("audio", os.path.join(_vc.WORK_DIR, "audio.wav"))
+    add("denoised", os.path.join(_vc.WORK_DIR, "speech_clean.wav"))
+    separated = os.path.join(_vc.WORK_DIR, "sep", "htdemucs", "audio")
+    add("vocals", os.path.join(separated, "vocals.wav"))
+    add("music", os.path.join(separated, "no_vocals.wav"))
+    for path in list(extras or []):
+        name = str(path).lower()
+        if name.endswith("_clean.mp4"):
+            add("clean_video", path)
+        elif name.endswith(".wav"):
+            add("audio_copy", path)
+        elif name.endswith("_subtitled.mp4"):
+            add("burned", path)
+    add("srt", srt)
+    add("txt", txt)
+    add("burned", burned)
+    return out

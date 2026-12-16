@@ -9,11 +9,17 @@ from PySide6 import QtGui
 LIGHT = dict(bg="#f5f3f1", card="#ffffff", border="#e3ded9", text="#201e1d", muted="#6b655f",
              accent="#1f7a64", accent_hover="#186553", accent_text="#ffffff",
              danger="#c93a3a", danger_hover="#a92f2f", soft="#ece8e4", input_bg="#ffffff",
-             selection="#cfe9e1", side="#ffffff")
+             selection="#cfe9e1", side="#ffffff",
+             deep="#eeeae6", panel="#ffffff", row="#f7f5f3", row_hover="#efece8",
+             border_soft="#e6e1dc", blue="#1f6feb", blue_hover="#1a5fd0",
+             amber="#a9711a", green="#1f7a64", chip_text="#4a453f")
 DARK = dict(bg="#151617", card="#1e2022", border="#2d3033", text="#eceae8", muted="#9b9792",
             accent="#35a085", accent_hover="#2b8970", accent_text="#0d1512",
             danger="#e05a5a", danger_hover="#c94a4a", soft="#272a2d", input_bg="#181a1c",
-            selection="#24483f", side="#1a1b1d")
+            selection="#24483f", side="#1a1b1d",
+            deep="#0d0f11", panel="#14171a", row="#191d21", row_hover="#1d2227",
+            border_soft="#23282d", blue="#2f6fed", blue_hover="#3b7bf5",
+            amber="#d9a13b", green="#35a085", chip_text="#8b9299")
 
 # ويندوز: Segoe UI فيه عربي. الباقي احتياطي لو الخط مش موجود.
 FONT_FAMILIES = ["Segoe UI", "Noto Sans Arabic UI", "Noto Naskh Arabic UI", "Tahoma", "Arial"]
@@ -78,7 +84,7 @@ QProgressBar { background: $soft; border: none; border-radius: 6px; height: 12px
                text-align: center; font-size: 1px; color: transparent; }
 QProgressBar::chunk { background: $accent; border-radius: 6px; }
 QPlainTextEdit { background: $input_bg; border: 1px solid $border; border-radius: 10px;
-                 padding: 8px; font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 12px; }
+                 padding: 8px; font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 13px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: $border; border-radius: 4px; min-height: 30px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
@@ -86,8 +92,108 @@ QToolTip { background: $card; color: $text; border: 1px solid $border; }
 """)
 
 
+_DARK = [True]
+
+
+
+_QSS_WORKSPACE = Template("""
+QMainWindow, QWidget#Root { background: $deep; }
+QWidget#Header { background: $deep; border-bottom: 1px solid $border_soft; }
+QPushButton#HeaderChip { background: $panel; border: 1px solid $border_soft; border-radius: 8px;
+                         padding: 4px 10px; font-size: 13px; color: $text; text-align: center; }
+QPushButton#HeaderChip:hover { background: $row_hover; }
+QPushButton#HeaderChip[mode="true"] { color: $green; }
+QWidget#QueuePanel, QWidget#LinesPanel, QWidget#MediaPanel { background: $panel;
+    border: 1px solid $border_soft; border-radius: 12px; }
+QLabel#PanelTitle { font-size: 15px; font-weight: 700; }
+QLabel#PanelCount { color: $chip_text; font-size: 13px; }
+QLabel#PanelFooter { color: $chip_text; font-size: 13px; }
+QFrame#Summary { background: $row; border: 1px solid $border_soft; border-radius: 8px; }
+QLabel#SummaryLine { font-size: 13px; }
+QLabel#SummaryMode { color: $green; font-size: 13px; }
+QScrollArea#QueueScroll, QWidget#QueueHolder { background: transparent; border: none; }
+QFrame#QueueRow { background: $row; border: 1px solid transparent; border-radius: 10px; }
+QFrame#QueueRow:hover { background: $row_hover; }
+QFrame#QueueRow[state="failed"] { background: #1c1315; border-color: #3a1a1a; }
+QFrame#QueueRow[selected="true"] { border-color: $blue; }
+QLabel#QueueName { font-size: 13px; font-weight: 600; }
+QLabel#QueueMeta { color: $chip_text; font-size: 13px; }
+QLabel#QueueReason { color: #f08a83; font-size: 13px; }
+QPushButton#Mini { background: transparent; border: 1px solid $border_soft; border-radius: 7px;
+                   padding: 3px 9px; font-size: 13px; color: $text; }
+QPushButton#Mini:hover { background: $row_hover; }
+QPushButton#Mini:disabled { color: $chip_text; border-color: $border_soft; }
+QProgressBar#RowProgress { background: #0f1418; border: none; border-radius: 2px;
+                           height: 4px; font-size: 1px; color: transparent; }
+QProgressBar#RowProgress::chunk { background: $blue; border-radius: 2px; }
+QListView#LinesView { background: transparent; border: none; outline: 0; }
+QPushButton#FilterChip { background: transparent; border: 1px solid $border_soft; border-radius: 8px;
+                         padding: 4px 10px; font-size: 13px; color: $chip_text; }
+QPushButton#FilterChip:hover { background: $row_hover; }
+QPushButton#FilterChip:checked { background: $row_hover; color: $text; border-color: #3d464f; }
+QFrame#UndoStrip { background: $row; border: 1px solid $border_soft; border-radius: 8px; }
+QLabel#UndoText { color: $chip_text; font-size: 13px; }
+QLineEdit#InlineEdit { background: #0f1418; border: 1px solid $blue; border-radius: 6px;
+                       padding: 2px 8px; font-size: 14px; }
+QPushButton#PrimaryBlue { background: $blue; color: #ffffff; border: none; border-radius: 10px;
+                          padding: 9px 20px; font-size: 14px; font-weight: 600; }
+QPushButton#PrimaryBlue:hover { background: $blue_hover; }
+QPushButton#PrimaryBlue:disabled { background: $row; color: $chip_text; }
+QFrame#Player { background: #0a0c0e; border: 1px solid $border_soft; border-radius: 10px; }
+QLabel#PlayerBadge { background: #1a2027; color: #9fb3c8; border-radius: 6px;
+                     padding: 2px 8px; font-size: 13px; }
+QLabel#PlayerTime { font-size: 13px; color: $text; }
+QPushButton#PlayButton { background: #1a2027; border: none; border-radius: 15px; color: $text;
+                         font-size: 14px; }
+QPushButton#PlayButton:hover { background: #232b34; }
+QCheckBox#ExportCheck { font-size: 13px; spacing: 6px; }
+QCheckBox#ExportCheck::indicator { width: 14px; height: 14px; border-radius: 4px;
+                                   border: 1px solid #3d464f; background: #0f1418; }
+QCheckBox#ExportCheck::indicator:checked { background: $blue; border-color: $blue; }
+QLabel#ExportCount { color: $amber; font-size: 13px; }
+QLabel#ExportPath { color: $chip_text; font-size: 13px; }
+QFrame#StatusStrip { background: #1a1508; border: 1px solid #3a2e12; border-radius: 8px; }
+QLabel#StatusText { color: $amber; font-size: 13px; }
+QFrame#DetailCard { background: $row; border: 1px solid $border_soft; border-radius: 10px; }
+QLabel#DetailTitle { font-size: 14px; font-weight: 600; }
+QLabel#DetailMeta { color: $chip_text; font-size: 13px; }
+QLineEdit#TimeField { background: #0f1418; border: 1px solid $border_soft; border-radius: 6px;
+                      padding: 3px 8px; font-size: 13px; }
+QWidget#StageList, QWidget#PipelineStrip { background: transparent; }
+QLabel#StageTitle { color: $chip_text; font-size: 13px; font-weight: 600; }
+QLabel#StageLine { font-size: 13px; }
+QLabel#OutputName { color: $chip_text; font-size: 13px; }
+QFrame#TimeBox { background: #0f1418; border: 1px solid $border_soft; border-radius: 7px; }
+QLabel#TimeCaption { color: $chip_text; font-size: 13px; }
+QLineEdit#TimeField { background: transparent; border: none; padding: 0px 2px; }
+QFrame#Preflight { background: $panel; border: 1px solid $border; border-radius: 14px; }
+QTableWidget#PreflightTable { background: transparent; border: none; gridline-color: transparent;
+                              font-size: 13px; }
+QTableWidget#PreflightTable::item { padding: 3px 8px; border-bottom: 1px solid $border_soft; }
+QHeaderView::section { background: transparent; color: $chip_text; border: none;
+                       font-size: 13px; padding: 3px 8px; }
+QPushButton#ModeChip { background: transparent; border: 1px solid $border_soft; border-radius: 8px;
+                       padding: 5px 12px; font-size: 13px; color: $chip_text; }
+QPushButton#ModeChip:checked { background: #16302a; color: #4ade9b; border-color: #1e6b4c; }
+QLabel#Hint { color: $chip_text; font-size: 13px; }
+QComboBox#Small { font-size: 13px; padding: 1px 6px; min-height: 0px; border-radius: 6px; }
+QComboBox#Small::drop-down { width: 18px; }
+QComboBox#Small::down-arrow { width: 9px; height: 9px; }
+QLineEdit#Field { font-size: 13px; padding: 2px 8px; min-height: 0px; }
+QFrame#BurnCard { background: $row; border: 1px solid $border_soft; border-radius: 10px; }
+QLabel#BurnLabel { color: $chip_text; font-size: 13px; }
+QPushButton#Toggle { background: transparent; border: 1px solid $border_soft; border-radius: 7px;
+                     padding: 3px 8px; font-size: 13px; color: $chip_text; }
+QPushButton#Toggle:checked { background: #16302a; color: #4ade9b; border-color: #1e6b4c; }
+""")
+
 def palette(dark):
     return DARK if dark else LIGHT
+
+
+def current_dark():
+    """آخر ثيم اتطبّق. الرسم اليدوي (المدف والموجة) بيقرا منه بدل ما يخمّن."""
+    return bool(_DARK[0])
 
 
 def _chevron(dark):
@@ -164,7 +270,7 @@ def scale_css(text, font_scale=100):
 def stylesheet(dark, font_scale=100):
     values = dict(palette(dark))
     values["arrow"] = _chevron(dark)
-    text = _QSS.substitute(values)
+    text = _QSS.substitute(values) + _QSS_WORKSPACE.substitute(values)
     if not values["arrow"]:
         # مفيش ملف سهم: نشيل الخاصية بدل ما نبعت url("") والستايل يبقى غلط
         text = text.replace('image: url("");', "")
@@ -182,6 +288,7 @@ def font_point_size(font_scale=100):
 
 
 def apply(app, dark, font_scale=100):
+    _DARK[0] = bool(dark)
     app.setStyle("Fusion")
     font = QtGui.QFont()
     font.setFamilies(FONT_FAMILIES)

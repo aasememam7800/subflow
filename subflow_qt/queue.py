@@ -1,0 +1,451 @@
+# -*- coding: utf-8 -*-
+"""الطابور: العمود اللي على اليمين في العربي.
+
+كل ملف بيبان بحالته الحقيقية: فشل، بيتنسخ، محتاج مراجعة، خلص، مستني.
+الملف الفاشل بيبقى أطول شوية وبيشيل "السجل" و"إعادة" جنبه، والماشي بيشيل
+شريط تقدّم ووقت فاضل.
+"""
+import os
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from . import bidi, theme
+from .pipeline_view import StageList
+from .state import (DONE, FAILED, REVIEW, RUNNING, WAITING, MODE_TRANSCRIBE,
+                    MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE)
+from .strings import tr
+from .widgets import button, label
+
+MODE_TEXT = {MODE_TRANSCRIBE: "mode_transcribe_short",
+             MODE_TRANSCRIBE_TRANSLATE: "mode_transcribe_translate_short",
+             MODE_TRANSLATE: "mode_translate_short"}
+
+ROW_HEIGHT = 54
+FAILED_HEIGHT = 66
+
+STATE_COLORS = {
+    FAILED: ("#e0574f", "#3a1a1a", "#f08a83"),
+    REVIEW: ("#d9a13b", "#3a2e12", "#e8bb63"),
+    RUNNING: ("#4c8ef7", "#16304d", "#7fb0ff"),
+    DONE: ("#35a085", "#123a2b", "#4ade9b"),
+    WAITING: ("#6b7178", "#20252a", "#9aa1a8"),
+}
+
+
+def _chip(text, state):
+    border, background, foreground = STATE_COLORS.get(state, STATE_COLORS[WAITING])
+    widget = QtWidgets.QLabel(text)
+    widget.setObjectName("Chip")
+    widget.setAlignment(QtCore.Qt.AlignCenter)
+    widget.setStyleSheet(
+        "QLabel#Chip { background: %s; color: %s; border: 1px solid %s; border-radius: 7px;"
+        " padding: 2px 8px; font-size: 13px; font-weight: 600; }" % (background, foreground, border))
+    widget.setFixedHeight(24)
+    return widget
+
+
+def size_text(size_bytes):
+    """حجم مقروء: MB تحت الجيجا، وGB فوقها. رقم مع وحدته في مقطع معزول."""
+    try:
+        size_bytes = int(size_bytes)
+    except (TypeError, ValueError):
+        return ""
+    if size_bytes <= 0:
+        return ""
+    if size_bytes >= 1024 ** 3:
+        return bidi.number("%.1f" % (size_bytes / float(1024 ** 3)), "GB")
+    return bidi.number("%d" % max(1, int(round(size_bytes / float(1024 ** 2)))), "MB")
+
+
+class QueueRow(QtWidgets.QFrame):
+    """صف واحد في الطابور. الارتفاع بيتحدد من الحالة زي التصميم."""
+
+    clicked = QtCore.Signal(int)
+    logRequested = QtCore.Signal(int)
+    retryRequested = QtCore.Signal(int)
+    expandedChanged = QtCore.Signal(int, bool)
+    openRequested = QtCore.Signal(str)
+
+    def __init__(self, index, entry, selected=False, expanded=False, parent=None):
+        super().__init__(parent)
+        self.index = index
+        self.entry = entry
+        self.setObjectName("QueueRow")
+        self.setProperty("state", entry.state)
+        self.setProperty("selected", "true" if selected else "false")
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.failed = entry.state == FAILED
+        self.expanded = bool(expanded) and len(entry.pipeline) > 0
+        self._build()
+        self._texts()
+        self._apply_height()
+
+    # ---------- بناء ----------
+    def _build(self):
+        column = QtWidgets.QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        outer = QtWidgets.QHBoxLayout()
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.bar = QtWidgets.QFrame()
+        self.bar.setObjectName("QueueBar")
+        self.bar.setFixedWidth(3)
+        outer.addWidget(self.bar)          # أول عنصر: على اليمين في العربي
+
+        body = QtWidgets.QHBoxLayout()
+        body.setContentsMargins(8, 4, 8, 4)
+        body.setSpacing(6)
+
+        text = QtWidgets.QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(1)
+        self.name = label("", "QueueName")
+        self.name.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.name.setFixedHeight(17)
+        self.meta = label("", "QueueMeta")
+        self.meta.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.meta.setFixedHeight(17)
+        self.reason = label("", "QueueReason")
+        self.reason.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.reason.setTextFormat(QtCore.Qt.RichText)
+        self.reason.linkActivated.connect(lambda _link: self.logRequested.emit(self.index))
+        self.reason.setFixedHeight(17)
+        self.reason.hide()
+        self.progress = QtWidgets.QProgressBar()
+        self.progress.setObjectName("RowProgress")
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(3)
+        self.progress.hide()
+        text.addWidget(self.name)
+        text.addWidget(self.meta)
+        text.addWidget(self.reason)
+        text.addWidget(self.progress)
+        text.addStretch(1)
+
+        side = QtWidgets.QVBoxLayout()
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(2)
+        self.chip = _chip("", self.entry.state)
+        self.retry = button("", "Mini")
+        self.retry.setFixedHeight(20)
+        self.retry.clicked.connect(lambda: self.retryRequested.emit(self.index))
+        self.retry.hide()
+        self.expand_btn = QtWidgets.QPushButton("\u25be")
+        self.expand_btn.setObjectName("Mini")
+        self.expand_btn.setFixedSize(22, 20)
+        self.expand_btn.setToolTip(tr("stages_word"))
+        self.expand_btn.clicked.connect(self.toggle_expanded)
+        self.expand_btn.setVisible(len(self.entry.pipeline) > 0)
+        side.addWidget(self.chip, 0, QtCore.Qt.AlignTop)
+        side.addWidget(self.retry, 0, QtCore.Qt.AlignTop)
+        side.addWidget(self.expand_btn, 0, QtCore.Qt.AlignTop)
+        side.addStretch(1)
+
+        body.addLayout(text, 1)
+        body.addLayout(side, 0)
+        outer.addLayout(body, 1)
+        column.addLayout(outer)
+        # المراحل والمخارج بتفتح جوه الصف نفسه، مش تاب ولا نافذة تانية
+        self.stage_list = StageList(self)
+        self.stage_list.openRequested.connect(self.openRequested.emit)
+        self.stage_holder = QtWidgets.QWidget()
+        holder_layout = QtWidgets.QHBoxLayout(self.stage_holder)
+        holder_layout.setContentsMargins(11, 0, 8, 4)
+        holder_layout.setSpacing(0)
+        holder_layout.addWidget(self.stage_list)
+        self.stage_holder.setVisible(self.expanded)
+        column.addWidget(self.stage_holder)
+
+    # ---------- نصوص ----------
+    def _texts(self):
+        entry = self.entry
+        self.chip.setText(self._chip_text())
+        self.name.setText(bidi.filename(entry.name))
+        self.name.setToolTip(entry.path)
+        self.meta.setText(self._meta_text())
+        self.meta.setTextFormat(QtCore.Qt.RichText)
+        self.meta.setToolTip("")
+        failed = entry.state == FAILED
+        if failed:
+            # الملف الفاشل: السبب والسجل مكان الحجم والمدة — مش فوقهم
+            reason = entry.error or tr("log_hint")
+            self.reason.setText("%s — <a href='log' style='color:#f08a83;'>%s</a>"
+                                % (_escape(reason), tr("log_word")))
+            self.reason.show()
+            self.meta.hide()
+            self.retry.setText(tr("retry"))
+            self.retry.show()
+        else:
+            self.reason.hide()
+            self.retry.hide()
+            self.meta.show()
+        running = entry.state == RUNNING
+        self.progress.setVisible(running)
+        if running:
+            self.progress.setValue(max(0, min(100, int(entry.progress))))
+        self.bar.setStyleSheet("background: %s; border-radius: 2px;"
+                               % STATE_COLORS.get(entry.state, STATE_COLORS[WAITING])[0])
+
+    def _chip_text(self):
+        entry = self.entry
+        if entry.state == REVIEW:
+            return tr("chip_lines") % int(entry.low or entry.rows or 0)
+        return tr(entry.state_key())
+
+    def _meta_text(self):
+        entry = self.entry
+        bits = []
+        if entry.state == RUNNING:
+            if entry.eta:
+                bits.append(tr("eta_left") % bidi.duration(entry.eta))
+            if entry.duration:
+                bits.append(bidi.duration(entry.duration))
+            bits.append(entry.language or tr("lang_auto"))
+        else:
+            if entry.language:
+                bits.append(tr_lang(entry.language))
+            size = size_text(entry.size)
+            if size:
+                bits.append(size)
+            if entry.duration:
+                bits.append(bidi.duration(entry.duration))
+        return "  ·  ".join(bits)
+
+    # ---------- أحداث ----------
+    def mouseReleaseEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton:
+            self.clicked.emit(self.index)
+        super().mouseReleaseEvent(event)
+
+    def enterEvent(self, event):
+        self.setProperty("hover", "true")
+        self._repolish()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.setProperty("hover", "false")
+        self._repolish()
+        super().leaveEvent(event)
+
+    def toggle_expanded(self, _checked=False):
+        if len(self.entry.pipeline) == 0:
+            return
+        self.expanded = not self.expanded
+        self.stage_holder.setVisible(self.expanded)
+        self.stage_list.setVisible(self.expanded)
+        self.expand_btn.setText("\u25b4" if self.expanded else "\u25be")
+        self._apply_height()
+        self.expandedChanged.emit(self.index, self.expanded)
+
+    def set_expanded(self, expanded):
+        expanded = bool(expanded) and len(self.entry.pipeline) > 0
+        if expanded != self.expanded:
+            self.toggle_expanded()
+
+    def refresh_stages(self, entry):
+        self.entry = entry
+        self.stage_list.refresh(entry)
+        if len(entry.pipeline) == 0 and self.expanded:
+            self.expanded = False
+            self.stage_holder.setVisible(False)
+        self.expand_btn.setVisible(len(entry.pipeline) > 0)
+        self._apply_height()
+
+    def _apply_height(self):
+        base = FAILED_HEIGHT if self.failed else ROW_HEIGHT
+        extra = max(24, self.stage_list.sizeHint().height()) if self.expanded else 0
+        self.setFixedHeight(base + extra)
+
+    def _repolish(self):
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
+def tr_lang(code):
+    """اسم اللغة بالعربي من جدول الترجمة اللي المحرك بيمشي عليه."""
+    from .strings import language_name
+    return language_name(code)
+
+
+def _escape(text):
+    return (str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))[:120]
+
+
+class QueuePanel(QtWidgets.QWidget):
+    """العمود كله: العنوان، ملخص الدفعة، والملفات."""
+
+    addRequested = QtCore.Signal()
+    fileSelected = QtCore.Signal(int)
+    openFileRequested = QtCore.Signal(str)
+    logRequested = QtCore.Signal(int)
+    retryRequested = QtCore.Signal(int)
+
+    def __init__(self, batch, parent=None):
+        super().__init__(parent)
+        self.batch = batch
+        self.setObjectName("QueuePanel")
+        self.rows = []
+        self._selected = 0
+        self._expanded = 0
+
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(8)
+
+        head = QtWidgets.QHBoxLayout()
+        head.setSpacing(8)
+        self.title = label("", "PanelTitle")
+        self.count = label("", "PanelCount")
+        self.add_btn = button("", "Mini")
+        self.add_btn.clicked.connect(self.addRequested.emit)
+        head.addWidget(self.title)
+        head.addWidget(self.count)
+        head.addStretch(1)
+        head.addWidget(self.add_btn)
+        root.addLayout(head)
+
+        self.summary = QtWidgets.QFrame()
+        self.summary.setObjectName("Summary")
+        summary_layout = QtWidgets.QVBoxLayout(self.summary)
+        summary_layout.setContentsMargins(10, 6, 10, 6)
+        summary_layout.setSpacing(2)
+        self.summary_line = label("", "SummaryLine")
+        self.summary_line.setAlignment(QtCore.Qt.AlignCenter)
+        self.summary_mode = label("", "SummaryMode")
+        self.summary_mode.setAlignment(QtCore.Qt.AlignCenter)
+        summary_layout.addWidget(self.summary_line)
+        summary_layout.addWidget(self.summary_mode)
+        root.addWidget(self.summary)
+
+        self.area = QtWidgets.QScrollArea()
+        self.area.setObjectName("QueueScroll")
+        self.area.setWidgetResizable(True)
+        self.area.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.holder = QtWidgets.QWidget()
+        self.holder.setObjectName("QueueHolder")
+        self.rows_layout = QtWidgets.QVBoxLayout(self.holder)
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setSpacing(6)
+        self.rows_layout.addStretch(1)
+        self.area.setWidget(self.holder)
+        root.addWidget(self.area, 1)
+
+        self.empty = label("", "Muted")
+        self.empty.setAlignment(QtCore.Qt.AlignCenter)
+        self.empty.setWordWrap(True)
+        root.addWidget(self.empty)
+
+        self.footer = label("", "PanelFooter")
+        self.footer.setAlignment(QtCore.Qt.AlignCenter)
+        root.addWidget(self.footer)
+
+        self.batch.changed.connect(self.rebuild)
+        self.batch.fileChanged.connect(self._refresh_one)
+        self.retranslate()
+        self.rebuild()
+
+    # ---------- نصوص ----------
+    def retranslate(self):
+        self.title.setText(tr("queue_title"))
+        self.add_btn.setText("+ " + tr("add_files"))
+        self.empty.setText(tr("queue_empty"))
+        self.rebuild()
+
+    # ---------- بناء ----------
+    def rebuild(self):
+        for row in self.rows:
+            row.setParent(None)
+            row.deleteLater()
+        self.rows = []
+        files = self.batch.files
+        self.empty.setVisible(not files)
+        self.area.setVisible(bool(files))
+        for index, entry in enumerate(files):
+            row = QueueRow(index, entry, selected=(index == self._selected),
+                           expanded=(index == self._expanded), parent=self.holder)
+            self._wire(row)
+            self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
+            self.rows.append(row)
+        self.refresh_summary()
+
+    def _refresh_one(self, index):
+        if 0 <= index < len(self.rows):
+            old = self.rows[index]
+            entry = self.batch.files[index] if index < len(self.batch.files) else None
+            if entry is None:
+                self.rebuild()
+                return
+            row = QueueRow(index, entry, selected=(index == self._selected),
+                           expanded=(index == self._expanded), parent=self.holder)
+            self._wire(row)
+            self.rows_layout.insertWidget(index, row)
+            self.rows[index] = row
+            old.setParent(None)
+            old.deleteLater()
+            self.refresh_summary()
+
+    def _wire(self, row):
+        row.clicked.connect(self._on_clicked)
+        row.logRequested.connect(self.logRequested.emit)
+        row.retryRequested.connect(self.retryRequested.emit)
+        row.expandedChanged.connect(self._on_expanded)
+        row.openRequested.connect(self._on_open)
+
+    def _on_open(self, path):
+        self.openFileRequested.emit(path)
+
+    def _on_expanded(self, index, expanded):
+        self._expanded = index if expanded else -1
+        for position, row in enumerate(self.rows):
+            if position != index and row.expanded:
+                row.set_expanded(False)
+
+    def refresh_stages(self, entry):
+        """المراحل بتتحدّث في مكانها من غير إعادة بناء الطابور كله."""
+        try:
+            index = self.batch.files.index(entry)
+        except ValueError:
+            return
+        if 0 <= index < len(self.rows):
+            self.rows[index].refresh_stages(entry)
+
+    def select(self, index):
+        self._selected = int(index or 0)
+        for position, row in enumerate(self.rows):
+            row.setProperty("selected", "true" if position == self._selected else "false")
+            row._repolish()
+
+    def _on_clicked(self, index):
+        self.select(index)
+        self.fileSelected.emit(index)
+
+    def refresh_summary(self):
+        files = self.batch.files
+        self.count.setText(bidi.count("%d" % len(files), tr("files_word")) if files else "")
+        if not files:
+            self.summary_line.setText("")
+            self.summary_mode.setText("")
+            return
+        parts = [bidi.duration(self.batch.total_duration()),
+                 tr("eta_left") % bidi.duration(self.batch.remaining()),
+                 bidi.count("%d" % self.batch.finished_count(),
+                            tr("of_word") + " " + bidi.isolate(str(len(files))))]
+        self.summary_line.setText("  |  ".join(parts))
+        self.summary_mode.setText(tr(MODE_TEXT.get(self.batch.mode, "mode_transcribe_short")))
+        self.footer.setText(tr("engine_footer") % (self._engine_label(), self._engine_place())
+                            + "\n" + tr("no_internet"))
+
+    def _engine_label(self):
+        preset = self.batch.preset
+        try:
+            name = preset.engine_name or "argos"
+            return str(name).capitalize() if name != "argos" else "Argos"
+        except Exception:
+            return "Argos"
+
+    def _engine_place(self):
+        return tr("on_device")

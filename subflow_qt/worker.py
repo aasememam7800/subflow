@@ -66,6 +66,8 @@ class TranscribeWorker(QtCore.QObject):
     file_started = QtCore.Signal(int, int, str)
     file_done = QtCore.Signal(str, str, str, int, object)   # فيديو، srt، txt، عدد السطور، تفاصيل
     file_failed = QtCore.Signal(str, str)
+    # رسالة المحرك الخام + نصها المترجم: منها بتتحرك مراحل الملف
+    message = QtCore.Signal(str, object, str)
     all_done = QtCore.Signal(bool, int, int)           # اتلغى؟، عدد الفاشل، عدد الناجح
 
     def __init__(self, engine, queue, settings):
@@ -73,6 +75,9 @@ class TranscribeWorker(QtCore.QObject):
         self.engine = engine
         self.queue = list(queue)
         self.settings = dict(settings)
+        # إعدادات لكل ملف على حدة (لغة الملف من «قبل البدء») — من غير ما نلمس
+        # منطق التفريغ نفسه: بنبعت قاموس إعدادات مكمّل لـprocess_one.
+        self.per_file = {}
         self.job = engine.new_job()
 
     def cancel(self):
@@ -90,10 +95,18 @@ class TranscribeWorker(QtCore.QObject):
                     break
                 name = os.path.basename(video)
                 self.file_started.emit(index, total, name)
+                settings = dict(self.settings)
+                override = (self.per_file or {}).get(video)
+                if override:
+                    settings.update(override)
+                def on_status(value, _video=video):
+                    rendered = _text(value)
+                    self.message.emit(_video, value, rendered)
+                    self.status.emit(rendered)
+
                 try:
                     srt, txt, extras, rows = engine.process_one(
-                        video, self.settings, self.job,
-                        lambda text: self.status.emit(_text(text)),
+                        video, settings, self.job, on_status,
                         lambda percent, eta, note, busy=False: self.progress.emit(
                             int(percent or 0), eta, _text(note), bool(busy)))
                 except engine.Cancelled:
@@ -112,12 +125,11 @@ class TranscribeWorker(QtCore.QObject):
                     successes += 1
                     engine.log("Done: %s and %s" % (srt, txt))
                     info = {"extras": list(extras or []), "auto": None}
-                    if self.settings.get("auto_flow"):
+                    if settings.get("auto_flow"):
                         # نفس ترتيب تاب التفريغ في Tk: ترتيب السطور، وبعدين ترجمة، وبعدين حرق
                         try:
                             info["auto"] = engine.auto_after(
-                                video, srt, self.settings,
-                                lambda text: self.status.emit(_text(text)), self.job)
+                                video, srt, settings, on_status, self.job)
                         except engine.Cancelled:
                             cancelled = True
                             engine.log("Cancelled: " + video)
