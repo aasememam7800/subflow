@@ -38,7 +38,7 @@ class _Job:
     __slots__ = ("kind", "target_seq", "flush", "done", "result", "error")
 
     def __init__(self, kind, target_seq=0, flush=True):
-        self.kind = kind                # save | view | close
+        self.kind = kind                # save | view | snapshot | identity | close
         self.target_seq = target_seq
         self.flush = flush
         self.done = threading.Event()
@@ -153,6 +153,31 @@ class SerialProjectWriter:
             raise job.error
         return job.result
 
+    def snapshot(self, timeout=None):
+        """لقطة كاملة تشمل المجمّع حتى الآن، دون حفظ الأصل أو مسح dirty."""
+        with self._lock:
+            self._ensure_open_locked()
+            target = self._seq
+        job = _Job("snapshot", target_seq=target)
+        self._queue.put(job)
+        if not job.done.wait(timeout):
+            raise ProjectWriterError("snapshot لم يكتمل في الوقت المحدد")
+        if job.error is not None:
+            raise job.error
+        return job.result
+
+    def identity(self, timeout=None):
+        """(project_id, revision) من خيط الملكية نفسه."""
+        with self._lock:
+            self._ensure_open_locked()
+        job = _Job("identity")
+        self._queue.put(job)
+        if not job.done.wait(timeout):
+            raise ProjectWriterError("identity لم يكتمل في الوقت المحدد")
+        if job.error is not None:
+            raise job.error
+        return job.result
+
     def view(self, timeout=None):
         """لقطة تشمل التعديلات المجمّعة غير المحفوظة، دون حفظها."""
         with self._lock:
@@ -231,6 +256,10 @@ class SerialProjectWriter:
                     job.result = self._save(controller, job.target_seq)
                 elif job.kind == "view":
                     job.result = self._view(controller, job.target_seq)
+                elif job.kind == "snapshot":
+                    job.result = self._snapshot(controller, job.target_seq)
+                elif job.kind == "identity":
+                    job.result = (controller.project_id, controller.revision)
                 elif job.kind == "close":
                     if job.flush:
                         self._save(controller, job.target_seq)
@@ -307,6 +336,14 @@ class SerialProjectWriter:
         finally:
             # العرض لا يحفظ: الدفعة تعود مجمّعة وdirty كما هو.
             self._restore_batch(replace, rows)
+
+    def _snapshot(self, controller, target_seq):
+        replace, rows = self._take_batch(target_seq)
+        try:
+            self._apply(controller, replace, rows)
+            return controller.snapshot(generation=target_seq)
+        finally:
+            self._restore_batch(replace, rows)  # اللقطة لا تحفظ الأصل
 
     def _flush_with_retry(self, controller):
         attempt = 0

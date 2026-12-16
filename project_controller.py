@@ -162,6 +162,22 @@ class ProjectController:
     def saved_generation(self):
         return self._saved_generation
 
+    @property
+    def project_id(self):
+        return self._project.project_id or getattr(self._store, "project_id", "")
+
+    @property
+    def revision(self):
+        return getattr(self._store, "revision", self._project.revision)
+
+    def snapshot(self, generation=None):
+        """لقطة كاملة من حالة الذاكرة إلى .autosave دون حفظ الأصل و
+        دون مسح dirty؛ الاسترداد قرار صريح لاحق لا استبدال صامت."""
+        self._ensure_open()
+        return self._store.snapshot_project(
+            self._project,
+            self._generation if generation is None else generation)
+
     def view(self):
         """لقطة جديدة كل مرة؛ تعديلها لا يلوث حالة Controller."""
         self._ensure_open()
@@ -185,7 +201,11 @@ class ProjectController:
     def replace_project(self, view):
         """تعديل بنيوي كامل (فتح/استيراد/إعدادات): الحفظ التالي كامل."""
         self._ensure_open()
+        project_id, revision = self.project_id, self.revision
         self._project = view_to_project(view)
+        # الهوية والمراجعة ملك ملف المشروع، لا يغيّرهما View وارد.
+        self._project.project_id = project_id
+        self._project.revision = revision
         self._dirty_segments = {s.idx for s in self._project.segments}
         self._structural_dirty = True
         self._generation += 1
@@ -203,6 +223,8 @@ class ProjectController:
             changed = [s for s in self._project.segments
                        if s.idx in self._dirty_segments]
             self._store.save_dirty_segments(changed)
+        self._project.project_id = getattr(self._store, "project_id", self._project.project_id)
+        self._project.revision = getattr(self._store, "revision", self._project.revision)
         self._dirty_segments.clear()
         self._structural_dirty = False
         self._saved_generation = self._generation
