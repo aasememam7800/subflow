@@ -362,6 +362,21 @@ def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
     return True, ""
 
 
+# البوابة: السطر اللي رجع نص المصدر مش ترجمة، والمحرك ما ينفعش يعدّي بيه.
+# التعريف نفسه في translation_qa.untranslated_reason عشان الفحص واحد في
+# المكانين: السلسلة بتحجب بيه، والمراجعة بتعدّه في أرقامها.
+def untranslated_indices(rows, translated, src, dst):
+    """فهارس السطور اللي خرجت غير مترجمة (نسخة المصدر أو أقصر منه أو فاضية)."""
+    if translation_qa is None:
+        return []
+    found = []
+    for position, (row, text) in enumerate(zip(rows, translated)):
+        reason = translation_qa.untranslated_reason(row[2], text, src, dst)
+        if reason in translation_qa.UNTRANSLATED_CODES:
+            found.append(position)
+    return found
+
+
 # ---------- قاموس الأسماء ----------
 
 # رموز غير لغوية: المترجم مش بيعرف يترجمها، وبترجع زي ما هي في أغلب المحركات.
@@ -487,19 +502,25 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
         return result, engine, []
 
     failures = []
+    result = None
+    used = ""
+    pending = list(range(len(rows)))
     for candidate in _chain_for(instruction):
         if candidate not in ENGINES:
             continue
+        if not pending:
+            break
         if cancel is not None and cancel.is_set():
             raise RuntimeError(t("Translation cancelled"))
         if not engine_ready(candidate, models_dir, src, dst):
             failures.append((candidate, t("not available")))
             continue
+        todo = [list(rows[index]) for index in pending]
         try:
-            result = translate_rows(models_dir, src, dst, rows, engine=candidate,
-                                    progress=progress, cancel=cancel, log=log,
-                                    instruction=instruction, glossary=glossary,
-                                    qa_out=qa_out)
+            part = translate_rows(models_dir, src, dst, todo, engine=candidate,
+                                  progress=progress, cancel=cancel, log=log,
+                                  instruction=instruction, glossary=glossary,
+                                  qa_out=qa_out)
         except Exception as error:
             if cancel is not None and cancel.is_set():
                 raise
@@ -507,16 +528,50 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
             if log:
                 log("Translation engine %s failed: %s" % (candidate, error))
             continue
-        ok, reason = validate_output(rows, [row[2] for row in result], src, dst)
+        ok, reason = validate_output(todo, [row[2] for row in part], src, dst)
         if not ok:
             failures.append((candidate, reason))
             if log:
                 log("Translation engine %s answered but the result is unusable: %s" % (candidate, reason))
             continue
-        if failures and log:
-            log("Translated with %s after: %s" %
-                (candidate, ", ".join("%s (%s)" % pair for pair in failures)))
-        return result, candidate, failures
+        if result is None:
+            result = [list(row) for row in rows]
+        for position, index in enumerate(pending):
+            result[index] = list(part[position])
+        used = candidate
+        still = untranslated_indices(todo, [row[2] for row in part], src, dst)
+        if not still:
+            pending = []
+            continue
+        # السطر اللي رجع نص المصدر مش ترجمة: بنعيده على المحرك اللي بعده،
+        # وما بنعدّهوش ناجح لمجرد إنه رجع نص.
+        pending = [pending[position] for position in still]
+        failures.append((candidate, "%d line(s) came back untranslated" % len(pending)))
+        if log:
+            log("Translation engine %s left %d line(s) untranslated - trying the next engine"
+                % (candidate, len(pending)))
+
+    if result is None:
+        raise EngineError(t("No translation engine worked: ") +
+                          "; ".join("%s: %s" % pair for pair in failures))
+    if pending and log:
+        log("%d line(s) are still untranslated after every engine; they stay "
+            "marked for review instead of being exported as a translation"
+            % len(pending))
+    # التقرير النهائي على الملف كله: السطور المعلَّمة بتتعدّ في أرقام المراجعة
+    if translation_qa is not None:
+        try:
+            report = translation_qa.check_rows(rows, result, src=src, dst=dst,
+                                               glossary=glossary)
+            if qa_out is not None:
+                qa_out.update(report)
+        except Exception:
+            if log:
+                log("Translation QA failed; result kept as-is.")
+    if failures and log:
+        log("Translated with %s after: %s" %
+            (used, ", ".join("%s (%s)" % pair for pair in failures)))
+    return result, used, failures
 
     raise EngineError(t("No translation engine worked: ") +
                       "; ".join("%s: %s" % pair for pair in failures))

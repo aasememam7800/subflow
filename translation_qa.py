@@ -9,6 +9,7 @@
 واجهة. المدخل صفوف (start, end, text) زي باقي المشروع.
 """
 
+import difflib
 import re
 import unicodedata
 from collections import Counter
@@ -125,6 +126,76 @@ def _repetition(text):
     return False
 
 
+# كودات البوابة: السطر رجع غير مترجم. كلها severity="error" لأن المحرك
+# اللي بيرجّع نص المصدر زي ما هو مش بيعمل شغله، والسطر ده ما ينفعش يتصدّر
+# كأنه ترجمة.
+UNTRANSLATED_CODES = ("untranslated_copy", "untranslated_near",
+                      "untranslated_contains", "too_short")
+# حد أدنى لطول المصدر قبل ما نحكم إن الهدف "قصير أوي": "Yes, sir." → "نعم"
+# تقصير مشروع، وجملة من 20 حرف رجعت 4 حروف مش ترجمة.
+SHORT_SOURCE_FLOOR = 12
+NEAR_COPY_RATIO = 0.90
+CONTAINS_MIN = 8
+
+
+def _similarity(left, right):
+    """تشابه حرفي 0..1 بين نصين مفلطحين (difflib، مكتبة قياسية)."""
+    if not left or not right:
+        return 0.0
+    return difflib.SequenceMatcher(None, left, right).ratio()
+
+
+def _fold(text):
+    return unicodedata.normalize("NFKC", str(text or "")).casefold()
+
+
+def _language_script(code):
+    """نظام الكتابة المتوقع للغة: من الجدول اللي فوق، أو latin للغات اللاتينية."""
+    code = str(code or "").lower().split("-")[0]
+    if code in _LANG_SCRIPT:
+        return _LANG_SCRIPT[code][0]
+    if code in _LATIN_LANGS:
+        return "latin"
+    return ""
+
+
+def untranslated_reason(source, target, src="", dst=""):
+    """بترجّع كود المشكلة لو الهدف مش ترجمة للمصدر، أو "" لو سليم.
+
+    القاعدة المقيسة على FLORES-200 en→ar: أرجوس بيرجّع نص إنجليزي زي ما هو
+    في جزء من السطور. الفحص هنا حتمي وبلا نموذج:
+    - اتجاهين مختلفي الكتابة: نسخة حرفية، أو تشابه حرفي > 0.90، أو النص
+      المصدر موجود جوّه الهدف.
+    - أي اتجاه: هدف فاضي، أو هدف أقصر من نص المصدر في الحروف.
+    - نفس الكتابة: التطابق مش مشكلة بطبيعته (أسماء العلم والسطور القصيرة
+      بتفضل زي ما هي)، فبنفحص الفاضي والقصر بس.
+    """
+    src_text, dst_text = _plain(source), _plain(target)
+    if not src_text:
+        return ""
+    if not dst_text:
+        return "empty"
+    folded_src, folded_dst = _fold(src_text), _fold(dst_text)
+    src_code = str(src or "").lower().split("-")[0]
+    dst_code = str(dst or "").lower().split("-")[0]
+    # اتجاهين مختلفي الكتابة: بنحكم من اللغتين نفسهم مش من النص اللي رجع.
+    # لو حكمنا من النص، سطر إنجليزي رجع زي ما هو في اتجاه en->ar يبان
+    # "نفس الكتابة" وما يتفلاجش — وده بالظبط اللي إحنا بندوّر عليه.
+    src_script, dst_script = _language_script(src_code), _language_script(dst_code)
+    cross = bool(src_code and dst_code and src_code != dst_code
+                 and src_script and dst_script and src_script != dst_script)
+    if cross and any(char.isalpha() for char in src_text):
+        if folded_src == folded_dst:
+            return "untranslated_copy"
+        if _similarity(folded_src, folded_dst) > NEAR_COPY_RATIO:
+            return "untranslated_near"
+        if len(folded_src) >= CONTAINS_MIN and folded_src in folded_dst:
+            return "untranslated_contains"
+    if len(folded_src) >= SHORT_SOURCE_FLOOR and len(folded_dst) < 0.5 * len(folded_src):
+        return "too_short"
+    return ""
+
+
 def check_line(source, target, src="", dst="", glossary=None,
                duration=None, ratio_bounds=None):
     """فحص سطر واحد. بيرجع قائمة issues، فاضية لو سليم."""
@@ -139,11 +210,9 @@ def check_line(source, target, src="", dst="", glossary=None,
     if not src_text:
         return issues
 
-    if src_code and dst_code and src_code != dst_code:
-        folded_src = unicodedata.normalize("NFKC", src_text).casefold()
-        folded_dst = unicodedata.normalize("NFKC", dst_text).casefold()
-        if folded_src == folded_dst and any(c.isalpha() for c in src_text):
-            issues.append(_issue("untranslated_copy", "error"))
+    reason = untranslated_reason(source, target, src, dst)
+    if reason and reason != "empty":
+        issues.append(_issue(reason, "error"))
 
     src_numbers, dst_numbers = _numbers(src_text), _numbers(dst_text)
     if src_numbers != dst_numbers:

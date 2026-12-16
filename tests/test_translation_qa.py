@@ -69,12 +69,13 @@ class CheckLineTest(unittest.TestCase):
                                src="ar", dst="ar")
         self.assertIn("wrong_script", codes(issues))
 
-    def test_length_ratio_warning_only(self):
+    def test_length_ratio_stays_warning_and_short_output_is_an_error(self):
         issues = qa.check_line(
             "This is a fairly long sentence with several words in it.",
             "نعم.", src="en", dst="ar")
-        self.assertIn("length_ratio", codes(issues))
-        self.assertTrue(all(i["severity"] == "warning" for i in issues))
+        by_code = {issue["code"]: issue["severity"] for issue in issues}
+        self.assertEqual(by_code["length_ratio"], "warning")
+        self.assertEqual(by_code["too_short"], "error")
 
     def test_arabic_display_warnings(self):
         long_line = " ".join(["كلمة"] * 30)
