@@ -137,6 +137,19 @@ class Autosave(unittest.TestCase):
         os.utime(self.path, (older + 10, older + 10))
         self.assertEqual(project.newer_autosave(self.path), "")
 
+    def test_an_autosave_written_in_the_same_instant_is_still_offered(self):
+        # ويندوز ممكن يسجّل نفس اللحظة للمشروع والحفظ التلقائي: اللي اتكتب
+        # آخر لازم يتعرض، وإلا شغل المستخدم بيضيع بعد انهيار
+        project.save(self.sample(1), self.path)
+        autosave = project.autosave_path(self.path)
+        project.save_autosave(self.sample(1), self.path)
+        stamp = os.path.getmtime(self.path)
+        os.utime(autosave, (stamp, stamp))          # الملفين بقوا بنفس اللحظة
+        self.assertEqual(project.newer_autosave(self.path), "")
+        project.save_autosave(self.sample(2), self.path)   # نسخة أحدث اتكتبت
+        self.assertEqual(project.newer_autosave(self.path), autosave)
+        self.assertGreater(os.path.getmtime(autosave), stamp)
+
     def test_discarding_removes_the_autosave(self):
         project.save_autosave(self.sample(), self.path)
         self.assertTrue(project.discard_autosave(self.path))

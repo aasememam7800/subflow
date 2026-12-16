@@ -202,8 +202,32 @@ def autosave_path(path):
 
 
 def save_autosave(project, path):
-    """حفظ تلقائي جنب المشروع نفسه، بنفس الكتابة الذرّية."""
-    return save(project, autosave_path(path))
+    """حفظ تلقائي جنب المشروع نفسه، بنفس الكتابة الذرّية.
+
+    بعد الكتابة بنتأكد إن وقت تعديل النسخة دي أحدث من المشروع اللي بتظلله.
+    على ويندوز ساعة الملفات ممكن تسجّل نفس اللحظة للملفين، و«أحدث من» بترجّع
+    لا، فالنسخة اللي فيها شغل المستخدم ما تتعرضش بعد انهيار. النسخة اللي
+    كتبناها دلوقتي هي الأحدث فعلاً، فبنرفع وقتها لو اتساوى بس.
+    """
+    target = autosave_path(path)
+    saved = save(project, target)
+    _mark_newer_than(saved, path)
+    return saved
+
+
+def _mark_newer_than(target, other):
+    """بيخلّي وقت تعديل target أحدث من other لما الساعة تسجّل نفس اللحظة."""
+    try:
+        if not target or not os.path.isfile(str(other or "")):
+            return
+        mine = os.path.getmtime(target)
+        theirs = os.path.getmtime(str(other))
+        if mine > theirs:
+            return
+        stamp = theirs + 1.0
+        os.utime(target, (stamp, stamp))
+    except OSError:
+        pass          # لو الوقت ما اتغيّرش، newer_autosave هيرجع لا بدل ما يقع
 
 
 def discard_autosave(path):
