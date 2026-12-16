@@ -252,10 +252,16 @@ class QueueRow(QtWidgets.QFrame):
             self.expanded = False
             self.stage_holder.setVisible(False)
         self.expand_btn.setVisible(len(entry.pipeline) > 0)
+        self.stage_list.refresh(entry)
         self._apply_height()
 
     def _apply_height(self):
         base = FAILED_HEIGHT if self.failed else ROW_HEIGHT
+        if self.expanded:
+            # العرض بيتحدد من الصف نفسه: من غير كده النص بيتحسب على عرض أوسع
+            # ويتقص من الجناب بدل ما يلفّ
+            width = max(120, self.width() - 26)
+            self.stage_list.setFixedWidth(width)
         extra = max(24, self.stage_list.sizeHint().height()) if self.expanded else 0
         self.setFixedHeight(base + extra)
 
