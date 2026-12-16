@@ -70,6 +70,38 @@ class FreeIsTheDefault(unittest.TestCase):
         self.assertEqual(translate.engine_label("deepl"), translate.ENGINE_LABEL["deepl"])
 
 
+class QualityBar(unittest.TestCase):
+    """المجاني مش معناه ضعيف: القايمة الجاهزة فيها اللي عدّى العتبة بس."""
+
+    def test_every_ready_engine_passed_the_bar(self):
+        self.assertTrue(translate.READY_ENGINES)
+        for name in translate.READY_ENGINES:
+            self.assertTrue(translate.ENGINE_SPECS[name].get("bar_passed"), name)
+
+    def test_engines_that_failed_the_bar_are_not_offered(self):
+        failed = [name for name, spec in translate.ENGINE_SPECS.items()
+                  if not spec.get("bar_passed")]
+        self.assertTrue(failed)
+        for name in failed:
+            self.assertNotIn(name, translate.ENGINES, name)
+            self.assertNotIn(name, translate.AUTO_ORDER, name)
+            self.assertNotIn(name, translate.READY_ENGINES, name)
+            self.assertTrue(translate.ENGINE_SPECS[name].get("bar_reason"), name)
+
+    def test_my_memory_is_out_for_quota(self):
+        self.assertNotIn("mymemory", translate.READY_ENGINES)
+        self.assertIn("429", translate.ENGINE_SPECS["mymemory"]["bar_reason"])
+
+    def test_the_default_is_offline_and_keyless(self):
+        spec = translate.ENGINE_SPECS[translate.DEFAULT_ENGINE]
+        self.assertIn(spec["kind"], ("offline", "local_model"))
+        self.assertFalse(spec.get("needs_key"))
+        self.assertTrue(spec.get("bar_passed"))
+
+    def test_the_default_is_first_in_the_automatic_chain(self):
+        self.assertEqual(translate.AUTO_ORDER[0], translate.DEFAULT_ENGINE)
+
+
 class RuleCatchesRegressions(unittest.TestCase):
     """لو حد ضاف محرك مدفوع للمسار الافتراضي، القاعدة لازم تقول."""
 

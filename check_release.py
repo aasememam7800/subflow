@@ -474,11 +474,18 @@ def rule_free_by_default():
         problems.append("the UI has no optional/paid marker")
     if "works with no key and no payment" not in strings:
         problems.append("the settings note does not say the paid services are optional")
+    if not tr.READY_ENGINES:
+        problems.append("the ready list is empty")
+    if tr.DEFAULT_ENGINE not in tr.READY_ENGINES:
+        problems.append("the default engine %r is not in the ready list" % tr.DEFAULT_ENGINE)
+    if list(tr.AUTO_ORDER)[:1] != [tr.DEFAULT_ENGINE]:
+        problems.append("the automatic chain does not start with the default engine")
     if problems:
         bad("16 free is the default", "; ".join(problems[:4]))
     else:
         ok("16 free is the default",
-           "%d free engines, %d optional paid" % (len(tr.FREE_ENGINES), len(tr.PAID_ENGINES)))
+           "default %s, %d ready, %d optional paid"
+           % (tr.DEFAULT_ENGINE, len(tr.READY_ENGINES), len(tr.PAID_ENGINES)))
 
 
 def rule_licences():

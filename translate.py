@@ -259,10 +259,11 @@ def translate_rows(models_dir, src, dst, rows, engine="google",
 
 # ---------- سلسلة البدائل ----------
 
-# ترتيب «تلقائي»: المحلي الأول (مش بيتأثر بالشبكة)، وبعده جوجل، وبعده MyMemory.
-# المحركات اللي ليها مفتاح (DeepL / Google Cloud) مش بتدخل السلسلة لوحدها:
-# المستخدم اختارها بنفسه، فلو فشلت بنقول السبب بدل ما نحوّل لنوع تاني من غير علمه.
-AUTO_ORDER = ("argos", "google", "mymemory")
+# ترتيب «تلقائي»: الافتراضي الأول، وبعده باقي المحركات اللي عدّت العتبة.
+# مفيش محرك مدفوع ولا محرك ساقط في السلسلة: لو كلهم فشلوا بنقول السبب بدل ما
+# نحوّل لمزوّد مش موثوق من غير علم المستخدم.
+# بيتبني تحت بعد السجل (DEFAULT_ENGINE وREADY_ENGINES)
+AUTO_ORDER = ()
 
 
 # رسايل بتوصل كنص ترجمة بحالة 200: حصة خلصت، حد طول، زوج لغات غلط.
@@ -477,7 +478,9 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
 # صريح من المستخدم في صفحة الترجمة، والاختيار ده بيتحفظ في الإعدادات.
 # للمطوّر: SUBFLOW_ALLOW_UNOFFICIAL=1 بيفعّله من غير الإعدادات.
 UNOFFICIAL_ENV = "SUBFLOW_ALLOW_UNOFFICIAL"
-DEFAULT_ENGINE = "argos"
+# الافتراضي: أعلى محرك مجاني أوفلاين بدون مفتاح عدّى العتبة (benchmark في
+# DECISIONS.md). تغييره سطر واحد هنا؛ الطبقة كلها بتقرأ من السجل.
+DEFAULT_ENGINE = "hymt"
 
 # ---------- سجل المحركات ----------
 # مصدر واحد للحقيقة: كل محرك ليه سطر هنا، وكل حاجة تانية بتتبني منه — الأسماء
@@ -537,26 +540,39 @@ RUNTIME_PIN = {
 }
 
 ENGINE_SPECS = {
+    # bar_passed: عدّى عتبة الجودة والاعتمادية (benchmark 70 سطر en->ar + استقرار).
+    # المجاني مش معناه ضعيف: اللي مش بيعدّي مش بيظهر في القايمة الجاهزة خالص.
     "argos": {"label": "Argos (offline)", "kind": "offline",
-              "batch": 16, "context": False, "glossary": False, "formality": False},
+              "batch": 16, "context": False, "glossary": False, "formality": False,
+              "bar_passed": True, "bar_reason": "", "rank": 3},
     "hymt": {"label": "Hy-MT3", "kind": "local_model",
-             "batch": 8, "context": True, "glossary": True, "formality": True},
+             "batch": 8, "context": True, "glossary": True, "formality": True,
+             "bar_passed": True, "bar_reason": "", "rank": 1},
     "index": {"label": "Index-Translate", "kind": "local_model",
-              "batch": 8, "context": True, "glossary": True, "formality": True},
+              "batch": 8, "context": True, "glossary": True, "formality": True,
+              "bar_passed": True, "bar_reason": "", "rank": 2},
     "mymemory": {"label": "MyMemory (online)", "kind": "free_online",
-                 "batch": 1, "context": False, "glossary": False, "formality": False},
+                 "batch": 1, "context": False, "glossary": False, "formality": False,
+                 "bar_passed": False,
+                 "bar_reason": "free quota answers HTTP 429 for the rest of the day "
+                               "after light use (measured 2026-12-16)"},
     "google": {"label": "Google (online)", "kind": "unofficial",
-               "batch": 40, "context": False, "glossary": False, "formality": False},
+               "batch": 40, "context": False, "glossary": False, "formality": False,
+               "bar_passed": False,
+               "bar_reason": "unofficial endpoint: breaks the provider's terms and can be "
+                             "blocked without notice, so it is not dependable"},
     # مدفوعة: بتشتغل بمفتاح المستخدم بس، ومش شرط لتشغيل البرنامج
     "deepl": {"label": "DeepL (API key)", "kind": "cloud_key", "needs_key": "deepl",
               "paid": True, "batch": 50, "context": True, "glossary": True,
-              "formality": True},
+              "formality": True, "bar_passed": True, "bar_reason": ""},
     "google_cloud": {"label": "Google Cloud (API key)", "kind": "cloud_key",
                      "needs_key": "google_cloud", "paid": True, "batch": 100,
-                     "context": True, "glossary": False, "formality": False},
+                     "context": True, "glossary": False, "formality": False,
+                     "bar_passed": True, "bar_reason": ""},
     "libretranslate": {"label": "LibreTranslate", "kind": "cloud_key",
                        "needs_key": "libretranslate_url", "batch": 20,
-                       "context": False, "glossary": False, "formality": False},
+                       "context": False, "glossary": False, "formality": False,
+                       "bar_passed": True, "bar_reason": ""},
 }
 
 # قاعدة المنتج: المجاني هو الافتراضي، والمدفوع اختيار صريح بمفتاح المستخدم.
@@ -573,15 +589,23 @@ LOCAL_MODEL_ENGINES = tuple(name for name, spec in ENGINE_SPECS.items()
                             if spec["kind"] == "local_model")
 KEY_ENGINES = tuple(name for name, spec in ENGINE_SPECS.items()
                     if spec["kind"] == "cloud_key")
-# المحركات اللي بتظهر من غير أي إعداد من المستخدم
+# المحركات اللي بتشتغل من غير أي إعداد من المستخدم
 NO_CONFIG_ENGINES = tuple(name for name, spec in ENGINE_SPECS.items()
                           if spec["kind"] in ("offline", "local_model", "free_online"))
+# القايمة الجاهزة: اللي عدّى عتبة الجودة والاعتمادية بس. اللي بيسقط بيتشال
+# خالص، مش بيظهر رمادي — عشان ما نعرضش خيار ضعيف لمجرد إنه مجاني.
+READY_ENGINES = tuple(sorted(
+    (name for name, spec in ENGINE_SPECS.items()
+     if name in NO_CONFIG_ENGINES and spec.get("bar_passed")),
+    key=lambda name: (ENGINE_SPECS[name].get("rank") or 99, name)))
 # الاسم القديم، نفس المعنى: كل محرك متاح من غير مفاتيح (جوجل غير الرسمي مش منهم)
-OFFICIAL_ENGINES = NO_CONFIG_ENGINES
+OFFICIAL_ENGINES = READY_ENGINES
+# السلسلة التلقائية: الافتراضي الأول، وبعده باقي اللي عدّى العتبة
+AUTO_ORDER = tuple(dict.fromkeys((DEFAULT_ENGINE,) + READY_ENGINES))
 
 _unofficial_allowed = os.environ.get(UNOFFICIAL_ENV, "0").strip().lower() in (
     "1", "true", "yes", "on")
-ENGINES = []
+ENGINES = list(READY_ENGINES)
 
 
 def unofficial_allowed():
@@ -628,6 +652,17 @@ def free_by_default_problems():
     problems = []
     if DEFAULT_ENGINE not in FREE_ENGINES:
         problems.append("the default engine %r is not free" % DEFAULT_ENGINE)
+    default_spec = ENGINE_SPECS.get(DEFAULT_ENGINE) or {}
+    if default_spec.get("kind") not in ("offline", "local_model"):
+        problems.append("the default engine %r is not offline" % DEFAULT_ENGINE)
+    if not default_spec.get("bar_passed"):
+        problems.append("the default engine %r did not pass the quality bar" % DEFAULT_ENGINE)
+    for name in ENGINE_SPECS:
+        spec = ENGINE_SPECS[name]
+        if not spec.get("bar_passed") and name in ENGINES:
+            problems.append("engine %r failed the bar but is still in the ready list" % name)
+        if not spec.get("bar_passed") and name in AUTO_ORDER:
+            problems.append("engine %r failed the bar but is in the automatic chain" % name)
     for name in AUTO_ORDER:
         if name in PAID_ENGINES:
             problems.append("the automatic chain contains the paid engine %r" % name)

@@ -186,7 +186,7 @@ class GoogleEngineOption(unittest.TestCase):
     def test_google_is_off_by_default(self):
         import translate
         self.assertNotIn("google", translate.ENGINES)
-        self.assertEqual(translate.DEFAULT_ENGINE, "argos")
+        self.assertEqual(translate.DEFAULT_ENGINE, "hymt")
         self.assertIn("google", translate.ENGINE_LABEL)
         self.assertFalse(translate.engine_ready("google", "models", "en", "ar"))
 

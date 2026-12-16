@@ -212,9 +212,11 @@ class Registry(unittest.TestCase):
         finally:
             translate.set_unofficial_allowed(original)
 
-    def test_auto_order_is_unchanged(self):
-        # الترتيب التلقائي ما اتغيرش: Argos الأول، وبعده جوجل، وبعده MyMemory
-        self.assertEqual(tuple(translate.AUTO_ORDER), ("argos", "google", "mymemory"))
+    def test_auto_order_starts_with_the_default(self):
+        # الترتيب التلقائي: الافتراضي الأول، وبعده باقي اللي عدّى العتبة، ومفيش
+        # محرك ساقط ولا مدفوع جواه.
+        self.assertEqual(translate.AUTO_ORDER[0], translate.DEFAULT_ENGINE)
+        self.assertEqual(set(translate.AUTO_ORDER), set(translate.READY_ENGINES))
 
 
 class Coverage(unittest.TestCase):
