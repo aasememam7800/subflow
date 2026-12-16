@@ -111,6 +111,65 @@ def _expected_scripts(dst):
     return ()
 
 
+def _comparison_words(text):
+    """كلمات معنى للمقارنة: تطبيع وحذف تشكيل وترقيم وأرقام/تواريخ.
+
+    الأرقام والتواريخ والرموز لا تثبت نسخًا لغويًا، فتستبعد؛ أسماء
+    العلم وحدها في سطر قصير تتعامل معها عتبة أقل من 4 كلمات.
+    """
+    value = unicodedata.normalize("NFKC", _plain(text)).casefold()
+    value = "".join(ch for ch in value
+                    if unicodedata.category(ch) != "Mn" and ch != "\u0640")
+    value = re.sub(r"[^\w\s]", " ", value, flags=re.UNICODE)
+    words = []
+    for word in value.split():
+        word = word.strip("_")
+        if not word or any(ch.isdigit() for ch in word):
+            continue
+        if any(ch.isalpha() for ch in word):
+            words.append(word)
+    return words
+
+
+def _chrf(source_words, target_words):
+    """chrF تقريبي (حروف 1-6، beta=2) على كلمات المقارنة المطبعة."""
+    src = " ".join(source_words)
+    dst = " ".join(target_words)
+    if not src or not dst:
+        return 0.0
+    if src == dst:
+        return 100.0
+    precisions, recalls = [], []
+    for size in range(1, 7):
+        def grams(text):
+            return Counter(text[i:i + size]
+                           for i in range(len(text) - size + 1))
+        src_grams, dst_grams = grams(src), grams(dst)
+        if not src_grams or not dst_grams:
+            continue
+        overlap = sum((src_grams & dst_grams).values())
+        precisions.append(overlap / float(sum(dst_grams.values())))
+        recalls.append(overlap / float(sum(src_grams.values())))
+    if not precisions:
+        return 0.0
+    precision = sum(precisions) / len(precisions)
+    recall = sum(recalls) / len(recalls)
+    if not precision or not recall:
+        return 0.0
+    beta2 = 4.0
+    return 100.0 * (1 + beta2) * precision * recall / (beta2 * precision + recall)
+
+
+def copy_metrics(source, target):
+    """(نسبة كلمات منسوخة، chrF مع المصدر، عدد كلمات معنى المصدر)."""
+    src_words = _comparison_words(source)
+    dst_words = _comparison_words(target)
+    if not src_words:
+        return 0.0, 0.0, 0
+    overlap = sum((Counter(src_words) & Counter(dst_words)).values())
+    return overlap / float(len(src_words)), _chrf(src_words, dst_words), len(src_words)
+
+
 def _repetition(text):
     """حلقة تكرار: نفس الكلمة أو الثنائية تتكرر بشكل مرضي."""
     words = _plain(text).casefold().split()
@@ -140,10 +199,24 @@ def check_line(source, target, src="", dst="", glossary=None,
         return issues
 
     if src_code and dst_code and src_code != dst_code:
-        folded_src = unicodedata.normalize("NFKC", src_text).casefold()
-        folded_dst = unicodedata.normalize("NFKC", dst_text).casefold()
-        if folded_src == folded_dst and any(c.isalpha() for c in src_text):
-            issues.append(_issue("untranslated_copy", "error"))
+        copy_ratio, copy_chrf, meaning_words = copy_metrics(src_text, dst_text)
+        if meaning_words < 4:
+            # أسماء/أكواد/ردود قصيرة قد تبقى مشروعة: مراجعة لا رفض.
+            if copy_ratio >= 0.85 or copy_chrf >= 80:
+                issues.append(_issue(
+                    "untranslated_copy_review", "warning",
+                    "copy=%.2f chrf=%.1f words=%d" % (
+                        copy_ratio, copy_chrf, meaning_words)))
+        elif copy_ratio >= 0.85 or copy_chrf >= 80:
+            issues.append(_issue(
+                "untranslated_copy", "error",
+                "copy=%.2f chrf=%.1f words=%d" % (
+                    copy_ratio, copy_chrf, meaning_words)))
+        elif copy_ratio >= 0.60 or 60 <= copy_chrf < 80:
+            issues.append(_issue(
+                "untranslated_copy_review", "warning",
+                "copy=%.2f chrf=%.1f words=%d" % (
+                    copy_ratio, copy_chrf, meaning_words)))
 
     src_numbers, dst_numbers = _numbers(src_text), _numbers(dst_text)
     if src_numbers != dst_numbers:
@@ -177,13 +250,25 @@ def check_line(source, target, src="", dst="", glossary=None,
         issues.append(_issue("tags", "warning",
                              "missing=%s" % sorted((src_tags - dst_tags).elements())))
 
-    # قرار مالك: مخرجات مطابقة للمصدر أو أقصر من نصفه لا تصل للمشاهد
-    # كترجمة سليمة أبدًا (Argos قد يرجع الإنجليزي كما هو). خطأ قاطع
-    # يفعّل fallback لمحرك تالٍ، لا مجرد تعليم.
-    if dst_text and len(src_text) >= 2 and any(c.isalpha() for c in src_text) \
-            and len(dst_text) < 0.5 * len(src_text):
-        issues.append(_issue("too_short", "error",
-                             "%d/%d chars" % (len(dst_text), len(src_text))))
+    # بوابة حذف: طول وكلمات معًا، بعتبة اتجاه، حتى لا تعاقب ترجمة
+    # مكثفة مشروعة. مصدر طويل (>30 كلمة) مراجعة لا رفض مؤكد.
+    if dst_text and src_text and any(c.isalpha() for c in src_text):
+        char_ratio = len(dst_text) / float(len(src_text))
+        src_word_count = len(src_text.split())
+        word_ratio = len(dst_text.split()) / float(max(1, src_word_count))
+        if (src_code, dst_code) == ("en", "ar"):
+            char_limit = 0.45
+        elif (src_code, dst_code) == ("ar", "en"):
+            char_limit = 0.50
+        else:
+            char_limit = 0.45
+        if char_ratio < char_limit and word_ratio < 0.50:
+            detail = "chars=%.2f words=%.2f src_words=%d" % (
+                char_ratio, word_ratio, src_word_count)
+            if src_word_count > 30:
+                issues.append(_issue("deletion_review", "warning", detail))
+            else:
+                issues.append(_issue("too_short", "error", detail))
 
     if len(src_text) >= 10 and dst_text:
         low, high = ratio_bounds or LENGTH_RATIO.get(dst_code, DEFAULT_RATIO)
@@ -253,17 +338,24 @@ def check_rows(source_rows, target_rows, src="", dst="", glossary=None):
         errors += sum(1 for item in issues if item["severity"] == "error")
         warnings += sum(1 for item in issues if item["severity"] == "warning")
         quarantined += 1 if blocking else 0
+        codes = {item["code"] for item in issues}
         lines.append({"index": index, "issues": issues,
                       "needs_review": bool(issues),
                       "quarantine": blocking,
-                      "viewer_blocked": viewer_blocked})
+                      "viewer_blocked": viewer_blocked,
+                      "copy_blocked": "untranslated_copy" in codes,
+                      "deletion_blocked": "too_short" in codes})
     return {"lines": lines,
             "summary": {"total": len(lines), "errors": errors,
                         "warnings": warnings, "quarantined": quarantined,
                         "needs_review": sum(1 for line in lines
                                             if line["needs_review"]),
                         "viewer_blocked": sum(1 for line in lines
-                                              if line["viewer_blocked"])}}
+                                              if line["viewer_blocked"]),
+                        "copy_blocked": sum(1 for line in lines
+                                            if line["copy_blocked"]),
+                        "deletion_blocked": sum(
+                            1 for line in lines if line["deletion_blocked"])}}
 
 
 def viewer_blocked_lines(report):
@@ -281,3 +373,36 @@ def tm_safe(report, index):
         return not report["lines"][index]["quarantine"]
     except (KeyError, IndexError, TypeError):
         return False
+
+
+def assess_project(report):
+    """حكم مشروع: رفض محرك كله عند نمط فشل لا سطر عابر.
+
+    رفض لو نسخ >3% أو حذف >10% أو 3 سطور فاشلة متتالية أو أول 20
+    سطرًا فيهم أكثر من سطرين منسوخين.
+    """
+    lines = (report or {}).get("lines") or []
+    total = max(1, len(lines))
+    copied = [line["index"] for line in lines if line.get("copy_blocked")]
+    deleted = [line["index"] for line in lines if line.get("deletion_blocked")]
+    blocked = [line["index"] for line in lines if line.get("viewer_blocked")]
+    reasons = []
+    if len(copied) / float(total) > 0.03:
+        reasons.append("copy_rate %.1f%%" % (100.0 * len(copied) / total))
+    if len(deleted) / float(total) > 0.10:
+        reasons.append("deletion_rate %.1f%%" % (100.0 * len(deleted) / total))
+    run = longest = 0
+    blocked_set = set(blocked)
+    for index in range(len(lines)):
+        run = run + 1 if index in blocked_set else 0
+        longest = max(longest, run)
+    if longest >= 3:
+        reasons.append("3 consecutive failed lines")
+    first20_copied = sum(1 for index in copied if index < 20)
+    if first20_copied > 2:
+        reasons.append("first20 copied %d" % first20_copied)
+    return {"reject_engine": bool(reasons), "reasons": reasons,
+            "copy_rate": len(copied) / float(total),
+            "deletion_rate": len(deleted) / float(total),
+            "copied": copied, "deleted": deleted, "blocked": blocked,
+            "longest_failed_run": longest}

@@ -359,19 +359,19 @@ def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
         return False, "most lines came back empty"
     if same / total >= min_same_ratio:
         return False, "most lines came back unchanged"
-    # قرار مالك: أي سطر مطابق للمصدر أو أقصر من نصفه يمنع اعتماد
-    # نتيجة المحرك كله ويسقط لمحرك تالٍ، لا يمر للمشاهد كترجمة سليمة.
+    # بوابتا نسخ وحذف على مستوى مشروع: نمط فشل يرفض المحرك كله،
+    # وسطر عابر يصلح بمحرك تالٍ في translate_rows_with_fallback.
     if translation_qa is not None and src and dst and src != dst:
         try:
             report = translation_qa.check_rows(
                 rows, [[row[0], row[1], text] for row, text in zip(rows, translated)],
                 src=src, dst=dst)
-            blocked = translation_qa.viewer_blocked_lines(report)
+            verdict = translation_qa.assess_project(report)
         except Exception:
-            blocked = []
-        if blocked:
-            return False, ("lines %s unchanged or shorter than half the "
-                           "source" % ",".join(str(i + 1) for i in blocked[:5]))
+            verdict = {"reject_engine": False, "reasons": []}
+        if verdict["reject_engine"]:
+            return False, ("copy/deletion gate: " +
+                           "; ".join(verdict["reasons"]))
     return True, ""
 
 
@@ -511,6 +511,49 @@ def _resilience_session():
     return _RESILIENCE
 
 
+def _repair_blocked_lines(models_dir, src, dst, rows, result, used_engine,
+                          descriptors, policy, progress=None, cancel=None,
+                          log=None):
+    """إصلاح سطور محجوبة فقط بمحركات تالية مسموحة، قبل رفض كلي."""
+    if translation_qa is None or not src or not dst or src == dst:
+        return result, []
+    report = translation_qa.check_rows(rows, result, src=src, dst=dst)
+    blocked = translation_qa.viewer_blocked_lines(report)
+    if not blocked:
+        return result, []
+    session = _resilience_session()
+    candidates = session.allowed(descriptors, policy) if session else []
+    order = [d.engine_id for d in candidates]
+    later = order[order.index(used_engine) + 1:] if used_engine in order else order
+    repaired = [list(row) for row in result]
+    remaining = list(blocked)
+    for engine_id in later:
+        if not remaining:
+            break
+        subset = [rows[i] for i in remaining]
+        try:
+            fixed = translate_rows(models_dir, src, dst, subset,
+                                   engine=engine_id, progress=progress,
+                                   cancel=cancel, log=log)
+        except Exception as error:
+            if log:
+                log("Line repair with %s failed: %s" % (engine_id, error))
+            continue
+        still = []
+        for index, fixed_row in zip(remaining, fixed):
+            issues = translation_qa.check_line(
+                rows[index][2], fixed_row[2], src=src, dst=dst)
+            if any(item["code"] in ("untranslated_copy", "too_short", "empty")
+                   for item in issues):
+                still.append(index)
+            else:
+                repaired[index][2] = fixed_row[2]
+                if log:
+                    log("Line %d repaired with %s" % (index + 1, engine_id))
+        remaining = still
+    return repaired, remaining
+
+
 def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
                                  progress=None, cancel=None, log=None,
                                  allow_online=False, allow_paid=False,
@@ -562,6 +605,17 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
         failures = [(a.engine_id, a.reason) for a in attempts if not a.ok]
         detail = "; ".join("%s: %s" % pair for pair in failures) or str(error)
         raise EngineError(t("No translation engine worked: ") + detail)
+    # سطر محجوب عابر: إصلاح بمحرك تالٍ قبل أي رفض كلي؛ إن تعذر
+    # الإصلاح لا يمر للمشاهد كترجمة سليمة.
+    result, remaining = _repair_blocked_lines(
+        models_dir, src, dst, rows, result, engine_id,
+        _engine_descriptors(models_dir, src, dst), policy,
+        progress=progress, cancel=cancel, log=log)
+    if remaining:
+        raise EngineError(
+            t("No translation engine worked: ") +
+            "lines %s blocked by copy/deletion gate" %
+            ",".join(str(i + 1) for i in remaining[:5]))
     attempts = session.attempts[before:]
     failures = [(a.engine_id, a.reason) for a in attempts if not a.ok]
     if resilience_out is not None:
