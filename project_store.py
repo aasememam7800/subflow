@@ -19,6 +19,7 @@ import os
 import shutil
 import sqlite3
 import time
+import uuid
 from dataclasses import dataclass, field
 
 SCHEMA_VERSION = 1
@@ -81,6 +82,8 @@ class Project:
     settings: dict = field(default_factory=dict)
     pipeline: list = field(default_factory=list)
     ui_state: dict = field(default_factory=dict)
+    project_id: str = ""   # هوية ثابتة للمشروع عبر النسخ واللقطات
+    revision: int = 0      # يزيد مع كل حفظ ملتزم في هذا الملف
 
 
 def media_fingerprint(path, chunk=1024 * 1024):
@@ -164,6 +167,15 @@ class ProjectStore:
             self._db.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES"
                 " ('min_reader_version', ?)", (str(MIN_READER_VERSION),))
+            row = self._db.execute(
+                "SELECT value FROM meta WHERE key = 'project_id'").fetchone()
+            if not row or not row[0]:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES"
+                    " ('project_id', ?)", (uuid.uuid4().hex,))
+            self._db.execute(
+                "INSERT OR IGNORE INTO meta(key, value) VALUES"
+                " ('revision', '0')")
 
     def close(self):
         self._db.close()
@@ -173,6 +185,29 @@ class ProjectStore:
 
     def __exit__(self, *exc):
         self.close()
+
+    @property
+    def project_id(self):
+        row = self._db.execute(
+            "SELECT value FROM meta WHERE key = 'project_id'").fetchone()
+        return row[0] if row else ""
+
+    @property
+    def revision(self):
+        row = self._db.execute(
+            "SELECT value FROM meta WHERE key = 'revision'").fetchone()
+        try:
+            return int(row[0]) if row else 0
+        except (TypeError, ValueError):
+            return 0
+
+    def _bump_revision(self):
+        """داخل transaction الحفظ نفسها: مراجعة جديدة أو لا شيء."""
+        new = self.revision + 1
+        self._db.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES"
+            " ('revision', ?)", (str(new),))
+        return new
 
     # -- حفظ وتحميل ----------------------------------------------------
     @staticmethod
@@ -198,6 +233,7 @@ class ProjectStore:
                 "target_lang": project.target_lang, "dialect": project.dialect,
                 "content_type": project.content_type,
                 "saved_at": str(int(time.time())),
+                "project_id": project.project_id or self.project_id,
                 "min_reader_version": str(MIN_READER_VERSION)}
         m = project.media
         with self._db:
@@ -231,6 +267,8 @@ class ProjectStore:
                 "INSERT INTO ui_state VALUES (?, ?)",
                 [(k, json.dumps(v, ensure_ascii=False))
                  for k, v in sorted(project.ui_state.items())])
+            project.revision = self._bump_revision()
+            project.project_id = meta["project_id"]
 
     def save_dirty_segments(self, segments):
         """حفظ تزايدي للسطور المتغيرة فقط، داخل transaction واحدة."""
@@ -242,6 +280,7 @@ class ProjectStore:
                 "INSERT OR REPLACE INTO segments VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [(s.idx, s.start_ms, s.end_ms, s.source_text, s.target_text,
                   s.style, s.confidence) for s in segments])
+            self._bump_revision()
 
     def load(self):
         meta = dict(self._db.execute("SELECT key, value FROM meta"))
@@ -253,7 +292,10 @@ class ProjectStore:
             target_lang=meta.get("target_lang", ""),
             dialect=meta.get("dialect", ""),
             content_type=meta.get("content_type", ""),
-            media=Media(*row) if row else Media())
+            media=Media(*row) if row else Media(),
+            project_id=meta.get("project_id", ""),
+            revision=int(meta.get("revision", "0") or 0)
+            if str(meta.get("revision", "0")).lstrip("-").isdigit() else 0)
         project.segments = [Segment(*r) for r in self._db.execute(
             "SELECT idx, start_ms, end_ms, source_text, target_text, style,"
             " confidence FROM segments ORDER BY idx")]
@@ -290,6 +332,40 @@ class ProjectStore:
             os.fsync(fh.fileno())
         os.replace(tmp, self.autosave_path)
         return self.autosave_path
+
+    def snapshot_project(self, project, generation=0):
+        """لقطة كاملة متسقة من حالة الذاكرة إلى .autosave، دون لمس الأصل.
+
+        تُبنى في ملف مؤقت جديد عبر save كامل (لا نسخ جزئي)، وتُوسم بهوية
+        المشروع ومراجعة الأصل الحالية وجيل اللقطة، ثم fsync واستبدال ذري.
+        """
+        self._validate(project)
+        tmp = self.autosave_path + ".tmp-%s" % uuid.uuid4().hex[:8]
+        try:
+            snap = ProjectStore(tmp)
+            try:
+                snap.save(project)
+                project.revision = self.revision  # save المؤقت لا يغيّر الأصل
+                project.project_id = project.project_id or self.project_id
+                with snap._db:
+                    snap._db.executemany(
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                        [("project_id", project.project_id or self.project_id),
+                         ("revision", str(self.revision)),
+                         ("snapshot_generation", str(int(generation))),
+                         ("snapshot_at", str(int(time.time())))])
+            finally:
+                snap.close()
+            with open(tmp, "rb") as fh:
+                os.fsync(fh.fileno())
+            os.replace(tmp, self.autosave_path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        return {"path": self.autosave_path,
+                "project_id": project.project_id or self.project_id,
+                "revision": self.revision,
+                "generation": int(generation)}
 
     @classmethod
     def open_autosave(cls, project_path):
