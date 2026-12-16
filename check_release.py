@@ -630,6 +630,41 @@ def rule_widget_names():
         ok("19 widget factories are not shadowed", "subflow_qt/*.py clean")
 
 
+def rule_project_file():
+    """ملف المشروع: صيغة معلنة، إصدار، حفظ ذرّي، وحفظ تلقائي - ومن غير Qt."""
+    problems = []
+    module = os.path.join(HERE, "project.py")
+    if not os.path.exists(module):
+        bad("20 the project file is versioned and atomic", "project.py is missing")
+        return
+    source = read("project.py")
+    for needle in ("FORMAT =", "VERSION =", "def save(", "def load(",
+                   "def autosave_path(", "def save_autosave(", "def newer_autosave(",
+                   "def discard_autosave(", "os.replace("):
+        if needle not in source:
+            problems.append("project.py has no %r" % needle)
+    for forbidden in ("PySide6", "tkinter"):
+        if forbidden in source:
+            problems.append("project.py imports %s: the project file must work headless"
+                            % forbidden)
+    try:
+        import project
+    except Exception as error:
+        bad("20 the project file is versioned and atomic", "could not import: %s" % error)
+        return
+    if not isinstance(getattr(project, "VERSION", None), int) or project.VERSION < 1:
+        problems.append("project.VERSION is not a positive integer")
+    if str(getattr(project, "EXTENSION", "")) != ".subflow":
+        problems.append("project.EXTENSION is not .subflow")
+    if project.autosave_path("x.subflow") != "x.subflow.autosave":
+        problems.append("the autosave file does not sit next to the project")
+    if problems:
+        bad("20 the project file is versioned and atomic", "; ".join(problems[:4]))
+    else:
+        ok("20 the project file is versioned and atomic",
+           "format %s v%d, autosave next to the project" % (project.FORMAT, project.VERSION))
+
+
 def rule_licences():
     """الرخصة والإشعارات: موجودة، وكل نص رخصة مذكور فيها موجود فعلًا في licenses/."""
     notices_path = os.path.join(HERE, "THIRD-PARTY-NOTICES.md")
@@ -684,6 +719,7 @@ def main():
     rule_local_engine_setup()
     rule_ui_contract()
     rule_widget_names()
+    rule_project_file()
     rule_licences()
     if "--selftest" in sys.argv:
         rule_selftest()
