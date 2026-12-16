@@ -25,9 +25,10 @@ def run(order=None, engine="auto", fail=(), ready=None, cancel=None, log=None,
     translate.engine_ready = ready or (lambda name, *_a: True)
 
     def fake_rows(models_dir, src, dst, rows, engine="google", progress=None, cancel=None,
-                  log=None, instruction="", glossary=None, qa_out=None):
+                  log=None, instruction="", glossary=None, qa_out=None,
+                  use_context=None, neighbours=None):
         calls.append(engine)
-        calls.forwarded.append((instruction, glossary, qa_out))
+        calls.forwarded.append((instruction, glossary, qa_out, use_context, neighbours))
         if engine in fail:
             raise RuntimeError("boom-" + engine)
         return [[r[0], r[1], engine + ":" + r[2]] for r in rows]
@@ -71,7 +72,9 @@ def test_optional_arguments_reach_each_engine_call():
     (_rows, used, _failures), calls = run(glossary=glossary, qa_out=qa_out)
     assert used == CHAIN[0]
     assert calls == [CHAIN[0]]
-    assert calls.forwarded == [("", glossary, qa_out)]
+    assert calls.forwarded == [
+        ("", glossary, qa_out, None, translate.neighbours_for(ROWS))
+    ]
 
 
 def test_auto_falls_through_in_order():
@@ -136,8 +139,9 @@ def test_refusal_text_is_not_success():
 
     received = []
     def fake(models_dir, src, dst, rows, engine="google", progress=None, cancel=None,
-             log=None, instruction="", glossary=None, qa_out=None):
-        received.append((glossary, qa_out))
+             log=None, instruction="", glossary=None, qa_out=None,
+             use_context=None, neighbours=None):
+        received.append((glossary, qa_out, use_context, neighbours))
         if engine == CHAIN[0]:
             return [[r[0], r[1], "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS"] for r in rows]
         return [[r[0], r[1], "translated-" + r[2]] for r in rows]
@@ -148,7 +152,10 @@ def test_refusal_text_is_not_success():
         assert used == CHAIN[1], used
         assert failures and failures[0][0] == CHAIN[0]
         assert result[0][2] == "translated-hello"
-        assert received == [(None, None), (None, None)]
+        assert received == [
+            (None, None, None, translate.neighbours_for(ROWS)),
+            (None, None, None, translate.neighbours_for(ROWS)),
+        ]
     finally:
         translate.translate_rows, translate.engine_ready = real_rows, real_ready
 

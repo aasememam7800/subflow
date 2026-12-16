@@ -230,7 +230,7 @@ def _keep_format(original, translated):
 
 def translate_rows(models_dir, src, dst, rows, engine=None,
                    progress=None, cancel=None, log=None, instruction="",
-                   glossary=None, qa_out=None):
+                   glossary=None, qa_out=None, use_context=None, neighbours=None):
     """بيترجم صفوف الترجمة (start, end, text) وبيرجع صفوف جديدة.
 
     العقد اللي كل محرك بيمشي عليه (ومتحقق منه في tests/test_engines.py):
@@ -258,6 +258,10 @@ def translate_rows(models_dir, src, dst, rows, engine=None,
     context = {"models_dir": models_dir, "src": src, "dst": dst,
                "progress": progress, "cancel": cancel, "log": log,
                "instruction": hint}
+    # السياق للمحركات اللي بتقبله بس: أرجوس بياخد النص لوحده دايمًا.
+    wanted = DEFAULT_CONTEXT if use_context is None else bool(use_context)
+    if wanted and capabilities(engine).get("context"):
+        context["neighbours"] = neighbours if neighbours is not None else neighbours_for(rows)
     call = ENGINE_CALLS[engine]
     translated = _guarded(engine, lambda chunk: call(chunk, context), texts,
                           batch=capabilities(engine)["batch"], log=log)
@@ -288,6 +292,56 @@ def translate_rows(models_dir, src, dst, rows, engine=None,
             if log:
                 log("Translation QA failed; result kept as-is.")
     return result
+
+
+# ---------- سياق السطور المجاورة ----------
+# المحرك اللي بياخد سياق (موديل محلي) بيشوف السطر اللي قبله واللي بعده،
+# معلَّمين بوضوح إنهم للسياق بس. أرجوس ما بياخدوش خالص: مفيش سياق في عقده،
+# ولو بعتناه له هيترجمه مع السطر.
+DEFAULT_CONTEXT = True
+CONTEXT_MARK = "context only, do not translate"
+
+
+def neighbours_for(rows):
+    """(السطر اللي قبله، السطر اللي بعده) لكل صف، من ترتيب الملف نفسه."""
+    texts = [str(row[2] or "").strip() for row in rows]
+    found = []
+    for position in range(len(texts)):
+        previous = texts[position - 1] if position > 0 else ""
+        following = texts[position + 1] if position + 1 < len(texts) else ""
+        found.append((previous, following))
+    return found
+
+
+def context_prompt(previous, following):
+    """بلوك السياق اللي بيتحط قبل تعليمة الموديل. فاضي لو مفيش جيران."""
+    parts = []
+    if str(previous or "").strip():
+        parts.append("Previous line (%s):\n%s" % (CONTEXT_MARK, str(previous).strip()))
+    if str(following or "").strip():
+        parts.append("Next line (%s):\n%s" % (CONTEXT_MARK, str(following).strip()))
+    if not parts:
+        return ""
+    return "\n".join(parts) + "\n\n"
+
+
+def context_answer_ok(source, answer, previous, following):
+    """الإجابة مقبولة؟ لأ لو رجّعت سطر الجيران، أو علامة السياق، أو ضعف الطول."""
+    value = " ".join(str(answer or "").split())
+    if not value:
+        return False
+    if CONTEXT_MARK in value.lower():
+        return False
+    neighbours = [" ".join(str(item or "").split()) for item in (previous, following)]
+    neighbours = [item for item in neighbours if item]
+    for other in neighbours:
+        if value == other:
+            return False
+    if len(neighbours) == 2 and all(item in value for item in neighbours):
+        return False
+    if len(value) > 3 * len(" ".join(str(source or "").split())) + 40:
+        return False
+    return True
 
 
 def _chain_for(instruction=""):
@@ -487,7 +541,8 @@ def engine_ready(engine, models_dir, src, dst):
 
 def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
                                  progress=None, cancel=None, log=None,
-                                 instruction="", glossary=None, qa_out=None):
+                                 instruction="", glossary=None, qa_out=None,
+                                 use_context=None):
     """زي translate_rows، بس «auto» بيجرّب المحركات بالترتيب.
 
     بيرجّع (الصفوف, اسم المحرك اللي نجح, [(محرك, سبب الفشل), ...]).
@@ -498,9 +553,14 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
         result = translate_rows(models_dir, src, dst, rows, engine=engine,
                                 progress=progress, cancel=cancel, log=log,
                                 instruction=instruction, glossary=glossary,
-                                qa_out=qa_out)
+                                qa_out=qa_out, use_context=use_context)
         return result, engine, []
 
+    # السياق بيتبني مرة واحدة من الملف كله، وأي دفعة جزئية بتاخد جيرانها
+    # الحقيقيين مش جيرانها جوّه الدفعة.
+    all_neighbours = None
+    if use_context is not False:
+        all_neighbours = neighbours_for(rows)
     failures = []
     result = None
     used = ""
@@ -520,7 +580,9 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
             part = translate_rows(models_dir, src, dst, todo, engine=candidate,
                                   progress=progress, cancel=cancel, log=log,
                                   instruction=instruction, glossary=glossary,
-                                  qa_out=qa_out)
+                                  qa_out=qa_out, use_context=use_context,
+                                  neighbours=([all_neighbours[index] for index in pending]
+                                              if all_neighbours is not None else None))
         except Exception as error:
             if cancel is not None and cancel.is_set():
                 raise
@@ -1308,7 +1370,7 @@ def download_model(models_dir, name, progress=None, cancel=None):
 
 
 def _local_model_translate(name, texts, src, dst, progress=None, cancel=None,
-                           log=None, models_dir="", instruction=""):
+                           log=None, models_dir="", instruction="", neighbours=None):
     """ترجمة سطر سطر على سيرفر llama.cpp محلي (واجهة OpenAI-compatible).
 
     سطر سطر مقصود: كل سطر بيترجم لوحده فمفيش سطر يضيع أو يتزحلق، وسيرفر
@@ -1328,6 +1390,11 @@ def _local_model_translate(name, texts, src, dst, progress=None, cancel=None,
         if cancel is not None and cancel.is_set():
             raise EngineError("cancelled")
         prompt = pin["prompt"] % (target, text)
+        pair = neighbours[position] if neighbours and position < len(neighbours) else ("", "")
+        block = context_prompt(pair[0], pair[1])
+        if block:
+            # السياق قبل التعليمة، معلَّم إنه مش للترجمة
+            prompt = block + prompt
         if instruction:
             # سطر واحد زيادة في الـprompt: تعليمة اللهجة أو النبرة
             prompt = prompt + " " + instruction
@@ -1340,6 +1407,12 @@ def _local_model_translate(name, texts, src, dst, progress=None, cancel=None,
         content = ""
         if choices:
             content = str((choices[0].get("message") or {}).get("content") or "").strip()
+        if content and block and not context_answer_ok(text, content, pair[0], pair[1]):
+            # رجّع سطر الجيران أو كرر السياق: بنرفضه، والسطر بيروح للمحرك اللي بعده
+            if log:
+                log("%s answered with the neighbouring line; the line is left for the "
+                    "next engine" % ENGINE_LABEL[name])
+            content = ""
         output.append(content)
         if progress:
             progress(0, 1, position + 1, total)
@@ -1497,14 +1570,16 @@ def _call_hymt(texts, ctx):
     return _local_model_translate("hymt", texts, ctx["src"], ctx["dst"],
                                   progress=ctx["progress"], cancel=ctx["cancel"],
                                   log=ctx["log"], models_dir=ctx["models_dir"],
-                                  instruction=ctx.get("instruction", ""))
+                                  instruction=ctx.get("instruction", ""),
+                                  neighbours=ctx.get("neighbours"))
 
 
 def _call_index(texts, ctx):
     return _local_model_translate("index", texts, ctx["src"], ctx["dst"],
                                   progress=ctx["progress"], cancel=ctx["cancel"],
                                   log=ctx["log"], models_dir=ctx["models_dir"],
-                                  instruction=ctx.get("instruction", ""))
+                                  instruction=ctx.get("instruction", ""),
+                                  neighbours=ctx.get("neighbours"))
 
 
 ENGINE_CALLS = {"argos": _call_argos, "mymemory": _call_mymemory,
