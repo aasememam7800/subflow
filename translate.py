@@ -19,6 +19,11 @@ except Exception:      # بوابة QA اختيارية: غيابها ما يو�
     translation_qa = None
 
 try:
+    import engine_resilience
+except Exception:      # مرونة المحركات اختيارية: غيابها يرجع للسلوك القديم
+    engine_resilience = None
+
+try:
     from i18n import t
 except Exception:      # بيشتغل من غير واجهة (اختبارات أو سكربتات)
     def t(text):
@@ -440,12 +445,44 @@ def engine_ready(engine, models_dir, src, dst):
     return False
 
 
+# واصفات المحركات لسياسة المرونة: أونلاين/مدفوع صريح، والفلترة قبل الترتيب.
+# Hy-MT3 وIndex لسه مش مربوطين بمحرك فعلي هنا، فجاهزيتهما False لحد ما
+# يتركبوا؛ الترتيب المفضل Hy-MT3 ← Index ← Argos محفوظ في الوحدة.
+def _engine_descriptors(models_dir, src, dst):
+    if engine_resilience is None:
+        return []
+    D = engine_resilience.EngineDescriptor
+    return [
+        D("hy-mt3", ready=False),
+        D("index", ready=False),
+        D("argos", ready=engine_ready("argos", models_dir, src, dst)),
+        D("deepl", online=True, paid=True, ready=bool(API_KEYS.get("deepl"))),
+        D("google_cloud", online=True, paid=True,
+          ready=bool(API_KEYS.get("google_cloud"))),
+        D("google", online=True, ready=engine_ready("google", models_dir, src, dst)),
+        D("mymemory", online=True, ready=True),
+    ]
+
+
+_RESILIENCE = None
+
+
+def _resilience_session():
+    global _RESILIENCE
+    if _RESILIENCE is None and engine_resilience is not None:
+        _RESILIENCE = engine_resilience.EngineResilience(max_retries=1)
+    return _RESILIENCE
+
+
 def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
-                                 progress=None, cancel=None, log=None):
-    """زي translate_rows، بس «auto» بيجرّب المحركات بالترتيب.
+                                 progress=None, cancel=None, log=None,
+                                 allow_online=False, allow_paid=False,
+                                 quotas=None, resilience_out=None):
+    """زي translate_rows، بس «auto» بيجرّب المحركات المسموحة بالترتيب.
 
     بيرجّع (الصفوف, اسم المحرك اللي نجح, [(محرك, سبب الفشل), ...]).
-    الإلغاء مش فشل: لو المستخدم لغى بنوقف على طول ومش بنجرّب محرك تاني.
+    لا انتقال صامت لأونلاين أو مدفوع: لازم allow_online/allow_paid صريح.
+    الإلغاء مش فشل: لو المستخدم لغى بنوقف على طول.
     """
     engine = str(engine or "auto").lower()
     if engine not in ("auto", ""):
@@ -453,36 +490,51 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
                                 progress=progress, cancel=cancel, log=log)
         return result, engine, []
 
-    failures = []
-    for candidate in AUTO_ORDER:
+    if engine_resilience is None:
+        raise EngineError(t("No translation engine worked: resilience unavailable"))
+
+    session = _resilience_session()
+    if quotas:
+        session.quotas.update(quotas)
+    policy = engine_resilience.Policy(allow_online=allow_online,
+                                      allow_paid=allow_paid)
+
+    def call(descriptor):
         if cancel is not None and cancel.is_set():
             raise RuntimeError(t("Translation cancelled"))
-        if not engine_ready(candidate, models_dir, src, dst):
-            failures.append((candidate, t("not available")))
-            continue
-        try:
-            result = translate_rows(models_dir, src, dst, rows, engine=candidate,
-                                    progress=progress, cancel=cancel, log=log)
-        except Exception as error:
-            if cancel is not None and cancel.is_set():
-                raise
-            failures.append((candidate, str(error)[:200]))
-            if log:
-                log("Translation engine %s failed: %s" % (candidate, error))
-            continue
-        ok, reason = validate_output(rows, [row[2] for row in result], src, dst)
-        if not ok:
-            failures.append((candidate, reason))
-            if log:
-                log("Translation engine %s answered but the result is unusable: %s" % (candidate, reason))
-            continue
-        if failures and log:
-            log("Translated with %s after: %s" %
-                (candidate, ", ".join("%s (%s)" % pair for pair in failures)))
-        return result, candidate, failures
+        return translate_rows(models_dir, src, dst, rows,
+                              engine=descriptor.engine_id,
+                              progress=progress, cancel=cancel, log=log)
 
-    raise EngineError(t("No translation engine worked: ") +
-                      "; ".join("%s: %s" % pair for pair in failures))
+    def validate(result):
+        return validate_output(rows, [row[2] for row in result], src, dst)
+
+    before = len(session.attempts)
+    try:
+        result, engine_id, _ = session.run(
+            _engine_descriptors(models_dir, src, dst), call,
+            texts=[str(row[2]) for row in rows], policy=policy,
+            validate=validate)
+    except Exception as error:
+        if cancel is not None and cancel.is_set():
+            raise
+        attempts = session.attempts[before:]
+        if resilience_out is not None:
+            resilience_out["attempts"] = attempts
+            resilience_out["warnings"] = list(session.warnings)
+        failures = [(a.engine_id, a.reason) for a in attempts if not a.ok]
+        detail = "; ".join("%s: %s" % pair for pair in failures) or str(error)
+        raise EngineError(t("No translation engine worked: ") + detail)
+    attempts = session.attempts[before:]
+    failures = [(a.engine_id, a.reason) for a in attempts if not a.ok]
+    if resilience_out is not None:
+        resilience_out["attempts"] = attempts
+        resilience_out["engine_id"] = engine_id
+        resilience_out["warnings"] = list(session.warnings)
+    if failures and log:
+        log("Translated with %s after: %s" %
+            (engine_id, ", ".join("%s (%s)" % pair for pair in failures)))
+    return result, engine_id, failures
 
 
 # ---------- محركات الترجمة ----------
