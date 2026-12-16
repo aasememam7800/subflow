@@ -24,6 +24,11 @@ except Exception:      # مرونة المحركات اختيارية: غياب�
     engine_resilience = None
 
 try:
+    import hymt3
+except Exception:      # Hy-MT3 اختياري: غيابه يخلي Argos هو الأوفلاين
+    hymt3 = None
+
+try:
     from i18n import t
 except Exception:      # بيشتغل من غير واجهة (اختبارات أو سكربتات)
     def t(text):
@@ -240,7 +245,12 @@ def translate_rows(models_dir, src, dst, rows, engine="google",
     """
     texts = [str(row[2]) for row in rows]
     engine = str(engine or "google").lower()
-    if engine == "argos":
+    if engine in ("hy-mt3", "hymt3"):
+        if hymt3 is None:
+            raise EngineError("Hy-MT3 module unavailable")
+        translated = hymt3.manager_for(models_dir).translate_texts(
+            texts, src, dst, progress=progress, cancel=cancel)
+    elif engine == "argos":
         translated = translate_texts(models_dir, src, dst, texts,
                                      progress=progress, cancel=cancel)
     elif engine == "mymemory":
@@ -438,6 +448,13 @@ def engine_ready(engine, models_dir, src, dst):
             return all(is_installed(models_dir, pair) for pair in route(src, dst))
         except Exception:
             return False
+    if engine in ("hy-mt3", "hymt3"):
+        # جاهز فقط بعد تحقق نموذج (حجم+SHA-256) ووجود llama-server؛
+        # بدء الخدمة عند أول ترجمة وفشله مصنّف فيسقط لـArgos.
+        try:
+            return hymt3 is not None and hymt3.manager_for(models_dir).ready()
+        except Exception:
+            return False
     if engine == "google":
         return bool(ALLOW_UNOFFICIAL_ENGINES)
     if engine == "mymemory":
@@ -446,14 +463,14 @@ def engine_ready(engine, models_dir, src, dst):
 
 
 # واصفات المحركات لسياسة المرونة: أونلاين/مدفوع صريح، والفلترة قبل الترتيب.
-# Hy-MT3 وIndex لسه مش مربوطين بمحرك فعلي هنا، فجاهزيتهما False لحد ما
-# يتركبوا؛ الترتيب المفضل Hy-MT3 ← Index ← Argos محفوظ في الوحدة.
+# Hy-MT3 مربوط فعليًا (hymt3.py) وجاهزيته مشروطة بتحقق النموذج والخادم؛
+# Index لسه False. الترتيب Hy-MT3 ← Index ← Argos، وArgos فوري لحد الجاهزية.
 def _engine_descriptors(models_dir, src, dst):
     if engine_resilience is None:
         return []
     D = engine_resilience.EngineDescriptor
     return [
-        D("hy-mt3", ready=False),
+        D("hy-mt3", ready=engine_ready("hy-mt3", models_dir, src, dst)),
         D("index", ready=False),
         D("argos", ready=engine_ready("argos", models_dir, src, dst)),
         D("deepl", online=True, paid=True, ready=bool(API_KEYS.get("deepl"))),
@@ -543,13 +560,14 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
 # مضمونة وممكن تخالف شروط الخدمة. قرار المالك: تفضل خيار متاح في مرحلة التطوير دي،
 # وتتشال قبل البيع. للإيقاف فورًا: set SUBFLOW_ALLOW_UNOFFICIAL=0
 ALLOW_UNOFFICIAL_ENGINES = os.environ.get("SUBFLOW_ALLOW_UNOFFICIAL", "1") != "0"
-ENGINES = ["argos", "mymemory"] + (["google"] if ALLOW_UNOFFICIAL_ENGINES else [])
+ENGINES = ["hy-mt3", "argos", "mymemory"] + (["google"] if ALLOW_UNOFFICIAL_ENGINES else [])
 DEFAULT_ENGINE = "google" if ALLOW_UNOFFICIAL_ENGINES else "argos"
 # محركات رسمية بمفتاح API بيدخله المستخدم (بتظهر في واجهة 4.x)
 CLOUD_ENGINES = ["deepl", "google_cloud"]
 # إيه اللي كل محرك بيعرفه فعلاً. البنود اللي مش هنا مش بتتفعّل في الواجهة،
 # بدل ما تظهر وتفشل بصمت (Argos وGoogle غير الرسمي وMyMemory مالهمش سياق ولا قاموس).
 CAPABILITIES = {
+    "hy-mt3": {"context": False, "glossary": False, "formality": False, "batch": 1},
     "argos": {"context": False, "glossary": False, "formality": False, "batch": 16},
     "google": {"context": False, "glossary": False, "formality": False, "batch": 40},
     "mymemory": {"context": False, "glossary": False, "formality": False, "batch": 1},
@@ -565,7 +583,8 @@ def capabilities(engine):
                                   "formality": False, "batch": 1}))
 
 
-ENGINE_LABEL = {"google": "Google (online)",
+ENGINE_LABEL = {"hy-mt3": "Hy-MT3 (offline)",
+                "google": "Google (online)",
                 "argos": "Argos (offline)",
                 "mymemory": "MyMemory (online)",
                 "deepl": "DeepL (API key)",
