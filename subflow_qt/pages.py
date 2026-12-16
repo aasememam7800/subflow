@@ -200,14 +200,15 @@ class TranscribePage(QtWidgets.QWidget):
         outer.setSpacing(0)
         self.scroll = _scroll(inner)
         outer.addWidget(self.scroll, 1)
-        # تنبيه صغير: الصفحة أطول من الشاشة، ولازم يبان إن فيه حاجة تحت
+        # تنبيه صغير ثابت: الصفحة أطول من الشاشة، فلازم يبان إن فيه حاجة تحت.
+        # مقصود إنه ما بيتخفيش ولا بيتغيّر حجمه مع السكرول: أي تغيير في الظهور
+        # أو الارتفاع من جوه rangeChanged بيغيّر التخطيط، والتخطيط بيغيّر المدى،
+        # فالحلقة دي كانت بتلف وما بترجعش (setStyleSheet بيعيد الرسم وبيشغّلها).
         self.more_hint = label("", "Muted")
         self.more_hint.setAlignment(QtCore.Qt.AlignCenter)
+        self.more_hint.setText(tr("more_below"))
         outer.addWidget(self.more_hint)
         outer.addWidget(footer)
-        self._more_hint_busy = False
-        self._more_hint_shown = None
-        self.scroll.verticalScrollBar().rangeChanged.connect(self._on_scroll_range)
 
         self._fill_combos()
         self.words_cb.setChecked(bool(settings.get("word_times", True)))
@@ -221,27 +222,6 @@ class TranscribePage(QtWidgets.QWidget):
         self._burned = []
         self.retranslate()
         self._sync_buttons()
-
-    def _on_scroll_range(self, _low, high):
-        """سهم «فيه حاجة تحت» من غير حلقة.
-
-        setVisible بيغيّر التخطيط، والتخطيط بيغيّر مدى السكرول، فالمدى بينادي
-        نفسه تاني — ولما الستايل بيتطبّق (setStyleSheet بيعيد الرسم) الحلقة دي
-        كانت بتلف وما بترجعش. الحل: بنغيّر الحالة لما تكون مختلفة بس، وبنقفل
-        إعادة الدخول بحارس.
-        """
-        want = bool(high > 0)
-        # بنقارن بالحالة اللي إحنا قررناها، مش isVisible: الويدجت جوّه نافذة
-        # مش معروضة بيرجّع False حتى بعد setVisible(True)، فالمقارنة كانت
-        # بتفضل مختلفة وكل نداء بيعمل تغيير جديد.
-        if self._more_hint_busy or want == self._more_hint_shown:
-            return
-        self._more_hint_busy = True
-        self._more_hint_shown = want
-        try:
-            self.more_hint.setVisible(want)
-        finally:
-            self._more_hint_busy = False
 
     # ---------- نصوص ----------
     def _fill(self, box, pairs, code):
@@ -279,7 +259,6 @@ class TranscribePage(QtWidgets.QWidget):
         self.auto_cb.setText(tr("auto_flow"))
         self.open_after_cb.setText(tr("open_after"))
         self.more_hint.setText(tr("more_below"))
-        self.more_hint.setVisible(self.scroll.verticalScrollBar().maximum() > 0)
         self._refresh_last_run()
         self._update_precheck()
         self.denoise_cb.setToolTip(tr("denoise_hint"))

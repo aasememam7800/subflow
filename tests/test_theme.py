@@ -149,12 +149,12 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
         app.processEvents()
         self.assertLess(time.time() - start, 5.0)
 
-    def test_the_more_hint_does_not_reenter_itself(self):
-        """الحلقة اللي علّقت الـCI: setVisible -> تخطيط -> rangeChanged -> setVisible.
+    def test_the_more_hint_never_toggles_visibility(self):
+        """التنبيه ثابت: مفيش setVisible من مغير المدى، فمفيش حلقة تخطيط.
 
-        القديم كان lambda بتغيّر setVisible كل مرة من غير ما تسأل إذا كانت الحالة
-        اتغيّرت، فأي إعادة رسم بتعمل دورة جديدة. الجديد بيتغيّر لما يبقى مختلف بس
-        وعنده حارس إعادة دخول، فنداءين ورا بعض بيعملوا تغيير واحد.
+        العيب اللي وقّع البيلد مرتين: rangeChanged -> setVisible -> تخطيط ->
+        rangeChanged. الحل مش حارس، الحل إن السلوك نفسه اتشال: النص بيتحط مرة
+        واحدة، والويدجت بيفضل ظاهر، فمفيش أي حاجة تقدر ترجع للمدى.
         """
         from PySide6 import QtWidgets
         from test_qt import FakeEngine
@@ -162,7 +162,9 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         engine = FakeEngine()
         window = MainWindow(engine, engine.load_settings())
+        window.show()
         self.addCleanup(window.close)
+        app.processEvents()
         page = window.transcribe
         calls = []
         original = page.more_hint.setVisible
@@ -172,17 +174,35 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
             original(flag)
         page.more_hint.setVisible = spy
         try:
-            page.scroll.verticalScrollBar().rangeChanged.emit(0, 100)
-            settled = len(calls)
-            # نفس المدى تاني: مفيش تغيير، فمفيش نداء جديد - ده اللي كان بيلف
-            page.scroll.verticalScrollBar().rangeChanged.emit(0, 100)
-            page.scroll.verticalScrollBar().rangeChanged.emit(0, 100)
-            self.assertEqual(len(calls), settled,
-                             "the hint flipped again on an unchanged range")
-            page.scroll.verticalScrollBar().rangeChanged.emit(0, 0)
-            self.assertEqual(calls[-1], False)
+            bar = page.scroll.verticalScrollBar()
+            for high in (100, 100, 0, 100, 0):
+                bar.rangeChanged.emit(0, high)
+                app.processEvents()
+            self.assertEqual(calls, [], "the hint still reacts to the scroll range")
+            self.assertFalse(page.more_hint.isHidden(), "the hint must stay visible")
         finally:
             page.more_hint.setVisible = original
+
+    def test_the_stylesheet_on_a_real_window_twice_is_under_a_second(self):
+        """نفس الزوج اللي كان بيعلّق: ستايل مرتين ورا بعض على نافذة حقيقية."""
+        import time
+        from PySide6 import QtWidgets
+        from test_qt import FakeEngine
+        from subflow_qt.window import MainWindow
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        engine = FakeEngine()
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.addCleanup(window.close)
+        app.processEvents()
+        for dark in (False, True):
+            for _round in range(2):
+                start = time.time()
+                theme.apply(app, dark, 125)
+                app.processEvents()
+                elapsed = time.time() - start
+                self.assertLess(elapsed, 1.0,
+                                "applying the stylesheet took %.1fs" % elapsed)
 
 
 if __name__ == "__main__":
