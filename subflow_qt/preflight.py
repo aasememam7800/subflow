@@ -51,6 +51,7 @@ class ModeRow(QtWidgets.QWidget):
         self.mode = mode
         for key, chip in self.buttons.items():
             chip.setChecked(key == mode)
+        self._refresh_hint()
         self.changed.emit(mode)
 
     def retranslate(self):
@@ -58,7 +59,16 @@ class ModeRow(QtWidgets.QWidget):
         self.buttons[MODE_TRANSCRIBE].setText(tr("mode_transcribe"))
         self.buttons[MODE_TRANSCRIBE_TRANSLATE].setText(tr("mode_transcribe_translate"))
         self.buttons[MODE_TRANSLATE].setText(tr("mode_translate"))
-        self.hint.setText(self.blocked_reason or tr("mode_note_free"))
+        self._refresh_hint()
+
+    def _refresh_hint(self):
+        """الشرح تحت الشيبس بيتغيّر مع الوضع: مقفول، نسخ فقط، ولا محركات مجانية."""
+        if self.blocked_reason:
+            self.hint.setText(self.blocked_reason)
+        elif self.mode == MODE_TRANSCRIBE:
+            self.hint.setText(tr("mode_note_copy_only"))
+        else:
+            self.hint.setText(tr("mode_note_free"))
 
     def set_blocked(self, reason):
         """فرع الترجمة مقفول (عربي ← عربي): الشيبس بتتقفل والسبب بيظهر."""

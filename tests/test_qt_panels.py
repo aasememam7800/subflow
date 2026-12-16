@@ -119,6 +119,14 @@ class PanelsTest(unittest.TestCase):
         self.assertFalse(dialog.modes.buttons[MODE_TRANSCRIBE_TRANSLATE].isEnabled())
         self.assertEqual(dialog.modes.mode, MODE_TRANSCRIBE)
         self.assertIn("عربي", dialog.modes.hint.text())
+        # الفرع المفتوح: «نسخ فقط» بيشرح نفسه بدل ما يسيب شرح المحركات المجانية
+        window.batch.preset.dst = "en"
+        dialog._sync_modes()
+        dialog.modes.select(MODE_TRANSCRIBE)
+        self.assertEqual(dialog.modes.hint.text(), i18n.t_raw(
+            "Copy only: the text comes out as it is, no translation"))
+        dialog.modes.select(MODE_TRANSCRIBE_TRANSLATE)
+        self.assertIn("مجان", dialog.modes.hint.text())      # شرح المحركات المجانية
 
     def test_the_preset_card_writes_back_and_is_saved(self):
         engine, window = self.make()

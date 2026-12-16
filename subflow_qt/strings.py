@@ -357,6 +357,7 @@ _TEXT = {
     'mode_transcribe_translate': 'Transcribe + translate',
     'mode_translate': 'Translate only',
     'mode_note_free': 'Free engines only. A paid service stays off until you add your own key.',
+    'mode_note_copy_only': 'Copy only: the text comes out as it is, no translation',
     'mode_blocked_same': 'Source is Arabic, so the Arabic to Arabic branch is closed',
     'preset_card': 'Preset',
     'autosaved': 'Saves itself',

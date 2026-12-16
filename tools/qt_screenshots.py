@@ -361,6 +361,10 @@ def main():
     window.workspace.setFixedSize(1366, 768)
     grab(window.workspace, os.path.join(out, "ws_1366.png"), 1366, 768)
 
+    # لقطة قبل البدء بنفس حالة التصميم: مصدر عربي وفرع عربي، فالترجمة مقفولة
+    # و«نسخ فقط — بدون ترجمة» هو الوضع المتاح، وده اللي بيشرحه السطر تحت الشيبس
+    window.batch.preset.dst = "ar"
+    window.batch.mode = MODE_TRANSCRIBE
     from subflow_qt.preflight import PreflightDialog
     dialog = PreflightDialog(window.batch, window)
     dialog.show()

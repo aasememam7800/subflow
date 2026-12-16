@@ -809,7 +809,8 @@
   "Text file": "ملف النص",
   "Burned video": "الفيديو المحروق",
   "Unknown": "مش معروف",
-  "Batch time unknown on %s · %s": "وقت الدفعة مش معروف على %s · %s"
+  "Batch time unknown on %s · %s": "وقت الدفعة مش معروف على %s · %s",
+  "Copy only: the text comes out as it is, no translation": "نسخ فقط: النص بيطلع زي ما هو، من غير ترجمة."
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1621,7 +1622,8 @@
   "Text file": "Text file",
   "Burned video": "Burned video",
   "Unknown": "Unknown",
-  "Batch time unknown on %s · %s": "Batch time unknown on %s · %s"
+  "Batch time unknown on %s · %s": "Batch time unknown on %s · %s",
+  "Copy only: the text comes out as it is, no translation": "Copy only: the text comes out as it is, no translation"
  },
  "fr": {
   "\n\nContinue anyway?": "\n\nContinuer quand même ?",
@@ -2433,7 +2435,8 @@
   "Text file": "Fichier texte",
   "Burned video": "Vidéo gravée",
   "Unknown": "Inconnu",
-  "Batch time unknown on %s · %s": "Durée du lot inconnue sur %s · %s"
+  "Batch time unknown on %s · %s": "Durée du lot inconnue sur %s · %s",
+  "Copy only: the text comes out as it is, no translation": "Copie seule : le texte sort tel quel, sans traduction."
  },
  "tr": {
   "\n\nContinue anyway?": "\n\nYine de devam edilsin mi?",
@@ -3245,7 +3248,8 @@
   "Text file": "Metin dosyası",
   "Burned video": "Gömülü video",
   "Unknown": "Bilinmiyor",
-  "Batch time unknown on %s · %s": "Toplu iş süresi bilinmiyor · %s · %s"
+  "Batch time unknown on %s · %s": "Toplu iş süresi bilinmiyor · %s · %s",
+  "Copy only: the text comes out as it is, no translation": "Yalnızca kopya: metin olduğu gibi çıkar, çeviri yok."
  },
  "es": {
   "\n\nContinue anyway?": "\n\n¿Continuar de todos modos?",
@@ -4057,7 +4061,8 @@
   "Text file": "Archivo de texto",
   "Burned video": "Video grabado",
   "Unknown": "Desconocido",
-  "Batch time unknown on %s · %s": "Tiempo del lote desconocido en %s · %s"
+  "Batch time unknown on %s · %s": "Tiempo del lote desconocido en %s · %s",
+  "Copy only: the text comes out as it is, no translation": "Solo copia: el texto sale tal cual, sin traducción."
  },
  "ru": {
   "\n\nContinue anyway?": "\n\nВсе равно продолжить?",
@@ -4869,6 +4874,7 @@
   "Text file": "Текстовый файл",
   "Burned video": "Видео с вжиганием",
   "Unknown": "Неизвестно",
-  "Batch time unknown on %s · %s": "Время пакета неизвестно на %s · %s"
+  "Batch time unknown on %s · %s": "Время пакета неизвестно на %s · %s",
+  "Copy only: the text comes out as it is, no translation": "Только копия: текст выходит как есть, без перевода."
  }
 }
