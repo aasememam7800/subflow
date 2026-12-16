@@ -1,6 +1,8 @@
 name: Build Windows exe
 
 on:
+  pull_request:
+    branches: [ main ]
   push:
     branches: [ main ]
   workflow_dispatch:
@@ -71,6 +73,11 @@ jobs:
           if (-not $ffmpeg -or -not $ffprobe) { Write-Error 'ffmpeg download did not contain ffmpeg.exe/ffprobe.exe'; exit 1 }
           Copy-Item $ffmpeg.FullName build\tools\ffmpeg.exe
           Copy-Item $ffprobe.FullName build\tools\ffprobe.exe
+          $license = Get-ChildItem -Path ffmpeg-tmp -Recurse -Filter LICENSE | Select-Object -First 1
+          $readme = Get-ChildItem -Path ffmpeg-tmp -Recurse -Filter README.txt | Select-Object -First 1
+          if (-not $license -or -not $readme) { Write-Error 'ffmpeg download missing LICENSE/README.txt'; exit 1 }
+          Copy-Item $license.FullName build\tools\LICENSE
+          Copy-Item $readme.FullName build\tools\README.txt
           Remove-Item ffmpeg.zip, ffmpeg-tmp -Recurse -Force
 
       - name: Put build\tools on PATH
@@ -84,6 +91,16 @@ jobs:
 
       - name: Static release checks
         run: python check_release.py
+
+      - name: Tk smoke test
+        shell: pwsh
+        run: |
+          python -c "import tkinter; root = tkinter.Tk(); root.withdraw(); root.update_idletasks(); print('tk_version=' + str(root.tk.call('info', 'patchlevel'))); root.destroy()"
+
+      - name: Qt smoke test
+        shell: pwsh
+        run: |
+          python -c "from PySide6.QtWidgets import QApplication, QWidget; app = QApplication([]); window = QWidget(); window.show(); app.processEvents(); print('qt_smoke=ok'); window.close(); app.quit()"
 
       - name: Unit tests
         shell: pwsh
