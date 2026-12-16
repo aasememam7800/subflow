@@ -255,6 +255,10 @@ def translate_rows(models_dir, src, dst, rows, engine=None,
     # بيترجم كلمة بكلمة مش هينفع يطلب منه لهجة، فبنقول ده في الخطة بدل ما
     # نبعتله حاجة وهو بيتجاهلها.
     hint = str(instruction or "") if capabilities(engine).get("context") else ""
+    if capabilities(engine).get("glossary"):
+        terms = glossary_instruction(glossary)
+        if terms:
+            hint = (hint + " " + terms).strip()
     context = {"models_dir": models_dir, "src": src, "dst": dst,
                "progress": progress, "cancel": cancel, "log": log,
                "instruction": hint}
@@ -419,6 +423,38 @@ def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
 # البوابة: السطر اللي رجع نص المصدر مش ترجمة، والمحرك ما ينفعش يعدّي بيه.
 # التعريف نفسه في translation_qa.untranslated_reason عشان الفحص واحد في
 # المكانين: السلسلة بتحجب بيه، والمراجعة بتعدّه في أرقامها.
+def glossary_instruction(glossary):
+    """تعليمة المصطلحات للمحركات اللي بتاخد سياق: كل مصطلح وترجمته المعتمدة.
+
+    بتتحط مع تعليمة اللهجة، وبتتحقق بعد الترجمة في translation_qa: المصطلح
+    اللي رجع غلط بيتعلّم، ما بيتقبلش صامتًا.
+    """
+    pairs = [(str(term).strip(), str(wanted).strip())
+             for term, wanted in (glossary or {}).items()]
+    pairs = sorted(pair for pair in pairs if pair[0] and pair[1])
+    if not pairs:
+        return ""
+    return ("Use exactly these translations for these terms: "
+            + "; ".join("%s -> %s" % pair for pair in pairs) + ".")
+
+
+def unacceptable_indices(rows, translated, src, dst, glossary=None):
+    """السطور اللي ما ينفعش تتقبل: غير مترجمة، أو فيها مصطلح جه غلط."""
+    if translation_qa is None:
+        return []
+    found = []
+    for position, (row, text) in enumerate(zip(rows, translated)):
+        reason = translation_qa.untranslated_reason(row[2], text, src, dst)
+        if reason in translation_qa.UNTRANSLATED_CODES:
+            found.append(position)
+            continue
+        if glossary:
+            issues = translation_qa.check_line(row[2], text, src, dst, glossary=glossary)
+            if any(issue["code"] == "glossary" for issue in issues):
+                found.append(position)
+    return found
+
+
 def untranslated_indices(rows, translated, src, dst):
     """فهارس السطور اللي خرجت غير مترجمة (نسخة المصدر أو أقصر منه أو فاضية)."""
     if translation_qa is None:
@@ -601,17 +637,19 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
         for position, index in enumerate(pending):
             result[index] = list(part[position])
         used = candidate
-        still = untranslated_indices(todo, [row[2] for row in part], src, dst)
+        still = unacceptable_indices(todo, [row[2] for row in part], src, dst,
+                                     glossary=glossary)
         if not still:
             pending = []
             continue
         # السطر اللي رجع نص المصدر مش ترجمة: بنعيده على المحرك اللي بعده،
         # وما بنعدّهوش ناجح لمجرد إنه رجع نص.
         pending = [pending[position] for position in still]
-        failures.append((candidate, "%d line(s) came back untranslated" % len(pending)))
+        failures.append((candidate, "%d line(s) did not pass the gate "
+                                  "(untranslated or a wrong glossary term)" % len(pending)))
         if log:
-            log("Translation engine %s left %d line(s) untranslated - trying the next engine"
-                % (candidate, len(pending)))
+            log("Translation engine %s left %d line(s) that did not pass the gate - "
+                "trying the next engine" % (candidate, len(pending)))
 
     if result is None:
         raise EngineError(t("No translation engine worked: ") +
