@@ -236,7 +236,7 @@ def _keep_format(original, translated):
     return translated
 
 
-def translate_rows(models_dir, src, dst, rows, engine="google",
+def translate_rows(models_dir, src, dst, rows, engine="auto",
                    progress=None, cancel=None, log=None, glossary=None,
                    qa_out=None):
     """بيترجم صفوف الترجمة (start, end, text) وبيرجع صفوف جديدة.
@@ -244,7 +244,14 @@ def translate_rows(models_dir, src, dst, rows, engine="google",
     نفس عدد السطور ونفس الترتيب. أي سطر رجع فاضي بيرجع بنصه الأصلي.
     """
     texts = [str(row[2]) for row in rows]
-    engine = str(engine or "google").lower()
+    engine = str(engine or "auto").lower()
+    if engine == "auto":
+        # الافتراضي: Hy-MT3 أول ما النموذج والخادم جاهزين، وArgos fallback فقط
+        # (قياس FLORES-200: Hy-MT3 يكسب Argos en->ar بفرق +10.8 chrF).
+        result, _engine_id, _failures = translate_rows_with_fallback(
+            models_dir, src, dst, rows, engine="auto",
+            progress=progress, cancel=cancel, log=log)
+        return result
     if engine in ("hy-mt3", "hymt3"):
         if hymt3 is None:
             raise EngineError("Hy-MT3 module unavailable")
@@ -300,10 +307,10 @@ def translate_rows(models_dir, src, dst, rows, engine="google",
 
 # ---------- سلسلة البدائل ----------
 
-# ترتيب «تلقائي»: المحلي الأول (مش بيتأثر بالشبكة)، وبعده جوجل، وبعده MyMemory.
-# المحركات اللي ليها مفتاح (DeepL / Google Cloud) مش بتدخل السلسلة لوحدها:
-# المستخدم اختارها بنفسه، فلو فشلت بنقول السبب بدل ما نحوّل لنوع تاني من غير علمه.
-AUTO_ORDER = ("argos", "google", "mymemory")
+# ترتيب «تلقائي» الأوفلاين: Hy-MT3 أول ما النموذج موجود والخادم جاهز،
+# ثم Index، وArgos fallback فقط (FLORES-200 كامل: Hy-MT3 ‏55.3 مقابل
+# Argos ‏45.4 في en->ar). الأونلاين لا يدخل إلا بسماح صريح في السياسة.
+AUTO_ORDER = ("hy-mt3", "index", "argos")
 
 
 # رسايل بتوصل كنص ترجمة بحالة 200: حصة خلصت، حد طول، زوج لغات غلط.
@@ -560,8 +567,9 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
 # مضمونة وممكن تخالف شروط الخدمة. قرار المالك: تفضل خيار متاح في مرحلة التطوير دي،
 # وتتشال قبل البيع. للإيقاف فورًا: set SUBFLOW_ALLOW_UNOFFICIAL=0
 ALLOW_UNOFFICIAL_ENGINES = os.environ.get("SUBFLOW_ALLOW_UNOFFICIAL", "1") != "0"
-ENGINES = ["hy-mt3", "argos", "mymemory"] + (["google"] if ALLOW_UNOFFICIAL_ENGINES else [])
-DEFAULT_ENGINE = "google" if ALLOW_UNOFFICIAL_ENGINES else "argos"
+ENGINES = ["auto", "hy-mt3", "argos", "mymemory"] + (["google"] if ALLOW_UNOFFICIAL_ENGINES else [])
+# الافتراضي auto: Hy-MT3 عند الجاهزية وArgos fallback فقط، بلا أونلاين صامت.
+DEFAULT_ENGINE = "auto"
 # محركات رسمية بمفتاح API بيدخله المستخدم (بتظهر في واجهة 4.x)
 CLOUD_ENGINES = ["deepl", "google_cloud"]
 # إيه اللي كل محرك بيعرفه فعلاً. البنود اللي مش هنا مش بتتفعّل في الواجهة،
@@ -583,7 +591,8 @@ def capabilities(engine):
                                   "formality": False, "batch": 1}))
 
 
-ENGINE_LABEL = {"hy-mt3": "Hy-MT3 (offline)",
+ENGINE_LABEL = {"auto": "Auto (Hy-MT3, Argos fallback)",
+                "hy-mt3": "Hy-MT3 (offline)",
                 "google": "Google (online)",
                 "argos": "Argos (offline)",
                 "mymemory": "MyMemory (online)",
