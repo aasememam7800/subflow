@@ -331,6 +331,11 @@ def grab(widget, path, width, height):
     widget.show()
     for _ in range(8):
         QtWidgets.QApplication.processEvents()
+    # الودجتس اللي اتنقلت (قوايم الخلايا) بتسيب بكسلات قديمة في المخزن لحد ما
+    # إعادة رسم كاملة تحصل، فلازم repaint قبل التصوير
+    widget.repaint()
+    for _ in range(4):
+        QtWidgets.QApplication.processEvents()
     image = widget.grab()
     image.save(path, "PNG")
     print("wrote", path, image.width(), "x", image.height())

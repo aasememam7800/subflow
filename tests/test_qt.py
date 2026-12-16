@@ -166,8 +166,29 @@ class FakeEngine(object):
     def configure_keys(self, settings):
         self.keys = (settings.get("deepl_key"), settings.get("google_cloud_key"))
 
-    def translate_file(self, path, src, dst, engine_name, progress, cancel):
-        self.translated.append((path, src, dst, engine_name))
+    # ---- مساعدات المحرك اللي الواجهة بتنادي عليها ----
+    def save_key(self, field, value):
+        self.keys_saved = getattr(self, "keys_saved", []) + [(field, value)]
+        return True
+
+    def parse_glossary(self, text):
+        return []
+
+    def parse_corrections(self, text):
+        return []
+
+    def memory_path(self):
+        return os.path.join(self.tmp, "tm.sqlite")
+
+    def tm_stats(self):
+        return {"entries": 0}
+
+    def quality_pass(self, rows, family, settings=None, target=""):
+        return [list(row) for row in rows], ""
+
+    def translate_file(self, path, src, dst, engine, progress, cancel, **kwargs):
+        # التوقيع لازم يطابق engine.translate_file وإلا النداء بيفشل جوه الخيط
+        self.translated.append((path, src, dst, engine))
         if progress:
             progress(100, "")
         target = os.path.splitext(path)[0] + "." + str(dst) + ".srt"

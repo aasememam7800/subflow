@@ -399,24 +399,57 @@ class PreflightDialog(QtWidgets.QDialog):
                 bidi.duration(entry.duration) if entry.duration > 0 else tr("unknown_word"))
             duration.setTextAlignment(QtCore.Qt.AlignCenter)
             self.table.setItem(row, 1, duration)
-            box = QtWidgets.QComboBox()
-            box.setObjectName("Small")
-            box.setFixedHeight(24)
-            # من غير سقف للعرض القايمة بتتمدّ بره عمودها وتغطي «الوقت المتوقع»
-            box.setMaximumWidth(112)
-            for name, code in languages:
-                box.addItem(_language_label(name), code)
-            index = max(0, box.findData(entry.language or "auto"))
-            box.setCurrentIndex(index)
-            box.currentIndexChanged.connect(
-                lambda _i, e=entry, b=box: setattr(e, "language", b.currentData()))
-            self.table.setCellWidget(row, 2, box)
+            # القايمة بتتعاد استخدامها، مش بتتعمل من جديد كل تحديث: عمل قايمة
+            # جديدة كل مرة بيسيب القديمة معلّقة في الـ viewport عند (0,0) وبتترسم
+            # فوق عمود «الوقت المتوقع»
+            box = self.table.cellWidget(row, 2)
+            if not isinstance(box, QtWidgets.QComboBox):
+                box = QtWidgets.QComboBox()
+                box.setObjectName("Small")
+                box.setFixedHeight(24)
+                # عرض ثابت للقايمة: من غير سقف بتتمدّ بره عمودها وتغطي
+                # «الوقت المتوقع»، ومن غير حد أدنى العمود بيسحقها
+                box.setMinimumWidth(88)
+                box.setMaximumWidth(112)
+                box.setLayoutDirection(QtCore.Qt.RightToLeft)
+                box.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed,
+                                  QtWidgets.QSizePolicy.Policy.Fixed)
+                box.currentIndexChanged.connect(
+                    lambda _i, b=box: self._language_changed(b))
+                self.table.setCellWidget(row, 2, box)
+            if box.count() != len(languages):
+                box.blockSignals(True)
+                box.clear()
+                for name, code in languages:
+                    box.addItem(_language_label(name), code)
+                box.blockSignals(False)
+            box.blockSignals(True)
+            box.setCurrentIndex(max(0, box.findData(entry.language or "auto")))
+            box.blockSignals(False)
+            box.setProperty("entry_index", row)
             expected = QtWidgets.QTableWidgetItem(
                 bidi.duration(entry.expected) if entry.expected > 0 else tr("unknown_word"))
             expected.setTextAlignment(QtCore.Qt.AlignCenter)
             self.table.setItem(row, 3, expected)
+        self._drop_orphan_combos()
         self._refresh_totals()
         self._sync_modes()
+
+    def _language_changed(self, box):
+        row = box.property("entry_index")
+        if row is None or not (0 <= int(row) < len(self.batch.files)):
+            return
+        self.batch.files[int(row)].language = box.currentData()
+        self._refresh_totals()
+
+    def _drop_orphan_combos(self):
+        """قوايم قديمة اتعلّقت في الـ viewport من غير خلية بتترسم فوق الجدول."""
+        live = {self.table.cellWidget(row, 2) for row in range(self.table.rowCount())}
+        for child in self.table.viewport().findChildren(QtWidgets.QComboBox):
+            if child not in live:
+                child.hide()
+                child.setParent(None)
+                child.deleteLater()
 
     def _refresh_totals(self):
         files = self.batch.files

@@ -81,6 +81,32 @@ class PanelsTest(unittest.TestCase):
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
         self.assertEqual(engine.calls[1][1].get("language"), "en")
 
+    def test_the_language_combo_stays_inside_its_column_across_refreshes(self):
+        engine, window = self.make()
+        self.with_files(window, 3)
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.resize(900, 640)
+        dialog.show()
+        for _ in range(3):
+            self.app.processEvents()
+        # التحديث التاني كان بيعمل قوايم جديدة ويسيب القديمة معلّقة في الـ viewport،
+        # فكانت بتترسم فوق عمود «الوقت المتوقع»
+        dialog.refresh()
+        for _ in range(3):
+            self.app.processEvents()
+        table = dialog.table
+        cells = {table.cellWidget(row, 2) for row in range(table.rowCount())}
+        for child in table.viewport().findChildren(QtWidgets.QComboBox):
+            self.assertIn(child, cells)
+        for row in range(table.rowCount()):
+            box = table.cellWidget(row, 2)
+            left = table.columnViewportPosition(2)
+            self.assertGreaterEqual(box.geometry().left(), left)
+            self.assertLessEqual(box.geometry().right(), left + table.columnWidth(2))
+            expected = table.visualItemRect(table.item(row, 3))
+            self.assertLessEqual(expected.right(), box.geometry().left())
+
     def test_mode_chips_have_three_states_and_the_same_language_branch_is_closed(self):
         engine, window = self.make()
         self.with_files(window, 1)
