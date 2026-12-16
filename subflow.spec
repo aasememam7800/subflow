@@ -23,7 +23,7 @@ datas = [
 ]
 binaries = []
 hiddenimports = ["ui", "i18n", "exports", "subtitles", "translate", "firstrun",
-                 "musicpack", "lastrun", "diag", "qc", "report", "tm",
+                 "musicpack", "lastrun", "diag", "qc", "report", "tm", "translation_qa",
                  # ملف المشروع التجريبي: يُستورد كسولًا عند تفعيل العلم فقط
                  "tk_project_adapter", "project_session", "project_writer",
                  "project_controller", "project_store", "job_queue",
