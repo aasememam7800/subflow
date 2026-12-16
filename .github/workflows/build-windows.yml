@@ -78,7 +78,9 @@ jobs:
         run: |
           $tools = Join-Path $env:GITHUB_WORKSPACE 'build\tools'
           Add-Content -Path $env:GITHUB_PATH -Value $tools
-          & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
+          $ff = (Join-Path $tools 'ffmpeg.exe')
+          "ffmpeg_file_version=$((Get-Item $ff).VersionInfo.ProductVersion)"
+          & $ff -version | Select-Object -First 1
 
       - name: Static release checks
         run: python check_release.py
@@ -114,17 +116,69 @@ jobs:
 
       - name: Build the installer (Inno Setup)
         shell: pwsh
+        env:
+          INNO_PIN: '6.7.0'
         run: |
           $match = Select-String -Path 'video_clean.py' -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
           $version = $match.Matches[0].Groups[1].Value
           "app_version=$version"
           Add-Content -Path $env:GITHUB_ENV -Value "APP_VERSION=$version"
-          choco install innosetup --version=6.7.0 --allow-downgrade --no-progress -y
+          choco install innosetup --version=$env:INNO_PIN --allow-downgrade --no-progress -y
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) { Write-Error 'ISCC.exe was not installed'; exit 1 }
-          $banner = (& $iscc 2>&1 | Out-String)
-          "iscc=$($banner.Split([Environment]::NewLine)[0])"
-          if ($banner -notmatch '6\.7\.0') { Write-Error 'Inno Setup is not the pinned 6.7.0'; exit 1 }
+
+          # النسخة بتتقرا من ملف الـexe نفسه، مش من بانر الـcompiler: البانر بيقول
+          # "Inno Setup 6 Command-Line Compiler" من غير رقم، فالفحص القديم كان
+          # بيفشل على تثبيت سليم (6.7.0 كان متثبّت فعلاً).
+          $resolved = ''
+          $source = ''
+          $info = (Get-Item $iscc).VersionInfo
+          if ($info.ProductVersion) { $resolved = $info.ProductVersion; $source = 'the exe ProductVersion' }
+          elseif ($info.FileVersion) { $resolved = $info.FileVersion; $source = 'the exe FileVersion' }
+
+          if (-not $resolved) {
+            # خطة بديلة: نسخة حزمة Chocolatey نفسها (صيغة الأمر اتغيّرت بين إصدارات choco)
+            foreach ($shape in @(@('list','--local-only','--exact','inno-setup','--limit-output'),
+                                 @('list','--exact','inno-setup','--limit-output'))) {
+              try {
+                $listed = (& choco @shape 2>$null | Out-String)
+                if ($listed -match 'inno-setup\|([0-9][0-9.]*)') {
+                  $resolved = $Matches[1]; $source = 'the chocolatey package'; break
+                }
+              } catch { }
+            }
+          }
+          if (-not $resolved) {
+            # خطة تالتة: اسم فولدر الحزمة
+            $lib = Join-Path $env:ProgramData 'chocolatey\lib\inno-setup'
+            if (Test-Path $lib) {
+              $nuspec = Get-ChildItem -Path $lib -Filter '*.nuspec' -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($nuspec) {
+                $text = Get-Content $nuspec.FullName -Raw
+                if ($text -match '<version>([0-9][0-9.]*)</version>') { $resolved = $Matches[1]; $source = 'the nuspec' }
+              }
+            }
+          }
+          if (-not $resolved) {
+            Write-Error "could not read the Inno Setup version from $iscc, from chocolatey, or from the package nuspec"
+            exit 1
+          }
+
+          "iscc_version=$resolved (from $source)"
+          # المقارنة على major.minor.patch: ProductVersion ممكن يبقى 6.7.0.1 أو 6.7
+          $short = ''
+          if ($resolved -match '(\d+)\.(\d+)\.(\d+)') {
+            $short = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+          } elseif ($resolved -match '(\d+)\.(\d+)') {
+            $short = "$($Matches[1]).$($Matches[2]).0"
+          } else {
+            Write-Error "could not read a major.minor.patch version out of '$resolved' (from $source)"
+            exit 1
+          }
+          if ($short -ne $env:INNO_PIN) {
+            Write-Error "Inno Setup version mismatch: resolved $resolved (from $source), pinned $env:INNO_PIN"
+            exit 1
+          }
           & $iscc "/DMyAppVersion=$version" installer_qt.iss
 
       - name: Check the installer file
