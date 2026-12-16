@@ -117,13 +117,16 @@ jobs:
       - name: Build the installer (Inno Setup)
         shell: pwsh
         env:
+          # اسم الحزمة زي ما هو متثبّت فعلاً في Chocolatey (من غير شرطة)، ومستخدم
+          # في التثبيت وفي كل مصادر قراءة النسخة عشان ما يختلفوش.
+          INNO_PKG: 'innosetup'
           INNO_PIN: '6.7.0'
         run: |
           $match = Select-String -Path 'video_clean.py' -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
           $version = $match.Matches[0].Groups[1].Value
           "app_version=$version"
           Add-Content -Path $env:GITHUB_ENV -Value "APP_VERSION=$version"
-          choco install innosetup --version=$env:INNO_PIN --allow-downgrade --no-progress -y
+          choco install $env:INNO_PKG --version=$env:INNO_PIN --allow-downgrade --no-progress -y
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) { Write-Error 'ISCC.exe was not installed'; exit 1 }
 
@@ -140,24 +143,28 @@ jobs:
 
           $candidates = [ordered]@{}
 
-          # 1) nuspec الحزمة: أدق مصدر لأن choco بيكتب فيه النسخة اللي ثبّتها
-          $nuspec = Join-Path $env:ProgramData 'chocolatey\lib\inno-setup\inno-setup.nuspec'
-          if (-not (Test-Path $nuspec)) {
-            $found = Get-ChildItem -Path (Join-Path $env:ProgramData 'chocolatey\lib\inno-setup') -Filter '*.nuspec' -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($found) { $nuspec = $found.FullName }
+          # 1) nuspec الحزمة: أدق مصدر لأن choco بيكتب فيه النسخة اللي ثبّتها.
+          # بندوّر على فولدر الحزمة بنمط مش باسم ثابت: الحزمة اسمها innosetup من غير
+          # شرطة، وinno-setup كانت غلطة، فبنقبل الصيغتين.
+          $nuspec = $null
+          foreach ($folder in @("$env:INNO_PKG*", 'inno-setup*', 'innosetup*')) {
+            $found = Get-ChildItem -Path (Join-Path (Join-Path $env:ProgramData 'chocolatey\lib') $folder) -Filter '*.nuspec' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $nuspec = $found.FullName; break }
           }
-          if (Test-Path $nuspec) {
+          if ($nuspec) {
+            "iscc_nuspec=$nuspec"
             $text = Get-Content $nuspec -Raw
             if ($text -match '<version>([^<]+)</version>') { $candidates['the chocolatey nuspec'] = $Matches[1] }
           }
 
           # 2) قايمة حزم choco (صيغة الأمر اتغيّرت بين إصدارات choco)
-          foreach ($shape in @(@('list','--local-only','--exact','inno-setup','--limit-output'),
-                               @('list','--exact','inno-setup','--limit-output'))) {
+          $listPattern = [regex]::Escape($env:INNO_PKG) + '\|([0-9][0-9.]*)'
+          foreach ($shape in @(@('list','--local-only','--exact',$env:INNO_PKG,'--limit-output'),
+                               @('list','--exact',$env:INNO_PKG,'--limit-output'))) {
             if ($candidates.Contains('the chocolatey package list')) { break }
             try {
               $listed = (& choco @shape 2>$null | Out-String)
-              if ($listed -match 'inno-setup\|([0-9][0-9.]*)') { $candidates['the chocolatey package list'] = $Matches[1] }
+              if ($listed -match $listPattern) { $candidates['the chocolatey package list'] = $Matches[1] }
             } catch { }
           }
 
