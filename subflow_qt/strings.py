@@ -271,6 +271,8 @@ _TEXT = {
     'pre_missing': 'Missing: %s. The Check page installs them.',
     'no_subtitle_next': 'No subtitle file next to this file',
     'files_word': 'files',
+    'unknown_word': 'Unknown',
+    'batch_eta_unknown': 'Batch time unknown on %s \u00b7 %s',
     # ---- مراحل الشغل والمخارج ----
     'stage_audio': 'Extract the audio',
     'stage_denoise': 'Remove the noise',

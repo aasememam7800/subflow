@@ -168,6 +168,25 @@ class PanelsTest(unittest.TestCase):
         self.assertTrue(wait_until(self.app, lambda: not window.workspace.tools.is_busy(), timeout=15))
         self.assertFalse(window.workspace.tools.isVisible())   # اختفى بعد الإصلاح
 
+    def test_a_failed_fix_is_reported_on_the_strip(self):
+        engine, window = self.make()
+        engine.check_rows = [{"key": "ffmpeg", "label": "ffmpeg", "value": "missing",
+                              "state": "missing"}]
+        engine.missing = ["faster-whisper"]
+        engine.fix_error = "pip could not reach the network"
+        window.workspace.tools.refresh()
+        window.workspace.tools.fix()
+        self.assertTrue(wait_until(self.app, lambda: not window.workspace.tools.is_busy(), timeout=15))
+        self.assertIn("pip could not reach the network", window.workspace.tools.text.text())
+        self.assertTrue(window.workspace.tools.isVisible())      # لسه ظاهر: لسه ناقص
+
+    def test_the_music_pack_page_still_works_as_a_dialog(self):
+        from subflow_qt.pages_music import MusicPage
+        engine, window = self.make()
+        page = MusicPage(engine, window.settings)
+        self.addCleanup(page.deleteLater)
+        self.assertIsNotNone(page)
+
     # ---------- السجل ----------
     def test_the_log_dialog_shows_the_tail_and_copies_it(self):
         from subflow_qt.logview import LogDialog

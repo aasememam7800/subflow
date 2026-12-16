@@ -72,6 +72,9 @@ class FakeEngine(object):
         with open(self.log_file, "w", encoding="utf-8") as handle:
             handle.write("App started\nمرحبا\n")
         self.check_rows = [{"key": "ffmpeg", "label": "ffmpeg", "value": "ok", "state": "ok"}]
+        self.free_gb = 99.0
+        self.needed_gb = 1.0
+        self.fix_error = None
         self.missing = []
         self.translated = []
 
@@ -107,6 +110,21 @@ class FakeEngine(object):
 
     def friendly_error(self, error):
         return "Problem: %s" % error
+
+    def auto_after(self, video, srt, settings, on_status, job=None, progress=None):
+        """الخطوات اللي بعد التفريغ (ترجمة/حرق) — نفس توقيع المحرك."""
+        if not settings.get("auto_flow"):
+            return {"srt": srt, "lines": 0, "translated": "", "burned": "", "notes": []}
+        on_status(("Translating...", ()))
+        target = os.path.splitext(srt)[0] + "." + str(settings.get("auto_translate_to") or "en") + ".srt"
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\ntranslated\n")
+        return {"srt": target, "lines": 2, "translated": target, "burned": "", "notes": []}
+
+    def preflight(self, videos, settings=None):
+        return {"free_gb": self.free_gb, "needed_gb": self.needed_gb, "model_mb": 0,
+                "model_cached": True, "hours": 0.01,
+                "enough": self.free_gb >= self.needed_gb}
 
     # ---- السطور ----
     def read_subs(self, path):
@@ -203,6 +221,8 @@ class FakeEngine(object):
         return list(self.missing)
 
     def fix_missing(self, progress=None, cancel=None):
+        if self.fix_error:
+            raise RuntimeError(self.fix_error)
         if progress:
             progress("installing")
         self.missing = []
@@ -514,6 +534,81 @@ class WorkspaceTest(unittest.TestCase):
         window.export(["mp4"])
         self.assertTrue(wait_until(self.app, lambda: bool(engine.burned), timeout=10))
         self.assertEqual(engine.burned[0][2], "FontSize=36")
+
+    # ---------- الحجم والمدة ----------
+    def test_sizes_are_reported_in_the_right_unit(self):
+        from subflow_qt.queue import size_text
+        self.assertIn("512", size_text(512 * 1024))
+        self.assertIn("KB", size_text(512 * 1024))          # مش "1 MB"
+        self.assertIn("MB", size_text(3 * 1024 * 1024))
+        self.assertIn("GB", size_text(int(1.4 * 1024 ** 3)))
+        self.assertEqual(size_text(0), "")
+
+    def test_a_file_that_could_not_be_probed_says_unknown(self):
+        from subflow_qt.preflight import PreflightDialog
+        engine, window = self.make()
+        window.add_paths([make_video(None, "broken.mp4")])
+        entry = window.batch.files[0]
+        entry.duration = 0.0
+        entry.expected = 0.0
+        entry.state = "failed"
+        entry.error = "bad audio"
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.table.item(0, 1).text(), self.i18n.t_raw("Unknown"))
+        self.assertEqual(dialog.table.item(0, 3).text(), self.i18n.t_raw("Unknown"))
+        self.assertNotIn("0:00:00", dialog.foot_note.text())
+
+    def test_not_enough_space_asks_before_it_starts(self):
+        engine, window = self.make()
+        engine.free_gb, engine.needed_gb = 0.2, 9.0
+        window.add_paths([make_video(None, "a.mp4")])
+        asked = []
+        real = QtWidgets.QMessageBox.question
+        QtWidgets.QMessageBox.question = staticmethod(
+            lambda *args, **kwargs: asked.append(1) or QtWidgets.QMessageBox.No)
+        self.addCleanup(lambda: setattr(QtWidgets.QMessageBox, "question", real))
+        self.assertFalse(window.start_batch())
+        self.assertEqual(len(asked), 1)
+        self.assertFalse(window.is_busy())
+        self.assertEqual(engine.calls, [])
+
+    def test_the_default_engine_comes_from_the_engine_not_from_the_ui(self):
+        engine, window = self.make()
+        engine.default_engine = lambda: "hymt3"
+        window.batch.preset.engine_name = ""
+        window.batch.changed.emit()
+        self.assertEqual(window.batch.default_engine(), "hymt3")
+        self.assertEqual(window.batch._load_preset().engine_name, "hymt3")
+
+    def test_every_format_check_reaches_the_engine(self):
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        window.add_paths([make_video(folder, "clip.mp4")])
+        path = make_srt(folder, "clip.srt", lines=2)
+        window.batch.files[0].srt = path
+        window.show_file(0)
+        window.export(["txt", "docx"])
+        self.assertTrue(wait_until(self.app, lambda: len(getattr(engine, "exported", [])) >= 2,
+                                   timeout=10))
+        kinds = [kind for _path, kind in engine.exported]
+        self.assertEqual(kinds, ["txt", "docx"])
+
+    def test_tidy_goes_through_the_engine_and_can_be_undone(self):
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=3)
+        window.lineset.load(path)
+        calls = []
+        def tidy(rows, family=None):
+            calls.append(1)
+            shifted = [list(row) for row in rows]
+            shifted[0][1] = shifted[0][1] + 0.5          # تغيير حقيقي يبان في التراجع
+            return shifted
+
+        engine.tidy_rows = tidy
+        window.lineset.tidy()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(window.lineset.can_undo())
 
     # ---------- الاتجاه ----------
     def test_every_timecode_is_an_isolated_ltr_run(self):

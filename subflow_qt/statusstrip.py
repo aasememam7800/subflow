@@ -21,6 +21,7 @@ class ToolsStrip(QtWidgets.QFrame):
         self.setObjectName("StatusStrip")
         self.busy = False
         self.rows = []
+        self._last_error = ""
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(10, 4, 10, 4)
         layout.setSpacing(10)
@@ -62,6 +63,7 @@ class ToolsStrip(QtWidgets.QFrame):
     def fix(self):
         if self.busy:
             return
+        self._last_error = ""
         self.busy = True
         self.fix_btn.setEnabled(False)
         self.text.setText(tr("check_installing") % "")
@@ -75,11 +77,16 @@ class ToolsStrip(QtWidgets.QFrame):
         self.text.setText(str(text))
 
     def _on_failed(self, message):
-        self.text.setText(tr("check_install_failed") % str(message)[:160])
+        # سبب الفشل بيتحفظ: refresh بعد كده ما يمسحوش ويكتب «ناقص» بدله
+        self._last_error = tr("check_install_failed") % str(message)[:160]
+        self.text.setText(self._last_error)
 
     def _on_finished(self):
         self.busy = False
         self.refresh()
+        if self._last_error:
+            self.text.setText(self._last_error)
+            self.setVisible(True)
 
     def is_busy(self):
         return self.busy

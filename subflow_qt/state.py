@@ -370,7 +370,7 @@ class LineSet(QtCore.QObject):
 class Preset(object):
     """قالب العميل: الاسم، زوج اللغات، المحرك، الأسلوب، مجلد الإخراج، التسمية."""
 
-    def __init__(self, name="", src="ar", dst="en", engine_name="argos", style=None,
+    def __init__(self, name="", src="ar", dst="en", engine_name="", style=None,
                  out_dir="", naming="{name}_{lang}"):
         self.name = str(name or "")
         self.src = str(src or "ar")
@@ -389,7 +389,7 @@ class Preset(object):
     def from_dict(cls, data):
         data = dict(data or {})
         return cls(data.get("name", ""), data.get("src", "ar"), data.get("dst", "en"),
-                   data.get("engine", "argos"), data.get("style") or {},
+                   data.get("engine", ""), data.get("style") or {},
                    data.get("out_dir", ""), data.get("naming", "{name}_{lang}"))
 
     def output_name(self, source_path):
@@ -472,9 +472,16 @@ class Batch(QtCore.QObject):
                         out_dir=self.settings.get("out_dir") or self._default_out())
         preset.src = self.settings.get("preset_src", "ar")
         preset.dst = self.settings.get("preset_dst", "en")
-        preset.engine_name = self.settings.get("preset_engine") or "argos"
+        preset.engine_name = self.settings.get("preset_engine") or self.default_engine()
         preset.naming = self.settings.get("preset_naming") or "{name}_{lang}"
         return preset
+
+    def default_engine(self):
+        """المحرك الافتراضي من المحرك نفسه (DEFAULT_ENGINE) — بيتغيّر معاه."""
+        try:
+            return str(self.engine.default_engine() or "")
+        except Exception:
+            return ""
 
     def _default_out(self):
         try:

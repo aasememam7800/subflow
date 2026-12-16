@@ -54,7 +54,10 @@ def size_text(size_bytes):
         return ""
     if size_bytes >= 1024 ** 3:
         return bidi.number("%.1f" % (size_bytes / float(1024 ** 3)), "GB")
-    return bidi.number("%d" % max(1, int(round(size_bytes / float(1024 ** 2)))), "MB")
+    if size_bytes >= 1024 ** 2:
+        return bidi.number("%d" % int(round(size_bytes / float(1024 ** 2))), "MB")
+    # تحت الميجا: بالكيلو. قبل كده كان أي ملف صغير بيطلع "1 MB" وده كان كذب
+    return bidi.number("%d" % max(1, int(round(size_bytes / 1024.0))), "KB")
 
 
 class QueueRow(QtWidgets.QFrame):
@@ -446,12 +449,19 @@ class QueuePanel(QtWidgets.QWidget):
                             + "\n" + tr("no_internet"))
 
     def _engine_label(self):
+        """اسم المحرك من قايمة المحرك نفسها — مفيش اسم محرك مكتوب هنا."""
         preset = self.batch.preset
         try:
-            name = preset.engine_name or "argos"
-            return str(name).capitalize() if name != "argos" else "Argos"
+            wanted = preset.engine_name or self.batch.engine.default_engine()
         except Exception:
-            return "Argos"
+            wanted = preset.engine_name or ""
+        try:
+            for label_text, code in self.batch.engine.translate_engines(self.batch.settings) or []:
+                if code == wanted:
+                    return str(label_text).replace(" (offline)", "").replace(" (online)", "")
+        except Exception:
+            pass
+        return str(wanted).capitalize()
 
     def _engine_place(self):
         return tr("on_device")

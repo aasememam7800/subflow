@@ -42,14 +42,15 @@ LINES = [
     "وهنا بقى الجزء الأهم في الشغل كله",
 ]
 
+# (الاسم، الحالة، عدد السطور المنخفضة، المدة، السبب، الحجم بالجيجا)
 FILES = [
-    ("مقابلة_المرعة.mov", FAILED, 0, "", "المسار الصوتي تالف"),
-    ("42_المقابلة.mp4", REVIEW, 9, "0:12:40", ""),
-    ("إعلان_الليل_30s.mp4", RUNNING, 0, "0:00:30", ""),
-    ("درس_الأحياء_07.mp4", REVIEW, 31, "0:48:12", ""),
-    ("بت_المؤتمر_اليوم1.mp4", DONE, 0, "1:06:03", ""),
-    ("شهادة_العميل.mp4", DONE, 0, "0:01:12", ""),
-    ("بودكاست_12_حلقة.mp3", WAITING, 0, "0:31:05", ""),
+    ("مقابلة_المرعة.mov", FAILED, 0, "", "المسار الصوتي تالف", 0.0),
+    ("42_المقابلة.mp4", REVIEW, 9, "0:12:40", "", 1.4),
+    ("إعلان_الليل_30s.mp4", RUNNING, 0, "0:00:30", "", 0.021),
+    ("درس_الأحياء_07.mp4", REVIEW, 31, "0:48:12", "", 3.1),
+    ("بت_المؤتمر_اليوم1.mp4", DONE, 0, "1:06:03", "", 2.8),
+    ("شهادة_العميل.mp4", DONE, 0, "0:01:12", "", 0.047),
+    ("بودكاست_12_حلقة.mp3", WAITING, 0, "0:31:05", "", 0.029),
 ]
 
 
@@ -242,7 +243,7 @@ def prepare(window, engine, srt_path):
     batch.preset.out_dir = "D:\\الليل\\42_حلقة"
     batch.mode = MODE_TRANSCRIBE
     batch.files = []
-    for name, state, low, duration, error in FILES:
+    for name, state, low, duration, error, gigabytes in FILES:
         path = os.path.join(engine.folder, name)
         with open(path, "wb") as handle:
             handle.write(b"x" * 1024)
@@ -251,6 +252,7 @@ def prepare(window, engine, srt_path):
         entry.low = low
         entry.rows = 412 if state in (REVIEW, DONE) else 0
         entry.duration = to_seconds(duration) if duration else 0.0
+        entry.size = int(gigabytes * 1024 ** 3) if gigabytes else entry.size
         entry.error = error
         entry.language = "ar" if name.endswith((".mp4", ".mov")) else "auto"
         entry.expected = entry.duration * 1.25

@@ -118,6 +118,40 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(pipeline.get(stages.AUDIO).result, "bad audio")
 
 
+class AutoFlowTest(unittest.TestCase):
+    """«نسخ + ترجمة»: الترجمة بتحصل فعلًا والمرحلة بتوصل لآخرها."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+        i18n.set_language("ar")
+
+    def test_translation_is_planned_and_marked_done_from_the_real_message(self):
+        from test_qt import FakeEngine, make_video, wait_until
+        from subflow_qt import theme
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        from subflow_qt.window import MainWindow
+        engine = FakeEngine()
+        settings = engine.load_settings()
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, settings)
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        window.add_paths([make_video(None, "a.mp4")])
+        window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
+        window.batch.preset.dst = "en"
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        entry = window.batch.files[0]
+        self.assertEqual(entry.pipeline.ids(), [stages.AUDIO, stages.TRANSCRIBE, stages.TRANSLATE])
+        translate_stage = entry.pipeline.get(stages.TRANSLATE)
+        self.assertEqual(translate_stage.state, stages.DONE)
+        self.assertEqual(translate_stage.result, i18n.t_raw("ready"))
+        self.assertTrue(entry.translated.endswith(".en.srt"))
+
+
 class OutputsTest(unittest.TestCase):
     def test_only_files_that_exist_are_listed(self):
         import engine

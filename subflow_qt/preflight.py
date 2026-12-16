@@ -261,7 +261,12 @@ def _fill_engines(box, batch, current):
     try:
         engines = list(batch.engine.translate_engines(batch.settings) or [])
     except Exception:
-        engines = [("Argos (offline)", "argos")]
+        engines = []
+    if not engines:
+        try:
+            engines = [(str(batch.engine.default_engine()), str(batch.engine.default_engine()))]
+        except Exception:
+            engines = []
     index = 0
     for position, (name, value) in enumerate(engines):
         try:
@@ -332,12 +337,15 @@ class PreflightDialog(QtWidgets.QDialog):
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-        for column in (1, 2, 3):
-            self.table.horizontalHeader().setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeToContents)
-        self.table.verticalHeader().setDefaultSectionSize(26)
+        # أعمدة ثابتة: ResizeToContents مش بيحسب ويدجت الخلية (قايمة اللغة)،
+        # فكانت بتطلع بره عمودها وتغطي الوقت المتوقع
+        for column, width in ((1, 96), (2, 118), (3, 122)):
+            self.table.horizontalHeader().setSectionResizeMode(column, QtWidgets.QHeaderView.Fixed)
+            self.table.setColumnWidth(column, width)
+        self.table.verticalHeader().setDefaultSectionSize(30)
         self.table.horizontalHeader().setFixedHeight(26)
         self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.table.setFixedHeight(210)
+        self.table.setFixedHeight(238)
         root.addWidget(self.table)
 
         self.modes = ModeRow()
@@ -386,12 +394,16 @@ class PreflightDialog(QtWidgets.QDialog):
             item = QtWidgets.QTableWidgetItem(bidi.filename(entry.name))
             item.setToolTip(entry.path)
             self.table.setItem(row, 0, item)
-            duration = QtWidgets.QTableWidgetItem(bidi.duration(entry.duration))
+            # مدة مش معروفة (المحرك ما قدرش يقرا الملف) بتتقال بالكلام، مش صفر
+            duration = QtWidgets.QTableWidgetItem(
+                bidi.duration(entry.duration) if entry.duration > 0 else tr("unknown_word"))
             duration.setTextAlignment(QtCore.Qt.AlignCenter)
             self.table.setItem(row, 1, duration)
             box = QtWidgets.QComboBox()
             box.setObjectName("Small")
-            box.setFixedHeight(22)
+            box.setFixedHeight(24)
+            # من غير سقف للعرض القايمة بتتمدّ بره عمودها وتغطي «الوقت المتوقع»
+            box.setMaximumWidth(112)
             for name, code in languages:
                 box.addItem(_language_label(name), code)
             index = max(0, box.findData(entry.language or "auto"))
@@ -399,7 +411,8 @@ class PreflightDialog(QtWidgets.QDialog):
             box.currentIndexChanged.connect(
                 lambda _i, e=entry, b=box: setattr(e, "language", b.currentData()))
             self.table.setCellWidget(row, 2, box)
-            expected = QtWidgets.QTableWidgetItem(bidi.duration(entry.expected))
+            expected = QtWidgets.QTableWidgetItem(
+                bidi.duration(entry.expected) if entry.expected > 0 else tr("unknown_word"))
             expected.setTextAlignment(QtCore.Qt.AlignCenter)
             self.table.setItem(row, 3, expected)
         self._refresh_totals()
@@ -413,6 +426,9 @@ class PreflightDialog(QtWidgets.QDialog):
         # الفوتر بيقول الموديل اللي بيعمل الشغل (التفريغ)، مش محرك الترجمة
         quality = str(self.batch.settings.get("quality", "small"))
         model = "Whisper %s" % quality
+        if expected <= 0:
+            self.foot_note.setText(tr("batch_eta_unknown") % (model, tr("on_device")))
+            return
         self.foot_note.setText(tr("batch_eta") % (bidi.duration(expected), model, tr("on_device")))
 
     def _sync_modes(self):

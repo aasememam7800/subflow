@@ -807,7 +807,9 @@
   "Vocals": "الكلام",
   "Audio file": "ملف الصوت",
   "Text file": "ملف النص",
-  "Burned video": "الفيديو المحروق"
+  "Burned video": "الفيديو المحروق",
+  "Unknown": "مش معروف",
+  "Batch time unknown on %s · %s": "وقت الدفعة مش معروف على %s · %s"
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1617,7 +1619,9 @@
   "Vocals": "Vocals",
   "Audio file": "Audio file",
   "Text file": "Text file",
-  "Burned video": "Burned video"
+  "Burned video": "Burned video",
+  "Unknown": "Unknown",
+  "Batch time unknown on %s · %s": "Batch time unknown on %s · %s"
  },
  "fr": {
   "\n\nContinue anyway?": "\n\nContinuer quand même ?",
@@ -2427,7 +2431,9 @@
   "Vocals": "Voix",
   "Audio file": "Fichier audio",
   "Text file": "Fichier texte",
-  "Burned video": "Vidéo gravée"
+  "Burned video": "Vidéo gravée",
+  "Unknown": "Inconnu",
+  "Batch time unknown on %s · %s": "Durée du lot inconnue sur %s · %s"
  },
  "tr": {
   "\n\nContinue anyway?": "\n\nYine de devam edilsin mi?",
@@ -3237,7 +3243,9 @@
   "Vocals": "Vokal",
   "Audio file": "Ses dosyası",
   "Text file": "Metin dosyası",
-  "Burned video": "Gömülü video"
+  "Burned video": "Gömülü video",
+  "Unknown": "Bilinmiyor",
+  "Batch time unknown on %s · %s": "Toplu iş süresi bilinmiyor · %s · %s"
  },
  "es": {
   "\n\nContinue anyway?": "\n\n¿Continuar de todos modos?",
@@ -4047,7 +4055,9 @@
   "Vocals": "Voz",
   "Audio file": "Archivo de audio",
   "Text file": "Archivo de texto",
-  "Burned video": "Video grabado"
+  "Burned video": "Video grabado",
+  "Unknown": "Desconocido",
+  "Batch time unknown on %s · %s": "Tiempo del lote desconocido en %s · %s"
  },
  "ru": {
   "\n\nContinue anyway?": "\n\nВсе равно продолжить?",
@@ -4857,6 +4867,8 @@
   "Vocals": "Голос",
   "Audio file": "Аудиофайл",
   "Text file": "Текстовый файл",
-  "Burned video": "Видео с вжиганием"
+  "Burned video": "Видео с вжиганием",
+  "Unknown": "Неизвестно",
+  "Batch time unknown on %s · %s": "Время пакета неизвестно на %s · %s"
  }
 }

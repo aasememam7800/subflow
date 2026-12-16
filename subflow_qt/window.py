@@ -226,6 +226,21 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog.exec()
 
     # ---------- التشغيل ----------
+    def _space_is_enough(self, queue_paths=None, settings=None):
+        """نفس حماية التاب القديم: مساحة أقل من المطلوب بتتسأل قبل ما تبدأ."""
+        try:
+            info = self.engine.preflight(queue_paths or [], settings or self.settings)
+        except Exception:
+            self.engine.log_exception("preflight failed")
+            return True
+        if info.get("enough", True):
+            return True
+        message = tr("space_line") % (info.get("needed_gb", 0), info.get("free_gb", 0))
+        answer = QtWidgets.QMessageBox.question(
+            self, tr("space_title"), message + "\n\n" + tr("space_continue"),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+        return answer == QtWidgets.QMessageBox.Yes
+
     def is_busy(self):
         return bool(self.busy)
 
@@ -245,6 +260,8 @@ class MainWindow(QtWidgets.QMainWindow):
         settings["auto_burn"] = False
         if preset.src:
             settings["language"] = preset.src
+        if not self._space_is_enough(queue_paths=[entry.path for entry in files], settings=settings):
+            return False
         self.engine.save_settings(settings)
 
         if self.batch.mode == MODE_TRANSLATE:
@@ -316,7 +333,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._translate_next()
             return
         preset = self.batch.preset
-        engine_name = preset.engine_name or "argos"
+        engine_name = preset.engine_name or self.engine.default_engine()
 
         def work(ctx):
             return self.engine.translate_file(source, preset.src, preset.dst, engine_name,
