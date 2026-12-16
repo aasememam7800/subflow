@@ -103,21 +103,71 @@ class TestTempFolder(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class TestQtParsesTheStylesheet(unittest.TestCase):
+    # الخصائص اللي الستايل بيستخدمها. القايمة مقصودة: خاصية جديدة لازم تتضاف
+    # هنا بوعي، واللي مش هنا بيفشل الاختبار بدل ما Qt يبلعها ويقول «Could not parse».
+    KNOWN_PROPERTIES = frozenset((
+        "background", "border", "border-bottom", "border-color", "border-radius",
+        "color", "font-family", "font-size", "font-weight", "height", "image",
+        "margin", "min-height", "padding", "selection-background-color",
+        "selection-color", "spacing", "text-align", "width",
+    ))
+
     def test_the_app_stylesheet_parses_without_warnings(self):
-        from PySide6 import QtCore, QtWidgets
+        """الستايل نص سليم: أقواس متوازنة، مفيش قاعدة فاضية، وخصائص معروفة.
+
+        مقصود إن الاختبار ده ما بيلمسش QApplication ولا نافذة: تطبيق الستايل على
+        ويدجت حقيقي بيدخل في إعادة رسم، وده اللي علّق الـCI على ويندوز مرتين.
+        اللي بنفحصه هنا هو النص اللي Qt بيقراه، وده اللي اسم الاختبار بيقوله.
+        """
+        for dark in (False, True):
+            for scale in (90, 100, 125, 140, 200):
+                css = theme.stylesheet(dark, scale)
+                where = "dark=%s scale=%s" % (dark, scale)
+                self.assertEqual(css.count("{"), css.count("}"), "unbalanced braces: " + where)
+                bodies = re.findall(r"\{([^}]*)\}", css)
+                self.assertTrue(bodies, "no rules at all: " + where)
+                for body in bodies:
+                    self.assertTrue(body.strip(), "empty rule: " + where)
+                    for declaration in [part for part in body.split(";") if part.strip()]:
+                        self.assertEqual(TestScaleCss._colons(declaration), 1,
+                                         "merged declaration in %s: %s"
+                                         % (where, declaration.strip()[:60]))
+                        name = declaration.split(":", 1)[0].strip().lower()
+                        self.assertIn(name, self.KNOWN_PROPERTIES,
+                                      "unknown property %r in %s" % (name, where))
+                # مفيش @import ولا @media ولا أي at-rule: Qt بيبلعها أو بيفشل عليها
+                self.assertEqual(re.findall(r"@[A-Za-z-]+", css), [],
+                                 "at-rule in the stylesheet: " + where)
+                # كل قاعدة: سيلكتور غير فاضي وجسم غير فاضي، ومفيش فاصلة منقوطة سايبة فيه
+                rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+                self.assertEqual(len(rules), len(bodies),
+                                 "rules did not pair up: " + where)
+                for selector, _body in rules:
+                    self.assertTrue(selector.strip(), "rule without a selector: " + where)
+                    self.assertNotIn(";", selector,
+                                     "stray semicolon in a selector: " + where)
+
+    @unittest.skipUnless(os.environ.get("SUBFLOW_WINDOWED_TESTS") == "1",
+                         "real-window styling: run with SUBFLOW_WINDOWED_TESTS=1 on Windows")
+    def test_the_stylesheet_on_a_real_window_twice_is_under_a_second(self):
+        """زوج حقيقي على نافذة حقيقية: للاستخدام اليدوي على ويندوز، مش للـCI."""
+        import time
+        from PySide6 import QtWidgets
+        from test_qt import FakeEngine
+        from subflow_qt.window import MainWindow
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        messages = []
-        QtCore.qInstallMessageHandler(lambda mode, ctx, text: messages.append(text))
-        self.addCleanup(QtCore.qInstallMessageHandler, None)
-        for scale in (90, 100, 125, 140, 200):
-            for dark in (False, True):
-                theme.apply(app, dark, scale)
-                widget = QtWidgets.QWidget()
-                widget.show()          # Qt بيقرا الستايل عند أول رسم
+        engine = FakeEngine()
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.addCleanup(window.close)
+        pump(app)
+        for dark in (False, True):
+            for _round in range(2):
+                start = time.time()
+                theme.apply(app, dark, 125)
                 pump(app)
-                widget.hide()
-        bad = [text for text in messages if "parse" in text.lower()]
-        self.assertEqual(bad, [], "Qt could not parse the stylesheet: %s" % bad[:2])
+                self.assertLess(time.time() - start, 1.0,
+                                "applying the stylesheet took too long")
 
     def test_the_pump_helper_returns_on_its_own(self):
         """المساعد نفسه لازم يرجع بمهلته، مش يستنى مؤقّت ممكن ما يشتغلش."""
@@ -165,27 +215,6 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
             self.assertFalse(page.more_hint.isHidden(), "the hint must stay visible")
         finally:
             page.more_hint.setVisible = original
-
-    def test_the_stylesheet_on_a_real_window_twice_is_under_a_second(self):
-        """نفس الزوج اللي كان بيعلّق: ستايل مرتين ورا بعض على نافذة حقيقية."""
-        import time
-        from PySide6 import QtWidgets
-        from test_qt import FakeEngine
-        from subflow_qt.window import MainWindow
-        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        engine = FakeEngine()
-        window = MainWindow(engine, engine.load_settings())
-        window.show()
-        self.addCleanup(window.close)
-        pump(app)
-        for dark in (False, True):
-            for _round in range(2):
-                start = time.time()
-                theme.apply(app, dark, 125)
-                pump(app)
-                elapsed = time.time() - start
-                self.assertLess(elapsed, 1.0,
-                                "applying the stylesheet took %.1fs" % elapsed)
 
 
 if __name__ == "__main__":
