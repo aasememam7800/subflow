@@ -28,15 +28,31 @@ jobs:
 
       - name: Put ffmpeg and ffprobe in build\tools
         shell: pwsh
+        env:
+          # Pinned on purpose. Update the URL and the hash together, from
+          # https://www.gyan.dev/ffmpeg/builds/ (the .sha256 next to the package).
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
         run: |
           New-Item -ItemType Directory -Force -Path build\tools | Out-Null
-          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile ffmpeg.zip -UseBasicParsing
+          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip -UseBasicParsing
+          $actual = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          "ffmpeg_sha256=$actual"
+          if ($actual -ne $env:FFMPEG_SHA256.ToLower()) {
+            Write-Error "ffmpeg sha256 mismatch: got $actual, expected $env:FFMPEG_SHA256"
+            exit 1
+          }
           Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
           $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1
           $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -Filter ffprobe.exe | Select-Object -First 1
           if (-not $ffmpeg -or -not $ffprobe) { Write-Error 'ffmpeg download did not contain ffmpeg.exe/ffprobe.exe'; exit 1 }
           Copy-Item $ffmpeg.FullName build\tools\ffmpeg.exe
           Copy-Item $ffprobe.FullName build\tools\ffprobe.exe
+          $license = Get-ChildItem -Path ffmpeg-tmp -Recurse -Filter LICENSE | Select-Object -First 1
+          $readme = Get-ChildItem -Path ffmpeg-tmp -Recurse -Filter README.txt | Select-Object -First 1
+          if (-not $license -or -not $readme) { Write-Error 'ffmpeg download missing LICENSE/README.txt'; exit 1 }
+          Copy-Item $license.FullName build\tools\LICENSE
+          Copy-Item $readme.FullName build\tools\README.txt
           Remove-Item ffmpeg.zip, ffmpeg-tmp -Recurse -Force
 
       - name: Put build\tools on PATH

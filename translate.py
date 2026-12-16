@@ -585,7 +585,7 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
         return result, engine, []
 
     if engine_resilience is None:
-        raise EngineError(t("No translation engine worked: resilience unavailable"))
+        raise EngineError(t("No translation engine worked: ") + t("not available"))
 
     session = _resilience_session()
     if quotas:

@@ -183,7 +183,7 @@ class GoogleEngineOption(unittest.TestCase):
     def test_google_listed_and_default_matches_the_shipped_app(self):
         import translate
         self.assertIn("google", translate.ENGINES)
-        self.assertEqual(translate.DEFAULT_ENGINE, "google")
+        self.assertEqual(translate.DEFAULT_ENGINE, "auto")
         self.assertIn("google", translate.ENGINE_LABEL)
 
     def test_google_rows_are_routed_to_google(self):

@@ -121,7 +121,7 @@ class RealEngine(unittest.TestCase):
         names = [name for _label, name in engine.translate_engines({})]
         self.assertIn("argos", names)
         self.assertIn("google", names)
-        self.assertEqual(engine.default_engine(), "google")
+        self.assertEqual(engine.default_engine(), "auto")
         with_keys = [name for _l, name in engine.translate_engines({"deepl_key": "k", "google_cloud_key": "k"})]
         self.assertTrue({"deepl", "google_cloud"} <= set(with_keys))
         self.assertIsInstance(engine.translate_missing("en", "ar"), list)
