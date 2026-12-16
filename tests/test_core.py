@@ -13,7 +13,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 SOURCES = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
-           "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py", "lastrun.py"]
+           "ass_writer.py", "translate.py", "firstrun.py", "bootstrap.py",
+           "musicpack.py", "lastrun.py"]
 
 
 def read(name):

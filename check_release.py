@@ -30,7 +30,7 @@ def bad(name, detail):
     print("  FAIL  %-46s %s" % (name, detail))
 
 
-REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
+REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py", "ass_writer.py",
             "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py",
             "lastrun.py", "lang.json", "run.bat", "setup.bat", "uninstall.bat",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",

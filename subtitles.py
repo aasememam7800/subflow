@@ -12,6 +12,7 @@
 import math
 import unicodedata
 import diag  # noqa: E402
+import ass_writer  # كتابة ass وssa كلها في ملف واحد
 import os
 
 try:
@@ -630,48 +631,26 @@ def write_srt(path, rows, newline="\r\n"):
 
 
 def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
-              outline=2, position="Bottom"):
-    """يكتب ملف ass بسيط بنفس شكل الحرق، عشان المعاينة تبقى مطابقة."""
-    value = str(color).lstrip("#")
-    if len(value) != 6:
-        value = "FFFFFF"
-    ass_colour = "&H00%s%s%s" % (value[4:6], value[2:4], value[0:2])
-    align = 8 if str(position).lower() in ("top",) else 2
-    style = ("Style: Default,%s,%d,%s,&H00FFFFFF,&H00000000,&H00000000,"
-             "0,0,0,0,100,100,0,0,1,%d,0,%d,30,30,30,1"
-             % (font or "Arial", int(size), ass_colour, int(outline), align))
-    lines = [
-        "[Script Info]",
-        "ScriptType: v4.00+",
-        "WrapStyle: 0",      # 0 = لف ذكي: فواصلنا الصريحة تفضل، والطويل بيتلفّ
-        "ScaledBorderAndShadow: yes",
-        "PlayResX: 384",
-        "PlayResY: 288",
-        "",
-        "[V4+ Styles]",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
-        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, "
-        "ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
-        "MarginL, MarginR, MarginV, Encoding",
-        style,
-        "",
-        "[Events]",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
-    ]
-    for start, end, text in rows:
-        body = str(text).replace("\r\n", "\n").replace("\n", "\\N")
-        lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (
-            ass_time(start), ass_time(end), body))
-    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as handle:
-        handle.write("\n".join(lines))
+              outline=2, position="Bottom", rtl_marks=False):
+    """يكتب ملف ass بنفس شكل الحرق، عشان المعاينة تبقى مطابقة.
+
+    التنفيذ كله في ass_writer: نفس الكود اللي بيكتب ssa، واللي بيتختبر لوحده.
+    """
+    return ass_writer.write_ass(path, rows, font=font, size=size, color=color,
+                                outline=outline, position=position,
+                                rtl_marks=rtl_marks)
+
+
+def write_ssa(path, rows, font="Arial", size=22, color="#FFFFFF",
+              outline=2, position="Bottom", rtl_marks=False):
+    """يكتب ملف ssa (الصيغة القديمة) — نفس واجهة write_ass بالظبط."""
+    return ass_writer.write_ssa(path, rows, font=font, size=size, color=color,
+                                outline=outline, position=position,
+                                rtl_marks=rtl_marks)
 
 
 def ass_time(seconds):
-    total = int(round(max(0.0, float(seconds)) * 100))
-    hours, total = divmod(total, 360000)
-    minutes, total = divmod(total, 6000)
-    secs, centis = divmod(total, 100)
-    return "%d:%02d:%02d.%02d" % (hours, minutes, secs, centis)
+    return ass_writer.ass_time(seconds)
 
 
 if __name__ == "__main__":
