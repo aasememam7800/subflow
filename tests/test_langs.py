@@ -125,6 +125,34 @@ class ReflowFollowsTheContent(unittest.TestCase):
                                     max_chars=plan["limits"]["max_chars"])
         self.assertEqual(langs.reflow(rows, plan), expected)
 
+    def test_a_reflowed_file_keeps_the_narration_limit_after_merging(self):
+        # نفس شكل الملف الحقيقي: كروت نصها أطول من سطرين بحد الحوار، وتوقيتها
+        # ضيّق؛ بعد إعادة الترتيب بحدود السرد مفيش سطر يعدّي ٥٠
+        plan = langs.plan("en", "ar", "narration")
+        rows = []
+        for index in range(60):
+            start = index * 3.0
+            text = " ".join(["كلمة%d" % (index + step) for step in range(12)])
+            rows.append([start, start + 1.2, text])
+        fixed = langs.reflow(rows, plan)
+        limit = plan["limits"]["max_chars"]
+        for row in fixed:
+            for line in row[2].split("\n"):
+                self.assertLessEqual(subtitles.text_length(line), limit)
+
+    def test_balance_uses_the_limit_it_is_given(self):
+        # كرتان ورا بعض بيتدمجوا في balance: النص المدمج لازم يتلف على الحد
+        # اللي جاي من نوع المحتوى، مش على حد العائلة الافتراضي
+        rows = [[0.0, 0.3, "قصير"], [0.3, 4.0, ("كلمة " * 9).strip()]]
+        wide = subtitles.balance([list(row) for row in rows], "arabic", 50)
+        narrow = subtitles.balance([list(row) for row in rows], "arabic")
+        wide_max = max(subtitles.text_length(line)
+                       for row in wide for line in row[2].split("\n"))
+        narrow_max = max(subtitles.text_length(line)
+                         for row in narrow for line in row[2].split("\n"))
+        self.assertLessEqual(wide_max, 50)
+        self.assertGreaterEqual(narrow_max, wide_max)
+
     def test_every_content_type_stays_within_its_own_line_limit(self):
         rows = [[0, 3000, self.LONG]]
         for content in ("subtitle", "narration", "lecture"):

@@ -223,14 +223,22 @@ def reflow(rows, family, max_chars=None, extend=True):
                            wrap_forced(piece, family, limit)])
             cursor = piece_end
     if extend:
-        result = balance(result, family)
+        result = balance(result, family, limit)
     return result
 
 
-def balance(rows, family):
-    """يوسّع الكروت القصيرة في حدود المساحة الفاضية، ويلم الكروت المتقطعة."""
+def balance(rows, family, max_chars=None):
+    """يوسّع الكروت القصيرة في حدود المساحة الفاضية، ويلم الكروت المتقطعة.
+
+    max_chars بيوصل من reflow (حد نوع المحتوى). قبل كده الدمج كان بيلف النص
+    على حد العائلة الافتراضي، فكارت السرد اللي حده ٥٠ كان بيرجع يتلف على ٤٢
+    بعد الدمج، ونوع المحتوى كان بيضيع في آخر خطوة.
+    """
     info = limits_for(family)
-    per_card = info["max_chars"] * info["max_lines"]
+    # اسم منفصل: المتغير اللي جوّه اللوب اسمه limit وبيبقى وقت (ثانية)، وده
+    # اللي خلى حد السطر يتلخبط
+    char_limit = int(max_chars or info["max_chars"])
+    per_card = char_limit * info["max_lines"]
     rows = [list(row) for row in rows]
     for index in range(len(rows)):
         start, end, text = rows[index]
@@ -253,7 +261,7 @@ def balance(rows, family):
             readable = span >= text_length(combined) / float(info["cps"] or 1)
             if short and fits and readable and span <= 7.0:
                 previous[1] = row[1]
-                previous[2] = wrap_forced(combined, family)
+                previous[2] = wrap_forced(combined, family, char_limit)
                 continue
         merged.append(list(row))
     return merged
