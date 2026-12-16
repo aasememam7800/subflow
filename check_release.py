@@ -34,7 +34,9 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
             "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py",
             "lastrun.py", "lang.json", "run.bat", "setup.bat", "uninstall.bat",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
-            "engine.py", "diag.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "THIRD_PARTY_LICENSES.md", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md"]
+            "engine.py", "diag.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "THIRD_PARTY_LICENSES.md", "ffmpeg.json",
+            "licenses/README.md", "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt",
+            "licenses/Apache-2.0.txt", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md"]
 
 
 def read(name):
@@ -295,6 +297,73 @@ def rule_selftest():
         bad("9 behaviour tests", "selftest exit code %d" % code)
 
 
+LICENSE_MARKERS = {
+    "licenses/GPL-3.0.txt": "GNU GENERAL PUBLIC LICENSE",
+    "licenses/LGPL-3.0.txt": "GNU LESSER GENERAL PUBLIC LICENSE",
+    "licenses/Apache-2.0.txt": "Apache License",
+}
+COLLECT_ALL_ROWS = ["faster-whisper", "ctranslate2", "tokenizers", "onnxruntime",
+                    "PyAV", "tkinterdnd2", "sentencepiece", "pysubs2", "fpdf2",
+                    "arabic-reshaper", "python-bidi", "huggingface_hub",
+                    "certifi", "pip", "keyring"]
+
+
+def license_problems(root=HERE):
+    """Release-blocker license gate. Pure-ish: reads files under root only."""
+    problems = []
+
+    def text(rel):
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8") as handle:
+                return handle.read()
+        except OSError:
+            return ""
+
+    for rel, marker in LICENSE_MARKERS.items():
+        body = text(rel)
+        if marker not in body or len(body) < 5000:
+            problems.append("%s missing or truncated" % rel)
+    notice = text("licenses/README.md")
+    for needle in ("FFmpeg", "GPL-3.0", "Qt", "LGPL-3.0", "three years"):
+        if needle not in notice:
+            problems.append("licenses/README.md lacks %r" % needle)
+    try:
+        manifest = json.loads(text("ffmpeg.json") or "{}")
+    except ValueError:
+        manifest = {}
+    sha = str(manifest.get("sha256", ""))
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        problems.append("ffmpeg.json sha256 not pinned")
+    if not manifest.get("version") or manifest.get("license") != "GPL-3.0":
+        problems.append("ffmpeg.json version/license missing")
+    inventory = text("THIRD_PARTY_LICENSES.md")
+    for row in COLLECT_ALL_ROWS:
+        if row.lower() not in inventory.lower():
+            problems.append("THIRD_PARTY_LICENSES.md lacks row: %s" % row)
+    for spec in ("subflow.spec", "subflow_qt.spec"):
+        body = text(spec)
+        for needle in ('"LICENSE"', '"README.txt"', "licenses", "ffmpeg.json",
+                       "THIRD_PARTY_LICENSES.md"):
+            if needle not in body:
+                problems.append("%s does not ship %s" % (spec, needle))
+    # Workflow hash step pending separate workflows permission (403 via
+    # connector); build_exe.bat verification below is the enforced gate
+    # until .github/workflows/build-windows.yml can be updated.
+    bat = text("build_exe.bat")
+    if "ffmpeg.json" not in bat or "Get-FileHash" not in bat:
+        problems.append("build_exe.bat lacks pinned ffmpeg verification")
+    return problems
+
+
+def rule_licenses():
+    problems = license_problems()
+    if problems:
+        bad("13 license texts and ffmpeg pin", "; ".join(problems[:6]))
+    else:
+        ok("13 license texts and ffmpeg pin", "GPL/LGPL/Apache + ffmpeg.json")
+
+
+
 def main():
     print("SubFlow release check - %s" % HERE)
     print("=" * 62)
@@ -308,6 +377,7 @@ def main():
     rule_callbacks()
     rule_no_tk_in_workers()
     rule_no_stray_files()
+    rule_licenses()
     if "--selftest" in sys.argv:
         rule_selftest()
     print("=" * 62)

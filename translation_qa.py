@@ -177,6 +177,14 @@ def check_line(source, target, src="", dst="", glossary=None,
         issues.append(_issue("tags", "warning",
                              "missing=%s" % sorted((src_tags - dst_tags).elements())))
 
+    # قرار مالك: مخرجات مطابقة للمصدر أو أقصر من نصفه لا تصل للمشاهد
+    # كترجمة سليمة أبدًا (Argos قد يرجع الإنجليزي كما هو). خطأ قاطع
+    # يفعّل fallback لمحرك تالٍ، لا مجرد تعليم.
+    if dst_text and len(src_text) >= 2 and any(c.isalpha() for c in src_text) \
+            and len(dst_text) < 0.5 * len(src_text):
+        issues.append(_issue("too_short", "error",
+                             "%d/%d chars" % (len(dst_text), len(src_text))))
+
     if len(src_text) >= 10 and dst_text:
         low, high = ratio_bounds or LENGTH_RATIO.get(dst_code, DEFAULT_RATIO)
         ratio = len(dst_text) / float(len(src_text))
@@ -239,17 +247,32 @@ def check_rows(source_rows, target_rows, src="", dst="", glossary=None):
         issues = check_line(source_row[2], target_row[2], src=src, dst=dst,
                             glossary=glossary, duration=duration)
         blocking = any(item["severity"] == "error" for item in issues)
+        viewer_blocked = any(item["code"] in ("untranslated_copy", "too_short",
+                                              "empty")
+                             for item in issues)
         errors += sum(1 for item in issues if item["severity"] == "error")
         warnings += sum(1 for item in issues if item["severity"] == "warning")
         quarantined += 1 if blocking else 0
         lines.append({"index": index, "issues": issues,
                       "needs_review": bool(issues),
-                      "quarantine": blocking})
+                      "quarantine": blocking,
+                      "viewer_blocked": viewer_blocked})
     return {"lines": lines,
             "summary": {"total": len(lines), "errors": errors,
                         "warnings": warnings, "quarantined": quarantined,
                         "needs_review": sum(1 for line in lines
-                                            if line["needs_review"])}}
+                                            if line["needs_review"]),
+                        "viewer_blocked": sum(1 for line in lines
+                                              if line["viewer_blocked"])}}
+
+
+def viewer_blocked_lines(report):
+    """مؤشرات سطور ممنوعة من العرض كترجمة سليمة."""
+    try:
+        return [line["index"] for line in report["lines"]
+                if line.get("viewer_blocked")]
+    except (KeyError, TypeError):
+        return []
 
 
 def tm_safe(report, index):
