@@ -24,7 +24,8 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from project_store import ProjectStore, _FORBIDDEN_SETTING_WORDS
+from project_store import (ProjectStore, _FORBIDDEN_SETTING_WORDS,
+                           fsync_written)
 
 JOB_STATES = ("queued", "running", "completed", "failed", "cancelled",
               "interrupted")
@@ -383,8 +384,7 @@ class JobQueue:
             prepared.append((temp, final, size, digest))
         outputs = []
         for temp, final, size, digest in prepared:
-            with open(temp, "rb") as fh:
-                os.fsync(fh.fileno())
+            fsync_written(temp)
             os.replace(temp, final)
             outputs.append({"path": final, "size": size, "sha256": digest})
         self.checkpoint(job_id, attempt_id,

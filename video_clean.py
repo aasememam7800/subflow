@@ -53,6 +53,8 @@ _APP_FILES = ("ui.py", "i18n.py", "exports.py", "subtitles.py",
               # الموديولات دي بتستوردها الواجهة أو المحرك، ولو مش موجودة النسخة
               # المركّبة بتفشل في أول سطر من غير رسالة
               "qc.py", "report.py", "tm.py", "updates.py", "engine.py",
+              "job_queue.py", "project_controller.py", "project_session.py",
+              "project_store.py", "project_writer.py", "tk_project_adapter.py",
               "translation_qa.py")
 _APP_DIR = _os.path.dirname(_os.path.abspath(__file__))
 # جوّه حزمة PyInstaller الموديولات جوّه الأرشيف مش ملفات جنب video_clean.py،

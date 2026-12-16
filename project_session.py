@@ -326,8 +326,7 @@ def apply_recovery(project_path, choice):
                 raise ProjectSessionError(
                     "نسخة الاسترداد المؤقتة غير سليمة (%s)؛ "
                     "لم يُستبدل الأصل." % reason, offer=offer)
-            with open(tmp, "rb") as fh:
-                os.fsync(fh.fileno())
+            _ps.fsync_written(tmp)
             os.replace(tmp, project_path)
         finally:
             if os.path.exists(tmp):

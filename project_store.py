@@ -86,6 +86,26 @@ class Project:
     revision: int = 0      # يزيد مع كل حفظ ملتزم في هذا الملف
 
 
+def fsync_written(path):
+    """fsync لملف كتبناه للتوّ، من مقبض مفتوح للكتابة.
+
+    على ويندوز fsync على مقبض مفتوح للقراءة فقط بيرجع bad file descriptor،
+    وده اللي وقّع snapshot_project. بنفتح rb+ عشان المقبض يبقى للكتابة، ولو
+    الملف مش قابل للفتح للكتابة (وسيط للقراءة فقط مثلًا) بنتخطى بهدوء:
+    البيانات اتكتبت خلاص، وos.replace هو اللي بيضمن الظهور الذري، فالـfsync
+    هنا احتياط ضد انقطاع الكهرباء مش شرط للصحة.
+    """
+    try:
+        handle = open(path, "rb+")
+    except OSError:
+        return False
+    try:
+        os.fsync(handle.fileno())
+        return True
+    finally:
+        handle.close()
+
+
 def media_fingerprint(path, chunk=1024 * 1024):
     """بصمة جزئية: الحجم + hash أول وآخر ~1MB. لا تقرأ الملف كله."""
     size = os.path.getsize(path)
@@ -367,8 +387,7 @@ class ProjectStore:
             self._db.backup(dest)
         finally:
             dest.close()
-        with open(tmp, "rb") as fh:
-            os.fsync(fh.fileno())
+        fsync_written(tmp)
         os.replace(tmp, self.autosave_path)
         return self.autosave_path
 
@@ -407,8 +426,7 @@ class ProjectStore:
                          ("snapshot_at", str(int(time.time())))])
             finally:
                 snap.close()
-            with open(tmp, "rb") as fh:
-                os.fsync(fh.fileno())
+            fsync_written(tmp)
             os.replace(tmp, self.autosave_path)
         finally:
             if os.path.exists(tmp):
