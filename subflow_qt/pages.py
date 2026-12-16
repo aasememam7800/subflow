@@ -205,8 +205,9 @@ class TranscribePage(QtWidgets.QWidget):
         self.more_hint.setAlignment(QtCore.Qt.AlignCenter)
         outer.addWidget(self.more_hint)
         outer.addWidget(footer)
-        self.scroll.verticalScrollBar().rangeChanged.connect(
-            lambda _lo, hi: self.more_hint.setVisible(hi > 0))
+        self._more_hint_busy = False
+        self._more_hint_shown = None
+        self.scroll.verticalScrollBar().rangeChanged.connect(self._on_scroll_range)
 
         self._fill_combos()
         self.words_cb.setChecked(bool(settings.get("word_times", True)))
@@ -220,6 +221,27 @@ class TranscribePage(QtWidgets.QWidget):
         self._burned = []
         self.retranslate()
         self._sync_buttons()
+
+    def _on_scroll_range(self, _low, high):
+        """سهم «فيه حاجة تحت» من غير حلقة.
+
+        setVisible بيغيّر التخطيط، والتخطيط بيغيّر مدى السكرول، فالمدى بينادي
+        نفسه تاني — ولما الستايل بيتطبّق (setStyleSheet بيعيد الرسم) الحلقة دي
+        كانت بتلف وما بترجعش. الحل: بنغيّر الحالة لما تكون مختلفة بس، وبنقفل
+        إعادة الدخول بحارس.
+        """
+        want = bool(high > 0)
+        # بنقارن بالحالة اللي إحنا قررناها، مش isVisible: الويدجت جوّه نافذة
+        # مش معروضة بيرجّع False حتى بعد setVisible(True)، فالمقارنة كانت
+        # بتفضل مختلفة وكل نداء بيعمل تغيير جديد.
+        if self._more_hint_busy or want == self._more_hint_shown:
+            return
+        self._more_hint_busy = True
+        self._more_hint_shown = want
+        try:
+            self.more_hint.setVisible(want)
+        finally:
+            self._more_hint_busy = False
 
     # ---------- نصوص ----------
     def _fill(self, box, pairs, code):

@@ -313,6 +313,47 @@ class ModelPins(EngineTestCase):
         self.assertFalse(os.path.exists(target + ".part"))
 
 
+    def test_windows_style_file_urls_resolve_to_the_same_file(self):
+        """file://C:/... و file:///C:/... و file:///tmp/x كلهم بيوصلوا لمسار.
+
+        على ويندوز الرابط بيطلع بصيغة فيها حرف القرص، و`urlopen` مش بيفهمها،
+        فالتنزيل كان بيفشل على ويندوز بس.
+        """
+        self.assertEqual(translate._local_path("file://C:/Users/a/m.gguf"),
+                         "C:/Users/a/m.gguf")
+        self.assertEqual(translate._local_path("file:///C:/Users/a/m.gguf"),
+                         "C:/Users/a/m.gguf")
+        self.assertEqual(translate._local_path("file:///tmp/m.gguf"), "/tmp/m.gguf")
+        self.assertEqual(translate._local_path("file://" + os.path.join(
+            self.folder, "m.gguf")).replace("\\", "/").endswith("m.gguf"), True)
+        self.assertEqual(translate._local_path("https://example.invalid/m.gguf"), "")
+
+    def test_download_survives_a_locked_target_file(self):
+        """ويندوز: os.replace بيفشل لو الملف الهدف مفتوح لحظة (فاحص فيروسات).
+
+        الكود بيعيد المحاولة، فالملف بيوصل مكانه في الآخر بدل ما التنزيل يفشل.
+        """
+        source = os.path.join(self.folder, "tiny-locked.gguf")
+        with open(source, "wb") as handle:
+            handle.write(b"locked model bytes")
+        self._pin("tiny_locked", source)
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def flaky_replace(one, two):
+            calls["count"] += 1
+            if calls["count"] <= 2:
+                raise PermissionError(13, "The process cannot access the file")
+            return real_replace(one, two)
+
+        with mock.patch.object(translate.os, "replace", flaky_replace), \
+                mock.patch.object(translate.time, "sleep", lambda _s: None):
+            path = translate.download_model(self.folder, "tiny_locked")
+        self.assertEqual(calls["count"], 3)
+        self.assertTrue(os.path.exists(path))
+        self.assertTrue(translate.local_model_ready(self.folder, "tiny_locked"))
+
+
 class LocalTransport(unittest.TestCase):
     """عنوان محلي بس هو اللي مسموح له بـhttp؛ الباقي https إجباري."""
 

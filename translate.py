@@ -12,6 +12,8 @@
 import io
 import diag  # noqa: E402
 import os
+import re
+import time
 
 try:
     from i18n import t
@@ -1085,6 +1087,83 @@ def local_model_mb(name):
     return int(round(int(pin.get("bytes") or 0) / (1024.0 * 1024.0)))
 
 
+def _local_path(url):
+    """مسار ملف محلي من رابط file:// - بالصيغة الويندوزية كمان.
+
+    ويندوز بيطلع مسارات زي file://C:/Users/... (شرطتين وبعديهم حرف القرص)،
+    ولينكس file:///tmp/x. الاتنين لازم يوصلوا لنفس الملف، وإلا التنزيل بيفشل
+    على ويندوز بس.
+    """
+    text = str(url or "")
+    if not text.lower().startswith("file:"):
+        return ""
+    rest = text[5:]
+    if rest.startswith("//"):
+        rest = rest[2:]
+    rest = rest.replace("\\", "/")
+    if re.match(r"^[A-Za-z]:", rest):
+        return rest
+    if re.match(r"^/[A-Za-z]:", rest):
+        return rest[1:]
+    if not rest.startswith("/"):
+        rest = "/" + rest
+    return rest
+
+
+class _LocalFile:
+    """ملف محلي بشكل يشبه استجابة HTTP: نفس read() ونفس headers."""
+
+    def __init__(self, path):
+        self._handle = open(path, "rb")
+        self.headers = {"Content-Length": str(os.path.getsize(path))}
+
+    def read(self, size=-1):
+        return self._handle.read(size)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self._handle.close()
+        return False
+
+
+def _open_source(url, timeout=60):
+    """مصدر التنزيل: ملف محلي (file://) بيتفتح كملف، وأي حاجة تانية بالشبكة."""
+    local = _local_path(url)
+    if local:
+        return _LocalFile(local)
+    request = urllib.request.Request(url, headers={"User-Agent": "SubFlow"})
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _retry(action, attempts=5, pause=0.1):
+    """إعادة المحاولة على ويندوز: الملف ممكن يكون مفتوح من فاحص فيروسات لحظة."""
+    last = None
+    for attempt in range(attempts):
+        try:
+            return action()
+        except OSError as error:      # PermissionError من ضمنها
+            last = error
+            if attempt + 1 >= attempts:
+                break
+            time.sleep(pause * (attempt + 1))
+    raise last
+
+
+def _remove_file(path):
+    """حذف ملف مؤقت من غير ما يوقّع التنزيل لو ويندوز لسه ماسكه."""
+    try:
+        _retry(lambda: os.remove(path))
+    except OSError:
+        pass
+
+
+def _replace_file(source, target):
+    """نقل الملف مكانه النهائي، مع إعادة محاولة لو ويندوز كان لسه ماسك الهدف."""
+    _retry(lambda: os.replace(source, target))
+
+
 def download_model(models_dir, name, progress=None, cancel=None):
     """بينزّل موديل محلي ويتأكد من البصمة قبل ما يستخدمه. بيرجع المسار."""
     import hashlib
@@ -1100,8 +1179,7 @@ def download_model(models_dir, name, progress=None, cancel=None):
         os.makedirs(folder, exist_ok=True)
     temp = target + ".part"
     digest = hashlib.sha256()
-    request = urllib.request.Request(pin["url"], headers={"User-Agent": "SubFlow"})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with _open_source(pin["url"]) as response:
         total = int(response.headers.get("Content-Length") or pin["bytes"])
         read = 0
         with open(temp, "wb") as handle:
@@ -1117,12 +1195,9 @@ def download_model(models_dir, name, progress=None, cancel=None):
                 if progress:
                     progress(read, total)
     if digest.hexdigest() != pin["sha256"] or os.path.getsize(temp) != int(pin["bytes"]):
-        try:
-            os.remove(temp)
-        except Exception:
-            pass
+        _remove_file(temp)
         raise EngineError("the model file does not match the pinned checksum")
-    os.replace(temp, target)
+    _replace_file(temp, target)
     return target
 
 

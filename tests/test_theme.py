@@ -118,6 +118,72 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
         bad = [text for text in messages if "parse" in text.lower()]
         self.assertEqual(bad, [], "Qt could not parse the stylesheet: %s" % bad[:2])
 
+    def test_applying_the_stylesheet_to_a_real_window_returns_quickly(self):
+        """ستايل على نافذة حقيقية مرتين: بيرجع بسرعة ومش بيلف في حلقة.
+
+        العيب اللي وقع: setStyleSheet بيعيد الرسم، وده بيغيّر مدى السكرول، والـ
+        lambda بتاعت «فيه حاجة تحت» كانت بتغيّر setVisible، وده بيغيّر المدى تاني،
+        فالنداء ما كانش بيرجع (مهلة 180 ثانية على الـCI).
+        """
+        import time
+        from PySide6 import QtWidgets
+        from test_qt import FakeEngine
+        from subflow_qt.window import MainWindow
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        engine = FakeEngine()
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.addCleanup(window.close)
+        app.processEvents()
+        for dark in (False, True):
+            start = time.time()
+            theme.apply(app, dark, 125)
+            app.processEvents()
+            window.show()
+            app.processEvents()
+            self.assertLess(time.time() - start, 5.0,
+                            "applying the stylesheet to a real window took too long")
+        # والمرة التانية على نفس الحالة ما بتغيّرش حاجة ولا بتعلّق
+        start = time.time()
+        theme.apply(app, True, 125)
+        app.processEvents()
+        self.assertLess(time.time() - start, 5.0)
+
+    def test_the_more_hint_does_not_reenter_itself(self):
+        """الحلقة اللي علّقت الـCI: setVisible -> تخطيط -> rangeChanged -> setVisible.
+
+        القديم كان lambda بتغيّر setVisible كل مرة من غير ما تسأل إذا كانت الحالة
+        اتغيّرت، فأي إعادة رسم بتعمل دورة جديدة. الجديد بيتغيّر لما يبقى مختلف بس
+        وعنده حارس إعادة دخول، فنداءين ورا بعض بيعملوا تغيير واحد.
+        """
+        from PySide6 import QtWidgets
+        from test_qt import FakeEngine
+        from subflow_qt.window import MainWindow
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        engine = FakeEngine()
+        window = MainWindow(engine, engine.load_settings())
+        self.addCleanup(window.close)
+        page = window.transcribe
+        calls = []
+        original = page.more_hint.setVisible
+
+        def spy(flag):
+            calls.append(bool(flag))
+            original(flag)
+        page.more_hint.setVisible = spy
+        try:
+            page.scroll.verticalScrollBar().rangeChanged.emit(0, 100)
+            settled = len(calls)
+            # نفس المدى تاني: مفيش تغيير، فمفيش نداء جديد - ده اللي كان بيلف
+            page.scroll.verticalScrollBar().rangeChanged.emit(0, 100)
+            page.scroll.verticalScrollBar().rangeChanged.emit(0, 100)
+            self.assertEqual(len(calls), settled,
+                             "the hint flipped again on an unchanged range")
+            page.scroll.verticalScrollBar().rangeChanged.emit(0, 0)
+            self.assertEqual(calls[-1], False)
+        finally:
+            page.more_hint.setVisible = original
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
