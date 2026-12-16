@@ -1,5 +1,7 @@
 {
  "ar": {
+  "Autosaved: %s": "حفظ تلقائي: %s",
+  "Autosave failed: %s": "الحفظ التلقائي فشل: %s",
   "New project": "مشروع جديد",
   "Open project": "افتح مشروع",
   "Save project": "احفظ المشروع",
@@ -725,6 +727,8 @@
   "optional, paid": "اختياري ومدفوع"
  },
  "en": {
+  "Autosaved: %s": "Autosaved: %s",
+  "Autosave failed: %s": "Autosave failed: %s",
   "New project": "New project",
   "Open project": "Open project",
   "Save project": "Save project",
@@ -1450,6 +1454,8 @@
   "optional, paid": "optional, paid"
  },
  "fr": {
+  "Autosaved: %s": "Enregistré automatiquement : %s",
+  "Autosave failed: %s": "Échec de l'enregistrement automatique : %s",
   "New project": "Nouveau projet",
   "Open project": "Ouvrir un projet",
   "Save project": "Enregistrer le projet",
@@ -2175,6 +2181,8 @@
   "optional, paid": "facultatif, payant"
  },
  "tr": {
+  "Autosaved: %s": "Otomatik kaydedildi: %s",
+  "Autosave failed: %s": "Otomatik kaydetme başarısız: %s",
   "New project": "Yeni proje",
   "Open project": "Proje aç",
   "Save project": "Projeyi kaydet",
@@ -2900,6 +2908,8 @@
   "optional, paid": "isteğe bağlı, ücretli"
  },
  "es": {
+  "Autosaved: %s": "Guardado automático: %s",
+  "Autosave failed: %s": "Error al guardar automáticamente: %s",
   "New project": "Proyecto nuevo",
   "Open project": "Abrir proyecto",
   "Save project": "Guardar proyecto",
@@ -3625,6 +3635,8 @@
   "optional, paid": "opcional, pagado"
  },
  "ru": {
+  "Autosaved: %s": "Автосохранение: %s",
+  "Autosave failed: %s": "Не удалось сохранить автоматически: %s",
   "New project": "Новый проект",
   "Open project": "Открыть проект",
   "Save project": "Сохранить проект",

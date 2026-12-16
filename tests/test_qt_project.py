@@ -144,6 +144,47 @@ class EditorProjectTest(unittest.TestCase):
         self.assertEqual(asked, [True])
         self.assertEqual(self.page.rows, [])
 
+    def test_autosave_writes_next_to_the_project_only_when_there_are_edits(self):
+        target = os.path.join(self.tmp, "auto.subflow")
+        self.page._write_project(target)
+        self.page.dirty = False
+        self.assertFalse(self.page.autosave_now())
+        self.assertFalse(os.path.isfile(target + ".autosave"))
+        self.page.rows = [[0.0, 1.0, "changed"]]
+        self.page.dirty = True
+        self.assertTrue(self.page.autosave_now())
+        self.assertTrue(os.path.isfile(target + ".autosave"))
+        data, reason = self.engine.project_open(target + ".autosave")
+        self.assertEqual(reason, "")
+        self.assertEqual(data["files"][0]["lines"], [[0.0, 1.0, "changed"]])
+
+    def test_autosave_does_nothing_without_a_project_file(self):
+        self.page.dirty = True
+        self.assertFalse(self.page.autosave_now())
+        self.assertEqual(self.engine.autosaves, [])
+
+    def test_a_failed_autosave_is_a_message_and_keeps_the_edits(self):
+        self.page.project_path = os.path.join(self.tmp, "nowhere", "x.subflow")
+        self.page.dirty = True
+        self.engine.project_save_autosave = lambda data, path: ("", "disk is full")
+        self.assertFalse(self.page.autosave_now())
+        self.assertIn("disk is full", self.page.status.text())
+        self.assertTrue(self.page.dirty)
+        self.assertEqual(self.page.rows, ROWS)
+
+    def test_saving_the_project_clears_the_autosave_copy(self):
+        target = os.path.join(self.tmp, "clean.subflow")
+        self.page._write_project(target)
+        self.page.dirty = True
+        self.page.autosave_now()
+        self.assertTrue(os.path.isfile(target + ".autosave"))
+        self.page._write_project(target)
+        self.assertFalse(os.path.isfile(target + ".autosave"))
+
+    def test_the_autosave_timer_runs_and_is_not_too_eager(self):
+        self.assertTrue(self.page.autosave_timer.isActive())
+        self.assertGreaterEqual(self.page.autosave_timer.interval(), 10000)
+
     def test_has_unsaved_follows_the_dirty_flag(self):
         self.assertFalse(self.page.has_unsaved())
         self.page.dirty = True

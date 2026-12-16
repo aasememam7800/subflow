@@ -76,6 +76,8 @@ _TEXT = {
     'project_open_failed': 'Could not open the project: %s',
     'project_saved': 'Project saved: %s',
     'project_save_failed': 'Could not save the project: %s',
+    'project_autosaved': 'Autosaved: %s',
+    'project_autosave_failed': 'Autosave failed: %s',
     'nav_check': 'Check',
     'check_again': 'Check again',
     'check_fix': 'Fix what is missing',

@@ -64,6 +64,7 @@ class FakeEngine:
         self.opened = []
         self.calls = []
         self.tmp = tempfile.mkdtemp()
+        self.autosaves = []
         self.log_file = os.path.join(self.tmp, "run.txt")
         with open(self.log_file, "w", encoding="utf-8") as handle:
             handle.write("App started\nمرحبا\n")
@@ -104,6 +105,23 @@ class FakeEngine:
         except OSError as error:
             return "", str(error)
         return path, ""
+
+    def project_save_autosave(self, data, path):
+        target = str(path or "") + ".autosave"
+        try:
+            with open(target, "w", encoding="utf-8") as handle:
+                json.dump(data, handle)
+        except OSError as error:
+            return "", str(error)
+        self.autosaves.append(target)
+        return target, ""
+
+    def project_discard_autosave(self, path):
+        try:
+            os.remove(str(path or "") + ".autosave")
+            return True
+        except OSError:
+            return False
 
     def process_one(self, video, settings, job, on_status, on_progress):
         self.calls.append((video, dict(settings)))

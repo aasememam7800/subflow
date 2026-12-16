@@ -15,6 +15,8 @@ from .widgets import PathPicker, StylePreview, button, card, label
 from .worker import TaskRunner
 
 COLUMNS = ("#", "start", "end", "text")
+# الحفظ التلقائي كل ٣٠ ثانية: قريب من كلام المستخدم، وبعيد عن قرص الملفات
+AUTOSAVE_MS = 30000
 
 
 def _time_text(seconds):
@@ -75,6 +77,11 @@ class EditorPage(QtWidgets.QWidget):
             tr("editor_sync_failed") % message))
         self.runner.cancelled.connect(lambda: self.status.setText(tr("cancelled")))
         self.runner.finished.connect(self._on_sync_finished)
+        # حفظ تلقائي جنب المشروع، كل نص دقيقة، وبس لما يكون فيه تعديلات حقيقية
+        self.autosave_timer = QtCore.QTimer(self)
+        self.autosave_timer.setInterval(AUTOSAVE_MS)
+        self.autosave_timer.timeout.connect(self.autosave_now)
+        self.autosave_timer.start()
 
         inner = QtWidgets.QWidget()
         root = QtWidgets.QVBoxLayout(inner)
@@ -442,7 +449,22 @@ class EditorPage(QtWidgets.QWidget):
             self.status.setText(tr("project_save_failed") % str(reason)[:160])
             return False
         self.project_path = saved or path
+        # المشروع نفسه بقى أحدث من نسخة الحفظ التلقائي، فمش محتاجينها تاني
+        self.engine.project_discard_autosave(self.project_path)
         self.status.setText(tr("project_saved") % os.path.basename(self.project_path))
+        return True
+
+    def autosave_now(self):
+        """حفظ تلقائي جنب المشروع. مشروع لسه ما اتحفظش مالهوش مكان، فبيتخطّى بهدوء."""
+        if not self.dirty or not self.project_path:
+            return False
+        saved, reason = self.engine.project_save_autosave(self._project_data(),
+                                                         self.project_path)
+        if reason:
+            # فشل الحفظ التلقائي ما بيوقفش الشغل: التعديلات لسه في الجدول
+            self.status.setText(tr("project_autosave_failed") % str(reason)[:160])
+            return False
+        self.status.setText(tr("project_autosaved") % os.path.basename(saved or ""))
         return True
 
     def open_in_editor(self):
