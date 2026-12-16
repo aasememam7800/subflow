@@ -155,14 +155,7 @@ class ProjectController:
         ctl._init_state(store)
         return ctl
 
-    def save_as(self, new_path, *, overwrite=False, include_jobs=False):
-        """حفظ باسم: لا تبديل مسار ولا مسح dirty قبل نجاح النشر."""
-        self._ensure_open()
-        new_store = self._store.save_as(
-            new_path, self._project, overwrite=overwrite,
-            include_jobs=include_jobs)
-        # لا تبديل قبل فتح الوجهة والتحقق من مسارها وهويتها وschema
-        # وrevision؛ أي فشل يبقي المسار وdirty كما هما.
+    def _adopt_save_as_store(self, new_store, new_path):
         destination = os.path.normcase(os.path.realpath(
             os.path.abspath(os.fspath(new_path))))
         opened = os.path.normcase(os.path.realpath(new_store.path))
@@ -186,6 +179,31 @@ class ProjectController:
         except Exception:
             pass  # البيانات منشورة؛ إغلاق الأصل لا يلغي النجاح
         return self.path
+
+    def save_as(self, new_path, *, overwrite=False, include_jobs=False):
+        """حفظ باسم: لا تبديل مسار ولا مسح dirty قبل نجاح النشر.
+
+        فشل ما بعد النشر يصل ProjectStoreCommittedError: نحاول تبني
+        الوجهة الملتزمة والتحقق منها، فإن نجح التبني فالحالة متسقة
+        على النسخة، وإن فشل يبقى المصدر وdirty ويُعاد الخطأ الملتزم
+        كما هو لا فشلًا عاديًا.
+        """
+        self._ensure_open()
+        try:
+            new_store = self._store.save_as(
+                new_path, self._project, overwrite=overwrite,
+                include_jobs=include_jobs)
+        except _ps.ProjectStoreCommittedError as committed:
+            try:
+                recovered = _ps.ProjectStore(committed.path)
+                if (committed.project_id
+                        and recovered.project_id != committed.project_id):
+                    recovered.close()
+                    raise _ps.ProjectStoreError("هوية ملتزمة مختلفة")
+                return self._adopt_save_as_store(recovered, new_path)
+            except Exception:
+                raise committed
+        return self._adopt_save_as_store(new_store, new_path)
 
     # -- قراءة -----------------------------------------------------------
     @property

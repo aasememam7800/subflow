@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -238,6 +239,9 @@ def test_save_as_new_identity_jobs_and_original_untouched():
     with ps.ProjectStore.create(src, project) as store:
         _insert_job(store, "queued-1", 1, "queued")
         _insert_job(store, "running-1", 2, "running")
+        _insert_job(store, "completed-1", 3, "completed")
+        _insert_job(store, "failed-1", 4, "failed")
+        _insert_job(store, "cancelled-1", 5, "cancelled")
         loaded = store.load()
         with store.save_as(dst, loaded, include_jobs=True) as copy_store:
             assert copy_store.project_id != store.project_id
@@ -250,12 +254,12 @@ def test_save_as_new_identity_jobs_and_original_untouched():
             assert copied.media.rel_path == "فيديو.mp4"
             jobs = copy_store._db.execute(
                 "SELECT job_id, state, attempt_id, attempt_count,"
-                " outputs FROM jobs ORDER BY seq").fetchall()
+                " checkpoint, outputs, error FROM jobs"
+                " ORDER BY seq").fetchall()
+            # queued فقط، بلا مخرجات/نقطة تحقق خارجية تُعرض كموجودة
             assert [j[1:] for j in jobs] == [
-                ("queued", None, 0, "[]"),
-                ("interrupted", None, 0, "[]")]
-            assert all(j[0] not in ("queued-1", "running-1")
-                       for j in jobs)  # IDs جديدة
+                ("queued", None, 0, "{}", "[]", "")]
+            assert jobs[0][0] != "queued-1"  # ID جديد
             assert copy_store._db.execute(
                 "SELECT COUNT(*) FROM job_attempts").fetchone()[0] == 0
         assert store.path == src and store.load().name == "مشروع تجريبي"
@@ -345,6 +349,85 @@ def test_save_failure_does_not_mutate_project_before_commit():
         except Exception:
             pass
     assert project.project_id == "keep-id" and project.revision == 7
+
+
+def test_no_clobber_zero_file_race_and_uri_chars():
+    folder = tempfile.mkdtemp()
+    zero = os.path.join(folder, "zero?#.subflow")
+    open(zero, "wb").close()
+    try:
+        ps.ProjectStore.create(zero, sample_project())
+        raise AssertionError("ملف صفر موجود كان لازم يترفض")
+    except ps.ProjectStoreError:
+        pass
+    assert os.path.getsize(zero) == 0
+    # مسار ?# نفسه يعمل عند الإنشاء المشروع وverify URI
+    weird = os.path.join(folder, "weird?#%.subflow")
+    with ps.ProjectStore.create(weird, sample_project()) as store:
+        assert store.load().name == "مشروع تجريبي"
+    # سباق: هدف يظهر لحظة النشر لا يُستبدل
+    src = os.path.join(folder, "src.subflow")
+    dst = os.path.join(folder, "race.subflow")
+    real_link = ps.os.link
+    def racing_link(a, b):
+        with open(b, "wb") as fh:
+            fh.write(b"racer")
+        return real_link(a, b)
+    with ps.ProjectStore.create(src, sample_project()) as store:
+        ps.os.link = racing_link
+        try:
+            store.save_as(dst, store.load())
+            raise AssertionError("هدف السباق كان لازم يترفض")
+        except ps.ProjectStoreError:
+            pass
+        finally:
+            ps.os.link = real_link
+    assert open(dst, "rb").read() == b"racer"
+
+
+def test_committed_error_after_publish_and_dir_fsync_io():
+    folder = tempfile.mkdtemp()
+    src = os.path.join(folder, "src.subflow")
+    dst = os.path.join(folder, "dst.subflow")
+    real_verify = ps.ProjectStore._verify_file
+    calls = {"n": 0}
+    def flaky_verify(path):
+        calls["n"] += 1
+        if calls["n"] > 1:  # temp يعدي، ما بعد النشر يفشل
+            raise ps.ProjectStoreError("verify injected")
+        return real_verify(path)
+    with ps.ProjectStore.create(src, sample_project()) as store:
+        ps.ProjectStore._verify_file = classmethod(
+            lambda cls, path: flaky_verify(path))
+        try:
+            store.save_as(dst, store.load())
+            raise AssertionError("فشل ما بعد النشر كان لازم يظهر ملتزمًا")
+        except ps.ProjectStoreCommittedError as exc:
+            assert exc.committed and exc.path == dst and exc.project_id
+        finally:
+            ps.ProjectStore._verify_file = real_verify
+    assert os.path.exists(dst)  # ملتزم فعلًا لا فشل عادي
+    # fsync مجلد: خطأ I/O حقيقي لا يُبتلع
+    real_fsync = ps.os.fsync
+    ps.os.fsync = lambda fd: (_ for _ in ()).throw(OSError(5, "io"))
+    try:
+        try:
+            ps.ProjectStore._fsync_dir(folder)
+            raise AssertionError("خطأ fsync مجلد كان لازم يظهر")
+        except ps.ProjectStoreError:
+            pass
+    finally:
+        ps.os.fsync = real_fsync
+
+
+class ProjectStoreTests(unittest.TestCase):
+    pass
+
+
+for _name, _fn in list(globals().items()):
+    if _name.startswith("test_") and callable(_fn):
+        setattr(ProjectStoreTests, _name, staticmethod(_fn))
+del _name, _fn
 
 
 if __name__ == "__main__":

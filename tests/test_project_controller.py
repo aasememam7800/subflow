@@ -4,6 +4,7 @@ import ast
 import os
 import sys
 import tempfile
+import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -244,3 +245,50 @@ def test_ownership_boundary_no_ui_no_sqlite():
     assert not any(name.startswith(("PySide", "PyQt")) for name in imported)
     assert "project_store" in imported
     assert "threading" not in imported  # لا خيوط في هذا PR
+
+def test_committed_save_as_adopts_or_keeps_source():
+    folder = tempfile.mkdtemp()
+    src = os.path.join(folder, "src.subflow")
+    dst = os.path.join(folder, "dst.subflow")
+    ctl = pc.ProjectController.create(src, sample_view())
+    ctl.update_segment(pc.SegmentRow(0, 0, 1500, "Hello", "مرحبًا"))
+    real_save_as = ctl._store.save_as
+    def committed_then_fail(new_path, project, **kw):
+        opened = real_save_as(new_path, project, **kw)
+        identity, revision = opened.project_id, opened.revision
+        opened.close()
+        raise ps.ProjectStoreCommittedError(
+            "post-publish", path=new_path, project_id=identity,
+            revision=revision)
+    ctl._store.save_as = committed_then_fail
+    assert ctl.save_as(dst) == dst
+    assert ctl.path == dst and not ctl.is_dirty
+    ctl.close(flush=False)
+    # وجهة ملتزمة غير قابلة للتبني: مصدر وdirty ثابتان والخطأ ملتزم
+    ctl = pc.ProjectController.create(
+        os.path.join(folder, "src2.subflow"), sample_view())
+    ctl.update_segment(pc.SegmentRow(0, 0, 1500, "Hello", "مرحبًا"))
+    def committed_bad(new_path, project, **kw):
+        with open(new_path, "wb") as fh:
+            fh.write(b"not-a-project")
+        raise ps.ProjectStoreCommittedError(
+            "post-publish", path=new_path, project_id="x", revision=1)
+    ctl._store.save_as = committed_bad
+    try:
+        ctl.save_as(os.path.join(folder, "bad.subflow"))
+        raise AssertionError("كان لازم يظهر خطأ ملتزم")
+    except ps.ProjectStoreCommittedError:
+        pass
+    assert ctl.path.endswith("src2.subflow") and ctl.is_dirty
+    ctl.close(flush=False)
+
+
+class ProjectControllerTests(unittest.TestCase):
+    pass
+
+
+for _name, _fn in list(globals().items()):
+    if _name.startswith("test_") and callable(_fn):
+        setattr(ProjectControllerTests, _name, staticmethod(_fn))
+del _name, _fn
+
