@@ -52,7 +52,7 @@ _APP_FILES = ("ui.py", "i18n.py", "exports.py", "subtitles.py",
               "musicpack.py", "lastrun.py", "diag.py",
               # الموديولات دي بتستوردها الواجهة أو المحرك، ولو مش موجودة النسخة
               # المركّبة بتفشل في أول سطر من غير رسالة
-              "qc.py", "report.py", "tm.py", "engine.py")
+              "qc.py", "report.py", "tm.py", "engine.py", "translation_qa.py")
 _APP_DIR = _os.path.dirname(_os.path.abspath(__file__))
 # جوّه حزمة PyInstaller الموديولات جوّه الأرشيف مش ملفات جنب video_clean.py،
 # فالفحص ده بيتعمل بس لما البرنامج بيشتغل من الكود المصدري.

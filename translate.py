@@ -14,6 +14,11 @@ import diag  # noqa: E402
 import os
 
 try:
+    import translation_qa
+except Exception:      # بوابة QA اختيارية: غيابها ما يوقفش الترجمة
+    translation_qa = None
+
+try:
     from i18n import t
 except Exception:      # بيشتغل من غير واجهة (اختبارات أو سكربتات)
     def t(text):
@@ -222,7 +227,8 @@ def _keep_format(original, translated):
 
 
 def translate_rows(models_dir, src, dst, rows, engine="google",
-                   progress=None, cancel=None, log=None):
+                   progress=None, cancel=None, log=None, glossary=None,
+                   qa_out=None):
     """بيترجم صفوف الترجمة (start, end, text) وبيرجع صفوف جديدة.
 
     نفس عدد السطور ونفس الترتيب. أي سطر رجع فاضي بيرجع بنصه الأصلي.
@@ -257,6 +263,23 @@ def translate_rows(models_dir, src, dst, rows, engine="google",
         else:
             value = _keep_format(row[2], value)
         result.append([row[0], row[1], value])
+    # بوابة QA حتمية: تعليم للمراجعة وحجر عن ذاكرة الترجمة عند فشل
+    # قاطع، بلا أي إعادة كتابة صامتة للنصوص.
+    if translation_qa is not None:
+        try:
+            report = translation_qa.check_rows(rows, result, src=src,
+                                               dst=dst, glossary=glossary)
+            if qa_out is not None:
+                qa_out.update(report)
+            summary = report["summary"]
+            if summary["needs_review"] and log:
+                log("Translation QA: %d/%d lines need review "
+                    "(%d blocking, %d warnings)." % (
+                        summary["needs_review"], summary["total"],
+                        summary["errors"], summary["warnings"]))
+        except Exception:
+            if log:
+                log("Translation QA failed; result kept as-is.")
     return result
 
 
