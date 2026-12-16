@@ -415,11 +415,24 @@ class HyMT3Client:
         self.opener = opener or urllib.request.urlopen
         self.timeout = timeout
 
-    def translate_one(self, text, src, dst):
-        prompt = (
-            "Translate the following subtitle line from %s to %s. "
-            "Reply with the translation only. Preserve numbers, names, "
-            "tags and placeholders exactly.\n\n%s" % (src, dst, text))
+    def translate_one(self, text, src, dst, prev_text="", next_text=""):
+        if prev_text or next_text:
+            # JSON بفهارس كود لا ترقيم نموذج؛ target فقط يترجم
+            payload_text = json.dumps(
+                {"previous": prev_text, "target": text, "next": next_text},
+                ensure_ascii=False)
+            prompt = (
+                "Translate only the \"target\" field from %s to %s. "
+                "previous/next are context only. Reply with the "
+                "translation only, as one line. Preserve numbers, names, "
+                "tags and placeholders exactly.\n\n%s"
+                % (src, dst, payload_text))
+        else:
+            prompt = (
+                "Translate the following subtitle line from %s to %s. "
+                "Reply with the translation only, as one line. Preserve "
+                "numbers, names, tags and placeholders exactly.\n\n%s"
+                % (src, dst, text))
         payload = {"model": "hy-mt3", "temperature": 0,
                    "messages": [{"role": "user", "content": prompt}]}
         request = urllib.request.Request(
@@ -445,9 +458,20 @@ class HyMT3Client:
                              kind="output")
         if not value:
             raise HyMT3Error("Hy-MT3 returned empty output", kind="output")
-        return value
+        # حماية بنية: سطر واحد فقط، ولا تسرب علامات سياق
+        lines = [line.strip() for line in value.splitlines() if line.strip()]
+        leaked = any(neighbor and len(neighbor) >= 12
+                     and neighbor.casefold() in value.casefold()
+                     for neighbor in (prev_text, next_text))
+        if len(lines) != 1 or leaked or '"target"' in value:
+            raise HyMT3Error("Hy-MT3 broke line structure", kind="output")
+        return lines[0]
 
-    def translate_texts(self, texts, src, dst, progress=None, cancel=None):
+    def translate_texts(self, texts, src, dst, progress=None, cancel=None,
+                        context=None):
+        if context is None:
+            context = os.environ.get("SUBFLOW_HYMT3_CONTEXT", "0") == "1"  # opt-in أولًا
+        texts = list(texts)
         output = []
         for index, text in enumerate(texts):
             if cancel is not None and cancel.is_set():
@@ -455,9 +479,23 @@ class HyMT3Client:
             if not str(text or "").strip():
                 output.append(text)
             else:
-                output.append(self.translate_one(str(text), src, dst))
+                prev_text = str(texts[index - 1]) if context and index else ""
+                next_text = (str(texts[index + 1])
+                             if context and index + 1 < len(texts) else "")
+                try:
+                    output.append(self.translate_one(
+                        str(text), src, dst, prev_text=prev_text,
+                        next_text=next_text))
+                except HyMT3Error as error:
+                    if (prev_text or next_text) and error.kind == "output":
+                        # بنية اتكسرت بالسياق: إعادة السطر وحده
+                        output.append(self.translate_one(str(text), src, dst))
+                    else:
+                        raise
             if progress:
                 progress(0, 1, index + 1, len(texts))
+        if len(output) != len(texts):
+            raise HyMT3Error("Hy-MT3 line count changed", kind="output")
         return output
 
 
@@ -522,11 +560,13 @@ class HyMT3Manager:
                                   model_path(self.models_dir, self.spec))
         return self.server.start()
 
-    def translate_texts(self, texts, src, dst, progress=None, cancel=None):
+    def translate_texts(self, texts, src, dst, progress=None, cancel=None,
+                        context=None):
         server = self.ensure_server()
         factory = self.client_factory or (lambda s: HyMT3Client(s))
         return factory(server).translate_texts(
-            texts, src, dst, progress=progress, cancel=cancel)
+            texts, src, dst, progress=progress, cancel=cancel,
+            context=context)
 
     def close(self):
         if self.server is not None:
