@@ -20,13 +20,23 @@ if not exist ".venv-build\Scripts\python.exe" (
 set "VPY=.venv-build\Scripts\python.exe"
 "%VPY%" -m pip install --disable-pip-version-check -r requirements.txt -r requirements-build.txt || ( echo ERROR: pip install failed & exit /b 1 )
 
-if not exist "build\tools\ffmpeg.exe" (
-    echo Downloading ffmpeg ^(gyan.dev release essentials^)...
-    if not exist build mkdir build
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile 'build\ffmpeg.zip'; Expand-Archive 'build\ffmpeg.zip' -DestinationPath 'build\ffmpeg-unzipped' -Force; New-Item -ItemType Directory -Force 'build\tools' | Out-Null; Get-ChildItem 'build\ffmpeg-unzipped' -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination 'build\tools' -Force"
+if not exist "ffmpeg.json" (
+    echo ERROR: ffmpeg.json pin manifest is missing.
+    exit /b 1
 )
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$pin=Get-Content 'ffmpeg.json' -Raw | ConvertFrom-Json; $marker='build\tools\ffmpeg.pin'; if ((Test-Path 'build\tools\ffmpeg.exe') -and (Test-Path 'build\tools\ffprobe.exe') -and (Test-Path 'build\tools\LICENSE') -and (Test-Path 'build\tools\README.txt') -and (Test-Path $marker) -and ((Get-Content $marker -Raw).Trim().ToLower() -eq ([string]$pin.sha256).ToLower())) { exit 0 } else { exit 1 }"
+if not errorlevel 1 goto ffmpeg_ready
+(
+    echo Downloading pinned ffmpeg ^(gyan.dev 9.1 essentials^)...
+    if not exist build mkdir build
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $pin=Get-Content 'ffmpeg.json' -Raw | ConvertFrom-Json; if (-not $pin.version -or -not $pin.sha256 -or $pin.sha256 -notmatch '^[0-9a-fA-F]{64}$') { Write-Error 'ffmpeg.json is missing a valid version or SHA-256'; exit 1 }; $url='https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-' + [string]$pin.version + '-essentials_build.zip'; $archive='build\ffmpeg.zip'; $extract='build\ffmpeg-unzipped'; Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing; $actual=(Get-FileHash $archive -Algorithm SHA256).Hash.ToLower(); if ($actual -ne ([string]$pin.sha256).ToLower()) { Write-Error 'ffmpeg sha256 mismatch'; exit 1 }; if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }; Expand-Archive -Path $archive -DestinationPath $extract -Force; $ffmpeg=Get-ChildItem $extract -Recurse -Filter ffmpeg.exe | Select-Object -First 1; $ffprobe=Get-ChildItem $extract -Recurse -Filter ffprobe.exe | Select-Object -First 1; $license=Get-ChildItem $extract -Recurse -Filter LICENSE | Select-Object -First 1; $readme=Get-ChildItem $extract -Recurse -Filter README.txt | Select-Object -First 1; if (-not $ffmpeg -or -not $ffprobe -or -not $license -or -not $readme) { Write-Error 'ffmpeg archive missing ffmpeg.exe/ffprobe.exe/LICENSE/README.txt'; exit 1 }; New-Item -ItemType Directory -Force -Path 'build\tools' | Out-Null; Copy-Item $ffmpeg.FullName 'build\tools\ffmpeg.exe' -Force; Copy-Item $ffprobe.FullName 'build\tools\ffprobe.exe' -Force; Copy-Item $license.FullName 'build\tools\LICENSE' -Force; Copy-Item $readme.FullName 'build\tools\README.txt' -Force; Set-Content -Path 'build\tools\ffmpeg.pin' -Value ([string]$pin.sha256).ToLower() -NoNewline; Remove-Item $archive,$extract -Recurse -Force"
+    if errorlevel 1 ( echo ERROR: ffmpeg download, SHA-256 check or extraction failed. & exit /b 1 )
+)
+:ffmpeg_ready
 if not exist "build\tools\ffmpeg.exe" ( echo ERROR: put ffmpeg.exe and ffprobe.exe in build\tools and run again. & exit /b 1 )
 if not exist "build\tools\ffprobe.exe" ( echo ERROR: put ffprobe.exe in build\tools and run again. & exit /b 1 )
+if not exist "build\tools\LICENSE" ( echo ERROR: FFmpeg LICENSE is missing in build\tools. & exit /b 1 )
+if not exist "build\tools\README.txt" ( echo ERROR: FFmpeg README.txt is missing in build\tools. & exit /b 1 )
 
 echo Running the unit tests...
 "%VPY%" -m unittest discover -s tests || ( echo ERROR: tests failed, not building. & exit /b 1 )

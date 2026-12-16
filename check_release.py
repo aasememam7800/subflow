@@ -36,7 +36,7 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py", 
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
             "engine.py", "diag.py", "report.py", "tm.py", "qc.py",
             "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md", "LICENSE", "THIRD-PARTY-NOTICES.md",
-            "installer_qt.iss", "translation_qa.py"]
+            "installer_qt.iss", "translation_qa.py", "ffmpeg.json"]
 
 
 def read(name):
@@ -796,6 +796,103 @@ def rule_licences():
         ok("14 licence files present", "notices, texts and LICENSE")
 
 
+def ci_problems(root=HERE):
+    """CI gate: PR trigger, manifest-matched FFmpeg pin, smoke tests, and tests."""
+    problems = []
+
+    def text(rel):
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8") as handle:
+                return handle.read()
+        except OSError:
+            return ""
+
+    workflow = text(".github/workflows/build-windows.yml")
+    if not workflow:
+        return [".github/workflows/build-windows.yml missing"]
+    try:
+        manifest = json.loads(text("ffmpeg.json") or "{}")
+    except (ValueError, TypeError):
+        manifest = {}
+    version = str(manifest.get("version", "")).strip()
+    sha = str(manifest.get("sha256", "")).strip().lower()
+    if not re.fullmatch(r"\d+(?:\.\d+)+", version):
+        problems.append("ffmpeg.json has no valid version")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        problems.append("ffmpeg.json has no valid SHA-256")
+
+    if not re.search(r"(?m)^  pull_request:\s*$", workflow):
+        problems.append("workflow does not run on pull_request")
+    if "ffmpeg-release-essentials.zip" in workflow:
+        problems.append("workflow uses the moving FFmpeg release alias")
+    expected_url = ("https://www.gyan.dev/ffmpeg/builds/packages/"
+                    "ffmpeg-%s-essentials_build.zip" % version)
+    url_match = re.search(r"(?m)^\s*FFMPEG_URL:\s*'([^']+)'", workflow)
+    if not url_match or url_match.group(1) != expected_url:
+        problems.append("workflow FFmpeg URL does not match ffmpeg.json")
+    sha_match = re.search(r"(?m)^\s*FFMPEG_SHA256:\s*'([0-9a-fA-F]+)'", workflow)
+    if not sha_match or sha_match.group(1).lower() != sha:
+        problems.append("workflow FFmpeg SHA-256 does not match ffmpeg.json")
+
+    download_at = workflow.find("Invoke-WebRequest -Uri $env:FFMPEG_URL")
+    hash_at = workflow.find("Get-FileHash ffmpeg.zip")
+    mismatch_at = workflow.find("ffmpeg sha256 mismatch")
+    expand_at = workflow.find("Expand-Archive -Path ffmpeg.zip")
+    if (download_at < 0 or hash_at < 0 or mismatch_at < 0 or expand_at < 0
+            or not download_at < hash_at < mismatch_at < expand_at):
+        problems.append("workflow does not verify FFmpeg SHA-256 before extraction")
+    workflow_lower = workflow.lower()
+    for expected in ("copy-item $license.fullname build\\tools\\license",
+                     "copy-item $readme.fullname build\\tools\\readme.txt"):
+        if expected not in workflow_lower:
+            problems.append("workflow does not copy FFmpeg license/readme")
+            break
+
+    if "Tk smoke test" not in workflow or "tkinter.Tk()" not in workflow:
+        problems.append("workflow lacks the Tk smoke test")
+    if ("Qt smoke test" not in workflow or "QApplication" not in workflow
+            or "QT_QPA_PLATFORM: offscreen" not in workflow):
+        problems.append("workflow lacks the offscreen Qt smoke test")
+    if "python -m pytest --maxfail=5 -v" not in workflow:
+        problems.append("workflow does not run the unit-test suite")
+
+    builder = text("build_exe.bat")
+    if not builder:
+        problems.append("build_exe.bat missing")
+    else:
+        builder_lower = builder.lower()
+        if "ffmpeg.json" not in builder_lower:
+            problems.append("build_exe.bat does not read ffmpeg.json")
+        if "ffmpeg.pin" not in builder_lower or "set-content" not in builder_lower:
+            problems.append("build_exe.bat does not mark the verified FFmpeg cache")
+        if ("get-content $marker -raw" not in builder_lower
+                or "([string]$pin.sha256).tolower()" not in builder_lower):
+            problems.append("build_exe.bat does not validate the cache marker against ffmpeg.json")
+        if "ffmpeg-release-essentials.zip" in builder_lower:
+            problems.append("build_exe.bat uses the moving FFmpeg release alias")
+        builder_hash_at = builder.find("Get-FileHash")
+        builder_mismatch_at = builder_lower.find("ffmpeg sha256 mismatch")
+        builder_expand_at = builder.find("Expand-Archive")
+        if (builder_hash_at < 0 or builder_mismatch_at < 0 or builder_expand_at < 0
+                or not builder_hash_at < builder_mismatch_at < builder_expand_at):
+            problems.append("build_exe.bat does not verify FFmpeg SHA-256 before extraction")
+        for expected in ("copy-item $license.fullname 'build\\tools\\license'",
+                         "copy-item $readme.fullname 'build\\tools\\readme.txt'"):
+            if expected not in builder_lower:
+                problems.append("build_exe.bat does not copy FFmpeg license/readme")
+                break
+    return problems
+
+
+def rule_ci():
+    problems = ci_problems()
+    if problems:
+        bad("22 PR CI and pinned FFmpeg", "; ".join(problems[:6]))
+    else:
+        ok("22 PR CI and pinned FFmpeg",
+           "pull_request + manifest-matched hash-before-extract + Tk/Qt + local builder")
+
+
 def main():
     print("SubFlow release check - %s" % HERE)
     print("=" * 62)
@@ -820,6 +917,7 @@ def main():
     rule_project_file()
     rule_language_layer()
     rule_licences()
+    rule_ci()
     if "--selftest" in sys.argv:
         rule_selftest()
     print("=" * 62)
