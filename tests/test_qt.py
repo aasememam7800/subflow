@@ -38,6 +38,11 @@ def read_simple_srt(path):
     return rows
 
 
+class MissingDouble(AssertionError, AttributeError):
+    """عضو ناقص في الـdouble: بيفشل بصوت عالي، وبيفضل AttributeError عشان
+    getattr(obj, name, default) وhasattr يفضلوا شغالين زي ما هما."""
+
+
 class FakeEngine:
     """نفس شكل engine.py بس من غير ffmpeg ولا whisper."""
     APP_VERSION = "9.9.9"
@@ -127,6 +132,46 @@ class FakeEngine:
 
     def tm_stats(self):
         return {"entries": 0, "engines": 0}
+
+    # ---- المحرك المحلي والإعداد: نفس الأعضاء اللي الواجهة بتناديها ----
+    # العقد الكامل في engine_api.py، وcheck_release قاعدة 18 بيفشل البيلد لو
+    # الواجهة نادت عضو مش موجود هنا.
+    def translate_offline_available(self, src, dst):
+        return True
+
+    def translate_coverage(self, name, src, dst):
+        return ("ok", "")
+
+    def translate_engine_paid(self, name):
+        return name in ("deepl", "google_cloud", "libretranslate")
+
+    def local_model_mb(self, name):
+        return 1285
+
+    def local_model_ready(self, name):
+        return True
+
+    def local_server_ready(self, name=""):
+        return True
+
+    def download_local_model(self, name, progress=None, cancel=None):
+        self.downloaded = getattr(self, "downloaded", []) + [name]
+        if progress:
+            progress(1, 2)
+        return os.path.join(self.tmp, "%s.gguf" % name)
+
+    def set_unofficial_allowed(self, allowed):
+        self.unofficial_allowed = bool(allowed)
+        return True
+
+    def __getattr__(self, name):
+        """عضو مش موجود؟ بنقول اسمه على طول بدل AttributeError جوّه صفحة."""
+        if name.startswith("__"):
+            raise AttributeError(name)
+        raise MissingDouble(
+            "FakeEngine has no %r: the UI calls it, so this double is stale. "
+            "Add it here (the contract is engine_api.py, checked by check_release "
+            "rule 18 and tests/test_ui_contract.py)." % name)
 
     def parse_glossary(self, text):
         pairs = []

@@ -539,6 +539,97 @@ def rule_local_engine_setup():
                                                      localmodel.BUILD_TAG))
 
 
+def _fake_engine_members():
+    """أعضاء FakeEngine في tests/test_qt.py من غير استيراد PySide6."""
+    import ast
+    path = os.path.join(HERE, "tests", "test_qt.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), path)
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "FakeEngine":
+            names = set()
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    names.add(item.name)
+                elif isinstance(item, ast.Assign):
+                    for target in item.targets:
+                        if isinstance(target, ast.Name):
+                            names.add(target.id)
+                elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                    names.add(item.target.id)
+            return names
+    return set()
+
+
+def rule_ui_contract():
+    """الـdouble في الاختبارات لازم يغطّي كل عضو الواجهة بتناديه من المحرك."""
+    try:
+        import engine_api
+        import engine as real_engine
+    except Exception as error:
+        bad("18 the test double matches the engine", "could not import: %s" % error)
+        return
+    problems = []
+    missing_real = engine_api.missing_from(real_engine)
+    if missing_real:
+        problems.append("the real engine is missing " + ", ".join(missing_real[:5]))
+    missing_fake = sorted(set(engine_api.ui_members()) - _fake_engine_members())
+    if missing_fake:
+        problems.append("tests/test_qt.py FakeEngine is missing " + ", ".join(missing_fake[:5]))
+    if problems:
+        bad("18 the test double matches the engine", "; ".join(problems))
+    else:
+        ok("18 the test double matches the engine",
+           "%d engine members checked against the UI" % len(engine_api.ui_members()))
+
+
+def rule_widget_names():
+    """مفيش دالة في الواجهة بتسمّي متغير باسم مصنع ويدجت وبتناديه في نفس الدالة."""
+    import ast
+    problems = []
+    folder = os.path.join(HERE, "subflow_qt")
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".py"):
+            continue
+        path = os.path.join(folder, name)
+        with open(path, encoding="utf-8") as handle:
+            tree = ast.parse(handle.read(), path)
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    imported.add(alias.asname or alias.name)
+        if not imported:
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            bound, called = set(), set()
+            for sub in ast.walk(node):
+                if isinstance(sub, (ast.For, ast.comprehension)):
+                    bound |= {item.id for item in ast.walk(sub.target)
+                              if isinstance(item, ast.Name)}
+                elif isinstance(sub, ast.Assign):
+                    for target in sub.targets:
+                        bound |= {item.id for item in ast.walk(target)
+                                  if isinstance(item, ast.Name)}
+                elif isinstance(sub, ast.withitem) and sub.optional_vars is not None:
+                    bound |= {item.id for item in ast.walk(sub.optional_vars)
+                              if isinstance(item, ast.Name)}
+                elif isinstance(sub, ast.ExceptHandler) and sub.name:
+                    bound.add(sub.name)
+                elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+                    called.add(sub.func.id)
+            clash = sorted((bound & imported) & called)
+            if clash:
+                problems.append("%s: %s() rebinds %s"
+                                % (name, node.name, ", ".join(clash)))
+    if problems:
+        bad("19 widget factories are not shadowed", "; ".join(problems[:4]))
+    else:
+        ok("19 widget factories are not shadowed", "subflow_qt/*.py clean")
+
+
 def rule_licences():
     """الرخصة والإشعارات: موجودة، وكل نص رخصة مذكور فيها موجود فعلًا في licenses/."""
     notices_path = os.path.join(HERE, "THIRD-PARTY-NOTICES.md")
@@ -591,6 +682,8 @@ def main():
     rule_updater()
     rule_free_by_default()
     rule_local_engine_setup()
+    rule_ui_contract()
+    rule_widget_names()
     rule_licences()
     if "--selftest" in sys.argv:
         rule_selftest()

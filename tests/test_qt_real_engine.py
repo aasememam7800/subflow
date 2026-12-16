@@ -74,6 +74,44 @@ class RealEngine(unittest.TestCase):
         self.assertFalse(job["cancel"].is_set())
         self.assertFalse(engine.run_cli_mode(["SubFlow.exe"]))     # تشغيل عادي: مفيش وضع أداة
 
+    def test_the_real_window_builds_and_every_page_is_ready(self):
+        """النافذة الحقيقية على المحرك الحقيقي: بتبني من غير استثناء.
+
+        ولا اختبار كان بيبني صفحة الإعدادات الحقيقية، فغلطة نطاق في سطر واحد
+        (`for label, code in ...` جوّه SettingsPage) وصلت للـpush والنافذة ما كانتش
+        بتفتح خالص. الاختبار ده بيمنع تكرارها.
+        """
+        import video_clean
+        from subflow_qt import theme
+        from subflow_qt.window import MainWindow
+        home = tempfile.mkdtemp()
+        old = (video_clean.APP_DATA, video_clean.OUT_DIR, video_clean.WORK_DIR,
+               video_clean.LOGS_DIR, video_clean.SETTINGS_PATH)
+        video_clean.APP_DATA = home
+        video_clean.OUT_DIR = os.path.join(home, "output")
+        video_clean.WORK_DIR = os.path.join(home, "work")
+        video_clean.LOGS_DIR = os.path.join(home, "logs")
+        video_clean.SETTINGS_PATH = os.path.join(home, "settings.json")
+        self.addCleanup(lambda: (setattr(video_clean, "APP_DATA", old[0]),
+                                 setattr(video_clean, "OUT_DIR", old[1]),
+                                 setattr(video_clean, "WORK_DIR", old[2]),
+                                 setattr(video_clean, "LOGS_DIR", old[3]),
+                                 setattr(video_clean, "SETTINGS_PATH", old[4])))
+        engine.start_log()
+        settings = engine.load_settings()
+        theme.apply(self.app, False)
+        window = MainWindow(engine, settings)          # هنا كان الانهيار
+        self.addCleanup(window.close)
+        prefs = window.prefs
+        self.assertGreater(prefs.lang_box.count(), 0)
+        self.assertTrue(prefs.title.text())
+        self.assertGreater(prefs.font_box.count(), 0)
+        # قايمة المحركات في صفحة الترجمة لازم تطابق المحرك نفسه
+        names = [window.translate.engine_box.itemData(index)
+                 for index in range(window.translate.engine_box.count())]
+        self.assertEqual(names[0], "auto")
+        self.assertIn(engine.default_engine(), names)
+
     def test_missing_ffmpeg_fails_cleanly_and_ui_recovers(self):
         import video_clean
         from subflow_qt import theme
@@ -118,10 +156,17 @@ class RealEngine(unittest.TestCase):
         import tempfile
         langs = dict((code, key) for key, code in engine.translate_languages())
         self.assertIn("ar", langs)
-        names = [name for _label, name in engine.translate_engines({})]
+        import translate as _translate
+        names = [name for _label, name in engine.translate_engines({}) if name != "auto"]
+        # القايمة المتوقعة من مكان واحد: قايمة المحركات الجاهزة نفسها، مش نسخة
+        # مكتوبة بإيد هنا. كده قاعدة «المجاني هو الافتراضي» والواجهة ميتخالفوش.
+        self.assertEqual(sorted(names), sorted(list(_translate.ENGINES)))
         self.assertIn("argos", names)
-        self.assertIn("google", names)
-        self.assertEqual(engine.default_engine(), "google")
+        self.assertIn(engine.default_engine(), names)
+        self.assertEqual(engine.default_engine(), _translate.DEFAULT_ENGINE)
+        self.assertFalse(engine.translate_engine_paid(engine.default_engine()))
+        # جوجل غير الرسمي مش في القايمة الجاهزة: بيتفعّل باختيار صريح بس
+        self.assertNotIn("google", names)
         with_keys = [name for _l, name in engine.translate_engines({"deepl_key": "k", "google_cloud_key": "k"})]
         self.assertTrue({"deepl", "google_cloud"} <= set(with_keys))
         self.assertIsInstance(engine.translate_missing("en", "ar"), list)

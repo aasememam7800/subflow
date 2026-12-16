@@ -21,6 +21,24 @@ class FreeIsTheDefault(unittest.TestCase):
         self.assertIn(translate.DEFAULT_ENGINE, translate.FREE_ENGINES)
         self.assertFalse(translate.is_paid(translate.DEFAULT_ENGINE))
 
+    def test_the_translation_entry_point_defaults_to_the_free_default(self):
+        """من غير اسم محرك، النداء بيروح على DEFAULT_ENGINE مش جوجل غير الرسمي."""
+        import inspect
+        default = inspect.signature(translate.translate_rows).parameters["engine"].default
+        self.assertIsNone(default)
+        calls = []
+        original = dict(translate.ENGINE_CALLS)
+        try:
+            for name in list(translate.ENGINE_CALLS):
+                translate.ENGINE_CALLS[name] = (
+                    lambda chunk, context, _name=name:
+                    (calls.append(_name), [row[2] for row in chunk])[1])
+            translate.translate_rows("", "en", "ar", [[0, 1000, "hello"]])
+        finally:
+            translate.ENGINE_CALLS.clear()
+            translate.ENGINE_CALLS.update(original)
+        self.assertEqual(calls, [translate.DEFAULT_ENGINE])
+
     def test_the_automatic_chain_has_no_paid_engine(self):
         for name in translate.AUTO_ORDER:
             self.assertFalse(translate.is_paid(name), name)

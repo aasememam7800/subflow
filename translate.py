@@ -221,7 +221,7 @@ def _keep_format(original, translated):
     return translated
 
 
-def translate_rows(models_dir, src, dst, rows, engine="google",
+def translate_rows(models_dir, src, dst, rows, engine=None,
                    progress=None, cancel=None, log=None):
     """بيترجم صفوف الترجمة (start, end, text) وبيرجع صفوف جديدة.
 
@@ -232,7 +232,9 @@ def translate_rows(models_dir, src, dst, rows, engine="google",
     - السطر اللي رجع فاضي بيرجع بنصه الأصلي (تصرّف مقصود ومعلن).
     """
     texts = [str(row[2]) for row in rows]
-    engine = str(engine or "google").lower()
+    # الافتراضي هو المحرك الافتراضي المجاني، مش جوجل غير الرسمي: أي نداء
+    # من غير اسم محرك لازم يمشي على DEFAULT_ENGINE زي الواجهة بالظبط.
+    engine = str(engine or DEFAULT_ENGINE).lower()
     if engine not in ENGINE_SPECS:
         raise EngineError("translation engine %r is not available in this build" % engine)
     if engine == "google" and not unofficial_allowed():

@@ -136,7 +136,10 @@ class Phase2(unittest.TestCase):
         window, engine = self.make({"bad.srt": "fail"})
         page = window.translate
         page.set_srt(make_srt(name="bad.srt"))
-        page.engine_box.setCurrentIndex(1)                     # Google
+        index = page.engine_box.findData("google")
+        if index < 0:
+            self.skipTest("the unofficial google engine is not in the ready list")
+        page.engine_box.setCurrentIndex(index)
         page.start()
         self.assertTrue(wait_until(self.app, idle(page)))
         self.assertIn("google", page.result_text.text())

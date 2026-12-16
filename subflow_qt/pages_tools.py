@@ -288,12 +288,12 @@ class TranslatePage(_ToolPage):
         """(الاسم, الكود) لكل محرك، والمدفوع بيتعلّم إنه اختياري ومدفوع."""
         pairs = []
         marker = tr("optional_paid")
-        for label, name in self.engine.translate_engines(self.settings):
+        for text, name in self.engine.translate_engines(self.settings):
             try:
                 paid = self.engine.translate_engine_paid(name)
             except Exception:
                 paid = False
-            pairs.append(("%s (%s)" % (label, marker) if paid else label, name))
+            pairs.append(("%s (%s)" % (text, marker) if paid else text, name))
         return pairs
 
     def _on_unofficial(self, checked):

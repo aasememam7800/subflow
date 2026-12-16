@@ -5,24 +5,49 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# نفس الفرع بيتدفع عليه كذا مرة: آخر تشغيل بيلغي اللي قبله بدل ما يزاحمه
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # الواجهة بتشتغل من غير شاشة على السيرفر، والنص العربي بيحتاج ترميز UTF-8
+  QT_QPA_PLATFORM: offscreen
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+
 jobs:
   build:
-    runs-on: windows-latest
+    # windows-2022 مش latest: صورة ثابتة ما بتتغيّرش من غير ما نعرف
+    runs-on: windows-2022
     timeout-minutes: 90
+    strategy:
+      # job واحد، بس مقصود: لو زوّدنا matrix بعدين ما يوقفش كله على أول فشل
+      fail-fast: false
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
     steps:
       - name: Check out the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
-      - name: Set up Python 3.11 (64-bit)
-        uses: actions/setup-python@v5
+      - name: Set up Python 3.11.9 (64-bit)
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
-          python-version: '3.11'
+          python-version: '3.11.9'
           architecture: 'x64'
 
-      - name: Install dependencies
+      - name: Show the interpreter and install dependencies
+        shell: pwsh
         run: |
+          python -VV | Tee-Object -FilePath python-version.txt
+          python -c "import sys, platform; print('exe=' + sys.executable); print('platform=' + platform.platform()); print('utf8=' + str(sys.getfilesystemencoding()))"
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt -r requirements-build.txt
+          python -m pip freeze | Tee-Object -FilePath pip-freeze.txt
 
       - name: Put ffmpeg and ffprobe in build\tools
         shell: pwsh
@@ -59,9 +84,24 @@ jobs:
         run: python check_release.py
 
       - name: Unit tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: python -m unittest discover -s tests -v
+        shell: pwsh
+        # --maxfail=5: أول سبب بيبان كامل، والعدد لسه بيبان. مفيش -x عشان ما
+        # يتخبّاش باقي الأعراض. المهلة لكل اختبار في pytest.ini.
+        run: |
+          python -m pytest --maxfail=5 -v 2>&1 | Tee-Object -FilePath pytest-output.txt
+          exit $LASTEXITCODE
+
+      - name: Upload the test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: test-evidence
+          path: |
+            pytest-output.txt
+            pip-freeze.txt
+            python-version.txt
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Build the exe (PyInstaller, one folder)
         run: python -m PyInstaller --noconfirm --clean subflow_qt.spec
@@ -113,13 +153,13 @@ jobs:
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Upload the app folder
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: SubFlow4-onedir
           path: dist/SubFlow4/**
 
       - name: Upload the installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: SubFlow4-setup
           path: dist/SubFlow4_Setup_*.exe

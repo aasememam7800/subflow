@@ -742,8 +742,10 @@ class SettingsPage(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout()
         self.lang_label = label()
         self.lang_box = QtWidgets.QComboBox()
-        for label, code in i18n.language_choices():
-            self.lang_box.addItem(label, code)
+        # text مش label: اسم label مصنع ويدجت مستورد، ولو بقى هدف for بيبقى
+        # متغير محلي للدالة كلها وكل نداء label(...) فوقه بيرمي UnboundLocalError
+        for text, code in i18n.language_choices():
+            self.lang_box.addItem(text, code)
         index = self.lang_box.findData(i18n.normalize_language(settings.get("ui_language", i18n.LANGS[0])))
         self.lang_box.setCurrentIndex(index if index >= 0 else 0)
         self.lang_box.currentIndexChanged.connect(
