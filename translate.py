@@ -24,6 +24,11 @@ except Exception:      # مرونة المحركات اختيارية: غياب�
     engine_resilience = None
 
 try:
+    import glossary_tm
+except Exception:
+    glossary_tm = None
+
+try:
     import hymt3
 except Exception:      # Hy-MT3 اختياري: غيابه يخلي Argos هو الأوفلاين
     hymt3 = None
@@ -285,12 +290,21 @@ def translate_rows(models_dir, src, dst, rows, engine="auto",
         else:
             value = _keep_format(row[2], value)
         result.append([row[0], row[1], value])
+    # قاموس معتمد بشريًا (قائمة entries): معالجة لاحقة حتمية، وغير
+    # الممسوس يبقى كما هو. dict قديم يمر لبوابة QA كما هو.
+    qa_glossary = glossary if isinstance(glossary, dict) else None
+    if glossary_tm is not None and isinstance(glossary, (list, tuple)):
+        qa_glossary = {e["source"]: e["target"] for e in glossary
+                       if e.get("kind") in ("mandatory", "dnt")}
+        for row, result_row in zip(rows, result):
+            result_row[2], _issues = glossary_tm.apply_glossary(
+                row[2], result_row[2], list(glossary))
     # بوابة QA حتمية: تعليم للمراجعة وحجر عن ذاكرة الترجمة عند فشل
     # قاطع، بلا أي إعادة كتابة صامتة للنصوص.
     if translation_qa is not None:
         try:
             report = translation_qa.check_rows(rows, result, src=src,
-                                               dst=dst, glossary=glossary)
+                                               dst=dst, glossary=qa_glossary)
             if qa_out is not None:
                 qa_out.update(report)
             summary = report["summary"]
