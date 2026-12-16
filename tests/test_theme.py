@@ -119,6 +119,19 @@ class TestQtParsesTheStylesheet(unittest.TestCase):
         bad = [text for text in messages if "parse" in text.lower()]
         self.assertEqual(bad, [], "Qt could not parse the stylesheet: %s" % bad[:2])
 
+    def test_the_pump_helper_returns_on_its_own(self):
+        """المساعد نفسه لازم يرجع بمهلته، مش يستنى مؤقّت ممكن ما يشتغلش."""
+        import time
+        from PySide6 import QtWidgets
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        widget = QtWidgets.QWidget()
+        widget.show()
+        self.addCleanup(widget.close)
+        start = time.time()
+        for _round in range(5):
+            pump(app, 10)
+        self.assertLess(time.time() - start, 1.0, "pump did not return promptly")
+
     def test_the_more_hint_never_toggles_visibility(self):
         """التنبيه ثابت: مفيش setVisible من مغير المدى، فمفيش حلقة تخطيط.
 
