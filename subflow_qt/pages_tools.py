@@ -259,6 +259,10 @@ class TranslatePage(_ToolPage):
         ol.addLayout(shape)
         self.shape_note = label("", "Muted", wrap=True)
         ol.addWidget(self.shape_note)
+        # اختياري ومقفول افتراضيًا: تقصير السطور اللي أسرع من حد القراءة
+        self.tighten_box = QtWidgets.QCheckBox()
+        self.tighten_box.toggled.connect(self._on_tighten)
+        ol.addWidget(self.tighten_box)
         self._filling = False
         self.note = label("", "Muted", wrap=True)
         self.download_btn = button("")
@@ -282,6 +286,9 @@ class TranslatePage(_ToolPage):
             box.currentIndexChanged.connect(lambda _i: self._after_change())
         self.content_box.currentIndexChanged.connect(self._on_shape_changed)
         self.dialect_box.currentIndexChanged.connect(self._on_shape_changed)
+        self.tighten_box.blockSignals(True)
+        self.tighten_box.setChecked(bool(self.settings.get("tighten_lines")))
+        self.tighten_box.blockSignals(False)
         self.retranslate()
         self._sync()
 
@@ -330,6 +337,10 @@ class TranslatePage(_ToolPage):
             self.dialect_box.setCurrentIndex(max(0, index))
         finally:
             self._filling = False
+
+    def _on_tighten(self, checked):
+        self.settings["tighten_lines"] = bool(checked)
+        self.engine.save_settings(self.settings)
 
     def _on_shape_changed(self, _index=None):
         if self._filling:
@@ -399,6 +410,7 @@ class TranslatePage(_ToolPage):
         self.engine_label.setText(tr("engine"))
         self.content_label.setText(tr("content_type"))
         self.dialect_label.setText(tr("dialect"))
+        self.tighten_box.setText(tr("tighten_lines"))
         self.unofficial_box.setText(tr("allow_google"))
         self.download_btn.setText(tr("download_model"))
         self.start_btn.setText(tr("translate_start"))
@@ -433,7 +445,8 @@ class TranslatePage(_ToolPage):
 
     def _controls(self):
         return [self.picker, self.from_box, self.to_box, self.engine_box, self.swap_btn,
-                self.download_btn, self.use_last_btn, self.content_box, self.dialect_box]
+                self.download_btn, self.use_last_btn, self.content_box, self.dialect_box,
+                self.tighten_box]
 
     def can_start(self):
         return bool(self.picker.path())
@@ -547,7 +560,8 @@ class TranslatePage(_ToolPage):
                                               glossary=glossary, corrections=corrections,
                                               quality=bool(self.settings.get("reading_pass")),
                                               content=content,
-                                              instruction=self.engine.dialect_instruction(plan))
+                                              instruction=self.engine.dialect_instruction(plan),
+                                              tighten=bool(self.tighten_box.isChecked()))
 
         self.runner.start(work, on_error=lambda error: self.engine.friendly_engine_error(name, error))
 

@@ -94,6 +94,7 @@ _TEXT = {
     'dialect_gb': 'British English',
     'dialect_us': 'American English',
     'dialect_unavailable': '%s cannot target %s; the text will come out in %s.',
+    'tighten_lines': 'Shorten lines that read too fast',
     'nav_check': 'Check',
     'check_again': 'Check again',
     'check_fix': 'Fix what is missing',

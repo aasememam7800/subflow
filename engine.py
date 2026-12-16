@@ -21,6 +21,7 @@ import tm as _tm
 import translate as _translate
 import project as _project
 import langs as _langs
+import tighten as _tighten
 
 APP_VERSION = _vc.APP_VERSION
 Cancelled = _vc.Cancelled
@@ -456,7 +457,8 @@ def quality_pass(rows, family, settings=None, target=""):
 
 
 def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glossary=None,
-                   corrections=None, quality=False, content="", instruction=""):
+                   corrections=None, quality=False, content="", instruction="",
+                   tighten=False):
     """نفس خطوات تاب الترجمة في Tk: قراءة، ترجمة، إعادة تقطيع، كتابة. بيرجّع (المسار، عدد السطور).
 
     لو المحرك "auto" بيجرّب المحركات بالترتيب، وبيبلّغ اللي نجح عن طريق on_engine.
@@ -554,8 +556,19 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         if applied:
             _vc.log("Corrections: %d replacement(s) after translating" % applied)
     family = _subtitles.family_for(dst)
+    plan = _langs.plan(src, dst, content or _langs.DEFAULT_CONTENT)
+    shorten_report = None
+    if tighten:
+        # اختياري ومقفول افتراضيًا: بيقصّر السطور اللي فوق حد القراءة بس، ولو
+        # المحرك ما يقدرش يعيد الصياغة بنكمّل بالترجمة زي ما هي
+        try:
+            result, shorten_report = shorten_rows(result, plan, used, instruction=instruction)
+            _vc.log("Shortened %d of %d dense line(s)" % (shorten_report["shortened"],
+                                                          shorten_report["targets"]))
+        except Exception as error:
+            _vc.log("Shortening was skipped: %s" % error)
     # نوع المحتوى بيحدد شكل السطر (طوله وسرعة قراءته) من طبقة اللغة
-    result = _langs.reflow(result, _langs.plan(src, dst, content or _langs.DEFAULT_CONTENT))
+    result = _langs.reflow(result, plan)
     name = os.path.splitext(os.path.basename(path))[0]
     target = _vc.unique_path(os.path.join(_vc.OUT_DIR, "%s_%s.srt" % (name, dst)))
     os.makedirs(_vc.OUT_DIR, exist_ok=True)
@@ -1203,3 +1216,23 @@ def dialect_instruction(plan):
 
 def normalize_language_settings(settings):
     return _langs.normalize_settings(settings)
+
+
+# ---------- تقصير السطور السريعة (اختياري) ----------
+
+
+def shorten_rows(rows, plan, engine, instruction="", rewriter=None, log=None):
+    """بيقصر السطور اللي فوق حد القراءة. بيرجع (الصفوف الجديدة, التقرير).
+
+    مفيش حاجة بتتغير لو مفيش سطور فوق الحد. المحرك لازم يكون واحد بياخد سياق
+    (hymt أو index)، وغير كده بترمي EngineError بجملة مفهومة.
+    """
+    limits = (plan or {}).get("limits") or _subtitles.limits_for("latin")
+    call = rewriter or _translate.rewrite_rows
+    report_log = log or _vc.log
+
+    def run(items):
+        return call(engine, items, instruction=instruction,
+                    models_dir=_vc.MODELS_DIR, log=report_log)
+
+    return _tighten.shorten(rows, limits, run, log=report_log)

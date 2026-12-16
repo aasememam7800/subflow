@@ -2,6 +2,8 @@
 """نوع المحتوى واللهجة في صفحة الترجمة: الاختيار بيتحفظ، والملاحظة بتقول الحقيقة."""
 import os
 import sys
+import tempfile
+import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -31,6 +33,12 @@ class TranslateLanguageTest(unittest.TestCase):
         self.page = TranslatePage(self.engine, self.settings)
 
     def tearDown(self):
+        # مفيش خيط شغّال بيفضل ورا الاختبار: QThread بتتقتل وهي شغالة بتعلّق الـCI
+        try:
+            self.page.cancel()
+            self.page.wait_for_thread(5000)
+        except Exception:
+            pass
         self.page.deleteLater()
 
     def _target(self, code):
@@ -78,6 +86,29 @@ class TranslateLanguageTest(unittest.TestCase):
         self._dialect("arz")
         self.page.engine_box.setCurrentIndex(self.page.engine_box.findData("hymt"))
         self.assertEqual(self.page.shape_note.text(), "")
+
+    def test_the_shortening_is_off_by_default_and_saved_when_chosen(self):
+        self.assertFalse(self.page.tighten_box.isChecked())
+        self.page.tighten_box.setChecked(True)
+        self.assertTrue(self.settings["tighten_lines"])
+        self.assertTrue(self.engine.saved)
+        self.assertTrue(self.engine.saved[-1]["tighten_lines"])
+
+    def test_start_passes_the_shortening_choice_to_the_engine(self):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "a.srt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nhello there\n")
+        self.page.picker.set_path(path)
+        self.page.tighten_box.setChecked(True)
+        self.page.start()
+        for _ in range(400):
+            self.app.processEvents()
+            if getattr(self.engine, "translate_kwargs", []):
+                break
+            time.sleep(0.01)
+        self.assertTrue(self.engine.translate_kwargs)
+        self.assertTrue(self.engine.translate_kwargs[-1].get("tighten"))
 
     def test_standard_arabic_never_warns(self):
         self._target("ar")

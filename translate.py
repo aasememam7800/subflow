@@ -1407,6 +1407,62 @@ def download_model(models_dir, name, progress=None, cancel=None):
     return target
 
 
+# برومبت التقصير: نفس السطر بلغة واحدة، أقصر، وبسقف حروف واضح
+REWRITE_PROMPT = ("Rewrite this subtitle line in the same language, shorter and simpler, "
+                  "using at most %d characters. Keep the meaning. Answer with the line only.")
+
+
+def rewrite_rows(engine, items, instruction="", models_dir="", progress=None, cancel=None,
+                 log=None):
+    """بيرجّع {index: نص أقصر} من محرك بياخد سياق. items: [(index, text, budget)].
+
+    المحرك اللي مالوش سياق (argos) ما ينفعش يتقاله «قصّر»: هو بيترجم مش بيعيد
+    صياغة، فبترمي EngineError بجملة مفهومة بدل ما ترجّع نص مش مفهوم.
+    """
+    name = str(engine or "").lower()
+    if name not in ENGINE_SPECS:
+        raise EngineError("translation engine %r is not available in this build" % name)
+    if not capabilities(name).get("context"):
+        raise EngineError("%s cannot shorten lines: it translates but does not rewrite"
+                          % ENGINE_LABEL.get(name, name))
+    if name not in MODEL_PINS:
+        raise EngineError("%s cannot shorten lines in this build" % name)
+    return _local_model_rewrite(name, items, instruction, models_dir, progress, cancel, log)
+
+
+def _local_model_rewrite(name, items, instruction, models_dir, progress=None, cancel=None,
+                         log=None):
+    """نفس مسار الموديل المحلي، ببرومبت تقصير بدل برومبت ترجمة."""
+    if not local_server_ready(name):
+        started, reason = _ensure_local_server(name, models_dir)
+        if not started:
+            raise EngineError("%s: %s" % (ENGINE_LABEL[name], reason))
+    base = local_server_url(name)
+    answers = {}
+    total = max(1, len(items))
+    for position, (index, text, budget) in enumerate(items):
+        if cancel is not None and cancel.is_set():
+            raise EngineError("cancelled")
+        prompt = REWRITE_PROMPT % int(budget)
+        if instruction:
+            prompt = prompt + " " + instruction
+        payload = {"messages": [{"role": "user", "content": prompt + "\n" + str(text)}],
+                   "temperature": 0, "stream": False,
+                   "max_tokens": max(32, 4 * len(str(text)) + 32)}
+        data = _post_json(base + "/v1/chat/completions", payload, {},
+                          ENGINE_LABEL[name], timeout=180, allow_http=True)
+        choices = data.get("choices") or []
+        if choices:
+            content = str((choices[0].get("message") or {}).get("content") or "").strip()
+            if content:
+                answers[index] = content
+        if progress:
+            progress(0, 1, position + 1, total)
+    return answers
+
+
+
+
 def _local_model_translate(name, texts, src, dst, progress=None, cancel=None,
                            log=None, models_dir="", instruction="", neighbours=None):
     """ترجمة سطر سطر على سيرفر llama.cpp محلي (واجهة OpenAI-compatible).

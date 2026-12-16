@@ -1,5 +1,6 @@
 {
  "ar": {
+  "Shorten lines that read too fast": "قصّر السطور اللي بتتقري بسرعة",
   "Content type": "نوع المحتوى",
   "Dialect": "اللهجة",
   "Subtitle dialogue": "حوار ترجمة",
@@ -743,6 +744,7 @@
   "optional, paid": "اختياري ومدفوع"
  },
  "en": {
+  "Shorten lines that read too fast": "Shorten lines that read too fast",
   "Content type": "Content type",
   "Dialect": "Dialect",
   "Subtitle dialogue": "Subtitle dialogue",
@@ -1486,6 +1488,7 @@
   "optional, paid": "optional, paid"
  },
  "fr": {
+  "Shorten lines that read too fast": "Raccourcir les lignes trop rapides à lire",
   "Content type": "Type de contenu",
   "Dialect": "Dialecte",
   "Subtitle dialogue": "Dialogue de sous-titres",
@@ -2229,6 +2232,7 @@
   "optional, paid": "facultatif, payant"
  },
  "tr": {
+  "Shorten lines that read too fast": "Çok hızlı okunan satırları kısalt",
   "Content type": "İçerik türü",
   "Dialect": "Lehçe",
   "Subtitle dialogue": "Altyazı diyaloğu",
@@ -2972,6 +2976,7 @@
   "optional, paid": "isteğe bağlı, ücretli"
  },
  "es": {
+  "Shorten lines that read too fast": "Acortar las líneas que se leen demasiado rápido",
   "Content type": "Tipo de contenido",
   "Dialect": "Dialecto",
   "Subtitle dialogue": "Diálogo de subtítulos",
@@ -3715,6 +3720,7 @@
   "optional, paid": "opcional, pagado"
  },
  "ru": {
+  "Shorten lines that read too fast": "Сокращать строки, которые читаются слишком быстро",
   "Content type": "Тип контента",
   "Dialect": "Диалект",
   "Subtitle dialogue": "Диалог субтитров",
