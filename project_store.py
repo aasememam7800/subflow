@@ -1,0 +1,327 @@
+# -*- coding: utf-8 -*-
+"""ملف مشروع SubFlow (.subflow) — SQLite من المكتبة القياسية فقط.
+
+ProjectStore مستقل تمامًا عن Tk/Qt وعن engine.py: يحفظ حالة المشروع
+(ميديا، سطور، ستايلات، إعدادات، خطوات pipeline، حالة واجهة) بحيث يقفل
+المستخدم البرنامج ويرجع يلاقي شغله، ويستكمل بعد crash من autosave منفصل.
+
+قرارات ملزمة:
+- لا مفاتيح ترخيص ولا أسرار ولا أصول كبيرة داخل ملف المشروع؛
+  waveform والصوت المستخرج في cache قابل للحذف خارج الملف.
+- النص الأصلي والمترجم منفصلان دائمًا، والأزمنة start_ms/end_ms صحيحة.
+- الميديا المفقودة لا تمنع فتح المشروع في وضع تحرير نصي.
+- اللغة: source x target x content_type، واللهجة اختيار فرعي،
+  وRTL خاصية سكريبت لا حالة خاصة للعربي.
+"""
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import time
+from dataclasses import dataclass, field
+
+SCHEMA_VERSION = 1
+MIN_READER_VERSION = 1
+PIPELINE_STEPS = ("extract", "denoise", "separate", "transcribe",
+                  "translate", "timing", "burn")
+STEP_STATES = ("pending", "running", "done", "failed", "skipped")
+_FORBIDDEN_SETTING_WORDS = ("license", "api_key", "apikey", "token",
+                            "password", "secret")
+
+
+class ProjectStoreError(Exception):
+    pass
+
+
+@dataclass
+class Media:
+    rel_path: str = ""
+    abs_path: str = ""
+    size_bytes: int = 0
+    duration_ms: int = 0
+    fingerprint: str = ""
+
+
+@dataclass
+class Segment:
+    idx: int
+    start_ms: int
+    end_ms: int
+    source_text: str = ""
+    target_text: str = ""
+    style: str = ""
+    confidence: float = None  # avg_logprob من faster-whisper عند توفره
+
+
+@dataclass
+class Style:
+    name: str
+    definition: dict = field(default_factory=dict)
+
+
+@dataclass
+class PipelineStep:
+    name: str
+    state: str = "pending"
+    elapsed_ms: int = 0
+    output: str = ""
+
+
+@dataclass
+class Project:
+    name: str = ""
+    source_lang: str = ""
+    target_lang: str = ""
+    dialect: str = ""
+    content_type: str = ""
+    media: Media = field(default_factory=Media)
+    segments: list = field(default_factory=list)
+    styles: list = field(default_factory=list)
+    settings: dict = field(default_factory=dict)
+    pipeline: list = field(default_factory=list)
+    ui_state: dict = field(default_factory=dict)
+
+
+def media_fingerprint(path, chunk=1024 * 1024):
+    """بصمة جزئية: الحجم + hash أول وآخر ~1MB. لا تقرأ الملف كله."""
+    size = os.path.getsize(path)
+    h = hashlib.sha256()
+    h.update(str(size).encode())
+    with open(path, "rb") as fh:
+        h.update(fh.read(chunk))
+        if size > chunk:
+            fh.seek(max(0, size - chunk))
+            h.update(fh.read(chunk))
+    return h.hexdigest()
+
+
+_SCHEMA_V1 = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS media (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    rel_path TEXT NOT NULL DEFAULT '', abs_path TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    fingerprint TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS segments (
+    idx INTEGER PRIMARY KEY,
+    start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
+    source_text TEXT NOT NULL DEFAULT '', target_text TEXT NOT NULL DEFAULT '',
+    style TEXT NOT NULL DEFAULT '', confidence REAL,
+    CHECK (end_ms >= start_ms));
+CREATE TABLE IF NOT EXISTS styles (
+    name TEXT PRIMARY KEY, definition TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pipeline (
+    name TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'pending',
+    elapsed_ms INTEGER NOT NULL DEFAULT 0, output TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS ui_state (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+class ProjectStore:
+    """فتح/إنشاء ملف مشروع وحفظه وتحميله. كل كتابة داخل transaction."""
+
+    def __init__(self, path):
+        self.path = os.path.abspath(os.fspath(path))
+        parent = os.path.dirname(self.path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        existed = os.path.exists(self.path) and os.path.getsize(self.path) > 0
+        try:
+            self._db = sqlite3.connect(self.path)
+            self._db.execute("PRAGMA foreign_keys = ON")
+            if existed:
+                self._check_integrity()
+            self._migrate(existed)
+        except sqlite3.DatabaseError as exc:
+            raise ProjectStoreError("ملف مشروع تالف: %s" % exc) from exc
+
+    # -- داخلي ---------------------------------------------------------
+    def _check_integrity(self):
+        row = self._db.execute("PRAGMA integrity_check").fetchone()
+        if not row or row[0] != "ok":
+            raise ProjectStoreError("integrity_check فشل: %s" % (row,))
+
+    def _migrate(self, existed):
+        version = self._db.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise ProjectStoreError(
+                "ملف المشروع من إصدار أحدث (%d)؛ حدّث SubFlow" % version)
+        if existed and version < SCHEMA_VERSION:
+            # نسخة .bak قبل أي ترحيل، دائمًا.
+            self._db.commit()
+            shutil.copyfile(self.path, self.path + ".bak")
+        # ترحيل متسلسل: كل خطوة داخل transaction. v1 هو الأساس الحالي،
+        # والخطوات المستقبلية تُضاف هنا كدوال _migrate_to_N.
+        with self._db:
+            if version < 1:
+                self._db.executescript(_SCHEMA_V1)
+                self._db.execute("PRAGMA user_version = 1")
+            self._db.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES"
+                " ('min_reader_version', ?)", (str(MIN_READER_VERSION),))
+
+    def close(self):
+        self._db.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    # -- حفظ وتحميل ----------------------------------------------------
+    @staticmethod
+    def _validate(project):
+        for seg in project.segments:
+            if seg.end_ms < seg.start_ms or seg.start_ms < 0:
+                raise ProjectStoreError("زمن سطر غير صالح: %r" % (seg,))
+        for step in project.pipeline:
+            if step.name not in PIPELINE_STEPS:
+                raise ProjectStoreError("خطوة pipeline غير معروفة: %s" % step.name)
+            if step.state not in STEP_STATES:
+                raise ProjectStoreError("حالة خطوة غير معروفة: %s" % step.state)
+        for key in project.settings:
+            low = str(key).lower()
+            if any(word in low for word in _FORBIDDEN_SETTING_WORDS):
+                raise ProjectStoreError(
+                    "ممنوع حفظ أسرار/مفاتيح في ملف المشروع: %s" % key)
+
+    def save(self, project):
+        """حفظ كامل ذري: إما المشروع كله أو لا شيء."""
+        self._validate(project)
+        meta = {"name": project.name, "source_lang": project.source_lang,
+                "target_lang": project.target_lang, "dialect": project.dialect,
+                "content_type": project.content_type,
+                "saved_at": str(int(time.time())),
+                "min_reader_version": str(MIN_READER_VERSION)}
+        m = project.media
+        with self._db:
+            for table in ("segments", "styles", "settings", "pipeline",
+                          "ui_state"):
+                self._db.execute("DELETE FROM %s" % table)
+            self._db.executemany(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                sorted(meta.items()))
+            self._db.execute(
+                "INSERT OR REPLACE INTO media VALUES (1, ?, ?, ?, ?, ?)",
+                (m.rel_path, m.abs_path, m.size_bytes, m.duration_ms,
+                 m.fingerprint))
+            self._db.executemany(
+                "INSERT INTO segments VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(s.idx, s.start_ms, s.end_ms, s.source_text, s.target_text,
+                  s.style, s.confidence) for s in project.segments])
+            self._db.executemany(
+                "INSERT INTO styles VALUES (?, ?)",
+                [(s.name, json.dumps(s.definition, ensure_ascii=False))
+                 for s in project.styles])
+            self._db.executemany(
+                "INSERT INTO settings VALUES (?, ?)",
+                [(k, json.dumps(v, ensure_ascii=False))
+                 for k, v in sorted(project.settings.items())])
+            self._db.executemany(
+                "INSERT INTO pipeline VALUES (?, ?, ?, ?)",
+                [(p.name, p.state, p.elapsed_ms, p.output)
+                 for p in project.pipeline])
+            self._db.executemany(
+                "INSERT INTO ui_state VALUES (?, ?)",
+                [(k, json.dumps(v, ensure_ascii=False))
+                 for k, v in sorted(project.ui_state.items())])
+
+    def save_dirty_segments(self, segments):
+        """حفظ تزايدي للسطور المتغيرة فقط، داخل transaction واحدة."""
+        for seg in segments:
+            if seg.end_ms < seg.start_ms or seg.start_ms < 0:
+                raise ProjectStoreError("زمن سطر غير صالح: %r" % (seg,))
+        with self._db:
+            self._db.executemany(
+                "INSERT OR REPLACE INTO segments VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(s.idx, s.start_ms, s.end_ms, s.source_text, s.target_text,
+                  s.style, s.confidence) for s in segments])
+
+    def load(self):
+        meta = dict(self._db.execute("SELECT key, value FROM meta"))
+        row = self._db.execute(
+            "SELECT rel_path, abs_path, size_bytes, duration_ms, fingerprint"
+            " FROM media WHERE id = 1").fetchone()
+        project = Project(
+            name=meta.get("name", ""), source_lang=meta.get("source_lang", ""),
+            target_lang=meta.get("target_lang", ""),
+            dialect=meta.get("dialect", ""),
+            content_type=meta.get("content_type", ""),
+            media=Media(*row) if row else Media())
+        project.segments = [Segment(*r) for r in self._db.execute(
+            "SELECT idx, start_ms, end_ms, source_text, target_text, style,"
+            " confidence FROM segments ORDER BY idx")]
+        project.styles = [Style(name, json.loads(defn)) for name, defn in
+                          self._db.execute(
+                              "SELECT name, definition FROM styles ORDER BY name")]
+        project.settings = {k: json.loads(v) for k, v in self._db.execute(
+            "SELECT key, value FROM settings")}
+        steps = {r[0]: PipelineStep(*r) for r in self._db.execute(
+            "SELECT name, state, elapsed_ms, output FROM pipeline")}
+        project.pipeline = [steps.get(name, PipelineStep(name))
+                            for name in PIPELINE_STEPS]
+        project.ui_state = {k: json.loads(v) for k, v in self._db.execute(
+            "SELECT key, value FROM ui_state")}
+        return project
+
+    # -- autosave واسترداد ---------------------------------------------
+    @property
+    def autosave_path(self):
+        return self.path + ".autosave"
+
+    def autosave_snapshot(self):
+        """نسخة autosave منفصلة بكتابة ذرية: temp + fsync + os.replace.
+        لا تكتب أبدًا فوق ملف المشروع الأصلي."""
+        tmp = self.autosave_path + ".tmp"
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        dest = sqlite3.connect(tmp)
+        try:
+            self._db.backup(dest)
+        finally:
+            dest.close()
+        with open(tmp, "rb") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, self.autosave_path)
+        return self.autosave_path
+
+    @classmethod
+    def open_autosave(cls, project_path):
+        """فتح نسخة autosave للاسترداد بعد crash، إن وجدت وسليمة."""
+        auto = os.path.abspath(os.fspath(project_path)) + ".autosave"
+        if not os.path.exists(auto):
+            return None
+        return cls(auto)
+
+    # -- حل مسار الميديا -------------------------------------------------
+    def resolve_media(self, project, search_dirs=()):
+        """نسبي ثم مطلق ثم بصمة جزئية في مجلدات البحث، وإلا None
+        (المشروع يفتح نصيًا والمستخدم يعمل relink يدوي)."""
+        m = project.media
+        base = os.path.dirname(self.path)
+        candidates = []
+        if m.rel_path:
+            candidates.append(os.path.join(base, m.rel_path))
+        if m.abs_path:
+            candidates.append(m.abs_path)
+        for cand in candidates:
+            if os.path.isfile(cand):
+                return cand
+        if m.fingerprint:
+            for folder in search_dirs:
+                for root, _dirs, files in os.walk(folder):
+                    for name in files:
+                        cand = os.path.join(root, name)
+                        try:
+                            if (os.path.getsize(cand) == m.size_bytes
+                                    and media_fingerprint(cand) == m.fingerprint):
+                                return cand
+                        except OSError:
+                            continue
+        return None
