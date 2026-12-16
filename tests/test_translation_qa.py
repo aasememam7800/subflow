@@ -47,7 +47,13 @@ class CheckLineTest(unittest.TestCase):
     def test_empty_and_copy_blocking(self):
         self.assertIn("empty", codes(qa.check_line(
             "Hello there friend.", "", src="en", dst="ar")))
+        # نسخ كامل لست كلمات ذات معنى: حجر. النسخ القصير (<4 كلمات)
+        # مراجعة فقط، لأن الأسماء والردود القصيرة قد تبقى مشروعة.
         self.assertIn("untranslated_copy", codes(qa.check_line(
+            "Hello there my good friend today.",
+            "Hello there my good friend today.",
+            src="en", dst="ar")))
+        self.assertIn("untranslated_copy_review", codes(qa.check_line(
             "Hello there friend.", "Hello there friend.",
             src="en", dst="ar")))
 
@@ -70,11 +76,18 @@ class CheckLineTest(unittest.TestCase):
         self.assertIn("wrong_script", codes(issues))
 
     def test_length_ratio_warning_only(self):
+        # نسبة طول خارج الحدود من جهة الإطالة: تحذير فقط. أما الحذف
+        # الشديد فبوابة too_short منفصلة بخطورة error.
         issues = qa.check_line(
-            "This is a fairly long sentence with several words in it.",
-            "نعم.", src="en", dst="ar")
+            "Short line here.",
+            "هذه ترجمة طويلة جدًا مقارنة بالمصدر القصير هنا اليوم في المدينة الكبيرة.",
+            src="en", dst="ar")
         self.assertIn("length_ratio", codes(issues))
         self.assertTrue(all(i["severity"] == "warning" for i in issues))
+        short = qa.check_line(
+            "This is a fairly long sentence with several words in it.",
+            "نعم.", src="en", dst="ar")
+        self.assertIn("too_short", codes(short))
 
     def test_arabic_display_warnings(self):
         long_line = " ".join(["كلمة"] * 30)
