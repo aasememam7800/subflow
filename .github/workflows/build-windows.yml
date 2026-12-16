@@ -127,55 +127,61 @@ jobs:
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) { Write-Error 'ISCC.exe was not installed'; exit 1 }
 
-          # النسخة بتتقرا من ملف الـexe نفسه، مش من بانر الـcompiler: البانر بيقول
-          # "Inno Setup 6 Command-Line Compiler" من غير رقم، فالفحص القديم كان
-          # بيفشل على تثبيت سليم (6.7.0 كان متثبّت فعلاً).
+          # نسخة Inno Setup بتتقرا من أكتر من مصدر بالترتيب، وأول مصدر يدّي رقم
+          # حقيقي هو اللي بيتقارن بالـpin. الـexe نفسه آخر مصدر لأنه أثبت إنه
+          # بيرجّع 0.0.0.0 (مفيش version resource)، والبانر بتاع الـcompiler
+          # أصلاً مش فيه رقم - والفحص القديم كان بيقرا البانر ويفشل على تثبيت سليم.
+          function Get-PinnedShape([string] $text) {
+            if (-not $text) { return '' }
+            if ($text -match '(\d+)\.(\d+)\.(\d+)') { return "$($Matches[1]).$($Matches[2]).$($Matches[3])" }
+            if ($text -match '(\d+)\.(\d+)') { return "$($Matches[1]).$($Matches[2]).0" }
+            return ''
+          }
+
+          $candidates = [ordered]@{}
+
+          # 1) nuspec الحزمة: أدق مصدر لأن choco بيكتب فيه النسخة اللي ثبّتها
+          $nuspec = Join-Path $env:ProgramData 'chocolatey\lib\inno-setup\inno-setup.nuspec'
+          if (-not (Test-Path $nuspec)) {
+            $found = Get-ChildItem -Path (Join-Path $env:ProgramData 'chocolatey\lib\inno-setup') -Filter '*.nuspec' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $nuspec = $found.FullName }
+          }
+          if (Test-Path $nuspec) {
+            $text = Get-Content $nuspec -Raw
+            if ($text -match '<version>([^<]+)</version>') { $candidates['the chocolatey nuspec'] = $Matches[1] }
+          }
+
+          # 2) قايمة حزم choco (صيغة الأمر اتغيّرت بين إصدارات choco)
+          foreach ($shape in @(@('list','--local-only','--exact','inno-setup','--limit-output'),
+                               @('list','--exact','inno-setup','--limit-output'))) {
+            if ($candidates.Contains('the chocolatey package list')) { break }
+            try {
+              $listed = (& choco @shape 2>$null | Out-String)
+              if ($listed -match 'inno-setup\|([0-9][0-9.]*)') { $candidates['the chocolatey package list'] = $Matches[1] }
+            } catch { }
+          }
+
+          # 3) خصائص الملف نفسه، آخر مصدر
+          $info = (Get-Item $iscc).VersionInfo
+          if ($info.ProductVersion) { $candidates['the exe ProductVersion'] = $info.ProductVersion }
+          if ($info.FileVersion) { $candidates['the exe FileVersion'] = $info.FileVersion }
+
           $resolved = ''
           $source = ''
-          $info = (Get-Item $iscc).VersionInfo
-          if ($info.ProductVersion) { $resolved = $info.ProductVersion; $source = 'the exe ProductVersion' }
-          elseif ($info.FileVersion) { $resolved = $info.FileVersion; $source = 'the exe FileVersion' }
-
-          if (-not $resolved) {
-            # خطة بديلة: نسخة حزمة Chocolatey نفسها (صيغة الأمر اتغيّرت بين إصدارات choco)
-            foreach ($shape in @(@('list','--local-only','--exact','inno-setup','--limit-output'),
-                                 @('list','--exact','inno-setup','--limit-output'))) {
-              try {
-                $listed = (& choco @shape 2>$null | Out-String)
-                if ($listed -match 'inno-setup\|([0-9][0-9.]*)') {
-                  $resolved = $Matches[1]; $source = 'the chocolatey package'; break
-                }
-              } catch { }
-            }
+          $rejected = @()
+          foreach ($name in $candidates.Keys) {
+            $parsed = Get-PinnedShape $candidates[$name]
+            # 0.0.0 معناها «مفيش نسخة» مش نسخة: بنرفضها ونكمّل للمصدر اللي بعده
+            if ($parsed -and $parsed -ne '0.0.0') { $resolved = $parsed; $source = $name; break }
+            $rejected += ("{0}='{1}'" -f $name, $candidates[$name])
           }
           if (-not $resolved) {
-            # خطة تالتة: اسم فولدر الحزمة
-            $lib = Join-Path $env:ProgramData 'chocolatey\lib\inno-setup'
-            if (Test-Path $lib) {
-              $nuspec = Get-ChildItem -Path $lib -Filter '*.nuspec' -ErrorAction SilentlyContinue | Select-Object -First 1
-              if ($nuspec) {
-                $text = Get-Content $nuspec.FullName -Raw
-                if ($text -match '<version>([0-9][0-9.]*)</version>') { $resolved = $Matches[1]; $source = 'the nuspec' }
-              }
-            }
-          }
-          if (-not $resolved) {
-            Write-Error "could not read the Inno Setup version from $iscc, from chocolatey, or from the package nuspec"
+            Write-Error "could not resolve the Inno Setup version from any source; candidates were: $($rejected -join '; ')"
             exit 1
           }
 
           "iscc_version=$resolved (from $source)"
-          # المقارنة على major.minor.patch: ProductVersion ممكن يبقى 6.7.0.1 أو 6.7
-          $short = ''
-          if ($resolved -match '(\d+)\.(\d+)\.(\d+)') {
-            $short = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
-          } elseif ($resolved -match '(\d+)\.(\d+)') {
-            $short = "$($Matches[1]).$($Matches[2]).0"
-          } else {
-            Write-Error "could not read a major.minor.patch version out of '$resolved' (from $source)"
-            exit 1
-          }
-          if ($short -ne $env:INNO_PIN) {
+          if ($resolved -ne $env:INNO_PIN) {
             Write-Error "Inno Setup version mismatch: resolved $resolved (from $source), pinned $env:INNO_PIN"
             exit 1
           }
