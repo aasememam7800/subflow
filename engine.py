@@ -20,6 +20,7 @@ import qc as _qc
 import tm as _tm
 import translate as _translate
 import project as _project
+import langs as _langs
 
 APP_VERSION = _vc.APP_VERSION
 Cancelled = _vc.Cancelled
@@ -455,7 +456,7 @@ def quality_pass(rows, family, settings=None, target=""):
 
 
 def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glossary=None,
-                   corrections=None, quality=False):
+                   corrections=None, quality=False, content="", instruction=""):
     """نفس خطوات تاب الترجمة في Tk: قراءة، ترجمة، إعادة تقطيع، كتابة. بيرجّع (المسار، عدد السطور).
 
     لو المحرك "auto" بيجرّب المحركات بالترتيب، وبيبلّغ اللي نجح عن طريق on_engine.
@@ -506,7 +507,8 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     elif auto:
         result, used, failures = _translate.translate_rows_with_fallback(
             _vc.MODELS_DIR, src, dst, rows_for_engine, engine="auto",
-            progress=progress, cancel=cancel, log=_vc.log)
+            progress=progress, cancel=cancel, log=_vc.log,
+            instruction=instruction)
         _vc.log("Translation used %s%s" % (
             used, ("; skipped: " + ", ".join("%s (%s)" % pair for pair in failures)) if failures else ""))
         if on_engine:
@@ -516,7 +518,8 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                 log_exception("on_engine failed")
     else:
         result = _translate.translate_rows(_vc.MODELS_DIR, src, dst, rows_for_engine, engine=engine,
-                                           progress=progress, cancel=cancel, log=_vc.log)
+                                           progress=progress, cancel=cancel, log=_vc.log,
+                                           instruction=instruction)
         used = engine
 
     engine_result = result
@@ -551,7 +554,8 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         if applied:
             _vc.log("Corrections: %d replacement(s) after translating" % applied)
     family = _subtitles.family_for(dst)
-    result = _subtitles.reflow(_subtitles.fix_timings(result), family)
+    # نوع المحتوى بيحدد شكل السطر (طوله وسرعة قراءته) من طبقة اللغة
+    result = _langs.reflow(result, _langs.plan(src, dst, content or _langs.DEFAULT_CONTENT))
     name = os.path.splitext(os.path.basename(path))[0]
     target = _vc.unique_path(os.path.join(_vc.OUT_DIR, "%s_%s.srt" % (name, dst)))
     os.makedirs(_vc.OUT_DIR, exist_ok=True)
@@ -1170,3 +1174,32 @@ def project_discard_autosave(path):
 
 def project_newer_autosave(path):
     return _project.newer_autosave(path)
+
+
+# ---------- طبقة اللغة (langs.py) ----------
+# الواجهة بتسأل هنا: نوع المحتوى، ولهجات اللغة، وخطة الترجمة كاملة.
+
+
+def content_types():
+    return _langs.content_types()
+
+
+def dialects_for(lang):
+    return _langs.dialects_for(lang)
+
+
+def default_dialect(lang):
+    return _langs.default_dialect(lang)
+
+
+def language_plan(source, target, content="", dialect="", engine=""):
+    return _langs.plan(source, target, content or _langs.DEFAULT_CONTENT,
+                       dialect, engine)
+
+
+def dialect_instruction(plan):
+    return _langs.dialect_instruction(plan)
+
+
+def normalize_language_settings(settings):
+    return _langs.normalize_settings(settings)

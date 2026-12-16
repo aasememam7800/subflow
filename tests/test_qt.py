@@ -11,6 +11,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+import langs  # noqa: E402
 from qtpump import pump
 
 try:
@@ -165,6 +166,22 @@ class FakeEngine:
 
     def default_engine(self):
         return "argos"
+
+    # ---- طبقة اللغة: نفس عقد المحرك، والتنفيذ الحقيقي من langs ----
+    def content_types(self):
+        return langs.content_types()
+
+    def dialects_for(self, lang):
+        return langs.dialects_for(lang)
+
+    def default_dialect(self, lang):
+        return langs.default_dialect(lang)
+
+    def language_plan(self, source, target, content="", dialect="", engine=""):
+        return langs.plan(source, target, content or langs.DEFAULT_CONTENT, dialect, engine)
+
+    def dialect_instruction(self, plan):
+        return langs.dialect_instruction(plan)
 
     def configure_keys(self, settings):
         self.keys = (settings.get("deepl_key"), settings.get("google_cloud_key"))

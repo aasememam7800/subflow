@@ -245,6 +245,21 @@ class TranslatePage(_ToolPage):
         self.unofficial_box = QtWidgets.QCheckBox()
         self.unofficial_box.toggled.connect(self._on_unofficial)
         ol.addWidget(self.unofficial_box)
+        self.content_label, self.dialect_label = label("", "H2"), label("", "H2")
+        self.content_box = QtWidgets.QComboBox()
+        self.dialect_box = QtWidgets.QComboBox()
+        shape = QtWidgets.QGridLayout()
+        shape.setHorizontalSpacing(12)
+        shape.addWidget(self.content_label, 0, 0)
+        shape.addWidget(self.dialect_label, 0, 2)
+        shape.addWidget(self.content_box, 1, 0)
+        shape.addWidget(self.dialect_box, 1, 2)
+        shape.setColumnStretch(0, 1)
+        shape.setColumnStretch(2, 1)
+        ol.addLayout(shape)
+        self.shape_note = label("", "Muted", wrap=True)
+        ol.addWidget(self.shape_note)
+        self._filling = False
         self.note = label("", "Muted", wrap=True)
         self.download_btn = button("")
         self.download_btn.clicked.connect(self.download_model)
@@ -261,8 +276,12 @@ class TranslatePage(_ToolPage):
         self.finish_layout()
 
         self._fill_all()
+        self._fill_content()
+        self._fill_dialect()
         for box in (self.from_box, self.to_box, self.engine_box):
             box.currentIndexChanged.connect(lambda _i: self._after_change())
+        self.content_box.currentIndexChanged.connect(self._on_shape_changed)
+        self.dialect_box.currentIndexChanged.connect(self._on_shape_changed)
         self.retranslate()
         self._sync()
 
@@ -283,6 +302,61 @@ class TranslatePage(_ToolPage):
         self.unofficial_box.blockSignals(True)
         self.unofficial_box.setChecked(bool(self.settings.get("allow_unofficial_engines")))
         self.unofficial_box.blockSignals(False)
+
+    def _fill_content(self):
+        """أنواع المحتوى: بتغيّر شكل السطر (طول السطر وسرعة القراءة)."""
+        self._filling = True
+        try:
+            self.content_box.clear()
+            for code, _text in self.engine.content_types():
+                self.content_box.addItem(tr("content_" + code), code)
+            index = self.content_box.findData(self.settings.get("content_type") or "")
+            self.content_box.setCurrentIndex(index if index >= 0 else 0)
+        finally:
+            self._filling = False
+
+    def _fill_dialect(self):
+        """لهجات اللغة الهدف. اللغة اللي مالهاش لهجات بيظهر لها اختيار محايد واحد."""
+        self._filling = True
+        try:
+            target = self.to_box.currentData() or ""
+            keep = self.settings.get("dialect") or ""
+            self.dialect_box.clear()
+            for code, _text in self.engine.dialects_for(target):
+                self.dialect_box.addItem(tr("dialect_" + code), code)
+            index = self.dialect_box.findData(keep)
+            if index < 0:
+                index = self.dialect_box.findData(self.engine.default_dialect(target))
+            self.dialect_box.setCurrentIndex(max(0, index))
+        finally:
+            self._filling = False
+
+    def _on_shape_changed(self, _index=None):
+        if self._filling:
+            return
+        self.settings["content_type"] = self.content_box.currentData() or ""
+        self.settings["dialect"] = self.dialect_box.currentData() or ""
+        self.engine.save_settings(self.settings)
+        self._refresh_shape_note()
+
+    def _refresh_shape_note(self):
+        """لو المحرك المختار مش بياخد سياق، بنقول إن اللهجة هتطلع فصحى."""
+        src = self.from_box.currentData() or ""
+        dst = self.to_box.currentData() or ""
+        name = self.engine_box.currentData() or ""
+        try:
+            plan = self.engine.language_plan(src, dst, self.content_box.currentData() or "",
+                                             self.dialect_box.currentData() or "", name)
+        except Exception:
+            self.engine.log_exception("language_plan failed")
+            self.shape_note.setText("")
+            return
+        if plan.get("dialect_supported", True):
+            self.shape_note.setText("")
+            return
+        self.shape_note.setText(tr("dialect_unavailable") % (
+            self.engine_box.currentText(), tr("dialect_" + str(plan.get("dialect") or "")),
+            tr("dialect_" + self.engine.default_dialect(dst))))
 
     def _engine_pairs(self):
         """(الاسم, الكود) لكل محرك، والمدفوع بيتعلّم إنه اختياري ومدفوع."""
@@ -323,6 +397,8 @@ class TranslatePage(_ToolPage):
         self.from_label.setText(tr("from_lang"))
         self.to_label.setText(tr("to_lang"))
         self.engine_label.setText(tr("engine"))
+        self.content_label.setText(tr("content_type"))
+        self.dialect_label.setText(tr("dialect"))
         self.unofficial_box.setText(tr("allow_google"))
         self.download_btn.setText(tr("download_model"))
         self.start_btn.setText(tr("translate_start"))
@@ -330,6 +406,8 @@ class TranslatePage(_ToolPage):
         self.go_burn_btn.setText(tr("go_burn"))
         self.open_btn.setText(tr("open_file"))
         self._fill_all(keep)
+        self._fill_content()
+        self._fill_dialect()
         if not self.busy and not self.result_card.isVisible():
             self.status.setText(tr("idle"))
         self._after_change()
@@ -355,7 +433,7 @@ class TranslatePage(_ToolPage):
 
     def _controls(self):
         return [self.picker, self.from_box, self.to_box, self.engine_box, self.swap_btn,
-                self.download_btn, self.use_last_btn]
+                self.download_btn, self.use_last_btn, self.content_box, self.dialect_box]
 
     def can_start(self):
         return bool(self.picker.path())
@@ -363,6 +441,10 @@ class TranslatePage(_ToolPage):
     def _after_change(self):
         self.use_last_btn.setVisible(bool(getattr(self, "_last_offer", "")) and not self.picker.path())
         src, dst, name = self.from_box.currentData(), self.to_box.currentData(), self.engine_box.currentData()
+        if dst != getattr(self, "_last_target", None):
+            self._last_target = dst
+            self._fill_dialect()
+        self._refresh_shape_note()
         self.missing = []
         self.download_btn.hide()
         status = ""
@@ -421,6 +503,8 @@ class TranslatePage(_ToolPage):
         self.settings["translate_from"] = self.from_box.currentData()
         self.settings["translate_to"] = self.to_box.currentData()
         self.settings["translate_engine"] = self.engine_box.currentData()
+        self.settings["content_type"] = self.content_box.currentData() or ""
+        self.settings["dialect"] = self.dialect_box.currentData() or ""
 
     def start(self):
         if self.busy or self.locked:
@@ -456,9 +540,14 @@ class TranslatePage(_ToolPage):
                 ctx.progress(int(100 * (step + done / float(max(1, total))) / max(1, steps)))
             glossary = self.engine.parse_glossary(self.settings.get("glossary_text"))
             corrections = self.engine.parse_corrections(self.settings.get("corrections_text"))
+            content = self.content_box.currentData() or ""
+            dialect = self.dialect_box.currentData() or ""
+            plan = self.engine.language_plan(src, dst, content, dialect, name)
             return self.engine.translate_file(path, src, dst, name, progress, ctx.cancel,
                                               glossary=glossary, corrections=corrections,
-                                              quality=bool(self.settings.get("reading_pass")))
+                                              quality=bool(self.settings.get("reading_pass")),
+                                              content=content,
+                                              instruction=self.engine.dialect_instruction(plan))
 
         self.runner.start(work, on_error=lambda error: self.engine.friendly_engine_error(name, error))
 
