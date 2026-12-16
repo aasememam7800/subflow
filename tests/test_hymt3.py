@@ -192,5 +192,46 @@ class ManagerTests(unittest.TestCase):
             self.assertFalse(hy.ready)
 
 
+class BundledManifestTests(unittest.TestCase):
+    def test_official_manifest_pinned_and_configured(self):
+        with tempfile.TemporaryDirectory() as d:
+            spec = hymt3.load_spec(d, environ={})
+        self.assertTrue(spec.configured)
+        self.assertEqual(spec.repo, "tencent/Hy-MT3-1.8B-GGUF")
+        self.assertEqual(
+            spec.revision, "02969629feae5b30a9c084179517a5de188f8862")
+        self.assertEqual(spec.filename, "Hy-MT3-1.8B-Q4_K_M.gguf")
+        self.assertEqual(spec.size, 1348432160)
+        self.assertEqual(
+            spec.sha256,
+            "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942")
+        self.assertEqual(spec.license, "Apache-2.0")
+        self.assertEqual(
+            spec.url,
+            "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/"
+            "02969629feae5b30a9c084179517a5de188f8862/"
+            "Hy-MT3-1.8B-Q4_K_M.gguf")
+
+    def test_models_dir_manifest_overrides_bundled(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "hymt3.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump({"url": "https://example.invalid/x.gguf",
+                           "filename": "x.gguf", "size": 3,
+                           "sha256": "a" * 64}, handle)
+            spec = hymt3.load_spec(d, environ={})
+        self.assertEqual(spec.filename, "x.gguf")
+        self.assertEqual(spec.size, 3)
+        # حقول النسب تبقى من المثبّت إن لم يتجاوزها المحلي
+        self.assertEqual(spec.license, "Apache-2.0")
+
+    def test_env_overrides_bundled(self):
+        with tempfile.TemporaryDirectory() as d:
+            spec = hymt3.load_spec(
+                d, environ={"SUBFLOW_HYMT3_SIZE": "42"})
+        self.assertEqual(spec.size, 42)
+        self.assertEqual(spec.repo, "tencent/Hy-MT3-1.8B-GGUF")
+
+
 if __name__ == "__main__":
     unittest.main()

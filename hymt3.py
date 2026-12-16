@@ -39,22 +39,45 @@ class ModelSpec:
     filename: str = DEFAULT_FILENAME
     size: int = 0
     sha256: str = ""
+    repo: str = ""
+    revision: str = ""
+    license: str = ""
 
     @property
     def configured(self):
         return bool(self.url and self.size > 0 and len(self.sha256) == 64)
 
 
-def load_spec(models_dir, environ=None):
-    """manifest من hymt3.json في مجلد النماذج أو متغيرات بيئة صريحة."""
-    environ = os.environ if environ is None else environ
-    data = {}
-    path = os.path.join(models_dir or "", MANIFEST_NAME)
+def _read_manifest(path):
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle) or {}
+        return data if isinstance(data, dict) else {}
     except Exception:
-        data = {}
+        return {}
+
+
+def _bundled_manifest_path():
+    """hymt3.json المثبّت مع التطبيق: بجانب الوحدة أو داخل حزمة PyInstaller."""
+    bases = [os.path.dirname(os.path.abspath(__file__))]
+    meipass = getattr(sys, "_MEIPASS", "")
+    if meipass:
+        bases.append(meipass)
+    for base in bases:
+        path = os.path.join(base, MANIFEST_NAME)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def load_spec(models_dir, environ=None):
+    """manifest مثبّت رسمي افتراضيًا، ويتجاوزه hymt3.json في مجلد النماذج
+    أو متغيرات بيئة صريحة. التنزيل نفسه ما زال بموافقة صريحة فقط."""
+    environ = os.environ if environ is None else environ
+    data = _read_manifest(_bundled_manifest_path())
+    override = _read_manifest(os.path.join(models_dir or "", MANIFEST_NAME))
+    if override:
+        data = dict(data, **override)
     return ModelSpec(
         url=str(environ.get("SUBFLOW_HYMT3_URL") or data.get("url") or ""),
         filename=os.path.basename(str(
@@ -63,6 +86,9 @@ def load_spec(models_dir, environ=None):
         size=int(environ.get("SUBFLOW_HYMT3_SIZE") or data.get("size") or 0),
         sha256=str(environ.get("SUBFLOW_HYMT3_SHA256")
                    or data.get("sha256") or "").lower(),
+        repo=str(data.get("repo") or ""),
+        revision=str(data.get("revision") or ""),
+        license=str(data.get("license") or ""),
     )
 
 
