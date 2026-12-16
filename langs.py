@@ -1,0 +1,175 @@
+# -*- coding: utf-8 -*-
+"""طبقة اللغة: المصدر × الهدف × نوع المحتوى، واللهجة كاختيار فرعي.
+
+المشكلة اللي الملف ده بيقفلها: اللغة كانت متفرقة على أكتر من مكان — قايمة
+المصدر في video_clean، وقايمة الهدف في translate.ENGINE_SPECS/PACKAGES، وشكل
+السطر في subtitles.LIMITS — فمفيش مكان واحد يجاوب على سؤال زي «عايز ترجمة
+مصرية لشرح تقني: إيه شكل السطر، وإيه الحزم المطلوبة، والمحرك ده يقدر يعملها؟».
+
+قرارين مقصودين هنا:
+
+١) الاتجاه (RTL) خاصية النص نفسه، مش خاصية كود اللغة. العربي بيتعرف من حروفه
+   (subtitles.family_from_text / is_arabic_char)، فسطر عربي جوّه ترجمة إنجليزية
+   بيتعامل كعربي. عشان كده الدوال هنا بتاخد النص كمان، مش الكود بس.
+
+٢) اللهجة اختيار فرعي، ومش كل محرك يقدر ينتجها. المحرك اللي مالوش سياق
+   (argos) بيترجم للعربية الفصحى بس، فالطبقة دي بتقول ده صريح في الخطة بدل ما
+   تسيب المستخدم يفتكر إنه طلب مصري واتنفّذ.
+"""
+import subtitles as _subtitles
+import translate as _translate
+
+NEUTRAL = "neutral"
+
+CONTENT_TYPES = (
+    ("subtitle", "Subtitle dialogue"),
+    ("narration", "Narration or documentary"),
+    ("lecture", "Lecture or technical talk"),
+)
+CONTENT_CODES = tuple(code for code, _label in CONTENT_TYPES)
+DEFAULT_CONTENT = "subtitle"
+
+# نوع المحتوى بيغيّر شكل السطر: الحوار بيتقري بسرعة، والشرح بياخد سطر أطول
+# وبسرعة قراءة أقل شوية. الأرقام هنا زيادة على أساس العائلة، مش بديلة عنه.
+CONTENT_SHAPE = {
+    "subtitle": {"cps_factor": 1.0, "chars_delta": 0},
+    "narration": {"cps_factor": 0.90, "chars_delta": 8},
+    "lecture": {"cps_factor": 0.95, "chars_delta": 6},
+}
+
+# اللهجات: أول واحدة في كل لغة هي الافتراضي. الكود الفرعي مش كود لغة للترجمة،
+# فبيترجع للغة الأساسية وقت حساب الحزم (base_language).
+DIALECTS = {
+    "ar": (("msa", "Modern Standard Arabic"),
+           ("arz", "Egyptian Arabic"),
+           ("afb", "Gulf Arabic"),
+           ("apc", "Levantine Arabic"),
+           ("ary", "Moroccan Arabic")),
+    "en": ((NEUTRAL, "Neutral English"),
+           ("gb", "British English"),
+           ("us", "American English")),
+}
+
+# أكواد لهجات بتشبه أكواد لغات: بنعرفها عشان ترجع للغة الصح
+DIALECT_BASE = {"msa": "ar", "arz": "ar", "afb": "ar", "apc": "ar", "ary": "ar",
+                "gb": "en", "us": "en"}
+
+KNOWN_LANGUAGES = tuple(sorted(_subtitles.FAMILY_OF_LANG))
+
+
+def base_language(code):
+    """كود اللغة الأساسي: arz→ar، pt-BR→pt، والمجهول زي ما هو."""
+    value = str(code or "").strip().lower().replace("_", "-")
+    if not value:
+        return ""
+    if value in DIALECT_BASE:
+        return DIALECT_BASE[value]
+    return value.split("-")[0]
+
+
+def content_types():
+    return list(CONTENT_TYPES)
+
+
+def dialects_for(lang):
+    """اختيارات اللهجة للغة دي. اللغة اللي مالهاش لهجات بترجع اختيار محايد واحد."""
+    code = base_language(lang)
+    return list(DIALECTS.get(code, ((NEUTRAL, "Neutral"),)))
+
+
+def default_dialect(lang):
+    return dialects_for(lang)[0][0]
+
+
+def resolve_dialect(lang, dialect):
+    """(الكود, الاسم) — والمجهول بيرجع للافتراضي بدل ما يفشل."""
+    wanted = str(dialect or "").strip().lower()
+    choices = dialects_for(lang)
+    for code, label in choices:
+        if code == wanted:
+            return code, label
+    return choices[0]
+
+
+def is_rtl(family):
+    """اتجاه العائلة النصية: العربي بيتكتب من اليمين، وغيره من الشمال."""
+    return str(family or "") == "arabic"
+
+
+def text_direction(text):
+    """اتجاه نص معيّن من حروفه هو، مش من كود اللغة اللي طلبه."""
+    return "rtl" if is_rtl(_subtitles.family_from_text(text)) else "ltr"
+
+
+def limits(family, content=DEFAULT_CONTENT):
+    """حدود السطر للعائلة، متظبطة على نوع المحتوى."""
+    base = _subtitles.limits_for(family)
+    shape = CONTENT_SHAPE.get(str(content or ""), CONTENT_SHAPE[DEFAULT_CONTENT])
+    base["max_chars"] = int(base["max_chars"]) + int(shape["chars_delta"])
+    base["cps"] = round(float(base["cps"]) * float(shape["cps_factor"]), 2)
+    base["content"] = str(content or DEFAULT_CONTENT)
+    return base
+
+
+def dialect_capable_engines():
+    """المحركات اللي بتاخد تعليمات لهجة (سياق). الباقي بيطلع فصحى."""
+    return tuple(name for name in _translate.READY_ENGINES
+                 if _translate.CAPABILITIES.get(name, {}).get("context"))
+
+
+def plan(source, target, content=DEFAULT_CONTENT, dialect="", engine=""):
+    """خطة الترجمة كاملة في dict واحد، وكل حقل فيه جاهز للعرض أو للتنفيذ."""
+    src = base_language(source)
+    dst = base_language(target)
+    content_code = str(content or "").strip().lower()
+    if content_code not in CONTENT_CODES:
+        content_code = DEFAULT_CONTENT
+    dialect_code, dialect_label = resolve_dialect(dst, dialect)
+    engine_name = str(engine or _translate.DEFAULT_ENGINE)
+    family = _subtitles.family_for(dst) if dst else "latin"
+    # أرجوس هو المحرك الوحيد اللي بيشتغل بحزم لغات؛ الباقي بيسأل الخدمة نفسها
+    uses_packages = engine_name == "argos"
+    pairs = (_translate.route(src, dst)
+             if (uses_packages and src and dst and src != "auto" and src != dst) else [])
+    note = ""
+    if uses_packages and src and dst and src != "auto" and src != dst and not pairs:
+        note = ("%s has no offline model for %s to %s; choose another engine."
+                % (_translate.engine_label(engine_name), src, dst))
+    supported = True
+    if dialect_code != default_dialect(dst):
+        supported = engine_name in dialect_capable_engines()
+        if not supported:
+            note = ("%s cannot target %s; the text will come out in %s."
+                    % (_translate.engine_label(engine_name), dialect_label,
+                       dialects_for(dst)[0][1]))
+    return {
+        "source": src,
+        "target": dst,
+        "content": content_code,
+        "content_label": dict(CONTENT_TYPES).get(content_code, ""),
+        "dialect": dialect_code,
+        "dialect_label": dialect_label,
+        "family": family,
+        "rtl": is_rtl(family),
+        "limits": limits(family, content_code),
+        "pairs": list(pairs),
+        "pivot": bool(len(pairs) == 2),
+        "needs_source": (not src) or src == "auto",
+        "engine": engine_name,
+        "dialect_supported": supported,
+        "note": note,
+    }
+
+
+def normalize_settings(settings):
+    """مفاتيح الطبقة الجديدة: موجودة، وصحيحة، والإعدادات القديمة تفضل شغالة."""
+    data = dict(settings or {})
+    target = base_language(data.get("auto_translate_to") or "")
+    content = str(data.get("content_type") or "").strip().lower()
+    data["content_type"] = content if content in CONTENT_CODES else DEFAULT_CONTENT
+    if target in KNOWN_LANGUAGES:
+        data["dialect"] = resolve_dialect(target, data.get("dialect"))[0]
+    else:
+        # لسه مفيش لغة هدف مختارة: بنسيب الاختيار المحايد بدل لهجة مش معروفة
+        data["dialect"] = NEUTRAL
+    return data

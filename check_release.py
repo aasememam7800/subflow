@@ -665,6 +665,62 @@ def rule_project_file():
            "format %s v%d, autosave next to the project" % (project.FORMAT, project.VERSION))
 
 
+def _ui_language_codes():
+    """أكواد اللغات اللي الواجهة بتعرضها، من نص video_clean من غير استيراده."""
+    source = read("video_clean.py")
+    codes = set()
+    for name in ("LANGUAGES", "TRANSLATE_LANGS"):
+        match = re.search(name + r"\s*=\s*\[(.*?)\]", source, re.S)
+        if match:
+            codes.update(re.findall(r'"([a-z]{2})"\)', match.group(1)))
+    codes.discard("auto")            # الكشف التلقائي مش لغة هدف
+    return codes
+
+
+def rule_language_layer():
+    """طبقة اللغة: كل لغة تعرضها الواجهة لها خطة، والاتجاه من النص مش من الكود."""
+    if not os.path.exists(os.path.join(HERE, "langs.py")):
+        bad("21 the language layer covers the UI", "langs.py is missing")
+        return
+    problems = []
+    source = read("langs.py")
+    for forbidden in ("PySide6", "tkinter"):
+        if forbidden in source:
+            problems.append("langs.py imports %s: the language layer must work headless"
+                            % forbidden)
+    try:
+        import langs
+    except Exception as error:
+        bad("21 the language layer covers the UI", "could not import: %s" % error)
+        return
+    known = set(getattr(langs, "KNOWN_LANGUAGES", ()))
+    offered = _ui_language_codes()
+    missing = sorted(code for code in offered if code not in known)
+    if missing:
+        problems.append("no plan for languages the UI offers: %s" % ", ".join(missing))
+    for lang, choices in getattr(langs, "DIALECTS", {}).items():
+        default = langs.default_dialect(lang)
+        for code, _label in choices:
+            # اللهجة الافتراضية ممكن تكون محايدة (مالهاش كود لغة)، والباقي لازم
+            # يرجع للغة اللي بيتعرض تحتها
+            if code != default and langs.base_language(code) != lang:
+                problems.append("dialect %r does not resolve to %r" % (code, lang))
+    if langs.text_direction("كلام عربي") != "rtl":
+        problems.append("Arabic text is not reported as rtl")
+    if langs.text_direction("plain english") != "ltr":
+        problems.append("English text is not reported as ltr")
+    plan = langs.plan("en", "ar", "subtitle", "arz")
+    for key in ("family", "rtl", "limits", "pairs", "dialect_supported", "note"):
+        if key not in plan:
+            problems.append("the plan has no %r" % key)
+    if problems:
+        bad("21 the language layer covers the UI", "; ".join(problems[:4]))
+    else:
+        ok("21 the language layer covers the UI",
+           "%d languages, %d dialect choices, direction read from the text"
+           % (len(known), sum(len(choices) for choices in langs.DIALECTS.values())))
+
+
 def rule_licences():
     """الرخصة والإشعارات: موجودة، وكل نص رخصة مذكور فيها موجود فعلًا في licenses/."""
     notices_path = os.path.join(HERE, "THIRD-PARTY-NOTICES.md")
@@ -720,6 +776,7 @@ def main():
     rule_ui_contract()
     rule_widget_names()
     rule_project_file()
+    rule_language_layer()
     rule_licences()
     if "--selftest" in sys.argv:
         rule_selftest()
