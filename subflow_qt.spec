@@ -19,6 +19,8 @@ datas = [
     (os.path.join(HERE, "lang.json"), "."),
     (os.path.join(HERE, "app.ico"), "."),
     (os.path.join(HERE, "README.txt"), "."),
+    (os.path.join(HERE, "THIRD_PARTY_LICENSES.md"), "."),
+    (os.path.join(HERE, "hymt3.json"), "."),
     (os.path.join(TOOLS, "ffmpeg.exe"), "tools"),
     (os.path.join(TOOLS, "ffprobe.exe"), "tools"),
 ]
