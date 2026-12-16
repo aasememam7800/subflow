@@ -10,6 +10,7 @@ save/flush متزامنة وقابلة للاختبار مباشرة. الكات
 واسترداد الإغلاق غير النظيف خطوات تالية منفصلة.
 """
 import copy
+import os
 from dataclasses import dataclass, field
 
 import project_store as _ps
@@ -133,13 +134,58 @@ class ProjectController:
 
     def __init__(self, path, store_factory=None):
         factory = store_factory or _ps.ProjectStore
-        self._store = factory(path)
-        self._project = self._store.load()
+        self._init_state(factory(path))
+
+    def _init_state(self, store):
+        self._store = store
+        self._project = store.load()
         self._dirty_segments = set()
         self._structural_dirty = False
         self._generation = 0
         self._saved_generation = 0
         self._closed = False
+
+    @classmethod
+    def create(cls, path, view=None, *, overwrite=False):
+        """مشروع جديد بهوية جديدة؛ view اختياري ويُحفظ فورًا."""
+        project = view_to_project(view) if view is not None else None
+        store = _ps.ProjectStore.create(
+            path, project, overwrite=overwrite)
+        ctl = cls.__new__(cls)
+        ctl._init_state(store)
+        return ctl
+
+    def save_as(self, new_path, *, overwrite=False, include_jobs=False):
+        """حفظ باسم: لا تبديل مسار ولا مسح dirty قبل نجاح النشر."""
+        self._ensure_open()
+        new_store = self._store.save_as(
+            new_path, self._project, overwrite=overwrite,
+            include_jobs=include_jobs)
+        # لا تبديل قبل فتح الوجهة والتحقق من مسارها وهويتها وschema
+        # وrevision؛ أي فشل يبقي المسار وdirty كما هما.
+        destination = os.path.normcase(os.path.realpath(
+            os.path.abspath(os.fspath(new_path))))
+        opened = os.path.normcase(os.path.realpath(new_store.path))
+        if (opened != destination or not new_store.project_id
+                or new_store.project_id == self.project_id
+                or new_store.revision != 1
+                or getattr(new_store, "schema_version", None)
+                != _ps.SCHEMA_VERSION):
+            new_store.close()
+            raise _ps.ProjectStoreError(
+                "تحقق وجهة save_as فشل قبل تبديل controller")
+        old_store = self._store
+        self._store = new_store
+        self._project.project_id = new_store.project_id
+        self._project.revision = new_store.revision
+        self._dirty_segments.clear()
+        self._structural_dirty = False
+        self._saved_generation = self._generation
+        try:
+            old_store.close()
+        except Exception:
+            pass  # البيانات منشورة؛ إغلاق الأصل لا يلغي النجاح
+        return self.path
 
     # -- قراءة -----------------------------------------------------------
     @property
@@ -177,6 +223,47 @@ class ProjectController:
         return self._store.snapshot_project(
             self._project,
             self._generation if generation is None else generation)
+
+    def editor_snapshot(self):
+        """Snapshot محرر versioned، dict عميق النسخ بلا أسرار.
+
+        منفصل عن snapshot() القديمة (autosave إلى .autosave) حتى لا
+        يتغير عقد قائم. الشكل snapshot_version=1 كما اتفق مع جهة
+        editor_document.
+        """
+        self._ensure_open()
+        view = project_to_view(self._project)
+        return {
+            "snapshot_version": 1,
+            "project_id": self.project_id,
+            "revision": self.revision,
+            "generation": self._generation,
+            "name": view.name,
+            "source_lang": view.source_lang,
+            "target_lang": view.target_lang,
+            "dialect": view.dialect,
+            "content_type": view.content_type,
+            "media": {
+                "rel_path": view.media_rel_path,
+                "abs_path": view.media_abs_path,
+                "size_bytes": view.media_size_bytes,
+                "duration_ms": view.media_duration_ms,
+                "fingerprint": view.media_fingerprint,
+            },
+            "segments": [{
+                "idx": r.idx, "start_ms": r.start_ms,
+                "end_ms": r.end_ms, "source_text": r.source_text,
+                "target_text": r.target_text, "style": r.style,
+                "confidence": r.confidence,
+            } for r in view.segments],
+            "styles": copy.deepcopy(view.styles),
+            "settings": copy.deepcopy(view.settings),
+            "pipeline": [{
+                "name": r.name, "state": r.state,
+                "elapsed_ms": r.elapsed_ms, "output": r.output,
+            } for r in view.pipeline],
+            "ui_state": copy.deepcopy(view.ui_state),
+        }
 
     def view(self):
         """لقطة جديدة كل مرة؛ تعديلها لا يلوث حالة Controller."""

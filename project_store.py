@@ -13,6 +13,7 @@ ProjectStore مستقل تمامًا عن Tk/Qt وعن engine.py: يحفظ حا�
 - اللغة: source x target x content_type، واللهجة اختيار فرعي،
   وRTL خاصية سكريبت لا حالة خاصة للعربي.
 """
+import copy
 import hashlib
 import json
 import os
@@ -216,6 +217,196 @@ class ProjectStore:
                 "INSERT OR IGNORE INTO meta(key, value) VALUES"
                 " ('revision', '0')")
 
+
+    # -- إنشاء وحفظ باسم ------------------------------------------------
+    @staticmethod
+    def _fsync_file(path):
+        with open(path, "rb") as fh:
+            os.fsync(fh.fileno())
+
+    @staticmethod
+    def _fsync_dir(path):
+        # أفضل جهد: Windows لا يسمح دائمًا بفتح مجلد للـfsync.
+        try:
+            fd = os.open(path or ".", os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+
+    @classmethod
+    def _verify_file(cls, path):
+        """integrity + schema قبل نشر ملف جديد ذريًا."""
+        try:
+            db = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+            try:
+                row = db.execute("PRAGMA integrity_check").fetchone()
+                if not row or row[0] != "ok":
+                    raise ProjectStoreError(
+                        "integrity_check فشل: %s" % (row,))
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version != SCHEMA_VERSION:
+                    raise ProjectStoreError(
+                        "schema غير متوقع: %s" % version)
+                tables = {r[0] for r in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                required = {"meta", "media", "segments", "styles",
+                            "settings", "pipeline", "ui_state",
+                            "jobs", "job_attempts"}
+                if not required.issubset(tables):
+                    raise ProjectStoreError(
+                        "جداول ناقصة: %s" % sorted(required - tables))
+            finally:
+                db.close()
+        except sqlite3.DatabaseError as exc:
+            raise ProjectStoreError("ملف مشروع تالف: %s" % exc) from exc
+
+    @classmethod
+    def _check_destination(cls, path, overwrite):
+        if os.path.isdir(path):
+            raise ProjectStoreError("الوجهة مجلد لا ملف مشروع: %s" % path)
+        if (os.path.exists(path) and os.path.getsize(path) > 0
+                and not overwrite):
+            raise ProjectStoreError(
+                "ملف المشروع موجود؛ overwrite=True مطلوب: %s" % path)
+        parent = os.path.dirname(path)
+        try:
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+        except OSError as exc:
+            raise ProjectStoreError(
+                "تعذر تجهيز مجلد الوجهة: %s" % exc) from exc
+        return parent
+
+    @classmethod
+    def _publish_temp(cls, tmp, destination, parent):
+        cls._verify_file(tmp)
+        cls._fsync_file(tmp)
+        try:
+            os.replace(tmp, destination)
+        except OSError as exc:
+            raise ProjectStoreError(
+                "تعذر نشر ملف المشروع (قفل/صلاحية؟): %s" % exc) from exc
+        cls._fsync_dir(parent)
+
+    @classmethod
+    def create(cls, path, project=None, *, overwrite=False):
+        """إنشاء مشروع جديد بهوية جديدة؛ لا كتابة فوق موجود صامتًا.
+
+        يُبنى في temp بنفس مجلد الوجهة ويُتحقق منه قبل replace ذري،
+        ففشل الإنشاء لا يفسد ملفًا موجودًا حتى مع overwrite=True.
+        بلا project: schema v2 فارغ وrevision=0. مع project: حفظ كامل
+        وrevision=1، ولا تُعدَّل نسخة المتصل.
+        """
+        destination = os.path.abspath(os.fspath(path))
+        if project is not None:
+            cls._validate(project)
+        parent = cls._check_destination(destination, overwrite)
+        tmp = os.path.join(
+            parent or ".",
+            ".%s.tmp-%s" % (os.path.basename(destination),
+                            uuid.uuid4().hex[:12]))
+        try:
+            store = cls(tmp)
+            try:
+                if project is not None:
+                    fresh = copy.deepcopy(project)
+                    fresh.project_id = ""
+                    fresh.revision = 0
+                    store.save(fresh)
+            finally:
+                store.close()
+            cls._publish_temp(tmp, destination, parent)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        return cls(destination)
+
+    def save_as(self, new_path, project, *, overwrite=False,
+                include_jobs=False):
+        """نسخة مشروع بهوية جديدة في وجهة أخرى، ذريًا.
+
+        الأصل وproject المتصل لا يتغيران. تُنسخ segments/styles/
+        settings/pipeline/ui_state/media. لا job_attempts أبدًا، و
+        queued jobs فقط عند include_jobs=True (بلا attempt/outputs قديمة).
+        يعيد ProjectStore مفتوحًا على الوجهة؛ الأصل يبقى مفتوحًا.
+        """
+        destination = os.path.abspath(os.fspath(new_path))
+        canonical = os.path.normcase(os.path.realpath(destination))
+        source_canonical = os.path.normcase(os.path.realpath(self.path))
+        if canonical == source_canonical or (
+                os.path.exists(destination)
+                and os.path.exists(self.path)
+                and os.path.samefile(destination, self.path)):
+            raise ProjectStoreError(
+                "save_as إلى نفس الملف (alias) مرفوض")
+        self._validate(project)
+        parent = self._check_destination(destination, overwrite)
+        tmp = os.path.join(
+            parent or ".",
+            ".%s.tmp-%s" % (os.path.basename(destination),
+                            uuid.uuid4().hex[:12]))
+        try:
+            store = type(self)(tmp)
+            try:
+                fresh = copy.deepcopy(project)
+                fresh.project_id = ""
+                fresh.revision = 0
+                store.save(fresh)
+                if include_jobs:
+                    # IDs جديدة، running تصبح interrupted، ولا attempts.
+                    rows = self._db.execute(
+                        "SELECT seq, kind, input_path,"
+                        " input_fingerprint, settings, state, checkpoint,"
+                        " outputs, error, created_at, updated_at,"
+                        " finished_at FROM jobs ORDER BY seq").fetchall()
+                    copied = []
+                    for (seq, kind, input_path, fingerprint, settings,
+                         state, checkpoint, outputs, error, created_at,
+                         updated_at, finished_at) in rows:
+                        if state == "running":
+                            state = "interrupted"
+                            finished_at = None
+                        if state != "completed":
+                            outputs = "[]"
+                        copied.append((
+                            uuid.uuid4().hex, seq, kind, input_path,
+                            fingerprint, settings, state, checkpoint,
+                            outputs, error, created_at, updated_at,
+                            finished_at))
+                    with store._db:
+                        store._db.executemany(
+                            "INSERT INTO jobs(job_id, seq, kind,"
+                            " input_path, input_fingerprint, settings,"
+                            " state, attempt_id, attempt_count,"
+                            " checkpoint, outputs, error, created_at,"
+                            " updated_at, started_at, finished_at)"
+                            " VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?,"
+                            " ?, ?, NULL, ?)", copied)
+            finally:
+                store.close()
+            self._publish_temp(tmp, destination, parent)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        opened = type(self)(destination)
+        try:
+            self._verify_file(destination)
+            if (not opened.project_id
+                    or opened.project_id == self.project_id
+                    or opened.revision != 1
+                    or opened.schema_version != SCHEMA_VERSION):
+                raise ProjectStoreError(
+                    "تحقق وجهة save_as فشل: هوية/schema/revision")
+        except Exception:
+            opened.close()
+            raise
+        return opened
+
     def close(self):
         self._db.close()
 
@@ -239,6 +430,10 @@ class ProjectStore:
             return int(row[0]) if row else 0
         except (TypeError, ValueError):
             return 0
+
+    @property
+    def schema_version(self):
+        return self._db.execute("PRAGMA user_version").fetchone()[0]
 
     def _bump_revision(self):
         """داخل transaction الحفظ نفسها: مراجعة جديدة أو لا شيء."""
@@ -306,8 +501,10 @@ class ProjectStore:
                 "INSERT INTO ui_state VALUES (?, ?)",
                 [(k, json.dumps(v, ensure_ascii=False))
                  for k, v in sorted(project.ui_state.items())])
-            project.revision = self._bump_revision()
-            project.project_id = meta["project_id"]
+            new_revision = self._bump_revision()
+        # لا تعديل على project المتصل قبل نجاح commit.
+        project.revision = new_revision
+        project.project_id = meta["project_id"]
 
     def save_dirty_segments(self, segments):
         """حفظ تزايدي للسطور المتغيرة فقط، داخل transaction واحدة."""
