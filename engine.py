@@ -19,6 +19,7 @@ import subtitles as _subtitles
 import qc as _qc
 import tm as _tm
 import translate as _translate
+import project as _project
 
 APP_VERSION = _vc.APP_VERSION
 Cancelled = _vc.Cancelled
@@ -1112,3 +1113,60 @@ def font_for_srt(path):
         return _subtitles.font_for(_subtitles.family_from_text(text))
     except Exception:
         return "Arial"
+
+# ---------- المشروع (project.py) ----------
+# الواجهة ما بتعرفش project.py: بتنادي من هنا. كل دالة بترجع (قيمة, سبب):
+# سبب فاضي معناه نجاح، وسبب مكتوب معناه جملة تتعرض للمستخدم زي ما هي.
+# كده أي خطأ في ملف المشروع بيوصل للواجهة كنص، مش استثناء بيوقع النافذة.
+PROJECT_EXTENSION = _project.EXTENSION
+
+
+def project_new(settings=None, output_dir=""):
+    return _project.new(settings, output_dir)
+
+
+def project_add_file(data, video="", srt="", lines=None):
+    return _project.add_file(data, video, srt=srt, lines=lines)
+
+
+def project_summary(data):
+    return _project.summary(data)
+
+
+def project_is_project_file(path):
+    return _project.is_project_file(path)
+
+
+def project_open(path):
+    try:
+        return _project.load(path), ""
+    except _project.ProjectError as error:
+        return None, str(error)
+    except OSError as error:
+        return None, "could not open the project: %s" % error
+
+
+def project_save(data, path):
+    try:
+        return _project.save(data, path), ""
+    except (_project.ProjectError, OSError) as error:
+        return "", str(error)
+
+
+def project_autosave_path(path):
+    return _project.autosave_path(path)
+
+
+def project_save_autosave(data, path):
+    try:
+        return _project.save_autosave(data, path), ""
+    except (_project.ProjectError, OSError) as error:
+        return "", str(error)
+
+
+def project_discard_autosave(path):
+    return _project.discard_autosave(path)
+
+
+def project_newer_autosave(path):
+    return _project.newer_autosave(path)
