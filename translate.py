@@ -224,7 +224,7 @@ def _keep_format(original, translated):
 
 
 def translate_rows(models_dir, src, dst, rows, engine=None,
-                   progress=None, cancel=None, log=None):
+                   progress=None, cancel=None, log=None, instruction=""):
     """بيترجم صفوف الترجمة (start, end, text) وبيرجع صفوف جديدة.
 
     العقد اللي كل محرك بيمشي عليه (ومتحقق منه في tests/test_engines.py):
@@ -241,8 +241,13 @@ def translate_rows(models_dir, src, dst, rows, engine=None,
         raise EngineError("translation engine %r is not available in this build" % engine)
     if engine == "google" and not unofficial_allowed():
         raise EngineError("translation engine %r is not available in this build" % engine)
+    # التعليمة (لهجة مثلًا) بتوصل بس للمحركات اللي بتاخد سياق؛ المحرك اللي
+    # بيترجم كلمة بكلمة مش هينفع يطلب منه لهجة، فبنقول ده في الخطة بدل ما
+    # نبعتله حاجة وهو بيتجاهلها.
+    hint = str(instruction or "") if capabilities(engine).get("context") else ""
     context = {"models_dir": models_dir, "src": src, "dst": dst,
-               "progress": progress, "cancel": cancel, "log": log}
+               "progress": progress, "cancel": cancel, "log": log,
+               "instruction": hint}
     call = ENGINE_CALLS[engine]
     translated = _guarded(engine, lambda chunk: call(chunk, context), texts,
                           batch=capabilities(engine)["batch"], log=log)
@@ -259,6 +264,18 @@ def translate_rows(models_dir, src, dst, rows, engine=None,
             value = _keep_format(row[2], value)
         result.append([row[0], row[1], value])
     return result
+
+
+def _chain_for(instruction=""):
+    """السلسلة التلقائية. لو فيه تعليمة (لهجة)، المحركات اللي بتاخد سياق الأول.
+
+    الترتيب الأصلي (AUTO_ORDER) بيفضل زي ما هو: إحنا بس بنقدّم اللي يقدر
+    ينفّذ التعليمة، وما بنشيلش حد من السلسلة.
+    """
+    if not str(instruction or "").strip():
+        return AUTO_ORDER
+    return tuple(sorted(AUTO_ORDER,
+                        key=lambda name: 0 if capabilities(name).get("context") else 1))
 
 
 # ---------- سلسلة البدائل ----------
@@ -428,7 +445,8 @@ def engine_ready(engine, models_dir, src, dst):
 
 
 def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
-                                 progress=None, cancel=None, log=None):
+                                 progress=None, cancel=None, log=None,
+                                 instruction=""):
     """زي translate_rows، بس «auto» بيجرّب المحركات بالترتيب.
 
     بيرجّع (الصفوف, اسم المحرك اللي نجح, [(محرك, سبب الفشل), ...]).
@@ -437,11 +455,12 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
     engine = str(engine or "auto").lower()
     if engine not in ("auto", ""):
         result = translate_rows(models_dir, src, dst, rows, engine=engine,
-                                progress=progress, cancel=cancel, log=log)
+                                progress=progress, cancel=cancel, log=log,
+                                instruction=instruction)
         return result, engine, []
 
     failures = []
-    for candidate in AUTO_ORDER:
+    for candidate in _chain_for(instruction):
         if candidate not in ENGINES:
             continue
         if cancel is not None and cancel.is_set():
@@ -451,7 +470,8 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
             continue
         try:
             result = translate_rows(models_dir, src, dst, rows, engine=candidate,
-                                    progress=progress, cancel=cancel, log=log)
+                                    progress=progress, cancel=cancel, log=log,
+                                    instruction=instruction)
         except Exception as error:
             if cancel is not None and cancel.is_set():
                 raise
@@ -1202,7 +1222,7 @@ def download_model(models_dir, name, progress=None, cancel=None):
 
 
 def _local_model_translate(name, texts, src, dst, progress=None, cancel=None,
-                           log=None, models_dir=""):
+                           log=None, models_dir="", instruction=""):
     """ترجمة سطر سطر على سيرفر llama.cpp محلي (واجهة OpenAI-compatible).
 
     سطر سطر مقصود: كل سطر بيترجم لوحده فمفيش سطر يضيع أو يتزحلق، وسيرفر
@@ -1222,6 +1242,9 @@ def _local_model_translate(name, texts, src, dst, progress=None, cancel=None,
         if cancel is not None and cancel.is_set():
             raise EngineError("cancelled")
         prompt = pin["prompt"] % (target, text)
+        if instruction:
+            # سطر واحد زيادة في الـprompt: تعليمة اللهجة أو النبرة
+            prompt = prompt + " " + instruction
         payload = {"messages": [{"role": "user", "content": prompt}],
                    "temperature": 0, "stream": False,
                    "max_tokens": max(64, 4 * len(str(text)) + 32)}
@@ -1387,13 +1410,15 @@ def _call_libretranslate(texts, ctx):
 def _call_hymt(texts, ctx):
     return _local_model_translate("hymt", texts, ctx["src"], ctx["dst"],
                                   progress=ctx["progress"], cancel=ctx["cancel"],
-                                  log=ctx["log"], models_dir=ctx["models_dir"])
+                                  log=ctx["log"], models_dir=ctx["models_dir"],
+                                  instruction=ctx.get("instruction", ""))
 
 
 def _call_index(texts, ctx):
     return _local_model_translate("index", texts, ctx["src"], ctx["dst"],
                                   progress=ctx["progress"], cancel=ctx["cancel"],
-                                  log=ctx["log"], models_dir=ctx["models_dir"])
+                                  log=ctx["log"], models_dir=ctx["models_dir"],
+                                  instruction=ctx.get("instruction", ""))
 
 
 ENGINE_CALLS = {"argos": _call_argos, "mymemory": _call_mymemory,

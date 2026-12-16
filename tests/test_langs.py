@@ -115,6 +115,26 @@ class ContentShape(unittest.TestCase):
                 self.assertEqual(limits["max_lines"], subtitles.LIMITS[family]["max_lines"])
 
 
+class ReflowFollowsTheContent(unittest.TestCase):
+    LONG = "نص عربي طويل شوية عشان نبين الفرق بين نوعين محتوى في نفس اللغة"
+
+    def test_the_reflow_uses_the_limits_from_the_plan(self):
+        rows = [[0, 3000, self.LONG]]
+        plan = langs.plan("en", "ar", "narration")
+        expected = subtitles.reflow(subtitles.fix_timings(rows), "arabic",
+                                    max_chars=plan["limits"]["max_chars"])
+        self.assertEqual(langs.reflow(rows, plan), expected)
+
+    def test_every_content_type_stays_within_its_own_line_limit(self):
+        rows = [[0, 3000, self.LONG]]
+        for content in ("subtitle", "narration", "lecture"):
+            plan = langs.plan("en", "ar", content)
+            limit = plan["limits"]["max_chars"]
+            for row in langs.reflow(rows, plan):
+                for line in row[2].split("\n"):
+                    self.assertLessEqual(len(line), limit, content)
+
+
 class DialectHonesty(unittest.TestCase):
     def test_an_engine_without_context_says_it_cannot_do_the_dialect(self):
         plan = langs.plan("en", "ar", "subtitle", "arz", engine="argos")

@@ -161,6 +161,37 @@ def plan(source, target, content=DEFAULT_CONTENT, dialect="", engine=""):
     }
 
 
+def reflow(rows, plan, fix_timings=True):
+    """بيعيد ترتيب السطور بحدود نوع المحتوى اللي في الخطة.
+
+    نفس subtitles.reflow، بس الحد الأقصى للسطر جاي من الخطة (عائلة + نوع
+    محتوى)، عشان نوع المحتوى يبقى له أثر حقيقي مش مجرد اختيار في الواجهة.
+    """
+    plan = dict(plan or {})
+    family = plan.get("family") or "latin"
+    max_chars = (plan.get("limits") or {}).get("max_chars")
+    source = _subtitles.fix_timings(rows) if fix_timings else rows
+    return _subtitles.reflow(source, family, max_chars=max_chars)
+
+
+def dialect_instruction(plan):
+    """تعليمة جاهزة للمحركات اللي بتاخد سياق، أو "" لو اللهجة هي الافتراضية.
+
+    التعليمة دي بتتضاف للـprompt في المحركات المحلية (hymt/index). المحركات
+    اللي مش بتاخد سياق مش بتشوفها أصلاً، وده اللي الخطة بتقوله في note.
+    """
+    plan = dict(plan or {})
+    target = plan.get("target") or ""
+    dialect = str(plan.get("dialect") or NEUTRAL)
+    if dialect == default_dialect(target):
+        return ""
+    label = plan.get("dialect_label") or dialect
+    text = "Write the translation in %s." % label
+    if base_language(target) == "ar" and dialect != "msa":
+        text += " Do not use Modern Standard Arabic."
+    return text
+
+
 def normalize_settings(settings):
     """مفاتيح الطبقة الجديدة: موجودة، وصحيحة، والإعدادات القديمة تفضل شغالة."""
     data = dict(settings or {})

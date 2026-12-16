@@ -17,7 +17,8 @@ def run(order=None, engine="auto", fail=(), ready=None, cancel=None, log=None):
     real_rows, real_ready = translate.translate_rows, translate.engine_ready
     translate.engine_ready = ready or (lambda name, *_a: True)
 
-    def fake_rows(models_dir, src, dst, rows, engine="google", progress=None, cancel=None, log=None):
+    def fake_rows(models_dir, src, dst, rows, engine="google", progress=None, cancel=None,
+                  log=None, instruction=""):
         calls.append(engine)
         if engine in fail:
             raise RuntimeError("boom-" + engine)
@@ -109,7 +110,8 @@ def test_refusal_text_is_not_success():
     real_ready = translate.engine_ready
     translate.engine_ready = lambda name, *_a: True
 
-    def fake(models_dir, src, dst, rows, engine="google", progress=None, cancel=None, log=None):
+    def fake(models_dir, src, dst, rows, engine="google", progress=None, cancel=None,
+                 log=None, instruction=""):
         if engine == CHAIN[0]:
             return [[r[0], r[1], "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS"] for r in rows]
         return [[r[0], r[1], "translated-" + r[2]] for r in rows]
