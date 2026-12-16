@@ -359,6 +359,19 @@ def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
         return False, "most lines came back empty"
     if same / total >= min_same_ratio:
         return False, "most lines came back unchanged"
+    # قرار مالك: أي سطر مطابق للمصدر أو أقصر من نصفه يمنع اعتماد
+    # نتيجة المحرك كله ويسقط لمحرك تالٍ، لا يمر للمشاهد كترجمة سليمة.
+    if translation_qa is not None and src and dst and src != dst:
+        try:
+            report = translation_qa.check_rows(
+                rows, [[row[0], row[1], text] for row, text in zip(rows, translated)],
+                src=src, dst=dst)
+            blocked = translation_qa.viewer_blocked_lines(report)
+        except Exception:
+            blocked = []
+        if blocked:
+            return False, ("lines %s unchanged or shorter than half the "
+                           "source" % ",".join(str(i + 1) for i in blocked[:5]))
     return True, ""
 
 

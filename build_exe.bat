@@ -23,10 +23,12 @@ set "VPY=.venv-build\Scripts\python.exe"
 if not exist "build\tools\ffmpeg.exe" (
     echo Downloading ffmpeg ^(gyan.dev release essentials^)...
     if not exist build mkdir build
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile 'build\ffmpeg.zip'; Expand-Archive 'build\ffmpeg.zip' -DestinationPath 'build\ffmpeg-unzipped' -Force; New-Item -ItemType Directory -Force 'build\tools' | Out-Null; Get-ChildItem 'build\ffmpeg-unzipped' -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination 'build\tools' -Force"
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; $m=Get-Content 'ffmpeg.json' -Raw | ConvertFrom-Json; Invoke-WebRequest $m.url -OutFile 'build\ffmpeg.zip'; $h=(Get-FileHash 'build\ffmpeg.zip' -Algorithm SHA256).Hash.ToLower(); if ($h -ne $m.sha256) { Write-Error \"ffmpeg sha256 $h != pinned $($m.sha256)\"; exit 1 }; Expand-Archive 'build\ffmpeg.zip' -DestinationPath 'build\ffmpeg-unzipped' -Force; New-Item -ItemType Directory -Force 'build\tools' | Out-Null; Get-ChildItem 'build\ffmpeg-unzipped' -Recurse -Include ffmpeg.exe,ffprobe.exe,LICENSE,README.txt | Copy-Item -Destination 'build\tools' -Force"
 )
 if not exist "build\tools\ffmpeg.exe" ( echo ERROR: put ffmpeg.exe and ffprobe.exe in build\tools and run again. & exit /b 1 )
 if not exist "build\tools\ffprobe.exe" ( echo ERROR: put ffprobe.exe in build\tools and run again. & exit /b 1 )
+if not exist "build\tools\LICENSE" ( echo ERROR: ffmpeg LICENSE missing in build\tools - delete build\tools and rerun to fetch the pinned build. & exit /b 1 )
+if not exist "build\tools\README.txt" ( echo ERROR: ffmpeg README.txt missing in build\tools - delete build\tools and rerun. & exit /b 1 )
 
 echo Running the unit tests...
 "%VPY%" -m unittest discover -s tests || ( echo ERROR: tests failed, not building. & exit /b 1 )

@@ -1,0 +1,17 @@
+{
+  "name": "FFmpeg (gyan.dev release essentials, win64 static)",
+  "version": "9.1",
+  "build": "9.1-essentials_build-www.gyan.dev",
+  "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+  "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+  "license": "GPL-3.0",
+  "source": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+  "build_source": "https://github.com/GyanD/codexffmpeg",
+  "ship_files": [
+    "ffmpeg.exe",
+    "ffprobe.exe",
+    "LICENSE",
+    "README.txt"
+  ],
+  "note": "URL is moving; build MUST fail if sha256 or version differs from this manifest. Update manifest, THIRD_PARTY_LICENSES.md and source offer together when bumping."
+}

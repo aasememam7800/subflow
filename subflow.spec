@@ -10,7 +10,7 @@ HERE = os.path.abspath(SPECPATH)
 TOOLS = os.path.join(HERE, "build", "tools")
 
 # ffmpeg / ffprobe must ship inside the app (video_clean.tool_path looks in tools/).
-for needed in ("ffmpeg.exe", "ffprobe.exe"):
+for needed in ("ffmpeg.exe", "ffprobe.exe", "LICENSE", "README.txt"):
     if not os.path.exists(os.path.join(TOOLS, needed)):
         raise SystemExit("MISSING build\\tools\\%s - run build_exe.bat (or copy it there)." % needed)
 
@@ -22,6 +22,13 @@ datas = [
     (os.path.join(HERE, "README.txt"), "."),
     (os.path.join(TOOLS, "ffmpeg.exe"), "tools"),
     (os.path.join(TOOLS, "ffprobe.exe"), "tools"),
+    (os.path.join(TOOLS, "LICENSE"), "tools"),
+    (os.path.join(TOOLS, "README.txt"), "tools"),
+    (os.path.join(HERE, "ffmpeg.json"), "."),
+    (os.path.join(HERE, "licenses", "README.md"), "licenses"),
+    (os.path.join(HERE, "licenses", "GPL-3.0.txt"), "licenses"),
+    (os.path.join(HERE, "licenses", "LGPL-3.0.txt"), "licenses"),
+    (os.path.join(HERE, "licenses", "Apache-2.0.txt"), "licenses"),
 ]
 binaries = []
 hiddenimports = ["ui", "i18n", "exports", "subtitles", "translate", "firstrun",
