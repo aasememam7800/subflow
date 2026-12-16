@@ -212,10 +212,15 @@ class Registry(unittest.TestCase):
         finally:
             translate.set_unofficial_allowed(original)
 
-    def test_auto_order_starts_with_the_default(self):
-        # الترتيب التلقائي: الافتراضي الأول، وبعده باقي اللي عدّى العتبة، ومفيش
-        # محرك ساقط ولا مدفوع جواه.
-        self.assertEqual(translate.AUTO_ORDER[0], translate.DEFAULT_ENGINE)
+    def test_auto_order_uses_measured_rank_and_keeps_default_as_fallback(self):
+        # الترتيب المقيس هو الأول، والافتراضي المحفوظ (Argos) يظل آخر ضمان مجاني.
+        ranks = [translate.ENGINE_SPECS[name].get("rank") or 99
+                 for name in translate.AUTO_ORDER]
+        self.assertEqual(ranks, sorted(ranks))
+        self.assertEqual(translate.AUTO_ORDER[-1], translate.DEFAULT_ENGINE)
+        self.assertEqual(translate.DEFAULT_ENGINE, "argos")
+        self.assertTrue(all(not translate.is_paid(name)
+                            for name in translate.AUTO_ORDER))
         self.assertEqual(set(translate.AUTO_ORDER), set(translate.READY_ENGINES))
 
 

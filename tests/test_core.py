@@ -187,9 +187,15 @@ class GoogleEngineOption(unittest.TestCase):
     def test_google_is_off_by_default(self):
         import translate
         self.assertNotIn("google", translate.ENGINES)
-        # الافتراضي المجاني هو أول محرك بتجربه السلسلة: أرجوس. hymt ما يبقاش
-        # الافتراضي غير لو القياس قال إنه أحسن، مش بالراحة ولا بترتيب الكود.
+        # أول محرك بتجربه السلسلة هو الأعلى جودةً في القياس (Hy-MT3)، مش
+        # الافتراضي المحفوظ: ده أرجوس لأنه بيشتغل من غير تنزيل، وهو آخر
+        # السلسلة كضمان. الاتنين مجانيين، ومفيش محرك مدفوع في أي مكان فيها.
+        self.assertEqual(translate.AUTO_ORDER[0], "hymt")
         self.assertEqual(translate.DEFAULT_ENGINE, "argos")
+        self.assertEqual(list(translate.AUTO_ORDER)[-1], "argos")
+        self.assertNotIn(translate.DEFAULT_ENGINE, translate.PAID_ENGINES)
+        for name in translate.AUTO_ORDER:
+            self.assertNotIn(name, translate.PAID_ENGINES)
         self.assertIn("google", translate.ENGINE_LABEL)
         self.assertFalse(translate.engine_ready("google", "models", "en", "ar"))
 

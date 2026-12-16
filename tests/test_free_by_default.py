@@ -21,14 +21,12 @@ class FreeIsTheDefault(unittest.TestCase):
         self.assertIn(translate.DEFAULT_ENGINE, translate.FREE_ENGINES)
         self.assertFalse(translate.is_paid(translate.DEFAULT_ENGINE))
 
-    def test_the_translation_entry_point_defaults_to_the_free_default(self):
-        """A missing engine runs the real chain, starting with free Argos."""
+    def test_the_translation_entry_point_tries_the_best_free_engine_first(self):
+        """A missing engine runs the real chain: the best free local one that is there."""
         import inspect
         default = inspect.signature(translate.translate_rows).parameters["engine"].default
         self.assertIsNone(default)
-        self.assertEqual(translate.DEFAULT_ENGINE, "argos")
-        ready_attempts = []
-        calls = []
+        ready_attempts, calls = [], []
         original = dict(translate.ENGINE_CALLS)
         original_ready = translate.engine_ready
         try:
@@ -36,8 +34,6 @@ class FreeIsTheDefault(unittest.TestCase):
             for name in list(translate.ENGINE_CALLS):
                 def fake(chunk, context, _name=name):
                     calls.append(_name)
-                    if _name == "argos":
-                        return ["MYMEMORY WARNING: quota reached" for _row in chunk]
                     return ["مرحبا" for _row in chunk]
                 translate.ENGINE_CALLS[name] = fake
             translate.translate_rows("", "en", "ar", [[0, 1000, "hello"]])
@@ -45,9 +41,30 @@ class FreeIsTheDefault(unittest.TestCase):
             translate.ENGINE_CALLS.clear()
             translate.ENGINE_CALLS.update(original)
             translate.engine_ready = original_ready
-        self.assertEqual(ready_attempts, ["argos", "hymt"])
-        self.assertEqual(calls, ["argos", "hymt"])
-        self.assertNotIn(translate.PAID_ENGINES[0], calls)
+        self.assertEqual(ready_attempts, ["hymt"])
+        self.assertEqual(calls, ["hymt"])
+        self.assertTrue(set(calls).isdisjoint(translate.PAID_ENGINES))
+
+    def test_without_the_local_model_the_chain_falls_to_the_offline_default(self):
+        """No model on the machine: the chain skips it and uses Argos, never a paid engine."""
+        ready_attempts, calls = [], []
+        original = dict(translate.ENGINE_CALLS)
+        original_ready = translate.engine_ready
+        try:
+            translate.engine_ready = lambda name, *_args: (
+                ready_attempts.append(name) or name not in translate.LOCAL_MODEL_ENGINES)
+            for name in list(translate.ENGINE_CALLS):
+                def fake(chunk, context, _name=name):
+                    calls.append(_name)
+                    return ["مرحبا" for _row in chunk]
+                translate.ENGINE_CALLS[name] = fake
+            translate.translate_rows("", "en", "ar", [[0, 1000, "hello"]])
+        finally:
+            translate.ENGINE_CALLS.clear()
+            translate.ENGINE_CALLS.update(original)
+            translate.engine_ready = original_ready
+        self.assertEqual(ready_attempts, ["hymt", "index", "argos"])
+        self.assertEqual(calls, ["argos"])
         self.assertTrue(set(calls).isdisjoint(translate.PAID_ENGINES))
 
     def test_the_automatic_chain_has_no_paid_engine(self):
@@ -127,8 +144,13 @@ class QualityBar(unittest.TestCase):
         self.assertFalse(spec.get("needs_key"))
         self.assertTrue(spec.get("bar_passed"))
 
-    def test_the_default_is_first_in_the_automatic_chain(self):
-        self.assertEqual(translate.AUTO_ORDER[0], translate.DEFAULT_ENGINE)
+    def test_the_automatic_chain_runs_in_measured_quality_order(self):
+        """السلسلة بترتيب rank المقيس، والافتراضي المحفوظ جزء منها كضمان أخير."""
+        ranks = [translate.ENGINE_SPECS[name].get("rank") or 99
+                 for name in translate.AUTO_ORDER]
+        self.assertEqual(ranks, sorted(ranks))
+        self.assertIn(translate.DEFAULT_ENGINE, translate.AUTO_ORDER)
+        self.assertNotIn(translate.AUTO_ORDER[0], translate.PAID_ENGINES)
 
 
 class RuleCatchesRegressions(unittest.TestCase):

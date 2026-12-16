@@ -48,9 +48,12 @@ def run(order=None, engine="auto", fail=(), ready=None, cancel=None, log=None,
 CHAIN = list(translate.AUTO_ORDER)
 
 
-def test_the_chain_starts_with_the_default_engine():
+def test_the_chain_uses_measured_rank_and_keeps_the_offline_default_last():
     assert CHAIN, "the automatic chain is empty"
-    assert CHAIN[0] == translate.DEFAULT_ENGINE, CHAIN
+    ranks = [translate.ENGINE_SPECS[name].get("rank") or 99 for name in CHAIN]
+    assert ranks == sorted(ranks), CHAIN
+    assert CHAIN[-1] == translate.DEFAULT_ENGINE, CHAIN
+    assert all(not translate.is_paid(name) for name in CHAIN), CHAIN
 
 
 def test_auto_uses_first_working_engine():
