@@ -335,3 +335,120 @@ def write_report(path, report):
         for row in report or []:
             writer.writerow([row.get(field, "") for field in FIELDS])
     return path
+
+
+# ---------- ثقة التفريغ (إشارات faster-whisper الحقيقية) ----------
+# لا نسبة مئوية مخترعة: avg_logprob رقم لوغاريتمي، و«يحتاج مراجعة» حكم
+# بعتبات Whisper الافتراضية المعروفة، تُعايَر لاحقًا على مجموعة القياس الذهبية.
+
+CONFIDENCE_THRESHOLDS = {
+    "avg_logprob": -1.0,        # أقل من كده = ثقة ضعيفة
+    "no_speech_prob": 0.6,      # أعلى من كده = غالبًا صمت/هلوسة
+    "compression_ratio": 2.4,   # أعلى من كده = تكرار/حلقة
+}
+
+
+def _finite_float(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def confidence_signal(segment):
+    """يستخرج إشارات الثقة من segment بتاع faster-whisper (أو dict).
+
+    أي إشارة ناقصة أو غير رقمية بترجع None، مش صفر مخترع.
+    """
+    def get(name):
+        if isinstance(segment, dict):
+            return segment.get(name)
+        return getattr(segment, name, None)
+    return {
+        "avg_logprob": _finite_float(get("avg_logprob")),
+        "no_speech_prob": _finite_float(get("no_speech_prob")),
+        "compression_ratio": _finite_float(get("compression_ratio")),
+    }
+
+
+def needs_review(signal, thresholds=None):
+    """True لو أي إشارة موجودة عدّت عتبتها. الغائب لا يُعلَّم."""
+    limits = dict(CONFIDENCE_THRESHOLDS)
+    limits.update(thresholds or {})
+    signal = signal or {}
+    avg = _finite_float(signal.get("avg_logprob"))
+    if avg is not None and avg < limits["avg_logprob"]:
+        return True
+    no_speech = _finite_float(signal.get("no_speech_prob"))
+    if no_speech is not None and no_speech > limits["no_speech_prob"]:
+        return True
+    compression = _finite_float(signal.get("compression_ratio"))
+    if compression is not None and compression > limits["compression_ratio"]:
+        return True
+    return False
+
+
+def align_signals(rows, kept_rows, signals):
+    """يحاذي الإشارات بعد حذف سطور (drop_repetitions) بمطابقة تسلسلية.
+
+    kept_rows نسخ مرتبة من جزء من rows، فالمطابقة بالترتيب آمنة حتى مع
+    سطور متطابقة متكررة. أي سطر محفوظ بلا مقابل ياخد إشارة فارغة.
+    """
+    signals = list(signals or [])
+    out = []
+    cursor = 0
+    rows = list(rows or [])
+    for kept in kept_rows or []:
+        found = None
+        while cursor < len(rows):
+            row = rows[cursor]
+            cursor += 1
+            if (float(row[0]) == float(kept[0]) and float(row[1]) == float(kept[1])
+                    and str(row[2]) == str(kept[2])):
+                found = cursor - 1
+                break
+        out.append(signals[found] if found is not None and found < len(signals)
+                   else confidence_signal(None))
+    return out
+
+
+def confidence_report(rows, signals):
+    """تقرير جانبي: كل سطر بإشاراته وحكم المراجعة، وملخص بلا نسب مخترعة."""
+    entries = []
+    flagged = 0
+    for index, row in enumerate(rows or []):
+        signal = signals[index] if signals and index < len(signals) else confidence_signal(None)
+        review = needs_review(signal)
+        flagged += 1 if review else 0
+        entries.append({
+            "index": index,
+            "start": round(float(row[0]), 3),
+            "end": round(float(row[1]), 3),
+            "avg_logprob": signal.get("avg_logprob"),
+            "no_speech_prob": signal.get("no_speech_prob"),
+            "compression_ratio": signal.get("compression_ratio"),
+            "needs_review": review,
+        })
+    total = len(entries)
+    return {
+        "version": 1,
+        "thresholds": dict(CONFIDENCE_THRESHOLDS),
+        "total": total,
+        "needs_review": flagged,
+        "needs_review_ratio": round(flagged / total, 4) if total else 0.0,
+        "segments": entries,
+    }
+
+
+def apply_confidence(project_segments, signals):
+    """يملأ Segment.confidence في ProjectStore بـ avg_logprob الحقيقي بالترتيب."""
+    applied = 0
+    for index, segment in enumerate(project_segments or []):
+        if not signals or index >= len(signals):
+            break
+        avg = _finite_float((signals[index] or {}).get("avg_logprob"))
+        if avg is not None:
+            segment.confidence = avg
+            applied += 1
+    return applied
