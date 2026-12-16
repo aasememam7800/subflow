@@ -30,7 +30,7 @@ class TheMemoryLivesBesideTheProject(unittest.TestCase):
 
     def test_a_sidecar_from_another_project_is_refused(self):
         memory, project = fresh("p1")
-        memory.put("Hello there.", "أهلاً")
+        memory.put("Hello there.", "أهلاً", approved_by="user-edit")
         memory.close()
         with self.assertRaises(pm.ProjectMemoryError):
             pm.ProjectMemory.beside(project, "p2")
@@ -40,7 +40,7 @@ class TheSameLineNeverGetsTwoTranslations(unittest.TestCase):
     def test_a_repeated_source_line_is_reused(self):
         memory, _project = fresh()
         try:
-            memory.put("Hello there.", "أهلاً")
+            memory.put("Hello there.", "أهلاً", approved_by="user-edit")
             hits, pending = memory.reuse(ROWS)
             self.assertEqual(hits, {0: "أهلاً"})
             self.assertEqual(pending, [1])
@@ -50,7 +50,7 @@ class TheSameLineNeverGetsTwoTranslations(unittest.TestCase):
     def test_punctuation_and_case_do_not_make_a_new_line(self):
         memory, _project = fresh()
         try:
-            memory.put("Hello, there!", "أهلاً")
+            memory.put("Hello, there!", "أهلاً", approved_by="user-edit")
             self.assertEqual(memory.get("hello there"), "أهلاً")
         finally:
             memory.close()
@@ -60,28 +60,39 @@ class AUserEditIsNeverOverwritten(unittest.TestCase):
     def test_an_engine_result_does_not_replace_an_edited_line(self):
         memory, _project = fresh()
         try:
-            memory.put("Hello there.", "أهلاً من المستخدم", edited=True)
-            self.assertFalse(memory.put("Hello there.", "أهلاً من المحرك"))
+            memory.put("Hello there.", "أهلاً من المستخدم", edited=True,
+                       approved_by="user-edit")
+            saved = memory.remember([[0.0, 1.0, "Hello there."]],
+                                    ["أهلاً من المحرك"], engine="hymt")
+            self.assertEqual(saved, 1)
             self.assertEqual(memory.get("Hello there."), "أهلاً من المستخدم")
             self.assertTrue(memory.is_edited("Hello there."))
+            self.assertEqual(memory.lookup_cache("Hello there.", engine="hymt"),
+                             "أهلاً من المحرك")
         finally:
             memory.close()
 
     def test_a_later_user_edit_does_replace_the_earlier_one(self):
         memory, _project = fresh()
         try:
-            memory.put("Hello there.", "أول تعديل", edited=True)
-            self.assertTrue(memory.put("Hello there.", "تاني تعديل", edited=True))
+            memory.put("Hello there.", "أول تعديل", edited=True,
+                       approved_by="user-edit")
+            self.assertTrue(memory.put("Hello there.", "تاني تعديل", edited=True,
+                                       approved_by="user-edit"))
             self.assertEqual(memory.get("Hello there."), "تاني تعديل")
         finally:
             memory.close()
 
-    def test_a_fresh_engine_line_is_still_written(self):
+    def test_a_fresh_engine_line_is_cached_without_becoming_an_entry(self):
         memory, _project = fresh()
         try:
-            memory.put("Hello there.", "أهلاً")
-            self.assertTrue(memory.put("Hello there.", "أهلاً تاني"))
-            self.assertEqual(memory.get("Hello there."), "أهلاً تاني")
+            saved = memory.remember([[0.0, 1.0, "Hello there."]], ["أهلاً"],
+                                    engine="hymt")
+            self.assertEqual(saved, 1)
+            self.assertIsNone(memory.get("Hello there."))
+            self.assertEqual(memory.lookup_cache("Hello there.", engine="hymt"),
+                             "أهلاً")
+            self.assertEqual(memory.stats()["entries"], 0)
         finally:
             memory.close()
 
@@ -89,6 +100,8 @@ class AUserEditIsNeverOverwritten(unittest.TestCase):
         memory, _project = fresh()
         try:
             memory.remember(ROWS, ["واحد", "اتنين"], engine="hymt", edited_indices=[1])
+            self.assertIsNone(memory.get("Hello there."))
+            self.assertEqual(memory.lookup_cache("Hello there.", engine="hymt"), "واحد")
             self.assertFalse(memory.is_edited("Hello there."))
             self.assertTrue(memory.is_edited("Goodbye."))
             self.assertFalse(memory.put("Goodbye.", "من المحرك"))
@@ -100,7 +113,7 @@ class TheExportCanSayWhereTheLinesCameFrom(unittest.TestCase):
     def test_the_counts_and_the_sentence(self):
         memory, _project = fresh()
         try:
-            memory.put("Hello there.", "أهلاً")
+            memory.put("Hello there.", "أهلاً", approved_by="user-edit")
             hits, pending = memory.reuse(ROWS)
             counts = pm.summary(ROWS, hits, glossary_lines=1)
             self.assertEqual(counts, {"total": 2, "from_memory": 1,
@@ -118,9 +131,10 @@ class TheExportCanSayWhereTheLinesCameFrom(unittest.TestCase):
     def test_stats_count_the_edited_entries(self):
         memory, _project = fresh()
         try:
-            memory.put("Hello there.", "أهلاً", edited=True)
-            memory.put("Goodbye.", "سلام")
-            self.assertEqual(memory.stats(), {"entries": 2, "edited": 1})
+            memory.put("Hello there.", "أهلاً", edited=True,
+                       approved_by="user-edit")
+            memory.put("Goodbye.", "سلام", approved_by="user-edit")
+            self.assertEqual(memory.stats(), {"entries": 2, "edited": 1, "cached": 0})
         finally:
             memory.close()
 
