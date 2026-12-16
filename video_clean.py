@@ -52,7 +52,8 @@ _APP_FILES = ("ui.py", "i18n.py", "exports.py", "subtitles.py",
               "musicpack.py", "lastrun.py", "diag.py",
               # الموديولات دي بتستوردها الواجهة أو المحرك، ولو مش موجودة النسخة
               # المركّبة بتفشل في أول سطر من غير رسالة
-              "qc.py", "report.py", "tm.py", "updates.py", "engine.py")
+              "qc.py", "report.py", "tm.py", "updates.py", "engine.py",
+              "translation_qa.py")
 _APP_DIR = _os.path.dirname(_os.path.abspath(__file__))
 # جوّه حزمة PyInstaller الموديولات جوّه الأرشيف مش ملفات جنب video_clean.py،
 # فالفحص ده بيتعمل بس لما البرنامج بيشتغل من الكود المصدري.
@@ -478,7 +479,9 @@ def load_settings():
                 # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
                 "reading_pass": False, "skip_silence": False, "model_by_language": False,
                 # فحص تحديث البرنامج عند البدء: مقفول افتراضيًا، ومش بينزّل حاجة لوحده
-                "auto_check_updates": False}
+                "auto_check_updates": False,
+                # ربط ملف المشروع بـTk: تجريبي ومعطّل افتراضيًا، وSRT هو الرجوع
+                "project_file_experimental": False}
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as handle:
             saved = json.load(handle)
@@ -1328,11 +1331,13 @@ def process_one(video, settings, job, on_status, on_progress):
     log("Detected language: %s (%d%%)" % (LAST_DETECTED, int(probability * 100)))
 
     rows = []
+    signals = []
     transcribe_started = time.time()
     for segment in segments:
         if job["cancel"].is_set():
             raise Cancelled()
         rows.append((segment.start, segment.end, segment.text))
+        signals.append(qc.confidence_signal(segment))
         if duration:
             share = min(segment.end / duration, 1.0)
             elapsed = max(0.001, time.time() - transcribe_started)
@@ -1343,7 +1348,9 @@ def process_one(video, settings, job, on_status, on_progress):
                    msg("Finished %d%% of the audio", int(share * 100)))
 
     if settings.get("skip_silence"):
-        rows, dropped = subtitles.drop_repetitions(rows)
+        kept_rows, dropped = subtitles.drop_repetitions(rows)
+        signals = qc.align_signals(rows, kept_rows, signals)
+        rows = kept_rows
         if dropped:
             log("Silence guard: dropped %d repeated or hallucinated line(s)" % dropped)
 
@@ -1360,6 +1367,18 @@ def process_one(video, settings, job, on_status, on_progress):
         handle.write(build_srt(rows))
     with open(txt_path, "w", encoding="utf-8") as handle:
         handle.write(build_txt(rows))
+    # إشارات الثقة الحقيقية جنب الترجمة، بلا نسبة مخترعة؛ فشلها لا يوقع الشغل
+    try:
+        report = qc.confidence_report(rows, signals)
+        confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
+        with open(confidence_path, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, ensure_ascii=False, indent=1)
+        if report["needs_review"]:
+            log("Confidence: %d of %d line(s) need review (see %s)"
+                % (report["needs_review"], report["total"],
+                   os.path.basename(confidence_path)))
+    except Exception:
+        log("Writing the confidence report failed:\n" + traceback.format_exc())
 
     clear_own_work()
     report(100)
@@ -1934,6 +1953,34 @@ class App:
                                   fg="#585254", font=("Segoe UI", 10), anchor="e",
                                   padx=10, pady=5, relief="flat")
         self.statusbar.pack(fill="x", side="bottom")
+        # نقطة دخول ملف المشروع التجريبي الوحيدة: بلا علم لا زر ولا
+        # استيراد ولا لمس ملفات، والسلوك الحالي حرفيًا كما هو.
+        self.project_adapter = None
+        self.project_status = None
+        _project_flag = os.environ.get("SUBFLOW_PROJECT_FILE")
+        _project_on = (_project_flag.strip().lower() in ("1", "true", "on", "yes")
+                       if _project_flag is not None
+                       else bool(self.settings.get("project_file_experimental")))
+        try:
+            if _project_on:
+                import tk_project_adapter as _project_adapter
+                self.project_adapter = _project_adapter.TkProjectAdapter(
+                    enabled=True, ask_recovery=self._ask_project_recovery,
+                    on_status=self._render_project_status)
+                ttk.Button(topbar, text="Open project (experimental)",
+                           command=self._open_project_experimental).pack(
+                               side="right", padx=(0, 14))
+                self.project_status = tk.Label(
+                    root, text=self.project_adapter.status().text(),
+                    bg="#fff7e6", fg="#585254", font=("Segoe UI", 10),
+                    anchor="e", padx=10, pady=3, relief="flat")
+                self.project_status.pack(fill="x", side="bottom")
+                root.after(1000, self._poll_project_status)
+        except Exception:
+            # فشل التجريبي لا يكسر الأساسي: نكمل بمسار SRT الحالي
+            log("Experimental project file unavailable:\n"
+                + traceback.format_exc())
+            self.project_adapter = None
         i18n.on_language_change(self.render_status)
         i18n.on_language_change(self.render_progress)
 
@@ -2384,7 +2431,71 @@ class App:
         except Exception:
             diag.swallowed()
 
+    # -- ملف المشروع التجريبي (لا يُستدعى أيٌّ منها والعلم معطّل) -------
+    def _render_project_status(self, state):
+        if self.project_status is not None:
+            self.project_status.configure(text=state.text())
+
+    def _poll_project_status(self):
+        if self.project_adapter is None:
+            return
+        try:
+            self.project_adapter.poll_status()
+        except Exception:
+            diag.swallowed()
+        self.root.after(1000, self._poll_project_status)
+
+    def _ask_project_recovery(self, offer):
+        """حوار صريح: زر لكل خيار معروض، والإلغاء لا يفتح ولا يغيّر."""
+        choice = [None]
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Project recovery")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        tk.Label(dialog, text=offer.message, wraplength=460,
+                 justify="left", padx=14, pady=10).pack(fill="x")
+        for option in offer.options:
+            def pick(option_id=option.id):
+                choice[0] = option_id
+                dialog.destroy()
+            ttk.Button(dialog, text=option.label, command=pick).pack(
+                fill="x", padx=14, pady=3)
+            if option.description:
+                tk.Label(dialog, text=option.description, wraplength=460,
+                         justify="left", padx=14).pack(fill="x")
+        ttk.Button(dialog, text="Cancel",
+                   command=dialog.destroy).pack(fill="x", padx=14, pady=8)
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        self.root.wait_window(dialog)
+        return choice[0]
+
+    def _open_project_experimental(self):
+        if self.project_adapter is None:
+            return
+        path = filedialog.askopenfilename(
+            title="Open SubFlow project (experimental)",
+            filetypes=[("SubFlow project", "*.subflow *.db *.sqlite"),
+                       ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            self.project_adapter.open_project(path)
+        except Exception as error:
+            log("Experimental project open failed:\n" + traceback.format_exc())
+            messagebox.showerror("SubFlow", str(error))
+
     def on_close(self):
+        if self.project_adapter is not None and self.project_adapter.is_open:
+            try:
+                self.project_adapter.close(flush=True)
+            except Exception as error:
+                # لا إغلاق صامت فوق حفظ فاشل؛ المستخدم يقرر
+                log("Experimental project close failed:\n"
+                    + traceback.format_exc())
+                if not messagebox.askyesno(
+                        "SubFlow",
+                        "Project save failed: %s\nClose anyway?" % error):
+                    return
         if self.busy or getattr(self.burn_tab, "busy", False):
             if not messagebox.askyesno(t("Work in progress"),
                                        t("Work is still running. Close the app and stop it?")):

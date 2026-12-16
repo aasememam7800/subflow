@@ -16,6 +16,11 @@ import re
 import time
 
 try:
+    import translation_qa
+except Exception:
+    translation_qa = None
+
+try:
     from i18n import t
 except Exception:      # بيشتغل من غير واجهة (اختبارات أو سكربتات)
     def t(text):
@@ -224,7 +229,8 @@ def _keep_format(original, translated):
 
 
 def translate_rows(models_dir, src, dst, rows, engine=None,
-                   progress=None, cancel=None, log=None, instruction=""):
+                   progress=None, cancel=None, log=None, instruction="",
+                   glossary=None, qa_out=None):
     """بيترجم صفوف الترجمة (start, end, text) وبيرجع صفوف جديدة.
 
     العقد اللي كل محرك بيمشي عليه (ومتحقق منه في tests/test_engines.py):
@@ -233,10 +239,14 @@ def translate_rows(models_dir, src, dst, rows, engine=None,
     - لو المحرك وقع، السلسلة بتكمّل على اللي بعده بدل ما الملف يتخرب.
     - السطر اللي رجع فاضي بيرجع بنصه الأصلي (تصرّف مقصود ومعلن).
     """
+    if str(engine or "").strip().lower() in ("", "auto"):
+        translated, _used_engine, _failures = translate_rows_with_fallback(
+            models_dir, src, dst, rows, engine="auto", progress=progress,
+            cancel=cancel, log=log, instruction=instruction,
+            glossary=glossary, qa_out=qa_out)
+        return translated
     texts = [str(row[2]) for row in rows]
-    # الافتراضي هو المحرك الافتراضي المجاني، مش جوجل غير الرسمي: أي نداء
-    # من غير اسم محرك لازم يمشي على DEFAULT_ENGINE زي الواجهة بالظبط.
-    engine = str(engine or DEFAULT_ENGINE).lower()
+    engine = str(engine).lower()
     if engine not in ENGINE_SPECS:
         raise EngineError("translation engine %r is not available in this build" % engine)
     if engine == "google" and not unofficial_allowed():
@@ -263,6 +273,20 @@ def translate_rows(models_dir, src, dst, rows, engine=None,
         else:
             value = _keep_format(row[2], value)
         result.append([row[0], row[1], value])
+    if translation_qa is not None:
+        try:
+            report = translation_qa.check_rows(rows, result, src=src, dst=dst,
+                                               glossary=glossary)
+            if qa_out is not None:
+                qa_out.update(report)
+            summary = report.get("summary", {})
+            if summary.get("needs_review") and log:
+                log("Translation QA: %d/%d lines need review (%d blocking, %d warnings)." % (
+                    summary.get("needs_review", 0), summary.get("total", 0),
+                    summary.get("errors", 0), summary.get("warnings", 0)))
+        except Exception:
+            if log:
+                log("Translation QA failed; result kept as-is.")
     return result
 
 
@@ -446,7 +470,7 @@ def engine_ready(engine, models_dir, src, dst):
 
 def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
                                  progress=None, cancel=None, log=None,
-                                 instruction=""):
+                                 instruction="", glossary=None, qa_out=None):
     """زي translate_rows، بس «auto» بيجرّب المحركات بالترتيب.
 
     بيرجّع (الصفوف, اسم المحرك اللي نجح, [(محرك, سبب الفشل), ...]).
@@ -456,7 +480,8 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
     if engine not in ("auto", ""):
         result = translate_rows(models_dir, src, dst, rows, engine=engine,
                                 progress=progress, cancel=cancel, log=log,
-                                instruction=instruction)
+                                instruction=instruction, glossary=glossary,
+                                qa_out=qa_out)
         return result, engine, []
 
     failures = []
@@ -471,7 +496,8 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
         try:
             result = translate_rows(models_dir, src, dst, rows, engine=candidate,
                                     progress=progress, cancel=cancel, log=log,
-                                    instruction=instruction)
+                                    instruction=instruction, glossary=glossary,
+                                    qa_out=qa_out)
         except Exception as error:
             if cancel is not None and cancel.is_set():
                 raise
@@ -504,7 +530,7 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
 UNOFFICIAL_ENV = "SUBFLOW_ALLOW_UNOFFICIAL"
 # الافتراضي: أعلى محرك مجاني أوفلاين بدون مفتاح عدّى العتبة (benchmark في
 # DECISIONS.md). تغييره سطر واحد هنا؛ الطبقة كلها بتقرأ من السجل.
-DEFAULT_ENGINE = "hymt"
+DEFAULT_ENGINE = "argos"
 
 # ---------- سجل المحركات ----------
 # مصدر واحد للحقيقة: كل محرك ليه سطر هنا، وكل حاجة تانية بتتبني منه — الأسماء

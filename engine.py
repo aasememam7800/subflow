@@ -508,7 +508,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         result, used, failures = _translate.translate_rows_with_fallback(
             _vc.MODELS_DIR, src, dst, rows_for_engine, engine="auto",
             progress=progress, cancel=cancel, log=_vc.log,
-            instruction=instruction)
+            instruction=instruction, glossary=glossary)
         _vc.log("Translation used %s%s" % (
             used, ("; skipped: " + ", ".join("%s (%s)" % pair for pair in failures)) if failures else ""))
         if on_engine:
@@ -519,7 +519,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     else:
         result = _translate.translate_rows(_vc.MODELS_DIR, src, dst, rows_for_engine, engine=engine,
                                            progress=progress, cancel=cancel, log=_vc.log,
-                                           instruction=instruction)
+                                           instruction=instruction, glossary=glossary)
         used = engine
 
     engine_result = result

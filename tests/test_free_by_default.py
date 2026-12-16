@@ -22,22 +22,33 @@ class FreeIsTheDefault(unittest.TestCase):
         self.assertFalse(translate.is_paid(translate.DEFAULT_ENGINE))
 
     def test_the_translation_entry_point_defaults_to_the_free_default(self):
-        """من غير اسم محرك، النداء بيروح على DEFAULT_ENGINE مش جوجل غير الرسمي."""
+        """A missing engine runs the real chain, starting with free Argos."""
         import inspect
         default = inspect.signature(translate.translate_rows).parameters["engine"].default
         self.assertIsNone(default)
+        self.assertEqual(translate.DEFAULT_ENGINE, "argos")
+        ready_attempts = []
         calls = []
         original = dict(translate.ENGINE_CALLS)
+        original_ready = translate.engine_ready
         try:
+            translate.engine_ready = lambda name, *_args: (ready_attempts.append(name) or True)
             for name in list(translate.ENGINE_CALLS):
-                translate.ENGINE_CALLS[name] = (
-                    lambda chunk, context, _name=name:
-                    (calls.append(_name), [row[2] for row in chunk])[1])
+                def fake(chunk, context, _name=name):
+                    calls.append(_name)
+                    if _name == "argos":
+                        return ["MYMEMORY WARNING: quota reached" for _row in chunk]
+                    return ["مرحبا" for _row in chunk]
+                translate.ENGINE_CALLS[name] = fake
             translate.translate_rows("", "en", "ar", [[0, 1000, "hello"]])
         finally:
             translate.ENGINE_CALLS.clear()
             translate.ENGINE_CALLS.update(original)
-        self.assertEqual(calls, [translate.DEFAULT_ENGINE])
+            translate.engine_ready = original_ready
+        self.assertEqual(ready_attempts, ["argos", "hymt"])
+        self.assertEqual(calls, ["argos", "hymt"])
+        self.assertNotIn(translate.PAID_ENGINES[0], calls)
+        self.assertTrue(set(calls).isdisjoint(translate.PAID_ENGINES))
 
     def test_the_automatic_chain_has_no_paid_engine(self):
         for name in translate.AUTO_ORDER:

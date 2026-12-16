@@ -34,8 +34,9 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py", 
             "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py",
             "lastrun.py", "lang.json", "run.bat", "setup.bat", "uninstall.bat",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
-            "engine.py", "diag.py", "report.py", "tm.py", "qc.py", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md",
-            "LICENSE", "THIRD-PARTY-NOTICES.md", "installer_qt.iss"]
+            "engine.py", "diag.py", "report.py", "tm.py", "qc.py",
+            "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md", "LICENSE", "THIRD-PARTY-NOTICES.md",
+            "installer_qt.iss", "translation_qa.py"]
 
 
 def read(name):
