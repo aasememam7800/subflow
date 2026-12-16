@@ -242,13 +242,32 @@ def local_model_ready(name):
 
 
 def download_local_model(name, progress=None, cancel=None):
-    """بينزّل موديل محلي ويتأكد من البصمة. بيرجع المسار."""
-    return _translate.download_model(_vc.MODELS_DIR, name, progress=progress, cancel=cancel)
+    """بينزّل موديل محلي ومشغّله، ويتأكد من بصمة الاتنين. بيرجع مسار الموديل.
+
+    خطوة واحدة من الواجهة: مفيش أي حاجة المستخدم يعملها بإيده بعدها.
+    """
+    path = _translate.download_model(_vc.MODELS_DIR, name, progress=progress, cancel=cancel)
+    try:
+        import localmodel
+        localmodel.install_runtime(_vc.APP_DATA, cancel=cancel)
+    except Exception:
+        log_exception("installing the local runtime failed")
+        raise
+    return path
 
 
-def local_server_ready():
-    """هل سيرفر llama.cpp المحلي شغال؟"""
-    return _translate.local_server_ready()
+def local_server_ready(name=""):
+    """هل سيرفر llama.cpp المحلي شغال للمحرك ده؟"""
+    return _translate.local_server_ready(name or None)
+
+
+def local_engine_stop():
+    """بيقفل سيرفرات المحرك المحلي (وقت الخروج أو بعد انهيار)."""
+    try:
+        import localmodel
+        localmodel.stop_all()
+    except Exception:
+        log_exception("stopping the local engine failed")
 
 
 def translate_engine_paid(name):
@@ -349,7 +368,10 @@ def configure_keys(settings):
                           "google_cloud": keys.get("google_cloud_key"),
                           "libretranslate_url": settings.get("libretranslate_url"),
                           "libretranslate_key": keys.get("libretranslate_key"),
-                          "llama_server": settings.get("llama_server_url")})
+                          "llama_server": settings.get("llama_server_url"),
+                          # المحرك المحلي: مجلد البيانات والموديلات والسيرفر
+                          "app_data": _vc.APP_DATA,
+                          "models_dir": _vc.MODELS_DIR})
 
 
 def translate_missing(src, dst):

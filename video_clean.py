@@ -6279,7 +6279,13 @@ def main():
 
     root.mainloop()
     log("Exiting")
-    # os._exit مش بينفّذ atexit، فلازم نفك القفل بإيدينا قبل ما نخرج
+    # os._exit مش بينفّذ atexit، فلازم نقفل السيرفر المحلي والقفل بإيدينا
+    try:
+        import localmodel
+        localmodel.stop_all()
+        log("Local engine servers stopped")
+    except Exception:
+        log("Stopping the local engine failed:\n" + traceback.format_exc())
     shutdown()
     os._exit(0)
 

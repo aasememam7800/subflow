@@ -488,6 +488,57 @@ def rule_free_by_default():
            % (tr.DEFAULT_ENGINE, len(tr.READY_ENGINES), len(tr.PAID_ENGINES)))
 
 
+def rule_local_engine_setup():
+    """المحرك المحلي بيتظبط لوحده: موديل ببصمة، مشغّل مثبّت، سيرفر بيتقفل."""
+    problems = []
+    module = os.path.join(HERE, "localmodel.py")
+    if not os.path.exists(module):
+        bad("17 local engine sets itself up", "localmodel.py is missing")
+        return
+    source = read("localmodel.py")
+    for needle in ("install_runtime", "ensure_server", "stop_all", "atexit.register",
+                   "_adopt_running_server", "_port_owner_pid", "AdoptedProcess"):
+        if needle not in source:
+            problems.append("localmodel.py has no %r" % needle)
+    adoption_tests = read("tests/test_localmodel.py")
+    for needle in ("test_adopted_server_is_stopped_by_stop_all",
+                   "test_healthy_port_is_adopted_when_pid_file_is_missing",
+                   "test_stale_pid_file_is_replaced_without_killing_healthy_server",
+                   "test_crash_left_child_is_stopped_on_the_next_exit_path",
+                   "test_windows_port_owner_pid_is_parsed"):
+        if needle not in adoption_tests:
+            problems.append("tests/test_localmodel.py has no %r" % needle)
+    if "localmodel" not in read("translate.py"):
+        problems.append("translate.py does not start the local runtime")
+    if "stop_all" not in read("video_clean.py"):
+        problems.append("the app does not stop the local server on exit")
+    try:
+        import localmodel
+        import translate as tr
+    except Exception as error:
+        bad("17 local engine sets itself up", "could not import: %s" % error)
+        return
+    if not str(tr.RUNTIME_PIN.get("sha256", "")):
+        problems.append("RUNTIME_PIN has no checksum")
+    if not str(tr.RUNTIME_PIN.get("url", "")).startswith("https://"):
+        problems.append("RUNTIME_PIN is not https")
+    if str(tr.RUNTIME_PIN.get("sha256", "")) not in read("THIRD-PARTY-NOTICES.md"):
+        problems.append("THIRD-PARTY-NOTICES.md does not list the pinned runtime")
+    for name in tr.LOCAL_MODEL_ENGINES:
+        if name in tr.PAID_ENGINES:
+            problems.append("the local setup path touches the paid engine %r" % name)
+        if name not in tr.FREE_ENGINES:
+            problems.append("the local engine %r is not marked free" % name)
+    if localmodel.SERVER_NAME.lower() not in ("llama-server.exe", "llama-server"):
+        problems.append("unexpected server binary name %r" % localmodel.SERVER_NAME)
+    if problems:
+        bad("17 local engine sets itself up", "; ".join(problems[:4]))
+    else:
+        ok("17 local engine sets itself up",
+           "%d local engines, runtime %s pinned" % (len(tr.LOCAL_MODEL_ENGINES),
+                                                     localmodel.BUILD_TAG))
+
+
 def rule_licences():
     """الرخصة والإشعارات: موجودة، وكل نص رخصة مذكور فيها موجود فعلًا في licenses/."""
     notices_path = os.path.join(HERE, "THIRD-PARTY-NOTICES.md")
@@ -539,6 +590,7 @@ def main():
     rule_model_pins()
     rule_updater()
     rule_free_by_default()
+    rule_local_engine_setup()
     rule_licences()
     if "--selftest" in sys.argv:
         rule_selftest()

@@ -1002,21 +1002,59 @@ LANG_NAMES_FOR_PROMPT = {
 }
 
 
-def local_server_url():
-    """عنوان سيرفر llama.cpp المحلي (بيتغيّر من الإعدادات لو احتاج)."""
-    return str(API_KEYS.get("llama_server") or LOCAL_SERVER_DEFAULT).rstrip("/")
+def local_server_url(name=None):
+    """عنوان سيرفر llama.cpp للمحرك ده (أو العنوان اللي المستخدم حدده بنفسه)."""
+    explicit = str(API_KEYS.get("llama_server") or "")
+    if explicit:
+        return explicit.rstrip("/")
+    try:
+        import localmodel
+        port = localmodel.DEFAULT_PORTS.get(str(name or "").lower(), 8765)
+    except Exception:
+        port = 8765
+    return "http://127.0.0.1:%d" % int(API_KEYS.get("llama_port") or port)
 
 
-def local_server_ready(timeout=2.0):
+def local_server_ready(name=None, timeout=2.0):
     """هل سيرفر llama.cpp شغال ومحمّل موديل؟"""
     import urllib.request
     try:
-        request = urllib.request.Request(local_server_url() + "/health",
+        request = urllib.request.Request(local_server_url(name) + "/health",
                                          headers={"User-Agent": "SubFlow"})
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return 200 <= int(getattr(response, "status", 200)) < 300
     except Exception:
         return False
+
+
+def _ensure_local_server(name, models_dir=""):
+    """بيشغّل سيرفر llama.cpp للموديل ده لو مش شغال. بيرجع (تمام؟, سبب مقروء).
+
+    من غير أي إعداد يدوي: الموديل والمشغّل بيتنزّلوا من الواجهة، والسيرفر
+    بيتفتح هنا لوحده وبيقفل مع البرنامج (localmodel.stop_all).
+    """
+    if str(API_KEYS.get("llama_server") or ""):
+        return False, ("the local server you configured is not answering at %s"
+                       % local_server_url())
+    try:
+        import localmodel
+    except Exception as error:
+        return False, "the local engine is not available in this build (%s)" % str(error)[:120]
+    app_data = str(API_KEYS.get("app_data") or "")
+    if not app_data:
+        return False, "the local engine has no data folder to work from"
+    model_path = ""
+    if models_dir:
+        try:
+            model_path = local_model_path(models_dir, name)
+        except Exception:
+            model_path = ""
+    try:
+        return localmodel.ensure_server(app_data, name, model_path,
+                                        port=int(API_KEYS.get("llama_port") or
+                                                 localmodel.DEFAULT_PORTS.get(name, 8765)))
+    except Exception as error:
+        return False, "the local server could not start: %s" % str(error)[:160]
 
 
 def local_model_path(models_dir, name):
@@ -1086,7 +1124,8 @@ def download_model(models_dir, name, progress=None, cancel=None):
     return target
 
 
-def _local_model_translate(name, texts, src, dst, progress=None, cancel=None, log=None):
+def _local_model_translate(name, texts, src, dst, progress=None, cancel=None,
+                           log=None, models_dir=""):
     """ترجمة سطر سطر على سيرفر llama.cpp محلي (واجهة OpenAI-compatible).
 
     سطر سطر مقصود: كل سطر بيترجم لوحده فمفيش سطر يضيع أو يتزحلق، وسيرفر
@@ -1094,9 +1133,12 @@ def _local_model_translate(name, texts, src, dst, progress=None, cancel=None, lo
     """
     pin = MODEL_PINS[name]
     target = LANG_NAMES_FOR_PROMPT.get(str(dst or "").lower(), str(dst or ""))
-    if not local_server_ready():
-        raise EngineError("%s: the local server is not running at %s"
-                          % (ENGINE_LABEL[name], local_server_url()))
+    if not local_server_ready(name):
+        # مش شغال؟ بنشغّله بنفسنا بدل ما نقول للمستخدم «شغّل سيرفر».
+        started, reason = _ensure_local_server(name, models_dir)
+        if not started:
+            raise EngineError("%s: %s" % (ENGINE_LABEL[name], reason))
+    base = local_server_url(name)
     output = []
     total = max(1, len(texts))
     for position, text in enumerate(texts):
@@ -1106,7 +1148,7 @@ def _local_model_translate(name, texts, src, dst, progress=None, cancel=None, lo
         payload = {"messages": [{"role": "user", "content": prompt}],
                    "temperature": 0, "stream": False,
                    "max_tokens": max(64, 4 * len(str(text)) + 32)}
-        data = _post_json(local_server_url() + "/v1/chat/completions", payload, {},
+        data = _post_json(base + "/v1/chat/completions", payload, {},
                           ENGINE_LABEL[name], timeout=180, allow_http=True)
         choices = data.get("choices") or []
         content = ""
@@ -1268,13 +1310,13 @@ def _call_libretranslate(texts, ctx):
 def _call_hymt(texts, ctx):
     return _local_model_translate("hymt", texts, ctx["src"], ctx["dst"],
                                   progress=ctx["progress"], cancel=ctx["cancel"],
-                                  log=ctx["log"])
+                                  log=ctx["log"], models_dir=ctx["models_dir"])
 
 
 def _call_index(texts, ctx):
     return _local_model_translate("index", texts, ctx["src"], ctx["dst"],
                                   progress=ctx["progress"], cancel=ctx["cancel"],
-                                  log=ctx["log"])
+                                  log=ctx["log"], models_dir=ctx["models_dir"])
 
 
 ENGINE_CALLS = {"argos": _call_argos, "mymemory": _call_mymemory,
