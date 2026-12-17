@@ -19,6 +19,7 @@ DONE_WITHOUT_TRANSLATION_AND_BURN = "done_without_translation_and_burn"
 # التفريغ نفسه مش مضمون: آخر سطر بيخلص قبل نهاية الملف بكتير. الملف اتكتب،
 # فهو مش فشل، بس «تم» لوحدها بتوهم المستخدم إن الشغل كامل.
 DONE_CHECK_TAIL = "done_check_tail"
+NO_SPEECH = "no_speech"
 FAILED = "failed"
 
 # رموز الخطوات في notes (نفس AUTO_NOTE_* في المحرك)
@@ -27,7 +28,7 @@ NOTE_MODEL = "model"
 NOTE_BURN = "burn"
 
 ALL = (DONE, DONE_WITHOUT_TRANSLATION, DONE_WITHOUT_BURN,
-       DONE_WITHOUT_TRANSLATION_AND_BURN, DONE_CHECK_TAIL, FAILED)
+       DONE_WITHOUT_TRANSLATION_AND_BURN, DONE_CHECK_TAIL, NO_SPEECH, FAILED)
 PARTIAL = (DONE_WITHOUT_TRANSLATION, DONE_WITHOUT_BURN,
            DONE_WITHOUT_TRANSLATION_AND_BURN)
 REVIEW = (DONE_CHECK_TAIL,)
