@@ -613,6 +613,10 @@ class TranscribePage(QtWidgets.QWidget):
         self.bar.setValue(0)
 
     def _on_file_done(self, video, srt, txt, rows, info=None):
+        if (info or {}).get("state") == filestate.NO_SPEECH:
+            self._set_state(video, filestate.NO_SPEECH)
+            self.status.setText(tr("state_no_speech"))
+            return
         self._done += 1
         self.last_result = srt
         self.last_video = video
@@ -656,7 +660,8 @@ class TranscribePage(QtWidgets.QWidget):
         row = self.queue.index(video) if video in self.queue else -1
         if 0 <= row < self.list.count():
             name = os.path.basename(video)
-            text = name if state == filestate.DONE else "%s — %s" % (name, self._state_label(state))
+            name_only = state == filestate.DONE or (state == filestate.NO_SPEECH and len(self.queue) == 1)
+            text = name if name_only else "%s — %s" % (name, self._state_label(state))
             self.list.item(row).setText(text)
             self.list.item(row).setToolTip(reason or text)
 
@@ -666,6 +671,7 @@ class TranscribePage(QtWidgets.QWidget):
                    filestate.DONE_WITHOUT_BURN: "state_without_burn",
                    filestate.DONE_WITHOUT_TRANSLATION_AND_BURN: "state_without_translation_and_burn",
                    filestate.DONE_CHECK_TAIL: "state_check_tail",
+                   filestate.NO_SPEECH: "state_no_speech",
                    filestate.FAILED: "state_failed"}.get(state, "state_done"))
 
     def _extra_lines(self):
@@ -758,7 +764,8 @@ class TranscribePage(QtWidgets.QWidget):
     def _on_all_done(self, cancelled, failures, successes):
         self.busy = False
         self.bar.setRange(0, 100)
-        self.bar.setValue(0 if cancelled or not successes else 100)
+        no_speech = sum(state == filestate.NO_SPEECH for state in self._states.values())
+        self.bar.setValue(0 if cancelled or not (successes or no_speech) else 100)
         self.eta.setText("")
         if cancelled:
             text = tr("cancelled")
@@ -766,6 +773,8 @@ class TranscribePage(QtWidgets.QWidget):
             text = tr("done_some_failed") % (successes, failures)
         elif successes:
             text = tr("done_text") % successes
+        elif no_speech and not failures:
+            text = tr("state_no_speech") if no_speech == 1 else tr("no_speech_files") % no_speech
         else:
             text = tr("all_failed")
         partial = self._partial_count()
@@ -777,12 +786,14 @@ class TranscribePage(QtWidgets.QWidget):
                   if not cancelled and (partial or failures or review) else "")
         if counts:
             text = text + "\n" + counts
-        for line in self._state_lines():
-            text = text + "\n" + line
+        single_no_speech = (len(self.queue) == 1 and no_speech and not failures and not cancelled)
+        if not single_no_speech:
+            for line in self._state_lines():
+                text = text + "\n" + line
         extra = self._extra_lines()
         if extra:
             text = text + "\n" + "\n".join(extra)
-        self.result_text.setText(text)
+        self.result_text.setText(i18n.t("No subtitle files were created.") if single_no_speech else text)
         self._fit_result_text()
         has = bool(self.last_result) and os.path.isfile(self.last_result)
         self.open_file_btn.setVisible(has)
@@ -799,8 +810,10 @@ class TranscribePage(QtWidgets.QWidget):
         elif review:
             # اتكتب، بس التفريغ مش مضمون: العنوان نفسه بيطلب المراجعة
             self.status.setText(tr("state_check_tail"))
+        elif successes and no_speech:
+            self.status.setText(tr("done_with_no_speech") % no_speech)
         else:
-            self.status.setText(tr("done_title") if successes else text)
+            self.status.setText(tr("done_title") if successes else text.split("\n", 1)[0])
         if not cancelled:
             self.engine.save_last_run(self._burned)
         self._refresh_last_run()
