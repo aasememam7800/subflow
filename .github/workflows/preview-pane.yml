@@ -32,11 +32,56 @@ jobs:
 
       - name: Fetch ffmpeg for the fixtures
         shell: pwsh
+        env:
+          # نفس المصدرين المثبّتين اللي build-windows.yml بيستخدمهم، بنفس الهاش،
+          # وبنفس الترتيب: الأساسي وبعده الاحتياطي. الرابط الأساسي (gyan.dev)
+          # بيرجّع 503 تحت الحمل، ومهمة بتفشل عشان موقع تالت مزاجه وحش مش
+          # مهمة بتدي حكم يتعتمد عليه.
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+          FFMPEG_FALLBACK_URL: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-16-13-58/ffmpeg-n9.1-53-gc00b149001-win64-gpl-9.1.zip'
+          FFMPEG_FALLBACK_SHA256: 'c678a19b29bf283f296604f8c0c2a03e948385fa0e1ebfcf7fb1b9d0b458f16f'
         run: |
-          # نفس المصدر المثبّت اللي البناء بيستخدمه، عشان الملفات تتولد بنفس الأداة
-          $url = 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
-          Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip
-          Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
+          $ErrorActionPreference = 'Stop'
+
+          # تحميل مصدر واحد والتحقق من الهاش. أي فشل (503، مهلة، هاش غلط)
+          # بيرجّع false عشان نجرب اللي بعده؛ والهاش الغلط ما بيتعادش بنفس البايتات.
+          function Get-Pinned([string]$Url, [string]$Sha, [string]$Zip) {
+            try {
+              Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing -TimeoutSec 300
+            } catch {
+              Write-Host "ffmpeg download failed: $Url"
+              Write-Host $_.Exception.Message
+              return $false
+            }
+            $actual = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $Sha.ToLower()) {
+              Write-Host "sha256 mismatch for $Url : expected $($Sha.ToLower()), got $actual"
+              Remove-Item $Zip -Force
+              return $false
+            }
+            return $true
+          }
+
+          $sources = @(
+            @{ Name = 'primary'; Url = $env:FFMPEG_URL; Sha = $env:FFMPEG_SHA256 },
+            @{ Name = 'fallback'; Url = $env:FFMPEG_FALLBACK_URL; Sha = $env:FFMPEG_FALLBACK_SHA256 }
+          )
+          $zipPath = ''
+          foreach ($source in $sources) {
+            $zip = "ffmpeg-$($source.Name).zip"
+            Write-Host "trying the $($source.Name) ffmpeg source"
+            if (Get-Pinned $source.Url $source.Sha $zip) {
+              $zipPath = $zip
+              break
+            }
+          }
+          if (-not $zipPath) {
+            Write-Error 'no ffmpeg source could be downloaded and verified; refusing to record without a verified binary'
+            exit 1
+          }
+
+          Expand-Archive -Path $zipPath -DestinationPath ffmpeg-tmp -Force
           $exe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $exe) { Write-Error 'ffmpeg.exe not found in the archive' }
           $env:PATH = "$($exe.Directory.FullName);$env:PATH"
