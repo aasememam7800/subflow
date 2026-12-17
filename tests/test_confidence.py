@@ -47,6 +47,27 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(qc.needs_review(None))
 
 
+class NoSpeechGuardTests(unittest.TestCase):
+    def test_both_signals_are_required(self):
+        for no_speech, logprob, expected in (
+                (0.703, -0.920, True), (0.61, -0.80, True),
+                (0.60, -0.95, False), (0.306, -0.952, False),
+                (0.85, -0.79, False), (None, -0.95, False),
+                (0.85, None, False), (float("nan"), -1.1, False)):
+            with self.subTest(no_speech=no_speech, logprob=logprob):
+                self.assertEqual(qc.is_likely_non_speech({
+                    "no_speech_prob": no_speech, "avg_logprob": logprob}), expected)
+
+    def test_processed_cue_corroboration_requires_ambiguous_whisper_evidence(self):
+        for no_speech, logprob, check in (
+                (0.4998, -0.3445, True), (0.4413, -0.9128, True),
+                (0.4413, -0.79, False), (0.306, -0.952, False),
+                (0.115, -0.479, False), (None, -0.91, False)):
+            with self.subTest(no_speech=no_speech, logprob=logprob):
+                self.assertEqual(qc.needs_original_voice_check({
+                    "no_speech_prob": no_speech, "avg_logprob": logprob}), check)
+
+
 class AlignTests(unittest.TestCase):
     def test_alignment_after_drop_with_duplicates(self):
         rows = [(0.0, 1.0, "أ"), (1.0, 2.0, "أ"), (2.0, 3.0, "أ"), (3.0, 4.0, "ب")]
