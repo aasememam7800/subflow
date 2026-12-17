@@ -96,7 +96,7 @@
   "plain": 0
  },
  "tests/test_memory_engine.py": {
-  "methods": 7,
+  "methods": 9,
   "plain": 0
  },
  "tests/test_memory_io.py": {
@@ -253,6 +253,10 @@
  },
  "tests/test_translation_qa.py": {
   "methods": 12,
+  "plain": 0
+ },
+ "tests/test_untranslated_cue.py": {
+  "methods": 8,
   "plain": 0
  }
 }
