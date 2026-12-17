@@ -49,6 +49,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import traceback
 import unittest
 from pathlib import Path
@@ -161,6 +162,18 @@ class RecordingResult(unittest.TextTestResult):
         self.counts = {"pass": 0, "fail": 0, "error": 0, "skip": 0,
                        "expected_failure": 0, "unexpected_success": 0}
         self._subtest_failed = set()
+        self.timings = {}           # id -> ثواني
+        self._started = {}
+
+    def startTest(self, test):
+        self._started[test] = time.monotonic()
+        super().startTest(test)
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        started = self._started.pop(test, None)
+        if started is not None:
+            self.timings[self._tid(test)] = time.monotonic() - started
 
     @staticmethod
     def _tid(test):
@@ -306,12 +319,22 @@ def main(argv):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
         except Exception:
             pass
-    unknown = [a for a in argv if a.startswith("--") and a != "--write-baseline"]
+    unknown = [a for a in argv if a.startswith("--")
+               and a not in ("--write-baseline", "--timings")]
     if unknown:
         print("unknown option(s): %s" % ", ".join(unknown))
-        print("usage: python tools/run_tests.py [--write-baseline] [test files...]")
+        print("usage: python tools/run_tests.py [--write-baseline] "
+              "[--timings out.json] [test files...]")
         return 2
     write_baseline = "--write-baseline" in argv
+    timings_path = ""
+    if "--timings" in argv:
+        index = argv.index("--timings")
+        if index + 1 >= len(argv):
+            print("--timings needs a path")
+            return 2
+        timings_path = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
     selected = [a for a in argv if not a.startswith("--")]
     if selected:
         files = [Path(a) if os.path.isabs(a) else ROOT / a for a in selected]
@@ -335,6 +358,8 @@ def main(argv):
     tests_discovered = 0
     tests_executed = 0
     baseline_complete = True
+    test_timings = {}          # "file::Test.method" -> ثواني
+    file_seconds = {}          # file -> مجموع ثواني الاختبارات فيه
 
     if not files:
         problems.append("no test files discovered under %s" % TESTS_DIR)
@@ -399,6 +424,9 @@ def main(argv):
             result = None
         if result is not None:
             executed += result.executed
+            for tid, seconds in result.timings.items():
+                test_timings["%s::%s" % (rel, tid)] = seconds
+                file_seconds[rel] = file_seconds.get(rel, 0.0) + seconds
             for status, count in result.counts.items():
                 totals[status] += count
             for test, detail in result.failures:
@@ -416,7 +444,11 @@ def main(argv):
 
         # الدوال العادية مباشرة
         for name in plain:
+            plain_started = time.monotonic()
             status, detail = run_plain(module, name)
+            plain_seconds = time.monotonic() - plain_started
+            test_timings["%s::%s" % (rel, name)] = plain_seconds
+            file_seconds[rel] = file_seconds.get(rel, 0.0) + plain_seconds
             executed.append(name)
             totals[status] += 1
             if status == "skip":
@@ -495,6 +527,25 @@ def main(argv):
           % (files_discovered, files_executed,
              files_import_failed, files_parse_failed))
     print("TESTS discovered=%d executed=%d" % (tests_discovered, tests_executed))
+    if timings_path:
+        # أرقام حقيقية بدل التخمين: كل اختبار بوقته، وكل ملف بمجموعه.
+        # دي اللي بتغذي تقسيم الشظايا وأي تحقيق في بطء خطوة الاختبارات.
+        try:
+            with open(timings_path, "w", encoding="utf-8") as handle:
+                json.dump({"files": dict(sorted(file_seconds.items())),
+                           "tests": dict(sorted(test_timings.items()))},
+                          handle, indent=1, sort_keys=False)
+            print("timings written: %s" % timings_path)
+        except OSError as error:
+            problems.append("could not write timings: %s" % error)
+        slowest = sorted(test_timings.items(), key=lambda item: -item[1])[:15]
+        print("slowest tests:")
+        for name, seconds in slowest:
+            print("  %7.2fs %s" % (seconds, name))
+        slow_files = sorted(file_seconds.items(), key=lambda item: -item[1])[:10]
+        print("slowest files:")
+        for name, seconds in slow_files:
+            print("  %7.2fs %s" % (seconds, name))
     print("TOTAL pass=%(pass)d fail=%(fail)d error=%(error)d skip=%(skip)d "
           "expected_failure=%(expected_failure)d "
           "unexpected_success=%(unexpected_success)d" % totals)

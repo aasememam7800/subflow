@@ -206,8 +206,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $files = @(Get-Content shard.txt)
           if (-not $files) { Write-Error 'the shard is empty'; exit 1 }
-          python tools/run_tests.py @files
+          python tools/run_tests.py --timings timings-shard-${{ matrix.shard }}.json @files
           exit $LASTEXITCODE
+
+      # Per-test seconds, not a guess: this is what says which test is slow and
+      # feeds the next balance of tools/test_timings.json.
+      - name: Upload test timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-timings-shard-${{ matrix.shard }}
+          path: timings-shard-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7
   build:
     # Every shard and the static job must pass before anything is built:
     # a green pipeline still means every test ran and passed.
