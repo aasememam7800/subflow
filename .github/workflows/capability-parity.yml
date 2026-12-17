@@ -31,13 +31,36 @@ jobs:
       - name: Fetch the pinned main ref
         run: git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
 
-      # الـref المثبّت: على PR بنقارن بالـbase commit بتاعه (ثابت لكل تشغيل
-      # ومطبوع في التقرير)، وعلى push بنقارن بـorigin/main.
+      # الـbase بيتحسب من الـmerge commit نفسه، مش من `pull_request.base.sha`:
+      # الحقل ده بيقول main كان فين وقت فتح الـPR، فلو main اتحرّك بعده
+      # المقارنة بتتم مع شجرة محدش دمجها، والرقم بيبقى صح عن الشجرة الغلط.
+      # في تشغيل الـPR الـcheckout هو الـmerge commit اللي GitHub بناه، فأبوه
+      # الأول هو الـbase اللي اندمج فيه، وأبوه التاني هو رأس الفرع.
       - name: Compare this branch against main
-        env:
-          MAIN_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            BASE="$(git rev-parse HEAD^1)"
+            PR_HEAD="$(git rev-parse HEAD^2)"
+          else
+            BASE="origin/main"
+            PR_HEAD="$(git rev-parse HEAD)"
+          fi
+          MERGE="$(git rev-parse HEAD)"
+          echo "event:          $GITHUB_EVENT_NAME"
+          echo "base resolved:  $BASE"
+          echo "merge compared: $MERGE"
+          echo "pr head:        $PR_HEAD"
+          {
+            echo "### What this run compared"
+            echo ""
+            echo "| | commit |"
+            echo "|---|---|"
+            echo "| base (the main side of the comparison) | \`$BASE\` |"
+            echo "| merge commit checked out | \`$MERGE\` |"
+            echo "| pull request head | \`$PR_HEAD\` |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
           python tools/capability_parity.py \
-            --main-ref "$MAIN_REF" \
+            --main-ref "$BASE" \
             --target . \
             --summary "$GITHUB_STEP_SUMMARY"
