@@ -34,6 +34,8 @@ import io
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -1467,7 +1469,7 @@ def main(argv=None):
                               allowlist, allow_problems, main_sha, target_sha)
     finally:
         for path in tempdirs:
-            _rmtree(path)
+            remove_tree(path)
 
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
@@ -1481,21 +1483,29 @@ def main(argv=None):
     return 0 if report["ok"] else 1
 
 
-def _rmtree(path):
-    for dirpath, dirnames, filenames in os.walk(path, topdown=False):
-        for name in filenames:
-            try:
-                os.unlink(os.path.join(dirpath, name))
-            except OSError:
-                pass
-        for name in dirnames:
-            try:
-                os.rmdir(os.path.join(dirpath, name))
-            except OSError:
-                pass
+def remove_tree(path):
+    """Remove a temp tree without ever failing the run.
+
+    Git writes its objects read-only, and Windows refuses to delete a read-only
+    file, so clear that bit and try the delete again before giving up.
+    """
+    def _retry(func, target, _exc):
+        try:
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            func(target)
+        except OSError:
+            pass
+
+    if not os.path.isdir(path):
+        return
     try:
-        os.rmdir(path)
-    except OSError:
+        shutil.rmtree(path, onerror=_retry)
+    except TypeError:                      # Python 3.12+ spells it onexc
+        try:
+            shutil.rmtree(path, onexc=lambda func, target, _exc: _retry(func, target, _exc))
+        except Exception:
+            pass
+    except Exception:
         pass
 
 
