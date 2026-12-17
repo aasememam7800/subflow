@@ -39,6 +39,10 @@
   "methods": 18,
   "plain": 0
  },
+ "tests/test_coverage_audit.py": {
+  "methods": 11,
+  "plain": 0
+ },
  "tests/test_corrections.py": {
   "methods": 0,
   "plain": 5
