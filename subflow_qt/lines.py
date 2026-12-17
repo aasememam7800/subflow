@@ -323,12 +323,18 @@ class LinesPanel(QtWidgets.QWidget):
         self.filters.changed.connect(self.set_filter)
         root.addWidget(self.filters, 0, QtCore.Qt.AlignRight if self._rtl() else QtCore.Qt.AlignLeft)
 
+        root.addLayout(self._build_tools())
+        root.addWidget(self._build_find_row())
+
         self.view = LinesView(self)
         self.view.setModel(self.model)
         self.view.setItemDelegate(LineDelegate(self))
         self.view.activated.connect(self.seekRequested.emit)
         self.view.selectionModel().currentChanged.connect(self._on_current)
+        self.view.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._open_menu)
         root.addWidget(self.view, 1)
+        self._bind_editor_keys()
 
         self.strip = QtWidgets.QFrame()
         self.strip.setObjectName("UndoStrip")
@@ -359,6 +365,15 @@ class LinesPanel(QtWidgets.QWidget):
         self.undo_btn.setText(tr("undo_short"))
         self.redo_btn.setText(tr("redo_short"))
         self.strip_undo.setText(tr("undo_button"))
+        for name, (widget, key) in getattr(self, "tool_buttons", {}).items():
+            widget.setText(tr(key))
+            widget.setToolTip("%s (%s)" % (tr(key), self.SHORTCUTS[name]))
+        if hasattr(self, "find_next_btn"):
+            self.find_field.setPlaceholderText(tr("editor_find"))
+            self.replace_field.setPlaceholderText(tr("editor_replace"))
+            self.find_next_btn.setText(tr("editor_find_next"))
+            self.replace_one_btn.setText(tr("editor_replace_one"))
+            self.replace_all_btn.setText(tr("editor_replace_all"))
         self.filters.retranslate({"low": self.lineset.low_count(),
                                   "flagged": self.lineset.flagged_count()})
         self.refresh()
@@ -392,6 +407,131 @@ class LinesPanel(QtWidgets.QWidget):
             text += "  —  " + tr("last_edit_line") % int(self.lineset.last_edit)
         self.strip_text.setText(text)
         self.strip_undo.setEnabled(self.lineset.can_undo())
+
+    # ---------- أدوات المحرر: أزرار ظاهرة وقايمة يمين واختصارات ----------
+    SHORTCUTS = {
+        "add": "Insert",
+        "delete": "Del",
+        "merge": "Ctrl+M",
+        "split": "Ctrl+Shift+S",
+        "find": "Ctrl+F",
+        "replace": "Ctrl+H",
+    }
+
+    def _build_tools(self):
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(6)
+        self.tool_buttons = {}
+        for name, key in (("add", "editor_add"), ("delete", "editor_delete"),
+                          ("merge", "editor_merge"), ("split", "editor_split"),
+                          ("find", "editor_find_open"), ("replace", "editor_replace_open")):
+            widget = button("", "Mini")
+            widget.setObjectName("Mini")
+            widget.clicked.connect(lambda _c=False, n=name: self.run_editor_action(n))
+            row.addWidget(widget)
+            self.tool_buttons[name] = (widget, key)
+        row.addStretch(1)
+        return row
+
+    def _build_find_row(self):
+        self.find_row = QtWidgets.QFrame()
+        self.find_row.setObjectName("Card")
+        layout = QtWidgets.QHBoxLayout(self.find_row)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(6)
+        self.find_field = QtWidgets.QLineEdit()
+        self.replace_field = QtWidgets.QLineEdit()
+        self.find_next_btn = button("", "Mini")
+        self.replace_one_btn = button("", "Mini")
+        self.replace_all_btn = button("", "Mini")
+        self.find_next_btn.clicked.connect(self.find_next)
+        self.replace_one_btn.clicked.connect(self.replace_one)
+        self.replace_all_btn.clicked.connect(self.replace_all)
+        layout.addWidget(self.find_field, 1)
+        layout.addWidget(self.replace_field, 1)
+        layout.addWidget(self.find_next_btn)
+        layout.addWidget(self.replace_one_btn)
+        layout.addWidget(self.replace_all_btn)
+        self.find_row.hide()
+        return self.find_row
+
+    def _bind_editor_keys(self):
+        """الاختصارات على القايمة نفسها: مش بتخطف مفاتيح باقي الشاشة."""
+        pairs = (("Insert", "add"), ("Del", "delete"), ("Ctrl+M", "merge"),
+                 ("Ctrl+Shift+S", "split"), ("Ctrl+F", "find"), ("Ctrl+H", "replace"))
+        for keys, name in pairs:
+            shortcut = QtGui.QShortcut(QtGui.QKeySequence(keys), self.view)
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(lambda n=name: self.run_editor_action(n))
+
+    def _current_source(self):
+        row = self.selected_row()
+        if row >= 0:
+            return self.model.source_index(row)
+        return self.lineset.selected
+
+    def run_editor_action(self, name):
+        index = self._current_source()
+        if index is None or index < 0:
+            return False
+        if name == "add":
+            done = self.lineset.add_row(index)
+            if done:
+                self.select_source(index + 1)
+            return done
+        if name == "delete":
+            done = self.lineset.delete_rows([index])
+            if done:
+                self.select_source(max(0, index - 1))
+            return done
+        if name == "merge":
+            done = self.lineset.merge_with_next(index)
+            if done:
+                self.select_source(index)
+            return done
+        if name == "split":
+            return self.lineset.split_row(index)
+        if name in ("find", "replace"):
+            self.find_row.show()
+            if name == "replace":
+                self.replace_field.setFocus()
+            else:
+                self.find_field.setFocus()
+            return True
+        return False
+
+    def find_next(self):
+        needle = self.find_field.text()
+        start = self._current_source() + 1
+        found = self.lineset.find_next(needle, start)
+        if found >= 0:
+            self.select_source(found)
+        return found
+
+    def replace_one(self):
+        index = self._current_source()
+        line = self.lineset.at(index)
+        needle = self.find_field.text()
+        if line is None or not needle or needle not in line.text:
+            return False
+        self.lineset.set_text(index, line.text.replace(needle, self.replace_field.text(), 1))
+        return True
+
+    def replace_all(self):
+        return self.lineset.replace_all(self.find_field.text(), self.replace_field.text())
+
+    def build_menu(self):
+        """قايمة الأدوات: نفس الأزرار، والاختصار مكتوب جنب كل واحدة."""
+        menu = QtWidgets.QMenu(self)
+        for name, label_key in (("add", "editor_add"), ("delete", "editor_delete"),
+                                ("merge", "editor_merge"), ("split", "editor_split"),
+                                ("find", "editor_find_open"), ("replace", "editor_replace_open")):
+            action = menu.addAction("%s\t%s" % (tr(label_key), self.SHORTCUTS[name]))
+            action.triggered.connect(lambda _c=False, n=name: self.run_editor_action(n))
+        return menu
+
+    def _open_menu(self, position):
+        self.build_menu().exec(self.view.viewport().mapToGlobal(position))
 
     def set_filter(self, mode):
         self.model.filter = mode

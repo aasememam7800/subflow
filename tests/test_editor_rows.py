@@ -188,5 +188,73 @@ class PlayerKeysTest(unittest.TestCase):
         self.assertEqual(moved[-1], 3.0)
 
 
+class ToolbarTest(unittest.TestCase):
+    """الأدوات ظاهرة في الشريط وفي قايمة اليمين، والاختصار مكتوب في التلميح."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self):
+        from subflow_qt import theme
+        from subflow_qt.window import MainWindow
+        engine = FakeEngine()
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        window.lineset.load(make_srt(None, "toolbar.srt", lines=3))
+        window.workspace.lines.select_source(0)
+        return window, window.workspace.lines
+
+    def test_the_six_actions_are_visible_buttons(self):
+        window, panel = self.make()
+        names = ["add", "delete", "merge", "split", "find", "replace"]
+        self.assertEqual(list(panel.tool_buttons), names)
+        for name in names:
+            widget, _key = panel.tool_buttons[name]
+            self.assertTrue(widget.isVisible(), name)
+            self.assertTrue(widget.text().strip(), name)
+
+    def test_each_button_carries_its_shortcut_in_the_tooltip(self):
+        window, panel = self.make()
+        for name, (widget, _key) in panel.tool_buttons.items():
+            self.assertIn(panel.SHORTCUTS[name], widget.toolTip(), name)
+
+    def test_the_buttons_do_what_the_editor_page_does(self):
+        window, panel = self.make()
+        panel.run_editor_action("add")
+        self.assertEqual(len(window.lineset), 4)
+        panel.select_source(1)
+        panel.run_editor_action("merge")
+        self.assertEqual(len(window.lineset), 3)
+        panel.select_source(0)
+        panel.run_editor_action("split")
+        self.assertEqual(len(window.lineset), 4)
+        panel.select_source(3)
+        panel.run_editor_action("delete")
+        self.assertEqual(len(window.lineset), 3)
+
+    def test_find_and_replace_use_the_shared_implementation(self):
+        window, panel = self.make()
+        panel.run_editor_action("find")
+        self.assertTrue(panel.find_row.isVisible())
+        panel.find_field.setText("line 3")
+        self.assertEqual(panel.find_next(), 2)
+        panel.find_field.setText("line")
+        panel.replace_field.setText("cue")
+        self.assertEqual(panel.replace_all(), 3)
+        self.assertEqual(window.lineset.lines[0].text, "cue 1")
+
+    def test_the_context_menu_lists_all_six_with_their_keys(self):
+        window, panel = self.make()
+        actions = panel.build_menu().actions()
+        self.assertEqual(len(actions), 6)
+        for name, key in panel.SHORTCUTS.items():
+            self.assertTrue(any(key in action.text() for action in actions), name)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -578,6 +578,12 @@ _TABLE = {
     "preview_30": ("معاينة 30 ثانية", "30-second preview"),
     "log_hint": ("شوف السجل", "check the log"),
 
+    # ---- أزرار المحرر في الشاشة الواحدة ----
+    "editor_find_open": ("دوّر", "Find"),
+    "editor_replace_open": ("استبدال", "Replace"),
+    "editor_mark_in": ("علامة البداية (I)", "Mark in (I)"),
+    "editor_mark_out": ("علامة النهاية (O)", "Mark out (O)"),
+
 }
 
 
