@@ -50,6 +50,28 @@ class MergeKeptEditsTest(unittest.TestCase):
         shutil.rmtree(self.folder, ignore_errors=True)
         shutil.rmtree(self.out, ignore_errors=True)
 
+    def test_the_automatic_translation_sends_the_glossary_and_the_corrections(self):
+        """auto_after بيبعت القاموس والتصحيحات، زي الترجمة التفاعلية بالظبط."""
+        seen = {}
+        original_translate = engine.translate_file
+        original_stream = engine.has_video_stream
+
+        def fake_translate(path, src, dst, name, progress, cancel, **options):
+            seen.update(options)
+            return path, 1
+
+        engine.translate_file = fake_translate
+        engine.has_video_stream = lambda path: False      # ملف صوت: مفيش حرق
+        self.addCleanup(setattr, engine, "translate_file", original_translate)
+        self.addCleanup(setattr, engine, "has_video_stream", original_stream)
+        settings = {"auto_flow": True, "auto_burn": False,
+                    "language": "ar", "auto_translate_to": "en",
+                    "translate_engine": "google",
+                    "glossary_text": "Ahmed=أحمد", "corrections_text": "a=b"}
+        engine.auto_after(self.source, self.source, settings, lambda text: None)
+        self.assertEqual(seen.get("glossary"), {"Ahmed": "أحمد"})
+        self.assertEqual(seen.get("corrections"), [("a", "b")])
+
     def test_the_batch_run_keeps_the_edited_line(self):
         result = engine.merge_kept_edits(self.machine, self.source, "ar")
         self.assertEqual(os.path.abspath(result), os.path.abspath(self.target))

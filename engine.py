@@ -808,9 +808,14 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
         else:
             on_status(_i18n.t("Translating..."))
             try:
-                translated, _count = translate_file(srt, source, target, engine_name,
-                                                    progress, cancel,
-                                                    quality=bool(settings.get("reading_pass")))
+                # نفس اللي الترجمة التفاعلية بتبعته: القاموس والتصحيحات من
+                # الإعدادات. الشغل التلقائي كان بيترجم من غيرهم، فالملف نفسه
+                # بيطلع مختلف حسب مين اللي بدأ الترجمة.
+                translated, _count = translate_file(
+                    srt, source, target, engine_name, progress, cancel,
+                    glossary=parse_glossary(settings.get("glossary_text")),
+                    corrections=parse_corrections(settings.get("corrections_text")),
+                    quality=bool(settings.get("reading_pass")))
                 # إعادة الترجمة بتحمي السطور اللي المستخدم عدّلها بإيده
                 translated = merge_kept_edits(translated, srt, target)
                 srt = translated

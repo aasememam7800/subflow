@@ -1452,6 +1452,27 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("did not run", strip.text())
         self.assertIn("no rows", strip.text())
 
+    def test_a_batch_translation_sends_the_glossary_and_the_corrections(self):
+        """الشغل بالجملة بيبعت نفس اللي الترجمة التفاعلية بتبعته."""
+        engine, window = self.make(behavior={}, lang="en")
+        engine.parse_glossary = lambda text: {"Ahmed": "أحمد"} if text else {}
+        engine.parse_corrections = lambda text: [("a", "b")] if text else []
+        window.settings["glossary_text"] = "Ahmed=أحمد"
+        window.settings["corrections_text"] = "a=b"
+        window.settings["reading_pass"] = True
+        options = window._translate_options()
+        self.assertEqual(options["glossary"], {"Ahmed": "أحمد"})
+        self.assertEqual(options["corrections"], [("a", "b")])
+        self.assertTrue(options["quality"])
+        # الإعدادات الفاضية ما بتبعتش قاموس وهمي
+        window.settings["glossary_text"] = ""
+        window.settings["corrections_text"] = ""
+        window.settings["reading_pass"] = False
+        empty = window._translate_options()
+        self.assertEqual(empty["glossary"], {})
+        self.assertEqual(empty["corrections"], [])
+        self.assertFalse(empty["quality"])
+
     def test_repairing_missing_tools_is_closed_while_a_job_runs(self):
         engine, window = self.make(behavior={}, lang="en")
         engine.check_status = lambda: [{"key": "ffmpeg", "label": "ffmpeg", "state": "missing"}]

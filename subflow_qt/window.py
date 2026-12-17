@@ -425,7 +425,8 @@ class MainWindow(QtWidgets.QMainWindow):
         def work(ctx):
             translated = self.engine.translate_file(
                 source, preset.src, preset.dst, engine_name,
-                lambda percent, note="": ctx.progress(percent, note), ctx.cancel)
+                lambda percent, note="": ctx.progress(percent, note), ctx.cancel,
+                **self._translate_options())
             return self._merged_translation(translated, source, preset.dst)
 
         self._runner = self._spawn_runner()
@@ -433,6 +434,25 @@ class MainWindow(QtWidgets.QMainWindow):
         self._runner.failed.connect(lambda message, e=entry: self._translate_failed(e, message))
         self._runner.finished.connect(self._on_task_finished)
         self._runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+
+    def _translate_options(self):
+        """اللي بيتبعت لكل ترجمة: القاموس والتصحيحات وجودة القراءة من الإعدادات.
+
+        الترجمة التفاعلية كانت بتبعتهم والشغل بالجملة لأ، فالملف نفسه بيطلع
+        مختلف حسب مين بدأ الترجمة.
+        """
+        options = {}
+        try:
+            options["glossary"] = self.engine.parse_glossary(self.settings.get("glossary_text"))
+        except Exception:
+            self.engine.log_exception("parsing the glossary failed")
+        try:
+            options["corrections"] = self.engine.parse_corrections(
+                self.settings.get("corrections_text"))
+        except Exception:
+            self.engine.log_exception("parsing the corrections failed")
+        options["quality"] = bool(self.settings.get("reading_pass"))
+        return options
 
     def _merged_translation(self, translated, source, target):
         """الدمج بياخد المسار لوحده، والنتيجة بترجع بنفس شكلها.
