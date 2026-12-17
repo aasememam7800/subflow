@@ -1,5 +1,9 @@
 # Attribution and licence for the audio in this folder
 
+**Standing release invariant: this repository stays private, and nothing in this folder
+is ever included in an installer or a public release. The audio is for internal
+measurement only.**
+
 The 30 audio clips and the 30 reference transcripts in `audio/` and `refs/` are
 derived from the ArzEn speech corpus.
 
