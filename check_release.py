@@ -85,7 +85,36 @@ def rule_version():
         bad("3 version matches", "video_clean=%s bootstrap=%s" % (app.group(1), boot.group(1)))
     else:
         ok("3 version matches", version)
+    rule_version_identity(version)
     return version
+
+
+SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
+
+
+def rule_version_identity(app_version):
+    """رقم البرنامج واحد في كل حاجة، ورقم المحرك رقم حقيقي بيتقرا ويتحرس.
+
+    القاعدة دي موجودة لأن الرقمين كانوا نفس الكونستانت قبل كده، فأي سطر
+    بيقول «المحرك 3.4.36» كان بيقرا نسخة البرنامج. دلوقتي الاتنين منفصلين،
+    والقواعد دي هي اللي بتمنعهم يرجعوا يتفرّقوا في صمت.
+    """
+    engine = re.search(r'ENGINE_VERSION\s*=\s*"([^"]+)"', read("video_clean.py"))
+    ui = re.search(r'UI_VERSION\s*=\s*"([^"]+)"', read(os.path.join("subflow_qt", "__init__.py")))
+    problems = []
+    if not engine:
+        problems.append("ENGINE_VERSION not found in video_clean.py")
+    elif not SEMVER.match(engine.group(1)):
+        problems.append("ENGINE_VERSION %r is not a x.y.z version" % engine.group(1))
+    if not ui:
+        problems.append("UI_VERSION not found in subflow_qt/__init__.py")
+    elif ui.group(1) != app_version:
+        problems.append("UI_VERSION %s != APP_VERSION %s" % (ui.group(1), app_version))
+    if problems:
+        bad("3b version identity", "; ".join(problems))
+    else:
+        ok("3b version identity", "app %s · engine %s · ui %s"
+           % (app_version, engine.group(1), ui.group(1)))
 
 
 README_FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:exe|bat|zip|vbs)")
