@@ -209,12 +209,17 @@ class ToolbarTest(unittest.TestCase):
         window.workspace.lines.select_source(0)
         return window, window.workspace.lines
 
-    def test_the_six_actions_are_visible_buttons(self):
+    def test_the_row_actions_are_visible_buttons(self):
+        """أزرار السطر الثمانية زي ما هي، ومعاها أزرار على مستوى الملف.
+
+        الشريط زاد عليه زامن/رتّب/افحص، ودول مش عمليات على سطر واحد،
+        فبنتحقق إن الثمانية الأول زي ما هم وإن التلاتة الجداد موجودين.
+        """
         window, panel = self.make()
         names = ["add", "delete", "merge", "split", "find", "replace", "protect", "unlock"]
-        self.assertEqual(list(panel.tool_buttons), names)
-        for name in names:
-            widget, _key = panel.tool_buttons[name]
+        self.assertEqual(list(panel.tool_buttons)[:len(names)], names)
+        self.assertTrue({"sync", "tidy", "check"} <= set(panel.tool_buttons))
+        for name, (widget, _key) in panel.tool_buttons.items():
             self.assertTrue(widget.isVisible(), name)
             self.assertTrue(widget.text().strip(), name)
 
@@ -249,11 +254,14 @@ class ToolbarTest(unittest.TestCase):
         self.assertEqual(panel.replace_all(), 3)
         self.assertEqual(window.lineset.lines[0].text, "cue 1")
 
-    def test_the_context_menu_lists_all_six_with_their_keys(self):
+    def test_the_context_menu_lists_the_row_actions_with_their_keys(self):
+        """القايمة على السطر: عمليات السطر بس، من غير أزرار الملف (مزامنة/ترتيب/فحص)."""
         window, panel = self.make()
         actions = panel.build_menu().actions()
-        self.assertEqual(len(actions), len(panel.tool_buttons))
-        for name, key in panel.SHORTCUTS.items():
+        names = ["add", "delete", "merge", "split", "find", "replace", "protect", "unlock"]
+        self.assertEqual(len(actions), len(names))
+        for name in names:
+            key = panel.SHORTCUTS[name]
             if key:
                 self.assertTrue(any(key in action.text() for action in actions), name)
 

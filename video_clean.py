@@ -3123,8 +3123,9 @@ class App:
                 self.pack_btn.pack_forget()
                 self.pack_state.configure(text="")
                 return
+            # الشيك بوكس بيتقفل، لكن اختيار المستخدم في الإعدادات ما يتمسحش:
+            # لو الحزمة اتسطّبت بعد كده لازم يلاقي اختياره زي ما هو
             self.demucs_var.set(False)
-            self.settings["demucs"] = False
             self.demucs_check.configure(
                 state="disabled",
                 text=t("Separate the music first (demucs) - not available in this version"))
