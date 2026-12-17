@@ -28,6 +28,8 @@ QLabel#Version, QLabel#Muted { color: $muted; }
 QLabel#H1 { font-size: 20px; font-weight: 700; }
 QLabel#H2 { font-size: 13px; font-weight: 600; color: $muted; }
 QLabel#Status { font-size: 14px; }
+QLabel#FramePreview { background: $bg; border: 1px solid $border; border-radius: 10px;
+                      color: $muted; }
 QFrame#Card { background: $card; border: 1px solid $border; border-radius: 14px; }
 QFrame#DropZone { background: $card; border: 2px dashed $border; border-radius: 16px; }
 QFrame#DropZone[hover="true"] { border-color: $accent; background: $soft; }

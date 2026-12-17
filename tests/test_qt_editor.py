@@ -328,3 +328,117 @@ class SyncTest(unittest.TestCase):
         finally:
             QtWidgets.QFileDialog.getOpenFileName = real
         self.assertIn("Sync failed", page.status.text())
+
+
+class ShiftTimingTest(unittest.TestCase):
+    """«إزاحة كل التوقيتات (مللي)»: إيه اللي بتعمله فعلًا، وإيه اللي بترفضه.
+
+    الاختبارات دي بتثبّت السلوك بند بند: البداية والنهاية بيتزحزحوا مع بعض لكل
+    سطر، والتراجع بيرجّع التوقيتات بالظبط، والحفظ بيثبتهم على القرص، والإزاحة
+    اللي هتطلع سطر قبل الصفر بتترفض كلها من غير ما تتغيّر أي حاجة — ومعاها
+    أكبر إزاحة سالبة تنفع، عشان المستخدم يختار رقم أصغر بنفسه.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+        i18n.set_language("en")
+        theme.apply(cls.app, False)
+
+    def make(self, engine=None):
+        engine = engine or FakeEngine({})
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        window.show_page(window.editor)
+        self.app.processEvents()
+        return engine, window.editor
+
+    def load(self, page, rows=None):
+        path = os.path.join(tempfile.mkdtemp(), "shift.srt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:01,000 --> 00:00:02,500\nfirst line\n\n"
+                         "2\n00:00:03,000 --> 00:00:04,500\nsecond line\n")
+        if rows is not None:
+            page.rows = [list(row) for row in rows]
+            page._fill_table()
+        else:
+            page.picker.set_path(path)
+        self.app.processEvents()
+        return path
+
+    def test_the_shift_moves_the_start_and_the_end_of_every_cue(self):
+        engine, page = self.make()
+        self.load(page)
+        page.shift_box.setValue(250)
+        page.shift_all()
+        self.assertAlmostEqual(page.rows[0][0], 1.25, places=3)
+        self.assertAlmostEqual(page.rows[0][1], 2.75, places=3)
+        self.assertAlmostEqual(page.rows[1][0], 3.25, places=3)
+        self.assertAlmostEqual(page.rows[1][1], 4.75, places=3)
+        # المدة ما اتغيرتش
+        self.assertAlmostEqual(page.rows[0][1] - page.rows[0][0], 1.5, places=3)
+
+    def test_undo_puts_every_time_back(self):
+        engine, page = self.make()
+        self.load(page)
+        before = [list(row) for row in page.rows]
+        page.shift_box.setValue(-500)
+        page.shift_all()
+        page.undo()
+        self.assertEqual(page.rows, before)
+
+    def test_the_shifted_times_are_what_gets_saved(self):
+        class WritingEngine(FakeEngine):
+            """زي المحرك الحقيقي: بيكتب الملف فعلًا، فالاختبار بيقرا اللي اتكتب."""
+
+            def save_subs(self, path, rows):
+                self.save_calls = getattr(self, "save_calls", []) + [path]
+                import subtitles
+                subtitles.write_srt(path, rows)
+                return path
+
+        engine, page = self.make(WritingEngine({}))
+        path = self.load(page)
+        page.shift_box.setValue(1000)
+        page.shift_all()
+        self.assertTrue(page.save())
+        with open(path, encoding="utf-8") as handle:
+            saved = handle.read()
+        self.assertIn("00:00:02,000 --> 00:00:03,500", saved)
+        self.assertIn("00:00:04,000 --> 00:00:05,500", saved)
+
+    def test_a_shift_that_would_start_a_cue_before_zero_is_refused(self):
+        engine, page = self.make()
+        self.load(page)
+        page.rows = [[0.1, 0.4, "early"], [3.0, 4.0, "late"]]
+        page._fill_table()
+        before = [list(row) for row in page.rows]
+        page.shift_box.setValue(-500)
+        page.shift_all()
+        # ما اتغيّرش أي سطر: لا اللي كان هيتزح ولا اللي كان هيفضل
+        self.assertEqual(page.rows, before)
+        self.assertFalse(page.has_unsaved())
+        self.assertFalse(page.undo_btn.isEnabled())
+        # والرسالة بتقول كام سطر بيمنع، وأكبر إزاحة سالبة تنفع (-100 مللي)
+        text = page.status.text()
+        self.assertIn("1 of 2", text)
+        self.assertIn("-100", text)
+        self.assertNotIn("Shifted", text)
+
+    def test_the_largest_negative_shift_the_message_names_is_accepted(self):
+        engine, page = self.make()
+        self.load(page)
+        page.rows = [[0.1, 0.4, "early"], [3.0, 4.0, "late"]]
+        page._fill_table()
+        page.shift_box.setValue(-100)
+        page.shift_all()
+        self.assertAlmostEqual(page.rows[0][0], 0.0, places=3)
+        self.assertAlmostEqual(page.rows[1][0], 2.9, places=3)
+        self.assertIn("Shifted 2", page.status.text())
+
+    def test_a_uniform_shift_survives_the_translation_fixups(self):
+        """الترجمة بتعيد قراءة الملف، وبتصلّح التوقيتات — إزاحة نظيفة ما بتتلمسش."""
+        import subtitles
+        rows = [[1.25, 2.75, "one"], [3.25, 4.75, "two"], [5.25, 6.75, "three"]]
+        self.assertEqual(subtitles.fix_timings([list(row) for row in rows]), rows)

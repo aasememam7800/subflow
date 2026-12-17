@@ -13,8 +13,11 @@ import editor_document
 from .pages import _scroll
 from .pages_export import KINDS
 from .strings import tr
-from .widgets import PathPicker, StylePreview, button, card, label
+from .widgets import PathPicker, button, card, label
 from .worker import TaskRunner
+from . import cue_preview
+
+VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".m4v", ".avi", ".webm")
 
 COLUMNS = ("#", "start", "end", "text", "state")
 
@@ -51,6 +54,16 @@ def _parse_time(text):
         return None
 
 
+def _preview_failure(error):
+    """خيط المعاينة: بيرجّع (مفتاح، تفاصيل) في سطر واحد.
+
+    الترجمة بتتم على الخيط الرئيسي، والـtr مش بيتنده من هنا.
+    """
+    key = str(getattr(error, "key", "") or "cue_preview_failed")
+    detail = str(getattr(error, "detail", "") or error or "")[:200]
+    return key + "\n" + detail
+
+
 class EditorPage(QtWidgets.QWidget):
     """صفحة التحرير: القراءة والكتابة فوريين، والمزامنة مع الصوت في خيط لوحده."""
 
@@ -80,6 +93,18 @@ class EditorPage(QtWidgets.QWidget):
         self.runner.finished.connect(self._on_sync_finished)
         # الحوار قابل للاستبدال في الاختبارات (زي window.ask_quit)
         self.confirm_tidy = self._confirm_tidy
+        # مصدر الستايل اللي هيتحرق فعلًا. النافذة بتحطه على صفحة الحرق
+        # (BurnPage.current_burn)، ولو مش موجود بنقراه من الإعدادات.
+        self.burn_style_provider = None
+        self._frames = None
+        self._preview_cue = -1
+        self._preview_workdir = ""
+        self.preview_runner = TaskRunner(self)
+        self.preview_runner.result.connect(self._on_frames)
+        self.preview_runner.failed.connect(self._on_frames_failed)
+        self.preview_runner.cancelled.connect(
+            lambda: self._clear_frames(tr("cue_preview_cancelled")))
+        self.preview_runner.finished.connect(self._on_frames_finished)
 
         inner = QtWidgets.QWidget()
         root = QtWidgets.QVBoxLayout(inner)
@@ -227,10 +252,49 @@ class EditorPage(QtWidgets.QWidget):
         tl.addLayout(extra)
         tl.addLayout(self.export_row)
 
-        self.preview = StylePreview()
-        self.preview.setMaximumHeight(96)
-        tl.addWidget(self.preview)
+        self.preview_card, pl = card()
+        self.preview_title = label("", "H2")
+        pl.addWidget(self.preview_title)
+        self.preview_hint = label("", "Muted")
+        pl.addWidget(self.preview_hint)
+        self.video_picker = PathPicker(VIDEO_EXTS)
+        pick_row = QtWidgets.QHBoxLayout()
+        pick_row.setSpacing(8)
+        pick_row.addWidget(self.video_picker, 1)
+        self.preview_btn = button("")
+        self.preview_btn.clicked.connect(self.render_frames)
+        pick_row.addWidget(self.preview_btn)
+        pl.addLayout(pick_row)
+
+        # كادرين جانب بعض: بداية الكارت ونهايته، بنفس رسم الحرق
+        frames_row = QtWidgets.QHBoxLayout()
+        frames_row.setSpacing(12)
+        self.frame_labels, self.frame_captions = {}, {}
+        for key in ("start", "end"):
+            column = QtWidgets.QVBoxLayout()
+            column.setSpacing(6)
+            caption = label("", "Muted")
+            image = label("", "FramePreview")
+            image.setAlignment(QtCore.Qt.AlignCenter)
+            image.setMinimumSize(240, 135)
+            image.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
+            column.addWidget(caption)
+            column.addWidget(image)
+            frames_row.addLayout(column, 1)
+            self.frame_labels[key] = image
+            self.frame_captions[key] = caption
+        pl.addLayout(frames_row)
+        self.preview_status = label("", "Status", wrap=True)
+        pl.addWidget(self.preview_status)
+        # الفيديو الأخير هو اللي المستخدم شغال عليه، فبيبقى جاهز للمعاينة
+        last_video = str(self.settings.get("last_video", "") or "")
+        if last_video and os.path.isfile(last_video):
+            self.video_picker.set_path(last_video)
+        self.video_picker.pathChanged.connect(self._on_video_changed)
+
         root.addWidget(self.table_card)
+        # المعاينة تحت الجدول: المستخدم بيختار السطر الأول، وبعدين يشوف كادره
+        root.addWidget(self.preview_card)
         root.addStretch(1)
 
         footer = QtWidgets.QWidget()
@@ -280,6 +344,15 @@ class EditorPage(QtWidgets.QWidget):
         self.shift_label.setText(tr("editor_shift"))
         self.shift_btn.setText(tr("editor_apply"))
         self.export_label.setText(tr("editor_export_row"))
+        self.preview_title.setText(tr("cue_preview"))
+        self.preview_hint.setText(tr("cue_preview_hint"))
+        self.preview_btn.setText(tr("cue_preview_render"))
+        self.video_picker.set_texts(tr("video_drop"), tr("choose"), tr("pick_video"))
+        if self._frames is None and not self.preview_runner.is_running():
+            for key in ("start", "end"):
+                self.frame_labels[key].setText(tr("cue_preview_placeholder"))
+                self.frame_captions[key].setText("")
+            self.preview_status.setText(tr("cue_preview_idle"))
         if not self.path:
             self.status.setText(tr("editor_idle"))
         self._sync()
@@ -515,16 +588,148 @@ class EditorPage(QtWidgets.QWidget):
         picked = sorted(index.row() for index in model.selectedRows()) if model else []
         if picked:
             self.current = picked[0]
+        # الكادرين اللي على الشاشة بيبقوا لكارت واحد بعينه. أول ما الكارت
+        # يتغير (اختيار تاني أو تعديل نص أو وقت) بنمسحهم، عشان مفيش كادر قديم
+        # يفضل شكله كأنه للكارت الجديد.
+        if self._frames is not None or self.preview_runner.is_running():
+            self._clear_frames(tr("cue_preview_cleared"))
+
+    # ---------- معاينة الكادر من الحرق ----------
+    def _cue(self):
+        """الكارت اللي تحت المؤشر: (رقم الصف، البداية، النهاية، النص) أو None."""
         row = self._current_row()
-        text = self.rows[row][2] if 0 <= row < len(self.rows) else tr("editor_preview_text")
-        family = self.engine.family_for_text(text) if text else "latin"
-        self.preview.set_style(int(self.settings.get("font_size", 22) or 22),
-                               dict(self.engine.burn_colors()).get(
-                                   self.settings.get("font_color", "White"), "#FFFFFF"),
-                               self.settings.get("position", "Bottom"),
-                               int(self.settings.get("outline", 2) or 2),
-                               self.engine.font_for_srt(self.path) if self.path else "Segoe UI",
-                               text or tr("editor_preview_text"))
+        if row < 0 or row >= len(self.rows):
+            return None
+        start, end, text = self.rows[row]
+        return (row, float(start), float(end), str(text))
+
+    def _style_for_preview(self):
+        """نفس الستايل اللي الحرق هيستخدمه: من صفحة الحرق لو موجودة."""
+        provider = getattr(self, "burn_style_provider", None)
+        if callable(provider):
+            try:
+                burn = provider()
+                if burn and burn.get("style"):
+                    return burn
+            except Exception:
+                self.engine.log_exception("burn style for the preview failed")
+        family = self.engine.font_for_srt(self.path) if self.path else ""
+        style = self.engine.burn_style(int(self.settings.get("font_size", 22) or 22),
+                                      self.settings.get("font_color", "White"),
+                                      self.settings.get("position", "Bottom"),
+                                      int(self.settings.get("outline", 2) or 2), family)
+        return {"style": style,
+                "top": str(self.settings.get("position", "Bottom")).lower() == "top"}
+
+    def _say_preview(self, text):
+        self.preview_status.setText(str(text or ""))
+
+    def _clear_frames(self, message=None):
+        """بيمسح الكادرين ويعرض إن مفيش كادر بدل ما يسيب صورة قديمة."""
+        self._frames = None
+        self._preview_cue = -1
+        for key in ("start", "end"):
+            self.frame_labels[key].clear()
+            self.frame_labels[key].setText(tr("cue_preview_placeholder"))
+            self.frame_captions[key].setText("")
+        if message is not None:
+            self._say_preview(message)
+        self._drop_preview_files()
+
+    def _drop_preview_files(self):
+        if self.preview_runner.is_running():
+            # الخيط لسه بيكتب جوّه المجلد؛ التمسيح بعد ما يخلص
+            return
+        workdir, self._preview_workdir = self._preview_workdir, ""
+        if workdir:
+            cue_preview.cleanup(workdir)
+
+    def _on_video_changed(self, path):
+        self.settings["last_video"] = str(path or "")
+        self._clear_frames(tr("cue_preview_cleared"))
+
+    def render_frames(self):
+        """بيرسم كادر البداية وكادر النهاية لنفس الكارت، على خيط لوحده.
+
+        كل قراءة من الواجهة بتتم هنا (الخيط الرئيسي)، والخيط بياخد قيم جاهزة.
+        """
+        if self.preview_runner.is_running():
+            return
+        cue = self._cue()
+        if cue is None:
+            self._clear_frames(tr("cue_preview_no_cue"))
+            return
+        video = self.video_picker.path()
+        if not video or not os.path.isfile(video):
+            self._clear_frames(tr("cue_preview_no_video"))
+            return
+        row, _start, _end, _text = cue
+        try:
+            burn = self._style_for_preview()
+        except Exception as error:
+            self.engine.log_exception("preview style failed")
+            self._clear_frames(tr("cue_preview_failed") % str(error)[:160])
+            return
+        rows = [[float(item[0]), float(item[1]), str(item[2])] for item in self.rows]
+        style, top = burn["style"], bool(burn.get("top"))
+        self._clear_frames("")
+        self._say_preview(tr("cue_preview_rendering"))
+        self._preview_cue = row
+        self.preview_btn.setEnabled(False)
+        self.busyChanged.emit(True)
+        self.preview_runner.start(
+            lambda ctx: cue_preview.render(video, rows, row, style, top=top,
+                                           cancel=ctx.cancel),
+            on_error=_preview_failure)
+        self._sync()
+
+    def _on_frames(self, result):
+        """النتيجة على الخيط الرئيسي: بنحمّل الصور ونعرضها مع الكارت بتاعها."""
+        cue = self._cue()
+        if not isinstance(result, dict) or cue is None or cue[0] != self._preview_cue:
+            # الكارت اتغير وهو بيتعرض: الكادرين دول مش بتوعه
+            self._clear_frames(tr("cue_preview_cleared"))
+            return
+        times = list(result.get("times") or [0.0, 0.0])
+        shown = {}
+        for key, caption in (("start", tr("cue_preview_at_start")),
+                             ("end", tr("cue_preview_at_end"))):
+            path = str(result.get(key) or "")
+            pixmap = QtGui.QPixmap(path) if path else QtGui.QPixmap()
+            if pixmap.isNull():
+                self.frame_labels[key].setText(tr("cue_preview_placeholder"))
+                continue
+            self.frame_labels[key].setPixmap(pixmap.scaled(
+                self.frame_labels[key].size(), QtCore.Qt.KeepAspectRatio,
+                QtCore.Qt.SmoothTransformation))
+            shown[key] = path
+        if not shown:
+            self._clear_frames(tr("cue_preview_failed") % "")
+            return
+        self.frame_captions["start"].setText(tr("cue_preview_at_start") % _time_text(times[0]))
+        self.frame_captions["end"].setText(tr("cue_preview_at_end") % _time_text(times[1]))
+        self._frames = shown
+        self._preview_workdir = str(result.get("workdir") or "")
+        self._say_preview("%s\n%s" % (tr("cue_preview_for") % (cue[0] + 1, _time_text(times[0]),
+                                                             _time_text(times[1])),
+                                       tr("cue_preview_ok")))
+
+    def _on_frames_failed(self, message):
+        """رسالة الخيط: (مفتاح، تفاصيل). الترجمة بتتم هنا."""
+        key, _sep, detail = str(message or "").partition("\n")
+        try:
+            text = tr(key)
+        except Exception:
+            # مفتاح مش معروف: السبب اللي عندنا أحسن من مفتاح داخلي على الشاشة
+            text = tr("cue_preview_failed") % (detail[:160] if detail else "")
+        if "%s" in text:
+            text = text % (detail[:160] if detail else "")
+        self._clear_frames(text)
+
+    def _on_frames_finished(self):
+        self._drop_preview_files()
+        self.busyChanged.emit(False)
+        self._sync()
 
     # ---------- تعديل ----------
     def _push_undo(self):
@@ -793,14 +998,28 @@ class EditorPage(QtWidgets.QWidget):
 
     # ---------- إزاحة وتصدير ----------
     def shift_all(self):
+        """إزاحة كل التوقيتات بمقدار واحد.
+
+        الإزاحة أمر واحد على كل السطور، فلو سطر واحد هيبدأ قبل الصفر بنرفض
+        الإزاحة كلها وما بنغيّرش حاجة: تطبيقها على الباقي بيكسر اللي المستخدم
+        بيحاول يعمله (التوقيتات ما بقتش متزاحة مع بعض)، وشريط الحالة بيقول
+        «اتزاح» وهو ما اتزاحش. الرسالة بتقول كام سطر بيمنع، وأكبر إزاحة سالبة
+        تنفع، عشان المستخدم يختار رقم أصغر بنفسه.
+        """
         if not self.rows:
             return
         delta = float(self.shift_box.value()) / 1000.0
         if not delta:
             return
+        earliest = min(float(row[0]) for row in self.rows)
+        if earliest + delta < 0:
+            blocked = sum(1 for row in self.rows if float(row[0]) + delta < 0)
+            self.status.setText(tr("editor_shift_refused")
+                                % (blocked, len(self.rows), int(-earliest * 1000)))
+            return
         self._push_undo()
         for row in self.rows:
-            start = max(0.0, float(row[0]) + delta)
+            start = float(row[0]) + delta
             end = max(start + 0.2, float(row[1]) + delta)
             row[0], row[1] = round(start, 3), round(end, 3)
         self._fill_table()
@@ -840,8 +1059,8 @@ class EditorPage(QtWidgets.QWidget):
 
     # ---------- حالة ----------
     def is_busy(self):
-        # خيط المزامنة هو اللي بيشغّل الصفحة، مش التعديلات
-        return self.runner.is_running()
+        # خيط المزامنة أو خيط المعاينة: الاتنين شغل على نفس الصفحة
+        return self.runner.is_running() or self.preview_runner.is_running()
 
     def has_unsaved(self):
         return bool(self.dirty)
@@ -852,12 +1071,19 @@ class EditorPage(QtWidgets.QWidget):
         self._sync()
 
     def cancel(self):
+        stopped = False
         if self.runner.is_running():
             self.runner.cancel()
+            stopped = True
+        if self.preview_runner.is_running():
+            self.preview_runner.cancel()
+        if stopped:
             self.status.setText(tr("stopping"))
 
     def wait_for_thread(self, timeout_ms=8000):
-        return self.runner.wait(timeout_ms)
+        synced = self.runner.wait(timeout_ms)
+        preview = self.preview_runner.wait(timeout_ms)
+        return bool(synced and preview)
 
     def _on_sync_finished(self):
         self.busyChanged.emit(False)
@@ -917,6 +1143,9 @@ class EditorPage(QtWidgets.QWidget):
         self.redo_btn.setEnabled(bool(self._redo))
         self.unprotect_btn.setEnabled(bool(has_rows) and bool(self.document.protected()))
         self.shift_btn.setEnabled(has_rows)
+        self.preview_btn.setEnabled(has_rows and not self.locked
+                                    and not self.preview_runner.is_running())
+        self.video_picker.setEnabled(not self.locked)
         self.find_btn.setEnabled(has_rows)
         self.replace_btn.setEnabled(has_rows)
         self.replace_all_btn.setEnabled(has_rows)
