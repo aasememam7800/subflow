@@ -6,7 +6,8 @@ import time
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import i18n
-from . import icons, theme, worker
+import memory_io
+from . import icons, routing, theme, worker
 from . import UI_NAME, UI_VERSION
 from .pages import LogPage, SettingsPage, TranscribePage
 from .pages_editor import EditorPage
@@ -17,9 +18,12 @@ from .pages_tools import BurnPage, TranslatePage
 from .strings import tr
 from .watch_panel import WatchPanel
 from .widgets import label
+from .widgets import PathPicker, label
 
 
 class MainWindow(QtWidgets.QMainWindow):
+    folderDropped = QtCore.Signal(str)
+
     NAV = (("nav_transcribe", "transcribe"), ("nav_translate", "translate"), ("nav_burn", "burn"),
            ("nav_export", "export"), ("nav_editor", "editor"), ("nav_music", "music"),
            ("nav_check", "check"), ("nav_log", "log"), ("nav_settings", "settings"))
@@ -109,6 +113,17 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(side)      # أول عنصر: يمين في العربي، شمال في الإنجليزي
         row.addWidget(self.stack, 1)
 
+        # الملف اللي بيتسحب على صفحة التفريغ مش لازم يكون فيديو: النافذة هي
+        # اللي بتعرف الصفحات، فهي اللي بتوّدي كل نوع لمكانه.
+        self.transcribe.router = self.route_paths
+        # النافذة كلها هدف سحب: مش صندوق واحد بيتصوّب عليه
+        self.setAcceptDrops(True)
+        self._drop_frame = QtWidgets.QFrame(self)
+        self._drop_frame.setObjectName("WindowDropFrame")
+        self._drop_frame.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self._drop_frame.hide()
+        for picker in self.findChildren(PathPicker):
+            picker.folderDropped.connect(self.folderDropped)
         for page in self.workers:
             page.busyChanged.connect(self._on_busy)
         self.transcribe.translateRequested.connect(self._to_translate)
@@ -153,6 +168,116 @@ class MainWindow(QtWidgets.QMainWindow):
     def _burn_after_translate(self, srt):
         self.burn.set_inputs(self.session.get("video", ""), srt)
         self.show_page(self.burn)
+
+    # ---------- السحب على النافذة كلها ----------
+    def dragEnterEvent(self, event):
+        if any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+            self._set_drop_hover(True)
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self._set_drop_hover(False)
+
+    def dropEvent(self, event):
+        self._set_drop_hover(False)
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if not paths:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        if self.transcribe.is_busy() or self.transcribe.locked:
+            # Qt can deliver a drop rejected by the disabled panel to this
+            # window. Consuming that event must not sneak it into the queue.
+            self._drop_notice(tr("drop_busy"))
+            return
+        folders = [path for path in paths if os.path.isdir(path)]
+        files = [path for path in paths if path not in folders]
+        messages = []
+        if folders:
+            # The separate watch panel owns enabling or repointing a watch.
+            self.folderDropped.emit(folders[0])
+            messages.append(tr("drop_folder_unconnected") % os.path.basename(folders[0]))
+        if files:
+            if any(path.lower().endswith(tuple(self.engine.INPUT_EXTS)) for path in files):
+                self.show_page(self.transcribe)
+            # Let routing choose the destination instead of overriding it afterward.
+            self.transcribe.add_paths(files)
+            messages.append(self.transcribe.status.text())
+        if folders or self.stack.currentWidget() is not self.transcribe:
+            self._drop_notice("  \u00b7  ".join(messages))
+
+    def _drop_notice(self, message):
+        bar = self.statusBar()
+        bar.setSizeGripEnabled(False)
+        bar.showMessage(message, 8000)
+
+    def _set_drop_hover(self, on):
+        if on:
+            self._drop_frame.setGeometry(self.rect())
+            self._drop_frame.raise_()
+        self._drop_frame.setVisible(on)
+
+    def route_paths(self, paths):
+        """كل ملف مش فيديو اتسحب على صفحة التفريغ: نوعه، ومكانه، ورد للمستخدم.
+
+        بيرجّع سطر واحد يتحط جنب الملفات لو كان فيه فيديو معاهم، أو يبقى هو
+        رد الصفحة لو السحب كله ملفات مش فيديو.
+        """
+        groups = routing.split(paths, self.engine.INPUT_EXTS)
+        said = []
+        subtitles = groups.get(routing.SUBTITLE) or []
+        if subtitles:
+            name = os.path.basename(subtitles[0])
+            if self.editor.has_unsaved():
+                # Routing can run with the editor hidden. Even reopening the
+                # same path would reload the file and reset its undo history.
+                said.append(tr("route_subtitle_unsaved") % name)
+            else:
+                self.show_page(self.editor)
+                self.editor.picker.set_path(subtitles[0])
+                key = "route_subtitle_first" if len(subtitles) > 1 else "route_subtitle"
+                said.append(tr(key) % name)
+        pairs = groups.get(routing.PAIRS) or []
+        if pairs:
+            try:
+                count = len(memory_io.read_pairs(pairs[0]))
+            except Exception:
+                count = 0
+            self.prefs.offer_glossary(pairs[0])
+            said.append(tr("route_pairs") % count if count else tr("route_text"))
+            self.stack.setCurrentWidget(self.prefs)
+            self.nav[8][0].setChecked(True)
+        texts = groups.get(routing.TEXT) or []
+        if texts:
+            # نص من غير توقيتات: مكانه صفحة الترجمة في وضع النص، والناتج ملف
+            # نصي مترجم - مش ترجمة، لأن مفيش توقيتات نخترعها
+            self.stack.setCurrentWidget(self.translate)
+            self.nav[1][0].setChecked(True)
+            self.translate.picker.set_path(texts[0])
+            said.append(tr("route_text"))
+        documents_in = groups.get(routing.DOCUMENT) or []
+        if documents_in:
+            # المستند بيستخرج نصه ويترجم في نفس وضع النص
+            self.stack.setCurrentWidget(self.translate)
+            self.nav[1][0].setChecked(True)
+            self.translate.picker.set_path(documents_in[0])
+            said.append(tr("route_document") % os.path.basename(documents_in[0]))
+        # كل سبب رفض ليه رسالة، لأن لكل سبب حل مختلف عند المستخدم
+        for kind, key in (("encrypted", "doc_encrypted"), ("broken", "doc_broken"),
+                          ("no_text", "doc_no_text"), ("legacy_word", "doc_legacy_word"),
+                          ("legacy_excel", "doc_legacy_excel"),
+                          ("legacy_powerpoint", "doc_legacy_powerpoint"),
+                          ("presentation", "doc_presentation"),
+                          ("apple_document", "doc_apple"), (routing.PDF, "doc_pdf")):
+            found = groups.get(kind) or []
+            if found:
+                said.append(tr(key) % os.path.basename(found[0]))
+        unknown = groups.get(routing.UNKNOWN) or []
+        if unknown:
+            said.append(tr("route_unknown") % os.path.basename(unknown[0]))
+        return "  \u00b7  ".join(said)
 
     def _on_busy(self, _busy=None):
         for page in self.workers:

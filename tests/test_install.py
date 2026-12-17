@@ -49,6 +49,21 @@ class InstallTest(unittest.TestCase):
             for name in _launcher_files():
                 self.assertIn(name, files, "setup.bat does not carry " + name)
 
+    def test_the_copy_list_and_the_verification_list_are_the_same(self):
+        """الملف اللي بيتنسخ لازم يكون في التحقق كمان، وإلا التركيب بيكدب.
+
+        الحالة اللي وقعت: documents.py وtext_translate.py اتضافوا لقايمة النسخ
+        وسابوا قايمة التحقق، فنسخة ناقصة بتقول «تم» وتقف على أول استيراد من غير
+        أي رسالة. الاختبار القديم كان بيقارن النسخ بأونinstall بس.
+        """
+        lists = _setup_bat_lists()
+        self.assertGreaterEqual(len(lists), 2)
+        copied, verified = sorted(lists[0]), sorted(lists[1])
+        self.assertEqual(copied, verified,
+                         "copied but not verified: %s; verified but not copied: %s"
+                         % (sorted(set(copied) - set(verified)),
+                            sorted(set(verified) - set(copied))))
+
     def test_uninstall_deletes_what_setup_installs(self):
         """setup بينسخ ملف، uninstall لازم يشيله — وإلا التركيب القديم يفضل نصّه."""
         text = _read("uninstall.bat")
@@ -73,9 +88,13 @@ class InstallTest(unittest.TestCase):
         modules = sorted(name for name in os.listdir(ROOT)
                          if name.endswith(".py") and os.path.isfile(os.path.join(ROOT, name)))
         self.assertIn("qc.py", modules)
-        copied = set(_setup_bat_lists()[0])
-        missing = [name for name in modules if name not in copied]
-        self.assertEqual(missing, [], "setup.bat does not copy: " + ", ".join(missing))
+        # القايمتين: اللي بيتنسخ واللي بيتحقق منه. الملف اللي بيتنسخ وما بيتحققش
+        # منه ممكن يغيب في نسخة ناقصة والتطبيق يقول «تم» وبعدها يقف على استيراد.
+        for position, files in enumerate(_setup_bat_lists()):
+            missing = [name for name in modules if name not in set(files)]
+            self.assertEqual(missing, [],
+                             "setup.bat list %d does not carry: %s"
+                             % (position, ", ".join(missing)))
 
         text = _read("uninstall.bat")
         match = re.search(r"for %%F in \(([^)]*)\) do \(", text)

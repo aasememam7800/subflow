@@ -22,6 +22,8 @@ import memory_io as _memory_io
 import filestate as _filestate
 import qc as _qc
 import tm as _tm
+import translation_qa as _qa
+import text_translate as _text_translate
 import translate as _translate
 import editor_document as _edoc
 
@@ -337,6 +339,15 @@ def configure_keys(settings):
     _translate.set_online_allowed(bool((settings or {}).get("online_engines")))
 
 
+def translate_route(src, dst):
+    """حزم الطريق للزوج (فاضية = مفيش طريق أصلًا، مش «جاهز»)."""
+    return list(_translate.route(src, dst))
+
+
+def translate_has_route(src, dst):
+    return _translate.has_route(src, dst)
+
+
 def translate_missing(src, dst):
     """حزم Argos الناقصة للزوج ده (قايمة فاضية = جاهز)."""
     return list(_translate.missing(_vc.MODELS_DIR, src, dst))
@@ -503,6 +514,51 @@ def quality_pass(rows, family, settings=None, target=""):
     return fixed, path
 
 
+def _translate_texts(engine_name, src, dst, texts):
+    """نصوص من مسار المستندات والنصوص، بنفس المحرك اللي المستخدم اختاره.
+
+    المسار ده كان بينده `translate_texts` مباشرة، ودي طريق Argos بس: الاختيار
+    كان بيتجاهَل، فالمستخدم اللي مختار Hy-MT3 أو DeepL كان بياخد Argos أو رسالة
+    «مفيش حزمة». الصفوف هنا وعاء للنص بس (مفيش توقيتات)، والترجمة بتعدي على نفس
+    التوجيه اللي بيستخدمه تاب الترجمة، فكل محرك بيتصرف زي ما هو معرّف.
+    """
+    rows = [[float(index), float(index + 1), str(text)]
+            for index, text in enumerate(texts)]
+    translated = _translate.translate_rows(
+        _vc.MODELS_DIR, src, dst, rows, engine=str(engine_name or "auto"),
+        log=_vc.log)
+    return [row[2] for row in translated]
+
+
+def translate_document(path, src, dst, engine_name, progress, cancel):
+    """مستند (docx/xlsx/odt/epub/csv): نصه بيتستخرج ويترجم، والناتج .txt."""
+    def translate(texts):
+        return _translate_texts(engine_name, src, dst, texts)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_document(path, src, dst, translate,
+                                               progress=report, cancel=cancel)
+
+
+def translate_text_file(path, src, dst, engine_name, progress, cancel):
+    """ترجمة ملف نصي: سطر بسطر، والناتج نص مش ترجمة لأن مفيش توقيتات.
+
+    المحرك هو نفسه المستخدم في الترجمة العادية، فالفرق في الشكل مش في الجودة.
+    """
+    def translate(texts):
+        return _translate_texts(engine_name, src, dst, texts)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_text_file(path, src, dst, translate,
+                                                progress=report, cancel=cancel)
+
+
 def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glossary=None,
                    corrections=None, quality=False):
     """نفس خطوات تاب الترجمة في Tk: قراءة، ترجمة، إعادة تقطيع، كتابة. بيرجّع (المسار، عدد السطور).
@@ -543,6 +599,10 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                     # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي: بيتستخدم زي
                     # أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما بيفيدش.
                     known = memory.get(row[2], "")
+                if known and _qa.is_untranslated_cue(row[2], known, src, dst):
+                    # صف قديم في الذاكرة ترجمته هي نفسه: مش دليل ترجمة،
+                    # فبيتعامل كأنه مش موجود ويتترجم من جديد
+                    known = ""
                 if known:
                     hits[index] = known
                 else:
@@ -583,16 +643,60 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if hits:
         result = _tm.merge_rows(rows, pending, engine_result, hits)
 
+    if not auto:
+        # Explicit selection chooses an engine, not permission to publish its
+        # invalid full output. Validate the complete result, including cache
+        # hits, before writing any new memory rows or the subtitle file.
+        valid, reason = _translate.validate_output(rows, [row[2] for row in result], src, dst)
+        if not valid:
+            raise _translate.EngineError(reason)
+
+    # الحكم على السطر بيتاخد قبل أي كتابة في الذاكرة: السطر اللي الترجمة بترفضه
+    # مايتخزنش، لأنه لو اتخزن هيرجع من الذاكرة في التشغيل الجاي كأنه ترجمة
+    # معتمدة. الفحص هنا مش زينة، فهو شرط للكتابة.
+    blocked = []
+    blocked_known = True
+    try:
+        _report = _qa.check_rows(rows, result, src=src, dst=dst)
+        blocked = list(_qa.viewer_blocked_lines(_report))
+    except Exception:
+        blocked_known = False
+        log_exception("could not check the translated rows for blocked lines")
+
     if memory is not None and engine_result:
-        try:
-            stored = 0
-            for index, translated in zip(pending, engine_result):
-                if index < len(rows) and memory.put(rows[index][2], translated[2], used):
-                    stored += 1
-            if stored:
-                _vc.log("Translation memory: stored %d new line(s)" % stored)
-        except Exception:
-            log_exception("translation memory store failed")
+        if not blocked_known:
+            # «الفحص مش متاح» مش «صفر سطر محجوب»: من غير حكم موثوق ما بنكتبش
+            # صفوف جديدة خالص، بدل ما نخزّن سطر مرجوع ومش عارفين.
+            _vc.log("Translation memory: not updated because the line check did not run")
+        else:
+            blocked_set = set(blocked)
+            try:
+                stored = 0
+                skipped = 0
+                held = 0
+                for index, translated in zip(pending, engine_result):
+                    if index >= len(rows):
+                        continue
+                    if index in blocked_set:
+                        # سطر محجوب: بيتعرض بنصه الأصلي، ومايتخزنش
+                        held += 1
+                        continue
+                    if _qa.is_untranslated_cue(rows[index][2], translated[2], src, dst):
+                        # سطر رجع زي ما هو: مش ترجمة، وما بيتخزنش. تخزينه بيعني
+                        # إن التشغيل الجاي بيرجّعه من الذاكرة، فالعيب بيكرر نفسه
+                        # حتى بعد ما المستخدم يصلّحه بإيده.
+                        skipped += 1
+                        continue
+                    if memory.put(rows[index][2], translated[2], used):
+                        stored += 1
+                if skipped:
+                    _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)
+                if held:
+                    _vc.log("Translation memory: %d blocked line(s) were not stored" % held)
+                if stored:
+                    _vc.log("Translation memory: stored %d new line(s)" % stored)
+            except Exception:
+                log_exception("translation memory store failed")
 
     if protected:
         missing = 0
@@ -610,6 +714,15 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
             applied += count
         if applied:
             _vc.log("Corrections: %d replacement(s) after translating" % applied)
+    # سطر محجوب: بيتعلّم بنصه الأصلي وبيتعدّ، والملف بيتكتب كامل. المستخدم
+    # بيشوف سطر محتاج تصليح، مش ملف فشل - وده الفرق بين عيب في سطر وعيب في شغل.
+    for index in blocked:
+        if 0 <= index < len(result):
+            result[index][2] = rows[index][2]
+    if blocked:
+        _vc.log("Translation: %d line(s) stayed blocked and keep their source text: %s"
+                % (len(blocked), ",".join(str(i + 1) for i in blocked[:5])))
+
     family = _subtitles.family_for(dst)
     result = _subtitles.reflow(_subtitles.fix_timings(result), family)
     name = os.path.splitext(os.path.basename(path))[0]
@@ -618,7 +731,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if quality:
         result, _report = quality_pass(result, family, {"reading_pass": True}, target)
     _subtitles.write_srt(target, result)
-    return target, len(result)
+    return target, len(result), len(blocked)
 
 
 def friendly_engine_error(engine, error):
@@ -650,6 +763,10 @@ def burn_style(font_size, color_label, position, outline, font=""):
 def burn(video, srt, job, on_status, style, top=False):
     """top=True بتحط الترجمة فوق: المحرك بيعملها بعلامة {\an8} جوه كل سطر."""
     return _vc.burn_subs(video, srt, job, on_status, style, top=bool(top))
+
+def burn_vertical(video, srt, job, on_status, style):
+    return _vc.burn_vertical(video, srt, job, on_status, style)
+
 
 def has_video_stream(video):
     """فيه مسار فيديو فعلي؟ (نفس سؤال المحرك، عشان الخطوة التلقائية تعرف تتخطى الحرق لملف صوت)."""
@@ -815,7 +932,7 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
         else:
             on_status(_i18n.t("Translating..."))
             try:
-                translated, _count = translate_file(srt, source, target, engine_name,
+                translated, _count, _blocked = translate_file(srt, source, target, engine_name,
                                                     progress, cancel,
                                                     quality=bool(settings.get("reading_pass")))
                 # إعادة الترجمة بتحمي السطور اللي المستخدم عدّلها بإيده

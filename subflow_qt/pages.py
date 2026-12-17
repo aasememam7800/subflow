@@ -8,7 +8,7 @@ import filestate
 import i18n
 import memory_io
 from .strings import tr
-from .widgets import DropZone, button, card, label
+from .widgets import button, card, label
 from .worker import (MemoryIOWorker, TranscribeWorker, _text, release_thread,
                      track_thread)
 
@@ -84,10 +84,6 @@ class TranscribePage(QtWidgets.QWidget):
         self.title = label("", "H1")
         root.addWidget(self.title)
 
-        self.drop = DropZone("", "")
-        self.drop.pathsDropped.connect(self.add_paths)
-        self.drop.clicked.connect(self.choose_files)
-        root.addWidget(self.drop)
         self._content_layout = root
 
         # القايمة
@@ -289,7 +285,6 @@ class TranscribePage(QtWidgets.QWidget):
 
     def retranslate(self):
         self.title.setText(tr("nav_transcribe"))
-        self.drop.set_texts(tr("drop_title"), tr("drop_hint"))
         self.queue_title.setText(tr("queue"))
         self.choose_btn.setText(tr("choose_files"))
         self.clear_btn.setText(tr("clear"))
@@ -371,12 +366,21 @@ class TranscribePage(QtWidgets.QWidget):
                 self.queue.append(path)
                 self.list.addItem(os.path.basename(path))
                 added += 1
+        # اللي مش فيديو ولا صوت مش «ملف غلط» بالضرورة: الترجمة والقاموس ليهم
+        # مكان تاني في التطبيق، والنافذة هي اللي بتعرف توّديهم فين.
+        others = [os.path.abspath(path) for path in paths
+                  if os.path.isfile(path) and not path.lower().endswith(exts)]
+        routed = ""
+        if others and callable(getattr(self, "router", None)):
+            routed = self.router(others) or ""
         self._update_count()
         self._update_precheck()
         self._sync_buttons()
         if added:
             self.result_card.hide()
-            self.status.setText(tr("added") % added)
+            self.status.setText(tr("added") % added + (("  \u00b7  " + routed) if routed else ""))
+        elif routed:
+            self.status.setText(routed)
         else:
             self.status.setText(tr("no_valid"))
         return added
@@ -425,7 +429,7 @@ class TranscribePage(QtWidgets.QWidget):
         if hasattr(self, "last_run_btn"):
             self._refresh_last_run()
         self.cancel_btn.setEnabled(busy)
-        for widget in (self.drop, self.choose_btn, self.clear_btn, self.q_box, self.l_box,
+        for widget in (self.choose_btn, self.clear_btn, self.q_box, self.l_box,
                        self.d_box, self.words_cb, self.precise_cb, self.denoise_cb,
                        self.clean_cb, self.audio_cb, self.auto_cb, self.open_after_cb):
             widget.setEnabled(not busy)
@@ -1294,9 +1298,23 @@ class SettingsPage(QtWidgets.QWidget):
             if widget is not None:
                 widget.setEnabled(bool(enabled))
 
+    def offer_glossary(self, path):
+        """ملف قاموس اتسحب على صفحة التفريغ: بنجهّزه هنا بدل ما المستخدم يدوّر عليه.
+
+        مش بنستورد من غير ضغطة: الملف اللي اتسحب ممكن يكون قاموس وممكن يكون
+        نص عادي، والقرار قراره هو، بس الملف بيفضل جاهز.
+        """
+        self._pending_glossary = str(path or "")
+        if self._pending_glossary:
+            self.glossary_hint.setText(
+                tr("glossary_ready") % os.path.basename(self._pending_glossary))
+
     def _import_glossary(self):
-        path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
-            self, tr("glossary_import"), "", self._memory_filter())
+        path = getattr(self, "_pending_glossary", "")
+        self._pending_glossary = ""
+        if not path:
+            path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
+                self, tr("glossary_import"), "", self._memory_filter())
         if not path:
             return
         self.glossary_hint.setText(tr("memory_working"))
