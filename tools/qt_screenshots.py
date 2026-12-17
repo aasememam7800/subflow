@@ -254,6 +254,9 @@ def prepare(window, engine, srt_path):
         entry.duration = to_seconds(duration) if duration else 0.0
         entry.size = int(gigabytes * 1024 ** 3) if gigabytes else entry.size
         entry.error = error
+        # حالة المحرك زي ما filestate بيحسبها، عشان سطر الأعداد في التصميم يبان
+        entry.phase = {"failed": "failed", "review": "done_check_tail",
+                       "done": "done_without_burn"}.get(state, "")
         entry.language = "ar" if name.endswith((".mp4", ".mov")) else "auto"
         entry.expected = entry.duration * 1.25
         if state in (REVIEW, DONE):

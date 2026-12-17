@@ -469,6 +469,16 @@ class Preset(object):
         return name or base
 
 
+PHASE_KEYS = {
+    "done_without_translation": "state_without_translation",
+    "done_without_burn": "state_without_burn",
+    "done_without_translation_and_burn": "state_without_translation_and_burn",
+    "done_check_tail": "state_check_tail",
+    "failed": "state_failed",
+    "done": "state_done",
+}
+
+
 class BatchFile(object):
     """ملف في الطابور بحالته الحقيقية: فشل، بيتنسخ، محتاج مراجعة، خلص، مستني."""
 
@@ -489,6 +499,10 @@ class BatchFile(object):
         self.expected = 0.0          # الوقت المتوقع بالثواني
         self.translated = ""
         self.burned = ""
+        # حالة الملف بالمصطلح اللي main بيحسبه (filestate): تم / تم من غير ترجمة /
+        # تم من غير حرق / راجع آخر الملف — عشان الواجهة ما تدّيش "تم" وهي مش تامة
+        self.phase = ""
+        self.tail = {}
         self.pipeline = stages.Pipeline()
         self.outputs = []
         try:
@@ -509,7 +523,12 @@ class BatchFile(object):
         return self.pipeline.apply_message(value, rendered)
 
     def state_key(self):
-        """مفتاح الحالة اللي بيترجم لنص الشيب."""
+        """مفتاح الحالة اللي بيترجم لنص الشيب.
+
+        لو المحرك حسب حالة أدق (filestate) بنقولها هي، مش "تم" على طول.
+        """
+        if self.phase in PHASE_KEYS:
+            return PHASE_KEYS[self.phase]
         return {WAITING: "state_waiting", RUNNING: "state_running", REVIEW: "state_review",
                 DONE: "state_done", FAILED: "state_failed"}.get(self.state, "state_waiting")
 
@@ -656,6 +675,14 @@ class Batch(QtCore.QObject):
         for entry in self.files:
             out[entry.state] = out.get(entry.state, 0) + 1
         return out
+
+    def phases(self):
+        """عدد الملفات لكل حالة filestate — سطر الأعداد في رأس الطابور."""
+        counted = {}
+        for entry in self.files:
+            if entry.phase:
+                counted[entry.phase] = counted.get(entry.phase, 0) + 1
+        return counted
 
     def total_duration(self):
         return sum(entry.duration for entry in self.files if entry.duration)

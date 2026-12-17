@@ -283,6 +283,16 @@ def _escape(text):
     return (str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))[:120]
 
 
+PHASE_TEXT = {
+    "done": "state_done",
+    "done_without_translation": "state_without_translation",
+    "done_without_burn": "state_without_burn",
+    "done_without_translation_and_burn": "state_without_translation_and_burn",
+    "done_check_tail": "state_check_tail",
+    "failed": "state_failed",
+}
+
+
 class QueuePanel(QtWidgets.QWidget):
     """العمود كله: العنوان، ملخص الدفعة، والملفات."""
 
@@ -325,8 +335,12 @@ class QueuePanel(QtWidgets.QWidget):
         self.summary_line.setAlignment(QtCore.Qt.AlignCenter)
         self.summary_mode = label("", "SummaryMode")
         self.summary_mode.setAlignment(QtCore.Qt.AlignCenter)
+        self.summary_states = label("", "SummaryLine")
+        self.summary_states.setAlignment(QtCore.Qt.AlignCenter)
+        self.summary_states.setWordWrap(True)
         summary_layout.addWidget(self.summary_line)
         summary_layout.addWidget(self.summary_mode)
+        summary_layout.addWidget(self.summary_states)
         root.addWidget(self.summary)
 
         self.area = QtWidgets.QScrollArea()
@@ -438,6 +452,7 @@ class QueuePanel(QtWidgets.QWidget):
         if not files:
             self.summary_line.setText("")
             self.summary_mode.setText("")
+            self.summary_states.setText("")
             return
         parts = [bidi.duration(self.batch.total_duration()),
                  tr("eta_left") % bidi.duration(self.batch.remaining()),
@@ -445,8 +460,22 @@ class QueuePanel(QtWidgets.QWidget):
                             tr("of_word") + " " + bidi.isolate(str(len(files))))]
         self.summary_line.setText("  |  ".join(parts))
         self.summary_mode.setText(tr(MODE_TEXT.get(self.batch.mode, "mode_transcribe_short")))
+        self.summary_states.setText(self._states_line())
         self.footer.setText(tr("engine_footer") % (self._engine_label(), self._engine_place())
                             + "\n" + tr("no_internet"))
+
+    def _states_line(self):
+        """سطر الأعداد: كل حالة بفلوسها، من filestate نفسه مش من تخمين هنا."""
+        counts = self.batch.phases()
+        if not counts:
+            return ""
+        import filestate
+        parts = []
+        for phase in filestate.ALL:
+            number = counts.get(phase, 0)
+            if number:
+                parts.append(bidi.count("%d" % number, tr(PHASE_TEXT.get(phase, "state_done"))))
+        return "  |  ".join(parts)
 
     def _engine_label(self):
         """اسم المحرك من قايمة المحرك نفسها — مفيش اسم محرك مكتوب هنا."""

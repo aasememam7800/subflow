@@ -369,6 +369,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _translate_failed(self, entry, message):
         entry.state = FAILED
+        entry.phase = "failed"
         entry.error = str(message)[:160]
         self.batch.fileChanged.emit(self.batch.files.index(entry))
 
@@ -556,7 +557,11 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             self.engine.log_exception("counting low confidence lines failed")
         entry.low = low
-        entry.state = REVIEW if low else DONE
+        # حالة المحرك هي الأصل: "تم" بتحصل لو مفيش سبب للمراجعة من المحرك ولا منا
+        entry.phase = str(info.get("state") or "")
+        entry.tail = dict(info.get("tail") or {})
+        needs_eye = bool(low) or entry.phase in ("done_check_tail",)
+        entry.state = REVIEW if needs_eye else DONE
         self._finish_pipeline(entry, srt=srt, txt=txt, info=info, lines=int(rows or 0))
         if not entry.duration:
             try:
