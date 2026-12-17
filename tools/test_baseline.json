@@ -12,7 +12,7 @@
   "plain": 0
  },
  "tests/test_burn_isolation.py": {
-  "methods": 5,
+  "methods": 6,
   "plain": 0
  },
  "tests/test_clean_rows.py": {
@@ -75,6 +75,10 @@
   "methods": 3,
   "plain": 0
  },
+ "tests/test_hymt3_language.py": {
+  "methods": 10,
+  "plain": 0
+ },
  "tests/test_install.py": {
   "methods": 6,
   "plain": 0
@@ -111,6 +115,10 @@
   "methods": 0,
   "plain": 17
  },
+ "tests/test_project_translation_memory.py": {
+  "methods": 9,
+  "plain": 0
+ },
  "tests/test_project_writer.py": {
   "methods": 0,
   "plain": 8
@@ -128,7 +136,7 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 18,
+  "methods": 19,
   "plain": 0
  },
  "tests/test_qt_auto.py": {
