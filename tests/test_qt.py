@@ -246,8 +246,15 @@ class FakeEngine:
     def auto_after(self, video, srt, settings, on_status, job=None, progress=None):
         self.auto_calls = getattr(self, "auto_calls", []) + [(video, srt, dict(settings))]
         on_status("auto next steps")
-        return {"srt": srt, "lines": 4, "translated": "",
-                "burned": os.path.join(self.tmp, "video_subtitled.mp4"), "notes": []}
+        notes = list(self.behavior.get("auto_notes") or [])
+        errors = [{"step": note, "message": self.behavior.get("auto_error", "engine down")}
+                  for note in notes if note in ("translate", "burn")]
+        import filestate
+        return {"srt": srt, "lines": 4,
+                "translated": "" if "translate" in notes else srt,
+                "burned": "" if "burn" in notes else os.path.join(self.tmp, "video_subtitled.mp4"),
+                "notes": notes, "errors": errors,
+                "state": filestate.state_for(notes)}
 
 
     def font_for_srt(self, path):

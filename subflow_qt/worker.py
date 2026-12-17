@@ -5,6 +5,8 @@ import threading
 
 from PySide6 import QtCore
 
+import filestate
+
 
 # دالة عرض الرسائل، بتتسجّل من الخيط الرئيسي وقت إنشاء النافذة.
 # قبل كده كان فيه `import engine` جوّه الخيط: أول استيراد لـengine بيسحب
@@ -111,7 +113,8 @@ class TranscribeWorker(QtCore.QObject):
                 else:
                     successes += 1
                     engine.log("Done: %s and %s" % (srt, txt))
-                    info = {"extras": list(extras or []), "auto": None}
+                    info = {"extras": list(extras or []), "auto": None,
+                            "state": "done", "errors": []}
                     if self.settings.get("auto_flow"):
                         # نفس ترتيب تاب التفريغ في Tk: ترتيب السطور، وبعدين ترجمة، وبعدين حرق
                         try:
@@ -122,10 +125,19 @@ class TranscribeWorker(QtCore.QObject):
                             cancelled = True
                             engine.log("Cancelled: " + video)
                             break
-                        except Exception:
+                        except Exception as error:
+                            # السلسلة وقعت في النص: التفريغ سليم، والخطوات اللي
+                            # بعده ما اتعملتش. الحالة تقول كده بدل «تم» وخلاص.
                             engine.log_exception("Automatic next steps failed: " + video)
+                            info["state"] = filestate.DONE_WITHOUT_TRANSLATION_AND_BURN
+                            info["errors"] = [{"step": "auto",
+                                               "message": str(error)[:300]}]
                         if info["auto"]:
                             srt = info["auto"].get("srt") or srt
+                            # الحالة بتروح للواجهة مع الملف: تم / من غير ترجمة /
+                            # من غير حرق / فشل، ومعاها رسالة الخطأ الحقيقية
+                            info["state"] = info["auto"].get("state") or "done"
+                            info["errors"] = list(info["auto"].get("errors") or [])
                     self.file_done.emit(video, srt, txt, int(rows), info)
         except BaseException:
             # BaseException مش Exception: SystemExit أو أي حاجة تانية كانت بتطلع

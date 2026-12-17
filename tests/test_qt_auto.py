@@ -98,6 +98,44 @@ class AutoTest(unittest.TestCase):
         self.assertTrue(wait_until(self.app, lambda: not page.is_busy(), 8000))
         self.assertEqual(getattr(engine, "auto_calls", []), [])
 
+    def run_one(self, page):
+        video = os.path.join(tempfile.mkdtemp(), "clip.mp4")
+        with open(video, "wb") as handle:
+            handle.write(b"\0")
+        page.add_paths([video])
+        page.auto_cb.setChecked(True)
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: not page.is_busy(), 8000))
+        return video
+
+    def test_a_file_whose_translation_failed_is_not_reported_as_done(self):
+        engine, page = self.make({"auto_notes": ["translate"]})
+        self.run_one(page)
+        self.assertIn("Done without translation", page.list.item(0).text())
+        text = page.result_text.text()
+        self.assertIn("Done: 0", text)
+        self.assertIn("without translation: 1", text)
+        self.assertIn("not all of them are complete", text)
+        self.assertNotEqual(page.status.text(), "Done")
+
+    def test_both_steps_failing_get_their_own_wording(self):
+        engine, page = self.make({"auto_notes": ["translate", "burn"]})
+        self.run_one(page)
+        self.assertIn("Done without translation or burn", page.list.item(0).text())
+        self.assertIn("without translation or burn: 1", page.result_text.text())
+
+    def test_a_clean_file_still_says_done(self):
+        engine, page = self.make()
+        self.run_one(page)
+        self.assertEqual(page.list.item(0).text(), "clip.mp4")
+        self.assertEqual(page.status.text(), "Done")
+
+    def test_a_failed_file_is_marked_failed_on_its_own_row(self):
+        engine, page = self.make({"clip.mp4": "fail"})
+        self.run_one(page)
+        self.assertIn("Failed", page.list.item(0).text())
+        self.assertIn("failed: 1", page.result_text.text())
+
     def test_summary_explains_what_was_skipped(self):
         engine, page = self.make()
         page.last_info = {"extras": ["/out/clip_audio.wav", "/out/clip_clean.mp4"],

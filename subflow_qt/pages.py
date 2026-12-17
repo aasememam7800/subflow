@@ -3,6 +3,7 @@ import os
 
 from PySide6 import QtCore, QtWidgets
 
+import filestate
 import i18n
 from .strings import tr
 from .widgets import DropZone, button, card, label
@@ -40,6 +41,9 @@ class TranscribePage(QtWidgets.QWidget):
         self._hours = {}
         self._done = 0
         self._failed = 0
+        # حالة كل ملف بالمسار: تم / من غير ترجمة / من غير حرق / فشل
+        self._states = {}
+        self._reasons = {}
 
         inner = QtWidgets.QWidget()
         root = QtWidgets.QVBoxLayout(inner)
@@ -348,6 +352,8 @@ class TranscribePage(QtWidgets.QWidget):
             return
         self.queue.clear()
         self.list.clear()
+        self._states.clear()
+        self._reasons.clear()
         self._update_count()
         self._update_precheck()
         self._sync_buttons()
@@ -503,6 +509,9 @@ class TranscribePage(QtWidgets.QWidget):
         self.last_result = ""
         self.last_info = {}
         self._burned = []
+        # تشغيل جديد: الحالات القديمة ما تورّثش لملف اتشغّل تاني
+        self._states.clear()
+        self._reasons.clear()
         self.engine.save_last_run([])
         self._refresh_last_run()
         self.result_card.hide()
@@ -571,6 +580,33 @@ class TranscribePage(QtWidgets.QWidget):
         burned = (self.last_info.get("auto") or {}).get("burned")
         if burned:
             self._burned.append(burned)
+        self._set_state(video, self.last_info.get("state") or filestate.DONE,
+                        self.last_info.get("errors") or [])
+
+    def _set_state(self, video, state, errors=()):
+        """حالة الملف بتتحفظ، وبتتكتب على سطره في القايمة على طول."""
+        state = str(state or filestate.DONE)
+        self._states[video] = state
+        reason = ""
+        for item in errors or ():
+            message = str((item or {}).get("message") or "").strip()
+            if message:
+                reason = message
+                break
+        self._reasons[video] = reason
+        row = self.queue.index(video) if video in self.queue else -1
+        if 0 <= row < self.list.count():
+            name = os.path.basename(video)
+            text = name if state == filestate.DONE else "%s — %s" % (name, self._state_label(state))
+            self.list.item(row).setText(text)
+            self.list.item(row).setToolTip(reason or text)
+
+    def _state_label(self, state):
+        return tr({filestate.DONE: "state_done",
+                   filestate.DONE_WITHOUT_TRANSLATION: "state_without_translation",
+                   filestate.DONE_WITHOUT_BURN: "state_without_burn",
+                   filestate.DONE_WITHOUT_TRANSLATION_AND_BURN: "state_without_translation_and_burn",
+                   filestate.FAILED: "state_failed"}.get(state, "state_done"))
 
     def _extra_lines(self):
         """سطور النتيجة: اللي الوضع التلقائي عمله والملفات الزيادة اللي المحرك طلّعها."""
@@ -589,10 +625,6 @@ class TranscribePage(QtWidgets.QWidget):
                 lines.append(tr("auto_skipped_model"))
             if "no_video" in notes:
                 lines.append(tr("auto_skipped_video"))
-            if "translate" in notes:
-                lines.append(tr("auto_failed_translate"))
-            if "burn" in notes:
-                lines.append(tr("auto_failed_burn"))
         extras = list(info.get("extras") or [])
         for path in extras:
             name = os.path.basename(path)
@@ -604,7 +636,36 @@ class TranscribePage(QtWidgets.QWidget):
 
     def _on_file_failed(self, video, message):
         self._failed += 1
+        self._set_state(video, filestate.FAILED, [{"message": message}])
         self.status.setText(tr("failed_file") % (os.path.basename(video), message))
+
+    def _state_lines(self):
+        """سطر لكل ملف مش «تم»: اسمه وحالته وسبب الفشل الحقيقي."""
+        lines = []
+        for video in self.queue:
+            state = self._states.get(video, filestate.DONE)
+            if state == filestate.DONE:
+                continue
+            line = tr("file_state") % (os.path.basename(video), self._state_label(state))
+            reason = self._reasons.get(video) or ""
+            if reason:
+                # سبب الفشل الحقيقي، مش «التفاصيل في السجل»
+                line += ": " + reason
+            lines.append(line)
+        return lines
+
+    def _counts_line(self):
+        counts = filestate.summarize(self._states.get(video, filestate.DONE)
+                                     for video in self.queue)
+        return tr("state_counts") % (counts[filestate.DONE],
+                                     counts[filestate.DONE_WITHOUT_TRANSLATION],
+                                     counts[filestate.DONE_WITHOUT_BURN],
+                                     counts[filestate.DONE_WITHOUT_TRANSLATION_AND_BURN],
+                                     counts[filestate.FAILED])
+
+    def _partial_count(self):
+        return sum(1 for video in self.queue
+                   if filestate.is_partial(self._states.get(video, filestate.DONE)))
 
     def _on_all_done(self, cancelled, failures, successes):
         self.busy = False
@@ -619,6 +680,15 @@ class TranscribePage(QtWidgets.QWidget):
             text = tr("done_text") % successes
         else:
             text = tr("all_failed")
+        partial = self._partial_count()
+        if not cancelled and partial and not failures:
+            # مفيش «خلصنا» وملف ناقص: العنوان بيقول، والتفاصيل تحته بالسطر
+            text = tr("done_partial") % successes
+        counts = self._counts_line() if not cancelled and (partial or failures) else ""
+        if counts:
+            text = text + "\n" + counts
+        for line in self._state_lines():
+            text = text + "\n" + line
         extra = self._extra_lines()
         if extra:
             text = text + "\n" + "\n".join(extra)
@@ -628,7 +698,12 @@ class TranscribePage(QtWidgets.QWidget):
         self.go_translate_btn.setVisible(has)
         self.go_burn_btn.setVisible(has and bool(self.last_video))
         self.result_card.show()
-        self.status.setText(tr("done_title") if successes and not cancelled else text)
+        if cancelled:
+            self.status.setText(text)
+        elif partial or failures:
+            self.status.setText(tr("done_incomplete"))
+        else:
+            self.status.setText(tr("done_title") if successes else text)
         if not cancelled:
             self.engine.save_last_run(self._burned)
         self._refresh_last_run()
