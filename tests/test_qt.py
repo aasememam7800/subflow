@@ -78,6 +78,10 @@ class FakeEngine(object):
         self.fix_error = None
         self.missing = []
         self.translated = []
+        # حزمة فصل الموسيقى: نفس الأربع دوال اللي MusicPage بينادي عليها
+        self.pack_starts = []
+        self.pack_stops = 0
+        self.pack_running = bool(self.behavior.get("pack_busy", False))
 
     # ---- التفريغ ----
     def new_job(self):
@@ -309,6 +313,36 @@ class FakeEngine(object):
         import memory_io
         self.memory_calls = getattr(self, "memory_calls", []) + [("export_tm", path)]
         return memory_io.write_tm(path, [("cue", "سطر")])
+
+    # ---- حزمة فصل الموسيقى ----
+    def musicpack_state(self):
+        if self.behavior.get("pack_start") == "done":
+            return "ready"
+        return self.behavior.get("pack_state", "missing")
+
+    def musicpack_busy(self):
+        return self.pack_running
+
+    def musicpack_phase(self):
+        return ("download", "demucs")
+
+    def musicpack_elapsed(self):
+        return 12
+
+    def musicpack_text(self, detail, seconds):
+        return "pack installing %s %ds" % (detail, seconds)
+
+    def musicpack_start(self, model_only=False):
+        if self.behavior.get("pack_start") == "fail":
+            return False
+        self.pack_starts.append(model_only)
+        self.pack_running = True
+        return True
+
+    def musicpack_stop(self):
+        self.pack_stops += 1
+        self.pack_running = False
+        return True
 
     def completeness_for(self, srt):
         """حكم اكتمال التفريغ زي اللي المحرك بيكتبه في تقرير الثقة."""

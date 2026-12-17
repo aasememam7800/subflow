@@ -214,12 +214,52 @@ class PanelsTest(unittest.TestCase):
         self.assertIn("pip could not reach the network", window.workspace.tools.text.text())
         self.assertTrue(window.workspace.tools.isVisible())      # لسه ظاهر: لسه ناقص
 
-    def test_the_music_pack_page_still_works_as_a_dialog(self):
+    def music_page(self, behavior=None, lang="en"):
+        """نفس الصفحة اللي الشل بيفتحها من زرار الموسيقى، من غير ما نفتحها بالـexec."""
         from subflow_qt.pages_music import MusicPage
-        engine, window = self.make()
-        page = MusicPage(engine, window.settings)
+        i18n.set_language(lang)
+        engine = FakeEngine(behavior or {})
+        page = MusicPage(engine, engine.load_settings())
         self.addCleanup(page.deleteLater)
+        page.refresh()
+        return engine, page
+
+    def test_the_music_pack_page_still_works_as_a_dialog(self):
+        engine, page = self.music_page()
         self.assertIsNotNone(page)
+
+    def test_missing_pack_offers_install_and_locks_the_option(self):
+        """منقولة من test_qt_music: الصفحة نفسها، بس من غير نافذة قديمة."""
+        engine, page = self.music_page({"pack_state": "missing"})
+        self.assertIn("Install", page.action_btn.text())
+        self.assertFalse(page.demucs_cb.isEnabled())
+        self.assertTrue(page.note.text())
+
+    def test_ready_pack_enables_the_option(self):
+        engine, page = self.music_page({"pack_state": "ready"})
+        self.assertTrue(page.demucs_cb.isEnabled())
+        self.assertFalse(page.note.text())
+
+    def test_a_missing_model_finishes_the_setup_instead_of_reinstalling(self):
+        engine, page = self.music_page({"pack_state": "model-missing"})
+        page.toggle()
+        self.assertEqual(engine.pack_starts, [True])
+
+    def test_install_shows_progress_and_cancel_stops_it(self):
+        engine, page = self.music_page({"pack_state": "missing"})
+        page.toggle()
+        self.assertEqual(engine.pack_starts, [False])
+        self.assertIn("Cancel", page.action_btn.text())
+        self.assertIn("pack installing", page.state_label.text())
+        self.assertTrue(page._timer.isActive())
+        page.toggle()                                    # تاني ضغطة = إلغاء
+        self.assertEqual(engine.pack_stops, 1)
+
+    def test_a_pack_that_will_not_start_says_so(self):
+        engine, page = self.music_page({"pack_state": "missing", "pack_start": "fail"})
+        page.toggle()
+        self.assertTrue(page.status.text())
+        self.assertFalse(page._timer.isActive())
 
     # ---------- السجل ----------
     def test_the_log_dialog_shows_the_tail_and_copies_it(self):
