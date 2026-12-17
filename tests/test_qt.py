@@ -537,6 +537,34 @@ class QtUi(unittest.TestCase):
                         window2.stack.geometry().x())
         self.make(lang="ar")  # يرجّع الاتجاه للعربي للاختبارات اللي بعده
 
+
+    def test_the_summary_names_the_first_failure_and_its_reason(self):
+        # العدد لوحده ما بيقولش مين فشل ولا ليه
+        window, _ = self.make()
+        page = window.transcribe
+        folder, (a, b) = self.files("a.mp4", "b.mp4")
+        page.add_paths([a, b])
+        page._set_state(a, "failed", reason="ffmpeg said the audio stream is missing")
+        page._set_state(b, "done")
+        line = page._counts_line()
+        self.assertIn("a.mp4", line)
+        self.assertIn("ffmpeg said the audio stream is missing", line)
+
+    def test_a_disabled_start_button_says_why(self):
+        window, _ = self.make()
+        page = window.transcribe
+        self.assertFalse(page.start_btn.isEnabled())
+        self.assertTrue(page.start_btn.toolTip().strip())
+        folder, (movie,) = self.files("movie.mp4")
+        page.add_paths([movie])
+        self.assertTrue(page.start_btn.isEnabled())
+        self.assertEqual(page.start_btn.toolTip(), "")
+
+    def test_every_button_style_answers_a_press(self):
+        css = self.theme.stylesheet(False, 100)
+        for name in ("Primary", "Ghost", "Danger", "Nav"):
+            self.assertIn("QPushButton#%s:pressed" % name, css)
+
     def test_add_paths_filters_dedupes_and_expands_folders(self):
         window, _ = self.make()
         page = window.transcribe

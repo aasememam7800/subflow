@@ -37,18 +37,22 @@ QLabel#DropTitle { font-size: 17px; font-weight: 600; }
 QPushButton#Nav { background: transparent; border: none; border-radius: 10px;
                   padding: 10px 14px; text-align: start; font-size: 14px; }
 QPushButton#Nav:hover { background: $soft; }
+QPushButton#Nav:pressed { background: $selection; }
 QPushButton#Nav:checked { background: $selection; color: $accent; font-weight: 600; }
 QPushButton#Primary { background: $accent; color: $accent_text; border: none;
                       border-radius: 10px; padding: 10px 22px; font-size: 14px; font-weight: 600; }
 QPushButton#Primary:hover { background: $accent_hover; }
+QPushButton#Primary:pressed { background: $accent_hover; padding-top: 11px; padding-bottom: 9px; }
 QPushButton#Primary:disabled { background: $soft; color: $muted; }
 QPushButton#Danger { background: transparent; color: $danger; border: 1px solid $danger;
                      border-radius: 10px; padding: 9px 20px; font-size: 14px; }
 QPushButton#Danger:hover { background: $danger; color: $accent_text; }
+QPushButton#Danger:pressed { background: $danger_hover; color: $accent_text; }
 QPushButton#Danger:disabled { color: $muted; border-color: $border; }
 QPushButton#Ghost { background: transparent; border: 1px solid $border; border-radius: 10px;
                     padding: 8px 16px; }
 QPushButton#Ghost:hover { background: $soft; }
+QPushButton#Ghost:pressed { background: $selection; padding-top: 9px; padding-bottom: 7px; }
 QPushButton#Ghost:disabled { color: $muted; }
 QComboBox { background: $input_bg; border: 1px solid $border; border-radius: 8px;
             padding: 6px 10px; min-height: 22px; }

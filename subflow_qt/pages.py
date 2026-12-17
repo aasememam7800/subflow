@@ -388,6 +388,14 @@ class TranscribePage(QtWidgets.QWidget):
     def _sync_buttons(self):
         busy = self.busy
         self.start_btn.setEnabled(bool(self.queue) and not busy and not self.locked)
+        if busy:
+            self.start_btn.setToolTip(tr("why_start_busy"))
+        elif self.locked:
+            self.start_btn.setToolTip(tr("why_start_locked"))
+        elif not self.queue:
+            self.start_btn.setToolTip(tr("why_start_empty"))
+        else:
+            self.start_btn.setToolTip("")
         if hasattr(self, "last_run_btn"):
             self._refresh_last_run()
         self.cancel_btn.setEnabled(busy)
@@ -428,6 +436,9 @@ class TranscribePage(QtWidgets.QWidget):
         self.last_run_btn.setText(tr("last_run_folder") if kind == "folder"
                                   else tr("last_run_open"))
         self.last_run_btn.setEnabled(kind != "none" and not self.busy)
+        # الزر معطّل لحد ما يبقى فيه ملف محروق: بنقولها بدل ما يفضل صامت
+        self.last_run_btn.setToolTip("" if (kind != "none" and not self.busy)
+                                     else tr("why_last_run_disabled"))
         self.last_run_btn.setVisible(True)
 
     def open_last_run(self):
@@ -708,13 +719,23 @@ class TranscribePage(QtWidgets.QWidget):
     def _counts_line(self):
         counts = filestate.summarize(self._states.get(video, filestate.DONE)
                                      for video in self.queue)
-        return tr("state_counts") % (counts[filestate.DONE],
+        line = tr("state_counts") % (counts[filestate.DONE],
                                      counts[filestate.DONE_WITHOUT_TRANSLATION],
                                      counts[filestate.DONE_WITHOUT_BURN],
                                      counts[filestate.DONE_WITHOUT_TRANSLATION_AND_BURN],
                                      counts[filestate.DONE_CHECK_TAIL],
                                      counts[filestate.FAILED],
                                      len(self._partial_failed))
+        # العدد لوحده ما بيقولش مين فشل ولا ليه: بنسمّي أول فشل وسببه على
+        # نفس السطر، والتفاصيل الكاملة لسه تحت، سطر لكل ملف.
+        for video in self.queue:
+            if self._states.get(video) == filestate.FAILED:
+                name = os.path.basename(video)
+                reason = (self._reasons.get(video) or "").strip()
+                line += " · " + (tr("counts_first_failure") % (name, reason)
+                                 if reason else tr("counts_first_failure_bare") % name)
+                break
+        return line
 
     def _partial_count(self):
         return sum(1 for video in self.queue
