@@ -1,5 +1,6 @@
 import sys, types, unittest
-sys.modules.setdefault("diag", types.ModuleType("diag"))
+import diagstub  # noqa: E402
+diagstub.install()
 import glossary_tm as g
 
 class GlossaryTmTests(unittest.TestCase):

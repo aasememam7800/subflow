@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import diagstub  # noqa: E402
 import hashlib
 import io
 import json
@@ -183,7 +184,7 @@ class ManagerTests(unittest.TestCase):
             self.assertTrue(manager.ready())
 
     def test_translate_fallback_descriptor_ready_only_when_real(self):
-        sys.modules.setdefault("diag", type(sys)("diag"))
+        diagstub.install()
         import translate
         with tempfile.TemporaryDirectory() as d:
             self.assertFalse(translate.engine_ready("hy-mt3", d, "en", "ar"))

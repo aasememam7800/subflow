@@ -176,7 +176,7 @@
   "plain": 0
  },
  "tests/test_regressions.py": {
-  "methods": 20,
+  "methods": 21,
   "plain": 0
  },
  "tests/test_release_licenses.py": {

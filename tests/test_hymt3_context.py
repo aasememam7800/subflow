@@ -1,5 +1,6 @@
 import json, sys, types, unittest
-sys.modules.setdefault("diag", types.ModuleType("diag"))
+import diagstub  # noqa: E402
+diagstub.install()
 import hymt3
 
 class FakeServer:
