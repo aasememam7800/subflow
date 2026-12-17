@@ -10,3 +10,5 @@ tkinterdnd2==0.7.0
 fpdf2==2.9.0
 arabic-reshaper==3.1.0
 python-bidi==0.6.12
+# Bundled for accurate PDF mark placement; the app can fall back without it.
+uharfbuzz==0.57.0

@@ -22,6 +22,7 @@ REQUIRED = [
     ("fpdf", "fpdf2", False),
     ("arabic_reshaper", "arabic-reshaper", False),
     ("bidi", "python-bidi", False),
+    ("uharfbuzz", "uharfbuzz", False),
 ]
 
 

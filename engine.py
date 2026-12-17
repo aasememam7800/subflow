@@ -800,7 +800,7 @@ _REQUIRED_KEYS = {"faster_whisper": "whisper", "pysubs2": "subs", "tkinterdnd2":
                   "fpdf": "pdf", "arabic_reshaper": "arabic", "bidi": "bidi"}
 
 CHECK_ROWS = ("python", "ffmpeg", "whisper", "dnd", "subs", "ctranslate2", "sentencepiece",
-              "pdf", "arabic", "bidi", "demucs", "ffsubsync", "subtitle", "models",
+              "pdf", "arabic", "bidi", "uharfbuzz", "demucs", "ffsubsync", "subtitle", "models",
               "translation")
 
 
@@ -840,7 +840,7 @@ def check_status():
         ok = _module_ok(module)
         add(required_key(module), package,
             _i18n.t("installed") if ok else _i18n.t("not installed"),
-            "ok" if ok else "missing")
+            "ok" if ok else ("optional" if module == "uharfbuzz" else "missing"))
 
     demucs = demucs_available()
     add("demucs", "demucs", _i18n.t("installed") if demucs else _i18n.t("not installed"),

@@ -304,7 +304,7 @@ LICENSE_MARKERS = {
 }
 COLLECT_ALL_ROWS = ["faster-whisper", "ctranslate2", "tokenizers", "onnxruntime",
                     "PyAV", "tkinterdnd2", "sentencepiece", "pysubs2", "fpdf2",
-                    "arabic-reshaper", "python-bidi", "huggingface_hub",
+                    "arabic-reshaper", "python-bidi", "uharfbuzz", "huggingface_hub",
                     "certifi", "pip", "keyring"]
 
 
