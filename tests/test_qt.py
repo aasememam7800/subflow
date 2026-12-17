@@ -164,7 +164,13 @@ class FakeEngine:
             time.sleep(0.01)
         if mode == "fail":
             raise RuntimeError("engine down")
-        return os.path.join(self.tmp, "out_%s.srt" % dst), 12
+        return os.path.join(self.tmp, "out_%s.srt" % dst), 12, 0
+
+    def translate_has_route(self, src, dst):
+        """الطريق موجود ولا لأ: الاختبار بيحدده بـno_route، والافتراضي موجود."""
+        if self.behavior.get("no_route"):
+            return False
+        return bool(src) and bool(dst) and src != dst
 
     def friendly_engine_error(self, engine, error):
         return "[%s] %s" % (engine, error)
