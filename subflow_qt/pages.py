@@ -22,6 +22,27 @@ def _scroll(inner):
     return area
 
 
+def _save_with_notice(page, engine, settings):
+    """بيحفظ الإعدادات، ولو الحفظ اترفض بيقول السبب في الصفحة اللي المستخدم فيها.
+
+    الرفض بيحصل لما ملف الإعدادات موجود وما اتقراش في التشغيل ده، وكتابته فوقه
+    بتمسح إعدادات المستخدم. القرار في video_clean.save_settings؛ اللي هنا إن
+    المستخدم يشوف النتيجة، لأن الرفض الصامت معناه إنه بيفكر إن اختياره اتحفظ.
+    """
+    ok = engine.save_settings(settings)
+    # الرفض هو False صريحة: محرك قديم أو مزيّف بيرجّع None، وده مش رفض
+    status = getattr(page, "save_status", None)
+    if status is not None:
+        if ok is False:
+            status.setText(tr("settings_not_saved"))
+            status.show()
+        else:
+            status.hide()
+    elif ok is False:
+        engine.log_exception("settings not saved from %s" % type(page).__name__)
+    return ok
+
+
 class TranscribePage(QtWidgets.QWidget):
     busyChanged = QtCore.Signal(bool)
     translateRequested = QtCore.Signal(str)
@@ -139,6 +160,9 @@ class TranscribePage(QtWidgets.QWidget):
         self.bar.setTextVisible(False)
         self.eta = label("", "Muted")
         rl.addWidget(self.status)
+        self.save_status = label("", "Warn", wrap=True)
+        self.save_status.hide()
+        rl.addWidget(self.save_status)
         rl.addWidget(self.bar)
         rl.addWidget(self.eta)
         # الخطوات الجاية تلقائي: ترتيب، ترجمة، حرق — في كارت التشغيل تحت عشان
@@ -513,7 +537,7 @@ class TranscribePage(QtWidgets.QWidget):
         if not self._space_is_enough():
             self.status.setText(tr("space_cancelled"))
             return
-        self.engine.save_settings(settings)
+        _save_with_notice(self, self.engine, settings)
         self.busy = True
         self._done = self._failed = 0
         self.last_result = ""
@@ -783,7 +807,7 @@ class TranscribePage(QtWidgets.QWidget):
             self.engine.open_folder(self.engine.output_dir())
         self._sync_buttons()
         self.busyChanged.emit(False)
-        self.engine.save_settings(self.settings)
+        _save_with_notice(self, self.engine, self.settings)
 
     def _cleanup_thread(self, thread, worker):
         try:
@@ -889,6 +913,10 @@ class SettingsPage(QtWidgets.QWidget):
         layout.setSpacing(16)
         self.title = label("", "H1")
         layout.addWidget(self.title)
+        # رفض الحفظ بيتقال هنا: اللي في الشاشة شغال، والملف ما اتغيّرش
+        self.save_status = label("", "Warn", wrap=True)
+        self.save_status.hide()
+        layout.addWidget(self.save_status)
 
         self.look_card, ll = card()
         self.look_title = label("", "H2")
@@ -1040,7 +1068,11 @@ class SettingsPage(QtWidgets.QWidget):
         if bool(self.settings.get(key)) == bool(checked):
             return
         self.settings[key] = bool(checked)
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
+
+    def _persist_settings(self):
+        """حفظ الإعدادات من الصفحة، والرفض بيتقال هنا بدل ما يتبلع."""
+        return _save_with_notice(self, self.engine, self.settings)
 
     def _save_online(self, checked):
         """تفعيل/إيقاف المحركات الأونلاين: بيتحفظ، وبيوصل للمحرك، والقايمة بتتحدّث."""
@@ -1048,7 +1080,7 @@ class SettingsPage(QtWidgets.QWidget):
         if bool(self.settings.get("online_engines")) == checked:
             return
         self.settings["online_engines"] = checked
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
         try:
             self.engine.configure_keys(self.settings)
         except Exception:
@@ -1060,7 +1092,7 @@ class SettingsPage(QtWidgets.QWidget):
         if text == str(self.settings.get("corrections_text") or ""):
             return
         self.settings["corrections_text"] = text
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
 
     def _clear_memory(self):
         answer = QtWidgets.QMessageBox.question(
@@ -1154,7 +1186,9 @@ class SettingsPage(QtWidgets.QWidget):
         self.glossary_edit.blockSignals(True)
         self.glossary_edit.setPlainText(str(self.settings.get("glossary_text") or ""))
         self.glossary_edit.blockSignals(False)
-        self.engine.save_settings(self.settings)
+        if self._persist_settings() is False:
+            self.glossary_hint.setText(tr("settings_not_saved"))
+            return
         self.glossary_hint.setText(
             tr("glossary_imported") % (int(result.get("added", 0)),
                                        int(result.get("total", 0))))
@@ -1209,14 +1243,14 @@ class SettingsPage(QtWidgets.QWidget):
         if text == str(self.settings.get("glossary_text") or ""):
             return
         self.settings["glossary_text"] = text
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
 
     def _save_font_scale(self, _index):
         value = int(self.font_box.currentData() or 100)
         if int(self.settings.get("font_scale", 100) or 100) == value:
             return
         self.settings["font_scale"] = value
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
         self.fontScaleChanged.emit(value)
 
     def _save_keys(self):
@@ -1233,7 +1267,7 @@ class SettingsPage(QtWidgets.QWidget):
                 self.settings[field] = value
                 plain = True
         self.engine.configure_keys(new)
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
         self.keys_note.setText(tr("keys_plain_note") if plain else tr("keys_note"))
         self.keysChanged.emit()
 
