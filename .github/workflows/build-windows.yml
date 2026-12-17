@@ -277,6 +277,16 @@ jobs:
           '--- e2e report'
           Get-Content $report
           if (-not (Select-String -Path $report -Pattern '^result: PASS' -Quiet)) { Write-Error 'the e2e report does not say PASS'; exit 1 }
+          # A run that skips work returns early and writes fewer checks, so the
+          # count is the honest floor here. Wall-clock time is not: with the
+          # models restored from the cache the whole step legitimately finishes
+          # in about four seconds, so a seconds threshold would fail a good run
+          # and a low one would catch nothing.
+          $summary = (Select-String -Path $report -Pattern '^result: PASS \((\d+) checks, 0 failed\)$').Matches
+          if (-not $summary) { Write-Error 'the e2e report has no "result: PASS (N checks, 0 failed)" line'; exit 1 }
+          $checks = [int]$summary[0].Groups[1].Value
+          "e2e_checks=$checks"
+          if ($checks -lt 13) { Write-Error "the e2e run reported $checks checks, expected at least 13: it skipped work"; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Error "the e2e run exited $($p.ExitCode)"; exit 1 }
 
       # Gates the moment a signing credential appears in the repository, and
