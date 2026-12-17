@@ -15,6 +15,9 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(ROOT, "tools", "capability_parity.py")
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import capability_parity  # noqa: E402  (the one "delete this tree" implementation)
 
 MAIN_FILES = {
     "subflow_qt_main.py": (
@@ -169,12 +172,10 @@ class CapabilityParityTest(unittest.TestCase):
         self.allowlist = os.path.join(self.tmp, "allowlist.txt")
 
     def tearDown(self):
-        for dirpath, dirnames, filenames in os.walk(self.tmp, topdown=False):
-            for name in filenames:
-                os.unlink(os.path.join(dirpath, name))
-            for name in dirnames:
-                os.rmdir(os.path.join(dirpath, name))
-        os.rmdir(self.tmp)
+        # One implementation of "delete this tree": the tool's. Git objects are
+        # read-only and Windows will not delete a read-only file, which is
+        # exactly what that helper exists for.
+        capability_parity.remove_tree(self.tmp)
 
     def report(self, *args):
         out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "feature",
