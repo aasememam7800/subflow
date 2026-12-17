@@ -8,6 +8,7 @@
 """
 import os
 import sys
+import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -17,9 +18,6 @@ sys.path.insert(0, ROOT)
 import translate  # noqa: E402
 
 ALL_ENGINES = ("auto", "hy-mt3", "argos", "mymemory", "deepl", "google_cloud")
-BANNED = ("soon", "coming", "later", "future", "commercial", "beta", "trial",
-          "paid", "licen", "upgrade", "قريب", "لاحق", "مدفوع", "تجاري", "ترخيص",
-          "نسخة مدفوعة", "ترقية")
 
 
 def codes(settings=None):
@@ -49,11 +47,36 @@ class EngineListTests(unittest.TestCase):
         for settings in variants:
             self.assertEqual(codes(settings), base, settings)
 
-    def test_no_label_promises_a_future_release_or_a_licence(self):
-        for label, _code in translate.engine_choices({}):
-            lowered = label.lower()
-            for word in BANNED:
-                self.assertNotIn(word, lowered, label)
+    def test_every_engine_is_visible_and_only_the_reason_says_no(self):
+        # اللي بنختبره: كل محرك موجود في القايمة، واللي مش قادر يشتغل ليه سبب
+        # مكتوب - مش كلمة ممنوعة في الاسم. قايمة كلمات ممنوعة كانت هتفشل على
+        # «paid API» الحقيقية وتسيب تعطيل حقيقي يعدّي.
+        listed = codes({})
+        self.assertTrue(listed)
+        for code in ALL_ENGINES:
+            self.assertIn(code, listed)
+            reason = translate.engine_note(code, {})
+            if code in ("deepl", "google_cloud"):
+                self.assertEqual(reason, "online_off")
+            if code in ("mymemory",):
+                self.assertEqual(reason, "online_off")
+            if code in ("auto", "hy-mt3", "argos"):
+                self.assertEqual(reason, "")
+        # ولا محرك بيتشال لما التفعيل يتغيّر
+        translate.set_online_allowed(True)
+        self.assertEqual(codes({}), listed)
+
+    def test_unofficial_google_is_the_one_engine_configuration_can_drop(self):
+        # ستة في التكوين العادي لو المحرك غير الرسمي مقفول، وسبعة لو مفتوح.
+        real = list(translate.ONLINE_ENGINES)
+        try:
+            translate.ONLINE_ENGINES[:] = [name for name in real if name != "google"]
+            without = codes({})
+            self.assertNotIn("google", without)
+            self.assertEqual(len(without), 6)
+        finally:
+            translate.ONLINE_ENGINES[:] = real
+        self.assertEqual(len(codes({})), 7)
 
     def test_an_online_engine_says_why_it_cannot_run(self):
         # مقفول: السبب هو القفل، مش اختفاء الاختيار
@@ -184,6 +207,23 @@ class PickerTests(unittest.TestCase):
         page = self.make()
         self.select(page, "mymemory")
         self.assertEqual(page.note.text(), tr("online_engine_off"))
+
+    def test_start_refuses_before_running_when_the_engine_cannot_run(self):
+        # الزرار ما يبدأش شغل ويكتشف بعد قراءة الملف إن المحرك مش قادر يشتغل
+        from subflow_qt.strings import tr
+        translate.set_online_allowed(True)
+        page = self.make({"online_engines": True})
+        self.select(page, "deepl")
+        path = os.path.join(tempfile.mkdtemp(), "a.srt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nhi\n")
+        page.picker.set_path(path)
+        for box, code in ((page.from_box, "en"), (page.to_box, "ar")):
+            names = [box.itemData(i) for i in range(box.count())]
+            box.setCurrentIndex(names.index(code))
+        page.start()
+        self.assertEqual(page.status.text(), tr("engine_key_missing"))
+        self.assertFalse(page.is_busy())
 
     def test_a_keyed_engine_with_a_key_discloses_what_leaves_the_pc(self):
         from subflow_qt.strings import tr

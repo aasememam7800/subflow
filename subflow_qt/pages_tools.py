@@ -430,6 +430,19 @@ class TranslatePage(_ToolPage):
         if name == "argos" and self.missing:
             self.status.setText(tr("need_model"))
             return
+        # المحرك اللي مش قادر يشتغل بيترفض هنا، قبل قراءة الملف وقبل أي شغل:
+        # النص اللي جنب القايمة هو نفسه اللي بيتقال في الحالة، فما فيش سببين
+        # مختلفين لنفس الحالة.
+        try:
+            blocker = str(self.engine.engine_blocker(name, self.settings) or "")
+        except Exception:
+            self.engine.log_exception("engine_blocker failed at start")
+            blocker = ""
+        if blocker:
+            reason = tr(ENGINE_NOTES.get(blocker, "online_note"))
+            self.note.setText(reason)
+            self.status.setText(reason)
+            return
         self._remember()
         self.engine.configure_keys(self.settings)
         self.engine.save_settings(self.settings)

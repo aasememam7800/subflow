@@ -266,10 +266,13 @@ def _keyring():
 
 
 def load_keys(settings):
-    """مفاتيح الـAPI: من Windows Credential Manager الأول، وبعدها من ملف الإعدادات.
+    """مفاتيح الـAPI: المخزّن في Credential Manager هو المرجع.
 
-    الترتيب ده بيخلّي النسخ القديمة اللي فيها مفاتيح في الملف شغالة، وفي نفس الوقت
-    أي مفتاح جديد مابيتكتبش في الملف.
+    المفتاح المخزّن بيكسب لو موجود. قيمة في ملف الإعدادات بتُستخدم بس لما مفيش
+    مفتاح مخزّن، وبتتنقل للـCredential Manager بعدها. الترتيب قبل كده كان
+    بالعكس: أي قيمة في الملف كانت بتكتب فوق المفتاح المخزّن، فقيمة قديمة في
+    الملف كانت بتمسح مفتاح أحدث اتحفظ بعدها - نفس العيب اللي الفرع ده موجود
+    عشان يمنعه، في الاتجاه التاني.
     """
     store = _keyring()
     values = {}
@@ -281,17 +284,17 @@ def load_keys(settings):
                 stored = store.get_password(KEYRING_SERVICE, field) or ""
             except Exception:
                 stored = ""
-        if file_value:
-            # قيمة في الملف معناها آخر حفظ مقدرش يوصل للـkeyring، فهي الأحدث
-            values[field] = file_value
-            if store is not None and stored != file_value:
-                try:
-                    store.set_password(KEYRING_SERVICE, field, file_value)
-                    log("Moved %s from the settings file into Credential Manager" % field)
-                except Exception:
-                    log_exception("could not move %s into Credential Manager" % field)
+        if stored:
+            values[field] = stored
             continue
-        values[field] = stored
+        values[field] = file_value
+        if store is not None and file_value:
+            # النسخة القديمة اللي المفتاح فيها في الملف بس: بننقله مرة واحدة
+            try:
+                store.set_password(KEYRING_SERVICE, field, file_value)
+                log("Moved %s from the settings file into Credential Manager" % field)
+            except Exception:
+                log_exception("could not move %s into Credential Manager" % field)
     return values
 
 

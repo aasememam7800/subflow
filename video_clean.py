@@ -5116,7 +5116,12 @@ def friendly_engine_error(engine, error):
     if "cancel" in text.lower():
         return t("Cancelled.")
     low = text.lower()
-    if "api key" in low and ("missing" in low or "rejected" in low):
+    # مفتاح ناقص ومفتاح مرفوض حاجتين مختلفتين: الأولى المستخدم يحطّه، والتانية
+    # الخدمة رفضته. الرسالة الغلط بتخلّي المستخدم يدوّر على مفتاح جديد وهو لسه
+    # ما حطش واحد أصلاً.
+    if "api key" in low and "missing" in low:
+        return t("That engine needs an API key and none is saved. Add it in Settings; nothing was sent anywhere.")
+    if "api key" in low and "rejected" in low:
         return t("The translation service rejected the API key")
     if "quota" in low:
         return t("The translation service quota is finished")
