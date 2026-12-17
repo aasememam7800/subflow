@@ -266,7 +266,46 @@ def validate_explicit_skips():
     return problems
 
 
+def build_suite(module, methods):
+    """Suite من الطرق المعرفة بـdef في هذا الملف فقط.
+
+    loadTestsFromModule يجمع أيضًا classes مستوردة وطرقًا موروثة
+    وwrapper classes تلصق الدوال العادية كـstaticmethod (نمط
+    ProjectStoreTests/ProjectControllerTests لخدمة unittest
+    discover) — فيُشغَّل الاختبار مرتين ويظهر «منفَّذ غير مكتشف».
+    هنا: class معرفة في الوحدة نفسها + طريقة معرفة بـdef فيها فقط؛
+    الدوال العادية يشغلها run_plain مرة واحدة. أي class لا تصلح
+    مشكلة صريحة، لا تخطٍّ صامت.
+    """
+    suite = unittest.TestSuite()
+    problems = []
+    by_class = {}
+    for mid in methods:
+        cls_name, _, method = mid.rpartition(".")
+        by_class.setdefault(cls_name, []).append(method)
+    for cls_name in sorted(by_class):
+        cls = getattr(module, cls_name, None)
+        if cls is None or not inspect.isclass(cls) \
+                or not issubclass(cls, unittest.TestCase) \
+                or cls.__module__ != module.__name__:
+            problems.append(
+                "%s is not a TestCase class defined in this module; "
+                "its %d AST method(s) cannot run as TestCase tests"
+                % (cls_name, len(by_class[cls_name])))
+            continue
+        for method in by_class[cls_name]:
+            suite.addTest(cls(method))
+    return suite, problems
+
+
 def main(argv):
+    # Windows CI: stdout بترميز charmap ينهار عند طباعة مشكلة فيها
+    # عربي (UnicodeEncodeError) فيخفي بقية المشاكل. UTF-8 صريح.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except Exception:
+            pass
     unknown = [a for a in argv if a.startswith("--") and a != "--write-baseline"]
     if unknown:
         print("unknown option(s): %s" % ", ".join(unknown))
@@ -343,9 +382,13 @@ def main(argv):
             continue
         files_executed += 1
 
-        # TestCase عبر unittest (يحترم setUp/tearDown وskip decorators)
+        # TestCase عبر unittest (يحترم setUp/tearDown وskip decorators)،
+        # بالطرق المعرفة في هذا الملف فقط حتى لا تتكرر الدوال العادية
+        # عبر wrapper classes ولا تُجمع classes مستوردة/موروثة.
         try:
-            suite = unittest.TestLoader().loadTestsFromModule(module)
+            suite, suite_problems = build_suite(module, methods)
+            for problem in suite_problems:
+                problems.append("%s: %s" % (rel, problem))
             runner = unittest.TextTestRunner(verbosity=1,
                                              resultclass=RecordingResult)
             result = runner.run(suite)
