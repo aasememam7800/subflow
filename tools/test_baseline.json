@@ -72,7 +72,7 @@
   "plain": 0
  },
  "tests/test_hymt3_language.py": {
-  "methods": 7,
+  "methods": 10,
   "plain": 0
  },
  "tests/test_install.py": {

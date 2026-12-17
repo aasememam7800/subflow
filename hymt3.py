@@ -26,12 +26,11 @@ def _language_name(code):
 
     translate بيستورد hymt3 في أوله، فالاستيراد هنا لازم يكون وقت النداء
     مش وقت تحميل الوحدة، وإلا بيرجع للبديل الصامت ويبعت الكود الخام تاني.
+    ومفيش بديل صامت لو الاستيراد فشل: الفشل ده عيب بناء، والرجوع فيه للكود
+    الخام هو نفس العيب اللي بيخلي الهدف العربي يطلع فارسي.
     """
-    try:
-        import translate
-        return translate.language_name(code)
-    except Exception:      # تشغيل مستقل للوحدة (اختبارات/سكربتات) بلا translate
-        return str(code or "").strip()
+    import translate
+    return translate.language_name(code)
 MANIFEST_NAME = "hymt3.json"
 DEFAULT_FILENAME = "hy-mt3.gguf"
 
@@ -432,7 +431,13 @@ class HyMT3Client:
         # لازم يكون اسم اللغة الكامل، وبيقدم قالب واحد للترجمة الافتراضية.
         # قبل كده كنا بنبعت الكود الخام («from en to ar»)، والموديل كان
         # بيرد بالفارسية لهدف العربية: الكود مش اسم لغة بالنسباله.
-        target = _language_name(dst)
+        try:
+            target = _language_name(dst)
+        except Exception as error:
+            # خطأ إعداد مش خطأ مؤقت: مفيش إعادة محاولة، والسلسلة تنزل للمحرك
+            # اللي بعده بدل ما تبعت كود خام وتاخد لغة تانية.
+            raise HyMT3Error("Hy-MT3 has no language name for %r: %s" % (dst, error),
+                             kind="config")
         if prev_text or next_text:
             # السياق مش من قوالب الكارت: بنبعته كـJSON عشان الموديل ما
             # يترجمش السطور المجاورة، والقالب نفسه هو قالب الكارت.
