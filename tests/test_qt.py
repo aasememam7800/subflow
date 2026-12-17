@@ -1533,6 +1533,14 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(window.start_batch())
         self.assertTrue(engine.settings_saved["auto_flow"])
         self.assertEqual(engine.settings_saved["auto_translate_to"], "en")
+        self.assertFalse(engine.settings_saved["auto_burn"])
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        # الوضع اللي بيحرق في نفس التشغيل
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE_BURN
+        window.batch.mode = MODE_TRANSCRIBE_TRANSLATE_BURN
+        self.assertTrue(window.start_batch())
+        self.assertTrue(engine.settings_saved["auto_flow"])
+        self.assertTrue(engine.settings_saved["auto_burn"])
         self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
 
     def test_a_translate_failure_names_the_engine_that_failed(self):

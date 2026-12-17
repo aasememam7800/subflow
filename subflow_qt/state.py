@@ -22,6 +22,8 @@ MEDIUM_CONFIDENCE = 0.75     # بين 0.75 و0.85 كهرماني، وتحت كد
 MODE_TRANSCRIBE = "transcribe"
 MODE_TRANSCRIBE_TRANSLATE = "transcribe_translate"
 MODE_TRANSLATE = "translate"
+# التفريغ ← الترجمة ← الحرق في تشغيل واحد (زي «اعمل الخطوات الجاية» + الحرق في Tk)
+MODE_TRANSCRIBE_TRANSLATE_BURN = "transcribe_translate_burn"
 
 
 def confidence_level(value):

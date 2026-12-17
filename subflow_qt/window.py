@@ -15,6 +15,7 @@ from .logview import LogDialog
 from .preflight import PreflightDialog
 from . import stages as stage_defs
 from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, LineSet,
+                   MODE_TRANSCRIBE_TRANSLATE_BURN,
                     MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE, load_lines)
 from .strings import tr
 from .workspace import Workspace
@@ -303,9 +304,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lineset.flush()
         settings = dict(self.settings)
         preset = self.batch.preset
-        settings["auto_flow"] = self.batch.mode == MODE_TRANSCRIBE_TRANSLATE
+        settings["auto_flow"] = self.batch.mode in (MODE_TRANSCRIBE_TRANSLATE,
+                                                    MODE_TRANSCRIBE_TRANSLATE_BURN)
         settings["auto_translate_to"] = preset.dst if settings["auto_flow"] else "off"
-        settings["auto_burn"] = False
+        # الحرق في نفس التشغيل: وضع رابع صريح. Tk كان بيعمل كده ب«اعمل الخطوات
+        # الجاية» + «احرق» مع بعض، وافتراضيها كان مقفول (auto_flow=False).
+        settings["auto_burn"] = self.batch.mode == MODE_TRANSCRIBE_TRANSLATE_BURN
         if preset.src:
             settings["language"] = preset.src
         if not self._space_is_enough(queue_paths=[entry.path for entry in files], settings=settings):

@@ -10,11 +10,13 @@ import os
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import bidi
-from .state import MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE
+from .state import (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE,
+                    MODE_TRANSCRIBE_TRANSLATE_BURN)
 from .strings import tr
 from .widgets import button, label
 
-MODES = (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE)
+MODES = (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSCRIBE_TRANSLATE_BURN,
+         MODE_TRANSLATE)
 
 
 class ModeRow(QtWidgets.QWidget):
@@ -58,6 +60,7 @@ class ModeRow(QtWidgets.QWidget):
         self.title.setText(tr("batch_mode"))
         self.buttons[MODE_TRANSCRIBE].setText(tr("mode_transcribe"))
         self.buttons[MODE_TRANSCRIBE_TRANSLATE].setText(tr("mode_transcribe_translate"))
+        self.buttons[MODE_TRANSCRIBE_TRANSLATE_BURN].setText(tr("mode_transcribe_translate_burn"))
         self.buttons[MODE_TRANSLATE].setText(tr("mode_translate"))
         self._refresh_hint()
 
@@ -73,7 +76,7 @@ class ModeRow(QtWidgets.QWidget):
     def set_blocked(self, reason):
         """فرع الترجمة مقفول (عربي ← عربي): الشيبس بتتقفل والسبب بيظهر."""
         self.blocked_reason = reason
-        for key in (MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE):
+        for key in (MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSCRIBE_TRANSLATE_BURN, MODE_TRANSLATE):
             self.buttons[key].setEnabled(not reason)
         if reason and self.mode != MODE_TRANSCRIBE:
             self.select(MODE_TRANSCRIBE)

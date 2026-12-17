@@ -20,7 +20,8 @@ from PySide6 import QtCore, QtWidgets  # noqa: E402
 import i18n  # noqa: E402
 from subflow_qt import theme  # noqa: E402
 from subflow_qt.preflight import PreflightDialog  # noqa: E402
-from subflow_qt.state import MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE  # noqa: E402
+from subflow_qt.state import (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE,  # noqa: E402
+                              MODE_TRANSCRIBE_TRANSLATE_BURN)
 from subflow_qt.window import MainWindow  # noqa: E402
 from test_qt import FakeEngine, make_srt, make_video, wait_until  # noqa: E402
 
@@ -107,16 +108,18 @@ class PanelsTest(unittest.TestCase):
             expected = table.visualItemRect(table.item(row, 3))
             self.assertLessEqual(expected.right(), box.geometry().left())
 
-    def test_mode_chips_have_three_states_and_the_same_language_branch_is_closed(self):
+    def test_mode_chips_have_four_states_and_the_same_language_branch_is_closed(self):
         engine, window = self.make()
         self.with_files(window, 1)
         dialog = PreflightDialog(window.batch, window)
         self.addCleanup(dialog.deleteLater)
-        self.assertEqual(len(dialog.modes.buttons), 3)
+        # أربع حالات: تفريغ، +ترجمة، +ترجمة+حرق، ترجمة بس
+        self.assertEqual(len(dialog.modes.buttons), 4)
         self.assertTrue(dialog.modes.buttons[MODE_TRANSCRIBE_TRANSLATE].isEnabled())
         window.batch.preset.dst = window.batch.preset.src
         dialog._sync_modes()
         self.assertFalse(dialog.modes.buttons[MODE_TRANSCRIBE_TRANSLATE].isEnabled())
+        self.assertFalse(dialog.modes.buttons[MODE_TRANSCRIBE_TRANSLATE_BURN].isEnabled())
         self.assertEqual(dialog.modes.mode, MODE_TRANSCRIBE)
         self.assertIn("عربي", dialog.modes.hint.text())
         # الفرع المفتوح: «نسخ فقط» بيشرح نفسه بدل ما يسيب شرح المحركات المجانية

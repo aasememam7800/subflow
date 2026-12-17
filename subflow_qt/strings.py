@@ -592,6 +592,7 @@ _TABLE = {
     'mode_transcribe': ('نسخ فقط — بدون ترجمة', 'Transcribe only — no translation'),
     'mode_transcribe_translate': ('نسخ + ترجمة', 'Transcribe + translate'),
     'mode_translate': ('ترجمة فقط', 'Translate only'),
+    'mode_transcribe_translate_burn': ('تفريغ + ترجمة + حرق', 'Transcribe + translate + burn'),
     'mode_note_free': ('المحركات المجانية بس. المدفوع مايشتغلش غير لما تحط مفتاحك انت.', 'Free engines only. A paid service stays off until you add your own key.'),
     'mode_note_copy_only': ('نسخ فقط: النص بيطلع زي ما هو، من غير ترجمة.', 'Copy only: the text comes out as it is, no translation'),
     'mode_blocked_same': ('المصدر عربي، فرع عربي ← عربي مقفول', 'Source is Arabic, so the Arabic to Arabic branch is closed'),
