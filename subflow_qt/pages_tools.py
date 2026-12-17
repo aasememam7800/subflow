@@ -4,6 +4,7 @@ import os
 
 from PySide6 import QtCore, QtWidgets
 
+import documents
 import i18n
 import editor_document
 import delivery_qa
@@ -195,7 +196,7 @@ class TranslatePage(_ToolPage):
         self.file_card, fl = card()
         self.file_title = label("", "H2")
         # الملف النصي مسموح: بيتترجم سطر بسطر، والناتج نص مش ترجمة
-        self.picker = PathPicker((".srt", ".txt"))
+        self.picker = PathPicker((".srt", ".txt") + tuple(documents.SUPPORTED))
         self.picker.pathChanged.connect(lambda _p: self._after_change())
         self.use_last_btn = button("")
         self.use_last_btn.clicked.connect(self._use_last)
@@ -264,8 +265,13 @@ class TranslatePage(_ToolPage):
         self.swap_btn.setIcon(icon("swap", colors["muted"]))
 
     def text_mode(self):
-        """الملف المختار نص من غير توقيتات: الناتج نص، ومفيش حرق."""
-        return str(self.picker.path() or "").lower().endswith(".txt")
+        """الملف المختار نص أو مستند: مالوش توقيتات، فالناتج نص ومفيش حرق."""
+        extension = os.path.splitext(str(self.picker.path() or ""))[1].lower()
+        return extension == ".txt" or extension in documents.SUPPORTED
+
+    def document_mode(self):
+        extension = os.path.splitext(str(self.picker.path() or ""))[1].lower()
+        return extension in documents.SUPPORTED
 
     def _fill_all(self, keep=None):
         langs = self.engine.translate_languages()
@@ -441,8 +447,12 @@ class TranslatePage(_ToolPage):
                 def report(done, total):
                     ctx.progress(int(100 * done / max(1, total)))
 
-                target, count = self.engine.translate_text_file(path, src, dst, name,
-                                                                report, ctx.cancel)
+                if self.document_mode():
+                    target, count = self.engine.translate_document(path, src, dst, name,
+                                                                  report, ctx.cancel)
+                else:
+                    target, count = self.engine.translate_text_file(path, src, dst, name,
+                                                                    report, ctx.cancel)
                 return target, count, None, None
 
             self.runner.start(text_work,

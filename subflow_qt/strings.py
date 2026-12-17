@@ -42,6 +42,27 @@ _TABLE = {
     "route_pairs": ("ده قاموس بـ%d زوج، مش فيديو: الإعدادات ← استيراد القاموس، والملف جاهز هناك.",
                     "This is a glossary with %d pairs, not a video: Settings → import glossary, "
                     "and the file is already staged there."),
+    "route_document": ("مستند: فتحته في الترجمة، والناتج ملف نصي مترجم (%s).",
+                       "Document: opened it in Translate, and the result is a translated "
+                       "text file (%s)."),
+    "doc_encrypted": ("الملف محمي بكلمة سر، فمش ممكن نقراه: شيل الحماية وجرّب تاني (%s).",
+                      "This file is password protected, so it cannot be read: remove the "
+                      "protection and try again (%s)."),
+    "doc_broken": ("الملف تالف أو مش مستند صالح (%s).",
+                   "This file is damaged or not a valid document (%s)."),
+    "doc_no_text": ("المستند مفيهوش نص نترجمه (%s).", "This document has no text to translate (%s)."),
+    "doc_legacy_word": ("صيغة Word قديمة (.doc): احفظه .docx وجرّب تاني (%s).",
+                        "Old Word format (.doc): save it as .docx and try again (%s)."),
+    "doc_legacy_excel": ("صيغة Excel قديمة (.xls): احفظه .xlsx وجرّب تاني (%s).",
+                         "Old Excel format (.xls): save it as .xlsx and try again (%s)."),
+    "doc_legacy_powerpoint": ("صيغة PowerPoint قديمة (.ppt) مش مدعومة (%s).",
+                              "Old PowerPoint format (.ppt) is not supported (%s)."),
+    "doc_presentation": ("العروض (.pptx) مش مدعومة لسه (%s).",
+                         "Presentations (.pptx) are not supported yet (%s)."),
+    "doc_apple": ("ملفات Pages/Numbers/Key مش مدعومة: صدّرها .docx أو .xlsx (%s).",
+                  "Pages/Numbers/Key files are not supported: export as .docx or .xlsx (%s)."),
+    "doc_pdf": ("PDF مش مدعوم في الترجمة لسه (%s).",
+                "PDF is not supported for translation yet (%s)."),
     "route_text": ("ملف نصي من غير توقيتات: فتحته في الترجمة، والناتج ملف نصي مترجم.",
                    "A text file has no timings: opened it in Translate, and the result "
                    "will be a translated text file."),

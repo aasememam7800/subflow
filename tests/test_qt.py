@@ -538,6 +538,43 @@ class QtUi(unittest.TestCase):
         self.make(lang="ar")  # يرجّع الاتجاه للعربي للاختبارات اللي بعده
 
 
+
+    def test_a_dropped_docx_goes_to_translate_in_text_mode(self):
+        import zipfile
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "report.docx")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("word/document.xml",
+                             '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                             'wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>نص</w:t>'
+                             '</w:r></w:p></w:body></w:document>')
+        window.transcribe.add_paths([path])
+        self.assertIs(window.stack.currentWidget(), window.translate)
+        self.assertTrue(window.translate.text_mode())
+        self.assertTrue(window.translate.document_mode())
+
+    def test_an_encrypted_document_says_password_not_unsupported(self):
+        # «محمي بكلمة سر» و«صيغة مش مدعومة» مشكلة مختلفة وحل مختلف
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "locked.docx")
+        with open(path, "wb") as handle:
+            handle.write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 32)
+        window.transcribe.add_paths([path])
+        message = window.transcribe.status.text()
+        self.assertIn("كلمة سر", message)
+        self.assertNotIn("مش مدعوم", message)
+
+    def test_an_old_doc_says_which_format_and_what_to_do(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "old.doc")
+        open(path, "wb").write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        window.transcribe.add_paths([path])
+        message = window.transcribe.status.text()
+        self.assertIn(".docx", message)
+
     def test_a_dropped_file_is_classified_by_what_it_is(self):
         from subflow_qt import routing
         folder = tempfile.mkdtemp()
@@ -555,7 +592,11 @@ class QtUi(unittest.TestCase):
         self.assertEqual(routing.classify(made["styled.ass"], exts), routing.SUBTITLE)
         self.assertEqual(routing.classify(made["glossary.txt"], exts), routing.PAIRS)
         self.assertEqual(routing.classify(made["transcript.txt"], exts), routing.TEXT)
-        self.assertEqual(routing.classify(made["sheet.docx"], exts), routing.UNKNOWN)
+        # المستندات بقت مدعومة: docx بيتبعت لوضع النص، والنوع المجهول لسه مجهول
+        self.assertEqual(routing.classify(made["sheet.docx"], exts), routing.DOCUMENT)
+        unknown = os.path.join(folder, "thing.xyz")
+        open(unknown, "w").write("x")
+        self.assertEqual(routing.classify(unknown, exts), routing.UNKNOWN)
         # نص عادي فيه فاصل في سطر واحد بس مش قاموس
         mixed = os.path.join(folder, "mixed.txt")
         open(mixed, "w", encoding="utf-8").write("name\tالاسم\nand then a normal sentence\n")

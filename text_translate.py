@@ -60,20 +60,16 @@ def _lines_to_translate(lines):
     return [index for index, line in enumerate(lines) if line.strip()]
 
 
-def translate_text_file(path, src, dst, translate, progress=None, cancel=None,
-                        batch=BATCH, folder=None):
-    """بيترجم الأسطر اللي فيها كلام ويرجّع (مسار الناتج، عدد الأسطر المترجمة).
+def translate_lines(lines, dst, translate, progress=None, cancel=None, batch=BATCH):
+    """قلب العملية: بيترجم الأسطر اللي فيها كلام في نفس القايمة ويرجّع العدد.
 
-    `translate` دالة بتاخد ليست نصوص وبترجع ليست تراجم بنفس الطول — المحرك
-    الحقيقي بيتحط من برّه، فالاختبار ما بيحتاجش موديل ولا شبكة.
+    مشترك بين الملف النصي والمستند، عشان القواعد (الأسطر الفاضية، الدفعات،
+    خطأ لو الرد أقصر) تبقى واحدة في المكانين.
     """
-    if not path or not os.path.isfile(path):
-        raise IOError("مفيش ملف نصي: %s" % path)
-    text = read_text(path)
-    lines = text.splitlines()
+    lines = list(lines)
     wanted = _lines_to_translate(lines)
     if not wanted:
-        raise ValueError("الملف مفيهوش كلام يترجم")
+        raise ValueError("مفيش كلام يترجم")
     total = len(wanted)
     done = 0
     for start in range(0, total, max(1, int(batch))):
@@ -88,9 +84,44 @@ def translate_text_file(path, src, dst, translate, progress=None, cancel=None,
         done += len(chunk)
         if progress is not None:
             progress(done, total)
-    target = output_path(path, dst, folder)
+    return lines, total
+
+
+def write_lines(target, lines, trailing_newline=True):
+    """كتابة الناتج بترميز يفهمه Notepad، وسطر جديد في الآخر زي الأصل."""
     with open(target, "w", encoding=ENCODING_OUT, newline="\n") as handle:
         handle.write("\n".join(lines))
-        if text.endswith("\n"):
+        if trailing_newline:
             handle.write("\n")
-    return target, total
+    return target
+
+
+def translate_document(path, src, dst, translate, progress=None, cancel=None,
+                       batch=BATCH, folder=None):
+    """مستند (docx/xlsx/odt/epub/csv): بنستخرج نصه ونترجمه، والناتج .txt.
+
+    الاسم بياخد صيغة الأصل (report.docx -> report.ar.txt) عشان مستندين مختلفين
+    ما يكتبوش فوق ترجمة بعض.
+    """
+    import documents
+    lines = documents.extract_text(path)
+    translated, count = translate_lines(lines, dst, translate,
+                                        progress=progress, cancel=cancel, batch=batch)
+    target = output_path(path, dst, folder)
+    return write_lines(target, translated), count
+
+
+def translate_text_file(path, src, dst, translate, progress=None, cancel=None,
+                        batch=BATCH, folder=None):
+    """بيترجم الأسطر اللي فيها كلام ويرجّع (مسار الناتج، عدد الأسطر المترجمة).
+
+    `translate` دالة بتاخد ليست نصوص وبترجع ليست تراجم بنفس الطول — المحرك
+    الحقيقي بيتحط من برّه، فالاختبار ما بيحتاجش موديل ولا شبكة.
+    """
+    if not path or not os.path.isfile(path):
+        raise IOError("مفيش ملف نصي: %s" % path)
+    text = read_text(path)
+    translated, count = translate_lines(text.splitlines(), dst, translate,
+                                        progress=progress, cancel=cancel, batch=batch)
+    target = output_path(path, dst, folder)
+    return write_lines(target, translated, trailing_newline=text.endswith("\n")), count

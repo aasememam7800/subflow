@@ -183,6 +183,23 @@ class MainWindow(QtWidgets.QMainWindow):
             self.nav[1][0].setChecked(True)
             self.translate.picker.set_path(texts[0])
             said.append(tr("route_text"))
+        documents_in = groups.get(routing.DOCUMENT) or []
+        if documents_in:
+            # المستند بيستخرج نصه ويترجم في نفس وضع النص
+            self.stack.setCurrentWidget(self.translate)
+            self.nav[1][0].setChecked(True)
+            self.translate.picker.set_path(documents_in[0])
+            said.append(tr("route_document") % os.path.basename(documents_in[0]))
+        # كل سبب رفض ليه رسالة، لأن لكل سبب حل مختلف عند المستخدم
+        for kind, key in (("encrypted", "doc_encrypted"), ("broken", "doc_broken"),
+                          ("no_text", "doc_no_text"), ("legacy_word", "doc_legacy_word"),
+                          ("legacy_excel", "doc_legacy_excel"),
+                          ("legacy_powerpoint", "doc_legacy_powerpoint"),
+                          ("presentation", "doc_presentation"),
+                          ("apple_document", "doc_apple"), (routing.PDF, "doc_pdf")):
+            found = groups.get(kind) or []
+            if found:
+                said.append(tr(key) % os.path.basename(found[0]))
         unknown = groups.get(routing.UNKNOWN) or []
         if unknown:
             said.append(tr("route_unknown") % os.path.basename(unknown[0]))

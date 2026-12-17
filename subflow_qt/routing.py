@@ -15,6 +15,8 @@ import os
 
 MEDIA = "media"
 SUBTITLE = "subtitle"
+DOCUMENT = "document"
+PDF = "pdf"
 PAIRS = "pairs"
 TEXT = "text"
 UNKNOWN = "unknown"
@@ -66,6 +68,12 @@ def looks_like_pairs(path):
     return seen > 0
 
 
+def _document_kind(path):
+    """نوع المستند أو سبب رفضه، من documents نفسها عشان السبب يفضل واحد."""
+    import documents
+    return documents.kind_of(path)
+
+
 def classify(path, media_exts=()):
     """نوع الملف من امتداده ومحتواه. بيرجّع واحد من الثوابت فوق."""
     path = str(path or "")
@@ -78,6 +86,24 @@ def classify(path, media_exts=()):
         return SUBTITLE
     if extension in TEXT_EXTS:
         return PAIRS if looks_like_pairs(path) else TEXT
+    if extension == ".pdf":
+        # PDF مالوش قرار بعد: بنقوله إنه مش مدعوم بدل ما نجرّب ونطلع نص مقلوب
+        return PDF
+    kind = _document_kind(path)
+    if kind == "supported":
+        # مستند Office مشفّر بيفضل بنفس الامتداد بس محتواه OLE: لازم يتقال
+        # «محمي بكلمة سر» من أول لحظة، مش بعد ما نحاول نفتحه
+        try:
+            import documents
+            with open(path, "rb") as handle:
+                if handle.read(8).startswith(documents.OLE_MAGIC):
+                    return "encrypted"
+        except OSError:
+            return "unreadable"
+        return DOCUMENT
+    if kind != "unsupported":
+        # سبب رفض محدد (مشفّر، صيغة قديمة، عرض، ملف Apple) - بيرجع بنوعه
+        return kind
     return UNKNOWN
 
 

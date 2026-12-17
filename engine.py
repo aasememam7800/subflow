@@ -448,6 +448,19 @@ def quality_pass(rows, family, settings=None, target=""):
     return fixed, path
 
 
+def translate_document(path, src, dst, engine_name, progress, cancel):
+    """مستند (docx/xlsx/odt/epub/csv): نصه بيتستخرج ويترجم، والناتج .txt."""
+    def translate(texts):
+        return _translate.translate_texts(_vc.MODELS_DIR, src, dst, texts, cancel=cancel)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_document(path, src, dst, translate,
+                                               progress=report, cancel=cancel)
+
+
 def translate_text_file(path, src, dst, engine_name, progress, cancel):
     """ترجمة ملف نصي: سطر بسطر، والناتج نص مش ترجمة لأن مفيش توقيتات.
 

@@ -124,7 +124,7 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 15,
+  "methods": 18,
   "plain": 0
  },
  "tests/test_qt_auto.py": {
@@ -225,6 +225,10 @@
  },
  "tests/test_text_translate.py": {
   "methods": 6,
+  "plain": 0
+ },
+ "tests/test_documents.py": {
+  "methods": 9,
   "plain": 0
  }
 }
