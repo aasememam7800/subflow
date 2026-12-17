@@ -156,5 +156,27 @@ class TestRtlBurn(unittest.TestCase):
         self.assertIn("def mark_rtl(", read("subtitles.py"))
 
 
+class TestTranslationMemorySurvivesFaults(unittest.TestCase):
+    """الذاكرة بتتشارك بين خيط الواجهة وخيط الشغل، وعطلها ما يوقفش الترجمة.
+
+    العطل الأصلي: اختيار Argos صراحة كان بيرمي
+    ProgrammingError: SQLite objects created in a thread can only be used in
+    that same thread، والترجمة كانت بتفشل كلها من غير أي سطر في السجل.
+    """
+
+    def test_the_connection_is_opened_for_every_thread(self):
+        source = read("tm.py")
+        self.assertIn("check_same_thread=False", source)
+        self.assertIn("threading.RLock()", source)
+
+    def test_a_failed_memory_read_is_logged_and_skipped(self):
+        source = read("engine.py")
+        self.assertIn("translation memory read failed", source)
+        call = source.index("known = memory.get(row[2], engine)")
+        before = source[:call]
+        # النداء لازم يكون جوه try: أقرب try قبل السطر هو اللي بيحميه
+        self.assertGreater(before.rindex("try:"), before.rindex("def translate_file("))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import threading
 import unicodedata
 
 DIACRITICS = re.compile(r"[\u064b-\u0652\u0670\u06d6-\u06ed]")
@@ -60,38 +61,52 @@ CREATE INDEX IF NOT EXISTS tm_source ON tm(source);
 
 
 class Memory(object):
+    """ذاكرة واحدة لكل التطبيق، بتتشارك بين خيط الواجهة وخيط الشغل.
+
+    الاتصال بيتفتح أول مرة من الخيط اللي بيلمس الذاكرة الأول (غالبًا خيط الواجهة
+    وقت عرض عدد السطور)، والترجمة بعدها بتقرا وتكتب من خيط تاني. sqlite3 بيرفض
+    ده افتراضيًا (check_same_thread=True) ويرمي ProgrammingError، فالفتح هنا
+    متعدد الخيوط والقفل بيمنع تداخل العمليات على نفس الاتصال.
+    """
+
     def __init__(self, path):
         self.path = path
         folder = os.path.dirname(path)
         if folder and not os.path.isdir(folder):
             os.makedirs(folder, exist_ok=True)
-        self.conn = sqlite3.connect(path)
-        self.conn.executescript(SCHEMA)
-        self.conn.commit()
+        self._lock = threading.RLock()
+        self.conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
+        with self._lock:
+            self.conn.executescript(SCHEMA)
+            self.conn.commit()
 
     def get(self, source, engine, formality="", content=""):
-        row = self.conn.execute("SELECT target FROM tm WHERE key = ?",
-                                (key_for(source, engine, formality, content),)).fetchone()
+        with self._lock:
+            row = self.conn.execute("SELECT target FROM tm WHERE key = ?",
+                                    (key_for(source, engine, formality, content),)).fetchone()
         return row[0] if row else None
 
     def put(self, source, target, engine, formality="", content=""):
         if not str(source or "").strip() or not str(target or "").strip():
             return False
-        self.conn.execute(
-            "INSERT INTO tm (key, source, target, engine, formality, content) VALUES (?,?,?,?,?,?) "
-            "ON CONFLICT(key) DO UPDATE SET target=excluded.target, updated=CURRENT_TIMESTAMP",
-            (key_for(source, engine, formality, content), normalize(source), str(target),
-             str(engine or "").lower(), str(formality or ""), str(content or "")))
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO tm (key, source, target, engine, formality, content) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET target=excluded.target, updated=CURRENT_TIMESTAMP",
+                (key_for(source, engine, formality, content), normalize(source), str(target),
+                 str(engine or "").lower(), str(formality or ""), str(content or "")))
+            self.conn.commit()
         return True
 
     def stats(self):
-        total = self.conn.execute("SELECT COUNT(*) FROM tm").fetchone()[0]
+        with self._lock:
+            total = self.conn.execute("SELECT COUNT(*) FROM tm").fetchone()[0]
         return {"entries": int(total)}
 
     def close(self):
         try:
-            self.conn.close()
+            with self._lock:
+                self.conn.close()
         except Exception:
             pass
 

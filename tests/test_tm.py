@@ -3,6 +3,8 @@
 import os
 import sys
 import tempfile
+import threading
+import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -74,6 +76,74 @@ def test_merge_without_hits_is_identity():
     rows = [[0, 1, "a"], [1, 2, "b"]]
     merged = tm.merge_rows(rows, [0, 1], [[0, 1, "A"], [1, 2, "B"]], {})
     assert [row[2] for row in merged] == ["A", "B"]
+
+
+
+class TestMemoryAcrossThreads(unittest.TestCase):
+    """الذاكرة بتتفتح من خيط الواجهة وبتتستخدم من خيط الشغل.
+
+    قبل الإصلاح كان sqlite3 بيرمي:
+    ProgrammingError: SQLite objects created in a thread can only be used in
+    that same thread
+    """
+
+    def test_another_thread_can_read_and_write(self):
+        memory = fresh()                     # اتعملت في الخيط ده، زي لابل تاب الذاكرة
+        memory.put("hello", "مرحبا", "argos")
+        seen = {}
+
+        def work():
+            try:
+                seen["hit"] = memory.get("hello", "argos")
+                memory.put("second line", "سطر تاني", "argos")
+                seen["entries"] = memory.stats()["entries"]
+            except Exception as error:
+                seen["error"] = "%s: %s" % (type(error).__name__, error)
+
+        thread = threading.Thread(target=work)
+        thread.start()
+        thread.join()
+        memory.close()
+        self.assertNotIn("error", seen, seen.get("error", ""))
+        self.assertEqual(seen["hit"], "مرحبا")
+        self.assertEqual(seen["entries"], 2)
+
+    def test_worker_opens_the_memory_and_the_ui_reads_it(self):
+        path = os.path.join(tempfile.mkdtemp(), "tm.sqlite")
+        opened = {}
+
+        def work():
+            opened["memory"] = tm.open_memory(path)
+            opened["memory"].put("a", "ب", "argos")
+
+        thread = threading.Thread(target=work)
+        thread.start()
+        thread.join()
+        memory = opened["memory"]
+        self.assertEqual(memory.stats()["entries"], 1)
+        self.assertEqual(memory.get("a", "argos"), "ب")
+        memory.close()
+
+    def test_concurrent_writes_do_not_raise(self):
+        memory = fresh()
+        errors = []
+
+        def work(number):
+            try:
+                for index in range(20):
+                    memory.put("line %d-%d" % (number, index), "سطر %d" % index, "argos")
+            except Exception as error:
+                errors.append("%s: %s" % (type(error).__name__, error))
+
+        threads = [threading.Thread(target=work, args=(number,)) for number in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        entries = memory.stats()["entries"]
+        memory.close()
+        self.assertEqual(errors, [])
+        self.assertEqual(entries, 80)
 
 
 if __name__ == "__main__":
