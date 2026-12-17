@@ -16,7 +16,7 @@
   "plain": 0
  },
  "tests/test_capability_parity.py": {
-  "methods": 13,
+  "methods": 14,
   "plain": 0
  },
  "tests/test_clean_rows.py": {
