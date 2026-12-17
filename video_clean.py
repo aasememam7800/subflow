@@ -1341,6 +1341,12 @@ def process_one(video, settings, job, on_status, on_progress):
                    human_seconds(left) if left is not None else None,
                    msg("Finished %d%% of the audio", int(share * 100)))
 
+    # اكتمال التفريغ: مولّد segments ممكن ينتهي مبكرًا دون استثناء،
+    # فمن غير المقارنة دي بيُكتب SRT مبتور ويُعامل كأنه كامل. القياس من
+    # الصفوف الخام قبل حذف التكرارات، لأن مدى المولّد هو محل الحكم.
+    completeness = qc.transcription_completeness(
+        rows, duration or total_seconds)
+
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
         signals = qc.align_signals(rows, kept_rows, signals)
@@ -1350,6 +1356,12 @@ def process_one(video, settings, job, on_status, on_progress):
 
     if not rows:
         raise RuntimeError(t("No speech found in this file"))
+
+    log("Transcription completeness: %s (last cue %.2f s of %.2f s, "
+        "tail %.2f s)" % (completeness["verdict"],
+                          completeness["last_end"] or 0,
+                          completeness["duration"],
+                          completeness["tail_gap"] or 0))
 
     fingerprint(rows, settings, duration)
 
@@ -1363,16 +1375,28 @@ def process_one(video, settings, job, on_status, on_progress):
         handle.write(build_txt(rows))
     # إشارات الثقة الحقيقية جنب الترجمة، بلا نسبة مخترعة؛ فشلها لا يوقع الشغل
     try:
-        report = qc.confidence_report(rows, signals)
+        confidence_data = qc.confidence_report(rows, signals)
+        confidence_data["completeness"] = completeness
         confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
         with open(confidence_path, "w", encoding="utf-8") as handle:
-            json.dump(report, handle, ensure_ascii=False, indent=1)
-        if report["needs_review"]:
+            json.dump(confidence_data, handle, ensure_ascii=False, indent=1)
+        if confidence_data["needs_review"]:
             log("Confidence: %d of %d line(s) need review (see %s)"
-                % (report["needs_review"], report["total"],
+                % (confidence_data["needs_review"], confidence_data["total"],
                    os.path.basename(confidence_path)))
     except Exception:
         log("Writing the confidence report failed:\n" + traceback.format_exc())
+
+    if completeness["verdict"] == "truncated":
+        # الملفات الجزئية محفوظة للفحص، لكن الشغل لا ينتهي "done" ولا
+        # يمر لترجمة/حرق، وكاش العمل يبقى لإعادة محاولة أرخص.
+        raise RuntimeError(t(
+            "Transcription stopped early: last line ends at %.0f s of "
+            "%.0f s. The partial subtitle was saved; run the file again.")
+            % (completeness["last_end"] or 0, completeness["duration"]))
+    if completeness["verdict"] == "suspect":
+        on_status(msg("The transcript ends well before the end of the "
+                      "file; check the tail before translating or burning"))
 
     clear_own_work()
     report(100)

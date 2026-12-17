@@ -1,11 +1,13 @@
-# Attribution and licence for the audio in this folder
+# Attribution and licence for the ArzEn evaluation set
 
-**Standing release invariant: this repository stays private, and nothing in this folder
-is ever included in an installer or a public release. The audio is for internal
-measurement only.**
+**Standing release invariant: nothing from this set is ever published or shipped. The
+audio and the reference transcripts are held privately outside this repository and are
+not published here, and nothing from this set goes into an installer or a public
+release. The audio is for internal measurement only.**
 
-The 30 audio clips and the 30 reference transcripts in `audio/` and `refs/` are
-derived from the ArzEn speech corpus.
+The 30 audio clips and the 30 reference transcripts are derived from the ArzEn speech
+corpus. They live in a private copy outside this repository; only the procedure and
+this attribution are here.
 
 ## Citation
 
@@ -24,11 +26,11 @@ and Evaluation Conference (LREC 2020), pages 4237-4246, Marseille.
 - Only the participant utterances were available in that copy; the interviewer's turns
   are not in it.
 
-What this folder adds to the source: consecutive utterances from one interview are
+What the set adds to the source: consecutive utterances from one interview are
 concatenated with 0.30 s of silence into 30 clips of 10 to 40 seconds, the audio is
 re-encoded losslessly to 16 kHz mono FLAC, and the reference files give the segment
-boundaries in the assembled timeline. Nothing else was changed. `manifest.json`
-records the source utterance ids for every clip.
+boundaries in the assembled timeline. Nothing else was changed. `manifest.json`, kept
+with the private copy, records the source utterance ids for every clip.
 
 ## Licence status, and what to do about it
 
@@ -44,13 +46,14 @@ are worth knowing before this folder goes anywhere:
 
 What that means in practice:
 
-- Using the set to measure our own build, and keeping it in the private repository, is
-  within what the corpus is published for, and CC BY-SA 4.0 permits it as long as the
-  attribution above and the licence travel with the files. That is what this file does.
-- This folder stays private to this repository. It must not go into the installer, a
-  public release, or a public repository, and that is a decision already taken, not a
-  question to revisit per release. ShareAlike would reach anything we published built on
-  it, and the upstream terms are not clear enough to lean on for a product.
+- Using the set to measure our own build, and keeping it in a private copy outside this
+  repository, is within what the corpus is published for, and CC BY-SA 4.0 permits it as
+  long as the attribution above and the licence travel with the files. That is what this
+  file does.
+- The set is never published. It must not go into the installer, a public release, or a
+  public repository, and that is a decision already taken, not a question to revisit per
+  release. ShareAlike would reach anything we published built on it, and the upstream
+  terms are not clear enough to lean on for a product.
 - If a shipped or public reference set is needed, record one in-house in the format
   described in `README.md`. Twenty clips of 30 seconds, recorded and transcribed by us,
   removes the question entirely and covers noise and overlap that this set does not.

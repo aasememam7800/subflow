@@ -336,6 +336,11 @@ def license_problems(root=HERE):
         problems.append("ffmpeg.json sha256 not pinned")
     if not manifest.get("version") or manifest.get("license") != "GPL-3.0":
         problems.append("ffmpeg.json version/license missing")
+    fallback = manifest.get("fallback") or {}
+    if not re.fullmatch(r"[0-9a-f]{64}", str(fallback.get("sha256", ""))):
+        problems.append("ffmpeg.json fallback sha256 not pinned")
+    if not str(fallback.get("url", "")).startswith("https://"):
+        problems.append("ffmpeg.json fallback url missing")
     inventory = text("THIRD_PARTY_LICENSES.md")
     for row in COLLECT_ALL_ROWS:
         if row.lower() not in inventory.lower():
@@ -346,9 +351,17 @@ def license_problems(root=HERE):
                        "THIRD_PARTY_LICENSES.md"):
             if needle not in body:
                 problems.append("%s does not ship %s" % (spec, needle))
-    # Workflow hash step pending separate workflows permission (403 via
-    # connector); build_exe.bat verification below is the enforced gate
-    # until .github/workflows/build-windows.yml can be updated.
+    # الـworkflow بيثبت نفس الهاشين اللي في المانيفست: لو واحد منهم اتغيّر
+    # لوحده، البناء بيبوظ أو بيشحن بناء مش اللي في الورق — فالفرق هنا فشل.
+    workflow = text(os.path.join(".github", "workflows", "build-windows.yml"))
+    if workflow:
+        for key, expected in (("FFMPEG_SHA256", sha),
+                              ("FFMPEG_FALLBACK_SHA256", str(fallback.get("sha256", "")))):
+            found = re.search(key + r"""\s*:\s*'([0-9a-fA-F]{64})'""", workflow)
+            if not found:
+                problems.append("build-windows.yml does not pin %s" % key)
+            elif expected and found.group(1).lower() != expected.lower():
+                problems.append("build-windows.yml %s differs from ffmpeg.json" % key)
     bat = text("build_exe.bat")
     if "ffmpeg.json" not in bat or "Get-FileHash" not in bat:
         problems.append("build_exe.bat lacks pinned ffmpeg verification")

@@ -26,7 +26,7 @@ advice. Verified against official project sources on 2026-12-16.
 | faster-whisper | 1.2.1 | MIT | https://github.com/SYSTRAN/faster-whisper/blob/master/LICENSE | Include copyright + MIT notice |
 | Whisper model weights (downloaded on first use, not bundled) | per user choice | MIT | https://github.com/SYSTRAN/faster-whisper | Keep MIT notice if redistributed/bundled |
 | CTranslate2 | 4.9.3 | MIT | https://github.com/OpenNMT/CTranslate2 | Include copyright + MIT notice |
-| FFmpeg + ffprobe (gyan.dev "release essentials" static build, incl. libx264/libx265) | unpinned moving URL — must pin before release | GPL-3.0 (build is `--enable-gpl --enable-version3`; FFmpeg core is LGPL-2.1+, GPL parts make this build GPL) | https://www.gyan.dev/ffmpeg/builds/ · https://ffmpeg.org/legal.html | Ship GPL-3.0 text + notices; provide complete corresponding source or a written offer valid at least 3 years; keep as separate process (aggregation does not relicense SubFlow code). LICENSE + README.txt from the zip ship in `tools/`; GPL-3.0 text in `licenses/`; source + 3-year written offer in `licenses/README.md` |
+| FFmpeg + ffprobe (static build, incl. libx264/libx265). Primary: gyan.dev "release essentials" 9.1, pinned by URL + SHA-256. Fallback: BtbN GPL autobuild of the 9.1 branch, pinned separately by URL + SHA-256 | both pinned in `ffmpeg.json` and in `.github/workflows/build-windows.yml`; the build tries the primary then the fallback and fails if neither verifies | GPL-3.0 (build is `--enable-gpl --enable-version3`; FFmpeg core is LGPL-2.1+, GPL parts make this build GPL) | https://www.gyan.dev/ffmpeg/builds/ · https://github.com/FFmpeg-Builds/FFmpeg-Builds · https://ffmpeg.org/legal.html | Ship GPL-3.0 text + notices; provide complete corresponding source or a written offer valid at least 3 years; keep as separate process (aggregation does not relicense SubFlow code). LICENSE + README.txt from the archive ship in `tools/` (a build with no README of its own gets one that records its source and hash); GPL-3.0 text in `licenses/`; source + 3-year written offer in `licenses/README.md`. The two archives are different builds with different hashes — never treat them as one artifact |
 | Argos Translate library | not used (ctranslate2+sentencepiece used directly) | MIT or CC0 | https://github.com/argosopentech/argos-translate/blob/master/LICENSE | None currently |
 | Argos `.argosmodel` packages ar_en 1.0, en_ar 1.0, en_ko 1.1, ko_en 1.1, en_ja 1.1, ja_en 1.1 (downloaded on demand, not bundled) | as listed | CC0 for the maintainer's training/packaging work per his audit; no license file inside packages | https://community.libretranslate.com/t/model-licenses-for-argos-translate/2442 | Attribution recommended; re-verify per-package dataset list before bundling/redistributing |
 | llama.cpp (`llama-server`, user-supplied, not bundled) | unknown — pin if bundled | MIT | https://github.com/ggml-org/llama.cpp | If bundled: MIT notice + pinned version |
@@ -54,9 +54,11 @@ advice. Verified against official project sources on 2026-12-16.
 
 ## Known gaps before a public release
 
-1. FFmpeg: pinned (9.1, SHA-256 in `ffmpeg.json`), LICENSE/README shipped,
-   GPL-3.0 text and source/written offer in `licenses/`. Remaining: confirm
-   the offer channel is monitored for 3 years after each public release.
+1. FFmpeg: pinned (9.1, SHA-256 in `ffmpeg.json`), with a second, separately
+   pinned fallback build and a verified download step in the workflow;
+   LICENSE/README shipped, GPL-3.0 text and source/written offer in
+   `licenses/`. Remaining: confirm the offer channel is monitored for 3 years
+   after each public release.
 2. Qt: prominent LGPL notice, full LGPL-3.0/GPL-3.0 texts and source/written
    offer in `licenses/README.md`; DLLs replaceable (onedir). Remaining:
    verify on a clean Windows install that replacing Qt DLLs still launches.
@@ -70,6 +72,6 @@ advice. Verified against official project sources on 2026-12-16.
    huggingface_hub, certifi, pip, keyring) and Python patch/Inno/NSIS are
    not yet pinned; pin or record resolved versions in the release manifest.
 
-> Pending: `.github/workflows/build-windows.yml` still needs the pinned-FFmpeg
-> hash/LICENSE step; pushing workflow files via the connector returned 403
-> (separate workflows permission). `build_exe.bat` already verifies the pin.
+> `.github/workflows/build-windows.yml` verifies the pinned hash and copies the
+> LICENSE/README itself, with a second pinned source behind it. `build_exe.bat`
+> still verifies only the primary pin.

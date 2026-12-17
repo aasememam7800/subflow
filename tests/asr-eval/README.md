@@ -1,14 +1,17 @@
 # Measuring Arabic transcription accuracy
 
-**Internal measurement only. This folder never ships.** The audio is cleared for
-research and evaluation use and nothing else. It must never go into the SubFlow
-installer, a public release, or a public repository, and this repository must stay
-private. That is a standing release invariant, not a note about this one set. The reason,
+**Internal measurement only. The audio and the reference transcripts are held
+privately outside this repository and are not in it.** They are cleared for research
+and evaluation use and nothing else. They must never go into the SubFlow installer, a
+public release, or this repository. That is a standing release invariant, not a note
+about this one set. The reason,
 and the in-house alternative if a shipped set is ever needed, is in `NOTICE.md`. The
 scoring script and the procedure are ours and carry no such limit.
 
-This folder holds a small reference set of real Egyptian Arabic speech with verbatim
-transcripts, and the procedure that turns one SubFlow transcription run into numbers.
+This folder holds the procedure that turns one SubFlow transcription run into numbers,
+for a small reference set of real Egyptian Arabic speech with verbatim transcripts. The
+clips, the reference transcripts and `manifest.json` are held in a private folder
+outside this repository and are not committed here.
 Use it before a release, and again after any change to the model, the decoding
 settings, the cue timing or the audio pre-processing.
 
@@ -42,8 +45,8 @@ so they are exact rather than hand-marked.
 ### 1. Transcribe the clips
 
 1. Open SubFlow and go to the transcribe screen.
-2. Add all 30 files from `tests\asr-eval\audio`. You can select them all at once in
-   the file picker, or drop the folder on the window.
+2. Add all 30 files from the private `audio` folder. You can select them all at once
+   in the file picker, or drop the folder on the window.
 3. Set the language to Arabic.
 4. Leave these off: translation, burn, auto flow, denoise, clean video, audio only,
    and the reading pass. The clips are already clean 16 kHz mono audio, so denoising
@@ -62,13 +65,14 @@ Do not edit the SRT files. What you measure is what the app produced.
 
 ### 2. Score it
 
-From the repo folder, in a normal command prompt:
+From the repo folder, in a normal command prompt. `%SUBFLOW_ASR_EVAL%` stands for the
+private folder that holds `audio`, `refs` and `manifest.json`:
 
-    py -3.11 tools\measure.py --check --refs tests\asr-eval\refs
+    py -3.11 tools\measure.py --check --refs "%SUBFLOW_ASR_EVAL%\refs"
 
 That only validates the reference files and prints a line per clip. Then:
 
-    py -3.11 tools\measure.py --refs tests\asr-eval\refs --srt "%LOCALAPPDATA%\SubFlow\output" --manifest tests\asr-eval\manifest.json
+    py -3.11 tools\measure.py --refs "%SUBFLOW_ASR_EVAL%\refs" --srt "%LOCALAPPDATA%\SubFlow\output" --manifest "%SUBFLOW_ASR_EVAL%\manifest.json"
 
 Add `--json results.json` to keep the numbers for a release note or a comparison with
 an earlier run. Add `--help` for every option.
@@ -212,15 +216,18 @@ A reference file is one line per segment, UTF-8, tab separated:
    0	9220	أكيد لأن ببساطة أقلك أنت كنت واثقة في قرارك اوي
    9520	10970	فأنت أصلا ماكنتش فاهمة نفسك
 
-`refs\eg-01-S04.txt` is scored against `eg-01-S04.srt`, `eg-01-S04_2.srt` and so on.
+`refs\eg-01-S04.txt` in the private folder is scored against `eg-01-S04.srt`,
+`eg-01-S04_2.srt` and so on.
 Any set in this format works, including one recorded in-house, which is the best way
 to cover overlap, noise and the accents you actually sell into. Record with the phone
 or a camera, keep it 16 kHz mono or better, and write the text by hand. 20 clips of
 30 seconds is a useful addition; more is better.
 
 `make_set.py` in this folder rebuilds the set from the source corpus, so the selection
-and the splicing are reproducible rather than mysterious. It needs network access and
-ffmpeg; you do not need to run it to use the set.
+and the splicing are reproducible rather than mysterious. It expects a local path: it
+writes its `audio`, `refs` and `manifest.json` into the `out` folder next to the script,
+so run it from a copy outside this repository and keep its output out of the tree. It
+needs network access and ffmpeg; you do not need to run it to use the set.
 
 ## Licence and attribution
 

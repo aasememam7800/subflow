@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """قياس دقة التفريغ العربي: نصوص مرجعية مقابل ملفات srt اللي التطبيق طلعها.
 
-    py -3.11 tools\\measure.py --refs tests\\asr-eval\\refs --srt "%LOCALAPPDATA%\\SubFlow\\output"
-    py -3.11 tools\\measure.py --refs tests\\asr-eval\\refs --srt OUT --manifest tests\\asr-eval\\manifest.json --json results.json
-    py -3.11 tools\\measure.py --check --refs tests\\asr-eval\\refs
+النصوص المرجعية والمانيفست مش في الريبو، بيتمسكوا في نسخة خاصة محليًا،
+والأمثلة دي بتستخدم %SUBFLOW_ASR_EVAL% للفولدر الخاص ده.
+
+    py -3.11 tools\\measure.py --refs "%SUBFLOW_ASR_EVAL%\\refs" --srt "%LOCALAPPDATA%\\SubFlow\\output"
+    py -3.11 tools\\measure.py --refs "%SUBFLOW_ASR_EVAL%\\refs" --srt OUT --manifest "%SUBFLOW_ASR_EVAL%\\manifest.json" --json results.json
+    py -3.11 tools\\measure.py --check --refs "%SUBFLOW_ASR_EVAL%\\refs"
 
 بيطبع لكل مقطع: WER و CER وعدد الاستبدال/الحذف/الإضافة، وتحيز بداية الكارت
 (متوسط الخطأ بالإشارة: موجب = الكارت متأخر)، ومتوسط الخطأ المطلق لنهاية
