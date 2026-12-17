@@ -586,6 +586,22 @@ class QtUi(unittest.TestCase):
         self.assertTrue(page.start_btn.isEnabled())
         self.assertTrue(engine.saved)                           # الإعدادات اتحفظت
 
+    def test_deferred_result_fit_after_its_label_is_deleted(self):
+        from unittest.mock import patch
+        from shiboken6 import isValid
+
+        window, _engine = self.make(lang="en")
+        page = window.transcribe
+        page._burned = []
+        page._on_all_done(False, 0, 1)  # Schedules the next event-loop fit.
+        page.result_text.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(page.result_text, QtCore.QEvent.DeferredDelete)
+        self.assertFalse(isValid(page.result_text))
+        errors = []
+        with patch.object(sys, "excepthook", side_effect=lambda _type, error, _tb: errors.append(error)):
+            self.app.processEvents()
+        self.assertEqual(errors, [])
+
     def test_transcribe_completion_shows_save_refusal_without_losing_result(self):
         from subflow_qt.strings import tr
         window, engine = self.make(lang="en")
@@ -608,21 +624,6 @@ class QtUi(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(len(saves), 2)
         self.assertTrue(page.save_status.isHidden())
-    def test_deferred_result_fit_after_its_label_is_deleted(self):
-        from unittest.mock import patch
-        from shiboken6 import isValid
-
-        window, _engine = self.make(lang="en")
-        page = window.transcribe
-        page._burned = []
-        page._on_all_done(False, 0, 1)  # Schedules the next event-loop fit.
-        page.result_text.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(page.result_text, QtCore.QEvent.DeferredDelete)
-        self.assertFalse(isValid(page.result_text))
-        errors = []
-        with patch.object(sys, "excepthook", side_effect=lambda _type, error, _tb: errors.append(error)):
-            self.app.processEvents()
-        self.assertEqual(errors, [])
 
     def test_settings_from_ui_reach_the_engine(self):
         window, engine = self.make()
