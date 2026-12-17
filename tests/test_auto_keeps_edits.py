@@ -1,0 +1,167 @@
+# -*- coding: utf-8 -*-
+"""الخطوات التلقائية بعد التفريغ بتحمي السطور اللي المستخدم عدّلها بإيده.
+
+الفرق بين المسار ده ومسار صفحة الترجمة: هنا الترجمة والحرق بيحصلوا جوّه
+المحرك (engine.auto_after)، فالحماية لازم تكون في المحرك نفسه وإلا إعادة
+تشغيل الفيديو كله كانت بترجع ترجمة كلها من المحرك.
+"""
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import editor_document as ed
+import engine
+
+
+def write_srt(path, lines):
+    with open(path, "w", encoding="utf-8") as handle:
+        for position, text in enumerate(lines):
+            handle.write("%d\n00:00:%02d,000 --> 00:00:%02d,000\n%s\n\n"
+                         % (position + 1, position, position + 1, text))
+    return path
+
+
+class MergeKeptEditsTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.out = tempfile.mkdtemp()
+        self.old_out = engine._vc.OUT_DIR
+        engine._vc.OUT_DIR = self.out
+        self.source = write_srt(os.path.join(self.folder, "movie.srt"),
+                                ["Hello there", "World now", "Third line"])
+        self.target = write_srt(os.path.join(self.out, "movie_ar.srt"),
+                                ["واحد", "اتنين بإيدي", "تلاتة"])
+        document = ed.record_translation(
+            [[0.0, 1.0, "واحد"], [1.0, 2.0, "اتنين"], [2.0, 3.0, "تلاتة"]],
+            [[0.0, 1.0, "Hello there"], [1.0, 2.0, "World now"], [2.0, 3.0, "Third line"]],
+            source_file=self.source, target_lang="ar", target_file=self.target)
+        document.set_text(1, "اتنين بإيدي")
+        ed.save_sidecar(document, self.target)
+        self.machine = write_srt(os.path.join(self.out, "movie_ar_2.srt"),
+                                 ["new one", "new two", "new three"])
+
+    def tearDown(self):
+        engine._vc.OUT_DIR = self.old_out
+        shutil.rmtree(self.folder, ignore_errors=True)
+        shutil.rmtree(self.out, ignore_errors=True)
+
+    def test_the_batch_run_keeps_the_edited_line(self):
+        result = engine.merge_kept_edits(self.machine, self.source, "ar")
+        self.assertEqual(os.path.abspath(result), os.path.abspath(self.target))
+        rows = engine._subtitles.read_subs(self.target)
+        self.assertEqual([row[2] for row in rows], ["new one", "اتنين بإيدي", "new three"])
+        # النسخة الخام اتمسحت: مفيش ملف تاني بيدوّر المستخدم
+        self.assertFalse(os.path.exists(self.machine))
+
+    def test_untouched_lines_keep_their_text_and_timings_exactly(self):
+        """السطور اللي المستخدم ما لمسهاش بتفضل زي ما هي بالظبط (نص وتوقيت)."""
+        before = engine._subtitles.read_subs(self.target)
+        # ترجمة المحرك جديدة مطابقة للسطرين اللي ما اتعدلوش، والمعدّل مختلف
+        write_srt(self.machine, ["واحد", "new two", "تلاتة"])
+        result = engine.merge_kept_edits(self.machine, self.source, "ar")
+        after = engine._subtitles.read_subs(self.target)
+        self.assertEqual(os.path.abspath(result), os.path.abspath(self.target))
+        self.assertEqual(after[0], before[0])          # نص وتوقيت زي ما هما
+        self.assertEqual(after[2], before[2])
+        self.assertEqual(after[1][2], "اتنين بإيدي")   # التعديل زي ما هو
+        self.assertEqual(after[1][:2], before[1][:2])  # وتوقيته ما اتغيّرش
+        self.assertEqual(len(after), len(before))      # مفيش سطر اتقسم أو اتلم
+
+    def test_a_different_line_count_keeps_both_files(self):
+        write_srt(self.machine, ["one", "two", "three", "four"])
+        result = engine.merge_kept_edits(self.machine, self.source, "ar")
+        self.assertEqual(os.path.abspath(result), os.path.abspath(self.machine))
+        rows = engine._subtitles.read_subs(self.target)
+        self.assertEqual(rows[1][2], "اتنين بإيدي")
+
+    def test_no_edited_file_means_the_plain_machine_output(self):
+        os.remove(self.target)
+        os.remove(ed.sidecar_path(self.target))
+        result = engine.merge_kept_edits(self.machine, self.source, "ar")
+        self.assertEqual(os.path.abspath(result), os.path.abspath(self.machine))
+
+    def test_a_file_without_edits_is_not_touched(self):
+        document = ed.attach(self.target, engine._subtitles.read_subs(self.target))
+        document.release([1])
+        ed.save_sidecar(document, self.target)
+        result = engine.merge_kept_edits(self.machine, self.source, "ar")
+        self.assertEqual(os.path.abspath(result), os.path.abspath(self.machine))
+
+    def test_a_broken_file_does_not_stop_the_run(self):
+        with open(ed.sidecar_path(self.target), "w", encoding="utf-8") as handle:
+            handle.write("{broken")
+        result = engine.merge_kept_edits(self.machine, self.source, "ar")
+        self.assertEqual(os.path.abspath(result), os.path.abspath(self.machine))
+
+
+class NoCycleTest(unittest.TestCase):
+    def test_the_document_module_imports_nothing_from_the_app(self):
+        """القرار كله في موديول مستقل: مكتبة قياسية بس، فمفيش استيراد دائري."""
+        import re
+        path = os.path.join(ROOT, "editor_document.py")
+        with open(path, encoding="utf-8") as handle:
+            source = handle.read()
+        imported = set(re.findall(r"^\s*(?:import|from)\s+([A-Za-z_][\w.]*)",
+                                  source, re.MULTILINE))
+        self.assertEqual(imported - {"hashlib", "json", "os"}, set())
+
+
+class AutoAfterTest(unittest.TestCase):
+    """auto_after نفسه: الترجمة التلقائية بترجّع الملف المعدّل بعد الدمج."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.out = tempfile.mkdtemp()
+        self.old_out = engine._vc.OUT_DIR
+        engine._vc.OUT_DIR = self.out
+        self.source = write_srt(os.path.join(self.folder, "movie.srt"),
+                                ["Hello there", "World now", "Third line"])
+        self.target = write_srt(os.path.join(self.out, "movie_ar.srt"),
+                                ["واحد", "اتنين بإيدي", "تلاتة"])
+        document = ed.record_translation(
+            [[0.0, 1.0, "واحد"], [1.0, 2.0, "اتنين"], [2.0, 3.0, "تلاتة"]],
+            [[0.0, 1.0, "Hello there"], [1.0, 2.0, "World now"], [2.0, 3.0, "Third line"]],
+            source_file=self.source, target_lang="ar", target_file=self.target)
+        document.set_text(1, "اتنين بإيدي")
+        ed.save_sidecar(document, self.target)
+        self.real = engine.translate_file
+        # اللغة المكتشفة بتفضل من اختبار تاني في نفس العملية (ويندوز)، ولو طلعت
+        # نفس لغة الهدف الكود بيعتبر الترجمة مش محتاجة ويتخطاها، فالاختبار
+        # بيثبّتها هنا زي ما اتعمل في test_qt_real_engine.
+        self.real_detected = engine.detected_language
+        engine.detected_language = lambda: "en"
+        self.machine = os.path.join(self.out, "movie_ar_2.srt")
+
+        def fake_translate(path, src, dst, name, progress, cancel, **kwargs):
+            write_srt(self.machine, ["new one", "new two", "new three"])
+            return self.machine, 3
+
+        engine.translate_file = fake_translate
+
+    def tearDown(self):
+        engine.translate_file = self.real
+        engine.detected_language = self.real_detected
+        engine._vc.OUT_DIR = self.old_out
+        shutil.rmtree(self.folder, ignore_errors=True)
+        shutil.rmtree(self.out, ignore_errors=True)
+
+    def test_the_automatic_translation_returns_the_merged_file(self):
+        settings = {"auto_flow": True, "auto_translate_to": "ar",
+                    "translate_engine": "google", "auto_burn": False,
+                    "language": "en"}
+        result = engine.auto_after(os.path.join(self.folder, "movie.mp4"), self.source,
+                                   settings, lambda text: None)
+        self.assertEqual(os.path.abspath(result["translated"]),
+                         os.path.abspath(self.target))
+        self.assertEqual(os.path.abspath(result["srt"]), os.path.abspath(self.target))
+        rows = engine._subtitles.read_subs(self.target)
+        self.assertEqual([row[2] for row in rows], ["new one", "اتنين بإيدي", "new three"])
+
+
+if __name__ == "__main__":
+    unittest.main()
