@@ -174,6 +174,8 @@ def main(argv=None):
     parser.add_argument("--engine", default="argos", help="محرك الترجمة")
     parser.add_argument("--media-source", default="unknown",
                         help="من فين الملف جه (المقطع الملتزم، أو SAPI) — بيتكتب في التقرير")
+    parser.add_argument("--negative-control", default="",
+                        help="مقطع إنجليزي: نفس كود الكشف لازم يقول en عليه")
     parser.add_argument("--json", action="store_true", help="اكتب التقرير JSON")
     args = parser.parse_args(argv)
 
@@ -228,7 +230,7 @@ def main(argv=None):
                      "audio_only": False, "device": "cpu", "auto_flow": True,
                      "auto_translate_to": args.dst, "auto_burn": True,
                      "translate_engine": args.engine, "position": "Bottom",
-                     "word_times": False})
+                     "word_times": True})
 
     missing = tr.missing(vc.MODELS_DIR, args.src, args.dst) if args.engine == "argos" else []
     if missing:
@@ -249,6 +251,34 @@ def main(argv=None):
         if percent is not None:
             print("progress: %s%%" % int(percent))
 
+    def detect_language(path, label):
+        """لغة الملف من الموديل نفسه، بـlanguage=auto ومن غير أي إجبار.
+
+        ليه: المحرك بيمرّر اللغة المطلوبة لـfaster-whisper، واللي بيرجّعها زي
+        ما هي باحتمال 1.0 — فالفحص اللي بيقرا الرقم ده بعد إجبار اللغة مش كشف،
+        هو قراءة للقيمة اللي إحنا بعتناها. هنا بنشغّل نفس مسار التفريغ بالظبط
+        بس من غير إجبار، فالرقم اللي بيرجع هو رأي الموديل.
+        """
+        probe = dict(settings)
+        probe.update({"language": "auto", "auto_flow": False,
+                      "auto_translate_to": "off"})
+        try:
+            engine.process_one(path, probe, engine.new_job(), lambda t: None,
+                               lambda *a, **k: None)
+            return str(engine.detected_language() or "")
+        except Exception:
+            vc.log("e2e: the %s detection pass failed\n%s"
+                   % (label, traceback.format_exc()))
+            return ""
+
+    detected_language = detect_language(media, "clip")
+    payload["detected_language"] = detected_language
+    control_language = ""
+    if args.negative_control:
+        control_language = detect_language(os.path.abspath(args.negative_control),
+                                           "control")
+        payload["control_language"] = control_language
+
     job = engine.new_job()
     try:
         srt, txt, extras, rows = engine.process_one(media, settings, job,
@@ -268,12 +298,19 @@ def main(argv=None):
     # عربية. الاتنين دول هما اللي بيثبتوا إن الموديل سمع عربي فعلاً، مش إن
     # الملف اتدخل عليه نص إنجليزي أو إن التفريغ رجع فاضي.
     if str(args.src or "").lower().startswith("ar"):
-        detected = str(engine.detected_language() or "")
-        report.add("5a detected language is Arabic", detected == "ar",
-                   "detected: %s" % (detected or "nothing"))
+        # 5a بيقرا نتيجة مرور الكشف (auto) مش القيمة اللي إحنا فرضناها
+        report.add("5a detected language is Arabic",
+                   payload.get("detected_language") == "ar",
+                   "auto-detected: %s" % (payload.get("detected_language") or "nothing"))
         srt_text = file_text(srt)
         report.add("5b transcript is Arabic script", arabic_chars(srt_text) >= 20,
                    "%d Arabic characters" % arabic_chars(srt_text))
+        if args.negative_control:
+            # الدليل إن الفحص ده ممكن يفشل: نفس الكود على مقطع إنجليزي لازم
+            # يقول en. من غير السطر ده الادعاء كله بلا سند.
+            report.add("5c control: English clip is English",
+                       control_language == "en",
+                       "control auto-detected: %s" % (control_language or "nothing"))
 
     try:
         auto = engine.auto_after(media, srt, settings, status, job)
@@ -366,6 +403,11 @@ def _finish(report, payload, out_dir, args):
             handle.write("SubFlow end-to-end\n")
             handle.write("media: %s\n" % payload.get("media", ""))
             handle.write("media source: %s\n" % payload.get("media_source", "unknown"))
+            handle.write("language by the model (auto): %s\n"
+                         % (payload.get("detected_language") or "nothing"))
+            if payload.get("control_language") is not None and args.negative_control:
+                handle.write("language by the model on the control clip (auto): %s\n"
+                             % (payload.get("control_language") or "nothing"))
             for item in report.checks:
                 handle.write("%s  %-38s %s\n" % (
                     "PASS" if item["ok"] else "FAIL", item["check"], item["detail"]))
