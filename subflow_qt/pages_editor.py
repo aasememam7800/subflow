@@ -10,6 +10,7 @@ import os
 from PySide6 import QtCore, QtGui, QtGui as _QtGui, QtWidgets
 
 from .pages import _scroll
+from .pages_export import KINDS
 from .strings import tr
 from .widgets import PathPicker, StylePreview, button, card, label
 from .worker import TaskRunner
@@ -73,6 +74,8 @@ class EditorPage(QtWidgets.QWidget):
             tr("editor_sync_failed") % message))
         self.runner.cancelled.connect(lambda: self.status.setText(tr("cancelled")))
         self.runner.finished.connect(self._on_sync_finished)
+        # الحوار قابل للاستبدال في الاختبارات (زي window.ask_quit)
+        self.confirm_tidy = self._confirm_tidy
 
         inner = QtWidgets.QWidget()
         root = QtWidgets.QVBoxLayout(inner)
@@ -206,8 +209,7 @@ class EditorPage(QtWidgets.QWidget):
         self.export_label = label()
         self.export_row.addWidget(self.export_label)
         self.export_buttons = {}
-        for kind, name, _ext in (("vtt", "WebVTT", ".vtt"), ("ass", "ASS", ".ass"),
-                                 ("docx", "Word", ".docx"), ("pdf", "PDF", ".pdf")):
+        for kind, name, _ext in KINDS:
             btn = button(name)
             btn.clicked.connect(lambda _c=False, k=kind: self.export(k))
             self.export_row.addWidget(btn)
@@ -306,9 +308,15 @@ class EditorPage(QtWidgets.QWidget):
             return False
         if not target.lower().endswith(".srt"):
             target += ".srt"
+        previous = self.path
         self.path = target
-        self.picker.set_path(target)
-        return self._write(target)
+        if not self._write(target):
+            self.path = previous
+            return False
+        # الاسم الظاهر بيتغيّر بعد ما الملف يتكتب: PathPicker بيرفض مسار مش موجود،
+        # وshow_path بتحدّث العرض من غير ما تعيد تحميل الجدول (التراجع بيفضل).
+        self.picker.show_path(target)
+        return True
 
     def _write(self, path):
         if not self.rows:
@@ -543,15 +551,34 @@ class EditorPage(QtWidgets.QWidget):
         self._sync()
 
     def tidy(self):
+        """«رتّب السطور» بيغير أكتر من الترتيب، فبيعلن اللي هيتغير ويستأذن قبل التنفيذ."""
         if not self.rows:
+            return
+        plan = self.engine.tidy_plan(self.rows)
+        if not plan.get("changed"):
+            self.status.setText(tr("editor_tidy_none"))
+            return
+        if not self.confirm_tidy(plan):
+            self.status.setText(tr("editor_tidy_kept"))
             return
         self._push_undo()
         self.rows = [[float(row[0]), float(row[1]), str(row[2])]
-                     for row in self.engine.tidy_rows(self.rows)]
+                     for row in plan.get("rows") or []]
         self._fill_table()
         self.dirty = True
         self.status.setText(tr("editor_tidied") % len(self.rows))
         self._sync()
+
+    def _confirm_tidy(self, plan):
+        """حوار التأكيد: بيقول بالظبط كام سطر هيتحول لكام وكام توقيت هيتغير."""
+        if plan.get("merged") or plan.get("split") or plan.get("retimed"):
+            question = tr("editor_tidy_plan") % (plan.get("before", len(self.rows)),
+                                                  plan.get("after", len(self.rows)),
+                                                  plan.get("retimed", 0))
+        else:
+            question = tr("editor_tidy_sort_only") % plan.get("before", len(self.rows))
+        answer = QtWidgets.QMessageBox.question(self, tr("editor_tidy"), question)
+        return answer == QtWidgets.QMessageBox.Yes
 
     def check(self):
         if not self.rows:

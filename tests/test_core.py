@@ -177,24 +177,29 @@ class FrozenCliModes(unittest.TestCase):
 
 
 class GoogleEngineOption(unittest.TestCase):
-    """محرك واحد للنسختين: جوجل خيار متاح (يتشال قبل البيع)، والافتراضي زي ما هو
-    في النسخة المتسطّبة (Google) عشان تطبيق Tk ما يتغيّرش عليه حاجة."""
+    """جوجل لسه معروف للتطبيق، بس أونلاين: مش بيظهر ومش بيشتغل غير بعد تفعيل
+    المستخدم. القاعدة الحاكمة: مفيش تحويل صامت لأونلاين أو مدفوع."""
 
-    def test_google_listed_and_default_matches_the_shipped_app(self):
+    def test_google_is_known_but_not_on_by_default(self):
         import translate
-        self.assertIn("google", translate.ENGINES)
-        self.assertEqual(translate.DEFAULT_ENGINE, "auto")
         self.assertIn("google", translate.ENGINE_LABEL)
+        self.assertIn("google", translate.ONLINE_ENGINES)
+        self.assertNotIn("google", translate.ENGINES)
+        self.assertEqual(translate.DEFAULT_ENGINE, "auto")
+        codes = [code for _label, code in translate.engine_choices({"online_engines": True})]
+        self.assertIn("google", codes)
 
-    def test_google_rows_are_routed_to_google(self):
+    def test_google_rows_are_routed_to_google_after_the_opt_in(self):
         import translate
         seen = []
         original = translate.google_translate
         translate.google_translate = lambda texts, src, dst, **kw: seen.append(list(texts)) or ["x" for _ in texts]
+        translate.set_online_allowed(True)
         try:
             rows = translate.translate_rows("models", "en", "ar", [[0.0, 1.0, "hello"]], engine="google")
         finally:
             translate.google_translate = original
+            translate.set_online_allowed(False)
         self.assertEqual(seen, [["hello"]])
         self.assertEqual(len(rows), 1)
 

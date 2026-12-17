@@ -33,6 +33,7 @@ class TranscribePage(QtWidgets.QWidget):
         self.worker = None
         self.busy = False
         self.locked = False
+        self._status_before_lock = ""
         self.last_result = ""
         self.last_video = ""
         self.last_info = {}
@@ -357,10 +358,17 @@ class TranscribePage(QtWidgets.QWidget):
         return self.busy
 
     def set_locked(self, locked):
+        was = self.locked
         self.locked = bool(locked)
         self._sync_buttons()
-        if self.locked and not self.busy:
+        if self.locked and not was and not self.busy:
+            # رسالة «فيه شغل تاني شغال» بتتكتب مرة واحدة، والنص القديم محفوظ
+            self._status_before_lock = self.status.text()
             self.status.setText(tr("locked_hint"))
+        elif was and not self.locked and self.status.text() == tr("locked_hint"):
+            # القفل بيفك لما الشغل يخلص أو يتلغي، فالرسالة ما تفضلش عالقة
+            self.status.setText(self._status_before_lock or tr("idle"))
+            self._status_before_lock = ""
 
     def _sync_buttons(self):
         busy = self.busy
@@ -779,6 +787,14 @@ class SettingsPage(QtWidgets.QWidget):
             edit.editingFinished.connect(self._save_keys)
         kl.addWidget(self.keys_title)
         kl.addWidget(self.keys_note)
+        # قرار المستخدم وحده: المحركات الأونلاين (MyMemory/Google) مقفولة
+        # افتراضيًا، وتفعيلها بيوسّع قايمة المحركات في صفحة الترجمة.
+        self.online_cb = QtWidgets.QCheckBox()
+        self.online_hint = label("", "Muted", wrap=True)
+        self.online_cb.setChecked(bool(settings.get("online_engines")))
+        self.online_cb.toggled.connect(self._save_online)
+        kl.addWidget(self.online_cb)
+        kl.addWidget(self.online_hint)
         kl.addWidget(self.deepl_label)
         kl.addWidget(self.deepl_edit)
         kl.addWidget(self.gcloud_label)
@@ -859,6 +875,19 @@ class SettingsPage(QtWidgets.QWidget):
             return
         self.settings[key] = bool(checked)
         self.engine.save_settings(self.settings)
+
+    def _save_online(self, checked):
+        """تفعيل/إيقاف المحركات الأونلاين: بيتحفظ، وبيوصل للمحرك، والقايمة بتتحدّث."""
+        checked = bool(checked)
+        if bool(self.settings.get("online_engines")) == checked:
+            return
+        self.settings["online_engines"] = checked
+        self.engine.save_settings(self.settings)
+        try:
+            self.engine.configure_keys(self.settings)
+        except Exception:
+            self.engine.log_exception("configure_keys after the online switch failed")
+        self.keysChanged.emit()
 
     def _save_corrections(self):
         text = self.corrections_edit.toPlainText()
@@ -942,6 +971,8 @@ class SettingsPage(QtWidgets.QWidget):
         self._refresh_memory_label()
         self.keys_title.setText(tr("keys"))
         self.keys_note.setText(tr("keys_note"))
+        self.online_cb.setText(tr("online_engines"))
+        self.online_hint.setText(tr("online_engines_hint"))
         self.deepl_label.setText(tr("key_deepl"))
         self.gcloud_label.setText(tr("key_google"))
         self.about_title.setText(tr("about"))

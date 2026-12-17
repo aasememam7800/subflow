@@ -174,6 +174,44 @@ def reflow(rows, plan, fix_timings=True):
     return _subtitles.reflow(source, family, max_chars=max_chars)
 
 
+def tidy_plan(rows, family=None, max_chars=None):
+    """«رتّب السطور» قبل التطبيق: النتيجة، وإيه اللي هيتغيّر بالظبط.
+
+    الترتيب مش ترتيب بس: fix_timings بيرتّب ويقصّر المتداخل، وreflow بيقسّم
+    الطويل، وbalance بيلم القصير المتقطع (سطرين يبقوا سطر بتوقيت واحد).
+    التغيير ده مش مسموح يحصل في السر، فالدالة دي بتحسب النتيجة وبترجّع معاها
+    ملخص: كام سطر قبل/بعد، وكام سطر اتلم أو اتقسم، وكام توقيت هيتغيّر، وهل
+    الترتيب نفسه هيتغيّر. الواجهة بتعلن الملخص وتستأذن قبل التطبيق.
+    """
+    from collections import Counter
+
+    source = [[float(row[0]), float(row[1]), str(row[2])] for row in rows]
+    family = family or _subtitles.family_from_text(
+        " ".join(str(row[2]) for row in source[:40]))
+    ordered = _subtitles.fix_timings(source)
+    result = _subtitles.reflow(ordered, family, max_chars=max_chars)
+
+    def times(items):
+        return Counter((round(float(row[0]), 3), round(float(row[1]), 3))
+                       for row in items)
+
+    # التوقيتات اللي مش موجودة في الأصل: اتغيّرت (اتقصّرت، اتوسّعت، أو اتلمت)
+    retimed = sum((times(result) - times(source)).values())
+    reordered = [str(row[2]) for row in ordered] != [str(row[2]) for row in source]
+    merged = max(0, len(source) - len(result))
+    split = max(0, len(result) - len(source))
+    return {
+        "rows": result,
+        "before": len(source),
+        "after": len(result),
+        "merged": merged,
+        "split": split,
+        "retimed": retimed,
+        "sorted": reordered,
+        "changed": bool(merged or split or retimed or reordered),
+    }
+
+
 def dialect_instruction(plan):
     """تعليمة جاهزة للمحركات اللي بتاخد سياق، أو "" لو اللهجة هي الافتراضية.
 
