@@ -222,7 +222,9 @@ def main(argv=None):
         ", ".join(tr.missing(vc.MODELS_DIR, args.src, args.dst)) or "ready")
 
     def status(text):
-        print("status: %s" % text)
+        # المحرك بيبعت الرسائل مؤجلة (مفتاح + معاملات) مش نص جاهز، و"%s" % tuple
+        # بيرمي TypeError، فبنمرّرها على vc.render اللي بيعرف الشكلين.
+        print("status: %s" % vc.render(text))
 
     def progress(percent, eta=None, note="", busy=False):
         if percent is not None:

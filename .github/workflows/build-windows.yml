@@ -257,13 +257,27 @@ jobs:
           # التسطيب اللي فوق، عشان الفحص يبدأ من حالة أول تشغيل عند المستخدم.
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'subflow-e2e-data'
           New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
-          & $exe --e2e --media (Resolve-Path 'e2e\sample.mp4').Path --out (Join-Path $PWD 'e2e\out') --src en --dst ar --model tiny --engine argos
-          $code = $LASTEXITCODE
-          "e2e_exit_code=$code"
-          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'SubFlow\logs') -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 60 }
-          $report = Join-Path $PWD 'e2e\out\e2e-report.txt'
-          if (Test-Path $report) { '--- e2e report'; Get-Content $report } else { Write-Host 'no e2e report was written' }
-          if ($code -ne 0) { exit $code }
+          $out = Join-Path $PWD 'e2e\out'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $media = (Resolve-Path 'e2e\sample.mp4').Path
+          $argline = '--e2e --media "{0}" --out "{1}" --src en --dst ar --model tiny --engine argos' -f $media, $out
+          # The exe is built console=False, so it is a Windows-subsystem program:
+          # the call operator returns the moment it starts and leaves $LASTEXITCODE
+          # empty, which is how the first version of this step went green without
+          # running anything. Start-Process -Wait is what actually waits for it.
+          $p = Start-Process -FilePath $exe -ArgumentList $argline -Wait -PassThru
+          "e2e_exit_code=$($p.ExitCode)"
+          $logdir = Join-Path $env:LOCALAPPDATA 'SubFlow\logs'
+          Get-ChildItem $logdir -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 80 }
+          # The exe has no console, so the run log is the only place a traceback
+          # survives. Keep it with the report in the uploaded artifact.
+          if (Test-Path $logdir) { Copy-Item $logdir (Join-Path $out 'logs') -Recurse -Force }
+          $report = Join-Path $out 'e2e-report.txt'
+          if (-not (Test-Path $report)) { Write-Error 'the e2e run wrote no report, so it did not finish'; exit 1 }
+          '--- e2e report'
+          Get-Content $report
+          if (-not (Select-String -Path $report -Pattern '^result: PASS' -Quiet)) { Write-Error 'the e2e report does not say PASS'; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "the e2e run exited $($p.ExitCode)"; exit 1 }
 
       # Gates the moment a signing credential appears in the repository, and
       # stays out of the way (green, with a line in the log) until then.
