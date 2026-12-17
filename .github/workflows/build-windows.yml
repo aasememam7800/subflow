@@ -5,6 +5,10 @@ on:
     branches: [ main ]
   push:
     branches: [ main ]
+  # The merge queue builds its own temporary merge of main and the pull request
+  # and runs these checks against it. Without this trigger a queued entry runs
+  # no checks at all and the queue can never let anything through.
+  merge_group:
   workflow_dispatch:
     inputs:
       ffmpeg_source:
