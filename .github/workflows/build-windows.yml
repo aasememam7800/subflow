@@ -220,22 +220,51 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path e2e | Out-Null
-          Add-Type -AssemblyName System.Speech
-          $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-          $voice = $synth.GetInstalledVoices() | Where-Object { $_.Enabled } | Select-Object -First 1
-          if (-not $voice) {
-            Write-Error 'no SAPI voice on this runner; commit a real clip and point --media at it'
-            exit 1
+          # The committed clip is real Arabic speech (e2e/arabic-sample.mp3, public
+          # domain, see e2e/CREDITS.md). SAPI stays only as a fallback for a
+          # checkout where the clip is missing: it synthesizes English, which
+          # proves the pipeline but says nothing about Arabic input, so the run
+          # reports which source it used and the Arabic assertions are skipped on
+          # the fallback path.
+          $clip = 'e2e\arabic-sample.mp3'
+          if (Test-Path $clip) {
+            $source = 'committed e2e/arabic-sample.mp3 (real Arabic speech)'
+            "clip_sha256=$((Get-FileHash $clip -Algorithm SHA256).Hash)"
+            "clip_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 $clip)"
+          } else {
+            Write-Host 'WARNING: e2e\arabic-sample.mp3 is missing - falling back to a synthesized English clip'
+            $source = 'sapi-synthesized English (e2e/arabic-sample.mp3 was missing)'
+            Add-Type -AssemblyName System.Speech
+            $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+            $voice = $synth.GetInstalledVoices() | Where-Object { $_.Enabled } | Select-Object -First 1
+            if (-not $voice) {
+              Write-Error 'no SAPI voice on this runner and no committed Arabic clip'
+              exit 1
+            }
+            "sapi_voice=$($voice.VoiceInfo.Name)"
+            $synth.SelectVoice($voice.VoiceInfo.Name)
+            $synth.Rate = -1
+            $synth.SetOutputToWaveFile((Join-Path $PWD 'e2e\speech.wav'))
+            $synth.Speak('This is a SubFlow end to end test. The subtitle should appear while this sentence is spoken. A third line proves that the burn step really ran.')
+            $synth.Dispose()
+            $clip = 'e2e\speech.wav'
           }
-          "sapi_voice=$($voice.VoiceInfo.Name)"
-          $synth.SelectVoice($voice.VoiceInfo.Name)
-          $synth.Rate = -1
-          $synth.SetOutputToWaveFile((Join-Path $PWD 'e2e\speech.wav'))
-          $synth.Speak('This is a SubFlow end to end test. The subtitle should appear while this sentence is spoken. A third line proves that the burn step really ran.')
-          $synth.Dispose()
-          & ffmpeg -y -loglevel error -f lavfi -i 'color=c=0x203040:size=640x360:rate=25' -i e2e\speech.wav -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest e2e\sample.mp4
+          # The clip is audio; the burn step needs a video stream, so it rides on a
+          # solid frame with the pinned ffmpeg.
+          & ffmpeg -y -loglevel error -f lavfi -i 'color=c=0x203040:size=640x360:rate=25' -i $clip -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest e2e\sample.mp4
           if (-not (Test-Path e2e\sample.mp4)) { Write-Error 'sample.mp4 was not produced'; exit 1 }
           "sample_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 e2e\sample.mp4)"
+          "e2e_media_source=$source"
+          Add-Content -Path $env:GITHUB_ENV -Value "E2E_MEDIA_SOURCE=$source"
+          if (Test-Path 'e2e\arabic-sample.mp3') {
+            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=ar'
+            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=en'
+            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=15'
+          } else {
+            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=en'
+            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=ar'
+            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=13'
+          }
 
       - name: Cache the models the end-to-end run needs
         uses: actions/cache@v4
@@ -243,7 +272,7 @@ jobs:
           path: |
             ${{ runner.temp }}\subflow-e2e-data\SubFlow\models
             ~/.cache/huggingface
-          key: subflow-e2e-models-${{ runner.os }}-tiny-argos-en-ar-v1
+          key: subflow-e2e-models-${{ runner.os }}-tiny-argos-ar-en-v2
 
       - name: End-to-end on the installed app (transcribe, translate, burn)
         shell: pwsh
@@ -260,7 +289,7 @@ jobs:
           $out = Join-Path $PWD 'e2e\out'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $media = (Resolve-Path 'e2e\sample.mp4').Path
-          $argline = '--e2e --media "{0}" --out "{1}" --src en --dst ar --model tiny --engine argos' -f $media, $out
+          $argline = '--e2e --media "{0}" --out "{1}" --src {2} --dst {3} --model tiny --engine argos --media-source "{4}"' -f $media, $out, $env:E2E_SRC, $env:E2E_DST, $env:E2E_MEDIA_SOURCE
           # The exe is built console=False, so it is a Windows-subsystem program:
           # the call operator returns the moment it starts and leaves $LASTEXITCODE
           # empty, which is how the first version of this step went green without
@@ -286,7 +315,7 @@ jobs:
           if (-not $summary) { Write-Error 'the e2e report has no "result: PASS (N checks, 0 failed)" line'; exit 1 }
           $checks = [int]$summary[0].Groups[1].Value
           "e2e_checks=$checks"
-          if ($checks -lt 13) { Write-Error "the e2e run reported $checks checks, expected at least 13: it skipped work"; exit 1 }
+          if ($checks -lt [int]$env:E2E_EXPECTED_CHECKS) { Write-Error "the e2e run reported $checks checks, expected at least $($env:E2E_EXPECTED_CHECKS): it skipped work"; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Error "the e2e run exited $($p.ExitCode)"; exit 1 }
 
       # Gates the moment a signing credential appears in the repository, and

@@ -131,6 +131,14 @@ def has_arabic(text):
     return any("\u0600" <= ch <= "\u06ff" for ch in text or "")
 
 
+def arabic_chars(text):
+    return sum(1 for ch in text or "" if "\u0600" <= ch <= "\u06ff")
+
+
+def latin_letters(text):
+    return sum(1 for ch in text or "" if "a" <= ch.lower() <= "z")
+
+
 def file_text(path):
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
@@ -164,6 +172,8 @@ def main(argv=None):
     parser.add_argument("--dst", default="ar", help="لغة الترجمة المطلوبة")
     parser.add_argument("--model", default="tiny", help="حجم موديل التفريغ")
     parser.add_argument("--engine", default="argos", help="محرك الترجمة")
+    parser.add_argument("--media-source", default="unknown",
+                        help="من فين الملف جه (المقطع الملتزم، أو SAPI) — بيتكتب في التقرير")
     parser.add_argument("--json", action="store_true", help="اكتب التقرير JSON")
     args = parser.parse_args(argv)
 
@@ -176,7 +186,8 @@ def main(argv=None):
 
     report = Report()
     payload = {"media": media, "src": args.src, "dst": args.dst,
-               "model": args.model, "engine": args.engine, "checks": report.checks}
+               "model": args.model, "engine": args.engine,
+               "media_source": args.media_source, "checks": report.checks}
 
     if not report.add("1 media exists", os.path.exists(media), media):
         return _finish(report, payload, out_dir, args)
@@ -253,6 +264,17 @@ def main(argv=None):
     report.add("5 transcribe", os.path.exists(srt) and cues >= 2 and chars >= 20,
                "%d cues, %d chars" % (cues, chars))
 
+    # لما الملف عربي: اللغة المكتشفة لازم تبقى عربي، والنص لازم يبقى بحروف
+    # عربية. الاتنين دول هما اللي بيثبتوا إن الموديل سمع عربي فعلاً، مش إن
+    # الملف اتدخل عليه نص إنجليزي أو إن التفريغ رجع فاضي.
+    if str(args.src or "").lower().startswith("ar"):
+        detected = str(engine.detected_language() or "")
+        report.add("5a detected language is Arabic", detected == "ar",
+                   "detected: %s" % (detected or "nothing"))
+        srt_text = file_text(srt)
+        report.add("5b transcript is Arabic script", arabic_chars(srt_text) >= 20,
+                   "%d Arabic characters" % arabic_chars(srt_text))
+
     try:
         auto = engine.auto_after(media, srt, settings, status, job)
     except Exception:
@@ -276,11 +298,13 @@ def main(argv=None):
     if args.dst == "ar":
         report.add("7b translation is Arabic", has_arabic(t_text),
                    "%.0f%% Arabic characters" % (
-                       100.0 * sum(1 for ch in t_text if "\u0600" <= ch <= "\u06ff")
-                       / max(1, len(t_text))))
-        report.add("7c translation is not the source text",
-                   bool(t_text) and t_text.strip() != file_text(srt).strip(),
-                   "compared with the source srt")
+                       100.0 * arabic_chars(t_text) / max(1, len(t_text))))
+    elif args.dst == "en":
+        report.add("7b translation is English", latin_letters(t_text) >= 20,
+                   "%d Latin letters" % latin_letters(t_text))
+    report.add("7c translation is not the source text",
+               bool(t_text) and t_text.strip() != file_text(srt).strip(),
+               "compared with the source srt")
 
     burned = auto.get("burned") or ""
     payload["burned"] = burned
@@ -341,6 +365,7 @@ def _finish(report, payload, out_dir, args):
         with open(text_path, "w", encoding="utf-8") as handle:
             handle.write("SubFlow end-to-end\n")
             handle.write("media: %s\n" % payload.get("media", ""))
+            handle.write("media source: %s\n" % payload.get("media_source", "unknown"))
             for item in report.checks:
                 handle.write("%s  %-38s %s\n" % (
                     "PASS" if item["ok"] else "FAIL", item["check"], item["detail"]))
