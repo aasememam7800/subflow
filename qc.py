@@ -445,11 +445,15 @@ def transcription_completeness(rows, duration):
     """هل التفريغ غطّى الملف، أم توقف المولّد مبكرًا دون خطأ؟
 
     مقارنة آخر cue بمدة الوسائط وحدها لا تكفي للحكم القاطع: ذيل صامت أو
-    موسيقى أو credits شرعي. لذلك ثلاث درجات محافظة:
-    - truncated: مدة >= 120ث، وذيل >= 60ث، وتغطية آخر cue < 50% من المدة.
-      لا تفسير شرعي معقول لنصف ملف طويل بلا أي كلام بعد منتصفه.
-    - suspect: ذيل أطول من max(45ث، 15% من المدة): يُحذَّر ولا يُفشَل.
+    موسيقى أو credits شرعي. لذلك ثلاث درجات محافظة، وكلها نسب من المدة:
+    - truncated: مدة >= 10ث، وتغطية آخر cue < 50%، وذيل أطول من
+      max(5ث، 50% من المدة).
+    - suspect: ذيل أطول من max(5ث، 15% من المدة): يُحذَّر ولا يُفشَل.
     - unknown: لا مدة معروفة أو لا سطور؛ لا حكم مخترع.
+
+    العتبات كانت أرقامًا مطلقة (120ث و60ث و45ث)، وعلى ملف 40 ثانية ما كانتش
+    تتحقق أبدًا: كليب 39.5 ثانية اتفرّغ منه سطر واحد عند 2.19 ثانية وطلع
+    «سليم». الأرضية 5 ثواني هي اللي بتمنع ذيل صامت أو موسيقى من الإنذار.
     """
     try:
         total = float(duration or 0)
@@ -464,9 +468,9 @@ def transcription_completeness(rows, duration):
     last_end = max(float(row[1]) for row in rows)
     tail_gap = max(0.0, total - last_end)
     coverage = min(1.0, last_end / total) if total else 0.0
-    if total >= 120.0 and tail_gap >= 60.0 and coverage < 0.5:
+    if total >= 10.0 and coverage < 0.5 and tail_gap > max(5.0, 0.5 * total):
         verdict = "truncated"
-    elif tail_gap > max(45.0, 0.15 * total):
+    elif tail_gap > max(5.0, 0.15 * total):
         verdict = "suspect"
     else:
         verdict = "ok"

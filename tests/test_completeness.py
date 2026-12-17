@@ -44,9 +44,13 @@ class CompletenessVerdictTests(unittest.TestCase):
         result = qc.transcription_completeness(rows_ending_at(600.0), 1200.0)
         self.assertEqual(result["verdict"], "suspect")
 
-    def test_short_file_never_truncated(self):
+    def test_a_short_file_stopping_early_is_truncated(self):
+        """الاختبار ده كان بيثبّت العيب: على ملف 90 ثانية كان بيشترط إن
+        «مفيش اقتطاع»، والعتبات المطلقة (120ث/60ث) ما كانتش تتحقق على أي
+        ملف قصير أبدًا، فكليب 40 ثانية بسطر واحد كان بيطلع سليم."""
         result = qc.transcription_completeness(rows_ending_at(10.0), 90.0)
-        self.assertNotEqual(result["verdict"], "truncated")
+        self.assertEqual(result["verdict"], "truncated")
+        self.assertLess(result["coverage"], 0.5)
 
     def test_unknown_without_duration_or_rows(self):
         self.assertEqual(
