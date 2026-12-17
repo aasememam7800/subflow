@@ -151,6 +151,53 @@ class PanelsTest(unittest.TestCase):
         dialog.set_protected_lines(0, "")
         self.assertTrue(dialog.kept_note.isHidden())
 
+    def _setup_panel(self, rows, cached=False, demucs=False):
+        from subflow_qt.setup_panel import SetupPanel
+
+        class StubEngine(object):
+            QUALITIES = [("small", "small")]
+
+            def check_status(self):
+                return [dict(row) for row in rows]
+
+            def model_cached(self, quality):
+                return cached
+
+            def model_sizes(self):
+                return {"small": 464}
+
+            def demucs_available(self):
+                return demucs
+
+            def cuda_available(self):
+                return False
+
+        panel = SetupPanel(StubEngine(), {"quality": "small", "ui_language": "en"})
+        self.addCleanup(panel.deleteLater)
+        return panel
+
+    def test_ready_is_only_where_the_tool_actually_ran(self):
+        """«جاهز» لما الأداة ردّت فعلًا، و«موجود» لما الفحص بصّ على الملف بس."""
+        i18n.set_language("en")
+        panel = self._setup_panel(
+            [{"key": "ffmpeg", "label": "ffmpeg", "value": "ffmpeg version 6.1 | ffprobe version 6.1",
+              "state": "ok"}],
+            cached=True, demucs=True)
+        self.assertEqual(panel.rows["ffmpeg"]["state"].text(), "Ready")
+        self.assertIn("ffmpeg version 6.1", panel.rows["ffmpeg"]["note"].text())
+        self.assertEqual(panel.rows["packages"]["state"].text(), "Found")
+        self.assertEqual(panel.rows["model"]["state"].text(), "Found")
+        self.assertIn("not been loaded", panel.rows["model"]["note"].text())
+        self.assertEqual(panel.rows["demucs"]["state"].text(), "Ready")
+        self.assertIn("separation ran", panel.rows["demucs"]["note"].text())
+
+    def test_a_tool_that_does_not_answer_is_not_called_ready(self):
+        i18n.set_language("en")
+        panel = self._setup_panel(
+            [{"key": "ffmpeg", "label": "ffmpeg", "value": "ffmpeg, ffprobe", "state": "missing"}])
+        self.assertEqual(panel.rows["ffmpeg"]["state"].text(), "Missing")
+        self.assertIn("ffmpeg, ffprobe", panel.rows["ffmpeg"]["note"].text())
+
     def test_the_space_line_appears_once_a_file_is_in_the_queue(self):
         engine, window = self.make()
         dialog = PreflightDialog(window.batch, window)

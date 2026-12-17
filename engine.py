@@ -7,6 +7,7 @@
 """
 import json
 import os
+import subprocess as _subprocess
 import threading
 import traceback
 
@@ -841,6 +842,52 @@ def _module_ok(name):
         return False
 
 
+# ---------- الأداة بتشتغل فعلًا، ولا المسار بس موجود؟ ----------
+_VERSION_CACHE = {}
+
+
+def forget_tool_versions():
+    """بعد تسطيب أو إصلاح: الإجابة القديمة مش صالحة."""
+    _VERSION_CACHE.clear()
+
+
+def tool_version(name, timeout=6, refresh=False):
+    """بيسأل الأداة إصدارها فعليًا ويرجّع (شغالة؟، أول سطر من ردّها).
+
+    وجود المسار مش دليل إن الأداة بتشتغل: ملف ناقص أو مكتبة ناقصة بيسيبوا
+    المسار موجود والتشغيل بيفشل بعدها. السؤال بيتنفّذ مرة واحدة وبيتخزّن،
+    لأن الإجابة مش بتتغيّر غير بعد تسطيب.
+    """
+    if not refresh and name in _VERSION_CACHE:
+        return _VERSION_CACHE[name]
+    result = (False, "")
+    try:
+        if name == "ffsubsync":
+            command = [_vc.console_python(), "-m", "ffsubsync", "--version"]
+        else:
+            command = [_vc.tool_path(name) or name, "-version"]
+        done = _subprocess.run(command, stdout=_subprocess.PIPE,
+                               stderr=_subprocess.STDOUT, timeout=timeout,
+                               creationflags=getattr(_vc, "NO_WINDOW", 0))
+        lines = (done.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+        first = lines[0].strip() if lines else ""
+        if done.returncode == 0:
+            result = (True, first)
+        elif name == "ffsubsync":
+            # مش مضمون إن ffsubsync بيعرف --version: بنجرّب -h قبل ما نقول مش شغال
+            done = _subprocess.run(command[:-1] + ["-h"], stdout=_subprocess.PIPE,
+                                   stderr=_subprocess.STDOUT, timeout=timeout,
+                                   creationflags=getattr(_vc, "NO_WINDOW", 0))
+            lines = (done.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+            if done.returncode == 0 and lines:
+                result = (True, lines[0].strip())
+    except Exception:
+        log_exception("asking %s for its version failed" % name)
+        result = (False, "")
+    _VERSION_CACHE[name] = result
+    return result
+
+
 def check_status():
     """حالة كل أداة: [{key, label, value, state}] وstate: ok / missing / optional."""
     rows = []
@@ -852,8 +899,15 @@ def check_status():
     python_ok = _vc.FROZEN or _sys.version_info[:2] == (3, 11)
     add("python", "Python 3.11", version, "ok" if python_ok else "warn")
 
-    ffmpeg = _vc.tool_path("ffmpeg")
-    add("ffmpeg", "ffmpeg", ffmpeg or _i18n.t("not in PATH"), "ok" if ffmpeg else "missing")
+    # بنشغّل الأداتين ونسألهم إصدارهم: وجود المسار لوحده مش دليل
+    ffmpeg_ok, ffmpeg_line = tool_version("ffmpeg")
+    probe_ok, probe_line = tool_version("ffprobe")
+    if ffmpeg_ok and probe_ok:
+        add("ffmpeg", "ffmpeg", "%s | %s" % (ffmpeg_line, probe_line), "ok")
+    else:
+        add("ffmpeg", "ffmpeg",
+            ", ".join(name for name, ok in (("ffmpeg", ffmpeg_ok), ("ffprobe", probe_ok)) if not ok),
+            "missing")
 
     # كل حزمة من firstrun، بنفس القايمة اللي التسطيب بيستخدمها
     for module, package in required_packages():
@@ -866,12 +920,17 @@ def check_status():
     add("demucs", "demucs", _i18n.t("installed") if demucs else _i18n.t("not installed"),
         "ok" if demucs else "optional")
 
-    try:
-        sync_ok = bool(_vc.ffsubsync_available())
-    except Exception:
-        sync_ok = False
-    add("ffsubsync", "ffsubsync", _i18n.t("installed") if sync_ok else _i18n.t("not installed"),
-        "ok" if sync_ok else "optional")
+    # ffsubsync بيتشغّل فعلًا ويسأل عن إصداره: الاستيراد لوحده مش دليل
+    sync_ok, sync_line = tool_version("ffsubsync")
+    if sync_ok:
+        add("ffsubsync", "ffsubsync", sync_line, "ok")
+    else:
+        try:
+            sync_found = bool(_vc.ffsubsync_available())
+        except Exception:
+            sync_found = False
+        add("ffsubsync", "ffsubsync",
+            _i18n.t("installed") if sync_found else _i18n.t("not installed"), "optional")
 
     try:
         editor = _vc.find_subtitle_edit()
@@ -916,6 +975,7 @@ def fix_missing(progress=None, cancel=None):
     job = {"cancel": cancel or threading.Event(), "proc": None}
     output = _vc.run_cmd(command, job, on_line=(lambda line: progress(str(line).strip()) if progress else None))
     tail = [line for line in str(output or "").strip().splitlines() if line.strip()][-2:]
+    forget_tool_versions()
     return " | ".join(tail)
 
 

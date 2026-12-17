@@ -89,30 +89,39 @@ class SetupPanel(QtWidgets.QDialog):
     def _quality(self):
         return str(self.settings.get("quality", "small"))
 
-    def _missing_tools(self):
+    def _status_rows(self):
         try:
-            rows = list(self.engine.check_status())
+            return list(self.engine.check_status())
         except Exception:
-            return [], []
-        ffmpeg = [row for row in rows if row.get("key") == "ffmpeg" and row.get("state") == "missing"]
-        packages = [row for row in rows
-                    if row.get("key") != "ffmpeg" and row.get("state") == "missing"]
-        return ffmpeg, packages
+            return []
 
     def refresh(self):
         """بيقرا الحالة الحقيقية من المحرك كل مرة، عشان بعد الإصلاح تتحدّث لوحدها."""
-        ffmpeg, packages = self._missing_tools()
-        self._set("ffmpeg", not ffmpeg, tr("setup_ffmpeg"))
+        rows = self._status_rows()
+        # ffmpeg الصف بيمثل ffmpeg و ffprobe: الاتنين بيتشغّلوا ويسألوا إصدارهم
+        ffmpeg = [row for row in rows if row.get("key") == "ffmpeg"]
+        ffmpeg_ok = bool(ffmpeg) and all(row.get("state") != "missing" for row in ffmpeg)
+        silent = ", ".join(str(row.get("value") or row.get("label"))
+                           for row in ffmpeg if row.get("state") == "missing")
+        version = " | ".join(str(row.get("value") or "") for row in ffmpeg
+                             if row.get("state") == "ok")
+        self._set("ffmpeg", ffmpeg_ok, tr("setup_ffmpeg_silent") % silent,
+                  ok_note=version)
+
+        packages = [row for row in rows
+                    if row.get("key") not in ("ffmpeg", "ffprobe") and row.get("state") == "missing"]
         self._set("packages", not packages,
-                  ", ".join(str(row.get("label")) for row in packages))
+                  ", ".join(str(row.get("label")) for row in packages),
+                  state_text=None if packages else tr("setup_found"),
+                  ok_note="" if packages else tr("setup_packages_found"))
         self._set_model()
         self._set_demucs()
         self._set_device()
 
-    def _set(self, key, ok, detail):
+    def _set(self, key, ok, detail="", state_text=None, ok_note=""):
         row = self.rows[key]
-        row["state"].setText(tr("setup_ready") if ok else tr("setup_missing"))
-        row["note"].setText("" if ok else detail)
+        row["state"].setText(state_text or (tr("setup_ready") if ok else tr("setup_missing")))
+        row["note"].setText(ok_note if ok else detail)
         row["action"].setVisible(not ok)
         row["action"].setEnabled(not ok)
 
@@ -124,8 +133,9 @@ class SetupPanel(QtWidgets.QDialog):
         except Exception:
             ready = False
         if ready:
-            row["state"].setText(tr("setup_ready"))
-            row["note"].setText(tr("setup_model_ready"))
+            # الملف موجود، لكن التحميل نفسه ما اتعملش: «موجود» مش «جاهز»
+            row["state"].setText(tr("setup_found"))
+            row["note"].setText(tr("setup_model_found"))
             return
         size = 0
         try:
