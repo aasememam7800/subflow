@@ -246,6 +246,11 @@ jobs:
         with:
           python-version: '3.11'
           architecture: 'x64'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-qt.txt
+            requirements-build.txt
 
       - name: Install dependencies
         run: |
@@ -408,6 +413,153 @@ jobs:
           "installed_exe_size_bytes=$($i.Length)"
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      # ---- end-to-end on the installed app ----
+      # Everything above proves the source imports and the installer installs.
+      # These steps prove the shipped binary can transcribe, translate and burn.
+      # The clip is synthesized here with Windows SAPI for now: the run takes its
+      # input from one place, so a real Arabic recording can replace e2e\sample.mp4
+      # without touching the job.
+      - name: Make the speech sample for the end-to-end run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The clip is committed, so on the runner its absence is a broken
+          # checkout, not a reason to test something else. There is deliberately
+          # no synthesized fallback here: an English clip that still went green
+          # would protect the job's tick instead of the product. A local run can
+          # point --media at any clip and pass --src to match it.
+          $clip = 'e2e\arabic-sample.mp3'
+          if (-not (Test-Path $clip)) {
+            Write-Error "the committed sample is gone: $clip is missing from the checkout. Restore it (see e2e/CREDITS.md) - this job does not fall back to a synthesized clip."
+            exit 1
+          }
+          "clip_sha256=$((Get-FileHash $clip -Algorithm SHA256).Hash)"
+          "clip_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 $clip)"
+          # The clip is audio; the burn step needs a video stream, so it rides on a
+          # solid frame with the pinned ffmpeg.
+          & ffmpeg -y -loglevel error -f lavfi -i 'color=c=0x203040:size=640x360:rate=25' -i $clip -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest e2e\sample.mp4
+          if (-not (Test-Path e2e\sample.mp4)) { Write-Error 'sample.mp4 was not produced'; exit 1 }
+          "sample_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 e2e\sample.mp4)"
+          "e2e_media_source=committed e2e/arabic-sample.mp3 (real Arabic speech)"
+          # Negative control: English speech the same detection code must call
+          # English. Without it, "the model detected Arabic" cannot be told apart
+          # from "the model echoed the language we forced".
+          Add-Type -AssemblyName System.Speech
+          $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $voice = $synth.GetInstalledVoices() | Where-Object { $_.Enabled } | Select-Object -First 1
+          if (-not $voice) {
+            Write-Error 'no SAPI voice for the English control clip'
+            exit 1
+          }
+          $synth.SelectVoice($voice.VoiceInfo.Name)
+          $synth.SetOutputToWaveFile((Join-Path $PWD 'e2e\english-control.wav'))
+          $synth.Speak('This is the English control clip. The same language detection must call this English and not Arabic.')
+          $synth.Dispose()
+          & ffmpeg -y -loglevel error -f lavfi -i 'color=c=0x203040:size=640x360:rate=25' -i e2e\english-control.wav -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest e2e\control.mp4
+          if (-not (Test-Path e2e\control.mp4)) { Write-Error 'the control clip was not produced'; exit 1 }
+          "control_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 e2e\control.mp4)"
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_MEDIA_SOURCE=committed e2e/arabic-sample.mp3 (real Arabic speech)'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=ar'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=en'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=16'
+
+      - name: Cache the models the end-to-end run needs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}\subflow-e2e-data\SubFlow\models
+            ~/.cache/huggingface
+          key: subflow-e2e-models-${{ runner.os }}-tiny-argos-ar-en-v2
+
+      - name: End-to-end on the installed app (transcribe, translate, burn)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\SubFlow4.exe'
+          if (-not (Test-Path $exe)) { Write-Error "the installed exe is not there: $exe"; exit 1 }
+          "running the installed binary: $exe"
+          # Prove the exe that runs is the exe this build produced, not some other
+          # copy that happens to sit at that path.
+          $built = 'dist\SubFlow4\SubFlow4.exe'
+          if (-not (Test-Path $built)) { Write-Error "the built exe is missing: $built"; exit 1 }
+          $builtHash = (Get-FileHash $built -Algorithm SHA256).Hash
+          $installedHash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "built_sha256=$builtHash"
+          "installed_sha256=$installedHash"
+          if ($builtHash -ne $installedHash) {
+            Write-Error "the installed exe is not the one this build produced: $installedHash vs $builtHash"
+            exit 1
+          }
+          "installed_binary_matches_build=true"
+          # بيانات فاضية للفحص: إعدادات وموديلات ومجلد شغل لوحدهم، مش بيانات
+          # التسطيب اللي فوق، عشان الفحص يبدأ من حالة أول تشغيل عند المستخدم.
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'subflow-e2e-data'
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
+          $out = Join-Path $PWD 'e2e\out'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $media = (Resolve-Path 'e2e\sample.mp4').Path
+          $control = (Resolve-Path 'e2e\control.mp4').Path
+          $argline = '--e2e --media "{0}" --out "{1}" --src {2} --dst {3} --model tiny --engine argos --media-source "{4}" --negative-control "{5}"' -f $media, $out, $env:E2E_SRC, $env:E2E_DST, $env:E2E_MEDIA_SOURCE, $control
+          # The exe is built console=False, so it is a Windows-subsystem program:
+          # the call operator returns the moment it starts and leaves $LASTEXITCODE
+          # empty, which is how the first version of this step went green without
+          # running anything. Start-Process -Wait is what actually waits for it.
+          $p = Start-Process -FilePath $exe -ArgumentList $argline -Wait -PassThru
+          "e2e_exit_code=$($p.ExitCode)"
+          $logdir = Join-Path $env:LOCALAPPDATA 'SubFlow\logs'
+          Get-ChildItem $logdir -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 80 }
+          # The exe has no console, so the run log is the only place a traceback
+          # survives. Keep it with the report in the uploaded artifact.
+          if (Test-Path $logdir) { Copy-Item $logdir (Join-Path $out 'logs') -Recurse -Force }
+          $report = Join-Path $out 'e2e-report.txt'
+          if (-not (Test-Path $report)) { Write-Error 'the e2e run wrote no report, so it did not finish'; exit 1 }
+          '--- e2e report'
+          Get-Content $report
+          if (-not (Select-String -Path $report -Pattern '^result: PASS' -Quiet)) { Write-Error 'the e2e report does not say PASS'; exit 1 }
+          # A run that skips work returns early and writes fewer checks, so the
+          # count is the honest floor here. Wall-clock time is not: with the
+          # models restored from the cache the whole step legitimately finishes
+          # in about four seconds, so a seconds threshold would fail a good run
+          # and a low one would catch nothing.
+          $summary = (Select-String -Path $report -Pattern '^result: PASS \((\d+) checks, 0 failed\)$').Matches
+          if (-not $summary) { Write-Error 'the e2e report has no "result: PASS (N checks, 0 failed)" line'; exit 1 }
+          $checks = [int]$summary[0].Groups[1].Value
+          "e2e_checks=$checks"
+          if ($checks -lt [int]$env:E2E_EXPECTED_CHECKS) { Write-Error "the e2e run reported $checks checks, expected at least $($env:E2E_EXPECTED_CHECKS): it skipped work"; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "the e2e run exited $($p.ExitCode)"; exit 1 }
+
+      # Gates the moment a signing credential appears in the repository, and
+      # stays out of the way (green, with a line in the log) until then.
+      - name: Verify the Authenticode signature when a signing credential exists
+        shell: pwsh
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SUBFLOW_SIGNING_PFX_BASE64 }}
+        run: |
+          if (-not $env:SIGNING_PFX_BASE64) {
+            Write-Host 'no signing credential in this repository yet: signature check skipped'
+            exit 0
+          }
+          $targets = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\SubFlow4.exe'),
+            (Resolve-Path "dist\SubFlow4_Setup_v$env:APP_VERSION.exe").Path
+          )
+          $bad = 0
+          foreach ($target in $targets) {
+            $sig = Get-AuthenticodeSignature -FilePath $target
+            "signature: $target -> $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { $bad++ }
+          }
+          if ($bad -gt 0) { Write-Error "$bad file(s) are not validly signed"; exit 1 }
+
+      - name: Upload the end-to-end output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: subflow-e2e-output
+          path: e2e/out/**
+          if-no-files-found: warn
+          retention-days: 3
+
       # Binaries are uploaded only when a person dispatched this build and asked
       # for them. A push or a pull request still compiles, tests, builds the exe
       # and the installer, and installs from it - it just leaves no downloadable
@@ -418,6 +570,7 @@ jobs:
         with:
           name: SubFlow4-onedir
           path: dist/SubFlow4/**
+          retention-days: 3
 
       - name: Upload the installer
         if: ${{ inputs.publish_binaries == true }}
@@ -426,3 +579,4 @@ jobs:
           name: SubFlow4-setup
           path: dist/SubFlow4_Setup_*.exe
           if-no-files-found: error
+          retention-days: 3
