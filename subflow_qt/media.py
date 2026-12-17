@@ -150,7 +150,7 @@ class VideoSurface(QtWidgets.QGraphicsView):
             return False
         try:
             from PySide6 import QtMultimedia
-            return self.player.playbackState() == QtMultimedia.QMediaPlaybackState.PlayingState
+            return self.player.playbackState() == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState
         except Exception:
             return False
 

@@ -100,6 +100,26 @@ class MediaSmoke(unittest.TestCase):
         self.card.load_video(path)
         self.assertFalse(self.card.playing)
 
+    def test_the_playing_state_is_read_from_the_enum_qt6_actually_has(self):
+        """QMediaPlaybackState مكانش موجود في Qt6، فالحالة كانت بترجع False دايمًا."""
+        from subflow_qt import media
+        self.assertTrue(media.HAVE_MEDIA)
+        from PySide6.QtMultimedia import QMediaPlayer
+        surface = media.VideoSurface()
+        self.addCleanup(surface.deleteLater)
+
+        class FakePlayer(object):
+            def __init__(self, state):
+                self._state = state
+
+            def playbackState(self):
+                return self._state
+
+        surface.player = FakePlayer(QMediaPlayer.PlaybackState.PlayingState)
+        self.assertTrue(surface.is_playing())
+        surface.player = FakePlayer(QMediaPlayer.PlaybackState.PausedState)
+        self.assertFalse(surface.is_playing())
+
     def test_the_burned_file_can_be_loaded_when_it_exists(self):
         folder = tempfile.mkdtemp()
         burned = os.path.join(folder, "clip_burned.mp4")

@@ -68,6 +68,15 @@ def report_environment():
     return info
 
 
+def no_audio_device():
+    """جهاز بلا كارت صوت: رَنَر CI أو صندوق من غير PulseAudio."""
+    try:
+        from PySide6 import QtMultimedia
+        return not QtMultimedia.QMediaDevices.audioOutputs()
+    except Exception:
+        return False
+
+
 def play_and_check(card, path, label):
     from PySide6 import QtMultimedia
     loaded = card.load_video(path)
@@ -76,15 +85,23 @@ def play_and_check(card, path, label):
              % (label, os.path.basename(path)))
     if card.error.text():
         fail("%s: the pane reported an error: %s" % (label, card.error.text()))
+    if no_audio_device() and card.surface.player is not None:
+        # من غير كارت صوت المشغّل بيفضل Stopped للأبد، والفحص كان بيقول
+        # «مش شغال» على حاجة مالهاش علاقة بالصورة اللي بنختبرها
+        print("NOTE %s: no audio output device here; checking the picture without audio" % label)
+        try:
+            card.surface.player.setAudioOutput(None)
+        except Exception as error:
+            fail("%s: could not detach the audio output: %s" % (label, error))
     card.play_btn.click()
     deadline = time.time() + PLAY_TIMEOUT
     state = None
     while time.time() < deadline:
         state = card.surface.player.playbackState() if card.surface.player else None
-        if state == QtMultimedia.QMediaPlaybackState.PlayingState:
+        if state == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
             break
         time.sleep(0.2)
-    if state != QtMultimedia.QMediaPlaybackState.PlayingState:
+    if state != QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
         fail("%s: playbackState never reached Playing (last: %s)" % (label, state))
     # ثانية ونص تشغيل حقيقي قبل ما نتحقق من الموضع
     time.sleep(1.5)
@@ -113,7 +130,8 @@ def check_backend():
         fail("could not list the multimedia plugins: %s" % error)
     if not plugins:
         fail("no multimedia plugin directory found under the Qt plugins path")
-    ffmpeg = [name for name in plugins if name.startswith("ffmpeg")]
+    # ويندوز بيسميه ffmpegmediaplugin.dll ولينكس libffmpegmediaplugin.so
+    ffmpeg = [name for name in plugins if "ffmpeg" in name]
     if not ffmpeg:
         fail("the ffmpeg multimedia plugin is not installed; found: %s" % ", ".join(plugins))
     print("BACKEND ok: %s (plugins: %s)" % (EXPECTED_BACKEND, ", ".join(sorted(plugins))))
