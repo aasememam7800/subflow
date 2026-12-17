@@ -352,6 +352,12 @@ def tm_memory():
         except Exception:
             log_exception("translation memory could not open")
             _TM_HANDLE.append(None)
+        else:
+            # أول لحظة ممكنة قبل أي قراءة: الهجرة بتتنفّذ هنا، مش في الإعدادات
+            try:
+                tag_old_imports({})
+            except Exception:
+                log_exception("tagging old imports at open failed")
     return _TM_HANDLE[0]
 
 
@@ -461,7 +467,133 @@ def tm_discard_imports(keys=None):
     return memory.discard_imports(keys) if memory is not None else 0
 
 
-def tag_old_imports(settings):
+# الهجرة اشتغلت في العملية دي؟ القراءة بترجع للصفوف اللي محركها فاضي بس لو
+# لأ، عشان صف قديم ما يتخدمش أبدًا بعد ما الهجرة تنجح.
+_IMPORTS_TAGGED = [False]
+
+
+def imports_tagged():
+    return bool(_IMPORTS_TAGGED[0])
+
+
+def tag_old_imports(settings=None):
+    """هجرة الصفوف القديمة، مرة واحدة في كل عملية، قبل أي قراءة من الذاكرة.
+
+    كانت مربوطة بتحديث صفحة الإعدادات، فاللي بيبدأ ترجمة من غير ما يفتح
+    الإعدادات كان ممكن يقابل الصفوف القديمة اللي محركها فاضي - وده بالظبط
+    العيب اللي بنصلحه. دلوقتي بتتنفّذ أول ما الذاكرة تتفتح، وأي نداء تاني
+    بيكلّف استعلام واحد بيرجع صفر صفوف.
+    """
+    settings = settings if settings is not None else {}
+    if _IMPORTS_TAGGED[0]:
+        return 0
+    memory = tm_memory()
+    moved = 0
+    if memory is not None:
+        try:
+            moved = memory.retag("", _tm.import_engine("pending", "", ""))
+        except Exception:
+            log_exception("tagging old imported rows failed")
+            return 0
+    _IMPORTS_TAGGED[0] = True
+    if settings.get("imports_tagged_v1") is None:
+        settings["imports_tagged_v1"] = True
+        try:
+            save_settings(settings)
+        except Exception:
+            log_exception("saving settings after tagging failed")
+    return moved
+
+
+def memory_lookup(memory, text, engine, src, dst):
+    """قراءة سطر من الذاكرة: المحرك، المستورد الموافق عليه لنفس الزوج، وبعدين
+    الصفوف اللي محركها فاضي - ودي بس لو الهجرة ما اشتغلتش في العملية دي."""
+    if memory is None:
+        return None
+    known = memory.get(text, engine)
+    if not known:
+        known = memory.get(text, _tm.import_engine("ok", src, dst))
+    if not known and not imports_tagged():
+        known = memory.get(text, "")
+    return known
+
+
+def tm_pending_imports():
+    """الصفوف المستوردة المستنية مراجعة، ومعاها الزوج اللي الملف قاله."""
+    memory = tm_memory()
+    return memory.imported() if memory is not None else []
+
+
+def tm_pending_count():
+    memory = tm_memory()
+    return memory.imported_count() if memory is not None else 0
+
+
+def tm_approve_imports(keys=None, source_lang="", target_lang=""):
+    """موافقة على مستورد (كله أو المختار)، وزوج لغته لو المستخدم حدده."""
+    memory = tm_memory()
+    if memory is None:
+        return 0
+    return memory.approve_imports(keys, source_lang or None, target_lang or None)
+
+
+def tm_discard_imports(keys=None):
+    memory = tm_memory()
+    return memory.discard_imports(keys) if memory is not None else 0
+
+
+# الهجرة اشتغلت في العملية دي؟ القراءة بترجع للصفوف اللي محركها فاضي بس لو
+# لأ، عشان صف قديم ما يتخدمش أبدًا بعد ما الهجرة تنجح.
+_IMPORTS_TAGGED = [False]
+
+
+def imports_tagged():
+    return bool(_IMPORTS_TAGGED[0])
+
+
+def tag_old_imports(settings=None):
+    """هجرة الصفوف القديمة، مرة واحدة في كل عملية، قبل أي قراءة من الذاكرة.
+
+    كانت مربوطة بتحديث صفحة الإعدادات، فاللي بيبدأ ترجمة من غير ما يفتح
+    الإعدادات كان ممكن يقابل الصفوف القديمة اللي محركها فاضي - وده بالظبط
+    العيب اللي بنصلحه. دلوقتي بتتنفّذ أول ما الذاكرة تتفتح، وأي نداء تاني
+    بيكلّف استعلام واحد بيرجع صفر صفوف.
+    """
+    settings = settings if settings is not None else {}
+    if _IMPORTS_TAGGED[0]:
+        return 0
+    memory = tm_memory()
+    moved = 0
+    if memory is not None:
+        try:
+            moved = memory.retag("", _tm.import_engine("pending", "", ""))
+        except Exception:
+            log_exception("tagging old imported rows failed")
+            return 0
+    _IMPORTS_TAGGED[0] = True
+    if settings.get("imports_tagged_v1") is None:
+        settings["imports_tagged_v1"] = True
+        try:
+            save_settings(settings)
+        except Exception:
+            log_exception("saving settings after tagging failed")
+    return moved
+
+
+def memory_lookup(memory, text, engine, src, dst):
+    """قراءة سطر من الذاكرة: المحرك، المستورد الموافق عليه لنفس الزوج، وبعدين
+    الصفوف اللي محركها فاضي - ودي بس لو الهجرة ما اشتغلتش في العملية دي."""
+    if memory is None:
+        return None
+    known = memory.get(text, engine)
+    if not known:
+        known = memory.get(text, _tm.import_engine("ok", src, dst))
+    if not known and not imports_tagged():
+        known = memory.get(text, "")
+    return known
+
+
+def _retired_tag_old_imports(settings):
     """الصفوف اللي اتستوردت قبل التحديث ده (محركها فاضي) بتتحوّل لمستنية مراجعة.
 
     بتتنفّذ مرة واحدة، وعلامتها في الإعدادات. البديل كان إنها تفضل بتتخدم زي
@@ -551,13 +683,9 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         try:
             pending = []
             for index, row in enumerate(rows):
-                known = memory.get(row[2], engine)
-                if not known:
-                    # الذاكرة المستوردة بتتخدم بعد الموافقة بس، وبلغة المشروع
-                    # الحالي بس: صف fr-de عمره ما يجاوب سطر في مشروع ar-en.
-                    known = memory.get(row[2], _tm.import_engine("ok", src, dst))
-                if not known:
-                    known = memory.get(row[2], "")
+                # الذاكرة المستوردة بتتخدم بعد الموافقة بس، وبلغة المشروع
+                # الحالي بس: صف fr-de عمره ما يجاوب سطر في مشروع ar-en.
+                known = memory_lookup(memory, row[2], engine, src, dst)
                 if known:
                     hits[index] = known
                 else:

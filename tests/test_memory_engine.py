@@ -175,13 +175,30 @@ class EngineMemoryTests(unittest.TestCase):
     def test_old_imports_are_tagged_once_and_then_reviewed(self):
         memory = engine.tm_memory()
         memory.put_many([("Total", "Gesamt"), ("Haus", "منزل")], "")
-        settings = {}
-        self.assertEqual(engine.tag_old_imports(settings), 2)
-        self.assertTrue(settings.get("imports_tagged_v1"))
+        # عملية جديدة: أول ما الذاكرة تتفتح، الهجرة بتتنفّذ - مش مستنية
+        # حد يفتح صفحة الإعدادات
+        engine._TM_HANDLE.clear()
+        engine._IMPORTS_TAGGED[0] = False
+        memory = engine.tm_memory()
+        self.assertTrue(engine.imports_tagged())
         self.assertEqual(engine.tm_pending_count(), 2)
+        # النداء التاني بيكلّف استعلام واحد وبيرجّع صفر
+        self.assertEqual(engine.tag_old_imports({}), 0)
+        self.assertEqual(engine.tm_pending_count(), 2)
+
+    def test_a_stale_empty_engine_row_is_never_served_after_the_retag(self):
+        # العيب اللي Muse لقيته: الهجرة كانت مربوطة بصفحة الإعدادات، فاللي
+        # بيترجم على طول كان ممكن يقابل الصف القديم ويتخدم.
+        memory = engine.tm_memory()
+        memory.put_many([("Total", "Gesamt")], "")
+        self.assertEqual(memory.get("Total", ""), "Gesamt")
+        engine._TM_HANDLE.clear()
+        engine._IMPORTS_TAGGED[0] = False
+        memory = engine.tm_memory()          # فتح الذاكرة بيهاجر
+        self.assertIsNone(engine.memory_lookup(memory, "Total", "hymt", "en", "ar"))
+        self.assertIsNone(engine.memory_lookup(memory, "Total", "", "en", "ar"))
         self.assertIsNone(memory.get("Total", ""))
-        self.assertEqual(engine.tag_old_imports(settings), 0)
-        self.assertEqual(engine.tm_pending_count(), 2)
+        self.assertEqual(engine.tm_pending_count(), 1)
 
 
 if __name__ == "__main__":
