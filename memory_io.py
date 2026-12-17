@@ -41,6 +41,31 @@ class MemoryIOError(RuntimeError):
     """خطأ مقروء للمستخدم: الملف مش موجود، أو مش بالشكل المتوقع."""
 
 
+class EncodingNeeded(MemoryIOError):
+    """الملف بيتقرا بترميزين ومفيش دليل يرجّح واحد: المستخدم هو اللي يختار.
+
+    الرفض هنا مش حكم على الملف، هو دعوة لاختيار: الحالة دي بتوصل للواجهة،
+    والواجهة بتعرض القراءتين جنب بعض. المسار غير التفاعلي (دفعة، سكربت) ما
+    عندوش مين يختار، فبياخد نفس الخطأ بنص بيقول الترميز لازم يتحدد صريحًا.
+    """
+
+    def __init__(self, candidates, previews, path=""):
+        self.candidates = list(candidates)
+        self.previews = dict(previews or {})
+        self.path = str(path or "")
+        MemoryIOError.__init__(self, self._message())
+
+    def _message(self):
+        names = " / ".join(self.candidates)
+        try:
+            import i18n
+            return i18n.t("This file can be read as %s. Choose one, or save it "
+                          "as UTF-8.") % names
+        except Exception:
+            return ("This file can be read as %s. Choose one, or save it as "
+                    "UTF-8." % names)
+
+
 # حدود صريحة بدل ما التطبيق يفضل يحاول لحد ما يتعلّق أو يموت.
 MAX_FILE_BYTES = 50 * 1024 * 1024     # أكبر ملف استيراد بنقراه
 MAX_ROWS = 100000                     # أكبر عدد أزواج في ملف واحد
@@ -75,7 +100,27 @@ def _looks_binary(raw):
     return controls > max(8, len(sample) // 100)
 
 
-def _read_text(path):
+def _previews(raw, limit=5):
+    """أول كام سطر من الملف بكل ترميز، عشان المستخدم يشوف الفرق بنفسه."""
+    out = {}
+    for candidate in ("cp1252", "cp1256"):
+        try:
+            text = raw.decode(candidate)
+        except UnicodeError:
+            continue
+        lines = [line for line in text.splitlines() if line.strip()][:limit]
+        out[candidate] = [line[:120] for line in lines]
+    return out
+
+
+def _decode_with(raw, encoding, path=""):
+    try:
+        return raw.decode(encoding)
+    except (UnicodeError, LookupError) as error:
+        raise MemoryIOError("تعذر فك الملف بترميز %s: %s" % (encoding, error)) from error
+
+
+def _read_text(path, encoding=None, ask=None):
     """بيقرا الملف بترميز معقول: UTF-16 بـBOM، وبعده UTF-8، وبعده ترميز ويندوز.
 
     القراءة بحجم محدود (MAX_FILE_BYTES) وبمرة واحدة، والترميز بيتحدد من الملف
@@ -98,6 +143,8 @@ def _read_text(path):
         raise MemoryIOError(
             "الملف أكبر من الحد المسموح (%d ميجا)؛ قسّمه لأجزاء أصغر "
             "واستوردها واحد ورا التاني" % (MAX_FILE_BYTES // (1024 * 1024)))
+    if encoding:
+        return _decode_with(raw, encoding, path)
     if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
         try:
             return raw.decode("utf-16")
@@ -142,14 +189,17 @@ def _read_text(path):
         raise MemoryIOError(
             "ترميز الملف غير معروف؛ الملف مش UTF-8 ولا عربي ولا لاتيني قديم، "
             "فاحفظه UTF-8 وحاول تاني")
-    # الاتنين بيفكوا: الحكم البنيوي، والغموض الحقيقي بس هو اللي يترفض.
-    encoding = _pick_encoding(raw)
-    if encoding is None:
-        raise MemoryIOError(
-            "مش عارف ترميز الملف: مش UTF-8، وبايتاته تنفع تكون عربي (cp1256) "
-            "أو لاتيني قديم (cp1252) ومفيش حاجة في الملف تفرّق بينهم. "
-            "احفظه UTF-8 وحاول تاني")
-    return raw.decode(encoding)
+    # الاتنين بيفكوا: الحكم البنيوي. لو ما حسمش بنسأل اللي قدام الشاشة -
+    # ما بنخمّنش وما بنرفضش. الرفض للمسار اللي مفيهوش مين يختار.
+    chosen = _pick_encoding(raw)
+    if chosen is not None:
+        return raw.decode(chosen)
+    previews = _previews(raw)
+    if ask is not None:
+        chosen = ask(sorted(previews), previews)
+        if chosen:
+            return _decode_with(raw, chosen, path)
+    raise EncodingNeeded(sorted(previews), previews, path)
 
 
 # البايتات اللي ليها قراءتين حرفيتين مختلفتين: حرف عربي في cp1256 وحرف لاتيني
@@ -172,6 +222,7 @@ def _ambiguous_bytes():
 AMBIGUOUS_BYTES = _ambiguous_bytes()
 # نسخة من الملف بعلامتين: بايت غامض وحرف ASCII. العدّ على النسخة دي بسرعة C
 # ومن غير قايمة ماتشات بحجم الملف.
+MIN_EVIDENCE = 2          # أقل دليل يحسم الترميز؛ أقل من كده بيسأل المستخدم
 _MARK_ARABIC = 0x01
 _MARK_LATIN = 0x02
 _AA = bytes([_MARK_ARABIC, _MARK_ARABIC])
@@ -220,13 +271,16 @@ def _pick_encoding(raw):
     """
     marked = raw.translate(_EVIDENCE_TABLE)
     if bytes([_MARK_ARABIC]) not in marked:
+        # مفيش بايت بيقرا حرف مختلف في الفكين: مفيش نص بيتشوّه
         return "cp1252"
     arabic, latin = _script_evidence(marked)
-    if arabic > latin:
-        return "cp1256"
-    if latin > arabic:
-        return "cp1252"
-    return None
+    # الدليل لازم يبقى كافي ومش متساوي: «ÆØ» بايتين ورا بعض بيدّوا دليل عربي
+    # واحد، وده مش كفاية لاختيار عربي - بيسأل. و«Straße» الدليل اللاتيني فيها
+    # 2 (حرفين ASCII حوالين الحرف المشكول) فبتحسم.
+    best = max(arabic, latin)
+    if best < MIN_EVIDENCE or arabic == latin:
+        return None
+    return "cp1256" if arabic > latin else "cp1252"
 
 
 # خلية بتبدأ بواحد من الحروف دي Excel وLibreOffice بيعتبروها معادلة وبيشغّلوها
@@ -457,13 +511,18 @@ def _write_tmx(path, pairs, source_lang=TMX_UNDETERMINED,
 
 # ---------- الواجهة العامة ----------
 
-def read_pairs(path):
-    """بيقرا أزواج (أصل، ترجمة) من CSV أو TSV أو TMX."""
+def read_pairs(path, encoding=None, ask=None):
+    """بيقرا أزواج (أصل، ترجمة) من CSV أو TSV أو TMX.
+
+    encoding: اختيار المستخدم الصريح، وبيتخطى الحكم كله.
+    ask: دالة بتتندَه لما الترميز ما يتحسمش، وبتاخد (المرشحين, القراءات) وبترجّع
+    الترميز اللي المستخدم اختاره. من غيرها الحالة بترفع EncodingNeeded.
+    """
     if not path:
         raise MemoryIOError("مفيش ملف محدد")
     if not os.path.isfile(path):
         raise MemoryIOError("الملف مش موجود: %s" % path)
-    text = _read_text(path)
+    text = _read_text(path, encoding, ask)
     if _extension(path) == ".tmx":
         return _dedupe(_rows_from_tmx(text))
     return _dedupe(_rows_from_csv(text, path))
@@ -483,16 +542,16 @@ def write_pairs(path, pairs, source_lang=TMX_UNDETERMINED,
     return len(clean)
 
 
-def read_glossary(path):
-    return read_pairs(path)
+def read_glossary(path, encoding=None, ask=None):
+    return read_pairs(path, encoding, ask)
 
 
 def write_glossary(path, pairs):
     return write_pairs(path, pairs)
 
 
-def read_tm(path):
-    return read_pairs(path)
+def read_tm(path, encoding=None, ask=None):
+    return read_pairs(path, encoding, ask)
 
 
 def write_tm(path, pairs, source_lang=TMX_UNDETERMINED,

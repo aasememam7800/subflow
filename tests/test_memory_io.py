@@ -412,6 +412,88 @@ class RealWorldFileTests(unittest.TestCase):
         source = self.write_bytes("nbsp.csv", b"SubFlow,\xa0word\r\n")
         self.assertEqual(memory_io.read_glossary(source), [("SubFlow", "\xa0word")])
 
+    # ---------- الترميز اللي ما بيتحسمش: بيسأل، ما بيخمّنش وما بيرفضش ----------
+    def ask_taking(self, choice):
+        asked = []
+
+        def ask(candidates, previews):
+            asked.append({"candidates": list(candidates), "previews": dict(previews)})
+            return choice
+
+        return ask, asked
+
+    def test_short_latin_entries_are_never_silently_substituted(self):
+        # Ø,x و Å,angstrom و ß,ss: كل واحدة إما تتدخل صح أو تسأل
+        for text in ("Ø,x", "Å,angstrom", "ß,ss"):
+            with self.subTest(text=text):
+                source = self.write_bytes("short.csv", (text + "\r\n").encode("cp1252"))
+                ask, asked = self.ask_taking("cp1252")
+                rows = memory_io.read_glossary(source, ask=ask)
+                if asked:
+                    self.assertIn("cp1256", asked[0]["candidates"])
+                else:
+                    head, tail = text.split(",")
+                    self.assertEqual(rows, [(head, tail)])
+
+    def test_a_single_arabic_letter_asks_or_imports_but_never_mangles(self):
+        source = self.write_bytes("one.csv", "ا,x\r\n".encode("cp1256"))
+        ask, asked = self.ask_taking("cp1256")
+        rows = memory_io.read_glossary(source, ask=ask)
+        if asked:
+            self.assertEqual(rows, [("ا", "x")])
+        else:
+            self.assertEqual(rows, [("ا", "x")])
+
+    def test_two_adjacent_accented_letters_ask_instead_of_turning_arabic(self):
+        # ÆØ: دليل عربي واحد مش كفاية، والحالة دي كانت بتطلع حروف عربية في صمت
+        source = self.write_bytes("ae.csv", "ÆØ,x\r\n".encode("cp1252"))
+        ask, asked = self.ask_taking("cp1252")
+        rows = memory_io.read_glossary(source, ask=ask)
+        self.assertTrue(asked, "the file reads two ways and nothing decided it")
+        self.assertEqual(rows, [("ÆØ", "x")])
+
+    def test_the_ask_carries_both_readings_so_the_user_can_choose(self):
+        source = self.write_bytes("pick.csv", "ÆØ,x\r\n".encode("cp1252"))
+        ask, asked = self.ask_taking("cp1252")
+        memory_io.read_glossary(source, ask=ask)
+        previews = asked[0]["previews"]
+        self.assertIn("cp1252", previews)
+        self.assertIn("cp1256", previews)
+        self.assertEqual(previews["cp1252"][0], "ÆØ,x")
+        self.assertNotEqual(previews["cp1256"][0], previews["cp1252"][0])
+
+    def test_choosing_the_arabic_reading_imports_it(self):
+        source = self.write_bytes("choose.csv", "ا,x\r\n".encode("cp1256"))
+        self.assertEqual(memory_io.read_glossary(source, ask=lambda c, p: "cp1256"),
+                         [("ا", "x")])
+
+    def test_a_persian_only_byte_is_decided_without_asking(self):
+        # 0x81 مش موجودة في cp1252، فالفك الصارم بيحسم ومفيش سؤال
+        source = self.write_bytes("fa.csv", b"x,\x81\r\n")
+        ask, asked = self.ask_taking("cp1252")
+        rows = memory_io.read_glossary(source, ask=ask)
+        self.assertFalse(asked)
+        self.assertEqual(rows, [("x", "\u067e")])
+
+    def test_the_non_interactive_path_names_the_candidates(self):
+        source = self.write_bytes("tie.csv", "ÆØ,x\r\n".encode("cp1252"))
+        with self.assertRaises(memory_io.EncodingNeeded) as caught:
+            memory_io.read_glossary(source)
+        self.assertEqual(caught.exception.candidates, ["cp1252", "cp1256"])
+        self.assertIn("cp1252", str(caught.exception))
+        self.assertTrue(caught.exception.previews)
+
+    def test_the_confirmed_good_cases_still_import_without_asking(self):
+        for text, codec in (("café,ok", "cp1252"), ("Straße,ss", "cp1252"),
+                            ("SubFlow,سب فلو", "cp1256")):
+            with self.subTest(text=text):
+                source = self.write_bytes("good.csv", (text + "\r\n").encode(codec))
+                ask, asked = self.ask_taking("cp1252")
+                rows = memory_io.read_glossary(source, ask=ask)
+                self.assertFalse(asked, text)
+                head, tail = text.split(",")
+                self.assertEqual(rows, [(head, tail)])
+
     def test_the_csv_field_limit_is_put_back_after_reading(self):
         # csv.field_size_limit إعداد على مستوى العملية كلها: لو سِبناه مرفوع
         # بعد القراءة، كل قارئ تاني في التطبيق بيتغيّر سلوكه من غير ما حد يقصد.

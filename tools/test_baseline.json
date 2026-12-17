@@ -92,7 +92,7 @@
   "plain": 0
  },
  "tests/test_memory_io.py": {
-  "methods": 54,
+  "methods": 62,
   "plain": 0
  },
  "tests/test_project_controller.py": {
@@ -217,6 +217,14 @@
  },
  "tests/test_translation_qa.py": {
   "methods": 12,
+  "plain": 0
+ },
+ "tests/test_qt_encoding_dialog.py": {
+  "methods": 2,
+  "plain": 0
+ },
+ "tests/test_encoding_memory.py": {
+  "methods": 2,
   "plain": 0
  }
 }

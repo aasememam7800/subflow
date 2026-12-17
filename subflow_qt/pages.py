@@ -5,6 +5,7 @@ from PySide6 import QtCore, QtWidgets
 
 import filestate
 import i18n
+import memory_io
 from .strings import tr
 from .widgets import DropZone, button, card, label
 from .worker import (MemoryIOWorker, TranscribeWorker, _text, release_thread,
@@ -865,6 +866,44 @@ class LogPage(QtWidgets.QWidget):
         super().hideEvent(event)
 
 
+class EncodingDialog(QtWidgets.QDialog):
+    """الملف بيتقرا بترميزين: القراءتين جنب بعض، والمستخدم يختار.
+
+    السؤال هنا بديل التخمين: قبل كده الحالة دي كانت تترفض (ملف سليم زي «Ø,x»
+    ما يتستوردش) أو تتحسم بالتخمين (حروف عربية مكان لاتينية). اللي بيختار
+    بيتحفظ للملف ده، فما بيتسألش عنه تاني.
+    """
+
+    def __init__(self, error, parent=None):
+        super().__init__(parent)
+        self.choice = ""
+        self.setWindowTitle(tr("encoding_pick_title"))
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(label(tr("encoding_pick_hint"), "Muted", wrap=True))
+        row = QtWidgets.QHBoxLayout()
+        for candidate in error.candidates:
+            column = QtWidgets.QVBoxLayout()
+            column.addWidget(label(candidate, "H2"))
+            preview = QtWidgets.QPlainTextEdit()
+            preview.setReadOnly(True)
+            preview.setLayoutDirection(QtCore.Qt.LeftToRight)
+            preview.setPlainText("\n".join(error.previews.get(candidate, [])))
+            preview.setMinimumWidth(300)
+            column.addWidget(preview)
+            pick = button(tr("encoding_use_this"), "Primary")
+            pick.clicked.connect(lambda _checked=False, code=candidate: self.choose(code))
+            column.addWidget(pick)
+            row.addLayout(column)
+        layout.addLayout(row)
+        cancel = button(tr("cancel"))
+        cancel.clicked.connect(self.reject)
+        layout.addWidget(cancel, 0, QtCore.Qt.AlignLeading)
+
+    def choose(self, code):
+        self.choice = str(code)
+        self.accept()
+
+
 class SettingsPage(QtWidgets.QWidget):
     darkChanged = QtCore.Signal(bool)
     languageChanged = QtCore.Signal(str)
@@ -878,6 +917,7 @@ class SettingsPage(QtWidgets.QWidget):
         # خيط استيراد/تصدير الذاكرة: واحد بس في المرة، والأزرار بتتقفل وهو شغال
         self._memory_thread = None
         self._memory_worker = None
+        self._pending_import = None
         inner = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(inner)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -1110,6 +1150,9 @@ class SettingsPage(QtWidgets.QWidget):
             self._memory_worker = None
             self._memory_thread = None
             self._set_memory_buttons(True)
+            pending, self._pending_import = getattr(self, "_pending_import", None), None
+            if pending is not None:
+                pending()
 
     def is_busy(self):
         """فيه استيراد أو تصدير شغال دلوقتي؟ النافذة بتسأل ده وقت القفل."""
@@ -1137,11 +1180,41 @@ class SettingsPage(QtWidgets.QWidget):
         if not path:
             return
         self.glossary_hint.setText(tr("memory_working"))
-        self._memory_job(
-            lambda: self.engine.import_glossary(path, self.settings),
-            self._glossary_imported,
-            lambda message: self.glossary_hint.setText(
-                tr("memory_io_failed") % message))
+        self._import_with_encoding(
+            "glossary", path, self._glossary_imported,
+            lambda message: self.glossary_hint.setText(tr("memory_io_failed") % message))
+
+    def _import_with_encoding(self, kind, path, done, failed):
+        """استيراد بيسأل عن الترميز لما يلزم، وبيكمّل بعد ما المستخدم يختار.
+
+        الاختيار بيتحفظ للملف، فالمرة الجاية بيمشي على طول. إعادة المحاولة
+        بتتأجّل لحد ما خيط الاستيراد يتحرر، وإلا القفل بيرفضها في صمت.
+        """
+        encoding = self.engine.remembered_encoding(self.settings, path)
+
+        def job():
+            try:
+                if kind == "glossary":
+                    return {"result": self.engine.import_glossary(path, self.settings, encoding)}
+                return {"result": self.engine.import_tm(path, encoding)}
+            except memory_io.EncodingNeeded as error:
+                return {"needs": error}
+
+        def finished(payload):
+            error = payload.get("needs") if isinstance(payload, dict) else None
+            if error is None:
+                done(payload.get("result"))
+                return
+            dialog = EncodingDialog(error, self)
+            if dialog.exec() != QtWidgets.QDialog.Accepted or not dialog.choice:
+                failed(tr("encoding_not_chosen"))
+                return
+            self.engine.remember_encoding(self.settings, path, dialog.choice)
+            self._persist_settings()
+            self._pending_import = lambda: self._import_with_encoding(
+                kind, path, done, failed)
+
+        self._memory_job(job, finished, failed)
 
     def _glossary_imported(self, result):
         # الخانة بتعرض النص المدمج، والحفظ التلقائي بيتوقف عن الكتابة فوقه
@@ -1172,13 +1245,12 @@ class SettingsPage(QtWidgets.QWidget):
         if not path:
             return
         self.tm_label.setText(tr("memory_working"))
-        self._memory_job(
-            lambda: self.engine.import_tm(path),
+        self._import_with_encoding(
+            "tm", path,
             lambda result: self.tm_label.setText(
                 tr("tm_imported") % (int(result.get("added", 0)),
                                      int(result.get("total", 0)))),
-            lambda message: self.tm_label.setText(
-                tr("memory_io_failed") % message))
+            lambda message: self.tm_label.setText(tr("memory_io_failed") % message))
 
     def _export_memory(self):
         path, _chosen = QtWidgets.QFileDialog.getSaveFileName(
