@@ -14,8 +14,6 @@ _TABLE = {
                                 "This folder needs Folder Watch: %s. It was not queued."),
     "drop_busy": ("في شغل شغال. ما اتضافش أي ملف؛ اسحبه تاني بعد ما يخلص الشغل.",
                   "A job is running. Nothing was added; drop the file again when it finishes."),
-    "drop_title": ("ارمي الفيديو أو الصوت هنا", "Drop video or audio here"),
-    "drop_hint": ("أو اضغط لاختيار ملفات أو فولدر", "or click to choose files or a folder"),
     "queue": ("القايمة", "Queue"),
     "queue_empty": ("مفيش ملفات لسه", "No files yet"),
     "queue_count": ("%d ملف في القايمة", "%d file(s) in the queue"),

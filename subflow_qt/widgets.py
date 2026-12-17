@@ -16,7 +16,7 @@ def card(layout_cls=QtWidgets.QVBoxLayout, margins=(18, 16, 18, 16), spacing=10)
 
 
 # العناوين بتلفّ دايمًا: على 200% والنص العربي الطويل كانت بتتقطع من الآخر.
-WRAPPING_NAMES = ("H1", "H2", "DropTitle")
+WRAPPING_NAMES = ("H1", "H2")
 
 
 def label(text="", name=None, wrap=None):
@@ -34,61 +34,6 @@ def button(text, name="Ghost"):
     widget.setObjectName(name)
     widget.setCursor(QtCore.Qt.PointingHandCursor)
     return widget
-
-
-class DropZone(QtWidgets.QFrame):
-    """مربع رمي الملفات: بيقبل ملفات وفولدرات بالسحب، وبالضغط بيفتح اختيار ملفات."""
-
-    pathsDropped = QtCore.Signal(list)
-    clicked = QtCore.Signal()
-
-    def __init__(self, title="", hint=""):
-        super().__init__()
-        self.setObjectName("DropZone")
-        self.setAcceptDrops(True)
-        self.setMinimumHeight(110)
-        self.setCursor(QtCore.Qt.PointingHandCursor)
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setAlignment(QtCore.Qt.AlignCenter)
-        layout.setSpacing(6)
-        self.title = label(title, "DropTitle")
-        self.title.setAlignment(QtCore.Qt.AlignCenter)
-        self.hint = label(hint, "Muted")
-        self.hint.setAlignment(QtCore.Qt.AlignCenter)
-        layout.addWidget(self.title)
-        layout.addWidget(self.hint)
-        self._hover(False)
-
-    def set_texts(self, title, hint):
-        self.title.setText(title)
-        self.hint.setText(hint)
-
-    def _hover(self, on):
-        self.setProperty("hover", "true" if on else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
-
-    def dragEnterEvent(self, event):
-        if self.isEnabled() and event.mimeData().hasUrls():
-            event.acceptProposedAction()
-            self._hover(True)
-        else:
-            event.ignore()
-
-    def dragLeaveEvent(self, event):
-        self._hover(False)
-
-    def dropEvent(self, event):
-        self._hover(False)
-        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
-        if paths:
-            event.acceptProposedAction()
-            self.pathsDropped.emit(paths)
-
-    def mouseReleaseEvent(self, event):
-        if self.isEnabled() and event.button() == QtCore.Qt.LeftButton:
-            self.clicked.emit()
-        super().mouseReleaseEvent(event)
 
 
 class ElidedLabel(QtWidgets.QLabel):

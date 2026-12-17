@@ -6,7 +6,7 @@ from PySide6 import QtCore, QtWidgets
 import filestate
 import i18n
 from .strings import tr
-from .widgets import DropZone, button, card, label
+from .widgets import button, card, label
 from .worker import (MemoryIOWorker, TranscribeWorker, _text, release_thread,
                      track_thread)
 
@@ -56,11 +56,6 @@ class TranscribePage(QtWidgets.QWidget):
 
         self.title = label("", "H1")
         root.addWidget(self.title)
-
-        self.drop = DropZone("", "")
-        self.drop.pathsDropped.connect(self.add_paths)
-        self.drop.clicked.connect(self.choose_files)
-        root.addWidget(self.drop)
 
         # القايمة
         self.queue_card, ql = card()
@@ -255,7 +250,6 @@ class TranscribePage(QtWidgets.QWidget):
 
     def retranslate(self):
         self.title.setText(tr("nav_transcribe"))
-        self.drop.set_texts(tr("drop_title"), tr("drop_hint"))
         self.queue_title.setText(tr("queue"))
         self.choose_btn.setText(tr("choose_files"))
         self.clear_btn.setText(tr("clear"))
@@ -400,7 +394,6 @@ class TranscribePage(QtWidgets.QWidget):
         if hasattr(self, "last_run_btn"):
             self._refresh_last_run()
         self.cancel_btn.setEnabled(busy)
-        self.drop.setEnabled(not busy and not self.locked)
         for widget in (self.choose_btn, self.clear_btn, self.q_box, self.l_box,
                        self.d_box, self.words_cb, self.precise_cb, self.denoise_cb,
                        self.clean_cb, self.audio_cb, self.auto_cb, self.open_after_cb):

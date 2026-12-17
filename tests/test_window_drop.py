@@ -133,7 +133,7 @@ class WindowDropTests(unittest.TestCase):
         for busy, locked in ((True, False), (False, True)):
             with self.subTest(busy=busy, locked=locked), patch.object(page, "busy", busy):
                 page.set_locked(locked)
-                self.assertFalse(page.drop.isEnabled())
+                self.assertEqual(page.choose_btn.isEnabled(), not busy)
                 window.show_page(window.export_page)
                 self.drop(window.side, [video])
                 self.assertEqual(page.queue, [])
@@ -155,13 +155,18 @@ class WindowDropTests(unittest.TestCase):
         self.assertEqual(window.transcribe.queue, [])
         self.assertIn("notes.xyz", window.transcribe.status.text())
 
-    def test_the_dashed_panel_owns_its_drop_without_bubbling_to_the_window(self):
+    def test_the_queue_choose_button_replaces_the_dashed_panel(self):
         window = self.window
+        page = window.transcribe
+        self.assertIsNone(page.findChild(QtWidgets.QFrame, "DropZone"))
+        self.assertTrue(page.choose_btn.isVisible())
+        self.assertEqual(page.choose_btn.text(), "Choose files")
         video = self.file("movie.mp4")
-        seen = []
-        window.transcribe.drop.pathsDropped.connect(seen.append)
-        self.drop(window.transcribe.drop, [video])
-        self.assertEqual([[Path(path) for path in batch] for batch in seen], [[Path(video)]])
+        with patch.object(QtWidgets.QFileDialog, "getOpenFileNames",
+                          return_value=([video], "")) as choose:
+            page.choose_btn.click()
+        choose.assert_called_once()
+        self.assertEqual(page.queue, [video])
         self.assertEqual(window.received_drops, 0)
 
     def test_the_picker_consumes_supported_and_wrong_types_without_bubbling(self):
