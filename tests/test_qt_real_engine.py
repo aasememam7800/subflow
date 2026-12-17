@@ -349,7 +349,8 @@ class RealEngine(unittest.TestCase):
 
         def fake_translate(srt, src, dst, name, progress, cancel, **kwargs):
             seen["translate"] = (srt, src, dst, name)
-            return translated, 1
+            # زي المحرك الحقيقي: المسار، عدد السطور، عدد المحجوب
+            return translated, 1, 0
 
         # اللغة المكتشفة لازم تكون معروفة: لو رجعت "en" (= لغة الهدف) الترجمة
         # بتتخطى والاختبار بيفشل من غير ما يبان السبب
