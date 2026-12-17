@@ -30,16 +30,21 @@ _TABLE = {
                          "%d transcribed, %d failed. Details are next to each file below."),
     "done_partial": ("اتفرّغ %d ملف، بس مش كلهم كاملين.",
                      "%d file(s) transcribed, but not all of them are complete."),
+    "text_mode_note": ("وضع النص: الملف ده مالوش توقيتات، فالناتج ملف نصي مترجم مش ترجمة.",
+                       "Text mode: this file has no timings, so the result is a translated "
+                       "text file, not a subtitle."),
+    "text_translating": ("بيترجم النص سطر بسطر…", "Translating the text line by line…"),
+    "text_translate_done": ("%d سطر اتترجم. الناتج ملف نصي:\n%s",
+                            "%d line(s) translated. The result is a text file:\n%s"),
     "route_subtitle": ("فتحت الترجمة في المحرر: %s", "Opened the subtitle in the editor: %s"),
     "route_subtitle_first": ("فيه أكتر من ترجمة في السحب: فتحت %s.",
                              "More than one subtitle in the drop: opened %s."),
     "route_pairs": ("ده قاموس بـ%d زوج، مش فيديو: الإعدادات ← استيراد القاموس، والملف جاهز هناك.",
                     "This is a glossary with %d pairs, not a video: Settings → import glossary, "
                     "and the file is already staged there."),
-    "route_text": ("ملف نصي من غير توقيتات، فمش ممكن يبقى ترجمة. "
-                   "لو ده قاموس، سطر لكل زوج (أصل، ترجمة).",
-                   "A text file has no timings, so it cannot be a subtitle. "
-                   "If it is a glossary, one pair per line (source, target)."),
+    "route_text": ("ملف نصي من غير توقيتات: فتحته في الترجمة، والناتج ملف نصي مترجم.",
+                   "A text file has no timings: opened it in Translate, and the result "
+                   "will be a translated text file."),
     "route_unknown": ("التطبيق مش بيعرف النوع ده: %s", "The app does not handle this file type: %s"),
     "glossary_ready": ("ملف جاهز للاستيراد: %s", "Ready to import: %s"),
     "done_incomplete": ("خلصنا، بس فيه ملفات ناقصة. التفاصيل تحت.",

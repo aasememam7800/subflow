@@ -177,7 +177,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.nav[8][0].setChecked(True)
         texts = groups.get(routing.TEXT) or []
         if texts:
-            # نص من غير توقيتات: مفيش طريق في التطبيق بياخده، فبنقول السبب
+            # نص من غير توقيتات: مكانه صفحة الترجمة في وضع النص، والناتج ملف
+            # نصي مترجم - مش ترجمة، لأن مفيش توقيتات نخترعها
+            self.stack.setCurrentWidget(self.translate)
+            self.nav[1][0].setChecked(True)
+            self.translate.picker.set_path(texts[0])
             said.append(tr("route_text"))
         unknown = groups.get(routing.UNKNOWN) or []
         if unknown:

@@ -22,6 +22,7 @@ import memory_io as _memory_io
 import filestate as _filestate
 import qc as _qc
 import tm as _tm
+import text_translate as _text_translate
 import translate as _translate
 import editor_document as _edoc
 
@@ -445,6 +446,22 @@ def quality_pass(rows, family, settings=None, target=""):
             % (summary["cards"], summary["changed"], summary["split"],
                summary["fixed"], summary["dropped"], summary.get("fast", 0)))
     return fixed, path
+
+
+def translate_text_file(path, src, dst, engine_name, progress, cancel):
+    """ترجمة ملف نصي: سطر بسطر، والناتج نص مش ترجمة لأن مفيش توقيتات.
+
+    المحرك هو نفسه المستخدم في الترجمة العادية، فالفرق في الشكل مش في الجودة.
+    """
+    def translate(texts):
+        return _translate.translate_texts(_vc.MODELS_DIR, src, dst, texts, cancel=cancel)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_text_file(path, src, dst, translate,
+                                                progress=report, cancel=cancel)
 
 
 def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glossary=None,

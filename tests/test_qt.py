@@ -579,8 +579,11 @@ class QtUi(unittest.TestCase):
         txt = os.path.join(folder, "transcript.txt")
         open(txt, "w", encoding="utf-8").write("words without any timing information\n")
         window.transcribe.add_paths([txt])
-        self.assertIs(window.stack.currentWidget(), window.transcribe)
-        self.assertIn("توقيتات", window.transcribe.status.text())
+        # النص مالوش توقيتات، فمكانه صفحة الترجمة في وضع النص
+        self.assertIs(window.stack.currentWidget(), window.translate)
+        self.assertEqual(window.translate.picker.path(), txt)
+        self.assertTrue(window.translate.text_mode())
+        self.assertIn("توقيتات", window.translate.text_note.text())
         self.assertEqual(window.transcribe.queue, [])
 
     def test_a_dropped_glossary_goes_to_settings_ready_to_import(self):

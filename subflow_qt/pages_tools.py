@@ -194,13 +194,17 @@ class TranslatePage(_ToolPage):
 
         self.file_card, fl = card()
         self.file_title = label("", "H2")
-        self.picker = PathPicker((".srt",))
+        # الملف النصي مسموح: بيتترجم سطر بسطر، والناتج نص مش ترجمة
+        self.picker = PathPicker((".srt", ".txt"))
         self.picker.pathChanged.connect(lambda _p: self._after_change())
         self.use_last_btn = button("")
         self.use_last_btn.clicked.connect(self._use_last)
         self.use_last_btn.hide()
         fl.addWidget(self.file_title)
         fl.addWidget(self.picker)
+        self.text_note = label("", "Muted", wrap=True)
+        self.text_note.hide()
+        fl.addWidget(self.text_note)
         fl.addWidget(self.use_last_btn, 0, QtCore.Qt.AlignLeading)
         self.root.addWidget(self.file_card)
 
@@ -258,6 +262,10 @@ class TranslatePage(_ToolPage):
     # ---- تعبئة ----
     def set_icon_colors(self, colors):
         self.swap_btn.setIcon(icon("swap", colors["muted"]))
+
+    def text_mode(self):
+        """الملف المختار نص من غير توقيتات: الناتج نص، ومفيش حرق."""
+        return str(self.picker.path() or "").lower().endswith(".txt")
 
     def _fill_all(self, keep=None):
         langs = self.engine.translate_languages()
@@ -354,6 +362,11 @@ class TranslatePage(_ToolPage):
                               else tr("online_engine_off"))
         else:
             self.note.setText("")
+        # وضع النص بيقول نفسه صريح، مش يبان كأنه ترجمة ضاعت توقيتاتها
+        text_mode = self.text_mode()
+        self.text_note.setVisible(text_mode)
+        if text_mode:
+            self.text_note.setText(tr("text_mode_note"))
         self._show_edits()
         if not self.busy:
             self._sync()
@@ -420,6 +433,21 @@ class TranslatePage(_ToolPage):
         self._remember()
         self.engine.configure_keys(self.settings)
         self.engine.save_settings(self.settings)
+        if self.text_mode():
+            # وضع النص: مفيش توقيتات، فمفيش حماية تعديلات ومفيش حرق
+            self._begin("text", tr("text_translating"))
+
+            def text_work(ctx):
+                def report(done, total):
+                    ctx.progress(int(100 * done / max(1, total)))
+
+                target, count = self.engine.translate_text_file(path, src, dst, name,
+                                                                report, ctx.cancel)
+                return target, count, None, None
+
+            self.runner.start(text_work,
+                              on_error=lambda error: self.engine.friendly_engine_error(name, error))
+            return
         # القرار بيتقرا هنا (خيط الواجهة) قبل ما الشغل يبدأ في خيط تاني
         found, document = self._edited_document()
         self._merge_document = document
@@ -474,6 +502,15 @@ class TranslatePage(_ToolPage):
             self._show_result(tr("download_done"), ok=True)
             self.go_burn_btn.hide()
             self.open_btn.hide()
+            return
+        if self._mode == "text":
+            target, count = value[0], value[1]
+            self.last_output = target
+            self._show_result(tr("text_translate_done") % (count, os.path.basename(target)), ok=True)
+            # مفيش توقيتات، فمفيش حرق: زرار الحرق مش بيظهر في وضع النص
+            self.go_burn_btn.hide()
+            self.open_btn.show()
+            self.translated.emit(target)
             return
         target, count, merged, report = value
         self.last_output = target
