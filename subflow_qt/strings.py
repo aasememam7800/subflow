@@ -212,6 +212,8 @@ _TABLE = {
     "model_ready": ("الموديل جاهز على الجهاز.", "The model is ready on this PC."),
     "model_needed": ("محتاج تنزيل موديل (حوالي %d ميجا).", "A model download is needed (about %d MB)."),
     "download_model": ("نزّل الموديل", "Download the model"),
+    "download_model_size": ("نزّل الموديل (%d ميجا)", "Download the model (%d MB)"),
+    "download_model_done": ("الموديل نزل، تقدر تكمّل.", "The model is installed, you can carry on."),
     "online_note": ("خدمة أونلاين: كل سطور الترجمة بتتبعت لخدمة خارجية. دي مفعّلة باختيارك في الإعدادات.",
                     "Online service: every subtitle line is sent to an external service. You turned this on in Settings."),
     "online_engines": ("اسمح بمحركات أونلاين", "Allow online engines"),

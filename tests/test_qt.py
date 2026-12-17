@@ -215,13 +215,18 @@ class FakeEngine(object):
         return target, 1
 
     def translate_missing(self, src, dst):
-        return []
+        if src == dst:
+            return []
+        return list(self.behavior.get("missing_models", []))
 
     def translate_model_mb(self, pairs):
-        return 0
+        return 90 * len(list(pairs or []))
 
-    def install_model(self, pair, progress, cancel):
-        return None
+    def install_model(self, pair, progress=None, cancel=None):
+        self.installed = getattr(self, "installed", []) + [pair]
+        if progress:
+            progress(1, 1)
+        return pair
 
     # ---- الحرق ----
     def burn_colors(self):
@@ -1101,6 +1106,47 @@ class WorkspaceTest(unittest.TestCase):
         engine.check_rows = lambda rows: {"lines": len(rows)}
         self.assertTrue(window.check_quality())
         self.assertIn("No problems", window.workspace.lines.strip_text.text())
+    def test_a_blocked_translation_offers_a_download_that_works(self):
+        engine, window = self.make(behavior={"missing_models": ["ar-en"]}, lang="en")
+        from subflow_qt.preflight import PreflightDialog
+        window.batch.preset.src, window.batch.preset.dst = "ar", "en"
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        card.refresh_download()
+        self.assertFalse(card.download_btn.isHidden())
+        self.assertIn("90", card.download_btn.text())
+        dialog.downloadRequested.connect(
+            lambda pairs: window.download_translation_models(pairs, dialog))
+        card.download_btn.click()
+        self.assertTrue(wait_until(self.app, lambda: getattr(engine, "installed", []),
+                                   timeout=15))
+        self.assertEqual(engine.installed, ["ar-en"])
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=15))
+        dialog.close()
+
+    def test_no_download_button_when_the_model_is_there(self):
+        engine, window = self.make(behavior={"missing_models": []}, lang="en")
+        from subflow_qt.preflight import PreflightDialog
+        window.batch.preset.src, window.batch.preset.dst = "ar", "en"
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        dialog.preset_card.refresh_download()
+        self.assertTrue(dialog.preset_card.download_btn.isHidden())
+        dialog.close()
+    def test_the_protection_summary_says_how_many_lines_are_locked(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=4)
+        window.lineset.load(path)
+        self.app.processEvents()
+        panel = window.workspace.lines
+        self.assertTrue(panel.protection.isHidden())
+        window.lineset.toggle_protection([0, 2])
+        self.app.processEvents()
+        self.assertFalse(panel.protection.isHidden())
+        self.assertIn("2 line(s) protected", panel.protection.text())
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()

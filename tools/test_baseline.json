@@ -47,6 +47,10 @@
   "methods": 23,
   "plain": 0
  },
+ "tests/test_editor_rows.py": {
+  "methods": 32,
+  "plain": 0
+ },
  "tests/test_engine_resilience.py": {
   "methods": 8,
   "plain": 0
@@ -124,55 +128,23 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 11,
-  "plain": 0
- },
- "tests/test_qt_auto.py": {
-  "methods": 14,
-  "plain": 0
- },
- "tests/test_qt_burn_check.py": {
-  "methods": 6,
-  "plain": 0
- },
- "tests/test_qt_check.py": {
-  "methods": 6,
+  "methods": 63,
   "plain": 0
  },
  "tests/test_qt_cue_preview.py": {
-  "methods": 27,
+  "methods": 16,
   "plain": 0
  },
- "tests/test_qt_editor.py": {
-  "methods": 32,
-  "plain": 0
- },
- "tests/test_qt_editor_protection.py": {
-  "methods": 12,
-  "plain": 0
- },
- "tests/test_qt_export.py": {
-  "methods": 7,
+ "tests/test_qt_filestate.py": {
+  "methods": 5,
   "plain": 0
  },
  "tests/test_qt_glossary_io.py": {
   "methods": 10,
   "plain": 0
  },
- "tests/test_qt_lastrun.py": {
-  "methods": 8,
-  "plain": 0
- },
- "tests/test_qt_music.py": {
-  "methods": 7,
-  "plain": 0
- },
- "tests/test_qt_phase2.py": {
+ "tests/test_qt_panels.py": {
   "methods": 20,
-  "plain": 0
- },
- "tests/test_qt_precheck.py": {
-  "methods": 9,
   "plain": 0
  },
  "tests/test_qt_real_engine.py": {
@@ -181,6 +153,10 @@
  },
  "tests/test_qt_session.py": {
   "methods": 4,
+  "plain": 0
+ },
+ "tests/test_qt_stages.py": {
+  "methods": 18,
   "plain": 0
  },
  "tests/test_regressions.py": {

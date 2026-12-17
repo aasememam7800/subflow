@@ -85,6 +85,7 @@ class PresetCard(QtWidgets.QFrame):
 
     changed = QtCore.Signal()
     musicRequested = QtCore.Signal()
+    downloadRequested = QtCore.Signal(list)
 
     def __init__(self, batch, parent=None):
         super().__init__(parent)
@@ -131,6 +132,9 @@ class PresetCard(QtWidgets.QFrame):
         self.device.setObjectName("Small")
         self.music_btn = button("", "Mini")
         self.music_btn.clicked.connect(self.musicRequested.emit)
+        self.download_btn = button("", "Mini")
+        self.download_btn.hide()
+        self.download_btn.clicked.connect(self._ask_download)
         self.device_hint = label("", "Hint")
         self.device.currentIndexChanged.connect(lambda _i: self._device_changed())
 
@@ -180,6 +184,7 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(self.device_label, 2, 0)
         grid.addWidget(self.device, 2, 1, 1, 2)
         grid.addWidget(self.music_btn, 2, 3)
+        grid.addWidget(self.download_btn, 2, 5)
         grid.addWidget(self.device_hint, 2, 4, 1, 2)
         for column in (1, 3, 5):
             grid.setColumnStretch(column, 1)
@@ -208,6 +213,7 @@ class PresetCard(QtWidgets.QFrame):
         self.note.setText(tr("engine_note"))
         self.device_label.setText(tr("device"))
         self.music_btn.setText(tr("nav_music"))
+        self.download_btn.setText(tr("download_model"))
         self._fill_device()
         self._device_hint()
 
@@ -222,6 +228,36 @@ class PresetCard(QtWidgets.QFrame):
         self.naming.setText(preset.naming)
         _fill_styles(self.style, self.batch, preset.style)
         self._sync_side()
+
+    def _blocked_pairs(self):
+        """حزم الترجمة الناقصة للزوج المختار، لو المحرك محلي."""
+        preset = self.batch.preset
+        if not preset.src or not preset.dst or preset.src == preset.dst:
+            return []
+        try:
+            return list(self.batch.engine.translate_missing(preset.src, preset.dst))
+        except Exception:
+            return []
+
+    def refresh_download(self):
+        """المستخدم مش قادر يكمل قبل ما الموديل ينزل: الزرار بيبان وبيكمّل التنزيل."""
+        pairs = self._blocked_pairs()
+        if not pairs:
+            self.download_btn.hide()
+            return
+        size = 0
+        try:
+            size = int(self.batch.engine.translate_model_mb(pairs))
+        except Exception:
+            size = 0
+        self.download_btn.setText(tr("download_model_size") % size if size else tr("download_model"))
+        self.download_btn.show()
+
+    def _ask_download(self):
+        pairs = self._blocked_pairs()
+        if not pairs:
+            return
+        self.downloadRequested.emit(pairs)
 
     def _fill_device(self):
         """التلات حالات: تلقائي / معالج / كارت، واللي بيتحفظ هو الكود."""
@@ -376,6 +412,7 @@ class PreflightDialog(QtWidgets.QDialog):
 
     startRequested = QtCore.Signal()
     musicRequested = QtCore.Signal()
+    downloadRequested = QtCore.Signal(list)
 
     def __init__(self, batch, parent=None):
         super().__init__(parent)
@@ -425,6 +462,7 @@ class PreflightDialog(QtWidgets.QDialog):
         self.preset_card = PresetCard(batch)
         self.preset_card.changed.connect(self._refresh_totals)
         self.preset_card.musicRequested.connect(self.musicRequested.emit)
+        self.preset_card.downloadRequested.connect(self.downloadRequested.emit)
         root.addWidget(self.preset_card)
 
         foot = QtWidgets.QHBoxLayout()

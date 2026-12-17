@@ -383,8 +383,11 @@ class LinesPanel(QtWidgets.QWidget):
         head.setSpacing(8)
         self.title = label("", "PanelTitle")
         self.counts = label("", "PanelCount")
+        # سطر الحماية: كام سطر مقفول، وكام سطر أصله اتغيّر بعد القفل
+        self.protection = label("", "Hint")
         head.addWidget(self.title)
         head.addWidget(self.counts)
+        head.addWidget(self.protection)
         head.addStretch(1)
         self.undo_btn = button("", "Mini")
         self.redo_btn = button("", "Mini")
@@ -430,6 +433,7 @@ class LinesPanel(QtWidgets.QWidget):
 
         self.lineset.changed.connect(self.refresh)
         self.lineset.protectionChanged.connect(self.view.viewport().update)
+        self.lineset.protectionChanged.connect(self._refresh_protection_text)
         self.lineset.selectionChanged.connect(self._on_selection)
         self.retranslate()
 
@@ -474,6 +478,7 @@ class LinesPanel(QtWidgets.QWidget):
         total = len(self.lineset)
         low = self.lineset.low_count()
         self.counts.setText(tr("lines_count") % (total, low))
+        self._refresh_protection_text()
         self.undo_btn.setEnabled(self.lineset.can_undo())
         self.redo_btn.setEnabled(self.lineset.can_redo())
         self._refresh_strip()
@@ -657,6 +662,26 @@ class LinesPanel(QtWidgets.QWidget):
         self.status_message(tr("protect_cleared") % removed)
         self.view.viewport().update()
         return bool(removed)
+
+    def _refresh_protection_text(self):
+        """جملة قصيرة: كام سطر محمي، وكام واحد أصله اتغيّر (زي المحرر القديم)."""
+        protected = 0
+        stale = 0
+        try:
+            protected = int(self.lineset.protected_count())
+        except Exception:
+            protected = 0
+        try:
+            stale = len(self.lineset._document().stale_cues())
+        except Exception:
+            stale = 0
+        parts = []
+        if protected:
+            parts.append(tr("editor_protected_count") % protected)
+        if stale:
+            parts.append(tr("editor_stale_count") % stale)
+        self.protection.setText(" · ".join(parts))
+        self.protection.setVisible(bool(parts))
 
     def status_message(self, text):
         """رسالة قصيرة في شريط «اللي اتغيّر» بدل نافذة."""

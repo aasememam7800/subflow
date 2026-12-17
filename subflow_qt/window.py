@@ -256,6 +256,8 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog = PreflightDialog(self.batch, self)
         dialog.startRequested.connect(lambda: self.start_batch())
         dialog.musicRequested.connect(self.open_music)
+        dialog.downloadRequested.connect(
+            lambda pairs: self.download_translation_models(pairs, dialog))
         dialog.exec()
 
     # ---------- التشغيل ----------
@@ -769,6 +771,45 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             self.engine.log_exception("opening Subtitle Edit failed")
             return False
+
+    def download_translation_models(self, pairs, dialog=None):
+        """حزم الترجمة الناقصة: بتنزّل بالحجم المعروف، وبعدها الحالة المقفولة تتفتح."""
+        pairs = [str(pair) for pair in (pairs or []) if pair]
+        if not pairs or self.busy:
+            return False
+
+        def work(ctx):
+            for pair in pairs:
+                def progress(read, total, pair=pair):
+                    percent = int(read * 100 / total) if total else 0
+                    if percent:
+                        ctx.progress(percent)
+                        ctx.status(tr("downloading") % (pair, percent))
+                self.engine.install_model(pair, progress, ctx.cancel)
+            return pairs
+
+        self.busy = True
+        self.set_sync_state()
+        runner = self._spawn_runner()
+        runner.result.connect(lambda _pairs: self._models_ready(dialog))
+        runner.failed.connect(lambda message: self.workspace.lines.status_message(
+            str(self.engine.download_reason(message))))
+        runner.finished.connect(self._download_finished)
+        runner.start(work, on_error=lambda error: self.engine.download_reason(error))
+        return True
+
+    def _models_ready(self, dialog=None):
+        self.workspace.lines.status_message(tr("download_model_done"))
+        if dialog is not None and getattr(dialog, "preset_card", None) is not None:
+            try:
+                dialog.preset_card.refresh_download()
+            except Exception:
+                pass
+
+    def _download_finished(self):
+        self.busy = False
+        self.set_sync_state()
+        self.refresh_last_run()
 
     def tidy_lines(self):
         """«رتّب السطور» بيغيّر أكتر من الترتيب، فبيعلن اللي هيتغيّر ويستأذن قبل التنفيذ."""
