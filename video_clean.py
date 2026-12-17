@@ -695,11 +695,28 @@ def console_python():
     return exe
 
 
+# Demucs 4.0.1 uses Python random.randint for its default time shift.
+# Seed in the child, keeping the shift and making it repeatable on one stack.
+DEMUCS_SHIFT_SEED = 0
+
+
 def demucs_command(args):
-    """أمر تشغيل demucs: جوّه الحزمة وضع --demucs، وبرّه -m demucs."""
+    """Run Demucs in a separate process with a repeatable time shift."""
     if FROZEN:
         return [sys.executable, "--demucs"] + list(args)
-    return [console_python(), "-m", "demucs"] + list(args)
+    script = ("import random,runpy;random.seed(%d);"
+              "runpy.run_module('demucs',run_name='__main__',alter_sys=True)"
+              % DEMUCS_SHIFT_SEED)
+    return [console_python(), "-c", script] + list(args)
+
+
+def _run_demucs_cli(args):
+    import random
+    import runpy
+
+    random.seed(DEMUCS_SHIFT_SEED)
+    sys.argv = ["demucs"] + list(args)
+    runpy.run_module("demucs", run_name="__main__", alter_sys=True)
 
 
 def demucs_env():
@@ -1174,7 +1191,8 @@ def process_one(video, settings, job, on_status, on_progress):
         try:
             # العلم بيتكتب بعد نجاح الفصل بس: كاش قديم من غير العلم بيتعامل
             # كأن الفصل ما حصلش، فبينفصل تاني (تكلفة إعادة فصل، ومفيش كذب)
-            if reused and cache.get("demucs_done") and os.path.exists(vocals):
+            if (reused and cache.get("demucs_done") and os.path.exists(vocals)
+                    and cache.get("demucs_shift_seed") == DEMUCS_SHIFT_SEED):
                 log("The separated audio is from an earlier attempt")
                 speech = vocals
             else:
@@ -1189,6 +1207,7 @@ def process_one(video, settings, job, on_status, on_progress):
                     # الفصل خلص فعلًا: بنعلّم الكاش، وده اللي بيخلي المحاولة الجاية
                     # تعيد الاستخدام بأمان حتى لو العملية اتقتلت قبل كده
                     cache["demucs_done"] = True
+                    cache["demucs_shift_seed"] = DEMUCS_SHIFT_SEED
                     try:
                         with open(cache_path, "w", encoding="utf-8") as handle:
                             json.dump(cache, handle, ensure_ascii=False)
@@ -6215,8 +6234,7 @@ def run_tool_mode(argv):
         return True
     if "--demucs" in argv:
         index = argv.index("--demucs")
-        sys.argv = ["demucs"] + argv[index + 1:]
-        runpy.run_module("demucs", run_name="__main__", alter_sys=True)
+        _run_demucs_cli(argv[index + 1:])
         return True
     if "--ffsubsync" in argv:
         index = argv.index("--ffsubsync")
@@ -6295,9 +6313,7 @@ def run_cli_mode(argv):
             from pip._internal.cli.main import main as pip_main
             code = pip_main(rest)
         elif mode == "--demucs":
-            import runpy
-            sys.argv = ["demucs"] + rest
-            runpy.run_module("demucs", run_name="__main__", alter_sys=True)
+            _run_demucs_cli(rest)
         else:
             from ffsubsync.ffsubsync import main as ffsubsync_main
             sys.argv = ["ffsubsync"] + rest

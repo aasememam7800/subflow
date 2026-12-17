@@ -63,7 +63,7 @@ class NoSpeechPipelineTests(unittest.TestCase):
         ff("distant.wav", "-i", line, "-af", "volume=-24dB,lowpass=f=3400,aecho=0.8:0.85:45|90:0.23|0.10")
         ff("hello.wav", "-i", hello, "-af", "adelay=350:all=1,apad", "-t", 2)
         ff("mostly-music.wav", "-ss", 26, "-i", beat, "-i", line, "-filter_complex",
-           "[0:a]atrim=duration=18,volume=0.055[m];[1:a]adelay=8000:all=1[s];"
+           "[0:a]atrim=duration=18,volume=0.055[m];[1:a]volume=4,adelay=8000:all=1[s];"
            "[m][s]amix=inputs=2:duration=first:normalize=0")
         ff("separation-rescue.wav", "-ss", 28, "-i", beat, "-i", line, "-filter_complex",
            "[0:a]atrim=duration=7,volume=0.45[m];[1:a]adelay=1500:all=1[s];"
