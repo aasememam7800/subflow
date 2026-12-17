@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       main_ref:
-        description: 'Commit to compare this checkout against (default: the commit before it)'
+        description: 'Commit to compare this checkout against. Leave empty for the commit before this checkout, which is not necessarily the tip the branch was on before a push; a base that is not an ancestor of this checkout is refused.'
         required: false
         default: ''
 
@@ -91,6 +91,12 @@ jobs:
               exit 1
               ;;
           esac
+          # الـbase لازم يكون سلف الـcommit اللي بنختبره: قاعدة أحدث منه، أو من
+          # فرع تاني، مش مقارنة يعتمد عليها حد.
+          if ! git merge-base --is-ancestor "$BASE" "$MERGE"; then
+            echo "::error::the base $BASE is not an ancestor of $MERGE, so this is not a comparison anyone can trust"
+            exit 1
+          fi
           if [ "$BASE" = "$MERGE" ]; then
             echo "::error::the base and the commit under test are the same commit ($MERGE); that comparison can only pass by comparing a tree against itself"
             exit 1
