@@ -584,6 +584,10 @@ _TABLE = {
     "editor_mark_in": ("علامة البداية (I)", "Mark in (I)"),
     "editor_mark_out": ("علامة النهاية (O)", "Mark out (O)"),
 
+    # ---- فحص التسليم بعد الحرق ----
+    "state_delivery_failed": ("تم الحرق، بس فحص التسليم مش ناجح", "Burned, but the delivery check failed"),
+    "state_delivery_unverified": ("تم الحرق، والفحص مش قادر يتأكد", "Burned, the check could not verify it"),
+
 }
 
 

@@ -733,8 +733,41 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         entry.burned = str(target or "")
         entry.state = DONE
+        # فحص التسليم على الملف المحروق نفسه: نفس delivery_qa اللي كانت صفحة
+        # المحرر بتنادي عليها، بدل ما الملف يتسلّم من غير ما حد يبص عليه
+        self._delivery_check(entry, target)
         index = self.batch.files.index(entry)
         self.batch.fileChanged.emit(index)
+
+    def _delivery_check(self, entry, burned):
+        """بيرجّع التقرير أو None. الفشل ما بيوقفش التسليم، بس بيتقال."""
+        try:
+            import delivery_qa
+        except Exception:
+            return None
+        try:
+            report = delivery_qa.check_delivery(str(burned or ""),
+                                                subtitle=entry.srt or "",
+                                                source=entry.path,
+                                                burned_srt=entry.srt or "")
+        except Exception:
+            self.engine.log_exception("the delivery check failed")
+            return None
+        entry.delivery = report
+        summary = report.get("summary") or {}
+        try:
+            self.engine.log("Delivery check: %s" % report.get("verdict"))
+        except Exception:
+            pass
+        if delivery_qa.ready(report):
+            entry.phase = "done"
+            return report
+        unverified = int(summary.get("unverified") or 0)
+        failed = int(summary.get("failed") or 0)
+        entry.phase = "delivery_unverified" if unverified and not failed else "delivery_failed"
+        entry.state = REVIEW
+        entry.error = tr("state_delivery_failed") if failed else tr("state_delivery_unverified")
+        return report
 
     # ---------- نوافذ مساعدة ----------
     def choose_output(self):

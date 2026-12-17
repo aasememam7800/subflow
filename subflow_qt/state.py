@@ -287,6 +287,15 @@ class LineSet(QtCore.QObject):
         rows, ok = subtitles.set_boundary(self._rows(), index, which, seconds)
         return self._apply_rows(rows, index, keep_index=index) if ok else False
 
+    def shift_all(self, delta):
+        """إزاحة كل السطور: بترفض الكل لو سطر واحد هيعدّي الصفر."""
+        import subtitles
+        rows, blocked, largest = subtitles.shift_rows(self._rows(), delta)
+        if blocked:
+            return blocked, largest
+        self._apply_rows(rows, 0)
+        return 0, largest
+
     def find_next(self, needle, start=0, match_case=False):
         import subtitles
         return subtitles.find_row(self._rows(), needle, start, match_case)
@@ -476,6 +485,8 @@ PHASE_KEYS = {
     "done_check_tail": "state_check_tail",
     "failed": "state_failed",
     "done": "state_done",
+    "delivery_failed": "state_delivery_failed",
+    "delivery_unverified": "state_delivery_unverified",
 }
 
 

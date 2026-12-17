@@ -290,6 +290,8 @@ PHASE_TEXT = {
     "done_without_translation_and_burn": "state_without_translation_and_burn",
     "done_check_tail": "state_check_tail",
     "failed": "state_failed",
+    "delivery_failed": "state_delivery_failed",
+    "delivery_unverified": "state_delivery_unverified",
 }
 
 

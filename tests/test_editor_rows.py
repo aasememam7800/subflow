@@ -19,7 +19,7 @@ from PySide6 import QtWidgets  # noqa: E402
 import subtitles  # noqa: E402
 import i18n  # noqa: E402
 from subflow_qt.state import LineSet  # noqa: E402
-from test_qt import FakeEngine, make_srt  # noqa: E402
+from test_qt import FakeEngine, make_srt, make_video  # noqa: E402
 
 ROWS = [[0.0, 1.0, "one"], [1.0, 2.0, "two"], [2.0, 3.0, "three"]]
 
@@ -254,6 +254,83 @@ class ToolbarTest(unittest.TestCase):
         self.assertEqual(len(actions), 6)
         for name, key in panel.SHORTCUTS.items():
             self.assertTrue(any(key in action.text() for action in actions), name)
+
+
+class ShiftAndDeliveryTest(unittest.TestCase):
+    """اللي كان متغطي من خلال صفحة المحرر القديمة، على الشاشة الواحدة."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self):
+        from subflow_qt import theme
+        from subflow_qt.window import MainWindow
+        engine = FakeEngine()
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        window.lineset.load(make_srt(None, "shift.srt", lines=3))
+        return window
+
+    def test_a_shift_moves_every_cue_and_undo_puts_it_back(self):
+        window = self.make()
+        before = [(line.start, line.end) for line in window.lineset.lines]
+        blocked, _largest = window.lineset.shift_all(1.0)
+        self.assertEqual(blocked, 0)
+        for old, line in zip(before, window.lineset.lines):
+            self.assertAlmostEqual(line.start, old[0] + 1.0, places=3)
+            self.assertAlmostEqual(line.end, old[1] + 1.0, places=3)
+        self.assertTrue(window.lineset.undo())
+        self.assertEqual([(l.start, l.end) for l in window.lineset.lines], before)
+
+    def test_a_shift_that_would_start_a_cue_before_zero_is_refused_whole(self):
+        window = self.make()
+        before = [(line.start, line.end) for line in window.lineset.lines]
+        blocked, largest = window.lineset.shift_all(-5.0)
+        self.assertEqual(blocked, 3)
+        self.assertEqual(largest, 0)
+        self.assertEqual([(l.start, l.end) for l in window.lineset.lines], before)
+
+    def test_the_largest_negative_shift_that_fits_is_accepted(self):
+        window = self.make()
+        window.lineset.shift_all(2.0)
+        blocked, _largest = window.lineset.shift_all(-2.0)
+        self.assertEqual(blocked, 0)
+        self.assertAlmostEqual(window.lineset.lines[0].start, 0.0, places=3)
+
+    def test_a_failed_delivery_check_marks_the_file_for_review(self):
+        window = self.make()
+        window.add_paths([make_video(None, "delivery.mp4")])
+        entry = window.batch.files[0]
+        entry.srt = window.lineset.path
+        import delivery_qa
+        real = delivery_qa.check_delivery
+        delivery_qa.check_delivery = lambda *a, **k: {
+            "verdict": "fail", "summary": {"failed": 2, "unverified": 0}, "checks": []}
+        self.addCleanup(lambda: setattr(delivery_qa, "check_delivery", real))
+        window._burned(entry, "/tmp/burned.mp4", preview=False)
+        self.assertEqual(entry.state, "review")
+        self.assertEqual(entry.phase, "delivery_failed")
+        self.assertEqual(entry.state_key(), "state_delivery_failed")
+
+    def test_a_clean_delivery_check_leaves_the_file_done(self):
+        window = self.make()
+        window.add_paths([make_video(None, "clean.mp4")])
+        entry = window.batch.files[0]
+        entry.srt = window.lineset.path
+        import delivery_qa
+        real = delivery_qa.check_delivery
+        delivery_qa.check_delivery = lambda *a, **k: {
+            "verdict": delivery_qa.VERDICT_PASS, "summary": {"failed": 0, "unverified": 0},
+            "checks": []}
+        self.addCleanup(lambda: setattr(delivery_qa, "check_delivery", real))
+        window._burned(entry, "/tmp/burned.mp4", preview=False)
+        self.assertEqual(entry.state, "done")
+        self.assertEqual(entry.phase, "done")
 
 
 if __name__ == "__main__":

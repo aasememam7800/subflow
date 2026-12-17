@@ -794,3 +794,25 @@ def _replace_ci(text, before, after):
         out.append(text[index:found])
         out.append(after)
         index = found + len(target)
+
+
+def shift_rows(rows, delta):
+    """إزاحة كل التوقيتات بمقدار واحد.
+
+    الإزاحة أمر واحد على كل السطور: لو سطر واحد هيبدأ قبل الصفر بنرفض الكل
+    وما بنغيّرش حاجة، لأن تطبيقها على الباقي بيكسر التزامن. بيرجّع
+    (السطور، عدد السطور اللي اتمنعت، أكبر إزاحة سالبة تنفع بالمللي).
+    """
+    rows = [list(row) for row in rows]
+    delta = float(delta)
+    if not rows or not delta:
+        return rows, 0, 0
+    earliest = min(float(row[0]) for row in rows)
+    if earliest + delta < 0:
+        blocked = sum(1 for row in rows if float(row[0]) + delta < 0)
+        return rows, blocked, int(round(-earliest * 1000))
+    for row in rows:
+        start = float(row[0]) + delta
+        row[0] = round(start, 3)
+        row[1] = round(max(start + 0.2, float(row[1]) + delta), 3)
+    return rows, 0, int(round(-earliest * 1000))
