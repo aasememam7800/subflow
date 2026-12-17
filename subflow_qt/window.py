@@ -463,20 +463,55 @@ class MainWindow(QtWidgets.QMainWindow):
         return ""
 
     def _say_merge_report(self):
-        """بعد الترجمة: كام سطر معدّل اتساب، وكام اتحدّث، وكام أصله اتغيّر."""
+        """بعد الترجمة: إيه اللي حصل للسطور المعدّلة، في سطر واحد.
+
+        «مفيش حاجة تتحمي» و«الدمج فشل» و«الدمج اترفض» تلات حالات مختلفة،
+        وكل واحدة ليها كلمة مختلفة، لأن اللي في إيده الملف لازم يعرف يخاف
+        على إيه. السطر بيضاف للنتيجة، مش بيستبدلها: الملف بيتسلّم زي ما هو.
+        """
         try:
-            report = self.engine.last_merge_report()
+            report = self.engine.last_merge_report() or {}
         except Exception:
+            self.engine.log_exception("reading the merge report failed")
             return
-        if not report or not (report.get("kept") or report.get("stale") or report.get("refreshed")):
+        line = ""
+        if report.get("failed"):
+            line = tr("merge_failed_line") % (str(report.get("reason") or "").strip() or "-")
+        elif report.get("refused"):
+            line = tr("merge_refused_line") % (str(report.get("reason") or "").strip() or "-")
+        else:
+            counts = (int(report.get("kept") or 0), int(report.get("refreshed") or 0),
+                      int(report.get("stale") or 0), int(report.get("translated") or 0),
+                      int(report.get("unverified") or 0))
+            if any(counts):
+                line = tr("merge_report_counts") % counts
+        if report.get("sidecar") is False:
+            line = (line + " " if line else "") + tr("merge_sidecar_line")
+        if line:
+            self.workspace.lines.status_message(line)
+
+    def _say_translate_report(self):
+        """حاجات الترجمة اللي كانت بتتكتب في السجل بس: اسم محمي ضاع، أو فحص ما اشتغلش."""
+        getter = getattr(self.engine, "last_translate_report", None)
+        if not callable(getter):
             return
-        self.workspace.lines.status_message(
-            tr("translate_merge_report") % (int(report.get("kept") or 0),
-                                            int(report.get("refreshed") or 0),
-                                            int(report.get("stale") or 0)))
+        try:
+            report = getter() or {}
+        except Exception:
+            self.engine.log_exception("reading the translation report failed")
+            return
+        lines = []
+        lost = int(report.get("glossary_lost") or 0)
+        if lost:
+            lines.append(tr("glossary_lost_line") % lost)
+        if report.get("qa_failed"):
+            lines.append(tr("qa_gate_line") % str(report.get("qa_failed"))[:120])
+        if lines:
+            self.workspace.lines.status_message(" ".join(lines))
 
     def _translated(self, entry, value):
         self._say_merge_report()
+        self._say_translate_report()
         target = value[0] if isinstance(value, (tuple, list)) else value
         entry.translated = str(target or "")
         entry.srt = entry.translated or entry.srt

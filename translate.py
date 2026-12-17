@@ -38,6 +38,13 @@ try:
 except Exception:      # بيشتغل من غير واجهة (اختبارات أو سكربتات)
     def t(text):
         return text
+LAST_QA = {}
+
+
+def last_qa():
+    """آخر فحص نسخ/حذف: {} لو اشتغل، أو {"failed": السبب} لو ما اشتغلش."""
+    return dict(LAST_QA)
+
 import urllib.request
 import zipfile
 
@@ -418,12 +425,15 @@ def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
     # بوابتا نسخ وحذف على مستوى مشروع: نمط فشل يرفض المحرك كله،
     # وسطر عابر يصلح بمحرك تالٍ في translate_rows_with_fallback.
     if translation_qa is not None and src and dst and src != dst:
+        LAST_QA.clear()
         try:
             report = translation_qa.check_rows(
                 rows, [[row[0], row[1], text] for row, text in zip(rows, translated)],
                 src=src, dst=dst)
             verdict = translation_qa.assess_project(report)
-        except Exception:
+        except Exception as error:
+            # البوابة ما اشتغلتش: الترجمة بتعدي، بس ده مش «عدّت الفحص»
+            LAST_QA["failed"] = str(error)[:200]
             verdict = {"reject_engine": False, "reasons": []}
         if verdict["reject_engine"]:
             return False, ("copy/deletion gate: " +

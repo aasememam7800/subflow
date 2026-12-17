@@ -173,6 +173,9 @@ class FakeEngine(object):
     def last_merge_report(self):
         return dict(getattr(self, "merge_report", {}) or {})
 
+    def last_translate_report(self):
+        return dict(getattr(self, "translate_report", {}) or {})
+
     def translate_engines(self, settings=None):
         out = [("Argos (offline)", "argos")]
         if (settings or {}).get("deepl_key"):
@@ -1406,6 +1409,48 @@ class WorkspaceTest(unittest.TestCase):
         status = window.workspace.lines.strip_text.text()
         self.assertIn("2", status)
         self.assertIn("1", status)
+
+    def test_a_merge_that_failed_or_was_refused_says_so_on_screen(self):
+        """الدمج الفاشل والمرفوض بيتقالوا للمستخدم، ومش بيستبدلوا النتيجة."""
+        engine, window = self.make(behavior={}, lang="en")
+        strip = window.workspace.lines.strip_text
+
+        engine.merge_report = {"refused": True, "reason": "line counts differ"}
+        window._say_merge_report()
+        refused = strip.text()
+        self.assertIn("line counts differ", refused)
+        self.assertIn("unchanged", refused)
+
+        engine.merge_report = {"failed": True, "reason": "boom in the merge"}
+        window._say_merge_report()
+        failed = strip.text()
+        self.assertIn("boom in the merge", failed)
+        self.assertIn("did not run", failed)
+
+        # تقرير فيه نزع ترجمة أو سطور مش متأكدين منها ما بقاش صامت
+        engine.merge_report = {"translated": 2, "unverified": 1}
+        window._say_merge_report()
+        counts = strip.text()
+        self.assertIn("2", counts)
+        self.assertIn("1", counts)
+
+        # الحماية اللي ما اتسجلتش على القرص
+        engine.merge_report = {"kept": 1, "sidecar": False}
+        window._say_merge_report()
+        self.assertIn("not recorded on disk", strip.text())
+
+    def test_a_lost_protected_name_or_a_skipped_gate_is_said_out_loud(self):
+        """اسم محمي ضاع، أو فحص النسخ والحذف ما اشتغلش: كان في السجل بس."""
+        engine, window = self.make(behavior={}, lang="en")
+        strip = window.workspace.lines.strip_text
+        engine.translate_report = {"glossary_lost": 3}
+        window._say_translate_report()
+        self.assertIn("3", strip.text())
+        self.assertIn("protected name", strip.text())
+        engine.translate_report = {"qa_failed": "no rows"}
+        window._say_translate_report()
+        self.assertIn("did not run", strip.text())
+        self.assertIn("no rows", strip.text())
 
     def test_repairing_missing_tools_is_closed_while_a_job_runs(self):
         engine, window = self.make(behavior={}, lang="en")

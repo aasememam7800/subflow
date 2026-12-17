@@ -463,6 +463,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
 
     لو المحرك "auto" بيجرّب المحركات بالترتيب، وبيبلّغ اللي نجح عن طريق on_engine.
     """
+    _LAST_TRANSLATE.clear()
     rows = _subtitles.read_subs(path)
     if not rows:
         raise RuntimeError(_i18n.t("No subtitle lines in this file."))
@@ -555,6 +556,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                 value, lost = _translate.restore_names(result[index][2], mapping)
                 result[index][2] = value
                 missing += lost
+        _LAST_TRANSLATE["glossary_lost"] = int(missing)
         if missing:
             _vc.log("Glossary: %d placeholder(s) did not come back from the engine" % missing)
     if corrections:
@@ -572,6 +574,12 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if quality:
         result, _report = quality_pass(result, family, {"reading_pass": True}, target)
     _subtitles.write_srt(target, result)
+    try:
+        gate = _translate.last_qa()
+    except Exception:
+        gate = {}
+    if gate.get("failed"):
+        _LAST_TRANSLATE["qa_failed"] = str(gate.get("failed"))
     return target, len(result)
 
 
@@ -660,6 +668,14 @@ def last_merge_report():
     return dict(_LAST_MERGE)
 
 
+_LAST_TRANSLATE = {}
+
+
+def last_translate_report():
+    """آخر ترجمة: كام اسم محمي رجع ناقص، وهل فحص النسخ/الحذف اشتغل (أو {})."""
+    return dict(_LAST_TRANSLATE)
+
+
 def merge_kept_edits(machine, source, target_lang):
     """ترجمة المحرك الجديدة بتندمج مع السطور اللي المستخدم عدّلها بإيده.
 
@@ -691,6 +707,9 @@ def merge_kept_edits(machine, source, target_lang):
             write=lambda rows: save_subs(document.target_file, rows),
             source_file=source, target_lang=target_lang)
         if not report.aligned:
+            _LAST_MERGE.update({"refused": True,
+                                "reason": str(getattr(report, "reason", "") or ""),
+                                "edited": str(target), "machine": str(machine)})
             _vc.log("Re-translation: kept the edited file %s as it is (%d line(s) there, "
                     "%d in the new translation), the new translation is in %s"
                     % (os.path.basename(target), len(document), len(_subtitles.read_subs(machine)),
@@ -699,7 +718,9 @@ def merge_kept_edits(machine, source, target_lang):
         _LAST_MERGE.update({"kept": int(report.kept), "refreshed": int(report.refreshed),
                             "stale": int(report.stale), "aligned": bool(report.aligned),
                             "translated": int(getattr(report, "translated", 0)),
-                            "unverified": int(getattr(report, "unverified", 0))})
+                            "unverified": int(getattr(report, "unverified", 0)),
+                            "edited": str(document.target_file),
+                            "sidecar": bool(getattr(report, "sidecar_saved", True))})
         merged = document.target_file
         if os.path.abspath(str(merged)) != os.path.abspath(str(machine)):
             try:
@@ -709,7 +730,12 @@ def merge_kept_edits(machine, source, target_lang):
         _vc.log("Re-translation: kept %d edited line(s), refreshed %d, %d out of date (%s)"
                 % (report.kept, report.refreshed, report.stale, os.path.basename(merged)))
         return merged
-    except Exception:
+    except Exception as error:
+        # الدمج فشل: الترجمة الجديدة هي اللي هتتسلّم، وتعديلات المستخدم لسه في
+        # ملفه. ده بيتسجل في التقرير كمان، مش في السجل بس، عشان الشاشة تقوله.
+        _LAST_MERGE.update({"failed": True, "reason": str(error)[:200],
+                            "edited": str(locals().get("target", "") or ""),
+                            "machine": str(machine)})
         log_exception("Could not merge the kept edits, keeping the new translation")
         return machine
 

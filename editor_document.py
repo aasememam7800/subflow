@@ -366,7 +366,9 @@ def merge_translation(document, machine_rows, source_rows, write,
         document.target_lang = str(target_lang)
     if document.src_digest:
         document.src_digest = source_digest(source_rows)
-    save_sidecar(document, document.target_file)
+    # الكتابة اللي فشلت في صمت معناها إن الحماية مش هتشتغل المرة الجاية،
+    # فالفشل بيتقال في التقرير بدل ما يتخزن في الفراغ
+    report.sidecar_saved = bool(save_sidecar(document, document.target_file))
     return report
 
 
