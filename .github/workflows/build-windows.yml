@@ -219,52 +219,28 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path e2e | Out-Null
-          # The committed clip is real Arabic speech (e2e/arabic-sample.mp3, public
-          # domain, see e2e/CREDITS.md). SAPI stays only as a fallback for a
-          # checkout where the clip is missing: it synthesizes English, which
-          # proves the pipeline but says nothing about Arabic input, so the run
-          # reports which source it used and the Arabic assertions are skipped on
-          # the fallback path.
+          # The clip is committed, so on the runner its absence is a broken
+          # checkout, not a reason to test something else. There is deliberately
+          # no synthesized fallback here: an English clip that still went green
+          # would protect the job's tick instead of the product. A local run can
+          # point --media at any clip and pass --src to match it.
           $clip = 'e2e\arabic-sample.mp3'
-          if (Test-Path $clip) {
-            $source = 'committed e2e/arabic-sample.mp3 (real Arabic speech)'
-            "clip_sha256=$((Get-FileHash $clip -Algorithm SHA256).Hash)"
-            "clip_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 $clip)"
-          } else {
-            Write-Host 'WARNING: e2e\arabic-sample.mp3 is missing - falling back to a synthesized English clip'
-            $source = 'sapi-synthesized English (e2e/arabic-sample.mp3 was missing)'
-            Add-Type -AssemblyName System.Speech
-            $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-            $voice = $synth.GetInstalledVoices() | Where-Object { $_.Enabled } | Select-Object -First 1
-            if (-not $voice) {
-              Write-Error 'no SAPI voice on this runner and no committed Arabic clip'
-              exit 1
-            }
-            "sapi_voice=$($voice.VoiceInfo.Name)"
-            $synth.SelectVoice($voice.VoiceInfo.Name)
-            $synth.Rate = -1
-            $synth.SetOutputToWaveFile((Join-Path $PWD 'e2e\speech.wav'))
-            $synth.Speak('This is a SubFlow end to end test. The subtitle should appear while this sentence is spoken. A third line proves that the burn step really ran.')
-            $synth.Dispose()
-            $clip = 'e2e\speech.wav'
+          if (-not (Test-Path $clip)) {
+            Write-Error "the committed sample is gone: $clip is missing from the checkout. Restore it (see e2e/CREDITS.md) - this job does not fall back to a synthesized clip."
+            exit 1
           }
+          "clip_sha256=$((Get-FileHash $clip -Algorithm SHA256).Hash)"
+          "clip_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 $clip)"
           # The clip is audio; the burn step needs a video stream, so it rides on a
           # solid frame with the pinned ffmpeg.
           & ffmpeg -y -loglevel error -f lavfi -i 'color=c=0x203040:size=640x360:rate=25' -i $clip -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest e2e\sample.mp4
           if (-not (Test-Path e2e\sample.mp4)) { Write-Error 'sample.mp4 was not produced'; exit 1 }
           "sample_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 e2e\sample.mp4)"
-          "e2e_media_source=$source"
-          Add-Content -Path $env:GITHUB_ENV -Value "E2E_MEDIA_SOURCE=$source"
-          if (Test-Path 'e2e\arabic-sample.mp3') {
-            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=ar'
-            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=en'
-            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=15'
-          } else {
-            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=en'
-            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=ar'
-            Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=13'
-          }
+          "e2e_media_source=committed e2e/arabic-sample.mp3 (real Arabic speech)"
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_MEDIA_SOURCE=committed e2e/arabic-sample.mp3 (real Arabic speech)'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=ar'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=en'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=15'
 
       - name: Cache the models the end-to-end run needs
         uses: actions/cache@v4
