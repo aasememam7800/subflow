@@ -3,6 +3,21 @@
 import i18n
 
 _TABLE = {
+    "update_title": ("تحديث SubFlow", "SubFlow update"),
+    "update_available": ("تحديث %s متاح (%.1f ميجابايت)", "Update %s available (%.1f MB)"),
+    "update_button": ("تحميل التحديث…", "Download update…"),
+    "update_ask": ("تحمّل ملف تثبيت SubFlow %s بالكامل (%.1f ميجابايت) من GitHub؟ التثبيت مش هيبدأ تلقائيًا.",
+                   "Download the full SubFlow %s installer (%.1f MB) from GitHub? It won't install automatically."),
+    "update_progress": ("جاري تحميل %s: %d%%", "Downloading %s: %d%%"),
+    "update_cancel": ("إلغاء التحميل", "Cancel download"),
+    "update_ready": ("ملف تثبيت %s جاهز", "Installer for %s is ready"),
+    "update_show": ("افتح فولدر التثبيت", "Show installer"),
+    "update_instructions": ("احفظ شغلك واقفل كل نوافذ SubFlow، وبعدها افتح %s من الفولدر. لو برنامج التثبيت قال إن SubFlow لسه شغّال، اقفل كل نسخه أو الغِ التثبيت وجرّب تاني.",
+                            "Save your work and close all SubFlow windows, then open %s in the folder. If Setup says SubFlow is still running, close all copies or cancel and try again."),
+    "update_invalid": ("الملف ما عداش فحص الأمان. مفيش حاجة اتثبّتت. تقدر تعيد التحميل.",
+                       "The installer didn't pass verification. Nothing was installed. You can try the download again."),
+    "update_failed": ("التحميل ما كملش. مفيش حاجة اتثبّتت. راجع الإنترنت والمساحة المتاحة وجرّب تاني.",
+                      "The download didn't finish. Nothing was installed. Check your connection and free space, then try again."),
     "nav_transcribe": ("التفريغ", "Transcribe"),
     "nav_log": ("السجل", "Log"),
     "nav_settings": ("الإعدادات", "Settings"),

@@ -1,0 +1,174 @@
+"""Exercise the updater's real Qt network and filesystem path with a loopback server."""
+from dataclasses import replace
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
+from subflow_qt import updater
+from subflow_update import GH_REPO
+
+BODY = b"installer test data" * 1000
+VERSION = "3.4.99"
+NAME = f"SubFlow4_Setup_v{VERSION}.exe"
+
+
+class Preferences(QtCore.QObject):
+    languageChanged = QtCore.Signal()
+
+
+class Server(ThreadingHTTPServer):
+    feed_status = 200
+    asset_status = 200
+    asset = BODY
+    asset_length = len(BODY)
+    asset_part_sent = None
+    send_rest = None
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.requests.append(self.path)
+        if self.path == "/feed":
+            data = json.dumps({"tag_name": "v" + VERSION, "draft": False, "prerelease": False,
+                               "assets": [{"name": NAME, "state": "uploaded", "size": len(BODY),
+                                           "digest": "sha256:" + hashlib.sha256(BODY).hexdigest(),
+                                           "browser_download_url": f"https://github.com/{GH_REPO}/releases/download/v{VERSION}/{NAME}"}]}).encode()
+            status = self.server.feed_status
+            length = len(data)
+        else:
+            data = self.server.asset
+            status = self.server.asset_status
+            length = self.server.asset_length
+        self.send_response(status)
+        self.send_header("Content-Length", str(length))
+        self.end_headers()
+        if self.path != "/feed" and self.server.asset_part_sent is not None:
+            self.wfile.write(data[:500])
+            self.server.asset_part_sent.set()
+            self.server.send_rest.wait(4)
+            return
+        self.wfile.write(data)
+
+    def log_message(self, *_):
+        pass
+
+
+class QtUpdaterTests(unittest.TestCase):
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        self.tmp = self.enterContext(TemporaryDirectory())
+        self.dir = Path(self.tmp) / "updates"
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.server.requests = []
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.thread.join, 5)
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+        self.enterContext(patch.object(updater, "FEED_URL", self.base + "/feed"))
+        self.mark = self.enterContext(patch.object(updater, "mark_internet_download"))
+        self.error = self.enterContext(patch.object(QtWidgets.QMessageBox, "warning"))
+        self.window = QtWidgets.QMainWindow()
+        self.window.prefs = Preferences(self.window)
+        self.window.show()
+        self.addCleanup(self.window.close)
+        self.log = []
+
+    def start(self):
+        self.notice = updater.UpdateNotice(self.window, "3.4.36", self.dir, self.log.append)
+        self.addCleanup(self.notice.stop)
+        self.wait_until(lambda: self.notice.mode == "offer")
+
+    def wait_until(self, check):
+        end = time.monotonic() + 4
+        while time.monotonic() < end:
+            self.app.processEvents()
+            if check():
+                return
+            time.sleep(0.003)
+        self.fail("Timed out waiting for update event")
+
+    def click(self, answer):
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=answer):
+            self.notice.button.click()
+
+    def begin_download(self):
+        self.notice.update = replace(self.notice.update, url=self.base + "/installer")
+        self.click(QtWidgets.QMessageBox.StandardButton.Yes)
+
+    def test_discovery_and_decline_never_request_installer(self):
+        self.start()
+        self.assertTrue(self.notice.button.isVisible())
+        self.assertIn(VERSION, self.notice.notice.text())
+        self.assertIn("0.0", self.notice.notice.text())
+        self.click(QtWidgets.QMessageBox.StandardButton.No)
+        self.app.processEvents()
+        self.assertEqual(self.server.requests, ["/feed"])
+        self.assertFalse(self.dir.exists())
+        self.assertTrue(self.notice.button.isVisible())
+
+    def test_missing_or_unreachable_feed_leaves_the_window_usable(self):
+        for status in (404, 503):
+            with self.subTest(status=status):
+                self.server.feed_status = status
+                self.start()
+                self.assertFalse(self.notice.button.isVisible())
+                self.assertTrue(self.window.isVisible())
+                self.assertFalse(self.dir.exists())
+                self.notice.deleteLater()
+                self.app.processEvents()
+
+    def test_verified_installer_requires_a_separate_user_action(self):
+        self.start()
+        self.begin_download()
+        self.wait_until(lambda: self.notice.mode == "ready")
+        self.assertEqual(self.server.requests, ["/feed", "/installer"])
+        self.assertEqual(self.notice.target.read_bytes(), BODY)
+        self.mark.assert_called_once_with(self.notice.target.with_name("installer.verified"))
+        with patch.object(QtWidgets.QMessageBox, "information") as info, \
+                patch.object(updater.QtGui.QDesktopServices, "openUrl", return_value=True) as open_url:
+            self.notice.button.click()
+        info.assert_called_once()
+        open_url.assert_called_once_with(QtCore.QUrl.fromLocalFile(str(self.notice.target.parent)))
+        self.notice.stop()
+        self.assertTrue(self.notice.target.is_file())
+
+    def test_corrupt_then_interrupted_download_cleans_up_and_can_retry(self):
+        self.start()
+        for data in (BODY[:-1] + b"!", BODY[:100]):
+            with self.subTest(size=len(data)):
+                self.server.asset = data
+                self.begin_download()
+                self.wait_until(lambda: self.notice.mode == "offer")
+                self.assertEqual(list(self.dir.iterdir()), [])
+                self.assertTrue(self.notice.button.isVisible())
+        self.assertEqual(self.error.call_count, 2)
+        self.mark.assert_not_called()
+        self.server.asset = BODY
+        self.begin_download()
+        self.wait_until(lambda: self.notice.mode == "ready")
+
+    def test_cancel_during_transfer_discards_partial(self):
+        self.server.asset_part_sent = threading.Event()
+        self.server.send_rest = threading.Event()
+        self.addCleanup(self.server.send_rest.set)
+        self.start()
+        self.begin_download()
+        self.wait_until(lambda: self.notice.verifier.received > 0)
+        self.notice.button.click()
+        self.server.send_rest.set()
+        self.app.processEvents()
+        self.assertEqual(self.notice.mode, "offer")
+        self.assertEqual(list(self.dir.iterdir()), [])
+        self.error.assert_not_called()

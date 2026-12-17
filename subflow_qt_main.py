@@ -46,10 +46,24 @@ def main():
         QtWidgets.QMessageBox.information(
             None, "SubFlow 4", tr("already_open_raised") if raised else tr("already_open_manual"))
         return 0
+    updates_enabled = sys.platform == "win32" and getattr(sys, "frozen", False)
+    if updates_enabled:
+        from subflow_qt.updater import UpdateNotice, hold_install_mutex
+        try:
+            hold_install_mutex()
+        except OSError:
+            engine.log_exception("Could not create installer safety mutex")
+            updates_enabled = False
     theme.apply(app, bool(settings.get("dark")), settings.get("font_scale", 100))
     window = MainWindow(engine, settings)
     window.apply_direction()
     window.show()
+    if updates_enabled:
+        from pathlib import Path
+        # A private location under the existing app data tree keeps downloads
+        # out of the install directory and normally on a volume with MOTW.
+        download_dir = Path(engine.logs_dir()).parent / "updates"
+        window.update_notice = UpdateNotice(window, engine.APP_VERSION, download_dir, engine.log)
     return app.exec()
 
 
