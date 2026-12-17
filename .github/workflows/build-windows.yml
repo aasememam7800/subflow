@@ -15,6 +15,11 @@ on:
         options:
           - auto
           - fallback
+      publish_binaries:
+        description: 'Upload the built app folder and installer as downloadable artifacts (leave off unless you are handing a build out)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   build:
@@ -199,13 +204,19 @@ jobs:
           "installed_exe_size_bytes=$($i.Length)"
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      # Binaries are uploaded only when a person dispatched this build and asked
+      # for them. A push or a pull request still compiles, tests, builds the exe
+      # and the installer, and installs from it - it just leaves no downloadable
+      # artifact behind. Nothing about the build itself depends on this flag.
       - name: Upload the app folder
+        if: ${{ inputs.publish_binaries == true }}
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-onedir
           path: dist/SubFlow4/**
 
       - name: Upload the installer
+        if: ${{ inputs.publish_binaries == true }}
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-setup
