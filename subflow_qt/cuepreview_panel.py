@@ -47,6 +47,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
         self._frames = None
         self._preview_cue = -1
         self._workdir = ""
+        self._last_status = ""
         self.runner = TaskRunner(self)
         self.runner.result.connect(self._on_frames)
         self.runner.failed.connect(self._on_failed)
@@ -54,18 +55,36 @@ class CuePreviewPanel(QtWidgets.QFrame):
         self.runner.finished.connect(self._on_finished)
 
         self.setObjectName("Card")
-        root = QtWidgets.QHBoxLayout(self)
-        root.setContentsMargins(8, 6, 8, 6)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(8, 6, 8, 6)
+        outer.setSpacing(4)
+
+        # رأس مطوي: المعاينة بتاخد مساحة الجدول لو فضلت مفتوحة على طول،
+        # والاختيار بيتفضل محفوظ للمستخدم بين التشغيلات
+        head = QtWidgets.QHBoxLayout()
+        head.setSpacing(6)
+        self.header_btn = QtWidgets.QToolButton()
+        self.header_btn.setObjectName("CuePreviewHeader")
+        self.header_btn.setCheckable(True)
+        self.header_btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        self.header_btn.setArrowType(QtCore.Qt.RightArrow)
+        self.header_btn.toggled.connect(self.set_open)
+        self.summary = label("", "Muted")
+        head.addWidget(self.header_btn, 0)
+        head.addWidget(self.summary, 1)
+        outer.addLayout(head)
+
+        self.body = QtWidgets.QWidget()
+        root = QtWidgets.QHBoxLayout(self.body)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(8)
 
         side = QtWidgets.QVBoxLayout()
         side.setSpacing(4)
-        self.title = label("", "H2")
         self.hint = label("", "Muted", wrap=True)
         self.render_btn = button("", "Mini")
         self.render_btn.clicked.connect(self.render)
         self.status = label("", "Muted", wrap=True)
-        side.addWidget(self.title)
         side.addWidget(self.hint)
         side.addWidget(self.render_btn)
         side.addWidget(self.status)
@@ -89,13 +108,38 @@ class CuePreviewPanel(QtWidgets.QFrame):
             self.frame_captions[key] = caption
             root.addLayout(cell, 1)
 
+        outer.addWidget(self.body)
         self.retranslate()
         self.clear(tr("cue_preview_idle"))
+        self.set_open(bool(self.settings.get("preview_open", False)), remember=False)
         self._sync()
 
     # ---------- نصوص ----------
+    def set_open(self, opened, remember=True):
+        """فتح/طوي المعاينة، والاختيار بيتحفظ في الإعدادات."""
+        opened = bool(opened)
+        self.body.setVisible(opened)
+        self.header_btn.setChecked(opened)
+        self.header_btn.setArrowType(QtCore.Qt.DownArrow if opened else QtCore.Qt.RightArrow)
+        self.header_btn.setText(tr("cue_preview"))
+        if remember:
+            self.settings["preview_open"] = opened
+            try:
+                self.engine.save_settings(self.settings)
+            except Exception:
+                self.engine.log_exception("saving the preview state failed")
+        self._say_summary()
+
+    def _say_summary(self):
+        """وسطر ملخّص في الرأس المطوي: الحالة من غير ما تفتح حاجة."""
+        if self.body.isVisible():
+            self.summary.setText("")
+            return
+        self.summary.setText(self._last_status or tr("cue_preview_idle"))
+
     def retranslate(self):
-        self.title.setText(tr("cue_preview"))
+        self.header_btn.setText(tr("cue_preview"))
+        self._say_summary()
         self.hint.setText(tr("cue_preview_hint"))
         self.render_btn.setText(tr("cue_preview_render"))
         if self._frames is None and not self.runner.is_running():
@@ -130,6 +174,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
             self.frame_captions[key].setText("")
         if message is not None:
             self.status.setText(str(message))
+            self._last_status = str(message)
         if not self.runner.is_running():
             self._drop_files()
         self._sync()
@@ -194,6 +239,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
         style, top = burn["style"], bool(burn.get("top"))
         self.clear("")
         self.status.setText(tr("cue_preview_rendering"))
+        self._last_status = tr("cue_preview_rendering")
         self._preview_cue = row
         self.busyChanged.emit(True)
         self.runner.start(
@@ -232,6 +278,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
                                                                 _time_text(times[0]),
                                                                 _time_text(times[1])),
                                        tr("cue_preview_ok")))
+        self._last_status = self.status.text()
         self._sync()
 
     def _on_failed(self, message):

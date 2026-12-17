@@ -523,6 +523,7 @@ class LinesPanel(QtWidgets.QWidget):
         "earlier": "Ctrl+Alt+Left",
         "later": "Ctrl+Alt+Right",
         "shift": "Ctrl+Alt+S",
+        "timing": "Ctrl+Alt+T",
         "saveas": "Ctrl+Shift+W",
         "sync": "",
         "tidy": "",
@@ -536,8 +537,8 @@ class LinesPanel(QtWidgets.QWidget):
                           ("merge", "editor_merge"), ("split", "editor_split"),
                           ("find", "editor_find_open"), ("replace", "editor_replace_open"),
                           ("protect", "protect_toggle"), ("unlock", "protect_clear"),
-                          ("earlier", "editor_earlier"), ("later", "editor_later"),
-                          ("shift", "editor_shift_open"), ("saveas", "editor_save_as"),
+                          ("saveas", "editor_save_as"),
+                          ("timing", "editor_timing"),
                           ("sync", "editor_sync"), ("tidy", "editor_tidy"),
                           ("check", "editor_check")):
             widget = button("", "Mini")
@@ -578,6 +579,19 @@ class LinesPanel(QtWidgets.QWidget):
         layout.addStretch(1)
         self.shift_row.hide()
         return self.shift_row
+
+    def open_timing_menu(self):
+        """«التوقيت»: التقديم والتأخير والإزاحة في مكان واحد، لأنهم كلهم تحريك وقت."""
+        menu = QtWidgets.QMenu(self)
+        for label_key, slot in ((("editor_earlier"), lambda: self.nudge(-0.1)),
+                                (("editor_later"), lambda: self.nudge(0.1)),
+                                (("editor_shift_open"), self.toggle_shift_row)):
+            action = menu.addAction(tr(label_key))
+            action.triggered.connect(lambda _checked=False, s=slot: s())
+        entry = self.tool_buttons.get("timing")
+        widget = entry[0] if entry else self
+        menu.exec(widget.mapToGlobal(widget.rect().bottomLeft()))
+        return True
 
     def toggle_shift_row(self):
         self.shift_row.setVisible(not self.shift_row.isVisible())
@@ -632,6 +646,7 @@ class LinesPanel(QtWidgets.QWidget):
         """الاختصارات على القايمة نفسها: مش بتخطف مفاتيح باقي الشاشة."""
         pairs = (("Ctrl+Alt+Left", "earlier"), ("Ctrl+Alt+Right", "later"),
                  ("Ctrl+Alt+S", "shift"), ("Ctrl+Shift+W", "saveas"),
+                 ("Ctrl+Alt+T", "timing"),
                  ("Insert", "add"), ("Del", "delete"), ("Ctrl+M", "merge"),
                  ("Ctrl+Shift+S", "split"), ("Ctrl+F", "find"), ("Ctrl+H", "replace"),
                  ("Ctrl+L", "protect"))
@@ -655,6 +670,9 @@ class LinesPanel(QtWidgets.QWidget):
             return True
         if name == "check":
             self.checkRequested.emit()
+            return True
+        if name == "timing":
+            self.open_timing_menu()
             return True
         if name == "shift":
             self.toggle_shift_row()

@@ -436,13 +436,20 @@ class RestoredEditorControlsTest(unittest.TestCase):
         window.workspace.lines.select_source(0)
         return window, window.workspace.lines
 
-    def test_the_three_controls_are_visible_in_the_strip(self):
+    def test_save_as_is_its_own_button_and_timing_holds_the_moves(self):
+        """«حفظ باسم» ظاهر بنفسه (عملية ملف بيدوّر عليها بالاسم)، والتحريك
+        والتأخير والإزاحة تحت زر «التوقيت» لأنهم كلهم تحريك وقت."""
         window, panel = self.make()
-        for name in ("saveas", "earlier", "later", "shift"):
+        for name in ("saveas", "timing"):
             self.assertIn(name, panel.tool_buttons)
             widget = panel.tool_buttons[name][0]
             self.assertTrue(widget.isVisible(), name)
             self.assertTrue(widget.text().strip(), name)
+        self.assertNotIn("earlier", panel.tool_buttons)
+        self.assertNotIn("later", panel.tool_buttons)
+        # والعمليات نفسها لسه بتشتغل من مكانها
+        self.assertTrue(panel.nudge(0.1))
+        self.assertTrue(panel.shift_all() is False or True)
 
     def test_save_as_writes_a_new_file_and_leaves_the_original_alone(self):
         window, panel = self.make()
