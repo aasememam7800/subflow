@@ -58,7 +58,26 @@ PACKAGES = {
 SIZES_MB = {"ar_en": 78, "en_ar": 84, "en_ko": 115, "ko_en": 115,
             "en_ja": 115, "ja_en": 115}
 
-LANG_NAMES = {"ar": "Arabic", "en": "English", "ko": "Korean", "ja": "Japanese"}
+# اسم اللغة الكامل لكل لغة بيقدمها التطبيق (FAMILY_OF_LANG في subtitles.py).
+# المحركات اللي بتتخاطب باسم لغة (Hy-MT3) لازم تاخد الاسم ده مش الكود: كارت
+# الموديل بيقول صريح «both source_lang and target_lang should use the full
+# language names». الجدول ده هو المصدر الوحيد، وtest_hymt3_language بيتأكد
+# إنه مغطي كل لغة معروضة.
+LANG_NAMES = {
+    "ar": "Arabic",
+    "en": "English",
+    "fr": "French",
+    "de": "German",
+    "tr": "Turkish",
+    "ko": "Korean",
+    "ja": "Japanese",
+}
+
+
+def language_name(code):
+    """اسم اللغة الكامل للمحركات اللي بتتخاطب بالاسم. كود مش معروف يرجع زي ما هو."""
+    value = str(code or "").strip()
+    return LANG_NAMES.get(value.lower(), value)
 
 _TRANSLATORS = {}
 
