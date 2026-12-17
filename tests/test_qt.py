@@ -477,6 +477,7 @@ class FakeEngine:
 
     def save_settings(self, settings):
         self.saved.append(dict(settings))
+        return True
 
     def open_folder(self, path):
         self.opened.append(path)
