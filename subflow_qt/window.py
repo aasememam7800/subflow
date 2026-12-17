@@ -1061,7 +1061,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.busy or self._syncing:
             self.workspace.lines.status_message(tr("editor_sync_busy"))
             return False
-        video, srt = entry.path, self.lineset.path
+        video, srt = self._entry_video(entry), self.lineset.path
+        if not video:
+            video = self.attach_video(entry)
+            if not video:
+                return False
         # التعديلات اللي لسه في المهلة تتحفظ الأول: ffsubsync بيقرا الملف من
         # القرص، فلو سبناها كان هيزامن نسخة قديمة
         try:
@@ -1128,9 +1132,34 @@ class MainWindow(QtWidgets.QMainWindow):
                                                 style["position"], style["outline"], family),
                 "top": str(style["position"]).lower() == "top"}
 
+    def _entry_video(self, entry):
+        """فيديو الملف: من الطابور، أو اللي المستخدم ربطه بترجمة لوحدها."""
+        if entry is None:
+            return ""
+        return str(entry.path or getattr(entry, "video", "") or "")
+
+    def attach_video(self, entry):
+        """ترجمة لوحدها محتاجة فيديو للحرق أو المزامنة: المستخدم بيختاره هنا."""
+        if entry is None:
+            return ""
+        current = str(getattr(entry, "video", "") or "")
+        patterns = " ".join("*%s" % ext for ext in self.engine.INPUT_EXTS)
+        target, _filter = QtWidgets.QFileDialog.getOpenFileName(
+            self, tr("editor_sync_pick"), current,
+            "%s (%s)" % (tr("editor_sync_video"), patterns))
+        if not target:
+            return ""
+        entry.video = target
+        self.batch.changed.emit()
+        return target
+
     def burn_mp4(self, entry, preview=False):
         if entry is None:
             return False
+        if not self._entry_video(entry):
+            # ترجمة من غير فيديو: بنسأل عن الفيديو بدل ما نرفض بصمت
+            if not self.attach_video(entry):
+                return False
         if not self.lineset.path:
             # مفيش ترجمة مفتوحة: نقولها بدل ما الزرار يبان إنه ما عملش حاجة
             self.workspace.lines.status_message(tr("burn_no_srt"))
@@ -1140,7 +1169,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                             style["position"], style["outline"],
                                             style["family"] or self.engine.font_for_srt(self.lineset.path))
         top = str(style["position"]).lower() == "top"
-        video, srt = entry.path, self.lineset.path
+        video, srt = self._entry_video(entry), self.lineset.path
 
         def work(ctx):
             job = self.engine.new_job()

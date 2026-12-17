@@ -649,6 +649,9 @@ class BatchFile(object):
         self.expected = 0.0          # الوقت المتوقع بالثواني
         self.translated = ""
         self.burned = ""
+        # ترجمة لوحدها (من غير فيديو): الفيديو اللي المستخدم بيربطها بيه
+        # للحرق أو المزامنة بيتحفظ هنا، وpath بيفضل فاضي
+        self.video = ""
         # حالة الملف بالمصطلح اللي main بيحسبه (filestate): تم / تم من غير ترجمة /
         # تم من غير حرق / راجع آخر الملف — عشان الواجهة ما تدّيش "تم" وهي مش تامة
         self.phase = ""
@@ -773,6 +776,8 @@ class Batch(QtCore.QObject):
         return False
 
     # ---------- الطابور ----------
+    SUBTITLE_EXTS = (".srt", ".ass")
+
     def add(self, paths):
         exts = tuple(getattr(self.engine, "INPUT_EXTS", ()))
         added = []
@@ -786,12 +791,18 @@ class Batch(QtCore.QObject):
                     names = []
                 found = [os.path.join(path, name) for name in names
                          if name.lower().endswith(exts) and os.path.isfile(os.path.join(path, name))]
-            elif os.path.isfile(path) and (not exts or path.lower().endswith(exts)):
+            elif os.path.isfile(path) and (
+                    not exts or path.lower().endswith(exts)
+                    or path.lower().endswith(self.SUBTITLE_EXTS)):
                 found = [path]
             for item in found:
-                if any(existing.path == item for existing in self.files):
+                if any(existing.path == item or existing.srt == item for existing in self.files):
                     continue
                 entry = BatchFile(item)
+                # ترجمة لوحدها: بتدخل المحرر زي ما هي، والفيديو بيتختار بعدين
+                if item.lower().endswith(self.SUBTITLE_EXTS):
+                    entry.srt = item
+                    entry.path = ""
                 self.files.append(entry)
                 added.append(entry)
         if added:

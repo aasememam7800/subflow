@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1528,6 +1529,47 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("Overlapping cues", entry.error)
         self.assertNotIn("7", entry.error)
         self.assertIn("7", entry.delivery_cues)
+    def test_a_subtitle_alone_enters_the_queue_and_is_edited(self):
+        """ترجمة لوحدها: تدخل الشاشة وتتعدّل وتتصدّر، والفيديو بيتختار بعدين."""
+        engine, window = self.make(behavior={}, lang="en")
+        srt = make_srt(None, "alone.srt", lines=3)
+        added = window.add_paths([srt])
+        self.assertEqual(len(window.batch.files), 1)
+        entry = window.batch.files[0]
+        self.assertEqual(entry.srt, srt)
+        self.assertEqual(entry.path, "")
+        window.show_file(0)
+        self.app.processEvents()
+        self.assertEqual(window.lineset.path, srt)
+        self.assertEqual(len(window.lineset), 3)
+        self.assertTrue(added)
+
+    def test_a_subtitle_alone_asks_for_its_video_before_burning(self):
+        engine, window = self.make(behavior={}, lang="en")
+        srt = make_srt(None, "alone2.srt", lines=3)
+        video = make_video(None, "alone2.mp4")
+        window.add_paths([srt])
+        window.show_file(0)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName",
+                               return_value=(video, "")):
+            self.assertEqual(window.attach_video(entry), video)
+        self.assertEqual(entry.video, video)
+        self.assertEqual(window._entry_video(entry), video)
+
+    def test_a_subtitle_alone_with_no_video_chosen_does_not_burn(self):
+        engine, window = self.make(behavior={}, lang="en")
+        srt = make_srt(None, "alone3.srt", lines=3)
+        window.add_paths([srt])
+        window.show_file(0)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName",
+                               return_value=("", "")):
+            self.assertFalse(window.burn_mp4(entry))
+        self.assertEqual(entry.burned, "")
+
     def test_the_stop_button_is_visible_only_while_a_job_runs(self):
         engine, window = self.make(behavior={}, lang="en")
         bar = window.workspace.export_bar
