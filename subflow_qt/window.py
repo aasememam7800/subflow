@@ -967,8 +967,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.workspace.lines.status_message(tr("editor_synced") % os.path.basename(str(target)))
 
     def burn_mp4(self, entry, preview=False):
-        if entry is None or not self.lineset.path:
-            return
+        if entry is None:
+            return False
+        if not self.lineset.path:
+            # مفيش ترجمة مفتوحة: نقولها بدل ما الزرار يبان إنه ما عملش حاجة
+            self.workspace.lines.status_message(tr("burn_no_srt"))
+            return False
         style = self.workspace.burn_panel.style()
         burn_style = self.engine.burn_style(style["font_size"], style["color_label"],
                                             style["position"], style["outline"],

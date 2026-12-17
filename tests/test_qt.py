@@ -1242,6 +1242,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertFalse(window.lineset.path)
         self.assertFalse(window.burn_mp4(window.batch.files[0]))
         self.assertEqual(engine.burned, [])
+        self.assertIn("no subtitles to burn", window.workspace.lines.strip_text.text().lower())
 
     def test_a_failed_file_can_be_retried_and_then_succeeds(self):
         engine, window = self.make(behavior={"bad.mp4": "fail"}, lang="en")

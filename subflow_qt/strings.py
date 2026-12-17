@@ -192,6 +192,8 @@ _TABLE = {
     "setup_demucs_open": ("افتح الحزمة", "Open the pack"),
     "setup_note": ("تقدر تشتغل بأي حاجة موجودة دلوقتي. النافذة دي بتفتح تاني من زرار «التجهيز» تحت.",
                    "You can work with whatever is there now. This window reopens from the Setup button below."),
+    "burn_no_srt": ("مفيش ترجمة تتحرق: افرّغ الملف الأول أو افتح ملف ترجمة.",
+                     "There are no subtitles to burn: transcribe the file first, or open a subtitle file."),
     "editor_tidied": ("اترتّب: %d سطر", "Tidied: %d lines"),
     "editor_tidy_plan": ("«رتّب السطور» هيحوّل %d سطر إلى %d، و%d سطر هيتغيّر توقيته أو يتلم. ده أكتر من ترتيب. أكمّل؟",
                          '"Tidy lines" will turn %d lines into %d and change the timing of %d line(s) or merge them. That is more than a sort. Continue?'),
