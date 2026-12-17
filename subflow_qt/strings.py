@@ -3,6 +3,12 @@
 import i18n
 
 _TABLE = {
+    "subtitle_encoding_title": ("ترميز ملف الترجمة", "Subtitle encoding"),
+    "subtitle_encoding_hint": ("الملف %s بيتقرا بأكتر من ترميز. شوف المعاينة واختار الحروف الصح.",
+                               "%s has more than one possible encoding. Preview the text and choose the one that reads correctly."),
+    "subtitle_encoding_select": ("اختار ترميز", "Choose an encoding"),
+    "subtitle_encoding_open": ("افتح بالترميز ده", "Open with this encoding"),
+    "subtitle_encoding_cancel": ("إلغاء", "Cancel"),
     "nav_transcribe": ("التفريغ", "Transcribe"),
     "nav_log": ("السجل", "Log"),
     "nav_settings": ("الإعدادات", "Settings"),
