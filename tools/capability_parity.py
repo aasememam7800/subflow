@@ -46,7 +46,7 @@ DEFAULT_ENGINE = "engine.py"
 DEFAULT_ALLOWLIST = "tools/capability_parity_allowlist.txt"
 
 SURFACES = ("ui-control", "ui-registry", "engine")
-DECISIONS = ("restore", "hold")
+DECISIONS = ("restore", "hold", "replaced")
 NEEDS_EXPIRY = ("restore", "hold")
 
 QT_MODULES = ("QtWidgets", "QtGui", "QtCore", "Qt")
@@ -886,6 +886,17 @@ class Surface(object):
             out |= self.modules[name].module_calls
         return out
 
+    def capability_ids(self):
+        """Capability ids this tree builds and puts on screen (same vocabulary)."""
+        ids = set("ui-control:%s" % attr for attr in self.controls())
+        ids |= set("ui-registry:%s[%s]" % key for key in self.registry())
+        ids |= set("ui-control:%s" % token for token in self.label_controls())
+        called = self.called_attrs() | self.module_level_calls()
+        for name in self.engine_declared:
+            if name in called:
+                ids.add("engine:%s" % name)
+        return ids
+
     def counts(self):
         return {
             "ui_modules": len(self.modules),
@@ -1043,6 +1054,8 @@ def parse_allowlist(path):
             first_line = number
         if key == "capability":
             block.setdefault("capability", []).append(value)
+        elif key == "replaced-by":
+            block.setdefault("replaced-by", []).append(value)
         else:
             block[key] = value
     if block:
@@ -1066,11 +1079,17 @@ def parse_allowlist(path):
             problems.append("%s: needs a written reason (a sentence, not a word)" % where)
         if not block.get("decided-by"):
             problems.append("%s: needs `decided-by:` naming who made the decision" % where)
+        replaced_by = block.get("replaced-by") or []
+        if decision == "replaced" and not replaced_by:
+            problems.append("%s: a `replaced` decision must name the capability that now "
+                            "does the job with `replaced-by: <capability id>`" % where)
+        if decision != "replaced" and replaced_by:
+            problems.append("%s: `replaced-by:` only belongs on a `replaced` decision" % where)
         expires = block.get("expires")
-        if not expires:
+        if decision in NEEDS_EXPIRY and not expires:
             problems.append("%s: a %r decision must carry `expires: YYYY-MM-DD`, "
                             "so it cannot sit here forever" % (where, decision))
-        else:
+        if expires:
             try:
                 datetime.date.fromisoformat(expires)
             except ValueError:
@@ -1081,6 +1100,7 @@ def parse_allowlist(path):
                 "decision": decision,
                 "reason": reason,
                 "decided_by": block.get("decided-by", ""),
+                "replaced_by": replaced_by,
                 "expires": expires,
                 "where": where,
             })
@@ -1106,9 +1126,37 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
             reached[how].append((capability, detail))
 
     known = {c["id"] for c in capabilities}
+    target_ids = target.capability_ids()
+    reached_ids = target_ids | {c["id"] for c, _d in reached["label"]}
+    lapsed = []
+    applied = {}
+
+    def live_entries(cap_id):
+        """Entries that still hold. A `replaced` entry only holds while its
+        replacement is a capability the target actually reaches."""
+        live = []
+        for entry in allow_by_cap.get(cap_id, []):
+            if entry["decision"] == "replaced":
+                missing = [rep for rep in entry["replaced_by"] if rep not in reached_ids]
+                if missing:
+                    lapsed.append({"capability": cap_id, "missing": missing,
+                                   "where": entry["where"]})
+                    continue
+            live.append(entry)
+        return live
+
     unknown_entries = [e for e in allowlist if e["capability"] not in known]
-    stale_entries = [c["id"] for c, _d in reached["name"] + reached["label"]
-                     if c["id"] in allow_by_cap]
+    # A `restore`/`hold` entry says "this comes back", so reaching it again means
+    # the entry is done and must go. A `replaced` entry is a standing statement
+    # about the design: when the capability is still reached, it simply does not
+    # apply (that is the normal state on main, where nothing is missing).
+    reached_id_set = {c["id"] for c, _d in reached["name"] + reached["label"]}
+    stale_entries = sorted(cap for cap, entries in allow_by_cap.items()
+                           if cap in reached_id_set
+                           and any(e["decision"] in NEEDS_EXPIRY for e in entries))
+    inactive = sorted(cap for cap, entries in allow_by_cap.items()
+                      if cap in reached_id_set
+                      and any(e["decision"] == "replaced" for e in entries))
     today = datetime.date.today()
     expired = []
     for entry in allowlist:
@@ -1120,7 +1168,11 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
             if when < today:
                 expired.append(entry)
 
-    open_losses = [(c, d) for c, d in lost if c["id"] not in allow_by_cap]
+    open_losses = []
+    for capability, detail in lost:
+        applied[capability["id"]] = live_entries(capability["id"])
+        if not applied[capability["id"]]:
+            open_losses.append((capability, detail))
     exercised = sum(1 for c in capabilities if c["tests"])
     decisions = collections.Counter(e["decision"] for e in allowlist)
     by_owner = collections.Counter()
@@ -1147,7 +1199,9 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
         "rebuilt": [{"id": c["id"], "matched_on": d} for c, d in reached["label"]],
         "lost": [{"id": c["id"], "surface": c["surface"], "kind": c["kind"], "detail": d,
                   "main_owners": c["main_owners"], "labels": c["labels"], "tests": c["tests"],
-                  "allowlisted": c["id"] in allow_by_cap} for c, d in lost],
+                  "allowlisted": bool(applied.get(c["id"])),
+                  "allow": [{"decision": e["decision"], "replaced_by": e["replaced_by"]}
+                            for e in applied.get(c["id"], [])]} for c, d in lost],
         "lost_by_owner": dict(by_owner),
         "allowlist": {
             "path": os.path.relpath(args.allowlist, args.repo) if os.path.exists(args.allowlist)
@@ -1156,12 +1210,18 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
             "by_decision": dict(decisions),
             "problems": allow_problems,
             "unknown": [e["capability"] for e in unknown_entries],
+            "lapsed": lapsed,
+            "inactive": inactive,
+            "replaced": [{"capability": cap, "replaced_by": entry["replaced_by"]}
+                         for cap, entries in applied.items() for entry in entries
+                         if entry["decision"] == "replaced"],
             "stale": stale_entries,
             "expired": [{"capability": e["capability"], "expires": e["expires"], "where": e["where"]}
                         for e in expired],
         },
         "open_losses": [c["id"] for c, _d in open_losses],
-        "ok": not (open_losses or allow_problems or unknown_entries or stale_entries or expired),
+        "ok": not (open_losses or allow_problems or unknown_entries or stale_entries
+                   or expired or lapsed),
         "limits": LIMITS,
     }
     return report
@@ -1202,6 +1262,10 @@ def render_text(report, verbose):
     if report["rebuilt"]:
         out.append("  rebuilt under a new name (same label, so not a loss): %s"
                    % ", ".join(item["id"] for item in report["rebuilt"]))
+    if allow.get("replaced"):
+        out.append("  replaced (a written decision with a live replacement):")
+        for item in allow["replaced"]:
+            out.append("    %-46s -> %s" % (item["capability"], ", ".join(item["replaced_by"])))
     if report["lost_by_owner"]:
         out.append("  losses by the class that had them on main:")
         for owner, count in sorted(report["lost_by_owner"].items(), key=lambda kv: (-kv[1], kv[0])):
@@ -1212,6 +1276,10 @@ def render_text(report, verbose):
         for item in report["lost"]:
             mark = "allowlisted" if item["allowlisted"] else "OPEN"
             extra = " (%s)" % item["detail"] if item["detail"] else ""
+            if item["allowlisted"]:
+                extra += " [%s]" % ", ".join(
+                    a["decision"] + ("->" + ", ".join(a["replaced_by"]) if a["replaced_by"] else "")
+                    for a in item["allow"])
             out.append("  [%s] %-44s %s%s" % (mark, item["id"], item["kind"], extra))
             if item["labels"]:
                 out.append("        label(s): %s" % ", ".join(item["labels"]))
@@ -1227,6 +1295,16 @@ def render_text(report, verbose):
             out.append("%s:" % title)
             for item in allow[key]:
                 out.append("  - %s" % (item if isinstance(item, str) else item))
+    if allow.get("inactive"):
+        out.append("  replaced decisions that do not apply here (the capability is still "
+                   "reached): %s" % ", ".join(allow["inactive"]))
+    if allow.get("lapsed"):
+        out.append("")
+        out.append("allowlist `replaced` entries whose replacement the target does not reach "
+                   "(they do not apply, so the loss is open):")
+        for item in allow["lapsed"]:
+            out.append("  - %s: missing %s (%s)"
+                       % (item["capability"], ", ".join(item["missing"]), item["where"]))
     if allow["expired"]:
         out.append("")
         out.append("allowlist entries past their expiry:")
@@ -1275,6 +1353,21 @@ def render_markdown(report):
                   caps["reached_by_name"], caps["reached_by_label"], caps["lost"],
                   allow["entries"],
                   ", ".join("%s %d" % (k, v) for k, v in sorted(allow["by_decision"].items())) or "none"))
+    if allow.get("replaced"):
+        out.append("")
+        out.append("Replaced, with a written decision and a replacement the target reaches:")
+        for item in allow["replaced"]:
+            out.append("- `%s` -> %s" % (item["capability"],
+                                         ", ".join("`%s`" % rep for rep in item["replaced_by"])))
+    if allow.get("inactive"):
+        out.append("  replaced decisions that do not apply here (the capability is still "
+                   "reached): %s" % ", ".join(allow["inactive"]))
+    if allow.get("lapsed"):
+        out.append("")
+        out.append("**`replaced` entries whose replacement is not reached (the loss stays open):**")
+        for item in allow["lapsed"]:
+            out.append("- `%s`: missing %s" % (item["capability"],
+                                               ", ".join("`%s`" % rep for rep in item["missing"])))
     if report["rebuilt"]:
         out.append("")
         out.append("Rebuilt under a new name (same label, not a loss): %s."
