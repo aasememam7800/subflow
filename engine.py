@@ -965,25 +965,37 @@ def read_subs(path):
 
 
 def save_subs(path, rows):
-    """بيكتب الملف مع نسخة .bak، ويرجّع المسار اللي اتكتب فعلاً.
-
-    ملف .ass مش بيتكتب فوقه نص SRT: زي محرر Tk، بنحفظ نسخة .srt جانبه ونرجّع
-    مسارها، فالملف الأصلي ما بيتغيّرش. وقايمة فاضية بترفض الكتابة خالص، عشان
-    «اختار الكل ثم امسح ثم احفظ» ما يكتبش ملف صفر فوق ترجمة المستخدم.
-    """
+    """Save the real subtitle format, with a backup before atomic replacement."""
     import shutil
+    import tempfile
     rows = [[float(row[0]), float(row[1]), str(row[2])] for row in rows]
     if not rows:
         raise RuntimeError(_i18n.t("There are no lines in this file."))
     target = str(path)
-    if os.path.splitext(target)[1].lower() not in (".srt", ".vtt"):
+    extension = os.path.splitext(target)[1].lower()
+    if extension == ".ass":
+        # Preserve the existing ASS-to-SRT copy behavior and the original ASS.
         target = os.path.splitext(target)[0] + ".srt"
-    if os.path.exists(target):
-        try:
-            shutil.copyfile(target, target + ".bak")
-        except Exception:
-            log_exception("Could not make a backup copy")
-    _vc.write_srt_rows(target, rows)
+        extension = ".srt"
+    if extension not in (".srt", ".vtt", ".ssa"):
+        raise RuntimeError(_i18n.t("This subtitle format cannot be saved here. Use Save As."))
+    if extension == ".vtt":
+        writer = lambda temporary: _subtitles.write_edited_vtt(temporary, target, rows)
+    elif extension == ".ssa":
+        writer = lambda temporary: _subtitles.write_edited_ssa(temporary, target, rows)
+    else:
+        writer = lambda temporary: _vc.write_srt_rows(temporary, rows)
+    fd, temporary = tempfile.mkstemp(prefix=".subflow-save-", suffix=extension,
+                                     dir=os.path.dirname(os.path.abspath(target)))
+    os.close(fd)
+    try:
+        writer(temporary)
+        if os.path.exists(target):
+            shutil.copy2(target, target + ".bak")
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
     _vc.log("Saved: " + target)
     return target
 

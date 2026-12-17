@@ -4,6 +4,8 @@ import os
 
 from PySide6 import QtCore, QtWidgets
 
+from subtitles import SUBTITLE_FORMATS
+
 import i18n
 import editor_document
 import delivery_qa
@@ -194,7 +196,7 @@ class TranslatePage(_ToolPage):
 
         self.file_card, fl = card()
         self.file_title = label("", "H2")
-        self.picker = PathPicker((".srt",))
+        self.picker = PathPicker(SUBTITLE_FORMATS)
         self.picker.pathChanged.connect(lambda _p: self._after_change())
         self.use_last_btn = button("")
         self.use_last_btn.clicked.connect(self._use_last)
@@ -574,7 +576,7 @@ class BurnPage(_ToolPage):
         self.in_card, il = card()
         self.video_title, self.srt_title = label("", "H2"), label("", "H2")
         self.video_picker = PathPicker(tuple(engine.INPUT_EXTS))
-        self.srt_picker = PathPicker((".srt",))
+        self.srt_picker = PathPicker(SUBTITLE_FORMATS)
         for picker in (self.video_picker, self.srt_picker):
             picker.pathChanged.connect(lambda _p: self._sync())
         self.srt_picker.pathChanged.connect(lambda _p: self._update_preview())
