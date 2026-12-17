@@ -1352,10 +1352,22 @@ class SettingsPage(QtWidgets.QWidget):
                 tr("memory_io_failed") % message))
 
     def _memory_languages(self):
+        """أكواد اللغات بس: translate_languages بترجّع (الاسم، الكود).
+
+        أول نسخة من الدالة دي كانت بتاخد العناصر زي ما هي، فقوايم الأسماء
+        والأكواد اللي بتتبني من العنصر نفسه بقت حروف فردية - ('en','ar') بقت
+        ('n','r') - وده اللي كسر تسع اختبارات.
+        """
+        codes = []
         try:
-            return [str(code) for code in (self.engine.translate_languages() or [])]
+            for item in (self.engine.translate_languages() or []):
+                if isinstance(item, (tuple, list)) and len(item) >= 2:
+                    codes.append(str(item[1]))
+                else:
+                    codes.append(str(item))
         except Exception:
             return []
+        return codes
 
     def _import_memory(self):
         path, _chosen = QtWidgets.QFileDialog.getOpenFileName(

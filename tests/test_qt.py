@@ -342,7 +342,9 @@ class FakeEngine:
         return 0
 
     def translate_languages(self):
-        return ["ar", "en", "fr", "de"]
+        # نفس شكل المحرك الحقيقي: (الاسم، الكود) - مش أكواد لوحدها
+        return [("Arabic", "ar"), ("English", "en"),
+                ("French", "fr"), ("German", "de")]
 
     def export_tm(self, path, source_lang="", target_lang=""):
         import memory_io
