@@ -3,6 +3,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -180,7 +181,34 @@ class FolderWatchQtTest(unittest.TestCase):
             partial = self.folder / "episode.mp4.part"
             partial.write_bytes(b"complete episode")
             partial.rename(good)
+            job_started = threading.Event()
+            finish_conversion = threading.Event()
+            original = self.engine.process_one
+
+            def hold_running_job(video, settings, job, on_status, on_progress):
+                if video == str(good):
+                    job_started.set()
+                    if not finish_conversion.wait(8):
+                        raise RuntimeError("test never released the running conversion")
+                    if job["cancel"].is_set():
+                        raise self.engine.Cancelled()
+                return original(video, settings, job, on_status, on_progress)
+
+            self.engine.process_one = hold_running_job
             bad.write_bytes(b"bad audio")
+            try:
+                # The watcher can begin while hidden, then keep the same job
+                # after a real closeEvent while that job is already running.
+                self.assertTrue(wait_until(self.app, job_started.is_set, 5))
+                self.window.open_action.trigger()
+                self.assertTrue(self.window.isVisible())
+                self.assertFalse(self.window.close())
+                self.assertFalse(self.window.isVisible())
+                self.assertTrue(self.watch.timer.isActive())
+                self.assertTrue(self.window.transcribe.is_busy())
+                self.assertFalse(self.window.transcribe.worker.job["cancel"].is_set())
+            finally:
+                finish_conversion.set()
             self.wait_state(good, "done")
             self.wait_state(bad, "failed")
             self.assertTrue(wait_until(self.app, lambda: not self.window.transcribe.is_busy(), 2))
@@ -279,6 +307,15 @@ class FolderWatchQtTest(unittest.TestCase):
         self.wait_state(next_path, "done")
         self.assertEqual([call[0] for call in self.engine.calls], [str(path), str(next_path)])
         self.assertEqual(self.state(path)["state"], "done")
+
+    def test_watched_no_speech_is_not_reported_as_a_missing_output_failure(self):
+        self.engine.process_one = lambda *_: ("", "", [], 0)
+        self.start_watch()
+        path = self.folder / "silent.mp4"
+        path.write_bytes(b"silent")
+        self.wait_state(path, "no_speech")
+        self.assertFalse(self.state(path)["output"])
+        self.assertIn("No speech", self.watch.latest.text())
 
     def test_missing_folder_is_visible_and_recovers_when_remounted(self):
         nested = self.folder / "watched"

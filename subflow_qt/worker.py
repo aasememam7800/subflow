@@ -170,7 +170,8 @@ class TranscribeWorker(QtCore.QObject):
                         lambda text: self.status.emit(_text(text)),
                         lambda percent, eta, note, busy=False: self.progress.emit(
                             int(percent or 0), eta, _text(note), bool(busy)))
-                    if self.watch_signature is not None and (not srt or not os.path.isfile(srt)):
+                    if (self.watch_signature is not None and (rows or srt)
+                            and (not srt or not os.path.isfile(srt))):
                         raise RuntimeError(tr("watch_missing_output"))
                 except engine.Cancelled:
                     cancelled = True
@@ -190,6 +191,10 @@ class TranscribeWorker(QtCore.QObject):
                             _output_dir(engine), fresh[-1])
                     self.file_failed.emit(video, str(message)[:300], info)
                 else:
+                    if not rows and not srt:
+                        self.file_done.emit(video, "", "", 0,
+                                            {"extras": list(extras or []), "state": filestate.NO_SPEECH})
+                        continue
                     successes += 1
                     engine.log("Done: %s and %s" % (srt, txt))
                     info = {"extras": list(extras or []), "auto": None,

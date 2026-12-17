@@ -22,7 +22,8 @@ _STATE_LABEL = {"settling": "watch_waiting", "ready": "watch_ready", "running": 
                 filestate.DONE_WITHOUT_TRANSLATION: "state_without_translation",
                 filestate.DONE_WITHOUT_BURN: "state_without_burn",
                 filestate.DONE_WITHOUT_TRANSLATION_AND_BURN: "state_without_translation_and_burn",
-                filestate.DONE_CHECK_TAIL: "state_check_tail", filestate.FAILED: "state_failed"}
+                filestate.DONE_CHECK_TAIL: "state_check_tail", filestate.NO_SPEECH: "state_no_speech",
+                filestate.FAILED: "state_failed"}
 
 
 class WatchPanel(QtWidgets.QWidget):
@@ -47,6 +48,7 @@ class WatchPanel(QtWidgets.QWidget):
         self.status_key = ""
         self.status_detail = ""
         self.journal_error = ""
+        self.settings_unsaved = False
         self.last_outcome = self.last_issue = None
         self.activity_dialog = None
         self.before = None
@@ -131,7 +133,7 @@ class WatchPanel(QtWidgets.QWidget):
         self.interval = value
         self.timer.setInterval(self.interval * 1000)
         self.settings["watch_poll_seconds"] = value
-        self.engine.save_settings(self.settings)
+        self.settings_unsaved = self.engine.save_settings(self.settings) is False
         self._refresh_status()
 
     def choose_folder(self):
@@ -158,7 +160,7 @@ class WatchPanel(QtWidgets.QWidget):
         self.folder = folder
         self.settings["watch_folder"] = folder
         self.page._collect()  # Remember the conversion options shown when enabling watch.
-        self.engine.save_settings(self.settings)
+        self.settings_unsaved = self.engine.save_settings(self.settings) is False
         self.status_key = self.status_detail = ""
         self.configured.emit()
         self._refresh_status()
@@ -332,6 +334,8 @@ class WatchPanel(QtWidgets.QWidget):
             text = tr("watch_off")
             if self.active:
                 text += "\n" + tr("watch_converting") % self._display_path(os.path.basename(self.active[1]))
+        if self.settings_unsaved:
+            text += "\n" + tr("settings_not_saved")
         self.status.setText(text)
         self.hint.setText(tr("watch_tray_hint" if self.has_tray else "watch_no_tray"))
         self.hint.setVisible(bool(self.folder))
