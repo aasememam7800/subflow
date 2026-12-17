@@ -331,13 +331,12 @@ class SyncTest(unittest.TestCase):
 
 
 class ShiftTimingTest(unittest.TestCase):
-    """«إزاحة كل التوقيتات (مللي)»: إيه اللي بتعمله فعلًا، وإيه اللي بتسيبه.
+    """«إزاحة كل التوقيتات (مللي)»: إيه اللي بتعمله فعلًا، وإيه اللي بترفضه.
 
-    الاختبارات دي بتثبّت السلوك الحالي بند بند: البداية والنهاية بيتزحزحوا مع
-    بعض لكل سطر، والتراجع بيرجّع التوقيتات بالظبط، والحفظ بيثبتهم على القرص،
-    والإزاحة السالبة ما بتطلعش وقت سالب. الحالة الأخيرة بتوضّح الفرق بين
-    «بترفض» و«بتقصّر» — الإزاحة اللي هتطلع قبل الصفر بتتلزق على صفر، والسطر
-    ده بيتزحزح أقل من باقي السطور بدل ما الإزاحة كلها تترفض.
+    الاختبارات دي بتثبّت السلوك بند بند: البداية والنهاية بيتزحزحوا مع بعض لكل
+    سطر، والتراجع بيرجّع التوقيتات بالظبط، والحفظ بيثبتهم على القرص، والإزاحة
+    اللي هتطلع سطر قبل الصفر بتترفض كلها من غير ما تتغيّر أي حاجة — ومعاها
+    أكبر إزاحة سالبة تنفع، عشان المستخدم يختار رقم أصغر بنفسه.
     """
 
     @classmethod
@@ -409,21 +408,34 @@ class ShiftTimingTest(unittest.TestCase):
         self.assertIn("00:00:02,000 --> 00:00:03,500", saved)
         self.assertIn("00:00:04,000 --> 00:00:05,500", saved)
 
-    def test_a_negative_shift_never_leaves_a_negative_time(self):
+    def test_a_shift_that_would_start_a_cue_before_zero_is_refused(self):
         engine, page = self.make()
         self.load(page)
         page.rows = [[0.1, 0.4, "early"], [3.0, 4.0, "late"]]
         page._fill_table()
+        before = [list(row) for row in page.rows]
         page.shift_box.setValue(-500)
         page.shift_all()
-        for start, end, _text in page.rows:
-            self.assertGreaterEqual(start, 0.0)
-            self.assertGreater(end, start)
-        # الفرق اللي المستخدم لازم يعرفه: السطر الأول اتزح 100 مللي بس،
-        # والتاني اتزح 500 — يعني الإزاحة مش واحدة على كل السطور.
+        # ما اتغيّرش أي سطر: لا اللي كان هيتزح ولا اللي كان هيفضل
+        self.assertEqual(page.rows, before)
+        self.assertFalse(page.has_unsaved())
+        self.assertFalse(page.undo_btn.isEnabled())
+        # والرسالة بتقول كام سطر بيمنع، وأكبر إزاحة سالبة تنفع (-100 مللي)
+        text = page.status.text()
+        self.assertIn("1 of 2", text)
+        self.assertIn("-100", text)
+        self.assertNotIn("Shifted", text)
+
+    def test_the_largest_negative_shift_the_message_names_is_accepted(self):
+        engine, page = self.make()
+        self.load(page)
+        page.rows = [[0.1, 0.4, "early"], [3.0, 4.0, "late"]]
+        page._fill_table()
+        page.shift_box.setValue(-100)
+        page.shift_all()
         self.assertAlmostEqual(page.rows[0][0], 0.0, places=3)
-        self.assertAlmostEqual(page.rows[0][1], 0.2, places=3)
-        self.assertAlmostEqual(page.rows[1][0], 2.5, places=3)
+        self.assertAlmostEqual(page.rows[1][0], 2.9, places=3)
+        self.assertIn("Shifted 2", page.status.text())
 
     def test_a_uniform_shift_survives_the_translation_fixups(self):
         """الترجمة بتعيد قراءة الملف، وبتصلّح التوقيتات — إزاحة نظيفة ما بتتلمسش."""

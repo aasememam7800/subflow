@@ -872,14 +872,28 @@ class EditorPage(QtWidgets.QWidget):
 
     # ---------- إزاحة وتصدير ----------
     def shift_all(self):
+        """إزاحة كل التوقيتات بمقدار واحد.
+
+        الإزاحة أمر واحد على كل السطور، فلو سطر واحد هيبدأ قبل الصفر بنرفض
+        الإزاحة كلها وما بنغيّرش حاجة: تطبيقها على الباقي بيكسر اللي المستخدم
+        بيحاول يعمله (التوقيتات ما بقتش متزاحة مع بعض)، وشريط الحالة بيقول
+        «اتزاح» وهو ما اتزاحش. الرسالة بتقول كام سطر بيمنع، وأكبر إزاحة سالبة
+        تنفع، عشان المستخدم يختار رقم أصغر بنفسه.
+        """
         if not self.rows:
             return
         delta = float(self.shift_box.value()) / 1000.0
         if not delta:
             return
+        earliest = min(float(row[0]) for row in self.rows)
+        if earliest + delta < 0:
+            blocked = sum(1 for row in self.rows if float(row[0]) + delta < 0)
+            self.status.setText(tr("editor_shift_refused")
+                                % (blocked, len(self.rows), int(-earliest * 1000)))
+            return
         self._push_undo()
         for row in self.rows:
-            start = max(0.0, float(row[0]) + delta)
+            start = float(row[0]) + delta
             end = max(start + 0.2, float(row[1]) + delta)
             row[0], row[1] = round(start, 3), round(end, 3)
         self._fill_table()

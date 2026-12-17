@@ -120,7 +120,7 @@
   "plain": 0
  },
  "tests/test_qt_editor.py": {
-  "methods": 31,
+  "methods": 32,
   "plain": 0
  },
  "tests/test_qt_export.py": {

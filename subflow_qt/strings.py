@@ -68,6 +68,9 @@ _TABLE = {
     "editor_shift": ("إزاحة كل التوقيتات (مللي)", "Shift all timings (ms)"),
     "editor_apply": ("طبّق", "Apply"),
     "editor_shifted": ("اتزاح %d سطر", "Shifted %d lines"),
+    "editor_shift_refused": ("مقدرتش أزح: %d سطر من %d هيبدأ قبل الصفر. أكبر إزاحة سالبة تنفع %d مللي.",
+                             "Cannot shift: %d of %d cues would start before zero. "
+                             "The largest negative shift that still works is %d ms."),
     "editor_find": ("دوّر على", "Find"),
     "editor_replace": ("بدّل بـ", "Replace with"),
     "editor_find_next": ("التالي", "Next"),
