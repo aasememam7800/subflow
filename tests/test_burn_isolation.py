@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -134,6 +135,55 @@ class BurnIsolation(unittest.TestCase):
         left = sorted(os.listdir(video_clean.OUT_DIR))
         self.assertEqual(left, [], "a cancelled clean-video step left %r" % left)
 
+    def test_clean_video_keeps_stereo_44100_with_denoise(self):
+        ffprobe = video_clean.tool_path("ffprobe")
+        if not ffprobe:
+            self.skipTest("needs ffprobe")
+        video = self._video()
+        work = video_clean.WORK_DIR
+        vocals = os.path.join(work, "sep", "htdemucs", "audio", "vocals.wav")
+
+        def copy_stem(args):
+            # Stand in for the optional model only. Extraction, filtering, and
+            # MP4 export below use real ffmpeg; no model download needed in CI.
+            script = ("import os,shutil,sys;"
+                      "os.makedirs(os.path.dirname(sys.argv[2]),exist_ok=True);"
+                      "shutil.copyfile(sys.argv[1],sys.argv[2])")
+            return [sys.executable, "-c", script, args[-1], vocals]
+
+        class BeforeWhisper(Exception):
+            pass
+
+        def stop_before_transcription(status):
+            if status[0] == "Loading the transcription model (first time it downloads)":
+                raise BeforeWhisper()
+
+        for separate in (False, True):
+            with self.subTest(demucs=separate):
+                shutil.rmtree(work, ignore_errors=True)
+                shutil.rmtree(video_clean.OUT_DIR, ignore_errors=True)
+                settings = video_clean.load_settings()
+                settings.update(denoise=True, demucs=separate, clean_video=True)
+                job = {"cancel": threading.Event(), "proc": None}
+                with mock.patch.object(video_clean, "demucs_available", return_value=True), \
+                        mock.patch.object(video_clean, "demucs_command", side_effect=copy_stem):
+                    with self.assertRaises(BeforeWhisper):
+                        video_clean.process_one(video, settings, job,
+                                                stop_before_transcription, lambda *args: None)
+                # A fallback to unfiltered extraction also exports stereo, so
+                # confirm that the filter produced a file.
+                denoised = os.path.join(work, "speech_clean.wav")
+                self.assertGreater(os.path.getsize(denoised), 1000)
+                if separate:
+                    self.assertTrue(os.path.isfile(vocals))
+                clean = os.path.join(video_clean.OUT_DIR, "clip_clean.mp4")
+                result = subprocess.run(
+                    [ffprobe, "-v", "error", "-select_streams", "a:0",
+                     "-show_entries", "stream=codec_name,sample_rate,channels",
+                     "-of", "json", clean], check=True, capture_output=True, text=True)
+                self.assertEqual(json.loads(result.stdout)["streams"],
+                                 [{"codec_name": "aac", "sample_rate": "44100", "channels": 2}])
+
     def test_a_cancelled_separation_leaves_nothing_to_reuse(self):
         """الإلغاء وسط فصل الموسيقى كان بيسيب vocals ناقص، والكاش بيتاخده بعدها كامل.
 
@@ -192,6 +242,23 @@ class BurnIsolation(unittest.TestCase):
                          "a cancelled separation left a partial vocals.wav to be reused")
         self.assertFalse(os.path.isdir(sep_dir), "the cancelled separation left its folder")
 
+    def test_source_demucs_child_seeds_the_shift_and_forwards_arguments(self):
+        import random
+
+        pkg = os.path.join(self.home, "demucs")
+        os.makedirs(pkg)
+        with open(os.path.join(pkg, "__init__.py"), "w", encoding="utf-8"):
+            pass
+        with open(os.path.join(pkg, "__main__.py"), "w", encoding="utf-8") as handle:
+            handle.write("import random,sys\nprint(random.randint(0,22050), *sys.argv[1:])\n")
+        env = dict(os.environ, PYTHONPATH=self.home)
+        args = ["--two-stems=vocals", "a clip.wav"]
+        cmd = video_clean.demucs_command(args)
+        expected = "%d %s" % (random.Random(video_clean.DEMUCS_SHIFT_SEED).randint(0, 22050),
+                              " ".join(args))
+        for _ in range(2):
+            self.assertEqual(subprocess.check_output(cmd, text=True, env=env).strip(), expected)
+
     def test_the_cache_says_demucs_done_only_after_a_finished_separation(self):
         """العلم هو اللي بيمنع إعادة استخدام vocals ناقص من مسار مش إلغاء.
 
@@ -221,8 +288,9 @@ class BurnIsolation(unittest.TestCase):
                 pass
 
             def transcribe(self, path, **kwargs):
-                return [], types.SimpleNamespace(duration=1.0, language="en",
-                                                 language_probability=0.9)
+                # Simulate a real failure after extraction so the cache stays
+                # available. An empty transcript is now a successful outcome.
+                raise RuntimeError("test: transcription interrupted")
 
         real_module = sys.modules.get("faster_whisper")
         sys.modules["faster_whisper"] = types.SimpleNamespace(WhisperModel=FakeModel)
@@ -252,8 +320,10 @@ class BurnIsolation(unittest.TestCase):
             video_clean.process_one(video, settings, {"cancel": threading.Event(), "proc": None},
                                     lambda text: None, lambda *args: None)
         with io.open(cache_file, encoding="utf-8") as handle:
-            self.assertTrue(json.load(handle).get("demucs_done"),
+            cache = json.load(handle)
+            self.assertTrue(cache.get("demucs_done"),
                             "a finished separation did not mark the cache")
+            self.assertEqual(cache.get("demucs_shift_seed"), video_clean.DEMUCS_SHIFT_SEED)
 
 
 if __name__ == "__main__":

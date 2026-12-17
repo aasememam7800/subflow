@@ -9,7 +9,11 @@
 - كوري: زي الياباني بس الحد 18 حرف.
 """
 
+import codecs
+import hashlib
 import math
+from collections import OrderedDict
+from threading import Lock
 import unicodedata
 import diag  # noqa: E402
 import os
@@ -20,6 +24,8 @@ except Exception:      # بيشتغل من غير واجهة (اختبارات �
     def t(text):
         return text
 import re
+
+SUBTITLE_FORMATS = (".srt", ".ass", ".vtt", ".ssa")
 
 FAMILY_OF_LANG = {
     "ar": "arabic",
@@ -158,6 +164,13 @@ def join_lines(lines):
 
 def text_length(text):
     return len(" ".join(str(text or "").split()))
+
+
+def vertical_line_length(text, family):
+    """Arabic counts base letters/digits; real ink width is checked separately."""
+    if family == "arabic":
+        return sum(char.isalnum() for char in text)
+    return len(text.replace(RLM, ""))
 
 
 def wrap_forced(text, family, limit=None, max_lines=None):
@@ -515,35 +528,163 @@ def drop_repetitions(rows, max_identical=2):
 
 # ---------- قراءة وكتابة الملفات ----------
 
-def read_subs(path):
-    """بيقرا srt أو ass. بيستخدم pysubs2 لو متثبت، وإلا البارسر المدمج."""
+SUBTITLE_LEGACY_ENCODINGS = ("cp1256", "cp1252", "iso-8859-1", "cp1251", "cp1255",
+                             "shift_jis", "cp932", "gb18030", "big5", "cp949", "euc_kr")
+_MAX_SUBTITLE_BYTES = 16 * 1024 * 1024
+_ENCODING_CHOICES = OrderedDict()
+_ENCODING_LOCK = Lock()
+_TIMING_LINE = re.compile(r"^\s*(?:\d+:)?\d{1,2}:\d{2}[,.]\d{1,3}\s*-->\s*"
+                          r"(?:\d+:)?\d{1,2}:\d{2}[,.]\d{1,3}", re.MULTILINE)
+_DIALOGUE = re.compile(r"^Dialogue:\s*[^,]*,\d+:\d{2}:\d{2}[,.]\d{1,3},"
+                       r"\d+:\d{2}:\d{2}[,.]\d{1,3},", re.MULTILINE | re.I)
+_BAD_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+class SubtitleDecodeError(RuntimeError):
+    """The file cannot be decoded as subtitle text without losing information."""
+
+
+class SubtitleEncodingNeeded(SubtitleDecodeError):
+    def __init__(self, path, previews, source_digest):
+        self.source_digest = source_digest
+        self.previews = previews
+        self.candidates = tuple(previews)
+        super().__init__(t("Choose a subtitle encoding before opening the file")
+                         + ": " + os.path.basename(str(path))
+                         + " (" + ", ".join(self.candidates) + ")")
+
+
+def _subtitle_bytes(path):
+    with open(path, "rb") as handle:
+        data = handle.read(_MAX_SUBTITLE_BYTES + 1)
+    if len(data) > _MAX_SUBTITLE_BYTES:
+        raise SubtitleDecodeError(t("Subtitle files larger than 16 MiB cannot be opened"))
+    return data
+
+
+def _is_subtitle_text(text, ext):
+    if _BAD_CONTROL.search(text) or "\ufffd" in text:
+        return False
+    if ext in (".ass", ".ssa"):
+        return bool(_DIALOGUE.search(text))
+    return bool(_TIMING_LINE.search(text))
+
+
+def _decoding_error(path):
+    return SubtitleDecodeError(t("Could not read the subtitle encoding: ")
+                               + os.path.basename(str(path)))
+
+
+def _explicit_subtitle_decode(path, raw, encoding):
+    try:
+        text = raw.decode(encoding, errors="strict")
+    except (LookupError, UnicodeError) as error:
+        raise _decoding_error(path) from error
+    if _BAD_CONTROL.search(text):
+        raise _decoding_error(path)
+    return text
+
+
+def remember_subtitle_encoding(path, encoding, expected_digest=None):
+    """Remember a user's explicit choice only for these exact bytes, for this run."""
+    raw = _subtitle_bytes(path)
+    digest = hashlib.sha256(raw).digest()
+    if expected_digest is not None and digest != expected_digest:
+        raise SubtitleDecodeError(t("The subtitle file changed while choosing its encoding"))
+    text = _explicit_subtitle_decode(path, raw, encoding)
+    if not _is_subtitle_text(text, os.path.splitext(str(path))[1].lower()):
+        raise _decoding_error(path)
+    key = (os.path.abspath(path), digest)
+    with _ENCODING_LOCK:
+        _ENCODING_CHOICES[key] = encoding
+        _ENCODING_CHOICES.move_to_end(key)
+        while len(_ENCODING_CHOICES) > 32:
+            _ENCODING_CHOICES.popitem(last=False)
+
+
+def read_text(path, encoding=None):
+    raw = _subtitle_bytes(path)
     ext = os.path.splitext(str(path))[1].lower()
+    if encoding:
+        return _explicit_subtitle_decode(path, raw, encoding)
+    if raw.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return _explicit_subtitle_decode(path, raw, "utf-32")
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return _explicit_subtitle_decode(path, raw, "utf-16")
+    if raw.startswith(codecs.BOM_UTF8):
+        return _explicit_subtitle_decode(path, raw, "utf-8-sig")
+    if b"\x00" in raw:
+        # Require real subtitle timestamps after decoding: NUL bytes alone
+        # are not evidence that a binary file is unmarked UTF-16.
+        candidates = []
+        for candidate in ("utf-16-le", "utf-16-be"):
+            try:
+                text = raw.decode(candidate, errors="strict")
+            except UnicodeError:
+                continue
+            if _is_subtitle_text(text, ext):
+                candidates.append(text)
+        if len(candidates) == 1:
+            return candidates[0]
+        raise _decoding_error(path)
+    try:
+        return _explicit_subtitle_decode(path, raw, "utf-8")
+    except SubtitleDecodeError:
+        pass
+    source_digest = hashlib.sha256(raw).digest()
+    with _ENCODING_LOCK:
+        selected = _ENCODING_CHOICES.get((os.path.abspath(path), source_digest))
+    if selected:
+        return _explicit_subtitle_decode(path, raw, selected)
+
+    previews = {}
+    seen = set()
+    for candidate in SUBTITLE_LEGACY_ENCODINGS:
+        try:
+            text = raw.decode(candidate, errors="strict")
+        except UnicodeError:
+            continue
+        if not _is_subtitle_text(text, ext):
+            continue
+        digest = hashlib.sha256(text.encode("utf-8")).digest()
+        if digest in seen:
+            continue  # Different labels for identical text are not ambiguity.
+        seen.add(digest)
+        preview = []
+        for line in text.splitlines():
+            line = line.strip()
+            if line and not line.isdecimal() and not _TIMING_LINE.match(line):
+                if not line.isascii() or line.lstrip().lower().startswith("dialogue:"):
+                    preview.append(line[:160])
+            if len(preview) == 4:
+                break
+        previews[candidate] = tuple(preview)
+    if len(previews) == 1:
+        return _explicit_subtitle_decode(path, raw, next(iter(previews)))
+    if previews:
+        raise SubtitleEncodingNeeded(path, previews, source_digest)
+    raise _decoding_error(path)
+
+
+def read_subs(path, encoding=None):
+    """Read decoded subtitle cues; ambiguous legacy files require a chosen encoding."""
+    ext = os.path.splitext(str(path))[1].lower()
+    text = read_text(path, encoding=encoding)
     try:
         import pysubs2
-        subs = pysubs2.load(path, encoding="utf-8-sig")
+        subs = pysubs2.SSAFile.from_string(text)
         rows = []
         for line in subs:
-            # \N سطر جديد صريح: بنحتفظ بيه بدل ما نحوّله مسافة، وإلا اللف
-            # اللي «رتّب السطور» بيعمله كان بيضيع عند أول كتابة
-            text = clean_lines(str(line.text).replace("\\N", "\n"))
-            if text:
-                rows.append([float(line.start) / 1000.0, float(line.end) / 1000.0, text])
+            # \N is an explicit line break; preserve it in the parsed cue.
+            body = clean_lines(str(line.text).replace("\\N", "\n"))
+            if body:
+                rows.append([float(line.start) / 1000.0, float(line.end) / 1000.0, body])
         return rows
     except Exception:
         diag.swallowed()
     if ext in (".srt", ".vtt", ""):
-        return parse_srt_text(read_text(path))
+        return parse_srt_text(text)
     raise RuntimeError(t("Could not read this file: ") + os.path.basename(str(path)))
-
-
-def read_text(path):
-    for encoding in ("utf-8-sig", "utf-16", "cp1256", "latin-1"):
-        try:
-            with open(path, "r", encoding=encoding) as handle:
-                return handle.read()
-        except Exception:
-            continue
-    raise RuntimeError(t("Could not open the file: ") + os.path.basename(str(path)))
 
 
 def parse_srt_text(text):
@@ -629,7 +770,8 @@ def write_srt(path, rows, newline="\r\n"):
 
 
 def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
-              outline=2, position="Bottom"):
+              outline=2, position="Bottom", *, play_res=(384, 288),
+              margins=(30, 30, 30), literal=False, wrap_style=0):
     """يكتب ملف ass بسيط بنفس شكل الحرق، عشان المعاينة تبقى مطابقة."""
     value = str(color).lstrip("#")
     if len(value) != 6:
@@ -637,15 +779,15 @@ def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
     ass_colour = "&H00%s%s%s" % (value[4:6], value[2:4], value[0:2])
     align = 8 if str(position).lower() in ("top",) else 2
     style = ("Style: Default,%s,%d,%s,&H00FFFFFF,&H00000000,&H00000000,"
-             "0,0,0,0,100,100,0,0,1,%d,0,%d,30,30,30,1"
-             % (font or "Arial", int(size), ass_colour, int(outline), align))
+             "0,0,0,0,100,100,0,0,1,%d,0,%d,%d,%d,%d,1"
+             % ((font or "Arial", int(size), ass_colour, int(outline), align) + margins))
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
-        "WrapStyle: 0",      # 0 = لف ذكي: فواصلنا الصريحة تفضل، والطويل بيتلفّ
+        "WrapStyle: %d" % wrap_style,  # 0: smart wrap. 2: explicit breaks only.
         "ScaledBorderAndShadow: yes",
-        "PlayResX: 384",
-        "PlayResY: 288",
+        "PlayResX: %d" % play_res[0],
+        "PlayResY: %d" % play_res[1],
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
@@ -658,7 +800,12 @@ def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     for start, end, text in rows:
-        body = str(text).replace("\r\n", "\n").replace("\n", "\\N")
+        body = str(text).replace("\r\n", "\n")
+        if literal:
+            # A zero-width separator stops literal backslashes starting ASS
+            # escapes, and escaped braces cannot introduce position overrides.
+            body = body.replace("\\", "\\\u200b").replace("{", "\\{").replace("}", "\\}")
+        body = body.replace("\n", "\\N")
         lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (
             ass_time(start), ass_time(end), body))
     with open(path, "w", encoding="utf-8-sig", newline="\r\n") as handle:
@@ -680,3 +827,76 @@ if __name__ == "__main__":
         print("==", family, limits_for(family))
         for start, end, text in reflow(demo, family):
             print("  %6.2f-%6.2f %s" % (start, end, text.replace("\n", " / ")))
+
+
+# In-place editing is narrower than reading or exporting: a cue-only editor
+# must not discard project-specific notes, cue geometry, or per-cue styles.
+_VTT_EDITABLE_TIME = re.compile(
+    r"^(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}\s+-->\s+(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}$")
+_SSA_FIELDS = ("marked", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text")
+
+
+def _save_refused():
+    return RuntimeError(t("This subtitle file has format data the editor cannot preserve. Use Save As to keep the original."))
+
+
+def write_edited_vtt(destination, original, rows):
+    if os.path.exists(original):
+        with open(original, encoding="utf-8-sig") as handle:
+            blocks = re.split(r"\n[ \t]*\n", handle.read().strip("\n"))
+        if not blocks or blocks[0].strip() != "WEBVTT":
+            raise _save_refused()
+        for number, block in enumerate(blocks[1:], 1):
+            lines = block.splitlines()
+            if lines and lines[0].strip() == str(number):
+                lines.pop(0)
+            if (len(lines) < 2 or not _VTT_EDITABLE_TIME.fullmatch(lines[0].strip()) or
+                    any(re.search(r"<[^>]+>", line) for line in lines[1:])):
+                raise _save_refused()
+    for _start, _end, text in rows:
+        if any(not line.strip() or "-->" in line for line in text.split("\n")):
+            raise _save_refused()
+    import exports
+    return exports.write_vtt(destination, rows)
+
+
+def write_edited_ssa(destination, original, rows):
+    if not os.path.exists(original):
+        import exports
+        return exports.write_ssa(destination, rows)
+    with open(original, encoding="utf-8-sig") as handle:
+        lines = handle.read().splitlines()
+    events = [index for index, line in enumerate(lines) if line.strip().lower() == "[events]"]
+    if len(events) != 1 or not any("scripttype: v4.00" == line.strip().lower() for line in lines):
+        raise _save_refused()
+    header = events[0] + 1
+    while header < len(lines) and not lines[header].strip():
+        header += 1
+    if header >= len(lines):
+        raise _save_refused()
+    key, _, fields = lines[header].partition(":")
+    if key.strip().lower() != "format" or tuple(f.strip().lower() for f in fields.split(",")) != _SSA_FIELDS:
+        raise _save_refused()
+    template = None
+    for line in lines[header + 1:]:
+        if not line.strip():
+            continue
+        key, _, value = line.partition(":")
+        fields = value.lstrip().split(",", 9)
+        if key.strip().lower() != "dialogue" or len(fields) != 10:
+            raise _save_refused()
+        # The editor has timestamps and text, not cue-specific style fields.
+        prefix = fields[:1] + fields[3:9]
+        if template is None:
+            template = prefix
+        if template != prefix or re.search(r"\{\\[^}]*\}", fields[9]):
+            raise _save_refused()
+    if template is None:
+        raise _save_refused()
+    result = lines[:header + 1]
+    for start, end, text in rows:
+        body = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
+        fields = template[:1] + [ass_time(start), ass_time(end)] + template[1:] + [body]
+        result.append("Dialogue: " + ",".join(fields))
+    with open(destination, "w", encoding="utf-8-sig", newline="\r\n") as handle:
+        handle.write("\n".join(result) + "\n")
