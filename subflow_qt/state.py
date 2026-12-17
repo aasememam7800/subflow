@@ -1,0 +1,636 @@
+# -*- coding: utf-8 -*-
+"""حالة الشاشة الواحدة: الطابور، السطور، وقالب العميل.
+
+الفكرة إن الواجهة ترسم من هنا وبس: مفيش ويدجت بيحتفظ بحالة الشغل في نفسه،
+فالطابور والسطور والقاالب بيتقروا من مكان واحد، وأي تغيير بيطلع إشارة.
+"""
+import os
+
+from PySide6 import QtCore
+
+from . import bidi, stages
+
+WAITING = "waiting"
+RUNNING = "running"
+REVIEW = "review"
+DONE = "done"
+FAILED = "failed"
+
+LOW_CONFIDENCE = 0.85        # أقل من كده يبقى محتاج مراجعة
+MEDIUM_CONFIDENCE = 0.75     # بين 0.75 و0.85 كهرماني، وتحت كده أحمر
+
+MODE_TRANSCRIBE = "transcribe"
+MODE_TRANSCRIBE_TRANSLATE = "transcribe_translate"
+MODE_TRANSLATE = "translate"
+
+
+def confidence_level(value):
+    """أخضر / كهرماني / أحمر حسب حدود التصميم (0.85 و0.75)."""
+    if value is None:
+        return ""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if value >= LOW_CONFIDENCE:
+        return "good"
+    if value >= MEDIUM_CONFIDENCE:
+        return "medium"
+    return "bad"
+
+
+class Line(object):
+    """سطر ترجمة واحد. التايم كود بالثواني، والنص زي ما هو في الملف."""
+
+    __slots__ = ("start", "end", "text", "confidence", "flagged")
+
+    def __init__(self, start=0.0, end=0.0, text="", confidence=None, flagged=False):
+        self.start = float(start or 0.0)
+        self.end = float(end or 0.0)
+        self.text = str(text or "")
+        self.confidence = confidence
+        self.flagged = bool(flagged)
+
+    @property
+    def level(self):
+        return confidence_level(self.confidence)
+
+    @property
+    def low(self):
+        return self.confidence is not None and float(self.confidence) < LOW_CONFIDENCE
+
+    def copy(self):
+        return Line(self.start, self.end, self.text, self.confidence, self.flagged)
+
+
+def read_confidence(path):
+    """خريطة الثقة جنب الترجمة لو المحرك كتبها: <srt>.confidence.json
+
+    المحرك الحالي مش بيكتب درجات ثقة لكل سطر، فالدالة دي بترجع {} وواجهة
+    المستخدم بتعرض الشيب من غير رقم. أول ما المحرك يطلّع الملف ده الشيب
+    بيشتغل من غير أي تغيير في الواجهة.
+    """
+    import json
+    for candidate in (str(path) + ".confidence.json",
+                      os.path.splitext(str(path))[0] + ".confidence.json"):
+        if os.path.isfile(candidate):
+            try:
+                with open(candidate, encoding="utf-8") as handle:
+                    data = json.load(handle)
+            except Exception:
+                return {}
+            if isinstance(data, dict):
+                data = data.get("lines") or data.get("scores") or []
+            if isinstance(data, list):
+                out = {}
+                for index, value in enumerate(data, 1):
+                    try:
+                        out[index] = float(value)
+                    except (TypeError, ValueError):
+                        continue
+                return out
+    return {}
+
+
+def load_lines(path):
+    """srt/ass → سطور الواجهة (بثقة لو موجودة)."""
+    import engine
+    rows = engine.read_subs(path)
+    scores = read_confidence(path)
+    lines = []
+    for index, row in enumerate(rows, 1):
+        lines.append(Line(row[0], row[1], row[2], scores.get(index)))
+    return lines
+
+
+class LineSet(QtCore.QObject):
+    """السطور المعروضة + التعديل في مكانه + تراجع + حفظ تلقائي.
+
+    كل تعديل بيتسجّل في مكدس تراجع، والحفظ بيمشي لوحده بعد ما المستخدم يبطّل
+    كتابة (مفيش زرار حفظ في التصميم الجديد). مفيش خطوة "حفظ" يدوية أصلًا.
+    """
+
+    changed = QtCore.Signal()                 # أي حاجة اتغيّرت (الرسم)
+    saved = QtCore.Signal(str)                # اتحفظ في المسار ده
+    saveFailed = QtCore.Signal(str)           # رسالة المشكلة
+    selectionChanged = QtCore.Signal(int)     # رقم السطر المختار (0 = مفيش)
+    flaggedChanged = QtCore.Signal(int)
+
+    AUTOSAVE_MS = 700
+
+    def __init__(self, engine, path=""):
+        super().__init__()
+        self.engine = engine
+        self.path = str(path or "")
+        self.lines = []
+        self.selected = 0
+        self.edits = 0                 # عدد السطور اللي اتغيّرت في الجلسة دي
+        self.last_edit = 0             # آخر سطر اتغيّر
+        self._undo = []
+        self._redo = []
+        self._dirty = False
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(self.AUTOSAVE_MS)
+        self._timer.timeout.connect(self.save)
+
+    # ---------- تحميل ----------
+    def load(self, path):
+        self.path = str(path or "")
+        try:
+            self.lines = load_lines(self.path) if self.path else []
+        except Exception as error:
+            self.lines = []
+            self.saveFailed.emit(str(error))
+        self.selected = 0
+        self.edits = 0
+        self.last_edit = 0
+        self._undo = []
+        self._redo = []
+        self._dirty = False
+        self._timer.stop()
+        self.changed.emit()
+        self.selectionChanged.emit(0)
+        return self.lines
+
+    def clear(self):
+        self.load("")
+
+    # ---------- قراءة ----------
+    def __len__(self):
+        return len(self.lines)
+
+    def at(self, index):
+        if 0 <= index < len(self.lines):
+            return self.lines[index]
+        return None
+
+    def low_count(self):
+        return sum(1 for line in self.lines if line.low)
+
+    def flagged_count(self):
+        return sum(1 for line in self.lines if line.flagged)
+
+    def filtered(self, mode="all"):
+        """فهرس السطور اللي بتظهر مع فلتر معيّن."""
+        if mode == "low":
+            return [i for i, line in enumerate(self.lines) if line.low]
+        if mode == "flagged":
+            return [i for i, line in enumerate(self.lines) if line.flagged]
+        return list(range(len(self.lines)))
+
+    # ---------- تعديل ----------
+    def select(self, index):
+        index = int(index or 0)
+        if index == self.selected:
+            return
+        self.selected = index
+        self.selectionChanged.emit(index)
+
+    def set_text(self, index, text, commit=True):
+        line = self.at(index)
+        if line is None:
+            return False
+        text = str(text or "").strip()
+        if text == line.text:
+            return False
+        self._push(("text", index, line.text, text))
+        line.text = text
+        self._touch(index)
+        if commit:
+            self._timer.start()
+        self.changed.emit()
+        return True
+
+    def set_time(self, index, field, seconds):
+        line = self.at(index)
+        if line is None or field not in ("start", "end"):
+            return False
+        seconds = max(0.0, float(seconds or 0.0))
+        if abs(getattr(line, field) - seconds) < 0.0005:
+            return False
+        self._push(("time", index, field, getattr(line, field), seconds))
+        setattr(line, field, seconds)
+        self._touch(index)
+        self._timer.start()
+        self.changed.emit()
+        return True
+
+    def toggle_flag(self, index):
+        line = self.at(index)
+        if line is None:
+            return False
+        self._push(("flag", index, line.flagged, not line.flagged))
+        line.flagged = not line.flagged
+        self._touch(index)
+        self._timer.start()
+        self.changed.emit()
+        self.flaggedChanged.emit(index)
+        return True
+
+    def replace_all(self, before, after):
+        """استبدال نص في كل السطور كخطوة واحدة قابلة للتراجع."""
+        changed = []
+        for index, line in enumerate(self.lines):
+            if before and before in line.text:
+                changed.append((index, line.text))
+                line.text = line.text.replace(before, after)
+        if not changed:
+            return 0
+        self._undo.append(("bulk", changed))
+        self._redo = []
+        for index, _old in changed:
+            self._touch(index)
+        self._timer.start()
+        self.changed.emit()
+        return len(changed)
+
+    def tidy(self, family=None):
+        """ترتيب السطور من المحرك (نفس نداء المحرر القديم، مش إعادة كتابة)."""
+        rows = [[line.start, line.end, line.text] for line in self.lines]
+        if not rows:
+            return 0
+        try:
+            tidied = self.engine.tidy_rows(rows, family)
+        except Exception as error:
+            self.saveFailed.emit(str(error))
+            return 0
+        if len(tidied) == len(rows) and all(
+                abs(float(a[0]) - float(b[0])) < 0.0005 and abs(float(a[1]) - float(b[1])) < 0.0005
+                and str(a[2]) == str(b[2]) for a, b in zip(rows, tidied)):
+            return 0
+        before = [(line.start, line.end, line.text) for line in self.lines]
+        self.lines = [Line(row[0], row[1], row[2],
+                           self.lines[i].confidence if i < len(self.lines) else None,
+                           self.lines[i].flagged if i < len(self.lines) else False)
+                      for i, row in enumerate(tidied)]
+        self._undo.append(("rows", before, [(l.start, l.end, l.text) for l in self.lines]))
+        self._redo = []
+        self.edits += 1
+        self.last_edit = 1
+        self._timer.start()
+        self.changed.emit()
+        return len(self.lines)
+
+    # ---------- تراجع ----------
+    def can_undo(self):
+        return bool(self._undo)
+
+    def can_redo(self):
+        return bool(self._redo)
+
+    def undo(self):
+        if not self._undo:
+            return False
+        op = self._undo.pop()
+        self._apply(op, forward=False)
+        self._redo.append(op)
+        self._timer.start()
+        self.changed.emit()
+        return True
+
+    def redo(self):
+        if not self._redo:
+            return False
+        op = self._redo.pop()
+        self._apply(op, forward=True)
+        self._undo.append(op)
+        self._timer.start()
+        self.changed.emit()
+        return True
+
+    def _apply(self, op, forward):
+        kind = op[0]
+        if kind == "text":
+            _, index, before, after = op
+            line = self.at(index)
+            if line is not None:
+                line.text = after if forward else before
+                self.last_edit = index + 1
+        elif kind == "time":
+            _, index, field, before, after = op
+            line = self.at(index)
+            if line is not None:
+                setattr(line, field, after if forward else before)
+                self.last_edit = index + 1
+        elif kind == "flag":
+            _, index, before, after = op
+            line = self.at(index)
+            if line is not None:
+                line.flagged = after if forward else before
+        elif kind == "bulk":
+            _, changed = op
+            for index, old in changed:
+                line = self.at(index)
+                if line is not None:
+                    line.text = old if forward else self._replaced(old)
+        elif kind == "rows":
+            _, before, after = op
+            data = after if forward else before
+            self.lines = [Line(row[0], row[1], row[2]) for row in data]
+
+    def _replaced(self, old):
+        return old
+
+    def _push(self, op):
+        self._undo.append(op)
+        self._redo = []
+
+    def _touch(self, index):
+        self.edits += 1
+        self.last_edit = index + 1
+        self._dirty = True
+
+    # ---------- حفظ ----------
+    def has_unsaved(self):
+        return bool(self._dirty)
+
+    def save(self):
+        """حفظ تلقائي. المحرك بيعمل نسخة .bak قبل ما يكتب (نفس محرر Tk)."""
+        if not self._dirty or not self.path or not self.lines:
+            return False
+        rows = [[line.start, line.end, line.text] for line in self.lines]
+        try:
+            target = self.engine.save_subs(self.path, rows)
+        except Exception as error:
+            self.saveFailed.emit(str(error))
+            return False
+        self._dirty = False
+        self.path = target or self.path
+        self.saved.emit(self.path)
+        return True
+
+    def flush(self):
+        """قبل ما نقفل أو نصدّر: نكتب أي تعديل لسه في المهلة."""
+        if self._timer.isActive():
+            self._timer.stop()
+        return self.save()
+
+
+class Preset(object):
+    """قالب العميل: الاسم، زوج اللغات، المحرك، الأسلوب، مجلد الإخراج، التسمية."""
+
+    def __init__(self, name="", src="ar", dst="en", engine_name="", style=None,
+                 out_dir="", naming="{name}_{lang}"):
+        self.name = str(name or "")
+        self.src = str(src or "ar")
+        self.dst = str(dst or "en")
+        self.engine_name = str(engine_name or "argos")
+        self.style = dict(style or {})
+        self.out_dir = str(out_dir or "")
+        self.naming = str(naming or "{name}_{lang}")
+
+    def as_dict(self):
+        return {"name": self.name, "src": self.src, "dst": self.dst,
+                "engine": self.engine_name, "style": dict(self.style),
+                "out_dir": self.out_dir, "naming": self.naming}
+
+    @classmethod
+    def from_dict(cls, data):
+        data = dict(data or {})
+        return cls(data.get("name", ""), data.get("src", "ar"), data.get("dst", "en"),
+                   data.get("engine", ""), data.get("style") or {},
+                   data.get("out_dir", ""), data.get("naming", "{name}_{lang}"))
+
+    def output_name(self, source_path):
+        """تسمية الملف الناتج من قالب التسمية، والامتداد بيتحسب بعدين."""
+        base = os.path.splitext(os.path.basename(str(source_path or "")))[0]
+        try:
+            name = self.naming.format(name=base, lang=self.dst, src=self.src)
+        except Exception:
+            name = base
+        return name or base
+
+
+class BatchFile(object):
+    """ملف في الطابور بحالته الحقيقية: فشل، بيتنسخ، محتاج مراجعة، خلص، مستني."""
+
+    def __init__(self, path):
+        self.path = str(path)
+        self.state = WAITING
+        self.progress = 0
+        self.eta = ""
+        self.duration = 0.0
+        self.size = 0
+        self.language = ""
+        self.error = ""
+        self.log_path = ""
+        self.srt = ""
+        self.txt = ""
+        self.rows = 0
+        self.low = 0
+        self.expected = 0.0          # الوقت المتوقع بالثواني
+        self.translated = ""
+        self.burned = ""
+        self.pipeline = stages.Pipeline()
+        self.outputs = []
+        try:
+            self.size = os.path.getsize(self.path)
+        except OSError:
+            self.size = 0
+
+    @property
+    def name(self):
+        return os.path.basename(self.path)
+
+    def plan(self, settings, mode, has_video=True):
+        """مراحل التشغيل الحالي: اللي مش جزء منه مش بيتعرض خالص."""
+        self.pipeline = stages.Pipeline(stages.plan(settings, mode, has_video))
+        return self.pipeline
+
+    def stage_message(self, value, rendered=""):
+        return self.pipeline.apply_message(value, rendered)
+
+    def state_key(self):
+        """مفتاح الحالة اللي بيترجم لنص الشيب."""
+        return {WAITING: "state_waiting", RUNNING: "state_running", REVIEW: "state_review",
+                DONE: "state_done", FAILED: "state_failed"}.get(self.state, "state_waiting")
+
+
+class Batch(QtCore.QObject):
+    """الطابور كله: الملفات، الوضع، والقالب. الواجهة بتسمع منه وبس."""
+
+    changed = QtCore.Signal()
+    fileChanged = QtCore.Signal(int)
+
+    def __init__(self, engine, settings=None):
+        super().__init__()
+        self.engine = engine
+        self.settings = settings if settings is not None else {}
+        self.files = []
+        self.index = 0
+        self.mode = MODE_TRANSCRIBE
+        self.preset = self._load_preset()
+        self.total_eta = 0.0
+
+    # ---------- القالب ----------
+    def _load_preset(self):
+        saved = self.settings.get("client_preset")
+        if isinstance(saved, dict) and saved:
+            return Preset.from_dict(saved)
+        preset = Preset(name=self.settings.get("client_name", "") or "",
+                        out_dir=self.settings.get("out_dir") or self._default_out())
+        preset.src = self.settings.get("preset_src", "ar")
+        preset.dst = self.settings.get("preset_dst", "en")
+        preset.engine_name = self.settings.get("preset_engine") or self.default_engine()
+        preset.naming = self.settings.get("preset_naming") or "{name}_{lang}"
+        return preset
+
+    def default_engine(self):
+        """المحرك الافتراضي من المحرك نفسه (DEFAULT_ENGINE) — بيتغيّر معاه."""
+        try:
+            return str(self.engine.default_engine() or "")
+        except Exception:
+            return ""
+
+    def _default_out(self):
+        try:
+            return self.engine.output_dir()
+        except Exception:
+            return ""
+
+    def save_preset(self):
+        self.settings["client_preset"] = self.preset.as_dict()
+        self.settings["preset_src"] = self.preset.src
+        self.settings["preset_dst"] = self.preset.dst
+        self.settings["preset_engine"] = self.preset.engine_name
+        self.settings["preset_naming"] = self.preset.naming
+        self.settings["client_name"] = self.preset.name
+        try:
+            self.engine.save_settings(self.settings)
+        except Exception:
+            self.engine.log_exception("saving the client preset failed")
+        self.changed.emit()
+
+    def presets(self):
+        """قوالب محفوظة بأسماء (settings["client_presets"]) للتبديل من شريط العنوان."""
+        saved = self.settings.get("client_presets")
+        if not isinstance(saved, dict):
+            saved = {}
+        return dict(saved)
+
+    def store_preset(self, preset):
+        saved = self.presets()
+        if preset.name:
+            saved[preset.name] = preset.as_dict()
+            self.settings["client_presets"] = saved
+            self.settings["client_preset"] = preset.as_dict()
+            self.preset = preset
+            try:
+                self.engine.save_settings(self.settings)
+            except Exception:
+                self.engine.log_exception("storing the client preset failed")
+            self.changed.emit()
+        return preset
+
+    def switch_preset(self, name):
+        saved = self.presets()
+        if name in saved:
+            self.preset = Preset.from_dict(saved[name])
+            self.settings["client_preset"] = self.preset.as_dict()
+            try:
+                self.engine.save_settings(self.settings)
+            except Exception:
+                self.engine.log_exception("switching the client preset failed")
+            self.changed.emit()
+            return True
+        return False
+
+    # ---------- الطابور ----------
+    def add(self, paths):
+        exts = tuple(getattr(self.engine, "INPUT_EXTS", ()))
+        added = []
+        for path in paths or []:
+            path = os.path.abspath(path)
+            found = []
+            if os.path.isdir(path):
+                try:
+                    names = sorted(os.listdir(path))
+                except OSError:
+                    names = []
+                found = [os.path.join(path, name) for name in names
+                         if name.lower().endswith(exts) and os.path.isfile(os.path.join(path, name))]
+            elif os.path.isfile(path) and (not exts or path.lower().endswith(exts)):
+                found = [path]
+            for item in found:
+                if any(existing.path == item for existing in self.files):
+                    continue
+                entry = BatchFile(item)
+                self.files.append(entry)
+                added.append(entry)
+        if added:
+            self.changed.emit()
+        return added
+
+    def remove(self, index):
+        if 0 <= index < len(self.files):
+            del self.files[index]
+            self.changed.emit()
+
+    def clear(self):
+        self.files = []
+        self.index = 0
+        self.changed.emit()
+
+    def current(self):
+        if 0 <= self.index < len(self.files):
+            return self.files[self.index]
+        return None
+
+    def find(self, path):
+        for index, entry in enumerate(self.files):
+            if entry.path == path:
+                return index
+        return -1
+
+    def counts(self):
+        """أعداد الحالات — كل الأرقام اللي بتظهر في رأس الطابور بتتحسب هنا."""
+        out = {WAITING: 0, RUNNING: 0, REVIEW: 0, DONE: 0, FAILED: 0}
+        for entry in self.files:
+            out[entry.state] = out.get(entry.state, 0) + 1
+        return out
+
+    def total_duration(self):
+        return sum(entry.duration for entry in self.files if entry.duration)
+
+    def remaining(self):
+        """الوقت الفاضل: المتوقع للملفات اللي لسه، ونسبة اللي بيتنسخ دلوقتي."""
+        total = 0.0
+        for entry in self.files:
+            if entry.state == WAITING:
+                total += entry.expected or 0.0
+            elif entry.state == RUNNING:
+                left = max(0.0, 1.0 - (entry.progress / 100.0))
+                total += (entry.expected or 0.0) * left
+        return total
+
+    def low_total(self):
+        return sum(entry.low for entry in self.files)
+
+    def finished_count(self):
+        return sum(1 for entry in self.files if entry.state in (DONE, REVIEW))
+
+    def set_state(self, index, state, **fields):
+        entry = self.files[index] if 0 <= index < len(self.files) else None
+        if entry is None:
+            return
+        entry.state = state
+        for key, value in fields.items():
+            if hasattr(entry, key):
+                setattr(entry, key, value)
+        self.fileChanged.emit(index)
+        self.changed.emit()
+
+    def estimate(self, path, settings=None):
+        """الوقت المتوقع لملف: نفس منطق المحرك (ساعة تفريغ ≈ ساعة وربع فيديو)."""
+        try:
+            hours = float(self.engine.video_hours(path) or 0.0)
+        except Exception:
+            hours = 0.0
+        factor = 1.25
+        quality = str((settings or self.settings).get("quality", "small"))
+        if quality in ("medium", "large"):
+            factor = 2.0 if quality == "medium" else 3.0
+        if str((settings or self.settings).get("device", "cpu")) == "cuda":
+            factor *= 0.25
+        return hours * 3600.0 * factor

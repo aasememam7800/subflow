@@ -1,0 +1,500 @@
+# -*- coding: utf-8 -*-
+"""نافذة «قبل البدء»: بديل خطوة «التالي» في المعالج القديم.
+
+مش خطوة في ويزارد: جدول قصير بالملفات ومدتها ولغتها والوقت المتوقع لكل ملف،
+والإجمالي في العنوان، والوقت المتوقع للدفعة في الفوتر، ووضع الدفعة، وقالب
+العميل كله جوّه نفس النافذة. الضغط على «ابدأ النسخ» هو اللي بيقفلها.
+"""
+import os
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from . import bidi
+from .state import MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE
+from .strings import tr
+from .widgets import button, label
+
+MODES = (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE)
+
+
+class ModeRow(QtWidgets.QWidget):
+    """وضع الدفعة: تلات حالات، وشرح صغير بيقول ليه فرع الترجمة مقفول."""
+
+    changed = QtCore.Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.mode = MODE_TRANSCRIBE
+        self.blocked_reason = ""
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        self.title = label("", "Hint")
+        self.buttons = {}
+        layout.addWidget(self.title)
+        for key in MODES:
+            chip = QtWidgets.QPushButton()
+            chip.setObjectName("ModeChip")
+            chip.setCheckable(True)
+            chip.setCursor(QtCore.Qt.PointingHandCursor)
+            chip.clicked.connect(lambda _c=False, k=key: self.select(k))
+            layout.addWidget(chip)
+            self.buttons[key] = chip
+        self.hint = label("", "Hint")
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint, 1)
+        self.buttons[MODE_TRANSCRIBE].setChecked(True)
+
+    def select(self, mode):
+        if mode in self.buttons and not self.buttons[mode].isEnabled():
+            return
+        self.mode = mode
+        for key, chip in self.buttons.items():
+            chip.setChecked(key == mode)
+        self._refresh_hint()
+        self.changed.emit(mode)
+
+    def retranslate(self):
+        self.title.setText(tr("batch_mode"))
+        self.buttons[MODE_TRANSCRIBE].setText(tr("mode_transcribe"))
+        self.buttons[MODE_TRANSCRIBE_TRANSLATE].setText(tr("mode_transcribe_translate"))
+        self.buttons[MODE_TRANSLATE].setText(tr("mode_translate"))
+        self._refresh_hint()
+
+    def _refresh_hint(self):
+        """الشرح تحت الشيبس بيتغيّر مع الوضع: مقفول، نسخ فقط، ولا محركات مجانية."""
+        if self.blocked_reason:
+            self.hint.setText(self.blocked_reason)
+        elif self.mode == MODE_TRANSCRIBE:
+            self.hint.setText(tr("mode_note_copy_only"))
+        else:
+            self.hint.setText(tr("mode_note_free"))
+
+    def set_blocked(self, reason):
+        """فرع الترجمة مقفول (عربي ← عربي): الشيبس بتتقفل والسبب بيظهر."""
+        self.blocked_reason = reason
+        for key in (MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE):
+            self.buttons[key].setEnabled(not reason)
+        if reason and self.mode != MODE_TRANSCRIBE:
+            self.select(MODE_TRANSCRIBE)
+        self.retranslate()
+
+
+class PresetCard(QtWidgets.QFrame):
+    """قالب العميل في نفس النافذة: الاسم، زوج اللغات، المحرك، الإخراج، التسمية."""
+
+    changed = QtCore.Signal()
+
+    def __init__(self, batch, parent=None):
+        super().__init__(parent)
+        self.batch = batch
+        self.setObjectName("BurnCard")
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(12, 8, 12, 10)
+        root.setSpacing(6)
+
+        head = QtWidgets.QHBoxLayout()
+        self.title = label("", "DetailTitle")
+        self.badge = label("", "Hint")
+        head.addWidget(self.title)
+        head.addStretch(1)
+        head.addWidget(self.badge)
+        root.addLayout(head)
+
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(4)
+        self.name_label = label("", "BurnLabel")
+        self.pair_label = label("", "BurnLabel")
+        self.engine_label = label("", "BurnLabel")
+        self.out_label = label("", "BurnLabel")
+        self.naming_label = label("", "BurnLabel")
+        self.style_label = label("", "BurnLabel")
+
+        self.name = QtWidgets.QLineEdit()
+        self.name.setObjectName("Field")
+        self.src = QtWidgets.QComboBox()
+        self.src.setObjectName("Small")
+        self.dst = QtWidgets.QComboBox()
+        self.dst.setObjectName("Small")
+        self.engine = QtWidgets.QComboBox()
+        self.engine.setObjectName("Small")
+        self.out = QtWidgets.QLineEdit()
+        self.out.setObjectName("Field")
+        self.naming = QtWidgets.QLineEdit()
+        self.naming.setObjectName("Field")
+        self.style = QtWidgets.QComboBox()
+        self.style.setObjectName("Small")
+
+        for box in (self.name, self.out, self.naming):
+            box.editingFinished.connect(self._collect)
+
+        pair = QtWidgets.QHBoxLayout()
+        pair.setSpacing(6)
+        self.arrow = label("", "Hint")
+        pair.addWidget(self.src, 1)
+        pair.addWidget(self.arrow)
+        pair.addWidget(self.dst, 1)
+        pair_widget = QtWidgets.QWidget()
+        pair_widget.setLayout(pair)
+        pair.setContentsMargins(0, 0, 0, 0)
+
+        engine_row = QtWidgets.QHBoxLayout()
+        engine_row.setSpacing(6)
+        self.local_chip = QtWidgets.QPushButton()
+        self.local_chip.setObjectName("Toggle")
+        self.local_chip.setCheckable(True)
+        self.local_chip.setChecked(True)
+        self.cloud_chip = QtWidgets.QPushButton()
+        self.cloud_chip.setObjectName("Toggle")
+        self.cloud_chip.setCheckable(True)
+        self.local_chip.clicked.connect(lambda: self._pick_side("local"))
+        self.cloud_chip.clicked.connect(lambda: self._pick_side("cloud"))
+        engine_row.addWidget(self.engine, 1)
+        engine_row.addWidget(self.local_chip)
+        engine_row.addWidget(self.cloud_chip)
+        engine_widget = QtWidgets.QWidget()
+        engine_widget.setLayout(engine_row)
+        engine_row.setContentsMargins(0, 0, 0, 0)
+
+        grid.addWidget(self.name_label, 0, 0)
+        grid.addWidget(self.name, 0, 1)
+        grid.addWidget(self.pair_label, 0, 2)
+        grid.addWidget(pair_widget, 0, 3)
+        grid.addWidget(self.engine_label, 0, 4)
+        grid.addWidget(engine_widget, 0, 5)
+        grid.addWidget(self.out_label, 1, 0)
+        grid.addWidget(self.out, 1, 1)
+        grid.addWidget(self.naming_label, 1, 2)
+        grid.addWidget(self.naming, 1, 3)
+        grid.addWidget(self.style_label, 1, 4)
+        grid.addWidget(self.style, 1, 5)
+        for column in (1, 3, 5):
+            grid.setColumnStretch(column, 1)
+        root.addLayout(grid)
+
+        self.note = label("", "Hint")
+        self.note.setWordWrap(True)
+        root.addWidget(self.note)
+
+        self.retranslate()
+        self.refresh()
+
+    # ---------- نصوص ----------
+    def retranslate(self):
+        self.title.setText(tr("preset_card"))
+        self.badge.setText(tr("autosaved"))
+        self.name_label.setText(tr("preset_name_label"))
+        self.pair_label.setText(tr("language_pair"))
+        self.engine_label.setText(tr("engine_word"))
+        self.out_label.setText(tr("out_dir"))
+        self.naming_label.setText(tr("naming"))
+        self.style_label.setText(tr("style_word"))
+        self.arrow.setText("\u2190")
+        self.local_chip.setText(tr("engine_local"))
+        self.cloud_chip.setText(tr("engine_cloud"))
+        self.note.setText(tr("engine_note"))
+
+    # ---------- تعبئة ----------
+    def refresh(self):
+        preset = self.batch.preset
+        self.name.setText(preset.name)
+        _fill_languages(self.src, preset.src)
+        _fill_languages(self.dst, preset.dst)
+        _fill_engines(self.engine, self.batch, preset.engine_name)
+        self.out.setText(preset.out_dir)
+        self.naming.setText(preset.naming)
+        _fill_styles(self.style, self.batch, preset.style)
+        self._sync_side()
+
+    def _sync_side(self):
+        paid = False
+        try:
+            paid = bool(self.batch.engine.translate_engine_paid(self.engine.currentData() or ""))
+        except Exception:
+            paid = False
+        self.cloud_chip.setChecked(paid)
+        self.local_chip.setChecked(not paid)
+
+    def _pick_side(self, side):
+        want_paid = side == "cloud"
+        for index in range(self.engine.count()):
+            data = self.engine.itemData(index)
+            try:
+                paid = bool(self.batch.engine.translate_engine_paid(data))
+            except Exception:
+                paid = False
+            if paid == want_paid:
+                self.engine.setCurrentIndex(index)
+                break
+        self._sync_side()
+        self._collect()
+
+    # ---------- قراءة ----------
+    def _collect(self):
+        preset = self.batch.preset
+        preset.name = self.name.text().strip()
+        preset.src = self.src.currentData() or preset.src
+        preset.dst = self.dst.currentData() or preset.dst
+        preset.engine_name = self.engine.currentData() or preset.engine_name
+        preset.out_dir = self.out.text().strip()
+        preset.naming = self.naming.text().strip() or "{name}_{lang}"
+        preset.style = self.style.currentData() or preset.style
+        self.batch.save_preset()
+        self.changed.emit()
+
+    def apply_to_batch(self):
+        self._collect()
+        return self.batch.preset
+
+
+def _fill_languages(box, code):
+    box.blockSignals(True)
+    box.clear()
+    try:
+        from .strings import language_pairs
+        pairs = language_pairs()
+    except Exception:
+        pairs = [("Arabic", "ar"), ("English", "en")]
+    index = 0
+    for position, (name, value) in enumerate(pairs):
+        box.addItem(name, value)
+        if value == code:
+            index = position
+    box.setCurrentIndex(index)
+    box.blockSignals(False)
+
+
+def _fill_engines(box, batch, current):
+    box.blockSignals(True)
+    box.clear()
+    try:
+        engines = list(batch.engine.translate_engines(batch.settings) or [])
+    except Exception:
+        engines = []
+    if not engines:
+        try:
+            engines = [(str(batch.engine.default_engine()), str(batch.engine.default_engine()))]
+        except Exception:
+            engines = []
+    index = 0
+    for position, (name, value) in enumerate(engines):
+        try:
+            paid = bool(batch.engine.translate_engine_paid(value))
+        except Exception:
+            paid = False
+        clean = str(name).replace(" (offline)", "").replace(" (online)", "")
+        label_text = clean if not paid else "%s \u00b7 %s" % (clean, tr("optional_paid"))
+        box.addItem(label_text, value)
+        if value == current:
+            index = position
+    box.setCurrentIndex(index)
+    box.blockSignals(False)
+
+
+def _fill_styles(box, batch, current):
+    box.blockSignals(True)
+    box.clear()
+    saved = dict(batch.settings.get("presets") or {})
+    current_style = dict(batch.settings.get("style_now") or _settings_style(batch.settings))
+    box.addItem(tr("style_current"), current_style)
+    for name, style in sorted(saved.items()):
+        box.addItem(name, dict(style))
+    box.setCurrentIndex(0)
+    box.blockSignals(False)
+
+
+def _settings_style(settings):
+    return {"font_size": settings.get("font_size", 28),
+            "color": settings.get("font_color", "White"),
+            "position": settings.get("position", "Bottom"),
+            "outline": settings.get("outline", 3),
+            "family": settings.get("font_name", "")}
+
+
+class PreflightDialog(QtWidgets.QDialog):
+    """النافذة نفسها. بترجّع الوضع والقالب لما المستخدم يضغط «ابدأ النسخ»."""
+
+    startRequested = QtCore.Signal()
+
+    def __init__(self, batch, parent=None):
+        super().__init__(parent)
+        self.batch = batch
+        self.setObjectName("Preflight")
+        self.setModal(True)
+        self.setWindowFlags(QtCore.Qt.Dialog | QtCore.Qt.FramelessWindowHint)
+        self.setMinimumWidth(760)
+
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(16, 12, 16, 12)
+        root.setSpacing(10)
+
+        head = QtWidgets.QHBoxLayout()
+        self.title = label("", "PanelTitle")
+        self.total = label("", "PanelCount")
+        self.close_btn = button("\u00d7", "Mini")
+        self.close_btn.clicked.connect(self.reject)
+        head.addWidget(self.close_btn)
+        head.addWidget(self.title)
+        head.addWidget(self.total)
+        head.addStretch(1)
+        root.addLayout(head)
+
+        self.table = QtWidgets.QTableWidget(0, 4)
+        self.table.setObjectName("PreflightTable")
+        self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        # أعمدة ثابتة: ResizeToContents مش بيحسب ويدجت الخلية (قايمة اللغة)،
+        # فكانت بتطلع بره عمودها وتغطي الوقت المتوقع
+        for column, width in ((1, 96), (2, 118), (3, 122)):
+            self.table.horizontalHeader().setSectionResizeMode(column, QtWidgets.QHeaderView.Fixed)
+            self.table.setColumnWidth(column, width)
+        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.horizontalHeader().setFixedHeight(26)
+        self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.table.setFixedHeight(238)
+        root.addWidget(self.table)
+
+        self.modes = ModeRow()
+        self.modes.changed.connect(self._on_mode)
+        root.addWidget(self.modes)
+
+        self.preset_card = PresetCard(batch)
+        self.preset_card.changed.connect(self._refresh_totals)
+        root.addWidget(self.preset_card)
+
+        foot = QtWidgets.QHBoxLayout()
+        self.start_btn = button("", "PrimaryBlue")
+        self.cancel_btn = button("", "Mini")
+        self.start_btn.clicked.connect(self._start)
+        self.cancel_btn.clicked.connect(self.reject)
+        self.foot_note = label("", "Hint")
+        foot.addWidget(self.cancel_btn)
+        foot.addWidget(self.start_btn)
+        foot.addStretch(1)
+        foot.addWidget(self.foot_note)
+        root.addLayout(foot)
+
+        self.retranslate()
+        self.refresh()
+
+    # ---------- نصوص ----------
+    def retranslate(self):
+        self.title.setText(tr("preflight_title"))
+        self.start_btn.setText(tr("start_transcribe"))
+        self.cancel_btn.setText(tr("cancel"))
+        self.table.setHorizontalHeaderLabels([tr("file_word"), tr("duration_word"),
+                                              tr("language"), tr("expected_word")])
+        self.modes.retranslate()
+        self.preset_card.retranslate()
+        self.refresh()
+
+    # ---------- بيانات ----------
+    def refresh(self):
+        files = self.batch.files
+        self.table.setRowCount(len(files))
+        try:
+            languages = list(self.batch.engine.LANGUAGES)
+        except Exception:
+            languages = [("Automatic", "auto")]
+        for row, entry in enumerate(files):
+            item = QtWidgets.QTableWidgetItem(bidi.filename(entry.name))
+            item.setToolTip(entry.path)
+            self.table.setItem(row, 0, item)
+            # مدة مش معروفة (المحرك ما قدرش يقرا الملف) بتتقال بالكلام، مش صفر
+            duration = QtWidgets.QTableWidgetItem(
+                bidi.duration(entry.duration) if entry.duration > 0 else tr("unknown_word"))
+            duration.setTextAlignment(QtCore.Qt.AlignCenter)
+            self.table.setItem(row, 1, duration)
+            # القايمة بتتعاد استخدامها، مش بتتعمل من جديد كل تحديث: عمل قايمة
+            # جديدة كل مرة بيسيب القديمة معلّقة في الـ viewport عند (0,0) وبتترسم
+            # فوق عمود «الوقت المتوقع»
+            box = self.table.cellWidget(row, 2)
+            if not isinstance(box, QtWidgets.QComboBox):
+                box = QtWidgets.QComboBox()
+                box.setObjectName("Small")
+                box.setFixedHeight(24)
+                # عرض ثابت للقايمة: من غير سقف بتتمدّ بره عمودها وتغطي
+                # «الوقت المتوقع»، ومن غير حد أدنى العمود بيسحقها
+                box.setMinimumWidth(88)
+                box.setMaximumWidth(112)
+                box.setLayoutDirection(QtCore.Qt.RightToLeft)
+                box.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed,
+                                  QtWidgets.QSizePolicy.Policy.Fixed)
+                box.currentIndexChanged.connect(
+                    lambda _i, b=box: self._language_changed(b))
+                self.table.setCellWidget(row, 2, box)
+            if box.count() != len(languages):
+                box.blockSignals(True)
+                box.clear()
+                for name, code in languages:
+                    box.addItem(_language_label(name), code)
+                box.blockSignals(False)
+            box.blockSignals(True)
+            box.setCurrentIndex(max(0, box.findData(entry.language or "auto")))
+            box.blockSignals(False)
+            box.setProperty("entry_index", row)
+            expected = QtWidgets.QTableWidgetItem(
+                bidi.duration(entry.expected) if entry.expected > 0 else tr("unknown_word"))
+            expected.setTextAlignment(QtCore.Qt.AlignCenter)
+            self.table.setItem(row, 3, expected)
+        self._drop_orphan_combos()
+        self._refresh_totals()
+        self._sync_modes()
+
+    def _language_changed(self, box):
+        row = box.property("entry_index")
+        if row is None or not (0 <= int(row) < len(self.batch.files)):
+            return
+        self.batch.files[int(row)].language = box.currentData()
+        self._refresh_totals()
+
+    def _drop_orphan_combos(self):
+        """قوايم قديمة اتعلّقت في الـ viewport من غير خلية بتترسم فوق الجدول."""
+        live = {self.table.cellWidget(row, 2) for row in range(self.table.rowCount())}
+        for child in self.table.viewport().findChildren(QtWidgets.QComboBox):
+            if child not in live:
+                child.hide()
+                child.setParent(None)
+                child.deleteLater()
+
+    def _refresh_totals(self):
+        files = self.batch.files
+        total_seconds = sum(entry.duration for entry in files)
+        expected = sum(entry.expected for entry in files)
+        self.total.setText(tr("preflight_total") % (len(files), bidi.duration(total_seconds)))
+        # الفوتر بيقول الموديل اللي بيعمل الشغل (التفريغ)، مش محرك الترجمة
+        quality = str(self.batch.settings.get("quality", "small"))
+        model = "Whisper %s" % quality
+        if expected <= 0:
+            self.foot_note.setText(tr("batch_eta_unknown") % (model, tr("on_device")))
+            return
+        self.foot_note.setText(tr("batch_eta") % (bidi.duration(expected), model, tr("on_device")))
+
+    def _sync_modes(self):
+        preset = self.batch.preset
+        if preset.src and preset.src == preset.dst:
+            self.modes.set_blocked(tr("mode_blocked_same"))
+        else:
+            self.modes.set_blocked("")
+
+    def _on_mode(self, mode):
+        self.batch.mode = mode
+
+    def _start(self):
+        self.preset_card.apply_to_batch()
+        self.batch.mode = self.modes.mode
+        self.startRequested.emit()
+        self.accept()
+
+
+def _language_label(name):
+    """اسم اللغة من المحرك بالإنجليزي → نفس الاسم اللي في جدول الترجمة."""
+    try:
+        import i18n
+        return i18n.t_raw(name)
+    except Exception:
+        return name

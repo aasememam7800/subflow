@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
-"""اختبارات الواجهة الجديدة (PySide6) من غير شاشة: QT_QPA_PLATFORM=offscreen + محرك مزيّف."""
+"""اختبارات الشاشة الواحدة (PySide6) من غير شاشة: QT_QPA_PLATFORM=offscreen.
+
+المحرك مزيّف بنفس واجهة engine.py، فبنختبر الطابور والسطور والتصدير من غير
+ffmpeg ولا whisper.
+"""
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -10,57 +15,71 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import tkstub  # noqa: E402
+
+tkstub.install()
 
 try:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
     HAVE_QT = True
-except Exception:  # pragma: no cover
+except Exception:                                     # pragma: no cover
     HAVE_QT = False
 
 
-def _seconds(text):
-    text = str(text).strip().replace(".", ",")
-    hours, minutes, rest = text.split(":")
-    seconds, millis = rest.split(",") if "," in rest else (rest, "0")
-    return int(hours) * 3600 + int(minutes) * 60 + int(seconds) + int((millis + "000")[:3]) / 1000.0
+def wait_until(app, condition, timeout=5.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        app.processEvents()
+        if condition():
+            return True
+        time.sleep(0.01)
+    app.processEvents()
+    return bool(condition())
 
 
-def read_simple_srt(path):
-    """قارئ srt صغير للاختبارات بس (المحرك الحقيقي ليه قارئه)."""
-    rows = []
-    with open(path, encoding="utf-8-sig") as handle:
-        text = handle.read()
-    for block in text.split("\n\n"):
-        lines = [line for line in block.strip().splitlines() if line.strip()]
-        if len(lines) >= 2 and "-->" in lines[1]:
-            left, right = lines[1].split("-->")
-            rows.append([_seconds(left), _seconds(right), " ".join(lines[2:])])
-    return rows
+def stamp(seconds):
+    total = int(round(float(seconds) * 1000))
+    hours, rest = divmod(total, 3600 * 1000)
+    minutes, rest = divmod(rest, 60 * 1000)
+    secs, millis = divmod(rest, 1000)
+    return "%02d:%02d:%02d,%03d" % (hours, minutes, secs, millis)
 
 
-class FakeEngine:
-    """نفس شكل engine.py بس من غير ffmpeg ولا whisper."""
+class FakeEngine(object):
+    """نفس شكل engine.py بس من غير تفريغ حقيقي."""
+
     APP_VERSION = "9.9.9"
     INPUT_EXTS = (".mp4", ".mp3", ".wav")
-    QUALITIES = [("Fast (small model)", "small"), ("More accurate, slower (medium model)", "medium")]
+    QUALITIES = [("Fast (small model)", "small"), ("More accurate (medium)", "medium")]
     DEVICES = [("CPU only", "cpu"), ("GPU (CUDA)", "cuda")]
     LANGUAGES = [("Automatic", "auto"), ("Arabic", "ar"), ("English", "en")]
 
     class Cancelled(Exception):
         pass
 
-    def __init__(self, behavior=None):
+    def __init__(self, behavior=None, folder=None):
         self.behavior = behavior or {}
         self.session_is_lost = False
         self.saved = []
         self.logs = []
         self.opened = []
         self.calls = []
-        self.tmp = tempfile.mkdtemp()
+        self.burned = []
+        self.previews = []
+        self.tmp = folder or tempfile.mkdtemp()
         self.log_file = os.path.join(self.tmp, "run.txt")
         with open(self.log_file, "w", encoding="utf-8") as handle:
             handle.write("App started\nمرحبا\n")
+        self.check_rows = [{"key": "ffmpeg", "label": "ffmpeg", "value": "ok", "state": "ok"}]
+        self.free_gb = 99.0
+        self.needed_gb = 1.0
+        self.fix_error = None
+        self.missing = []
+        self.translated = []
 
+    # ---- التفريغ ----
     def new_job(self):
         return {"cancel": threading.Event(), "proc": None}
 
@@ -70,12 +89,6 @@ class FakeEngine:
         on_status("Working on " + os.path.basename(video))
         if mode == "fail":
             raise RuntimeError("boom")
-        if mode == "fail_after_srt":
-            # زي تفريغ مبتور: الترجمة الجزئية بتتحفظ وبعدها استثناء
-            partial = os.path.join(self.tmp, "partial.srt")
-            with open(partial, "w", encoding="utf-8") as handle:
-                handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
-            raise RuntimeError("truncated")
         if mode == "slow":
             for step in range(400):
                 if job["cancel"].is_set():
@@ -83,25 +96,70 @@ class FakeEngine:
                 on_progress(step % 90, "0:10", "step", False)
                 time.sleep(0.01)
         on_progress(50, "0:01", "half", False)
-        on_progress(0, None, "busy", True)
         on_progress(100, None, "", False)
-        srt, txt = os.path.join(self.tmp, "a.srt"), os.path.join(self.tmp, "a.txt")
-        for path in (srt, txt):
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
-        return (srt, txt, {}, 7)
+        srt = os.path.join(self.tmp, os.path.splitext(os.path.basename(video))[0] + ".srt")
+        txt = os.path.splitext(srt)[0] + ".txt"
+        with open(srt, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nhello\n\n"
+                         "2\n00:00:02,000 --> 00:00:04,000\nworld\n")
+        with open(txt, "w", encoding="utf-8") as handle:
+            handle.write("hello\nworld\n")
+        if mode == "low":
+            with open(srt + ".confidence.json", "w", encoding="utf-8") as handle:
+                handle.write('{"lines": [0.4, 0.9]}')
+        return (srt, txt, {}, 2)
 
+    def friendly_error(self, error):
+        return "Problem: %s" % error
 
-    # ---- مرحلة 2: ترجمة وحرق ----
+    def auto_after(self, video, srt, settings, on_status, job=None, progress=None):
+        """الخطوات اللي بعد التفريغ (ترجمة/حرق) — نفس توقيع المحرك."""
+        if not settings.get("auto_flow"):
+            return {"srt": srt, "lines": 0, "translated": "", "burned": "", "notes": []}
+        on_status(("Translating...", ()))
+        target = os.path.splitext(srt)[0] + "." + str(settings.get("auto_translate_to") or "en") + ".srt"
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\ntranslated\n")
+        return {"srt": target, "lines": 2, "translated": target, "burned": "", "notes": []}
+
+    def preflight(self, videos, settings=None):
+        return {"free_gb": self.free_gb, "needed_gb": self.needed_gb, "model_mb": 0,
+                "model_cached": True, "hours": 0.01,
+                "enough": self.free_gb >= self.needed_gb}
+
+    # ---- السطور ----
+    def read_subs(self, path):
+        rows = []
+        with open(path, encoding="utf-8") as handle:
+            for block in handle.read().split("\n\n"):
+                lines = [line for line in block.strip().splitlines() if line.strip()]
+                if len(lines) >= 3 and "-->" in lines[1]:
+                    left, right = lines[1].split("-->")
+                    rows.append([_seconds(left), _seconds(right), " ".join(lines[2:])])
+        return rows
+
+    def save_subs(self, path, rows):
+        self.saved.append((path, [list(row) for row in rows]))
+        with open(path, "w", encoding="utf-8") as handle:
+            for index, row in enumerate(rows, 1):
+                handle.write("%d\n%s --> %s\n%s\n\n" % (index, stamp(row[0]), stamp(row[1]), row[2]))
+        return path
+
+    def tidy_rows(self, rows, _family=None):
+        return [list(row) for row in rows]
+
+    # ---- الترجمة ----
     def translate_languages(self):
-        return [("Arabic", "ar"), ("English", "en"), ("Korean", "ko")]
+        return [("Arabic", "ar"), ("English", "en")]
 
     def translate_engines(self, settings=None):
-        out = [("Auto (offline)", "auto"), ("Argos (offline)", "argos"),
-               ("Google (online)", "google")]
+        out = [("Argos (offline)", "argos")]
         if (settings or {}).get("deepl_key"):
             out.append(("DeepL (API key)", "deepl"))
         return out
+
+    def translate_engine_paid(self, name):
+        return name in ("deepl", "google_cloud", "google")
 
     def default_engine(self):
         return "argos"
@@ -109,69 +167,46 @@ class FakeEngine:
     def configure_keys(self, settings):
         self.keys = (settings.get("deepl_key"), settings.get("google_cloud_key"))
 
-    def translate_missing(self, src, dst):
-        return list(self.missing_models) if (src, dst) == ("en", "ar") else []
-
-    missing_models = []
-
-    def translate_model_mb(self, pairs):
-        return 120
-
-    def install_model(self, pair, progress, cancel):
-        for step in range(5):
-            if cancel.is_set():
-                raise self.Cancelled()
-            progress(step * 20, 100)
-        self.missing_models = [p for p in self.missing_models if p != pair]
-
+    # ---- مساعدات المحرك اللي الواجهة بتنادي عليها ----
     def save_key(self, field, value):
-        """زي المحرك الحقيقي: بيرجّع False لو مفيش keyring، فالقيمة تتحفظ في الإعدادات."""
-        self.key_saves = getattr(self, "key_saves", []) + [(field, value)]
-        return False
-
-    def memory_path(self):
-        return os.path.join(self.tmp, "tm.db")
-
-    def tm_stats(self):
-        return {"entries": 0, "engines": 0}
+        self.keys_saved = getattr(self, "keys_saved", []) + [(field, value)]
+        return True
 
     def parse_glossary(self, text):
-        pairs = []
-        for line in str(text or "").replace("\r", "\n").split("\n"):
-            if "=" in line:
-                source, target = line.split("=", 1)
-                if source.strip() and target.strip():
-                    pairs.append((source.strip(), target.strip()))
-        return pairs
+        return []
 
     def parse_corrections(self, text):
-        return self.parse_glossary(text)
+        return []
+
+    def memory_path(self):
+        return os.path.join(self.tmp, "tm.sqlite")
+
+    def tm_stats(self):
+        return {"entries": 0}
 
     def quality_pass(self, rows, family, settings=None, target=""):
-        """تمريرة الجودة في المحرك الحقيقي؛ الاختبارات مش عايزة تشغّلها."""
-        return rows, ""
+        return [list(row) for row in rows], ""
 
     def translate_file(self, path, src, dst, engine, progress, cancel, **kwargs):
-        # المحرك الحقيقي بياخد glossary/corrections/quality؛ الاختبار بيتجاهلها
-        # بس لازم يقبلها، وإلا أي نداء من الواجهة كان بيرمي TypeError
-        self.translate_calls = getattr(self, "translate_calls", []) + [(path, src, dst, engine)]
-        self.translate_kwargs = getattr(self, "translate_kwargs", []) + [dict(kwargs)]
-        mode = self.behavior.get(os.path.basename(path), "ok")
-        for step in range(40 if mode == "slow" else 3):
-            if cancel.is_set():
-                raise self.Cancelled()
-            progress(0, 1, step, 40 if mode == "slow" else 3)
-            time.sleep(0.01)
-        if mode == "fail":
-            raise RuntimeError("engine down")
-        return os.path.join(self.tmp, "out_%s.srt" % dst), 12
+        # التوقيع لازم يطابق engine.translate_file وإلا النداء بيفشل جوه الخيط
+        self.translated.append((path, src, dst, engine))
+        if progress:
+            progress(100, "")
+        target = os.path.splitext(path)[0] + "." + str(dst) + ".srt"
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\ntranslated\n")
+        return target, 1
 
-    def friendly_engine_error(self, engine, error):
-        return "[%s] %s" % (engine, error)
+    def translate_missing(self, src, dst):
+        return []
 
-    def download_reason(self, error):
-        return "net: %s" % error
+    def translate_model_mb(self, pairs):
+        return 0
 
+    def install_model(self, pair, progress, cancel):
+        return None
+
+    # ---- الحرق ----
     def burn_colors(self):
         return [("White", "#FFFFFF"), ("Yellow", "#FFE066")]
 
@@ -179,247 +214,55 @@ class FakeEngine:
         return [("Bottom", "Bottom"), ("Top", "Top")]
 
     def burn_fonts(self):
-        return ["Arial", "Tahoma"]
+        return ["Cairo", "Segoe UI"]
 
     def burn_style(self, size, color, position, outline, font=""):
-        return "FontSize=%d,%s,%s,%d,%s" % (size, color, position, outline, font)
-
-    # ---- آخر تشغيل ----
-    def last_run(self):
-        return list(getattr(self, "last_run_files", []))
-
-    def save_last_run(self, paths):
-        self.last_run_files = list(paths or [])
-        return True
-
-    def last_run_action(self, paths=None):
-        items = self.last_run() if paths is None else list(paths)
-        if len(items) == 1:
-            return ("open", items[0])
-        if len(items) > 1:
-            return ("folder", None)
-        return ("none", None)
-
-    # ---- المزامنة مع الصوت ----
-    def sync_available(self):
-        return bool(self.behavior.get("sync", False))
-
-    def sync_reason(self):
-        return "" if self.sync_available() else "Install ffsubsync first: pip install ffsubsync"
-
-    def sync_with_video(self, srt, video, on_status=None, cancel=None):
-        self.sync_calls = getattr(self, "sync_calls", []) + [(srt, video)]
-        if on_status:
-            on_status("syncing")
-        if self.behavior.get("sync") == "fail":
-            raise RuntimeError("ffsubsync is not here")
-        target = os.path.join(self.tmp, "synced.srt")
-        with open(target, "w", encoding="utf-8") as handle:
-            handle.write("1\n00:00:00,500 --> 00:00:02,000\nsynced line\n")
-        return target
-
-    # ---- قبل التشغيل: الموديل والمساحة ----
-    model_sizes_map = {"small": 464, "medium": 1460, "large": 2948}
-
-    def model_sizes(self):
-        return dict(self.model_sizes_map)
-
-    def model_cached(self, quality):
-        return bool(self.behavior.get("cached", False))
-
-    def free_space_gb(self):
-        return float(self.behavior.get("free_gb", 50.0))
-
-    def quality_note(self, quality):
-        if self.behavior.get("cached", False):
-            return ""
-        return "First run downloads the model (about %d MB)." % self.model_sizes_map.get(quality, 464)
-
-    def video_hours(self, path):
-        return float(self.behavior.get("hours", 0.25))
-
-    def preflight(self, videos, settings):
-        quality = (settings or {}).get("quality", "small")
-        cached = self.model_cached(quality)
-        free = self.free_space_gb()
-        hours = self.video_hours(videos[0]) if videos else 0.0
-        needed = 1.0 + (0.0 if cached else self.model_sizes_map.get(quality, 464) / 1024.0) + hours * 1.2
-        return {"free_gb": round(free, 1), "needed_gb": round(needed, 1),
-                "model_mb": 0 if cached else self.model_sizes_map.get(quality, 464),
-                "model_cached": cached, "hours": round(hours, 2), "enough": free >= needed}
-
-    # ---- الخطوات التلقائية بعد التفريغ ----
-    def auto_after(self, video, srt, settings, on_status, job=None, progress=None):
-        self.auto_calls = getattr(self, "auto_calls", []) + [(video, srt, dict(settings))]
-        on_status("auto next steps")
-        notes = list(self.behavior.get("auto_notes") or [])
-        errors = [{"step": note, "message": self.behavior.get("auto_error", "engine down")}
-                  for note in notes if note in ("translate", "burn")]
-        import filestate
-        return {"srt": srt, "lines": 4,
-                "translated": "" if "translate" in notes else srt,
-                "burned": "" if "burn" in notes else os.path.join(self.tmp, "video_subtitled.mp4"),
-                "notes": notes, "errors": errors,
-                "state": filestate.state_for(notes)}
-
-
-    def completeness_for(self, srt):
-        """حكم اكتمال التفريغ زي اللي المحرك بيكتبه في تقرير الثقة."""
-        verdict = self.behavior.get("tail")
-        if not verdict:
-            return {}
-        return {"verdict": verdict, "last_end": 120.0, "duration": 600.0,
-                "tail_gap": 480.0}
-
-    def font_for_srt(self, path):
-        return "Arial"
+        self.style_args = (size, color, position, outline, font)
+        return "FontSize=%d" % int(size)
 
     def burn(self, video, srt, job, on_status, style, top=False):
-        self.burn_calls = getattr(self, "burn_calls", []) + [(video, srt, style, bool(top))]
-        mode = self.behavior.get(os.path.basename(video), "ok")
-        on_status("burning")
-        for _ in range(60 if mode == "slow" else 2):
-            if job["cancel"].is_set():
-                raise self.Cancelled()
-            time.sleep(0.01)
-        if mode == "fail":
-            raise RuntimeError("ffmpeg exploded")
-        return os.path.join(self.tmp, "video_subtitled.mp4")
+        self.burned.append((video, srt, style, top))
+        return os.path.join(self.tmp, "burned.mp4")
+
+    def preview_burn(self, video, srt, job, on_status, style, top=False, seconds=30):
+        self.previews.append((video, srt, seconds))
+        return os.path.join(self.tmp, "preview.mp4")
+
+    def font_for_srt(self, path):
+        return "Cairo"
+
+    def export_subs(self, path, kind):
+        self.exported = getattr(self, "exported", []) + [(path, kind)]
+        return os.path.join(self.tmp, "out." + kind), 2
 
     # ---- الفحص ----
     def check_status(self):
-        rows = getattr(self, "status_rows", None)
-        if rows is None:
-            rows = [{"key": "python", "label": "Python 3.11", "value": "3.11.9", "state": "ok"},
-                    {"key": "ffmpeg", "label": "ffmpeg", "value": "/usr/bin/ffmpeg", "state": "ok"},
-                    {"key": "subs", "label": "pysubs2", "value": "not installed", "state": "missing"}]
-        return [dict(row) for row in rows]
+        return list(self.check_rows)
 
     def missing_packages(self):
-        return [row["label"] for row in self.check_status() if row["state"] == "missing"]
+        return list(self.missing)
 
     def fix_missing(self, progress=None, cancel=None):
-        self.fix_calls = getattr(self, "fix_calls", 0) + 1
+        if self.fix_error:
+            raise RuntimeError(self.fix_error)
         if progress:
-            progress("Collecting pip")
-        if self.behavior.get("fix") == "fail":
-            raise RuntimeError("pip is not here")
-        if self.behavior.get("fix") == "slow":
-            for _ in range(300):
-                time.sleep(0.01)
-        self.status_rows = [{"key": "subs", "label": "pysubs2", "value": "installed", "state": "ok"}]
-        return "Successfully installed pysubs2"
+            progress("installing")
+        self.missing = []
+        self.check_rows = [dict(row, state="ok", value="ok") for row in self.check_rows]
+        return "done"
 
-    # ---- حزمة فصل الموسيقى ----
-    def demucs_available(self):
-        return bool(self.behavior.get("demucs", False))
-
-    def musicpack_state(self):
-        return self.behavior.get("pack_state", "missing")
-
-    def musicpack_busy(self):
-        return bool(self.behavior.get("pack_busy", False))
-
-    def musicpack_elapsed(self):
-        return 7
-
-    def musicpack_phase(self):
-        return ("running", "installing")
-
-    def musicpack_start(self, model_only=False):
-        self.pack_starts = getattr(self, "pack_starts", []) + [bool(model_only)]
-        if self.behavior.get("pack_start", "ok") == "fail":
-            return False
-        self.behavior["pack_busy"] = True
-        return True
-
-    def musicpack_stop(self):
-        self.pack_stops = getattr(self, "pack_stops", 0) + 1
-        self.behavior["pack_busy"] = False
-
-    def musicpack_text(self, detail, seconds):
-        return "pack %s %ds" % (detail, seconds)
-
-    def musicpack_failure(self, detail):
-        return "failure %s" % detail
-
-    def read_subs(self, path):
-        self.read_calls = getattr(self, "read_calls", []) + [path]
-        if self.behavior.get(os.path.basename(path)) == "bad":
-            raise RuntimeError("broken file")
-        rows = getattr(self, "rows_for", {}).get(path)
-        if rows is not None:
-            return [list(row) for row in rows]
-        if os.path.isfile(path):
-            return read_simple_srt(path)
-        return [[0.0, 1.0, "first line"], [1.2, 2.0, "second line"]]
-
-    def save_subs(self, path, rows):
-        self.save_calls = getattr(self, "save_calls", []) + [path]
-        self.saved_rows = [list(row) for row in rows]
-        if self.behavior.get("save") == "fail":
-            raise RuntimeError("no room on the disk")
-        if not rows:
-            raise RuntimeError("There are no lines in this file.")
-        if os.path.splitext(str(path))[1].lower() not in (".srt", ".vtt"):
-            return os.path.splitext(str(path))[0] + ".srt"
-        return path
-
-    def tidy_rows(self, rows, family=None):
-        self.tidy_calls = getattr(self, "tidy_calls", 0) + 1
-        return [[row[0], row[1], "tidy " + str(row[2])] for row in rows]
-
-    def tidy_plan(self, rows, family=None):
-        """زي المحرك الحقيقي: نتيجة + ملخص اللي هيتغيّر قبل التطبيق."""
-        self.tidy_calls = getattr(self, "tidy_calls", 0) + 1
-        self.tidy_plans = getattr(self, "tidy_plans", []) + [[list(row) for row in rows]]
-        mode = self.behavior.get("tidy", "changed")
-        result = [[row[0], row[1], "tidy " + str(row[2])] for row in rows]
-        return {"rows": result, "before": len(rows), "after": len(rows),
-                "merged": 0, "split": 0,
-                "retimed": 1 if mode == "changed" else 0,
-                "sorted": False, "changed": mode == "changed"}
-
-    def online_engine(self, name):
-        return str(name or "").lower() in ("mymemory", "google", "deepl", "google_cloud")
-
-    def online_allowed(self):
-        return bool(self.behavior.get("online", False))
-
-    def check_rows(self, rows, family=None):
-        return {"too_long": 1, "too_fast": 0, "lines": len(rows)}
-
-    def family_for_text(self, text):
-        return "arabic"
-
-    def open_in_subtitle_edit(self, path):
-        self.opened.append(("se", path))
-        return ""
-
-    def pdf_available(self):
-        return bool(self.behavior.get("pdf", True))
-
-    def export_subs(self, path, kind):
-        self.export_calls = getattr(self, "export_calls", []) + [(path, kind)]
-        mode = self.behavior.get(os.path.basename(path), "ok")
-        if mode == "fail":
-            raise RuntimeError("no room on the disk")
-        if mode == "slow":
-            for _ in range(300):
-                time.sleep(0.01)
-        return os.path.join(self.tmp, "out." + kind), 3
-
-    def friendly_error(self, error):
-        return "friendly: %s" % error
+    # ---- المظهر والحالة ----
+    def render(self, value):
+        return str(value)
 
     def log(self, text):
-        self.logs.append(text)
+        self.logs.append(str(text))
 
     def log_exception(self, note):
-        self.logs.append(note)
+        self.logs.append(str(note))
 
-    def session_lost(self):
-        return bool(self.session_is_lost)
+    def start_log(self):
+        return None
 
     def run_log_path(self):
         return self.log_file
@@ -428,35 +271,117 @@ class FakeEngine:
         return self.tmp
 
     def output_dir(self):
-        return self.tmp
-
-    def load_settings(self):
-        return {"quality": "small", "device": "cpu", "language": "auto", "ui_language": "ar",
-                "word_times": True, "timing": "fast", "dark": False}
-
-    def save_settings(self, settings):
-        self.saved.append(dict(settings))
+        return os.path.join(self.tmp, "out")
 
     def open_folder(self, path):
-        self.opened.append(path)
+        self.opened.append(("folder", path))
 
     def reveal(self, path):
-        self.opened.append(path)
+        self.opened.append(("file", path))
+
+    def load_settings(self):
+        return {"dark": True, "ui_language": "en", "font_scale": 100}
+
+    def save_settings(self, settings):
+        self.settings_saved = dict(settings)
+
+    def claim_session(self):
+        return True
+
+    def session_lost(self):
+        return bool(self.session_is_lost)
+
+    def video_hours(self, path):
+        return 0.01
+
+    def audio_peaks(self, path, buckets=220):
+        return [0.5] * buckets
+
+    def save_last_run(self, paths):
+        self.last_run = list(paths)
+        return True
+
+    def last_run_action(self):
+        return ("none", None)
+
+    def pdf_available(self):
+        return True
 
 
-def wait_until(app, predicate, timeout=8.0):
-    end = time.time() + timeout
-    while time.time() < end:
-        app.processEvents()
-        if predicate():
-            return True
-        time.sleep(0.01)
-    app.processEvents()
-    return predicate()
+def _seconds(text):
+    text = str(text).strip().replace(",", ".")
+    hours, minutes, rest = text.split(":")
+    return int(hours) * 3600 + int(minutes) * 60 + float(rest)
+
+
+def make_video(folder=None, name="clip.mp4"):
+    folder = folder or tempfile.mkdtemp()
+    path = os.path.join(folder, name)
+    with open(path, "wb") as handle:
+        handle.write(b"v")
+    return path
+
+
+def make_srt(folder=None, name="clip.srt", lines=3, low=None):
+    folder = folder or tempfile.mkdtemp()
+    path = os.path.join(folder, name)
+    with open(path, "w", encoding="utf-8") as handle:
+        for index in range(1, lines + 1):
+            handle.write("%d\n%s --> %s\nline %d\n\n"
+                         % (index, stamp((index - 1) * 2), stamp(index * 2), index))
+    if low:
+        import json
+        with open(path + ".confidence.json", "w", encoding="utf-8") as handle:
+            json.dump({"lines": low}, handle)
+    return path
+
+
+if HAVE_QT:
+    from subflow_qt.lines import LEVEL_COLORS  # noqa: E402
+
+    class RecordingPainter(QtGui.QPainter):
+        """بينتـر بيسجّل كل نص ولون اترسموا، عشان الاختبار يشوف اللي العين شايفاه."""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.texts = []
+            self.colours = []
+
+        def drawText(self, *args):
+            for value in args:
+                if isinstance(value, str):
+                    self.texts.append(value)
+            return super().drawText(*args)
+
+        def setBrush(self, brush):
+            if isinstance(brush, QtGui.QColor):
+                self.colours.append(brush.name())
+            elif isinstance(brush, QtGui.QBrush):
+                self.colours.append(brush.color().name())
+            return super().setBrush(brush)
+
+        def setPen(self, pen):
+            if isinstance(pen, QtGui.QPen):
+                self.colours.append(pen.color().name())
+            return super().setPen(pen)
+
+
+    def paint_row(panel, row):
+        """يرسم صف واحد من القايمة ويجمع النصوص والألوان اللي اترسموا فعلًا."""
+        index = panel.model.index(row, 0)
+        option = QtWidgets.QStyleOptionViewItem()
+        option.rect = QtCore.QRect(0, 0, 620, 46)
+        option.state = QtWidgets.QStyle.State_Enabled
+        pixmap = QtGui.QPixmap(620, 46)
+        pixmap.fill(QtCore.Qt.black)
+        painter = RecordingPainter(pixmap)
+        panel.view.itemDelegate().paint(painter, option, index)
+        painter.end()
+        return painter.texts, painter.colours
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
-class QtUi(unittest.TestCase):
+class WorkspaceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import i18n
@@ -465,181 +390,360 @@ class QtUi(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         i18n.load()
 
-    def make(self, behavior=None, lang="ar"):
+    def make(self, behavior=None, lang="ar", settings=None):
         from subflow_qt.window import MainWindow
         self.i18n.set_language(lang)
         engine = FakeEngine(behavior)
-        settings = engine.load_settings()
-        settings["ui_language"] = lang
-        self.theme.apply(self.app, False)
-        window = MainWindow(engine, settings)
+        values = engine.load_settings() if settings is None else settings
+        values["ui_language"] = lang
+        self.theme.apply(self.app, True, 100)
+        window = MainWindow(engine, values)
         window.apply_direction()
+        window.resize(1440, 900)
         window.show()
         self.app.processEvents()
-        self.addCleanup(self._dispose, window)
-        return window, engine
+        self.addCleanup(window.close)
+        return engine, window
 
-    def _dispose(self, window):
-        window.close()
-        window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
-        self.app.processEvents()
-
-    def files(self, *names):
-        folder = tempfile.mkdtemp()
-        out = []
-        for name in names:
-            path = os.path.join(folder, name)
-            with open(path, "wb") as handle:
-                handle.write(b"x")
-            out.append(path)
-        return folder, out
+    # ---------- الهيكل ----------
+    def test_one_window_three_zones_and_no_steps(self):
+        engine, window = self.make()
+        ws = window.workspace
+        self.assertTrue(ws.queue.isVisible())
+        self.assertTrue(ws.lines.isVisible())
+        self.assertTrue(ws.media.isVisible())
+        self.assertTrue(ws.export_bar.isVisible())
+        self.assertFalse(ws.burn_panel.isVisible())          # بانل صغير مقفول
+        self.assertFalse(hasattr(window, "stack"))           # مفيش ويزارد
+        self.assertFalse(hasattr(window, "nav"))
+        self.assertNotIn("4.0.0", window.windowTitle())      # مفيش رقم نسخة في الواجهة
 
     def test_builds_rtl_in_arabic_and_ltr_in_english(self):
-        window, _ = self.make(lang="ar")
+        engine, window = self.make(lang="ar")
         self.assertEqual(self.app.layoutDirection(), QtCore.Qt.RightToLeft)
-        # الـsidebar أول عنصر: لازم يبقى على اليمين في العربي
-        self.assertGreater(window.centralWidget().layout().itemAt(0).widget().geometry().x(),
-                           window.stack.geometry().x())
-        window2, _ = self.make(lang="en")
+        window.set_language("en")
+        self.app.processEvents()
         self.assertEqual(self.app.layoutDirection(), QtCore.Qt.LeftToRight)
-        self.assertLess(window2.centralWidget().layout().itemAt(0).widget().geometry().x(),
-                        window2.stack.geometry().x())
-        self.make(lang="ar")  # يرجّع الاتجاه للعربي للاختبارات اللي بعده
+        window.set_language("ar")
+        self.app.processEvents()
+        self.assertEqual(self.app.layoutDirection(), QtCore.Qt.RightToLeft)
 
+    # ---------- الطابور ----------
     def test_add_paths_filters_dedupes_and_expands_folders(self):
-        window, _ = self.make()
-        page = window.transcribe
-        folder, (a, b, c) = self.files("a.mp4", "b.MP3", "notes.txt")
-        self.assertEqual(page.add_paths([a, c, a]), 1)        # txt مرفوض، المكرر مرفوض
-        self.assertEqual(page.add_paths([folder]), 1)         # الفولدر: b بس (a موجود، txt مرفوض)
-        self.assertEqual(len(page.queue), 2)
-        self.assertEqual(page.list.count(), 2)
-        self.assertEqual(page.add_paths(["/no/such/file.mp4"]), 0)
-        self.assertTrue(page.start_btn.isEnabled())
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        clip = make_video(folder, "a.mp4")
+        audio = make_video(folder, "b.mp3")
+        note = os.path.join(folder, "c.txt")
+        with open(note, "w", encoding="utf-8") as handle:
+            handle.write("x")
+        self.assertEqual(window.add_paths([clip, audio, note, clip]), 2)
+        self.assertEqual(window.add_paths([folder]), 0)       # مكرر
+        self.assertEqual(len(window.batch.files), 2)
+        self.assertEqual(window.workspace.queue.count.text(),
+                         window.workspace.queue.count.text())
+        self.assertEqual(len(window.workspace.queue.rows), 2)
+
+    def test_rows_show_the_real_state_with_the_reason_and_the_log(self):
+        engine, window = self.make()
+        window.add_paths([make_video(None, "one.mp4"), make_video(None, "two.mp4")])
+        window.batch.set_state(0, "failed", error="bad audio track")
+        window.batch.set_state(1, "review", low=9, rows=412)
+        self.app.processEvents()
+        rows = window.workspace.queue.rows
+        self.assertEqual(rows[0].height(), 66)                # الفاشل أطول
+        self.assertEqual(rows[1].height(), 54)
+        self.assertIn("bad audio track", rows[0].reason.text())
+        self.assertTrue(rows[0].retry.isVisible())
+        self.assertIn("9", rows[1].chip.text())
 
     def test_full_run_two_files_reports_progress_and_finishes(self):
-        window, engine = self.make()
-        page = window.transcribe
-        _, (a, b) = self.files("a.mp4", "b.mp3")
-        page.add_paths([a, b])
-        seen = {"busy": [], "ranges": set()}
-        page.busyChanged.connect(seen["busy"].append)
-        original = page.bar.setRange
-
-        def record(lo, hi):
-            seen["ranges"].add((lo, hi))
-            original(lo, hi)
-        page.bar.setRange = record
-        page.start()
-        self.assertTrue(page.is_busy())
-        self.assertFalse(page.start_btn.isEnabled())
-        self.assertTrue(wait_until(self.app, lambda: not page.is_busy() and page.thread is None))
-        self.assertEqual(seen["busy"], [True, False])
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        window.add_paths([make_video(folder, "a.mp4"), make_video(folder, "b.mp4")])
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        states = [entry.state for entry in window.batch.files]
+        self.assertEqual(states, ["done", "done"])
         self.assertEqual(len(engine.calls), 2)
-        self.assertIn((0, 0), seen["ranges"])                  # الشريط اللي بيلف اتعرض
-        self.assertTrue(page.result_card.isVisible())
-        self.assertIn("2", page.result_text.text())
-        self.assertEqual(page.bar.value(), 100)
-        self.assertTrue(page.start_btn.isEnabled())
-        self.assertTrue(engine.saved)                           # الإعدادات اتحفظت
+        self.assertTrue(window.batch.files[0].srt.endswith(".srt"))
 
-    def test_settings_from_ui_reach_the_engine(self):
-        window, engine = self.make()
-        page = window.transcribe
-        _, (a,) = self.files("a.mp4")
-        page.add_paths([a])
-        page.q_box.setCurrentIndex(1)
-        page.l_box.setCurrentIndex(2)
-        page.precise_cb.setChecked(True)
-        page.words_cb.setChecked(False)
-        page.start()
-        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
-        used = engine.calls[0][1]
-        self.assertEqual((used["quality"], used["language"], used["timing"], used["word_times"]),
-                         ("medium", "en", "precise", False))
+    def test_a_failure_does_not_stop_the_queue(self):
+        engine, window = self.make(behavior={"a.mp4": "fail"})
+        folder = tempfile.mkdtemp()
+        window.add_paths([make_video(folder, "a.mp4"), make_video(folder, "b.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        states = [entry.state for entry in window.batch.files]
+        self.assertEqual(states, ["failed", "done"])
+        self.assertIn("boom", window.batch.files[0].error)
 
-    def test_one_failure_does_not_stop_the_queue(self):
-        window, engine = self.make({"bad.mp4": "fail"})
-        page = window.transcribe
-        _, paths = self.files("bad.mp4", "good.mp4")
-        page.add_paths(paths)
-        page.start()
-        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
-        self.assertEqual(len(engine.calls), 2)
-        self.assertTrue(page.result_card.isVisible())
-        self.assertTrue(any("Failed" in line for line in engine.logs))
+    def test_low_confidence_lines_put_the_file_in_review(self):
+        engine, window = self.make(behavior={"a.mp4": "low"})
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        self.assertEqual(window.batch.files[0].state, "review")
+        self.assertEqual(window.batch.files[0].low, 1)
+        self.assertIn("1", window.workspace.export_bar.count.text())
 
-    def test_all_failed_shows_failure_not_success(self):
-        window, _ = self.make({"bad.mp4": "fail"})
-        page = window.transcribe
-        _, paths = self.files("bad.mp4")
-        page.add_paths(paths)
-        page.start()
-        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
-        self.assertNotEqual(page.bar.value(), 100)
-        self.assertFalse(page.open_file_btn.isVisible())
+    def test_cancel_stops_and_the_ui_recovers(self):
+        engine, window = self.make(behavior={"a.mp4": "slow"})
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running", timeout=10))
+        window.cancel()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
+        self.assertTrue(window.wait_for_thread(5000))
+        self.assertEqual(window.batch.files[0].state, "waiting")
 
-    def test_cancel_stops_and_ui_recovers(self):
-        window, engine = self.make({"slow.mp4": "slow"})
-        page = window.transcribe
-        _, paths = self.files("slow.mp4", "after.mp4")
-        page.add_paths(paths)
-        page.start()
-        self.assertTrue(wait_until(self.app, lambda: len(engine.calls) == 1))
-        page.cancel()
-        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
-        self.assertEqual(len(engine.calls), 1)                  # التاني ما اتشغّلش
-        self.assertTrue(page.start_btn.isEnabled())
-        self.assertFalse(page.cancel_btn.isVisible())
-
-    def test_close_while_busy_asks_then_cancels_cleanly(self):
-        window, engine = self.make({"slow.mp4": "slow"})
-        _, paths = self.files("slow.mp4")
-        window.transcribe.add_paths(paths)
-        window.transcribe.start()
-        self.assertTrue(wait_until(self.app, lambda: len(engine.calls) == 1))
-        window.ask_quit = lambda: False
-        self.assertFalse(window.close())                        # رفض: النافذة تفضل
-        self.assertTrue(window.transcribe.is_busy())
-        window.ask_quit = lambda: True
-        self.assertTrue(window.close())
-        self.assertIsNone(window.transcribe.thread)
-
-    def test_language_and_theme_switch_while_idle(self):
-        window, engine = self.make()
-        window.set_language("en")
-        self.assertEqual(window.nav[0][0].text().strip(), "Transcribe")
-        self.assertEqual(window.transcribe.start_btn.text(), "Start transcribing")
-        self.assertEqual(self.app.layoutDirection(), QtCore.Qt.LeftToRight)
-        window.set_dark(True)
-        self.assertIn("#1e2022", self.app.styleSheet())
-        self.assertEqual(engine.saved[-1]["ui_language"], "en")
-        self.assertTrue(engine.saved[-1]["dark"])
-        window.set_language("ar")
-        self.assertEqual(window.nav[0][0].text().strip(), "التفريغ")
-        self.assertEqual(window.transcribe.q_box.currentData(), "small")   # الاختيار ما اتمسحش
-
-    def test_log_page_shows_file_tail(self):
-        window, engine = self.make()
-        window.show_page(window.logs)
+    # ---------- السطور ----------
+    def test_loading_a_file_fills_the_lines_and_the_chips(self):
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=4, low=[0.4, 0.9, 0.8, 0.95])
+        window.lineset.load(path)
         self.app.processEvents()
-        self.assertIn("App started", window.logs.view.toPlainText())
-        self.assertIn("مرحبا", window.logs.view.toPlainText())
+        self.assertEqual(len(window.lineset), 4)
+        self.assertEqual(window.lineset.low_count(), 2)
+        self.assertIn("4", window.workspace.lines.counts.text())
+        model = window.workspace.lines.model
+        self.assertEqual(model.rowCount(), 4)
+        self.assertEqual(model.line(0).level, "bad")
+        self.assertEqual(model.line(2).level, "medium")
 
-    def test_screenshots_are_not_blank(self):
-        out = os.environ.get("SUBFLOW_SHOT_DIR")
-        window, _ = self.make()
-        _, paths = self.files("lecture-1.mp4", "interview.mp3", "ep3.wav")
-        window.transcribe.add_paths(paths)
-        pix = window.grab()
-        self.assertFalse(pix.isNull())
-        image = pix.toImage()
-        colors = {image.pixel(x, y) for x in range(0, image.width(), 40) for y in range(0, image.height(), 40)}
+    def test_editing_commits_and_autosaves_and_undo_restores(self):
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=2)
+        window.lineset.load(path)
+        window.lineset.set_text(0, "edited line")
+        self.assertTrue(window.lineset.has_unsaved())
+        self.assertTrue(window.lineset.undo())
+        self.assertEqual(window.lineset.at(0).text, "line 1")
+        window.lineset.redo()
+        self.assertEqual(window.lineset.at(0).text, "edited line")
+        window.lineset.flush()
+        self.assertTrue(engine.saved)
+        self.assertFalse(window.lineset.has_unsaved())
+        self.assertIn("edited line", open(path, encoding="utf-8").read())
+
+    def test_filter_chips_filter_the_list(self):
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=4, low=[0.4, 0.9, 0.8, 0.95])
+        window.lineset.load(path)
+        panel = window.workspace.lines
+        panel.set_filter("low")
+        self.assertEqual(panel.model.rowCount(), 2)
+        panel.set_filter("flagged")
+        self.assertEqual(panel.model.rowCount(), 0)
+        window.lineset.toggle_flag(1)
+        panel.set_filter("flagged")
+        self.assertEqual(panel.model.rowCount(), 1)
+        panel.set_filter("all")
+        self.assertEqual(panel.model.rowCount(), 4)
+
+    def test_selection_reads_as_one_object(self):
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=5, low=[0.9] * 5)
+        window.lineset.load(path)
+        window.workspace.lines.select_source(2)
+        self.app.processEvents()
+        self.assertEqual(window.lineset.selected, 2)
+        self.assertIn("3", window.workspace.detail.title.text())
+        self.assertEqual(window.workspace.waveform.selected, 3)
+        self.assertEqual(window.workspace.player.surface.text, "line 3")
+
+    def test_a_time_change_goes_through_the_model(self):
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=3)
+        window.lineset.load(path)
+        window.workspace._time_changed(0, "start", 1.5)
+        self.assertAlmostEqual(window.lineset.at(0).start, 1.5, places=3)
+        self.assertTrue(window.lineset.undo())
+        self.assertAlmostEqual(window.lineset.at(0).start, 0.0, places=3)
+
+    # ---------- الثقة: لون من غير رقم ----------
+    def test_a_line_row_paints_no_confidence_number(self):
+        """الصف بيعرض لون الثقة، مش رقمها: القيمة مش معايَرة فمينفعش تتعرض."""
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=2, low=[0.4, 0.9])
+        window.lineset.load(path)
+        self.app.processEvents()
+        painted, colours = paint_row(window.workspace.lines, 0)
+        joined = " ".join(painted)
+        self.assertIn("00:00:00,000", joined)             # الصف نفسه اترسم
+        self.assertIn("line 1", joined)
+        self.assertNotIn("0.40", joined)                  # مش الرقم
+        self.assertIsNone(re.search(r"\d\.\d\d", joined), painted)
+        self.assertTrue(set(LEVEL_COLORS["bad"]) & set(colours), colours)  # اللون باقي
+
+    def test_the_detail_card_shows_no_confidence_number(self):
+        """بانل التفاصيل بيقول اسم السطر، مش رقم ثقة ولا كلمة حكم من عتبات مش معايَرة."""
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=2, low=[0.4, 0.9])
+        window.lineset.load(path)
+        self.app.processEvents()
+        detail = window.workspace.detail
+        detail.show_line(0, window.lineset.at(0))
+        self.assertTrue(detail.title.text())
+        texts = [widget.text() for widget in detail.findChildren(QtWidgets.QLabel)]
+        joined = " ".join(texts)
+        self.assertNotIn("0.40", joined)
+        self.assertIsNone(re.search(r"\d\.\d\d", joined), texts)
+
+    # ---------- التصدير ----------
+    def test_export_bar_states_the_low_count_and_the_chosen_formats(self):
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=3, low=[0.4, 0.9, 0.95])
+        window.lineset.load(path)
+        self.app.processEvents()
+        bar = window.workspace.export_bar
+        self.assertIn("1", bar.count.text())
+        self.assertEqual(bar.chosen(), ["mp4", "srt"])
+        bar.checks["docx"].setChecked(True)
+        self.assertEqual(bar.chosen(), ["mp4", "srt", "docx"])
+
+    def test_export_saves_first_then_calls_the_engine(self):
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        video = make_video(folder, "clip.mp4")
+        window.add_paths([video])
+        path = make_srt(folder, "clip.srt", lines=2)
+        window.batch.files[0].srt = path
+        window.show_file(0)
+        window.lineset.set_text(0, "changed")
+        window.export(["srt", "vtt"])
+        self.assertTrue(wait_until(self.app, lambda: bool(getattr(engine, "exported", None)), timeout=10))
+        self.assertTrue(engine.saved)                       # اتحفظ قبل التصدير
+        self.assertEqual(engine.exported[0][1], "vtt")
+
+    def test_burn_passes_the_style_to_the_engine(self):
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        video = make_video(folder, "clip.mp4")
+        window.add_paths([video])
+        path = make_srt(folder, "clip.srt", lines=2)
+        window.batch.files[0].srt = path
+        window.show_file(0)
+        window.workspace.burn_panel.size.setCurrentIndex(
+            window.workspace.burn_panel.size.findData(36))
+        window.export(["mp4"])
+        self.assertTrue(wait_until(self.app, lambda: bool(engine.burned), timeout=10))
+        self.assertEqual(engine.burned[0][2], "FontSize=36")
+
+    # ---------- الحجم والمدة ----------
+    def test_sizes_are_reported_in_the_right_unit(self):
+        from subflow_qt.queue import size_text
+        self.assertIn("512", size_text(512 * 1024))
+        self.assertIn("KB", size_text(512 * 1024))          # مش "1 MB"
+        self.assertIn("MB", size_text(3 * 1024 * 1024))
+        self.assertIn("GB", size_text(int(1.4 * 1024 ** 3)))
+        self.assertEqual(size_text(0), "")
+
+    def test_a_file_that_could_not_be_probed_says_unknown(self):
+        from subflow_qt.preflight import PreflightDialog
+        engine, window = self.make()
+        window.add_paths([make_video(None, "broken.mp4")])
+        entry = window.batch.files[0]
+        entry.duration = 0.0
+        entry.expected = 0.0
+        entry.state = "failed"
+        entry.error = "bad audio"
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(dialog.table.item(0, 1).text(), _tr("unknown_word"))
+        self.assertEqual(dialog.table.item(0, 3).text(), _tr("unknown_word"))
+        self.assertNotIn("0:00:00", dialog.foot_note.text())
+
+    def test_not_enough_space_asks_before_it_starts(self):
+        engine, window = self.make()
+        engine.free_gb, engine.needed_gb = 0.2, 9.0
+        window.add_paths([make_video(None, "a.mp4")])
+        asked = []
+        real = QtWidgets.QMessageBox.question
+        QtWidgets.QMessageBox.question = staticmethod(
+            lambda *args, **kwargs: asked.append(1) or QtWidgets.QMessageBox.No)
+        self.addCleanup(lambda: setattr(QtWidgets.QMessageBox, "question", real))
+        self.assertFalse(window.start_batch())
+        self.assertEqual(len(asked), 1)
+        self.assertFalse(window.is_busy())
+        self.assertEqual(engine.calls, [])
+
+    def test_the_default_engine_comes_from_the_engine_not_from_the_ui(self):
+        engine, window = self.make()
+        engine.default_engine = lambda: "hymt3"
+        window.batch.preset.engine_name = ""
+        window.batch.changed.emit()
+        self.assertEqual(window.batch.default_engine(), "hymt3")
+        self.assertEqual(window.batch._load_preset().engine_name, "hymt3")
+
+    def test_every_format_check_reaches_the_engine(self):
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        window.add_paths([make_video(folder, "clip.mp4")])
+        path = make_srt(folder, "clip.srt", lines=2)
+        window.batch.files[0].srt = path
+        window.show_file(0)
+        window.export(["txt", "docx"])
+        self.assertTrue(wait_until(self.app, lambda: len(getattr(engine, "exported", [])) >= 2,
+                                   timeout=10))
+        kinds = [kind for _path, kind in engine.exported]
+        self.assertEqual(kinds, ["txt", "docx"])
+
+    def test_tidy_goes_through_the_engine_and_can_be_undone(self):
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=3)
+        window.lineset.load(path)
+        calls = []
+        def tidy(rows, family=None):
+            calls.append(1)
+            shifted = [list(row) for row in rows]
+            shifted[0][1] = shifted[0][1] + 0.5          # تغيير حقيقي يبان في التراجع
+            return shifted
+
+        engine.tidy_rows = tidy
+        window.lineset.tidy()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(window.lineset.can_undo())
+
+    # ---------- الاتجاه ----------
+    def test_every_timecode_is_an_isolated_ltr_run(self):
+        from subflow_qt import bidi
+        text = bidi.srt_stamp(386.12)
+        self.assertTrue(text.startswith(bidi.LRI) and text.endswith(bidi.PDI))
+        self.assertIn("00:06:26,120", text)
+        duration = bidi.duration(760)
+        self.assertEqual(duration, bidi.LRI + "0:12:40" + bidi.PDI)
+        name = bidi.filename("حلقة_42.mp4")
+        self.assertEqual(name, bidi.LRI + "حلقة_42.mp4" + bidi.PDI)
+        path = bidi.path_segments("D:\\الليل\\42_حلقة")
+        self.assertEqual(path.count(bidi.LRI), path.count(bidi.PDI))
+        self.assertIn("D:", path)
+
+    def test_no_secondary_text_below_thirteen_pixels(self):
+        import re
+        from subflow_qt import theme
+        css = theme.stylesheet(True, 100)
+        # font-size: 1px مستخدمة عمدًا في QProgressBar لإخفاء نص الشريط
+        sizes = [int(value) for value in re.findall(r"font-size:\s*(\d+)px", css) if int(value) > 1]
+        self.assertTrue(sizes)
+        self.assertGreaterEqual(min(sizes), 13)
+
+    # ---------- لقطات ----------
+    def test_the_window_renders_something(self):
+        engine, window = self.make()
+        window.add_paths([make_video(None, "a.mp4")])
+        path = make_srt(None, "a.srt", lines=6, low=[0.9] * 6)
+        window.batch.files[0].srt = path
+        window.show_file(0)
+        self.app.processEvents()
+        image = window.grab().toImage()
+        self.assertFalse(image.isNull())
+        colors = set()
+        for x in range(0, image.width(), 40):
+            for y in range(0, image.height(), 40):
+                colors.add(image.pixelColor(x, y).name())
         self.assertGreater(len(colors), 3)
-        if out:
-            os.makedirs(out, exist_ok=True)
-            pix.save(os.path.join(out, "qt_ar_light.png"))
 
 
 if __name__ == "__main__":

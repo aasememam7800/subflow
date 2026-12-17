@@ -2,12 +2,18 @@
 """الوقوف لما نسخة تانية تاخد الجلسة: رسالة واحدة، إلغاء زي الزرار، وقفل."""
 import os
 import sys
+import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import tkstub  # noqa: E402
+
+tkstub.install()
 
 from PySide6 import QtWidgets
 
@@ -29,7 +35,6 @@ class SessionStandDownTest(unittest.TestCase):
         engine = FakeEngine({})
         window = MainWindow(engine, engine.load_settings())
         window.show()
-        window.show_page(window.transcribe)
         self.app.processEvents()
         self.addCleanup(window.close)
         return engine, window
@@ -69,23 +74,19 @@ class SessionStandDownTest(unittest.TestCase):
         self.assertFalse(window.session_timer.isActive())
         self.assertEqual(len(shown), 1, shown)
         self.assertIn("Another copy of SubFlow took over", shown[0])
-        self.assertIn("files on the disk were not changed", shown[0])
         self.assertFalse(window.isVisible())
 
     def test_stand_down_cancels_the_run_the_way_the_button_does(self):
         engine, window = self.make()
         engine.session_is_lost = True
-        page = window.transcribe
-        state = {"busy": True}
         cancelled = []
 
         def cancel():
-            state["busy"] = False
+            window.busy = False
             cancelled.append("cancel")
 
-        page.is_busy = lambda: state["busy"]
-        page.cancel = cancel
-        page.wait_for_thread = lambda ms: True
+        window.busy = True
+        window.cancel = cancel
         asked = []
         window.ask_quit = lambda: asked.append(1) or True
         shown = self._catch_messages()
@@ -94,14 +95,18 @@ class SessionStandDownTest(unittest.TestCase):
         self.assertEqual(asked, [], "the user was asked instead of just stopping")
         self.assertEqual(len(shown), 1)
 
-    def test_unsaved_edits_are_named_in_the_message(self):
+    def test_edits_are_flushed_before_the_window_closes(self):
+        """مفيش زرار حفظ: أي تعديل بيتكتب لوحده قبل القفل."""
         engine, window = self.make()
-        engine.session_is_lost = True
-        window.editor.has_unsaved = lambda: True
-        shown = self._catch_messages()
-        window._watch_session()
-        self.assertEqual(len(shown), 1)
-        self.assertIn("had not saved", shown[0])
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "clip.srt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nhello\n")
+        window.lineset.load(path)
+        window.lineset.set_text(0, "edited")
+        window.close()
+        self.assertTrue(engine.saved)
+        self.assertIn("edited", open(path, encoding="utf-8").read())
 
 
 if __name__ == "__main__":

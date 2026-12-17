@@ -1,0 +1,434 @@
+# -*- coding: utf-8 -*-
+"""قايمة السطور في النص: تايم كود SRT، النص، ونقطة ثقة بلون من غير رقم.
+
+التعديل بيحصل في مكانه جوه الصف: المؤشر جوه النص، Enter بيحفظ، Ctrl+Z بيرجّع،
+والحفظ بيمشي لوحده — مفيش زرار حفظ في التصميم الجديد.
+الصف المختار بيتلوّن هو نفسه، وبيتلوّن معاه مكانه في الموجة وبانل التفاصيل،
+فالتلاتة بيتقروا كأنهم حاجة واحدة.
+"""
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from . import bidi, theme
+from .state import LOW_CONFIDENCE
+from .strings import tr
+from .widgets import button, label
+
+ROW_HEIGHT = 46
+SELECTED_HEIGHT = 82
+CHIP_WIDTH = 44
+CONFIDENCE_DOT = 14
+TIME_WIDTH = 112
+INDEX_WIDTH = 34
+
+LEVEL_COLORS = {
+    "good": ("#123a2b", "#4ade9b", "#1e6b4c"),
+    "medium": ("#3a2e12", "#e8bb63", "#6b5320"),
+    "bad": ("#3a1a1a", "#f08a83", "#6b2b2b"),
+}
+
+
+def _colors():
+    return theme.palette(bool(theme.current_dark()))
+
+
+class LinesModel(QtCore.QAbstractListModel):
+    """موديل بسيط فوق LineSet: العرض بيتغير من غير ما نعيد بناء القايمة."""
+
+    def __init__(self, lineset, parent=None):
+        super().__init__(parent)
+        self.lineset = lineset
+        self.visible = []
+        self.filter = "all"
+        self.refresh()
+
+    def refresh(self):
+        self.beginResetModel()
+        self.visible = self.lineset.filtered(self.filter)
+        self.endResetModel()
+
+    def rowCount(self, parent=QtCore.QModelIndex()):
+        return 0 if parent.isValid() else len(self.visible)
+
+    def source_index(self, row):
+        if 0 <= row < len(self.visible):
+            return self.visible[row]
+        return -1
+
+    def row_for_source(self, index):
+        try:
+            return self.visible.index(index)
+        except ValueError:
+            return -1
+
+    def line(self, row):
+        return self.lineset.at(self.source_index(row))
+
+    def data(self, index, role=QtCore.Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        line = self.line(index.row())
+        if line is None:
+            return None
+        if role == QtCore.Qt.DisplayRole:
+            return line.text
+        if role == QtCore.Qt.EditRole:
+            return line.text
+        if role == QtCore.Qt.UserRole:
+            return self.source_index(index.row())
+        return None
+
+    def flags(self, index):
+        if not index.isValid():
+            return QtCore.Qt.NoItemFlags
+        return QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEditable
+
+    def setData(self, index, value, role=QtCore.Qt.EditRole):
+        if not index.isValid() or role != QtCore.Qt.EditRole:
+            return False
+        source = self.source_index(index.row())
+        changed = self.lineset.set_text(source, value)
+        if changed:
+            self.dataChanged.emit(index, index, [QtCore.Qt.DisplayRole, QtCore.Qt.EditRole])
+        return changed
+
+
+class LineDelegate(QtWidgets.QStyledItemDelegate):
+    """رسم الصف: تايم كود معزول LTR بأرقام جدولية، نص، ونقطة ثقة."""
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.panel = panel
+
+    def sizeHint(self, option, index):
+        height = SELECTED_HEIGHT if index.row() == self.panel.selected_row() else ROW_HEIGHT
+        return QtCore.QSize(200, height)
+
+    def paint(self, painter, option, index):
+        line = self.panel.model.line(index.row())
+        if line is None:
+            return
+        colors = _colors()
+        rtl = option.direction == QtCore.Qt.RightToLeft
+        rect = option.rect.adjusted(2, 1, -2, -1)
+        selected = index.row() == self.panel.selected_row()
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+
+        if selected:
+            painter.setBrush(QtGui.QColor("#131c26"))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#2f6fed"), 1))
+            painter.drawRoundedRect(QtCore.QRectF(rect), 9, 9)
+        elif option.state & QtWidgets.QStyle.State_MouseOver:
+            painter.setBrush(QtGui.QColor("#161b20"))
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.drawRoundedRect(QtCore.QRectF(rect), 9, 9)
+
+        # ترتيب الصف زي التصميم (من بداية السطر في العربي): رقم السطر، النص،
+        # التايم كود، ونقطة الثقة في آخر السطر.
+        inner = rect.adjusted(6, 0, -6, 0)
+        chip_rect = QtCore.QRect(inner.left() if rtl else inner.right() - CHIP_WIDTH,
+                                 inner.top() + 11, CHIP_WIDTH, 22)
+        time_left = (inner.left() + CHIP_WIDTH + 8) if rtl else (inner.right() - TIME_WIDTH)
+        time_rect = QtCore.QRect(time_left, inner.top() + 3, TIME_WIDTH, 38)
+        index_left = (inner.right() - INDEX_WIDTH) if rtl else inner.left()
+        index_rect = QtCore.QRect(index_left, inner.top(), INDEX_WIDTH, 38)
+        text_left = time_rect.right() + 8 if rtl else index_rect.right() + 8
+        text_right = index_rect.left() - 8 if rtl else time_rect.left() - 8
+        text_rect = QtCore.QRect(text_left, inner.top(), max(20, text_right - text_left), 38)
+
+        # رقم السطر
+        painter.setFont(bidi.ui_font(13))
+        painter.setPen(QtGui.QColor(colors["muted"]))
+        align_index = QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter if rtl else QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter
+        source = self.panel.model.source_index(index.row())
+        painter.drawText(index_rect, align_index, bidi.isolate(str(source + 1)))
+
+        # التايم كود: سطرين (بداية/نهاية) في مقطع LTR معزول
+        painter.setFont(bidi.mono_font(13))
+        painter.setPen(QtGui.QColor(colors["muted"]))
+        align = QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter if rtl else QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter
+        painter.drawText(QtCore.QRect(time_rect.left(), time_rect.top(), time_rect.width(), 19),
+                         align, bidi.srt_stamp(line.start))
+        painter.drawText(QtCore.QRect(time_rect.left(), time_rect.top() + 19, time_rect.width(), 19),
+                         align, bidi.srt_stamp(line.end))
+
+        # الثقة: نقطة بلون بس، من غير رقم.
+        # القيمة اللي جاية من المحرك مش معايَرة، فأي رقم بيتقري كأنه حكم دقيق
+        # وهو مش كده؛ اللون بيفضل يقول «السطر ده محتاج مراجعة»، والعدّادات فوق
+        # بتفضل تعد السطور الضعيفة، والسطر المتعلّم بيفضل متعلّم.
+        level = line.level
+        if level:
+            _background, foreground, border = LEVEL_COLORS[level]
+            painter.setBrush(QtGui.QColor(foreground))
+            painter.setPen(QtGui.QPen(QtGui.QColor(border), 1))
+            painter.drawEllipse(QtCore.QRectF(chip_rect.center().x() - CONFIDENCE_DOT / 2.0,
+                                              chip_rect.center().y() - CONFIDENCE_DOT / 2.0,
+                                              CONFIDENCE_DOT, CONFIDENCE_DOT))
+        if line.flagged:
+            flag_rect = QtCore.QRect(chip_rect.left(), chip_rect.top() - 2, 12, 12)
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor("#d9a13b"))
+            painter.drawEllipse(flag_rect)
+
+        # النص
+        painter.setFont(bidi.ui_font(14))
+        painter.setPen(QtGui.QColor(colors["text"]))
+        metrics = painter.fontMetrics()
+        text = metrics.elidedText(line.text, QtCore.Qt.ElideRight, text_rect.width())
+        painter.drawText(text_rect, align, text)
+
+        # شريط التلميح جوه الصف المختار
+        if selected:
+            hint_rect = QtCore.QRect(inner.left(), rect.bottom() - 26, inner.width(), 22)
+            painter.setPen(QtGui.QColor(colors["muted"]))
+            painter.setFont(bidi.ui_font(13))
+            painter.drawText(hint_rect, QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter,
+                             tr("inline_hint"))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#2a3a4d"), 1))
+            painter.drawLine(hint_rect.left(), hint_rect.top() - 2,
+                             hint_rect.right(), hint_rect.top() - 2)
+        painter.restore()
+
+    # ---------- التعديل في مكانه ----------
+    def createEditor(self, parent, option, index):
+        editor = QtWidgets.QLineEdit(parent)
+        editor.setObjectName("InlineEdit")
+        editor.setAlignment(QtCore.Qt.AlignRight if option.direction == QtCore.Qt.RightToLeft
+                            else QtCore.Qt.AlignLeft)
+        editor.setFont(bidi.ui_font(14))
+        return editor
+
+    def setEditorData(self, editor, index):
+        line = self.panel.model.line(index.row())
+        if line is not None:
+            editor.setText(line.text)
+            editor.selectAll()
+
+    def setModelData(self, editor, model, index):
+        text = editor.text().strip()
+        if text:
+            model.setData(index, text, QtCore.Qt.EditRole)
+
+    def updateEditorGeometry(self, editor, option, index):
+        rect = option.rect
+        rtl = option.direction == QtCore.Qt.RightToLeft
+        left = rect.left() + CHIP_WIDTH + 10 if rtl else rect.left() + TIME_WIDTH + 8
+        right = rect.right() - TIME_WIDTH - 8 if rtl else rect.right() - CHIP_WIDTH - 10
+        editor.setGeometry(QtCore.QRect(left, rect.top() + 6, max(60, right - left), 30))
+
+
+class LinesView(QtWidgets.QListView):
+    """القايمة نفسها. Enter بيحفظ، Esc بيلغي، والاختيار بيزوّد للـwaveform."""
+
+    activated = QtCore.Signal(float)      # بداية السطر المختار (للتنقّل في الفيديو)
+
+    def __init__(self, panel):
+        super().__init__()
+        self.panel = panel
+        self.setObjectName("LinesView")
+        self.setUniformItemSizes(False)
+        self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.setEditTriggers(QtWidgets.QAbstractItemView.SelectedClicked
+                             | QtWidgets.QAbstractItemView.EditKeyPressed)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        self.setMouseTracking(True)
+
+    def keyPressEvent(self, event):
+        if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            index = self.currentIndex()
+            if index.isValid() and self.state() != QtWidgets.QAbstractItemView.EditingState:
+                self.edit(index)
+                return
+        if event.key() == QtCore.Qt.Key_Space:
+            line = self.panel.model.line(self.currentIndex().row())
+            if line is not None:
+                self.activated.emit(line.start)
+                return
+        super().keyPressEvent(event)
+
+
+class FilterChips(QtWidgets.QWidget):
+    """شيبس الفلتر: الكل، منخفض الثقة، متعلّق — مع العدّادات الحقيقية."""
+
+    changed = QtCore.Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.mode = "all"
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.buttons = {}
+        for key in ("all", "low", "flagged"):
+            chip = QtWidgets.QPushButton()
+            chip.setObjectName("FilterChip")
+            chip.setCheckable(True)
+            chip.setCursor(QtCore.Qt.PointingHandCursor)
+            chip.clicked.connect(lambda _c=False, k=key: self.select(k))
+            layout.addWidget(chip)
+            self.buttons[key] = chip
+        self.buttons["all"].setChecked(True)
+
+    def select(self, mode):
+        self.mode = mode
+        for key, chip in self.buttons.items():
+            chip.setChecked(key == mode)
+        self.changed.emit(mode)
+
+    def retranslate(self, counts):
+        self.buttons["all"].setText(tr("filter_all"))
+        self.buttons["low"].setText(tr("filter_low") % int(counts.get("low", 0)))
+        self.buttons["flagged"].setText(tr("filter_flagged") % int(counts.get("flagged", 0)))
+
+
+class LinesPanel(QtWidgets.QWidget):
+    """العمود الأوسط: العنوان، الفلتر، القايمة، وشريط اللي اتغيّر."""
+
+    seekRequested = QtCore.Signal(float)
+    undoRequested = QtCore.Signal()
+    redoRequested = QtCore.Signal()
+
+    def __init__(self, lineset, parent=None):
+        super().__init__(parent)
+        self.lineset = lineset
+        self.setObjectName("LinesPanel")
+        self.model = LinesModel(lineset, self)
+
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(8)
+
+        head = QtWidgets.QHBoxLayout()
+        head.setSpacing(8)
+        self.title = label("", "PanelTitle")
+        self.counts = label("", "PanelCount")
+        head.addWidget(self.title)
+        head.addWidget(self.counts)
+        head.addStretch(1)
+        self.undo_btn = button("", "Mini")
+        self.redo_btn = button("", "Mini")
+        self.undo_btn.clicked.connect(self.undoRequested.emit)
+        self.redo_btn.clicked.connect(self.redoRequested.emit)
+        head.addWidget(self.undo_btn)
+        head.addWidget(self.redo_btn)
+        root.addLayout(head)
+
+        self.header_slot = QtWidgets.QVBoxLayout()
+        self.header_slot.setContentsMargins(0, 0, 0, 0)
+        self.header_slot.setSpacing(4)
+        root.addLayout(self.header_slot)
+
+        self.filters = FilterChips()
+        self.filters.changed.connect(self.set_filter)
+        root.addWidget(self.filters, 0, QtCore.Qt.AlignRight if self._rtl() else QtCore.Qt.AlignLeft)
+
+        self.view = LinesView(self)
+        self.view.setModel(self.model)
+        self.view.setItemDelegate(LineDelegate(self))
+        self.view.activated.connect(self.seekRequested.emit)
+        self.view.selectionModel().currentChanged.connect(self._on_current)
+        root.addWidget(self.view, 1)
+
+        self.strip = QtWidgets.QFrame()
+        self.strip.setObjectName("UndoStrip")
+        strip_layout = QtWidgets.QHBoxLayout(self.strip)
+        strip_layout.setContentsMargins(10, 4, 10, 4)
+        strip_layout.setSpacing(10)
+        self.strip_text = label("", "UndoText")
+        self.strip_undo = button("", "Mini")
+        self.strip_undo.clicked.connect(self.undoRequested.emit)
+        strip_layout.addWidget(self.strip_text, 1)
+        strip_layout.addWidget(self.strip_undo)
+        root.addWidget(self.strip)
+
+        self.lineset.changed.connect(self.refresh)
+        self.lineset.selectionChanged.connect(self._on_selection)
+        self.retranslate()
+
+    def add_header_widget(self, widget):
+        """شريط المراحل بيدخل جوه نفس البانل، فوق الفلتر (مش تاب جديد)."""
+        self.header_slot.addWidget(widget)
+
+    def _rtl(self):
+        return QtWidgets.QApplication.instance().layoutDirection() == QtCore.Qt.RightToLeft
+
+    # ---------- نصوص ----------
+    def retranslate(self):
+        self.title.setText(tr("lines_title"))
+        self.undo_btn.setText(tr("undo_short"))
+        self.redo_btn.setText(tr("redo_short"))
+        self.strip_undo.setText(tr("undo_button"))
+        self.filters.retranslate({"low": self.lineset.low_count(),
+                                  "flagged": self.lineset.flagged_count()})
+        self.refresh()
+
+    def refresh(self):
+        self.filters.retranslate({"low": self.lineset.low_count(),
+                                  "flagged": self.lineset.flagged_count()})
+        source = self.lineset.selected
+        self.model.refresh()
+        # إعادة بناء الموديل بتلغي التحديد: بنرجّع نفس السطر مكانه،
+        # وإلا الصف المختار يختفي كل ما حد يعدّل سطر.
+        row = self.model.row_for_source(source)
+        if row >= 0 and self.view.currentIndex().row() != row:
+            self.view.setCurrentIndex(self.model.index(row))
+        total = len(self.lineset)
+        low = self.lineset.low_count()
+        self.counts.setText(tr("lines_count") % (total, low))
+        self.undo_btn.setEnabled(self.lineset.can_undo())
+        self.redo_btn.setEnabled(self.lineset.can_redo())
+        self._refresh_strip()
+        self.view.viewport().update()
+
+    def _refresh_strip(self):
+        edits = self.lineset.edits
+        if not edits:
+            self.strip_text.setText(tr("no_edits"))
+            self.strip_undo.setEnabled(False)
+            return
+        text = tr("edited_lines") % int(edits)
+        if self.lineset.last_edit:
+            text += "  —  " + tr("last_edit_line") % int(self.lineset.last_edit)
+        self.strip_text.setText(text)
+        self.strip_undo.setEnabled(self.lineset.can_undo())
+
+    def set_filter(self, mode):
+        self.model.filter = mode
+        self.refresh()
+
+    def selected_row(self):
+        index = self.view.currentIndex()
+        return index.row() if index.isValid() else -1
+
+    def select_source(self, source_index):
+        """اختيار سطر من بره القايمة (من الموجة مثلًا) بنفس التمييز."""
+        if self.model.filter != "all":
+            self.model.filter = "all"
+            self.filters.select("all")
+        row = self.model.row_for_source(source_index)
+        if row < 0:
+            return
+        index = self.model.index(row)
+        self.view.setCurrentIndex(index)
+        self.view.scrollTo(index, QtWidgets.QAbstractItemView.EnsureVisible)
+
+    def _on_current(self, current, _previous):
+        if not current.isValid():
+            return
+        source = self.model.source_index(current.row())
+        if source == self.lineset.selected:
+            self.view.viewport().update()
+            return
+        self.lineset.select(source)
+        line = self.lineset.at(source)
+        if line is not None:
+            self.seekRequested.emit(line.start)
+        self.view.viewport().update()
+
+    def _on_selection(self, source):
+        if source < 0:
+            return
+        if self.model.source_index(self.selected_row()) == source:
+            return
+        self.select_source(source)

@@ -440,9 +440,176 @@ _TABLE = {
     "dc_more": ("و%d غيرها", "and %d more"),
     "dc_gap_by_design": ("%d زوج سطور بينهم أقل من 0.08 ثانية. الفواصل دي من ترتيب التطبيق نفسه، فمفيش حاجة تتصلّح إلا لو عايز وقفة أطول. أرقامها: %s",
                          "%d cue pair(s) closer than 0.08 s. The tidy step leaves these on purpose, so there is nothing to fix unless you want a longer pause. Cue numbers: %s"),
+
+    # ---- الشاشة الواحدة: الطابور، السطور، قبل البدء، التصدير ----
+    'allow_google': ('اسمح بمحرك جوجل غير الرسمي (نص الترجمة بيتبعت لجوجل)', 'Allow the unofficial Google engine (the subtitle text is sent to Google)'),
+    'offline_pair_missing': ('الترجمة الأوفلاين مش بتغطي الاتجاه ده. اختار محرك أونلاين.', 'Offline translation does not cover this direction. Pick an online engine.'),
+    'engine_not_covering': ('المحرك ده مش بيغطي %s → %s.', 'This engine does not cover %s → %s.'),
+    'local_server_needed': ('شغّل سيرفر llama.cpp المحلي للمحرك ده الأول، وبعدين جرّب تاني.', 'Start the local llama.cpp server for this engine, then try again.'),
+    'crash_body': ('حصل خطأ غير متوقع في SubFlow، والتقرير اتكتب في:\n%s', 'SubFlow hit an unexpected error and wrote a report to:\n%s'),
+    'crash_copy': ('انسخ المسار', 'Copy the path'),
+    'optional_paid': ('اختياري ومدفوع', 'optional, paid'),
+    'no_subtitle_next': ('مفيش ترجمة جنب الملف ده', 'No subtitle file next to this file'),
+    'files_word': ('ملفات', 'files'),
+    'unknown_word': ('مش معروف', 'Unknown'),
+    'batch_eta_unknown': ('وقت الدفعة مش معروف على %s · %s', 'Batch time unknown on %s · %s'),
+    'stage_audio': ('استخراج الصوت', 'Extract the audio'),
+    'stage_denoise': ('إزالة الضوضاء', 'Remove the noise'),
+    'stage_separate': ('فصل الموسيقى', 'Separate the music'),
+    'stage_clean_video': ('بناء نسخة الصوت النضيف', 'Build the clean-audio video'),
+    'stage_transcribe': ('التفريغ', 'Transcribe'),
+    'stage_translate': ('ترجمة', 'Translate'),
+    'stage_sync': ('ضبط التوقيت', 'Sync the timing'),
+    'stage_burn': ('الحرق', 'Burn in'),
+    'stage_state_coming': ('جاي', 'coming'),
+    'stage_state_running': ('شغال', 'working'),
+    'stage_state_done': ('خلص', 'done'),
+    'stage_state_failed': ('فشل', 'failed'),
+    'stage_state_skipped': ('اتخطّى', 'skipped'),
+    'stage_result_lines': ('%d سطور', '%d lines'),
+    'stage_result_ready': ('جاهز', 'ready'),
+    'stage_result_separated': ('طلع %s و %s', 'made %s and %s'),
+    'stage_result_skipped': ('اتخطّى', 'skipped'),
+    'stages_word': ('المراحل', 'Stages'),
+    'outputs_word': ('اللي الملف ده طلّعه', 'What this file produced'),
+    'open_word': ('فتح', 'Open'),
+    'out_audio': ('الصوت المستخرج', 'Extracted audio'),
+    'out_denoised': ('صوت من غير ضوضاء', 'Noise removed'),
+    'out_vocals': ('الكلام', 'Vocals'),
+    'out_music': ('فصل الموسيقى', 'Music'),
+    'out_clean_video': ('فيديو بصوت نضيف', 'Clean-audio video'),
+    'out_audio_copy': ('ملف الصوت', 'Audio file'),
+    'out_srt': ('ملف الترجمة', 'Subtitle file'),
+    'out_txt': ('ملف النص', 'Text file'),
+    'out_burned': ('الفيديو المحروق', 'Burned video'),
+    'from_word': ('من', 'From'),
+    'to_word': ('إلى', 'To'),
+    'no_internet': ('من غير إنترنت', 'No internet needed'),
+    'transcribe_model': ('موديل التفريغ: %s', 'Transcribe model: %s'),
+    'add_files': ('إضافة ملفات', 'Add files'),
+    'log_word': ('السجل', 'Log'),
+    'retry': ('إعادة', 'Retry'),
+    'chip_lines': ('%d سطور', '%d lines'),
+    'eta_left': ('فاضل %s', 'left %s'),
+    'lang_auto': ('تلقائي', 'Auto'),
+    'engine_footer': ('المحرك: %s · %s', 'Engine: %s · %s'),
+    'on_device': ('محلي', 'on this PC'),
+    'state_waiting': ('في الانتظار', 'Waiting'),
+    'state_running': ('بيفرّغ الكلام', 'Transcribing'),
+    'state_review': ('محتاج مراجعة', 'Needs review'),
+    'of_word': ('من', 'of'),
+    'mode_transcribe_short': ('نسخ فقط — بدون ترجمة', 'Transcribe only — no translation'),
+    'mode_transcribe_translate_short': ('نسخ + ترجمة', 'Transcribe + translate'),
+    'mode_translate_short': ('ترجمة فقط', 'Translate only'),
+    'inline_hint': ('Enter يحفظ · Ctrl+Z تراجع · بيتحفظ لوحده', 'Enter saves · Ctrl+Z undoes · saves itself'),
+    'filter_all': ('الكل', 'All'),
+    'filter_low': ('منخفض الثقة %d', 'Low confidence %d'),
+    'filter_flagged': ('متعلّق %d', 'Flagged %d'),
+    'lines_title': ('السطور', 'Lines'),
+    'lines_count': ('%d سطر · %d منخفض الثقة', '%d lines · %d low confidence'),
+    'undo_short': ('تراجع', 'Undo'),
+    'redo_short': ('إعادة', 'Redo'),
+    'undo_button': ('تراجع', 'Undo'),
+    'no_edits': ('مفيش تعديل لسه', 'No changes yet'),
+    'edited_lines': ('عدّلت %d سطور', 'Edited %d lines'),
+    'last_edit_line': ('آخر تعديل على السطر %d', 'last change on line %d'),
+    'burn_preview_badge': ('معاينة بأسلوب الحرق', 'Preview with the burn style'),
+    'follow_line': ('الڤيديو يتبع السطر', 'Video follows the line'),
+    'flag_line': ('علّم', 'Flag'),
+    'style_preview_title': ('معاينة الأسلوب على الفيديو', 'Style preview on the video'),
+    'no_line_selected': ('مفيش سطر مختار', 'No line selected'),
+    'line_word': ('السطر %d', 'Line %d'),
+    'reading_speed': ('سرعة القراءة %s', 'Reading speed %s'),
+    'chars_second': ('حرف/ث', 'chars/s'),
+    'outline_line': ('الحافة %s', 'Outline %s'),
+    'style_word': ('الأسلوب', 'Style'),
+    'batch_mode': ('وضع الدفعة', 'Batch mode'),
+    'mode_transcribe': ('نسخ فقط — بدون ترجمة', 'Transcribe only — no translation'),
+    'mode_transcribe_translate': ('نسخ + ترجمة', 'Transcribe + translate'),
+    'mode_translate': ('ترجمة فقط', 'Translate only'),
+    'mode_note_free': ('المحركات المجانية بس. المدفوع مايشتغلش غير لما تحط مفتاحك انت.', 'Free engines only. A paid service stays off until you add your own key.'),
+    'mode_note_copy_only': ('نسخ فقط: النص بيطلع زي ما هو، من غير ترجمة.', 'Copy only: the text comes out as it is, no translation'),
+    'mode_blocked_same': ('المصدر عربي، فرع عربي ← عربي مقفول', 'Source is Arabic, so the Arabic to Arabic branch is closed'),
+    'preset_card': ('قالب', 'Preset'),
+    'autosaved': ('بيتحفظ لوحده', 'Saves itself'),
+    'preset_name_label': ('الاسم', 'Name'),
+    'language_pair': ('زوج اللغات', 'Language pair'),
+    'engine_word': ('المحرك', 'Engine'),
+    'out_dir': ('مجلد الإخراج', 'Output folder'),
+    'naming': ('تسمية الملفات', 'File naming'),
+    'engine_local': ('محلي', 'On this PC'),
+    'engine_cloud': ('سحابي', 'Online'),
+    'engine_note': ('محلي = Argos على الجهاز، النص مايطالعش منه. سحابي = جوجل، الجمل بتتبع بره.', 'On this PC = Argos on your machine, the text never leaves it. Online = Google, the sentences leave the PC.'),
+    'style_current': ('الأسلوب الحالي', 'Current style'),
+    'preflight_title': ('قبل البدء', 'Before you start'),
+    'start_transcribe': ('ابدأ التفريغ', 'Start transcribing'),
+    'file_word': ('الملف', 'File'),
+    'duration_word': ('المدة', 'Duration'),
+    'expected_word': ('الوقت المتوقع', 'Expected'),
+    'preflight_total': ('%d ملفات · إجمالي %s', '%d files · %s total'),
+    'batch_eta': ('الوقت المتوقع للدفعة %s على %s · %s', 'Batch expected time %s on %s · %s'),
+    'burn_style': ('أسلوب الحرق', 'Burn style'),
+    'burn_now': ('احرق دلوقتي', 'Burn now'),
+    'fix_missing': ('صلّح الناقص', 'Fix what is missing'),
+    'tools_missing': ('ناقص: %s', 'Missing: %s'),
+    'copy_all': ('انسخ الكل', 'Copy all'),
+    'open_logs_folder': ('افتح فولدر السجلات', 'Open the logs folder'),
+    'close_word': ('إغلاق', 'Close'),
+    'fmt_mp4': ('MP4 محروق', 'Burned MP4'),
+    'fmt_srt': ('SRT', 'SRT'),
+    'fmt_vtt': ('VTT', 'VTT'),
+    'fmt_txt': ('TXT', 'TXT'),
+    'fmt_docx': ('DOCX', 'DOCX'),
+    'export_word': ('التصدير', 'Export'),
+    'burn_and_export': ('حرق وتصدير', 'Burn and export'),
+    'to_path': ('إلى %s', 'to %s'),
+    'low_left': ('%d سطور لسه منخفضة الثقة', '%d lines still low confidence'),
+    'low_none': ('كل السطور تمام', 'All lines look good'),
+    'mode_transcribe_chip': ('نسخ فقط — بدون ترجمة', 'Transcribe only — no translation'),
+    'top': ('فوق', 'Top'),
+    'bottom': ('تحت', 'Bottom'),
+    'white': ('أبيض', 'White'),
+    'yellow': ('أصفر', 'Yellow'),
+    'black': ('أسود', 'Black'),
+    'queue_title': ('القايمة', 'Queue'),
+
+    # ---- نصوص كانت بتظهر كمفاتيح على الفرع ----
+    "font_auto": ("تلقائي (حسب اللغة)", "Automatic (by language)"),
+    "preview_30": ("معاينة 30 ثانية", "30-second preview"),
+    "log_hint": ("شوف السجل", "check the log"),
+
 }
 
 
 def tr(key):
     pair = _TABLE[key]
     return pair[0] if i18n.language() == "ar" else pair[1]
+
+
+def language_label(code):
+    """اسم اللغة بلغة الواجهة، من جدول المحرك."""
+    code = str(code or "")
+    if not code:
+        return ""
+    try:
+        import engine
+        for name, value in engine.LANGUAGES:
+            if value == code:
+                return i18n.t_raw(name)
+    except Exception:
+        pass
+    return code
+
+
+def language_name(code):
+    """اسم اللغة بلغة الواجهة الحالية (من جدول الترجمة، مش تخمين)."""
+    return language_label(code)
+
+
+def language_pairs():
+    """(اسم اللغة، الكود) من جدول المحرك، بلغة الواجهة الحالية."""
+    try:
+        import engine
+        return [(i18n.t_raw(name), code) for name, code in engine.LANGUAGES]
+    except Exception:
+        return [("Arabic", "ar"), ("English", "en")]
