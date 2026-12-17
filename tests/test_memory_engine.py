@@ -211,6 +211,32 @@ class EngineMemoryTests(unittest.TestCase):
             self.assertEqual(after.get(key), value, "settings key %r was lost" % key)
         self.assertTrue(after.get("imports_tagged_v1"))
 
+    def test_opening_the_memory_actually_tags_the_old_rows(self):
+        """الفتح لازم يهاجر فعلًا، مش يبلع خطأ ويقول «ما اشتغلتش».
+
+        العيب اللي الاختبار ده بيمسكه: الهجرة كانت بتنادي دالة مش موجودة في
+        الفرع، والنداء محاط بـtry/except، فكان بيتم رمي الخطأ في اللوج
+        و_IMPORTS_TAGGED تفضل False - يعني الصف القديم اللي محركه فاضي يفضل
+        يتخدم زي الأول، وهو بالظبط العيب اللي الفرع ده موجود عشان يصلحه.
+        """
+        engine._TM_HANDLE.clear()
+        engine.tm_memory().put("Total", "Gesamt", "")
+        engine._IMPORTS_TAGGED[0] = False
+        engine._TM_HANDLE.clear()
+        # قراءة إعدادات ناجحة: الملف مقروء في التشغيل ده، فالهجرة مسموح لها تكتب
+        saved_marker = engine._vc._LAST_LOAD[0]
+        engine._vc._LAST_LOAD[0] = engine._vc.SETTINGS_PATH
+        try:
+            memory = engine.tm_memory()
+        finally:
+            engine._vc._LAST_LOAD[0] = saved_marker
+        self.assertTrue(engine.imports_tagged(),
+                        "opening the memory did not run the migration")
+        engines = [row[0] for row in memory.conn.execute(
+            "SELECT engine FROM tm WHERE source = ?", ("Total",)).fetchall()]
+        self.assertTrue(all(str(name).startswith(tm.IMPORT_PENDING) for name in engines),
+                        engines)
+
     def test_approving_with_the_same_language_twice_writes_nothing(self):
         # زوج ar-ar بيتبني لما المستخدم يوافق والصندوقين على نفس اللغة،
         # والصف ده ما بيتقريش في أي ترجمة - يعني الموافقة بتضيّعه في صمت.
