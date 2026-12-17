@@ -49,6 +49,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import traceback
 import unittest
 from pathlib import Path
@@ -161,6 +162,18 @@ class RecordingResult(unittest.TextTestResult):
         self.counts = {"pass": 0, "fail": 0, "error": 0, "skip": 0,
                        "expected_failure": 0, "unexpected_success": 0}
         self._subtest_failed = set()
+        self.timings = {}           # id -> ثواني
+        self._started = {}
+
+    def startTest(self, test):
+        self._started[test] = time.monotonic()
+        super().startTest(test)
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        started = self._started.pop(test, None)
+        if started is not None:
+            self.timings[self._tid(test)] = time.monotonic() - started
 
     @staticmethod
     def _tid(test):
@@ -306,12 +319,23 @@ def main(argv):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
         except Exception:
             pass
-    unknown = [a for a in argv if a.startswith("--") and a != "--write-baseline"]
+    unknown = [a for a in argv if a.startswith("--")
+               and a not in ("--write-baseline", "--timings", "--check-baseline")]
     if unknown:
         print("unknown option(s): %s" % ", ".join(unknown))
-        print("usage: python tools/run_tests.py [--write-baseline] [test files...]")
+        print("usage: python tools/run_tests.py [--write-baseline] "
+              "[--check-baseline] [--timings out.json] [test files...]")
         return 2
     write_baseline = "--write-baseline" in argv
+    check_baseline = "--check-baseline" in argv
+    timings_path = ""
+    if "--timings" in argv:
+        index = argv.index("--timings")
+        if index + 1 >= len(argv):
+            print("--timings needs a path")
+            return 2
+        timings_path = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
     selected = [a for a in argv if not a.startswith("--")]
     if selected:
         files = [Path(a) if os.path.isabs(a) else ROOT / a for a in selected]
@@ -335,17 +359,65 @@ def main(argv):
     tests_discovered = 0
     tests_executed = 0
     baseline_complete = True
+    test_timings = {}          # "file::Test.method" -> ثواني
+    file_seconds = {}          # file -> مجموع ثواني الاختبارات فيه
 
     if not files:
         problems.append("no test files discovered under %s" % TESTS_DIR)
         baseline_complete = False
-    if not selected and TESTS_DIR.is_dir():
+    # حارس *_test.py المنسي: في كل الأوضاع، بما فيها التشغيل المختار. التشغيل
+    # المختار كان بيتخطّاه، فالشظية ما كانتش هتشوف ملف اتحاد في اسمه.
+    if TESTS_DIR.is_dir():
         for stray in sorted(TESTS_DIR.rglob("*_test.py")):
             if "__pycache__" not in stray.parts:
                 problems.append("%s matches *_test.py but is never "
                                 "collected; rename it to test_*.py or "
                                 "extend the runner explicitly"
                                 % stray.relative_to(ROOT).as_posix())
+
+    if check_baseline:
+        # مقارنة الشجرة كلها من الـAST فقط: بلا استيراد ولا تنفيذ. دي اللي
+        # بتشتغل في وظيفة static، واللي بتضمن إن الشظايا — اللي بتقارن ملفاتها
+        # المختارة بس — ما بتخفيش ملف اختفى أو طريقة اتشالت من ملف لسه موجود.
+        expected = {}
+        if not BASELINE_PATH.exists():
+            problems.append("baseline missing: run --write-baseline and review it")
+        else:
+            try:
+                expected = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+                if not isinstance(expected, dict):
+                    raise ValueError("baseline is not a JSON object")
+            except Exception:
+                problems.append("baseline unreadable: %s\n%s"
+                                % (BASELINE_PATH, traceback.format_exc()))
+                expected = {}
+        found = {}
+        for path in files:
+            rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
+                else str(path)
+            try:
+                plain, methods, issues = discover_ast(path)
+            except Exception:
+                problems.append("%s: could not be parsed\n%s"
+                                % (rel, traceback.format_exc()))
+                continue
+            for issue in issues:
+                problems.append("%s: %s" % (rel, issue))
+            found[rel] = {"methods": len(methods), "plain": len(plain)}
+        for rel in sorted(set(expected) | set(found)):
+            if expected.get(rel) != found.get(rel):
+                problems.append("BASELINE MISMATCH %s: expected %s, found %s "
+                                "(update baseline in the same PR, with reason)"
+                                % (rel, expected.get(rel), found.get(rel)))
+        print("baseline check (AST only, no test executed): %d file(s) in the "
+              "tree, %d in the baseline" % (len(found), len(expected)))
+        if problems:
+            print("\n=== %d PROBLEM(S) ===" % len(problems))
+            for problem in problems:
+                print("-", problem)
+            return 1
+        print("OK: the tree matches the committed baseline exactly.")
+        return 0
 
     for path in files:
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
@@ -399,6 +471,9 @@ def main(argv):
             result = None
         if result is not None:
             executed += result.executed
+            for tid, seconds in result.timings.items():
+                test_timings["%s::%s" % (rel, tid)] = seconds
+                file_seconds[rel] = file_seconds.get(rel, 0.0) + seconds
             for status, count in result.counts.items():
                 totals[status] += count
             for test, detail in result.failures:
@@ -416,7 +491,11 @@ def main(argv):
 
         # الدوال العادية مباشرة
         for name in plain:
+            plain_started = time.monotonic()
             status, detail = run_plain(module, name)
+            plain_seconds = time.monotonic() - plain_started
+            test_timings["%s::%s" % (rel, name)] = plain_seconds
+            file_seconds[rel] = file_seconds.get(rel, 0.0) + plain_seconds
             executed.append(name)
             totals[status] += 1
             if status == "skip":
@@ -471,7 +550,7 @@ def main(argv):
                 encoding="utf-8")
             print("baseline written to %s — review the diff before committing"
                   % BASELINE_PATH)
-    elif not selected:
+    else:
         if not BASELINE_PATH.exists():
             problems.append("baseline missing: run --write-baseline and review it")
         else:
@@ -483,8 +562,13 @@ def main(argv):
                 problems.append("baseline unreadable: %s\n%s"
                                 % (BASELINE_PATH, traceback.format_exc()))
                 expected = None
-            if expected is not None and expected != baseline:
-                for rel in sorted(set(expected) | set(baseline)):
+            if expected is not None:
+                # نفس الحارس في التشغيل الكامل وفي التشغيل المختار. الشظية
+                # بتقارن الملفات اللي شغلتها بس؛ اللي مش في نطاقها بيتغطى
+                # بـ--check-baseline في وظيفة static على الشجرة كلها.
+                scope = (sorted(baseline) if selected
+                         else sorted(set(expected) | set(baseline)))
+                for rel in scope:
                     if expected.get(rel) != baseline.get(rel):
                         problems.append(
                             "BASELINE MISMATCH %s: expected %s, found %s "
@@ -495,6 +579,25 @@ def main(argv):
           % (files_discovered, files_executed,
              files_import_failed, files_parse_failed))
     print("TESTS discovered=%d executed=%d" % (tests_discovered, tests_executed))
+    if timings_path:
+        # أرقام حقيقية بدل التخمين: كل اختبار بوقته، وكل ملف بمجموعه.
+        # دي اللي بتغذي تقسيم الشظايا وأي تحقيق في بطء خطوة الاختبارات.
+        try:
+            with open(timings_path, "w", encoding="utf-8") as handle:
+                json.dump({"files": dict(sorted(file_seconds.items())),
+                           "tests": dict(sorted(test_timings.items()))},
+                          handle, indent=1, sort_keys=False)
+            print("timings written: %s" % timings_path)
+        except OSError as error:
+            problems.append("could not write timings: %s" % error)
+        slowest = sorted(test_timings.items(), key=lambda item: -item[1])[:15]
+        print("slowest tests:")
+        for name, seconds in slowest:
+            print("  %7.2fs %s" % (seconds, name))
+        slow_files = sorted(file_seconds.items(), key=lambda item: -item[1])[:10]
+        print("slowest files:")
+        for name, seconds in slow_files:
+            print("  %7.2fs %s" % (seconds, name))
     print("TOTAL pass=%(pass)d fail=%(fail)d error=%(error)d skip=%(skip)d "
           "expected_failure=%(expected_failure)d "
           "unexpected_success=%(unexpected_success)d" % totals)
