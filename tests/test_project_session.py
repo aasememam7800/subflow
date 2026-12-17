@@ -109,7 +109,7 @@ def test_tampered_marker_not_trusted():
         session.submit_update(_row("لقطة"))
         session.snapshot()
         session._writer.close(flush=False)            # محاكاة انهيار
-        with open(ps.marker_path(path), "w") as fh:
+        with open(ps.marker_path(path), "w", encoding="utf-8") as fh:
             fh.write("{ليس json")
         offer = ps.inspect_recovery(path)
         assert offer.status == "marker_tampered"
