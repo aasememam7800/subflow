@@ -154,6 +154,12 @@ class QueueRow(QtWidgets.QFrame):
         self.reason.linkActivated.connect(lambda _link: self.logRequested.emit(self.index))
         self.reason.setFixedHeight(22)
         self.reason.hide()
+        # أرقام السطور اللي وقعت في الفحص: سطر لوحده تحت الحكم
+        self.cues = label("", "QueueCues")
+        self.cues.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.cues.setTextFormat(QtCore.Qt.PlainText)
+        self.cues.setFixedHeight(18)
+        self.cues.hide()
         self.progress = QtWidgets.QProgressBar()
         self.progress.setObjectName("RowProgress")
         self.progress.setRange(0, 100)
@@ -163,6 +169,7 @@ class QueueRow(QtWidgets.QFrame):
         text.addWidget(self.name)
         text.addWidget(self.meta)
         text.addWidget(self.reason)
+        text.addWidget(self.cues)
         text.addWidget(self.progress)
         text.addStretch(1)
 
@@ -225,13 +232,21 @@ class QueueRow(QtWidgets.QFrame):
             detail = str(getattr(entry, "delivery_detail", "") or "")
             self.reason.setToolTip(("%s\n%s" % (detail, reason)) if detail else str(reason))
             self.reason.show()
+            cues = str(getattr(entry, "delivery_cues", "") or "")
+            if cues:
+                self.cues.setText(tr("dc_short_cues") % cues)
+                self.cues.show()
+            else:
+                self.cues.hide()
             self.meta.hide()
             self.retry.setText(tr("retry"))
             self.retry.setVisible(failed)
         else:
             self.reason.hide()
+            self.cues.hide()
             self.retry.hide()
             self.meta.show()
+        self._apply_height()          # سطر الأرقام بيزوّد طول الصف
         running = entry.state == RUNNING
         self.progress.setVisible(running)
         if running:
@@ -319,7 +334,7 @@ class QueueRow(QtWidgets.QFrame):
         في الصف الفاشل بيتخطى FAILED_HEIGHT، وكان بياكل من ارتفاع المراحل
         فيتقص آخر سطر فيها."""
         text = 0
-        for widget in (self.name, self.meta, self.reason, self.progress):
+        for widget in (self.name, self.meta, self.reason, self.cues, self.progress):
             if not widget.isHidden():
                 text += widget.height() + 1
         side = self.chip.sizeHint().height()

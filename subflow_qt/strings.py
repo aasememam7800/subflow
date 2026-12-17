@@ -464,10 +464,12 @@ _TABLE = {
     "dc_bidi": ("علامات اتجاه وحروف تحكم", "Direction marks and control characters"),
     "dc_glyphs": ("حروف مش موجودة في الخط", "Characters the font cannot draw"),
     "dc_burned": ("الملف المحروق", "Burned file"),
-    "dc_short_fail": ("فحص التسليم: فشل — سطور الملف المحروق %s",
-                      "Delivery check: failed - cues in the burned file %s"),
-    "dc_short_unverified": ("فحص التسليم: ما اتأكدش — سطور الملف المحروق %s",
-                            "Delivery check: not verified - cues in the burned file %s"),
+    "dc_short_fail": ("فحص التسليم: فشل — %s", "Delivery check: failed - %s"),
+    "dc_short_unverified": ("فحص التسليم: ما اتأكدش — %s",
+                            "Delivery check: not verified - %s"),
+    # أرقام السطور في سطر لوحدها تحت الحكم: نص لاتيني وسط عربي لو دخل في
+    # نفس السطر بيتقلب ترتيبه مهما حاصرناه
+    "dc_short_cues": ("سطور الملف المحروق: %s", "Cues in the burned file: %s"),
     "dc_fail_over": ("%d سطر عدّى الحد: الأسوأ %s والحد %s. أرقامها: %s",
                      "%d cue(s) over the limit: worst %s, limit %s. Cue numbers: %s"),
     "dc_fail_cues": ("%d سطر. أرقامها: %s", "%d cue(s). Cue numbers: %s"),

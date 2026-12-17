@@ -619,7 +619,9 @@ class WorkspaceTest(unittest.TestCase):
         self.assertFalse(ws.burn_panel.isVisible())          # بانل صغير مقفول
         self.assertFalse(hasattr(window, "stack"))           # مفيش ويزارد
         self.assertFalse(hasattr(window, "nav"))
-        self.assertNotIn("4.0.0", window.windowTitle())      # مفيش رقم نسخة في الواجهة
+        # العنوان بيقول النسخة من 4.0.0 (قرار المستخدم)، فالتأكيد بقى على
+        # الشكل نفسه بدل «مفيش رقم في الواجهة» اللي كان قبل القرار ده.
+        self.assertEqual(window.windowTitle(), "SubFlow 4.0.0")
 
     def test_builds_rtl_in_arabic_and_ltr_in_english(self):
         engine, window = self.make(lang="ar")
@@ -1366,8 +1368,10 @@ class WorkspaceTest(unittest.TestCase):
         line = window.verdict_line(report)
         self.assertIn("Delivery check: failed", line)
         self.assertIn("Reading speed", line)
-        # أرقام السطور في السطر نفسه، والأسوأ والحد في التلميح
-        self.assertIn("12, 34", line)
+        # الأرقام بقت في سطر لوحدها تحت الحكم (delivery_cues)، لأن نص لاتيني
+        # جوه سطر عربي بيتقلب ترتيبه؛ والأسوأ والحد في التلميح
+        self.assertNotIn("12, 34", line)
+        self.assertIn("12, 34", window._last_verdict_cues)
         self.assertIn("21.4", window._last_verdict_detail)
         self.assertIn("17", window._last_verdict_detail)
 
@@ -1398,8 +1402,10 @@ class WorkspaceTest(unittest.TestCase):
         entry.burned = os.path.join(engine.tmp, "burned.mp4")
         report = window._delivery_check(entry, entry.burned)
         self.assertIsNotNone(report)
-        self.assertIn("7", entry.error)
+        # الحكم في سطر الكارت، ورقم السطر في السطر اللي تحته
         self.assertIn("Overlapping cues", entry.error)
+        self.assertNotIn("7", entry.error)
+        self.assertIn("7", entry.delivery_cues)
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()

@@ -61,7 +61,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._back_index = 0
         self._bind_player_keys()
         self.setCentralWidget(self.workspace)
-        self.setWindowTitle(UI_VERSION)
+        self.setWindowTitle("SubFlow %s" % UI_VERSION)
         self.setMinimumSize(SETTINGS_MIN_W, SETTINGS_MIN_H)
         width, height = self._start_size()
         self.resize(width, height)
@@ -158,7 +158,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------- نصوص ومظهر ----------
     def retranslate(self):
-        self.setWindowTitle(UI_VERSION)
+        self.setWindowTitle("SubFlow %s" % UI_VERSION)
         self.workspace.retranslate()
 
     def apply_direction(self):
@@ -1109,6 +1109,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                else tr("state_delivery_unverified"))
         # التفصيل الكامل (الأسوأ والحد) في التلميح، والسطر القصير في الكارت
         entry.delivery_detail = str(getattr(self, "_last_verdict_detail", "") or "")
+        entry.delivery_cues = str(getattr(self, "_last_verdict_cues", "") or "")
         return report
 
     DC_LABELS = {"speed": "dc_speed", "chars_per_line": "dc_chars_per_line",
@@ -1147,9 +1148,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._last_verdict_detail = ("%s %s — %s" % (label, count, detail)).strip()
         # السطر في الكارت سطر واحد: أرقام السطور بتيجي الأول عشان ما تتقطعش،
         # ولو مفيش أرقام بنقول السبب نفسه
+        self._last_verdict_cues = cues
         if cues:
-            head = tr("dc_short_fail") % cues if failed else tr("dc_short_unverified") % cues
-            return ("%s · %s" % (head, label)).strip()
+            # الحكم والفحص في سطر، والأرقام في سطر تحته (entry.delivery_cues)
+            head = tr("dc_short_fail") % label if failed else tr("dc_short_unverified") % label
+            return head.strip()
+        self._last_verdict_cues = ""
         return ("%s: %s" % (label, str(worst.get("note") or ""))).strip()
 
     # ---------- نوافذ مساعدة ----------
