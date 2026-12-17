@@ -294,6 +294,34 @@ class TmxLanguageTests(unittest.TestCase):
             '</tu></body></tmx>')
         self.assertEqual(memory_io.read_tm(path), [("سطر", "cue")])
 
+    def test_mixed_pairs_are_refused_instead_of_relabeling_a_target(self):
+        path = self.write("mixed.tmx",
+            '<tmx><header srclang="en"/><body>'
+            '<tu><tuv xml:lang="en"><seg>One</seg></tuv>'
+            '<tuv xml:lang="fr"><seg>Un</seg></tuv></tu>'
+            '<tu><tuv xml:lang="en"><seg>Two</seg></tuv>'
+            '<tuv xml:lang="de"><seg>Zwei</seg></tuv></tu></body></tmx>')
+        with self.assertRaisesRegex(memory_io.MemoryIOError, "en-fr.*en-de"):
+            memory_io.read_pairs_with_langs(path)
+
+    def test_the_reported_pair_comes_from_the_variants_actually_used(self):
+        path = self.write("selected.tmx",
+            '<tmx><header srclang="en"/><body><tu>'
+            '<tuv xml:lang="en-GB"><seg>Colour</seg></tuv>'
+            '<tuv xml:lang="fr-CA"><seg>Couleur</seg></tuv>'
+            '</tu></body></tmx>')
+        self.assertEqual(memory_io.read_pairs_with_langs(path),
+                         ([("Colour", "Couleur")], "en-gb", "fr-ca"))
+
+    def test_a_header_source_missing_from_a_unit_is_refused(self):
+        path = self.write("wrong-source.tmx",
+            '<tmx><header srclang="en"/><body><tu>'
+            '<tuv xml:lang="fr"><seg>Deux</seg></tuv>'
+            '<tuv xml:lang="de"><seg>Zwei</seg></tuv>'
+            '</tu></body></tmx>')
+        with self.assertRaisesRegex(memory_io.MemoryIOError, "en"):
+            memory_io.read_pairs_with_langs(path)
+
     def test_without_a_header_the_document_order_is_kept(self):
         path = self.write("plain.tmx",
             '<?xml version="1.0" encoding="utf-8"?><tmx version="1.4"><body><tu>'

@@ -127,6 +127,19 @@ class EngineMemoryTests(unittest.TestCase):
         self.assertIsNone(memory.get("Total", "hymt"))
         self.assertIsNone(memory.get("Total", tm.import_engine("ok", "fr", "de")))
 
+    def test_mixed_language_tmx_never_adds_a_pending_or_approved_row(self):
+        source = os.path.join(self.folder, "mixed.tmx")
+        with open(source, "w", encoding="utf-8") as handle:
+            handle.write('<tmx><header srclang="en"/><body>'
+                         '<tu><tuv xml:lang="en"><seg>One</seg></tuv>'
+                         '<tuv xml:lang="fr"><seg>Un</seg></tuv></tu>'
+                         '<tu><tuv xml:lang="en"><seg>Two</seg></tuv>'
+                         '<tuv xml:lang="de"><seg>Zwei</seg></tuv></tu></body></tmx>')
+        with self.assertRaisesRegex(memory_io.MemoryIOError, "en-fr.*en-de"):
+            engine.import_tm(source)
+        self.assertEqual(engine.tm_pending_count(), 0)
+        self.assertEqual(engine.tm_stats()["entries"], 0)
+
     def test_a_foreign_pair_never_answers_a_different_project(self):
         source = os.path.join(self.folder, "tm.tmx")
         memory_io.write_tm(source, [("Total", "Gesamt")], "fr", "de")
@@ -232,10 +245,13 @@ class EngineMemoryTests(unittest.TestCase):
             engine._vc._LAST_LOAD[0] = saved_marker
         self.assertTrue(engine.imports_tagged(),
                         "opening the memory did not run the migration")
-        engines = [row[0] for row in memory.conn.execute(
-            "SELECT engine FROM tm WHERE source = ?", ("Total",)).fetchall()]
-        self.assertTrue(all(str(name).startswith(tm.IMPORT_PENDING) for name in engines),
-                        engines)
+        rows = memory.conn.execute(
+            "SELECT target, engine FROM tm WHERE source = ?", ("Total",)).fetchall()
+        self.assertEqual(rows, [("Gesamt", tm.import_engine("pending", "", ""))])
+        self.assertIsNone(memory.get("Total", ""))
+        self.assertIsNone(memory.get("Total", tm.import_engine("ok", "en", "de")))
+        self.assertEqual(engine.tm_approve_imports(None, "en", "de"), 1)
+        self.assertEqual(memory.get("Total", tm.import_engine("ok", "en", "de")), "Gesamt")
 
     def test_approving_with_the_same_language_twice_writes_nothing(self):
         # زوج ar-ar بيتبني لما المستخدم يوافق والصندوقين على نفس اللغة،

@@ -271,9 +271,16 @@ def _tmx_rows_and_langs(text):
         raise MemoryIOError("ملف TMX غير صالح: %s" % error) from error
     if str(root.tag).lower() != "tmx":
         raise MemoryIOError("الملف مش TMX: الجذر «%s»" % root.tag)
-    source_lang = _tmx_source_lang(root)
+    header_source = _tmx_source_lang(root)
+    if header_source == "*all*" or is_unknown_lang(header_source):
+        header_source = ""
     rows = []
-    first_langs = None
+    first_pair = None
+
+    def pair_key(pair):
+        return tuple("" if is_unknown_lang(tag) else tag.replace("_", "-")
+                     for tag in pair)
+
     for unit in root.iter("tu"):
         found = []
         for variant in unit.iter("tuv"):
@@ -285,28 +292,32 @@ def _tmx_rows_and_langs(text):
                 found.append((_lang_of(variant), segment))
         if len(found) < 2:
             continue
-        # الترتيب في الملف مش دليل: ملف من أداة تانية ممكن يحط الهدف الأول،
-        # وساعتها الاستيراد بيقلب الترجمة. بنمشي على srclang لو موجود.
-        chosen = None
-        if source_lang:
-            wanted = _primary(source_lang)
-            sources = [item for item in found if _primary(item[0]) == wanted]
-            if len(sources) == 1:
-                others = [item[1] for item in found if item is not sources[0]]
-                if others:
-                    chosen = (sources[0][1], others[0])
-        if chosen is None:
-            chosen = (found[0][1], found[1][1])
-        rows.append(chosen)
-        if first_langs is None:
-            first_langs = [item[0] for item in found[:2]]
-    source = source_lang or (first_langs[0] if first_langs else "")
-    target = ""
-    if first_langs:
-        others = [lang for lang in first_langs
-                  if _primary(lang) != _primary(source)]
-        target = others[0] if others else first_langs[-1]
-    return rows, source, target
+        if header_source:
+            exact = [index for index, (tag, _segment) in enumerate(found)
+                     if tag.replace("_", "-") == header_source.replace("_", "-")]
+            candidates = exact or [index for index, (tag, _segment) in enumerate(found)
+                                   if _primary(tag) == _primary(header_source)]
+            if len(candidates) != 1:
+                raise MemoryIOError(
+                    "ملف TMX: لغة الأصل %s مش محددة بوضوح في كل سطر." % header_source)
+            source_index = candidates[0]
+            source = found[source_index]
+            others = [item for index, item in enumerate(found) if index != source_index]
+            target = next((item for item in others if _primary(item[0]) != _primary(source[0])),
+                          others[0])
+        else:
+            source, target = found[:2]
+        pair = (source[0], target[0])
+        if first_pair is None:
+            first_pair = pair
+        elif pair_key(pair) != pair_key(first_pair):
+            pair_name = lambda tags: "-".join(tag or "?" for tag in tags)
+            raise MemoryIOError(
+                "ملف TMX فيه أكتر من زوج لغة (%s، %s). افصل كل زوج في ملف لوحده."
+                % (pair_name(first_pair), pair_name(pair)))
+        rows.append((source[1], target[1]))
+    source_lang, target_lang = first_pair or ("", "")
+    return rows, source_lang, target_lang
 
 
 def _rows_from_tmx(text):

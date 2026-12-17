@@ -92,11 +92,15 @@
   "plain": 0
  },
  "tests/test_memory_engine.py": {
-  "methods": 20,
+  "methods": 21,
   "plain": 0
  },
  "tests/test_memory_io.py": {
-  "methods": 37,
+  "methods": 40,
+  "plain": 0
+ },
+ "tests/test_memory_precedence.py": {
+  "methods": 11,
   "plain": 0
  },
  "tests/test_project_controller.py": {
@@ -225,10 +229,6 @@
  },
  "tests/test_translation_qa.py": {
   "methods": 12,
-  "plain": 0
- },
- "tests/test_memory_precedence.py": {
-  "methods": 11,
   "plain": 0
  }
 }
