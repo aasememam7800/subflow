@@ -71,6 +71,7 @@ _TABLE = {
     "nav_translate": ("الترجمة", "Translate"),
     "editor_shift": ("إزاحة كل التوقيتات (مللي)", "Shift all timings (ms)"),
     "editor_shift_open": ("إزاحة", "Shift"),
+    "run_after_title": ("بعد التشغيل", "After a run"),
     "editor_shift_hint": ("المقدار بالمللي، موجب يأخّر والسالب يقدّم.", 
                           "Amount in milliseconds: positive moves later, negative earlier."),
     "editor_apply": ("طبّق", "Apply"),

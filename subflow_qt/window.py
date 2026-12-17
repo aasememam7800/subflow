@@ -302,6 +302,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._space_is_enough(queue_paths=[entry.path for entry in files], settings=settings):
             return False
         self.engine.save_settings(settings)
+        # تشغيل جديد بيمسح ذاكرة آخر تشغيل الأول، وإلا الزر كان بيفضل يفتح
+        # ملفات التشغيل القديم لحد ما أول فيديو يتحرق في الجديد
+        try:
+            self.engine.save_last_run([])
+        except Exception:
+            self.engine.log_exception("clearing the last run failed")
+        self.refresh_last_run()
 
         if self.batch.mode == MODE_TRANSLATE:
             return self._start_translate_only(files, settings)
@@ -853,6 +860,23 @@ class MainWindow(QtWidgets.QMainWindow):
         answer = QtWidgets.QMessageBox.question(self, tr("editor_tidy"), question)
         return answer == QtWidgets.QMessageBox.Yes
 
+    def _open_output_if_asked(self):
+        """«افتح مجلد الإخراج لما يخلص»: الإعداد اللي المستخدم شايفه في الإعدادات.
+
+        بيتنفّذ مرة واحدة في آخر التشغيل (بعد آخر فيديو)، مش مع كل ملف، وإلا
+        كان فتح نفس المجلد عشر مرات.
+        """
+        if not self.settings.get("open_output_after"):
+            return False
+        if any(entry.state in (RUNNING, WAITING) for entry in self.batch.files):
+            return False
+        try:
+            self.engine.open_folder(self.engine.output_dir())
+            return True
+        except Exception:
+            self.engine.log_exception("opening the output folder failed")
+            return False
+
     def refresh_last_run(self):
         """زر آخر تشغيل: بيبان لما يكون فيه فيديو محروق، ومقفول طول ما فيه شغل."""
         try:
@@ -1088,6 +1112,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             self.engine.log_exception("saving the last run failed")
         self.refresh_last_run()
+        self._open_output_if_asked()
         # فحص التسليم على الملف المحروق نفسه: نفس delivery_qa اللي كانت صفحة
         # المحرر بتنادي عليها، بدل ما الملف يتسلّم من غير ما حد يبص عليه
         self._delivery_check(entry, target)

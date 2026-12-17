@@ -946,6 +946,17 @@ class SettingsPage(QtWidgets.QWidget):
         kl.addWidget(self.gcloud_edit)
         layout.addWidget(self.keys_card)
 
+        # الإعداد اللي بيتحكم في اللي بيحصل بعد التشغيل. كان على صفحة التفريغ
+        # القديمة، فالشاشة الجديدة ما كانش فيها مكان بيوصله.
+        self.run_card, rl = card()
+        self.run_title = label("", "H2")
+        self.open_after_cb = QtWidgets.QCheckBox()
+        self.open_after_cb.setChecked(bool(settings.get("open_output_after")))
+        self.open_after_cb.toggled.connect(self._save_open_after)
+        rl.addWidget(self.run_title)
+        rl.addWidget(self.open_after_cb)
+        layout.addWidget(self.run_card)
+
         self.glossary_card, gl = card()
         self.glossary_title = label("", "H2")
         self.glossary_hint = label("", "Muted", wrap=True)
@@ -1035,6 +1046,17 @@ class SettingsPage(QtWidgets.QWidget):
         if bool(self.settings.get(key)) == bool(checked):
             return
         self.settings[key] = bool(checked)
+        self.engine.save_settings(self.settings)
+
+    def _save_open_after(self, checked):
+        """«افتح مجلد الإخراج لما يخلص»: بيتحفظ فورًا زي باقي إعدادات النافذة."""
+        checked = bool(checked)
+        if bool(self.settings.get("open_output_after")) == checked:
+            return
+        self.settings["open_output_after"] = checked
+        if checked:
+            # علامة إن ده اختياره هو مش القيمة الافتراضية القديمة (نفس Tk)
+            self.settings["open_output_after_user"] = True
         self.engine.save_settings(self.settings)
 
     def _save_online(self, checked):
@@ -1253,6 +1275,8 @@ class SettingsPage(QtWidgets.QWidget):
         self.tm_export_btn.setText(tr("tm_export"))
         self.tm_clear_btn.setText(tr("tm_clear"))
         self._refresh_memory_label()
+        self.run_title.setText(tr("run_after_title"))
+        self.open_after_cb.setText(tr("open_after"))
         self.keys_title.setText(tr("keys"))
         self.keys_note.setText(tr("keys_note"))
         self.online_cb.setText(tr("online_engines"))

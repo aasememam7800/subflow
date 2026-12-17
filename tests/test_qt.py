@@ -943,6 +943,76 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(engine2.last_run(), burned)
         self.assertEqual(engine2.last_run_action()[0], "open")
 
+    def test_the_open_output_switch_is_saved_with_the_engine_key(self):
+        engine, window = self.make(behavior={}, lang="en")
+        dialog = window.build_settings_dialog()
+        page = dialog.layout().itemAt(0).widget()
+        # النافذة بتحفظ فورًا، زي باقي إعداداتها
+        page.open_after_cb.setChecked(True)
+        self.assertTrue(window.settings["open_output_after"])
+        self.assertTrue(window.settings["open_output_after_user"])
+        self.assertTrue(engine.settings_saved["open_output_after"])
+        page.open_after_cb.setChecked(False)
+        self.assertFalse(window.settings["open_output_after"])
+        self.assertFalse(engine.settings_saved["open_output_after"])
+        dialog.close()
+
+    def test_several_burned_files_switch_the_control_to_the_folder(self):
+        engine, window = self.make(behavior={}, lang="en")
+        engine.save_last_run([os.path.join(engine.tmp, "a.mp4"),
+                              os.path.join(engine.tmp, "b.mp4")])
+        window.refresh_last_run()
+        self.app.processEvents()
+        bar = window.workspace.export_bar
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(bar.last_run_btn.text(), _tr("last_run_folder"))
+        bar.last_run_btn.click()
+        self.assertTrue(wait_until(
+            self.app, lambda: ("folder", engine.output_dir()) in engine.opened, timeout=10))
+
+    def test_a_new_run_clears_the_previous_last_run_list(self):
+        engine, window = self.make(behavior={}, lang="en")
+        engine.save_last_run([os.path.join(engine.tmp, "old.mp4")])
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.ask_quit = lambda: True
+        self.assertTrue(window.start_batch())
+        self.assertEqual(engine.last_run(), [])
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=15))
+
+    def test_the_open_output_setting_opens_the_folder_when_the_run_finishes(self):
+        settings = FakeEngine(None, None).load_settings()
+        settings["open_output_after"] = True
+        settings["open_output_after_user"] = True
+        engine, window = self.make(behavior={}, lang="en", settings=settings)
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.ask_quit = lambda: True
+        window.burn_mp4(window.batch.files[0])
+        self.assertTrue(wait_until(
+            self.app, lambda: ("folder", engine.output_dir()) in engine.opened, timeout=15))
+
+    def test_nothing_opens_when_the_open_output_setting_is_off(self):
+        settings = FakeEngine(None, None).load_settings()
+        settings["open_output_after"] = False
+        engine, window = self.make(behavior={}, lang="en", settings=settings)
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.ask_quit = lambda: True
+        window.burn_mp4(window.batch.files[0])
+        self.assertTrue(wait_until(
+            self.app, lambda: window.workspace.export_bar.last_run_btn.isEnabled(), timeout=15))
+        self.assertNotIn(("folder", engine.output_dir()), engine.opened)
+
     def test_the_last_run_control_is_disabled_while_a_job_runs(self):
         engine, window = self.make(behavior={}, lang="en")
         engine.save_last_run([os.path.join(engine.tmp, "burned.mp4")])
