@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """إشارات ثقة faster-whisper: استخراج، حكم مراجعة، محاذاة، تقرير، ProjectStore."""
+import glob
 import os
+import re
 import sys
 import types
 import unittest
@@ -76,6 +78,50 @@ class ProjectStoreBridgeTests(unittest.TestCase):
         self.assertEqual(applied, 1)
         self.assertEqual(segments[0].confidence, -0.7)
         self.assertIsNone(segments[1].confidence)
+
+
+
+class UiNeverPrintsTheNumberTests(unittest.TestCase):
+    """الرقم ما يرجعش للواجهة: البيانات تفضل، والعرض يفضل لون وكلمة.
+
+    القرار: قيمة الثقة مش معايَرة، فأي رقم بيتعرض بيتقري كأنه حكم دقيق وهو مش
+    كده. الاختبار ده بيفشل لو حد وصّل القيمة لأي نص المستخدم شايفه — واجهة Tk
+    (ui.py)، واجهة Qt (subflow_qt)، أو تقرير مصدَّر (exports.py، report.py).
+    """
+
+    ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # القيمة نفسها، مش اسم الملف اللي جنب الترجمة (.confidence.json)
+    VALUE = re.compile(r"""\.confidence\b(?!\.json)|\[\s*['"]confidence['"]\s*\]""")
+    # أي حاجة بتحوّل قيمة لنص: %s، %d، format، f-string، str()
+    FORMAT = re.compile(r"""%\s*[\(\"'\w]|\.format\(|\bf["']|str\(""")
+    NAMES = ("ui.py", "exports.py", "report.py")
+
+    def _files(self):
+        found = [os.path.join(self.ROOT, name) for name in self.NAMES]
+        found += sorted(glob.glob(os.path.join(self.ROOT, "subflow_qt", "*.py")))
+        return [path for path in found if os.path.isfile(path)]
+
+    def test_no_user_facing_module_turns_a_confidence_value_into_text(self):
+        offenders = []
+        for path in self._files():
+            with open(path, encoding="utf-8") as handle:
+                for number, line in enumerate(handle.read().splitlines(), 1):
+                    if self.VALUE.search(line) and self.FORMAT.search(line):
+                        offenders.append("%s:%d: %s" % (os.path.relpath(path, self.ROOT),
+                                                        number, line.strip()))
+        self.assertEqual([], offenders,
+                         "قيمة الثقة مش معايَرة، فمينفعش تتحوّل لنص المستخدم شايفه؛ "
+                         "سيب اللون أو العدّاد يقول إن السطر محتاج مراجعة:\n"
+                         + "\n".join(offenders))
+
+    def test_the_data_behind_the_hint_is_still_there(self):
+        """الرقم اتشال من العرض بس: الإشارة والتقرير والملف الجانبي زي ما هم."""
+        report = qc.confidence_report(
+            [(0.0, 1.0, "أ")],
+            [qc.confidence_signal(seg(-1.5, 0.0, 1.0))])
+        self.assertEqual(report["segments"][0]["avg_logprob"], -1.5)
+        self.assertTrue(report["segments"][0]["needs_review"])
+        self.assertTrue(qc.needs_review(qc.confidence_signal(seg(-1.5, 0.0, 1.0))))
 
 
 if __name__ == "__main__":
