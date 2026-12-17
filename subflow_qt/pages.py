@@ -933,7 +933,8 @@ class SettingsPage(QtWidgets.QWidget):
         kl.addWidget(self.keys_title)
         kl.addWidget(self.keys_note)
         # قرار المستخدم وحده: المحركات الأونلاين (MyMemory/Google) مقفولة
-        # افتراضيًا، وتفعيلها بيوسّع قايمة المحركات في صفحة الترجمة.
+        # افتراضيًا. القايمة بتعرض كل المحركات على طول، فالتفعيل ده إذن الإرسال
+        # بس، والمحرك المقفول أو اللي مفتاحه ناقص بيقول السبب جنبه في صفحة الترجمة.
         self.online_cb = QtWidgets.QCheckBox()
         self.online_hint = label("", "Muted", wrap=True)
         self.online_cb.setChecked(bool(settings.get("online_engines")))

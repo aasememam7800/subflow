@@ -155,15 +155,23 @@ class Phase2(unittest.TestCase):
         self.assertTrue(page.go_burn_btn.isHidden())
         self.assertTrue(page.start_btn.isEnabled())
 
-    def test_api_key_in_settings_adds_engine(self):
-        window, engine = self.make()
-        names = lambda: [window.translate.engine_box.itemData(i) for i in range(window.translate.engine_box.count())]
-        self.assertNotIn("deepl", names())
+    def test_a_key_changes_the_reason_not_the_list(self):
+        # القرار: المحرك بمفتاح موجود في القايمة قبل المفتاح وبعده. المفتاح
+        # بيغيّر النص اللي جنبه، مش وجوده.
+        from subflow_qt.strings import tr
+        window, engine = self.make({"online": True})
+        page = window.translate
+        names = lambda: [page.engine_box.itemData(i) for i in range(page.engine_box.count())]
+        self.assertIn("deepl", names())
+        page.engine_box.setCurrentIndex(names().index("deepl"))
+        self.assertEqual(page.note.text(), tr("engine_key_missing"))
         window.prefs.deepl_edit.setText("secret-key")
         window.prefs.deepl_edit.editingFinished.emit()
         self.assertIn("deepl", names())
         self.assertEqual(engine.keys[0], "secret-key")
         self.assertEqual(engine.saved[-1]["deepl_key"], "secret-key")
+        page.engine_box.setCurrentIndex(names().index("deepl"))
+        self.assertEqual(page.note.text(), tr("engine_keyed_note"))
 
     def test_language_switch_keeps_translate_choices(self):
         window, _ = self.make()

@@ -27,6 +27,13 @@ def _fill(box, pairs, code):
     box.blockSignals(False)
 
 
+# نص كل حالة محرك: السبب لما مش قادر يشتغل، والإفصاح لما شغال.
+ENGINE_NOTES = {"online_off": "online_engine_off",
+                "key_missing": "engine_key_missing",
+                "keyed": "engine_keyed_note",
+                "online": "online_note"}
+
+
 class _ToolPage(QtWidgets.QWidget):
     """أساس مشترك: حالة الانشغال والقفل العام (شغل واحد في المرة) وبطاقة التشغيل الثابتة."""
 
@@ -349,9 +356,15 @@ class TranslatePage(_ToolPage):
             # ولو مفيش محرك محلي جاهز الترجمة بتفشل برسالة واضحة.
             self.note.setText(tr("auto_note"))
         elif name and self.engine.online_engine(name):
-            # الأونلاين بيعلن نفسه، ومقفول غير لما المستخدم يفعّله
-            self.note.setText(tr("online_note") if self.engine.online_allowed()
-                              else tr("online_engine_off"))
+            # المحرك الأونلاين موجود في القايمة دايماً. اللي بيتغيّر إنه مش قادر
+            # يشتغل، والسبب (أو الإفصاح عن اللي بيطلع من الجهاز) بيتكتب جنبه
+            # هنا بدل ما الاختيار يختفي من القايمة.
+            try:
+                note_key = str(self.engine.engine_note(name, self.settings) or "")
+            except Exception:
+                self.engine.log_exception("engine_note failed")
+                note_key = "online"
+            self.note.setText(tr(ENGINE_NOTES.get(note_key, "online_note")))
         else:
             self.note.setText("")
         self._show_edits()

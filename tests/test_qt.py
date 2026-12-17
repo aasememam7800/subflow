@@ -97,11 +97,24 @@ class FakeEngine:
         return [("Arabic", "ar"), ("English", "en"), ("Korean", "ko")]
 
     def translate_engines(self, settings=None):
-        out = [("Auto (offline)", "auto"), ("Argos (offline)", "argos"),
-               ("Google (online)", "google")]
-        if (settings or {}).get("deepl_key"):
-            out.append(("DeepL (API key)", "deepl"))
-        return out
+        # كل المحركات دايماً، زي النسخة الحقيقية: الإعدادات بتغيّر إن المحرك
+        # يشتغل ولا لأ، مش وجوده في القايمة.
+        return [("Auto (offline)", "auto"), ("Argos (offline)", "argos"),
+                ("Google (online)", "google"), ("MyMemory (online)", "mymemory"),
+                ("DeepL (API key)", "deepl"), ("Google Cloud (API key)", "google_cloud")]
+
+    def engine_needs_key(self, name):
+        return str(name or "").lower() in ("deepl", "google_cloud")
+
+    def engine_note(self, name, settings=None):
+        settings = settings if settings is not None else getattr(self, "settings", {})
+        if not self.online_engine(name):
+            return ""
+        if not (bool(settings.get("online_engines")) or self.behavior.get("online", False)):
+            return "online_off"
+        if self.engine_needs_key(name) and not str(settings.get("deepl_key") or "").strip():
+            return "key_missing"
+        return "keyed" if self.engine_needs_key(name) else "online"
 
     def default_engine(self):
         return "argos"

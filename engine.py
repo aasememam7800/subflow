@@ -203,12 +203,28 @@ def translate_languages():
 
 
 def translate_engines(settings=None):
-    """المحركات المتاحة دلوقتي: تلقائي + المحلي، والأونلاين بعد تفعيل صريح.
+    """كل محركات النسخة: تلقائي والمحلي والأونلاين، في قايمة واحدة.
 
-    القايمة نفسها جاية من translate.engine_choices، عشان مفيش خيار يتكرر
-    ومفيش محرك أونلاين يظهر من غير ما المستخدم يفعّله في الإعدادات.
+    القايمة نفسها جاية من translate.engine_choices: مفيش خيار يتكرر، ومفيش
+    محرك بيتشال منها عشان إعداد مقفول أو مفتاح ناقص. اللي بيقول السبب هو
+    engine_blocker، والواجهة بتعرضه جنب الاختيار.
     """
     return _translate.engine_choices(settings or {})
+
+
+def engine_blocker(name, settings=None):
+    """ليه المحرك ده مش قادر يشتغل دلوقتي: كود ثابت أو "" لو مفيش مانع."""
+    return _translate.engine_blocker(name, settings or {})
+
+
+def engine_needs_key(name):
+    """المحرك ده بيشتغل بمفتاح API؟"""
+    return _translate.engine_needs_key(name)
+
+
+def engine_note(name, settings=None):
+    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي."""
+    return _translate.engine_note(name, settings or {})
 
 
 def online_engines_enabled(settings=None):

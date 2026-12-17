@@ -732,21 +732,58 @@ def online_allowed():
     return bool(ONLINE_ALLOWED)
 
 
-def engine_choices(settings=None):
-    """المحركات اللي تتعرض في الواجهة: (الاسم, الكود) من غير أي تكرار.
+CLOUD_KEY_FIELDS = {"deepl": "deepl_key", "google_cloud": "google_cloud_key"}
 
-    «تلقائي» بيظهر مرة واحدة بس، والأونلاين مش بيظهر خالص لحد ما المستخدم
-    يفعّله من الإعدادات؛ ومحركات المفاتيح محتاجة المفتاح كمان.
+
+def engine_needs_key(name):
+    """المحرك ده بيشتغل بمفتاح API؟ (المفتاح بيتحفظ في Credential Manager)"""
+    return str(name or "").strip().lower() in CLOUD_KEY_FIELDS
+
+
+def engine_blocker(name, settings=None):
+    """سبب إن المحرك ده مش قادر يشتغل دلوقتي، أو "" لو مفيش مانع.
+
+    بيرجّع كود ثابت مش نص، عشان الواجهة تقول السبب بلغتها والاختبارات تتحقق
+    من القاعدة نفسها: "online_off" لما المستخدم مقفّل الأونلاين، و"key_missing"
+    لما المحرك بيشتغل بمفتاح ومفيش مفتاح متسجل. المحرك نفسه بيفشل بصوت عالي في
+    الحالتين؛ الدالة دي بتخلّي السبب يبان جنب الاختيار قبل ما المستخدم يشغّل.
     """
+    name = str(name or "").strip().lower()
+    if not is_online_engine(name):
+        return ""
     settings = settings or {}
-    enabled = bool(settings.get("online_engines")) or ONLINE_ALLOWED
-    names = ["auto"] + list(OFFLINE_ENGINES)
-    if enabled:
-        names += list(ONLINE_ENGINES)
-        if str(settings.get("deepl_key") or "").strip():
-            names.append("deepl")
-        if str(settings.get("google_cloud_key") or "").strip():
-            names.append("google_cloud")
+    if not (bool(settings.get("online_engines")) or ONLINE_ALLOWED):
+        return "online_off"
+    field = CLOUD_KEY_FIELDS.get(name)
+    if field and not (str(API_KEYS.get(name) or "").strip()
+                      or str(settings.get(field) or "").strip()):
+        return "key_missing"
+    return ""
+
+
+def engine_note(name, settings=None):
+    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي.
+
+    "online_off" و"key_missing" من engine_blocker (يعني المحرك مش قادر يشتغل)،
+    و"keyed" و"online" إفصاح عن اللي بيطلع من الجهاز لما المحرك شغال.
+    """
+    if not is_online_engine(name):
+        return ""
+    blocker = engine_blocker(name, settings)
+    if blocker:
+        return blocker
+    return "keyed" if engine_needs_key(name) else "online"
+
+
+def engine_choices(settings=None):
+    """كل محركات النسخة دي: (الاسم, الكود) من غير أي تكرار.
+
+    المحلي والأونلاين في قايمة واحدة دايماً. اللي بيتغيّر مع الإعدادات هو إن
+    المحرك يشتغل ولا لأ، مش وجوده: الإخفاء كان بيوهم المستخدم إن النسخة مفيهاش
+    أونلاين، وبيخفي DeepL عن اللي مفتاحه محفوظ في Credential Manager (الإعداد
+    بيفضل فاضي في الحالة دي). السبب بيظهر جنب الاختيار من engine_blocker.
+    """
+    names = ["auto"] + list(OFFLINE_ENGINES) + list(ONLINE_ENGINES) + list(CLOUD_ENGINES)
     choices, seen = [], set()
     for name in names:
         if name in seen or name not in ENGINE_LABEL:

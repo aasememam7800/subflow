@@ -177,8 +177,8 @@ class FrozenCliModes(unittest.TestCase):
 
 
 class GoogleEngineOption(unittest.TestCase):
-    """جوجل لسه معروف للتطبيق، بس أونلاين: مش بيظهر ومش بيشتغل غير بعد تفعيل
-    المستخدم. القاعدة الحاكمة: مفيش تحويل صامت لأونلاين أو مدفوع."""
+    """جوجل معروف للتطبيق، وأونلاين: بيظهر في قايمة صفحة الترجمة، ومش بيشتغل
+    غير بعد تفعيل المستخدم. القاعدة الحاكمة: مفيش تحويل صامت لأونلاين."""
 
     def test_google_is_known_but_not_on_by_default(self):
         import translate

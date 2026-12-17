@@ -47,6 +47,10 @@
   "methods": 23,
   "plain": 0
  },
+ "tests/test_engines_listed.py": {
+  "methods": 10,
+  "plain": 0
+ },
  "tests/test_engine_resilience.py": {
   "methods": 8,
   "plain": 0
