@@ -136,6 +136,30 @@ class AutoTest(unittest.TestCase):
         self.assertIn("Failed", page.list.item(0).text())
         self.assertIn("failed: 1", page.result_text.text())
 
+    def test_a_suspect_transcript_is_not_plain_done(self):
+        engine, page = self.make({"tail": "suspect"})
+        self.run_one(page)
+        self.assertIn("Done, but check the end of the file",
+                      page.list.item(0).text())
+        text = page.result_text.text()
+        self.assertIn("done but check the end: 1", text)
+        self.assertIn("Last line ends at 120 s of 600 s", text)
+        self.assertNotEqual(page.status.text(), "Done")
+
+    def test_a_suspect_transcript_keeps_its_skipped_step_visible(self):
+        engine, page = self.make({"tail": "suspect", "auto_notes": ["translate"]})
+        self.run_one(page)
+        text = page.result_text.text()
+        self.assertIn("Done, but check the end of the file", text)
+        self.assertIn("Done without translation", text)
+
+    def test_a_failed_file_with_a_saved_partial_is_not_counted_as_nothing(self):
+        engine, page = self.make({"clip.mp4": "fail_after_srt"})
+        self.run_one(page)
+        text = page.result_text.text()
+        self.assertIn("failed: 1", text)
+        self.assertIn("of those, a partial subtitle was saved: 1", text)
+
     def test_summary_explains_what_was_skipped(self):
         engine, page = self.make()
         page.last_info = {"extras": ["/out/clip_audio.wav", "/out/clip_clean.mp4"],

@@ -70,6 +70,12 @@ class FakeEngine:
         on_status("Working on " + os.path.basename(video))
         if mode == "fail":
             raise RuntimeError("boom")
+        if mode == "fail_after_srt":
+            # زي تفريغ مبتور: الترجمة الجزئية بتتحفظ وبعدها استثناء
+            partial = os.path.join(self.tmp, "partial.srt")
+            with open(partial, "w", encoding="utf-8") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
+            raise RuntimeError("truncated")
         if mode == "slow":
             for step in range(400):
                 if job["cancel"].is_set():
@@ -256,6 +262,14 @@ class FakeEngine:
                 "notes": notes, "errors": errors,
                 "state": filestate.state_for(notes)}
 
+
+    def completeness_for(self, srt):
+        """حكم اكتمال التفريغ زي اللي المحرك بيكتبه في تقرير الثقة."""
+        verdict = self.behavior.get("tail")
+        if not verdict:
+            return {}
+        return {"verdict": verdict, "last_end": 120.0, "duration": 600.0,
+                "tail_gap": 480.0}
 
     def font_for_srt(self, path):
         return "Arial"

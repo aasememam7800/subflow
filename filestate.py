@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""حالة الملف بعد خط الأنابيب: تم / تم من غير ترجمة / تم من غير حرق / فشل.
+"""حالة الملف بعد خط الأنابيب: تم / تم من غير ترجمة / تم من غير حرق /
+تم بس راجع آخر الملف / فشل.
 
 المشكلة اللي الملف ده بيقفلها: الخطوات التلقائية بعد التفريغ (ترتيب السطور،
 ترجمة، حرق) بتمسك أي خطأ وتكتبه في notes، فالعملية كانت بترجع عادي والملف
@@ -15,6 +16,9 @@ DONE = "done"
 DONE_WITHOUT_TRANSLATION = "done_without_translation"
 DONE_WITHOUT_BURN = "done_without_burn"
 DONE_WITHOUT_TRANSLATION_AND_BURN = "done_without_translation_and_burn"
+# التفريغ نفسه مش مضمون: آخر سطر بيخلص قبل نهاية الملف بكتير. الملف اتكتب،
+# فهو مش فشل، بس «تم» لوحدها بتوهم المستخدم إن الشغل كامل.
+DONE_CHECK_TAIL = "done_check_tail"
 FAILED = "failed"
 
 # رموز الخطوات في notes (نفس AUTO_NOTE_* في المحرك)
@@ -23,12 +27,13 @@ NOTE_MODEL = "model"
 NOTE_BURN = "burn"
 
 ALL = (DONE, DONE_WITHOUT_TRANSLATION, DONE_WITHOUT_BURN,
-       DONE_WITHOUT_TRANSLATION_AND_BURN, FAILED)
+       DONE_WITHOUT_TRANSLATION_AND_BURN, DONE_CHECK_TAIL, FAILED)
 PARTIAL = (DONE_WITHOUT_TRANSLATION, DONE_WITHOUT_BURN,
            DONE_WITHOUT_TRANSLATION_AND_BURN)
+REVIEW = (DONE_CHECK_TAIL,)
 
 
-def state_for(notes=(), failed=False):
+def state_for(notes=(), failed=False, check_tail=False):
     """الحالة من ملاحظات الخطوات التلقائية، أو فشل صريح في التفريغ نفسه.
 
     «الموديل مش منزّل» معناها الترجمة اتخطّت، فالحالة «من غير ترجمة».
@@ -36,6 +41,10 @@ def state_for(notes=(), failed=False):
     """
     if failed:
         return FAILED
+    if check_tail:
+        # التفريغ مش مضمون: أي خطوة بعده بتبقى على أساس نص ممكن يكون مبتور،
+        # فالحالة تقول «راجع آخر الملف» حتى لو الترجمة أو الحرق عدّوا.
+        return DONE_CHECK_TAIL
     notes = set(notes or ())
     no_translation = NOTE_TRANSLATE in notes or NOTE_MODEL in notes
     no_burn = NOTE_BURN in notes
@@ -50,6 +59,11 @@ def state_for(notes=(), failed=False):
 
 def is_partial(state):
     return str(state or "") in PARTIAL
+
+
+def is_review(state):
+    """الملف اتكتب بس محتاج مراجعة: التفريغ ممكن يكون ناقص."""
+    return str(state or "") in REVIEW
 
 
 def is_complete(state):

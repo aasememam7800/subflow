@@ -5,6 +5,7 @@
 شكل المحرك الداخلي (أو اتنقل لملف تاني) بنعدّل هنا بس وما نلمسش الواجهة.
 المحرك نفسه (process_one وغيره) مش بيتغيّر: بنناديه زي ما تاب التفريغ في Tk بيناديه.
 """
+import json
 import os
 import threading
 import traceback
@@ -37,6 +38,25 @@ def new_job():
 
 def process_one(video, settings, job, on_status, on_progress):
     return _vc.process_one(video, settings, job, on_status, on_progress)
+
+
+def completeness_for(srt_path):
+    """حكم اكتمال التفريغ اللي المحرك كتبه جنب الترجمة.
+
+    process_one بيكتب تقرير ثقة فيه "completeness" (verdict/last_end/
+    duration/tail_gap). هنا بنقراه بس ومش بنلمس المحرك. مفيش تقرير أو تقرير
+    تالف = قاموس فاضي: مفيش حكم، وده مش خطأ.
+    """
+    if not srt_path:
+        return {}
+    path = os.path.splitext(str(srt_path))[0] + ".confidence.json"
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    verdict = (data or {}).get("completeness") or {}
+    return dict(verdict) if isinstance(verdict, dict) else {}
 
 
 def friendly_error(error):

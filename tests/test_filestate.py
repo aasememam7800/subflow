@@ -37,6 +37,23 @@ class StateTest(unittest.TestCase):
         self.assertEqual(filestate.state_for(["translate", "burn"], failed=True),
                          filestate.FAILED)
 
+    def test_a_suspect_tail_is_its_own_state(self):
+        self.assertEqual(filestate.state_for([], check_tail=True),
+                         filestate.DONE_CHECK_TAIL)
+        self.assertEqual(filestate.state_for(["tidy"], check_tail=True),
+                         filestate.DONE_CHECK_TAIL)
+        counts = filestate.summarize([filestate.DONE_CHECK_TAIL,
+                                      filestate.DONE])
+        self.assertEqual(counts[filestate.DONE_CHECK_TAIL], 1)
+        self.assertEqual(counts[filestate.DONE], 1)
+        self.assertFalse(filestate.is_partial(filestate.DONE_CHECK_TAIL))
+        self.assertFalse(filestate.is_complete(filestate.DONE_CHECK_TAIL))
+        self.assertTrue(filestate.is_review(filestate.DONE_CHECK_TAIL))
+
+    def test_a_failed_transcription_wins_over_a_suspect_tail(self):
+        self.assertEqual(filestate.state_for([], failed=True, check_tail=True),
+                         filestate.FAILED)
+
     def test_partial_and_complete(self):
         self.assertTrue(filestate.is_partial(filestate.DONE_WITHOUT_BURN))
         self.assertFalse(filestate.is_partial(filestate.DONE))

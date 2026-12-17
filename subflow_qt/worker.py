@@ -33,6 +33,22 @@ def _text(value):
     return str(value or "")
 
 
+def _srt_names(folder):
+    """أسماء ملفات الترجمة اللي موجودة في مجلد الخرج دلوقتي."""
+    try:
+        return set(name for name in os.listdir(folder)
+                   if name.lower().endswith(".srt"))
+    except OSError:
+        return set()
+
+
+def _output_dir(engine):
+    try:
+        return engine.output_dir()
+    except Exception:
+        return ""
+
+
 _GRAVEYARD = []
 _ALIVE = set()
 
@@ -67,7 +83,7 @@ class TranscribeWorker(QtCore.QObject):
     progress = QtCore.Signal(int, object, str, bool)   # نسبة، وقت متبقي، ملاحظة، شريط بيلف
     file_started = QtCore.Signal(int, int, str)
     file_done = QtCore.Signal(str, str, str, int, object)   # فيديو، srt، txt، عدد السطور، تفاصيل
-    file_failed = QtCore.Signal(str, str)
+    file_failed = QtCore.Signal(str, str, object)   # فيديو، رسالة، تفاصيل
     all_done = QtCore.Signal(bool, int, int)           # اتلغى؟، عدد الفاشل، عدد الناجح
 
     def __init__(self, engine, queue, settings):
@@ -92,6 +108,9 @@ class TranscribeWorker(QtCore.QObject):
                     break
                 name = os.path.basename(video)
                 self.file_started.emit(index, total, name)
+                # بنصوّر مجلد الخرج قبل الملف: لو التفريغ وقع بعد ما كتب
+                # ترجمة جزئية، الفرق ده هو الدليل إن فيه ملف اتحفظ فعلاً.
+                before = _srt_names(_output_dir(engine))
                 try:
                     srt, txt, extras, rows = engine.process_one(
                         video, self.settings, self.job,
@@ -109,12 +128,24 @@ class TranscribeWorker(QtCore.QObject):
                         message = engine.friendly_error(error)
                     except Exception:
                         message = str(error)
-                    self.file_failed.emit(video, str(message)[:300])
+                    info = {}
+                    fresh = sorted(_srt_names(_output_dir(engine)) - before)
+                    if fresh:
+                        info["partial_srt"] = os.path.join(
+                            _output_dir(engine), fresh[-1])
+                    self.file_failed.emit(video, str(message)[:300], info)
                 else:
                     successes += 1
                     engine.log("Done: %s and %s" % (srt, txt))
                     info = {"extras": list(extras or []), "auto": None,
-                            "state": "done", "errors": []}
+                            "state": filestate.DONE, "errors": []}
+                    # التفريغ ممكن ينتهي من غير استثناء وهو مبتور. الحكم
+                    # بيتقرا من تقرير المحرك، والحالة تقوله للمستخدم.
+                    tail = engine.completeness_for(srt)
+                    if str(tail.get("verdict") or "") == "suspect":
+                        info["tail"] = {"last_end": tail.get("last_end"),
+                                        "duration": tail.get("duration"),
+                                        "tail_gap": tail.get("tail_gap")}
                     if self.settings.get("auto_flow"):
                         # نفس ترتيب تاب التفريغ في Tk: ترتيب السطور، وبعدين ترجمة، وبعدين حرق
                         try:
@@ -136,8 +167,14 @@ class TranscribeWorker(QtCore.QObject):
                             srt = info["auto"].get("srt") or srt
                             # الحالة بتروح للواجهة مع الملف: تم / من غير ترجمة /
                             # من غير حرق / فشل، ومعاها رسالة الخطأ الحقيقية
-                            info["state"] = info["auto"].get("state") or "done"
+                            info["state"] = (info["auto"].get("state")
+                                             or filestate.DONE)
                             info["errors"] = list(info["auto"].get("errors") or [])
+                    # حالة الخطوات التلقائية بتتحفظ جنب الحالة النهائية، عشان
+                    # ملف مبتور اتخطّت ترجمته يبان فيه الاتنين مش واحد بس.
+                    info["auto_state"] = info["state"]
+                    if info.get("tail"):
+                        info["state"] = filestate.DONE_CHECK_TAIL
                     self.file_done.emit(video, srt, txt, int(rows), info)
         except BaseException:
             # BaseException مش Exception: SystemExit أو أي حاجة تانية كانت بتطلع
