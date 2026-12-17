@@ -222,5 +222,9 @@
  "tests/test_translation_qa.py": {
   "methods": 12,
   "plain": 0
+ },
+ "tests/test_text_translate.py": {
+  "methods": 6,
+  "plain": 0
  }
 }
