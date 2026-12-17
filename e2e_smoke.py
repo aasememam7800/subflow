@@ -191,6 +191,14 @@ def main(argv=None):
         report.add("2 engine loads", False, traceback.format_exc().splitlines()[-1])
         return _finish(report, payload, out_dir, args)
 
+    # الـexe بيتشغّل من غير كونسول (console=False)، فالسجل هو المكان الوحيد اللي
+    # التتبع الكامل بيتحفظ فيه. من غير start_log الدالة log() بترجع فورًا وما
+    # بتكتبش أي حاجة، وساعتها تقرير فاشل بيبقى فيه آخر سطر بس.
+    try:
+        vc.start_log()
+    except BaseException:
+        pass
+
     ffmpeg = vc.tool_path("ffmpeg")
     ffprobe = vc.tool_path("ffprobe")
     report.add("2 ffmpeg found", bool(ffmpeg), ffmpeg or "not found")
@@ -235,6 +243,7 @@ def main(argv=None):
         srt, txt, extras, rows = engine.process_one(media, settings, job,
                                                     status, progress)
     except Exception:
+        vc.log("e2e: transcribe failed\n" + traceback.format_exc())
         report.add("5 transcribe", False, traceback.format_exc().splitlines()[-1])
         return _finish(report, payload, out_dir, args)
 
@@ -247,6 +256,7 @@ def main(argv=None):
     try:
         auto = engine.auto_after(media, srt, settings, status, job)
     except Exception:
+        vc.log("e2e: the automatic next steps failed\n" + traceback.format_exc())
         report.add("6 next steps", False, traceback.format_exc().splitlines()[-1])
         return _finish(report, payload, out_dir, args)
 
