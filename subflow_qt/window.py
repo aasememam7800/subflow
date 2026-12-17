@@ -97,6 +97,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.workspace.lines.syncRequested.connect(self.sync_with_video)
         self.set_sync_state()
+        self.set_export_formats()
         self.lineset.saved.connect(lambda _p: self.workspace.refresh_counts())
         self.lineset.saveFailed.connect(self._on_save_failed)
         try:
@@ -684,7 +685,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if "srt" in kinds:
             self._export_srt(entry)
-        for kind in ("vtt", "txt", "docx"):
+        for kind in ("vtt", "txt", "docx", "ass", "ssa", "pdf"):
             if kind in kinds:
                 self._export_as(kind)
         if "mp4" in kinds:
@@ -709,6 +710,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
         runner = self._spawn_runner()
         runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+
+    def set_export_formats(self):
+        """PDF محتاج مكتبة زيادة: لو مش مسطّبة الشيب بيتقفل والسبب يبان."""
+        try:
+            available = bool(self.engine.pdf_available())
+        except Exception:
+            available = False
+        self.workspace.export_bar.set_format_available(
+            "pdf", available, "" if available else tr("pdf_missing"))
 
     def set_sync_state(self):
         """زرار المزامنة بيتقفل من غير ffsubsync، وكمان طول ما فيه شغل شغال."""

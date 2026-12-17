@@ -315,6 +315,9 @@ class FakeEngine(object):
         return memory_io.write_tm(path, [("cue", "سطر")])
 
     # ---- المزامنة مع الصوت ----
+    def pdf_available(self):
+        return bool(self.behavior.get("pdf", True))
+
     def sync_available(self):
         return bool(self.behavior.get("sync", True))
 
@@ -465,9 +468,6 @@ class FakeEngine(object):
         return [0.5] * buckets
 
 
-
-    def pdf_available(self):
-        return True
 
 
 def _seconds(text):
@@ -837,6 +837,32 @@ class WorkspaceTest(unittest.TestCase):
         window.cancel()
         self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=15))
 
+    def test_the_export_row_offers_every_format_main_had(self):
+        engine, window = self.make()
+        bar = window.workspace.export_bar
+        for kind in ("srt", "vtt", "txt", "docx", "ass", "ssa", "pdf", "mp4"):
+            self.assertIn(kind, bar.checks)
+        self.assertEqual(list(bar.checks),
+                         ["mp4", "srt", "vtt", "txt", "docx", "ass", "ssa", "pdf"])
+
+    def test_pdf_is_disabled_with_its_reason_when_the_library_is_missing(self):
+        engine, window = self.make(behavior={"pdf": False})
+        box = window.workspace.export_bar.checks["pdf"]
+        self.assertFalse(box.isEnabled())
+        self.assertIn("fpdf2", box.toolTip())
+
+    def test_each_checked_format_reaches_the_engine(self):
+        engine, window = self.make(behavior={"pdf": True})
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.export(["ass", "ssa", "pdf"])
+        self.assertTrue(wait_until(self.app, lambda: len(getattr(engine, "exported", [])) == 3,
+                                   timeout=15))
+        kinds = [kind for _path, kind in getattr(engine, "exported", [])]
+        self.assertEqual(sorted(kinds), ["ass", "pdf", "ssa"])
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()

@@ -28,7 +28,8 @@ MODE_KEYS = {MODE_TRANSCRIBE: "mode_transcribe_chip",
              MODE_TRANSLATE: "mode_translate_short"}
 
 FORMATS = (("mp4", "fmt_mp4"), ("srt", "fmt_srt"), ("vtt", "fmt_vtt"),
-           ("txt", "fmt_txt"), ("docx", "fmt_docx"))
+           ("txt", "fmt_txt"), ("docx", "fmt_docx"), ("ass", "fmt_ass"),
+           ("ssa", "fmt_ssa"), ("pdf", "fmt_pdf"))
 
 
 class ExportBar(QtWidgets.QWidget):
@@ -95,6 +96,16 @@ class ExportBar(QtWidgets.QWidget):
             self.count.setText("\u25cf " + (tr("low_left") % int(low)))
         else:
             self.count.setText(tr("low_none"))
+
+    def set_format_available(self, key, available, reason=""):
+        """صيغة مش متاحة على الجهاز ده: الشيب يتقفل والسبب في التلميح."""
+        box = self.checks.get(key)
+        if box is None:
+            return
+        box.setEnabled(bool(available))
+        box.setToolTip("" if available else str(reason or ""))
+        if not available:
+            box.setChecked(False)
 
     def chosen(self):
         return [key for key, _text in FORMATS if self.checks[key].isChecked()]
