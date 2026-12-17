@@ -25,14 +25,30 @@ def _read(name):
         return handle.read()
 
 
-def _setup_bat_lists():
-    """قوايم setup.bat: (النسخ، التحقق)."""
-    text = _read("setup.bat")
+def _setup_bat_lists_from(text):
+    """قوايم setup.bat من نص معيّن: (النسخ، التحقق)."""
     found = re.findall(r"for %%F in \(([^)]*)\) do \(", text)
     lists = []
     for item in found:
         lists.append([name.strip() for name in item.split() if name.strip()])
     return lists
+
+
+def _setup_bat_lists():
+    """قوايم setup.bat: (النسخ، التحقق)."""
+    return _setup_bat_lists_from(_read("setup.bat"))
+
+
+def _list_parity_problems(copied, verified):
+    """اختلاف قايمة النسخ وقايمة التحقق، في الاتجاهين."""
+    problems = []
+    only_copied = sorted(set(copied) - set(verified))
+    only_verified = sorted(set(verified) - set(copied))
+    if only_copied:
+        problems.append("copied but not verified: " + ", ".join(only_copied))
+    if only_verified:
+        problems.append("verified but not copied: " + ", ".join(only_verified))
+    return problems
 
 
 def _launcher_files():
@@ -83,6 +99,42 @@ class InstallTest(unittest.TestCase):
         deleted = {name.strip() for name in match.group(1).split() if name.strip()}
         not_deleted = [name for name in modules if name not in deleted]
         self.assertEqual(not_deleted, [], "uninstall.bat does not delete: " + ", ".join(not_deleted))
+
+    def test_the_copy_list_and_the_verify_list_carry_the_same_files(self):
+        """قايمة النسخ وقايمة التحقق لازم يكونوا نفس الملفات بالظبط.
+
+        الثغرة اللي كانت مفتوحة: الاختبارات بتقارن قايمة النسخ بالشجرة، وبتقارن
+        ملفات المشغّل في القايمتين - لكن موديول جذري كان ممكن يتشال من قايمة
+        التحقق لوحده ويفضل في النسخ، فالتركيب الناقص يعدّي التحقق بدل ما يقول
+        MISSING، والـCI يفضل أخضر.
+        """
+        lists = _setup_bat_lists()
+        self.assertGreaterEqual(len(lists), 2, "setup.bat should copy and then verify")
+        copied, verified = lists[0], lists[1]
+        self.assertGreaterEqual(len(copied), 40, "the copy list looks truncated")
+        self.assertGreaterEqual(len(verified), 40, "the verify list looks truncated")
+        self.assertEqual(_list_parity_problems(copied, verified), [],
+                         "setup.bat copies one set of files and verifies another")
+
+    def test_the_parity_check_catches_a_module_dropped_from_one_list_only(self):
+        """التحقق من التحقق: لو موديول اتشال من قايمة واحدة بس، الفحص يمسكه.
+
+        من غير ده، الاختبار اللي فوق ممكن يبقى أخضر على أي حال لأنه بيقارن
+        القايمتين بنفس الكود اللي بيفشل.
+        """
+        lists = _setup_bat_lists()
+        module = "project_translation_memory.py"
+        self.assertIn(module, lists[0])
+        self.assertIn(module, lists[1])
+        copied = lists[0]
+        verified = [name for name in lists[1] if name != module]
+        self.assertEqual(_list_parity_problems(copied, verified),
+                         ["copied but not verified: " + module])
+        copied = [name for name in lists[0] if name != module]
+        verified = lists[1]
+        self.assertEqual(_list_parity_problems(copied, verified),
+                         ["verified but not copied: " + module])
+        self.assertEqual(_list_parity_problems(lists[0], lists[1]), [])
 
     def test_check_release_requires_what_the_launcher_runs(self):
         for name in _launcher_files():

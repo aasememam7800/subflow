@@ -76,7 +76,7 @@
   "plain": 0
  },
  "tests/test_install.py": {
-  "methods": 5,
+  "methods": 7,
   "plain": 0
  },
  "tests/test_job_queue.py": {
