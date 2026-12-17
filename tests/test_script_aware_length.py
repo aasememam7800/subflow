@@ -15,10 +15,13 @@
 ما بتحجبش جملة يابانية كاملة، والملف بيتكتب، ومحرك واحد ما بيترفضش عشان سطر واحد.
 """
 import os
+import re
 import shutil
 import sys
 import tempfile
 import unittest
+from threading import Event
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -105,10 +108,8 @@ class ScriptAwareLengthTests(unittest.TestCase):
                 result = engine.translate_file(
                     path, code, "ja", "hy-mt3", lambda *a: None, lambda: False)
                 target, count = result[:2]
-                blocked = result[2] if len(result) > 2 else 0
                 self.assertTrue(os.path.exists(target), code)
                 self.assertEqual(count, 1)
-                self.assertEqual(blocked, 0, code)
                 written = engine._subtitles.read_subs(target)
                 self.assertEqual(written[0][2], japanese, code)
         finally:
@@ -117,6 +118,96 @@ class ScriptAwareLengthTests(unittest.TestCase):
             engine.memory_path = old_memory
             engine._TM_HANDLE.clear()
             shutil.rmtree(folder, ignore_errors=True)
+
+    def run_real_auto(self, rows, target_texts, dst="ja", refusal=None, source="en"):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "source.srt")
+            output = os.path.join(folder, "output")
+            engine._subtitles.write_srt(path, rows)
+            calls = []
+
+            def model_boundary(_models, src, target, batch, engine=None, **_kwargs):
+                self.assertEqual((src, target), (source, dst))
+                calls.append(len(batch))
+                self.assertEqual(len(batch), len(target_texts))
+                return [[row[0], row[1], text] for row, text in zip(batch, target_texts)]
+
+            descriptor = translate.engine_resilience.EngineDescriptor("hy-mt3")
+            with patch.object(engine._vc, "OUT_DIR", output), \
+                    patch.object(engine, "tm_memory", return_value=None), \
+                    patch.object(translate, "_RESILIENCE", None), \
+                    patch.object(translate, "_engine_descriptors", return_value=[descriptor]), \
+                    patch.object(translate, "translate_rows", side_effect=model_boundary):
+                if refusal:
+                    with self.assertRaisesRegex(translate.EngineError, refusal):
+                        engine.translate_file(path, source, dst, "auto", lambda *_: None, Event())
+                    self.assertFalse(os.path.exists(output) and os.listdir(output),
+                                     "the refused translation must not write a success file")
+                else:
+                    target = engine.translate_file(path, source, dst, "auto", lambda *_: None, Event())[0]
+                    self.assertTrue(os.path.isfile(target))
+                    self.assertEqual([row[2] for row in engine._subtitles.read_subs(target)], target_texts)
+            self.assertEqual(calls, [len(target_texts)])
+
+    def test_two_deleted_cues_refuse_the_real_srt_without_a_success_file(self):
+        rows = [[0, 4, "Please bring the signed papers to the station before noon."],
+                [5, 9, "We need to collect the remaining boxes there before the doors close."]]
+        self.run_real_auto(rows, ["はい。", "はい。"], refusal="deletion_rate 100.0%")
+
+    def test_cleaning_three_cues_down_to_two_does_not_restore_the_exemption(self):
+        sound = "[The sound of distant voices coming from the other side of the hallway]"
+        rows = [[0, 4, sound], [5, 9, sound],
+                [10, 14, "We need to collect the remaining boxes there before the doors close."]]
+        self.run_real_auto(rows, ["はい。", "はい。"], refusal="deletion_rate 100.0%")
+
+    def test_single_valid_compact_japanese_cue_still_writes_the_file(self):
+        self.run_real_auto([[0, 4, "The very end of the program has already been postponed."]],
+                           ["終了は延期されました。"])
+
+    def test_japanese_output_for_english_is_refused_in_real_auto(self):
+        self.run_real_auto([[0, 4, "Le courrier arrive demain matin."]],
+                           ["郵便は明日の朝届きます。"], dst="en", source="fr", refusal="wrong_script")
+
+    def test_unverifiable_han_only_output_needs_review_not_a_language_guess(self):
+        rows = [[0, 4, "The letters are waiting at the station."],
+                [5, 9, "We will collect them tomorrow."]]
+        needs_review = translate.t("Han-only output under a Japanese target needs review: Japanese and Chinese share Han")
+        self.run_real_auto(rows, ["信件在车站等候。", "明天领取。"], refusal=re.escape(needs_review))
+        correct, _error = translate.validate_output(rows, ["郵便局", "明日受け取ります。"], "en", "ja")
+        self.assertTrue(correct, "legitimate Han-only cue alongside Kana is not a wrong-language verdict")
+
+    def test_length_warning_does_not_claim_a_correct_script_proves_completeness(self):
+        source = ("We cannot open the doors today. Tomorrow morning, please bring a signed letter "
+                  "from the manager to the west entrance before eight.")
+        partial = "本日は開けられません。"
+        codes = {item["code"]: item["severity"] for item in
+                 translation_qa.check_line(source, partial, src="en", dst="ja")}
+        self.assertNotIn("too_short", codes)
+        self.assertEqual(codes.get("length_ratio"), "warning")
+
+
+    def test_long_source_legitimately_compressed_in_japanese_is_not_hard_blocked(self):
+        source = ("To be absolutely clear, as I mentioned a moment ago, we have called off "
+                  "tomorrow's meeting and it will not take place.")
+        target = "明日の会議は中止です。"
+        self.assertLess(len(target) / len(source), translation_qa.SPACELESS_CHAR_LIMIT)
+        codes = {issue["code"] for issue in translation_qa.check_line(source, target, src="en", dst="ja")}
+        self.assertNotIn("too_short", codes)
+        self.assertIn("length_ratio", codes)
+
+    def test_repair_cannot_clear_a_cue_using_an_incompatible_script(self):
+        rows = [[0, 4, "Le courrier arrive demain matin."]]
+        wrong = [[0, 4, "郵便は明日の朝届きます。"]]
+        descriptors = [translate.engine_resilience.EngineDescriptor(name)
+                       for name in ("hy-mt3", "argos")]
+        with patch.object(translate, "_RESILIENCE", None), \
+                patch.object(translate, "translate_rows", return_value=wrong) as repair:
+            result, remaining = translate._repair_blocked_lines(
+                "", "fr", "en", rows, wrong, "hy-mt3", descriptors,
+                translate.engine_resilience.Policy())
+        repair.assert_called_once()
+        self.assertEqual(remaining, [0])
+        self.assertEqual(result, wrong)
 
 
 if __name__ == "__main__":

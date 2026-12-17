@@ -426,8 +426,12 @@ def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
         except Exception:
             verdict = {"reject_engine": False, "reasons": []}
         if verdict["reject_engine"]:
-            return False, ("copy/deletion gate: " +
-                           "; ".join(verdict["reasons"]))
+            reason = "; ".join(verdict["reasons"])
+            if reason.startswith("wrong_script"):
+                return False, t("Target script does not match the translation language") + ": " + reason
+            return False, "copy/deletion gate: " + reason
+        if verdict.get("requires_script_review"):
+            return False, t("Han-only output under a Japanese target needs review: Japanese and Chinese share Han")
     return True, ""
 
 
@@ -599,8 +603,7 @@ def _repair_blocked_lines(models_dir, src, dst, rows, result, used_engine,
         for index, fixed_row in zip(remaining, fixed):
             issues = translation_qa.check_line(
                 rows[index][2], fixed_row[2], src=src, dst=dst)
-            if any(item["code"] in ("untranslated_copy", "too_short", "empty")
-                   for item in issues):
+            if any(item["code"] in translation_qa.VIEWER_BLOCKING_CODES for item in issues):
                 still.append(index)
             else:
                 repaired[index][2] = fixed_row[2]

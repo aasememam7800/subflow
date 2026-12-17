@@ -48,7 +48,11 @@ _SCRIPTS = {
 # و«حروف=0.40»، فالسطر يتعلّم محجوب والملف كله يترمي. القياس هنا بالحروف،
 # والعتبة أقل لأن اليابانية والصينية أكثف من الإنجليزية في عدد الحروف.
 SPACELESS_LANGUAGES = {"ja", "zh", "ko", "th", "lo", "my", "km"}
+# 0.20 is an empirical omission signal, not a language or translation-quality
+# threshold. A proportion alone cannot distinguish truncation from compression.
 SPACELESS_CHAR_LIMIT = 0.20
+CATASTROPHIC_TARGET_LETTERS = 4
+VIEWER_BLOCKING_CODES = frozenset(("untranslated_copy", "too_short", "empty", "wrong_script"))
 _SPACELESS_CHARS = re.compile(
     "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0eff]")
 
@@ -274,14 +278,15 @@ def check_line(source, target, src="", dst="", glossary=None,
         char_ratio = len(dst_text) / float(len(src_text))
         src_word_count = len(src_text.split())
         word_ratio = len(dst_text.split()) / float(max(1, src_word_count))
-        spaceless = dst_code in SPACELESS_LANGUAGES or _is_spaceless(dst_text)
+        spaceless = dst_code in SPACELESS_LANGUAGES or (not dst_code and _is_spaceless(dst_text))
         detail = "chars=%.2f words=%.2f src_words=%d" % (
             char_ratio, word_ratio, src_word_count)
         if spaceless:
-            # الهدف مش بيفصل كلمات: الطول بالحروف بس، والعتبة أقل. عدّ الكلمات
-            # هنا بيعدّ المسافات، فأي جملة يابانية قصيرة كانت بتبان محذوفة.
-            if char_ratio < SPACELESS_CHAR_LIMIT:
-                issues.append(_issue("too_short", "error", detail + " spaceless"))
+            letters = sum(char.isalpha() for char in dst_text)
+            if char_ratio < SPACELESS_CHAR_LIMIT and letters <= CATASTROPHIC_TARGET_LETTERS:
+                code = "deletion_review" if src_word_count > 30 else "too_short"
+                severity = "warning" if code == "deletion_review" else "error"
+                issues.append(_issue(code, severity, detail + " catastrophic omission"))
         else:
             if (src_code, dst_code) == ("en", "ar"):
                 char_limit = 0.45
@@ -307,15 +312,21 @@ def check_line(source, target, src="", dst="", glossary=None,
 
     expected = _expected_scripts(dst_code)
     if expected and dst_text:
-        counts = _script_counts(dst_text)
+        lexical = _PLACEHOLDER.sub("", dst_text)
+        counts = _script_counts(lexical)
         total = sum(counts.values())
         wanted = sum(counts[name] for name in expected)
-        if total >= 4 and wanted == 0:
-            issues.append(_issue("wrong_script", "error",
-                                 "expected %s" % "/".join(expected)))
-        elif total >= 8 and wanted / float(total) < 0.5:
-            issues.append(_issue("script_mix", "warning",
-                                 "%d/%d in expected script" % (wanted, total)))
+        # Unknown code ranges are not evidence of an incompatible script.
+        # A lone Latin token in another script is often a name or a product.
+        latin_name = (counts["latin"] == total and "latin" not in expected
+                      and len(lexical.split()) == 1)
+        if total >= 4 and wanted == 0 and not counts["other"] and not latin_name:
+            issues.append(_issue("wrong_script", "error", "expected %s" % "/".join(expected)))
+        elif total >= 8 and wanted / float(total) < 0.5 and not latin_name:
+            issues.append(_issue("script_mix", "warning", "%d/%d in expected script" % (wanted, total)))
+        if dst_code == "ja" and counts["han"] and not counts["kana"]:
+            # Han alone is compatible with Japanese *and* Chinese, not proof of either.
+            issues.append(_issue("shared_han_review", "warning", "Japanese or Chinese cannot be determined from Han alone"))
 
     display = DISPLAY.get(dst_code)
     if display and dst_text:
@@ -357,17 +368,20 @@ def check_rows(source_rows, target_rows, src="", dst="", glossary=None):
         issues = check_line(source_row[2], target_row[2], src=src, dst=dst,
                             glossary=glossary, duration=duration)
         blocking = any(item["severity"] == "error" for item in issues)
-        viewer_blocked = any(item["code"] in ("untranslated_copy", "too_short",
-                                              "empty")
-                             for item in issues)
+        viewer_blocked = any(item["code"] in VIEWER_BLOCKING_CODES for item in issues)
         errors += sum(1 for item in issues if item["severity"] == "error")
         warnings += sum(1 for item in issues if item["severity"] == "warning")
         quarantined += 1 if blocking else 0
         codes = {item["code"] for item in issues}
+        target_counts = _script_counts(_PLACEHOLDER.sub("", _plain(target_row[2])))
         lines.append({"index": index, "issues": issues,
                       "needs_review": bool(issues),
                       "quarantine": blocking,
                       "viewer_blocked": viewer_blocked,
+                      "wrong_script": "wrong_script" in codes,
+                      "shared_han_review": "shared_han_review" in codes,
+                      "target_kana": bool(target_counts["kana"]),
+                      "target_has_letters": bool(sum(target_counts.values())),
                       "copy_blocked": "untranslated_copy" in codes,
                       "deletion_blocked": "too_short" in codes})
     return {"lines": lines,
@@ -412,11 +426,15 @@ def assess_project(report):
     deleted = [line["index"] for line in lines if line.get("deletion_blocked")]
     blocked = [line["index"] for line in lines if line.get("viewer_blocked")]
     reasons = []
-    # نسبة على ملف من سطر أو سطرين مش نمط فشل: السطر المحجوب هو الملف كله،
-    # والنسبة 100% بتقول «الملف بايظ» بينما الحقيقة ممكن تكون سطر واحد بايظ.
-    # الحكم الصح في الحالة دي إن الملف يتكتب والسطر يتعلّم - نفس مبدأ بقية
-    # الإصلاح. النسبة بتبقى دليل نمط لما يكون فيه سطرين محجوبين على الأقل.
-    rate_is_a_pattern = len(blocked) >= 2 and total >= 3
+    # Two blocked cues can be evidence of a pattern even when they are
+    # the whole file. A single blocked cue alone is not a deletion pattern.
+    rate_is_a_pattern = len(blocked) >= 2
+    scripted = [line for line in lines if line.get("target_has_letters")]
+    wrong_script = [line["index"] for line in scripted if line.get("wrong_script")]
+    if wrong_script and len(wrong_script) == len(scripted):
+        reasons.append("wrong_script %d/%d cues" % (len(wrong_script), len(scripted)))
+    shared_han = any(line.get("shared_han_review") for line in scripted)
+    requires_script_review = shared_han and not any(line.get("target_kana") for line in scripted)
     if rate_is_a_pattern and len(copied) / float(total) > 0.03:
         reasons.append("copy_rate %.1f%%" % (100.0 * len(copied) / total))
     if rate_is_a_pattern and len(deleted) / float(total) > 0.10:
@@ -432,6 +450,7 @@ def assess_project(report):
     if first20_copied > 2:
         reasons.append("first20 copied %d" % first20_copied)
     return {"reject_engine": bool(reasons), "reasons": reasons,
+            "requires_script_review": requires_script_review,
             "copy_rate": len(copied) / float(total),
             "deletion_rate": len(deleted) / float(total),
             "copied": copied, "deleted": deleted, "blocked": blocked,
