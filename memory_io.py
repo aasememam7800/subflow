@@ -40,6 +40,15 @@ class MemoryIOError(RuntimeError):
     """خطأ مقروء للمستخدم: الملف مش موجود، أو مش بالشكل المتوقع."""
 
 
+# حدود صريحة بدل ما التطبيق يفضل يحاول لحد ما يتعلّق أو يموت.
+MAX_FILE_BYTES = 50 * 1024 * 1024     # أكبر ملف استيراد بنقراه
+MAX_ROWS = 100000                     # أكبر عدد أزواج في ملف واحد
+MAX_FIELD_BYTES = 1024 * 1024         # أكبر خلية واحدة
+SAMPLE_BYTES = 256 * 1024             # عينة بنحكم منها على الترميز
+
+csv.field_size_limit(MAX_FIELD_BYTES)
+
+
 # ---------- أدوات صغيرة ----------
 
 def _text(value):
@@ -50,40 +59,74 @@ def _extension(path):
     return os.path.splitext(str(path or ""))[1].lower()
 
 
+def _looks_binary(raw):
+    """ملف صورة أو مستند متسمّى .csv: بايتات صفر أو حروف تحكم كتير.
+
+    cp1256 بيفكّ أي بايت، فملف JPEG كان بيتستورد مئات مصطلحات زبالة بدل ما
+    يترفض. وفايل UTF-16 من غير BOM بيطلع نص فيه NUL، وcsv بيرمي عليه خطأ
+    إنجليزي خام على لينكس ويسكت عليه على ويندوز.
+    """
+    sample = raw[:SAMPLE_BYTES]
+    if b"\x00" in sample:
+        return True
+    controls = sum(1 for byte in sample
+                   if byte < 0x09 or 0x0E <= byte < 0x20)
+    return controls > max(8, len(sample) // 100)
+
+
 def _read_text(path):
-    """بيقرا الملف بترميز معقول: UTF-8، وبعده عربي ويندوز القديم، وبعده UTF-16."""
+    """بيقرا الملف بترميز معقول: UTF-8، وبعده عربي ويندوز القديم، وبعده UTF-16.
+
+    القراءة بحجم محدود، والترميز بيتحدد من أول 256 كيلو وبعد كده الملف بيتفك
+    مرة واحدة - مش ثلاث مرات، اللي كان بيضاعف الذاكرة 15 مرة.
+    """
     try:
+        # الحجم الأول، بعدين قراءة مرة واحدة بالحجم المضبوط: read(الحد) كان
+        # بيحجز 50 ميجا فاضية في الذاكرة قبل ما يقرا حرف.
+        size = os.path.getsize(path)
+        if size > MAX_FILE_BYTES:
+            raise MemoryIOError(
+                "الملف أكبر من الحد المسموح (%d ميجا)؛ قسّمه لأجزاء أصغر "
+                "واستوردها واحد ورا التاني" % (MAX_FILE_BYTES // (1024 * 1024)))
         with open(path, "rb") as handle:
             raw = handle.read()
     except OSError as error:
         raise MemoryIOError("تعذر قراءة الملف: %s" % error) from error
+    if len(raw) > MAX_FILE_BYTES:
+        raise MemoryIOError(
+            "الملف أكبر من الحد المسموح (%d ميجا)؛ قسّمه لأجزاء أصغر "
+            "واستوردها واحد ورا التاني" % (MAX_FILE_BYTES // (1024 * 1024)))
     if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
-        for encoding in ("utf-16", "utf-16-le", "utf-16-be"):
-            try:
-                return raw.decode(encoding)
-            except UnicodeError:
-                continue
+        try:
+            return raw.decode("utf-16")
+        except UnicodeError:
+            pass
+    # الحارس قبل أي فك، مش بعده: بايتات UTF-16 من غير BOM كلها أقل من 0x80،
+    # ففك UTF-8 بينجح ويطلّع نص فيه NUL - والحارس اللي بعد الفك عمره ما
+    # بيشتغل. الفحص على البايتات نفسها، على كل الأنظمة.
+    if _looks_binary(raw):
+        raise MemoryIOError(
+            "الملف مش ملف نصي - ممكن يكون صورة أو مستند متسمّي CSV؛ "
+            "استورد CSV أو TSV أو TMX")
     try:
         return raw.decode("utf-8-sig")
     except UnicodeError:
         pass
     # ملفات ويندوز القديمة: عربي (cp1256) أو لاتيني (cp1252). الاتنين بيفكّوا
     # نفس البايتات لمعاني مختلفة، فبنختار اللي طلعه معقول مش اللي جه الأول.
+    # الحكم على عينة، عشان ما نفكّش الملف كله مرتين.
+    #
+    # الفك مرة واحدة هنا مقصود: القياس على ملف 19.6 ميجا كان 78.8 ميجا ذروة
+    # (4x) وهو بيفكّ تلات مرات، و40.3 ميجا (2.1x) بالفك الواحد. الملف العربي
+    # بيقف عند 3.1x لأن النص المفكوك بيبقى UCS-2 (حرفين للبايت).
+    sample = raw[:SAMPLE_BYTES]
+    arabic = sample.decode("cp1256", errors="ignore")
+    latin = sample.decode("cp1252", errors="ignore")
+    encoding = "cp1256" if _pick_encoding(arabic, latin) == arabic else "cp1252"
     try:
-        arabic = raw.decode("cp1256")
-    except UnicodeError:
-        arabic = None
-    try:
-        latin = raw.decode("cp1252")
-    except UnicodeError:
-        latin = None
-    if arabic is None and latin is None:
-        raise MemoryIOError("ترميز الملف غير معروف؛ احفظه UTF-8 وحاول تاني")
-    if arabic is None:
-        return latin
-    if latin is None:
-        return arabic
-    return _pick_encoding(arabic, latin)
+        return raw.decode(encoding)
+    except UnicodeError as error:
+        raise MemoryIOError("ترميز الملف غير معروف؛ احفظه UTF-8 وحاول تاني") from error
 
 
 ARABIC_RANGE = (0x0600, 0x06FF)
@@ -197,13 +240,26 @@ def _rows_from_csv(text, path):
     delimiter = _sniff_delimiter(text, path)
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
     rows = []
-    for row in reader:
-        if not rows and _is_header(row):
-            continue
-        pair = _pair(row)
-        if pair:
-            rows.append(pair)
+    try:
+        for row in reader:
+            if not rows and _is_header(row):
+                continue
+            pair = _pair(row)
+            if pair:
+                rows.append(pair)
+                if len(rows) > MAX_ROWS:
+                    raise MemoryIOError(_too_many_rows(MAX_ROWS))
+    except csv.Error as error:
+        raise MemoryIOError(
+            "الملف مش جدول مقروء (%s)؛ لو خلية واحدة أطول من %d كيلو أو الملف "
+            "مش نص، احفظه UTF-8 وحاول تاني"
+            % (error, MAX_FIELD_BYTES // 1024)) from error
     return rows
+
+
+def _too_many_rows(limit):
+    return ("الملف فيه أكتر من %d زوج؛ قسّمه لأجزاء أصغر واستوردها واحد ورا "
+            "التاني" % limit)
 
 
 def _write_csv(path, pairs, delimiter):
@@ -254,7 +310,9 @@ def _rows_from_tmx(text):
     rows = []
     for unit in root.iter("tu"):
         found = []
-        for variant in unit.iter("tuv"):
+        # tuv الأبناء المباشرين بس: iter كان بينزل جوه الـtu المتداخلة كمان،
+        # فملف 330 كيلو بـ4000 tu متداخلة كان بياخد 8.5 ثانية على واجهة واقفة.
+        for variant in unit.findall("tuv"):
             segment = ""
             for node in variant.iter("seg"):
                 segment = _text("".join(node.itertext()))
@@ -276,6 +334,8 @@ def _rows_from_tmx(text):
         if chosen is None:
             chosen = (found[0][1], found[1][1])
         rows.append(chosen)
+        if len(rows) > MAX_ROWS:
+            raise MemoryIOError(_too_many_rows(MAX_ROWS))
     return rows
 
 

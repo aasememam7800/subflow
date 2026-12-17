@@ -92,7 +92,7 @@
   "plain": 0
  },
  "tests/test_memory_io.py": {
-  "methods": 36,
+  "methods": 44,
   "plain": 0
  },
  "tests/test_project_controller.py": {

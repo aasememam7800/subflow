@@ -3,6 +3,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -96,6 +97,115 @@ class CsvTests(unittest.TestCase):
     def test_a_missing_file_is_a_clear_error(self):
         with self.assertRaises(memory_io.MemoryIOError):
             memory_io.read_glossary(self.path("nothing.csv"))
+
+
+class CapTests(unittest.TestCase):
+    """الحدود: ملف كبير أو ملف مش جدول بيترفض برسالة، مش بيعلّق التطبيق."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+
+    def path(self, name):
+        return os.path.join(self.folder, name)
+
+    def with_limit(self, name, value, call):
+        old = getattr(memory_io, name)
+        setattr(memory_io, name, value)
+        try:
+            return call()
+        finally:
+            setattr(memory_io, name, old)
+
+    def test_a_file_over_the_byte_cap_is_refused_with_the_cap_in_the_message(self):
+        target = self.path("big.csv")
+        with open(target, "w", encoding="utf-8") as handle:
+            for i in range(60000):
+                handle.write("term %d,مصطلح %d\n" % (i, i))
+        self.assertGreater(os.path.getsize(target), 1024 * 1024)
+        with self.assertRaises(memory_io.MemoryIOError) as caught:
+            self.with_limit("MAX_FILE_BYTES", 1024 * 1024,
+                            lambda: memory_io.read_glossary(target))
+        message = str(caught.exception)
+        self.assertIn("الحد المسموح", message)
+        self.assertIn("ميجا", message)
+
+    def test_more_rows_than_the_cap_is_refused_not_truncated(self):
+        target = self.path("many.csv")
+        memory_io.write_glossary(target, [("term %d" % i, "مصطلح %d" % i)
+                                          for i in range(40)])
+        with self.assertRaises(memory_io.MemoryIOError) as caught:
+            self.with_limit("MAX_ROWS", 10, lambda: memory_io.read_glossary(target))
+        self.assertIn("10", str(caught.exception))
+
+    def test_a_tmx_over_the_row_cap_is_refused_too(self):
+        target = self.path("many.tmx")
+        memory_io.write_tm(target, [("term %d" % i, "مصطلح %d" % i)
+                                    for i in range(10)])
+        with self.assertRaises(memory_io.MemoryIOError):
+            self.with_limit("MAX_ROWS", 3, lambda: memory_io.read_tm(target))
+
+    def test_nested_tu_units_do_not_take_quadratic_time(self):
+        # tu جوه tu قانوني في XML. الشكل اللي بيوجع: كل مستوى له tuv بتاعته،
+        # فالقراءة القديمة كانت بتلف الشجرة الفرعية كلها لكل tu: 2500 مستوى =
+        # 3 ثواني، و4000 = حوالي 8. الخطّي بيرجّع نفس الصفوف في أجزاء من الثانية.
+        depth = 4000
+        parts = []
+        for i in range(depth):
+            parts.append('<tu><tuv xml:lang="en"><seg>s%d</seg></tuv>'
+                         '<tuv xml:lang="ar"><seg>ت%d</seg></tuv>' % (i, i))
+        body = "".join(parts) + "</tu>" * depth
+        text = ('<?xml version="1.0" encoding="utf-8"?>'
+                '<tmx version="1.4"><header srclang="en"/>'
+                "<body>%s</body></tmx>" % body)
+        target = self.path("nested.tmx")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        started = time.time()
+        rows = memory_io.read_tm(target)
+        elapsed = time.time() - started
+        self.assertEqual(len(rows), depth)
+        self.assertEqual(rows[0], ("s0", "ت0"))
+        self.assertEqual(rows[-1], ("s3999", "ت3999"))
+        self.assertLess(elapsed, 4.0, "took %.2fs" % elapsed)
+
+    def test_a_cell_over_the_field_limit_is_a_friendly_error(self):
+        target = self.path("wide.csv")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("a," + "x" * (memory_io.MAX_FIELD_BYTES + 10) + "\n")
+        with self.assertRaises(memory_io.MemoryIOError):
+            memory_io.read_glossary(target)
+
+    def test_a_binary_file_is_refused_instead_of_imported_as_garbage(self):
+        # cp1256 بيفكّ أي بايت، فصورة متسمّية .csv كانت بتستورد مئات مصطلحات
+        # زبالة بدل ما تترفض.
+        target = self.path("photo.csv")
+        with open(target, "wb") as handle:
+            handle.write(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01" + bytes(range(256)))
+        with self.assertRaises(memory_io.MemoryIOError):
+            memory_io.read_glossary(target)
+
+    def test_utf16_without_a_bom_is_a_friendly_error(self):
+        # بايتات UTF-16 من غير BOM كلها أقل من 0x80، ففك UTF-8 بينجح ويطلّع
+        # نص فيه NUL. الفحص لازم يبقى على البايتات قبل أي فك، وإلا الحكم
+        # بيبقى حسب تصرف csv في النظام.
+        target = self.path("nobom.csv")
+        with open(target, "wb") as handle:
+            handle.write("cue,سطر\n".encode("utf-16-le"))
+        with self.assertRaises(memory_io.MemoryIOError) as caught:
+            memory_io.read_glossary(target)
+        # الرفض من الحارس بتاعنا (نص مش جدول)، مش من رسالة csv الإنجليزية
+        self.assertIn("مش ملف نصي", str(caught.exception))
+
+    def test_the_byte_check_runs_before_any_decoding(self):
+        # نفس الملف لو اتقرا UTF-8 كان هينجح، فبنثبت إن الرفض مش جاي من الفك
+        raw = "cue,سطر\n".encode("utf-16-le")
+        self.assertEqual(raw.decode("utf-8")[:3], "c\x00u")
+        self.assertTrue(memory_io._looks_binary(raw))
+        # وملف UTF-16 بـBOM لسه بيتقرا عادي - الفحص على البايتات مش على النص
+        good = self.path("bom.csv")
+        with open(good, "wb") as handle:
+            handle.write("cue,سطر\n".encode("utf-16"))
+        self.assertEqual(memory_io.read_glossary(good), [("cue", "سطر")])
 
 
 class TmxTests(unittest.TestCase):
