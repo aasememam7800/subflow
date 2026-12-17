@@ -25,6 +25,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from project_memory import ProjectMemoryRef
+
 SCHEMA_VERSION = 2
 MIN_READER_VERSION = 2
 PIPELINE_STEPS = ("extract", "denoise", "separate", "transcribe",
@@ -492,6 +494,10 @@ class ProjectStore:
         row = self._db.execute(
             "SELECT value FROM meta WHERE key = 'project_id'").fetchone()
         return row[0] if row else ""
+
+    @property
+    def memory_ref(self):
+        return ProjectMemoryRef(self.path, self.project_id)
 
     @property
     def revision(self):

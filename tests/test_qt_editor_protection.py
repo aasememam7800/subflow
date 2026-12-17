@@ -63,7 +63,10 @@ class EditingEngine(FakeEngine):
             target = os.path.join(self.out, "%s_%s_%d.srt" % (name, dst, counter))
             counter += 1
         write_srt(target, self.machine)
-        return target, len(self.machine)
+        return target, len(self.machine), 0
+
+    def translate_has_route(self, src, dst):
+        return bool(src) and bool(dst) and src != dst
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")

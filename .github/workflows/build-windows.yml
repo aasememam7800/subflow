@@ -5,6 +5,10 @@ on:
     branches: [ main ]
   push:
     branches: [ main ]
+  # The merge queue builds its own temporary merge of main and the pull request
+  # and runs these checks against it. Without this trigger a queued entry runs
+  # no checks at all and the queue can never let anything through.
+  merge_group:
   workflow_dispatch:
     inputs:
       ffmpeg_source:
@@ -22,9 +26,11 @@ on:
         type: boolean
 
 jobs:
-  build:
+  # Fast, dependency-free gate: the static checks and the proof that the shards
+  # below cover every test file exactly once.
+  static:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
       - name: Check out the code
         uses: actions/checkout@v4
@@ -34,6 +40,53 @@ jobs:
         with:
           python-version: '3.11'
           architecture: 'x64'
+
+      - name: Static release checks
+        run: python check_release.py
+
+      # The shards run selected files, and a selected run compares only the
+      # files it was given. This checks the whole tree against the committed
+      # baseline from the AST alone, so a method deleted from a file that is
+      # still assigned, or a whole baselined file that disappeared, fails here
+      # even though every shard would have been green on its own slice.
+      - name: Baseline check over the whole tree
+        run: python tools/run_tests.py --check-baseline
+
+      # A shard that silently dropped a file would make CI faster and worthless
+      # at the same time. This fails unless the union of the shards is exactly
+      # the set of files tools/run_tests.py discovers, each of them once.
+      - name: Shard coverage check
+        run: python tools/shard_plan.py --check --of 4
+
+  # The suite used to be one 27-minute step. It is four parallel shards now,
+  # balanced by measured cost (tools/test_timings.json) rather than by count,
+  # because two files are two thirds of the time.
+  tests:
+    name: tests (shard ${{ matrix.shard }} of 4)
+    # The shards must not start before the whole-tree AST baseline check has
+    # passed: a shard only sees its own files, so the static job is the only
+    # place the whole tree is validated. Setup order is not a dependency.
+    needs: static
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-qt.txt
+            requirements-build.txt
 
       - name: Install dependencies
         run: |
@@ -152,13 +205,173 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $tools
           & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
 
-      - name: Static release checks
-        run: python check_release.py
+      - name: Plan shard ${{ matrix.shard }} of 4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/shard_plan.py --shard ${{ matrix.shard }} --of 4 --out shard.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "shard_files=$((Get-Content shard.txt | Measure-Object -Line).Lines)"
+          Get-Content shard.txt
 
-      - name: Unit tests
+      - name: Unit tests (shard ${{ matrix.shard }} of 4)
+        shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python tools/run_tests.py
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-Content shard.txt)
+          if (-not $files) { Write-Error 'the shard is empty'; exit 1 }
+          python tools/run_tests.py --timings timings-shard-${{ matrix.shard }}.json @files
+          exit $LASTEXITCODE
+
+      # Per-test seconds, not a guess: this is what says which test is slow and
+      # feeds the next balance of tools/test_timings.json.
+      - name: Upload test timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-timings-shard-${{ matrix.shard }}
+          path: timings-shard-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7
+  build:
+    # Every shard and the static job must pass before anything is built:
+    # a green pipeline still means every test ran and passed.
+    needs: [static, tests]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-qt.txt
+            requirements-build.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt -r requirements-build.txt
+
+      - name: Put ffmpeg and ffprobe in build\tools
+        shell: pwsh
+        env:
+          # Two different builds of the same FFmpeg line, each pinned by URL and
+          # its OWN sha256. They are not the same bytes, so they are not
+          # interchangeable artifacts with one hash: the primary is the gyan.dev
+          # "essentials" build, the fallback is a BtbN GPL autobuild of the 9.1
+          # branch. Both hashes were computed by downloading the artifact and
+          # hashing it, never copied from a page. When bumping, update the URL
+          # and its hash together and keep ffmpeg.json in step.
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+          FFMPEG_FALLBACK_URL: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-16-13-58/ffmpeg-n9.1-53-gc00b149001-win64-gpl-9.1.zip'
+          FFMPEG_FALLBACK_SHA256: 'c678a19b29bf283f296604f8c0c2a03e948385fa0e1ebfcf7fb1b9d0b458f16f'
+          FFMPEG_SOURCE: ${{ github.event.inputs.ffmpeg_source || 'auto' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path build\tools | Out-Null
+
+          # Download and verify one pinned artifact. Any failure - a 503, a
+          # timeout, a wrong hash - returns false so the caller can try the next
+          # source. A hash mismatch is never retried with the same bytes.
+          function Get-Pinned([string]$Url, [string]$Sha, [string]$Zip) {
+            try {
+              Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing -TimeoutSec 300
+            } catch {
+              Write-Host "ffmpeg download failed: $Url"
+              Write-Host $_.Exception.Message
+              return $false
+            }
+            $actual = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
+            Write-Host "sha256 for $Url -> $actual"
+            if ($actual -ne $Sha.ToLower()) {
+              Write-Host "sha256 mismatch: expected $($Sha.ToLower())"
+              Remove-Item $Zip -Force
+              return $false
+            }
+            return $true
+          }
+
+          $primary = @{ Name = 'primary'; Url = $env:FFMPEG_URL; Sha = $env:FFMPEG_SHA256 }
+          $fallback = @{ Name = 'fallback'; Url = $env:FFMPEG_FALLBACK_URL; Sha = $env:FFMPEG_FALLBACK_SHA256 }
+          $order = if ($env:FFMPEG_SOURCE -eq 'fallback') { @($fallback, $primary) } else { @($primary, $fallback) }
+
+          $used = $null
+          $zipPath = ''
+          foreach ($source in $order) {
+            $zip = "ffmpeg-$($source.Name).zip"
+            Write-Host "trying the $($source.Name) ffmpeg source"
+            if (Get-Pinned $source.Url $source.Sha $zip) {
+              $used = $source
+              $zipPath = $zip
+              break
+            }
+          }
+          if (-not $used) {
+            Write-Error 'no ffmpeg source could be downloaded and verified; refusing to build without a verified binary'
+            exit 1
+          }
+          Write-Host "ffmpeg source used: $($used.Name) $($used.Url)"
+
+          Expand-Archive -Path $zipPath -DestinationPath ffmpeg-tmp -Force
+          $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffprobe.exe | Select-Object -First 1
+          if (-not $ffmpeg -or -not $ffprobe) {
+            Write-Error 'the ffmpeg archive did not contain ffmpeg.exe/ffprobe.exe'
+            exit 1
+          }
+          Copy-Item $ffmpeg.FullName build\tools\ffmpeg.exe
+          Copy-Item $ffprobe.FullName build\tools\ffprobe.exe
+
+          # The license text must come from the archive we actually ship.
+          $license = Get-ChildItem -Path ffmpeg-tmp -Recurse -File |
+            Where-Object { $_.Name -in @('LICENSE', 'LICENSE.txt') } | Select-Object -First 1
+          if (-not $license) {
+            Write-Error 'the ffmpeg archive carries no license text; refusing to ship it'
+            exit 1
+          }
+          Copy-Item $license.FullName build\tools\LICENSE
+
+          # BtbN builds ship no README: record the provenance instead of faking
+          # an upstream one.
+          $readme = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter README.txt | Select-Object -First 1
+          if ($readme) {
+            Copy-Item $readme.FullName build\tools\README.txt
+          } else {
+            @(
+              'FFmpeg and ffprobe for SubFlow',
+              '',
+              "Source: $($used.Url)",
+              "sha256: $($used.Sha.ToLower())",
+              'This build ships no README of its own; this file records where the binary came from.',
+              'License: GPL-3.0 - see LICENSE next to this file and licenses/ in the app.'
+            ) | Set-Content -Path build\tools\README.txt -Encoding utf8
+          }
+          @(
+            "ffmpeg source: $($used.Name)",
+            "url: $($used.Url)",
+            "sha256: $($used.Sha.ToLower())"
+          ) | Set-Content -Path build\tools\SOURCE.txt -Encoding utf8
+
+          # مسح أي أرشيف نزل في المحاولة الفاشلة كمان، مش اللي اتستخدم بس
+          Remove-Item ffmpeg-*.zip -Force -ErrorAction SilentlyContinue
+          Remove-Item ffmpeg-tmp -Recurse -Force
+
+      - name: Put build\tools on PATH
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'build\tools'
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
+          & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
 
       - name: Build the exe (PyInstaller, one folder)
         run: python -m PyInstaller --noconfirm --clean subflow_qt.spec
@@ -204,6 +417,153 @@ jobs:
           "installed_exe_size_bytes=$($i.Length)"
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      # ---- end-to-end on the installed app ----
+      # Everything above proves the source imports and the installer installs.
+      # These steps prove the shipped binary can transcribe, translate and burn.
+      # The clip is synthesized here with Windows SAPI for now: the run takes its
+      # input from one place, so a real Arabic recording can replace e2e\sample.mp4
+      # without touching the job.
+      - name: Make the speech sample for the end-to-end run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The clip is committed, so on the runner its absence is a broken
+          # checkout, not a reason to test something else. There is deliberately
+          # no synthesized fallback here: an English clip that still went green
+          # would protect the job's tick instead of the product. A local run can
+          # point --media at any clip and pass --src to match it.
+          $clip = 'e2e\arabic-sample.mp3'
+          if (-not (Test-Path $clip)) {
+            Write-Error "the committed sample is gone: $clip is missing from the checkout. Restore it (see e2e/CREDITS.md) - this job does not fall back to a synthesized clip."
+            exit 1
+          }
+          "clip_sha256=$((Get-FileHash $clip -Algorithm SHA256).Hash)"
+          "clip_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 $clip)"
+          # The clip is audio; the burn step needs a video stream, so it rides on a
+          # solid frame with the pinned ffmpeg.
+          & ffmpeg -y -loglevel error -f lavfi -i 'color=c=0x203040:size=640x360:rate=25' -i $clip -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest e2e\sample.mp4
+          if (-not (Test-Path e2e\sample.mp4)) { Write-Error 'sample.mp4 was not produced'; exit 1 }
+          "sample_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 e2e\sample.mp4)"
+          "e2e_media_source=committed e2e/arabic-sample.mp3 (real Arabic speech)"
+          # Negative control: English speech the same detection code must call
+          # English. Without it, "the model detected Arabic" cannot be told apart
+          # from "the model echoed the language we forced".
+          Add-Type -AssemblyName System.Speech
+          $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $voice = $synth.GetInstalledVoices() | Where-Object { $_.Enabled } | Select-Object -First 1
+          if (-not $voice) {
+            Write-Error 'no SAPI voice for the English control clip'
+            exit 1
+          }
+          $synth.SelectVoice($voice.VoiceInfo.Name)
+          $synth.SetOutputToWaveFile((Join-Path $PWD 'e2e\english-control.wav'))
+          $synth.Speak('This is the English control clip. The same language detection must call this English and not Arabic.')
+          $synth.Dispose()
+          & ffmpeg -y -loglevel error -f lavfi -i 'color=c=0x203040:size=640x360:rate=25' -i e2e\english-control.wav -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest e2e\control.mp4
+          if (-not (Test-Path e2e\control.mp4)) { Write-Error 'the control clip was not produced'; exit 1 }
+          "control_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 e2e\control.mp4)"
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_MEDIA_SOURCE=committed e2e/arabic-sample.mp3 (real Arabic speech)'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=ar'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=en'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=16'
+
+      - name: Cache the models the end-to-end run needs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}\subflow-e2e-data\SubFlow\models
+            ~/.cache/huggingface
+          key: subflow-e2e-models-${{ runner.os }}-tiny-argos-ar-en-v2
+
+      - name: End-to-end on the installed app (transcribe, translate, burn)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\SubFlow4.exe'
+          if (-not (Test-Path $exe)) { Write-Error "the installed exe is not there: $exe"; exit 1 }
+          "running the installed binary: $exe"
+          # Prove the exe that runs is the exe this build produced, not some other
+          # copy that happens to sit at that path.
+          $built = 'dist\SubFlow4\SubFlow4.exe'
+          if (-not (Test-Path $built)) { Write-Error "the built exe is missing: $built"; exit 1 }
+          $builtHash = (Get-FileHash $built -Algorithm SHA256).Hash
+          $installedHash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "built_sha256=$builtHash"
+          "installed_sha256=$installedHash"
+          if ($builtHash -ne $installedHash) {
+            Write-Error "the installed exe is not the one this build produced: $installedHash vs $builtHash"
+            exit 1
+          }
+          "installed_binary_matches_build=true"
+          # بيانات فاضية للفحص: إعدادات وموديلات ومجلد شغل لوحدهم، مش بيانات
+          # التسطيب اللي فوق، عشان الفحص يبدأ من حالة أول تشغيل عند المستخدم.
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'subflow-e2e-data'
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
+          $out = Join-Path $PWD 'e2e\out'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $media = (Resolve-Path 'e2e\sample.mp4').Path
+          $control = (Resolve-Path 'e2e\control.mp4').Path
+          $argline = '--e2e --media "{0}" --out "{1}" --src {2} --dst {3} --model tiny --engine argos --media-source "{4}" --negative-control "{5}"' -f $media, $out, $env:E2E_SRC, $env:E2E_DST, $env:E2E_MEDIA_SOURCE, $control
+          # The exe is built console=False, so it is a Windows-subsystem program:
+          # the call operator returns the moment it starts and leaves $LASTEXITCODE
+          # empty, which is how the first version of this step went green without
+          # running anything. Start-Process -Wait is what actually waits for it.
+          $p = Start-Process -FilePath $exe -ArgumentList $argline -Wait -PassThru
+          "e2e_exit_code=$($p.ExitCode)"
+          $logdir = Join-Path $env:LOCALAPPDATA 'SubFlow\logs'
+          Get-ChildItem $logdir -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 80 }
+          # The exe has no console, so the run log is the only place a traceback
+          # survives. Keep it with the report in the uploaded artifact.
+          if (Test-Path $logdir) { Copy-Item $logdir (Join-Path $out 'logs') -Recurse -Force }
+          $report = Join-Path $out 'e2e-report.txt'
+          if (-not (Test-Path $report)) { Write-Error 'the e2e run wrote no report, so it did not finish'; exit 1 }
+          '--- e2e report'
+          Get-Content $report
+          if (-not (Select-String -Path $report -Pattern '^result: PASS' -Quiet)) { Write-Error 'the e2e report does not say PASS'; exit 1 }
+          # A run that skips work returns early and writes fewer checks, so the
+          # count is the honest floor here. Wall-clock time is not: with the
+          # models restored from the cache the whole step legitimately finishes
+          # in about four seconds, so a seconds threshold would fail a good run
+          # and a low one would catch nothing.
+          $summary = (Select-String -Path $report -Pattern '^result: PASS \((\d+) checks, 0 failed\)$').Matches
+          if (-not $summary) { Write-Error 'the e2e report has no "result: PASS (N checks, 0 failed)" line'; exit 1 }
+          $checks = [int]$summary[0].Groups[1].Value
+          "e2e_checks=$checks"
+          if ($checks -lt [int]$env:E2E_EXPECTED_CHECKS) { Write-Error "the e2e run reported $checks checks, expected at least $($env:E2E_EXPECTED_CHECKS): it skipped work"; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "the e2e run exited $($p.ExitCode)"; exit 1 }
+
+      # Gates the moment a signing credential appears in the repository, and
+      # stays out of the way (green, with a line in the log) until then.
+      - name: Verify the Authenticode signature when a signing credential exists
+        shell: pwsh
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SUBFLOW_SIGNING_PFX_BASE64 }}
+        run: |
+          if (-not $env:SIGNING_PFX_BASE64) {
+            Write-Host 'no signing credential in this repository yet: signature check skipped'
+            exit 0
+          }
+          $targets = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\SubFlow4.exe'),
+            (Resolve-Path "dist\SubFlow4_Setup_v$env:APP_VERSION.exe").Path
+          )
+          $bad = 0
+          foreach ($target in $targets) {
+            $sig = Get-AuthenticodeSignature -FilePath $target
+            "signature: $target -> $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { $bad++ }
+          }
+          if ($bad -gt 0) { Write-Error "$bad file(s) are not validly signed"; exit 1 }
+
+      - name: Upload the end-to-end output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: subflow-e2e-output
+          path: e2e/out/**
+          if-no-files-found: warn
+          retention-days: 3
+
       # Binaries are uploaded only when a person dispatched this build and asked
       # for them. A push or a pull request still compiles, tests, builds the exe
       # and the installer, and installs from it - it just leaves no downloadable
@@ -214,6 +574,7 @@ jobs:
         with:
           name: SubFlow4-onedir
           path: dist/SubFlow4/**
+          retention-days: 3
 
       - name: Upload the installer
         if: ${{ inputs.publish_binaries == true }}
@@ -222,3 +583,4 @@ jobs:
           name: SubFlow4-setup
           path: dist/SubFlow4_Setup_*.exe
           if-no-files-found: error
+          retention-days: 3

@@ -21,6 +21,8 @@ import os
 import re
 import sqlite3
 import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
 
 import tm as _tm
 
@@ -182,45 +184,114 @@ def memory_path(project_path):
 
 
 class ProjectMemoryError(RuntimeError):
-    """الملف الجانبي مش بتاع المشروع ده."""
+    """An unavailable or mismatched project memory, not a cache miss."""
+
+
+@dataclass(frozen=True)
+class ProjectMemoryRef:
+    """Project identity that can cross threads, unlike a SQLite connection."""
+
+    project_path: str
+    project_id: str
+
+    def __post_init__(self):
+        object.__setattr__(self, "project_path", os.path.abspath(self.project_path))
+        if not self.project_id:
+            raise ProjectMemoryError("Cannot open project memory without a project ID")
+
+    def open(self):
+        # Do not create a new project or adopt the identity of a replacement
+        # file at this path. Workers open this reference on their own thread.
+        uri = Path(self.project_path).as_uri() + "?mode=ro"
+        try:
+            db = sqlite3.connect(uri, uri=True)
+            try:
+                row = db.execute(
+                    "SELECT value FROM meta WHERE key = 'project_id'").fetchone()
+            finally:
+                db.close()
+        except sqlite3.Error as exc:
+            raise ProjectMemoryError(
+                "Cannot verify the project for its translation memory (%s): %s"
+                % (self.project_path, exc)) from exc
+        if not row or row[0] != self.project_id:
+            raise ProjectMemoryError(
+                "The project changed on disk; reopen it before using its memory (%s)"
+                % self.project_path)
+        return ProjectMemory.beside(self.project_path, self.project_id)
 
 
 class ProjectMemory(object):
     def __init__(self, path, project_id=""):
         self.path = os.path.abspath(os.fspath(path))
-        folder = os.path.dirname(self.path)
-        if folder and not os.path.isdir(folder):
-            os.makedirs(folder, exist_ok=True)
-        self.conn = sqlite3.connect(self.path)
-        self.conn.executescript(SCHEMA_V1)
-        self.conn.commit()
         self.project_id = str(project_id or "")
-        stored = self._meta("project_id")
-        if stored and self.project_id and stored != self.project_id:
-            self.conn.close()
-            raise ProjectMemoryError("this memory belongs to another project")
-        if self.project_id and not stored:
-            self._set_meta("project_id", self.project_id)
-        self._migrate()
+        existed = os.path.lexists(self.path)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            self.conn = sqlite3.connect(self.path, timeout=30)
+            try:
+                with self.conn:
+                    self.conn.execute("BEGIN IMMEDIATE")
+                    tables = {row[0] for row in self.conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'")}
+                    if tables or existed:
+                        if not {"meta", "memory"}.issubset(tables):
+                            raise ProjectMemoryError("missing project memory tables")
+                        stored = self._meta("project_id")
+                        if self.project_id and stored != self.project_id:
+                            reason = ("this memory belongs to another project" if stored else
+                                      "existing project memory has no verified project ID")
+                            raise ProjectMemoryError(reason)
+                        check = self.conn.execute("PRAGMA quick_check(1)").fetchone()
+                        if not check or check[0] != "ok":
+                            raise ProjectMemoryError("project memory integrity check failed: %s"
+                                                     % (check,))
+                    else:
+                        self._run_schema(SCHEMA_V1)
+                        stored = ""
+                    self._migrate(tables)
+                    columns = {row[1] for row in self.conn.execute("PRAGMA table_info(entries)")}
+                    if "display_source" not in columns:
+                        self.conn.execute("ALTER TABLE entries ADD COLUMN "
+                                          "display_source TEXT NOT NULL DEFAULT ''")
+                    if self.project_id and not stored:
+                        self._set_meta("project_id", self.project_id)
+            except BaseException:
+                self.conn.close()
+                raise
+        except (OSError, sqlite3.Error, ProjectMemoryError) as exc:
+            raise ProjectMemoryError(
+                "Could not open project translation memory (%s): %s"
+                % (self.path, exc)) from exc
 
     @classmethod
     def beside(cls, project_path, project_id=""):
-        """الذاكرة اللي جنب المشروع."""
+        """Open the memory beside the project file."""
         return cls(memory_path(project_path), project_id)
 
-    # -- الترقية -------------------------------------------------------
-    def _migrate(self):
-        """نسخة 1 -> 2. تعديلات المستخدم تبقى معتمدة، ونتايج المحركات تروح الكاش."""
+    def _run_schema(self, schema):
+        # executescript commits any pending transaction, including the lock.
+        for statement in schema.split(";"):
+            if statement.strip():
+                self.conn.execute(statement)
+
+    def _migrate(self, tables):
+        """Upgrade without reporting success if legacy rows cannot be read."""
         version = self._meta("schema_version")
-        self.conn.executescript(SCHEMA_V2)
-        self.conn.commit()
-        if str(version) == str(SCHEMA_VERSION):
+        if version == str(SCHEMA_VERSION):
+            if not {"entries", "engine_cache"}.issubset(tables):
+                raise ProjectMemoryError("missing v2 project memory tables")
+            # Verify columns the app will read/write, even for an empty store.
+            self.conn.execute("SELECT source, formality, content, target, scope, kind, "
+                              "name, edited, approved_by, origin, engine, updated "
+                              "FROM entries LIMIT 0")
+            self.conn.execute("SELECT source, formality, content, target, engine, updated "
+                              "FROM engine_cache LIMIT 0")
             return
-        try:
-            rows = self.conn.execute(
-                "SELECT source, target, engine, edited FROM memory").fetchall()
-        except sqlite3.Error:
-            rows = []
+        if version not in ("", "1"):
+            raise ProjectMemoryError("unsupported project memory version: %s" % version)
+        rows = self.conn.execute("SELECT source, target, engine, edited FROM memory").fetchall()
+        self._run_schema(SCHEMA_V2)
         for source, target, engine, edited in rows:
             if edited:
                 self.conn.execute(
@@ -233,26 +304,21 @@ class ProjectMemory(object):
                     "INSERT OR IGNORE INTO engine_cache (source, target, engine) "
                     "VALUES (?, ?, ?)",
                     (normalize(source), str(target), str(engine or "")))
-        self.conn.commit()
         self._set_meta("schema_version", str(SCHEMA_VERSION))
 
-    # -- داخلي ---------------------------------------------------------
     def _meta(self, key):
-        try:
-            row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-        except sqlite3.Error:
-            return ""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row[0] if row else ""
 
     def _set_meta(self, key, value):
         self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                           (key, str(value)))
-        self.conn.commit()
 
     # -- قراءة وكتابة --------------------------------------------------
     def get(self, source, formality="", content=""):
         row = self.conn.execute(
-            "SELECT target FROM entries WHERE source = ? AND formality = ? AND content = ?",
+            "SELECT target FROM entries WHERE source = ? AND formality = ? AND content = ? "
+            "AND origin = 'human' AND approved_by <> ''",
             (normalize(source), str(formality or ""), str(content or ""))).fetchone()
         return row[0] if row else None
 
@@ -279,14 +345,16 @@ class ProjectMemory(object):
             target = source
         self.conn.execute(
             "INSERT INTO entries (source, formality, content, target, scope, kind, "
-            "name, edited, approved_by, origin, engine) VALUES (?,?,?,?,?,?,?,?,?,?,?) "
+            "name, edited, approved_by, origin, engine, display_source) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(source, formality, content) DO UPDATE SET target=excluded.target, "
             "scope=excluded.scope, kind=excluded.kind, name=excluded.name, "
             "approved_by=excluded.approved_by, engine=excluded.engine, "
+            "display_source=excluded.display_source, "
             "edited=MAX(entries.edited, excluded.edited), updated=CURRENT_TIMESTAMP",
             (key, str(formality or ""), str(content or ""), str(target).strip(),
              scope, kind, 1 if name else 0, 1 if edited else 0, str(approved_by),
-             "human", str(engine or "").lower()))
+             "human", str(engine or "").lower(), str(source).strip()))
         self.conn.commit()
         return True
 
@@ -330,6 +398,14 @@ class ProjectMemory(object):
                           "kind": kind, "name": bool(name),
                           "approved_by": approved, "origin": "human"})
         return found
+
+    def glossary_pairs(self, content):
+        # Keep original spelling for pre-translation term protection. The
+        # normalized key remains the uniqueness/lookup key.
+        return dict(self.conn.execute(
+            "SELECT COALESCE(NULLIF(display_source, ''), source), target FROM entries "
+            "WHERE formality = '' AND content = ? AND origin = 'human' "
+            "AND approved_by <> '' ORDER BY source", (content,)))
 
     def matching_entries(self, text, limit=MAX_MATCHES):
         return matching_entries(text, self.entries(), limit=limit)
@@ -392,10 +468,13 @@ class ProjectMemory(object):
         return {"entries": int(total), "edited": int(edited), "cached": int(cached)}
 
     def close(self):
-        try:
-            self.conn.close()
-        except Exception:
-            pass
+        self.conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 def summary(rows, hits, glossary_lines=0):
