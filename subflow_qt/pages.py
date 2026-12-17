@@ -3,6 +3,7 @@ import os
 
 from PySide6 import QtCore, QtWidgets
 
+import filestate
 import i18n
 from .strings import tr
 from .widgets import DropZone, button, card, label
@@ -40,6 +41,12 @@ class TranscribePage(QtWidgets.QWidget):
         self._hours = {}
         self._done = 0
         self._failed = 0
+        # حالة كل ملف بالمسار: تم / من غير ترجمة / من غير حرق /
+        # تم بس راجع آخر الملف / فشل
+        self._states = {}
+        self._reasons = {}
+        # ملفات فشلت بس ترجمتها الجزئية اتحفظت: الفشل مش معناه مفيش ناتج
+        self._partial_failed = []
 
         inner = QtWidgets.QWidget()
         root = QtWidgets.QVBoxLayout(inner)
@@ -168,21 +175,26 @@ class TranscribePage(QtWidgets.QWidget):
         self.result_card, resl = card()
         self.result_text = label("", "Status", wrap=True)
         resl.addWidget(self.result_text)
-        rrow = QtWidgets.QHBoxLayout()
+        # زرارين في كل سطر بدل أربعة في سطر واحد: الأربعة كانوا بيتقصّوا في
+        # عرض عادي، وده أول حاجة المستخدم بيشوفها بعد التشغيل.
+        rrow = QtWidgets.QGridLayout()
+        rrow.setHorizontalSpacing(8)
+        rrow.setVerticalSpacing(8)
         self.go_translate_btn = button("", "Primary")
         self.go_burn_btn = button("")
         self.go_translate_btn.clicked.connect(lambda: self.last_result and self.translateRequested.emit(self.last_result))
         self.go_burn_btn.clicked.connect(
             lambda: self.last_result and self.burnRequested.emit(self.last_video, self.last_result))
-        rrow.addWidget(self.go_translate_btn)
-        rrow.addWidget(self.go_burn_btn)
+        rrow.addWidget(self.go_translate_btn, 0, 0)
+        rrow.addWidget(self.go_burn_btn, 0, 1)
         self.open_dir_btn = button("")
         self.open_file_btn = button("")
         self.open_dir_btn.clicked.connect(lambda: self.engine.open_folder(self.engine.output_dir()))
         self.open_file_btn.clicked.connect(lambda: self.last_result and self.engine.reveal(self.last_result))
-        rrow.addWidget(self.open_dir_btn)
-        rrow.addWidget(self.open_file_btn)
-        rrow.addStretch(1)
+        rrow.addWidget(self.open_dir_btn, 1, 0)
+        rrow.addWidget(self.open_file_btn, 1, 1)
+        rrow.setColumnStretch(0, 1)
+        rrow.setColumnStretch(1, 1)
         resl.addLayout(rrow)
         self.result_card.hide()
         root.addStretch(1)
@@ -348,6 +360,8 @@ class TranscribePage(QtWidgets.QWidget):
             return
         self.queue.clear()
         self.list.clear()
+        self._states.clear()
+        self._reasons.clear()
         self._update_count()
         self._update_precheck()
         self._sync_buttons()
@@ -503,6 +517,10 @@ class TranscribePage(QtWidgets.QWidget):
         self.last_result = ""
         self.last_info = {}
         self._burned = []
+        # تشغيل جديد: الحالات القديمة ما تورّثش لملف اتشغّل تاني
+        self._states.clear()
+        self._reasons.clear()
+        self._partial_failed = []
         self.engine.save_last_run([])
         self._refresh_last_run()
         self.result_card.hide()
@@ -545,6 +563,10 @@ class TranscribePage(QtWidgets.QWidget):
             self.status.setText(tr("stopping"))
             self.cancel_btn.setEnabled(False)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_result_text()
+
     def _on_progress(self, percent, eta, note, indeterminate):
         if indeterminate:
             self.bar.setRange(0, 0)
@@ -571,6 +593,53 @@ class TranscribePage(QtWidgets.QWidget):
         burned = (self.last_info.get("auto") or {}).get("burned")
         if burned:
             self._burned.append(burned)
+        self._set_state(video, self.last_info.get("state") or filestate.DONE,
+                        self.last_info.get("errors") or [],
+                        reason=self._tail_reason(self.last_info))
+
+    def _tail_reason(self, info):
+        """سبب «راجع آخر الملف»: الأرقام الحقيقية، ومعاها حالة الخطوات
+        التلقائية لو كانت اتخطّت، عشان السطر يقول الحقيقتين مش واحدة."""
+        tail = (info or {}).get("tail") or {}
+        if not tail:
+            return ""
+        try:
+            reason = tr("tail_reason") % (float(tail.get("last_end") or 0),
+                                          float(tail.get("duration") or 0),
+                                          float(tail.get("tail_gap") or 0))
+        except (TypeError, ValueError):
+            reason = tr("state_check_tail")
+        auto_state = (info or {}).get("auto_state")
+        if auto_state and auto_state != filestate.DONE:
+            reason += " · " + self._state_label(auto_state)
+        return reason
+
+    def _set_state(self, video, state, errors=(), reason=""):
+        """حالة الملف بتتحفظ، وبتتكتب على سطره في القايمة على طول."""
+        state = str(state or filestate.DONE)
+        self._states[video] = state
+        reason = str(reason or "")
+        if not reason:
+            for item in errors or ():
+                message = str((item or {}).get("message") or "").strip()
+                if message:
+                    reason = message
+                    break
+        self._reasons[video] = reason
+        row = self.queue.index(video) if video in self.queue else -1
+        if 0 <= row < self.list.count():
+            name = os.path.basename(video)
+            text = name if state == filestate.DONE else "%s — %s" % (name, self._state_label(state))
+            self.list.item(row).setText(text)
+            self.list.item(row).setToolTip(reason or text)
+
+    def _state_label(self, state):
+        return tr({filestate.DONE: "state_done",
+                   filestate.DONE_WITHOUT_TRANSLATION: "state_without_translation",
+                   filestate.DONE_WITHOUT_BURN: "state_without_burn",
+                   filestate.DONE_WITHOUT_TRANSLATION_AND_BURN: "state_without_translation_and_burn",
+                   filestate.DONE_CHECK_TAIL: "state_check_tail",
+                   filestate.FAILED: "state_failed"}.get(state, "state_done"))
 
     def _extra_lines(self):
         """سطور النتيجة: اللي الوضع التلقائي عمله والملفات الزيادة اللي المحرك طلّعها."""
@@ -589,10 +658,6 @@ class TranscribePage(QtWidgets.QWidget):
                 lines.append(tr("auto_skipped_model"))
             if "no_video" in notes:
                 lines.append(tr("auto_skipped_video"))
-            if "translate" in notes:
-                lines.append(tr("auto_failed_translate"))
-            if "burn" in notes:
-                lines.append(tr("auto_failed_burn"))
         extras = list(info.get("extras") or [])
         for path in extras:
             name = os.path.basename(path)
@@ -602,9 +667,62 @@ class TranscribePage(QtWidgets.QWidget):
                 lines.append(tr("extra_clean") % name)
         return lines
 
-    def _on_file_failed(self, video, message):
+    def _on_file_failed(self, video, message, info=None):
         self._failed += 1
+        if (info or {}).get("partial_srt"):
+            # فشل بس الترجمة الجزئية اتحفظت: السطر بيقول السبب، والملخص
+            # بيقول إن فيه ناتج على الجهاز مش إن مفيش حاجة خالص
+            self._partial_failed.append(video)
+        self._set_state(video, filestate.FAILED, [{"message": message}])
         self.status.setText(tr("failed_file") % (os.path.basename(video), message))
+
+    def _state_lines(self):
+        """سطر لكل ملف مش «تم»: اسمه وحالته وسبب الفشل الحقيقي."""
+        lines = []
+        for video in self.queue:
+            state = self._states.get(video, filestate.DONE)
+            if state == filestate.DONE:
+                continue
+            line = tr("file_state") % (os.path.basename(video), self._state_label(state))
+            reason = self._reasons.get(video) or ""
+            if reason:
+                # سبب الفشل الحقيقي، مش «التفاصيل في السجل»
+                line += ": " + reason
+            lines.append(line)
+        return lines
+
+    def _fit_result_text(self):
+        """ارتفاع سطر النتيجة بيتحسب من عرضه.
+
+        QLabel بيلف النص، بس الـlayout بياخد sizeHint مش heightForWidth، فآخر
+        سطر طويل (زي سطر الحالات) كان بيتقص. بنحسبه بعد كل تغيير للنص.
+        """
+        width = self.result_text.width()
+        if width <= 0:
+            return
+        needed = self.result_text.heightForWidth(width)
+        if needed > 0 and self.result_text.minimumHeight() != needed:
+            self.result_text.setMinimumHeight(needed)
+
+    def _counts_line(self):
+        counts = filestate.summarize(self._states.get(video, filestate.DONE)
+                                     for video in self.queue)
+        return tr("state_counts") % (counts[filestate.DONE],
+                                     counts[filestate.DONE_WITHOUT_TRANSLATION],
+                                     counts[filestate.DONE_WITHOUT_BURN],
+                                     counts[filestate.DONE_WITHOUT_TRANSLATION_AND_BURN],
+                                     counts[filestate.DONE_CHECK_TAIL],
+                                     counts[filestate.FAILED],
+                                     len(self._partial_failed))
+
+    def _partial_count(self):
+        return sum(1 for video in self.queue
+                   if filestate.is_partial(self._states.get(video, filestate.DONE)))
+
+    def _review_count(self):
+        """ملفات اتكتبت بس التفريغ محتاج مراجعة."""
+        return sum(1 for video in self.queue
+                   if filestate.is_review(self._states.get(video, filestate.DONE)))
 
     def _on_all_done(self, cancelled, failures, successes):
         self.busy = False
@@ -619,16 +737,39 @@ class TranscribePage(QtWidgets.QWidget):
             text = tr("done_text") % successes
         else:
             text = tr("all_failed")
+        partial = self._partial_count()
+        review = self._review_count()
+        if not cancelled and partial and not failures:
+            # مفيش «خلصنا» وملف ناقص: العنوان بيقول، والتفاصيل تحته بالسطر
+            text = tr("done_partial") % successes
+        counts = (self._counts_line()
+                  if not cancelled and (partial or failures or review) else "")
+        if counts:
+            text = text + "\n" + counts
+        for line in self._state_lines():
+            text = text + "\n" + line
         extra = self._extra_lines()
         if extra:
             text = text + "\n" + "\n".join(extra)
         self.result_text.setText(text)
+        self._fit_result_text()
         has = bool(self.last_result) and os.path.isfile(self.last_result)
         self.open_file_btn.setVisible(has)
         self.go_translate_btn.setVisible(has)
         self.go_burn_btn.setVisible(has and bool(self.last_video))
         self.result_card.show()
-        self.status.setText(tr("done_title") if successes and not cancelled else text)
+        # الارتفاع بيتحسب بعد ما الكارت يظهر، لأن عرضه قبل كده مش عرضه الحقيقي
+        self._fit_result_text()
+        QtCore.QTimer.singleShot(0, self._fit_result_text)
+        if cancelled:
+            self.status.setText(text)
+        elif partial or failures:
+            self.status.setText(tr("done_incomplete"))
+        elif review:
+            # اتكتب، بس التفريغ مش مضمون: العنوان نفسه بيطلب المراجعة
+            self.status.setText(tr("state_check_tail"))
+        else:
+            self.status.setText(tr("done_title") if successes else text)
         if not cancelled:
             self.engine.save_last_run(self._burned)
         self._refresh_last_run()

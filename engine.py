@@ -5,6 +5,7 @@
 شكل المحرك الداخلي (أو اتنقل لملف تاني) بنعدّل هنا بس وما نلمسش الواجهة.
 المحرك نفسه (process_one وغيره) مش بيتغيّر: بنناديه زي ما تاب التفريغ في Tk بيناديه.
 """
+import json
 import os
 import threading
 import traceback
@@ -17,6 +18,7 @@ import i18n as _i18n
 import video_clean as _vc
 import subtitles as _subtitles
 import langs as _langs
+import filestate as _filestate
 import qc as _qc
 import tm as _tm
 import translate as _translate
@@ -36,6 +38,25 @@ def new_job():
 
 def process_one(video, settings, job, on_status, on_progress):
     return _vc.process_one(video, settings, job, on_status, on_progress)
+
+
+def completeness_for(srt_path):
+    """حكم اكتمال التفريغ اللي المحرك كتبه جنب الترجمة.
+
+    process_one بيكتب تقرير ثقة فيه "completeness" (verdict/last_end/
+    duration/tail_gap). هنا بنقراه بس ومش بنلمس المحرك. مفيش تقرير أو تقرير
+    تالف = قاموس فاضي: مفيش حكم، وده مش خطأ.
+    """
+    if not srt_path:
+        return {}
+    path = os.path.splitext(str(srt_path))[0] + ".confidence.json"
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    verdict = (data or {}).get("completeness") or {}
+    return dict(verdict) if isinstance(verdict, dict) else {}
 
 
 def friendly_error(error):
@@ -551,25 +572,44 @@ def auto_style(settings, srt_path=""):
 
 
 AUTO_NOTE_TIDY = "tidy"
-AUTO_NOTE_TRANSLATE = "translate"
-AUTO_NOTE_MODEL = "model"
+AUTO_NOTE_TRANSLATE = _filestate.NOTE_TRANSLATE
+AUTO_NOTE_MODEL = _filestate.NOTE_MODEL
 AUTO_NOTE_NO_VIDEO = "no_video"
-AUTO_NOTE_BURN = "burn"
+AUTO_NOTE_BURN = _filestate.NOTE_BURN
 
 
 def auto_after(video, srt, settings, on_status, job=None, progress=None):
     """الخطوات اللي بعد التفريغ لما «الخطوات الجاية» شغالة: ترتيب السطور، ترجمة، حرق.
 
     نفس ترتيب تاب التفريغ في Tk: الترتيب بيحصل دايمًا، والترجمة والحرق بس لو
-    auto_flow شغال. بيرجّع قاموس فيه الملفات اللي اتطلعت وملاحظات اللي اتخطى:
-    {"srt", "lines", "translated", "burned", "notes": [...]}.
+    auto_flow شغال. بيرجّع قاموس فيه الملفات اللي اتطلعت، وملاحظات اللي اتخطى،
+    ورسالة الخطأ الحقيقية لكل خطوة فشلت، وحالة الملف:
+
+    {"srt", "lines", "translated", "burned", "notes": [...],
+     "errors": [{"step": "translate", "message": "..."}], "state": "done"}
+
+    الحالة من filestate: تم / تم من غير ترجمة / تم من غير حرق / تم من غير
+    ترجمة ولا حرق. الفشل ما بيتدفنش في notes بس، لأن الملف كان بيتحسب ناجح.
     """
     settings = settings or {}
     job = job or new_job()
     cancel = job.get("cancel") or threading.Event()
     on_status = on_status or (lambda text: None)
     progress = progress or (lambda *args: None)
-    out = {"srt": srt, "lines": 0, "translated": "", "burned": "", "notes": []}
+    out = {"srt": srt, "lines": 0, "translated": "", "burned": "", "notes": [],
+           "errors": [], "state": _filestate.DONE}
+
+    def note(code, step=None, error=None):
+        """تسجيل خطوة اتخطّت أو فشلت: رمز في notes، ورسالة الخطأ لو فيه."""
+        out["notes"].append(code)
+        if error is not None:
+            out["errors"].append({"step": step or code,
+                                  "message": str(error)[:300] or error.__class__.__name__})
+        out["state"] = _filestate.state_for(out["notes"])
+
+    def finish():
+        out["state"] = _filestate.state_for(out["notes"])
+        return out
 
     family = current_family(settings, srt)
     try:
@@ -582,12 +622,12 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
         _vc.log("Automatic tidy: %d lines" % len(fixed))
     except _vc.Cancelled:
         raise
-    except Exception:
+    except Exception as error:
         log_exception("Automatic tidy failed")
-        out["notes"].append(AUTO_NOTE_TIDY)
+        note(AUTO_NOTE_TIDY, error=error)
 
     if not settings.get("auto_flow"):
-        return out
+        return finish()
 
     target = str(settings.get("auto_translate_to") or "off")
     source = detected_language() or str(settings.get("language") or "ar")
@@ -601,7 +641,8 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
         if not pairs or missing:
             _vc.log("Automatic translation skipped, missing models: "
                     + ", ".join(missing or ["none"]))
-            out["notes"].append(AUTO_NOTE_MODEL)
+            note(AUTO_NOTE_MODEL, step=AUTO_NOTE_TRANSLATE,
+                 error="missing models: " + ", ".join(missing or ["none"]))
         else:
             on_status(_i18n.t("Translating..."))
             try:
@@ -613,14 +654,15 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
                 out["translated"] = translated
             except _vc.Cancelled:
                 raise
-            except Exception:
+            except Exception as error:
                 log_exception("Automatic translation failed")
-                out["notes"].append(AUTO_NOTE_TRANSLATE)
+                note(AUTO_NOTE_TRANSLATE, error=error)
 
     if not has_video_stream(video):
         _vc.log("Audio input - skipping the burn step")
+        # ملف صوت: مفيش حرق أصلاً، فالحالة تفضل «تم» والملاحظة للشرح بس
         out["notes"].append(AUTO_NOTE_NO_VIDEO)
-        return out
+        return finish()
     if settings.get("auto_burn", True):
         on_status(_i18n.t("Burning the subtitles into the video (re-encode, takes time)"))
         try:
@@ -629,10 +671,10 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
             _vc.log("Burning finished: " + out["burned"])
         except _vc.Cancelled:
             raise
-        except Exception:
+        except Exception as error:
             log_exception("Automatic burning failed")
-            out["notes"].append(AUTO_NOTE_BURN)
-    return out
+            note(AUTO_NOTE_BURN, error=error)
+    return finish()
 
 
 # ---------- فحص الأدوات ----------
