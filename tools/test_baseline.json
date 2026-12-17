@@ -128,7 +128,7 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 73,
+  "methods": 78,
   "plain": 0
  },
  "tests/test_qt_cue_preview.py": {

@@ -439,6 +439,9 @@ class FakeEngine(object):
         return os.path.join(self.tmp, "out." + kind), 2
 
     # ---- الفحص ----
+    def demucs_available(self):
+        return bool(self.behavior.get("demucs", False))
+
     def check_status(self):
         return list(self.check_rows)
 
@@ -1290,6 +1293,70 @@ class WorkspaceTest(unittest.TestCase):
         _video, burned_srt, _style, _top = engine.burned[0]
         self.assertEqual(burned_srt, path,
                          "the burn used a different subtitle than the one the editor holds")
+    def test_the_setup_panel_names_the_four_blockers_and_what_happens_next(self):
+        engine, window = self.make(behavior={"cached": False, "demucs": False}, lang="en")
+        engine.check_rows = [{"key": "ffmpeg", "label": "ffmpeg", "value": "", "state": "missing"},
+                             {"key": "faster_whisper", "label": "faster-whisper", "value": "",
+                              "state": "missing"}]
+        panel = window.open_setup()
+        self.assertFalse(panel.isModal())
+        rows = panel.rows
+        self.assertEqual(rows["ffmpeg"]["state"].text(), "Missing")
+        self.assertEqual(rows["packages"]["state"].text(), "Missing")
+        self.assertIn("faster-whisper", rows["packages"]["note"].text())
+        self.assertEqual(rows["model"]["state"].text(), "Missing")
+        self.assertIn("464", rows["model"]["note"].text())
+        self.assertIn("first run downloads", rows["model"]["note"].text())
+        self.assertEqual(rows["demucs"]["state"].text(), "Optional")
+        self.assertIn("CPU", panel.device_line.text())
+        panel.close()
+
+    def test_the_setup_panel_fixes_what_it_can_and_updates_itself(self):
+        engine, window = self.make(behavior={"cached": False}, lang="en")
+        engine.check_rows = [{"key": "ffmpeg", "label": "ffmpeg", "value": "", "state": "missing"}]
+        panel = window.open_setup()
+        panel.fixRequested.emit()
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=15))
+        self.assertEqual(panel.rows["ffmpeg"]["state"].text(), "Ready")
+        self.assertFalse(panel.rows["ffmpeg"]["action"].isVisible())
+        panel.close()
+
+    def test_the_setup_panel_does_not_block_the_window(self):
+        engine, window = self.make(behavior={"cached": False}, lang="en")
+        engine.check_rows = [{"key": "ffmpeg", "label": "ffmpeg", "value": "", "state": "missing"}]
+        panel = window.open_setup()
+        path = make_srt(None, "clip.srt", lines=2)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        self.assertEqual(len(window.batch.files), 1)
+        self.assertTrue(window.lineset.path)
+        panel.close()
+
+    def test_the_setup_panel_reopens_from_the_bar(self):
+        engine, window = self.make(behavior={"cached": True}, lang="en")
+        bar = window.workspace.export_bar
+        self.assertEqual(bar.setup_btn.text(), "Setup")
+        seen = []
+        window.workspace.setupRequested.connect(lambda: seen.append(1))
+        bar.setup_btn.click()
+        self.assertEqual(seen, [1])
+        first = window.open_setup()
+        second = window.open_setup()
+        self.assertIs(first, second)
+        first.close()
+
+    def test_showing_the_window_opens_setup_when_a_tool_is_missing(self):
+        engine, window = self.make(behavior={"cached": True}, lang="en")
+        engine.check_rows = [{"key": "ffmpeg", "label": "ffmpeg", "value": "", "state": "missing"}]
+        window._setup_shown = False
+        window.hide()
+        window.show()
+        self.app.processEvents()
+        self.assertIsNotNone(window._setup_panel)
+        self.assertTrue(window._setup_panel.isVisible())
+        window._setup_panel.close()
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()

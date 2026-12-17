@@ -74,6 +74,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._runners = []
         self._burn_runner = None
         self._syncing = False
+        self._setup_panel = None
+        self._setup_shown = False
         self._runner = self._spawn_runner()
         self._runner.status.connect(self._on_task_status)
         self._runner.result.connect(self._on_task_result)
@@ -86,6 +88,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.cancelRequested.connect(self.cancel)
         ws.fileSelected.connect(self.show_file)
         ws.logRequested.connect(self.open_log)
+        ws.setupRequested.connect(self.open_setup)
         ws.retryRequested.connect(self.retry_file)
         ws.exportRequested.connect(self.export)
         ws.previewRequested.connect(lambda: self.burn_preview())
@@ -1137,6 +1140,64 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def open_settings(self):
         self.build_settings_dialog().exec()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # أول مرة: لو فيه حاجة بتمنع أول نتيجة (أدوات أو مكتبات) بنفتح التجهيز
+        # مرة واحدة، والنافذة مش مودال فالمستخدم يقفلها ويكمّل
+        if not self._setup_shown:
+            self._setup_shown = True
+            try:
+                rows = list(self.engine.check_status())
+            except Exception:
+                rows = []
+            if any(row.get("state") == "missing" for row in rows):
+                self.open_setup()
+
+    def open_setup(self):
+        """نافذة التجهيز: مش بتمنع الشغل، وبتفتح تاني من زرار «التجهيز»."""
+        from .setup_panel import SetupPanel
+        if self._setup_panel is None:
+            panel = SetupPanel(self.engine, self.settings, self)
+            panel.fixRequested.connect(lambda: self.fix_missing_tools(panel))
+            panel.musicRequested.connect(self.open_music)
+            self._setup_panel = panel
+        else:
+            panel = self._setup_panel
+        panel.retranslate()
+        panel.refresh()
+        panel.show()
+        panel.raise_()
+        return panel
+
+    def fix_missing_tools(self, panel=None):
+        """صلّح الناقص من جوه نافذة التجهيز، وبعدها الحالة تتحدّث لوحدها."""
+        if self.busy:
+            return False
+        if panel is not None:
+            panel.set_fixing(tr("check_installing") % "")
+
+        def work(ctx):
+            return self.engine.fix_missing(progress=ctx.status, cancel=ctx.cancel)
+
+        self.busy = True
+        self._set_controls_busy()
+        runner = self._spawn_runner()
+        runner.result.connect(lambda _value: self._tools_fixed(panel))
+        runner.failed.connect(lambda message: self.workspace.lines.status_message(
+            tr("check_install_failed") % str(message)))
+        runner.finished.connect(self._download_finished)
+        runner.start(work, on_error=lambda error: str(error))
+        return True
+
+    def _tools_fixed(self, panel=None):
+        self.workspace.lines.status_message(tr("setup_fixed"))
+        if panel is not None:
+            panel.refresh()
+        try:
+            self.workspace.tools.refresh()
+        except Exception:
+            pass
 
     def open_music(self):
         from .pages_music import MusicPage

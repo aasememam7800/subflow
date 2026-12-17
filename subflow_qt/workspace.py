@@ -40,6 +40,7 @@ class ExportBar(QtWidgets.QWidget):
     pathRequested = QtCore.Signal()
     lastRunRequested = QtCore.Signal()
     logRequested = QtCore.Signal()
+    setupRequested = QtCore.Signal()
     openFileRequested = QtCore.Signal(str)
 
     def __init__(self, parent=None):
@@ -69,6 +70,8 @@ class ExportBar(QtWidgets.QWidget):
         self.last_run_btn.clicked.connect(self.lastRunRequested.emit)
         self.last_run_btn.setEnabled(False)
         self._last_run_kind = "none"
+        self.setup_btn = button("", "Mini")
+        self.setup_btn.clicked.connect(self.setupRequested.emit)
         self.log_btn = button("", "Mini")
         self.log_btn.clicked.connect(self.logRequested.emit)
         self.style_btn = QtWidgets.QPushButton("\u2699")
@@ -78,6 +81,7 @@ class ExportBar(QtWidgets.QWidget):
         self.last_run_btn.setText(tr("last_run_folder") if self._last_run_kind == "folder"
                                   else tr("last_run_open"))
         self.log_btn.setText(tr("nav_log"))
+        self.setup_btn.setText(tr("setup_open"))
         self.style_btn.toggled.connect(self.burnStyleToggled.emit)
 
         layout.addWidget(self.export_btn)
@@ -87,6 +91,7 @@ class ExportBar(QtWidgets.QWidget):
         for key, _text in reversed(FORMATS):
             layout.addWidget(self.checks[key])
         layout.addWidget(self.last_run_btn)
+        layout.addWidget(self.setup_btn)
         layout.addWidget(self.log_btn)
         layout.addWidget(self.style_btn)
         layout.addWidget(self.title)
@@ -144,6 +149,7 @@ class Workspace(QtWidgets.QWidget):
     cancelRequested = QtCore.Signal()
     fileSelected = QtCore.Signal(int)
     logRequested = QtCore.Signal(int)
+    setupRequested = QtCore.Signal()
     retryRequested = QtCore.Signal(int)
     exportRequested = QtCore.Signal(list)
     previewRequested = QtCore.Signal()
@@ -221,6 +227,7 @@ class Workspace(QtWidgets.QWidget):
         self.export_bar.pathRequested.connect(self.pathRequested.emit)
         self.export_bar.lastRunRequested.connect(self.lastRunRequested.emit)
         self.export_bar.logRequested.connect(lambda: self.logRequested.emit(-1))
+        self.export_bar.setupRequested.connect(self.setupRequested.emit)
         root.addWidget(self.export_bar)
 
         self.batch.changed.connect(self.refresh)
