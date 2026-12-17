@@ -125,5 +125,35 @@ class SubtitleEncodingPickerTests(unittest.TestCase):
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
+    def test_only_subtitle_files_are_asked_about_their_encoding(self):
+        import documents
+        from PySide6 import QtWidgets
+        from subflow_qt.widgets import SubtitleEncodingDialog, SubtitlePathPicker
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        picker = SubtitlePathPicker((".srt", ".txt") + tuple(documents.SUPPORTED))
+        plain = directory / "notes.txt"
+        plain.write_text("Just a text file, not a subtitle.", encoding="utf-8")
+        document = directory / ("report" + documents.SUPPORTED[0])
+        document.write_bytes(b"the picker is under test, not the document parser")
+        asked = []
+
+        def refuse(*_args):
+            asked.append(1)
+            return QtWidgets.QDialog.Rejected
+
+        with patch.object(SubtitleEncodingDialog, "exec", side_effect=refuse):
+            self.assertTrue(picker.set_path(str(plain)))
+            self.assertTrue(picker.set_path(str(document)))
+        self.assertEqual(asked, [],
+                         "a text or document file has no subtitle encoding to ask about")
+
+        legacy = directory / "legacy.srt"
+        legacy.write_bytes(SRT.format("שלום עולם").encode("cp1255"))
+        with patch.object(SubtitleEncodingDialog, "exec", side_effect=refuse):
+            self.assertFalse(picker.set_path(str(legacy)))
+        self.assertEqual(len(asked), 1, "a legacy subtitle must still ask")
+
+
 if __name__ == "__main__":
     unittest.main()

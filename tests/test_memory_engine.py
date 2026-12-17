@@ -121,5 +121,45 @@ class EngineMemoryTests(unittest.TestCase):
         self.assertEqual(memory.get("SubFlow", ""), "سب فلو")
 
 
+
+    def test_a_line_that_came_back_unchanged_is_never_stored(self):
+        # العيب اللي بيكرر نفسه: السطر الإنجليزي بيتخزن في الذاكرة، فالتشغيل
+        # الجاي بيرجّعه حتى بعد ما المستخدم يصلّحه بإيده
+        line = "the committee approved the budget for next year"
+        source = os.path.join(self.folder, "in.srt")
+        with open(source, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\n%s\n\n" % line)
+        real = engine._translate.translate_rows
+        try:
+            engine._translate.translate_rows = lambda *a, **k: [[0.0, 2.0, line]]
+            engine.translate_file(source, "en", "ar", "argos", lambda *a: None, lambda: False)
+        finally:
+            engine._translate.translate_rows = real
+        self.assertIsNone(engine.tm_memory().get(line, "argos"))
+
+    def test_a_stored_row_that_equals_its_source_is_not_served(self):
+        # صفوف قديمة موجودة عند المستخدمين فعلًا: تجاهلها مش كفاية
+        line = "the committee approved the budget for next year"
+        engine.tm_memory().put(line, line, "argos")
+        self.assertTrue(engine.tm_memory().get(line, "argos"))
+        source = os.path.join(self.folder, "in2.srt")
+        with open(source, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\n%s\n\n" % line)
+        called = []
+        real = engine._translate.translate_rows
+
+        def fake(models_dir, src, dst, rows, **kwargs):
+            called.append([row[2] for row in rows])
+            return [[row[0], row[1], "اللجنة وافقت على الموازنة"] for row in rows]
+
+        try:
+            engine._translate.translate_rows = fake
+            engine.translate_file(source, "en", "ar", "argos", lambda *a: None, lambda: False)
+        finally:
+            engine._translate.translate_rows = real
+        self.assertTrue(called)
+        self.assertEqual(called[0], [line])
+
+
 if __name__ == "__main__":
     unittest.main()

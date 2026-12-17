@@ -22,6 +22,8 @@ import memory_io as _memory_io
 import filestate as _filestate
 import qc as _qc
 import tm as _tm
+import translation_qa as _qa
+import text_translate as _text_translate
 import translate as _translate
 import editor_document as _edoc
 
@@ -123,6 +125,12 @@ def save_settings(settings):
     من غير الحجب ده، القيم المحقونة في الذاكرة كانت هتتكتب plaintext في الملف
     وتلغي فايدة keyring من غير ما حد ياخد باله.
     """
+    # الحجب هنا مش عند اللي بينادي: صفحة الإعدادات بتبعت قاموس جاهز، فأي
+    # حماية في مكان النداء بتتخطى. لو القراءة فشلت والملف موجود، اللي في الإيد
+    # افتراضات - وكتابتها بتمسح إعدادات المستخدم الحقيقية.
+    if not settings_read_ok():
+        log_exception("settings not saved: the file exists but could not be read")
+        return False
     data = dict(settings)
     store = _keyring()
     if store is not None:
@@ -137,6 +145,23 @@ def save_settings(settings):
             if stored == value:
                 data[field] = ""
     return _vc.save_settings(data)
+
+
+def settings_read_ok():
+    """هل آخر قراءة للإعدادات جابت الملف فعلًا؟
+
+    video_clean بترجّع الافتراضيات لو القراءة فشلت، وعلامة القراءة الناجحة
+    عندها في _LAST_LOAD. من غير السؤال ده، أي فشل قراءة يتحوّل لحفظ فوق ملف
+    المستخدم - وده كان بيضيّع الإعدادات كلها.
+    """
+    try:
+        if str(_vc._LAST_LOAD[0] or "") == str(_vc.SETTINGS_PATH):
+            return True
+        # ملف مش موجود خالص حاجة تانية: أول تشغيل مفيش إعدادات تتكتب فوقها،
+        # فالحفظ بيعمل الملف - والهجرة لازم تشتغل عشان الصفوف القديمة تتراجع.
+        return not os.path.exists(_vc.SETTINGS_PATH)
+    except Exception:
+        return False
 
 
 def claim_session():
@@ -370,13 +395,42 @@ def export_glossary(path, settings):
     return _memory_io.write_glossary(path, pairs)
 
 
-def import_glossary(path, settings):
+def encoding_key(path):
+    """مفتاح الذاكرة: المسار + الحجم + وقت التعديل.
+
+    المسار لوحده ما يكفيش: ملف بنفس الاسم اتغيّر بعد كده لازم يتسأل عنه تاني.
+    """
+    try:
+        stat = os.stat(path)
+        return "%s|%d|%d" % (os.path.abspath(path), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        return os.path.abspath(str(path or ""))
+
+
+def remembered_encoding(settings, path):
+    """الترميز اللي المستخدم اختاره للملف ده قبل كده، أو ""."""
+    table = (settings or {}).get("file_encodings") or {}
+    if not isinstance(table, dict):
+        return ""
+    return str(table.get(encoding_key(path)) or "")
+
+
+def remember_encoding(settings, path, encoding):
+    """بيحفظ اختيار المستخدم للملف ده، عشان ما يتسألش عنه تاني."""
+    if not encoding:
+        return
+    table = dict((settings or {}).get("file_encodings") or {})
+    table[encoding_key(path)] = str(encoding)
+    settings["file_encodings"] = table
+
+
+def import_glossary(path, settings, encoding=""):
     """بيدمج قاموس من ملف في نص القاموس اللي المستخدم شايفه.
 
     بيرجّع {"read": اللي في الملف، "added": اللي اتضاف فعلًا، "total": إجمالي القاموس}.
     الأصل الموجود ما بيتغيّرش، فاستيراد ملف تاني ما بيدمّرش شغل المستخدم.
     """
-    pairs = _memory_io.read_glossary(path)
+    pairs = _memory_io.read_glossary(path, encoding or None)
     if not pairs:
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
     text, added = _memory_io.merge_glossary_text(
@@ -397,7 +451,7 @@ def export_tm(path, source_lang="", target_lang=""):
     return _memory_io.write_tm(path, rows, source_lang or "", target_lang or "")
 
 
-def import_tm(path):
+def import_tm(path, encoding=""):
     """بيدمج ذاكرة من ملف في ذاكرة الترجمة.
 
     الأسطر المستوردة بتتخزن بمحرك فاضي، والقراءة بقت بتقبلها زي أي سطر معتمد،
@@ -406,7 +460,7 @@ def import_tm(path):
     memory = tm_memory()
     if memory is None:
         raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
-    pairs = _memory_io.read_tm(path)
+    pairs = _memory_io.read_tm(path, encoding or None)
     if not pairs:
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
     # الصفوف الموجودة بتتخطى (ما بنستبدلش ترجمة موجودة)، والباقي بيتكتب في
@@ -445,6 +499,51 @@ def quality_pass(rows, family, settings=None, target=""):
             % (summary["cards"], summary["changed"], summary["split"],
                summary["fixed"], summary["dropped"], summary.get("fast", 0)))
     return fixed, path
+
+
+def _translate_texts(engine_name, src, dst, texts):
+    """نصوص من مسار المستندات والنصوص، بنفس المحرك اللي المستخدم اختاره.
+
+    المسار ده كان بينده `translate_texts` مباشرة، ودي طريق Argos بس: الاختيار
+    كان بيتجاهَل، فالمستخدم اللي مختار Hy-MT3 أو DeepL كان بياخد Argos أو رسالة
+    «مفيش حزمة». الصفوف هنا وعاء للنص بس (مفيش توقيتات)، والترجمة بتعدي على نفس
+    التوجيه اللي بيستخدمه تاب الترجمة، فكل محرك بيتصرف زي ما هو معرّف.
+    """
+    rows = [[float(index), float(index + 1), str(text)]
+            for index, text in enumerate(texts)]
+    translated = _translate.translate_rows(
+        _vc.MODELS_DIR, src, dst, rows, engine=str(engine_name or "auto"),
+        log=_vc.log)
+    return [row[2] for row in translated]
+
+
+def translate_document(path, src, dst, engine_name, progress, cancel):
+    """مستند (docx/xlsx/odt/epub/csv): نصه بيتستخرج ويترجم، والناتج .txt."""
+    def translate(texts):
+        return _translate_texts(engine_name, src, dst, texts)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_document(path, src, dst, translate,
+                                               progress=report, cancel=cancel)
+
+
+def translate_text_file(path, src, dst, engine_name, progress, cancel):
+    """ترجمة ملف نصي: سطر بسطر، والناتج نص مش ترجمة لأن مفيش توقيتات.
+
+    المحرك هو نفسه المستخدم في الترجمة العادية، فالفرق في الشكل مش في الجودة.
+    """
+    def translate(texts):
+        return _translate_texts(engine_name, src, dst, texts)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_text_file(path, src, dst, translate,
+                                                progress=report, cancel=cancel)
 
 
 def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glossary=None,
@@ -487,6 +586,10 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                     # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي: بيتستخدم زي
                     # أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما بيفيدش.
                     known = memory.get(row[2], "")
+                if known and _qa.is_untranslated_cue(row[2], known, src, dst):
+                    # صف قديم في الذاكرة ترجمته هي نفسه: مش دليل ترجمة،
+                    # فبيتعامل كأنه مش موجود ويتترجم من جديد
+                    known = ""
                 if known:
                     hits[index] = known
                 else:
@@ -530,9 +633,20 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if memory is not None and engine_result:
         try:
             stored = 0
+            skipped = 0
             for index, translated in zip(pending, engine_result):
-                if index < len(rows) and memory.put(rows[index][2], translated[2], used):
+                if index >= len(rows):
+                    continue
+                if _qa.is_untranslated_cue(rows[index][2], translated[2], src, dst):
+                    # سطر رجع زي ما هو: مش ترجمة، وما بيتخزنش. تخزينه بيعني
+                    # إن التشغيل الجاي بيرجّعه من الذاكرة، فالعيب بيكرر نفسه
+                    # حتى بعد ما المستخدم يصلّحه بإيده.
+                    skipped += 1
+                    continue
+                if memory.put(rows[index][2], translated[2], used):
                     stored += 1
+            if skipped:
+                _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)
             if stored:
                 _vc.log("Translation memory: stored %d new line(s)" % stored)
         except Exception:
