@@ -240,6 +240,25 @@ class RerunTest(unittest.TestCase):
         self.assertEqual(report.stale, 1)
         self.assertEqual(self.written[-1][1][2], "اتنين بإيدي")
 
+    def test_a_released_line_is_refreshed_after_a_restart(self):
+        """فك الحماية بيتحفظ في السجل، فأول تشغيل بعد كده بيحدّث السطر فعلاً.
+
+        ده الاختبار اللي بيغطي نفس اللي بيقع في الواجهة، من غير أي Qt: لو
+        السجل ما اتكتبش، أو اتحفظ وعليه لسه محمي، السطر هيفضل زي ما هو.
+        """
+        document = self.first_run(["واحد", "اتنين", "تلاتة"])
+        document.set_text(1, "اتنين بإيدي")
+        ed.save_sidecar(document, self.target)
+        document.release([1])
+        ed.save_sidecar(document, self.target)
+        reloaded = ed.attach(self.target, rows("واحد", "اتنين بإيدي", "تلاتة"))
+        self.assertEqual(reloaded.protected(), [])
+        report = ed.merge_translation(
+            reloaded, rows("new one", "new two", "new three"), self.source_rows,
+            write=self.write, source_file=self.source, target_lang="ar")
+        self.assertEqual(report.kept, 0)
+        self.assertEqual(self.written[-1][1][2], "new two")
+
     def test_the_record_knows_the_source_file_it_came_from(self):
         document = self.first_run(["واحد", "اتنين", "تلاتة"])
         self.assertEqual(ed.find_document(self.folder, self.source, "ar"), self.target)

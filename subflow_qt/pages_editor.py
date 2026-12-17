@@ -567,13 +567,28 @@ class EditorPage(QtWidgets.QWidget):
         self.dirty = True
         self._sync()
 
+    def _focused_rows(self):
+        """السطور المختارة، وإلا الصف اللي عليه المؤشر في الجدول دلوقتي.
+
+        مش self.current: الرقم ده بيتحفظ من آخر مرة اتحرّك فيها المؤشر، وممكن
+        يكون قديم. فك الحماية بيمشي على اللي المستخدم شايفه مختار أو واقف عليه
+        في الجدول، عشان ما يفكش حماية سطر تاني بالغلط.
+        """
+        model = self.table.selectionModel()
+        rows = sorted(index.row() for index in model.selectedRows()) if model else []
+        if not rows:
+            current = self.table.currentRow()
+            if current >= 0:
+                rows = [current]
+        return [row for row in rows if 0 <= row < len(self.rows)]
+
     def unprotect(self):
         """«اترجم السطور دي بالرغم من التعديل»: بتفك الحماية عن السطور المختارة.
 
         ده الطريق الصريح الوحيد لإعادة ترجمة سطر المستخدم عدّله: مفيش حاجة
         تمسح تعديله من غير ما يطلب هو.
         """
-        rows = self._selected_rows()
+        rows = self._focused_rows()
         if not rows:
             self.status.setText(tr("editor_select_first"))
             return

@@ -182,6 +182,26 @@ class ProtectEditsTest(unittest.TestCase):
         rows = self.engine.read_subs(page.last_output)
         self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"])
 
+    def test_unprotect_uses_the_row_the_table_is_on_not_a_stale_one(self):
+        """لو مفيش اختيار صريح، بنفك الحماية عن السطر اللي المؤشر عليه دلوقتي.
+
+        ده اللي كان بيقع على ويندوز: الجدول بيرجّع اختيار فاضي في نافذة مش
+        معروضة، فالكود القديم كان بيرجع لـself.current القديم (سطر 1) ويفك
+        حماية سطر تاني، والسطر اللي المستخدم قصده يفضل محمي.
+        """
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.edit_line(editor, 1, "اتنين بإيدي")
+        editor.save()
+        editor.table.setCurrentCell(1, 3)
+        editor.table.clearSelection()
+        self.app.processEvents()
+        editor.current = 0                     # ذاكرة قديمة من أول تحميل
+        editor.unprotect()
+        self.app.processEvents()
+        self.assertEqual(editor.document.protected(), [])
+        self.assertEqual(editor.document.state_of(1), ed.FRESH)
+
     # ---- الأصل اتغيّر: مش بنقول «محمي» كأنه سليم ----
     def test_a_changed_source_marks_the_kept_line_out_of_date(self):
         first = self.translate().last_output
