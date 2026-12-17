@@ -112,7 +112,7 @@
   "plain": 0
  },
  "tests/test_no_speech_pipeline_wiring.py": {
-  "methods": 6,
+  "methods": 7,
   "plain": 0
  },
  "tests/test_no_speech_rule.py": {

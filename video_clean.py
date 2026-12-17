@@ -1456,6 +1456,7 @@ def process_one(video, settings, job, on_status, on_progress):
         return index == len(starts) or starts[index] > segment.end
 
     rows = []
+    decoded_rows = []
     signals = []
     first_decoded = last_decoded = None
     dropped_no_speech = 0
@@ -1464,6 +1465,8 @@ def process_one(video, settings, job, on_status, on_progress):
         if job["cancel"].is_set():
             raise Cancelled()
         row = (segment.start, segment.end, segment.text)
+        # كل صف المولّد فرّغه، قبل أي فلتر: ده مدى التفريغ اللي الحكم بيتقاس عليه
+        decoded_rows.append(row)
         if first_decoded is None or row[0] < first_decoded[0]:
             first_decoded = row
         if last_decoded is None or row[1] > last_decoded[1]:
@@ -1496,13 +1499,14 @@ def process_one(video, settings, job, on_status, on_progress):
 
     # اكتمال التفريغ: مولّد segments ممكن ينتهي مبكرًا دون استثناء،
     # فمن غير المقارنة دي بيُكتب SRT مبتور ويُعامل كأنه كامل.
-    # مدى المولّد هو محل الحكم، مش آخر سطر اتساب: ذيل اتشال لأنه صامت
-    # مش دليل على قطع (main)، والقياس من أول وآخر صف اتفرّغ فعلًا.
-    # وبنمرّر الملف والموديل عشان الفراغ اللي فيه كلام مسموع (بـVAD
-    # الموديل، مش بكشف طاقة) يقلب الحكم لـtruncated مهما كانت النسبة.
-    coverage_rows = [first_decoded, last_decoded] if last_decoded is not None else []
+    # الحكم على كل صف المولّد فرّغه قبل الفلترة، مش على آخر سطر اتساب:
+    # ذيل اتشال لأنه صامت مش دليل على قطع (main). وبنمرّر الملف والموديل
+    # عشان الفراغ اللي فيه كلام مسموع (بـVAD الموديل، مش بكشف طاقة)
+    # يقلب الحكم لـtruncated. لازم كل الصفوف مش أول وآخر واحد بس: الصفين
+    # لوحدهم بيعملوا فراغ وهمي بينهم، والـVAD بيلاقي كلام فيه فيتحسب
+    # الملف مبتور وهو مغطّى بالكامل.
     completeness = qc.transcription_completeness(
-        coverage_rows, duration or total_seconds, audio=speech, model=model)
+        decoded_rows, duration or total_seconds, audio=speech, model=model)
 
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
