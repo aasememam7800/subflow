@@ -383,7 +383,9 @@ class JobQueue:
             prepared.append((temp, final, size, digest))
         outputs = []
         for temp, final, size, digest in prepared:
-            with open(temp, "rb") as fh:
+            # r+b لا rb: fsync على handle قراءة فقط يفشل على Windows
+            # (Errno 9) — كشفه أول تشغيل كامل للاختبارات العادية في CI.
+            with open(temp, "r+b") as fh:
                 os.fsync(fh.fileno())
             os.replace(temp, final)
             outputs.append({"path": final, "size": size, "sha256": digest})

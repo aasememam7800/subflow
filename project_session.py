@@ -326,7 +326,9 @@ def apply_recovery(project_path, choice):
                 raise ProjectSessionError(
                     "نسخة الاسترداد المؤقتة غير سليمة (%s)؛ "
                     "لم يُستبدل الأصل." % reason, offer=offer)
-            with open(tmp, "rb") as fh:
+            # r+b لا rb: fsync على handle قراءة فقط يفشل على Windows
+            # (Errno 9) — كشفه أول تشغيل كامل للاختبارات العادية في CI.
+            with open(tmp, "r+b") as fh:
                 os.fsync(fh.fileno())
             os.replace(tmp, project_path)
         finally:

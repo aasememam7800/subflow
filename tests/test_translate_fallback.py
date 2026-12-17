@@ -17,7 +17,7 @@ def run(order=None, engine="auto", fail=(), ready=None, cancel=None, log=None):
     real_rows, real_ready = translate.translate_rows, translate.engine_ready
     translate.engine_ready = ready or (lambda name, *_a: True)
 
-    def fake_rows(models_dir, src, dst, rows, engine="google", progress=None, cancel=None, log=None):
+    def fake_rows(models_dir, src, dst, rows, engine="hy-mt3", progress=None, cancel=None, log=None):
         calls.append(engine)
         if engine in fail:
             raise RuntimeError("boom-" + engine)
@@ -32,30 +32,37 @@ def run(order=None, engine="auto", fail=(), ready=None, cancel=None, log=None):
 
 
 def test_auto_uses_first_working_engine():
+    # السياسة المعتمدة: auto أوفلاين فقط، Hy-MT3 أولًا عند الجاهزية.
     (rows, used, failures), calls = run()
-    assert used == "argos" and failures == []
-    assert calls == ["argos"]
-    assert rows[0][2] == "argos:hello"
+    assert used == "hy-mt3" and failures == []
+    assert calls == ["hy-mt3"]
+    assert rows[0][2] == "hy-mt3:hello"
 
 
 def test_auto_falls_through_in_order():
-    (rows, used, failures), calls = run(fail=("argos",))
-    assert used == "google"
-    assert calls == ["argos", "google"]
-    assert failures and failures[0][0] == "argos"
-    assert rows[1][2] == "google:world"
+    # Hy-MT3 يفشل -> Argos فورًا. Index في الترتيب لكن ready=False
+    # حاليًا فلا يُستدعى؛ وقائمة calls الدقيقة تثبت أن لا
+    # Google/MyMemory/مدفوع دخل auto أبدًا.
+    (rows, used, failures), calls = run(fail=("hy-mt3",))
+    assert used == "argos"
+    assert calls == ["hy-mt3", "argos"]
+    assert failures and failures[0][0] == "hy-mt3"
+    assert rows[1][2] == "argos:world"
 
 
 def test_auto_skips_unready_engine():
-    (rows, used, _f), calls = run(ready=lambda name, *_a: name != "argos")
-    assert used == "google" and calls == ["google"]
+    # Hy-MT3 غير جاهز (لا نموذج موثّق) -> Argos مباشرة، بلا أونلاين.
+    (rows, used, _f), calls = run(ready=lambda name, *_a: name == "argos")
+    assert used == "argos" and calls == ["argos"]
 
 
 def test_all_failing_raises_with_reasons():
     try:
-        run(fail=("argos", "google", "mymemory"))
+        run(fail=("hy-mt3", "argos"))
     except translate.EngineError as error:
-        assert "argos" in str(error) and "mymemory" in str(error)
+        assert "hy-mt3" in str(error) and "argos" in str(error)
+        # لا سقوط صامت لأونلاين/غير رسمي عند فشل الأوفلاين كله
+        assert "google" not in str(error) and "mymemory" not in str(error)
     else:
         raise AssertionError("expected EngineError")
 
@@ -63,9 +70,11 @@ def test_all_failing_raises_with_reasons():
 def test_explicit_engine_is_not_swapped():
     # محرك صريح بيفشل: الاستثناء بيطلع للمستخدم، مش بنحوّل لمحرك تاني
     try:
-        run(engine="google", fail=("google",))
+        run(engine="argos", fail=("argos",))
     except RuntimeError as error:
-        assert "boom-google" in str(error)
+        assert "boom-argos" in str(error)
+    else:
+        raise AssertionError("expected explicit-engine failure to propagate")
 
 
 def test_cancel_stops_the_chain():
@@ -86,8 +95,8 @@ def test_refusal_text_is_not_success():
     real_ready = translate.engine_ready
     translate.engine_ready = lambda name, *_a: True
 
-    def fake(models_dir, src, dst, rows, engine="google", progress=None, cancel=None, log=None):
-        if engine == "argos":
+    def fake(models_dir, src, dst, rows, engine="hy-mt3", progress=None, cancel=None, log=None):
+        if engine == "hy-mt3":
             return [[r[0], r[1], "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS"] for r in rows]
         return [[r[0], r[1], "translated-" + r[2]] for r in rows]
 
@@ -96,8 +105,8 @@ def test_refusal_text_is_not_success():
         result, used, failures = translate.translate_rows_with_fallback("m", "ko", "ar", ROWS)
     finally:
         translate.translate_rows, translate.engine_ready = real_rows, real_ready
-    assert used == "google", used
-    assert failures and failures[0][0] == "argos"
+    assert used == "argos", used
+    assert failures and failures[0][0] == "hy-mt3"
 
 
 def test_unchanged_output_is_not_success():
@@ -130,7 +139,15 @@ def test_unknown_engine_is_conservative():
     assert caps["context"] is False and caps["batch"] == 1
 
 
-def test_unoffical_engines_have_no_context():
+def test_unofficial_engines_never_in_auto():
+    # Google غير الرسمي وMyMemory خارج المسار الأساسي: لا في ترتيب
+    # auto المعلن ولا في قائمة المحركات الأساسية/الأوفلاين. (الضمان
+    # التشغيلي الأقوى هو قائمة calls الدقيقة في اختباري السقوط أعلاه:
+    # الترتيب الفعلي في engine_resilience يُفلتر بالسياسة قبل أي نداء.)
+    assert not ({"google", "mymemory", "deepl", "google_cloud"}
+                & set(translate.AUTO_ORDER))
+    assert not ({"google", "mymemory"} & set(translate.ENGINES))
+    assert not ({"google", "mymemory"} & set(translate.OFFLINE_ENGINES))
     for name in ("argos", "google", "mymemory"):
         assert translate.capabilities(name)["context"] is False
 
