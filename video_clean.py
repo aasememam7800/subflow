@@ -1184,10 +1184,14 @@ def process_one(video, settings, job, on_status, on_progress):
         log("This file has an audio extension but contains a video track - treating it as video")
 
     speech = wav
-    if settings["demucs"] and not demucs_available():
+    # طلب المستخدم ما يتغيّرش: لو الأداة مش موجودة بنشرحها للرن ده بس،
+    # وما نكتبش False في الإعدادات (كان بيتمسح اختياره مع أول حفظ)
+    want_demucs = bool(settings.get("demucs"))
+    if want_demucs and not demucs_available():
         log("Music separation is not installed - using the original audio")
-        settings["demucs"] = False
-    if settings["demucs"]:
+        on_status(msg("Music separation is not installed, so this file is transcribed without it"))
+        want_demucs = False
+    if want_demucs:
         note = msg("Separating music from speech (the slowest step)")
         on_status(note)
         try:
