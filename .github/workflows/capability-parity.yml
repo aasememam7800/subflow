@@ -1,0 +1,43 @@
+name: Capability parity
+
+# البوّابة اللي كانت ناقصة: كل قدرة main كان بيوصّلها والفرع مش واصّلها تفشّل
+# البناء. الاختبارات القديمة كانت بتسوق النافذة القديمة، فلما النافذة اتغيّرت
+# مشيت معاها ومحدش لاحظ اللي اتشال؛ الفحص ده بيقارن سطح القدرات نفسه.
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          # التاريخ الكامل: الفحص بيقرا الـbase commit بتاع الـPR من غير
+          # ما يحتاج network أو حساب.
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch the pinned main ref
+        run: git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+
+      # الـref المثبّت: على PR بنقارن بالـbase commit بتاعه (ثابت لكل تشغيل
+      # ومطبوع في التقرير)، وعلى push بنقارن بـorigin/main.
+      - name: Compare this branch against main
+        env:
+          MAIN_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: |
+          python tools/capability_parity.py \
+            --main-ref "$MAIN_REF" \
+            --target . \
+            --summary "$GITHUB_STEP_SUMMARY"
