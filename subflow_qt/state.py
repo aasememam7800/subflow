@@ -363,6 +363,38 @@ class LineSet(QtCore.QObject):
         self._apply_rows(rows, 0)
         return 0, largest
 
+    def nudge(self, seconds):
+        """تحريك السطر المختار ٠.١ ثانية قبل أو بعد، والبداية مش بتنزل تحت الصفر."""
+        index = self.selected
+        if index is None or index < 0 or index >= len(self.lines):
+            return False
+        rows = [list(row) for row in self._rows()]
+        start, end, text = rows[index][:3]
+        start = max(0.0, float(start) + float(seconds))
+        end = max(start + 0.2, float(end) + float(seconds))
+        rows[index] = [round(start, 3), round(end, 3), text]
+        return self._apply_rows(rows, index, keep_index=index)
+
+    def save_as(self, path):
+        """حفظ باسم: الملف الجديد بيبقى هو المفتوح، والمحتوى بيتكتب فورًا.
+
+        الحفظ التلقائي مش بديل: ده بيختار مسار جديد للمستخدم، والملف اللي
+        اتفتح منه ما بيتغيّرش.
+        """
+        if not path or not self.lines:
+            return False
+        rows = [list(row) for row in self._rows()]
+        try:
+            target = self.engine.save_subs(path, rows)
+        except Exception as error:
+            self.saveFailed.emit(str(error))
+            return False
+        self.path = target or path
+        self._dirty = False
+        self._doc = None
+        self.saved.emit(self.path)
+        return True
+
     def find_next(self, needle, start=0, match_case=False):
         import subtitles
         return subtitles.find_row(self._rows(), needle, start, match_case)

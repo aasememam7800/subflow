@@ -407,6 +407,7 @@ class LinesPanel(QtWidgets.QWidget):
         root.addWidget(self.filters, 0, QtCore.Qt.AlignRight if self._rtl() else QtCore.Qt.AlignLeft)
 
         root.addLayout(self._build_tools())
+        root.addWidget(self._build_shift_row())
         root.addWidget(self._build_find_row())
 
         self.view = LinesView(self)
@@ -455,6 +456,9 @@ class LinesPanel(QtWidgets.QWidget):
             widget.setToolTip("%s (%s)" % (tr(key), self.SHORTCUTS[name]))
         if hasattr(self, "_sync_available"):
             self.set_sync_available(self._sync_available, self._sync_reason)
+        if hasattr(self, "shift_apply"):
+            self.shift_apply.setText(tr("editor_shift"))
+            self.shift_box.setToolTip(tr("editor_shift_hint"))
         if hasattr(self, "find_next_btn"):
             self.find_field.setPlaceholderText(tr("editor_find"))
             self.replace_field.setPlaceholderText(tr("editor_replace"))
@@ -506,6 +510,10 @@ class LinesPanel(QtWidgets.QWidget):
         "replace": "Ctrl+H",
         "protect": "Ctrl+L",
         "unlock": "",
+        "earlier": "Ctrl+Alt+Left",
+        "later": "Ctrl+Alt+Right",
+        "shift": "Ctrl+Alt+S",
+        "saveas": "Ctrl+Shift+W",
         "sync": "",
         "tidy": "",
         "check": "",
@@ -518,6 +526,8 @@ class LinesPanel(QtWidgets.QWidget):
                           ("merge", "editor_merge"), ("split", "editor_split"),
                           ("find", "editor_find_open"), ("replace", "editor_replace_open"),
                           ("protect", "protect_toggle"), ("unlock", "protect_clear"),
+                          ("earlier", "editor_earlier"), ("later", "editor_later"),
+                          ("shift", "editor_shift_open"), ("saveas", "editor_save_as"),
                           ("sync", "editor_sync"), ("tidy", "editor_tidy"),
                           ("check", "editor_check")):
             widget = button("", "Mini")
@@ -538,6 +548,53 @@ class LinesPanel(QtWidgets.QWidget):
         widget = entry[0]
         widget.setEnabled(self._sync_available)
         widget.setToolTip(self._sync_reason if self._sync_reason else tr("editor_sync"))
+
+    def _build_shift_row(self):
+        """إزاحة كل التوقيتات: المقدار والزرار، ومخفيين لحد ما المستخدم يطلبه."""
+        self.shift_row = QtWidgets.QFrame()
+        self.shift_row.setObjectName("Card")
+        layout = QtWidgets.QHBoxLayout(self.shift_row)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(6)
+        self.shift_box = QtWidgets.QDoubleSpinBox()
+        self.shift_box.setRange(-60000, 60000)
+        self.shift_box.setDecimals(0)
+        self.shift_box.setSingleStep(100)
+        self.shift_box.setSuffix(" ms")
+        self.shift_apply = button("", "Mini")
+        self.shift_apply.clicked.connect(self.shift_all)
+        layout.addWidget(self.shift_box)
+        layout.addWidget(self.shift_apply)
+        layout.addStretch(1)
+        self.shift_row.hide()
+        return self.shift_row
+
+    def toggle_shift_row(self):
+        self.shift_row.setVisible(not self.shift_row.isVisible())
+        if self.shift_row.isVisible():
+            self.shift_box.setFocus()
+
+    def shift_all(self):
+        """إزاحة واحدة على كل السطور؛ لو سطر واحد هيعدّي الصفر بنرفض الكل."""
+        if not self.lineset.lines:
+            self.status_message(tr("editor_select_first"))
+            return False
+        delta = float(self.shift_box.value()) / 1000.0
+        if not delta:
+            return False
+        blocked, largest = self.lineset.shift_all(delta)
+        if blocked:
+            self.status_message(tr("editor_shift_refused")
+                                % (blocked, len(self.lineset), int(largest * 1000)))
+            return False
+        self.status_message(tr("editor_shifted") % len(self.lineset))
+        return True
+
+    def nudge(self, seconds):
+        if not self.lineset.nudge(seconds):
+            self.status_message(tr("editor_select_first"))
+            return False
+        return True
 
     def _build_find_row(self):
         self.find_row = QtWidgets.QFrame()
@@ -563,13 +620,17 @@ class LinesPanel(QtWidgets.QWidget):
 
     def _bind_editor_keys(self):
         """الاختصارات على القايمة نفسها: مش بتخطف مفاتيح باقي الشاشة."""
-        pairs = (("Insert", "add"), ("Del", "delete"), ("Ctrl+M", "merge"),
+        pairs = (("Ctrl+Alt+Left", "earlier"), ("Ctrl+Alt+Right", "later"),
+                 ("Ctrl+Alt+S", "shift"), ("Ctrl+Shift+W", "saveas"),
+                 ("Insert", "add"), ("Del", "delete"), ("Ctrl+M", "merge"),
                  ("Ctrl+Shift+S", "split"), ("Ctrl+F", "find"), ("Ctrl+H", "replace"),
                  ("Ctrl+L", "protect"))
         for keys, name in pairs:
             shortcut = QtGui.QShortcut(QtGui.QKeySequence(keys), self.view)
             shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(lambda n=name: self.run_editor_action(n))
+
+    saveAsRequested = QtCore.Signal()
 
     def _current_source(self):
         row = self.selected_row()
@@ -585,6 +646,14 @@ class LinesPanel(QtWidgets.QWidget):
         if name == "check":
             self.checkRequested.emit()
             return True
+        if name == "shift":
+            self.toggle_shift_row()
+            return True
+        if name == "saveas":
+            self.saveAsRequested.emit()
+            return True
+        if name in ("earlier", "later"):
+            return self.nudge(-0.1 if name == "earlier" else 0.1)
         if name == "tidy":
             # الترتيب بيغيّر الملف كله، وبيسأل قبل ما يلمس أي سطر
             self.tidyRequested.emit()

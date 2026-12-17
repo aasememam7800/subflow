@@ -3,6 +3,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -410,3 +411,75 @@ class ProtectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RestoredEditorControlsTest(unittest.TestCase):
+    """الحفظ باسم، والتحريك ١٠٠ مللي، وإزاحة الكل: تلاتة كانوا في المحرر القديم
+    وفضلوا في pages_editor.py لوحده من غير أي زرار في الشاشة الجديدة."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self):
+        from subflow_qt import theme
+        from subflow_qt.window import MainWindow
+        engine = FakeEngine()
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        window.lineset.load(make_srt(None, "restored.srt", lines=3))
+        window.workspace.lines.select_source(0)
+        return window, window.workspace.lines
+
+    def test_the_three_controls_are_visible_in_the_strip(self):
+        window, panel = self.make()
+        for name in ("saveas", "earlier", "later", "shift"):
+            self.assertIn(name, panel.tool_buttons)
+            widget = panel.tool_buttons[name][0]
+            self.assertTrue(widget.isVisible(), name)
+            self.assertTrue(widget.text().strip(), name)
+
+    def test_save_as_writes_a_new_file_and_leaves_the_original_alone(self):
+        window, panel = self.make()
+        original = window.lineset.path
+        with open(original, encoding="utf-8") as handle:
+            before = handle.read()
+        target = os.path.join(os.path.dirname(original), "renamed.srt")
+        with mock.patch.object(QtWidgets.QFileDialog, "getSaveFileName",
+                               return_value=(target, "SubRip (*.srt)")):
+            self.assertTrue(panel.run_editor_action("saveas"))
+        self.assertTrue(os.path.isfile(target))
+        self.assertEqual(window.lineset.path, target)
+        with open(original, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), before)
+        with open(target, encoding="utf-8") as handle:
+            self.assertIn("line 1", handle.read())
+
+    def test_nudge_moves_the_selected_line_a_tenth_and_never_below_zero(self):
+        window, panel = self.make()
+        panel.select_source(0)
+        start = window.lineset.lines[0].start
+        self.assertTrue(panel.run_editor_action("later"))
+        self.assertAlmostEqual(window.lineset.lines[0].start, start + 0.1, places=3)
+        for _ in range(40):
+            panel.run_editor_action("earlier")
+        self.assertEqual(window.lineset.lines[0].start, 0.0)
+        self.assertGreaterEqual(window.lineset.lines[0].end,
+                                window.lineset.lines[0].start + 0.2)
+
+    def test_the_shift_control_moves_every_cue_and_refuses_to_go_below_zero(self):
+        window, panel = self.make()
+        starts = [line.start for line in window.lineset.lines]
+        panel.run_editor_action("shift")
+        self.assertTrue(panel.shift_row.isVisible())
+        panel.shift_box.setValue(-60000)
+        self.assertFalse(panel.shift_all())
+        self.assertEqual([line.start for line in window.lineset.lines], starts)
+        panel.shift_box.setValue(500)
+        self.assertTrue(panel.shift_all())
+        self.assertEqual([round(line.start, 3) for line in window.lineset.lines],
+                         [round(value + 0.5, 3) for value in starts])

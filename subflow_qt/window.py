@@ -101,6 +101,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.pathRequested.connect(self.choose_output)
         ws.openFileRequested.connect(self.open_output)
 
+        self.workspace.lines.saveAsRequested.connect(self.save_subtitles_as)
         self.workspace.lines.syncRequested.connect(self.sync_with_video)
         self.workspace.lines.tidyRequested.connect(self.tidy_lines)
         self.workspace.lines.checkRequested.connect(self.check_quality)
@@ -901,6 +902,24 @@ class MainWindow(QtWidgets.QMainWindow):
         if available and (self.busy or self._syncing):
             available, reason = False, tr("editor_sync_busy")
         self.workspace.lines.set_sync_available(available, reason)
+
+    def save_subtitles_as(self):
+        """حفظ باسم: مسار جديد للمستخدم، والملف اللي اتفتح منه ما بيتغيّرش."""
+        if not self.lineset.lines:
+            self.workspace.lines.status_message(tr("editor_select_first"))
+            return False
+        current = self.lineset.path or ""
+        target, _filter = QtWidgets.QFileDialog.getSaveFileName(
+            self, tr("editor_save_as"), current, "SubRip (*.srt);;All files (*)")
+        if not target:
+            return False
+        if not target.lower().endswith(".srt"):
+            target += ".srt"
+        done = self.lineset.save_as(target)
+        if done:
+            self.workspace.lines.status_message(tr("editor_saved_as_srt") % os.path.basename(target))
+            self.workspace.refresh_counts()
+        return done
 
     def sync_with_video(self):
         """زامن الترجمة المعروضة مع صوت الفيديو، وافتح الناتج في المحرر."""
