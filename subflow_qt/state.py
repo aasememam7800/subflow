@@ -104,6 +104,7 @@ def load_lines(path):
 
 
 class LineSet(QtCore.QObject):
+    protectionChanged = QtCore.Signal()
     """السطور المعروضة + التعديل في مكانه + تراجع + حفظ تلقائي.
 
     كل تعديل بيتسجّل في مكدس تراجع، والحفظ بيمشي لوحده بعد ما المستخدم يبطّل
@@ -129,6 +130,8 @@ class LineSet(QtCore.QObject):
         self._undo = []
         self._redo = []
         self._dirty = False
+        self._doc = None
+        self.protected_indexes = set()
         self._timer = QtCore.QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(self.AUTOSAVE_MS)
@@ -148,6 +151,8 @@ class LineSet(QtCore.QObject):
         self._undo = []
         self._redo = []
         self._dirty = False
+        self._doc = None
+        self._refresh_protection()
         self._timer.stop()
         self.changed.emit()
         self.selectionChanged.emit(0)
@@ -227,6 +232,68 @@ class LineSet(QtCore.QObject):
         self.changed.emit()
         self.flaggedChanged.emit(index)
         return True
+
+    # ---------- الحماية: السطور اللي كتبها المستخدم ما بيعملش عليها المحرك ----------
+    def _document(self):
+        """مستند الحماية (editor_document) للترجمة المفتوحة — نفس اللي المحرك بيدمج عليه."""
+        if self._doc is None:
+            import editor_document
+            try:
+                self._doc = editor_document.attach(self.path, self._rows())
+            except Exception:
+                self._doc = editor_document.Document.from_rows(self._rows())
+                self._doc.target_file = self.path
+        return self._doc
+
+    def _refresh_protection(self):
+        self.protected_indexes = set()
+        if not self.path:
+            return
+        try:
+            flags = [bool(cue.protected()) for cue in self._document().cues]
+        except Exception:
+            return
+        self.protected_indexes = {index for index, flag in enumerate(flags) if flag}
+
+    def is_protected(self, index):
+        return int(index) in self.protected_indexes
+
+    def protected_count(self):
+        return len(self.protected_indexes)
+
+    def _save_protection(self):
+        import editor_document
+        document = self._document()
+        document.target_file = self.path
+        editor_document.save_sidecar(document, self.path)
+        self._refresh_protection()
+        self.protectionChanged.emit()
+
+    def toggle_protection(self, indexes):
+        """يقفل السطور المطلوبة أو يشيل القفل. بيرجّع الحالة الجديدة."""
+        wanted = sorted({int(index) for index in indexes if 0 <= int(index) < len(self.lines)})
+        if not wanted:
+            return None
+        document = self._document()
+        all_protected = all(index in self.protected_indexes for index in wanted)
+        if all_protected:
+            document.release(wanted)
+            state = False
+        else:
+            for index in wanted:
+                document.set_text(index, self.lines[index].text)
+            state = True
+        self._save_protection()
+        return state
+
+    def clear_protection(self):
+        """يشيل كل الأقفال في الملف. بيرجّع عدد اللي اتشال."""
+        if not self.protected_indexes:
+            return 0
+        removed = len(self.protected_indexes)
+        self._document().release(sorted(self.protected_indexes))
+        self._save_protection()
+        return removed
 
     # ---------- عمليات السطور: تنفيذ واحد في subtitles.py ----------
     def _rows(self):

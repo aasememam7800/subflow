@@ -588,6 +588,16 @@ _TABLE = {
     "state_delivery_failed": ("تم الحرق، بس فحص التسليم مش ناجح", "Burned, but the delivery check failed"),
     "state_delivery_unverified": ("تم الحرق، والفحص مش قادر يتأكد", "Burned, the check could not verify it"),
 
+    # ---- حماية السطور: اللي كتبه المستخدم ما بيعملش عليه المحرك ----
+    "protect_toggle": ("قفل السطر", "Lock line"),
+    "protect_on": ("اتقفل. المحرك مش هيكتب فوق السطر ده.", "Locked. The engine will not overwrite this line."),
+    "protect_off": ("اتشال القفل.", "Unlocked."),
+    "protect_clear": ("شيل كل الأقفال", "Clear all locks"),
+    "protect_clear_ask": ("هيتشال القفل عن %d سطر في الملف ده. المحرك يقدر يكتب فوقهم تاني. متأكد؟",
+                          "This unlocks %d line(s) in this file, and the engine can overwrite them again. Sure?"),
+    "protect_cleared": ("اتشال القفل عن %d سطر.", "Unlocked %d line(s)."),
+    "protect_none": ("مفيش سطر مقفول في الملف ده.", "No locked lines in this file."),
+
 }
 
 

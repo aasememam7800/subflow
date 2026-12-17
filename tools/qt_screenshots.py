@@ -281,6 +281,13 @@ def prepare(window, engine, srt_path):
             (stage_defs.TRANSLATE, stage_defs.COMING, 0.0, ""),
             (stage_defs.BURN, stage_defs.COMING, 0.0, "")],
     }
+    # سطرين مقفولين في الترجمة المعروضة، عشان علامة القفل تبان في اللقطة
+    try:
+        window.lineset.load(srt_path)
+        window.lineset.toggle_protection([122, 125])
+    except Exception:
+        pass
+
     for index, entry in enumerate(batch.files):
         order = [row[0] for row in demo.get(index, [(stage_defs.AUDIO, stage_defs.COMING, 0, ""),
                                                     (stage_defs.TRANSCRIBE, stage_defs.COMING, 0, ""),

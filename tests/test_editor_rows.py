@@ -211,7 +211,7 @@ class ToolbarTest(unittest.TestCase):
 
     def test_the_six_actions_are_visible_buttons(self):
         window, panel = self.make()
-        names = ["add", "delete", "merge", "split", "find", "replace"]
+        names = ["add", "delete", "merge", "split", "find", "replace", "protect", "unlock"]
         self.assertEqual(list(panel.tool_buttons), names)
         for name in names:
             widget, _key = panel.tool_buttons[name]
@@ -221,7 +221,8 @@ class ToolbarTest(unittest.TestCase):
     def test_each_button_carries_its_shortcut_in_the_tooltip(self):
         window, panel = self.make()
         for name, (widget, _key) in panel.tool_buttons.items():
-            self.assertIn(panel.SHORTCUTS[name], widget.toolTip(), name)
+            if panel.SHORTCUTS[name]:
+                self.assertIn(panel.SHORTCUTS[name], widget.toolTip(), name)
 
     def test_the_buttons_do_what_the_editor_page_does(self):
         window, panel = self.make()
@@ -251,9 +252,10 @@ class ToolbarTest(unittest.TestCase):
     def test_the_context_menu_lists_all_six_with_their_keys(self):
         window, panel = self.make()
         actions = panel.build_menu().actions()
-        self.assertEqual(len(actions), 6)
+        self.assertEqual(len(actions), len(panel.tool_buttons))
         for name, key in panel.SHORTCUTS.items():
-            self.assertTrue(any(key in action.text() for action in actions), name)
+            if key:
+                self.assertTrue(any(key in action.text() for action in actions), name)
 
 
 class ShiftAndDeliveryTest(unittest.TestCase):
@@ -331,6 +333,71 @@ class ShiftAndDeliveryTest(unittest.TestCase):
         window._burned(entry, "/tmp/burned.mp4", preview=False)
         self.assertEqual(entry.state, "done")
         self.assertEqual(entry.phase, "done")
+
+
+class ProtectionTest(unittest.TestCase):
+    """السطور المقفولة: علامة على السطر، تبديل للمختار، وشيل الكل بعد سؤال."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self):
+        from subflow_qt import theme
+        from subflow_qt.window import MainWindow
+        engine = FakeEngine()
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        window.lineset.load(make_srt(None, "protect.srt", lines=3))
+        return window, window.workspace.lines
+
+    def test_the_selected_line_can_be_locked_and_the_lock_is_shown_on_it(self):
+        window, panel = self.make()
+        panel.select_source(1)
+        self.assertTrue(panel.run_editor_action("protect"))
+        self.assertTrue(window.lineset.is_protected(1))
+        self.assertFalse(window.lineset.is_protected(0))
+        self.assertIn("اتقفل", panel.strip_text.text())
+
+    def test_a_lock_survives_reopening_the_file(self):
+        window, panel = self.make()
+        panel.select_source(2)
+        panel.run_editor_action("protect")
+        path = window.lineset.path
+        again = type(window.lineset)(window.engine)
+        again.load(path)
+        self.assertTrue(again.is_protected(2))
+        self.assertEqual(again.protected_count(), 1)
+
+    def test_locking_again_unlocks_the_same_line(self):
+        window, panel = self.make()
+        panel.select_source(0)
+        panel.run_editor_action("protect")
+        panel.run_editor_action("protect")
+        self.assertFalse(window.lineset.is_protected(0))
+
+    def test_clearing_every_lock_asks_first_and_can_be_refused(self):
+        window, panel = self.make()
+        panel.select_source(0)
+        panel.run_editor_action("protect")
+        panel.select_source(1)
+        panel.run_editor_action("protect")
+        asked = []
+        real = QtWidgets.QMessageBox.question
+        QtWidgets.QMessageBox.question = staticmethod(
+            lambda *a, **k: asked.append(1) or QtWidgets.QMessageBox.No)
+        self.addCleanup(lambda: setattr(QtWidgets.QMessageBox, "question", real))
+        self.assertFalse(panel.clear_protection())
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(window.lineset.protected_count(), 2)
+        QtWidgets.QMessageBox.question = staticmethod(
+            lambda *a, **k: QtWidgets.QMessageBox.Yes)
+        self.assertTrue(panel.clear_protection())
+        self.assertEqual(window.lineset.protected_count(), 0)
 
 
 if __name__ == "__main__":

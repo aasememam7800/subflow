@@ -136,6 +136,17 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         text_right = index_rect.left() - 8 if rtl else time_rect.left() - 8
         text_rect = QtCore.QRect(text_left, inner.top(), max(20, text_right - text_left), 38)
 
+        # قفل صغير على السطر اللي المستخدم كتبه: المحرك مش بيكتب فوقه
+        if self.panel.lineset.is_protected(self.panel.model.source_index(index.row())):
+            lock = QtCore.QRect(index_rect.left() + (index_rect.width() - 14) // 2,
+                                index_rect.bottom() - 12, 14, 12)
+            painter.setPen(QtGui.QPen(QtGui.QColor(colors.get("accent", "#2f6fed")), 1.6))
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.drawArc(lock.adjusted(2, 0, -2, -6), 0, 180 * 16)
+            painter.setBrush(QtGui.QColor(colors.get("accent", "#2f6fed")))
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.drawRoundedRect(lock.adjusted(0, 5, 0, 0), 2, 2)
+
         # رقم السطر
         painter.setFont(bidi.ui_font(13))
         painter.setPen(QtGui.QColor(colors["muted"]))
@@ -349,6 +360,7 @@ class LinesPanel(QtWidgets.QWidget):
         root.addWidget(self.strip)
 
         self.lineset.changed.connect(self.refresh)
+        self.lineset.protectionChanged.connect(self.view.viewport().update)
         self.lineset.selectionChanged.connect(self._on_selection)
         self.retranslate()
 
@@ -416,6 +428,8 @@ class LinesPanel(QtWidgets.QWidget):
         "split": "Ctrl+Shift+S",
         "find": "Ctrl+F",
         "replace": "Ctrl+H",
+        "protect": "Ctrl+L",
+        "unlock": "",
     }
 
     def _build_tools(self):
@@ -424,7 +438,8 @@ class LinesPanel(QtWidgets.QWidget):
         self.tool_buttons = {}
         for name, key in (("add", "editor_add"), ("delete", "editor_delete"),
                           ("merge", "editor_merge"), ("split", "editor_split"),
-                          ("find", "editor_find_open"), ("replace", "editor_replace_open")):
+                          ("find", "editor_find_open"), ("replace", "editor_replace_open"),
+                          ("protect", "protect_toggle"), ("unlock", "protect_clear")):
             widget = button("", "Mini")
             widget.setObjectName("Mini")
             widget.clicked.connect(lambda _c=False, n=name: self.run_editor_action(n))
@@ -458,7 +473,8 @@ class LinesPanel(QtWidgets.QWidget):
     def _bind_editor_keys(self):
         """الاختصارات على القايمة نفسها: مش بتخطف مفاتيح باقي الشاشة."""
         pairs = (("Insert", "add"), ("Del", "delete"), ("Ctrl+M", "merge"),
-                 ("Ctrl+Shift+S", "split"), ("Ctrl+F", "find"), ("Ctrl+H", "replace"))
+                 ("Ctrl+Shift+S", "split"), ("Ctrl+F", "find"), ("Ctrl+H", "replace"),
+                 ("Ctrl+L", "protect"))
         for keys, name in pairs:
             shortcut = QtGui.QShortcut(QtGui.QKeySequence(keys), self.view)
             shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -491,6 +507,14 @@ class LinesPanel(QtWidgets.QWidget):
             return done
         if name == "split":
             return self.lineset.split_row(index)
+        if name == "protect":
+            state = self.lineset.toggle_protection([index])
+            if state is not None:
+                self.status_message(tr("protect_on") if state else tr("protect_off"))
+            self.view.viewport().update()
+            return state is not None
+        if name == "unlock":
+            return self.clear_protection()
         if name in ("find", "replace"):
             self.find_row.show()
             if name == "replace":
@@ -520,12 +544,36 @@ class LinesPanel(QtWidgets.QWidget):
     def replace_all(self):
         return self.lineset.replace_all(self.find_field.text(), self.replace_field.text())
 
+    def clear_protection(self):
+        """شيل كل الأقفال — بس بعد سؤال، لأن المحرك هيكتب فوق السطور دي تاني."""
+        count = self.lineset.protected_count()
+        if not count:
+            self.status_message(tr("protect_none"))
+            return False
+        answer = QtWidgets.QMessageBox.question(
+            self, tr("protect_clear"), tr("protect_clear_ask") % count,
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return False
+        removed = self.lineset.clear_protection()
+        self.status_message(tr("protect_cleared") % removed)
+        self.view.viewport().update()
+        return bool(removed)
+
+    def status_message(self, text):
+        """رسالة قصيرة في شريط «اللي اتغيّر» بدل نافذة."""
+        if hasattr(self, "strip_text"):
+            self.strip_text.setText(str(text))
+            self.strip.show()
+
     def build_menu(self):
         """قايمة الأدوات: نفس الأزرار، والاختصار مكتوب جنب كل واحدة."""
         menu = QtWidgets.QMenu(self)
         for name, label_key in (("add", "editor_add"), ("delete", "editor_delete"),
                                 ("merge", "editor_merge"), ("split", "editor_split"),
-                                ("find", "editor_find_open"), ("replace", "editor_replace_open")):
+                                ("find", "editor_find_open"), ("replace", "editor_replace_open"),
+                                ("protect", "protect_toggle"), ("unlock", "protect_clear")):
             action = menu.addAction("%s\t%s" % (tr(label_key), self.SHORTCUTS[name]))
             action.triggered.connect(lambda _c=False, n=name: self.run_editor_action(n))
         return menu
