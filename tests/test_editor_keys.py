@@ -209,6 +209,22 @@ class EditorKeyTests(unittest.TestCase):
         self.assertAlmostEqual(self.page.rows[0][0], 1.0, places=3)
         self.assertEqual(self.page.find_edit.text(), "]")
 
+    def test_a_bracket_typed_inside_a_cell_editor_is_text_not_a_nudge(self):
+        # أخطر حالة: المستخدم بيكتب في الخلية، والقوس جزء من النص. لو الاختصار
+        # اشتغل هنا، الحرف بيتاكل والسطر بيتحرك في نفس اللحظة.
+        self.load()
+        self.focus_table()
+        self.select([1])
+        before = [list(row) for row in self.page.rows]
+        self.page.table.editItem(self.page.table.item(1, 3))
+        self.app.processEvents()
+        editor = self.page.table.findChild(QtWidgets.QLineEdit)
+        self.assertIsNotNone(editor, "the cell editor did not open")
+        QTest.keyClicks(editor, " ]x")
+        self.app.processEvents()
+        self.assertIn("]x", editor.text())
+        self.assertEqual(self.page.rows, before, "the cue moved while the cell was being edited")
+
     # ---------- الاكتشاف والربط القديم ----------
     def test_the_nudge_buttons_show_their_key(self):
         self.assertIn("[", self.page.op_buttons["earlier"].toolTip())
