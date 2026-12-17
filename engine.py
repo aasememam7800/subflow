@@ -22,6 +22,7 @@ import memory_io as _memory_io
 import filestate as _filestate
 import qc as _qc
 import tm as _tm
+import translation_qa as _qa
 import translate as _translate
 import editor_document as _edoc
 
@@ -539,6 +540,10 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                     # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي: بيتستخدم زي
                     # أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما بيفيدش.
                     known = memory.get(row[2], "")
+                if known and _qa.is_untranslated_cue(row[2], known, src, dst):
+                    # صف قديم في الذاكرة ترجمته هي نفسه: مش دليل ترجمة،
+                    # فبيتعامل كأنه مش موجود ويتترجم من جديد
+                    known = ""
                 if known:
                     hits[index] = known
                 else:
@@ -582,9 +587,20 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if memory is not None and engine_result:
         try:
             stored = 0
+            skipped = 0
             for index, translated in zip(pending, engine_result):
-                if index < len(rows) and memory.put(rows[index][2], translated[2], used):
+                if index >= len(rows):
+                    continue
+                if _qa.is_untranslated_cue(rows[index][2], translated[2], src, dst):
+                    # سطر رجع زي ما هو: مش ترجمة، وما بيتخزنش. تخزينه بيعني
+                    # إن التشغيل الجاي بيرجّعه من الذاكرة، فالعيب بيكرر نفسه
+                    # حتى بعد ما المستخدم يصلّحه بإيده.
+                    skipped += 1
+                    continue
+                if memory.put(rows[index][2], translated[2], used):
                     stored += 1
+            if skipped:
+                _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)
             if stored:
                 _vc.log("Translation memory: stored %d new line(s)" % stored)
         except Exception:
