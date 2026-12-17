@@ -125,6 +125,11 @@ class PresetCard(QtWidgets.QFrame):
         self.naming.setObjectName("Field")
         self.style = QtWidgets.QComboBox()
         self.style.setObjectName("Small")
+        self.device_label = label("", "BurnLabel")
+        self.device = QtWidgets.QComboBox()
+        self.device.setObjectName("Small")
+        self.device_hint = label("", "Hint")
+        self.device.currentIndexChanged.connect(lambda _i: self._device_changed())
 
         for box in (self.name, self.out, self.naming):
             box.editingFinished.connect(self._collect)
@@ -169,6 +174,9 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(self.naming, 1, 3)
         grid.addWidget(self.style_label, 1, 4)
         grid.addWidget(self.style, 1, 5)
+        grid.addWidget(self.device_label, 2, 0)
+        grid.addWidget(self.device, 2, 1, 1, 2)
+        grid.addWidget(self.device_hint, 2, 3, 1, 3)
         for column in (1, 3, 5):
             grid.setColumnStretch(column, 1)
         root.addLayout(grid)
@@ -194,6 +202,9 @@ class PresetCard(QtWidgets.QFrame):
         self.local_chip.setText(tr("engine_local"))
         self.cloud_chip.setText(tr("engine_cloud"))
         self.note.setText(tr("engine_note"))
+        self.device_label.setText(tr("device"))
+        self._fill_device()
+        self._device_hint()
 
     # ---------- تعبئة ----------
     def refresh(self):
@@ -206,6 +217,49 @@ class PresetCard(QtWidgets.QFrame):
         self.naming.setText(preset.naming)
         _fill_styles(self.style, self.batch, preset.style)
         self._sync_side()
+
+    def _fill_device(self):
+        """التلات حالات: تلقائي / معالج / كارت، واللي بيتحفظ هو الكود."""
+        import i18n as _i18n
+        try:
+            choices = list(self.batch.engine.DEVICES)
+        except Exception:
+            choices = [("Automatic (GPU if it works, otherwise CPU)", "auto"),
+                       ("CPU only", "cpu"), ("GPU (CUDA)", "cuda")]
+        current = str((self.batch.settings or {}).get("device", "auto"))
+        self.device.blockSignals(True)
+        self.device.clear()
+        for text, code in choices:
+            self.device.addItem(_i18n.t(text), code)
+        index = self.device.findData(current)
+        self.device.setCurrentIndex(max(0, index))
+        self.device.blockSignals(False)
+
+    def _device_changed(self):
+        code = str(self.device.currentData() or "auto")
+        try:
+            self.batch.settings["device"] = code
+            self.batch.engine.save_settings(self.batch.settings)
+        except Exception:
+            self.batch.engine.log_exception("saving the device choice failed")
+        self._device_hint()
+
+    def _device_hint(self):
+        """بيقول اللي اتكشف فعلاً، ولو الكارت مطلوب ومش موجود بيطمّن إن الشغل على المعالج."""
+        import i18n as _i18n
+        try:
+            card = bool(self.batch.engine.cuda_available())
+        except Exception:
+            card = False
+        code = str(self.device.currentData() or "auto")
+        if code == "cuda" and not card:
+            self.device_hint.setText(_i18n.t(
+                "No usable NVIDIA GPU found, so the CPU will be used. To use a GPU, "
+                "install the CUDA 12 runtime and cuDNN libraries first."))
+        elif card:
+            self.device_hint.setText(tr("device_gpu_here"))
+        else:
+            self.device_hint.setText(tr("device_no_gpu"))
 
     def _sync_side(self):
         paid = False

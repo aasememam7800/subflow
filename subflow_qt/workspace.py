@@ -38,6 +38,7 @@ class ExportBar(QtWidgets.QWidget):
     exportRequested = QtCore.Signal(list)
     burnStyleToggled = QtCore.Signal(bool)
     pathRequested = QtCore.Signal()
+    lastRunRequested = QtCore.Signal()
     openFileRequested = QtCore.Signal(str)
 
     def __init__(self, parent=None):
@@ -63,10 +64,16 @@ class ExportBar(QtWidgets.QWidget):
             box.setProperty("text_key", text_key)
             box.setChecked(key in ("mp4", "srt"))
             self.checks[key] = box
+        self.last_run_btn = button("", "Mini")
+        self.last_run_btn.clicked.connect(self.lastRunRequested.emit)
+        self.last_run_btn.setEnabled(False)
+        self._last_run_kind = "none"
         self.style_btn = QtWidgets.QPushButton("\u2699")
         self.style_btn.setObjectName("Mini")
         self.style_btn.setCheckable(True)
         self.style_btn.setToolTip(tr("burn_style"))
+        self.last_run_btn.setText(tr("last_run_folder") if self._last_run_kind == "folder"
+                                  else tr("last_run_open"))
         self.style_btn.toggled.connect(self.burnStyleToggled.emit)
 
         layout.addWidget(self.export_btn)
@@ -75,6 +82,7 @@ class ExportBar(QtWidgets.QWidget):
         layout.addWidget(self.count)
         for key, _text in reversed(FORMATS):
             layout.addWidget(self.checks[key])
+        layout.addWidget(self.last_run_btn)
         layout.addWidget(self.style_btn)
         layout.addWidget(self.title)
         self.retranslate()
@@ -85,6 +93,15 @@ class ExportBar(QtWidgets.QWidget):
         for key, text_key in FORMATS:
             self.checks[key].setText(tr(text_key))
         self.style_btn.setToolTip(tr("burn_style"))
+        self.last_run_btn.setText(tr("last_run_folder") if self._last_run_kind == "folder"
+                                  else tr("last_run_open"))
+
+    def set_last_run(self, kind, enabled):
+        """آخر حرق: الزرار بيقول «فيديو» أو «فولدر»، ومقفول لما مفيش حاجة."""
+        self._last_run_kind = str(kind or "none")
+        self.last_run_btn.setText(tr("last_run_folder") if kind == "folder"
+                                  else tr("last_run_open"))
+        self.last_run_btn.setEnabled(bool(enabled))
 
     def set_path(self, path):
         self._full = str(path or "")
@@ -129,6 +146,7 @@ class Workspace(QtWidgets.QWidget):
     settingsRequested = QtCore.Signal()
     presetRequested = QtCore.Signal()
     pathRequested = QtCore.Signal()
+    lastRunRequested = QtCore.Signal()
     openFileRequested = QtCore.Signal(str)
 
     def __init__(self, engine, settings, batch, lineset, parent=None):
@@ -192,6 +210,7 @@ class Workspace(QtWidgets.QWidget):
         self.export_bar.exportRequested.connect(self.exportRequested.emit)
         self.export_bar.burnStyleToggled.connect(self._toggle_burn_panel)
         self.export_bar.pathRequested.connect(self.pathRequested.emit)
+        self.export_bar.lastRunRequested.connect(self.lastRunRequested.emit)
         root.addWidget(self.export_bar)
 
         self.batch.changed.connect(self.refresh)

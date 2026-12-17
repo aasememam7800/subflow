@@ -89,6 +89,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.retryRequested.connect(self.retry_file)
         ws.exportRequested.connect(self.export)
         ws.previewRequested.connect(lambda: self.burn_preview())
+        ws.lastRunRequested.connect(self.open_last_run)
         ws.seekRequested.connect(self._seek)
         ws.settingsRequested.connect(self.open_settings)
         ws.presetRequested.connect(self.open_preflight)
@@ -98,6 +99,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.workspace.lines.syncRequested.connect(self.sync_with_video)
         self.set_sync_state()
         self.set_export_formats()
+        self.refresh_last_run()
         self.lineset.saved.connect(lambda _p: self.workspace.refresh_counts())
         self.lineset.saveFailed.connect(self._on_save_failed)
         try:
@@ -414,6 +416,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._running_entry() is None and self.busy and self.batch.mode == MODE_TRANSLATE:
             self.busy = False
             self.set_sync_state()
+            self.refresh_last_run()
             self.batch.changed.emit()
 
     def _running_entry(self):
@@ -434,6 +437,8 @@ class MainWindow(QtWidgets.QMainWindow):
         for entry in self.batch.files:
             if entry.state == RUNNING:
                 entry.state = WAITING
+        self.set_sync_state()
+        self.refresh_last_run()
         self.batch.changed.emit()
 
     # ---------- إشارات الشغل ----------
@@ -711,6 +716,26 @@ class MainWindow(QtWidgets.QMainWindow):
         runner = self._spawn_runner()
         runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
 
+    def refresh_last_run(self):
+        """زر آخر تشغيل: بيبان لما يكون فيه فيديو محروق، ومقفول طول ما فيه شغل."""
+        try:
+            kind, _target = self.engine.last_run_action()
+        except Exception:
+            self.engine.log_exception("last_run_action failed")
+            kind = "none"
+        self.workspace.export_bar.set_last_run(kind, kind != "none" and not self.busy)
+
+    def open_last_run(self):
+        try:
+            kind, target = self.engine.last_run_action()
+        except Exception:
+            self.engine.log_exception("last_run_action failed")
+            return
+        if kind == "open":
+            self.engine.reveal(target)
+        elif kind == "folder":
+            self.engine.open_folder(self.engine.output_dir())
+
     def set_export_formats(self):
         """PDF محتاج مكتبة زيادة: لو مش مسطّبة الشيب بيتقفل والسبب يبان."""
         try:
@@ -863,6 +888,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._burn_runner = None
         self.busy = False
         self.set_sync_state()
+        self.refresh_last_run()
         self.batch.changed.emit()
 
     def burn_preview(self):
@@ -888,6 +914,13 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         entry.burned = str(target or "")
         entry.state = DONE
+        # ذاكرة آخر تشغيل: بتتكتب على القرص فبتفضل بعد ما البرنامج يتقفل
+        try:
+            burned = [item.burned for item in self.batch.files if item.burned]
+            self.engine.save_last_run(burned)
+        except Exception:
+            self.engine.log_exception("saving the last run failed")
+        self.refresh_last_run()
         # فحص التسليم على الملف المحروق نفسه: نفس delivery_qa اللي كانت صفحة
         # المحرر بتنادي عليها، بدل ما الملف يتسلّم من غير ما حد يبص عليه
         self._delivery_check(entry, target)

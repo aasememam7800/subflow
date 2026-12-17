@@ -4,6 +4,7 @@
 المحرك مزيّف بنفس واجهة engine.py، فبنختبر الطابور والسطور والتصدير من غير
 ffmpeg ولا whisper.
 """
+import json
 import os
 import re
 import sys
@@ -53,7 +54,8 @@ class FakeEngine(object):
     APP_VERSION = "9.9.9"
     INPUT_EXTS = (".mp4", ".mp3", ".wav")
     QUALITIES = [("Fast (small model)", "small"), ("More accurate (medium)", "medium")]
-    DEVICES = [("CPU only", "cpu"), ("GPU (CUDA)", "cuda")]
+    DEVICES = [("Automatic (GPU if it works, otherwise CPU)", "auto"),
+               ("CPU only", "cpu"), ("GPU (CUDA)", "cuda")]
     LANGUAGES = [("Automatic", "auto"), ("Arabic", "ar"), ("English", "en")]
 
     class Cancelled(Exception):
@@ -223,12 +225,23 @@ class FakeEngine(object):
     def burn_style(self, size, color, position, outline, font=""):
         return "FontSize=%d,%s,%s,%d,%s" % (size, color, position, outline, font)
 
-    # ---- آخر تشغيل ----
+    # ---- آخر تشغيل: بيتكتب على القرص زي المحرك الحقيقي ----
+    def _last_run_path(self):
+        return os.path.join(self.tmp, "last_run.json")
+
     def last_run(self):
-        return list(getattr(self, "last_run_files", []))
+        try:
+            with open(self._last_run_path(), encoding="utf-8") as handle:
+                return [str(item) for item in json.load(handle)]
+        except Exception:
+            return []
 
     def save_last_run(self, paths):
-        self.last_run_files = list(paths or [])
+        try:
+            with open(self._last_run_path(), "w", encoding="utf-8") as handle:
+                json.dump([str(item) for item in (paths or [])], handle)
+        except Exception:
+            return False
         return True
 
     def last_run_action(self, paths=None):
@@ -317,6 +330,9 @@ class FakeEngine(object):
     # ---- المزامنة مع الصوت ----
     def pdf_available(self):
         return bool(self.behavior.get("pdf", True))
+
+    def cuda_available(self):
+        return bool(self.behavior.get("cuda", False))
 
     def sync_available(self):
         return bool(self.behavior.get("sync", True))
@@ -451,7 +467,9 @@ class FakeEngine(object):
         self.opened.append(("file", path))
 
     def load_settings(self):
-        return {"dark": True, "ui_language": "en", "font_scale": 100}
+        values = {"dark": True, "ui_language": "en", "font_scale": 100, "device": "auto"}
+        values.update(getattr(self, "settings_saved", {}))
+        return values
 
     def save_settings(self, settings):
         self.settings_saved = dict(settings)
@@ -552,10 +570,10 @@ class WorkspaceTest(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         i18n.load()
 
-    def make(self, behavior=None, lang="ar", settings=None):
+    def make(self, behavior=None, lang="ar", settings=None, folder=None):
         from subflow_qt.window import MainWindow
         self.i18n.set_language(lang)
-        engine = FakeEngine(behavior)
+        engine = FakeEngine(behavior, folder)
         values = engine.load_settings() if settings is None else settings
         values["ui_language"] = lang
         self.theme.apply(self.app, True, 100)
@@ -863,6 +881,97 @@ class WorkspaceTest(unittest.TestCase):
                                    timeout=15))
         kinds = [kind for _path, kind in getattr(engine, "exported", [])]
         self.assertEqual(sorted(kinds), ["ass", "pdf", "ssa"])
+    def test_the_last_run_control_opens_the_burned_video(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        bar = window.workspace.export_bar
+        self.assertFalse(bar.last_run_btn.isEnabled())
+        entry = window.batch.files[0]
+        window.burn_mp4(entry)
+        burned = os.path.join(engine.tmp, "burned.mp4")
+        self.assertTrue(wait_until(self.app, lambda: bar.last_run_btn.isEnabled(), timeout=15))
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(bar.last_run_btn.text(), _tr("last_run_open"))
+        self.assertIn(burned, engine.last_run())
+        bar.last_run_btn.click()
+        self.assertTrue(wait_until(self.app, lambda: ("file", burned) in engine.opened, timeout=10))
+
+    def test_the_last_run_memory_survives_a_restart(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.burn_mp4(window.batch.files[0])
+        self.assertTrue(wait_until(self.app, lambda: engine.last_run(), timeout=15))
+        burned = engine.last_run()
+        window.close()
+        # برنامج جديد تمامًا على نفس مجلد البيانات: الذاكرة من القرص مش من الجلسة
+        engine2, window2 = self.make(behavior={}, lang="en", folder=engine.tmp)
+        bar = window2.workspace.export_bar
+        self.assertTrue(bar.last_run_btn.isEnabled())
+        self.assertEqual(engine2.last_run(), burned)
+        self.assertEqual(engine2.last_run_action()[0], "open")
+
+    def test_the_last_run_control_is_disabled_while_a_job_runs(self):
+        engine, window = self.make(behavior={}, lang="en")
+        engine.save_last_run([os.path.join(engine.tmp, "burned.mp4")])
+        window.refresh_last_run()
+        bar = window.workspace.export_bar
+        self.assertTrue(bar.last_run_btn.isEnabled())
+        window.busy = True
+        window.refresh_last_run()
+        self.assertFalse(bar.last_run_btn.isEnabled())
+        window.busy = False
+        window.refresh_last_run()
+        self.assertTrue(bar.last_run_btn.isEnabled())
+    def test_the_device_control_offers_three_states_and_names_what_was_detected(self):
+        engine, window = self.make(behavior={"cuda": False}, lang="en")
+        from subflow_qt.preflight import PreflightDialog
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        self.assertEqual([card.device.itemData(i) for i in range(card.device.count())],
+                         ["auto", "cpu", "cuda"])
+        self.assertEqual(card.device.currentData(), "auto")
+        self.assertIn("CPU", card.device_hint.text())
+        dialog.close()
+
+    def test_picking_gpu_without_a_card_says_the_cpu_will_be_used(self):
+        engine, window = self.make(behavior={"cuda": False}, lang="en")
+        from subflow_qt.preflight import PreflightDialog
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        card.device.setCurrentIndex(card.device.findData("cuda"))
+        self.app.processEvents()
+        self.assertEqual(window.batch.settings["device"], "cuda")
+        self.assertIn("CPU will be used", card.device_hint.text())
+        dialog.close()
+
+    def test_the_device_choice_is_saved_and_a_card_changes_the_message(self):
+        engine, window = self.make(behavior={"cuda": True}, lang="en")
+        from subflow_qt.preflight import PreflightDialog
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        self.assertIn("GPU", card.device_hint.text())
+        card.device.setCurrentIndex(card.device.findData("cpu"))
+        self.app.processEvents()
+        self.assertEqual(engine.load_settings()["device"], "cpu")
+        dialog.close()
+
+    def test_a_fresh_settings_file_starts_on_automatic(self):
+        engine, window = self.make(behavior={"cuda": True}, lang="en")
+        self.assertEqual(engine.load_settings()["device"], "auto")
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()

@@ -457,7 +457,7 @@ def fill_choices(box, pairs, code):
 
 
 def load_settings():
-    defaults = {"quality": "small", "device": "cpu", "language": "auto", "demucs": False,
+    defaults = {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
                 "timing": "fast", "word_times": True,
                 "clean_video": False, "audio_only": False, "denoise": False,
                 "ui_language": "ar", "position": "Bottom", "font_color": "White",
@@ -485,6 +485,8 @@ def load_settings():
         saved["quality"] = defaults["quality"]
     if saved.get("device") not in [code for _, code in DEVICES]:
         saved["device"] = defaults["device"]
+    # إعدادات قديمة اتحفظت قبل ما «تلقائي» يبقى الافتراضي: بنسيب اختيار
+    # المستخدم لو اختار بنفسه، والافتراضي الجديد بيطبّق على أي إعداد جديد
     if saved.get("language") not in [code for _, code in LANGUAGES]:
         saved["language"] = defaults["language"]
     saved["ui_language"] = "en" if str(saved.get("ui_language", "ar")).lower().startswith("en") else "ar"
@@ -692,6 +694,17 @@ def console_python():
     if not exe:
         return "python"
     return exe
+
+
+def demucs_device(settings):
+    """Demucs ياخد نفس اختيار التشغيل: كارت لو مختار ومتاح، ومعالج لو مختار،
+    وتلقائي بيسيبه يختار بنفسه (torch بيستخدم الكارت لو شايفه)."""
+    choice = str((settings or {}).get("device", "auto"))
+    if choice == "cpu":
+        return ["-d", "cpu"]
+    if choice == "cuda":
+        return ["-d", "cuda"] if cuda_available() else ["-d", "cpu"]
+    return []
 
 
 def demucs_command(args):
@@ -1181,7 +1194,9 @@ def process_one(video, settings, job, on_status, on_progress):
                 # يكتب vocals.wav، فبناخد ملف التشغيل القديم بالغلط وبنفرّغه
                 shutil.rmtree(sep_dir, ignore_errors=True)
                 with Ticker(working, 10, note):
-                    run_cmd(demucs_command(["--two-stems=vocals", "-o", sep_dir, wav]),
+                    run_cmd(demucs_command(["--two-stems=vocals"]
+                                           + demucs_device(settings)
+                                           + ["-o", sep_dir, wav]),
                             job, env=demucs_env())
                 if os.path.exists(vocals):
                     speech = vocals
@@ -2086,7 +2101,7 @@ class App:
 
         self.music_pack = musicpack.MusicPack(
             APP_DATA, console_python(), frozen=FROZEN,
-            demucs_cmd=demucs_command, log=log,
+            demucs_cmd=lambda args, _s=None: demucs_command(demucs_device(settings) + list(args)), log=log,
             on_change=self._pack_changed, available=demucs_available)
         self.demucs_var = tk.BooleanVar(value=self.settings["demucs"])
         self.demucs_check = tk.Checkbutton(

@@ -29,6 +29,14 @@ APP_VERSION = _vc.APP_VERSION
 Cancelled = _vc.Cancelled
 QUALITIES = list(_vc.QUALITIES)
 DEVICES = list(_vc.DEVICES)
+
+
+def cuda_available():
+    """فيه كارت NVIDIA شغال؟ الفحص كله في video_clean، وهنا بنلفّه للواجهة."""
+    try:
+        return bool(_vc.cuda_available())
+    except Exception:
+        return False
 LANGUAGES = list(_vc.LANGUAGES)
 INPUT_EXTS = tuple(_vc.INPUT_EXTS)
 
