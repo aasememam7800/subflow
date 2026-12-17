@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -123,19 +124,30 @@ class EngineMemoryTests(unittest.TestCase):
 
 
     def test_a_line_that_came_back_unchanged_is_never_stored(self):
-        # العيب اللي بيكرر نفسه: السطر الإنجليزي بيتخزن في الذاكرة، فالتشغيل
-        # الجاي بيرجّعه حتى بعد ما المستخدم يصلّحه بإيده
+        # Keep a usable file: this exercises the per-cue TM write filter,
+        # not the whole-output gate for a completely untranslated file.
         line = "the committee approved the budget for next year"
+        neighbours = [
+            ("The meeting starts early in the morning.", "يبدأ الاجتماع مبكرا في الصباح."),
+            ("Keep the doors closed until the rain stops.", "أبق الأبواب مغلقة حتى يتوقف المطر."),
+        ]
         source = os.path.join(self.folder, "in.srt")
-        with open(source, "w", encoding="utf-8") as handle:
-            handle.write("1\n00:00:00,000 --> 00:00:02,000\n%s\n\n" % line)
-        real = engine._translate.translate_rows
-        try:
-            engine._translate.translate_rows = lambda *a, **k: [[0.0, 2.0, line]]
-            engine.translate_file(source, "en", "ar", "argos", lambda *a: None, lambda: False)
-        finally:
-            engine._translate.translate_rows = real
-        self.assertIsNone(engine.tm_memory().get(line, "argos"))
+        translated = dict(neighbours)
+        rows = [[0.0, 3.0, neighbours[0][0]], [4.0, 7.0, line], [8.0, 11.0, neighbours[1][0]]]
+        engine._subtitles.write_srt(source, rows)
+
+        def fake(_models, _src, _dst, batch, **_kwargs):
+            self.assertEqual(batch, rows)
+            return [[start, end, translated.get(text, text)] for start, end, text in batch]
+
+        with patch.object(engine._translate, "translate_rows", side_effect=fake), \
+                patch.object(engine._vc, "OUT_DIR", self.folder):
+            result = engine.translate_file(source, "en", "ar", "argos", lambda *a: None, lambda: False)
+        self.assertTrue(os.path.isfile(result[0]), "the usable mixed translation must be written")
+        memory = engine.tm_memory()
+        for original, target in neighbours:
+            self.assertEqual(memory.get(original, "argos"), target)
+        self.assertIsNone(memory.get(line, "argos"))
 
     def test_a_stored_row_that_equals_its_source_is_not_served(self):
         # صفوف قديمة موجودة عند المستخدمين فعلًا: تجاهلها مش كفاية
