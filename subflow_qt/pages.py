@@ -6,6 +6,7 @@ from shiboken6 import isValid
 
 import filestate
 import i18n
+import memory_io
 from .strings import tr
 from .widgets import DropZone, button, card, label
 from .worker import (MemoryIOWorker, TranscribeWorker, _text, release_thread,
@@ -894,6 +895,44 @@ class LogPage(QtWidgets.QWidget):
         super().hideEvent(event)
 
 
+class EncodingDialog(QtWidgets.QDialog):
+    """الملف بيتقرا بترميزين: القراءتين جنب بعض، والمستخدم يختار.
+
+    السؤال هنا بديل التخمين: قبل كده الحالة دي كانت تترفض (ملف سليم زي «Ø,x»
+    ما يتستوردش) أو تتحسم بالتخمين (حروف عربية مكان لاتينية). اللي بيختار
+    بيتحفظ للملف ده، فما بيتسألش عنه تاني.
+    """
+
+    def __init__(self, error, parent=None):
+        super().__init__(parent)
+        self.choice = ""
+        self.setWindowTitle(tr("encoding_pick_title"))
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(label(tr("encoding_pick_hint"), "Muted", wrap=True))
+        row = QtWidgets.QHBoxLayout()
+        for candidate in error.candidates:
+            column = QtWidgets.QVBoxLayout()
+            column.addWidget(label(candidate, "H2"))
+            preview = QtWidgets.QPlainTextEdit()
+            preview.setReadOnly(True)
+            preview.setLayoutDirection(QtCore.Qt.LeftToRight)
+            preview.setPlainText("\n".join(error.previews.get(candidate, [])))
+            preview.setMinimumWidth(300)
+            column.addWidget(preview)
+            pick = button(tr("encoding_use_this"), "Primary")
+            pick.clicked.connect(lambda _checked=False, code=candidate: self.choose(code))
+            column.addWidget(pick)
+            row.addLayout(column)
+        layout.addLayout(row)
+        cancel = button(tr("cancel"))
+        cancel.clicked.connect(self.reject)
+        layout.addWidget(cancel, 0, QtCore.Qt.AlignLeading)
+
+    def choose(self, code):
+        self.choice = str(code)
+        self.accept()
+
+
 class SettingsPage(QtWidgets.QWidget):
     darkChanged = QtCore.Signal(bool)
     languageChanged = QtCore.Signal(str)
@@ -907,6 +946,8 @@ class SettingsPage(QtWidgets.QWidget):
         # خيط استيراد/تصدير الذاكرة: واحد بس في المرة، والأزرار بتتقفل وهو شغال
         self._memory_thread = None
         self._memory_worker = None
+        self._memory_outcome = None
+        self._memory_callbacks = None
         inner = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(inner)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -1070,9 +1111,9 @@ class SettingsPage(QtWidgets.QWidget):
         self.settings[key] = bool(checked)
         self._persist_settings()
 
-    def _persist_settings(self):
+    def _persist_settings(self, settings=None):
         """حفظ الإعدادات من الصفحة، والرفض بيتقال هنا بدل ما يتبلع."""
-        return _save_with_notice(self, self.engine, self.settings)
+        return _save_with_notice(self, self.engine, self.settings if settings is None else settings)
 
     def _save_online(self, checked):
         """تفعيل/إيقاف المحركات الأونلاين: بيتحفظ، وبيوصل للمحرك، والقايمة بتتحدّث."""
@@ -1125,28 +1166,41 @@ class SettingsPage(QtWidgets.QWidget):
         thread = track_thread(QtCore.QThread())
         worker = MemoryIOWorker(job)
         self._memory_thread, self._memory_worker = thread, worker
+        self._memory_outcome = None
+        self._memory_callbacks = (done, failed)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        worker.finished.connect(done)
-        worker.failed.connect(failed)
-        # مباشر (مش queued): لو الواجهة بتستنى الخيط، الـqueued ما كانش هيتنفّذ
+        # A closure connected directly to the worker signal can run on its
+        # thread. Only these queued page slots may hand results to the UI.
+        worker.finished.connect(self._remember_memory_result, QtCore.Qt.QueuedConnection)
+        worker.failed.connect(self._remember_memory_error, QtCore.Qt.QueuedConnection)
         worker.finished.connect(thread.quit, QtCore.Qt.DirectConnection)
         worker.failed.connect(thread.quit, QtCore.Qt.DirectConnection)
-        thread.finished.connect(lambda t=thread, w=worker: self._memory_cleanup(t, w))
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._memory_cleanup, QtCore.Qt.QueuedConnection)
         self._set_memory_buttons(False)
         thread.start()
         return True
 
-    def _memory_cleanup(self, thread, worker):
-        try:
-            worker.deleteLater()
-        except RuntimeError:
-            pass
-        release_thread(thread)      # يستنى الخيط يخلص فعلاً قبل ما نفلته
-        if self._memory_thread is thread:
-            self._memory_worker = None
-            self._memory_thread = None
-            self._set_memory_buttons(True)
+    @QtCore.Slot(object)
+    def _remember_memory_result(self, payload):
+        self._memory_outcome = (0, payload)
+
+    @QtCore.Slot(str)
+    def _remember_memory_error(self, message):
+        self._memory_outcome = (1, message)
+
+    @QtCore.Slot()
+    def _memory_cleanup(self):
+        thread = self._memory_thread
+        outcome, callbacks = self._memory_outcome, self._memory_callbacks
+        release_thread(thread)
+        self._memory_worker = self._memory_thread = None
+        self._memory_outcome = self._memory_callbacks = None
+        self._set_memory_buttons(True)
+        if outcome is not None:
+            receiver, payload = outcome
+            callbacks[receiver](payload)
 
     def is_busy(self):
         """فيه استيراد أو تصدير شغال دلوقتي؟ النافذة بتسأل ده وقت القفل."""
@@ -1174,21 +1228,62 @@ class SettingsPage(QtWidgets.QWidget):
         if not path:
             return
         self.glossary_hint.setText(tr("memory_working"))
-        self._memory_job(
-            lambda: self.engine.import_glossary(path, self.settings),
-            self._glossary_imported,
-            lambda message: self.glossary_hint.setText(
-                tr("memory_io_failed") % message))
+        self._import_with_encoding(
+            "glossary", path, self._glossary_imported,
+            lambda message: self.glossary_hint.setText(tr("memory_io_failed") % message))
 
-    def _glossary_imported(self, result):
-        # الخانة بتعرض النص المدمج، والحفظ التلقائي بيتوقف عن الكتابة فوقه
-        self._glossary_timer.stop()
-        self.glossary_edit.blockSignals(True)
-        self.glossary_edit.setPlainText(str(self.settings.get("glossary_text") or ""))
-        self.glossary_edit.blockSignals(False)
-        if self._persist_settings() is False:
+    def _import_with_encoding(self, kind, path, done, failed):
+        """استيراد بيسأل عن الترميز لما يلزم، وبيكمّل بعد ما المستخدم يختار.
+
+        الاختيار بيتحفظ للملف، فالمرة الجاية بيمشي على طول. النتيجة بتوصل
+        بعد ما يتحرر الخيط، فإعادة المحاولة تقدر تبدأ على طول.
+        """
+        encoding = self.engine.remembered_encoding(self.settings, path)
+        candidate = dict(self.settings)
+
+        def job():
+            try:
+                if kind == "glossary":
+                    result = self.engine.import_glossary(path, candidate, encoding=encoding)
+                    return {"result": result, "glossary": candidate["glossary_text"]}
+                return {"result": self.engine.import_tm(path, encoding=encoding)}
+            except memory_io.EncodingNeeded as error:
+                return {"needs": error}
+
+        def finished(payload):
+            error = payload.get("needs")
+            if error is None:
+                if kind == "glossary":
+                    done(payload["result"], payload["glossary"])
+                else:
+                    done(payload["result"])
+                return
+            dialog = EncodingDialog(error, self)
+            if dialog.exec() != QtWidgets.QDialog.Accepted or not dialog.choice:
+                failed(tr("encoding_not_chosen"))
+                return
+            updated = dict(self.settings)
+            self.engine.remember_encoding(updated, path, dialog.choice)
+            if self._persist_settings(updated) is not True:
+                failed(tr("settings_not_saved"))
+                return
+            self.settings["file_encodings"] = updated["file_encodings"]
+            self._import_with_encoding(kind, path, done, failed)
+
+        self._memory_job(job, finished, failed)
+
+    def _glossary_imported(self, result, glossary):
+        # Do not change the active glossary or report a saved import until the
+        # shared write guard confirms the settings file was actually replaced.
+        updated = dict(self.settings, glossary_text=glossary)
+        if self._persist_settings(updated) is not True:
             self.glossary_hint.setText(tr("settings_not_saved"))
             return
+        self.settings["glossary_text"] = glossary
+        self._glossary_timer.stop()
+        self.glossary_edit.blockSignals(True)
+        self.glossary_edit.setPlainText(str(glossary or ""))
+        self.glossary_edit.blockSignals(False)
         self.glossary_hint.setText(
             tr("glossary_imported") % (int(result.get("added", 0)),
                                        int(result.get("total", 0))))
@@ -1211,13 +1306,12 @@ class SettingsPage(QtWidgets.QWidget):
         if not path:
             return
         self.tm_label.setText(tr("memory_working"))
-        self._memory_job(
-            lambda: self.engine.import_tm(path),
+        self._import_with_encoding(
+            "tm", path,
             lambda result: self.tm_label.setText(
                 tr("tm_imported") % (int(result.get("added", 0)),
                                      int(result.get("total", 0)))),
-            lambda message: self.tm_label.setText(
-                tr("memory_io_failed") % message))
+            lambda message: self.tm_label.setText(tr("memory_io_failed") % message))
 
     def _export_memory(self):
         path, _chosen = QtWidgets.QFileDialog.getSaveFileName(
