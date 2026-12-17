@@ -184,6 +184,73 @@ def _repetition(text):
     return False
 
 
+# أقل من كده السطر ممكن يكون صح زي ما هو: «OK.» و«2019» و«Dr. Smith»
+MIN_WORDS = 3
+MIN_LETTERS = 15
+# النصف التاني بيفحص أي سطر من الطول ده، حتى لو اتعدّل شوية وفضل بلغة الأصل
+SCRIPT_CHECK_MIN_CHARS = 12
+
+
+def _letters(text):
+    return sum(1 for char in str(text or "") if char.isalpha())
+
+
+def _has_letters(text):
+    return any(char.isalpha() for char in str(text or ""))
+
+
+def _exempt_from_counting(text):
+    """سطور مش ممكن تكون «ترجمة ناقصة»: كلمة واحدة، رابط، بريد، أو أرقام."""
+    body = str(text or "").strip()
+    if not body:
+        return True
+    if not _has_letters(body):
+        return True
+    if "://" in body or body.lower().startswith("www.") or "@" in body:
+        return True
+    # كلمة واحدة: اسم علم أو كود أو اختصار - التطابق فيها طبيعي
+    return len(body.split()) < 2
+
+
+def is_untranslated_cue(source, target, src="", dst=""):
+    """السطر ده رجع من غير ترجمة؟
+
+    نصين للعيب، وكل واحد لوحده ما بيكفيش:
+
+    1. نفس الأصل بعد التطبيع (نفس تطبيع tm، عشان الذاكرة والعدّ ما يختلفوش)،
+       مع إعفاءات: الأسماء والأرقام والروابط والمقاطع القصيرة.
+    2. سطر طويل (12 حرف وأكتر) لسه مش بحروف اللغة المتوقعة للهدف. ده اللي
+       بيمسك السطر اللي رجع «معدّل شوية» ولسه بلغة الأصل.
+    """
+    source_text = str(source or "")
+    target_text = str(target or "")
+    if not source_text.strip() or not target_text.strip():
+        return False
+    src_code = str(src or "").lower().split("-")[0]
+    dst_code = str(dst or "").lower().split("-")[0]
+    if src_code and dst_code and src_code == dst_code:
+        return False
+    if _exempt_from_counting(source_text):
+        return False
+    try:
+        import tm as _tm
+        same = bool(_tm.normalize(source_text)) and _tm.normalize(source_text) == _tm.normalize(target_text)
+    except Exception:
+        same = source_text.strip() == target_text.strip()
+    if same:
+        if len(source_text.split()) >= MIN_WORDS or _letters(source_text) >= MIN_LETTERS:
+            return True
+    if len(target_text.strip()) >= SCRIPT_CHECK_MIN_CHARS and dst_code:
+        expected = _expected_scripts(dst_code)
+        if expected:
+            counts = _script_counts(target_text)
+            total = sum(counts.values())
+            wanted = sum(counts[name] for name in expected)
+            if total >= 4 and (wanted == 0 or wanted / float(total) < 0.5):
+                return True
+    return False
+
+
 def check_line(source, target, src="", dst="", glossary=None,
                duration=None, ratio_bounds=None):
     """فحص سطر واحد. بيرجع قائمة issues، فاضية لو سليم."""

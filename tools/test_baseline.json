@@ -100,7 +100,7 @@
   "plain": 0
  },
  "tests/test_memory_engine.py": {
-  "methods": 7,
+  "methods": 9,
   "plain": 0
  },
  "tests/test_memory_io.py": {
@@ -112,6 +112,10 @@
   "plain": 0
  },
  "tests/test_no_speech_rule.py": {
+  "methods": 10,
+  "plain": 0
+ },
+ "tests/test_pdf_font_coverage.py": {
   "methods": 10,
   "plain": 0
  },
@@ -261,6 +265,10 @@
  },
  "tests/test_translation_qa.py": {
   "methods": 12,
+  "plain": 0
+ },
+ "tests/test_untranslated_cue.py": {
+  "methods": 8,
   "plain": 0
  },
  "tests/test_window_drop.py": {
