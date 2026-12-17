@@ -1012,6 +1012,43 @@ class SettingsPage(QtWidgets.QWidget):
         gl.addLayout(tm_row)
         layout.addWidget(self.glossary_card)
 
+        # إعدادات التفريغ: كانت كلها على صفحة التفريغ القديمة، فالشاشة الواحدة
+        # ما كانش فيها مكان تتغيّر منه الجودة ولا الموديل ولا التنضيف.
+        self.trans_card, tl = card()
+        self.trans_title = label("", "H2")
+        self.trans_hint = label("", "Muted", wrap=True)
+        tl.addWidget(self.trans_title)
+        tl.addWidget(self.trans_hint)
+        qrow = QtWidgets.QHBoxLayout()
+        self.quality_label = label()
+        self.quality_box = QtWidgets.QComboBox()
+        for label_text, value in list(getattr(self.engine, "QUALITIES", []) or []):
+            self.quality_box.addItem(str(label_text), value)
+        current = str(settings.get("quality", "small"))
+        index = self.quality_box.findData(current)
+        self.quality_box.setCurrentIndex(index if index >= 0 else 0)
+        self.quality_box.currentIndexChanged.connect(self._save_quality)
+        qrow.addWidget(self.quality_label)
+        qrow.addWidget(self.quality_box, 1)
+        tl.addLayout(qrow)
+        self.words_cb = QtWidgets.QCheckBox()
+        self.precise_cb = QtWidgets.QCheckBox()
+        self.denoise_cb = QtWidgets.QCheckBox()
+        self.clean_cb = QtWidgets.QCheckBox()
+        self.audio_cb = QtWidgets.QCheckBox()
+        for box, key in ((self.words_cb, "word_times"),
+                         (self.denoise_cb, "denoise"),
+                         (self.clean_cb, "clean_video"),
+                         (self.audio_cb, "audio_only")):
+            box.setChecked(bool(settings.get(key, key == "word_times")))
+            box.toggled.connect(lambda checked, name=key: self._save_flag(name, checked))
+            tl.addWidget(box)
+        # «دقيق» مقابل «سريع»: مفتاح واحد في الإعدادات (timing)
+        self.precise_cb.setChecked(str(settings.get("timing", "fast")) == "precise")
+        self.precise_cb.toggled.connect(self._save_timing)
+        tl.addWidget(self.precise_cb)
+        layout.addWidget(self.trans_card)
+
         self.lab_card, lab = card()
         self.lab_title = label("", "H2")
         self.lab_hint = label("", "Muted", wrap=True)
@@ -1042,8 +1079,24 @@ class SettingsPage(QtWidgets.QWidget):
         outer.addWidget(_scroll(inner))
         self.retranslate()
 
+    def _save_quality(self, _index=None):
+        value = self.quality_box.currentData()
+        if not value or str(self.settings.get("quality")) == str(value):
+            return
+        self.settings["quality"] = str(value)
+        self.engine.save_settings(self.settings)
+
+    def _save_timing(self, precise):
+        value = "precise" if precise else "fast"
+        if str(self.settings.get("timing", "fast")) == value:
+            return
+        self.settings["timing"] = value
+        self.engine.save_settings(self.settings)
+
     def _save_flag(self, key, checked):
-        if bool(self.settings.get(key)) == bool(checked):
+        # مفتاح مش موجود معناه «لسه ما اتقررش»، مش False: بنكتبه أول مرة
+        # حتى لو القيمة زي الافتراضي، عشان الاختيار يفضل بعد إعادة التشغيل
+        if key in self.settings and bool(self.settings.get(key)) == bool(checked):
             return
         self.settings[key] = bool(checked)
         self.engine.save_settings(self.settings)
@@ -1264,6 +1317,14 @@ class SettingsPage(QtWidgets.QWidget):
         self.glossary_hint.setText(tr("glossary_hint"))
         self.lab_title.setText(tr("lab_title"))
         self.lab_hint.setText(tr("lab_hint"))
+        self.trans_title.setText(tr("transcribe_options"))
+        self.trans_hint.setText(tr("transcribe_options_hint"))
+        self.quality_label.setText(tr("quality"))
+        self.words_cb.setText(tr("word_times"))
+        self.precise_cb.setText(tr("precise"))
+        self.denoise_cb.setText(tr("denoise"))
+        self.clean_cb.setText(tr("clean_video"))
+        self.audio_cb.setText(tr("audio_only"))
         self.reading_pass_cb.setText(tr("reading_pass"))
         self.skip_silence_cb.setText(tr("skip_silence"))
         self.model_by_language_cb.setText(tr("model_by_language"))

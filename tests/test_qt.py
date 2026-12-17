@@ -946,6 +946,33 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(engine2.last_run(), burned)
         self.assertEqual(engine2.last_run_action()[0], "open")
 
+    def test_the_transcription_options_are_in_the_shipped_settings(self):
+        """الجودة والموديل والكلمات والتوقيت والتنضيف: كانت على صفحة قديمة بس."""
+        engine, window = self.make(behavior={}, lang="en")
+        dialog = window.build_settings_dialog()
+        page = dialog.layout().itemAt(0).widget()
+        self.assertGreaterEqual(page.quality_box.count(), 2)
+        for box in (page.words_cb, page.precise_cb, page.denoise_cb,
+                    page.clean_cb, page.audio_cb):
+            self.assertIsNotNone(box)
+            self.assertTrue(box.text().strip())
+        page.denoise_cb.setChecked(True)
+        self.assertTrue(engine.settings_saved["denoise"])
+        page.clean_cb.setChecked(True)
+        self.assertTrue(engine.settings_saved["clean_video"])
+        page.audio_cb.setChecked(True)
+        self.assertTrue(engine.settings_saved["audio_only"])
+        page.precise_cb.setChecked(True)
+        self.assertEqual(engine.settings_saved["timing"], "precise")
+        page.words_cb.setChecked(False)
+        self.assertFalse(engine.settings_saved["word_times"])
+        index = page.quality_box.findData("medium")
+        if index < 0:
+            index = page.quality_box.count() - 1
+        page.quality_box.setCurrentIndex(index)
+        self.assertEqual(engine.settings_saved["quality"], page.quality_box.currentData())
+        dialog.close()
+
     def test_the_open_output_switch_is_saved_with_the_engine_key(self):
         engine, window = self.make(behavior={}, lang="en")
         dialog = window.build_settings_dialog()
