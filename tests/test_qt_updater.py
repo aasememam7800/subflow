@@ -55,7 +55,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/feed" and self.server.asset_part_sent is not None:
             self.wfile.write(data[:500])
             self.server.asset_part_sent.set()
-            self.server.send_rest.wait(4)
+            if self.server.send_rest.wait(4):
+                try:
+                    self.wfile.write(data[500:])
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # Cancel/opt-out may have closed the connection.
             return
         self.wfile.write(data)
 
@@ -172,3 +176,34 @@ class QtUpdaterTests(unittest.TestCase):
         self.assertEqual(self.notice.mode, "offer")
         self.assertEqual(list(self.dir.iterdir()), [])
         self.error.assert_not_called()
+
+    def test_disabling_checks_keeps_the_approved_download_and_handoff(self):
+        self.server.asset_part_sent = threading.Event()
+        self.server.send_rest = threading.Event()
+        self.addCleanup(self.server.send_rest.set)
+        self.start()
+        self.begin_download()
+        self.wait_until(lambda: self.notice.verifier.received > 0)
+        self.notice.set_enabled(False)
+        self.assertIsNotNone(self.notice.reply, "opt-out canceled the approved installer transfer")
+        self.assertTrue(self.notice.button.isVisible())
+        self.server.send_rest.set()
+        self.wait_until(lambda: self.notice.mode == "ready")
+        self.assertEqual(self.notice.target.read_bytes(), BODY)
+        self.assertTrue(self.notice.button.isVisible(), "opt-out hid the verified installer")
+        self.assertEqual(self.server.requests, ["/feed", "/installer"])
+
+    def test_translation_never_reshows_a_disabled_offer(self):
+        import i18n
+
+        previous = i18n.language()
+        self.addCleanup(i18n.set_language, previous)
+        self.start()
+        self.assertTrue(self.window.statusBar().isVisible())
+        self.notice.set_enabled(False)
+        for language in ("ar", "en"):
+            i18n.set_language(language)
+            self.window.prefs.languageChanged.emit()
+            self.assertFalse(self.window.statusBar().isVisible(), "disabled offer was shown again")
+            self.assertFalse(self.notice.button.isVisible())
+        self.assertEqual(self.server.requests, ["/feed"])

@@ -518,19 +518,22 @@ def load_settings():
 
 
 def save_settings(settings):
+    """Return whether this session saved the settings to disk."""
     settings.pop("_loaded_from", None)
     if not _OWNS_SETTINGS[0]:
         # نسخة تانية هي اللي شغالة، فما نكتبش فوق إعداداتها
         log("Settings: not saving, another SubFlow copy owns this session")
-        return
+        return False
     try:
         os.makedirs(APP_DATA, exist_ok=True)
         temp_path = SETTINGS_PATH + ".tmp"
         with open(temp_path, "w", encoding="utf-8") as handle:
             json.dump(settings, handle, ensure_ascii=False, indent=2)
         os.replace(temp_path, SETTINGS_PATH)
+        return True
     except Exception:
         log("Could not save the settings: " + traceback.format_exc())
+        return False
 
 
 def is_missing_dll_error(error):

@@ -192,7 +192,7 @@
   "plain": 0
  },
  "tests/test_qt_updater.py": {
-  "methods": 5,
+  "methods": 7,
   "plain": 0
  },
  "tests/test_regressions.py": {
@@ -240,7 +240,7 @@
   "plain": 0
  },
  "tests/test_update_check_cadence.py": {
-  "methods": 13,
+  "methods": 15,
   "plain": 0
  }
 }

@@ -1241,11 +1241,13 @@ class SettingsPage(QtWidgets.QWidget):
 
     def _save_update_check(self, checked):
         self.settings["update_check_enabled"] = bool(checked)
-        try:
-            self.engine.save_settings(self.settings)
-        except Exception:
-            pass
         self.updateCheckChanged.emit(bool(checked))
+        try:
+            saved = self.engine.save_settings(self.settings)
+        except Exception:
+            saved = False
+        if saved is False:
+            QtWidgets.QMessageBox.warning(self, tr("update_title"), tr("update_check_save_failed"))
 
     def retranslate(self):
         self.title.setText(tr("nav_settings"))

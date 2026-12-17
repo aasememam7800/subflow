@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
 
 from subflow_update import (CHECK_ENABLED_SETTING, FEED_LIMIT, FEED_URL, INSTALL_MUTEX,
                             InstallerVerifier, UpdateError, asset_redirect_allowed,
-                            check_due, record_check, parse_release)
+                            check_due, check_enabled, record_check, parse_release)
 from .strings import tr
 
 
@@ -67,14 +67,12 @@ class UpdateNotice(QtCore.QObject):
         self._request(FEED_URL)
 
     def set_enabled(self, enabled):
-        """The Settings switch. Off stops anything in flight and hides the offer."""
+        """Apply the saved preference only to automatic release discovery."""
         self.settings[CHECK_ENABLED_SETTING] = bool(enabled)
-        self._save_settings()
-        if not enabled:
-            self.stop()
-            self.notice.hide()
-            self.button.hide()
-            self.window.statusBar().hide()
+        if not enabled and self.mode == "check":
+            self._drop_reply()
+            self.feed.clear()
+        self._render()
 
     def _save_settings(self):
         if self.save_settings is None:
@@ -262,7 +260,10 @@ class UpdateNotice(QtCore.QObject):
         self._request(self.update.url)
 
     def _render(self, *_args):
-        if self.update is None:
+        if self.update is None or (self.mode == "offer" and not check_enabled(self.settings)):
+            self.notice.hide()
+            self.button.hide()
+            self.window.statusBar().hide()
             return
         if self.mode == "download":
             percent = self.verifier.received * 100 // self.update.size
@@ -277,4 +278,5 @@ class UpdateNotice(QtCore.QObject):
         self.notice.setText(message)
         self.button.setText(tr(action))
         self.notice.show()
+        self.button.show()
         self.window.statusBar().show()

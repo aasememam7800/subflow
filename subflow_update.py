@@ -1,6 +1,7 @@
 """Stable Windows update feed contract. No networking or UI in this module."""
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -48,7 +49,7 @@ def check_due(settings, now, interval=CHECK_INTERVAL_SECONDS):
         last = float((settings or {}).get(CHECKED_AT_SETTING))
     except (TypeError, ValueError):
         return True
-    if last <= 0 or last > now:
+    if not math.isfinite(last) or last <= 0 or last > now:
         return True
     return (now - last) >= interval
 

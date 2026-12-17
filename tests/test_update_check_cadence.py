@@ -47,6 +47,11 @@ class CadenceTests(unittest.TestCase):
             with self.subTest(stamp=stamp):
                 self.assertTrue(subflow_update.check_due({"update_checked_at": stamp}, 1000.0))
 
+    def test_a_non_finite_stamp_is_invalid_and_due(self):
+        for stamp in (float("nan"), "nan", float("inf"), "-inf"):
+            with self.subTest(stamp=stamp):
+                self.assertTrue(subflow_update.check_due({"update_checked_at": stamp}, 1000.0))
+
     def test_a_future_stamp_from_a_clock_change_is_due(self):
         self.assertTrue(subflow_update.check_due({"update_checked_at": 5000}, 1000.0))
 
@@ -120,13 +125,13 @@ class NoticeGateTests(unittest.TestCase):
         self.notice({"update_check_enabled": False})
         self.assertEqual(self.requests, [])
 
-    def test_turning_it_off_writes_the_setting_and_stops_the_notice(self):
+    def test_turning_it_off_applies_the_setting_in_memory_without_resaving(self):
         settings = {}
         notice = self.notice(settings)
         self.assertEqual(len(self.requests), 1)
         notice.set_enabled(False)
         self.assertFalse(settings["update_check_enabled"])
-        self.assertEqual(self.window.engine.saved[-1]["update_check_enabled"], False)
+        self.assertEqual(self.window.engine.saved, [])
         self.assertFalse(notice.notice.isVisible())
 
     def test_a_completed_check_is_stamped_and_saved(self):
@@ -138,6 +143,46 @@ class NoticeGateTests(unittest.TestCase):
         self.assertIsInstance(settings["update_checked_at"], int)
         self.assertEqual(self.window.engine.saved[-1]["update_checked_at"],
                          settings["update_checked_at"])
+
+
+class SettingsToggleTests(unittest.TestCase):
+    def test_toggle_saves_once_and_warns_on_a_real_write_failure(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtWidgets
+        import engine
+        import video_clean
+        from subflow_qt import updater
+        from subflow_qt.strings import tr
+        from subflow_qt.window import MainWindow
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            settings_file = Path(folder) / "settings.json"
+            with patch.object(video_clean, "APP_DATA", folder), \
+                    patch.object(video_clean, "SETTINGS_PATH", str(settings_file)), \
+                    patch.object(video_clean, "_OWNS_SETTINGS", [True]), \
+                    patch.object(engine, "save_settings", wraps=engine.save_settings) as save, \
+                    patch.object(updater.UpdateNotice, "_request"), \
+                    patch.object(QtWidgets.QMessageBox, "warning") as warning:
+                settings = {}
+                window = MainWindow(engine, settings)
+                self.addCleanup(window.deleteLater)
+                notice = window.update_notice = updater.UpdateNotice(
+                    window, "3.4.36", Path(folder), lambda _: None, settings)
+                self.addCleanup(notice.stop)
+                app.processEvents()
+                self.assertTrue(window.prefs.update_cb.isChecked())
+                window.prefs.update_cb.setChecked(False)
+                self.assertEqual(save.call_count, 1, "the checkbox must save exactly once")
+                self.assertIn('"update_check_enabled": false', settings_file.read_text())
+                warning.assert_not_called()
+                with patch.object(video_clean.os, "replace", side_effect=OSError("test refusal")):
+                    window.prefs.update_cb.setChecked(True)
+                self.assertEqual(save.call_count, 2)
+                self.assertTrue(settings["update_check_enabled"])
+                self.assertIn('"update_check_enabled": false', settings_file.read_text())
+                warning.assert_called_once_with(window.prefs, tr("update_title"),
+                                                tr("update_check_save_failed"))
 
 
 if __name__ == "__main__":

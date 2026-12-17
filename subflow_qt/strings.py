@@ -71,6 +71,8 @@ _TABLE = {
     "dialog_title": ("اختار فيديو أو صوت", "Choose video or audio"),
     "dark_mode": ("الوضع الليلي", "Dark mode"),
     "update_check_toggle": ("اسأل GitHub عن تحديث مرة كل يوم", "Check GitHub for an update once a day"),
+    "update_check_save_failed": ("ما قدرناش نحفظ اختيار التحديث. هيتطبّق دلوقتي، بس ممكن يرجع زي ما كان لما تفتح البرنامج تاني.",
+                                 "Couldn't save your update setting. It applies now, but may revert when you reopen SubFlow."),
     "ui_language": ("لغة الواجهة", "Interface language"),
     "appearance": ("المظهر", "Appearance"),
     "about": ("عن البرنامج", "About"),

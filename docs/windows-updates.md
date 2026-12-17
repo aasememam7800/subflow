@@ -1,8 +1,11 @@
 # Windows updates and first-release checklist
 
-The frozen Windows Qt app checks the public GitHub latest stable release once on
-startup. It ignores older builds, and nothing is downloaded except the small
-release reply unless someone accepts the full-installer download. This is an
+By default the frozen Windows Qt app checks the public GitHub latest stable
+release on startup if its last definitive check was at least 24 hours ago.
+Settings can turn that check off. The app saves the check time, not the offer;
+restarting inside the 24-hour window won't show a previous offer or request a
+fresh one. Turning off checks does not cancel a download already accepted. The
+app ignores older builds and won't download an installer without acceptance. This is an
 update notification and a guided install, not automatic installation. The Tk
 package manager's "Check for package updates" still checks Python packages only.
 
