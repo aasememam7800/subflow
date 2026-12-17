@@ -25,6 +25,39 @@ class CsvTests(unittest.TestCase):
         self.assertEqual(memory_io.write_glossary(target, PAIRS), 3)
         self.assertEqual(memory_io.read_glossary(target), PAIRS)
 
+    def test_a_formula_in_a_term_is_written_as_text(self):
+        # الخلية اللي بتبدأ بـ = + - @ أو تاب أو CR بتتشغّل كمعادلة في Excel،
+        # فبنتأكد إن التصدير بيحطّ قدامها اقتباس واحد.
+        pairs = [("=cmd|' /C calc'!A0", "x"), ("@SUM(1+1)", "y"),
+                 ("-ish", "suffix"), ("+ve", "positive"),
+                 ("\tleading tab", "z"), ("\rleading cr", "w")]
+        target = self.path("formula.csv")
+        memory_io.write_glossary(target, pairs)
+        with open(target, encoding="utf-8-sig", newline="") as handle:
+            rows = [row for row in __import__("csv").reader(handle)][1:]
+        for (source, _), row in zip(pairs, rows):
+            self.assertEqual(row[0], "'" + source)
+        # اللي مش معادلة بيتكتب زي ما هو
+        plain = self.path("plain.csv")
+        memory_io.write_glossary(plain, [("cue", "سطر")])
+        with open(plain, encoding="utf-8-sig") as handle:
+            self.assertIn("cue,سطر", handle.read())
+
+    def test_formula_terms_round_trip_unchanged(self):
+        pairs = [("=cmd|' /C calc'!A0", "x"), ("@SUM(1+1)", "y"),
+                 ("-ish", "suffix"), ("+ve", "positive"),
+                 ("-5°", "خمسة تحت الصفر")]
+        for name in ("formula.csv", "formula.tsv"):
+            target = self.path(name)
+            memory_io.write_glossary(target, pairs)
+            self.assertEqual(memory_io.read_glossary(target), pairs, name)
+
+    def test_a_term_that_really_starts_with_a_quote_is_kept(self):
+        pairs = [("'=x", "a"), ("'hello", "b"), ("'", "c")]
+        target = self.path("quotes.csv")
+        memory_io.write_glossary(target, pairs)
+        self.assertEqual(memory_io.read_glossary(target), pairs)
+
     def test_tsv_round_trip(self):
         target = self.path("g.tsv")
         memory_io.write_glossary(target, PAIRS)

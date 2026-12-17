@@ -92,7 +92,7 @@
   "plain": 0
  },
  "tests/test_memory_io.py": {
-  "methods": 33,
+  "methods": 36,
   "plain": 0
  },
  "tests/test_project_controller.py": {
@@ -194,6 +194,10 @@
  "tests/test_report.py": {
   "methods": 0,
   "plain": 4
+ },
+ "tests/test_run_tests_guards.py": {
+  "methods": 4,
+  "plain": 0
  },
  "tests/test_silence.py": {
   "methods": 15,
