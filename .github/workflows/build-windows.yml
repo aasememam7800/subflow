@@ -59,6 +59,10 @@ jobs:
   # because two files are two thirds of the time.
   tests:
     name: tests (shard ${{ matrix.shard }} of 4)
+    # The shards must not start before the whole-tree AST baseline check has
+    # passed: a shard only sees its own files, so the static job is the only
+    # place the whole tree is validated. Setup order is not a dependency.
+    needs: static
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
