@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-from PySide6 import QtCore, QtWidgets
+import os
+import sys
+import time
+
+from PySide6 import QtCore, QtGui, QtWidgets
 
 import i18n
 from . import icons, theme, worker
@@ -11,6 +15,7 @@ from .pages_music import MusicPage
 from .pages_export import ExportPage
 from .pages_tools import BurnPage, TranslatePage
 from .strings import tr
+from .watch_panel import WatchPanel
 from .widgets import label
 
 
@@ -36,6 +41,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setMinimumSize(min(min_w, width), min(min_h, height))
         self.resize(width, height)
         self.ask_quit = self._ask_quit
+        self._quitting = False
+        self._tray_hidden = False
+        self._tray_close_shown = False
+        self._last_watch_notice = float("-inf")
         self.session = {"video": "", "srt": "", "translated": ""}
         try:
             engine.configure_keys(settings)
@@ -110,6 +119,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.prefs.fontScaleChanged.connect(self.set_font_scale)
         self.prefs.languageChanged.connect(self.set_language)
         self.prefs.keysChanged.connect(self.translate.refresh_engines)
+        self.watch = WatchPanel(self.transcribe)
+        self.transcribe.install_watch_panel(self.watch)
+        self._init_tray()
         self._refresh_icons()
         self.retranslate()
         self._standing_down = False
@@ -168,6 +180,14 @@ class MainWindow(QtWidgets.QMainWindow):
             btn.setText("  " + tr(key))
         for page in self.pages:
             page.retranslate()
+        self.watch.retranslate()
+        self.app_menu.setTitle(tr("watch_app_menu"))
+        self.open_action.setText(tr("watch_open_app"))
+        self.activity_action.setText(tr("watch_activity"))
+        self.app_activity_action.setText(tr("watch_activity"))
+        self.quit_action.setText(tr("watch_quit_app"))
+        self.app_quit_action.setText(tr("watch_quit_app"))
+        self._sync_tray()
 
     def apply_direction(self):
         rtl = i18n.language() == "ar"
@@ -259,6 +279,69 @@ class MainWindow(QtWidgets.QMainWindow):
             self.engine.log_exception("sidebar width after language change failed")
         self.engine.save_settings(self.settings)
 
+    def _init_tray(self):
+        assets = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(__file__)))
+        icon = QtGui.QIcon(os.path.join(assets, "app.ico"))
+        if icon.isNull():
+            icon = icons.icon("transcribe", "#1f7a64")
+        self.setWindowIcon(icon)
+        self.tray = QtWidgets.QSystemTrayIcon(icon, self)
+        self.tray_menu = QtWidgets.QMenu(self)
+        self.open_action = self.tray_menu.addAction("", self._restore_window)
+        self.activity_action = self.tray_menu.addAction("", self._open_watch_activity)
+        self.tray_menu.addSeparator()
+        self.quit_action = self.tray_menu.addAction("", self._request_quit)
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self._tray_activated)
+        self.tray.messageClicked.connect(self._open_watch_activity)
+        self.app_menu = self.menuBar().addMenu("")
+        self.app_activity_action = self.app_menu.addAction("", self._open_watch_activity)
+        self.app_menu.addSeparator()
+        self.app_quit_action = self.app_menu.addAction("", self._request_quit)
+        self.app_quit_action.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
+        self.watch.configured.connect(self._sync_tray)
+        self.watch.notice.connect(self._watch_notice)
+
+    def _sync_tray(self):
+        active = bool(self.watch.folder) and QtWidgets.QSystemTrayIcon.isSystemTrayAvailable()
+        self.watch.has_tray = active
+        self.watch._refresh_status()
+        self.tray.setToolTip("SubFlow: " + tr("watch_title"))
+        self.tray.setVisible(active)
+
+    def _tray_activated(self, reason):
+        if reason in (QtWidgets.QSystemTrayIcon.Trigger, QtWidgets.QSystemTrayIcon.DoubleClick):
+            self._restore_window()
+
+    def _restore_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if self._tray_hidden:
+            self._tray_hidden = False
+            QtWidgets.QApplication.instance().setQuitOnLastWindowClosed(self._previous_quit_policy)
+
+    def _open_watch_activity(self):
+        self._restore_window()
+        self.show_page(self.transcribe)
+        self.watch.show_activity()
+
+    def _watch_notice(self, text):
+        if self._tray_hidden and time.monotonic() - self._last_watch_notice >= 30:
+            self._last_watch_notice = time.monotonic()
+            self.tray.showMessage(tr("watch_activity"), text, QtWidgets.QSystemTrayIcon.Warning)
+
+    def _request_quit(self):
+        if self._quitting:
+            return
+        self._quitting = True
+        if self._tray_hidden:
+            self._restore_window()
+        try:
+            self.close()
+        finally:
+            self._quitting = False
+
     # ---------- قفل ----------
     def _ask_quit(self):
         answer = QtWidgets.QMessageBox.question(self, "SubFlow", tr("confirm_quit"))
@@ -276,6 +359,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.session_timer.stop()
         self._standing_down = True
+        self.watch.closing = True
+        if self._tray_hidden:
+            self._restore_window()
         for page in self.workers:
             try:
                 if page.is_busy():
@@ -295,6 +381,29 @@ class MainWindow(QtWidgets.QMainWindow):
         self.close()
 
     def closeEvent(self, event):
+        app = QtWidgets.QApplication.instance()
+        if not self._quitting and not self._standing_down and not app.isSavingSession():
+            self._sync_tray()
+            if self.tray.isVisible():
+                event.ignore()
+                if not self._tray_hidden:
+                    self._previous_quit_policy = app.quitOnLastWindowClosed()
+                self._tray_hidden = True
+                app.setQuitOnLastWindowClosed(False)
+                if self.watch.activity_dialog:
+                    self.watch.activity_dialog.close()
+                self.hide()
+                if not self._tray_close_shown:
+                    self._tray_close_shown = True
+                    self.tray.showMessage("SubFlow", tr("watch_tray_hint"))
+                return
+        self.watch.closing = True
+        try:
+            self._close_app(event)
+        finally:
+            self.watch.closing = self._standing_down
+
+    def _close_app(self, event):
         busy = [page for page in self.workers if page.is_busy()]
         if busy:
             # وقت الوقوف بسبب نسخة تانية مفيش سؤال: الشغل بيتلغي زي زرار الإلغاء
@@ -323,5 +432,15 @@ class MainWindow(QtWidgets.QMainWindow):
             if answer != QtWidgets.QMessageBox.Yes:
                 event.ignore()
                 return
+        # A QThread may have finished during wait_for_thread while the GUI was
+        # blocked. Record its queued results before marking anything interrupted.
+        if self.watch.active:
+            QtCore.QCoreApplication.sendPostedEvents(self.transcribe, QtCore.QEvent.MetaCall)
+        self.watch.shutdown()
+        self.tray.hide()
+        app = QtWidgets.QApplication.instance()
+        if self._tray_hidden:
+            self._tray_hidden = False
+            app.setQuitOnLastWindowClosed(self._previous_quit_policy)
         self.engine.save_settings(self.settings)
         event.accept()

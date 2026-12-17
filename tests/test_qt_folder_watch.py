@@ -1,0 +1,269 @@
+"""Folder watch policy and offscreen integration through the real Qt worker."""
+import os
+import shutil
+import sqlite3
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from test_qt import FakeEngine, wait_until
+from PySide6 import QtWidgets
+
+import i18n
+from subflow_qt import folder_watch, theme
+from subflow_qt.folder_watch import Fingerprint, History, Inbox, check_input, scan_directory
+from subflow_qt.window import MainWindow
+
+
+class FolderWatchPolicyTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.history = History(str(self.root / "history.sqlite3"))
+        self.addCleanup(self.history.db.close)
+        self.inbox = Inbox(self.history)
+
+    def observe(self, sample, now):
+        self.inbox.observe(sample, now, 5)
+
+    def test_baseline_and_growth_reset_size_and_mtime(self):
+        existing = Fingerprint(1, 10, 500, 1)
+        def sample(size, modified):
+            return {"old.mp4": existing, "new.MP4": Fingerprint(1, 20, size, modified)}
+        self.observe({"old.mp4": existing}, 0)
+        for at, size, modified in ((5, 1, 1), (10, 2, 1), (15, 2, 2), (20, 2, 2)):
+            self.observe(sample(size, modified), at)
+            self.assertIsNone(self.inbox.next_ready())
+        self.observe(sample(2, 2), 25)
+        self.assertEqual(self.inbox.next_ready()[0], "new.MP4")
+        self.assertEqual([row["path"] for row in self.history.recent(10)], ["new.MP4"])
+        self.inbox.claim("new.MP4")
+        self.observe(sample(4, 3), 30)
+        self.assertEqual(len(self.history.recent(10)), 1)  # Changed in place, not a new arrival.
+        self.observe({"old.mp4": existing, "new.MP4": Fingerprint(1, 21, 4, 3)}, 35)
+        self.assertEqual(len(self.history.recent(10)), 2)  # Identity changed.
+
+    def test_sleep_zero_byte_and_disappearance(self):
+        self.observe({}, 0)
+        for at in (5, 10, 15):
+            self.observe({"empty.mp4": Fingerprint(1, 20, 0, 10)}, at)
+            self.assertIsNone(self.inbox.next_ready())
+        self.assertEqual(self.history.recent(1)[0]["reason"], "watch_empty_file")
+        snapshot = {"empty.mp4": Fingerprint(1, 20, 200, 20)}
+        self.observe(snapshot, 20)
+        self.observe(snapshot, 25)
+        self.observe(snapshot, 120)  # Sleep didn't count as stability.
+        self.assertIsNone(self.inbox.next_ready())
+        self.observe(snapshot, 125)
+        self.assertIsNone(self.inbox.next_ready())
+        self.observe(snapshot, 130)
+        self.assertIsNotNone(self.inbox.next_ready())
+        self.observe({}, 135)
+        self.assertIsNone(self.inbox.next_ready())
+        self.assertEqual(self.history.recent(1)[0]["state"], "skipped")
+
+    def test_scans_only_top_level_media_and_checks_windows_style_no_inode(self):
+        ready = self.root / "episode.MP4"
+        ready.write_bytes(b"episode")
+        (self.root / "episode.mp4.part").write_bytes(b"copy")
+        (self.root / "part-two").mkdir()
+        (self.root / "part-two" / "another.mp4").write_bytes(b"other")
+        entries = scan_directory(str(self.root), (".mp4",), ())
+        self.assertEqual(list(entries), [str(ready)])
+        stamp = entries[str(ready)]
+        no_inode = Fingerprint(0, 0, stamp.size, stamp.mtime)
+        self.assertTrue(check_input(str(ready), no_inode))
+        ready.write_bytes(b"extended episode")
+        self.assertFalse(check_input(str(ready), no_inode))
+        with self.assertRaises(folder_watch.UnsafeFolder):
+            scan_directory(str(self.root / "part-two"), (".mp4",), (str(self.root),))
+
+    def test_history_survives_reopen_and_reports_interrupted(self):
+        path = str(self.root / "second.sqlite3")
+        first = History(path)
+        with first.db:
+            done = first.add("complete.mp4")
+            first.update(done, "done", output="complete.srt")
+            active = first.add("middle.mp4")
+            first.update(active, "running")
+            first.add("queued.mp4")
+        first.db.close()
+        reopened = History(path)
+        self.addCleanup(reopened.db.close)
+        rows = reopened.recent(10)
+        self.assertEqual([row["state"] for row in rows], ["interrupted", "interrupted", "done"])
+        self.assertEqual(rows[-1]["output"], "complete.srt")
+        self.assertEqual([row["id"] for row in reopened.recent(10, before=active)], [done])
+
+
+class FolderWatchQtTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+        theme.apply(cls.app, False)
+
+    def setUp(self):
+        i18n.set_language("en")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.engine = FakeEngine({"bad.mp4": "fail", "slow.mp4": "slow"})
+        self.addCleanup(shutil.rmtree, self.engine.tmp)
+        self.addCleanup(self.app.setQuitOnLastWindowClosed, self.app.quitOnLastWindowClosed())
+        self.window = MainWindow(self.engine, self.engine.load_settings())
+        self.window.ask_quit = lambda: True
+        self.window.show()
+        self.addCleanup(self.window._request_quit)
+        self.watch = self.window.watch
+        settings = patch.object(folder_watch, "SETTLE_SECONDS", 0.05)
+        settings.start()
+        self.addCleanup(settings.stop)
+
+    def start_watch(self, folder=None):
+        self.watch.set_folder(str(folder or self.folder))
+        self.watch.timer.setInterval(30)
+        self.assertTrue(wait_until(self.app, lambda: self.watch.inbox.previous is not None, 2))
+
+    def state(self, path):
+        return next((row for row in self.watch.history.recent(200) if row["path"] == str(path)), None)
+
+    def wait_state(self, path, state):
+        self.assertTrue(wait_until(self.app, lambda: self.state(path) is not None and
+                                  self.state(path)["state"] == state, 4),
+                        [dict(row) for row in self.watch.history.recent(200)])
+
+    def test_hidden_conversion_and_failure_leave_separate_durable_records(self):
+        manual = self.folder / "manual.mp4"
+        manual.write_bytes(b"manual")
+        self.window.transcribe.add_paths([str(manual)])
+        self.window.transcribe.open_after_cb.setChecked(True)
+        with patch.object(QtWidgets.QSystemTrayIcon, "isSystemTrayAvailable", return_value=True):
+            self.start_watch()
+            self.assertFalse(self.window.close())  # QCloseEvent was ignored; window was hidden.
+            self.assertFalse(self.window.isVisible())
+            self.assertFalse(self.app.quitOnLastWindowClosed())
+            good = self.folder / "good.mp4"
+            bad = self.folder / "bad.mp4"
+            partial = self.folder / "episode.mp4.part"
+            partial.write_bytes(b"complete episode")
+            partial.rename(good)
+            bad.write_bytes(b"bad audio")
+            self.wait_state(good, "done")
+            self.wait_state(bad, "failed")
+            self.assertTrue(wait_until(self.app, lambda: not self.window.transcribe.is_busy(), 2))
+            self.assertEqual({call[0] for call in self.engine.calls}, {str(good), str(bad)})
+            self.assertTrue(all(not call[1]["open_output_after"] for call in self.engine.calls))
+            self.assertEqual(self.engine.opened, [])
+            self.assertEqual(self.window.transcribe.queue, [str(manual)])
+            self.assertIn("boom", self.state(bad)["detail"])
+            self.assertTrue(os.path.isfile(self.state(good)["output"]))
+            self.window.open_action.trigger()
+            self.assertTrue(self.window.isVisible())
+            self.window.close()
+            self.window.quit_action.trigger()
+            self.assertFalse(self.watch.timer.isActive())
+        self.assertEqual(self.engine.saved[-1]["watch_folder"], str(self.folder))
+        with sqlite3.connect(self.watch.history_path) as history:
+            found = dict(history.execute("SELECT path, state FROM arrivals"))
+            self.assertEqual(found, {str(good): "done", str(bad): "failed"})
+
+    def test_no_tray_closes_and_quit_records_a_cancelled_run(self):
+        with patch.object(QtWidgets.QSystemTrayIcon, "isSystemTrayAvailable", return_value=False):
+            self.start_watch()
+            self.assertIn("unavailable", self.watch.hint.text())
+            path = self.folder / "slow.mp4"
+            path.write_bytes(b"slow")
+            self.wait_state(path, "running")
+            self.assertTrue(wait_until(self.app, lambda: bool(self.engine.calls), 2))
+            self.assertTrue(self.window.close())
+        with sqlite3.connect(self.watch.history_path) as history:
+            self.assertEqual(history.execute("SELECT state FROM arrivals").fetchone()[0], "cancelled")
+
+    def test_settable_poll_and_low_disk_fail_without_prompt_or_transcription(self):
+        self.engine.behavior["free_gb"] = 0.1
+        self.start_watch()
+        path = self.folder / "large.mp4"
+        path.write_bytes(b"large")
+        with patch.object(QtWidgets.QMessageBox, "question", side_effect=AssertionError("modal prompt")):
+            self.wait_state(path, "failed")
+        self.assertIn("Not enough disk space", self.state(path)["detail"])
+        self.assertEqual(self.engine.calls, [])
+        self.watch.period.setCurrentIndex(self.watch.period.findData(30))
+        self.assertEqual(self.watch.timer.interval(), 30_000)
+        self.assertEqual(self.engine.saved[-1]["watch_poll_seconds"], 30)
+        self.watch.show_activity()
+        self.assertIn("Not enough disk space", self.watch.activity_text.toPlainText())
+        self.watch.activity_dialog.close()
+
+    def test_changed_after_scan_is_requeued_before_engine_read(self):
+        self.start_watch()
+        path = self.folder / "late-change.mp4"
+        real_start = self.window.transcribe.start_watched
+        first_handoff = []
+        def start_after_a_change(video, signature):
+            if not first_handoff:
+                Path(video).write_bytes(b"the rest of the copy")
+                first_handoff.append(video)
+            real_start(video, signature)
+        self.window.transcribe.start_watched = start_after_a_change
+        path.write_bytes(b"incomplete")
+        self.wait_state(path, "done")
+        self.assertEqual([call[0] for call in self.engine.calls], [str(path)])
+        self.assertEqual(len(self.watch.history.recent(20)), 1)
+
+    def test_watched_run_keeps_manual_queue_and_result_controls(self):
+        manual = self.folder / "manual.mp4"
+        manual.write_bytes(b"manual")
+        self.window.transcribe.add_paths([str(manual)])
+        self.window.transcribe.start()
+        self.assertTrue(wait_until(self.app, lambda: not self.window.transcribe.is_busy(), 2))
+        manual_result = self.window.transcribe.last_result
+        self.start_watch()
+        path = self.folder / "new-watch.mp4"
+        path.write_bytes(b"watched")
+        self.wait_state(path, "done")
+        self.assertTrue(wait_until(self.app, lambda: not self.window.transcribe.is_busy(), 2))
+        self.assertEqual(self.window.transcribe.last_video, str(manual))
+        self.assertEqual(self.window.transcribe.last_result, manual_result)
+        self.assertEqual(self.window.transcribe.queue, [str(manual)])
+        self.assertTrue(self.window.transcribe.result_card.isVisible())
+
+    def test_relaunch_remembers_folder_and_keeps_a_completed_history(self):
+        self.start_watch()
+        path = self.folder / "original.mp4"
+        path.write_bytes(b"original")
+        self.wait_state(path, "done")
+        self.window._request_quit()
+        reopened = MainWindow(self.engine, self.engine.saved[-1].copy())
+        self.addCleanup(reopened._request_quit)
+        self.watch = reopened.watch
+        self.watch.timer.setInterval(30)
+        self.assertTrue(wait_until(self.app, lambda: self.watch.inbox.previous is not None, 2))
+        self.assertEqual(self.watch.folder, str(self.folder))
+        next_path = self.folder / "next-episode.mp4"
+        next_path.write_bytes(b"next")
+        self.wait_state(next_path, "done")
+        self.assertEqual([call[0] for call in self.engine.calls], [str(path), str(next_path)])
+        self.assertEqual(self.state(path)["state"], "done")
+
+    def test_missing_folder_is_visible_and_recovers_when_remounted(self):
+        nested = self.folder / "watched"
+        nested.mkdir()
+        self.start_watch(nested)
+        nested.rmdir()
+        self.assertTrue(wait_until(self.app, lambda: self.watch.status_key == "watch_folder_error", 2))
+        nested.mkdir()
+        path = nested / "after-remount.mp4"
+        path.write_bytes(b"new after reconnect")
+        self.wait_state(path, "done")
+        self.assertEqual(self.watch.status_key, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

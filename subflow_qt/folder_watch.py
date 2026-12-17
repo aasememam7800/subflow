@@ -1,0 +1,226 @@
+# -*- coding: utf-8 -*-
+"""Non-recursive watch snapshots, copy settling and the local activity journal."""
+import os
+import sqlite3
+import stat
+import time
+from dataclasses import dataclass
+
+
+POLL_INTERVALS = (2, 5, 10, 30, 60)
+DEFAULT_POLL_SECONDS = 5
+SETTLE_SECONDS = 10
+
+
+@dataclass(frozen=True)
+class Fingerprint:
+    device: int
+    inode: int
+    size: int
+    mtime: int
+
+    @classmethod
+    def from_stat(cls, info):
+        return cls(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+    def replaced(self, other):
+        # Some shares report a zero inode. Size/mtime still guard a copy there,
+        # but a same-name overwrite after conversion is not a new arrival.
+        return bool(self.inode and other.inode and
+                    (self.device, self.inode) != (other.device, other.inode))
+
+    def matches(self, other):
+        # Windows DirEntry.stat may omit device and file identity even when
+        # os.stat/fstat supply them. Do not mistake that for a changed copy.
+        return (self.size, self.mtime) == (other.size, other.mtime) and not self.replaced(other)
+
+
+class UnsafeFolder(OSError):
+    pass
+
+
+def scan_directory(folder, extensions, excluded):
+    """Call off the GUI thread: even scandir/stat can stall on a share."""
+    folder_key = os.path.normcase(os.path.realpath(folder))
+    for root in excluded:
+        root_key = os.path.normcase(os.path.realpath(root))
+        try:
+            inside = os.path.commonpath((folder_key, root_key)) == root_key
+        except ValueError:  # Different drives on Windows.
+            inside = False
+        if inside:
+            raise UnsafeFolder(folder)
+    files = {}
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if not entry.name.lower().endswith(extensions):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:  # A rename/removal during this scan.
+                continue
+            except OSError as error:
+                files[entry.path] = str(error)
+            else:
+                if stat.S_ISREG(info.st_mode):
+                    files[entry.path] = Fingerprint.from_stat(info)
+    return files
+
+
+def check_input(path, expected):
+    """Check again in the conversion thread, immediately before reading media."""
+    current = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(current.st_mode) or not expected.matches(Fingerprint.from_stat(current)):
+        return False
+    # An editor/copy tool can hold an exclusive handle even if metadata settles.
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) |
+                         getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        info = os.fstat(descriptor)
+        return stat.S_ISREG(info.st_mode) and Fingerprint.from_stat(current).matches(Fingerprint.from_stat(info))
+    finally:
+        os.close(descriptor)
+
+
+class History:
+    """One durable row per arrival; no writes for unchanged idle snapshots."""
+    def __init__(self, path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.db = sqlite3.connect(path, timeout=0.2)
+        self.db.row_factory = sqlite3.Row
+        try:
+            with self.db:
+                self.db.execute("""CREATE TABLE IF NOT EXISTS arrivals (
+                    id INTEGER PRIMARY KEY, path TEXT NOT NULL, seen REAL NOT NULL, updated REAL NOT NULL,
+                    state TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL,
+                    output TEXT NOT NULL)""")
+                self.db.execute("""CREATE INDEX IF NOT EXISTS arrival_outcomes ON arrivals(updated)
+                    WHERE state NOT IN ('settling', 'ready', 'running')""")
+                # SubFlow claims a single session. Any unfinished rows left by a
+                # previous process are uncertain, not successes to infer or retry.
+                self.db.execute("""UPDATE arrivals SET state='interrupted', reason='watch_restart', detail='', updated=?
+                    WHERE state IN ('settling', 'ready', 'running')""", (time.time(),))
+        except sqlite3.Error:
+            self.db.close()
+            raise
+
+    def add(self, path):
+        now = time.time()
+        return self.db.execute("INSERT INTO arrivals VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                               (None, path, now, now, "settling", "watch_waiting_copy", "", "")).lastrowid
+
+    def update(self, item_id, state, reason="", detail="", output=""):
+        self.db.execute("UPDATE arrivals SET state=?, reason=?, detail=?, output=?, updated=? WHERE id=?",
+                        (state, reason, detail, output, time.time(), item_id))
+
+    def latest_outcome(self):
+        return self.db.execute("""SELECT * FROM arrivals WHERE state NOT IN ('settling', 'ready', 'running')
+                               ORDER BY updated DESC, id DESC LIMIT 1""").fetchone()
+
+    def latest_issue(self):
+        return self.db.execute("""SELECT * FROM arrivals WHERE state NOT IN ('settling', 'ready', 'running', 'done')
+                               ORDER BY updated DESC, id DESC LIMIT 1""").fetchone()
+
+    def recent(self, limit, before=None):
+        if before is None:
+            return self.db.execute("SELECT * FROM arrivals ORDER BY id DESC LIMIT ?",
+                                   (limit,)).fetchall()
+        return self.db.execute("SELECT * FROM arrivals WHERE id < ? ORDER BY id DESC LIMIT ?",
+                               (before, limit)).fetchall()
+
+
+@dataclass
+class Candidate:
+    item_id: int
+    sample: Fingerprint | str
+    stable_since: float
+    sampled_at: float
+    samples: int = 1
+    state: str = "settling"
+    reason: str = "watch_waiting_copy"
+    detail: str = ""
+
+
+class Inbox:
+    """Track arrivals by snapshot rather than OS change events or mtime age."""
+    def __init__(self, history):
+        self.history = history
+        self.previous = None
+        self.pending = {}
+
+    def _mark(self, item, state, reason="", detail=""):
+        if (item.state, item.reason, item.detail) == (state, reason, detail):
+            return False
+        self.history.update(item.item_id, state, reason, detail)
+        item.state, item.reason, item.detail = state, reason, detail
+        return True
+
+    def observe(self, files, now, interval):
+        if self.previous is None:
+            self.previous = files  # The first successful scan is the baseline.
+            return True
+        changed = False
+        with self.history.db:
+            for path in list(self.pending):
+                if path not in files or self._replaced(path, files[path]):
+                    self.history.update(self.pending.pop(path).item_id, "skipped", "watch_removed")
+                    changed = True
+            additions = files.keys() - self.previous.keys()
+            # A same-name atomic replacement is a separate arrival where the
+            # filesystem reports a usable inode. Editing an existing file isn't.
+            for path in files.keys() & self.previous.keys():
+                if self._replaced(path, files[path]):
+                    additions.add(path)
+            for path in sorted(additions, key=os.path.normcase):
+                self.pending[path] = Candidate(self.history.add(path), files[path], now, now)
+                changed = True
+            for path, item in self.pending.items():
+                sample = files[path]
+                # Sleep/offline time isn't evidence that the copy was stable.
+                if item.sample != sample or now - item.sampled_at > interval * 2 + 2:
+                    item.sample, item.stable_since, item.samples = sample, now, 1
+                elif now > item.sampled_at:
+                    item.samples += 1
+                item.sampled_at = now
+                if isinstance(sample, str):
+                    changed |= self._mark(item, "settling", "watch_unreadable", sample)
+                elif sample.size == 0:
+                    changed |= self._mark(item, "settling", "watch_empty_file")
+                elif item.samples >= 3 and now - item.stable_since >= SETTLE_SECONDS:
+                    changed |= self._mark(item, "ready", "watch_ready_reason")
+                elif item.reason != "watch_read_retry":
+                    changed |= self._mark(item, "settling", "watch_waiting_copy")
+        self.previous = files
+        return changed
+
+    def _replaced(self, path, sample):
+        before = self.previous.get(path)
+        return isinstance(before, Fingerprint) and isinstance(sample, Fingerprint) and before.replaced(sample)
+
+    def next_ready(self):
+        return next(((path, item) for path, item in self.pending.items() if item.state == "ready"), None)
+
+    def claim(self, path):
+        item = self.pending[path]
+        with self.history.db:
+            self._mark(item, "running")
+        return self.pending.pop(path)
+
+    def defer(self, path, item, detail):
+        # The worker found a race or an exclusive handle. Require a new full
+        # stability window instead of handing it straight back to the worker.
+        if path not in (self.previous or {}) or path in self.pending:
+            with self.history.db:
+                self.history.update(item.item_id, "skipped", "watch_removed", detail)
+            return
+        item.sample, item.stable_since, item.sampled_at, item.samples = "", 0, 0, 0
+        with self.history.db:
+            self._mark(item, "settling", "watch_read_retry", detail)
+        self.pending[path] = item
+
+    def stop(self, reason):
+        with self.history.db:
+            for item in self.pending.values():
+                self.history.update(item.item_id, "interrupted", reason)
+        self.pending.clear()
+        self.previous = None

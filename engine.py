@@ -98,6 +98,10 @@ def output_dir():
     return _vc.OUT_DIR
 
 
+def work_dir():
+    return _vc.WORK_DIR
+
+
 def load_settings():
     settings = _vc.load_settings()
     try:
