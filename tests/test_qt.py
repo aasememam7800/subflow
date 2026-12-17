@@ -1368,6 +1368,45 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state != FAILED_STATE
                                    and not window.busy, timeout=20))
         self.assertNotEqual(window.batch.files[0].state, FAILED_STATE)
+    def test_a_translation_result_keeps_its_shape_and_the_merge_report(self):
+        """الدمج بياخد المسار لوحده، والنتيجة بترجع بنفس شكلها.
+
+        translate_file بيرجّع (المسار، عدد السطور)، وفروع تانية بترجّع تلاتة.
+        تمرير النتيجة كلها للدمج كان بيخلي الدمج يفشل في صمت ويرجّع النتيجة
+        زي ما هي، فالسطور المعدّلة كانت بتضيع من غير ما حد يعرف.
+        """
+        engine, window = self.make(behavior={}, lang="en")
+        seen = {}
+
+        def merge(what, source, target):
+            seen["args"] = (what, source, target)
+            engine.merge_report = {"kept": 2, "refreshed": 1, "stale": 1, "aligned": True}
+            return "merged.srt"
+
+        engine.merge_kept_edits = merge
+        # تلاتة: الشكل اللي الفروع التانية بترجّعه
+        three = window._merged_translation(("machine.srt", 7, "argos"), "source.srt", "ar")
+        self.assertEqual(seen["args"], ("machine.srt", "source.srt", "ar"))
+        self.assertEqual(three, ("merged.srt", 7, "argos"))
+        # اتنين: شكل المحرك النهارده
+        two = window._merged_translation(("machine.srt", 5), "source.srt", "ar")
+        self.assertEqual(two, ("merged.srt", 5))
+        # مسار لوحده
+        self.assertEqual(window._merged_translation("machine.srt", "source.srt", "ar"),
+                         "merged.srt")
+        # والدمج اللي بيرمي: النتيجة الأصلية بتفضل زي ما هي
+        def boom(*_args):
+            raise RuntimeError("merge failed")
+
+        engine.merge_kept_edits = boom
+        self.assertEqual(window._merged_translation(("machine.srt", 3, "argos"), "s.srt", "ar"),
+                         ("machine.srt", 3, "argos"))
+        # وتقرير الدمج بيوصل للمستخدم: كام اتساب وكام أصله اتغيّر
+        window._say_merge_report()
+        status = window.workspace.lines.strip_text.text()
+        self.assertIn("2", status)
+        self.assertIn("1", status)
+
     def test_repairing_missing_tools_is_closed_while_a_job_runs(self):
         engine, window = self.make(behavior={}, lang="en")
         engine.check_status = lambda: [{"key": "ffmpeg", "label": "ffmpeg", "state": "missing"}]

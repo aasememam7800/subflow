@@ -697,7 +697,9 @@ def merge_kept_edits(machine, source, target_lang):
                        os.path.basename(machine)))
             return machine
         _LAST_MERGE.update({"kept": int(report.kept), "refreshed": int(report.refreshed),
-                            "stale": int(report.stale), "aligned": bool(report.aligned)})
+                            "stale": int(report.stale), "aligned": bool(report.aligned),
+                            "translated": int(getattr(report, "translated", 0)),
+                            "unverified": int(getattr(report, "unverified", 0))})
         merged = document.target_file
         if os.path.abspath(str(merged)) != os.path.abspath(str(machine)):
             try:

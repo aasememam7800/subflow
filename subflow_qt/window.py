@@ -426,19 +426,32 @@ class MainWindow(QtWidgets.QMainWindow):
             translated = self.engine.translate_file(
                 source, preset.src, preset.dst, engine_name,
                 lambda percent, note="": ctx.progress(percent, note), ctx.cancel)
-            # نفس مسار الترجمة الكامل: السطور المعدّلة بتتحمي بعد الترجمة كمان،
-            # مش بس في وضع «تفريغ + ترجمة»
-            try:
-                return self.engine.merge_kept_edits(translated, source, preset.dst)
-            except Exception:
-                self.engine.log_exception("merging the kept edits after a translation failed")
-                return translated
+            return self._merged_translation(translated, source, preset.dst)
 
         self._runner = self._spawn_runner()
         self._runner.result.connect(lambda value, e=entry: self._translated(e, value))
         self._runner.failed.connect(lambda message, e=entry: self._translate_failed(e, message))
         self._runner.finished.connect(self._on_task_finished)
         self._runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+
+    def _merged_translation(self, translated, source, target):
+        """الدمج بياخد المسار لوحده، والنتيجة بترجع بنفس شكلها.
+
+        translate_file بيرجّع (المسار، عدد السطور)، وفروع تانية بترجّع تلاتة.
+        تمرير النتيجة كلها للدمج كان بيخلي الدمج يفشل في صمت ويرجّع النتيجة
+        زي ما هي، فالسطور المعدّلة كانت بتضيع من غير ما حد يعرف.
+        """
+        path = translated[0] if isinstance(translated, (tuple, list)) else translated
+        merged = path
+        try:
+            merged = self.engine.merge_kept_edits(path, source, target)
+        except Exception:
+            self.engine.log_exception("merging the kept edits after a translation failed")
+        if not isinstance(translated, (tuple, list)):
+            return merged or path
+        head = merged if merged and str(merged) != str(path) else path
+        rest = list(translated[1:])
+        return tuple([head] + rest) if isinstance(translated, tuple) else [head] + rest
 
     def _subtitle_for(self, entry):
         if entry.srt and os.path.isfile(entry.srt):
