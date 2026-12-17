@@ -78,6 +78,33 @@ def release_thread(thread):
         _ALIVE.discard(thread)        # الكائن اتمسح قبل كده
 
 
+class MemoryIOWorker(QtCore.QObject):
+    """استيراد أو تصدير الذاكرة بره خيط الواجهة.
+
+    الملف اللي حد بعته بالإيميل ممكن ياخد ثواني في القراءة والكتابة، والأزرار
+    الأربعة كانت بتنفّذ الشغل على خيط الواجهة نفسه: النافذة بتتجمد وWindows
+    بيقول «لا يستجيب». هنا الشغل كله في خيط، والنتيجة بترجع بإشارة، والقفل
+    اللي جوّه tm.Memory هو اللي بيمنع تداخل الاستيراد مع ترجمة شغالة.
+    """
+
+    finished = QtCore.Signal(object)
+    failed = QtCore.Signal(str)
+
+    def __init__(self, job):
+        super().__init__()
+        self._job = job
+
+    @QtCore.Slot()
+    def run(self):
+        try:
+            result = self._job()
+        except Exception as error:
+            message = str(error or "").strip() or error.__class__.__name__
+            self.failed.emit(message[:200])
+            return
+        self.finished.emit(result)
+
+
 class TranscribeWorker(QtCore.QObject):
     status = QtCore.Signal(str)
     progress = QtCore.Signal(int, object, str, bool)   # نسبة، وقت متبقي، ملاحظة، شريط بيلف

@@ -115,6 +115,37 @@ def _pick_encoding(arabic_text, latin_text):
     return latin_text
 
 
+# خلية بتبدأ بواحد من الحروف دي Excel وLibreOffice بيعتبروها معادلة وبيشغّلوها
+# لما الملف يتفتح - وده بيحصل لواحد استورد ملف من حد تاني وصدّر ذاكرته بعدين.
+# بنحط قدامها علامة اقتباس واحدة، والاستيراد بيشيلها، فالملف بيرجع زي ما دخل
+# بالظبط و«-ish» و«+ve» بتفضل زي ما هي للمستخدم.
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+FORMULA_QUOTE = "'"
+
+
+def _escaped_cell(value):
+    """الخلية زي ما تتكتب في CSV/TSV: نص، مش معادلة."""
+    text = str(value if value is not None else "")
+    if text[:1] in FORMULA_STARTS:
+        return FORMULA_QUOTE + text
+    if text[:1] == FORMULA_QUOTE and text[1:2] in FORMULA_STARTS:
+        # علامة اقتباس أصلية قدام حرف خطر: بنضاعفها عشان ترجع زي ما هي
+        return FORMULA_QUOTE + text
+    return text
+
+
+def _unescaped_cell(text):
+    """عكس _escaped_cell: بتشيل علامة الاقتباس اللي حطّها التصدير."""
+    text = str(text if text is not None else "")
+    if text[:1] == FORMULA_QUOTE:
+        rest = text[1:]
+        if rest[:1] in FORMULA_STARTS:
+            return rest
+        if rest[:1] == FORMULA_QUOTE and rest[1:2] in FORMULA_STARTS:
+            return rest
+    return text
+
+
 def _is_header(row):
     if not row:
         return False
@@ -131,7 +162,7 @@ def _pair(row):
     cells = [str(cell) for cell in (row or []) if str(cell).strip()]
     if len(cells) < 2:
         return None
-    return cells[0], cells[1]
+    return _unescaped_cell(cells[0]), _unescaped_cell(cells[1])
 
 
 def _dedupe(pairs):
@@ -184,7 +215,7 @@ def _write_csv(path, pairs, delimiter):
             writer = csv.writer(handle, delimiter=delimiter)
             writer.writerow(["source", "target"])
             for source, target in pairs:
-                writer.writerow([source, target])
+                writer.writerow([_escaped_cell(source), _escaped_cell(target)])
     except OSError as error:
         raise MemoryIOError("تعذر كتابة الملف: %s" % error) from error
 

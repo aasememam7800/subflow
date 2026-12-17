@@ -7,7 +7,8 @@ import filestate
 import i18n
 from .strings import tr
 from .widgets import DropZone, button, card, label
-from .worker import TranscribeWorker, _text, release_thread, track_thread
+from .worker import (MemoryIOWorker, TranscribeWorker, _text, release_thread,
+                     track_thread)
 
 
 def _scroll(inner):
@@ -874,6 +875,9 @@ class SettingsPage(QtWidgets.QWidget):
         super().__init__()
         self.engine = engine
         self.settings = settings
+        # خيط استيراد/تصدير الذاكرة: واحد بس في المرة، والأزرار بتتقفل وهو شغال
+        self._memory_thread = None
+        self._memory_worker = None
         inner = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(inner)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -1072,16 +1076,74 @@ class SettingsPage(QtWidgets.QWidget):
     def _memory_filter(self):
         return tr("memory_files")
 
+    def _memory_job(self, job, done, failed):
+        """بيشغّل استيراد أو تصدير في خيط، والواجهة تفضل تستجيب.
+
+        قبل كده الأربعة أزرار كانت بتنفّذ القراءة والكتابة على خيط الواجهة،
+        فملف كبير كان بيسيب النافذة بيضاء وWindows بيقول «لا يستجيب». القفل
+        هنا بيمنع ضغطتين متداخلتين على نفس الذاكرة.
+        """
+        if self._memory_thread is not None:
+            return False
+        thread = track_thread(QtCore.QThread())
+        worker = MemoryIOWorker(job)
+        self._memory_thread, self._memory_worker = thread, worker
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(done)
+        worker.failed.connect(failed)
+        # مباشر (مش queued): لو الواجهة بتستنى الخيط، الـqueued ما كانش هيتنفّذ
+        worker.finished.connect(thread.quit, QtCore.Qt.DirectConnection)
+        worker.failed.connect(thread.quit, QtCore.Qt.DirectConnection)
+        thread.finished.connect(lambda t=thread, w=worker: self._memory_cleanup(t, w))
+        self._set_memory_buttons(False)
+        thread.start()
+        return True
+
+    def _memory_cleanup(self, thread, worker):
+        try:
+            worker.deleteLater()
+        except RuntimeError:
+            pass
+        release_thread(thread)      # يستنى الخيط يخلص فعلاً قبل ما نفلته
+        if self._memory_thread is thread:
+            self._memory_worker = None
+            self._memory_thread = None
+            self._set_memory_buttons(True)
+
+    def is_busy(self):
+        """فيه استيراد أو تصدير شغال دلوقتي؟ النافذة بتسأل ده وقت القفل."""
+        return self._memory_thread is not None
+
+    def wait_for_thread(self, timeout_ms=8000):
+        """بيستنى خيط الذاكرة يخلص قبل ما النافذة تقفل، وإلا Qt بيعمل abort."""
+        thread = self._memory_thread
+        if thread is None:
+            return True
+        finished = thread.wait(timeout_ms)
+        QtCore.QCoreApplication.processEvents()
+        return bool(finished)
+
+    def _set_memory_buttons(self, enabled):
+        for name in ("glossary_import_btn", "glossary_export_btn",
+                     "tm_import_btn", "tm_export_btn", "tm_clear_btn"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setEnabled(bool(enabled))
+
     def _import_glossary(self):
         path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
             self, tr("glossary_import"), "", self._memory_filter())
         if not path:
             return
-        try:
-            result = self.engine.import_glossary(path, self.settings)
-        except Exception as error:
-            self.glossary_hint.setText(tr("memory_io_failed") % str(error)[:160])
-            return
+        self.glossary_hint.setText(tr("memory_working"))
+        self._memory_job(
+            lambda: self.engine.import_glossary(path, self.settings),
+            self._glossary_imported,
+            lambda message: self.glossary_hint.setText(
+                tr("memory_io_failed") % message))
+
+    def _glossary_imported(self, result):
         # الخانة بتعرض النص المدمج، والحفظ التلقائي بيتوقف عن الكتابة فوقه
         self._glossary_timer.stop()
         self.glossary_edit.blockSignals(True)
@@ -1097,38 +1159,38 @@ class SettingsPage(QtWidgets.QWidget):
             self, tr("glossary_export"), "glossary.csv", self._memory_filter())
         if not path:
             return
-        try:
-            count = int(self.engine.export_glossary(path, self.settings) or 0)
-        except Exception as error:
-            self.glossary_hint.setText(tr("memory_io_failed") % str(error)[:160])
-            return
-        self.glossary_hint.setText(tr("glossary_exported") % count)
+        self.glossary_hint.setText(tr("memory_working"))
+        self._memory_job(
+            lambda: int(self.engine.export_glossary(path, self.settings) or 0),
+            lambda count: self.glossary_hint.setText(tr("glossary_exported") % count),
+            lambda message: self.glossary_hint.setText(
+                tr("memory_io_failed") % message))
 
     def _import_memory(self):
         path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
             self, tr("tm_import"), "", self._memory_filter())
         if not path:
             return
-        try:
-            result = self.engine.import_tm(path)
-        except Exception as error:
-            self.tm_label.setText(tr("memory_io_failed") % str(error)[:160])
-            return
-        self.tm_label.setText(
-            tr("tm_imported") % (int(result.get("added", 0)),
-                                 int(result.get("total", 0))))
+        self.tm_label.setText(tr("memory_working"))
+        self._memory_job(
+            lambda: self.engine.import_tm(path),
+            lambda result: self.tm_label.setText(
+                tr("tm_imported") % (int(result.get("added", 0)),
+                                     int(result.get("total", 0)))),
+            lambda message: self.tm_label.setText(
+                tr("memory_io_failed") % message))
 
     def _export_memory(self):
         path, _chosen = QtWidgets.QFileDialog.getSaveFileName(
             self, tr("tm_export"), "translation-memory.tmx", self._memory_filter())
         if not path:
             return
-        try:
-            count = int(self.engine.export_tm(path) or 0)
-        except Exception as error:
-            self.tm_label.setText(tr("memory_io_failed") % str(error)[:160])
-            return
-        self.tm_label.setText(tr("tm_exported") % count)
+        self.tm_label.setText(tr("memory_working"))
+        self._memory_job(
+            lambda: int(self.engine.export_tm(path) or 0),
+            lambda count: self.tm_label.setText(tr("tm_exported") % count),
+            lambda message: self.tm_label.setText(
+                tr("memory_io_failed") % message))
 
     def _refresh_memory_label(self):
         try:
