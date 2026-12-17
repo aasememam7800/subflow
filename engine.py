@@ -385,15 +385,22 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if memory is not None and not auto:
         # المحرك الصريح بس هو اللي بنقرا منه الذاكرة: الخلط بين محركين في ملف واحد
         # بيطلّع ترجمة بأساليب مختلفة في نفس الملف.
-        pending = []
-        for index, row in enumerate(rows):
-            known = memory.get(row[2], engine)
-            if known:
-                hits[index] = known
-            else:
-                pending.append(index)
-        if hits:
-            _vc.log("Translation memory: %d of %d line(s) came from earlier runs" % (len(hits), len(rows)))
+        try:
+            pending = []
+            for index, row in enumerate(rows):
+                known = memory.get(row[2], engine)
+                if known:
+                    hits[index] = known
+                else:
+                    pending.append(index)
+            if hits:
+                _vc.log("Translation memory: %d of %d line(s) came from earlier runs" % (len(hits), len(rows)))
+        except Exception:
+            # الذاكرة كاش: أي عطل فيها بيتسجل والترجمة بتكمل من غيرها،
+            # بدل ما الملف كله يفشل على قراءة كاش.
+            log_exception("translation memory read failed, translating every line")
+            hits = {}
+            pending = list(range(len(rows)))
         rows_for_engine = [rows[index] for index in pending]
     else:
         pending = list(range(len(rows)))
