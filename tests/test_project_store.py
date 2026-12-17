@@ -312,12 +312,16 @@ def test_save_as_alias_and_fsync_failure_keep_destination():
     with open(dst, "wb") as fh:
         fh.write(b"destination-before")
     with ps.ProjectStore.create(src, sample_project()) as store:
-        os.symlink(src, alias)
         try:
-            store.save_as(alias, store.load(), overwrite=True)
-            raise AssertionError("alias للمصدر كان لازم يترفض")
-        except ps.ProjectStoreError:
-            pass
+            os.symlink(src, alias)
+        except (OSError, NotImplementedError):
+            alias = None  # Windows بلا صلاحية symlink: بقية الاختبار تعمل
+        if alias is not None:
+            try:
+                store.save_as(alias, store.load(), overwrite=True)
+                raise AssertionError("alias للمصدر كان لازم يترفض")
+            except ps.ProjectStoreError:
+                pass
         real_fsync = ps.os.fsync
 
         def failing_fsync(fd):
@@ -353,7 +357,10 @@ def test_save_failure_does_not_mutate_project_before_commit():
 
 def test_no_clobber_zero_file_race_and_uri_chars():
     folder = tempfile.mkdtemp()
-    zero = os.path.join(folder, "zero?#.subflow")
+    # "?" ممنوع في أسماء ملفات Windows؛ "#%" قانونيان هناك وما زالا
+    # يختبران ترميز URI. على POSIX نختبر "?#%" كاملة.
+    uri_chars = "#%" if os.name == "nt" else "?#%"
+    zero = os.path.join(folder, "zero%s.subflow" % uri_chars)
     open(zero, "wb").close()
     try:
         ps.ProjectStore.create(zero, sample_project())
@@ -361,8 +368,8 @@ def test_no_clobber_zero_file_race_and_uri_chars():
     except ps.ProjectStoreError:
         pass
     assert os.path.getsize(zero) == 0
-    # مسار ?# نفسه يعمل عند الإنشاء المشروع وverify URI
-    weird = os.path.join(folder, "weird?#%.subflow")
+    # مسار URI الخاص نفسه يعمل عند إنشاء المشروع وverify URI
+    weird = os.path.join(folder, "weird%s.subflow" % uri_chars)
     with ps.ProjectStore.create(weird, sample_project()) as store:
         assert store.load().name == "مشروع تجريبي"
     # سباق: هدف يظهر لحظة النشر لا يُستبدل
@@ -407,17 +414,28 @@ def test_committed_error_after_publish_and_dir_fsync_io():
         finally:
             ps.ProjectStore._verify_file = real_verify
     assert os.path.exists(dst)  # ملتزم فعلًا لا فشل عادي
-    # fsync مجلد: خطأ I/O حقيقي لا يُبتلع
-    real_fsync = ps.os.fsync
-    ps.os.fsync = lambda fd: (_ for _ in ()).throw(OSError(5, "io"))
-    try:
+    # fsync مجلد: على POSIX خطأ I/O حقيقي لا يُبتلع. على Windows فتح
+    # المجلد نفسه غير مدعوم (EACCES/EPERM) ويُتخطى عمدًا قبل fsync،
+    # فنثبّت هذا العقد بدل توقع خطأ لن يصل إليه الكود.
+    if os.name == "nt":
+        real_open = ps.os.open
+        ps.os.open = lambda *a, **kw: (_ for _ in ()).throw(
+            PermissionError(13, "directory open unsupported"))
         try:
-            ps.ProjectStore._fsync_dir(folder)
-            raise AssertionError("خطأ fsync مجلد كان لازم يظهر")
-        except ps.ProjectStoreError:
-            pass
-    finally:
-        ps.os.fsync = real_fsync
+            assert ps.ProjectStore._fsync_dir(folder) is None
+        finally:
+            ps.os.open = real_open
+    else:
+        real_fsync = ps.os.fsync
+        ps.os.fsync = lambda fd: (_ for _ in ()).throw(OSError(5, "io"))
+        try:
+            try:
+                ps.ProjectStore._fsync_dir(folder)
+                raise AssertionError("خطأ fsync مجلد كان لازم يظهر")
+            except ps.ProjectStoreError:
+                pass
+        finally:
+            ps.os.fsync = real_fsync
 
 
 def test_fsync_file_opens_writable_for_windows():
