@@ -50,6 +50,7 @@ _TABLE = {
     "state_counts": ("تم: %d · من غير ترجمة: %d · من غير حرق: %d · من غير ترجمة ولا حرق: %d · تم بس راجع آخر الملف: %d · فشل: %d · منهم اتحفظ ملف جزئي: %d",
                      "Done: %d · without translation: %d · without burn: %d · without translation or burn: %d · done but check the end: %d · failed: %d · of those, a partial subtitle was saved: %d"),
     "file_state": ("%s — %s", "%s — %s"),
+    "state_partial": ("منهم اتحفظ ملف جزئي: %d", "of those, a partial subtitle was saved: %d"),
     "all_failed": ("مفيش ملف اتفرّغ. السبب تحت مع كل ملف.",
                    "Nothing was transcribed. The reason is next to each file below."),
     "cancelled": ("اتلغى.", "Cancelled."),

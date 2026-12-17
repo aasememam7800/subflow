@@ -89,6 +89,22 @@ class QueueCountsTest(unittest.TestCase):
         self.assertEqual(window.batch.phases(), {
             filestate.DONE_WITHOUT_TRANSLATION: 1, filestate.DONE_CHECK_TAIL: 1})
 
+    def test_a_failed_file_with_a_saved_partial_is_not_counted_as_nothing(self):
+        """فشل بس اتحفظ ملف جزئي: السطر بيقول كده بدل ما يبقى فشل من غير أثر."""
+        window = self.make()
+        window.batch.add([make_video(None, "c.mp4")])
+        entry = window.batch.files[0]
+        entry.phase = filestate.FAILED
+        entry.state = "failed"
+        entry.srt = "/out/clip.partial.srt"
+        window.workspace.queue.refresh_summary()
+        self.assertIn(tr("state_partial").split("%")[0].strip(),
+                      window.workspace.queue.summary_states.text())
+        entry.srt = ""
+        window.workspace.queue.refresh_summary()
+        self.assertNotIn(tr("state_partial").split("%")[0].strip(),
+                         window.workspace.queue.summary_states.text())
+
     def test_a_run_records_the_engine_state_and_a_tail_goes_to_review(self):
         window = self.make()
         window.add_paths([make_video(None, "tail.mp4")])

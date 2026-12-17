@@ -579,6 +579,11 @@ class QueuePanel(QtWidgets.QWidget):
             number = counts.get(phase, 0)
             if number:
                 parts.append(bidi.count("%d" % number, tr(PHASE_TEXT.get(phase, "state_done"))))
+        # «منهم اتحفظ ملف جزئي»: الفشل اللي ساب ملف نصّه متفرّغ مش زي فشل من غير أثر
+        partial = sum(1 for entry in self.batch.files
+                      if entry.phase == "failed" and getattr(entry, "srt", ""))
+        if partial:
+            parts.append(bidi.count("%d" % partial, tr("state_partial")))
         return "  |  ".join(parts)
 
     def _engine_label(self):

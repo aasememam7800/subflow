@@ -136,7 +136,7 @@
   "plain": 0
  },
  "tests/test_qt_filestate.py": {
-  "methods": 5,
+  "methods": 6,
   "plain": 0
  },
  "tests/test_qt_glossary_io.py": {
