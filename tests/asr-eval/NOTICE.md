@@ -43,9 +43,10 @@ What that means in practice:
 - Using the set to measure our own build, and keeping it in the private repository, is
   within what the corpus is published for, and CC BY-SA 4.0 permits it as long as the
   attribution above and the licence travel with the files. That is what this file does.
-- Do not put this folder in the installer, in a public release, or in any public
-  repository without confirming the terms with the corpus authors first. ShareAlike
-  would also reach anything we publish built on it.
+- This folder stays private to this repository. It must not go into the installer, a
+  public release, or a public repository, and that is a decision already taken, not a
+  question to revisit per release. ShareAlike would reach anything we published built on
+  it, and the upstream terms are not clear enough to lean on for a product.
 - If a shipped or public reference set is needed, record one in-house in the format
   described in `README.md`. Twenty clips of 30 seconds, recorded and transcribed by us,
   removes the question entirely and covers noise and overlap that this set does not.

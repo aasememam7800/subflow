@@ -1,5 +1,10 @@
 # Measuring Arabic transcription accuracy
 
+**Do not ship this folder.** The audio is cleared for research and evaluation use, not
+for redistribution inside a product. It must never go into the SubFlow installer, a
+public repository, or any public release. The reason, and what to do instead, is in
+`NOTICE.md`. The scoring script and the procedure are ours and have no such limit.
+
 This folder holds a small reference set of real Egyptian Arabic speech with verbatim
 transcripts, and the procedure that turns one SubFlow transcription run into numbers.
 Use it before a release, and again after any change to the model, the decoding
@@ -107,6 +112,23 @@ How to use them:
   constantly, so a worse number on the code-switched clips is normal, but it should
   not be dramatically worse: that would mean the app loses the Arabic around the
   English words.
+
+## When the numbers are bad
+
+Read the group lines first, they say where the problem is.
+
+- WER up on the code-switched clips while the arabic group holds: the model still hears
+  the Arabic, and it is losing the English words around it. Open one of those SRTs before
+  changing anything.
+- WER up on both groups: the model, the model size or the decoding changed. Nothing
+  about dialect handling is implicated.
+- CER close to WER on both: words are being missed, not spelled differently. CER much
+  lower than WER means the transcription is mostly right and spelled its own way, which
+  is a normalization question, not a hearing one.
+- Start bias close to start MAE (say +250 ms bias, 260 ms MAE) is a systematic offset:
+  every cue is late by about the same amount, and the global timing offset setting
+  removes it. If the MAE is far larger than the bias, the error is random and an offset
+  will not help; look at what is rebuilding cue boundaries after transcription.
 
 ## How the app's cues are matched to the reference
 
