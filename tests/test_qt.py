@@ -169,6 +169,9 @@ class FakeEngine(object):
     def translate_languages(self):
         return [("Arabic", "ar"), ("English", "en")]
 
+    def last_merge_report(self):
+        return dict(getattr(self, "merge_report", {}) or {})
+
     def translate_engines(self, settings=None):
         out = [("Argos (offline)", "argos")]
         if (settings or {}).get("deepl_key"):
@@ -1498,6 +1501,18 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("Overlapping cues", entry.error)
         self.assertNotIn("7", entry.error)
         self.assertIn("7", entry.delivery_cues)
+    def test_the_merge_report_says_what_was_kept_after_a_translation(self):
+        engine, window = self.make(behavior={}, lang="en")
+        engine.merge_report = {"kept": 2, "refreshed": 5, "stale": 1, "aligned": True}
+        window._say_merge_report()
+        text = window.workspace.lines.strip_text.text()
+        self.assertIn("Kept 2", text)
+        self.assertIn("refreshed 5", text)
+        self.assertIn("out of date", text)
+        engine.merge_report = {}
+        window._say_merge_report()
+        self.assertIn("Kept 2", window.workspace.lines.strip_text.text())  # مفيش تقرير = مفيش رسالة جديدة
+
     def test_the_mode_decides_the_auto_settings_the_run_saves(self):
         """وضع التشغيل هو اللي بيقول للمحرك يكمل ترجمة ولا لأ."""
         from subflow_qt.state import MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE

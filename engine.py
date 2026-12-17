@@ -651,6 +651,14 @@ AUTO_NOTE_NO_VIDEO = "no_video"
 AUTO_NOTE_BURN = _filestate.NOTE_BURN
 
 
+_LAST_MERGE = {}
+
+
+def last_merge_report():
+    """آخر دمج: كام سطر اتساب وكام اتحدّث وكام أصله اتغيّر (أو {} لو مفيش)."""
+    return dict(_LAST_MERGE)
+
+
 def merge_kept_edits(machine, source, target_lang):
     """ترجمة المحرك الجديدة بتندمج مع السطور اللي المستخدم عدّلها بإيده.
 
@@ -669,6 +677,7 @@ def merge_kept_edits(machine, source, target_lang):
     الموديول اللي فيه القرار (editor_document) مابيستوردش أي حاجة من البرنامج
     (المكتبة القياسية بس)، فمفيش استيراد دائري بينه وبين المحرك.
     """
+    _LAST_MERGE.clear()
     try:
         target = _edoc.find_document(_vc.OUT_DIR, source, target_lang)
         if not target:
@@ -686,6 +695,8 @@ def merge_kept_edits(machine, source, target_lang):
                     % (os.path.basename(target), len(document), len(_subtitles.read_subs(machine)),
                        os.path.basename(machine)))
             return machine
+        _LAST_MERGE.update({"kept": int(report.kept), "refreshed": int(report.refreshed),
+                            "stale": int(report.stale), "aligned": bool(report.aligned)})
         merged = document.target_file
         if os.path.abspath(str(merged)) != os.path.abspath(str(machine)):
             try:

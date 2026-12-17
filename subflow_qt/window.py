@@ -411,7 +411,21 @@ class MainWindow(QtWidgets.QMainWindow):
                 return base + ext
         return ""
 
+    def _say_merge_report(self):
+        """بعد الترجمة: كام سطر معدّل اتساب، وكام اتحدّث، وكام أصله اتغيّر."""
+        try:
+            report = self.engine.last_merge_report()
+        except Exception:
+            return
+        if not report or not (report.get("kept") or report.get("stale") or report.get("refreshed")):
+            return
+        self.workspace.lines.status_message(
+            tr("translate_merge_report") % (int(report.get("kept") or 0),
+                                            int(report.get("refreshed") or 0),
+                                            int(report.get("stale") or 0)))
+
     def _translated(self, entry, value):
+        self._say_merge_report()
         target = value[0] if isinstance(value, (tuple, list)) else value
         entry.translated = str(target or "")
         entry.srt = entry.translated or entry.srt
