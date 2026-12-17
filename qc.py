@@ -441,6 +441,42 @@ def confidence_report(rows, signals):
     }
 
 
+def transcription_completeness(rows, duration):
+    """هل التفريغ غطّى الملف، أم توقف المولّد مبكرًا دون خطأ؟
+
+    مقارنة آخر cue بمدة الوسائط وحدها لا تكفي للحكم القاطع: ذيل صامت أو
+    موسيقى أو credits شرعي. لذلك ثلاث درجات محافظة:
+    - truncated: مدة >= 120ث، وذيل >= 60ث، وتغطية آخر cue < 50% من المدة.
+      لا تفسير شرعي معقول لنصف ملف طويل بلا أي كلام بعد منتصفه.
+    - suspect: ذيل أطول من max(45ث، 15% من المدة): يُحذَّر ولا يُفشَل.
+    - unknown: لا مدة معروفة أو لا سطور؛ لا حكم مخترع.
+    """
+    try:
+        total = float(duration or 0)
+    except (TypeError, ValueError):
+        total = 0.0
+    rows = list(rows or [])
+    if not rows or total <= 0:
+        return {"verdict": "unknown", "duration": round(total, 3),
+                "first_start": None, "last_end": None,
+                "tail_gap": None, "coverage": None}
+    first_start = min(float(row[0]) for row in rows)
+    last_end = max(float(row[1]) for row in rows)
+    tail_gap = max(0.0, total - last_end)
+    coverage = min(1.0, last_end / total) if total else 0.0
+    if total >= 120.0 and tail_gap >= 60.0 and coverage < 0.5:
+        verdict = "truncated"
+    elif tail_gap > max(45.0, 0.15 * total):
+        verdict = "suspect"
+    else:
+        verdict = "ok"
+    return {"verdict": verdict, "duration": round(total, 3),
+            "first_start": round(first_start, 3),
+            "last_end": round(last_end, 3),
+            "tail_gap": round(tail_gap, 3),
+            "coverage": round(coverage, 4)}
+
+
 def apply_confidence(project_segments, signals):
     """يملأ Segment.confidence في ProjectStore بـ avg_logprob الحقيقي بالترتيب."""
     applied = 0
