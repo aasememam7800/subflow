@@ -52,6 +52,47 @@ class CompletenessVerdictTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "truncated")
         self.assertLess(result["coverage"], 0.5)
 
+    def _wav(self, seconds, tone=False, folder=None):
+        """ملف ويف صغير: صامت أو نغمة، عشان نقيس الكلام في الفراغ."""
+        import subprocess, tempfile, os, shutil
+        ffmpeg = None
+        try:
+            import sys as _sys
+            _sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            import video_clean
+            ffmpeg = video_clean.tool_path("ffmpeg")
+        except Exception:
+            ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("needs ffmpeg")
+        folder = folder or tempfile.mkdtemp()
+        path = os.path.join(folder, "tone.wav" if tone else "silence.wav")
+        source = "sine=frequency=440:duration=%s" % seconds if tone else "anullsrc=r=16000:cl=mono"
+        command = [ffmpeg, "-y", "-loglevel", "error"]
+        if not tone:
+            command += ["-t", str(seconds)]
+        command += ["-f", "lavfi", "-i", source, "-ar", "16000", "-ac", "1", path]
+        subprocess.run(command, check=True)
+        return path
+
+    def test_speech_in_the_gap_means_truncated_even_with_full_coverage(self):
+        # سطر مهلوس في الآخر: التغطية 100%، والفراغ اللي في النص فيه كلام
+        audio = self._wav(12, tone=True)
+        rows = [[0.0, 1.0, "a"], [11.0, 12.0, "b"]]
+        result = qc.transcription_completeness(rows, 12.0, audio=audio)
+        self.assertEqual(result["verdict"], "truncated")
+        self.assertIn("speech_gap", result)
+
+    def test_a_silent_gap_stays_ok(self):
+        audio = self._wav(12, tone=False)
+        rows = [[0.0, 1.0, "a"], [11.0, 12.0, "b"]]
+        result = qc.transcription_completeness(rows, 12.0, audio=audio)
+        self.assertEqual(result["verdict"], "ok")
+        self.assertNotIn("speech_gap", result)
+
+    def test_without_audio_the_fraction_rule_still_applies(self):
+        rows = rows_ending_at(10.0)
+        self.assertEqual(qc.transcription_completeness(rows, 90.0)["verdict"], "truncated")
     def test_unknown_without_duration_or_rows(self):
         self.assertEqual(
             qc.transcription_completeness(rows_ending_at(10.0), 0)["verdict"],

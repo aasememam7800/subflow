@@ -15,8 +15,27 @@
 
 import csv
 import math
+import os
+import subprocess
 
 import subtitles
+
+
+def find_tool(name):
+    """مسار أداة (ffmpeg/ffprobe) زي ما في video_clean، من غير استيراد الواجهة."""
+    try:
+        import video_clean
+        return video_clean.tool_path(name)
+    except Exception:
+        return None
+
+
+def log_exception(note):
+    try:
+        import video_clean
+        video_clean.log_exception(note)
+    except Exception:
+        pass
 
 DEFAULTS = {
     "max_seconds": 7.0,
@@ -441,7 +460,67 @@ def confidence_report(rows, signals):
     }
 
 
-def transcription_completeness(rows, duration):
+def speech_seconds(path, start=0.0, end=None, noise="-30dB", min_silence=0.4, ffmpeg=None):
+    """ثواني الكلام في نطاق زمني: بنقيس اللي مش صامت بـffmpeg silencedetect.
+
+    ده كشف طاقة زي باقي الفحوص، مش VAD بموديل: الموسيقى والتصفيق بيتحسبوا
+    صوت. عشان كده العتبة 3 ثواني كلام في الفراغ، والغرض إننا نمسك «سايب
+    نص الملف من غير تفريغ» مش نرفض ذيل فيه موسيقى.
+    """
+    exe = ffmpeg or find_tool("ffmpeg")
+    if not exe or not path:
+        return None
+    try:
+        total = float(end) - float(start)
+    except (TypeError, ValueError):
+        return None
+    if total <= 0:
+        return 0.0
+    command = [exe, "-hide_banner", "-nostats", "-ss", "%.3f" % float(start),
+               "-t", "%.3f" % total, "-i", str(path),
+               "-af", "silencedetect=noise=%s:d=%s" % (noise, min_silence),
+               "-f", "null", "-"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    except Exception:
+        log_exception("measuring the speech in a gap failed")
+        return None
+    silent = 0.0
+    open_at = None
+    for line in (result.stderr or "").splitlines():
+        if "silence_start:" in line:
+            try:
+                open_at = float(line.split("silence_start:")[1].strip().split()[0])
+            except (IndexError, ValueError):
+                open_at = None
+        elif "silence_end:" in line:
+            try:
+                closed = float(line.split("silence_end:")[1].strip().split()[0])
+            except (IndexError, ValueError):
+                continue
+            if open_at is not None:
+                silent += max(0.0, closed - open_at)
+                open_at = None
+    if open_at is not None:
+        silent += max(0.0, total - open_at)
+    return max(0.0, total - silent)
+
+
+def _gaps(rows, total):
+    """الفراغات: بين كل سطر واللي بعده، وبعد آخر سطر لحد آخر الملف."""
+    spans = []
+    ordered = sorted([[float(r[0]), float(r[1])] for r in rows])
+    for index in range(len(ordered) - 1):
+        gap = ordered[index + 1][0] - ordered[index][1]
+        if gap > 0:
+            spans.append((ordered[index][1], ordered[index + 1][0]))
+    tail = total - ordered[-1][1]
+    if tail > 0:
+        spans.append((ordered[-1][1], total))
+    return spans
+
+
+def transcription_completeness(rows, duration, audio="", min_speech=3.0):
     """هل التفريغ غطّى الملف، أم توقف المولّد مبكرًا دون خطأ؟
 
     مقارنة آخر cue بمدة الوسائط وحدها لا تكفي للحكم القاطع: ذيل صامت أو
@@ -474,11 +553,29 @@ def transcription_completeness(rows, duration):
         verdict = "suspect"
     else:
         verdict = "ok"
-    return {"verdict": verdict, "duration": round(total, 3),
-            "first_start": round(first_start, 3),
-            "last_end": round(last_end, 3),
-            "tail_gap": round(tail_gap, 3),
-            "coverage": round(coverage, 4)}
+    # أكبر فراغ فيه كلام مسموع: الحكم بيتغيّر مهما كانت النسبة، وبيمسك كمان
+    # الحالة اللي سطر مهلوس في الآخر بيخلي التغطية تبان كاملة
+    loudest = None
+    if audio:
+        for start, end in _gaps(rows, total):
+            if end - start < min_speech:
+                continue
+            spoken = speech_seconds(audio, start, end)
+            if spoken is None:
+                break
+            if spoken >= min_speech and (loudest is None or spoken > loudest[2]):
+                loudest = (start, end, spoken)
+        if loudest is not None:
+            verdict = "truncated"
+    result = {"verdict": verdict, "duration": round(total, 3),
+              "first_start": round(first_start, 3),
+              "last_end": round(last_end, 3),
+              "tail_gap": round(tail_gap, 3),
+              "coverage": round(coverage, 4)}
+    if loudest is not None:
+        result["speech_gap"] = {"start": round(loudest[0], 3), "end": round(loudest[1], 3),
+                                "seconds": round(loudest[2], 3)}
+    return result
 
 
 def apply_confidence(project_segments, signals):
