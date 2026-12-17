@@ -5,6 +5,7 @@ from PySide6 import QtCore, QtWidgets
 
 import filestate
 import i18n
+from . import motion
 from .strings import tr
 from .widgets import DropZone, button, card, label
 from .worker import (MemoryIOWorker, TranscribeWorker, _text, release_thread,
@@ -292,7 +293,7 @@ class TranscribePage(QtWidgets.QWidget):
         self._update_count()
         self._update_precheck()
         if not self.busy and not self.result_card.isVisible():
-            self.status.setText(tr("idle"))
+            self.set_status(tr("idle"))
 
     def _fill_combos_keep(self):
         q, l, d = self.settings_codes
@@ -313,6 +314,24 @@ class TranscribePage(QtWidgets.QWidget):
         self.auto_burn_cb.setEnabled(on)
 
     # ---------- القايمة ----------
+    def set_status(self, text, tone=""):
+        """نص الحالة مع لونه، وبيظهر مش بيقفز.
+
+        اللون هو اللي بيقول نجح ولا فشل من غير ما المستخدم يقرا السطر كله:
+        أخضر لما حاجة تمت، أحمر لما حاجة اترفضت أو فشلت، ولون عادي غير كده.
+        """
+        self.status.setText(text)
+        self._set_tone(self.status, tone)
+        motion.fade_in(self.status, motion.FAST)
+
+    @staticmethod
+    def _set_tone(widget, tone):
+        if widget.property("tone") == tone:
+            return
+        widget.setProperty("tone", tone)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
     def _update_count(self):
         self.queue_count.setText(tr("queue_count") % len(self.queue) if self.queue
                                  else tr("queue_empty"))
@@ -342,9 +361,14 @@ class TranscribePage(QtWidgets.QWidget):
         self._sync_buttons()
         if added:
             self.result_card.hide()
-            self.status.setText(tr("added") % added)
+            self.set_status(tr("added") % added, "ok")
+            # العدد اللي اتغيّر هو اللي بيلمع، مش القايمة كلها: المستخدم عينه
+            # على المكان اللي ضاف فيه
+            motion.fade_in(self.queue_count, motion.BASE)
         else:
-            self.status.setText(tr("no_valid"))
+            self.set_status(tr("no_valid"), "warn")
+            # الملف اترفض: المربع اللي اتحطّت عليه الملفات هو مكان الرفض
+            motion.settle(self.drop, 10)
         return added
 
     def choose_files(self):
@@ -584,7 +608,7 @@ class TranscribePage(QtWidgets.QWidget):
             self.bar.setRange(0, 0)
         else:
             self.bar.setRange(0, 100)
-            self.bar.setValue(max(0, min(100, percent)))
+            motion.progress(self.bar, max(0, min(100, percent)))
         parts = []
         if note:
             parts.append(note)
@@ -686,7 +710,7 @@ class TranscribePage(QtWidgets.QWidget):
             # بيقول إن فيه ناتج على الجهاز مش إن مفيش حاجة خالص
             self._partial_failed.append(video)
         self._set_state(video, filestate.FAILED, [{"message": message}])
-        self.status.setText(tr("failed_file") % (os.path.basename(video), message))
+        self.set_status(tr("failed_file") % (os.path.basename(video), message), "warn")
 
     def _state_lines(self):
         """سطر لكل ملف مش «تم»: اسمه وحالته وسبب الفشل الحقيقي."""
@@ -709,7 +733,12 @@ class TranscribePage(QtWidgets.QWidget):
         QLabel بيلف النص، بس الـlayout بياخد sizeHint مش heightForWidth، فآخر
         سطر طويل (زي سطر الحالات) كان بيتقص. بنحسبه بعد كل تغيير للنص.
         """
-        width = self.result_text.width()
+        try:
+            width = self.result_text.width()
+        except RuntimeError:
+            # المؤقّت اللي بينادي هنا بيتنفّذ بعد ما الصفحة تقفل، فالودجت خلاص
+            # اتمسح. النداء المتأخر ده كان بيرمي استثناء في اللوج على كل قفل.
+            return
         if width <= 0:
             return
         needed = self.result_text.heightForWidth(width)
@@ -719,23 +748,28 @@ class TranscribePage(QtWidgets.QWidget):
     def _counts_line(self):
         counts = filestate.summarize(self._states.get(video, filestate.DONE)
                                      for video in self.queue)
-        line = tr("state_counts") % (counts[filestate.DONE],
+        return tr("state_counts") % (counts[filestate.DONE],
                                      counts[filestate.DONE_WITHOUT_TRANSLATION],
                                      counts[filestate.DONE_WITHOUT_BURN],
                                      counts[filestate.DONE_WITHOUT_TRANSLATION_AND_BURN],
                                      counts[filestate.DONE_CHECK_TAIL],
                                      counts[filestate.FAILED],
                                      len(self._partial_failed))
-        # العدد لوحده ما بيقولش مين فشل ولا ليه: بنسمّي أول فشل وسببه على
-        # نفس السطر، والتفاصيل الكاملة لسه تحت، سطر لكل ملف.
+
+    def _first_failure(self):
+        """مين فشل وليه، لسطر الحالة اللي المستخدم شايفه جنب الزرار.
+
+        سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق الشاشة.
+        الكارت نفسه بيعرض كل ملف بسطر، فالسطر ده بيسمّي أول فشل بس، ومش
+        بيكرر التفاصيل اللي تحته.
+        """
         for video in self.queue:
             if self._states.get(video) == filestate.FAILED:
                 name = os.path.basename(video)
                 reason = (self._reasons.get(video) or "").strip()
-                line += " · " + (tr("counts_first_failure") % (name, reason)
-                                 if reason else tr("counts_first_failure_bare") % name)
-                break
-        return line
+                return (" · " + (tr("counts_first_failure") % (name, reason) if reason
+                                 else tr("counts_first_failure_bare") % name))
+        return ""
 
     def _partial_count(self):
         return sum(1 for video in self.queue
@@ -783,15 +817,18 @@ class TranscribePage(QtWidgets.QWidget):
         # الارتفاع بيتحسب بعد ما الكارت يظهر، لأن عرضه قبل كده مش عرضه الحقيقي
         self._fit_result_text()
         QtCore.QTimer.singleShot(0, self._fit_result_text)
+        # كارت النتيجة بيظهر بالحركة: ده اللي المستخدم مستني يشوفه
+        motion.fade_in(self.result_card, motion.BASE)
         if cancelled:
-            self.status.setText(text)
+            self.set_status(text)
         elif partial or failures:
-            self.status.setText(tr("done_incomplete"))
+            self.set_status(tr("done_incomplete") + self._first_failure(), "warn")
         elif review:
             # اتكتب، بس التفريغ مش مضمون: العنوان نفسه بيطلب المراجعة
-            self.status.setText(tr("state_check_tail"))
+            self.set_status(tr("state_check_tail"), "warn")
         else:
-            self.status.setText(tr("done_title") if successes else text)
+            self.set_status(tr("done_title") if successes else text,
+                            "ok" if successes else "warn")
         if not cancelled:
             self.engine.save_last_run(self._burned)
         self._refresh_last_run()

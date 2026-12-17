@@ -30,8 +30,9 @@ _TABLE = {
                          "%d transcribed, %d failed. Details are next to each file below."),
     "done_partial": ("اتفرّغ %d ملف، بس مش كلهم كاملين.",
                      "%d file(s) transcribed, but not all of them are complete."),
-    "done_incomplete": ("خلصنا، بس فيه ملفات ناقصة. التفاصيل تحت.",
-                        "Finished, but some files are incomplete. Details below."),
+    # مفيش اتجاه في السطر ده: كارت التفاصيل فوق سطر الحالة، مش تحته، وكان
+    # بيقول «تحت» فالمستخدم يدوّر في المكان الغلط
+    "done_incomplete": ("خلصنا، بس فيه ملفات ناقصة.", "Finished, but some files are incomplete."),
     "state_done": ("تم", "Done"),
     "state_without_translation": ("تم من غير ترجمة", "Done without translation"),
     "state_without_burn": ("تم من غير حرق", "Done without burn"),
