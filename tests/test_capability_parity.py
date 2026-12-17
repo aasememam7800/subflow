@@ -271,6 +271,55 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertEqual(report["allowlist"]["stale"], ["ui-control:save_btn"])
 
+    # ---- replaced: a decision, but only while the replacement is real and reached
+    def test_a_replaced_entry_holds_while_its_replacement_is_reached(self):
+        self.write_allowlist(
+            "capability: ui-control:sync_btn\n"
+            "replaced-by: ui-control:save_btn\n"
+            "decision: replaced\n"
+            "decided-by: the person who owns the app\n"
+            "reason: saving replaced syncing, and the save control is on screen\n"
+            "\n"
+            "capability: engine:save_things\n"
+            "capability: engine:sync_with_video\n"
+            "decision: restore\n"
+            "decided-by: the person who owns the app\n"
+            "expires: 2099-01-01\n"
+            "reason: both engine calls come back with the buttons above\n")
+        out, report = self.report()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(report["allowlist"]["replaced"],
+                         [{"capability": "ui-control:sync_btn",
+                           "replaced_by": ["ui-control:save_btn"]}])
+        self.assertEqual(report["allowlist"]["lapsed"], [])
+        self.assertEqual(report["open_losses"], [])
+
+    def test_a_replaced_entry_whose_replacement_is_not_reached_leaves_the_loss_open(self):
+        self.write_allowlist(
+            "capability: ui-control:sync_btn\n"
+            "replaced-by: ui-control:nowhere_btn\n"
+            "decision: replaced\n"
+            "decided-by: the person who owns the app\n"
+            "reason: this names a control the branch does not build at all\n")
+        out, report = self.report()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("ui-control:sync_btn", report["open_losses"])
+        self.assertEqual(report["allowlist"]["lapsed"],
+                         [{"capability": "ui-control:sync_btn",
+                           "missing": ["ui-control:nowhere_btn"],
+                           "where": report["allowlist"]["lapsed"][0]["where"]}])
+
+    def test_a_replaced_entry_without_a_named_replacement_fails_the_build(self):
+        self.write_allowlist(
+            "capability: ui-control:sync_btn\n"
+            "decision: replaced\n"
+            "decided-by: the person who owns the app\n"
+            "reason: the button is gone and something else does the job somewhere\n")
+        out, report = self.report()
+        self.assertEqual(out.returncode, 1)
+        self.assertTrue(any("replaced-by" in problem
+                            for problem in report["allowlist"]["problems"]))
+
     # ---- a check that cannot compare says so instead of passing
     def test_an_unknown_ref_is_an_error_not_a_pass(self):
         out = run_tool(self.repo, "--main-ref", "no-such-branch", "--target-ref", "feature")
