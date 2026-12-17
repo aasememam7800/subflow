@@ -155,6 +155,31 @@ class Phase2(unittest.TestCase):
         self.assertTrue(page.go_burn_btn.isHidden())
         self.assertTrue(page.start_btn.isEnabled())
 
+    def test_a_refused_save_is_visible_on_the_settings_page(self):
+        window, engine = self.make()
+        page = window.prefs
+        refused = []
+        engine.save_settings = lambda settings: (refused.append(dict(settings)), False)[1]
+        page._persist_settings()
+        self.assertTrue(refused, "the page did not try to save")
+        self.assertFalse(page.save_status.isHidden(), "the refusal was swallowed")
+        # الرسالة بلغة الواجهة: في العربية بنتحقق إنها موجودة، مش نصها
+        self.assertTrue(page.save_status.text().strip())
+        # والحفظ الناجح بيخفي الرسالة تاني
+        engine.save_settings = lambda settings: True
+        page._persist_settings()
+        self.assertTrue(page.save_status.isHidden())
+
+    def test_a_refused_save_on_a_language_change_is_shown(self):
+        window, engine = self.make()
+        engine.save_settings = lambda settings: False
+        shown = []
+        from unittest import mock
+        with mock.patch.object(QtWidgets.QMessageBox, "warning",
+                               side_effect=lambda *args: shown.append(args)):
+            window.set_language("en")
+        self.assertTrue(shown, "the language change was refused in silence")
+
     def test_api_key_in_settings_adds_engine(self):
         window, engine = self.make()
         names = lambda: [window.translate.engine_box.itemData(i) for i in range(window.translate.engine_box.count())]

@@ -58,7 +58,44 @@ PACKAGES = {
 SIZES_MB = {"ar_en": 78, "en_ar": 84, "en_ko": 115, "ko_en": 115,
             "en_ja": 115, "ja_en": 115}
 
-LANG_NAMES = {"ar": "Arabic", "en": "English", "ko": "Korean", "ja": "Japanese"}
+# اسم اللغة الكامل لكل لغة بيقدمها التطبيق (FAMILY_OF_LANG في subtitles.py).
+# المحركات اللي بتتخاطب باسم لغة (Hy-MT3) لازم تاخد الاسم ده مش الكود: كارت
+# الموديل بيقول صريح «both source_lang and target_lang should use the full
+# language names». الجدول ده هو المصدر الوحيد، وtest_hymt3_language بيتأكد
+# إنه مغطي كل لغة معروضة.
+LANG_NAMES = {
+    "ar": "Arabic",
+    "en": "English",
+    "fr": "French",
+    "de": "German",
+    "tr": "Turkish",
+    "ko": "Korean",
+    "ja": "Japanese",
+}
+
+
+class UnknownLanguage(ValueError):
+    """كود لغة مالوش اسم كامل في الجدول.
+
+    مفيش رجوع صامت للكود: المحرك اللي بياخد الاسم كان بيرد بلغة غلط لما
+    وصله الكود الخام، فالفشل هنا لازم يبان وقت الترجمة مش يعدي بهدوء.
+    """
+
+    def __init__(self, code):
+        ValueError.__init__(self, "no full language name for %r" % (code,))
+        self.code = code
+
+
+def language_name(code):
+    """اسم اللغة الكامل للمحركات اللي بتتخاطب بالاسم.
+
+    الكود المش معروف بيرمي UnknownLanguage. النداء اللي عايز يعدّي بكود
+    خام لازم يقول كده بنفسه، مش يستخبى في افتراضي هنا.
+    """
+    value = str(code or "").strip().lower()
+    if value not in LANG_NAMES:
+        raise UnknownLanguage(code)
+    return LANG_NAMES[value]
 
 _TRANSLATORS = {}
 

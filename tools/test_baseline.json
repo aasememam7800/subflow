@@ -12,7 +12,7 @@
   "plain": 0
  },
  "tests/test_burn_isolation.py": {
-  "methods": 5,
+  "methods": 6,
   "plain": 0
  },
  "tests/test_clean_rows.py": {
@@ -47,6 +47,10 @@
   "methods": 23,
   "plain": 0
  },
+ "tests/test_encoding_memory.py": {
+  "methods": 2,
+  "plain": 0
+ },
  "tests/test_engine_resilience.py": {
   "methods": 8,
   "plain": 0
@@ -71,6 +75,10 @@
   "methods": 3,
   "plain": 0
  },
+ "tests/test_hymt3_language.py": {
+  "methods": 10,
+  "plain": 0
+ },
  "tests/test_install.py": {
   "methods": 5,
   "plain": 0
@@ -92,7 +100,7 @@
   "plain": 0
  },
  "tests/test_memory_io.py": {
-  "methods": 36,
+  "methods": 62,
   "plain": 0
  },
  "tests/test_project_controller.py": {
@@ -106,6 +114,10 @@
  "tests/test_project_store.py": {
   "methods": 0,
   "plain": 17
+ },
+ "tests/test_project_translation_memory.py": {
+  "methods": 9,
+  "plain": 0
  },
  "tests/test_project_writer.py": {
   "methods": 0,
@@ -124,7 +136,7 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 11,
+  "methods": 13,
   "plain": 0
  },
  "tests/test_qt_auto.py": {
@@ -151,12 +163,16 @@
   "methods": 12,
   "plain": 0
  },
+ "tests/test_qt_encoding_dialog.py": {
+  "methods": 2,
+  "plain": 0
+ },
  "tests/test_qt_export.py": {
   "methods": 7,
   "plain": 0
  },
  "tests/test_qt_glossary_io.py": {
-  "methods": 10,
+  "methods": 13,
   "plain": 0
  },
  "tests/test_qt_lastrun.py": {
@@ -168,7 +184,7 @@
   "plain": 0
  },
  "tests/test_qt_phase2.py": {
-  "methods": 20,
+  "methods": 22,
   "plain": 0
  },
  "tests/test_qt_precheck.py": {
@@ -197,6 +213,10 @@
  },
  "tests/test_run_tests_guards.py": {
   "methods": 4,
+  "plain": 0
+ },
+ "tests/test_settings_guard.py": {
+  "methods": 6,
   "plain": 0
  },
  "tests/test_silence.py": {
