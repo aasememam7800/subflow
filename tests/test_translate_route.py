@@ -43,5 +43,14 @@ class RouteTests(unittest.TestCase):
             self.assertTrue(translate.pivot_needed("ar", "de"))
 
 
+
+    def test_engine_ready_is_false_when_there_is_no_route(self):
+        # all() على طريق فاضي بترجع True: ده اللي كان بيقول «Argos جاهز» لزوج
+        # مالوش حزمة أصلًا، وهو نفس شكل الغلطة في الصفحة
+        if translate.route("fr", "ar"):
+            self.skipTest("this build ships a route for fr->ar")
+        self.assertFalse(translate.engine_ready("argos", "/tmp/models", "fr", "ar"))
+
+
 if __name__ == "__main__":
     unittest.main()

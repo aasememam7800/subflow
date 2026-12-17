@@ -489,7 +489,10 @@ def engine_ready(engine, models_dir, src, dst):
     """هل المحرك ده يقدر يشتغل دلوقتي من غير ما نبدأ ترجمة فعلية؟"""
     if engine == "argos":
         try:
-            return all(is_installed(models_dir, pair) for pair in route(src, dst))
+            # all() على طريق فاضي بترجع True، فكانت بتقول «جاهز» لزوج مالوش
+            # حزمة أصلًا - نفس غلطة القايمة الفاضية اللي كانت في الصفحة
+            pairs = route(src, dst)
+            return bool(pairs) and all(is_installed(models_dir, pair) for pair in pairs)
         except Exception:
             return False
     if engine in ("hy-mt3", "hymt3"):
