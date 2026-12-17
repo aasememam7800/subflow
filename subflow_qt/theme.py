@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """الألوان والخطوط والـQSS. نفس هوية SubFlow (الأخضر الداكن) بس بشكل أحدث."""
 import os
+import sys
 import tempfile
 from string import Template
 
@@ -22,7 +23,41 @@ DARK = dict(bg="#151617", card="#1e2022", border="#2d3033", text="#eceae8", mute
             amber="#d9a13b", green="#35a085", chip_text="#8b9299")
 
 # ويندوز: Segoe UI فيه عربي. الباقي احتياطي لو الخط مش موجود.
-FONT_FAMILIES = ["Segoe UI", "Noto Sans Arabic UI", "Noto Naskh Arabic UI", "Tahoma", "Arial"]
+# الخط بيتبعت مع البرنامج (fonts/) ومش معتمد على اللي على جهاز المستخدم: خط
+# رفيع أو ناقص على ويندوز بيخلي العربي مش مقروء، والخط اللي بييجي متأخر أسوأ من
+# اللي موجود. Noto Sans Arabic بيغطي العربي واللاتيني والأرقام، فالسطر المخلوط
+# مايقلبش خط في نصه.
+FONT_FAMILIES = ["Noto Sans Arabic", "Segoe UI", "Noto Naskh Arabic UI", "Tahoma", "Arial"]
+FONT_FILES = ("NotoSansArabic-Regular.ttf", "NotoSansArabic-Medium.ttf", "NotoSansArabic-Bold.ttf")
+_LOADED_FONTS = []
+
+
+def font_folder():
+    """مجلد الخطوط: جوّه الحزمة لو البرنامج متجمّع، وجنب الكود في التشغيل العادي."""
+    base = getattr(sys, "_MEIPASS", "")
+    if base:
+        return os.path.join(base, "fonts")
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")
+
+
+def load_fonts():
+    """بيسجّل خط الواجهة مرة واحدة. بيرجّع أسماء العائلات اللي اتسجلت."""
+    if _LOADED_FONTS:
+        return list(_LOADED_FONTS)
+    folder = font_folder()
+    for name in FONT_FILES:
+        path = os.path.join(folder, name)
+        if not os.path.exists(path):
+            continue
+        try:
+            index = QtGui.QFontDatabase.addApplicationFont(path)
+            families = QtGui.QFontDatabase.applicationFontFamilies(index) if index >= 0 else []
+            for family in families:
+                if family not in _LOADED_FONTS:
+                    _LOADED_FONTS.append(family)
+        except Exception:
+            continue
+    return list(_LOADED_FONTS)
 
 _QSS = Template("""
 * { color: $text; }
@@ -292,6 +327,7 @@ def font_point_size(font_scale=100):
 def apply(app, dark, font_scale=100):
     _DARK[0] = bool(dark)
     app.setStyle("Fusion")
+    load_fonts()
     font = QtGui.QFont()
     font.setFamilies(FONT_FAMILIES)
     font.setPointSize(font_point_size(font_scale))
