@@ -284,9 +284,10 @@ def check_line(source, target, src="", dst="", glossary=None,
         if spaceless:
             letters = sum(char.isalpha() for char in dst_text)
             if char_ratio < SPACELESS_CHAR_LIMIT and letters <= CATASTROPHIC_TARGET_LETTERS:
-                code = "deletion_review" if src_word_count > 30 else "too_short"
-                severity = "warning" if code == "deletion_review" else "error"
-                issues.append(_issue(code, severity, detail + " catastrophic omission"))
+                # A compact, meaningful cue can still be shorter than the
+                # empirical ratio. Only a batch-level collapse hard-blocks it.
+                code = "deletion_review" if src_word_count > 30 else "compact_omission_review"
+                issues.append(_issue(code, "warning", detail))
         else:
             if (src_code, dst_code) == ("en", "ar"):
                 char_limit = 0.45
@@ -357,7 +358,7 @@ def check_rows(source_rows, target_rows, src="", dst="", glossary=None):
     الترجمة عند فشل قاطع). النصوص نفسها مش بتتعدل أبدًا هنا.
     """
     lines = []
-    errors = warnings = quarantined = 0
+    compact_groups = {}
     for index, (source_row, target_row) in enumerate(
             zip(source_rows or [], target_rows or [])):
         duration = None
@@ -369,10 +370,15 @@ def check_rows(source_rows, target_rows, src="", dst="", glossary=None):
                             glossary=glossary, duration=duration)
         blocking = any(item["severity"] == "error" for item in issues)
         viewer_blocked = any(item["code"] in VIEWER_BLOCKING_CODES for item in issues)
-        errors += sum(1 for item in issues if item["severity"] == "error")
-        warnings += sum(1 for item in issues if item["severity"] == "warning")
-        quarantined += 1 if blocking else 0
         codes = {item["code"] for item in issues}
+        if "compact_omission_review" in codes:
+            source_words = _comparison_words(source_row[2])
+            target_key = "".join(_comparison_words(target_row[2]))
+            # Do not turn ordinary repeated acknowledgments into lost clauses.
+            obvious_reply = (str(src).split("-")[0].lower() == "en" and source_words and
+                             source_words[0] in {"yes", "yeah", "no", "nah", "okay", "ok", "sure"})
+            if target_key and len(source_words) >= 6 and not obvious_reply:
+                compact_groups.setdefault(target_key, []).append((index, set(source_words)))
         target_counts = _script_counts(_PLACEHOLDER.sub("", _plain(target_row[2])))
         lines.append({"index": index, "issues": issues,
                       "needs_review": bool(issues),
@@ -384,6 +390,22 @@ def check_rows(source_rows, target_rows, src="", dst="", glossary=None):
                       "target_has_letters": bool(sum(target_counts.values())),
                       "copy_blocked": "untranslated_copy" in codes,
                       "deletion_blocked": "too_short" in codes})
+    # A tiny reply becoming the dominant output across substantially different
+    # full clauses is a collapse signal. Distinct short answers can be valid.
+    for group in compact_groups.values():
+        if len(group) < 2 or len(group) * 2 <= len(lines):
+            continue
+        original = group[0][1]
+        if not any(len(original & words) * 2 < len(original | words)
+                   for _index, words in group[1:]):
+            continue
+        for index, _words in group:
+            line = lines[index]
+            line["issues"].append(_issue("too_short", "error", "same tiny answer replaced distinct source cues"))
+            line["quarantine"] = line["viewer_blocked"] = line["deletion_blocked"] = True
+    errors = sum(issue["severity"] == "error" for line in lines for issue in line["issues"])
+    warnings = sum(issue["severity"] == "warning" for line in lines for issue in line["issues"])
+    quarantined = sum(line["quarantine"] for line in lines)
     return {"lines": lines,
             "summary": {"total": len(lines), "errors": errors,
                         "warnings": warnings, "quarantined": quarantined,

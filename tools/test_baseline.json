@@ -204,7 +204,7 @@
   "plain": 0
  },
  "tests/test_script_aware_length.py": {
-  "methods": 14,
+  "methods": 18,
   "plain": 0
  },
  "tests/test_silence.py": {

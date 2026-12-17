@@ -527,6 +527,14 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if hits:
         result = _tm.merge_rows(rows, pending, engine_result, hits)
 
+    if not auto:
+        # Explicit selection chooses an engine, not permission to publish its
+        # invalid full output. Validate the complete result, including cache
+        # hits, before writing any new memory rows or the subtitle file.
+        valid, reason = _translate.validate_output(rows, [row[2] for row in result], src, dst)
+        if not valid:
+            raise _translate.EngineError(reason)
+
     if memory is not None and engine_result:
         try:
             stored = 0
