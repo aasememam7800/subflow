@@ -480,13 +480,11 @@ class LineDetail(QtWidgets.QWidget):
         head = QtWidgets.QHBoxLayout()
         head.setSpacing(6)
         self.title = label("", "DetailTitle")
-        self.meta = label("", "DetailMeta")
         self.flag_btn = QtWidgets.QPushButton()
         self.flag_btn.setObjectName("Mini")
         self.flag_btn.setCheckable(True)
         self.flag_btn.clicked.connect(lambda: self.flagToggled.emit(self.index))
         head.addWidget(self.title)
-        head.addWidget(self.meta)
         head.addStretch(1)
         head.addWidget(self.flag_btn)
         root.addLayout(head)
@@ -527,7 +525,6 @@ class LineDetail(QtWidgets.QWidget):
         self.preview_title.setText(tr("style_preview_title"))
         if self.line is None:
             self.title.setText(tr("no_line_selected"))
-            self.meta.setText("")
             self.speed.setText("")
             self.style_line.setText("")
         else:
@@ -540,7 +537,6 @@ class LineDetail(QtWidgets.QWidget):
             self.style = dict(style)
         if line is None:
             self.title.setText(tr("no_line_selected"))
-            self.meta.setText("")
             self.from_edit.setText("")
             self.to_edit.setText("")
             self.speed.setText("")
@@ -548,14 +544,9 @@ class LineDetail(QtWidgets.QWidget):
             self.style_line.setText("")
             self.preview.set_text("")
             return
+        # مفيش رقم ثقة هنا: القيمة مش معايَرة، واللون في القايمة والسطر
+        # المتعلّم هما اللي بيقولوا إن السطر محتاج مراجعة.
         self.title.setText(tr("line_word") % (index + 1))
-        level = line.level
-        if level and line.confidence is not None:
-            word = {"good": tr("conf_good"), "medium": tr("conf_medium"), "bad": tr("conf_bad")}[level]
-            self.meta.setText("%s %s — %s" % (tr("confidence_word"), bidi.isolate("%.2f" % line.confidence),
-                                              word))
-        else:
-            self.meta.setText(tr("confidence_unknown"))
         self.from_edit.setText(bidi.srt_stamp(line.start))
         self.to_edit.setText(bidi.srt_stamp(line.end))
         self.flag_btn.setChecked(bool(line.flagged))

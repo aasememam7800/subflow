@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""قايمة السطور في النص: تايم كود SRT، النص، وشيب الثقة.
+"""قايمة السطور في النص: تايم كود SRT، النص، ونقطة ثقة بلون من غير رقم.
 
 التعديل بيحصل في مكانه جوه الصف: المؤشر جوه النص، Enter بيحفظ، Ctrl+Z بيرجّع،
 والحفظ بيمشي لوحده — مفيش زرار حفظ في التصميم الجديد.
@@ -16,6 +16,7 @@ from .widgets import button, label
 ROW_HEIGHT = 46
 SELECTED_HEIGHT = 82
 CHIP_WIDTH = 44
+CONFIDENCE_DOT = 14
 TIME_WIDTH = 112
 INDEX_WIDTH = 34
 
@@ -92,7 +93,7 @@ class LinesModel(QtCore.QAbstractListModel):
 
 
 class LineDelegate(QtWidgets.QStyledItemDelegate):
-    """رسم الصف: تايم كود معزول LTR بأرقام جدولية، نص، وشيب ثقة."""
+    """رسم الصف: تايم كود معزول LTR بأرقام جدولية، نص، ونقطة ثقة."""
 
     def __init__(self, panel):
         super().__init__(panel)
@@ -123,7 +124,7 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
             painter.drawRoundedRect(QtCore.QRectF(rect), 9, 9)
 
         # ترتيب الصف زي التصميم (من بداية السطر في العربي): رقم السطر، النص،
-        # التايم كود، وشيب الثقة في آخر السطر.
+        # التايم كود، ونقطة الثقة في آخر السطر.
         inner = rect.adjusted(6, 0, -6, 0)
         chip_rect = QtCore.QRect(inner.left() if rtl else inner.right() - CHIP_WIDTH,
                                  inner.top() + 11, CHIP_WIDTH, 22)
@@ -151,17 +152,18 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         painter.drawText(QtCore.QRect(time_rect.left(), time_rect.top() + 19, time_rect.width(), 19),
                          align, bidi.srt_stamp(line.end))
 
-        # شيب الثقة
+        # الثقة: نقطة بلون بس، من غير رقم.
+        # القيمة اللي جاية من المحرك مش معايَرة، فأي رقم بيتقري كأنه حكم دقيق
+        # وهو مش كده؛ اللون بيفضل يقول «السطر ده محتاج مراجعة»، والعدّادات فوق
+        # بتفضل تعد السطور الضعيفة، والسطر المتعلّم بيفضل متعلّم.
         level = line.level
         if level:
-            background, foreground, border = LEVEL_COLORS[level]
-            painter.setBrush(QtGui.QColor(background))
+            _background, foreground, border = LEVEL_COLORS[level]
+            painter.setBrush(QtGui.QColor(foreground))
             painter.setPen(QtGui.QPen(QtGui.QColor(border), 1))
-            painter.drawRoundedRect(QtCore.QRectF(chip_rect), 6, 6)
-            painter.setPen(QtGui.QColor(foreground))
-            painter.setFont(bidi.ui_font(13, QtGui.QFont.DemiBold))
-            painter.drawText(chip_rect, QtCore.Qt.AlignCenter,
-                             bidi.isolate("%.2f" % float(line.confidence)))
+            painter.drawEllipse(QtCore.QRectF(chip_rect.center().x() - CONFIDENCE_DOT / 2.0,
+                                              chip_rect.center().y() - CONFIDENCE_DOT / 2.0,
+                                              CONFIDENCE_DOT, CONFIDENCE_DOT))
         if line.flagged:
             flag_rect = QtCore.QRect(chip_rect.left(), chip_rect.top() - 2, 12, 12)
             painter.setPen(QtCore.Qt.NoPen)

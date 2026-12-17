@@ -5,6 +5,7 @@
 ffmpeg ولا whisper.
 """
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -335,6 +336,50 @@ def make_srt(folder=None, name="clip.srt", lines=3, low=None):
     return path
 
 
+if HAVE_QT:
+    from subflow_qt.lines import LEVEL_COLORS  # noqa: E402
+
+    class RecordingPainter(QtGui.QPainter):
+        """بينتـر بيسجّل كل نص ولون اترسموا، عشان الاختبار يشوف اللي العين شايفاه."""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.texts = []
+            self.colours = []
+
+        def drawText(self, *args):
+            for value in args:
+                if isinstance(value, str):
+                    self.texts.append(value)
+            return super().drawText(*args)
+
+        def setBrush(self, brush):
+            if isinstance(brush, QtGui.QColor):
+                self.colours.append(brush.name())
+            elif isinstance(brush, QtGui.QBrush):
+                self.colours.append(brush.color().name())
+            return super().setBrush(brush)
+
+        def setPen(self, pen):
+            if isinstance(pen, QtGui.QPen):
+                self.colours.append(pen.color().name())
+            return super().setPen(pen)
+
+
+    def paint_row(panel, row):
+        """يرسم صف واحد من القايمة ويجمع النصوص والألوان اللي اترسموا فعلًا."""
+        index = panel.model.index(row, 0)
+        option = QtWidgets.QStyleOptionViewItem()
+        option.rect = QtCore.QRect(0, 0, 620, 46)
+        option.state = QtWidgets.QStyle.State_Enabled
+        pixmap = QtGui.QPixmap(620, 46)
+        pixmap.fill(QtCore.Qt.black)
+        painter = RecordingPainter(pixmap)
+        panel.view.itemDelegate().paint(painter, option, index)
+        painter.end()
+        return painter.texts, painter.colours
+
+
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class WorkspaceTest(unittest.TestCase):
     @classmethod
@@ -515,6 +560,35 @@ class WorkspaceTest(unittest.TestCase):
         self.assertAlmostEqual(window.lineset.at(0).start, 1.5, places=3)
         self.assertTrue(window.lineset.undo())
         self.assertAlmostEqual(window.lineset.at(0).start, 0.0, places=3)
+
+    # ---------- الثقة: لون من غير رقم ----------
+    def test_a_line_row_paints_no_confidence_number(self):
+        """الصف بيعرض لون الثقة، مش رقمها: القيمة مش معايَرة فمينفعش تتعرض."""
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=2, low=[0.4, 0.9])
+        window.lineset.load(path)
+        self.app.processEvents()
+        painted, colours = paint_row(window.workspace.lines, 0)
+        joined = " ".join(painted)
+        self.assertIn("00:00:00,000", joined)             # الصف نفسه اترسم
+        self.assertIn("line 1", joined)
+        self.assertNotIn("0.40", joined)                  # مش الرقم
+        self.assertIsNone(re.search(r"\d\.\d\d", joined), painted)
+        self.assertTrue(set(LEVEL_COLORS["bad"]) & set(colours), colours)  # اللون باقي
+
+    def test_the_detail_card_shows_no_confidence_number(self):
+        """بانل التفاصيل بيقول اسم السطر، مش رقم ثقة ولا كلمة حكم من عتبات مش معايَرة."""
+        engine, window = self.make()
+        path = make_srt(None, "clip.srt", lines=2, low=[0.4, 0.9])
+        window.lineset.load(path)
+        self.app.processEvents()
+        detail = window.workspace.detail
+        detail.show_line(0, window.lineset.at(0))
+        self.assertTrue(detail.title.text())
+        texts = [widget.text() for widget in detail.findChildren(QtWidgets.QLabel)]
+        joined = " ".join(texts)
+        self.assertNotIn("0.40", joined)
+        self.assertIsNone(re.search(r"\d\.\d\d", joined), texts)
 
     # ---------- التصدير ----------
     def test_export_bar_states_the_low_count_and_the_chosen_formats(self):
