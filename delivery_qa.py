@@ -205,11 +205,16 @@ def check_speed(rows, profile):
                    _cue_numbers(bad), round(worst, 1), profile["cps_max"])
 
 
-def check_chars_per_line(rows, profile, *, ignore_rtl_marks=False):
+def check_chars_per_line(rows, profile, *, vertical=False):
     """أطول سطر جوه الكارت (مش مجموع الكارت)."""
     bad, worst = [], 0
     for index, (_start, _end, text) in enumerate(rows):
-        value = _cpl(text.replace(subtitles.RLM, "") if ignore_rtl_marks else text)
+        if vertical:
+            family = subtitles.family_from_text(text)
+            value = max((subtitles.vertical_line_length(line, family) for line in _lines(text)),
+                        default=0)
+        else:
+            value = _cpl(text)
         worst = max(worst, value)
         if value > int(profile["cpl_max"]):
             bad.append(index)
@@ -616,7 +621,7 @@ def check_delivery(burned, subtitle="", profile=None, source="",
 
     checks = [
         check_speed(burned_rows, settings),
-        check_chars_per_line(burned_rows, settings, ignore_rtl_marks=rendered_rows is not None),
+        check_chars_per_line(burned_rows, settings, vertical=rendered_rows is not None),
         check_lines(burned_rows, settings),
         check_min_duration(burned_rows, settings),
         check_max_duration(burned_rows, settings),

@@ -754,6 +754,8 @@ class BurnPage(_ToolPage):
         self.outline_label.setText(tr("outline"))
         self.font_label.setText(tr("font"))
         self.line_label.setText(tr("vertical_line_length"))
+        self.line_label.setToolTip(tr("vertical_line_length_help"))
+        self.line_box.setToolTip(tr("vertical_line_length_help"))
         self.crop_warning.setText(tr("vertical_crop_warning"))
         self._show_output_mode()
         self.cancel_btn.setText(tr("cancel"))

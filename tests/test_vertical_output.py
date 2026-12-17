@@ -7,6 +7,7 @@ import threading
 import unittest
 from unittest import mock
 
+import delivery_qa
 import subtitles
 import vertical_output
 import video_clean
@@ -161,7 +162,11 @@ class VerticalOutputTest(unittest.TestCase):
         video = self._clip()
         temp_paths = []
 
-        def cancel(cmd, job, cwd):
+        real_run = video_clean.run_cmd
+
+        def cancel(cmd, job, cwd, **kwargs):
+            if "-c:v" not in cmd:
+                return real_run(cmd, job, cwd=cwd, **kwargs)
             temp_paths.append(Path(cwd))
             self.assertTrue((Path(cwd) / "captions.ass").is_file())
             Path(cmd[-1]).write_bytes(b"partial video")
@@ -177,8 +182,11 @@ class VerticalOutputTest(unittest.TestCase):
         self.srt.write_text("1\n00:00:00,100 --> 00:00:01,200\n{\\an8}One short line then another line.\n\n"
                             "2\n00:00:01,500 --> 00:00:03,000\nهذا نص (123)\n",
                             encoding="utf-8")
-        layout = vertical_output.caption_layout({**vertical_output.preset("reels"), "line_length": 13})
-        rows = vertical_output.prepared_rows(self.srt, layout)
+        style = {**vertical_output.preset("reels"), "line_length": 13}
+        layout = vertical_output.caption_layout(style)
+        measure = vertical_output.CaptionFitProbe(self.ffmpeg, self.base, style, layout,
+                                                  lambda args, **kw: subprocess.run(args, check=True, **kw))
+        rows = vertical_output.prepared_rows(self.srt, layout, measure)
         self.assertEqual([row[:2] for row in rows], [[0.1, 1.2], [1.5, 3.0]])
         self.assertEqual(" ".join(rows[0][2].split()), "One short line then another line.")
         self.assertTrue(all(len(line) <= 13 for line in rows[0][2].splitlines()))
@@ -192,3 +200,30 @@ class VerticalOutputTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "1"):
                     self._export(video, vertical_output.preset("tiktok"))
                 self.assertFalse((self.base / "output").exists())
+
+    def test_exact_arabic_caption_keeps_its_number_on_one_line(self):
+        cue = "خليك جوّه الكادر (123)"
+        subtitles.write_srt(self.srt, [(0, 1, cue)], newline="\n")
+        path, rows = self._export(self._clip(), vertical_output.preset("tiktok"))
+        self.assertEqual(rows[0][2].rstrip(subtitles.RLM), cue)
+        x1, x2, y1, y2, _count = self._bounds(path)
+        self.assertGreaterEqual(x1, 320)
+        self.assertLess(x2, 760)
+        self.assertLess(y2 - y1, 65)
+        self.assertEqual(delivery_qa.check_chars_per_line(rows, {"cpl_max": 16}, vertical=True)["status"],
+                         delivery_qa.PASS)
+
+    def test_long_arabic_cue_wraps_into_two_measured_lines_inside_the_rails(self):
+        first, second = "خليك جوّه الكادر (123)", "وبعدها بصّ قدامك"
+        subtitles.write_srt(self.srt, [(0, 1, first + " " + second)], newline="\n")
+        try:
+            path, rows = self._export(self._clip(), vertical_output.preset("tiktok"))
+        except vertical_output.CaptionFitError as error:
+            self.fail(f"The shaped two-line cue should fit: {error}")
+        self.assertEqual([line.rstrip(subtitles.RLM) for line in rows[0][2].splitlines()], [first, second])
+        x1, x2, y1, y2, _count = self._bounds(path)
+        self.assertGreaterEqual(x1, 320)
+        self.assertLess(x2, 760)
+        self.assertGreater(y2 - y1, 65)
+        self.assertGreaterEqual(y1, 970)
+        self.assertLess(y2, 1200)

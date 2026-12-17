@@ -2,8 +2,8 @@
 """Opt-in social video settings, measured in pixels on the final 1080x1920 frame."""
 from dataclasses import dataclass
 import math
+import os
 import re
-import unicodedata
 
 import i18n
 import subtitles
@@ -57,10 +57,6 @@ class CaptionLayout:
         return self.left, self.right, vertical
 
     @property
-    def word_budget(self):
-        return (WIDTH - self.left - self.right - 2 * self.outline) / self.size
-
-    @property
     def max_lines(self):
         # Leave room for font fallback, diacritics and the border: estimate
         # a line's advance conservatively, rather than assuming one em.
@@ -88,78 +84,136 @@ def preset(platform):
             "line_length": item.line_length, "font_color": "White", "outline": 3}
 
 
-def _token_em_width(token):
-    """Conservative span estimate for words libass cannot break at spaces."""
-    width = 0.0
-    for char in token:
-        if unicodedata.category(char) in {"Cf", "Mn", "Me"}:
-            continue
-        if char == " ":
-            width += 0.35
-        elif char in "WM@%" or unicodedata.east_asian_width(char) in {"F", "W"}:
-            width += 1.0
-        elif char in "ilI.,:;!|()'":
-            width += 0.38
-        elif char.isascii() and (char.islower() or char.isdigit()):
-            width += 0.67
-        else:
-            width += 0.85
-    return width
-
-
-def _wrap_words(text, layout):
-    lines = []
-    line = ""
-    for word in text.split():
-        candidate = f"{line} {word}" if line else word
-        if line and (len(candidate) > layout.line_length or
-                     _token_em_width(candidate) > layout.word_budget):
-            lines.append(line)
-            line = word
-        else:
-            line = candidate
-    if line:
-        lines.append(line)
-    return lines
-
-
 class CaptionFitError(ValueError):
     """The output can't be encoded until the user changes the subtitle layout."""
 
 
-def prepared_rows(path, layout):
+def _mark_line(text):
+    return subtitles.mark_rtl([[0, 0, text]])[0][2]
+
+
+def _wrap_cue(text, layout, number, suggestion):
+    """Yield candidate lines, longest first, and accept measured fit decisions."""
+    family = subtitles.family_from_text(text)
+    cjk = subtitles.is_cjk(family)
+    tokens = list(text) if cjk else text.split()
+    sep = "" if cjk else " "
+    limit = max(1, layout.line_length // 2) if cjk else layout.line_length
+    lengths = [subtitles.vertical_line_length(token, family) for token in tokens]
+    sep_length = int(bool(sep) and family != "arabic")
+    lines = []
+    start = 0
+    while start < len(tokens):
+        end = start
+        count = 0
+        while end < len(tokens):
+            count += lengths[end] + (sep_length if end > start else 0)
+            if count > limit:
+                break
+            end += 1
+        for stop in range(end, start, -1):
+            candidate = sep.join(tokens[start:stop]).strip()
+            if not candidate:
+                continue
+            if cjk and stop < len(tokens) and (tokens[stop] in subtitles.NO_START or
+                                                tokens[stop - 1] in subtitles.NO_END):
+                continue
+            marked = _mark_line(candidate)
+            if (yield marked):
+                lines.append(marked)
+                start = stop
+                break
+        else:
+            message = i18n.t("Cue %d is too wide for this vertical layout.") % number
+            raise CaptionFitError(f"{message} {suggestion}")
+    if len(lines) > layout.max_lines:
+        message = i18n.t("Cue %d wraps to %d lines, but this vertical layout fits %d.")
+        raise CaptionFitError(f"{message % (number, len(lines), layout.max_lines)} {suggestion}")
+    return "\n".join(lines)
+
+
+def prepared_rows(path, layout, measure_fit):
+    """Rewrap without changing cue order/timing; only keep measured fitting lines."""
     rows = subtitles.read_subs(path)
     if not rows:
         raise CaptionFitError(i18n.t("The subtitle file has no readable cues."))
-    result = []
     suggestion = i18n.t("Shorten or split the cue, choose a smaller font, or try another preset.")
-    for number, (start, end, text) in enumerate(rows, 1):
-        # Keep times, cue order and dialogue. Strip formatting that could
-        # otherwise override the platform margins or font in the ASS renderer.
+    active = []
+    result = [[start, end, ""] for start, end, _text in rows]
+    for index, (_start, _end, text) in enumerate(rows):
+        # Strip formatting that could otherwise override the platform layout.
         text = re.sub(r"\{\\[^{}]*\}|</?(?:[bius]|font)(?:\s[^<>]*)?>", "", text,
                       flags=re.IGNORECASE)
         text = " ".join(text.split())
-        family = subtitles.family_from_text(text)
-        if subtitles.is_cjk(family):
-            # Wide characters approach a full em. Leave space for punctuation
-            # that the splitter can attach to the preceding line.
-            limit = max(1, min(layout.line_length // 2, int(layout.word_budget) - 1))
-            lines = subtitles.split_lines(text, family, limit, preserve_edges=True)
-        else:
-            lines = _wrap_words(text, layout)
-        if any(len(line) > layout.line_length or _token_em_width(line) > layout.word_budget
-               for line in lines):
-            raise CaptionFitError(f"{i18n.t('Cue %d is too wide for this vertical layout.') % number} {suggestion}")
-        if len(lines) > layout.max_lines:
-            message = i18n.t("Cue %d wraps to %d lines, but this vertical layout fits %d.")
-            raise CaptionFitError(f"{message % (number, len(lines), layout.max_lines)} {suggestion}")
-        result.append([start, end, "\n".join(lines)])
-    # In ASS each explicit line needs its own direction decision, especially
-    # when the new wrap puts a number or parenthesis at the end of a line.
-    for row in result:
-        row[2] = "\n".join(marked[2] for marked in subtitles.mark_rtl(
-            [[0, 0, line] for line in row[2].split("\n")]))
+        if text:
+            cue = _wrap_cue(text, layout, index + 1, suggestion)
+            active.append((index, cue, next(cue)))
+    if not active:
+        raise CaptionFitError(i18n.t("The subtitle file has no readable cues."))
+
+    # Render one candidate per active cue per round, rather than spawning
+    # FFmpeg per line or measuring every combination of words. A repeated
+    # candidate is measured only once for this export.
+    fits = {}
+    while active:
+        missing = list(dict.fromkeys(text for _index, _cue, text in active if text not in fits))
+        if missing:
+            fits.update(measure_fit(missing))
+        waiting = []
+        for index, cue, text in active:
+            try:
+                waiting.append((index, cue, cue.send(fits[text])))
+            except StopIteration as finished:
+                result[index][2] = finished.value
+        active = waiting
     return result
+
+
+class CaptionFitProbe:
+    """Render isolated lines with the burn's libass setup and measure the ink."""
+    HEIGHT = 240
+    FPS = 10
+    BATCH = 512
+
+    def __init__(self, ffmpeg, work, style, layout, run):
+        self.ffmpeg, self.work, self.style, self.layout, self.run = ffmpeg, work, style, layout, run
+
+    def __call__(self, texts):
+        fits = {}
+        for offset in range(0, len(texts), self.BATCH):
+            batch = texts[offset:offset + self.BATCH]
+            self._measure(batch, fits)
+        return fits
+
+    def _measure(self, batch, fits):
+        # Match PlayRes to the probe frame, as in the burn. This keeps font
+        # and outline at 1:1 pixels on a shorter canvas without changing the
+        # horizontal alignment, font selection, shaping or glyph advances.
+        rows = [(max(0, i / self.FPS - 0.02), i / self.FPS + 0.05, text)
+                for i, text in enumerate(batch)]
+        layout = self.layout
+        subtitles.write_ass(os.path.join(self.work, "fit.ass"), rows,
+                            font=self.style["font_name"], size=layout.size,
+                            outline=layout.outline, position="Top" if layout.top_aligned else "Bottom",
+                            play_res=(WIDTH, self.HEIGHT), margins=(layout.left, layout.right, 40),
+                            literal=True, wrap_style=2)
+        self.run([self.ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+                  f"color=c=black@0:s={WIDTH}x{self.HEIGHT}:r={self.FPS},format=rgba",
+                  "-vf", "ass=fit.ass:alpha=1,alphaextract,bbox=min_val=0,"
+                         "metadata=mode=print:file=fit-bounds.txt",
+                  "-frames:v", str(len(batch)), "-f", "null", "-"], cwd=self.work, timeout=60)
+        bounds = [{} for _ in batch]
+        index = None
+        with open(os.path.join(self.work, "fit-bounds.txt"), encoding="utf-8") as file:
+            for line in file:
+                if line.startswith("frame:"):
+                    index = int(line.split()[0].split(":")[1])
+                elif index is not None and line.startswith(("lavfi.bbox.x1=", "lavfi.bbox.x2=")):
+                    key, value = line.split("=", 1)
+                    bounds[index][key.rsplit(".", 1)[1]] = int(value)
+        for text, bbox in zip(batch, bounds):
+            fits[text] = ("x1" in bbox and "x2" in bbox and
+                          layout.left <= bbox["x1"] <= bbox["x2"] < WIDTH - layout.right)
 
 
 def write_captions(path, rows, style, color, layout):

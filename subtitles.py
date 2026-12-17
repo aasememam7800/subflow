@@ -95,10 +95,10 @@ def clean_lines(text):
     return "\n".join(parts)
 
 
-def split_lines(text, family, max_chars=None, *, preserve_edges=False):
+def split_lines(text, family, max_chars=None):
     """يقسّم نص كارت واحد لسطور من غير ما يعدي الحد."""
     limit = int(max_chars or limits_for(family)["max_chars"])
-    text = " ".join(str(text or "").split()) if preserve_edges else clean_text(text)
+    text = clean_text(text)
     if not text:
         return []
     if is_cjk(family):
@@ -158,6 +158,13 @@ def join_lines(lines):
 
 def text_length(text):
     return len(" ".join(str(text or "").split()))
+
+
+def vertical_line_length(text, family):
+    """Arabic counts base letters/digits; real ink width is checked separately."""
+    if family == "arabic":
+        return sum(char.isalnum() for char in text)
+    return len(text.replace(RLM, ""))
 
 
 def wrap_forced(text, family, limit=None, max_lines=None):

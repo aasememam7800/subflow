@@ -119,7 +119,7 @@ class QtVerticalOutputTest(unittest.TestCase):
                         "color=c=black:s=320x180:r=4:d=5", "-c:v", "libx264", str(clip)],
                        check=True, capture_output=True, timeout=60)
         scenarios = (
-            ("en", "Quiet birds wait before flying south and leave the meadow.", 5),
+            ("en", "Quiet birds wait before flying south and leave the empty meadow still.", 5),
             ("ja", "今日は公園で友達に会って一緒に散歩して夕方に帰りました", 4),
         )
         for language, cue, default_lines in scenarios:
@@ -161,23 +161,23 @@ class QtVerticalOutputTest(unittest.TestCase):
                     self.assertNotIn("Cue 1", page.status.text())
                     for control in (page.open_dir_btn, page.open_btn, page.check_btn):
                         self.assertTrue(control.isHidden())
-                    encode.assert_not_called()
+                    self.assertFalse([call for call in encode.call_args_list if "-c:v" in call.args[0]])
                     check.assert_not_called()
                     self.assertEqual(page.last_output, "")
                     self.assertFalse(output.exists())
 
-                    # Same text fits at this smaller size and still takes four
-                    # lines. This would fail under a second, hard-coded QA cap.
+                    # Same text fits at this smaller size and still takes more
+                    # than three lines, the old hard-coded QA cap.
                     page.size_box.setValue(34)
                     page.start_btn.click()
                     self.assertTrue(wait_until(self.app, lambda: not page.is_busy(), 12000))
                     self.assertEqual(len(failures), 1)
-                    encode.assert_called_once()
+                    self.assertEqual(sum("-c:v" in call.args[0] for call in encode.call_args_list), 1)
                     check.assert_called_once()
                     self.assertTrue(Path(page.last_output).is_file())
                     self.assertFalse(page.open_btn.isHidden())
                     self.assertEqual(reports[0]["verdict"], delivery_qa.VERDICT_PASS)
                     self.assertEqual(reports[0]["profile"]["lines_max"], 5)
                     lines = next(item for item in reports[0]["checks"] if item["id"] == "lines")
-                    self.assertEqual(lines["value"], 4)
+                    self.assertEqual(lines["value"], default_lines)
                     self.assertEqual(lines["status"], delivery_qa.PASS)

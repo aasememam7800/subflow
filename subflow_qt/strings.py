@@ -380,6 +380,9 @@ _TABLE = {
         "التصدير العمودي بيقصّ من وسط الكادر ومش بيتتبّع الشخص. لو الشخص بعيد عن الوسط، ممكن يطلع برّه الكادر. اختار قالبًا عاديًا أو «من غير قالب» لو عايز تحتفظ بالكادر الأصلي.",
         "Vertical export crops from the center and does not track the subject. An off-center person may be outside the crop. For the full frame, choose None or an original-size preset."),
     "vertical_line_length": ("الحد الأقصى لحروف السطر", "Characters per line"),
+    "vertical_line_length_help": (
+        "في العربي بنحسب الحروف والأرقام من غير المسافات وعلامات الترقيم والتشكيل. لو السطر أعرض من المساحة الآمنة، بيتقسم بدري.",
+        "For Arabic, only letters and digits count. A line wraps earlier if its rendered text is too wide for the safe area."),
     "vertical_preview_label": ("معاينة مكان الترجمة", "Caption placement"),
     "vertical_preview_sample": ("نص تجريبي", "Sample text"),
     "vertical_checking_layout": ("جاري فحص مساحة الترجمة…", "Checking caption fit…"),
