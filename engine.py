@@ -448,10 +448,26 @@ def quality_pass(rows, family, settings=None, target=""):
     return fixed, path
 
 
+def _translate_texts(engine_name, src, dst, texts):
+    """نصوص من مسار المستندات والنصوص، بنفس المحرك اللي المستخدم اختاره.
+
+    المسار ده كان بينده `translate_texts` مباشرة، ودي طريق Argos بس: الاختيار
+    كان بيتجاهَل، فالمستخدم اللي مختار Hy-MT3 أو DeepL كان بياخد Argos أو رسالة
+    «مفيش حزمة». الصفوف هنا وعاء للنص بس (مفيش توقيتات)، والترجمة بتعدي على نفس
+    التوجيه اللي بيستخدمه تاب الترجمة، فكل محرك بيتصرف زي ما هو معرّف.
+    """
+    rows = [[float(index), float(index + 1), str(text)]
+            for index, text in enumerate(texts)]
+    translated = _translate.translate_rows(
+        _vc.MODELS_DIR, src, dst, rows, engine=str(engine_name or "auto"),
+        log=_vc.log)
+    return [row[2] for row in translated]
+
+
 def translate_document(path, src, dst, engine_name, progress, cancel):
     """مستند (docx/xlsx/odt/epub/csv): نصه بيتستخرج ويترجم، والناتج .txt."""
     def translate(texts):
-        return _translate.translate_texts(_vc.MODELS_DIR, src, dst, texts, cancel=cancel)
+        return _translate_texts(engine_name, src, dst, texts)
 
     def report(done, total):
         if progress:
@@ -467,7 +483,7 @@ def translate_text_file(path, src, dst, engine_name, progress, cancel):
     المحرك هو نفسه المستخدم في الترجمة العادية، فالفرق في الشكل مش في الجودة.
     """
     def translate(texts):
-        return _translate.translate_texts(_vc.MODELS_DIR, src, dst, texts, cancel=cancel)
+        return _translate_texts(engine_name, src, dst, texts)
 
     def report(done, total):
         if progress:

@@ -72,7 +72,7 @@
   "plain": 0
  },
  "tests/test_install.py": {
-  "methods": 5,
+  "methods": 6,
   "plain": 0
  },
  "tests/test_job_queue.py": {
@@ -229,6 +229,10 @@
  },
  "tests/test_documents.py": {
   "methods": 9,
+  "plain": 0
+ },
+ "tests/test_text_route_engine.py": {
+  "methods": 4,
   "plain": 0
  }
 }
