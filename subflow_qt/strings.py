@@ -276,6 +276,7 @@ _TABLE = {
     "memory_files": ("القاموس والذاكرة (*.csv *.tsv *.txt *.tmx);;كل الملفات (*)",
                      "Glossary and memory (*.csv *.tsv *.txt *.tmx);;All files (*)"),
     "memory_io_failed": ("تعذر: %s", "Failed: %s"),
+    "memory_working": ("لحظة… بيشتغل في الخلفية", "Working in the background…"),
     "glossary_hint": ("كل سطر: الأصل=الترجمة. مثال: مصطلح=الترجمة المعتمدة. بيتطبق قبل الترجمة، فالاسم ما بيتترجمش حرفيًا.",
                       "One per line: source=target, for example term=approved translation. Applied before translating so names are not translated literally."),
     "keys_note": ("بتتحفظ في Windows Credential Manager، مش في ملف الإعدادات.",

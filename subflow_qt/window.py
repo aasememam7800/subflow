@@ -309,6 +309,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 QtWidgets.QMessageBox.information(self, "SubFlow", tr("close_wait"))
                 event.ignore()
                 return
+        # استيراد/تصدير الذاكرة بيمشي في خيط برضه: القفل وقت شغل بيسيب
+        # QThread شغال، وQt بيعمل abort للتطبيق كله.
+        prefs = getattr(self, "prefs", None)
+        if prefs is not None and prefs.is_busy() and not prefs.wait_for_thread(8000):
+            QtWidgets.QMessageBox.information(self, "SubFlow", tr("close_wait"))
+            event.ignore()
+            return
         editor = getattr(self, "editor", None)
         if editor is not None and editor.has_unsaved():
             answer = QtWidgets.QMessageBox.question(
