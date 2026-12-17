@@ -152,5 +152,129 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(merged.count("cue=سطر"), 1)
 
 
+class RealWorldFileTests(unittest.TestCase):
+    """ملفات زي اللي المستخدم بيجيبها فعلًا: Excel عربي، أدوات تانية، مسافات."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+
+    def path(self, name):
+        return os.path.join(self.folder, name)
+
+    def write_bytes(self, name, payload):
+        with open(self.path(name), "wb") as handle:
+            handle.write(payload)
+        return self.path(name)
+
+    def test_a_term_with_a_newline_survives_a_round_trip(self):
+        pairs = [("سطر\nتاني", "two\nlines")]
+        target = self.path("g.csv")
+        memory_io.write_glossary(target, pairs)
+        self.assertEqual(memory_io.read_glossary(target), pairs)
+
+    def test_leading_and_trailing_spaces_are_kept_not_trimmed(self):
+        pairs = [("  مسافة  ", "  spaced  ")]
+        target = self.path("g.csv")
+        memory_io.write_glossary(target, pairs)
+        self.assertEqual(memory_io.read_glossary(target), pairs)
+
+    def test_crlf_inside_a_quoted_field_survives(self):
+        source = self.write_bytes(
+            "mixed.csv",
+            "\ufeff".encode("utf-8") + '"سطر\r\nجديد","a, b"\r\n'.encode("utf-8"))
+        self.assertEqual(memory_io.read_glossary(source),
+                         [("سطر\r\nجديد", "a, b")])
+
+    def test_an_arabic_windows_cp1256_file_opens(self):
+        source = self.write_bytes(
+            "ar1256.csv", "SubFlow,سب فلو\r\ncue,سطر\r\n".encode("cp1256"))
+        self.assertEqual(memory_io.read_glossary(source),
+                         [("SubFlow", "سب فلو"), ("cue", "سطر")])
+
+    def test_a_cp1252_file_with_typographic_quotes_stays_latin(self):
+        source = self.write_bytes("q.csv", '“hello”,"say “yes”"\r\n'.encode("cp1252"))
+        got = memory_io.read_glossary(source)
+        self.assertEqual(got, [("“hello”", "say “yes”")])
+        for pair in got:
+            for cell in pair:
+                self.assertFalse(any(0x0600 <= ord(ch) <= 0x06FF for ch in cell), cell)
+
+    def test_a_spanish_cp1252_file_is_not_read_as_arabic(self):
+        # 0xE1 في cp1252 «á» وفي cp1256 «ل»: نفس البايت، حرفين مختلفين
+        source = self.write_bytes("es.csv", "España,niño\n".encode("cp1252"))
+        self.assertEqual(memory_io.read_glossary(source), [("España", "niño")])
+
+    def test_excel_unicode_text_export_utf16_opens(self):
+        payload = ("\ufeff".encode("utf-16-le") +
+                   "SubFlow\tسب فلو\r\ncue\tسطر\r\n".encode("utf-16-le"))
+        source = self.write_bytes("u16.tsv", payload)
+        self.assertEqual(memory_io.read_glossary(source),
+                         [("SubFlow", "سب فلو"), ("cue", "سطر")])
+
+    def test_a_single_column_file_imports_nothing(self):
+        source = self.write_bytes("one.csv", "SubFlow\ncue\n".encode("utf-8"))
+        self.assertEqual(memory_io.read_glossary(source), [])
+
+    def test_an_empty_file_imports_nothing(self):
+        source = self.write_bytes("empty.csv", b"")
+        self.assertEqual(memory_io.read_glossary(source), [])
+
+    def test_duplicates_differing_only_in_case_are_one_term(self):
+        source = self.write_bytes("dup.tsv", "SubFlow\tسب فلو\nsubflow\tنسخة\n".encode("utf-8"))
+        self.assertEqual(len(memory_io.read_glossary(source)), 1)
+
+    def test_a_tsv_field_is_written_without_quotes(self):
+        target = self.path("out.tsv")
+        memory_io.write_pairs(target, [("SubFlow", "سب فلو")])
+        with open(target, "rb") as handle:
+            lines = handle.read().decode("utf-8-sig").splitlines()
+        self.assertEqual(lines[1], "SubFlow\tسب فلو")
+
+
+class TmxLanguageTests(unittest.TestCase):
+    """ملف TMX من أداة تانية: الترتيب مش دليل، واللغة هي الدليل."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+
+    def write(self, name, text):
+        path = os.path.join(self.folder, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def test_target_first_with_a_header_srclang_is_not_reversed(self):
+        path = self.write("d.tmx",
+            '<?xml version="1.0" encoding="utf-8"?><tmx version="1.4">'
+            '<header srclang="en"/><body><tu>'
+            '<tuv xml:lang="ar-EG"><seg>سطر</seg></tuv>'
+            '<tuv xml:lang="en"><seg>cue</seg></tuv>'
+            '</tu></body></tmx>')
+        self.assertEqual(memory_io.read_tm(path), [("cue", "سطر")])
+
+    def test_plain_lang_attributes_are_read_and_an_arabic_source_is_kept(self):
+        path = self.write("lang.tmx",
+            '<?xml version="1.0" encoding="utf-8"?><tmx version="1.4">'
+            '<header srclang="ar"/><body><tu>'
+            '<tuv lang="en"><seg>cue</seg></tuv>'
+            '<tuv lang="ar"><seg>سطر</seg></tuv>'
+            '</tu></body></tmx>')
+        self.assertEqual(memory_io.read_tm(path), [("سطر", "cue")])
+
+    def test_without_a_header_the_document_order_is_kept(self):
+        path = self.write("plain.tmx",
+            '<?xml version="1.0" encoding="utf-8"?><tmx version="1.4"><body><tu>'
+            '<tuv xml:lang="en"><seg>cue</seg></tuv>'
+            '<tuv xml:lang="ar"><seg>سطر</seg></tuv>'
+            '</tu></body></tmx>')
+        self.assertEqual(memory_io.read_tm(path), [("cue", "سطر")])
+
+    def test_escaping_survives_a_round_trip(self):
+        pairs = [('a & b <tag> "q"', 'أ & ب <وسم> "س"')]
+        target = os.path.join(self.folder, "esc.tmx")
+        memory_io.write_tm(target, pairs)
+        self.assertEqual(memory_io.read_tm(target), pairs)
+
+
 if __name__ == "__main__":
     unittest.main()

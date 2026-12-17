@@ -8,8 +8,10 @@
 
 قواعد ثابتة:
 - مفيش أي شبكة ولا محرّك هنا: قراءة وكتابة ملفات نصية بس.
-- القراءة متسامحة: UTF-8 (بـBOM أو من غيره)، ولو الملف عربي بترميز ويندوز
-  القديم (cp1256) بيتقرا برضه، وسطر العناوين بيتخطى لو موجود.
+- القراءة متسامحة: UTF-8 (بـBOM أو من غيره)، وUTF-16 (تصدير Excel)،
+  وترميز ويندوز القديم عربي (cp1256) أو لاتيني (cp1252) - والاتنين بيتفرّقوا
+  بالعدد مش بترتيب المحاولة، لأن نفس البايت بيطلع حرف مختلف في كل واحد.
+  سطر العناوين بيتخطى لو موجود.
 - الكتابة UTF-8 بـBOM للملفات المفتوحة (CSV/TSV) عشان Excel على ويندوز
   يعرض العربي صح، وUTF-8 عادي لـTMX زي ما الستاندرد بيطلب.
 - الاستيراد بيدمج مش بيستبدل: الأصل اللي موجود ما يتغيّرش، والجديد بس بيتضاف.
@@ -61,12 +63,56 @@ def _read_text(path):
                 return raw.decode(encoding)
             except UnicodeError:
                 continue
-    for encoding in ("utf-8-sig", "cp1256", "utf-8"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeError:
-            continue
-    raise MemoryIOError("ترميز الملف غير معروف؛ احفظه UTF-8 وحاول تاني")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeError:
+        pass
+    # ملفات ويندوز القديمة: عربي (cp1256) أو لاتيني (cp1252). الاتنين بيفكّوا
+    # نفس البايتات لمعاني مختلفة، فبنختار اللي طلعه معقول مش اللي جه الأول.
+    try:
+        arabic = raw.decode("cp1256")
+    except UnicodeError:
+        arabic = None
+    try:
+        latin = raw.decode("cp1252")
+    except UnicodeError:
+        latin = None
+    if arabic is None and latin is None:
+        raise MemoryIOError("ترميز الملف غير معروف؛ احفظه UTF-8 وحاول تاني")
+    if arabic is None:
+        return latin
+    if latin is None:
+        return arabic
+    return _pick_encoding(arabic, latin)
+
+
+ARABIC_RANGE = (0x0600, 0x06FF)
+# علامات بتطلع عربي في cp1256 وهي في الأصل لاتيني في cp1252
+LATIN_TELLS = set("\u00c0\u00c1\u00c2\u00c3\u00c4\u00c5\u00c7\u00c8\u00c9\u00ca"
+                  "\u00cb\u00cc\u00cd\u00ce\u00cf\u00d1\u00d2\u00d3\u00d4\u00d5"
+                  "\u00d6\u00d9\u00da\u00db\u00dc\u00dd\u00e0\u00e1\u00e2\u00e3"
+                  "\u00e4\u00e5\u00e7\u00e8\u00e9\u00ea\u00eb\u00ec\u00ed\u00ee"
+                  "\u00ef\u00f1\u00f2\u00f3\u00f4\u00f5\u00f6\u00f9\u00fa\u00fb"
+                  "\u00fc\u00fd\u20ac\u2018\u2019\u201c\u201d\u2013\u2014")
+
+
+def _count(text, low, high):
+    return sum(1 for ch in text if low <= ord(ch) <= high)
+
+
+def _pick_encoding(arabic_text, latin_text):
+    """أي فك للبايتات هو الصح: عربي ولا لاتيني.
+
+    نفس البايت (0xE1) بيطلع «á» في cp1252 و«ل» في cp1256، فملف إسباني فيه
+    حرف مشكول كان بيتقرا عربي. الحكم بالعدد: ملف عربي حقيقي فيه حروف عربية
+    كتير، وملف لاتيني فيه حروف لاتينية مشكولة كتير. القليل الغامض يفضل لاتيني،
+    لأن الملف العربي دايمًا فيه أكتر من حرفين.
+    """
+    arabic = _count(arabic_text, ARABIC_RANGE[0], ARABIC_RANGE[1])
+    latin = _count(latin_text, 0x00C0, 0x00FF)
+    if arabic >= 3 or latin == 0:
+        return arabic_text
+    return latin_text
 
 
 def _is_header(row):
@@ -77,9 +123,12 @@ def _is_header(row):
 
 
 def _pair(row):
-    """أول خليتين غير فاضيتين: (الأصل، الترجمة). أي حاجة زيادة بتتساب."""
-    cells = [_text(cell) for cell in row or []]
-    cells = [cell for cell in cells if cell]
+    """أول خليتين غير فاضيتين: (الأصل، الترجمة) زي ما مكتوبين بالظبط.
+
+    مش بنلمس المسافات ولا سطر جديد جوه الخلية: الملف بيتبادل مع أدوات تانية،
+    وأي تطبيع هنا معناه إن اللي رجع مش اللي اتصدّر. التطبيع للمفتاح بس.
+    """
+    cells = [str(cell) for cell in (row or []) if str(cell).strip()]
     if len(cells) < 2:
         return None
     return cells[0], cells[1]
@@ -94,7 +143,7 @@ def _dedupe(pairs):
         if not key or not _text(target) or key in seen:
             continue
         seen.add(key)
-        out.append((_text(source), _text(target)))
+        out.append((str(source), str(target)))
     return out
 
 
@@ -142,6 +191,27 @@ def _write_csv(path, pairs, delimiter):
 
 # ---------- TMX ----------
 
+XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+
+
+def _lang_of(variant):
+    """لغة الـtuv: xml:lang زي الستاندرد، وlang كمان لأن أدوات بتكتبها كده."""
+    return str(variant.get(XML_LANG) or variant.get("lang") or "").strip().lower()
+
+
+def _primary(tag):
+    """ar-EG وar واحد عندنا: المقارنة على الجزء الأول."""
+    return str(tag or "").split("-")[0].split("_")[0]
+
+
+def _tmx_source_lang(root):
+    for header in root.iter("header"):
+        value = header.get("srclang") or ""
+        if value:
+            return str(value).strip().lower()
+    return ""
+
+
 def _rows_from_tmx(text):
     try:
         root = ElementTree.fromstring(text)
@@ -149,15 +219,32 @@ def _rows_from_tmx(text):
         raise MemoryIOError("ملف TMX غير صالح: %s" % error) from error
     if str(root.tag).lower() != "tmx":
         raise MemoryIOError("الملف مش TMX: الجذر «%s»" % root.tag)
+    source_lang = _tmx_source_lang(root)
     rows = []
     for unit in root.iter("tu"):
-        segments = []
+        found = []
         for variant in unit.iter("tuv"):
-            for segment in variant.iter("seg"):
-                segments.append(_text("".join(segment.itertext())))
-        pair = _pair(segments)
-        if pair:
-            rows.append(pair)
+            segment = ""
+            for node in variant.iter("seg"):
+                segment = _text("".join(node.itertext()))
+                break
+            if segment:
+                found.append((_lang_of(variant), segment))
+        if len(found) < 2:
+            continue
+        # الترتيب في الملف مش دليل: ملف من أداة تانية ممكن يحط الهدف الأول،
+        # وساعتها الاستيراد بيقلب الترجمة. بنمشي على srclang لو موجود.
+        chosen = None
+        if source_lang:
+            wanted = _primary(source_lang)
+            sources = [item for item in found if _primary(item[0]) == wanted]
+            if len(sources) == 1:
+                others = [item[1] for item in found if item is not sources[0]]
+                if others:
+                    chosen = (sources[0][1], others[0])
+        if chosen is None:
+            chosen = (found[0][1], found[1][1])
+        rows.append(chosen)
     return rows
 
 
@@ -257,6 +344,10 @@ def merge_glossary_text(text, pairs):
             known.setdefault(source.casefold(), _text(target))
     added = 0
     for source, target in _dedupe(pairs):
+        # القاموس سطر لكل مصطلح، فالسطر الجديد جوه المصطلح بيتحوّل مسافة هنا
+        # بس - مش في القراءة والكتابة، اللي بتحفظ الملف زي ما هو.
+        source = " ".join(str(source).split())
+        target = " ".join(str(target).split())
         key = source.casefold()
         if key in known:
             continue
