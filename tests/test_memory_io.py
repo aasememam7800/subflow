@@ -356,15 +356,22 @@ class RealWorldFileTests(unittest.TestCase):
             for cell in pair:
                 self.assertFalse(any(0x0600 <= ord(ch) <= 0x06FF for ch in cell), cell)
 
-    def test_a_file_that_cannot_be_decoded_is_refused(self):
-        # بايت مش معرّف في cp1252 (0x81) مع حرف مشكول واحد: القرار بيروح
-        # لـcp1252 والفك بيفشل. المفروض نرفض، مش نستورد نص فيه حروف غلط.
-        payload = ("cue,line\r\n" * 40000).encode("ascii") + b"caf\x81,r\xe9sum\xe9\r\n"
-        self.assertGreater(len(payload), 256 * 1024)
-        source = self.write_bytes("undecodable.csv", payload)
-        with self.assertRaises(memory_io.MemoryIOError) as raised:
-            memory_io.read_glossary(source)
-        self.assertIn("ترميز", str(raised.exception))
+    def test_a_file_only_cp1256_can_decode_is_read_not_refused(self):
+        # 0x81 مش معرّفة في cp1252 ومتعرّفة في cp1256 (پ). الملف ده cp1256
+        # بيفكّه كله، فما ينفعش يترفض: الحكم كان بيختار cp1252 وبعدين يفشل
+        # في الفك، والمرشح الوحيد اللي كان شغال ما اتجربش.
+        filler = ("cue,line\r\n" * 30000).encode("ascii")
+        self.assertGreater(len(filler), 256 * 1024)
+        source = self.write_bytes("cp1256only.csv", filler + b"Espa\xf1a,\x81\r\n")
+        got = memory_io.read_glossary(source)
+        self.assertEqual(got[-1], ("Espa\u064ca", "\u067e"))
+
+    def test_the_same_cp1256_file_with_the_persian_in_the_middle_is_read(self):
+        half = ("cue,line\r\n" * 30000).encode("ascii")
+        middle = b"Espa\xf1a,\x81\r\n"
+        source = self.write_bytes("cp1256mid.csv", half + middle + half)
+        got = memory_io.read_glossary(source)
+        self.assertEqual(got[-1], ("Espa\u064ca", "\u067e"))
 
     def test_a_spanish_cp1252_file_is_not_read_as_arabic(self):
         # 0xE1 في cp1252 «á» وفي cp1256 «ل»: نفس البايت، حرفين مختلفين

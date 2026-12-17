@@ -122,15 +122,32 @@ def _read_text(path):
     # الفك للفحص اتنين والنتيجة واحدة، لكن كل نص مؤقت بيتحرر قبل اللي بعده،
     # فالذروة تفضل بايتات + نص واحد: المقاس على ملف 20.2 ميجا هو 4.00x
     # بعده و4.05x قبله، يعني مفيش حاجة اتدفعت مقابل التصليح.
-    encoding = _pick_encoding(raw)
-    try:
-        return raw.decode(encoding)
-    except UnicodeError as error:
-        # ما بنستوردش نص فيه حروف غلط في صمت: ملف مش UTF-8 ولا عربي ولا
-        # لاتيني قديم بيترفض، والمستخدم يحفظه UTF-8 ويحاول تاني.
+    #
+    # الأول: مين فيهم بيفك الملف كله فعلًا. cp1256 بيفك أي بايت، فالفك
+    # الصارم هو اللي بيفرّق - ولو واحد بس نجح يبقى ده الترميز ومفيش غموض.
+    # الرفض قبل كده كان بيحصل لما المرشح اللي اختاره الحكم يفشل، حتى لو
+    # المرشح التاني بيفك الملف كله - يعني ملف عربي سليم يترفض.
+    strict = []
+    for candidate in ("cp1256", "cp1252"):
+        try:
+            raw.decode(candidate)
+        except UnicodeError:
+            continue
+        strict.append(candidate)
+    if len(strict) == 1:
+        return raw.decode(strict[0])
+    if not strict:
         raise MemoryIOError(
             "ترميز الملف غير معروف؛ الملف مش UTF-8 ولا عربي ولا لاتيني قديم، "
-            "فاحفظه UTF-8 وحاول تاني") from error
+            "فاحفظه UTF-8 وحاول تاني")
+    # الاتنين بيفكوا: الحكم البنيوي، والغموض الحقيقي بس هو اللي يترفض.
+    encoding = _pick_encoding(raw)
+    if encoding is None:
+        raise MemoryIOError(
+            "مش عارف ترميز الملف: مش UTF-8، وبايتاته تنفع تكون عربي (cp1256) "
+            "أو لاتيني قديم (cp1252) ومفيش حاجة في الملف تفرّق بينهم. "
+            "احفظه UTF-8 وحاول تاني")
+    return raw.decode(encoding)
 
 
 ARABIC_RANGE = (0x0600, 0x06FF)
