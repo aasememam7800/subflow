@@ -13,6 +13,9 @@ import vertical_output
 import video_clean
 
 
+REVIEW = json.loads((Path(__file__).parent / "fixtures" / "vertical_output_review.json").read_text(encoding="utf-8"))
+
+
 class VerticalOutputTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -29,20 +32,42 @@ class VerticalOutputTest(unittest.TestCase):
         self.srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nLook closely at the frame!\n",
                             encoding="utf-8")
 
-    def _clip(self, *, audio=True, sar="1/1"):
+    def _clip(self, *, audio=True, sar="1/1", duration=1):
         video = self.base / "wide clip.mp4"
         command = [self.ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
-                   "color=c=0x183248:s=320x180:r=4:d=1"]
+                   f"color=c=0x183248:s=320x180:r=4:d={duration}"]
         if audio:
-            command += ["-f", "lavfi", "-i", "sine=r=44100:d=1", "-c:a", "aac"]
+            command += ["-f", "lavfi", "-i", f"sine=r=44100:d={duration}", "-c:a", "aac"]
         command += ["-vf", f"drawbox=x=0:y=0:w=70:h=180:c=red:t=fill,setsar={sar}",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)]
         subprocess.run(command, check=True, capture_output=True, timeout=60)
         return str(video)
 
-    def _export(self, video, style):
+    def _export(self, video, style, *, with_measurements=False):
         job = {"cancel": threading.Event(), "proc": None}
-        return video_clean.burn_vertical(video, str(self.srt), job, lambda _: None, style)
+        result = video_clean.burn_vertical(video, str(self.srt), job, lambda _: None, style)
+        return result if with_measurements else result[:2]
+
+    def _probe(self, style):
+        return vertical_output.CaptionFitProbe(
+            self.ffmpeg, self.base, style, vertical_output.caption_layout(style),
+            lambda args, **kw: subprocess.run(args, check=True, **kw))
+
+    @staticmethod
+    def _rails(probe, bounds):
+        return probe.layout.left, vertical_output.WIDTH - probe.layout.right, bounds
+
+    def _report(self, path, **kwargs):
+        return delivery_qa.check_delivery(path, str(self.srt), ffmpeg=self.ffmpeg,
+                                          ffprobe=self.ffprobe, **kwargs)
+
+    def _legacy_export(self, video):
+        job = {"cancel": threading.Event(), "proc": None}
+        return video_clean.burn_subs(video, str(self.srt), job, lambda _: None)
+
+    @staticmethod
+    def _check(report, check_id):
+        return next(item for item in report["checks"] if item["id"] == check_id)
 
     def _streams(self, path):
         probe = subprocess.run([self.ffprobe, "-v", "error", "-show_streams", "-of", "json", path],
@@ -210,8 +235,7 @@ class VerticalOutputTest(unittest.TestCase):
         self.assertGreaterEqual(x1, 320)
         self.assertLess(x2, 760)
         self.assertLess(y2 - y1, 65)
-        self.assertEqual(delivery_qa.check_chars_per_line(rows, {"cpl_max": 16}, vertical=True)["status"],
-                         delivery_qa.PASS)
+        self.assertEqual(subtitles.vertical_line_length(cue, "arabic"), 16)
 
     def test_long_arabic_cue_wraps_into_two_measured_lines_inside_the_rails(self):
         first, second = "خليك جوّه الكادر (123)", "وبعدها بصّ قدامك"
@@ -227,3 +251,85 @@ class VerticalOutputTest(unittest.TestCase):
         self.assertGreater(y2 - y1, 65)
         self.assertGreaterEqual(y1, 970)
         self.assertLess(y2, 1200)
+
+    def test_reviewer_korean_tiktok_cue_compacts_without_splitting_words(self):
+        fixture = REVIEW["korean_tiktok"]
+        style = vertical_output.preset("tiktok")
+        probe = self._probe(style)
+        self.assertEqual(probe.layout.ass_margins, tuple(fixture["style"][f"Margin{edge}"] for edge in "LRV"))
+        self.assertEqual(probe.layout.size, fixture["style"]["FontSize"])
+        self.assertEqual(probe(fixture["reviewer_lines"]), dict.fromkeys(fixture["reviewer_lines"], True))
+        subtitles.write_srt(self.srt, [(0, 3.8, fixture["cue"])], newline="\n")
+        path, rows, bounds = self._export(self._clip(duration=4), style, with_measurements=True)
+        self.assertEqual(len(rows[0][2].splitlines()), 3)
+        self.assertEqual(rows[0][2].split(), fixture["cue"].split())
+        x1, x2, y1, y2, _count = self._bounds(path)
+        self.assertGreaterEqual(x1, 320)
+        self.assertLess(x2, 760)
+        self.assertGreaterEqual(y1, 970)
+        self.assertLess(y2, 1200)
+        rail = delivery_qa.check_caption_rails(rows, self._rails(probe, bounds))
+        self.assertEqual((rail["severity"], rail["status"]), (delivery_qa.HARD, delivery_qa.PASS))
+
+    def test_long_shorts_word_passes_while_real_overflow_still_fails_both_gates(self):
+        fixture = REVIEW["english_shorts"]
+        style = vertical_output.preset("shorts")
+        probe = self._probe(style)
+        self.assertEqual(probe.layout.ass_margins, tuple(fixture["style"][f"Margin{edge}"] for edge in "LRV"))
+        self.assertEqual((style["font_name"], probe.layout.size),
+                         (fixture["style"]["FontName"], fixture["style"]["FontSize"]))
+        clip = self._clip(duration=4)
+        subtitles.write_srt(self.srt, [(0, 3.8, fixture["cue"])], newline="\n")
+        passed, rows, bounds = self._export(clip, style, with_measurements=True)
+        self.assertEqual(rows[0][2].split(), fixture["cue"].split())
+        self.assertIn(fixture["word"], bounds)  # This indivisible word exceeds the target.
+        self.assertGreater(len(fixture["word"]), style["line_length"])
+        vertical = self._report(passed, rendered_rows=rows, rendered_rails=self._rails(probe, bounds))
+        self.assertEqual(vertical["verdict"], delivery_qa.VERDICT_PASS)
+        self.assertEqual(self._check(vertical, "caption_rails")["severity"], delivery_qa.HARD)
+        no_measurement = self._report(passed, rendered_rows=rows, rendered_rails=self._rails(probe, {}))
+        self.assertEqual(self._check(no_measurement, "caption_rails")["status"], delivery_qa.UNVERIFIED)
+        self.assertEqual(no_measurement["verdict"], delivery_qa.VERDICT_UNVERIFIED)
+        horizontal = self._report(self._legacy_export(clip))
+        self.assertEqual(horizontal["verdict"], delivery_qa.VERDICT_PASS)
+        self.assertEqual(self._check(horizontal, "chars_per_line")["severity"], delivery_qa.HARD)
+
+        overflow = "W" * 43
+        oversize = [[0.0, 3.8, overflow]]
+        subtitles.write_srt(self.srt, oversize, newline="\n")
+        self.assertEqual(probe([overflow]), {overflow: False})
+        x1, x2 = probe.bounds[overflow]
+        self.assertGreater(x2 - x1, 754)  # Measured ink, not a guessed character width.
+        with self.assertRaises(vertical_output.CaptionFitError):
+            self._export(clip, style)
+        # Feed the true overflow measurement to QA independently: it must
+        # fail even if a future caller ever bypasses the export preflight.
+        vertical = self._report(passed, rendered_rows=oversize, rendered_rails=self._rails(probe, probe.bounds))
+        rule = self._check(vertical, "caption_rails")
+        self.assertEqual((rule["severity"], rule["status"], rule["cues"]),
+                         (delivery_qa.HARD, delivery_qa.FAIL, [1]))
+        horizontal = self._report(self._legacy_export(clip))
+        rule = self._check(horizontal, "chars_per_line")
+        self.assertEqual((rule["severity"], rule["status"], rule["cues"]),
+                         (delivery_qa.HARD, delivery_qa.FAIL, [1]))
+
+    def test_positioning_only_cue_is_dropped_but_empty_qa_stays_hard(self):
+        style = vertical_output.preset("tiktok")
+        raw_rows = [[0.0, 1.0, REVIEW["positioning_only"]], [1.3, 3.8, "خليك جوّه الكادر (123)"]]
+        subtitles.write_srt(self.srt, raw_rows, newline="\n")
+        clip = self._clip(duration=4)
+        # Match the reviewer's simulated parsed rows, independent of whether
+        # a particular subtitle reader strips overrides on its own.
+        with mock.patch.object(subtitles, "read_subs", return_value=raw_rows):
+            path, rows, bounds = self._export(clip, style, with_measurements=True)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][:2], [1.3, 3.8])
+        self.assertEqual(rows[0][2].rstrip(subtitles.RLM), raw_rows[1][2])
+        rails = self._rails(self._probe(style), bounds)
+        report = self._report(path, rendered_rows=rows, rendered_rails=rails)
+        self.assertEqual((report["cues"], report["verdict"]), (1, delivery_qa.VERDICT_PASS))
+        invalid = self._report(path, rendered_rows=[[0.0, 1.0, ""], *rows], rendered_rails=rails)
+        empty = self._check(invalid, "empty")
+        self.assertEqual((empty["severity"], empty["status"], empty["cues"]),
+                         (delivery_qa.HARD, delivery_qa.FAIL, [1]))
+        self.assertEqual(invalid["verdict"], delivery_qa.VERDICT_FAIL)

@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """Opt-in social video settings, measured in pixels on the final 1080x1920 frame."""
 from dataclasses import dataclass
+from bisect import bisect_right
 import math
 import os
 import re
+import unicodedata
 
 import i18n
 import subtitles
@@ -92,44 +94,89 @@ def _mark_line(text):
     return subtitles.mark_rtl([[0, 0, text]])[0][2]
 
 
-def _wrap_cue(text, layout, number, suggestion):
-    """Yield candidate lines, longest first, and accept measured fit decisions."""
-    family = subtitles.family_from_text(text)
-    cjk = subtitles.is_cjk(family)
-    tokens = list(text) if cjk else text.split()
-    sep = "" if cjk else " "
-    limit = max(1, layout.line_length // 2) if cjk else layout.line_length
-    lengths = [subtitles.vertical_line_length(token, family) for token in tokens]
-    sep_length = int(bool(sep) and family != "arabic")
-    lines = []
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff]")
+
+
+def _breakpoints(text, internal_cjk):
+    """Keep intact words; optionally allow legal breaks next to CJK glyphs."""
+    cuts = {match.end() for match in re.finditer(r"\S+", text)}
+    if internal_cjk:
+        for index in range(1, len(text)):
+            left, right = text[index - 1], text[index]
+            if not (_CJK.fullmatch(left) or _CJK.fullmatch(right)):
+                continue
+            if left.isspace() or right.isspace() or left == "\u200d" or right == "\u200d":
+                continue
+            if unicodedata.category(right).startswith("M"):
+                continue
+            cuts.add(index)
+    return sorted(cut for cut in cuts if cut == len(text) or
+                  (text[cut - 1] not in subtitles.NO_END and
+                   text[cut:].lstrip()[0] not in subtitles.NO_START))
+
+
+def _wrap_pass(text, cuts, layout, family, *, prefer):
+    """Yield lines to measure and return the chosen lines or None if none fit."""
     start = 0
-    while start < len(tokens):
-        end = start
-        count = 0
-        while end < len(tokens):
-            count += lengths[end] + (sep_length if end > start else 0)
-            if count > limit:
-                break
-            end += 1
-        for stop in range(end, start, -1):
-            candidate = sep.join(tokens[start:stop]).strip()
-            if not candidate:
-                continue
-            if cjk and stop < len(tokens) and (tokens[stop] in subtitles.NO_START or
-                                                tokens[stop - 1] in subtitles.NO_END):
-                continue
-            marked = _mark_line(candidate)
-            if (yield marked):
+    lines = []
+    while start < len(text):
+        first = bisect_right(cuts, start)
+        last = len(cuts)
+        if prefer:
+            target = max(1, layout.line_length // 2) if subtitles.is_cjk(family) else layout.line_length
+            last = first
+            while last < len(cuts):
+                candidate = text[start:cuts[last]].strip()
+                counted = candidate.replace(" ", "") if subtitles.is_cjk(family) else candidate
+                if last > first and subtitles.vertical_line_length(counted, family) > target:
+                    break
+                # A single intact word must still be measured even beyond target.
+                last += 1
+        # Fallback tries the longest lines in small batches. This keeps a
+        # difficult cue from spawning one FFmpeg process per candidate.
+        descending = cuts[first:last][::-1]
+        batch_size = 1 if prefer else 8
+        for offset in range(0, len(descending), batch_size):
+            group = [(stop, _mark_line(text[start:stop].strip()))
+                     for stop in descending[offset:offset + batch_size]]
+            fitted = yield [candidate for _stop, candidate in group]
+            choice = next(((stop, candidate) for stop, candidate in group if fitted[candidate]), None)
+            if choice is not None:
+                start, marked = choice
                 lines.append(marked)
-                start = stop
+                while start < len(text) and text[start].isspace():
+                    start += 1
                 break
         else:
-            message = i18n.t("Cue %d is too wide for this vertical layout.") % number
-            raise CaptionFitError(f"{message} {suggestion}")
-    if len(lines) > layout.max_lines:
+            return None
+    return lines
+
+
+def _wrap_cue(text, layout, number, suggestion):
+    """Measure the preferred layout first, then compact it if that cannot fit."""
+    family = subtitles.family_from_text(text)
+    cjk = subtitles.is_cjk(family)
+    # Japanese normally has no spaces. Korean/mixed text can keep whole words
+    # unless a measured compact pass demonstrates that they won't fit.
+    cuts = _breakpoints(text, internal_cjk=family == "japanese")
+    lines = yield from _wrap_pass(text, cuts, layout, family, prefer=True)
+    shortest = lines
+    if lines is None or len(lines) > layout.max_lines:
+        lines = yield from _wrap_pass(text, cuts, layout, family, prefer=False)
+        if lines is not None and (shortest is None or len(lines) < len(shortest)):
+            shortest = lines
+        if (shortest is None or len(shortest) > layout.max_lines) and cjk and family != "japanese":
+            cuts = _breakpoints(text, internal_cjk=True)
+            lines = yield from _wrap_pass(text, cuts, layout, family, prefer=False)
+            if lines is not None and (shortest is None or len(lines) < len(shortest)):
+                shortest = lines
+    if shortest is None:
+        message = i18n.t("Cue %d is too wide for this vertical layout.") % number
+        raise CaptionFitError(f"{message} {suggestion}")
+    if len(shortest) > layout.max_lines:
         message = i18n.t("Cue %d wraps to %d lines, but this vertical layout fits %d.")
-        raise CaptionFitError(f"{message % (number, len(lines), layout.max_lines)} {suggestion}")
-    return "\n".join(lines)
+        raise CaptionFitError(f"{message % (number, len(shortest), layout.max_lines)} {suggestion}")
+    return "\n".join(shortest)
 
 
 def prepared_rows(path, layout, measure_fit):
@@ -139,7 +186,7 @@ def prepared_rows(path, layout, measure_fit):
         raise CaptionFitError(i18n.t("The subtitle file has no readable cues."))
     suggestion = i18n.t("Shorten or split the cue, choose a smaller font, or try another preset.")
     active = []
-    result = [[start, end, ""] for start, end, _text in rows]
+    result = [None] * len(rows)
     for index, (_start, _end, text) in enumerate(rows):
         # Strip formatting that could otherwise override the platform layout.
         text = re.sub(r"\{\\[^{}]*\}|</?(?:[bius]|font)(?:\s[^<>]*)?>", "", text,
@@ -151,22 +198,23 @@ def prepared_rows(path, layout, measure_fit):
     if not active:
         raise CaptionFitError(i18n.t("The subtitle file has no readable cues."))
 
-    # Render one candidate per active cue per round, rather than spawning
-    # FFmpeg per line or measuring every combination of words. A repeated
-    # candidate is measured only once for this export.
+    # Render candidates from all active cues together. A repeated candidate
+    # is measured only once for this export.
     fits = {}
     while active:
-        missing = list(dict.fromkeys(text for _index, _cue, text in active if text not in fits))
+        missing = list(dict.fromkeys(text for _index, _cue, candidates in active
+                                     for text in candidates if text not in fits))
         if missing:
             fits.update(measure_fit(missing))
         waiting = []
-        for index, cue, text in active:
+        for index, cue, _candidates in active:
             try:
-                waiting.append((index, cue, cue.send(fits[text])))
+                waiting.append((index, cue, cue.send(fits)))
             except StopIteration as finished:
-                result[index][2] = finished.value
+                start, end, _text = rows[index]
+                result[index] = [start, end, finished.value]
         active = waiting
-    return result
+    return [row for row in result if row is not None]
 
 
 class CaptionFitProbe:
@@ -177,6 +225,7 @@ class CaptionFitProbe:
 
     def __init__(self, ffmpeg, work, style, layout, run):
         self.ffmpeg, self.work, self.style, self.layout, self.run = ffmpeg, work, style, layout, run
+        self.bounds = {}
 
     def __call__(self, texts):
         fits = {}
@@ -212,8 +261,12 @@ class CaptionFitProbe:
                     key, value = line.split("=", 1)
                     bounds[index][key.rsplit(".", 1)[1]] = int(value)
         for text, bbox in zip(batch, bounds):
-            fits[text] = ("x1" in bbox and "x2" in bbox and
-                          layout.left <= bbox["x1"] <= bbox["x2"] < WIDTH - layout.right)
+            if "x1" in bbox and "x2" in bbox:
+                left, right = bbox["x1"], bbox["x2"] + 1  # exclusive right edge
+                self.bounds[text] = (left, right)
+                fits[text] = layout.left <= left < right <= WIDTH - layout.right
+            else:
+                fits[text] = False
 
 
 def write_captions(path, rows, style, color, layout):

@@ -92,7 +92,8 @@ class QtVerticalOutputTest(unittest.TestCase):
         self.select(page, ("vertical", "reels"))
         page.line_box.setValue(15)
         rows = [[0.0, 1.0, "Line one\nLine two"]]
-        engine.burn_vertical = mock.Mock(return_value=(str(target), rows))
+        measured = {"Line one": (300, 400), "Line two": (305, 395)}
+        engine.burn_vertical = mock.Mock(return_value=(str(target), rows, measured))
         with mock.patch.object(delivery_qa, "check_delivery",
                                return_value={"verdict": delivery_qa.VERDICT_PASS, "checks": []}) as check:
             page.start_btn.click()
@@ -101,7 +102,8 @@ class QtVerticalOutputTest(unittest.TestCase):
             self.assertEqual(engine.burn_vertical.call_count, 1)
             self.assertEqual(engine.burn_vertical.call_args.args[-1]["vertical_platform"], "reels")
             self.assertEqual(check.call_args.kwargs["rendered_rows"], rows)
-            self.assertEqual(check.call_args.kwargs["profile"]["cpl_max"], 15)
+            self.assertEqual(engine.burn_vertical.call_args.args[-1]["line_length"], 15)
+            self.assertEqual(check.call_args.kwargs["rendered_rails"], (245, 835, measured))
             page.check_btn.click()
             self.assertTrue(wait_until(self.app, lambda: not page.is_busy(), 8000))
             self.assertEqual(check.call_count, 2)
@@ -118,11 +120,29 @@ class QtVerticalOutputTest(unittest.TestCase):
         subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
                         "color=c=black:s=320x180:r=4:d=5", "-c:v", "libx264", str(clip)],
                        check=True, capture_output=True, timeout=60)
+        # A wide, indivisible word in a Japanese cue pins the fit to real ink,
+        # even when Windows and Linux choose different fallback fonts for kana.
+        wide_word = "W" * 6
+        wide_pair = " ".join([wide_word] * 2)
         scenarios = (
-            ("en", "Quiet birds wait before flying south and leave the empty meadow still.", 5),
-            ("ja", "今日は公園で友達に会って一緒に散歩して夕方に帰りました", 4),
+            ("en", "Quiet birds wait before flying south and leave the empty meadow behind them all."),
+            ("ja", "はい " + " ".join([wide_word] * 4)),
         )
-        for language, cue, default_lines in scenarios:
+
+        def japanese_ink(style):
+            layout = vertical_output.caption_layout(style)
+            rail = vertical_output.WIDTH - layout.left - layout.right
+            probe = vertical_output.CaptionFitProbe(
+                ffmpeg, root, style, layout, lambda args, **kw: subprocess.run(args, check=True, **kw))
+            fits = probe([wide_word, wide_pair])
+            for candidate in (wide_word, wide_pair):
+                self.assertIn(candidate, probe.bounds,
+                              f"No caption ink measured at size {layout.size}; rail {rail} px")
+            word = probe.bounds[wide_word][1] - probe.bounds[wide_word][0]
+            pair = probe.bounds[wide_pair][1] - probe.bounds[wide_pair][0]
+            detail = f"size {layout.size}: one word {word} px, pair {pair} px vs rail {rail} px"
+            return fits, pair, rail, detail
+        for language, cue in scenarios:
             with self.subTest(language=language):
                 output = root / f"out-{language}"
                 srt = root / f"{language}.srt"
@@ -132,6 +152,12 @@ class QtVerticalOutputTest(unittest.TestCase):
                 engine.current_family = real_engine.current_family
                 page.set_inputs(str(clip), str(srt))
                 self.select(page, ("vertical", "tiktok"))
+                overflow_detail = ""
+                if language == "ja":
+                    fits, pair, rail, overflow_detail = japanese_ink(page.current_style())
+                    self.assertTrue(fits[wide_word], overflow_detail)
+                    self.assertGreater(pair, rail, "Expected overflow, " + overflow_detail)
+                    self.assertFalse(fits[wide_pair], "Expected overflow, " + overflow_detail)
                 failures = []
                 page.runner.failed.connect(failures.append)
                 # Don't require this OS image to have the same Japanese font
@@ -151,8 +177,9 @@ class QtVerticalOutputTest(unittest.TestCase):
                         mock.patch.object(delivery_qa, "check_delivery", side_effect=record) as check:
                     page.start_btn.click()
                     self.assertTrue(wait_until(self.app, lambda: not page.is_busy(), 8000))
-                    self.assertEqual(len(failures), 1)
-                    self.assertIn(f"Cue 1 wraps to {default_lines} lines", failures[0])
+                    self.assertEqual(len(failures), 1, overflow_detail)
+                    # The exact number can vary with the native fallback font.
+                    self.assertRegex(failures[0], r"Cue 1 wraps to [4-9] lines")
                     self.assertIn("this vertical layout fits 3", failures[0])
                     result_text = page.result_text.text()
                     self.assertTrue(result_text.startswith("Export not started:"))
@@ -169,15 +196,21 @@ class QtVerticalOutputTest(unittest.TestCase):
                     # Same text fits at this smaller size and still takes more
                     # than three lines, the old hard-coded QA cap.
                     page.size_box.setValue(34)
+                    fit_detail = ""
+                    if language == "ja":
+                        fits, pair, rail, fit_detail = japanese_ink(page.current_style())
+                        self.assertLessEqual(pair, rail, "Expected fit, " + fit_detail)
+                        self.assertTrue(fits[wide_pair], "Expected fit, " + fit_detail)
+                        print(f"Japanese caption witness: overflow {overflow_detail}; fit {fit_detail}")
                     page.start_btn.click()
                     self.assertTrue(wait_until(self.app, lambda: not page.is_busy(), 12000))
-                    self.assertEqual(len(failures), 1)
-                    self.assertEqual(sum("-c:v" in call.args[0] for call in encode.call_args_list), 1)
+                    self.assertEqual(len(failures), 1, fit_detail)
+                    self.assertEqual(sum("-c:v" in call.args[0] for call in encode.call_args_list), 1, fit_detail)
                     check.assert_called_once()
                     self.assertTrue(Path(page.last_output).is_file())
                     self.assertFalse(page.open_btn.isHidden())
                     self.assertEqual(reports[0]["verdict"], delivery_qa.VERDICT_PASS)
                     self.assertEqual(reports[0]["profile"]["lines_max"], 5)
                     lines = next(item for item in reports[0]["checks"] if item["id"] == "lines")
-                    self.assertEqual(lines["value"], default_lines)
+                    self.assertIn(lines["value"], (4, 5), fit_detail)
                     self.assertEqual(lines["status"], delivery_qa.PASS)

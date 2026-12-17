@@ -205,21 +205,41 @@ def check_speed(rows, profile):
                    _cue_numbers(bad), round(worst, 1), profile["cps_max"])
 
 
-def check_chars_per_line(rows, profile, *, vertical=False):
+def check_chars_per_line(rows, profile):
     """أطول سطر جوه الكارت (مش مجموع الكارت)."""
     bad, worst = [], 0
     for index, (_start, _end, text) in enumerate(rows):
-        if vertical:
-            family = subtitles.family_from_text(text)
-            value = max((subtitles.vertical_line_length(line, family) for line in _lines(text)),
-                        default=0)
-        else:
-            value = _cpl(text)
+        value = _cpl(text)
         worst = max(worst, value)
         if value > int(profile["cpl_max"]):
             bad.append(index)
     return _result("chars_per_line", HARD, FAIL if bad else PASS, len(bad),
                    _cue_numbers(bad), worst, profile["cpl_max"])
+
+
+def check_caption_rails(rows, rails):
+    """Hard vertical gate: every emitted line needs ink inside both rails."""
+    if rails is None:
+        return _result("caption_rails", HARD, UNVERIFIED, note="missing_rail_measurement")
+    left, right, measured = rails
+    outside, unknown = [], []
+    for index, (_start, _end, text) in enumerate(rows):
+        for line in text.splitlines():
+            if not line.strip():
+                continue  # check_empty remains the hard check for empty cues.
+            bounds = measured.get(line)
+            if bounds is None:
+                unknown.append(index)
+            elif not left <= bounds[0] < bounds[1] <= right:
+                outside.append(index)
+    if outside:
+        cues = sorted(set(outside))
+        return _result("caption_rails", HARD, FAIL, len(cues), _cue_numbers(cues))
+    if unknown:
+        cues = sorted(set(unknown))
+        return _result("caption_rails", HARD, UNVERIFIED, len(cues), _cue_numbers(cues),
+                       note="missing_rail_measurement")
+    return _result("caption_rails", HARD, PASS)
 
 
 def check_lines(rows, profile):
@@ -598,7 +618,7 @@ class FfmpegProbe:
 
 def check_delivery(burned, subtitle="", profile=None, source="",
                    translation_expected=None, top=False, style="", burned_srt="",
-                   probe=None, ffmpeg="", ffprobe="", rendered_rows=None):
+                   probe=None, ffmpeg="", ffprobe="", rendered_rows=None, rendered_rails=None):
     """الفحص الكامل: بيرجع تقريرًا قابلًا للتسلسل JSON.
 
     burned: ملف الفيديو المحروق اللي بيتسلّم.
@@ -621,7 +641,8 @@ def check_delivery(burned, subtitle="", profile=None, source="",
 
     checks = [
         check_speed(burned_rows, settings),
-        check_chars_per_line(burned_rows, settings, vertical=rendered_rows is not None),
+        (check_caption_rails(burned_rows, rendered_rails) if rendered_rows is not None
+         else check_chars_per_line(burned_rows, settings)),
         check_lines(burned_rows, settings),
         check_min_duration(burned_rows, settings),
         check_max_duration(burned_rows, settings),

@@ -1648,6 +1648,7 @@ def burn_vertical(video, srt_path, job, on_status, style):
         measure = vertical_output.CaptionFitProbe(ffmpeg, work, style, layout,
                                                   lambda args, **kw: run_cmd(args, job, **kw))
         rows = vertical_output.prepared_rows(srt_path, layout, measure)
+        emitted = {line: measure.bounds[line] for _start, _end, text in rows for line in text.splitlines()}
         os.makedirs(OUT_DIR, exist_ok=True)
         name = fit_name(os.path.splitext(os.path.basename(video))[0])
         target = unique_path(os.path.join(OUT_DIR, name + "_" + platform + "_9x16.mp4"))
@@ -1665,7 +1666,7 @@ def burn_vertical(video, srt_path, job, on_status, style):
         except Exception:
             _remove_quietly(target)
             raise
-    return target, rows
+    return target, rows, emitted
 
 
 THEMES = {

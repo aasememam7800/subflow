@@ -280,7 +280,7 @@
   "plain": 0
  },
  "tests/test_vertical_output.py": {
-  "methods": 8,
+  "methods": 11,
   "plain": 0
  },
  "tests/test_window_drop.py": {
