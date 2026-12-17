@@ -39,6 +39,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.batch = Batch(engine, settings)
         self.lineset = LineSet(engine)
         self.workspace = Workspace(engine, settings, self.batch, self.lineset)
+        self._rate_index = 0
+        self._back_index = 0
+        self._bind_player_keys()
         self.setCentralWidget(self.workspace)
         self.setWindowTitle(UI_NAME)
         self.setMinimumSize(SETTINGS_MIN_W, SETTINGS_MIN_H)
@@ -458,6 +461,80 @@ class MainWindow(QtWidgets.QMainWindow):
         self.batch.fileChanged.emit(position)
         self.batch.changed.emit()
         self.show_file(position)
+
+
+    # ---------- مفاتيح المشغّل: J/K/L/I/O ----------
+    RATES = (1.0, 2.0, 4.0)
+    BACK_STEPS = (1.0, 2.0, 4.0)
+
+    def _bind_player_keys(self):
+        """J/K/L/I/O زي أي برنامج فيديو، ومكتوبة في تلميح الأزرار."""
+        keys = ((QtCore.Qt.Key_L, self._play_forward),
+                (QtCore.Qt.Key_J, self._play_back),
+                (QtCore.Qt.Key_K, self._pause_playback),
+                (QtCore.Qt.Key_I, lambda: self._mark_boundary("start")),
+                (QtCore.Qt.Key_O, lambda: self._mark_boundary("end")))
+        for key, slot in keys:
+            shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), self)
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(slot)
+
+    def _typing(self):
+        """المفاتيح ما تشتغلش وانت بتكتب في خانة نص."""
+        widget = QtWidgets.QApplication.focusWidget()
+        return isinstance(widget, (QtWidgets.QLineEdit, QtWidgets.QTextEdit,
+                                   QtWidgets.QPlainTextEdit, QtWidgets.QAbstractSpinBox,
+                                   QtWidgets.QComboBox))
+
+    def _surface(self):
+        try:
+            return self.workspace.player.surface
+        except Exception:
+            return None
+
+    def _play_forward(self):
+        if self._typing():
+            return
+        surface = self._surface()
+        if surface is None:
+            return
+        if not surface.is_playing():
+            self._rate_index = 0
+            surface.set_rate(self.RATES[0])
+            surface.play()
+            return
+        self._rate_index = (self._rate_index + 1) % len(self.RATES)
+        surface.set_rate(self.RATES[self._rate_index])
+
+    def _play_back(self):
+        """خطوة لورا بالـseek. المشغّل مابيشغّلش لورا، فده مش تشغيل عكسي."""
+        if self._typing():
+            return
+        surface = self._surface()
+        if surface is None:
+            return
+        surface.pause()
+        step = self.BACK_STEPS[self._back_index]
+        self._back_index = (self._back_index + 1) % len(self.BACK_STEPS)
+        surface.seek(max(0.0, surface.position_ms() / 1000.0 - step))
+
+    def _pause_playback(self):
+        if self._typing():
+            return
+        surface = self._surface()
+        if surface is not None:
+            surface.pause()
+
+    def _mark_boundary(self, which):
+        """I بتحط بداية السطر المختار، O نهايته، من مكان المشغّل."""
+        if self._typing():
+            return
+        surface = self._surface()
+        if surface is None:
+            return
+        index = self.lineset.selected
+        if self.lineset.set_boundary(index, which, surface.position_ms() / 1000.0):
+            self.workspace.lines.select_source(index)
 
     def _on_file_done(self, video, srt, txt, rows, info=None):
         entry, index = self._entry_for(video)

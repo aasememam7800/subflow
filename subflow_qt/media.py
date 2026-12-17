@@ -122,6 +122,31 @@ class VideoSurface(QtWidgets.QGraphicsView):
                 return False
         return False
 
+    def set_rate(self, rate):
+        """سرعة التشغيل. QtMultimedia مابيشغّلش لورا، فالسالب مش بيتبعت."""
+        if self.player is not None:
+            try:
+                self.player.setPlaybackRate(max(0.25, float(rate)))
+            except Exception:
+                pass
+
+    def rate(self):
+        if self.player is not None:
+            try:
+                return float(self.player.playbackRate())
+            except Exception:
+                return 1.0
+        return 1.0
+
+    def is_playing(self):
+        if self.player is None:
+            return False
+        try:
+            from PySide6 import QtMultimedia
+            return self.player.playbackState() == QtMultimedia.QMediaPlaybackState.PlayingState
+        except Exception:
+            return False
+
     def pause(self):
         if self.player is not None:
             try:

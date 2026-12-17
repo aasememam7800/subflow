@@ -125,5 +125,68 @@ class LineSetRowsTest(unittest.TestCase):
         self.assertEqual([line.text for line in lineset.lines], ["line 1", "line 3"])
 
 
+class PlayerKeysTest(unittest.TestCase):
+    """J/K/L/I/O: العلامات بتحط حدود السطر، والمفاتيح مابتشتغلش وانت بتكتب."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self):
+        from subflow_qt import theme
+        from subflow_qt.window import MainWindow
+        engine = FakeEngine()
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        window.lineset.load(make_srt(None, "keys.srt", lines=3))
+        return window
+
+    def test_the_mark_keys_set_the_selected_line_from_the_player(self):
+        window = self.make()
+        surface = window.workspace.player.surface
+        window.workspace.lines.select_source(1)
+        surface.position_ms = lambda: 2500
+        window._mark_boundary("start")
+        self.assertAlmostEqual(window.lineset.lines[1].start, 2.5, places=3)
+        surface.position_ms = lambda: 3500
+        window._mark_boundary("end")
+        self.assertAlmostEqual(window.lineset.lines[1].end, 3.5, places=3)
+
+    def test_a_mark_never_inverts_the_cue(self):
+        window = self.make()
+        surface = window.workspace.player.surface
+        window.workspace.lines.select_source(1)
+        surface.position_ms = lambda: 10000
+        window._mark_boundary("start")
+        self.assertLess(window.lineset.lines[1].start, window.lineset.lines[1].end)
+
+    def test_the_keys_do_not_fire_while_typing(self):
+        window = self.make()
+        from PySide6 import QtWidgets
+        field = QtWidgets.QLineEdit(window)
+        field.show()
+        field.setFocus()
+        self.app.processEvents()
+        window.workspace.lines.select_source(0)
+        before = window.lineset.lines[0].start
+        window._mark_boundary("start")
+        self.assertEqual(window.lineset.lines[0].start, before)
+
+    def test_back_stepping_moves_the_position_and_is_not_reverse_playback(self):
+        window = self.make()
+        surface = window.workspace.player.surface
+        surface.position_ms = lambda: 5000
+        moved = []
+        surface.seek = lambda seconds: moved.append(round(seconds, 2))
+        window._play_back()
+        self.assertEqual(moved, [4.0])
+        window._play_back()
+        self.assertEqual(moved[-1], 3.0)
+
+
 if __name__ == "__main__":
     unittest.main()
