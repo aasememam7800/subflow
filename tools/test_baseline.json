@@ -88,7 +88,7 @@
   "plain": 0
  },
  "tests/test_memory_engine.py": {
-  "methods": 5,
+  "methods": 7,
   "plain": 0
  },
  "tests/test_memory_io.py": {

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """المحرك: تصدير القاموس والذاكرة واستيرادهم، والسطر المستورد بيتستخدم فعلًا."""
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,24 @@ sys.path.insert(0, ROOT)
 
 import engine  # noqa: E402
 import memory_io  # noqa: E402
+
+
+class _FailingConnection:
+    """غلاف حوالين الاتصال بيوقع في الاستدعاء رقم N، عشان نتأكد إن المعاملة بترجع."""
+
+    def __init__(self, connection, fail_at):
+        self._connection = connection
+        self._fail_at = fail_at
+        self.calls = 0
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+    def execute(self, sql, *args, **kwargs):
+        self.calls += 1
+        if self.calls == self._fail_at:
+            raise sqlite3.OperationalError("disk I/O error")
+        return self._connection.execute(sql, *args, **kwargs)
 
 
 class EngineMemoryTests(unittest.TestCase):
@@ -64,6 +83,33 @@ class EngineMemoryTests(unittest.TestCase):
         self.assertEqual(engine.export_tm(target), 2)
         self.assertEqual(sorted(memory_io.read_tm(target)),
                          sorted([("SubFlow", "سب فلو"), ("cue", "سطر")]))
+
+    def test_an_import_that_fails_partway_writes_nothing(self):
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("a", "١"), ("b", "٢"), ("c", "٣"), ("d", "٤")])
+        memory = engine.tm_memory()
+        real = memory.conn
+        memory.conn = _FailingConnection(real, fail_at=3)
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                engine.import_tm(source)
+        finally:
+            memory.conn = real
+        # ولا صف اتكتب: الاستيراد يا كله يا ولا حاجة
+        self.assertEqual(engine.tm_stats()["entries"], 0)
+
+    def test_put_many_writes_a_batch_and_rolls_back_on_failure(self):
+        memory = engine.tm_memory()
+        self.assertEqual(memory.put_many([("a", "١"), ("b", "٢")], ""), 2)
+        self.assertEqual(engine.tm_stats()["entries"], 2)
+        real = memory.conn
+        memory.conn = _FailingConnection(real, fail_at=2)
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                memory.put_many([("c", "٣"), ("d", "٤")], "")
+        finally:
+            memory.conn = real
+        self.assertEqual(engine.tm_stats()["entries"], 2)
 
     def test_an_imported_line_is_read_back_by_the_memory_lookup(self):
         # الاستيراد بيكتب بمحرك فاضي، والقراءة في الترجمة بقت بتقبل ده
