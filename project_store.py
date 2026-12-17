@@ -632,7 +632,7 @@ class ProjectStore:
             self._db.backup(dest)
         finally:
             dest.close()
-        with open(tmp, "rb") as fh:
+        with open(tmp, "r+b") as fh:
             os.fsync(fh.fileno())
         os.replace(tmp, self.autosave_path)
         return self.autosave_path
@@ -672,7 +672,7 @@ class ProjectStore:
                          ("snapshot_at", str(int(time.time())))])
             finally:
                 snap.close()
-            with open(tmp, "rb") as fh:
+            with open(tmp, "r+b") as fh:
                 os.fsync(fh.fileno())
             os.replace(tmp, self.autosave_path)
         finally:

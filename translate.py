@@ -250,6 +250,11 @@ def translate_rows(models_dir, src, dst, rows, engine="auto",
     """
     texts = [str(row[2]) for row in rows]
     engine = str(engine or "auto").lower()
+    if is_online_engine(engine) and not ONLINE_ALLOWED:
+        # قاعدة المنتج: مفيش تحويل صامت لأونلاين أو مدفوع. المحرك الأونلاين
+        # مش بيشتغل غير لما المستخدم يفعّله بنفسه، وإلا بنفشل بصوت عالي.
+        raise EngineError(t("Online engines are off: nothing was sent to any service. "
+                            "Turn them on in Settings first."))
     if engine == "auto":
         # الافتراضي: Hy-MT3 أول ما النموذج والخادم جاهزين، وArgos fallback فقط
         # (قياس FLORES-200: Hy-MT3 يكسب Argos en->ar بفرق +10.8 chrF).
@@ -585,7 +590,7 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
         return result, engine, []
 
     if engine_resilience is None:
-        raise EngineError(t("No translation engine worked: resilience unavailable"))
+        raise EngineError(t("No translation engine worked: ") + t("not available"))
 
     session = _resilience_session()
     if quotas:
@@ -648,11 +653,21 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
 # مضمونة وممكن تخالف شروط الخدمة. قرار المالك: تفضل خيار متاح في مرحلة التطوير دي،
 # وتتشال قبل البيع. للإيقاف فورًا: set SUBFLOW_ALLOW_UNOFFICIAL=0
 ALLOW_UNOFFICIAL_ENGINES = os.environ.get("SUBFLOW_ALLOW_UNOFFICIAL", "1") != "0"
-ENGINES = ["auto", "hy-mt3", "argos", "mymemory"] + (["google"] if ALLOW_UNOFFICIAL_ENGINES else [])
+# محركات محلية: نص الترجمة بيفضل على الجهاز.
+OFFLINE_ENGINES = ["hy-mt3", "argos"]
+# محركات أونلاين مجانية: نص الترجمة بيسيب الجهاز. مش بتظهر في القايمة ومش
+# بتشتغل غير لما المستخدم يفعّلها بنفسه (online_engines في الإعدادات).
+ONLINE_ENGINES = ["mymemory"] + (["google"] if ALLOW_UNOFFICIAL_ENGINES else [])
+# محركات رسمية بمفتاح API بيدخله المستخدم: أونلاين برضه، وبتظهر بعد المفتاح
+# ومع التفعيل الصريح.
+CLOUD_ENGINES = ["deepl", "google_cloud"]
 # الافتراضي auto: Hy-MT3 عند الجاهزية وArgos fallback فقط، بلا أونلاين صامت.
 DEFAULT_ENGINE = "auto"
-# محركات رسمية بمفتاح API بيدخله المستخدم (بتظهر في واجهة 4.x)
-CLOUD_ENGINES = ["deepl", "google_cloud"]
+# القايمة الأساسية: تلقائي + المحلي. الأونلاين بيتضاف في engine_choices()
+# بعد التفعيل الصريح بس، فمفيش أي طريق يوصله من غير اختيار المستخدم.
+ENGINES = ["auto"] + OFFLINE_ENGINES
+# مقفول افتراضيًا: مفيش محرك أونلاين بيشتغل من غير طلب صريح.
+ONLINE_ALLOWED = False
 # إيه اللي كل محرك بيعرفه فعلاً. البنود اللي مش هنا مش بتتفعّل في الواجهة،
 # بدل ما تظهر وتفشل بصمت (Argos وGoogle غير الرسمي وMyMemory مالهمش سياق ولا قاموس).
 CAPABILITIES = {
@@ -680,6 +695,47 @@ ENGINE_LABEL = {"auto": "Auto (Hy-MT3, Argos fallback)",
                 "deepl": "DeepL (API key)",
                 "google_cloud": "Google Cloud (API key)"}
 API_KEYS = {}
+
+
+def is_online_engine(name):
+    """المحرك ده بيبعت نص الترجمة لخدمة على النت؟"""
+    return str(name or "").strip().lower() in (set(ONLINE_ENGINES) | set(CLOUD_ENGINES))
+
+
+def set_online_allowed(allowed):
+    """تفعيل/إيقاف المحركات الأونلاين. الافتراضي مقفول، والتفعيل قرار المستخدم."""
+    global ONLINE_ALLOWED
+    ONLINE_ALLOWED = bool(allowed)
+    return ONLINE_ALLOWED
+
+
+def online_allowed():
+    return bool(ONLINE_ALLOWED)
+
+
+def engine_choices(settings=None):
+    """المحركات اللي تتعرض في الواجهة: (الاسم, الكود) من غير أي تكرار.
+
+    «تلقائي» بيظهر مرة واحدة بس، والأونلاين مش بيظهر خالص لحد ما المستخدم
+    يفعّله من الإعدادات؛ ومحركات المفاتيح محتاجة المفتاح كمان.
+    """
+    settings = settings or {}
+    enabled = bool(settings.get("online_engines")) or ONLINE_ALLOWED
+    names = ["auto"] + list(OFFLINE_ENGINES)
+    if enabled:
+        names += list(ONLINE_ENGINES)
+        if str(settings.get("deepl_key") or "").strip():
+            names.append("deepl")
+        if str(settings.get("google_cloud_key") or "").strip():
+            names.append("google_cloud")
+    choices, seen = [], set()
+    for name in names:
+        if name in seen or name not in ENGINE_LABEL:
+            continue
+        seen.add(name)
+        choices.append((ENGINE_LABEL[name], name))
+    return choices
+
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")

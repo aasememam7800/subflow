@@ -152,6 +152,17 @@ class PathPicker(QtWidgets.QFrame):
         self.pathChanged.emit(self._path)
         return True
 
+    def show_path(self, path):
+        """يعرض مسار من غير ما يطلق pathChanged.
+
+        بيستخدمه المحرر بعد «حفظ باسم»: الملف بقى موجود والاسم الظاهر لازم
+        يتغيّر، من غير ما الجدول يتقرا من القرص تاني والتراجع يتضيّع.
+        """
+        path = os.path.abspath(path) if path else ""
+        self._path = path
+        self._refresh()
+        return True
+
     def clear(self):
         self.set_path("")
 

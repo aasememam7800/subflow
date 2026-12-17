@@ -16,6 +16,7 @@ import exports as _exports
 import i18n as _i18n
 import video_clean as _vc
 import subtitles as _subtitles
+import langs as _langs
 import qc as _qc
 import tm as _tm
 import translate as _translate
@@ -179,17 +180,27 @@ def translate_languages():
 
 
 def translate_engines(settings=None):
-    """المحركات المتاحة دلوقتي: تلقائي/Argos/MyMemory/(جوجل لو مسموح)/ومحركات الـAPI لو المفتاح موجود."""
-    names = list(_translate.ENGINES)
-    keys = settings or {}
-    if str(keys.get("deepl_key") or "").strip():
-        names.append("deepl")
-    if str(keys.get("google_cloud_key") or "").strip():
-        names.append("google_cloud")
-    rows = [(_translate.ENGINE_LABEL[name], name) for name in names]
-    if len(rows) > 1:
-        rows.insert(0, ("تلقائي (الأفضل المتاح)", "auto"))
-    return rows
+    """المحركات المتاحة دلوقتي: تلقائي + المحلي، والأونلاين بعد تفعيل صريح.
+
+    القايمة نفسها جاية من translate.engine_choices، عشان مفيش خيار يتكرر
+    ومفيش محرك أونلاين يظهر من غير ما المستخدم يفعّله في الإعدادات.
+    """
+    return _translate.engine_choices(settings or {})
+
+
+def online_engines_enabled(settings=None):
+    """المستخدم فعّل المحركات الأونلاين بنفسه؟ (الافتراضي: لأ)"""
+    return bool((settings or {}).get("online_engines"))
+
+
+def online_engine(name):
+    """المحرك ده بيبعت النص بره الجهاز؟"""
+    return _translate.is_online_engine(name)
+
+
+def online_allowed():
+    """المحرك مفعّل دلوقتي للأونلاين؟ (بيتحدد من الإعدادات)"""
+    return _translate.online_allowed()
 
 
 def engine_capabilities(name):
@@ -272,6 +283,8 @@ def configure_keys(settings):
     keys = load_keys(settings)
     _translate.configure({"deepl": keys.get("deepl_key"),
                           "google_cloud": keys.get("google_cloud_key")})
+    # نفس القرار بيوصل للمحرك: الأونلاين مقفول إلا لو المستخدم فعّله
+    _translate.set_online_allowed(bool((settings or {}).get("online_engines")))
 
 
 def translate_missing(src, dst):
@@ -385,15 +398,22 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if memory is not None and not auto:
         # المحرك الصريح بس هو اللي بنقرا منه الذاكرة: الخلط بين محركين في ملف واحد
         # بيطلّع ترجمة بأساليب مختلفة في نفس الملف.
-        pending = []
-        for index, row in enumerate(rows):
-            known = memory.get(row[2], engine)
-            if known:
-                hits[index] = known
-            else:
-                pending.append(index)
-        if hits:
-            _vc.log("Translation memory: %d of %d line(s) came from earlier runs" % (len(hits), len(rows)))
+        try:
+            pending = []
+            for index, row in enumerate(rows):
+                known = memory.get(row[2], engine)
+                if known:
+                    hits[index] = known
+                else:
+                    pending.append(index)
+            if hits:
+                _vc.log("Translation memory: %d of %d line(s) came from earlier runs" % (len(hits), len(rows)))
+        except Exception:
+            # الذاكرة كاش: أي عطل فيها بيتسجل والترجمة بتكمل من غيرها،
+            # بدل ما الملف كله يفشل على قراءة كاش.
+            log_exception("translation memory read failed, translating every line")
+            hits = {}
+            pending = list(range(len(rows)))
         rows_for_engine = [rows[index] for index in pending]
     else:
         pending = list(range(len(rows)))
@@ -817,6 +837,11 @@ def tidy_rows(rows, family=None):
     return _subtitles.reflow(_subtitles.fix_timings(rows), family)
 
 
+def tidy_plan(rows, family=None):
+    """نفس tidy_rows، بس مع ملخص اللي هيتغيّر — الواجهة بتعلنه وتستأذن قبله."""
+    return _langs.tidy_plan(rows, family)
+
+
 def check_rows(rows, family=None):
     """فحص الجودة: بيرجّع قاموس بعدد كل نوع مشكلة."""
     family = family or _subtitles.family_from_text(" ".join(str(row[2]) for row in rows[:40]))
@@ -968,7 +993,7 @@ def sync_with_video(srt, video, on_status=None, cancel=None):
     _vc.log("Synced: " + target)
     return target
 
-EXPORT_KINDS = ("vtt", "ass", "docx", "pdf")
+EXPORT_KINDS = ("vtt", "ass", "ssa", "txt", "docx", "pdf")
 
 
 def pdf_available():
@@ -980,7 +1005,7 @@ def pdf_available():
 
 
 def export_subs(path, kind):
-    """srt/ass → vtt أو ass أو docx أو pdf في فولدر الناتج. بيرجّع (المسار، عدد السطور)."""
+    """srt/ass → vtt أو ass أو ssa أو txt أو docx أو pdf في فولدر الناتج. بيرجّع (المسار، عدد السطور)."""
     kind = str(kind or "").lower()
     if kind not in EXPORT_KINDS:
         raise RuntimeError("unknown export format: %r" % kind)
@@ -994,6 +1019,19 @@ def export_subs(path, kind):
         _exports.write_vtt(target, rows)
     elif kind == "ass":
         _vc.write_ass_file(target, rows, _vc.load_settings())
+    elif kind == "ssa":
+        # نفس ستايل الحرق، بصيغة SSA القديمة (v4.00) بدل ASS (v4.00+)
+        style = _vc.load_settings()
+        sample = " ".join(str(row[2]) for row in rows[:5])
+        family = _subtitles.family_from_text(sample) if sample.strip() else "arabic"
+        _exports.write_ssa(target, rows,
+                           font=style.get("font_name") or _subtitles.font_for(family),
+                           size=int(style.get("font_size", 22) or 22),
+                           color=dict(_vc.COLORS).get(style.get("font_color", "White"), "#FFFFFF"),
+                           outline=int(style.get("outline", 2) or 2),
+                           position=style.get("position", "Bottom"))
+    elif kind == "txt":
+        _exports.write_txt(target, rows)
     elif kind == "docx":
         _exports.write_docx(target, rows, title=base)
     else:

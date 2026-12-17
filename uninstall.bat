@@ -44,7 +44,7 @@ REM Files are deleted one by one like the installer does it, never the whole
 REM folder in one blow: settings.json, the models and the logs may matter to the user.
 set "DELFAIL=0"
 if exist "%DEST%\subflow_qt" rmdir /s /q "%DEST%\subflow_qt"
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py translate.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py qc.py report.py tm.py lang.json run.bat setup.bat app.ico SubFlow.vbs SubFlow4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py README.txt setup-log.txt startup-error.txt Uninstall.exe) do (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py project_memory.py tighten.py project.py langs.py lang.json run.bat setup.bat app.ico SubFlow.vbs SubFlow4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py README.txt setup-log.txt startup-error.txt Uninstall.exe) do (
     if exist "%DEST%\%%F" (
         del /q "%DEST%\%%F" >nul 2>nul
         if exist "%DEST%\%%F" (

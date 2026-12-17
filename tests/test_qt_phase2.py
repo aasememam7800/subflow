@@ -136,7 +136,8 @@ class Phase2(unittest.TestCase):
         window, engine = self.make({"bad.srt": "fail"})
         page = window.translate
         page.set_srt(make_srt(name="bad.srt"))
-        page.engine_box.setCurrentIndex(1)                     # Google
+        page.engine_box.setCurrentIndex(
+            [page.engine_box.itemData(i) for i in range(page.engine_box.count())].index("google"))
         page.start()
         self.assertTrue(wait_until(self.app, idle(page)))
         self.assertIn("google", page.result_text.text())
@@ -175,6 +176,43 @@ class Phase2(unittest.TestCase):
         window.set_language("ar")
         after = (page.from_box.currentData(), page.to_box.currentData(), page.engine_box.currentData())
         self.assertEqual(before, after)
+
+    # ---------- القاعدة: مفيش أونلاين صامت ----------
+    def test_auto_note_does_not_promise_an_online_fallback(self):
+        window, _engine = self.make(lang="en")
+        page = window.translate
+        page.engine_box.setCurrentIndex(
+            [page.engine_box.itemData(i) for i in range(page.engine_box.count())].index("auto"))
+        note = page.note.text().lower()
+        self.assertIn("local", note)
+        self.assertIn("never continues online", note)
+
+    def test_online_engine_says_it_is_off_until_the_user_turns_it_on(self):
+        window, _engine = self.make(lang="en")
+        page = window.translate
+        names = [page.engine_box.itemData(i) for i in range(page.engine_box.count())]
+        page.engine_box.setCurrentIndex(names.index("google"))
+        self.assertIn("turned off", page.note.text().lower())
+
+    def test_turning_online_on_explains_what_leaves_the_machine(self):
+        window, _engine = self.make({"online": True}, lang="en")
+        page = window.translate
+        names = [page.engine_box.itemData(i) for i in range(page.engine_box.count())]
+        page.engine_box.setCurrentIndex(names.index("google"))
+        self.assertIn("sent to an external service", page.note.text().lower())
+
+    def test_the_other_job_message_clears_when_the_job_ends(self):
+        from subflow_qt.strings import tr
+        window, _engine = self.make({"slow.srt": "slow"})
+        page = window.translate
+        page.set_srt(make_srt(name="slow.srt"))
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: page.is_busy()))
+        self.assertEqual(window.burn.status.text(), tr("locked_hint"))
+        page.cancel()
+        self.assertTrue(wait_until(self.app, idle(page)))
+        self.assertNotEqual(window.burn.status.text(), tr("locked_hint"))
+        self.assertNotEqual(window.transcribe.status.text(), tr("locked_hint"))
 
     # ---------- من التفريغ للترجمة ----------
     def test_transcribe_next_steps_prefill_other_pages(self):

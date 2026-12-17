@@ -120,9 +120,13 @@ class RealEngine(unittest.TestCase):
         self.assertIn("ar", langs)
         names = [name for _label, name in engine.translate_engines({})]
         self.assertIn("argos", names)
-        self.assertIn("google", names)
-        self.assertEqual(engine.default_engine(), "google")
-        with_keys = [name for _l, name in engine.translate_engines({"deepl_key": "k", "google_cloud_key": "k"})]
+        # الأونلاين مش بيظهر لوحده: لازم تفعيل صريح (مفيش تحويل صامت)
+        self.assertNotIn("google", names)
+        self.assertEqual(engine.default_engine(), "auto")
+        self.assertNotIn("deepl", [name for _l, name in engine.translate_engines({"deepl_key": "k"})])
+        online = {"online_engines": True, "deepl_key": "k", "google_cloud_key": "k"}
+        with_keys = [name for _l, name in engine.translate_engines(online)]
+        self.assertIn("google", with_keys)
         self.assertTrue({"deepl", "google_cloud"} <= set(with_keys))
         self.assertIsInstance(engine.translate_missing("en", "ar"), list)
         # المكان بيتعمل بـ{\an8} جوه كل سطر، والستايل دايمًا Alignment=2 (إصلاح 3.4.36)
