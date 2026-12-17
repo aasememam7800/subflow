@@ -1,5 +1,5 @@
 {
-  "name": "FFmpeg (gyan.dev release essentials, win64 static)",
+  "name": "FFmpeg (gyan.dev release essentials, win64 static) with a verified BtbN fallback",
   "version": "9.1",
   "build": "9.1-essentials_build-www.gyan.dev",
   "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
@@ -13,5 +13,21 @@
     "LICENSE",
     "README.txt"
   ],
-  "note": "URL is moving; build MUST fail if sha256 or version differs from this manifest. Update manifest, THIRD_PARTY_LICENSES.md and source offer together when bumping."
+  "note": "URLs move and hosts go down: the build tries the primary, then the fallback, and refuses to build if neither downloads and matches its own sha256. The two archives are different builds, not the same bytes, so each carries its own hash - never reuse one hash for both. Update a URL and its hash together, and keep this manifest, .github/workflows/build-windows.yml, THIRD_PARTY_LICENSES.md and the source offer in step when bumping.",
+  "fallback": {
+    "name": "FFmpeg (BtbN autobuild, win64 gpl, 9.1 branch)",
+    "version": "9.1 (n9.1-53-gc00b149001)",
+    "build": "autobuild-2026-12-16-13-58",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-16-13-58/ffmpeg-n9.1-53-gc00b149001-win64-gpl-9.1.zip",
+    "sha256": "c678a19b29bf283f296604f8c0c2a03e948385fa0e1ebfcf7fb1b9d0b458f16f",
+    "license": "GPL-3.0",
+    "build_source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds",
+    "ship_files": [
+      "ffmpeg.exe",
+      "ffprobe.exe",
+      "LICENSE",
+      "README.txt"
+    ],
+    "note": "Different build from the primary, so a different hash: do not treat the two as one artifact. The archive has no README.txt of its own; the build writes one that records the source and hash."
+  }
 }
