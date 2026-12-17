@@ -1,0 +1,469 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""مشغّل اختبارات stdlib صادق لSubFlow — بلا اعتماد جديد (لا pytest).
+
+المشكلة: `python -m unittest discover` يجمع TestCase فقط ويفوّت دوال
+`test_*` العادية على مستوى الوحدة بصمت، فالأخضر لا يثبت أنها اشتغلت.
+
+شرط القبول (Instinct، 2026-12-17) مطبَّق حرفيًا:
+- أي ملف يفشل استيراده فشل صريح، لا تخطٍّ، وباقي الملفات تكمل.
+- قائمة التخطي بأسماء صريحة كاملة فقط — لا wildcard ولا أنماط.
+- ما ليس في القائمة ينفَّذ أو يفشل صراحة؛ لا منطقة وسطى.
+- المخرجات تطبع دائمًا عدد الملفات المكتشفة والمنفَّذة (وعدد
+  الاختبارات المكتشفة والمنفَّذة) فأي فرق يظهر في السطر الأخير.
+
+آلية العمل:
+1. اكتشاف نصي (AST) قبل أي import: كل دالة `test_*` عادية على مستوى
+   الوحدة وكل طريقة `test_*` داخل class في كل `tests/**/test_*.py`.
+   تعريف `test_*` متداخل/مشروط، أو مكرر، أو طريقة async داخل
+   TestCase (unittest لا ينتظرها فتنجح كذبًا) = مشكلة صريحة.
+   ملف `tests/**/*_test.py` لا يُجمع = مشكلة صريحة لا صمت.
+2. TestCase عبر unittest، والدوال العادية مباشرة، مع shim صغير
+   لfixture ‏`monkeypatch` (setattr/delattr/setenv/delenv + undo) و
+   `tmp_path`. أي fixture أخرى = فشل صريح لا تخطٍّ صامت.
+3. حارس تنفيذ: المكتشف = المنفَّذ بالضبط (ناجح/فاشل/خطأ/متخطَّى
+   معلن/expected-failure) — مفوّت أو مكرر أو غريب يفشل الكل.
+   فشل أو خطأ أي TestCase مشكلة صريحة في رمز الخروج، لا طباعة فقط.
+4. حارس عدد: خط أساس لكل ملف في `tools/test_baseline.json`
+   (plain + methods). أي انحراف يفشل حتى يُحدَّث في نفس الـPR بسبب.
+5. تخطٍّ صريح فقط: كل skip فعلي يجب أن يكون اسمه الكامل في
+   EXPLICIT_SKIPS بسبب مكتوب. مدخل لم يتخطَّ في هذه البيئة تحذير
+   ظاهر لا فشل: الاختبار اشتغل فعلًا (Qt/ffmpeg حاضر في CI وغائب
+   محليًا والعكس)، فلا شيء مخفي — لكن التحذير يبقى في المخرجات
+   حتى يُراجَع المدخل.
+
+الاستخدام:
+    python tools/run_tests.py                 # تشغيل + حراس
+    python tools/run_tests.py --write-baseline  # توليد خط الأساس (مراجعة بشرية بعده)
+    python tools/run_tests.py tests/test_tm.py  # ملفات محددة (الحراس على المحدد فقط)
+
+رمز الخروج 0 فقط لو: صفر فشل/خطأ، صفر مفوّت، صفر تخطٍّ غير مفسر،
+وخط الأساس مطابق. وسيط غير معروف = خروج 2 بلا تشغيل.
+"""
+import ast
+import asyncio
+import collections
+import importlib.util
+import inspect
+import json
+import os
+import sys
+import tempfile
+import traceback
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TESTS_DIR = ROOT / "tests"
+BASELINE_PATH = Path(__file__).resolve().parent / "test_baseline.json"
+
+# تخطٍّ معلن فقط، بالاسم الكامل حصرًا:
+#   "tests/test_x.py::test_name": "سبب"
+#   "tests/test_x.py::ClassName.test_name": "سبب"
+# لا "ClassName.*" ولا أي نمط: skipUnless على class كاملة تُسجَّل
+# طريقةً طريقة. فارغة الآن عمدًا: أول تشغيل على رأس main الحالي
+# يكشف أي skip فعلي في CI، فيُضاف اسمه هنا بسبب أو يُصلح الاختبار.
+EXPLICIT_SKIPS = {}
+
+
+class MonkeyPatch:
+    """أصغر shim متوافق مع استخدامات monkeypatch الحالية في الاختبارات."""
+
+    def __init__(self):
+        self._undo = []
+
+    def setattr(self, obj, name, value):
+        sentinel = object()
+        old = getattr(obj, name, sentinel)
+        self._undo.append((obj, name, old, sentinel))
+        setattr(obj, name, value)
+
+    def delattr(self, obj, name):
+        old = getattr(obj, name)
+        self._undo.append((obj, name, old, object()))
+        delattr(obj, name)
+
+    def setenv(self, name, value):
+        self._undo.append((os.environ, name, os.environ.get(name), None))
+        os.environ[name] = value
+
+    def delenv(self, name):
+        self._undo.append((os.environ, name, os.environ.get(name), None))
+        os.environ.pop(name, None)
+
+    def undo(self):
+        for obj, name, old, sentinel in reversed(self._undo):
+            if obj is os.environ:
+                if old is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = old
+            elif old is sentinel:
+                try:
+                    delattr(obj, name)
+                except AttributeError:
+                    pass
+            else:
+                setattr(obj, name, old)
+        self._undo.clear()
+
+
+def discover_ast(path):
+    """(plain, methods, issues) من النص فقط، بلا تنفيذ أي كود."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    plain, methods, issues, allowed = [], [], [], set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name.startswith("test_"):
+            plain.append(node.name)
+            allowed.add(id(node))
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        and item.name.startswith("test_"):
+                    methods.append("%s.%s" % (node.name, item.name))
+                    allowed.add(id(item))
+                    if isinstance(item, ast.AsyncFunctionDef):
+                        issues.append(
+                            "%s.%s is an async method: unittest does not "
+                            "await it, so it would pass without running"
+                            % (node.name, item.name))
+    for names in (plain, methods):
+        for name, count in sorted(collections.Counter(names).items()):
+            if count > 1:
+                issues.append("%s defined %d times (later definition "
+                              "shadows the earlier one)" % (name, count))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name.startswith("test_") and id(node) not in allowed:
+            issues.append("%s (line %d) is nested or conditional: not a "
+                          "module-level function or direct class method, "
+                          "so it would never be collected"
+                          % (node.name, node.lineno))
+    return plain, methods, issues
+
+
+def load_module(path):
+    name = "subflow_test_" + "_".join(path.relative_to(ROOT).parts)[:-3] \
+        if path.is_relative_to(ROOT) else "subflow_test_" + path.stem
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)  # خطأ هنا = فشل import صريح عند المستدعي
+    return module
+
+
+class RecordingResult(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.executed = []          # ids بترتيب التنفيذ
+        self.skipped_ids = {}       # id -> سبب
+        self.counts = {"pass": 0, "fail": 0, "error": 0, "skip": 0,
+                       "expected_failure": 0, "unexpected_success": 0}
+        self._subtest_failed = set()
+
+    @staticmethod
+    def _tid(test):
+        parent = getattr(test, "test_case", None)  # _SubTest
+        if parent is not None:
+            return "%s.%s %s" % (type(parent).__name__,
+                                 parent._testMethodName,
+                                 test._subDescription())
+        method = getattr(test, "_testMethodName", None)
+        if method:
+            return "%s.%s" % (type(test).__name__, method)
+        return test.id()
+
+    def _record(self, test, status):
+        # _ErrorHolder (setUpClass/setUpModule): خطأ صريح، لكنه ليس
+        # اختبارًا منفَّذًا — الطرق نفسها تظهر في حارس "مفوّت".
+        if getattr(test, "_testMethodName", None) is None:
+            self.counts[status] += 1
+            return
+        tid = self._tid(test)
+        if tid in self._subtest_failed and status == "fail":
+            return  # سُجّلت أصلًا عند فشل subTest
+        self.executed.append(tid)
+        self.counts[status] += 1
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            tid = self._tid(test)
+            if tid not in self._subtest_failed:
+                self._subtest_failed.add(tid)
+                self.executed.append(tid)
+                self.counts["fail"] += 1
+
+    def addSuccess(self, test):
+        self._record(test, "pass"); super().addSuccess(test)
+
+    def addFailure(self, test, err):
+        self._record(test, "fail"); super().addFailure(test, err)
+
+    def addError(self, test, err):
+        self._record(test, "error"); super().addError(test, err)
+
+    def addSkip(self, test, reason):
+        self._record(test, "skip")
+        self.skipped_ids[self._tid(test)] = reason
+        super().addSkip(test, reason)
+
+    def addExpectedFailure(self, test, err):
+        self._record(test, "expected_failure")
+        super().addExpectedFailure(test, err)
+
+    def addUnexpectedSuccess(self, test):
+        self._record(test, "unexpected_success")
+        super().addUnexpectedSuccess(test)
+
+
+def run_plain(module, name):
+    """يرجع (status, detail): pass|fail|error|skip."""
+    fn = getattr(module, name, None)
+    if fn is None or not callable(fn):
+        return "error", "discovered by AST but missing after import"
+    params = [p for p in inspect.signature(fn).parameters.values()
+              if p.default is inspect.Parameter.empty
+              and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+    kwargs, patch, tmp = {}, None, None
+    for p in params:
+        if p.name == "monkeypatch":
+            patch = MonkeyPatch(); kwargs[p.name] = patch
+        elif p.name == "tmp_path":
+            tmp = tempfile.TemporaryDirectory(); kwargs[p.name] = Path(tmp.name)
+        else:
+            return "error", "unsupported fixture %r (add shim or convert test)" % p.name
+    try:
+        result = fn(**kwargs)
+        if inspect.iscoroutine(result):
+            asyncio.run(result)
+        return "pass", ""
+    except unittest.SkipTest as exc:
+        return "skip", str(exc)
+    except AssertionError:
+        return "fail", traceback.format_exc()
+    except Exception:
+        return "error", traceback.format_exc()
+    finally:
+        if patch:
+            patch.undo()
+        if tmp:
+            tmp.cleanup()
+
+
+def validate_explicit_skips():
+    problems = []
+    for test_id, reason in sorted(EXPLICIT_SKIPS.items()):
+        if "*" in test_id or "?" in test_id:
+            problems.append("EXPLICIT_SKIPS entry %r is a pattern; only "
+                            "exact full test names are allowed" % test_id)
+        elif "::" not in test_id or "test_" not in test_id.split("::", 1)[1]:
+            problems.append("EXPLICIT_SKIPS entry %r is not a full "
+                            "'tests/<file>::<test name>' id" % test_id)
+        if not isinstance(reason, str) or not reason.strip():
+            problems.append("EXPLICIT_SKIPS entry %r has no reason" % test_id)
+    return problems
+
+
+def main(argv):
+    unknown = [a for a in argv if a.startswith("--") and a != "--write-baseline"]
+    if unknown:
+        print("unknown option(s): %s" % ", ".join(unknown))
+        print("usage: python tools/run_tests.py [--write-baseline] [test files...]")
+        return 2
+    write_baseline = "--write-baseline" in argv
+    selected = [a for a in argv if not a.startswith("--")]
+    if selected:
+        files = [Path(a) if os.path.isabs(a) else ROOT / a for a in selected]
+    else:
+        files = sorted(p for p in TESTS_DIR.rglob("test_*.py")
+                       if "__pycache__" not in p.parts)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    if str(TESTS_DIR) not in sys.path:
+        sys.path.insert(0, str(TESTS_DIR))
+
+    problems = validate_explicit_skips()
+    baseline = {}
+    totals = {"pass": 0, "fail": 0, "error": 0, "skip": 0,
+              "expected_failure": 0, "unexpected_success": 0}
+    actually_skipped = {}
+    files_discovered = len(files)
+    files_executed = 0
+    files_import_failed = 0
+    files_parse_failed = 0
+    tests_discovered = 0
+    tests_executed = 0
+    baseline_complete = True
+
+    if not files:
+        problems.append("no test files discovered under %s" % TESTS_DIR)
+        baseline_complete = False
+    if not selected and TESTS_DIR.is_dir():
+        for stray in sorted(TESTS_DIR.rglob("*_test.py")):
+            if "__pycache__" not in stray.parts:
+                problems.append("%s matches *_test.py but is never "
+                                "collected; rename it to test_*.py or "
+                                "extend the runner explicitly"
+                                % stray.relative_to(ROOT).as_posix())
+
+    for path in files:
+        rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
+            else str(path)
+        try:
+            plain, methods, issues = discover_ast(path)
+        except Exception:
+            files_parse_failed += 1
+            baseline_complete = False
+            problems.append("%s: AST parse failed (file NOT executed)\n%s"
+                            % (rel, traceback.format_exc()))
+            print("FILE NOT EXECUTED %s (parse failed)" % rel)
+            continue
+        baseline[rel] = {"plain": len(plain), "methods": len(methods)}
+        discovered = set(plain) | set(methods)
+        tests_discovered += len(plain) + len(methods)
+        for issue in issues:
+            baseline_complete = False
+            problems.append("%s: %s" % (rel, issue))
+        executed = []
+
+        try:
+            module = load_module(path)
+        except Exception:
+            files_import_failed += 1
+            problems.append(
+                "%s: IMPORT FAILED (explicit failure, not a skip); "
+                "%d discovered test(s) NOT executed: %s\n%s"
+                % (rel, len(discovered), sorted(discovered),
+                   traceback.format_exc()))
+            totals["error"] += 1
+            print("FILE NOT EXECUTED %s (import failed) "
+                  "tests discovered=%d executed=0" % (rel, len(discovered)))
+            continue
+        files_executed += 1
+
+        # TestCase عبر unittest (يحترم setUp/tearDown وskip decorators)
+        try:
+            suite = unittest.TestLoader().loadTestsFromModule(module)
+            runner = unittest.TextTestRunner(verbosity=1,
+                                             resultclass=RecordingResult)
+            result = runner.run(suite)
+        except Exception:
+            problems.append("%s: TestCase suite failed to run\n%s"
+                            % (rel, traceback.format_exc()))
+            totals["error"] += 1
+            result = None
+        if result is not None:
+            executed += result.executed
+            for status, count in result.counts.items():
+                totals[status] += count
+            for test, detail in result.failures:
+                problems.append("%s::%s FAIL\n%s"
+                                % (rel, RecordingResult._tid(test), detail))
+            for test, detail in result.errors:
+                problems.append("%s::%s ERROR\n%s"
+                                % (rel, RecordingResult._tid(test), detail))
+            for test in result.unexpectedSuccesses:
+                problems.append("%s::%s UNEXPECTED SUCCESS (expectedFailure "
+                                "that now passes is a failure, not a pass)"
+                                % (rel, RecordingResult._tid(test)))
+            for mid, reason in result.skipped_ids.items():
+                actually_skipped["%s::%s" % (rel, mid)] = reason
+
+        # الدوال العادية مباشرة
+        for name in plain:
+            status, detail = run_plain(module, name)
+            executed.append(name)
+            totals[status] += 1
+            if status == "skip":
+                actually_skipped["%s::%s" % (rel, name)] = detail
+            elif status in ("fail", "error"):
+                problems.append("%s::%s %s\n%s" % (rel, name, status.upper(), detail))
+            print("%s %s::%s" % (status.upper(), rel, name))
+
+        # حارس التنفيذ: لا مفوّت، لا مكرر، لا غريب.
+        # ملحوظة: طرق class غير TestCase تظهر في AST ولا يجمعها unittest؛
+        # تُبلَّغ كمفوّتة عمدًا لتُحوَّل أو تُسمّى من جديد، لا لتُخفى.
+        tests_executed += len(executed)
+        missing = discovered - set(executed)
+        extra = set(executed) - discovered
+        dupes = {x for x in executed if executed.count(x) > 1}
+        if missing:
+            problems.append("%s: %d discovered but NOT executed: %s"
+                            % (rel, len(missing), sorted(missing)))
+        if extra:
+            problems.append("%s: executed but not in AST (inherited, "
+                            "imported, or dynamic?): %s" % (rel, sorted(extra)))
+        if dupes:
+            problems.append("%s: executed more than once: %s" % (rel, sorted(dupes)))
+        print("%s: tests discovered=%d executed=%d (plain=%d methods=%d)"
+              % (rel, len(plain) + len(methods), len(executed),
+                 len(plain), len(methods)))
+
+    # حارس التخطي الصريح: الاسم الكامل فقط، لا أنماط.
+    for test_id, reason in sorted(actually_skipped.items()):
+        if test_id not in EXPLICIT_SKIPS:
+            problems.append("UNEXPLAINED SKIP %s (%s) — add its exact name "
+                            "to EXPLICIT_SKIPS with a reason or fix the test"
+                            % (test_id, reason))
+    for test_id in sorted(EXPLICIT_SKIPS):
+        if not selected and test_id not in actually_skipped:
+            # تحذير ظاهر لا فشل: مدخل بيئي (Qt/ffmpeg غائب محليًا وحاضر
+            # في CI) يظهر غير متخطٍّ في البيئة الأخرى، والاختبار اشتغل
+            # فعلًا هناك فلا شيء مخفي — لكن يبقى مرئيًا للمراجعة.
+            print("WARNING EXPLICIT_SKIPS entry %s did not skip here "
+                  "(test ran; review whether the entry is still needed)"
+                  % test_id)
+
+    # حارس خط الأساس
+    if write_baseline:
+        if not baseline_complete:
+            problems.append("baseline NOT written: discovery was incomplete "
+                            "(parse failure, duplicate, nested, or async "
+                            "test definition above)")
+        else:
+            BASELINE_PATH.write_text(
+                json.dumps(baseline, indent=1, sort_keys=True) + "\n",
+                encoding="utf-8")
+            print("baseline written to %s — review the diff before committing"
+                  % BASELINE_PATH)
+    elif not selected:
+        if not BASELINE_PATH.exists():
+            problems.append("baseline missing: run --write-baseline and review it")
+        else:
+            try:
+                expected = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+                if not isinstance(expected, dict):
+                    raise ValueError("baseline is not a JSON object")
+            except Exception:
+                problems.append("baseline unreadable: %s\n%s"
+                                % (BASELINE_PATH, traceback.format_exc()))
+                expected = None
+            if expected is not None and expected != baseline:
+                for rel in sorted(set(expected) | set(baseline)):
+                    if expected.get(rel) != baseline.get(rel):
+                        problems.append(
+                            "BASELINE MISMATCH %s: expected %s, found %s "
+                            "(update baseline in the same PR, with reason)"
+                            % (rel, expected.get(rel), baseline.get(rel)))
+
+    print("FILES discovered=%d executed=%d import_failed=%d parse_failed=%d"
+          % (files_discovered, files_executed,
+             files_import_failed, files_parse_failed))
+    print("TESTS discovered=%d executed=%d" % (tests_discovered, tests_executed))
+    print("TOTAL pass=%(pass)d fail=%(fail)d error=%(error)d skip=%(skip)d "
+          "expected_failure=%(expected_failure)d "
+          "unexpected_success=%(unexpected_success)d" % totals)
+    if problems:
+        print("\n=== %d PROBLEM(S) ===" % len(problems))
+        for p in problems:
+            print("-", p)
+        return 1
+    print("OK: every discovered file and test executed; no unexplained "
+          "skip; baseline matches.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
