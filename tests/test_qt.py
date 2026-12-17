@@ -1501,6 +1501,70 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("Overlapping cues", entry.error)
         self.assertNotIn("7", entry.error)
         self.assertIn("7", entry.delivery_cues)
+    def test_the_stop_button_is_visible_only_while_a_job_runs(self):
+        engine, window = self.make(behavior={}, lang="en")
+        bar = window.workspace.export_bar
+        self.assertTrue(bar.stop_btn.isHidden())
+        window.busy = True
+        window._set_controls_busy()
+        self.assertFalse(bar.stop_btn.isHidden())
+        self.assertTrue(bar.stop_btn.text().strip())
+        window.busy = False
+        window._set_controls_busy()
+        self.assertTrue(bar.stop_btn.isHidden())
+
+    def test_a_sync_can_be_stopped_and_says_the_file_is_unchanged(self):
+        from subflow_qt.strings import tr as _tr
+
+        class FakeRunner(object):
+            def __init__(self):
+                self.cancelled = 0
+
+            def is_running(self):
+                return True
+
+            def cancel(self):
+                self.cancelled += 1
+
+        engine, window = self.make(behavior={"sync": True}, lang="en")
+        runner = FakeRunner()
+        window._sync_runner = runner
+        window._syncing = True
+        window._show_stop(True)
+        self.assertFalse(window.workspace.export_bar.stop_btn.isHidden())
+        window.cancel()
+        self.assertEqual(runner.cancelled, 1)
+        self.assertEqual(window.workspace.lines.strip_text.text(), _tr("sync_cancelled"))
+
+    def test_the_automatic_burn_records_what_a_manual_burn_records(self):
+        """الحرق التلقائي كان بيسيب الصف «تم» من غير entry.burned ولا فحص ولا ذاكرة."""
+        import delivery_qa
+        engine, window = self.make(behavior={}, lang="en")
+        video = make_video(None, "auto.mp4")
+        window.add_paths([video])
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        srt_path = make_srt(os.path.dirname(video), "auto.srt", lines=3)
+        burned = os.path.join(engine.tmp, "auto_burned.mp4")
+        with open(burned, "wb") as handle:
+            handle.write(b"x")
+        real = delivery_qa.check_delivery
+        calls = []
+
+        def failing(*args, **kwargs):
+            calls.append(1)
+            return {"verdict": "fail", "summary": {"failed": 1, "unverified": 0},
+                    "checks": [{"id": "speed", "severity": "hard", "status": "fail",
+                                "count": 1, "cues": [2], "value": 30.0, "limit": 17}]}
+
+        delivery_qa.check_delivery = failing
+        self.addCleanup(lambda: setattr(delivery_qa, "check_delivery", real))
+        window._on_file_done(video, srt_path, "", 3, {"auto": {"burned": burned}})
+        self.assertEqual(entry.burned, burned)
+        self.assertTrue(calls, "the automatic burn did not run the delivery check")
+        self.assertIn(burned, engine.last_run())
+        self.assertEqual(entry.state, "review")
+
     def test_the_merge_report_says_what_was_kept_after_a_translation(self):
         engine, window = self.make(behavior={}, lang="en")
         engine.merge_report = {"kept": 2, "refreshed": 5, "stale": 1, "aligned": True}

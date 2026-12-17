@@ -42,6 +42,7 @@ class ExportBar(QtWidgets.QWidget):
     logRequested = QtCore.Signal()
     setupRequested = QtCore.Signal()
     openFileRequested = QtCore.Signal(str)
+    stopRequested = QtCore.Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -74,6 +75,11 @@ class ExportBar(QtWidgets.QWidget):
         self.setup_btn.clicked.connect(self.setupRequested.emit)
         self.log_btn = button("", "Mini")
         self.log_btn.clicked.connect(self.logRequested.emit)
+        # زرار إيقاف ظاهر طول ما فيه شغل (دفعة، حرق، مزامنة). كان فيه
+        # cancelRequested في النافذة وما كانش فيه أي حاجة بتبعته.
+        self.stop_btn = button("", "Danger")
+        self.stop_btn.clicked.connect(self.stopRequested.emit)
+        self.stop_btn.hide()
         self.style_btn = QtWidgets.QPushButton("\u2699")
         self.style_btn.setObjectName("Mini")
         self.style_btn.setCheckable(True)
@@ -85,6 +91,7 @@ class ExportBar(QtWidgets.QWidget):
         self.style_btn.toggled.connect(self.burnStyleToggled.emit)
 
         layout.addWidget(self.export_btn)
+        layout.addWidget(self.stop_btn)
         layout.addWidget(self.path, 1)
         layout.addStretch(0)
         layout.addWidget(self.count)
@@ -97,7 +104,12 @@ class ExportBar(QtWidgets.QWidget):
         layout.addWidget(self.title)
         self.retranslate()
 
+    def set_running(self, running):
+        """بيبان زرار الإيقاف بس وقت الشغل، وبيختفي أول ما يخلص."""
+        self.stop_btn.setVisible(bool(running))
+
     def retranslate(self):
+        self.stop_btn.setText(tr("stop_word"))
         self.title.setText(tr("export_word"))
         self.export_btn.setText(tr("burn_and_export"))
         for key, text_key in FORMATS:
@@ -223,6 +235,7 @@ class Workspace(QtWidgets.QWidget):
 
         self.export_bar = ExportBar()
         self.export_bar.exportRequested.connect(self.exportRequested.emit)
+        self.export_bar.stopRequested.connect(self.cancelRequested.emit)
         self.export_bar.burnStyleToggled.connect(self._toggle_burn_panel)
         self.export_bar.pathRequested.connect(self.pathRequested.emit)
         self.export_bar.lastRunRequested.connect(self.lastRunRequested.emit)

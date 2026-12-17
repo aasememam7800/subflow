@@ -43,6 +43,15 @@ class SettingsDialog(QtWidgets.QDialog):
         super().closeEvent(event)
 
 
+def _delivery_ready(report):
+    """فحص التسليم عدّى؟ (نفس delivery_qa.ready، من غير استيراد على مستوى الملف)"""
+    try:
+        import delivery_qa
+        return bool(delivery_qa.ready(report))
+    except Exception:
+        return True
+
+
 class MainWindow(QtWidgets.QMainWindow):
     """الشاشة الواحدة. مفيش ويزارد ومفيش تاب لكل خطوة."""
 
@@ -75,6 +84,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._runners = []
         self._burn_runner = None
         self._syncing = False
+        self._sync_runner = None
         self._setup_panel = None
         self._setup_shown = False
         self._runner = self._spawn_runner()
@@ -502,8 +512,12 @@ class MainWindow(QtWidgets.QMainWindow):
         return None
 
     def cancel(self):
-        if not self.busy:
+        # المزامنة مش بتخلي busy=True، فكان الإلغاء بيرجع من غير ما يعمل حاجة
+        if not (self.busy or self._syncing):
             return
+        if self._sync_runner is not None and self._sync_runner.is_running():
+            self._sync_runner.cancel()
+            self.workspace.lines.status_message(tr("sync_cancelled"))
         if self.worker is not None:
             self.worker.cancel()
         if self._runner.is_running():
@@ -675,10 +689,35 @@ class MainWindow(QtWidgets.QMainWindow):
                 entry.duration = float(self.engine.video_hours(video) or 0.0) * 3600.0
             except Exception:
                 pass
+        # الحرق التلقائي كان بيسيب أثر ناقص: مفيش entry.burned، ولا فحص تسليم،
+        # ولا ذاكرة آخر تشغيل — يعني نفس الفتحة اللي شيلناها من الحرق اليدوي.
+        burned = str(auto.get("burned") or "")
+        if burned:
+            entry.burned = burned
+            try:
+                entry.outputs = self.engine.outputs_for(entry.path, srt or entry.srt,
+                                                        txt or entry.txt,
+                                                        info.get("extras") or (), burned)
+            except Exception:
+                self.engine.log_exception("collecting the outputs failed")
+            self._remember_last_run()
+            report = self._delivery_check(entry, burned)
+            if report is not None and not _delivery_ready(report):
+                # فحص التسليم اللي ما عدّاش ما بيسيبش الصف «تم»
+                entry.state = REVIEW
         self.batch.fileChanged.emit(index)
         self.batch.changed.emit()
         if self.batch.current() is entry:
             self.show_file(index)
+
+    def _remember_last_run(self):
+        """ذاكرة آخر تشغيل: نفس اللي الحرق اليدوي بيعمله، عشان الزر يفضل صح."""
+        try:
+            burned = [item.burned for item in self.batch.files if item.burned]
+            self.engine.save_last_run(burned)
+        except Exception:
+            self.engine.log_exception("saving the last run failed")
+        self.refresh_last_run()
 
     def _finish_pipeline(self, entry, srt="", txt="", info=None, lines=0):
         """بعد ما الملف يخلص: نصوص المراحل من اللي حصل فعلًا + قايمة المخارج."""
@@ -968,6 +1007,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _set_controls_busy(self):
         """كل الأزرار اللي ما ينفعش تشتغل وسط مهمة: مزامنة، آخر حرق، وصلّح الناقص."""
+        self._show_stop(self.busy or self._syncing)
         self.set_sync_state()
         self.refresh_last_run()
         try:
@@ -1038,6 +1078,8 @@ class MainWindow(QtWidgets.QMainWindow):
                                                cancel=ctx.cancel)
 
         runner = self._spawn_runner()
+        self._sync_runner = runner
+        self._show_stop(True)
         runner.result.connect(lambda target: self._synced(target, protected))
         runner.failed.connect(lambda message: self.workspace.lines.status_message(
             tr("editor_sync_failed") % self.engine.friendly_error(message)))
@@ -1047,7 +1089,16 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _sync_finished(self):
         self._syncing = False
+        self._sync_runner = None
+        self._show_stop(False)
         self.set_sync_state()
+
+    def _show_stop(self, running):
+        """زرار الإيقاف بيبان طول ما فيه شغل، أكان دفعة ولا حرق ولا مزامنة."""
+        try:
+            self.workspace.export_bar.set_running(bool(running) or self.busy)
+        except Exception:
+            pass
 
     def _synced(self, target, protected=()):
         if not target:

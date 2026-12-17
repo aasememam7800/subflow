@@ -414,6 +414,8 @@ _TABLE = {
     "editor_sync_failed": ("المزامنة فشلت: %s", "Sync failed: %s"),
     "editor_sync_busy": ("استنى الشغل الحالي يخلص أو أوقفه قبل المزامنة",
                          "Wait for the current job to finish or cancel it before syncing"),
+    "stop_word": ("إيقاف", "Stop"),
+    "sync_cancelled": ("اتلغت المزامنة، والملف زي ما هو.", "The sync was cancelled; the file is unchanged."),
     "open_after": ("افتح فولدر الناتج لما يخلص", "Open the output folder when it finishes"),
     "last_run_open": ("افتح الفيديو المحروق", "Open the burned video"),
     "last_run_folder": ("افتح فولدر الفيديوهات المحروقة", "Open the burned videos folder"),
