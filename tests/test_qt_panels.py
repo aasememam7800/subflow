@@ -131,6 +131,31 @@ class PanelsTest(unittest.TestCase):
         dialog.modes.select(MODE_TRANSCRIBE_TRANSLATE)
         self.assertIn("مجان", dialog.modes.hint.text())      # شرح المحركات المجانية
 
+    def test_the_space_line_appears_once_a_file_is_in_the_queue(self):
+        engine, window = self.make()
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.space_line.isHidden())
+        self.with_files(window, 1)
+        engine.free_gb, engine.needed_gb = 40.0, 3.0
+        window._fill_space_line(dialog)
+        self.assertFalse(dialog.space_line.isHidden())
+        self.assertIn("40", dialog.space_line.text())
+        self.assertIn("3", dialog.space_line.text())
+        # مساحة أقل من المطلوب: نفس السطر، والأرقام هي اللي بتقول
+        engine.free_gb, engine.needed_gb = 1.0, 5.0
+        window._fill_space_line(dialog)
+        self.assertIn("5", dialog.space_line.text())
+        self.assertIn("1", dialog.space_line.text())
+
+    def test_the_space_line_is_hidden_with_no_queue(self):
+        engine, window = self.make()
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        engine.free_gb, engine.needed_gb = 40.0, 3.0
+        window._fill_space_line(dialog)
+        self.assertTrue(dialog.space_line.isHidden())
+
     def test_the_preset_card_writes_back_and_is_saved(self):
         engine, window = self.make()
         self.with_files(window, 1)

@@ -266,11 +266,22 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.busy or not self.batch.files:
             return
         dialog = PreflightDialog(self.batch, self)
+        self._fill_space_line(dialog)
         dialog.startRequested.connect(lambda: self.start_batch())
         dialog.musicRequested.connect(self.open_music)
         dialog.downloadRequested.connect(
             lambda pairs: self.download_translation_models(pairs, dialog))
         dialog.exec()
+
+    def _fill_space_line(self, dialog):
+        """سطر المساحة في «قبل البدء»: نفس أرقام فحص المساحة اللي بيسأل قبل التشغيل."""
+        try:
+            info = self.engine.preflight([entry.path for entry in self.batch.files], self.settings)
+        except Exception:
+            self.engine.log_exception("preflight failed")
+            dialog.set_space()
+            return
+        dialog.set_space(info.get("needed_gb"), info.get("free_gb"), info.get("enough", True))
 
     # ---------- التشغيل ----------
     def _space_is_enough(self, queue_paths=None, settings=None):

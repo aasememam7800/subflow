@@ -302,6 +302,8 @@ class LineSet(QtCore.QObject):
             for index in wanted:
                 document.set_text(index, self.lines[index].text)
             state = True
+        # القفل خطوة قابلة للتراجع زي النص: التراجع بيرجّع النص والقفل مع بعض
+        self._push(("protect", wanted, state))
         self._save_protection()
         return state
 
@@ -310,7 +312,9 @@ class LineSet(QtCore.QObject):
         if not self.protected_indexes:
             return 0
         removed = len(self.protected_indexes)
-        self._document().release(sorted(self.protected_indexes))
+        released = sorted(self.protected_indexes)
+        self._push(("protect", released, False))
+        self._document().release(released)
         self._save_protection()
         return removed
 
@@ -518,10 +522,27 @@ class LineSet(QtCore.QObject):
             _, before, after = op
             data = after if forward else before
             self.lines = [Line(row[0], row[1], row[2]) for row in data]
+        elif kind == "protect":
+            _, indexes, state = op
+            want = state if forward else not state
+            self._set_protection(indexes, want)
         elif kind == "snapshot":
             # صورة كاملة للسطور: بتحفظ الثقة والعلامات مع التراجع
             _, before, after = op
             self.lines = [line.copy() for line in (after if forward else before)]
+
+    def _set_protection(self, indexes, state):
+        """بيرجّع/بيشيل القفل من غير ما يبعت خطوة تراجع جديدة (بيتنده من التراجع)."""
+        document = self._document()
+        wanted = [int(index) for index in indexes if 0 <= int(index) < len(self.lines)]
+        if not wanted:
+            return
+        if state:
+            for index in wanted:
+                document.set_text(index, self.lines[index].text)
+        else:
+            document.release(wanted)
+        self._save_protection()
 
     def _replaced(self, old):
         return old

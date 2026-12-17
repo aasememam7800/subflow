@@ -462,6 +462,11 @@ class PreflightDialog(QtWidgets.QDialog):
         self.modes.changed.connect(self._on_mode)
         root.addWidget(self.modes)
 
+        # سطر المساحة: بيبان لما يكون فيه ملفات في الطابور، وبس
+        self.space_line = label("", "Muted")
+        self.space_line.hide()
+        root.addWidget(self.space_line)
+
         self.preset_card = PresetCard(batch)
         self.preset_card.changed.connect(self._refresh_totals)
         self.preset_card.musicRequested.connect(self.musicRequested.emit)
@@ -562,6 +567,15 @@ class PreflightDialog(QtWidgets.QDialog):
                 child.hide()
                 child.setParent(None)
                 child.deleteLater()
+
+    def set_space(self, needed_gb=None, free_gb=None, enough=True):
+        """المساحة المطلوبة والمتاحة. من غير أرقام مفيش سطر، مش صفر."""
+        if needed_gb is None or free_gb is None or not self.batch.files:
+            self.space_line.hide()
+            self.space_line.setText("")
+            return
+        self.space_line.setText(tr("space_line") % (float(needed_gb), float(free_gb)))
+        self.space_line.setVisible(True)
 
     def _refresh_totals(self):
         files = self.batch.files

@@ -647,3 +647,59 @@ class CuePreviewPanelTest(unittest.TestCase):
         self.assertFalse(panel.render())
         from subflow_qt.strings import tr as _tr
         self.assertEqual(panel.status.text(), _tr("cue_preview_no_video"))
+
+
+class ProtectionUndoTest(unittest.TestCase):
+    """القفل بيترجع مع النص، والملف العادي ما بيسيبش ملف جانبي."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self):
+        from subflow_qt import theme
+        from subflow_qt.window import MainWindow
+        engine = FakeEngine()
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        window.lineset.load(make_srt(None, "undo-protect.srt", lines=3))
+        return window, window.workspace.lines
+
+    def test_undo_brings_the_protection_back_with_the_text(self):
+        window, panel = self.make()
+        panel.select_source(1)
+        self.assertTrue(panel.run_editor_action("protect"))
+        self.assertTrue(window.lineset.is_protected(1))
+        self.assertTrue(window.lineset.undo())
+        self.assertFalse(window.lineset.is_protected(1))
+        self.assertTrue(window.lineset.redo())
+        self.assertTrue(window.lineset.is_protected(1))
+
+    def test_a_released_row_is_refreshed_on_the_next_run(self):
+        """بعد فك القفل، السطر بياخد ترجمة المحرك الجديدة في التشغيل اللي بعده."""
+        import editor_document
+        window, panel = self.make()
+        panel.select_source(1)
+        window.lineset.set_text(1, "كتبته بإيدي")
+        self.assertTrue(panel.run_editor_action("protect"))
+        document = window.lineset._document()
+        self.assertEqual(document.protected(), [1])
+        # قبل الفك: الترجمة الجديدة ما بتلمسش السطر
+        machine = [[0.0, 1.0, "new one"], [1.0, 2.0, "new two"], [2.0, 3.0, "new three"]]
+        source = [[0.0, 1.0, "one"], [1.0, 2.0, "two"], [2.0, 3.0, "three"]]
+        written = []
+        report = editor_document.merge_translation(
+            document, machine, source, write=lambda rows: written.append(list(rows)) or "x")
+        self.assertEqual(report.kept, 1)
+        self.assertEqual([row[2] for row in written[-1]][1], "كتبته بإيدي")
+        # بعد الفك: نفس السطر بيتحدّث
+        document.release([1])
+        window.lineset._save_protection()
+        self.assertFalse(window.lineset.is_protected(1))
+        editor_document.merge_translation(
+            document, machine, source, write=lambda rows: written.append(list(rows)) or "x")
+        self.assertEqual([row[2] for row in written[-1]][1], "new two")

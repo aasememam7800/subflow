@@ -48,7 +48,7 @@
   "plain": 0
  },
  "tests/test_editor_rows.py": {
-  "methods": 46,
+  "methods": 48,
   "plain": 0
  },
  "tests/test_engine_resilience.py": {
@@ -152,7 +152,7 @@
   "plain": 0
  },
  "tests/test_qt_panels.py": {
-  "methods": 20,
+  "methods": 22,
   "plain": 0
  },
  "tests/test_qt_real_engine.py": {
