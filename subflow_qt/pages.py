@@ -865,6 +865,190 @@ class LogPage(QtWidgets.QWidget):
         super().hideEvent(event)
 
 
+class ImportPairDialog(QtWidgets.QDialog):
+    """CSV/TSV ما بيقولوش لغة الملف، فبنسأل قبل ما نستورد.
+
+    الزوج بيروح في اسم المحرك المستورد، فالصفوف دي بتخدم المشروع اللي بلغتها
+    بس. «مش متأكد» مسموحة: الصف بيتستورد مستني، والمستخدم يحدد لغته وقت
+    المراجعة.
+    """
+
+    def __init__(self, languages, source_lang="", target_lang="", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("import_pair_title"))
+        layout = QtWidgets.QVBoxLayout(self)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(label(tr("import_pair_from")))
+        self.source_box = QtWidgets.QComboBox()
+        row.addWidget(self.source_box, 1)
+        row.addWidget(label(tr("import_pair_to")))
+        self.target_box = QtWidgets.QComboBox()
+        row.addWidget(self.target_box, 1)
+        layout.addLayout(row)
+        for code in languages or []:
+            self.source_box.addItem(str(code), str(code))
+            self.target_box.addItem(str(code), str(code))
+        self._select(self.source_box, source_lang)
+        self._select(self.target_box, target_lang)
+        self.unknown_cb = QtWidgets.QCheckBox(tr("import_pair_unknown"))
+        layout.addWidget(self.unknown_cb)
+        box = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        layout.addWidget(box)
+
+    @staticmethod
+    def _select(box, code):
+        index = box.findData(str(code or ""))
+        if index >= 0:
+            box.setCurrentIndex(index)
+
+    def choice(self):
+        if self.unknown_cb.isChecked():
+            return "", ""
+        return (str(self.source_box.currentData() or ""),
+                str(self.target_box.currentData() or ""))
+
+
+class ImportReviewDialog(QtWidgets.QDialog):
+    """مراجعة الذاكرة المستوردة قبل ما تشتغل في الترجمة."""
+
+    def __init__(self, engine, languages, source_lang="", target_lang="", parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.setWindowTitle(tr("review_title"))
+        self.resize(820, 520)
+        layout = QtWidgets.QVBoxLayout(self)
+        hint = label(tr("review_hint"))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.table = QtWidgets.QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(
+            [tr("review_now"), tr("review_source"), tr("review_target"),
+             tr("review_pair")])
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+        header.setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        layout.addWidget(self.table, 1)
+
+        pair_row = QtWidgets.QHBoxLayout()
+        pair_row.addWidget(label(tr("review_unknown_pair")))
+        self.source_box = QtWidgets.QComboBox()
+        self.target_box = QtWidgets.QComboBox()
+        for code in languages or []:
+            self.source_box.addItem(str(code), str(code))
+            self.target_box.addItem(str(code), str(code))
+        index = self.source_box.findData(str(source_lang or ""))
+        if index >= 0:
+            self.source_box.setCurrentIndex(index)
+        index = self.target_box.findData(str(target_lang or ""))
+        if index >= 0:
+            self.target_box.setCurrentIndex(index)
+        # الصندوقين ما يبدأوش على نفس اللغة: الموافقة بكده بتكتب زوج بلغة
+        # واحدة، وده صف ما بيتخدمش في أي ترجمة.
+        if (self.source_box.currentData() == self.target_box.currentData()
+                and self.target_box.count() > 1):
+            for index in range(self.target_box.count()):
+                if self.target_box.itemData(index) != self.source_box.currentData():
+                    self.target_box.setCurrentIndex(index)
+                    break
+        pair_row.addWidget(self.source_box)
+        pair_row.addWidget(self.target_box)
+        pair_row.addStretch(1)
+        layout.addLayout(pair_row)
+
+        buttons = QtWidgets.QHBoxLayout()
+        self.approve_btn = button(tr("review_approve_selected"))
+        self.approve_all_btn = button(tr("review_approve_all"))
+        self.discard_btn = button(tr("review_discard"))
+        self.close_btn = button(tr("review_close"))
+        self.approve_btn.clicked.connect(self.approve_selected)
+        self.approve_all_btn.clicked.connect(self.approve_all)
+        self.discard_btn.clicked.connect(self.discard_selected)
+        self.close_btn.clicked.connect(self.accept)
+        for widget in (self.approve_btn, self.approve_all_btn,
+                       self.discard_btn, self.close_btn):
+            buttons.addWidget(widget)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+        self.reload()
+
+    def reload(self):
+        rows = self.engine.tm_pending_imports() or []
+        self.table.setRowCount(0)
+        for row in rows:
+            index = self.table.rowCount()
+            self.table.insertRow(index)
+            check = QtWidgets.QTableWidgetItem("")
+            check.setFlags(QtCore.Qt.ItemIsUserCheckable | QtCore.Qt.ItemIsEnabled)
+            check.setCheckState(QtCore.Qt.Checked)
+            check.setData(QtCore.Qt.UserRole, row.get("key"))
+            self.table.setItem(index, 0, check)
+            for column, value in ((1, row.get("source", "")),
+                                  (2, row.get("target", "")),
+                                  (3, self.pair_text(row.get("pair", "")))):
+                item = QtWidgets.QTableWidgetItem(str(value))
+                item.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable)
+                self.table.setItem(index, column, item)
+        for widget in (self.approve_btn, self.approve_all_btn, self.discard_btn):
+            widget.setEnabled(bool(rows))
+
+    @staticmethod
+    def pair_text(pair):
+        text = str(pair or "")
+        if not text or text == "?-?":
+            return "? → ?"
+        source, _, target = text.partition("-")
+        return "%s → %s" % (source or "?", target or "?")
+
+    def _checked_keys(self):
+        keys = []
+        for index in range(self.table.rowCount()):
+            item = self.table.item(index, 0)
+            if item is not None and item.checkState() == QtCore.Qt.Checked:
+                keys.append(item.data(QtCore.Qt.UserRole))
+        return [key for key in keys if key]
+
+    def _unknown_keys(self):
+        return set(str(row.get("key")) for row in (self.engine.tm_pending_imports() or [])
+                   if str(row.get("pair") or "") in ("", "?-?"))
+
+    def _approve(self, keys):
+        unknown = self._unknown_keys()
+        chosen = [key for key in keys if key]
+        with_pair = [key for key in chosen if str(key) in unknown]
+        without = [key for key in chosen if str(key) not in unknown]
+        moved = 0
+        if without:
+            moved += int(self.engine.tm_approve_imports(without) or 0)
+        if with_pair:
+            source = str(self.source_box.currentData() or "")
+            target = str(self.target_box.currentData() or "")
+            if not source or not target or source == target:
+                # بلغة واحدة ما فيهاش ترجمة: بنقولها للمستخدم بدل ما نكتب صف
+                # بيتحول لزوج ما بيتقريش أبدًا.
+                QtWidgets.QMessageBox.warning(self, tr("review_title"),
+                                              tr("review_same_pair"))
+                return moved
+            moved += int(self.engine.tm_approve_imports(with_pair, source, target) or 0)
+        self.reload()
+        return moved
+
+    def approve_selected(self):
+        return self._approve(self._checked_keys())
+
+    def approve_all(self):
+        return self._approve([row.get("key") for row in (self.engine.tm_pending_imports() or [])])
+
+    def discard_selected(self):
+        removed = int(self.engine.tm_discard_imports(self._checked_keys()) or 0)
+        self.reload()
+        return removed
+
+
 class SettingsPage(QtWidgets.QWidget):
     darkChanged = QtCore.Signal(bool)
     languageChanged = QtCore.Signal(str)
@@ -884,6 +1068,19 @@ class SettingsPage(QtWidgets.QWidget):
         layout.setSpacing(16)
         self.title = label("", "H1")
         layout.addWidget(self.title)
+        # عدّاد المستورد المستني: لازم يبان للمستخدم بعد الاستيراد على طول،
+        # مش مدفون في كارت الذاكرة.
+        self.review_banner = QtWidgets.QWidget()
+        banner_row = QtWidgets.QHBoxLayout(self.review_banner)
+        banner_row.setContentsMargins(0, 0, 0, 0)
+        self.review_label = label()
+        self.review_label.setWordWrap(True)
+        self.review_btn = button(tr("review_now"))
+        self.review_btn.clicked.connect(self._review_imports)
+        banner_row.addWidget(self.review_label, 1)
+        banner_row.addWidget(self.review_btn)
+        self.review_banner.hide()
+        layout.addWidget(self.review_banner)
 
         self.look_card, ll = card()
         self.look_title = label("", "H2")
@@ -1166,19 +1363,75 @@ class SettingsPage(QtWidgets.QWidget):
             lambda message: self.glossary_hint.setText(
                 tr("memory_io_failed") % message))
 
+    def _memory_languages(self):
+        """أكواد اللغات بس: translate_languages بترجّع (الاسم، الكود).
+
+        أول نسخة من الدالة دي كانت بتاخد العناصر زي ما هي، فقوايم الأسماء
+        والأكواد اللي بتتبني من العنصر نفسه بقت حروف فردية - ('en','ar') بقت
+        ('n','r') - وده اللي كسر تسع اختبارات.
+        """
+        codes = []
+        try:
+            for item in (self.engine.translate_languages() or []):
+                if isinstance(item, (tuple, list)) and len(item) >= 2:
+                    codes.append(str(item[1]))
+                else:
+                    codes.append(str(item))
+        except Exception:
+            return []
+        return codes
+
     def _import_memory(self):
         path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
             self, tr("tm_import"), "", self._memory_filter())
         if not path:
             return
+        source_lang = target_lang = ""
+        if os.path.splitext(str(path))[1].lower() != ".tmx":
+            # TMX بيقول لغته في الهيدر، CSV/TSV لأ - فبنسأل قبل الاستيراد
+            picker = ImportPairDialog(self._memory_languages(), parent=self)
+            if picker.exec() != QtWidgets.QDialog.Accepted:
+                return
+            source_lang, target_lang = picker.choice()
         self.tm_label.setText(tr("memory_working"))
         self._memory_job(
-            lambda: self.engine.import_tm(path),
-            lambda result: self.tm_label.setText(
-                tr("tm_imported") % (int(result.get("added", 0)),
-                                     int(result.get("total", 0)))),
+            lambda: self.engine.import_tm(path, source_lang, target_lang),
+            self._memory_imported,
             lambda message: self.tm_label.setText(
                 tr("memory_io_failed") % message))
+
+    def _memory_imported(self, result):
+        added = int(result.get("added", 0))
+        pending = int(result.get("pending", 0))
+        if pending:
+            self.tm_label.setText(tr("tm_imported_review") % (added, pending))
+        else:
+            self.tm_label.setText(tr("tm_imported") % (added,
+                                                       int(result.get("total", 0))))
+        self._refresh_review_banner()
+
+    def _review_imports(self):
+        # الزوج الافتراضي من إعدادات المشروع، عشان الصندوقين ما يبدأوش على نفس
+        # اللغة والموافقة تكتب زوج بلغة واحدة ما بتقريشه أي ترجمة.
+        source_lang = str(self.settings.get("language") or "")
+        target_lang = str(self.settings.get("auto_translate_to") or "")
+        if target_lang in ("off", "auto"):
+            target_lang = ""
+        dialog = ImportReviewDialog(self.engine, self._memory_languages(),
+                                    source_lang, target_lang, parent=self)
+        dialog.exec()
+        self._refresh_memory_label()
+
+    def _refresh_review_banner(self):
+        try:
+            waiting = int(self.engine.tm_pending_count() or 0)
+        except Exception:
+            waiting = 0
+        if waiting:
+            self.review_label.setText(tr("imports_waiting") % waiting)
+            self.review_banner.show()
+        else:
+            self.review_banner.hide()
 
     def _export_memory(self):
         path, _chosen = QtWidgets.QFileDialog.getSaveFileName(
@@ -1186,18 +1439,43 @@ class SettingsPage(QtWidgets.QWidget):
         if not path:
             return
         self.tm_label.setText(tr("memory_working"))
+        # زوج اللغات اللي المشروع شغال عليه: من غيره الملف بيتكتب und-und،
+        # واللي بيستورد الملف بعدين ما يعرفش هو لأي زوج.
+        source = str(self.settings.get("translate_from") or "")
+        target = str(self.settings.get("translate_to") or "")
+        # الملف الواحد بيشيل زوج واحد: لو الذاكرة فيها أكتر من زوج، اللي بره
+        # بيتقال للمستخدم. تصدير صامت لزوج واحد معناه نسخة ناقصة من غير ما حد يعرف.
+        disclosure = {}
+
+        def finished(count):
+            text = tr("tm_exported") % count
+            skipped = disclosure.get("skipped_pairs") or {}
+            if skipped:
+                pairs = ", ".join("%s: %d" % (name or "?", amount)
+                                  for name, amount in sorted(skipped.items()))
+                text += "\n" + tr("tm_export_left_out") % pairs
+            self.tm_label.setText(text)
+
         self._memory_job(
-            lambda: int(self.engine.export_tm(path) or 0),
-            lambda count: self.tm_label.setText(tr("tm_exported") % count),
+            lambda: int(self.engine.export_tm(path, source, target,
+                                             disclosure=disclosure) or 0),
+            finished,
             lambda message: self.tm_label.setText(
                 tr("memory_io_failed") % message))
 
     def _refresh_memory_label(self):
+        # مرة واحدة: صفوف اتستوردت قبل التحديث ده (محركها فاضي) بتتحوّل
+        # لمستنية مراجعة، عشان ما تفضلش تجاوب بلغة غلط من غير علامة.
+        try:
+            self.engine.tag_old_imports(self.settings)
+        except Exception:
+            pass
         try:
             count = int(self.engine.tm_stats().get("entries", 0))
         except Exception:
             count = 0
         self.tm_label.setText(tr("tm_entries") % count)
+        self._refresh_review_banner()
 
     def _save_glossary(self):
         text = self.glossary_edit.toPlainText()
@@ -1252,6 +1530,7 @@ class SettingsPage(QtWidgets.QWidget):
         self.tm_import_btn.setText(tr("tm_import"))
         self.tm_export_btn.setText(tr("tm_export"))
         self.tm_clear_btn.setText(tr("tm_clear"))
+        self.review_btn.setText(tr("review_now"))
         self._refresh_memory_label()
         self.keys_title.setText(tr("keys"))
         self.keys_note.setText(tr("keys_note"))

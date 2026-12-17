@@ -7,7 +7,6 @@
 """
 import json
 import os
-import threading
 import traceback
 
 import sys as _sys
@@ -137,6 +136,7 @@ def save_settings(settings):
             if stored == value:
                 data[field] = ""
     return _vc.save_settings(data)
+
 
 
 def claim_session():
@@ -352,6 +352,12 @@ def tm_memory():
         except Exception:
             log_exception("translation memory could not open")
             _TM_HANDLE.append(None)
+        else:
+            # أول لحظة ممكنة قبل أي قراءة: الهجرة بتتنفّذ هنا، مش في الإعدادات
+            try:
+                tag_old_imports()
+            except Exception:
+                log_exception("tagging old imports at open failed")
     return _TM_HANDLE[0]
 
 
@@ -386,36 +392,251 @@ def import_glossary(path, settings):
             "total": len(parse_glossary(text))}
 
 
-def export_tm(path, source_lang="", target_lang=""):
-    """بيكتب ذاكرة الترجمة في CSV/TSV/TMX، وبيرجّع عدد الأسطر المكتوبة."""
-    memory = tm_memory()
-    if memory is None:
-        raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
-    # قراءة مباشرة للجدول: tm.py مابيعرضش سرد، ومش بنلمسه هنا.
+def _export_rank(engine, pair):
+    """ترتيب الصف في التصدير، أو None لو مايتصدّرش.
+
+    القاعدة مكتوبة هنا ومرة واحدة، مش متروكة لترتيب الإدخال: الموافق عليه بشريًا
+    (imp:ok) بيكسب الصف المستورد اللي مستني مراجعة، والاتنين بيكسبوا صف المحرك،
+    وصف المحرك بيكسب الصف القديم اللي محركه فاضي. التعادل بيتحل باسم المحرك.
+
+    الصف المستورد بزوج لغات تاني ما بيتصدّرش لو الزوج معروف: ده corruption في
+    الملف اللي المستخدم بيحتفظ بيه.
+
+    الصف المستورد اللي مستني مراجعة بيتصدّر لو زوجه هو الزوج المطلوب. التصدير
+    نسخة المستخدم، ومكان شغله الوحيد لو قاعدة البيانات ضاعت؛ إخفاؤه منها مش
+    بيحجب ترجمة، ده بيمسح شغله من النسخة. الحجب مكانه القراءة: الترجمة بتقرا
+    imp:ok بس. والصف ده لو اتدخل تاني بيرجع مستني مراجعة، فالرحلة ذهاب وعودة
+    بتحفظ النص وحالته مع بعض.
+    """
+    engine = str(engine or "")
+    if _tm.is_import_engine(engine):
+        if pair and _tm.engine_pair(engine) != pair:
+            return None
+        return 4 if engine.startswith(_tm.IMPORT_OK) else 3
+    return 2 if engine else 1
+
+
+def _export_pair(memory, source_lang="", target_lang=""):
+    """زوج اللغات اللي بيتكتب في الملف: اللي المستخدم قاله، وإلا الأغلب في
+    الصفوف اللي هتتصدّر. فاضي معناه إن الذاكرة نفسها ما بتقولش.
+
+    القراءة كانت من الصفوف الموافق عليها بس، فنسخة احتياطية فيها صفوف مستنية
+    مراجعة كانت بتتكتب und/und وترجع ?-? - الزوج كان موجود في الذاكرة وضاع في
+    الملف.
+    """
+    if source_lang and target_lang:
+        return _tm.lang_pair(source_lang, target_lang)
     rows = memory.conn.execute(
-        "SELECT source, target FROM tm ORDER BY source").fetchall()
-    return _memory_io.write_tm(path, rows, source_lang or "", target_lang or "")
+        "SELECT engine FROM tm WHERE engine LIKE ? OR engine LIKE ?",
+        (_tm.IMPORT_OK + "%", _tm.IMPORT_PENDING + "%")).fetchall()
+    counts = {}
+    for (engine,) in rows:
+        pair = _tm.engine_pair(engine)
+        if pair and pair != _tm.lang_pair("", ""):
+            counts[pair] = counts.get(pair, 0) + 1
+    if not counts:
+        return ""
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
 
 
-def import_tm(path):
-    """بيدمج ذاكرة من ملف في ذاكرة الترجمة.
+def export_tm(path, source_lang="", target_lang="", disclosure=None):
+    """بيكتب ذاكرة الترجمة في CSV/TSV/TMX، وبيرجّع عدد الأسطر المكتوبة.
 
-    الأسطر المستوردة بتتخزن بمحرك فاضي، والقراءة بقت بتقبلها زي أي سطر معتمد،
-    فترجمة اتستوردت من أداة تانية بتتستخدم فعلًا بدل ما تتحفظ وتقعد.
+    صف واحد لكل أصل، واختياره بالترتيب المكتوب في _export_rank. الترتيب ده
+    بيمنع الحالة اللي التصدير كان بيضيّع فيها تعديل بشري: صف محرك وصف موافق
+    عليه لنفس الأصل، والملف كان بياخد واحد منهم حسب ترتيب الإدخال.
     """
     memory = tm_memory()
     if memory is None:
         raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
-    pairs = _memory_io.read_tm(path)
+    pair = _export_pair(memory, source_lang, target_lang)
+    # قراءة مباشرة للجدول: tm.py مابيعرضش سرد، ومش بنلمسه هنا.
+    rows = memory.conn.execute(
+        "SELECT source, target, engine FROM tm ORDER BY source, engine").fetchall()
+    best = {}
+    for source, target, engine in rows:
+        rank = _export_rank(engine, pair)
+        if rank is None:
+            continue
+        # نفس مفتاح الذاكرة: tm.normalize بيتجاهل التشكيل والترقيم وحالة الحروف،
+        # فالـ«Total» و«Total!» أصل واحد في الذاكرة. التجميع هنا كان بـcasefold
+        # بس، فالاتنين كانوا بيتصدّروا صفين، والاستيراد بيرجّعهم صف واحد -
+        # يعني تعديل المستخدم كان بيضيع في الرحلة ذهاب وعودة.
+        key = _tm.normalize(source) or str(source or "").casefold()
+        current = best.get(key)
+        # التعادل بيتحل بالمحرك أبجديًا، عشان نفس الذاكرة تطلع نفس الملف في كل مرة.
+        if (current is None or rank > current[0]
+                or (rank == current[0] and str(engine or "") < current[3])):
+            best[key] = (rank, str(source or ""), str(target or ""), str(engine or ""))
+    pairs = [(source, target) for _rank, source, target, _engine in best.values()]
+    pairs.sort(key=lambda item: item[0].casefold())
+    parts = pair.split("-", 1) if "-" in pair else ["", ""]
+    clean = ["" if part in ("", _tm.IMPORT_UNKNOWN) else part for part in parts]
+    written = _memory_io.write_tm(path, pairs, clean[0], clean[1] if len(clean) > 1 else "")
+    if disclosure is not None:
+        # الملف الواحد بيشيل زوج واحد، فالصفوف اللي من زوج تاني بتتساب بره.
+        # التصدير ما يقدرش يقولها في الملف، فلازم يقولها للمستخدم: تصدير صامت
+        # لزوج واحد من ذاكرة فيها أكتر من زوج معناه نسخة ناقصة من غير ما حد يعرف.
+        try:
+            left_out = {}
+            for source, target, engine in rows:
+                if _export_rank(engine, pair) is not None:
+                    continue
+                if not _tm.is_import_engine(engine):
+                    continue
+                other = _tm.engine_pair(engine) or _tm.IMPORT_UNKNOWN
+                left_out[other] = left_out.get(other, 0) + 1
+            disclosure["skipped_pairs"] = left_out
+            disclosure["pair"] = pair
+        except Exception:
+            log_exception("could not count the rows the export left out")
+    return written
+
+
+def import_tm(path, source_lang="", target_lang=""):
+    """بيدمج ذاكرة من ملف في ذاكرة الترجمة، وبيوسمها بلغتها وحالتها.
+
+    المستورد بيتخزن تحت محرك زي imp:pending:ar-en: اللغة اللي الملف قالها
+    (TMX) أو اللي المستخدم اختارها (CSV/TSV). يعني عمره ما يقع تحت المفتاح
+    الفاضي اللي الترجمة بترجع له، فملف fr-de ما يقدرش يجاوب مشروع ar-en -
+    وده كان أخطر عيب في الاستيراد: ترجمة سليمة بلغة غلط من غير أي علامة.
+
+    الصفوف بتستنى مراجعة المستخدم: الترجمة بتقرا imp:ok:<الزوج> بس، والموافقة
+    بتحوّل الصف من pending لـok في معاملة واحدة.
+    """
+    memory = tm_memory()
+    if memory is None:
+        raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
+    pairs, file_source, file_target = _memory_io.read_pairs_with_langs(path)
     if not pairs:
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
-    # الصفوف الموجودة بتتخطى (ما بنستبدلش ترجمة موجودة)، والباقي بيتكتب في
-    # معاملة واحدة: لو أي صف وقع، الاستيراد كله بيرجع زي ما كان.
-    fresh = [(source, target) for source, target in pairs
-             if not memory.get(source, "")]
-    added = memory.put_many(fresh, "") if fresh else 0
+    source_lang = source_lang or file_source
+    target_lang = target_lang or file_target
+    if _memory_io.same_known_language(source_lang, target_lang):
+        # نفس اللغة مرتين والاتنين معروفين: الملف كده مش ترجمة، والصفوف هتتخزن
+        # تحت زوج ما بتقريشه أي ترجمة. بنرفض بدل ما ندوّر على المعنى.
+        #
+        # لكن und/und مش كده: ده ملف ما قالش لغته - زي TMX بيصدّره التطبيق
+        # نفسه من غير زوج مختار. الرفض هنا كان بيمنع SubFlow من استيراد ملف
+        # هو نفسه صدّره. الصفوف بتتخزن pending وتستنى المستخدم يختار الزوج.
+        raise _memory_io.MemoryIOError(
+            "اللغتين في الملف زي بعض (%s)؛ الترجمة لازم تكون من لغة "
+            "للغة تانية" % _tm.lang_pair(source_lang, target_lang))
+    pending_engine = _tm.import_engine("pending", source_lang, target_lang)
+    approved_engine = _tm.import_engine("ok", source_lang, target_lang)
+    fresh = []
+    seen = set()
+    for source, target in pairs:
+        # نفس الجملة مرتين في الملف، أو مستوردة قبل كده بنفس الزوج: بتتخطى،
+        # وإلا العدد اللي بيتقال للمستخدم يبقى أكبر من اللي اتكتب فعلًا.
+        key = _tm.key_for(source, pending_engine, "", "")
+        if key in seen:
+            continue
+        if memory.get(source, pending_engine) or memory.get(source, approved_engine):
+            continue
+        seen.add(key)
+        fresh.append({"source": source, "target": target, "engine": pending_engine})
+    added = memory.put_many(fresh) if fresh else 0
     return {"read": len(pairs), "added": int(added),
+            "pending": int(memory.imported_count()),
+            "pair": _tm.lang_pair(source_lang, target_lang),
             "total": int(memory.stats().get("entries", 0))}
+
+
+def tm_pending_imports():
+    """الصفوف المستوردة المستنية مراجعة، ومعاها الزوج اللي الملف قاله."""
+    memory = tm_memory()
+    return memory.imported() if memory is not None else []
+
+
+def tm_pending_count():
+    memory = tm_memory()
+    return memory.imported_count() if memory is not None else 0
+
+
+def tm_approve_imports(keys=None, source_lang="", target_lang=""):
+    """موافقة على مستورد (كله أو المختار)، وزوج لغته لو المستخدم حدده."""
+    memory = tm_memory()
+    if memory is None:
+        return 0
+    if source_lang and target_lang:
+        pair = _tm.lang_pair(source_lang, target_lang)
+        if pair.split("-")[0] == pair.split("-")[1]:
+            # نفس اللغة مرتين (ar-ar): الصف بيتحول لزوج الترجمة ما بتقريش
+            # أبدًا، فالموافقة بتبقى إهدار صامت. بنرفض ونسيبه مستني.
+            return 0
+    return memory.approve_imports(keys, source_lang or None, target_lang or None)
+
+
+def tm_discard_imports(keys=None):
+    memory = tm_memory()
+    return memory.discard_imports(keys) if memory is not None else 0
+
+
+# الهجرة اشتغلت في العملية دي؟ القراءة بترجع للصفوف اللي محركها فاضي بس لو
+# لأ، عشان صف قديم ما يتخدمش أبدًا بعد ما الهجرة تنجح.
+_IMPORTS_TAGGED = [False]
+
+
+def imports_tagged():
+    return bool(_IMPORTS_TAGGED[0])
+
+
+def tag_old_imports(settings=None):
+    """هجرة الصفوف القديمة، مرة واحدة في كل عملية، قبل أي قراءة من الذاكرة.
+
+    كانت مربوطة بتحديث صفحة الإعدادات، فاللي بيبدأ ترجمة من غير ما يفتح
+    الإعدادات كان ممكن يقابل الصفوف القديمة اللي محركها فاضي - وده بالظبط
+    العيب اللي بنصلحه. دلوقتي بتتنفّذ أول ما الذاكرة تتفتح، وأي نداء تاني
+    بيكلّف استعلام واحد بيرجع صفر صفوف.
+    """
+    if settings is None:
+        # النداء جاي من فتح الذاكرة: بنقرا الإعدادات من الملف، لأن اللي
+        # بيتحفظ لازم يكون ملف المستخدم كامل - مش قاموس فاضي فيه العلامة بس.
+        settings = load_settings()
+        if not settings_read_ok():
+            # القراءة نفسها فشلت، فاللي في الإيد افتراضات. لو حفظناه بنكتب
+            # فوق إعدادات المستخدم الحقيقية - فما بنكتبش حاجة خالص، وما
+            # بنهاجرش في الجلسة دي، والفتح الجاي بيحاول تاني.
+            log_exception("tagging old imports skipped: settings could not be read")
+            return 0
+    if _IMPORTS_TAGGED[0]:
+        return 0
+    memory = tm_memory()
+    moved = 0
+    if memory is not None:
+        try:
+            moved = memory.retag("", _tm.import_engine("pending", "", ""))
+        except Exception:
+            log_exception("tagging old imported rows failed")
+            return 0
+    _IMPORTS_TAGGED[0] = True
+    if settings.get("imports_tagged_v1") is None:
+        settings["imports_tagged_v1"] = True
+        try:
+            save_settings(settings)
+        except Exception:
+            log_exception("saving settings after tagging failed")
+    return moved
+
+
+def memory_lookup(memory, text, engine, src, dst):
+    """قراءة سطر من الذاكرة، بترتيب مكتوب: الموافق عليه بشريًا بيكسب.
+
+    الترتيب قبل كده كان المحرك الأول، فالمراجعة البشرية كانت بتتحفظ وتتصدّر
+    وبعدين الترجمة تفضل تاخد صف المحرك - يعني تصحيح المستخدم ما بيوصلش للشغل.
+    دلوقتي: صف موافق عليه لنفس الزوج، وبعده صف المحرك، وبعده الصف القديم اللي
+    محركه فاضي (ودي بس لو الهجرة ما اشتغلتش في العملية دي).
+    """
+    if memory is None:
+        return None
+    known = memory.get(text, _tm.import_engine("ok", src, dst))
+    if not known:
+        known = memory.get(text, engine)
+    if not known and not imports_tagged():
+        known = memory.get(text, "")
+    return known
+
 
 
 def quality_pass(rows, family, settings=None, target=""):
@@ -482,11 +703,9 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         try:
             pending = []
             for index, row in enumerate(rows):
-                known = memory.get(row[2], engine)
-                if not known:
-                    # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي: بيتستخدم زي
-                    # أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما بيفيدش.
-                    known = memory.get(row[2], "")
+                # الذاكرة المستوردة بتتخدم بعد الموافقة بس، وبلغة المشروع
+                # الحالي بس: صف fr-de عمره ما يجاوب سطر في مشروع ar-en.
+                known = memory_lookup(memory, row[2], engine, src, dst)
                 if known:
                     hits[index] = known
                 else:

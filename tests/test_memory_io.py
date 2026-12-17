@@ -309,5 +309,22 @@ class TmxLanguageTests(unittest.TestCase):
         self.assertEqual(memory_io.read_tm(target), pairs)
 
 
+    def test_a_file_that_does_not_say_its_language_is_not_two_equal_languages(self):
+        # und/und و ?/? مش رفض: الملف ما قالش لغته، ومكانه المراجعة
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "no-pair.tmx")
+        memory_io.write_tm(path, [("hello", "أهلاً")])
+        _pairs, source, target = memory_io.read_pairs_with_langs(path)
+        self.assertEqual((source, target), ("und", "und"))
+        self.assertFalse(memory_io.same_known_language(source, target))
+        self.assertTrue(memory_io.is_unknown_lang("und"))
+        self.assertTrue(memory_io.is_unknown_lang(""))
+        self.assertTrue(memory_io.is_unknown_lang("?"))
+        # لكن لغتين معروفتين ونفس الحاجة لسه مرفوضين
+        self.assertTrue(memory_io.same_known_language("ar", "ar-EG"))
+        self.assertFalse(memory_io.same_known_language("ar", "en"))
+        self.assertFalse(memory_io.is_unknown_lang("ar"))
+
+
 if __name__ == "__main__":
     unittest.main()

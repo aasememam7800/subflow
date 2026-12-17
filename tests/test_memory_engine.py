@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """المحرك: تصدير القاموس والذاكرة واستيرادهم، والسطر المستورد بيتستخدم فعلًا."""
+import json
 import os
 import sqlite3
 import sys
@@ -10,6 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import engine  # noqa: E402
+import tm  # noqa: E402
 import memory_io  # noqa: E402
 
 
@@ -111,14 +113,198 @@ class EngineMemoryTests(unittest.TestCase):
             memory.conn = real
         self.assertEqual(engine.tm_stats()["entries"], 2)
 
-    def test_an_imported_line_is_read_back_by_the_memory_lookup(self):
-        # الاستيراد بيكتب بمحرك فاضي، والقراءة في الترجمة بقت بتقبل ده
-        source = os.path.join(self.folder, "tm.csv")
-        memory_io.write_tm(source, [("SubFlow", "سب فلو")])
-        engine.import_tm(source)
+    def test_an_imported_row_is_not_served_until_the_user_approves_it(self):
+        # المستورد بيتخزن pending: الذاكرة ما بترجّعوش للترجمة قبل الموافقة،
+        # عشان ملف حد تاني ما يغيّرش ترجمة من غير ما المستخدم يشوفه.
+        source = os.path.join(self.folder, "tm.tmx")
+        memory_io.write_tm(source, [("Total", "Gesamt")], "fr", "de")
+        result = engine.import_tm(source)
+        self.assertEqual(result["added"], 1)
+        self.assertEqual(result["pending"], 1)
+        self.assertEqual(result["pair"], "fr-de")
         memory = engine.tm_memory()
-        self.assertIsNotNone(memory)
-        self.assertEqual(memory.get("SubFlow", ""), "سب فلو")
+        self.assertIsNone(memory.get("Total", ""))
+        self.assertIsNone(memory.get("Total", "hymt"))
+        self.assertIsNone(memory.get("Total", tm.import_engine("ok", "fr", "de")))
+
+    def test_a_foreign_pair_never_answers_a_different_project(self):
+        source = os.path.join(self.folder, "tm.tmx")
+        memory_io.write_tm(source, [("Total", "Gesamt")], "fr", "de")
+        engine.import_tm(source)
+        self.assertEqual(engine.tm_approve_imports(), 1)
+        memory = engine.tm_memory()
+        self.assertEqual(memory.get("Total", tm.import_engine("ok", "fr", "de")),
+                         "Gesamt")
+        self.assertIsNone(memory.get("Total", tm.import_engine("ok", "ar", "en")))
+        self.assertIsNone(memory.get("Total", ""))
+        self.assertIsNone(memory.get("Total", "hymt"))
+
+    def test_approving_one_row_leaves_the_others_waiting(self):
+        source = os.path.join(self.folder, "tm.tmx")
+        memory_io.write_tm(source, [("a", "١"), ("b", "٢"), ("c", "٣")], "ar", "en")
+        engine.import_tm(source)
+        rows = engine.tm_pending_imports()
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(engine.tm_approve_imports([rows[0]["key"]]), 1)
+        self.assertEqual(engine.tm_pending_count(), 2)
+        memory = engine.tm_memory()
+        self.assertEqual(memory.get("a", tm.import_engine("ok", "ar", "en")), "١")
+        self.assertIsNone(memory.get("b", tm.import_engine("ok", "ar", "en")))
+        self.assertEqual(engine.tm_discard_imports([rows[1]["key"]]), 1)
+        self.assertEqual(engine.tm_pending_count(), 1)
+
+    def test_a_csv_import_without_a_pair_is_unknown_until_the_user_says(self):
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("a", "١")])
+        result = engine.import_tm(source)
+        self.assertEqual(result["pair"], "?-?")
+        rows = engine.tm_pending_imports()
+        self.assertEqual(rows[0]["pair"], "?-?")
+        self.assertEqual(engine.tm_approve_imports(None, "ar", "en"), 1)
+        memory = engine.tm_memory()
+        self.assertEqual(memory.get("a", tm.import_engine("ok", "ar", "en")), "١")
+
+    def test_a_row_that_collides_on_the_key_is_counted_once(self):
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("Hello, world!", "مرحبا بالعالم"),
+                                    ("Hello world", "أهلا بالعالم")])
+        result = engine.import_tm(source)
+        self.assertEqual(result["added"], 1)
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(engine.tm_pending_count(), 1)
+
+    def test_old_imports_are_tagged_once_and_then_reviewed(self):
+        memory = engine.tm_memory()
+        memory.put_many([("Total", "Gesamt"), ("Haus", "منزل")], "")
+        # عملية جديدة: أول ما الذاكرة تتفتح، الهجرة بتتنفّذ - مش مستنية
+        # حد يفتح صفحة الإعدادات
+        engine._TM_HANDLE.clear()
+        engine._IMPORTS_TAGGED[0] = False
+        memory = engine.tm_memory()
+        self.assertTrue(engine.imports_tagged())
+        self.assertEqual(engine.tm_pending_count(), 2)
+        # النداء التاني بيكلّف استعلام واحد وبيرجّع صفر
+        self.assertEqual(engine.tag_old_imports({}), 0)
+        self.assertEqual(engine.tm_pending_count(), 2)
+
+    def test_opening_the_memory_keeps_the_users_settings(self):
+        # أول فتح للذاكرة بيهاجر الصفوف القديمة، وكان بيحفظ علامة الهجرة على
+        # قاموس فاضي - فالملف كان بيتكتب من جديد ومفاتيح المستخدم كلها بتضيع.
+        settings_path = os.path.join(self.folder, "settings.json")
+        real = {"language": "ar", "denoise": True, "whisper_model": "medium",
+                "output_dir": "/home/u/out", "glossary_text": "أ=1", "font_scale": 120}
+        with open(settings_path, "w", encoding="utf-8") as handle:
+            json.dump(real, handle, ensure_ascii=False)
+        saved = (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+                 engine._IMPORTS_TAGGED[0])
+        engine._vc.SETTINGS_PATH = settings_path
+        engine._vc._OWNS_SETTINGS[0] = True
+        engine._IMPORTS_TAGGED[0] = False
+        try:
+            engine.tm_memory()          # أول ترجمة بعد التحديث، من غير ما حد يفتح الإعدادات
+        finally:
+            (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+             engine._IMPORTS_TAGGED[0]) = saved
+        with open(settings_path, encoding="utf-8") as handle:
+            after = json.load(handle)
+        for key, value in real.items():
+            self.assertEqual(after.get(key), value, "settings key %r was lost" % key)
+        self.assertTrue(after.get("imports_tagged_v1"))
+
+    def test_approving_with_the_same_language_twice_writes_nothing(self):
+        # زوج ar-ar بيتبني لما المستخدم يوافق والصندوقين على نفس اللغة،
+        # والصف ده ما بيتقريش في أي ترجمة - يعني الموافقة بتضيّعه في صمت.
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("a", "١")])
+        engine.import_tm(source)
+        self.assertEqual(engine.tm_pending_count(), 1)
+        self.assertEqual(engine.tm_approve_imports(None, "ar", "ar"), 0)
+        self.assertEqual(engine.tm_pending_count(), 1)
+        self.assertEqual(engine.tm_approve_imports(None, "ar", "en"), 1)
+
+    def test_a_settings_read_that_failed_never_writes_over_the_file(self):
+        # ملف إعدادات مش JSON: القراءة بترجع الافتراضيات. لو الهجرة حفظت
+        # علامتها، الافتراضيات بتمسح إعدادات المستخدم الحقيقية.
+        settings_path = os.path.join(self.folder, "settings.json")
+        broken = b'{"language": "ar", "denoise": tr'
+        with open(settings_path, "wb") as handle:
+            handle.write(broken)
+        saved = (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+                 engine._vc._LAST_LOAD[0], engine._IMPORTS_TAGGED[0])
+        engine._vc.SETTINGS_PATH = settings_path
+        engine._vc._OWNS_SETTINGS[0] = True
+        engine._vc._LAST_LOAD[0] = ""
+        engine._IMPORTS_TAGGED[0] = False
+        try:
+            engine.tm_memory()
+            tagged = engine.imports_tagged()      # قبل ما نرجّع الحالة القديمة
+        finally:
+            (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+             engine._vc._LAST_LOAD[0], engine._IMPORTS_TAGGED[0]) = saved
+        with open(settings_path, "rb") as handle:
+            self.assertEqual(handle.read(), broken)
+        # والهجرة ما اشتغلتش: الفتح الجاي بيحاول تاني
+        self.assertFalse(tagged)
+
+
+
+    def test_a_tmx_this_app_exported_without_a_pair_can_be_imported_back(self):
+        # المسار اللي المستخدم بيمشيه فعلًا: تصدير من غير ما يختار زوج، وبعدين
+        # استيراد نفس الملف. كان بيترفض كأن اللغتين زي بعض، لأن und-und بتتحول
+        # ?-? والمقارنة كانت بتقول «نفس اللغة».
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("SubFlow", "سب فلو"), ("cue", "سطر")])
+        engine.import_tm(source)
+        exported = os.path.join(self.folder, "exported.tmx")
+        self.assertEqual(engine.export_tm(exported), 2)
+        self.assertEqual(memory_io.read_pairs_with_langs(exported)[1:], ("und", "und"))
+        result = engine.import_tm(exported)
+        self.assertEqual(result["read"], 2)
+        # والصفوف بتستنى مراجعة، مش بتتخدم على طول
+        self.assertEqual(engine.tm_pending_count(), 2)
+
+    def test_an_import_that_names_one_language_twice_is_refused(self):
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("a", "١")])
+        with self.assertRaises(memory_io.MemoryIOError):
+            engine.import_tm(source, "ar", "ar")
+        self.assertEqual(engine.tm_pending_count(), 0)
+
+    def test_a_first_run_with_no_settings_file_still_migrates(self):
+        # أول تشغيل: مفيش ملف إعدادات خالص، فمفيش حاجة تتكتب فوقها. الهجرة
+        # لازم تشتغل زي ما كانت، وإلا الصفوف القديمة ما تتراجعش أبدًا.
+        settings_path = os.path.join(self.folder, "absent.json")
+        memory = engine.tm_memory()
+        memory.put_many([("Total", "Gesamt")], "")
+        saved = (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+                 engine._vc._LAST_LOAD[0], engine._IMPORTS_TAGGED[0])
+        engine._vc.SETTINGS_PATH = settings_path
+        engine._vc._OWNS_SETTINGS[0] = False
+        engine._vc._LAST_LOAD[0] = ""
+        engine._IMPORTS_TAGGED[0] = False
+        engine._TM_HANDLE.clear()
+        try:
+            engine.tm_memory()
+            tagged = engine.imports_tagged()
+        finally:
+            (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+             engine._vc._LAST_LOAD[0], engine._IMPORTS_TAGGED[0]) = saved
+        self.assertTrue(tagged)
+        self.assertEqual(engine.tm_pending_count(), 1)
+
+    def test_a_stale_empty_engine_row_is_never_served_after_the_retag(self):
+        # العيب اللي Muse لقيته: الهجرة كانت مربوطة بصفحة الإعدادات، فاللي
+        # بيترجم على طول كان ممكن يقابل الصف القديم ويتخدم.
+        memory = engine.tm_memory()
+        memory.put_many([("Total", "Gesamt")], "")
+        self.assertEqual(memory.get("Total", ""), "Gesamt")
+        engine._TM_HANDLE.clear()
+        engine._IMPORTS_TAGGED[0] = False
+        memory = engine.tm_memory()          # فتح الذاكرة بيهاجر
+        self.assertIsNone(engine.memory_lookup(memory, "Total", "hymt", "en", "ar"))
+        self.assertIsNone(engine.memory_lookup(memory, "Total", "", "en", "ar"))
+        self.assertIsNone(memory.get("Total", ""))
+        self.assertEqual(engine.tm_pending_count(), 1)
 
 
 if __name__ == "__main__":

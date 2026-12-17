@@ -38,6 +38,14 @@ def read_simple_srt(path):
     return rows
 
 
+def memory_io_lang_pair(source_lang, target_lang):
+    """نفس tm.lang_pair من غير ما نستورد المحرك كله في الاختبار."""
+    def part(value):
+        text = str(value or "").strip().lower().split("-")[0].split("_")[0]
+        return text if text and text not in ("und", "unknown", "auto") else "?"
+    return "%s-%s" % (part(source_lang), part(target_lang))
+
+
 class FakeEngine:
     """نفس شكل engine.py بس من غير ffmpeg ولا whisper."""
     APP_VERSION = "9.9.9"
@@ -282,13 +290,63 @@ class FakeEngine:
         self.memory_calls = getattr(self, "memory_calls", []) + [("export_glossary", path)]
         return memory_io.write_glossary(path, pairs)
 
-    def import_tm(self, path):
+    def import_tm(self, path, source_lang="", target_lang=""):
         import memory_io
-        pairs = memory_io.read_tm(path)
-        self.memory_calls = getattr(self, "memory_calls", []) + [("import_tm", path)]
-        return {"read": len(pairs), "added": len(pairs), "total": len(pairs)}
+        pairs, file_source, file_target = memory_io.read_pairs_with_langs(path)
+        source_lang = source_lang or file_source
+        target_lang = target_lang or file_target
+        self.memory_calls = getattr(self, "memory_calls", []) + [
+            ("import_tm", path, source_lang, target_lang)]
+        self.pending = list(getattr(self, "pending", [])) + [
+            {"key": "k%d" % (len(getattr(self, "pending", [])) + i),
+             "source": source, "target": target,
+             "pair": memory_io_lang_pair(source_lang, target_lang)}
+            for i, (source, target) in enumerate(pairs)]
+        return {"read": len(pairs), "added": len(pairs),
+                "pending": len(self.pending), "total": len(pairs)}
 
-    def export_tm(self, path, source_lang="", target_lang=""):
+    def tm_pending_imports(self):
+        return list(getattr(self, "pending", []))
+
+    def tm_pending_count(self):
+        return len(getattr(self, "pending", []))
+
+    def tm_approve_imports(self, keys=None, source_lang="", target_lang=""):
+        wanted = None if keys is None else set(str(key) for key in keys)
+        kept = []
+        moved = 0
+        for row in getattr(self, "pending", []):
+            if wanted is None or str(row.get("key")) in wanted:
+                moved += 1
+            else:
+                kept.append(row)
+        self.pending = kept
+        return moved
+
+    def tm_discard_imports(self, keys=None):
+        wanted = None if keys is None else set(str(key) for key in keys)
+        kept = []
+        removed = 0
+        for row in getattr(self, "pending", []):
+            if wanted is None or str(row.get("key")) in wanted:
+                removed += 1
+            else:
+                kept.append(row)
+        self.pending = kept
+        return removed
+
+    def tag_old_imports(self, settings):
+        if (settings or {}).get("imports_tagged_v1"):
+            return 0
+        settings["imports_tagged_v1"] = True
+        return 0
+
+    def translate_languages(self):
+        # نفس شكل المحرك الحقيقي: (الاسم، الكود) - مش أكواد لوحدها
+        return [("Arabic", "ar"), ("English", "en"),
+                ("French", "fr"), ("German", "de")]
+
+    def export_tm(self, path, source_lang="", target_lang="", disclosure=None):
         import memory_io
         self.memory_calls = getattr(self, "memory_calls", []) + [("export_tm", path)]
         return memory_io.write_tm(path, [("cue", "سطر")])

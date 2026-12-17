@@ -46,6 +46,56 @@ def key_for(source, engine, formality="", content=""):
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
+# ---------- الذاكرة المستوردة: لغتها وحالتها في عمود المحرك ----------
+# عمود المحرك نص حر وجزء من المفتاح، فبنستخدمه namespace: المستورد بيتخزن
+# imp:pending:ar-en (مستورد، مستني مراجعة، عربي-إنجليزي)، وبعد الموافقة بيتحوّل
+# لـimp:ok:ar-en. يعني ما فيش عمود جديد ولا هجرة، والمستورد عمره ما يقع تحت
+# المفتاح الفاضي اللي الترجمة بترجع له - وده اللي كان بيخلي ملف fr-de يجاوب
+# على مشروع ar-en بجملة ألمانية.
+IMPORT_PENDING = "imp:pending:"
+IMPORT_OK = "imp:ok:"
+IMPORT_UNKNOWN = "?"
+
+
+def _lang_part(value):
+    text = str(value or "").strip().lower()
+    text = text.split("-")[0].split("_")[0]
+    if text in ("", "und", "unknown", "auto"):
+        return IMPORT_UNKNOWN
+    return text
+
+
+def lang_pair(source_lang, target_lang):
+    """الزوج زي ما بيتخزن: ar-en، أو ?-? لو الملف ما قالش لغته.
+
+    ملاحظة للأقاليم: بناخد الجزء الأول بس، فـpt-BR وpt بيتخزنوا pt-XX - يعني
+    ذاكرة برازيلية بتخدم مشروع برتغالي. مقبول دلوقتي لأن اللغات في التطبيق
+    مش مقسومة بأقاليم؛ لو اتضافت يوم ما، لازم الزوج يحمل الإقليم كامل
+    (pt-br-en) وإلا الترجمتين هيتخلطوا.
+    """
+    return "%s-%s" % (_lang_part(source_lang), _lang_part(target_lang))
+
+
+def import_engine(state, source_lang, target_lang):
+    """اسم المحرك لصف مستورد في حالة pending أو ok."""
+    prefix = IMPORT_OK if str(state or "").lower() in ("ok", "approved") else IMPORT_PENDING
+    return prefix + lang_pair(source_lang, target_lang)
+
+
+def is_import_engine(engine):
+    text = str(engine or "")
+    return text.startswith(IMPORT_PENDING) or text.startswith(IMPORT_OK)
+
+
+def engine_pair(engine):
+    """الزوج اللي جوه اسم محرك مستورد، أو '' لو المحرك مش مستورد."""
+    text = str(engine or "")
+    for prefix in (IMPORT_OK, IMPORT_PENDING):
+        if text.startswith(prefix):
+            return text[len(prefix):]
+    return ""
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tm (
     key TEXT PRIMARY KEY,
@@ -113,10 +163,19 @@ class Memory(object):
         with self._lock:
             try:
                 for row in rows or ():
-                    source = row[0] if len(row) > 0 else ""
-                    target = row[1] if len(row) > 1 else ""
-                    formality = row[2] if len(row) > 2 else ""
-                    content = row[3] if len(row) > 3 else ""
+                    if isinstance(row, dict):
+                        # كل صف بمحركه: الاستيراد بيحط زوج لغته في اسم المحرك
+                        source = row.get("source", "")
+                        target = row.get("target", "")
+                        row_engine = row.get("engine", engine)
+                        formality = row.get("formality", "")
+                        content = row.get("content", "")
+                    else:
+                        source = row[0] if len(row) > 0 else ""
+                        target = row[1] if len(row) > 1 else ""
+                        row_engine = engine
+                        formality = row[2] if len(row) > 2 else ""
+                        content = row[3] if len(row) > 3 else ""
                     if not str(source or "").strip() or not str(target or "").strip():
                         continue
                     self.conn.execute(
@@ -124,9 +183,9 @@ class Memory(object):
                         "VALUES (?,?,?,?,?,?) "
                         "ON CONFLICT(key) DO UPDATE SET target=excluded.target, "
                         "updated=CURRENT_TIMESTAMP",
-                        (key_for(source, engine, formality, content),
+                        (key_for(source, row_engine, formality, content),
                          " ".join(str(source).split()), str(target),
-                         str(engine or "").lower(), str(formality or ""),
+                         str(row_engine or "").lower(), str(formality or ""),
                          str(content or "")))
                     written += 1
             except BaseException:
@@ -135,6 +194,100 @@ class Memory(object):
                 raise
             self.conn.commit()
         return written
+
+    def imported(self, state="pending"):
+        """الصفوف المستوردة في حالة معيّنة، ومعاها زوج اللغة اللي الملف قاله."""
+        prefix = IMPORT_OK if str(state or "").lower() in ("ok", "approved") else IMPORT_PENDING
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT key, source, target, engine FROM tm WHERE engine LIKE ? "
+                "ORDER BY source", (prefix + "%",)).fetchall()
+        return [{"key": row[0], "source": row[1], "target": row[2],
+                 "engine": row[3], "pair": engine_pair(row[3])} for row in rows]
+
+    def imported_count(self, state="pending"):
+        prefix = IMPORT_OK if str(state or "").lower() in ("ok", "approved") else IMPORT_PENDING
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT COUNT(*) FROM tm WHERE engine LIKE ?",
+                (prefix + "%",)).fetchone()
+        return int(row[0]) if row else 0
+
+    def approve_imports(self, keys=None, source_lang=None, target_lang=None):
+        """موافقة على صفوف مستوردة: من pending لـok في معاملة واحدة.
+
+        keys فاضية = كل المستني. لو اتحدد زوج لغات بيتغيّر معاهم، عشان ملف
+        مش معروف لغته المستخدم يحددها وقت المراجعة.
+        """
+        wanted = None if keys is None else set(str(key) for key in keys)
+        moved = 0
+        with self._lock:
+            try:
+                rows = self.conn.execute(
+                    "SELECT key, source, target, engine, formality, content "
+                    "FROM tm WHERE engine LIKE ?", (IMPORT_PENDING + "%",)).fetchall()
+                for key, source, target, engine, formality, content in rows:
+                    if wanted is not None and key not in wanted:
+                        continue
+                    pair = (lang_pair(source_lang, target_lang)
+                            if (source_lang or target_lang) else engine_pair(engine))
+                    new_engine = IMPORT_OK + pair
+                    self.conn.execute("DELETE FROM tm WHERE key = ?", (key,))
+                    self.conn.execute(
+                        "INSERT INTO tm (key, source, target, engine, formality, content) "
+                        "VALUES (?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET "
+                        "target=excluded.target, updated=CURRENT_TIMESTAMP",
+                        (key_for(source, new_engine, formality, content), source,
+                         target, new_engine, formality, content))
+                    moved += 1
+            except BaseException:
+                self.conn.rollback()
+                raise
+            self.conn.commit()
+        return moved
+
+    def discard_imports(self, keys=None):
+        """حذف صفوف مستوردة (المختارين أو كل المستني) في معاملة واحدة."""
+        wanted = None if keys is None else set(str(key) for key in keys)
+        removed = 0
+        with self._lock:
+            try:
+                rows = self.conn.execute(
+                    "SELECT key FROM tm WHERE engine LIKE ?",
+                    (IMPORT_PENDING + "%",)).fetchall()
+                for (key,) in rows:
+                    if wanted is not None and key not in wanted:
+                        continue
+                    self.conn.execute("DELETE FROM tm WHERE key = ?", (key,))
+                    removed += 1
+            except BaseException:
+                self.conn.rollback()
+                raise
+            self.conn.commit()
+        return removed
+
+    def retag(self, old_engine, new_engine):
+        """بيغيّر محرك كل الصفوف اللي على محرك معيّن (هجرة المستورد القديم)."""
+        moved = 0
+        with self._lock:
+            try:
+                rows = self.conn.execute(
+                    "SELECT key, source, target, formality, content FROM tm WHERE engine = ?",
+                    (str(old_engine or ""),)).fetchall()
+                for key, source, target, formality, content in rows:
+                    self.conn.execute("DELETE FROM tm WHERE key = ?", (key,))
+                    self.conn.execute(
+                        "INSERT INTO tm (key, source, target, engine, formality, content) "
+                        "VALUES (?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET "
+                        "target=excluded.target, updated=CURRENT_TIMESTAMP",
+                        (key_for(source, new_engine, formality, content), source,
+                         target, str(new_engine or ""), formality, content))
+                    moved += 1
+            except BaseException:
+                self.conn.rollback()
+                raise
+            self.conn.commit()
+        return moved
 
     def stats(self):
         with self._lock:
