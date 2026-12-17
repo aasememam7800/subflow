@@ -505,7 +505,8 @@
   "not available": "مش متاح",
   "Online engines are off: nothing was sent to any service. Turn them on in Settings first.": "محركات الترجمة الأونلاين مقفولة: مفيش أي نص اتبعت لأي خدمة. فعّلها من الإعدادات الأول.",
   "Transcription stopped early: last line ends at %.0f s of %.0f s. The partial subtitle was saved; run the file again.": "التفريغ وقف بدري: آخر سطر بيخلص عند %.0f ثانية من %.0f ثانية. الترجمة الجزئية اتحفظت؛ شغّل الملف تاني.",
-  "The transcript ends well before the end of the file; check the tail before translating or burning": "التفريغ بيخلص قبل نهاية الملف بكتير؛ راجع آخر جزء قبل الترجمة أو الحرق"
+  "The transcript ends well before the end of the file; check the tail before translating or burning": "التفريغ بيخلص قبل نهاية الملف بكتير؛ راجع آخر جزء قبل الترجمة أو الحرق",
+  "This file can be read as %s. Choose one, or save it as UTF-8.": "الملف ده بيتقرا بأكتر من ترميز (%s). اختار واحد، أو احفظه UTF-8 وجرّب تاني."
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1013,6 +1014,7 @@
   "not available": "not available",
   "Online engines are off: nothing was sent to any service. Turn them on in Settings first.": "Online engines are off: nothing was sent to any service. Turn them on in Settings first.",
   "Transcription stopped early: last line ends at %.0f s of %.0f s. The partial subtitle was saved; run the file again.": "Transcription stopped early: last line ends at %.0f s of %.0f s. The partial subtitle was saved; run the file again.",
-  "The transcript ends well before the end of the file; check the tail before translating or burning": "The transcript ends well before the end of the file; check the tail before translating or burning"
+  "The transcript ends well before the end of the file; check the tail before translating or burning": "The transcript ends well before the end of the file; check the tail before translating or burning",
+  "This file can be read as %s. Choose one, or save it as UTF-8.": "This file can be read as %s. Choose one, or save it as UTF-8."
  }
 }

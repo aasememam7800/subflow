@@ -263,9 +263,20 @@ class FakeEngine:
                 "state": filestate.state_for(notes)}
 
 
-    def import_glossary(self, path, settings):
+    def remembered_encoding(self, settings, path):
+        table = (settings or {}).get("file_encodings") or {}
+        return str(table.get(path) or "")
+
+    def remember_encoding(self, settings, path, encoding):
+        if not encoding:
+            return
+        table = dict((settings or {}).get("file_encodings") or {})
+        table[path] = str(encoding)
+        settings["file_encodings"] = table
+
+    def import_glossary(self, path, settings, encoding=""):
         import memory_io
-        pairs = memory_io.read_glossary(path)
+        pairs = memory_io.read_glossary(path, encoding or None)
         text, added = memory_io.merge_glossary_text(
             settings.get("glossary_text") or "", pairs)
         settings["glossary_text"] = text
@@ -282,9 +293,9 @@ class FakeEngine:
         self.memory_calls = getattr(self, "memory_calls", []) + [("export_glossary", path)]
         return memory_io.write_glossary(path, pairs)
 
-    def import_tm(self, path):
+    def import_tm(self, path, encoding=""):
         import memory_io
-        pairs = memory_io.read_tm(path)
+        pairs = memory_io.read_tm(path, encoding or None)
         self.memory_calls = getattr(self, "memory_calls", []) + [("import_tm", path)]
         return {"read": len(pairs), "added": len(pairs), "total": len(pairs)}
 
@@ -466,6 +477,7 @@ class FakeEngine:
 
     def save_settings(self, settings):
         self.saved.append(dict(settings))
+        return True
 
     def open_folder(self, path):
         self.opened.append(path)
@@ -689,6 +701,7 @@ class QtUi(unittest.TestCase):
         with patch.object(sys, "excepthook", side_effect=lambda _type, error, _tb: errors.append(error)):
             self.app.processEvents()
         self.assertEqual(errors, [])
+
     def test_transcribe_completion_shows_save_refusal_without_losing_result(self):
         from subflow_qt.strings import tr
         window, engine = self.make(lang="en")

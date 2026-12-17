@@ -65,7 +65,7 @@ class GlossaryIoTest(unittest.TestCase):
         worker_started = threading.Event()
         started = []
 
-        def slow_import(path):
+        def slow_import(path, encoding=""):
             started.append(path)
             worker_started.set()
             gate.wait(10)
@@ -101,7 +101,7 @@ class GlossaryIoTest(unittest.TestCase):
         release_worker = threading.Event()
         self.addCleanup(release_worker.set)
 
-        def slow_import(path):
+        def slow_import(path, encoding=""):
             worker_started.set()
             release_worker.wait(10)
             finished.append(path)
@@ -132,7 +132,7 @@ class GlossaryIoTest(unittest.TestCase):
     def test_a_failing_import_shows_the_reason_and_unlocks_the_buttons(self):
         engine, page = self.make()
 
-        def refuse(path):
+        def refuse(path, encoding=""):
             raise memory_io.MemoryIOError("الملف أكبر من الحد المسموح (50 ميجا)")
 
         engine.import_tm = refuse
@@ -160,6 +160,83 @@ class GlossaryIoTest(unittest.TestCase):
         self.assertIn("2", page.glossary_hint.text())
         self.assertEqual(engine.saved[-1].get("glossary_text"),
                          page.settings.get("glossary_text"))
+
+    def test_encoding_choice_is_saved_then_retried_once_as_the_named_argument(self):
+        from subflow_qt.pages import EncodingDialog
+        from subflow_qt.strings import tr
+        engine, page = self.make()
+        attempts = []
+        dialog_threads = []
+        source = os.path.join(tempfile.mkdtemp(), "ambiguous.csv")
+        with open(source, "wb") as handle:
+            handle.write("ÆØ,x\n".encode("cp1252"))
+        original = engine.import_glossary
+
+        def track(path, settings, *, encoding=""):
+            attempts.append(encoding)
+            return original(path, settings, encoding)
+
+        def choose(dialog):
+            dialog_threads.append(QtCore.QThread.currentThread())
+            dialog.choose("cp1256")
+            return QtWidgets.QDialog.Accepted
+
+        engine.import_glossary = track
+        with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(source, "")), \
+                mock.patch.object(EncodingDialog, "exec", choose):
+            page.glossary_import_btn.click()
+            self.wait(page)
+        self.assertEqual(attempts, ["", "cp1256"])
+        self.assertEqual(dialog_threads, [self.app.thread()])
+        self.assertEqual(engine.saved[-1]["file_encodings"][source], "cp1256")
+        self.assertIn("ئط=x", page.glossary_edit.toPlainText())
+        self.assertEqual(page.glossary_hint.text(), tr("glossary_imported") % (1, 1))
+
+    def test_encoding_choice_is_not_retried_after_a_settings_refusal(self):
+        from subflow_qt.pages import EncodingDialog
+        from subflow_qt.strings import tr
+        engine, page = self.make()
+        attempts = []
+        source = os.path.join(tempfile.mkdtemp(), "ambiguous.csv")
+        with open(source, "wb") as handle:
+            handle.write("ÆØ,x\n".encode("cp1252"))
+        original = engine.import_glossary
+
+        def track(path, settings, *, encoding=""):
+            attempts.append(encoding)
+            return original(path, settings, encoding)
+
+        def choose(dialog):
+            dialog.choose("cp1256")
+            return QtWidgets.QDialog.Accepted
+
+        engine.import_glossary = track
+        engine.save_settings = lambda settings: False
+        before = page.glossary_edit.toPlainText()
+        with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(source, "")), \
+                mock.patch.object(EncodingDialog, "exec", choose):
+            page.glossary_import_btn.click()
+            self.wait(page)
+        self.assertEqual(attempts, [""])
+        self.assertEqual(engine.remembered_encoding(page.settings, source), "")
+        self.assertEqual(page.glossary_edit.toPlainText(), before)
+        self.assertIn(tr("settings_not_saved"), page.glossary_hint.text())
+        self.assertTrue(page.save_status.isVisible())
+
+    def test_a_glossary_write_refusal_does_not_change_the_active_glossary(self):
+        from subflow_qt.strings import tr
+        engine, page = self.make()
+        source = os.path.join(tempfile.mkdtemp(), "terms.csv")
+        memory_io.write_glossary(source, [("cue", "سطر")])
+        engine.save_settings = lambda settings: False
+        before = dict(page.settings)
+        with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(source, "")):
+            page.glossary_import_btn.click()
+            self.wait(page)
+        self.assertEqual(page.settings, before)
+        self.assertEqual(page.glossary_edit.toPlainText(), before.get("glossary_text", ""))
+        self.assertEqual(page.glossary_hint.text(), tr("settings_not_saved"))
+        self.assertTrue(page.save_status.isVisible())
 
     def test_exporting_writes_what_is_in_the_box(self):
         engine, page = self.make()

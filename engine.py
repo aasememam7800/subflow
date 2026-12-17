@@ -394,13 +394,42 @@ def export_glossary(path, settings):
     return _memory_io.write_glossary(path, pairs)
 
 
-def import_glossary(path, settings):
+def encoding_key(path):
+    """مفتاح الذاكرة: المسار + الحجم + وقت التعديل.
+
+    المسار لوحده ما يكفيش: ملف بنفس الاسم اتغيّر بعد كده لازم يتسأل عنه تاني.
+    """
+    try:
+        stat = os.stat(path)
+        return "%s|%d|%d" % (os.path.abspath(path), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        return os.path.abspath(str(path or ""))
+
+
+def remembered_encoding(settings, path):
+    """الترميز اللي المستخدم اختاره للملف ده قبل كده، أو ""."""
+    table = (settings or {}).get("file_encodings") or {}
+    if not isinstance(table, dict):
+        return ""
+    return str(table.get(encoding_key(path)) or "")
+
+
+def remember_encoding(settings, path, encoding):
+    """بيحفظ اختيار المستخدم للملف ده، عشان ما يتسألش عنه تاني."""
+    if not encoding:
+        return
+    table = dict((settings or {}).get("file_encodings") or {})
+    table[encoding_key(path)] = str(encoding)
+    settings["file_encodings"] = table
+
+
+def import_glossary(path, settings, encoding=""):
     """بيدمج قاموس من ملف في نص القاموس اللي المستخدم شايفه.
 
     بيرجّع {"read": اللي في الملف، "added": اللي اتضاف فعلًا، "total": إجمالي القاموس}.
     الأصل الموجود ما بيتغيّرش، فاستيراد ملف تاني ما بيدمّرش شغل المستخدم.
     """
-    pairs = _memory_io.read_glossary(path)
+    pairs = _memory_io.read_glossary(path, encoding or None)
     if not pairs:
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
     text, added = _memory_io.merge_glossary_text(
@@ -421,7 +450,7 @@ def export_tm(path, source_lang="", target_lang=""):
     return _memory_io.write_tm(path, rows, source_lang or "", target_lang or "")
 
 
-def import_tm(path):
+def import_tm(path, encoding=""):
     """بيدمج ذاكرة من ملف في ذاكرة الترجمة.
 
     الأسطر المستوردة بتتخزن بمحرك فاضي، والقراءة بقت بتقبلها زي أي سطر معتمد،
@@ -430,7 +459,7 @@ def import_tm(path):
     memory = tm_memory()
     if memory is None:
         raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
-    pairs = _memory_io.read_tm(path)
+    pairs = _memory_io.read_tm(path, encoding or None)
     if not pairs:
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
     # الصفوف الموجودة بتتخطى (ما بنستبدلش ترجمة موجودة)، والباقي بيتكتب في
