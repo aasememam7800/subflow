@@ -238,5 +238,9 @@
  "tests/test_translation_qa.py": {
   "methods": 12,
   "plain": 0
+ },
+ "tests/test_update_check_cadence.py": {
+  "methods": 13,
+  "plain": 0
  }
 }

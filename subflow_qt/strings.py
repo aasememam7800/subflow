@@ -70,6 +70,7 @@ _TABLE = {
     "choose_files": ("اختار ملفات", "Choose files"),
     "dialog_title": ("اختار فيديو أو صوت", "Choose video or audio"),
     "dark_mode": ("الوضع الليلي", "Dark mode"),
+    "update_check_toggle": ("اسأل GitHub عن تحديث مرة كل يوم", "Check GitHub for an update once a day"),
     "ui_language": ("لغة الواجهة", "Interface language"),
     "appearance": ("المظهر", "Appearance"),
     "about": ("عن البرنامج", "About"),

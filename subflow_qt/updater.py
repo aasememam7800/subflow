@@ -1,12 +1,14 @@
 """Opt-in installer download. Never launches an installer or restarts SubFlow."""
 import ctypes
+import time
 from pathlib import Path
 import tempfile
 
 from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
 
-from subflow_update import (FEED_LIMIT, FEED_URL, INSTALL_MUTEX, InstallerVerifier,
-                            UpdateError, asset_redirect_allowed, parse_release)
+from subflow_update import (CHECK_ENABLED_SETTING, FEED_LIMIT, FEED_URL, INSTALL_MUTEX,
+                            InstallerVerifier, UpdateError, asset_redirect_allowed,
+                            check_due, record_check, parse_release)
 from .strings import tr
 
 
@@ -26,9 +28,17 @@ def mark_internet_download(path):
 
 
 class UpdateNotice(QtCore.QObject):
-    def __init__(self, window, installed, download_dir, log):
+    def __init__(self, window, installed, download_dir, log, settings=None,
+                 save_settings=None):
         super().__init__(window)
         self.window, self.installed, self.download_dir, self.log = window, installed, download_dir, log
+        # The switch and the last-check stamp live in the app settings, so they
+        # survive a restart. Both are optional so a test can pass a plain dict.
+        if settings is None:
+            settings = getattr(getattr(window, "prefs", None), "settings", None) or {}
+        if save_settings is None:
+            save_settings = getattr(getattr(window, "engine", None), "save_settings", None)
+        self.settings, self.save_settings = settings, save_settings
         self.network = QtNetwork.QNetworkAccessManager(self)
         self.reply = self.update = self.target = self.staged = self.output = None
         self.verifier = None
@@ -47,8 +57,36 @@ class UpdateNotice(QtCore.QObject):
         QtCore.QTimer.singleShot(0, self, self.check)
 
     def check(self):
-        if self.mode == "check" and self.reply is None:
-            self._request(FEED_URL)
+        if self.mode != "check" or self.reply is not None:
+            return
+        # Read the switch and the stamp here, at the call itself. Hiding the
+        # offer is not enough: a person who turned the check off must not have
+        # the app talk to GitHub at all.
+        if not check_due(self.settings, time.time()):
+            return
+        self._request(FEED_URL)
+
+    def set_enabled(self, enabled):
+        """The Settings switch. Off stops anything in flight and hides the offer."""
+        self.settings[CHECK_ENABLED_SETTING] = bool(enabled)
+        self._save_settings()
+        if not enabled:
+            self.stop()
+            self.notice.hide()
+            self.button.hide()
+            self.window.statusBar().hide()
+
+    def _save_settings(self):
+        if self.save_settings is None:
+            return
+        try:
+            self.save_settings(self.settings)
+        except Exception:
+            self.log("Could not save the update check settings")
+
+    def _stamp_check(self):
+        record_check(self.settings, time.time())
+        self._save_settings()
 
     def _request(self, url):
         request = QtNetwork.QNetworkRequest(QtCore.QUrl(url))
@@ -108,14 +146,21 @@ class UpdateNotice(QtCore.QObject):
         success = reply.error() == QtNetwork.QNetworkReply.NetworkError.NoError and status == 200
         self._drop_reply(abort=False)
         if self.mode == "check":
+            # Only a definitive answer is stamped. A timeout, a 5xx or a
+            # malformed feed is retried on the next launch instead of being
+            # remembered as "already asked today".
+            answered = success or status == 404
             try:
                 if success:
                     self.update = parse_release(bytes(self.feed), self.installed)
                 elif status != 404:
                     self.log("Update check unavailable (HTTP %s)" % status)
             except UpdateError as exc:
+                answered = False
                 self.log("Update check ignored: %s" % exc)
             finally:
+                if answered:
+                    self._stamp_check()
                 self.feed.clear()
                 self.mode = "offer"
                 self._render()

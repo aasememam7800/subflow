@@ -870,6 +870,7 @@ class SettingsPage(QtWidgets.QWidget):
     languageChanged = QtCore.Signal(str)
     fontScaleChanged = QtCore.Signal(int)
     keysChanged = QtCore.Signal()
+    updateCheckChanged = QtCore.Signal(bool)
 
     def __init__(self, engine, settings):
         super().__init__()
@@ -892,6 +893,12 @@ class SettingsPage(QtWidgets.QWidget):
         self.dark_cb.setChecked(bool(settings.get("dark")))
         self.dark_cb.toggled.connect(self.darkChanged.emit)
         ll.addWidget(self.dark_cb)
+        # Automatic update check: on by default, and off means the app makes no
+        # request at all - not that the offer is hidden.
+        self.update_cb = QtWidgets.QCheckBox()
+        self.update_cb.setChecked(bool(settings.get("update_check_enabled", True)))
+        self.update_cb.toggled.connect(self._save_update_check)
+        ll.addWidget(self.update_cb)
         row = QtWidgets.QHBoxLayout()
         self.lang_label = label()
         self.lang_box = QtWidgets.QComboBox()
@@ -1232,10 +1239,19 @@ class SettingsPage(QtWidgets.QWidget):
         self.keys_note.setText(tr("keys_plain_note") if plain else tr("keys_note"))
         self.keysChanged.emit()
 
+    def _save_update_check(self, checked):
+        self.settings["update_check_enabled"] = bool(checked)
+        try:
+            self.engine.save_settings(self.settings)
+        except Exception:
+            pass
+        self.updateCheckChanged.emit(bool(checked))
+
     def retranslate(self):
         self.title.setText(tr("nav_settings"))
         self.look_title.setText(tr("appearance"))
         self.dark_cb.setText(tr("dark_mode"))
+        self.update_cb.setText(tr("update_check_toggle"))
         self.lang_label.setText(tr("ui_language"))
         self.font_label.setText(tr("font_size"))
         self.glossary_title.setText(tr("glossary"))

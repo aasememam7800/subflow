@@ -19,6 +19,47 @@ class UpdateError(ValueError):
     pass
 
 
+# ---------- when the automatic check may run ----------
+# The check is one unauthenticated request to GitHub's release API. Its answer
+# cannot change more often than a release is published, so asking once a day is
+# enough, and a person who does not want the app contacting GitHub at all can
+# turn it off. Both rules live here, away from Qt, so they are testable without
+# a window or a network.
+CHECK_INTERVAL_SECONDS = 24 * 60 * 60
+CHECK_ENABLED_SETTING = "update_check_enabled"
+CHECKED_AT_SETTING = "update_checked_at"
+
+
+def check_enabled(settings):
+    """The user's switch. On unless they turned it off."""
+    return bool((settings or {}).get(CHECK_ENABLED_SETTING, True))
+
+
+def check_due(settings, now, interval=CHECK_INTERVAL_SECONDS):
+    """True when an automatic check should run now.
+
+    A missing, unreadable or future-dated stamp counts as due: a broken setting
+    must not silence updates forever. A failed check is never stamped, so it is
+    retried on the next launch rather than on a timer.
+    """
+    if not check_enabled(settings):
+        return False
+    try:
+        last = float((settings or {}).get(CHECKED_AT_SETTING))
+    except (TypeError, ValueError):
+        return True
+    if last <= 0 or last > now:
+        return True
+    return (now - last) >= interval
+
+
+def record_check(settings, now):
+    """Stamp a completed check so the next one waits for the interval."""
+    if isinstance(settings, dict):
+        settings[CHECKED_AT_SETTING] = int(now)
+    return settings
+
+
 def version_key(text):
     """Only stable X.Y.Z (or a release tag vX.Y.Z); never coerce bad versions."""
     match = _VERSION.fullmatch(text) if isinstance(text, str) else None
