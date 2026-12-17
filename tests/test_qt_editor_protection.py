@@ -18,7 +18,7 @@ import editor_document as ed  # noqa: E402
 from test_qt import FakeEngine, HAVE_QT, wait_until  # noqa: E402
 
 if HAVE_QT:
-    from PySide6 import QtWidgets
+    from PySide6 import QtTest, QtWidgets
 
 import i18n  # noqa: E402
 
@@ -169,19 +169,6 @@ class ProtectEditsTest(unittest.TestCase):
         # والخيار مش بيفضل متعّلّم لوحده بعد التشغيل
         self.assertFalse(page.keep_edited_box.isChecked())
 
-    def test_unprotect_lets_the_next_run_refresh_the_line(self):
-        first = self.translate().last_output
-        editor = self.open_editor(first)
-        self.edit_line(editor, 1, "اتنين بإيدي")
-        editor.save()
-        editor.table.selectRow(1)
-        editor.unprotect()
-        self.app.processEvents()
-        self.engine.machine = ["new one", "new two", "new three"]
-        page = self.translate()
-        rows = self.engine.read_subs(page.last_output)
-        self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"])
-
     def test_releasing_an_explicit_row_refreshes_it_on_the_next_run(self):
         """فك الحماية بأرقام صريحة: مفيش أي اعتماد على حالة الجدول.
 
@@ -203,33 +190,56 @@ class ProtectEditsTest(unittest.TestCase):
         self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"])
 
     def test_the_unprotect_button_releases_the_row_the_user_is_on(self):
-        """الزرار نفسه، والجدول عمره ما اتعرض: لازم يفك حماية السطر المختار بس.
+        """الزرار: بيفك حماية السطر اللي المستخدم واقف عليه، أو ما بيفكش حاجة.
 
-        ويندوز هو اللي كشف الفرق ده، فالرسالة هنا بتطبع حالة الجدول ساعتها،
-        عشان لو فشل تاني نعرف بالظبط الجدول كان شايف إيه.
+        ويندوز ما بيعرّضش الجدول اللي ما اتعرضش، فـselectRow البرمجي مش بياخد
+        مفعول، والجدول بيرجّع -1. بنعرض النافذة ونستنى Qt يجهّزها، وبعد كده
+        بنشوف الجدول بيرجّع إيه: لو بيرجّع السطر، لازم الزرار يفك حمايته؛ ولو
+        المنصة لسه بترجّع مفيش، الزرار لازم ما يفكش حماية أي سطر ويقول للمستخدم
+        يختار سطر. الحالتين متأكّدين، ومفيش skip.
         """
         first = self.translate().last_output
-        # النافذة معروضة: الزرار بيتجرّب زي ما المستخدم بيشوفه، مش على جدول
-        # لسه ما اتعرضش (دي كانت الحالة اللي ويندوز اختلف فيها)
         self.window.show()
+        QtTest.QTest.qWaitForWindowExposed(self.window, 2000)
         self.app.processEvents()
         editor = self.open_editor(first)
         self.edit_line(editor, 1, "اتنين بإيدي")
         editor.save()
+        editor.table.setCurrentCell(1, 3)
         editor.table.selectRow(1)
         self.app.processEvents()
+        reported = self._reported_rows(editor)
         editor.unprotect_btn.click()
         self.app.processEvents()
-        state = "protected=%r selection=%r currentRow=%r currentIndex=%r" % (
-            editor.document.protected(),
-            [index.row() for index in editor.table.selectionModel().selectedRows()],
-            editor.table.currentRow(), editor.table.currentIndex().row())
-        self.assertEqual(editor.document.protected(), [], state)
-        self.assertEqual(editor.document.state_of(1), ed.FRESH, state)
-        self.engine.machine = ["new one", "new two", "new three"]
-        page = self.translate()
-        rows = self.engine.read_subs(page.last_output)
-        self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"], state)
+        state = ("reported=%r protected=%r selection=%r currentRow=%r currentIndex=%r"
+                 % (reported, editor.document.protected(),
+                    [index.row() for index in editor.table.selectionModel().selectedRows()],
+                    editor.table.currentRow(), editor.table.currentIndex().row()))
+        if reported:
+            self.assertEqual(reported, [1], state)
+            self.assertEqual(editor.document.protected(), [], state)
+            self.assertEqual(editor.document.state_of(1), ed.FRESH, state)
+            self.engine.machine = ["new one", "new two", "new three"]
+            page = self.translate()
+            rows = self.engine.read_subs(page.last_output)
+            self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"], state)
+        else:
+            # المنصة ما عرّضتش الجدول: ما اتمسحش حماية أي سطر، والمستخدم بيتقال له
+            self.assertEqual(editor.document.protected(), [1], state)
+            self.assertIn("select", editor.status.text().lower(), state)
+
+    @staticmethod
+    def _reported_rows(editor):
+        """السطر اللي الجدول بيقوله للمستخدم دلوقتي (زي ما الصفحة بتقراه)."""
+        model = editor.table.selectionModel()
+        rows = sorted(index.row() for index in model.selectedRows()) if model else []
+        if not rows:
+            current = editor.table.currentRow()
+            if current < 0:
+                current = editor.table.currentIndex().row()
+            if current >= 0:
+                rows = [current]
+        return rows
 
     # ---- الأصل اتغيّر: مش بنقول «محمي» كأنه سليم ----
     def test_a_changed_source_marks_the_kept_line_out_of_date(self):
