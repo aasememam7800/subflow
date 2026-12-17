@@ -219,6 +219,27 @@ class CuePreviewFrames(unittest.TestCase):
         subtitles.write_srt(path, rows)
         return path
 
+    def test_the_preview_changes_when_the_style_or_the_position_changes(self):
+        """تغيير الموضع أو الحجم لازم يغيّر الكادر، مش يفضل صورة قديمة."""
+        rows = [[0.5, 1.5, "hello there"]]
+        bottom = cue_preview.render(self.video, rows, 0, self.style, top=False)
+        self.addCleanup(cue_preview.cleanup, bottom["workdir"])
+        top = cue_preview.render(self.video, rows, 0, self.style, top=True)
+        self.addCleanup(cue_preview.cleanup, top["workdir"])
+        bottom_px = gray_pixels(bottom["start"])
+        top_px = gray_pixels(top["start"])
+        self.assertGreater(mean_abs_diff(bottom_px, top_px), 0.0)
+        bottom_box, top_box = text_bbox(bottom_px), text_bbox(top_px)
+        self.assertIsNotNone(bottom_box)
+        self.assertIsNotNone(top_box)
+        self.assertNotEqual(bottom_box, top_box)
+        # ونفس الشيء مع حجم خط مختلف
+        bigger = cue_preview.render(
+            self.video, rows, 0,
+            video_clean.burn_style(34, "#FFFFFF", "Bottom", 2, "Arial"), top=False)
+        self.addCleanup(cue_preview.cleanup, bigger["workdir"])
+        self.assertGreater(mean_abs_diff(bottom_px, gray_pixels(bigger["start"])), 0.0)
+
     def test_both_frames_are_written_at_the_cue_times(self):
         rows = [[0.5, 1.5, "hello there"]]
         result = cue_preview.render(self.video, rows, 0, self.style)

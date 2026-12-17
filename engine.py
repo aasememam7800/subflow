@@ -267,6 +267,7 @@ def load_keys(settings):
     """
     store = _keyring()
     values = {}
+    states = {}
     for field in KEY_FIELDS:
         file_value = str(settings.get(field) or "")
         stored = ""
@@ -274,7 +275,14 @@ def load_keys(settings):
             try:
                 stored = store.get_password(KEYRING_SERVICE, field) or ""
             except Exception:
+                # مش قادرين نقرا المفتاح المخزّن: ده مش "مفيش مفتاح"، والمستخدم
+                # لازم يفرّق بين الحالتين عشان يعرف يجرّب إيه
                 stored = ""
+                for engine_name, key_field in _translate.CLOUD_KEY_FIELDS.items():
+                    if key_field == field:
+                        states[engine_name] = "vault_failed"
+                log_exception("could not read the stored %s key" % field)
+        values[field] = ""
         if file_value:
             # قيمة في الملف معناها آخر حفظ مقدرش يوصل للـkeyring، فهي الأحدث
             values[field] = file_value
@@ -286,6 +294,7 @@ def load_keys(settings):
                     log_exception("could not move %s into Credential Manager" % field)
             continue
         values[field] = stored
+    _translate.set_key_state(states)
     return values
 
 
@@ -585,6 +594,24 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
 
 def friendly_engine_error(engine, error):
     return _vc.friendly_engine_error(engine, error)
+
+
+def engine_choices(settings=None):
+    return _translate.engine_choices(settings)
+
+
+def engine_needs_key(name):
+    return _translate.engine_needs_key(name)
+
+
+def engine_blocker(name, settings=None, src="", dst=""):
+    """ليه المحرك ده مش قادر يشتغل دلوقتي (كود)، أو "" لو شغال."""
+    return _translate.engine_blocker(name, settings, src, dst)
+
+
+def engine_note(name, settings=None, src="", dst=""):
+    """النص اللي بيتكتب جنب المحرك: السبب، أو إفصاح عن اللي بيطلع من الجهاز."""
+    return _translate.engine_note(name, settings, src, dst)
 
 
 def download_reason(error):

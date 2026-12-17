@@ -889,6 +889,10 @@ class SettingsPage(QtWidgets.QWidget):
         layout.setSpacing(16)
         self.title = label("", "H1")
         layout.addWidget(self.title)
+        # حفظ مرفوض لازم يبان: نفس قاعدة النافذة، والحالة هنا مش ساكتة
+        self.save_status = label("", "Warn", wrap=True)
+        self.save_status.hide()
+        layout.addWidget(self.save_status)
 
         self.look_card, ll = card()
         self.look_title = label("", "H2")
@@ -1084,19 +1088,29 @@ class SettingsPage(QtWidgets.QWidget):
         outer.addWidget(_scroll(inner))
         self.retranslate()
 
+    def _persist(self):
+        """حفظ الإعدادات من الصفحة: الرفض بيظهر هنا بدل ما يتبلع."""
+        ok = self._persist()
+        if ok is False:
+            self.save_status.setText(tr("settings_not_saved"))
+            self.save_status.show()
+            return False
+        self.save_status.hide()
+        return True
+
     def _save_quality(self, _index=None):
         value = self.quality_box.currentData()
         if not value or str(self.settings.get("quality")) == str(value):
             return
         self.settings["quality"] = str(value)
-        self.engine.save_settings(self.settings)
+        self._persist()
 
     def _save_timing(self, precise):
         value = "precise" if precise else "fast"
         if str(self.settings.get("timing", "fast")) == value:
             return
         self.settings["timing"] = value
-        self.engine.save_settings(self.settings)
+        self._persist()
 
     def _save_flag(self, key, checked):
         # مفتاح مش موجود معناه «لسه ما اتقررش»، مش False: بنكتبه أول مرة
@@ -1104,7 +1118,7 @@ class SettingsPage(QtWidgets.QWidget):
         if key in self.settings and bool(self.settings.get(key)) == bool(checked):
             return
         self.settings[key] = bool(checked)
-        self.engine.save_settings(self.settings)
+        self._persist()
 
     def _save_open_after(self, checked):
         """«افتح مجلد الإخراج لما يخلص»: بيتحفظ فورًا زي باقي إعدادات النافذة."""
@@ -1115,7 +1129,7 @@ class SettingsPage(QtWidgets.QWidget):
         if checked:
             # علامة إن ده اختياره هو مش القيمة الافتراضية القديمة (نفس Tk)
             self.settings["open_output_after_user"] = True
-        self.engine.save_settings(self.settings)
+        self._persist()
 
     def _save_online(self, checked):
         """تفعيل/إيقاف المحركات الأونلاين: بيتحفظ، وبيوصل للمحرك، والقايمة بتتحدّث."""
@@ -1123,7 +1137,7 @@ class SettingsPage(QtWidgets.QWidget):
         if bool(self.settings.get("online_engines")) == checked:
             return
         self.settings["online_engines"] = checked
-        self.engine.save_settings(self.settings)
+        self._persist()
         try:
             self.engine.configure_keys(self.settings)
         except Exception:
@@ -1135,7 +1149,7 @@ class SettingsPage(QtWidgets.QWidget):
         if text == str(self.settings.get("corrections_text") or ""):
             return
         self.settings["corrections_text"] = text
-        self.engine.save_settings(self.settings)
+        self._persist()
 
     def _clear_memory(self):
         answer = QtWidgets.QMessageBox.question(
@@ -1229,7 +1243,7 @@ class SettingsPage(QtWidgets.QWidget):
         self.glossary_edit.blockSignals(True)
         self.glossary_edit.setPlainText(str(self.settings.get("glossary_text") or ""))
         self.glossary_edit.blockSignals(False)
-        self.engine.save_settings(self.settings)
+        self._persist()
         self.glossary_hint.setText(
             tr("glossary_imported") % (int(result.get("added", 0)),
                                        int(result.get("total", 0))))
@@ -1284,14 +1298,14 @@ class SettingsPage(QtWidgets.QWidget):
         if text == str(self.settings.get("glossary_text") or ""):
             return
         self.settings["glossary_text"] = text
-        self.engine.save_settings(self.settings)
+        self._persist()
 
     def _save_font_scale(self, _index):
         value = int(self.font_box.currentData() or 100)
         if int(self.settings.get("font_scale", 100) or 100) == value:
             return
         self.settings["font_scale"] = value
-        self.engine.save_settings(self.settings)
+        self._persist()
         self.fontScaleChanged.emit(value)
 
     def _save_keys(self):
@@ -1308,7 +1322,7 @@ class SettingsPage(QtWidgets.QWidget):
                 self.settings[field] = value
                 plain = True
         self.engine.configure_keys(new)
-        self.engine.save_settings(self.settings)
+        self._persist()
         self.keys_note.setText(tr("keys_plain_note") if plain else tr("keys_note"))
         self.keysChanged.emit()
 

@@ -186,7 +186,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings["ui_language"] = code
         self.apply_direction()
         self.retranslate()
-        self.engine.save_settings(self.settings)
+        # الحفظ المرفوض بيتقال هنا كمان، مش في صفحة الإعدادات بس:
+        # تغيير اللغة اللي ما اتحفظش كان بيفضل ساكت
+        self._save_settings()
+
+    def _save_settings(self):
+        """حفظ الإعدادات من النافذة: الرفض بيتقال، مش يتبلع.
+
+        False صريحة هي الرفض: محرك مزيّف أو قديم بيرجّع None، وده مش رفض.
+        """
+        if self.engine.save_settings(self.settings) is not False:
+            return True
+        QtWidgets.QMessageBox.warning(self, tr("nav_settings"), tr("settings_not_saved"))
+        return False
 
     def set_dark(self, dark):
         self.settings["dark"] = bool(dark)

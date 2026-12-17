@@ -760,21 +760,67 @@ def online_allowed():
     return bool(ONLINE_ALLOWED)
 
 
-def engine_choices(settings=None):
-    """المحركات اللي تتعرض في الواجهة: (الاسم, الكود) من غير أي تكرار.
+CLOUD_KEY_FIELDS = {"deepl": "deepl_key", "google_cloud": "google_cloud_key"}
+KEY_STATE = {}          # محرك -> "vault_failed" لما قراءة المفتاح المخزّن تفشل
 
-    «تلقائي» بيظهر مرة واحدة بس، والأونلاين مش بيظهر خالص لحد ما المستخدم
-    يفعّله من الإعدادات؛ ومحركات المفاتيح محتاجة المفتاح كمان.
+
+def set_key_state(states):
+    """حالة قراءة المفاتيح المخزّنة: "vault_failed" لكل محرك قبو مخزنه ما اتقراش."""
+    KEY_STATE.clear()
+    KEY_STATE.update(dict(states or {}))
+
+
+def engine_needs_key(name):
+    """المحرك ده بيشتغل بمفتاح API محفوظ؟"""
+    return str(name or "").strip().lower() in CLOUD_KEY_FIELDS
+
+
+def engine_blocker(name, settings=None, src="", dst=""):
+    """سبب إن المحرك ده مش قادر يشتغل دلوقتي، أو "" لو مفيش مانع.
+
+    كود ثابت مش نص، عشان الواجهة تقول السبب بلغتها. الأسباب مختلفة ومش
+    بدائل لبعض: "no_route" مفيش مسار محلي للزوج ده، و"key_vault_failed"
+    معناها إن فيه مفتاح بس مش قادرين نقراه — وده مش "key_missing".
     """
+    name = str(name or "").strip().lower()
+    if name == "argos" and src and dst and not route(src, dst):
+        return "no_route"
+    if not is_online_engine(name):
+        return ""
     settings = settings or {}
-    enabled = bool(settings.get("online_engines")) or ONLINE_ALLOWED
-    names = ["auto"] + list(OFFLINE_ENGINES)
-    if enabled:
-        names += list(ONLINE_ENGINES)
-        if str(settings.get("deepl_key") or "").strip():
-            names.append("deepl")
-        if str(settings.get("google_cloud_key") or "").strip():
-            names.append("google_cloud")
+    if not (bool(settings.get("online_engines")) or ONLINE_ALLOWED):
+        return "online_off"
+    field = CLOUD_KEY_FIELDS.get(name)
+    if field:
+        if KEY_STATE.get(name, "") == "vault_failed":
+            # القبو مش مقروء: مش معنى إن مفيش مفتاح، ومعنى إننا ما قدرناش نتأكد
+            return "key_vault_failed"
+        if not (str(API_KEYS.get(name) or "").strip()
+                or str(settings.get(field) or "").strip()):
+            return "key_missing"
+    return ""
+
+
+def engine_note(name, settings=None, src="", dst=""):
+    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي جاهز."""
+    name = str(name or "").strip().lower()
+    blocker = engine_blocker(name, settings, src, dst)
+    if blocker:
+        return blocker
+    if not is_online_engine(name):
+        return ""
+    return "keyed" if engine_needs_key(name) else "online"
+
+
+def engine_choices(settings=None):
+    """كل محركات النسخة دي: (الاسم, الكود) من غير أي تكرار.
+
+    المحلي والأونلاين في قايمة واحدة دايماً. اللي بيتغيّر مع الإعدادات هو إن
+    المحرك يشتغل ولا لأ، مش وجوده: الإخفاء كان بيوهم المستخدم إن النسخة مفيهاش
+    أونلاين، وبيخفي DeepL عن اللي مفتاحه محفوظ في خزنة النظام. السبب بيظهر
+    جنب الاختيار من engine_note.
+    """
+    names = ["auto"] + list(OFFLINE_ENGINES) + list(ONLINE_ENGINES) + list(CLOUD_ENGINES)
     choices, seen = [], set()
     for name in names:
         if name in seen or name not in ENGINE_LABEL:

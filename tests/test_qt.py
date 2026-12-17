@@ -1517,6 +1517,30 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(empty["corrections"], [])
         self.assertFalse(empty["quality"])
 
+    def test_a_refused_settings_save_is_shown_and_the_window_says_so(self):
+        """حفظ مرفوض لازم يبان، مش يرجع False في صمت."""
+        from unittest.mock import patch
+        engine, window = self.make(behavior={}, lang="en")
+        engine.save_settings = lambda settings: False
+        shown = []
+        with patch.object(QtWidgets.QMessageBox, "warning",
+                          side_effect=lambda *args: shown.append(args[2:])):
+            self.assertFalse(window._save_settings())
+            self.assertTrue(shown, "the refusal was swallowed")
+            self.assertTrue(str(shown[0][-1]).strip())
+
+    def test_a_refused_save_on_a_language_change_is_shown_too(self):
+        """تغيير اللغة بيحفظ كمان: الرفض فيه ما بقاش ساكت."""
+        from unittest.mock import patch
+        engine, window = self.make(behavior={}, lang="en")
+        engine.save_settings = lambda settings: False
+        shown = []
+        with patch.object(QtWidgets.QMessageBox, "warning",
+                          side_effect=lambda *args: shown.append(args[2:])):
+            window.set_language("ar")
+        self.assertTrue(shown, "the language change was refused in silence")
+        self.assertEqual(window.settings.get("ui_language"), "ar")
+
     def test_repairing_missing_tools_is_closed_while_a_job_runs(self):
         engine, window = self.make(behavior={}, lang="en")
         engine.check_status = lambda: [{"key": "ffmpeg", "label": "ffmpeg", "state": "missing"}]

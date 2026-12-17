@@ -140,6 +140,8 @@ class PresetCard(QtWidgets.QFrame):
         self.download_btn.clicked.connect(self._ask_download)
         self.device_hint = label("", "Hint")
         self.device.currentIndexChanged.connect(lambda _i: self._device_changed())
+        for box in (self.src, self.dst, self.engine):
+            box.currentIndexChanged.connect(lambda _i: self._refresh_engine_reason())
 
         for box in (self.name, self.out, self.naming):
             box.editingFinished.connect(self._collect)
@@ -196,6 +198,11 @@ class PresetCard(QtWidgets.QFrame):
         self.note = label("", "Hint")
         self.note.setWordWrap(True)
         root.addWidget(self.note)
+        # سبب اختيار المحرك: بيظهر جنبه وقبل التشغيل، ومش بيتحوّل لرسالة تانية
+        self.engine_reason = label("", "Hint")
+        self.engine_reason.setWordWrap(True)
+        self.engine_reason.hide()
+        root.addWidget(self.engine_reason)
 
         self.retranslate()
         self.refresh()
@@ -231,6 +238,36 @@ class PresetCard(QtWidgets.QFrame):
         self.naming.setText(preset.naming)
         _fill_styles(self.style, self.batch, preset.style)
         self._sync_side()
+        self._refresh_engine_reason()
+
+    _REASON_KEYS = {"no_route": "engine_no_route",
+                    "online_off": "engine_online_off",
+                    "key_missing": "engine_key_missing",
+                    "key_vault_failed": "engine_key_vault_failed",
+                    "keyed": "engine_keyed",
+                    "online": "engine_online"}
+
+    def _reason_text(self, which="note"):
+        """النص من المحرك: السبب (blocker) أو الإفصاح (note)، أو "" لو مفيش."""
+        ask = getattr(self.batch.engine, "engine_" + which, None)
+        if not callable(ask):
+            return ""
+        try:
+            code = ask(self.engine.currentData() or "", self.batch.settings,
+                       self.src.currentData() or "", self.dst.currentData() or "")
+        except Exception:
+            self.batch.engine.log_exception("engine %s failed" % which)
+            return ""
+        key = self._REASON_KEYS.get(str(code or ""))
+        return tr(key) if key else ""
+
+    def _refresh_engine_reason(self):
+        text = self._reason_text("note")
+        if not text and str(self.engine.currentData() or "") == "auto":
+            # «تلقائي» بيشرح نفسه: السلسلة محلية، ومش بتكمّل أونلاين
+            text = tr("auto_note")
+        self.engine_reason.setText(text)
+        self.engine_reason.setVisible(bool(text))
 
     def _blocked_pairs(self):
         """حزم الترجمة الناقصة للزوج المختار، لو المحرك محلي."""
@@ -626,6 +663,13 @@ class PreflightDialog(QtWidgets.QDialog):
         self.kept_note.show()
 
     def _start(self):
+        blocker = self.preset_card._reason_text("blocker")
+        if blocker:
+            # نفس الجملة اللي جنب المحرك: مفيش سببين لحالة واحدة، ومفيش
+            # تشغيل بيقرا الملف وبعدين يعتذر
+            self.preset_card.engine_reason.setText(blocker)
+            self.preset_card.engine_reason.show()
+            return
         self.preset_card.apply_to_batch()
         self.batch.mode = self.modes.mode
         self.startRequested.emit()

@@ -51,6 +51,10 @@
   "methods": 48,
   "plain": 0
  },
+ "tests/test_engine_reason.py": {
+  "methods": 4,
+  "plain": 0
+ },
  "tests/test_engine_resilience.py": {
   "methods": 8,
   "plain": 0
@@ -136,11 +140,11 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 108,
+  "methods": 110,
   "plain": 0
  },
  "tests/test_qt_cue_preview.py": {
-  "methods": 16,
+  "methods": 17,
   "plain": 0
  },
  "tests/test_qt_filestate.py": {
@@ -160,7 +164,7 @@
   "plain": 0
  },
  "tests/test_qt_panels.py": {
-  "methods": 27,
+  "methods": 29,
   "plain": 0
  },
  "tests/test_qt_real_engine.py": {

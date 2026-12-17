@@ -325,11 +325,68 @@ class TranslatePage(_ToolPage):
     def can_start(self):
         return bool(self.picker.path())
 
+    _REASON_KEYS = {"no_route": "engine_no_route",
+                    "online_off": "engine_online_off",
+                    "key_missing": "engine_key_missing",
+                    "key_vault_failed": "engine_key_vault_failed",
+                    "keyed": "engine_keyed",
+                    "online": "engine_online"}
+
+    def _engine_reason(self, src="", dst="", name=""):
+        """السبب أو الإفصاح اللي بيتكتب جنب المحرك المختار، أو "" لو مفيش.
+
+        الكود بييجي من المحرك (engine_note) والنص من هنا، عشان السبب يبقى
+        واحد في المكانين: جنب الاختيار وقبل التشغيل.
+        """
+        src = src or self.from_box.currentData()
+        dst = dst or self.to_box.currentData()
+        name = name or self.engine_box.currentData()
+        ask = getattr(self.engine, "engine_note", None)
+        if not callable(ask):
+            return ""
+        try:
+            code = ask(name, self.settings, src, dst)
+        except Exception:
+            self.engine.log_exception("engine_note failed")
+            return ""
+        key = self._REASON_KEYS.get(str(code or ""))
+        return tr(key) if key else ""
+
+    def _engine_blocker_text(self, src="", dst="", name=""):
+        """نص الرفض بس (مش إفصاح)، أو "" لو المحرك قادر يشتغل."""
+        ask = getattr(self.engine, "engine_blocker", None)
+        if not callable(ask):
+            return ""
+        try:
+            code = ask(name or self.engine_box.currentData(), self.settings,
+                       src or self.from_box.currentData(), dst or self.to_box.currentData())
+        except Exception:
+            self.engine.log_exception("engine_blocker failed")
+            return ""
+        key = self._REASON_KEYS.get(str(code or ""))
+        return tr(key) if key else ""
+
     def _after_change(self):
         self.use_last_btn.setVisible(bool(getattr(self, "_last_offer", "")) and not self.picker.path())
         src, dst, name = self.from_box.currentData(), self.to_box.currentData(), self.engine_box.currentData()
         self.missing = []
         self.download_btn.hide()
+        reason = self._engine_reason(src, dst, name)
+        if reason:
+            # السبب الأول والأهم: المحرك ده مش قادر يشتغل، أو بيطلع حاجة برة
+            self.note.setText(reason)
+            if name == "argos" and src and dst and src != dst:
+                try:
+                    self.missing = self.engine.translate_missing(src, dst)
+                except Exception:
+                    self.engine.log_exception("translate_missing failed")
+                    self.missing = []
+                if self.missing:
+                    self.download_btn.show()
+            self._show_edits()
+            if not self.busy:
+                self._sync()
+            return
         if name == "argos":
             if src and dst and src != dst:
                 try:
@@ -413,6 +470,12 @@ class TranslatePage(_ToolPage):
             return
         if src == dst:
             self.status.setText(tr("same_lang"))
+            return
+        blocker = self._engine_blocker_text(src, dst, name)
+        if blocker:
+            # نفس الجملة اللي جنب الاختيار: مفيش سببين لحالة واحدة
+            self.status.setText(blocker)
+            self.note.setText(blocker)
             return
         if name == "argos" and self.missing:
             self.status.setText(tr("need_model"))

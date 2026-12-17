@@ -303,6 +303,61 @@ class PanelsTest(unittest.TestCase):
         # والصدّ اتقال على الشاشة، مش في السجل بس
         self.assertIn("1", window.workspace.lines.strip_text.text())
 
+    def test_the_preflight_says_why_the_engine_cannot_run_and_refuses_with_it(self):
+        """سببان مختلفان: زوج مفيش له مسار، ومفتاح محفوظ ما اتقراش."""
+        engine, window = self.make(lang="en")
+        window.add_paths([make_video(None, "clip.mp4")])
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        started = []
+        dialog.startRequested.connect(lambda: started.append(1))
+
+        engine.engine_note = lambda name, settings, src, dst: (
+            "no_route" if (src, dst) == ("en", "ar") else "")
+        engine.engine_blocker = lambda name, settings, src, dst: (
+            "no_route" if (src, dst) == ("en", "ar") else "")
+        card = dialog.preset_card
+        card.src.setCurrentIndex(card.src.findData("en"))
+        card.dst.setCurrentIndex(card.dst.findData("ar"))
+        card._refresh_engine_reason()
+        self.assertIn("offline route", dialog.preset_card.engine_reason.text())
+        self.assertTrue(dialog.preset_card.engine_reason.isVisible() or not dialog.isVisible())
+        dialog._start()
+        self.assertEqual(started, [])          # ما بدأش، ولسه مفتوح
+        self.assertIn("offline route", dialog.preset_card.engine_reason.text())
+
+        # مفتاح محفوظ ما اتقراش: جملة تانية خالص
+        engine.engine_note = lambda name, settings, src, dst: "key_vault_failed"
+        engine.engine_blocker = lambda name, settings, src, dst: "key_vault_failed"
+        card._refresh_engine_reason()
+        self.assertIn("vault", dialog.preset_card.engine_reason.text())
+        self.assertNotIn("offline route", dialog.preset_card.engine_reason.text())
+        dialog._start()
+        self.assertEqual(started, [])
+
+        # ومحرك قادر يشتغل: ما فيش سبب، والتشغيل بيمشي
+        engine.engine_note = lambda name, settings, src, dst: ""
+        engine.engine_blocker = lambda name, settings, src, dst: ""
+        card._refresh_engine_reason()
+        self.assertEqual(dialog.preset_card.engine_reason.text(), "")
+        dialog._start()
+        self.assertEqual(started, [1])
+
+    def test_the_auto_mode_note_says_the_chain_stays_local(self):
+        """«تلقائي» ما بيوعدش بتحويل أونلاين: بيقول إن السلسلة محلية."""
+        engine, window = self.make(lang="en")
+        engine.translate_engines = lambda settings=None: [("Automatic", "auto"),
+                                                          ("Argos (offline)", "argos")]
+        self.with_files(window, 1)
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        card = dialog.preset_card
+        card.engine.setCurrentIndex(card.engine.findData("auto"))
+        card._refresh_engine_reason()
+        note = card.engine_reason.text().lower()
+        self.assertIn("local", note)
+        self.assertIn("never continues online", note)
+
     def test_the_space_line_appears_once_a_file_is_in_the_queue(self):
         engine, window = self.make()
         dialog = PreflightDialog(window.batch, window)
