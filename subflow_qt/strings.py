@@ -263,6 +263,7 @@ _TABLE = {
     "need_model": ("نزّل الموديل الأول.", "Download the model first."),
     "translate_done": ("اتترجم %d سطر.", "%d lines translated."),
     "translate_failed": ("فشلت الترجمة: %s", "Translation failed: %s"),
+    "translate_failed_engine": ("فشلت الترجمة بمحرك %s: %s", "Translation failed with %s: %s"),
     "download_failed": ("فشل التنزيل: %s", "Download failed: %s"),
     "download_done": ("الموديل جاهز.", "The model is ready."),
     "burn_start": ("ابدأ الحرق", "Start burning"),

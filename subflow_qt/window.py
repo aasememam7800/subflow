@@ -286,6 +286,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def start_batch(self, only=None):
         """بيشغّل الدفعة بالوضع والقالب اللي في «قبل البدء»."""
         if self.busy:
+            # «فيه شغل تاني شغال» رسالة، مش صمت: الزر بيقول ليه مش بيعمل حاجة
+            self.workspace.lines.status_message(tr("locked_hint"))
             return False
         files = self.batch.files if only is None else [self.batch.files[i] for i in only
                                                        if 0 <= i < len(self.batch.files)]
@@ -411,10 +413,29 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.batch.current() is entry:
             self.show_file(self.batch.files.index(entry))
 
+    def _translate_engine_label(self):
+        """اسم محرك الترجمة كما يراه المستخدم، من المحرك مش من قايمة مكتوبة هنا."""
+        name = str(self.settings.get("translate_engine") or "")
+        if not name:
+            try:
+                name = str(self.engine.default_engine())
+            except Exception:
+                name = ""
+        try:
+            for label, key in self.engine.translate_engines():
+                if str(key) == name:
+                    return str(label)
+        except Exception:
+            self.engine.log_exception("translate_engines failed")
+        return name
+
     def _translate_failed(self, entry, message):
         entry.state = FAILED
         entry.phase = "failed"
-        entry.error = str(message)[:160]
+        # المحرك بالاسم: الخطأ من غير اسم المحرك مش بيقول للمستخدم يجرّب إيه
+        label = self._translate_engine_label()
+        entry.error = (tr("translate_failed_engine") % (label, str(message)[:140])
+                       if label else str(message)[:160])
         self.batch.fileChanged.emit(self.batch.files.index(entry))
 
     def _on_task_status(self, text):
@@ -435,6 +456,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._running_entry() is None and self.busy and self.batch.mode == MODE_TRANSLATE:
             self.busy = False
             self._set_controls_busy()
+            self._clear_locked_hint()
             self.batch.changed.emit()
 
     def _running_entry(self):
@@ -1080,7 +1102,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._burn_runner = None
         self.busy = False
         self._set_controls_busy()
+        self._clear_locked_hint()
         self.batch.changed.emit()
+
+    def _clear_locked_hint(self):
+        """رسالة «فيه شغل تاني» بتتشال أول ما الشغل يخلص."""
+        lines = self.workspace.lines
+        if lines.strip_text.text() == tr("locked_hint"):
+            lines.status_message("")
 
     def burn_preview(self):
         entry = self.batch.current()

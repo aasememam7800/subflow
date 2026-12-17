@@ -1476,6 +1476,68 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("Overlapping cues", entry.error)
         self.assertNotIn("7", entry.error)
         self.assertIn("7", entry.delivery_cues)
+    def test_a_translate_failure_names_the_engine_that_failed(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        window._translate_failed(entry, "the network went away")
+        self.assertEqual(entry.state, "failed")
+        self.assertIn("Argos", entry.error)
+        self.assertIn("the network went away", entry.error)
+
+    def test_the_other_job_message_is_said_and_then_clears(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.ask_quit = lambda: True
+        window.busy = True
+        self.addCleanup(lambda: setattr(window, "busy", False))
+        self.assertFalse(window.start_batch())
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(window.workspace.lines.strip_text.text(), _tr("locked_hint"))
+        window._clear_locked_hint()
+        self.assertEqual(window.workspace.lines.strip_text.text(), "")
+
+    def test_the_online_switch_says_what_leaves_the_machine(self):
+        engine, window = self.make(behavior={}, lang="en")
+        dialog = window.build_settings_dialog()
+        page = dialog.layout().itemAt(0).widget()
+        note = page.online_hint.text()
+        self.assertIn("online service", note)
+        self.assertIn("MyMemory", note)
+        dialog.close()
+
+    def test_switching_the_ui_language_keeps_the_translate_choices(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.settings["translate_engine"] = "argos"
+        window.settings["auto_translate_to"] = "en"
+        window.settings["online_engines"] = True
+        window.set_language("ar")
+        self.app.processEvents()
+        self.assertEqual(window.settings.get("translate_engine"), "argos")
+        self.assertEqual(window.settings.get("auto_translate_to"), "en")
+        self.assertTrue(window.settings.get("online_engines"))
+        window.set_language("en")
+        self.app.processEvents()
+        self.assertEqual(window.settings.get("translate_engine"), "argos")
+
+    def test_starting_the_next_job_the_moment_one_finishes_does_not_crash(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.ask_quit = lambda: True
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        self.assertTrue(window.start_batch())
+        # الشغل خلص: نشغّل تاني في نفس اللحظة
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        self.assertEqual(window.batch.files[0].state, "done")
+
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()
