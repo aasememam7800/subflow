@@ -238,7 +238,10 @@ class ProjectStore:
     # -- إنشاء وحفظ باسم ------------------------------------------------
     @staticmethod
     def _fsync_file(path):
-        with open(path, "rb") as fh:
+        # r+b لا rb: على Windows الـfsync (FlushFileBuffers) على handle
+        # قراءة فقط يفشل، فتنهار create/save_as على المنصة المستهدفة.
+        # نفس نمط إصلاح autosave/snapshot على main.
+        with open(path, "r+b") as fh:
             os.fsync(fh.fileno())
 
     @staticmethod

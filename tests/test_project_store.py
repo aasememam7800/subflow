@@ -420,6 +420,52 @@ def test_committed_error_after_publish_and_dir_fsync_io():
         ps.os.fsync = real_fsync
 
 
+def test_fsync_file_opens_writable_for_windows():
+    # Windows: fsync على handle قراءة فقط (rb) يفشل؛ لازم r+b.
+    # نثبّت وضع الفتح نفسه (يعمل على كل منصة، ومنها CI Windows)،
+    # وعلى POSIX نحاكي دلالات Windows: fsync يرفض fd بوضع O_RDONLY.
+    import builtins
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, "fsync.subflow")
+    with open(path, "wb") as fh:
+        fh.write(b"payload")
+    modes = []
+    real_open = builtins.open
+
+    def recording_open(file, mode="r", *args, **kwargs):
+        if os.fspath(file) == path:
+            modes.append(mode)
+        return real_open(file, mode, *args, **kwargs)
+
+    builtins.open = recording_open
+    try:
+        ps.ProjectStore._fsync_file(path)
+    finally:
+        builtins.open = real_open
+    assert modes == ["r+b"], modes
+    try:
+        import fcntl
+    except ImportError:
+        return  # Windows: تثبيت الوضع أعلاه هو الحارس
+    real_fsync = ps.os.fsync
+
+    def windows_like_fsync(fd):
+        import stat
+        # المجلدات مستثناة: _fsync_dir يُتخطى أصلًا على Windows.
+        if (fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY
+                and not stat.S_ISDIR(os.fstat(fd).st_mode)):
+            raise OSError(22, "fsync on read-only handle (Windows)")
+        return real_fsync(fd)
+
+    ps.os.fsync = windows_like_fsync
+    try:
+        dst = os.path.join(folder, "created.subflow")
+        with ps.ProjectStore.create(dst, sample_project()) as store:
+            assert store.load().name == "مشروع تجريبي"
+    finally:
+        ps.os.fsync = real_fsync
+
+
 class ProjectStoreTests(unittest.TestCase):
     pass
 
