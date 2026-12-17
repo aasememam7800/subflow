@@ -1,0 +1,1414 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""بوّابة تكافؤ القدرات: كل حاجة main كان بيوصّلها، والفرع مش واصّلها.
+
+المشكلة اللي البوّابة دي بتحلّها: الشل الجديد (نافذة واحدة) بدّل النافذة
+القديمة، وثلاث أزرار شغّالة اختفت من غير ما أي اختبار يفشل — لأن الاختبارات
+كانت بتسوق النافذة القديمة، فلما النافذة اتغيّرت الاختبارات مشيت معاها.
+الاختبارات مش بتشهد على اللي اتشال، لأن اللي اتشال مش مكتوب فيها.
+
+الحل: سطح القدرات بيتستخرج من main نفسه (مش من قائمة مكتوبة بإيد)، من
+الكود اللي التطبيق فعلاً بيبنيه: عناصر التحكم اللي المستخدم بيشتغّلها
+(أزرار، تشيك بوكس، قوائم، خانات) واللي متضافة فعلاً في الشاشة، ونقاط
+دخول المحرك اللي الفئات المبنيّة بتناديها والاختبارات بتسوقها. الفرع
+بيتقارن بـ main مثبّت، وأي قدرة main كان بيوصّلها والفرع مش واصّلها
+بتفشّل البناء.
+
+الاستخدام:
+    python tools/capability_parity.py                        # الفرع الحالي ضد origin/main
+    python tools/capability_parity.py --target /path/worktree
+    python tools/capability_parity.py --target-ref feat/one-workspace-on-main
+    python tools/capability_parity.py --markdown             # التقرير بصيغة markdown
+    python tools/capability_parity.py --summary "$GITHUB_STEP_SUMMARY"
+
+رموز الخروج: 0 = كل قدرة main كان بيوصّلها الفرع بيوصّلها (أو مكتوبة في
+allowlist بقرار مكتوب)؛ 1 = فيه قدرة ضايعة أو allowlist مش مظبوط؛ 2 = الأداة
+نفسها مش قادرة تقارن (ref غلط، مفيش ملفات، إلخ) — وده فشل صريح كمان، لأن
+فحص مش قادر يقول قارن إيه هو نفس العطل اللي بنصلحه.
+"""
+import argparse
+import ast
+import collections
+import datetime
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+DEFAULT_TESTS = "tests"
+DEFAULT_UI_PACKAGE = "subflow_qt"
+DEFAULT_ENTRY = "subflow_qt_main.py"
+DEFAULT_ENGINE = "engine.py"
+DEFAULT_ALLOWLIST = "tools/capability_parity_allowlist.txt"
+
+SURFACES = ("ui-control", "ui-registry", "engine")
+DECISIONS = ("restore", "hold")
+NEEDS_EXPIRY = ("restore", "hold")
+
+QT_MODULES = ("QtWidgets", "QtGui", "QtCore", "Qt")
+KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+# نوع عنصر التحكم من اسم كلاس Qt
+KIND_BY_QT = {
+    "QPushButton": "button", "QToolButton": "button", "QCommandLinkButton": "button",
+    "QCheckBox": "check", "QRadioButton": "radio", "QComboBox": "combo",
+    "QLineEdit": "input", "QSpinBox": "spin", "QDoubleSpinBox": "spin",
+    "QSlider": "slider", "QDial": "slider", "QAction": "action",
+    "QTabWidget": "tabs", "QTabBar": "tabs", "QMenu": "menu",
+    "QListWidget": "list", "QTableWidget": "table", "QTreeWidget": "tree",
+    "QTextEdit": "input", "QPlainTextEdit": "input", "QKeySequenceEdit": "input",
+    "QProgressBar": "progress", "QLabel": "text", "QFrame": "container",
+    "QWidget": "container", "QDialog": "container", "QMainWindow": "container",
+    "QGroupBox": "container", "QScrollArea": "container", "QStackedWidget": "container",
+    "QSplitter": "container", "QTextBrowser": "text",
+}
+# اللي المستخدم بيشتغّله فعلًا (الباقي عرض/حاوية)
+OPERABLE = {"button", "check", "radio", "combo", "input", "spin", "slider",
+            "action", "tabs", "menu", "list", "table", "tree"}
+# نداءات بتحط العنصر في الشاشة فعلًا
+LABEL_METHODS = {"setText", "setToolTip", "setPlaceholderText", "setWindowTitle",
+                 "setTitle", "setIconText", "addItem", "setSuffix", "setPrefix"}
+ADD_METHODS = {"addWidget", "insertWidget", "setWidget", "setCentralWidget",
+               "addButton", "addAction", "setCellWidget", "addTab",
+               "addToolButton", "addPermanentWidget", "addMenu", "setMenu"}
+
+LIMITS = """\
+what this check can see:
+  - operable controls (buttons, checkboxes, combos, inputs, spins, sliders,
+    tabs, menus, lists, tables) that main's shipped window actually builds:
+    the class must be instantiated by the app (import closure from the entry
+    module, then class instantiation), and the widget must be handed to a
+    layout/container, so a widget built and thrown away is not counted;
+  - keyed registries of such controls, one capability per key (the export
+    format buttons, the editor's operation buttons, the sidebar rows);
+  - engine entry points that a built class calls and main's tests drive;
+  - a capability rebuilt under a new name when it keeps its translated label
+    (i18n key) or its keyed row label.
+what it cannot see:
+  - behaviour: a control that exists but is disabled, hidden, unwired, or wired
+    to something else counts as reached. "Tidy with its confirmation" is one
+    capability here: the button is visible, the confirmation dialog is not;
+  - text on screen that is not a control: the preservation report, a status
+    line, an error message;
+  - controls no shipped class builds, and controls a class builds but never
+    puts on screen;
+  - a capability rebuilt with a new name AND a new label: it reads as a loss
+    until someone restores the old name/label or writes it into the allowlist
+    with a written decision;
+  - the legacy Tk window (video_clean.py / ui.py): this compares the shipped
+    PySide6 window only;
+  - anything at runtime: it reads source, it never launches the app."""
+
+
+class ToolError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- git side
+
+
+def git(repo, *args, check=True):
+    out = subprocess.run(["git", "-C", repo] + list(args),
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        if check:
+            raise ToolError("git %s failed: %s" % (" ".join(args), out.stderr.strip()))
+        return None
+    return out.stdout
+
+
+def resolve_commit(repo, ref):
+    sha = git(repo, "rev-parse", "--verify", ref + "^{commit}", check=False)
+    if not sha:
+        raise ToolError("cannot resolve %r in %s" % (ref, repo))
+    return sha.strip()
+
+
+def extract_ref(repo, sha, dest):
+    """Check a commit out into dest without touching any worktree."""
+    data = subprocess.run(["git", "-C", repo, "archive", "--format=tar", sha],
+                          capture_output=True)
+    if data.returncode != 0:
+        raise ToolError("git archive %s failed: %s"
+                        % (sha, data.stderr.decode("utf-8", "replace").strip()))
+    with tarfile.open(fileobj=io.BytesIO(data.stdout)) as tar:
+        try:
+            tar.extractall(dest, filter="data")
+        except TypeError:               # Python < 3.12 has no filter=
+            tar.extractall(dest)
+    return dest
+
+
+# ---------------------------------------------------------------- literals
+
+
+class _Missing(object):
+    def __repr__(self):
+        return "<missing>"
+
+
+class _SelfAttr(object):
+    """`self.<attr>` inside a table of widgets (the rows of a loop)."""
+
+    def __init__(self, attr):
+        self.attr = attr
+
+    def __repr__(self):
+        return "self.%s" % self.attr
+
+
+MISSING = _Missing()
+
+
+def literal(node, scope=None):
+    """Evaluate a constant expression, including `tr("key")` and enumerate()."""
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, (ast.Tuple, ast.List)):
+        values = [literal(item, scope) for item in node.elts]
+        if any(v is MISSING for v in values):
+            return MISSING
+        return tuple(values) if isinstance(node, ast.Tuple) else values
+    if isinstance(node, ast.Dict):
+        out = {}
+        for key_node, value_node in zip(node.keys, node.values):
+            key = literal(key_node, scope)
+            value = literal(value_node, scope)
+            if key is MISSING or value is MISSING:
+                return MISSING
+            out[key] = value
+        return out
+    if isinstance(node, ast.Name):
+        if scope and node.id in scope:
+            return scope[node.id]
+        return MISSING
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
+        if scope:
+            return scope.get("self." + node.attr, MISSING)
+        return MISSING
+    if isinstance(node, ast.Call):
+        name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        if name == "tr" and node.args:
+            return literal(node.args[0], scope)
+        if name == "enumerate" and node.args:
+            return literal(node.args[0], scope)
+        if name == "items" and isinstance(node.func, ast.Attribute):
+            table = literal(node.func.value, scope)
+            if isinstance(table, dict):
+                return tuple(table.items())
+        if name == "keys" and isinstance(node.func, ast.Attribute):
+            table = literal(node.func.value, scope)
+            if isinstance(table, dict):
+                return tuple(table.keys())
+        if name == "values" and isinstance(node.func, ast.Attribute):
+            table = literal(node.func.value, scope)
+            if isinstance(table, dict):
+                return tuple(table.values())
+    if isinstance(node, ast.Subscript):
+        table = literal(node.value, scope)
+        index = literal(node.slice, scope)
+        if isinstance(table, (tuple, list)) and isinstance(index, int):
+            try:
+                return table[index]
+            except IndexError:
+                return MISSING
+        if isinstance(table, dict) and index is not MISSING:
+            return table.get(index, MISSING)
+    return MISSING
+
+
+def shape(node, scope=None):
+    """Evaluate a table, keeping its shape: leaves are values, MISSING or self.<attr>.
+
+    `literal()` gives up on a table that holds a widget (`(("tidy", self.tidy), ...)`);
+    the row loop still knows which row is which, and that is what we need to
+    follow the widgets those rows build.
+    """
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
+        if scope and ("self." + node.attr) in scope:
+            return scope["self." + node.attr]
+        return _SelfAttr(node.attr)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        values = [shape(item, scope) for item in node.elts]
+        return tuple(values) if isinstance(node, ast.Tuple) else values
+    if isinstance(node, ast.Dict):
+        out = {}
+        for key_node, value_node in zip(node.keys, node.values):
+            key = shape(key_node, scope)
+            if isinstance(key, (_SelfAttr, _Missing)):
+                return MISSING
+            out[key] = shape(value_node, scope)
+        return out
+    if isinstance(node, ast.Call):
+        name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        if name == "enumerate" and node.args:
+            table = shape(node.args[0], scope)
+            if isinstance(table, (list, tuple)):
+                return tuple((index, item) for index, item in enumerate(table))
+            return MISSING
+        if name == "tr" and node.args:
+            return literal(node.args[0], scope)
+        if name == "items" and isinstance(node.func, ast.Attribute):
+            table = shape(node.func.value, scope)
+            if isinstance(table, dict):
+                return tuple(table.items())
+        if name in ("keys", "values") and isinstance(node.func, ast.Attribute):
+            table = shape(node.func.value, scope)
+            if isinstance(table, dict):
+                return tuple(table.keys()) if name == "keys" else tuple(table.values())
+    if isinstance(node, ast.Subscript):
+        table = shape(node.value, scope)
+        if isinstance(node.slice, ast.Slice):
+            if isinstance(table, (tuple, list)):
+                lower = literal(node.slice.lower, scope) if node.slice.lower else None
+                upper = literal(node.slice.upper, scope) if node.slice.upper else None
+                lower = 0 if lower is MISSING or lower is None else lower
+                upper = len(table) if upper is MISSING or upper is None else upper
+                sliced = table[lower:upper]
+                return tuple(sliced) if isinstance(table, tuple) else sliced
+            return MISSING
+        index = literal(node.slice, scope)
+        if isinstance(table, (tuple, list)) and isinstance(index, int):
+            try:
+                return table[index]
+            except IndexError:
+                return MISSING
+        if isinstance(table, dict) and index is not MISSING:
+            return table.get(index, MISSING)
+        return MISSING
+    return literal(node, scope)
+
+
+def bind_target(target, value):
+    """Bind a loop target (possibly nested tuples) to one row."""
+    if isinstance(target, ast.Name):
+        return {target.id: value}
+    if isinstance(target, (ast.Tuple, ast.List)):
+        if not isinstance(value, (tuple, list)) or len(target.elts) != len(value):
+            return None
+        out = {}
+        for item, item_value in zip(target.elts, value):
+            sub = bind_target(item, item_value)
+            if sub is None:
+                return None
+            out.update(sub)
+        return out
+    return None
+
+
+def tokens_of(node, bindings):
+    """Translated keys and widget label literals mentioned by one statement."""
+    tokens = set()
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "tr":
+            if sub.args:
+                value = literal(sub.args[0], bindings)
+                if isinstance(value, str):
+                    tokens.add(value)
+        if isinstance(sub, ast.Call):
+            fname = sub.func.attr if isinstance(sub.func, ast.Attribute) else getattr(sub.func, "id", "")
+            if fname in ("button", "label", "setText", "addItem", "setToolTip",
+                         "setPlaceholderText", "setWindowTitle", "setTitle") and sub.args:
+                value = literal(sub.args[0], bindings)
+                if isinstance(value, str) and value.strip():
+                    tokens.add(value)
+        if isinstance(sub, ast.Name) and bindings:
+            value = bindings.get(sub.id, None)
+            if isinstance(value, str) and KEY_RE.match(value):
+                tokens.add(value)
+    return tokens
+
+
+# ---------------------------------------------------------------- parsing
+
+
+class ClassInfo(object):
+    def __init__(self, module, name):
+        self.module = module
+        self.name = name
+        self.key = "%s.%s" % (module, name)
+        self.methods = set()
+        self.controls = {}                                  # attr -> {"kind", "labels"}
+        self.registry = collections.defaultdict(dict)       # attr -> key -> {"kind", "labels"}
+        self.pages = {}                                     # attr -> class name
+        self.names_used = set()
+        self.called = set()
+        self.refs_by_method = collections.defaultdict(set)   # method -> self.<attr> it uses
+        self.inst_by_method = collections.defaultdict(set)   # method -> class names it builds
+        self.calls_by_method = collections.defaultdict(set)  # method -> attribute names it calls
+        self.calls_on_attr = collections.defaultdict(set)    # method -> (self.attr, called name)
+        self.wired = set()                                  # attr names put on screen
+        self.wired_registry = set()                         # (attr, key) put on screen
+        self.label_rows = {}                                # token -> kind (loop-built controls)
+
+    def __repr__(self):
+        return "<%s>" % self.key
+
+
+class ModuleInfo(object):
+    def __init__(self, name, path, tree, is_package):
+        self.name = name
+        self.path = path
+        self.tree = tree
+        self.is_package = is_package
+        self.imports = {}         # local -> (abs module, original name)
+        self.submodules = {}      # local -> abs module
+        self.consts = {}          # module level constants (and self.X class constants)
+        self.classes = []
+        self.module_calls = set()
+
+
+def abs_module(mod, level, target):
+    parts = mod.name.split(".")
+    pkg = parts if mod.is_package else parts[:-1]
+    if level > 1:
+        pkg = pkg[:max(0, len(pkg) - (level - 1))]
+    if target:
+        return ".".join(pkg + target.split("."))
+    return ".".join(pkg)
+
+
+def widget_kind(node, factories, widget_classes, local_kinds):
+    """Which kind of widget this expression builds, if any."""
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id in QT_MODULES:
+            return KIND_BY_QT.get(func.attr, "container")
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if name in factories:
+            return factories[name]
+        if name in widget_classes:
+            return "container"
+    if isinstance(node, ast.Name) and node.id in local_kinds:
+        return local_kinds[node.id]
+    return None
+
+
+def collect_factories(root, ui_package):
+    """Widget factories and widget classes of the package (from widgets.py)."""
+    factories = {"button": "button", "label": "text", "checkbox": "check"}
+    widget_classes = set()
+    path = os.path.join(root, ui_package.replace(".", os.sep), "widgets.py")
+    if os.path.exists(path):
+        tree = ast.parse(open(path, encoding="utf-8").read())
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef):
+                if node.name in ("card",):
+                    factories[node.name] = "container"
+                elif node.name in ("label",):
+                    factories[node.name] = "text"
+                elif node.name in ("button",):
+                    factories[node.name] = "button"
+            if isinstance(node, ast.ClassDef):
+                bases = " ".join(ast.unparse(base) for base in node.bases)
+                if "QtWidgets" in bases or "QWidget" in bases or "QLabel" in bases or "QFrame" in bases:
+                    widget_classes.add(node.name)
+    return factories, widget_classes
+
+
+def analyse_class(info, node, consts, factories, widget_classes):
+    local_kinds = {}
+    self_consts = dict(consts)
+    for item in node.body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            info.methods.add(item.name)
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name):
+            info.names_used.add(sub.id)
+        if isinstance(sub, ast.Call):
+            func = sub.func
+            if isinstance(func, ast.Attribute):
+                info.called.add(func.attr)
+            elif isinstance(func, ast.Name):
+                info.called.add(func.id)
+        if isinstance(sub, ast.Assign) and len(sub.targets) == 1:
+            target = sub.targets[0]
+            if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+                value = shape(sub.value, self_consts)
+                if value is not MISSING:
+                    self_consts["self." + target.attr] = value
+    for item in node.body:
+        # a table declared on the class (NAV, KINDS, ...) is reachable as self.NAME
+        if isinstance(item, ast.Assign) and len(item.targets) == 1 and isinstance(item.targets[0], ast.Name):
+            value = shape(item.value, self_consts)
+            if value is not MISSING:
+                self_consts[item.targets[0].id] = value
+                self_consts["self." + item.targets[0].id] = value
+    # مرورين: الأول يلاقي عناصر التحكم، والتاني يلزق النصوص عليها — النص
+    # بيتحدد في retranslate بعد الإنشاء، فمينفعش نلزقه في نفس المرور.
+    for item in node.body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            _method_shape(info, item)
+    for _pass in range(2):
+        local_kinds = {}
+        scope = dict(self_consts)
+        for item in node.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _scan(item.body, dict(scope), {}, info, factories, widget_classes, local_kinds)
+
+
+def _method_shape(info, node):
+    """What one method uses, builds and calls — the edges of the liveness walk."""
+    stores = set()
+    for sub in ast.walk(node):
+        targets = []
+        if isinstance(sub, ast.Assign):
+            targets = sub.targets
+        elif isinstance(sub, (ast.AugAssign, ast.AnnAssign)):
+            targets = [sub.target]
+        for target in targets:
+            for inner in ast.walk(target):
+                if isinstance(inner, ast.Attribute) and isinstance(inner.value, ast.Name) \
+                        and inner.value.id == "self":
+                    stores.add(id(inner))
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name) \
+                and sub.value.id == "self" and id(sub) not in stores:
+            info.refs_by_method[node.name].add(sub.attr)
+        if isinstance(sub, ast.Call):
+            func = sub.func
+            if isinstance(func, ast.Attribute):
+                info.calls_by_method[node.name].add(func.attr)
+                holder = func.value
+                if isinstance(holder, ast.Attribute) and isinstance(holder.value, ast.Name) \
+                        and holder.value.id == "self":
+                    info.calls_on_attr[node.name].add((holder.attr, func.attr))
+            elif isinstance(func, ast.Name):
+                info.calls_by_method[node.name].add(func.id)
+                info.inst_by_method[node.name].add(func.id)
+
+
+def _scan(stmts, scope, bindings, info, factories, widget_classes, local_kinds):
+    for stmt in stmts:
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            value = stmt.value
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            for target in targets:
+                if isinstance(target, ast.Name) and value is not None:
+                    kind = widget_kind(value, factories, widget_classes, local_kinds)
+                    if kind:
+                        local_kinds[target.id] = kind
+                    resolved = shape(value, scope)
+                    if resolved is not MISSING:
+                        scope[target.id] = resolved
+                elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
+                    for sub_target, sub_value in zip(target.elts, value.elts):
+                        kind = widget_kind(sub_value, factories, widget_classes, local_kinds)
+                        if isinstance(sub_target, ast.Attribute) and kind:
+                            _control(info, sub_target.attr, kind, tokens_of(stmt, bindings))
+        if isinstance(stmt, ast.For):
+            rows = shape(stmt.iter, scope)
+            if rows is MISSING or not isinstance(rows, (list, tuple)):
+                rows = None
+            if isinstance(rows, (list, tuple)):
+                made = set()
+                for row in rows:
+                    bound = bind_target(stmt.target, row)
+                    if bound is None:
+                        continue
+                    merged = dict(bindings)
+                    merged.update(bound)
+                    before = set(local_kinds) | set(info.controls) | set(info.registry)
+                    _scan(stmt.body, scope, merged, info, factories, widget_classes, local_kinds)
+                    after = set(local_kinds) | set(info.controls) | set(info.registry)
+                    made |= (after - before)
+                    row_values = row if isinstance(row, (list, tuple)) else (row,)
+                    for value in row_values:
+                        if isinstance(value, str) and KEY_RE.match(value):
+                            registered = any(key == value for keys in info.registry.values() for key in keys)
+                            if not registered and (after - before):
+                                info.label_rows.setdefault(value, _row_kind(stmt, factories, widget_classes))
+            else:
+                _scan(stmt.body, scope, dict(bindings), info, factories, widget_classes, local_kinds)
+            continue
+        if isinstance(stmt, (ast.If, ast.While, ast.Try, ast.With)):
+            for field in ("body", "orelse", "finalbody"):
+                _scan(getattr(stmt, field, []) or [], scope, dict(bindings), info,
+                      factories, widget_classes, local_kinds)
+            for handler in getattr(stmt, "handlers", []) or []:
+                _scan(handler.body, scope, dict(bindings), info, factories, widget_classes, local_kinds)
+            continue
+        _scan_stmt(stmt, scope, bindings, info, factories, widget_classes, local_kinds)
+
+
+def _row_kind(stmt, factories, widget_classes):
+    for sub in ast.walk(stmt):
+        if isinstance(sub, ast.Call):
+            kind = widget_kind(sub, factories, widget_classes, {})
+            if kind in OPERABLE:
+                return kind
+    return "control"
+
+
+def _scan_stmt(stmt, scope, bindings, info, factories, widget_classes, local_kinds):
+    tokens = tokens_of(stmt, bindings)
+    if tokens:
+        merged_scope = dict(scope)
+        merged_scope.update(bindings)
+        _attach_labels(info, stmt, merged_scope, tokens)
+    for node in ast.walk(stmt):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            kind = widget_kind(node.value, factories, widget_classes, local_kinds)
+            if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+                if kind:
+                    _control(info, target.attr, kind, tokens)
+            elif (isinstance(target, ast.Subscript)
+                    and isinstance(target.value, ast.Attribute)
+                    and isinstance(target.value.value, ast.Name)
+                    and target.value.value.id == "self"):
+                key = literal(target.slice, dict(scope, **bindings))
+                if kind and isinstance(key, str):
+                    row = info.registry[target.value.attr].setdefault(key, {"kind": kind, "labels": set()})
+                    row["labels"] |= tokens
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            method = node.func.attr
+            holder = node.func.value
+            if method == "append" and isinstance(holder, ast.Attribute) and isinstance(holder.value, ast.Name) \
+                    and holder.value.id == "self" and node.args:
+                _append_row(info, holder.attr, node.args[0], scope, bindings,
+                            factories, widget_classes, tokens, local_kinds)
+            if method in ADD_METHODS:
+                for arg in node.args:
+                    if isinstance(arg, ast.Name) and isinstance(bindings.get(arg.id), _SelfAttr):
+                        info.wired.add(bindings[arg.id].attr)
+                    elif isinstance(arg, ast.Name) and arg.id in local_kinds:
+                        info.wired.add("<local>")
+                    elif isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name) and arg.value.id == "self":
+                        info.wired.add(arg.attr)
+                    elif (isinstance(arg, ast.Subscript)
+                          and isinstance(arg.value, ast.Attribute)
+                          and isinstance(arg.value.value, ast.Name)
+                          and arg.value.value.id == "self"):
+                        key = literal(arg.slice, dict(scope, **bindings))
+                        if isinstance(key, str):
+                            info.wired_registry.add((arg.value.attr, key))
+
+
+def _attach_labels(info, stmt, scope, tokens):
+    """A statement that sets a label labels the controls it mentions."""
+    if not _sets_label(stmt):
+        return
+    for sub in ast.walk(stmt):
+        if isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name) and sub.value.id == "self":
+            entry = info.controls.get(sub.attr)
+            if entry and entry["kind"] in OPERABLE:
+                entry["labels"] |= tokens
+        if (isinstance(sub, ast.Subscript)
+                and isinstance(sub.value, ast.Attribute)
+                and isinstance(sub.value.value, ast.Name)
+                and sub.value.value.id == "self"):
+            key = literal(sub.slice, scope)
+            if isinstance(key, str):
+                row = info.registry.get(sub.value.attr, {}).get(key)
+                if row and row["kind"] in OPERABLE:
+                    row["labels"] |= tokens
+
+
+def _sets_label(stmt):
+    for sub in ast.walk(stmt):
+        if isinstance(sub, ast.Call):
+            fname = sub.func.attr if isinstance(sub.func, ast.Attribute) else getattr(sub.func, "id", "")
+            if fname in LABEL_METHODS or fname in ("button", "label", "checkbox"):
+                return True
+    return False
+
+
+def _append_row(info, attr, expr, scope, bindings, factories, widget_classes, tokens, local_kinds):
+    """self.X.append((btn, key)) -> one registry row per key."""
+    merged = dict(scope)
+    merged.update(bindings)
+    value = literal(expr, merged)
+    kind = None
+    key = None
+    if isinstance(expr, (ast.Tuple, ast.List)):
+        for element in expr.elts:
+            element_kind = widget_kind(element, factories, widget_classes, local_kinds)
+            if element_kind:
+                kind = element_kind
+            element_value = literal(element, merged)
+            if isinstance(element_value, str):
+                key = element_value
+    if kind and key:
+        row = info.registry[attr].setdefault(key, {"kind": kind, "labels": set()})
+        row["labels"] |= tokens | {key}
+
+
+def _control(info, attr, kind, tokens):
+    entry = info.controls.setdefault(attr, {"kind": kind, "labels": set()})
+    if entry["kind"] not in OPERABLE and kind in OPERABLE:
+        entry["kind"] = kind
+    entry["labels"] |= tokens
+
+
+def analyse_module(path, name, factories, widget_classes):
+    tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+    mod = ModuleInfo(name, path, tree, os.path.basename(path) == "__init__.py")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            base = abs_module(mod, node.level, node.module)
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if node.module:
+                    mod.imports[local] = (base, alias.name)
+                else:
+                    mod.submodules[local] = "%s.%s" % (base, alias.name) if base else alias.name
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            value = literal(stmt.value)
+            if value is not MISSING:
+                mod.consts[stmt.targets[0].id] = value
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            info = ClassInfo(name, node.name)
+            analyse_class(info, node, mod.consts, factories, widget_classes)
+            mod.classes.append(info)
+        elif isinstance(node, (ast.Expr, ast.Assign, ast.If, ast.Try, ast.With, ast.For)):
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+                    mod.module_calls.add(sub.func.attr)
+    return mod
+
+
+class Surface(object):
+    """What one tree ships, and which of it the app actually builds."""
+
+    def __init__(self, root, ui_package, entry, engine_module):
+        self.root = root
+        self.ui_package = ui_package
+        self.modules = {}
+        self.classes = {}
+        self.by_name = collections.defaultdict(list)
+        self.reachable = set()
+        self.live = set()
+        self.engine_declared = set()
+        self.entry = entry
+        self.engine_module = engine_module
+        self.factories, self.widget_classes = collect_factories(root, ui_package)
+        self._load()
+        self._reach()
+
+    def _load(self):
+        pkg_dir = os.path.join(self.root, self.ui_package.replace(".", os.sep))
+        if not os.path.isdir(pkg_dir):
+            raise ToolError("no %s package in %s" % (self.ui_package, self.root))
+        for dirpath, dirnames, filenames in os.walk(pkg_dir):
+            dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+            for filename in sorted(filenames):
+                if not filename.endswith(".py"):
+                    continue
+                path = os.path.join(dirpath, filename)
+                rel = os.path.relpath(path, pkg_dir)[:-3]
+                name = self.ui_package if rel == "__init__" else self.ui_package + "." + rel.replace(os.sep, ".")
+                mod = analyse_module(path, name, self.factories, self.widget_classes)
+                self.modules[name] = mod
+                for info in mod.classes:
+                    self.classes[info.key] = info
+                    self.by_name[info.name].append(info)
+        entry_path = os.path.join(self.root, self.entry)
+        if not os.path.exists(entry_path):
+            raise ToolError("no entry module %s in %s" % (self.entry, self.root))
+        self.entry_tree = ast.parse(open(entry_path, encoding="utf-8").read(), filename=entry_path)
+        self.entry_imports = {}
+        for node in ast.walk(self.entry_tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                for alias in node.names:
+                    self.entry_imports[alias.asname or alias.name] = (node.module, alias.name)
+        engine_path = os.path.join(self.root, self.engine_module)
+        if not os.path.exists(engine_path):
+            raise ToolError("no engine module %s in %s" % (self.engine_module, self.root))
+        for node in ast.parse(open(engine_path, encoding="utf-8").read()).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.engine_declared.add(node.name)
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        self.engine_declared.add(item.name)
+
+    def resolve(self, module_name, name):
+        mod = self.modules.get(module_name)
+        if mod is None:
+            return None
+        target = mod.imports.get(name)
+        if target:
+            abs_mod, original = target
+            for info in self.by_name.get(original, []):
+                if info.module == abs_mod:
+                    return info
+            combined = "%s.%s" % (abs_mod, original) if abs_mod else original
+            for info in self.by_name.get(original, []):
+                if info.module == combined:
+                    return info
+        if name in mod.submodules:
+            for info in self.by_name.get(name, []):
+                if info.module == mod.submodules[name]:
+                    return info
+        for info in self.by_name.get(name, []):
+            if info.module == module_name:
+                return info
+        return None
+
+    def _reach(self):
+        """Which classes, and which of their methods, the shipped app actually runs.
+
+        A class counts only when something the app runs builds it: a method that
+        is never called or connected never builds anything, so a page that only a
+        dead method opens is not a page the user can reach.
+        """
+        roots = []
+        for node in ast.walk(self.entry_tree):
+            if isinstance(node, ast.Name):
+                target = self.entry_imports.get(node.id)
+                if target:
+                    info = self.resolve(target[0], target[1])
+                    if info:
+                        roots.append(info)
+        if not roots:
+            raise ToolError("could not find the window class that %s imports" % self.entry)
+        frontier = [(info, "__init__") for info in roots]
+        while frontier:
+            info, method = frontier.pop()
+            if (info.key, method) in self.live:
+                continue
+            self.live.add((info.key, method))
+            self.reachable.add(info.key)
+            for attr in info.refs_by_method.get(method, ()):
+                if attr in info.methods and (info.key, attr) not in self.live:
+                    frontier.append((info, attr))
+            for attr, called in info.calls_on_attr.get(method, ()):
+                page = info.pages.get(attr)
+                if not page:
+                    continue
+                target = self.resolve(info.module, page)
+                if target and called in target.methods and (target.key, called) not in self.live:
+                    frontier.append((target, called))
+            for name in info.inst_by_method.get(method, ()):
+                target = self.resolve(info.module, name)
+                if target and (target.key, "__init__") not in self.live:
+                    frontier.append((target, "__init__"))
+
+    def reachable_classes(self):
+        return [self.classes[key] for key in sorted(self.reachable)]
+
+    def _wired(self, info, attr):
+        return attr in info.wired
+
+    def controls(self):
+        """Operable controls the app builds and puts on screen."""
+        out = {}
+        for info in self.reachable_classes():
+            for attr, entry in info.controls.items():
+                if entry["kind"] not in OPERABLE:
+                    continue
+                if not self._wired(info, attr):
+                    continue
+                out.setdefault(attr, {"kind": entry["kind"], "owners": set(), "labels": set()})
+                out[attr]["owners"].add(info.key)
+                out[attr]["labels"] |= entry["labels"]
+        return out
+
+    def registry(self):
+        out = {}
+        for info in self.reachable_classes():
+            for attr, keys in info.registry.items():
+                for key, entry in keys.items():
+                    if entry["kind"] not in OPERABLE:
+                        continue
+                    wired = (attr, key) in info.wired_registry or "<local>" in info.wired
+                    if not wired:
+                        continue
+                    out.setdefault((attr, key), {"kind": entry["kind"], "owners": set(), "labels": set()})
+                    out[(attr, key)]["owners"].add(info.key)
+                    out[(attr, key)]["labels"] |= entry["labels"] | {key}
+        return out
+
+    def label_controls(self):
+        """Operable controls built in a row loop, anchored by their label key."""
+        out = {}
+        for info in self.reachable_classes():
+            for token, kind in info.label_rows.items():
+                if kind in OPERABLE:
+                    out.setdefault(token, set()).add(info.key)
+        return out
+
+    def label_tokens(self):
+        tokens = set()
+        for attr, entry in self.controls().items():
+            tokens |= entry["labels"]
+        for _key, entry in self.registry().items():
+            tokens |= entry["labels"]
+        tokens |= set(self.label_controls())
+        return tokens
+
+    def methods(self):
+        out = {}
+        for info in self.reachable_classes():
+            for name in info.methods:
+                out.setdefault(name, set()).add(info.key)
+        return out
+
+    def pages(self):
+        out = {}
+        for info in self.reachable_classes():
+            for attr, cls in info.pages.items():
+                out.setdefault(attr, set()).add(cls)
+        return out
+
+    def called_attrs(self):
+        out = set()
+        for info in self.reachable_classes():
+            for method, calls in info.calls_by_method.items():
+                if (info.key, method) in self.live:
+                    out |= calls
+        return out
+
+    def module_level_calls(self):
+        """Top-level calls of modules the app imports (module code runs on import)."""
+        out = set()
+        imported = set()
+        for info in self.reachable_classes():
+            imported.add(info.module)
+        for name in list(imported):
+            mod = self.modules.get(name)
+            if not mod:
+                continue
+            for local, (abs_mod, _orig) in mod.imports.items():
+                if abs_mod in self.modules:
+                    imported.add(abs_mod)
+            for local, sub in mod.submodules.items():
+                if sub in self.modules:
+                    imported.add(sub)
+        for name in imported:
+            out |= self.modules[name].module_calls
+        return out
+
+    def counts(self):
+        return {
+            "ui_modules": len(self.modules),
+            "classes": len(self.classes),
+            "reachable_classes": len(self.reachable),
+            "controls": len(self.controls()),
+            "registry_keys": len(self.registry()),
+            "label_controls": len(self.label_controls()),
+            "pages": len(self.pages()),
+            "engine_entries": len(self.engine_declared),
+            "live_methods": len(self.live),
+            "unreachable_classes": sorted(self.classes[k].name for k in self.classes
+                                          if k not in self.reachable),
+        }
+
+
+# ---------------------------------------------------------------- capabilities
+
+
+def test_files(root, tests_dir):
+    base = os.path.join(root, tests_dir)
+    found = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+        for filename in sorted(filenames):
+            if filename.startswith("test_") and filename.endswith(".py"):
+                found.append(os.path.join(dirpath, filename))
+    return found
+
+
+def test_observations(root, tests_dir):
+    attrs = collections.defaultdict(set)
+    registry = collections.defaultdict(set)
+    engine_attrs = collections.defaultdict(set)
+    files = test_files(root, tests_dir)
+    if not files:
+        raise ToolError("no test files under %s in %s" % (tests_dir, root))
+    for path in files:
+        rel = os.path.relpath(path, root)
+        tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                attrs[node.attr].add(rel)
+            if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute):
+                key = literal(node.slice)
+                if isinstance(key, str):
+                    registry[(node.value.attr, key)].add(rel)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+                if len(node.args) >= 2:
+                    key = literal(node.args[1])
+                    if isinstance(key, str):
+                        attrs[key].add(rel)
+            if isinstance(node, ast.Attribute):
+                holder = node.value
+                is_engine = ((isinstance(holder, ast.Name) and holder.id == "engine")
+                             or (isinstance(holder, ast.Attribute) and holder.attr == "engine"))
+                if is_engine:
+                    engine_attrs[node.attr].add(rel)
+    return files, attrs, registry, engine_attrs
+
+
+def derive(main, root, tests_dir):
+    files, attrs, registry_uses, engine_attrs = test_observations(root, tests_dir)
+    controls = main.controls()
+    registry = main.registry()
+    label_controls = main.label_controls()
+    capabilities = {}
+
+    def add(cap_id, surface, evidence, owners, labels, kind):
+        capabilities[cap_id] = {
+            "id": cap_id,
+            "surface": surface,
+            "kind": kind,
+            "tests": sorted(evidence),
+            "main_owners": sorted(owners),
+            "labels": sorted(labels),
+        }
+
+    for attr, entry in controls.items():
+        add("ui-control:%s" % attr, "ui-control", attrs.get(attr, ()), entry["owners"],
+            entry["labels"], entry["kind"])
+    for (attr, key), entry in registry.items():
+        add("ui-registry:%s[%s]" % (attr, key), "ui-registry", registry_uses.get((attr, key), ()),
+            entry["owners"], entry["labels"], entry["kind"])
+    for token, owners in label_controls.items():
+        add("ui-control:%s" % token, "ui-control", attrs.get(token, ()), owners, {token}, "control")
+    for name, evidence in engine_attrs.items():
+        if name in main.engine_declared:
+            called = main.called_attrs() | main.module_level_calls()
+            if name in called:
+                add("engine:%s" % name, "engine", evidence,
+                    {"engine:%s" % main.engine_module}, set(), "engine")
+    return sorted(capabilities.values(), key=lambda c: (SURFACES.index(c["surface"]), c["id"])), files
+
+
+def evaluate(capability, target):
+    surface = capability["surface"]
+    cap_id = capability["id"]
+    if surface == "engine":
+        name = cap_id.split(":", 1)[1]
+        if name not in target.engine_declared:
+            return "lost", "not declared in %s any more" % target.engine_module
+        called = target.called_attrs() | target.module_level_calls()
+        if name in called:
+            return "name", None
+        return "lost", "still declared, but nothing the app builds calls it"
+    if surface == "ui-control":
+        name = cap_id.split(":", 1)[1]
+        if name in target.controls() or name in target.label_controls():
+            return "name", None
+        shared = set(capability["labels"]) & target.label_tokens()
+        if shared:
+            return "label", sorted(shared)
+        return "lost", None
+    if surface == "ui-registry":
+        body = cap_id.split(":", 1)[1]
+        attr, key = body[:-1].split("[", 1)
+        if (attr, key) in target.registry():
+            return "name", None
+        shared = set(capability["labels"]) & target.label_tokens()
+        if shared:
+            return "label", sorted(shared)
+        return "lost", None
+    return "lost", "unknown surface"
+
+
+# ---------------------------------------------------------------- allowlist
+
+
+def parse_allowlist(path):
+    """Blocks of `key: value`. One written decision can cover several capabilities."""
+    entries = []
+    problems = []
+    if not os.path.exists(path):
+        return entries, problems
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    blocks = []
+    block = {}
+    first_line = 0
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            if block:
+                blocks.append((first_line, block))
+                block = {}
+            continue
+        if ":" not in stripped:
+            problems.append("%s:%d: expected `key: value`, got %r" % (path, number, stripped))
+            continue
+        key, value = stripped.split(":", 1)
+        key = key.strip().lower()
+        value = value.strip()
+        if not block:
+            first_line = number
+        if key == "capability":
+            block.setdefault("capability", []).append(value)
+        else:
+            block[key] = value
+    if block:
+        blocks.append((first_line, block))
+
+    for line_no, block in blocks:
+        where = "%s:%d" % (path, line_no)
+        caps = block.get("capability") or []
+        if not caps:
+            problems.append("%s: block has no `capability:` line" % where)
+            continue
+        decision = (block.get("decision") or "").lower()
+        if decision not in DECISIONS:
+            problems.append("%s: decision must be one of %s, got %r "
+                            "(nothing is retired: a capability that must come back is "
+                            "`restore`, one waiting on a person's decision is `hold`)"
+                            % (where, ", ".join(DECISIONS), decision or "(none)"))
+            continue
+        reason = block.get("reason") or ""
+        if len(reason.split()) < 5:
+            problems.append("%s: needs a written reason (a sentence, not a word)" % where)
+        if not block.get("decided-by"):
+            problems.append("%s: needs `decided-by:` naming who made the decision" % where)
+        expires = block.get("expires")
+        if not expires:
+            problems.append("%s: a %r decision must carry `expires: YYYY-MM-DD`, "
+                            "so it cannot sit here forever" % (where, decision))
+        else:
+            try:
+                datetime.date.fromisoformat(expires)
+            except ValueError:
+                problems.append("%s: expires must be YYYY-MM-DD, got %r" % (where, expires))
+        for cap in caps:
+            entries.append({
+                "capability": cap,
+                "decision": decision,
+                "reason": reason,
+                "decided_by": block.get("decided-by", ""),
+                "expires": expires,
+                "where": where,
+            })
+    return entries, problems
+
+
+# ---------------------------------------------------------------- reporting
+
+
+def build_report(args, main, target, main_files, capabilities, allowlist, allow_problems,
+                 main_sha, target_sha):
+    allow_by_cap = {}
+    for entry in allowlist:
+        allow_by_cap.setdefault(entry["capability"], []).append(entry)
+
+    reached = {"name": [], "label": []}
+    lost = []
+    for capability in capabilities:
+        how, detail = evaluate(capability, target)
+        if how == "lost":
+            lost.append((capability, detail))
+        else:
+            reached[how].append((capability, detail))
+
+    known = {c["id"] for c in capabilities}
+    unknown_entries = [e for e in allowlist if e["capability"] not in known]
+    stale_entries = [c["id"] for c, _d in reached["name"] + reached["label"]
+                     if c["id"] in allow_by_cap]
+    today = datetime.date.today()
+    expired = []
+    for entry in allowlist:
+        if entry["expires"]:
+            try:
+                when = datetime.date.fromisoformat(entry["expires"])
+            except ValueError:
+                continue
+            if when < today:
+                expired.append(entry)
+
+    open_losses = [(c, d) for c, d in lost if c["id"] not in allow_by_cap]
+    exercised = sum(1 for c in capabilities if c["tests"])
+    decisions = collections.Counter(e["decision"] for e in allowlist)
+    by_owner = collections.Counter()
+    for capability, _detail in lost:
+        for owner in capability["main_owners"] or {"(unknown)"}:
+            by_owner[owner] += 1
+
+    report = {
+        "main_ref": args.main_ref,
+        "main_sha": main_sha,
+        "target": args.target,
+        "target_ref": args.target_ref,
+        "target_sha": target_sha,
+        "main": {"test_files": len(main_files), "counts": main.counts()},
+        "target_counts": target.counts(),
+        "capabilities": {
+            "total": len(capabilities),
+            "exercised_by_tests": exercised,
+            "by_surface": dict(collections.Counter(c["surface"] for c in capabilities)),
+            "reached_by_name": len(reached["name"]),
+            "reached_by_label": len(reached["label"]),
+            "lost": len(lost),
+        },
+        "rebuilt": [{"id": c["id"], "matched_on": d} for c, d in reached["label"]],
+        "lost": [{"id": c["id"], "surface": c["surface"], "kind": c["kind"], "detail": d,
+                  "main_owners": c["main_owners"], "labels": c["labels"], "tests": c["tests"],
+                  "allowlisted": c["id"] in allow_by_cap} for c, d in lost],
+        "lost_by_owner": dict(by_owner),
+        "allowlist": {
+            "path": os.path.relpath(args.allowlist, args.repo) if os.path.exists(args.allowlist)
+                    else args.allowlist,
+            "entries": len(allowlist),
+            "by_decision": dict(decisions),
+            "problems": allow_problems,
+            "unknown": [e["capability"] for e in unknown_entries],
+            "stale": stale_entries,
+            "expired": [{"capability": e["capability"], "expires": e["expires"], "where": e["where"]}
+                        for e in expired],
+        },
+        "open_losses": [c["id"] for c, _d in open_losses],
+        "ok": not (open_losses or allow_problems or unknown_entries or stale_entries or expired),
+        "limits": LIMITS,
+    }
+    return report
+
+
+def render_text(report, verbose):
+    out = []
+    main_counts = report["main"]["counts"]
+    target_counts = report["target_counts"]
+    caps = report["capabilities"]
+    allow = report["allowlist"]
+    out.append("capability parity: %s -> %s" % (report["main_ref"], report["target"]))
+    out.append("  main ref      %s (%s)" % (report["main_ref"], report["main_sha"]))
+    target_bits = [report["target"]]
+    if report["target_sha"] and report["target_sha"] not in report["target"]:
+        target_bits.append(report["target_sha"])
+    out.append("  target        %s" % " ".join(target_bits))
+    out.append("  main parsed   %d test files, %d ui modules, %d classes, %d built by the app"
+               % (report["main"]["test_files"], main_counts["ui_modules"],
+                  main_counts["classes"], main_counts["reachable_classes"]))
+    out.append("  target parsed %d ui modules, %d classes, %d built by the app"
+               % (target_counts["ui_modules"], target_counts["classes"],
+                  target_counts["reachable_classes"]))
+    out.append("  controls      main %d named + %d keyed + %d row-labelled | "
+               "target %d named + %d keyed + %d row-labelled"
+               % (main_counts["controls"], main_counts["registry_keys"], main_counts["label_controls"],
+                  target_counts["controls"], target_counts["registry_keys"],
+                  target_counts["label_controls"]))
+    out.append("  capabilities  %d derived from main (%d of them exercised by main's tests): %s"
+               % (caps["total"], caps["exercised_by_tests"],
+                  ", ".join("%s %d" % (name, caps["by_surface"].get(name, 0)) for name in SURFACES)))
+    out.append("  compared      %d reached by name, %d rebuilt under a new name (label), %d not reached"
+               % (caps["reached_by_name"], caps["reached_by_label"], caps["lost"]))
+    out.append("  allowlist     %d entr%s (%s) from %s"
+               % (allow["entries"], "y" if allow["entries"] == 1 else "ies",
+                  ", ".join("%s %d" % (k, v) for k, v in sorted(allow["by_decision"].items())) or "empty",
+                  allow["path"]))
+    if report["rebuilt"]:
+        out.append("  rebuilt under a new name (same label, so not a loss): %s"
+                   % ", ".join(item["id"] for item in report["rebuilt"]))
+    if report["lost_by_owner"]:
+        out.append("  losses by the class that had them on main:")
+        for owner, count in sorted(report["lost_by_owner"].items(), key=lambda kv: (-kv[1], kv[0])):
+            out.append("    %-46s %d" % (owner, count))
+    if report["lost"]:
+        out.append("")
+        out.append("not reached on the target:")
+        for item in report["lost"]:
+            mark = "allowlisted" if item["allowlisted"] else "OPEN"
+            extra = " (%s)" % item["detail"] if item["detail"] else ""
+            out.append("  [%s] %-44s %s%s" % (mark, item["id"], item["kind"], extra))
+            if item["labels"]:
+                out.append("        label(s): %s" % ", ".join(item["labels"]))
+            if item["main_owners"]:
+                out.append("        main had it in: %s" % ", ".join(item["main_owners"]))
+            if verbose and item["tests"]:
+                out.append("        exercised by: %s" % ", ".join(item["tests"]))
+    for title, key in (("allowlist problems", "problems"),
+                       ("allowlist names capabilities main never derived", "unknown"),
+                       ("allowlist entries that are reached again (delete them)", "stale")):
+        if allow[key]:
+            out.append("")
+            out.append("%s:" % title)
+            for item in allow[key]:
+                out.append("  - %s" % (item if isinstance(item, str) else item))
+    if allow["expired"]:
+        out.append("")
+        out.append("allowlist entries past their expiry:")
+        for item in allow["expired"]:
+            out.append("  - %s expired %s (%s)" % (item["capability"], item["expires"], item["where"]))
+    out.append("")
+    if report["ok"]:
+        out.append("result: OK - every capability main reached, the target still reaches, "
+                   "or it is written down in the allowlist with a written decision")
+    else:
+        count = len(report["open_losses"])
+        out.append("result: FAIL - %d capabilit%s main reached %s no longer reachable "
+                   "and nothing says why"
+                   % (count, "y" if count == 1 else "ies", "is" if count == 1 else "are"))
+    out.append("")
+    out.append(report["limits"])
+    return "\n".join(out)
+
+
+def render_markdown(report):
+    main_counts = report["main"]["counts"]
+    target_counts = report["target_counts"]
+    caps = report["capabilities"]
+    allow = report["allowlist"]
+    out = ["## Capability parity vs `%s`" % report["main_ref"], ""]
+    out.append("| | main | target |")
+    out.append("|---|---|---|")
+    out.append("| commit | `%s` | `%s` |" % (report["main_sha"][:12],
+                                             (report["target_sha"] or "")[:12] or report["target"]))
+    out.append("| test files parsed | %d | — |" % report["main"]["test_files"])
+    out.append("| ui modules / classes | %d / %d | %d / %d |"
+               % (main_counts["ui_modules"], main_counts["classes"],
+                  target_counts["ui_modules"], target_counts["classes"]))
+    out.append("| classes the app builds | %d | %d |"
+               % (main_counts["reachable_classes"], target_counts["reachable_classes"]))
+    out.append("| controls: named / keyed / row-labelled | %d / %d / %d | %d / %d / %d |"
+               % (main_counts["controls"], main_counts["registry_keys"], main_counts["label_controls"],
+                  target_counts["controls"], target_counts["registry_keys"],
+                  target_counts["label_controls"]))
+    out.append("")
+    out.append("Capabilities derived from main: **%d** (%d exercised by main's tests; %s). "
+               "Reached by name: %d. Rebuilt under a new name: %d. Not reached: %d. "
+               "Allowlisted decisions: %d (%s)."
+               % (caps["total"], caps["exercised_by_tests"],
+                  ", ".join("%s %d" % (name, caps["by_surface"].get(name, 0)) for name in SURFACES),
+                  caps["reached_by_name"], caps["reached_by_label"], caps["lost"],
+                  allow["entries"],
+                  ", ".join("%s %d" % (k, v) for k, v in sorted(allow["by_decision"].items())) or "none"))
+    if report["rebuilt"]:
+        out.append("")
+        out.append("Rebuilt under a new name (same label, not a loss): %s."
+                   % ", ".join("`%s`" % item["id"] for item in report["rebuilt"]))
+    if report["lost"]:
+        out.append("")
+        out.append("| capability | main had it in | state |")
+        out.append("|---|---|---|")
+        for item in report["lost"]:
+            out.append("| `%s` | %s | %s |"
+                       % (item["id"], ", ".join(item["main_owners"]) or "—",
+                          "allowlisted" if item["allowlisted"] else "**OPEN**"))
+    for title, key in (("Allowlist problems", "problems"),
+                       ("Allowlist names capabilities main never derived", "unknown"),
+                       ("Allowlist entries reached again", "stale")):
+        if allow[key]:
+            out.append("")
+            out.append("**%s:**" % title)
+            for item in allow[key]:
+                out.append("- `%s`" % item if isinstance(item, str) else "- %s" % item)
+    if allow["expired"]:
+        out.append("")
+        out.append("**Allowlist entries past their expiry:**")
+        for item in allow["expired"]:
+            out.append("- `%s` expired %s" % (item["capability"], item["expires"]))
+    out.append("")
+    out.append("**Result:** %s" % ("OK" if report["ok"] else "FAIL"))
+    out.append("")
+    out.append("<details><summary>What this check can and cannot see</summary>")
+    out.append("")
+    out.append("```")
+    out.append(report["limits"])
+    out.append("```")
+    out.append("</details>")
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------- main
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Compare the capabilities a branch still reaches against a pinned main ref.")
+    parser.add_argument("--repo", default=".", help="repository to read refs from (default: .)")
+    parser.add_argument("--main-ref", default="origin/main",
+                        help="the pinned ref the surface is derived from (default: origin/main)")
+    parser.add_argument("--target", default=None,
+                        help="worktree/directory to check (default: the --repo checkout)")
+    parser.add_argument("--target-ref", default=None,
+                        help="check this ref instead of a worktree (extracted to a temp dir)")
+    parser.add_argument("--allowlist", default=None,
+                        help="allowlist file (default: %s)" % DEFAULT_ALLOWLIST)
+    parser.add_argument("--tests-dir", default=DEFAULT_TESTS)
+    parser.add_argument("--ui-package", default=DEFAULT_UI_PACKAGE)
+    parser.add_argument("--entry", default=DEFAULT_ENTRY)
+    parser.add_argument("--engine-module", default=DEFAULT_ENGINE)
+    parser.add_argument("--markdown", action="store_true", help="print the report as markdown")
+    parser.add_argument("--summary", default=None,
+                        help="also append the markdown report here (e.g. $GITHUB_STEP_SUMMARY)")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="show the test files that exercised each lost capability")
+    args = parser.parse_args(argv)
+
+    repo = os.path.abspath(args.repo)
+    if not os.path.exists(os.path.join(repo, ".git")):
+        raise ToolError("%s is not a git checkout" % repo)
+    args.repo = repo
+    args.allowlist = args.allowlist or os.path.join(repo, DEFAULT_ALLOWLIST)
+
+    tempdirs = []
+    try:
+        main_sha = resolve_commit(repo, args.main_ref)
+        main_root = tempfile.mkdtemp(prefix="parity-main-")
+        tempdirs.append(main_root)
+        extract_ref(repo, main_sha, main_root)
+
+        if args.target_ref:
+            target_sha = resolve_commit(repo, args.target_ref)
+            target_root = tempfile.mkdtemp(prefix="parity-target-")
+            tempdirs.append(target_root)
+            extract_ref(repo, target_sha, target_root)
+            args.target = args.target_ref
+        else:
+            target_root = os.path.abspath(args.target or repo)
+            if not os.path.isdir(target_root):
+                raise ToolError("target %s is not a directory" % target_root)
+            target_sha = (git(target_root, "rev-parse", "HEAD", check=False) or "").strip()
+            branch = (git(target_root, "rev-parse", "--abbrev-ref", "HEAD", check=False) or "").strip()
+            args.target = " ".join(bit for bit in (target_root, branch, target_sha) if bit)
+
+        main_surface = Surface(main_root, args.ui_package, args.entry, args.engine_module)
+        target_surface = Surface(target_root, args.ui_package, args.entry, args.engine_module)
+        capabilities, main_files = derive(main_surface, main_root, args.tests_dir)
+        allowlist, allow_problems = parse_allowlist(args.allowlist)
+        report = build_report(args, main_surface, target_surface, main_files, capabilities,
+                              allowlist, allow_problems, main_sha, target_sha)
+    finally:
+        for path in tempdirs:
+            _rmtree(path)
+
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    elif args.markdown:
+        print(render_markdown(report))
+    else:
+        print(render_text(report, args.verbose))
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as handle:
+            handle.write(render_markdown(report) + "\n")
+    return 0 if report["ok"] else 1
+
+
+def _rmtree(path):
+    for dirpath, dirnames, filenames in os.walk(path, topdown=False):
+        for name in filenames:
+            try:
+                os.unlink(os.path.join(dirpath, name))
+            except OSError:
+                pass
+        for name in dirnames:
+            try:
+                os.rmdir(os.path.join(dirpath, name))
+            except OSError:
+                pass
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ToolError as exc:
+        sys.stderr.write("capability parity could not run: %s\n" % exc)
+        sys.exit(2)
