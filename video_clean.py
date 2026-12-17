@@ -1363,13 +1363,13 @@ def process_one(video, settings, job, on_status, on_progress):
         handle.write(build_txt(rows))
     # إشارات الثقة الحقيقية جنب الترجمة، بلا نسبة مخترعة؛ فشلها لا يوقع الشغل
     try:
-        report = qc.confidence_report(rows, signals)
+        confidence_data = qc.confidence_report(rows, signals)
         confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
         with open(confidence_path, "w", encoding="utf-8") as handle:
-            json.dump(report, handle, ensure_ascii=False, indent=1)
-        if report["needs_review"]:
+            json.dump(confidence_data, handle, ensure_ascii=False, indent=1)
+        if confidence_data["needs_review"]:
             log("Confidence: %d of %d line(s) need review (see %s)"
-                % (report["needs_review"], report["total"],
+                % (confidence_data["needs_review"], confidence_data["total"],
                    os.path.basename(confidence_path)))
     except Exception:
         log("Writing the confidence report failed:\n" + traceback.format_exc())
