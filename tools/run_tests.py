@@ -320,13 +320,14 @@ def main(argv):
         except Exception:
             pass
     unknown = [a for a in argv if a.startswith("--")
-               and a not in ("--write-baseline", "--timings")]
+               and a not in ("--write-baseline", "--timings", "--check-baseline")]
     if unknown:
         print("unknown option(s): %s" % ", ".join(unknown))
         print("usage: python tools/run_tests.py [--write-baseline] "
-              "[--timings out.json] [test files...]")
+              "[--check-baseline] [--timings out.json] [test files...]")
         return 2
     write_baseline = "--write-baseline" in argv
+    check_baseline = "--check-baseline" in argv
     timings_path = ""
     if "--timings" in argv:
         index = argv.index("--timings")
@@ -364,13 +365,59 @@ def main(argv):
     if not files:
         problems.append("no test files discovered under %s" % TESTS_DIR)
         baseline_complete = False
-    if not selected and TESTS_DIR.is_dir():
+    # حارس *_test.py المنسي: في كل الأوضاع، بما فيها التشغيل المختار. التشغيل
+    # المختار كان بيتخطّاه، فالشظية ما كانتش هتشوف ملف اتحاد في اسمه.
+    if TESTS_DIR.is_dir():
         for stray in sorted(TESTS_DIR.rglob("*_test.py")):
             if "__pycache__" not in stray.parts:
                 problems.append("%s matches *_test.py but is never "
                                 "collected; rename it to test_*.py or "
                                 "extend the runner explicitly"
                                 % stray.relative_to(ROOT).as_posix())
+
+    if check_baseline:
+        # مقارنة الشجرة كلها من الـAST فقط: بلا استيراد ولا تنفيذ. دي اللي
+        # بتشتغل في وظيفة static، واللي بتضمن إن الشظايا — اللي بتقارن ملفاتها
+        # المختارة بس — ما بتخفيش ملف اختفى أو طريقة اتشالت من ملف لسه موجود.
+        expected = {}
+        if not BASELINE_PATH.exists():
+            problems.append("baseline missing: run --write-baseline and review it")
+        else:
+            try:
+                expected = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+                if not isinstance(expected, dict):
+                    raise ValueError("baseline is not a JSON object")
+            except Exception:
+                problems.append("baseline unreadable: %s\n%s"
+                                % (BASELINE_PATH, traceback.format_exc()))
+                expected = {}
+        found = {}
+        for path in files:
+            rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
+                else str(path)
+            try:
+                plain, methods, issues = discover_ast(path)
+            except Exception:
+                problems.append("%s: could not be parsed\n%s"
+                                % (rel, traceback.format_exc()))
+                continue
+            for issue in issues:
+                problems.append("%s: %s" % (rel, issue))
+            found[rel] = {"methods": len(methods), "plain": len(plain)}
+        for rel in sorted(set(expected) | set(found)):
+            if expected.get(rel) != found.get(rel):
+                problems.append("BASELINE MISMATCH %s: expected %s, found %s "
+                                "(update baseline in the same PR, with reason)"
+                                % (rel, expected.get(rel), found.get(rel)))
+        print("baseline check (AST only, no test executed): %d file(s) in the "
+              "tree, %d in the baseline" % (len(found), len(expected)))
+        if problems:
+            print("\n=== %d PROBLEM(S) ===" % len(problems))
+            for problem in problems:
+                print("-", problem)
+            return 1
+        print("OK: the tree matches the committed baseline exactly.")
+        return 0
 
     for path in files:
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
@@ -503,7 +550,7 @@ def main(argv):
                 encoding="utf-8")
             print("baseline written to %s — review the diff before committing"
                   % BASELINE_PATH)
-    elif not selected:
+    else:
         if not BASELINE_PATH.exists():
             problems.append("baseline missing: run --write-baseline and review it")
         else:
@@ -515,8 +562,13 @@ def main(argv):
                 problems.append("baseline unreadable: %s\n%s"
                                 % (BASELINE_PATH, traceback.format_exc()))
                 expected = None
-            if expected is not None and expected != baseline:
-                for rel in sorted(set(expected) | set(baseline)):
+            if expected is not None:
+                # نفس الحارس في التشغيل الكامل وفي التشغيل المختار. الشظية
+                # بتقارن الملفات اللي شغلتها بس؛ اللي مش في نطاقها بيتغطى
+                # بـ--check-baseline في وظيفة static على الشجرة كلها.
+                scope = (sorted(baseline) if selected
+                         else sorted(set(expected) | set(baseline)))
+                for rel in scope:
                     if expected.get(rel) != baseline.get(rel):
                         problems.append(
                             "BASELINE MISMATCH %s: expected %s, found %s "

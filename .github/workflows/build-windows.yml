@@ -40,6 +40,14 @@ jobs:
       - name: Static release checks
         run: python check_release.py
 
+      # The shards run selected files, and a selected run compares only the
+      # files it was given. This checks the whole tree against the committed
+      # baseline from the AST alone, so a method deleted from a file that is
+      # still assigned, or a whole baselined file that disappeared, fails here
+      # even though every shard would have been green on its own slice.
+      - name: Baseline check over the whole tree
+        run: python tools/run_tests.py --check-baseline
+
       # A shard that silently dropped a file would make CI faster and worthless
       # at the same time. This fails unless the union of the shards is exactly
       # the set of files tools/run_tests.py discovers, each of them once.
