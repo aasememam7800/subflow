@@ -1,0 +1,357 @@
+# -*- coding: utf-8 -*-
+"""فحص شامل للنسخة المثبتة نفسها: تفريغ، ترجمة، حرق، وبعدين فحص الناتج.
+
+بيتشغّل جوّه الـexe (جهاز المستخدم مفيهوش بايثون):
+
+    SubFlow4.exe --e2e --media sample.mp4 --out out [--src en] [--dst ar]
+                 [--model tiny] [--engine argos] [--json]
+
+ليه الفحص ده موجود: البناء في CI بيثبت إن المصدر بيتستورد وإن المثبّت
+بيتسطّب، ومفيش حاجة بتثبت إن الملف اللي المستخدم بياخده بيقدر يفرّغ
+ويدمج فعلاً. الفحص بيمشي على نفس مسار الواجهة بالظبط: `process_one`
+للتفريغ، وبعده `auto_after` للترتيب والترجمة والحرق، فمفيش مسار تاني
+مكتوب مخصوص للاختبار.
+
+كل فحص بيرجع (اسم، نجح؟، تفصيل)، والنتيجة كلها بتتكتب JSON لو اتطلب
+`--json`، وكود الخروج 1 لو أي فحص فشل.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import traceback
+
+
+# ---------- أدوات صغيرة ----------
+
+def _run(cmd, binary=False, **kwargs):
+    """subprocess.run بصوت مسموع: بيرجع (code, stdout, stderr) ومش بيرمي.
+
+    binary=True بيرجّع الـstdout بايتات زي ما هو: إطارات الفيديو الخام مش
+    نص، وفكّها بـutf-8 كان بيخرّبها (كل بايت مش نص بيتحول U+FFFD) فالقياس
+    كله يبقى على داتا غلط.
+    """
+    # الـexe بيتشغّل من غير كونسول (console=False)، فأي عملية بنناديها
+    # كانت هتفتح شبّاك أسود يلمع في وش المستخدم لو الوضع ده اتشغّل بالغلط.
+    kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          **kwargs)
+    out = proc.stdout if binary else proc.stdout.decode("utf-8", "replace")
+    return (proc.returncode, out, proc.stderr.decode("utf-8", "replace"))
+
+
+def probe_duration(ffprobe, path):
+    """طول الملف بالثواني، أو None لو ffprobe ما قدرش يقراه."""
+    if not ffprobe or not path or not os.path.exists(path):
+        return None
+    code, out, _err = _run([ffprobe, "-v", "error", "-show_entries",
+                            "format=duration", "-of",
+                            "default=nw=1:nk=1", path])
+    if code != 0:
+        return None
+    try:
+        return float(out.strip())
+    except ValueError:
+        return None
+
+
+def probe_size(ffprobe, path):
+    """(العرض، الطول) بالبكسل، أو (0، 0) لو ما قدرناش نقراهم."""
+    if not ffprobe or not path or not os.path.exists(path):
+        return (0, 0)
+    code, out, _err = _run([ffprobe, "-v", "error", "-select_streams", "v:0",
+                            "-show_entries", "stream=width,height", "-of",
+                            "csv=s=x:p=0", path])
+    if code != 0:
+        return (0, 0)
+    try:
+        width, height = out.strip().split("x")[:2]
+        return (int(width), int(height))
+    except ValueError:
+        return (0, 0)
+
+
+def gray_frame(ffmpeg, path, at):
+    """إطار واحد رمادي (8-bit) عند اللحظة at، أو None.
+
+    بنقرا البايتات الخام بدل ما نصدّر صورة: مفيش مكتبة صور في الـexe،
+    وده أرخص وأدق من تحليل PNG.
+    """
+    if not ffmpeg or not path:
+        return None
+    code, out, _err = _run([ffmpeg, "-v", "error", "-ss", "%.3f" % at,
+                            "-i", path, "-frames:v", "1", "-pix_fmt", "gray",
+                            "-f", "rawvideo", "-"], binary=True)
+    if code != 0 or not out:
+        return None
+    return out
+
+
+def bright_fraction(frame, size, band=(0.68, 1.0), threshold=200):
+    """نسبة البكسلات الفاتحة جدًا في شريط أسفل الكادر.
+
+    الترجمة المحروقة بيضا على خلفية غامقة، فالشريط اللي فيه سطور بيبقى
+    فيه بكسلات كتير فوق 200. الشريط اللي مفيهوش ترجمة بيبقى صفر تقريبًا
+    مهما كانت الصورة، وده اللي بيخلّي الرقم ده دليل حقيقي على الحرق.
+    """
+    if not frame or not size:
+        return None
+    width, height = size
+    if not width or not height or len(frame) != width * height:
+        return None
+    start = int(height * band[0])
+    rows = frame[start * width:]
+    if not rows:
+        return None
+    bright = sum(1 for byte in rows if byte >= threshold)
+    return bright / float(len(rows))
+
+
+def read_cues(path):
+    """(عدد السطور، عدد الحروف) من SRT، بقراءة بسيطة من غير أي مكتبة."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return 0, 0
+    cues, chars = 0, 0
+    for block in text.replace("\r\n", "\n").split("\n\n"):
+        lines = [line.strip() for line in block.split("\n") if line.strip()]
+        if len(lines) >= 2 and "-->" in lines[1 if lines[0].isdigit() else 0]:
+            body = lines[2:] if lines[0].isdigit() else lines[1:]
+            body = [line for line in body if "-->" not in line]
+            if body:
+                cues += 1
+                chars += sum(len(line) for line in body)
+    return cues, chars
+
+
+def has_arabic(text):
+    return any("\u0600" <= ch <= "\u06ff" for ch in text or "")
+
+
+def file_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+# ---------- الفحص ----------
+
+class Report(object):
+    def __init__(self):
+        self.checks = []
+
+    def add(self, name, passed, detail=""):
+        self.checks.append({"check": name, "ok": bool(passed),
+                            "detail": str(detail)[:400]})
+        print("  %s  %-34s %s" % ("PASS" if passed else "FAIL", name, detail))
+        return bool(passed)
+
+    @property
+    def ok(self):
+        return all(item["ok"] for item in self.checks)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="SubFlow4.exe --e2e")
+    parser.add_argument("--media", required=True, help="فيديو أو صوت قصير للفحص")
+    parser.add_argument("--out", default="", help="مجلد تقرير الفحص")
+    parser.add_argument("--src", default="en", help="لغة الكلام في الملف")
+    parser.add_argument("--dst", default="ar", help="لغة الترجمة المطلوبة")
+    parser.add_argument("--model", default="tiny", help="حجم موديل التفريغ")
+    parser.add_argument("--engine", default="argos", help="محرك الترجمة")
+    parser.add_argument("--json", action="store_true", help="اكتب التقرير JSON")
+    args = parser.parse_args(argv)
+
+    media = os.path.abspath(args.media)
+    out_dir = os.path.abspath(args.out or os.path.join(os.getcwd(), "e2e-report"))
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    report = Report()
+    payload = {"media": media, "src": args.src, "dst": args.dst,
+               "model": args.model, "engine": args.engine, "checks": report.checks}
+
+    if not report.add("1 media exists", os.path.exists(media), media):
+        return _finish(report, payload, out_dir, args)
+
+    # المحرك بيقفل بـSystemExit لو ملفاته ناقصة (مش Exception)، والفحص لازم
+    # يطلّع تقرير في الحالة دي كمان بدل ما يموت من غير أثر.
+    try:
+        import engine
+        import video_clean as vc
+        import translate as tr
+    except BaseException:
+        report.add("2 engine loads", False, traceback.format_exc().splitlines()[-1])
+        return _finish(report, payload, out_dir, args)
+
+    ffmpeg = vc.tool_path("ffmpeg")
+    ffprobe = vc.tool_path("ffprobe")
+    report.add("2 ffmpeg found", bool(ffmpeg), ffmpeg or "not found")
+    report.add("2b ffprobe found", bool(ffprobe), ffprobe or "not found")
+
+    source_seconds = probe_duration(ffprobe, media)
+    payload["source_seconds"] = source_seconds
+    report.add("3 media readable", source_seconds is not None,
+               "%.2fs" % source_seconds if source_seconds else "unreadable")
+
+    # الترجمة الأوفلاين محتاجة موديل على القرص. بنسطّبه هنا صريح بدل ما
+    # auto_after يتخطى الترجمة بهدوء ويفضل الفحص أخضر من غير ترجمة.
+    settings = vc.load_settings()
+    settings.update({"quality": args.model, "language": args.src,
+                     "demucs": False, "denoise": False, "clean_video": False,
+                     "audio_only": False, "device": "cpu", "auto_flow": True,
+                     "auto_translate_to": args.dst, "auto_burn": True,
+                     "translate_engine": args.engine, "position": "Bottom",
+                     "word_times": False})
+
+    missing = tr.missing(vc.MODELS_DIR, args.src, args.dst) if args.engine == "argos" else []
+    if missing:
+        print("installing translation model(s): %s" % ", ".join(missing))
+        for pair in missing:
+            tr.install(vc.MODELS_DIR, pair,
+                       progress=lambda *a, **k: None, cancel=None)
+    report.add("4 translation model present", not tr.missing(
+        vc.MODELS_DIR, args.src, args.dst) if args.engine == "argos" else True,
+        ", ".join(tr.missing(vc.MODELS_DIR, args.src, args.dst)) or "ready")
+
+    def status(text):
+        print("status: %s" % text)
+
+    def progress(percent, eta=None, note="", busy=False):
+        if percent is not None:
+            print("progress: %s%%" % int(percent))
+
+    job = engine.new_job()
+    try:
+        srt, txt, extras, rows = engine.process_one(media, settings, job,
+                                                    status, progress)
+    except Exception:
+        report.add("5 transcribe", False, traceback.format_exc().splitlines()[-1])
+        return _finish(report, payload, out_dir, args)
+
+    payload["srt"] = srt
+    cues, chars = read_cues(srt)
+    payload["cues"] = cues
+    report.add("5 transcribe", os.path.exists(srt) and cues >= 2 and chars >= 20,
+               "%d cues, %d chars" % (cues, chars))
+
+    try:
+        auto = engine.auto_after(media, srt, settings, status, job)
+    except Exception:
+        report.add("6 next steps", False, traceback.format_exc().splitlines()[-1])
+        return _finish(report, payload, out_dir, args)
+
+    payload["auto"] = {key: auto.get(key) for key in
+                       ("srt", "translated", "burned", "notes", "errors", "state")}
+    report.add("6 next steps without errors", not auto.get("errors"),
+               auto.get("errors") or "none")
+
+    translated = auto.get("translated") or ""
+    t_cues, t_chars = read_cues(translated) if translated else (0, 0)
+    t_text = file_text(translated)
+    payload["translated_cues"] = t_cues
+    payload["translated_chars"] = t_chars
+    report.add("7 translate produced a file",
+               bool(translated) and os.path.exists(translated) and t_cues >= 2,
+               "%d cues, %d chars" % (t_cues, t_chars))
+    if args.dst == "ar":
+        report.add("7b translation is Arabic", has_arabic(t_text),
+                   "%.0f%% Arabic characters" % (
+                       100.0 * sum(1 for ch in t_text if "\u0600" <= ch <= "\u06ff")
+                       / max(1, len(t_text))))
+        report.add("7c translation is not the source text",
+                   bool(t_text) and t_text.strip() != file_text(srt).strip(),
+                   "compared with the source srt")
+
+    burned = auto.get("burned") or ""
+    payload["burned"] = burned
+    burned_ok = bool(burned) and os.path.exists(burned) and os.path.getsize(burned) > 100000
+    report.add("8 burn produced a video", burned_ok,
+               "%d bytes" % os.path.getsize(burned) if burned_ok else burned or "missing")
+
+    burned_seconds = probe_duration(ffprobe, burned)
+    payload["burned_seconds"] = burned_seconds
+    if burned_ok and source_seconds and burned_seconds:
+        drift = abs(burned_seconds - source_seconds)
+        report.add("8b burned length matches", drift <= 0.5,
+                   "source %.2fs, burned %.2fs, drift %.2fs"
+                   % (source_seconds, burned_seconds, drift))
+
+    # الدليل الحقيقي على الحرق: شريط الترجمة في الكادر. بنقيس ثلاث لحظات
+    # ونطلب واحدة على الأقل يبان فيها فرق واضح، عشان لحظة ساقطة في فراغ
+    # بين سطرين ما تفشّلش الفحص من غير سبب.
+    if burned_ok and source_seconds:
+        marks = [max(0.2, source_seconds * f) for f in (0.25, 0.5, 0.75)]
+        size = probe_size(ffprobe, media)
+        payload["frame_size"] = size
+        before, after = [], []
+        for at in marks:
+            before.append(bright_fraction(gray_frame(ffmpeg, media, at), size))
+            after.append(bright_fraction(gray_frame(ffmpeg, burned, at), size))
+        payload["bright_fraction"] = {"at": marks, "source": before, "burned": after}
+        pairs = [(b, a) for b, a in zip(before, after) if a is not None and b is not None]
+        gains = [a - b for b, a in pairs]
+        best = max(gains) if gains else None
+        report.add("9 subtitles are visible in the burned video",
+                   best is not None and best >= 0.005,
+                   "best bottom-band gain %.4f over %d sample(s)" % (best, len(gains))
+                   if best is not None else "could not read frames")
+
+    return _finish(report, payload, out_dir, args)
+
+
+def _finish(report, payload, out_dir, args):
+    payload["ok"] = report.ok
+    payload["log"] = _log_path()
+    summary = ("result: %s (%d checks, %d failed)"
+               % ("PASS" if report.ok else "FAIL", len(report.checks),
+                  sum(1 for item in report.checks if not item["ok"])))
+    print("")
+    print(summary)
+    path = os.path.join(out_dir, "e2e-report.json")
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+        print("report: %s" % path)
+    except OSError as error:
+        print("could not write the report: %s" % error)
+    # الـexe من غير كونسول (console=False)، فطباعة الشاشة مش بتوصل لأي حد.
+    # نفس السبب اللي خلّى selftest بيكتب ملف: CI بيقرا الملف ده ويطبعه.
+    text_path = os.path.join(out_dir, "e2e-report.txt")
+    try:
+        with open(text_path, "w", encoding="utf-8") as handle:
+            handle.write("SubFlow end-to-end\n")
+            handle.write("media: %s\n" % payload.get("media", ""))
+            for item in report.checks:
+                handle.write("%s  %-38s %s\n" % (
+                    "PASS" if item["ok"] else "FAIL", item["check"], item["detail"]))
+            handle.write("\n%s\n" % summary)
+    except OSError as error:
+        print("could not write the text report: %s" % error)
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+    return 0 if report.ok else 1
+
+
+def _log_path():
+    """مسار اللوج، أو "" لو المحرك ما اتحمّلش. BaseException مش Exception:
+    video_clean بيقفل بـSystemExit لما ملفاته تنقص، والفحص لازم يكتب تقريره
+    حتى في الحالة دي بدل ما يموت من غير أثر."""
+    engine = sys.modules.get("engine")
+    if engine is None:
+        return ""
+    try:
+        return engine.run_log_path()
+    except BaseException:
+        return ""
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -34,6 +34,11 @@ jobs:
         with:
           python-version: '3.11'
           architecture: 'x64'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-qt.txt
+            requirements-build.txt
 
       - name: Install dependencies
         run: |
@@ -204,6 +209,94 @@ jobs:
           "installed_exe_size_bytes=$($i.Length)"
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      # ---- end-to-end on the installed app ----
+      # Everything above proves the source imports and the installer installs.
+      # These steps prove the shipped binary can transcribe, translate and burn.
+      # The clip is synthesized here with Windows SAPI for now: the run takes its
+      # input from one place, so a real Arabic recording can replace e2e\sample.mp4
+      # without touching the job.
+      - name: Make the speech sample for the end-to-end run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path e2e | Out-Null
+          Add-Type -AssemblyName System.Speech
+          $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $voice = $synth.GetInstalledVoices() | Where-Object { $_.Enabled } | Select-Object -First 1
+          if (-not $voice) {
+            Write-Error 'no SAPI voice on this runner; commit a real clip and point --media at it'
+            exit 1
+          }
+          "sapi_voice=$($voice.VoiceInfo.Name)"
+          $synth.SelectVoice($voice.VoiceInfo.Name)
+          $synth.Rate = -1
+          $synth.SetOutputToWaveFile((Join-Path $PWD 'e2e\speech.wav'))
+          $synth.Speak('This is a SubFlow end to end test. The subtitle should appear while this sentence is spoken. A third line proves that the burn step really ran.')
+          $synth.Dispose()
+          & ffmpeg -y -loglevel error -f lavfi -i 'color=c=0x203040:size=640x360:rate=25' -i e2e\speech.wav -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest e2e\sample.mp4
+          if (-not (Test-Path e2e\sample.mp4)) { Write-Error 'sample.mp4 was not produced'; exit 1 }
+          "sample_seconds=$(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 e2e\sample.mp4)"
+
+      - name: Cache the models the end-to-end run needs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}\subflow-e2e-data\SubFlow\models
+            ~/.cache/huggingface
+          key: subflow-e2e-models-${{ runner.os }}-tiny-argos-en-ar-v1
+
+      - name: End-to-end on the installed app (transcribe, translate, burn)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\SubFlow4.exe'
+          if (-not (Test-Path $exe)) { Write-Error "the installed exe is not there: $exe"; exit 1 }
+          "running the installed binary: $exe"
+          "installed_sha256=$((Get-FileHash $exe -Algorithm SHA256).Hash)"
+          # بيانات فاضية للفحص: إعدادات وموديلات ومجلد شغل لوحدهم، مش بيانات
+          # التسطيب اللي فوق، عشان الفحص يبدأ من حالة أول تشغيل عند المستخدم.
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'subflow-e2e-data'
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
+          & $exe --e2e --media (Resolve-Path 'e2e\sample.mp4').Path --out (Join-Path $PWD 'e2e\out') --src en --dst ar --model tiny --engine argos
+          $code = $LASTEXITCODE
+          "e2e_exit_code=$code"
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'SubFlow\logs') -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 60 }
+          $report = Join-Path $PWD 'e2e\out\e2e-report.txt'
+          if (Test-Path $report) { '--- e2e report'; Get-Content $report } else { Write-Host 'no e2e report was written' }
+          if ($code -ne 0) { exit $code }
+
+      # Gates the moment a signing credential appears in the repository, and
+      # stays out of the way (green, with a line in the log) until then.
+      - name: Verify the Authenticode signature when a signing credential exists
+        shell: pwsh
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SUBFLOW_SIGNING_PFX_BASE64 }}
+        run: |
+          if (-not $env:SIGNING_PFX_BASE64) {
+            Write-Host 'no signing credential in this repository yet: signature check skipped'
+            exit 0
+          }
+          $targets = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\SubFlow4.exe'),
+            (Resolve-Path "dist\SubFlow4_Setup_v$env:APP_VERSION.exe").Path
+          )
+          $bad = 0
+          foreach ($target in $targets) {
+            $sig = Get-AuthenticodeSignature -FilePath $target
+            "signature: $target -> $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { $bad++ }
+          }
+          if ($bad -gt 0) { Write-Error "$bad file(s) are not validly signed"; exit 1 }
+
+      - name: Upload the end-to-end output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: subflow-e2e-output
+          path: e2e/out/**
+          if-no-files-found: warn
+          retention-days: 3
+
       # Binaries are uploaded only when a person dispatched this build and asked
       # for them. A push or a pull request still compiles, tests, builds the exe
       # and the installer, and installs from it - it just leaves no downloadable
@@ -214,6 +307,7 @@ jobs:
         with:
           name: SubFlow4-onedir
           path: dist/SubFlow4/**
+          retention-days: 3
 
       - name: Upload the installer
         if: ${{ inputs.publish_binaries == true }}
@@ -222,3 +316,4 @@ jobs:
           name: SubFlow4-setup
           path: dist/SubFlow4_Setup_*.exe
           if-no-files-found: error
+          retention-days: 3
