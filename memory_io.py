@@ -235,6 +235,26 @@ def _primary(tag):
     return str(tag or "").split("-")[0].split("_")[0]
 
 
+def is_unknown_lang(tag):
+    """لغة مش معروفة: فاضية، أو und، أو ? اللي tm بيحطها لما الملف ما يقولش.
+
+    «مش معروفة» مش معناها إنها لغتين زي بعض: الملف اللي ما قالش لغته لازم
+    يتقبل ويتستنى مراجعة، مش يترفض.
+    """
+    text = str(tag or "").strip().lower().split("-")[0].split("_")[0]
+    return text in ("", "und", "unknown", "auto", "?", "??")
+
+
+def same_known_language(source, target):
+    """نفس اللغة مرتين والاتنين معروفين — ده اللي بيتوقف.
+
+    und/und أو ?/? مش رفض: ده ملف ما قالش لغته، ومكانه المراجعة.
+    """
+    if is_unknown_lang(source) or is_unknown_lang(target):
+        return False
+    return _primary(source) == _primary(target)
+
+
 def _tmx_source_lang(root):
     for header in root.iter("header"):
         value = header.get("srclang") or ""

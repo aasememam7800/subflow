@@ -122,6 +122,12 @@ def save_settings(settings):
     من غير الحجب ده، القيم المحقونة في الذاكرة كانت هتتكتب plaintext في الملف
     وتلغي فايدة keyring من غير ما حد ياخد باله.
     """
+    # الحجب هنا مش عند اللي بينادي: صفحة الإعدادات بتبعت قاموس جاهز، فأي
+    # حماية في مكان النداء بتتخطى. لو القراءة فشلت والملف موجود، اللي في الإيد
+    # افتراضات - وكتابتها بتمسح إعدادات المستخدم الحقيقية.
+    if not settings_read_ok():
+        log_exception("settings not saved: the file exists but could not be read")
+        return False
     data = dict(settings)
     store = _keyring()
     if store is not None:
@@ -438,14 +444,16 @@ def import_tm(path, source_lang="", target_lang=""):
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
     source_lang = source_lang or file_source
     target_lang = target_lang or file_target
-    if source_lang and target_lang:
-        pair = _tm.lang_pair(source_lang, target_lang)
-        if pair.split("-")[0] == pair.split("-")[1]:
-            # نفس اللغة مرتين: الملف كده مش ترجمة، والصفوف هتتخزن تحت زوج
-            # ما بتقريشه أي ترجمة. بنرفض بدل ما ندوّر على المعنى.
-            raise _memory_io.MemoryIOError(
-                "اللغتين في الملف زي بعض (%s)؛ الترجمة لازم تكون من لغة "
-                "للغة تانية" % pair)
+    if _memory_io.same_known_language(source_lang, target_lang):
+        # نفس اللغة مرتين والاتنين معروفين: الملف كده مش ترجمة، والصفوف هتتخزن
+        # تحت زوج ما بتقريشه أي ترجمة. بنرفض بدل ما ندوّر على المعنى.
+        #
+        # لكن und/und مش كده: ده ملف ما قالش لغته - زي TMX بيصدّره التطبيق
+        # نفسه من غير زوج مختار. الرفض هنا كان بيمنع SubFlow من استيراد ملف
+        # هو نفسه صدّره. الصفوف بتتخزن pending وتستنى المستخدم يختار الزوج.
+        raise _memory_io.MemoryIOError(
+            "اللغتين في الملف زي بعض (%s)؛ الترجمة لازم تكون من لغة "
+            "للغة تانية" % _tm.lang_pair(source_lang, target_lang))
     pending_engine = _tm.import_engine("pending", source_lang, target_lang)
     approved_engine = _tm.import_engine("ok", source_lang, target_lang)
     fresh = []

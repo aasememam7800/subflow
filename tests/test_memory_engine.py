@@ -246,6 +246,45 @@ class EngineMemoryTests(unittest.TestCase):
         # والهجرة ما اشتغلتش: الفتح الجاي بيحاول تاني
         self.assertFalse(tagged)
 
+
+
+    def test_a_prebuilt_settings_dict_cannot_bypass_the_failed_read_guard(self):
+        # صفحة الإعدادات بتبعت القاموس اللي في إيدها (pages.py: _save_glossary)،
+        # فحماية tag_old_imports اللي بتسأل «settings is None» ما بتشتغلش.
+        settings_path = os.path.join(self.folder, "settings.json")
+        broken = b'{"language": "ar", "denoise": tr'
+        with open(settings_path, "wb") as handle:
+            handle.write(broken)
+        saved = (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+                 engine._vc._LAST_LOAD[0])
+        engine._vc.SETTINGS_PATH = settings_path
+        engine._vc._OWNS_SETTINGS[0] = True
+        engine._vc._LAST_LOAD[0] = ""
+        try:
+            prebuilt = dict(engine.load_settings())      # افتراضات، لأن القراءة فشلت
+            prebuilt["glossary_text"] = "name=اسم"
+            self.assertFalse(engine.save_settings(prebuilt))
+        finally:
+            (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+             engine._vc._LAST_LOAD[0]) = saved
+        with open(settings_path, "rb") as handle:
+            self.assertEqual(handle.read(), broken)
+
+    def test_a_tmx_this_app_exported_without_a_pair_can_be_imported_back(self):
+        # المسار اللي المستخدم بيمشيه فعلًا: تصدير من غير ما يختار زوج، وبعدين
+        # استيراد نفس الملف. كان بيترفض كأن اللغتين زي بعض، لأن und-und بتتحول
+        # ?-? والمقارنة كانت بتقول «نفس اللغة».
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("SubFlow", "سب فلو"), ("cue", "سطر")])
+        engine.import_tm(source)
+        exported = os.path.join(self.folder, "exported.tmx")
+        self.assertEqual(engine.export_tm(exported), 2)
+        self.assertEqual(memory_io.read_pairs_with_langs(exported)[1:], ("und", "und"))
+        result = engine.import_tm(exported)
+        self.assertEqual(result["read"], 2)
+        # والصفوف بتستنى مراجعة، مش بتتخدم على طول
+        self.assertEqual(engine.tm_pending_count(), 2)
+
     def test_an_import_that_names_one_language_twice_is_refused(self):
         source = os.path.join(self.folder, "tm.csv")
         memory_io.write_tm(source, [("a", "١")])
