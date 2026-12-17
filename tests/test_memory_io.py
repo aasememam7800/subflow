@@ -342,10 +342,55 @@ class RealWorldFileTests(unittest.TestCase):
             for cell in pair:
                 self.assertFalse(any(0x0600 <= ord(ch) <= 0x06FF for ch in cell), cell)
 
+    def test_a_cp1252_file_with_a_late_accent_is_not_mangled(self):
+        # أول 256 كيلو ASCII والحروف المشكولة في آخر الملف: القرار كان بيتاخد
+        # من العيّنة، فالعيّنة تقول ASCII، والباقي يتفك cp1256 والحروف تتشوّه
+        # من غير أي خطأ.
+        filler = ("cue,line\r\n" * 40000).encode("ascii")
+        tail = "Straße,Ça va\r\n".encode("cp1252")
+        self.assertGreater(len(filler), 256 * 1024)
+        source = self.write_bytes("late.csv", filler + tail)
+        got = memory_io.read_glossary(source)
+        self.assertIn(("Straße", "Ça va"), got)
+        for pair in got:
+            for cell in pair:
+                self.assertFalse(any(0x0600 <= ord(ch) <= 0x06FF for ch in cell), cell)
+
+    def test_a_file_that_cannot_be_decoded_is_refused(self):
+        # بايت مش معرّف في cp1252 (0x81) مع حرف مشكول واحد: القرار بيروح
+        # لـcp1252 والفك بيفشل. المفروض نرفض، مش نستورد نص فيه حروف غلط.
+        payload = ("cue,line\r\n" * 40000).encode("ascii") + b"caf\x81,r\xe9sum\xe9\r\n"
+        self.assertGreater(len(payload), 256 * 1024)
+        source = self.write_bytes("undecodable.csv", payload)
+        with self.assertRaises(memory_io.MemoryIOError) as raised:
+            memory_io.read_glossary(source)
+        self.assertIn("ترميز", str(raised.exception))
+
     def test_a_spanish_cp1252_file_is_not_read_as_arabic(self):
         # 0xE1 في cp1252 «á» وفي cp1256 «ل»: نفس البايت، حرفين مختلفين
         source = self.write_bytes("es.csv", "España,niño\n".encode("cp1252"))
         self.assertEqual(memory_io.read_glossary(source), [("España", "niño")])
+
+    def test_the_csv_field_limit_is_put_back_after_reading(self):
+        # csv.field_size_limit إعداد على مستوى العملية كلها: لو سِبناه مرفوع
+        # بعد القراءة، كل قارئ تاني في التطبيق بيتغيّر سلوكه من غير ما حد يقصد.
+        import csv
+        before = csv.field_size_limit()
+        source = self.write_bytes("plain.csv", "SubFlow,سب فلو\r\n".encode("utf-8"))
+        self.assertEqual(memory_io.read_glossary(source), [("SubFlow", "سب فلو")])
+        self.assertEqual(csv.field_size_limit(), before)
+
+    def test_a_tmx_cell_bigger_than_the_limit_is_refused(self):
+        # TMX كان محدود بعدد الأزواج بس: زوج واحد بنص أكبر من الحد كان بيعدّي.
+        big = "x" * (memory_io.MAX_FIELD_BYTES + 10)
+        payload = ('<?xml version="1.0" encoding="utf-8"?><tmx version="1.4">'
+                   '<header srclang="en"/><body><tu>'
+                   '<tuv xml:lang="en"><seg>%s</seg></tuv>'
+                   '<tuv xml:lang="ar"><seg>سب فلو</seg></tuv>'
+                   '</tu></body></tmx>' % big)
+        source = self.write_bytes("big.tmx", payload.encode("utf-8"))
+        with self.assertRaises(memory_io.MemoryIOError):
+            memory_io.read_tm(source)
 
     def test_excel_unicode_text_export_utf16_opens(self):
         payload = ("\ufeff".encode("utf-16-le") +

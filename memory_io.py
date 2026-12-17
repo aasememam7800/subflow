@@ -46,8 +46,6 @@ MAX_ROWS = 100000                     # أكبر عدد أزواج في ملف �
 MAX_FIELD_BYTES = 1024 * 1024         # أكبر خلية واحدة
 SAMPLE_BYTES = 256 * 1024             # عينة بنحكم منها على الترميز
 
-csv.field_size_limit(MAX_FIELD_BYTES)
-
 
 # ---------- أدوات صغيرة ----------
 
@@ -67,7 +65,9 @@ def _looks_binary(raw):
     إنجليزي خام على لينكس ويسكت عليه على ويندوز.
     """
     sample = raw[:SAMPLE_BYTES]
-    if b"\x00" in sample:
+    # الصفر على كل البايتات (سكان سريع في C)، والكثافة على العينة بس: ملف
+    # UTF-16 من غير BOM أو صورة صفرها في الآخر ما يعدّيش.
+    if b"\x00" in raw:
         return True
     controls = sum(1 for byte in sample
                    if byte < 0x09 or 0x0E <= byte < 0x20)
@@ -114,19 +114,23 @@ def _read_text(path):
         pass
     # ملفات ويندوز القديمة: عربي (cp1256) أو لاتيني (cp1252). الاتنين بيفكّوا
     # نفس البايتات لمعاني مختلفة، فبنختار اللي طلعه معقول مش اللي جه الأول.
-    # الحكم على عينة، عشان ما نفكّش الملف كله مرتين.
     #
-    # الفك مرة واحدة هنا مقصود: القياس على ملف 19.6 ميجا كان 78.8 ميجا ذروة
-    # (4x) وهو بيفكّ تلات مرات، و40.3 ميجا (2.1x) بالفك الواحد. الملف العربي
-    # بيقف عند 3.1x لأن النص المفكوك بيبقى UCS-2 (حرفين للبايت).
-    sample = raw[:SAMPLE_BYTES]
-    arabic = sample.decode("cp1256", errors="ignore")
-    latin = sample.decode("cp1252", errors="ignore")
-    encoding = "cp1256" if _pick_encoding(arabic, latin) == arabic else "cp1252"
+    # الحكم على كل البايتات، مش على أول جزء منها: ملف أول 256 كيلو منه ASCII
+    # وحروفه المشكولة في الآخر كان الحكم عليه بيتاخد من الأول، فيتفك cp1256
+    # والحروف تتشوّه في آخر الملف من غير أي خطأ - «Straße» بقت «Straكe».
+    #
+    # الفك للفحص اتنين والنتيجة واحدة، لكن كل نص مؤقت بيتحرر قبل اللي بعده،
+    # فالذروة تفضل بايتات + نص واحد: المقاس على ملف 20.2 ميجا هو 4.00x
+    # بعده و4.05x قبله، يعني مفيش حاجة اتدفعت مقابل التصليح.
+    encoding = _pick_encoding(raw)
     try:
         return raw.decode(encoding)
     except UnicodeError as error:
-        raise MemoryIOError("ترميز الملف غير معروف؛ احفظه UTF-8 وحاول تاني") from error
+        # ما بنستوردش نص فيه حروف غلط في صمت: ملف مش UTF-8 ولا عربي ولا
+        # لاتيني قديم بيترفض، والمستخدم يحفظه UTF-8 ويحاول تاني.
+        raise MemoryIOError(
+            "ترميز الملف غير معروف؛ الملف مش UTF-8 ولا عربي ولا لاتيني قديم، "
+            "فاحفظه UTF-8 وحاول تاني") from error
 
 
 ARABIC_RANGE = (0x0600, 0x06FF)
@@ -143,19 +147,22 @@ def _count(text, low, high):
     return sum(1 for ch in text if low <= ord(ch) <= high)
 
 
-def _pick_encoding(arabic_text, latin_text):
-    """أي فك للبايتات هو الصح: عربي ولا لاتيني.
+def _pick_encoding(raw):
+    """الترميز الصح للملف كله: cp1256 ولا cp1252.
 
-    نفس البايت (0xE1) بيطلع «á» في cp1252 و«ل» في cp1256، فملف إسباني فيه
-    حرف مشكول كان بيتقرا عربي. الحكم بالعدد: ملف عربي حقيقي فيه حروف عربية
-    كتير، وملف لاتيني فيه حروف لاتينية مشكولة كتير. القليل الغامض يفضل لاتيني،
-    لأن الملف العربي دايمًا فيه أكتر من حرفين.
+    نفس البايت (0xC7) بيطلع «Ç» في cp1252 و«ا» في cp1256، فملف إسباني فيه
+    حرف مشكول كان بيتقرا عربي. الحكم بالعدد على كل البايتات: ملف عربي حقيقي
+    فيه حروف عربية كتير، وملف لاتيني فيه حروف لاتينية مشكولة كتير. القليل
+    الغامض يفضل لاتيني، لأن الملف العربي دايمًا فيه أكتر من حرفين.
+
+    العيّنة الأولى ما بتصلحش للحكم: أول 256 كيلو ممكن تبقى ASCII سليم والحروف
+    اللي بتفرّق في الآخر، والقرار يطلع غلط في صمت. كل فك للفحص بيتعدّ والنص
+    بيتحرر على طول، فما فيش أكتر من نص واحد في الذاكرة.
     """
-    arabic = _count(arabic_text, ARABIC_RANGE[0], ARABIC_RANGE[1])
-    latin = _count(latin_text, 0x00C0, 0x00FF)
-    if arabic >= 3 or latin == 0:
-        return arabic_text
-    return latin_text
+    arabic = _count(raw.decode("cp1256", errors="ignore"),
+                    ARABIC_RANGE[0], ARABIC_RANGE[1])
+    latin = _count(raw.decode("cp1252", errors="ignore"), 0x00C0, 0x00FF)
+    return "cp1256" if (arabic >= 3 or latin == 0) else "cp1252"
 
 
 # خلية بتبدأ بواحد من الحروف دي Excel وLibreOffice بيعتبروها معادلة وبيشغّلوها
@@ -240,6 +247,10 @@ def _rows_from_csv(text, path):
     delimiter = _sniff_delimiter(text, path)
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
     rows = []
+    # حد الخلية في csv إعداد على مستوى العملية كلها، مش على القارئ. بنحطه
+    # حوالين الفك وبس وبنرجّع اللي كان، عشان ما نغيّرش سلوك أي قارئ تاني.
+    previous_limit = csv.field_size_limit()
+    csv.field_size_limit(MAX_FIELD_BYTES)
     try:
         for row in reader:
             if not rows and _is_header(row):
@@ -254,6 +265,8 @@ def _rows_from_csv(text, path):
             "الملف مش جدول مقروء (%s)؛ لو خلية واحدة أطول من %d كيلو أو الملف "
             "مش نص، احفظه UTF-8 وحاول تاني"
             % (error, MAX_FIELD_BYTES // 1024)) from error
+    finally:
+        csv.field_size_limit(previous_limit)
     return rows
 
 
@@ -333,6 +346,12 @@ def _rows_from_tmx(text):
                     chosen = (sources[0][1], others[0])
         if chosen is None:
             chosen = (found[0][1], found[1][1])
+        if len(chosen[0]) > MAX_FIELD_BYTES or len(chosen[1]) > MAX_FIELD_BYTES:
+            # نفس حد الخلية اللي في CSV: TMX كان محدود بعدد الأزواج بس،
+            # فزوج واحد بنص 40 ميجا كان بيعدّي الحد كله.
+            raise MemoryIOError(
+                "خلية واحدة في الملف أطول من %d كيلو؛ قسّم الملف"
+                % (MAX_FIELD_BYTES // 1024))
         rows.append(chosen)
         if len(rows) > MAX_ROWS:
             raise MemoryIOError(_too_many_rows(MAX_ROWS))
