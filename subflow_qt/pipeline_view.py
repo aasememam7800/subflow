@@ -90,6 +90,19 @@ def output_label(kind):
     return tr(OUTPUT_KEYS.get(kind, kind))
 
 
+def _width_ignored(widget):
+    """ياخد أي عرض ييجي، ويسيب الارتفاع يتحسب من اللف.
+
+    setSizePolicy(Ignored, Preferred) بيمسح علامة heightForWidth اللي QLabel
+    بيحطها لما يلف، فالجداول كانت بتدي الليبل ارتفاع سطر واحد بس وآخر سطر
+    مرحلة يتقص. بنغيّر العرض بس ونسيب العلامة زي ما هي.
+    """
+    policy = widget.sizePolicy()
+    policy.setHorizontalPolicy(QtWidgets.QSizePolicy.Ignored)
+    policy.setVerticalPolicy(QtWidgets.QSizePolicy.Preferred)
+    widget.setSizePolicy(policy)
+
+
 class StageList(QtWidgets.QWidget):
     """قايمة المراحل والمخارج تحت الملف في الطابور."""
 
@@ -102,20 +115,20 @@ class StageList(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(1)
         self.setMinimumWidth(0)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        _width_ignored(self)
         self.title = label("", "StageTitle")
         self.rows = QtWidgets.QLabel()
         self.rows.setTextFormat(QtCore.Qt.RichText)
         self.rows.setWordWrap(True)
         self.rows.setMinimumWidth(0)
-        self.rows.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        _width_ignored(self.rows)
         self.rows.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignTop)
         self.outputs_title = label("", "StageTitle")
         self.outputs = QtWidgets.QLabel()
         self.outputs.setTextFormat(QtCore.Qt.RichText)
         self.outputs.setWordWrap(True)
         self.outputs.setMinimumWidth(0)
-        self.outputs.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        _width_ignored(self.outputs)
         self.outputs.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignTop)
         self.outputs.linkActivated.connect(self.openRequested.emit)
         layout.addWidget(self.title)
@@ -163,7 +176,7 @@ class PipelineStrip(QtWidgets.QWidget):
         self.outputs.setTextFormat(QtCore.Qt.RichText)
         self.outputs.setWordWrap(True)
         self.outputs.setMinimumWidth(0)
-        self.outputs.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        _width_ignored(self.outputs)
         self.outputs.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignTop)
         self.outputs.linkActivated.connect(self.openRequested.emit)
         self.outputs.setFixedHeight(20)

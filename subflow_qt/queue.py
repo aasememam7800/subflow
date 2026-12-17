@@ -32,6 +32,43 @@ STATE_COLORS = {
 }
 
 
+class _ChevronButton(QtWidgets.QPushButton):
+    """زرار طي المراحل. السهم بيترسم بالإيد: الخطوط اللي معانا مش كلها فيها ▾،
+    وكان بيطلع مربع فاضي في الكارت الفاشل."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._down = True
+        self.setObjectName("Mini")
+        self.setFixedSize(22, 20)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+
+    def set_down(self, down):
+        down = bool(down)
+        if down != self._down:
+            self._down = down
+            self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)          # الخلفية والإطار من الستايل شيت
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        color = self.palette().color(QtGui.QPalette.ButtonText)
+        painter.setPen(QtGui.QPen(color, 1.6, QtCore.Qt.SolidLine,
+                                  QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
+        half_w, half_h = 3.6, 1.9
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        if self._down:
+            points = [QtCore.QPointF(cx - half_w, cy - half_h),
+                      QtCore.QPointF(cx, cy + half_h),
+                      QtCore.QPointF(cx + half_w, cy - half_h)]
+        else:
+            points = [QtCore.QPointF(cx - half_w, cy + half_h),
+                      QtCore.QPointF(cx, cy - half_h),
+                      QtCore.QPointF(cx + half_w, cy + half_h)]
+        painter.drawPolyline(points)
+
+
 def _chip(text, state):
     border, background, foreground = STATE_COLORS.get(state, STATE_COLORS[WAITING])
     widget = QtWidgets.QLabel(text)
@@ -79,6 +116,7 @@ class QueueRow(QtWidgets.QFrame):
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.failed = entry.state == FAILED
         self.expanded = bool(expanded) and len(entry.pipeline) > 0
+        self._in_texts = False
         self._build()
         self._texts()
         self._apply_height()
@@ -114,7 +152,7 @@ class QueueRow(QtWidgets.QFrame):
         self.reason.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         self.reason.setTextFormat(QtCore.Qt.RichText)
         self.reason.linkActivated.connect(lambda _link: self.logRequested.emit(self.index))
-        self.reason.setFixedHeight(17)
+        self.reason.setFixedHeight(22)
         self.reason.hide()
         self.progress = QtWidgets.QProgressBar()
         self.progress.setObjectName("RowProgress")
@@ -136,9 +174,7 @@ class QueueRow(QtWidgets.QFrame):
         self.retry.setFixedHeight(20)
         self.retry.clicked.connect(lambda: self.retryRequested.emit(self.index))
         self.retry.hide()
-        self.expand_btn = QtWidgets.QPushButton("\u25be")
-        self.expand_btn.setObjectName("Mini")
-        self.expand_btn.setFixedSize(22, 20)
+        self.expand_btn = _ChevronButton()
         self.expand_btn.setToolTip(tr("stages_word"))
         self.expand_btn.clicked.connect(self.toggle_expanded)
         self.expand_btn.setVisible(len(self.entry.pipeline) > 0)
@@ -164,6 +200,13 @@ class QueueRow(QtWidgets.QFrame):
 
     # ---------- نصوص ----------
     def _texts(self):
+        self._in_texts = True
+        try:
+            self._fill_texts()
+        finally:
+            self._in_texts = False
+
+    def _fill_texts(self):
         entry = self.entry
         self.chip.setText(self._chip_text())
         self.name.setText(bidi.filename(entry.name))
@@ -176,7 +219,8 @@ class QueueRow(QtWidgets.QFrame):
             # الملف الفاشل: السبب والسجل مكان الحجم والمدة — مش فوقهم
             reason = entry.error or tr("log_hint")
             self.reason.setText("%s — <a href='log' style='color:#f08a83;'>%s</a>"
-                                % (_escape(reason), tr("log_word")))
+                                % (_escape(self._reason_room(reason)), tr("log_word")))
+            self.reason.setToolTip(str(reason))
             self.reason.show()
             self.meta.hide()
             self.retry.setText(tr("retry"))
@@ -191,6 +235,14 @@ class QueueRow(QtWidgets.QFrame):
             self.progress.setValue(max(0, min(100, int(entry.progress))))
         self.bar.setStyleSheet("background: %s; border-radius: 2px;"
                                % STATE_COLORS.get(entry.state, STATE_COLORS[WAITING])[0])
+
+    def _reason_room(self, reason):
+        """السبب بيتقص بالنقط بدل ما يتقطع من الجناب: العرض بيتحدد من الليبل
+        نفسه، واللينك بياخد مكانه في الآخر."""
+        metrics = QtGui.QFontMetrics(self.reason.font())
+        link = metrics.horizontalAdvance(tr("log_word")) + 18     # اللينك والشرطة
+        available = max(60, self.reason.width() - link)
+        return metrics.elidedText(str(reason), QtCore.Qt.ElideRight, available)
 
     def _chip_text(self):
         entry = self.entry
@@ -239,7 +291,7 @@ class QueueRow(QtWidgets.QFrame):
         self.expanded = not self.expanded
         self.stage_holder.setVisible(self.expanded)
         self.stage_list.setVisible(self.expanded)
-        self.expand_btn.setText("\u25b4" if self.expanded else "\u25be")
+        self.expand_btn.set_down(not self.expanded)
         self._apply_height()
         self.expandedChanged.emit(self.index, self.expanded)
 
@@ -258,15 +310,47 @@ class QueueRow(QtWidgets.QFrame):
         self.stage_list.refresh(entry)
         self._apply_height()
 
+    def _top_height(self):
+        """طول الجزء العلوي من الصف: النص أو عمود الشارة والأزرار، أيهما أطول.
+
+        في الصف الفاشل بيتخطى FAILED_HEIGHT، وكان بياكل من ارتفاع المراحل
+        فيتقص آخر سطر فيها."""
+        text = 0
+        for widget in (self.name, self.meta, self.reason, self.progress):
+            if not widget.isHidden():
+                text += widget.height() + 1
+        side = self.chip.sizeHint().height()
+        for widget in (self.retry, self.expand_btn):
+            if not widget.isHidden():
+                side += 2 + widget.height()
+        return max(text, side) + 8          # هوامش الجسم 4 فوق و4 تحت
+
     def _apply_height(self):
-        base = FAILED_HEIGHT if self.failed else ROW_HEIGHT
+        base = max(FAILED_HEIGHT if self.failed else ROW_HEIGHT, self._top_height())
+        extra = 0
         if self.expanded:
             # العرض بيتحدد من الصف نفسه: من غير كده النص بيتحسب على عرض أوسع
-            # ويتقص من الجناب بدل ما يلفّ
-            width = max(120, self.width() - 26)
+            # ويتقص من الجناب بدل ما يلفّ. الارتفاع بيتقاس بنفس العرض، لأن
+            # sizeHint بيحسب اللف على عرض تاني ويسيب آخر سطر مقصوص
+            width = max(140, self.width() - 22)      # الشريط 3 + هوامش 11 و8
             self.stage_list.setFixedWidth(width)
-        extra = max(24, self.stage_list.sizeHint().height()) if self.expanded else 0
-        self.setFixedHeight(base + extra)
+            height = self.stage_list.heightForWidth(width)
+            if height <= 0:
+                height = self.stage_list.sizeHint().height()
+            extra = max(24, height) + 4      # هامش تحت حاوية المراحل
+        wanted = base + extra
+        if self.height() != wanted:
+            self.setFixedHeight(wanted)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # أول حساب للارتفاع بيحصل قبل ما الصف ياخد عرضه الحقيقي، فالمراحل
+        # بتتثبّت على عرض ضيّق والنص بيتقص. أول ما العرض يتحدد بنعيد الحساب
+        if self.expanded:
+            self._apply_height()
+        if self.failed and not self._in_texts:
+            # سطر السبب بيتقص حسب عرضه، فلازم يتعيد حسابه مع كل عرض جديد
+            self._texts()
 
     def _repolish(self):
         self.style().unpolish(self)
