@@ -172,7 +172,7 @@
   "plain": 0
  },
  "tests/test_qt_phase2.py": {
-  "methods": 20,
+  "methods": 22,
   "plain": 0
  },
  "tests/test_qt_precheck.py": {
@@ -225,6 +225,10 @@
  },
  "tests/test_translation_qa.py": {
   "methods": 12,
+  "plain": 0
+ },
+ "tests/test_settings_guard.py": {
+  "methods": 5,
   "plain": 0
  }
 }

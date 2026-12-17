@@ -173,12 +173,24 @@ class MainWindow(QtWidgets.QMainWindow):
         rtl = i18n.language() == "ar"
         QtWidgets.QApplication.setLayoutDirection(QtCore.Qt.RightToLeft if rtl else QtCore.Qt.LeftToRight)
 
+    def _save_settings(self):
+        """حفظ من النافذة نفسها: الرفض بيتقال، مش يتبلع.
+
+        نفس قاعدة صفحة الإعدادات: القرار في المحرك، والإظهار هنا. اللغة والثيم
+        بيتغيّروا من النافذة كمان، مش من الصفحة بس.
+        """
+        # الرفض هو False صريحة: محرك مزيّف أو قديم بيرجّع None، وده مش رفض
+        if self.engine.save_settings(self.settings) is not False:
+            return True
+        QtWidgets.QMessageBox.warning(self, tr("nav_settings"), tr("settings_not_saved"))
+        return False
+
     def set_dark(self, dark):
         self.settings["dark"] = bool(dark)
         theme.apply(QtWidgets.QApplication.instance(), bool(dark),
                     self.settings.get("font_scale", 100))
         self._refresh_icons()
-        self.engine.save_settings(self.settings)
+        self._save_settings()
 
     def set_font_scale(self, scale):
         """حجم خط جديد من الإعدادات: بنعيد تطبيق الثيم على طول."""
@@ -257,7 +269,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.side.setFixedWidth(self._sidebar_width())
         except Exception:
             self.engine.log_exception("sidebar width after language change failed")
-        self.engine.save_settings(self.settings)
+        # الرفض بيتقال، والاختيار شغال في الذاكرة لحد ما البرنامج يقفل
+        self._save_settings()
 
     # ---------- قفل ----------
     def _ask_quit(self):
