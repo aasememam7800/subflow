@@ -102,6 +102,40 @@ class Memory(object):
             self.conn.commit()
         return True
 
+    def put_many(self, rows, engine=""):
+        """كتابة دفعة في معاملة واحدة: إما كلها تتكتب أو ولا صف يتكتب.
+
+        rows: [(أصل، ترجمة)] أو [(أصل، ترجمة، صيغة، نوع محتوى)].
+        بيرجّع عدد الصفوف اللي اتكتبت. لو أي صف وقع، الباقي بيترجع زي ما كان
+        والاستثناء بيطلع زي ما هو - عشان الاستيراد ما يسيبش الذاكرة نص نص.
+        """
+        written = 0
+        with self._lock:
+            try:
+                for row in rows or ():
+                    source = row[0] if len(row) > 0 else ""
+                    target = row[1] if len(row) > 1 else ""
+                    formality = row[2] if len(row) > 2 else ""
+                    content = row[3] if len(row) > 3 else ""
+                    if not str(source or "").strip() or not str(target or "").strip():
+                        continue
+                    self.conn.execute(
+                        "INSERT INTO tm (key, source, target, engine, formality, content) "
+                        "VALUES (?,?,?,?,?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET target=excluded.target, "
+                        "updated=CURRENT_TIMESTAMP",
+                        (key_for(source, engine, formality, content),
+                         " ".join(str(source).split()), str(target),
+                         str(engine or "").lower(), str(formality or ""),
+                         str(content or "")))
+                    written += 1
+            except BaseException:
+                # كل الصفوف اللي اتكتبت في المعاملة دي بترجع مكانها
+                self.conn.rollback()
+                raise
+            self.conn.commit()
+        return written
+
     def stats(self):
         with self._lock:
             total = self.conn.execute("SELECT COUNT(*) FROM tm").fetchone()[0]

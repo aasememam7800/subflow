@@ -409,14 +409,12 @@ def import_tm(path):
     pairs = _memory_io.read_tm(path)
     if not pairs:
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
-    added = 0
-    for source, target in pairs:
-        if memory.get(source, ""):
-            # موجود بالفعل: ما بنستبدلش ترجمة موجودة بترجمة من ملف
-            continue
-        if memory.put(source, target, ""):
-            added += 1
-    return {"read": len(pairs), "added": added,
+    # الصفوف الموجودة بتتخطى (ما بنستبدلش ترجمة موجودة)، والباقي بيتكتب في
+    # معاملة واحدة: لو أي صف وقع، الاستيراد كله بيرجع زي ما كان.
+    fresh = [(source, target) for source, target in pairs
+             if not memory.get(source, "")]
+    added = memory.put_many(fresh, "") if fresh else 0
+    return {"read": len(pairs), "added": int(added),
             "total": int(memory.stats().get("entries", 0))}
 
 
