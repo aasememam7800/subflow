@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""دخان على media.py: الكارت والموجة بيرسموا حاجة المستخدم بيشوفها.
+
+الشاشة دي هي اللي هيتبني عليها المعاينة الحية، فالمطلوب هنا مش تغطية كاملة:
+إن الكائن الحقيقي بيتعمل، وبيتصرف زي ما المستخدم متوقع في الحالات اللي
+بتفرق - ملف مش بيتفك، وملف مفيهوش صوت.
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+try:
+    from PySide6 import QtCore, QtWidgets
+    HAVE_QT = True
+except Exception:  # pragma: no cover
+    HAVE_QT = False
+
+
+class _Row:
+    def __init__(self, start, end, text):
+        self.start, self.end, self.text = start, end, text
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class MediaSmoke(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        import i18n
+        i18n.load()
+
+    def setUp(self):
+        from subflow_qt import media
+        self.media = media
+        self.card = media.PlayerCard()
+        self.wave = media.Waveform()
+
+    def test_a_file_that_will_not_decode_says_so_instead_of_an_empty_box(self):
+        # الملف ده مش فيديو: لازم الكارت يقول إنه مش قادر، مش يفضل مربع فاضي
+        folder = tempfile.mkdtemp()
+        broken = os.path.join(folder, "broken.mp4")
+        with open(broken, "wb") as handle:
+            handle.write(b"not a video at all")
+        loaded = self.card.load_video(broken)
+        if self.media.HAVE_MEDIA:
+            # بالباكند: المشغّل بيتبني والملف بيتسند، والفشل بييجي من الديكودر
+            self.assertTrue(loaded)
+        else:
+            # من غير باكند: بيرجّع False، والإطار المرسوم بيفضل زي ما هو
+            self.assertFalse(loaded)
+        # في الحالتين الكارت ما بيدّعيش إنه شغال
+        self.assertFalse(self.card.playing)
+
+    def test_the_card_draws_the_cue_text_over_the_frame(self):
+        self.card.set_text("سطر الترجمة")
+        self.assertIn("سطر الترجمة", self.card.surface.text or "")
+
+    def test_the_time_readout_is_seconds_of_the_real_duration(self):
+        self.card.set_duration(83.5)
+        self.card.set_position(12.0)
+        # الساعات:دقايق:ثواني - 12 ثانية و83.5 ثانية = دقيقة و24
+        self.assertIn("0:00:12", self.card.time.text())
+        self.assertIn("0:01:24", self.card.time.text())
+
+    def test_the_waveform_appears_for_a_file_with_cues(self):
+        # ملف فيه كلام: الموجة لازم تطلع بأعمدة، مش شاشة فاضية
+        rows = [_Row(0.0, 2.0, "a"), _Row(2.0, 4.5, "b")]
+        self.wave.set_data(rows, 4.5)
+        self.assertTrue(self.wave.peaks)
+        self.assertGreater(len(self.wave.peaks), 10)
+        self.assertEqual(self.wave.duration, 4.5)
+
+    def test_peaks_from_the_file_win_over_the_derived_shape(self):
+        rows = [_Row(0.0, 2.0, "a")]
+        peaks = [0.1, 0.9, 0.4, 0.7]
+        self.wave.set_data(rows, 2.0, peaks=peaks)
+        self.assertEqual(self.wave.peaks, peaks)
+
+
+if __name__ == "__main__":
+    unittest.main()

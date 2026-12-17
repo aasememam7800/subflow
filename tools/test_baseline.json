@@ -143,6 +143,14 @@
   "methods": 10,
   "plain": 0
  },
+ "tests/test_qt_media_smoke.py": {
+  "methods": 5,
+  "plain": 0
+ },
+ "tests/test_qt_modules_smoke.py": {
+  "methods": 5,
+  "plain": 0
+ },
  "tests/test_qt_panels.py": {
   "methods": 20,
   "plain": 0
