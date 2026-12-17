@@ -1239,8 +1239,10 @@ def process_one(video, settings, job, on_status, on_progress):
         on_status(msg("Removing the background noise"))
         cleaned = os.path.join(WORK_DIR, "speech_clean.wav")
         try:
+            # Keep the prepared audio's format for export. Faster-whisper
+            # already downmixes and resamples the file when it reads it.
             run_ffmpeg([ffmpeg, "-y", "-i", speech, "-af",
-                        "highpass=f=80,afftdn=nf=-25", "-ac", "1", "-ar", "16000",
+                        "highpass=f=80,afftdn=nf=-25",
                         cleaned], 10, 14, msg("Removing the background noise"))
             if os.path.exists(cleaned) and os.path.getsize(cleaned) > 1000:
                 speech = cleaned
