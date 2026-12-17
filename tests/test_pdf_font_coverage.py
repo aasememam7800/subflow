@@ -18,7 +18,15 @@ sys.path.insert(0, HERE)
 
 import exports  # noqa: E402
 
-DEJAVU = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+def app_font():
+    """The font the exporter itself would pick on this machine.
+
+    The assertions below are about the font the app will actually use, not about
+    a font chosen to make the test pass, so they hold on Windows and on Linux
+    without skipping anywhere.
+    """
+    path, _name = exports._find_font()
+    return path
 
 
 def coverage_of(text):
@@ -61,11 +69,12 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(exports.unrenderable_scripts("你好", "fake.ttf"), [])
 
     def test_a_real_font_reports_what_it_cannot_draw(self):
-        if not os.path.exists(DEJAVU):
-            self.skipTest("DejaVuSans is not installed on this machine")
-        # DejaVu Sans covers Latin and Arabic and has no CJK glyphs at all.
-        self.assertEqual(exports.unrenderable_scripts("Hello مرحبا", DEJAVU), [])
-        self.assertEqual(exports.unrenderable_scripts("你好", DEJAVU), ["CJK"])
+        font = app_font()
+        self.assertTrue(font, "the exporter must find a font on this machine")
+        # The font the app picks carries Latin and Arabic on both Windows and
+        # Linux, and neither candidate family carries CJK glyphs.
+        self.assertEqual(exports.unrenderable_scripts("Hello مرحبا", font), [])
+        self.assertEqual(exports.unrenderable_scripts("你好", font), ["CJK"])
 
 
 class RefusalTests(unittest.TestCase):
@@ -101,9 +110,8 @@ class RefusalTests(unittest.TestCase):
 
     def test_the_same_export_is_written_when_the_font_covers_the_text(self):
         # Negative control for the two refusals above: same call, same rows,
-        # a font that can draw them, and the file is written.
-        if not os.path.exists(DEJAVU):
-            self.skipTest("DejaVuSans is not installed on this machine")
+        # the font the app picks can draw them, and the file is written.
+        self.assertTrue(app_font(), "the exporter must find a font on this machine")
         folder = tempfile.mkdtemp()
         target = os.path.join(folder, "out.pdf")
         exports.write_pdf(target, [[0.0, 1.0, "Hello مرحبا"]], title="Covered")
