@@ -526,8 +526,7 @@ class LinesPanel(QtWidgets.QWidget):
         "timing": "Ctrl+Alt+T",
         "saveas": "Ctrl+Shift+W",
         "sync": "",
-        "tidy": "",
-        "check": "",
+        "quality": "Ctrl+Alt+Q",
     }
 
     def _build_tools(self):
@@ -539,8 +538,7 @@ class LinesPanel(QtWidgets.QWidget):
                           ("protect", "protect_toggle"), ("unlock", "protect_clear"),
                           ("saveas", "editor_save_as"),
                           ("timing", "editor_timing"),
-                          ("sync", "editor_sync"), ("tidy", "editor_tidy"),
-                          ("check", "editor_check")):
+                          ("sync", "editor_sync"), ("quality", "editor_quality")):
             widget = button("", "Mini")
             widget.setObjectName("Mini")
             widget.clicked.connect(lambda _c=False, n=name: self.run_editor_action(n))
@@ -579,6 +577,17 @@ class LinesPanel(QtWidgets.QWidget):
         layout.addStretch(1)
         self.shift_row.hide()
         return self.shift_row
+
+    def open_quality_menu(self):
+        """«الجودة»: رتّب السطور وافحص الجودة — الاتنين تحسين لسطور موجودة."""
+        menu = QtWidgets.QMenu(self)
+        for key, action in (("editor_tidy", "tidy"), ("editor_check", "check")):
+            item = menu.addAction(tr(key))
+            item.triggered.connect(lambda _checked=False, a=action: self.run_editor_action(a))
+        entry = self.tool_buttons.get("quality")
+        widget = entry[0] if entry else self
+        menu.exec(widget.mapToGlobal(widget.rect().bottomLeft()))
+        return True
 
     def open_timing_menu(self):
         """«التوقيت»: التقديم والتأخير والإزاحة في مكان واحد، لأنهم كلهم تحريك وقت."""
@@ -646,7 +655,7 @@ class LinesPanel(QtWidgets.QWidget):
         """الاختصارات على القايمة نفسها: مش بتخطف مفاتيح باقي الشاشة."""
         pairs = (("Ctrl+Alt+Left", "earlier"), ("Ctrl+Alt+Right", "later"),
                  ("Ctrl+Alt+S", "shift"), ("Ctrl+Shift+W", "saveas"),
-                 ("Ctrl+Alt+T", "timing"),
+                 ("Ctrl+Alt+T", "timing"), ("Ctrl+Alt+Q", "quality"),
                  ("Insert", "add"), ("Del", "delete"), ("Ctrl+M", "merge"),
                  ("Ctrl+Shift+S", "split"), ("Ctrl+F", "find"), ("Ctrl+H", "replace"),
                  ("Ctrl+L", "protect"))
@@ -673,6 +682,9 @@ class LinesPanel(QtWidgets.QWidget):
             return True
         if name == "timing":
             self.open_timing_menu()
+            return True
+        if name == "quality":
+            self.open_quality_menu()
             return True
         if name == "shift":
             self.toggle_shift_row()

@@ -72,6 +72,7 @@ _TABLE = {
     "editor_shift": ("إزاحة كل التوقيتات (مللي)", "Shift all timings (ms)"),
     "editor_shift_open": ("إزاحة…", "Shift…"),
     "editor_timing": ("التوقيت", "Timing"),
+    "editor_quality": ("الجودة", "Quality"),
     "run_after_title": ("بعد التشغيل", "After a run"),
     "editor_shift_hint": ("المقدار بالمللي، موجب يأخّر والسالب يقدّم.", 
                           "Amount in milliseconds: positive moves later, negative earlier."),

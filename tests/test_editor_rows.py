@@ -220,7 +220,7 @@ class ToolbarTest(unittest.TestCase):
         window, panel = self.make()
         names = ["add", "delete", "merge", "split", "find", "replace", "protect", "unlock"]
         self.assertEqual(list(panel.tool_buttons)[:len(names)], names)
-        self.assertTrue({"sync", "tidy", "check"} <= set(panel.tool_buttons))
+        self.assertTrue({"sync", "quality"} <= set(panel.tool_buttons))
         for name, (widget, _key) in panel.tool_buttons.items():
             self.assertTrue(widget.isVisible(), name)
             self.assertTrue(widget.text().strip(), name)
