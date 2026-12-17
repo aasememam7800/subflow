@@ -279,6 +279,8 @@ _TABLE = {
     "memory_working": ("لحظة… بيشتغل في الخلفية", "Working in the background…"),
     "glossary_hint": ("كل سطر: الأصل=الترجمة. مثال: مصطلح=الترجمة المعتمدة. بيتطبق قبل الترجمة، فالاسم ما بيتترجمش حرفيًا.",
                       "One per line: source=target, for example term=approved translation. Applied before translating so names are not translated literally."),
+    "settings_not_saved": ("الإعدادات ما اتحفظتش: ملف الإعدادات موجود وما اتقراش في التشغيل ده، فالحفظ فوقه بيمسح اللي فيه. الإعدادات اللي في الشاشة شغالة دلوقتي بس، ومش هتفضل بعد ما تقفل البرنامج.",
+                            "The settings were not saved: the settings file exists but could not be read in this run, so writing over it would wipe it. What you see on this screen is in effect now and will not survive closing the app."),
     "keys_note": ("بتتحفظ في Windows Credential Manager، مش في ملف الإعدادات.",
                   "Kept in Windows Credential Manager, not in the settings file."),
     "keys_plain_note": ("keyring مش متاح، فالمفتاح اتحفظ في ملف الإعدادات على الجهاز ده بس.",
