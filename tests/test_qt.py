@@ -574,6 +574,22 @@ class QtUi(unittest.TestCase):
         self.assertTrue(page.start_btn.isEnabled())
         self.assertTrue(engine.saved)                           # الإعدادات اتحفظت
 
+    def test_deferred_result_fit_after_its_label_is_deleted(self):
+        from unittest.mock import patch
+        from shiboken6 import isValid
+
+        window, _engine = self.make(lang="en")
+        page = window.transcribe
+        page._burned = []
+        page._on_all_done(False, 0, 1)  # Schedules the next event-loop fit.
+        page.result_text.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(page.result_text, QtCore.QEvent.DeferredDelete)
+        self.assertFalse(isValid(page.result_text))
+        errors = []
+        with patch.object(sys, "excepthook", side_effect=lambda _type, error, _tb: errors.append(error)):
+            self.app.processEvents()
+        self.assertEqual(errors, [])
+
     def test_settings_from_ui_reach_the_engine(self):
         window, engine = self.make()
         page = window.transcribe
