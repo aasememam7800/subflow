@@ -293,12 +293,79 @@ class FilterChips(QtWidgets.QWidget):
         self.buttons["flagged"].setText(tr("filter_flagged") % int(counts.get("flagged", 0)))
 
 
+class FlowLayout(QtWidgets.QLayout):
+    """صف بيلف على سطر تاني لما المكان ما يكفيش، بدل ما يقطع آخر زرار."""
+
+    def __init__(self, parent=None, spacing=6):
+        super().__init__(parent)
+        self._items = []
+        self._spacing = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index):
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self):
+        return QtCore.Qt.Orientations(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._layout(QtCore.QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._layout(rect, apply=True)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        size = QtCore.QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        return size + QtCore.QSize(margins.left() + margins.right(),
+                                   margins.top() + margins.bottom())
+
+    def _layout(self, rect, apply):
+        margins = self.contentsMargins()
+        area = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom())
+        x, y, line_height = area.x(), area.y(), 0
+        for item in self._items:
+            hint = item.sizeHint()
+            if x + hint.width() > area.right() + 1 and line_height > 0:
+                x = area.x()
+                y = y + line_height + self._spacing
+                line_height = 0
+            if apply:
+                item.setGeometry(QtCore.QRect(QtCore.QPoint(x, y), hint))
+            x = x + hint.width() + self._spacing
+            line_height = max(line_height, hint.height())
+        return y + line_height - rect.y() + margins.bottom()
+
+
 class LinesPanel(QtWidgets.QWidget):
     """العمود الأوسط: العنوان، الفلتر، القايمة، وشريط اللي اتغيّر."""
 
     seekRequested = QtCore.Signal(float)
     undoRequested = QtCore.Signal()
     redoRequested = QtCore.Signal()
+    syncRequested = QtCore.Signal()
 
     def __init__(self, lineset, parent=None):
         super().__init__(parent)
@@ -380,6 +447,8 @@ class LinesPanel(QtWidgets.QWidget):
         for name, (widget, key) in getattr(self, "tool_buttons", {}).items():
             widget.setText(tr(key))
             widget.setToolTip("%s (%s)" % (tr(key), self.SHORTCUTS[name]))
+        if hasattr(self, "_sync_available"):
+            self.set_sync_available(self._sync_available, self._sync_reason)
         if hasattr(self, "find_next_btn"):
             self.find_field.setPlaceholderText(tr("editor_find"))
             self.replace_field.setPlaceholderText(tr("editor_replace"))
@@ -430,23 +499,35 @@ class LinesPanel(QtWidgets.QWidget):
         "replace": "Ctrl+H",
         "protect": "Ctrl+L",
         "unlock": "",
+        "sync": "",
     }
 
     def _build_tools(self):
-        row = QtWidgets.QHBoxLayout()
-        row.setSpacing(6)
+        row = FlowLayout(spacing=6)
         self.tool_buttons = {}
         for name, key in (("add", "editor_add"), ("delete", "editor_delete"),
                           ("merge", "editor_merge"), ("split", "editor_split"),
                           ("find", "editor_find_open"), ("replace", "editor_replace_open"),
-                          ("protect", "protect_toggle"), ("unlock", "protect_clear")):
+                          ("protect", "protect_toggle"), ("unlock", "protect_clear"),
+                          ("sync", "editor_sync")):
             widget = button("", "Mini")
             widget.setObjectName("Mini")
             widget.clicked.connect(lambda _c=False, n=name: self.run_editor_action(n))
             row.addWidget(widget)
             self.tool_buttons[name] = (widget, key)
-        row.addStretch(1)
         return row
+
+    def set_sync_available(self, available, reason=""):
+        """زرار المزامنة: مقفول من غير ffsubsync، والسبب بيبان في التلميح."""
+        # الحالة بتتخزن كمان عشان retranslate ما يمسحش السبب من التلميح
+        self._sync_available = bool(available)
+        self._sync_reason = str(reason or "")
+        entry = self.tool_buttons.get("sync")
+        if not entry:
+            return
+        widget = entry[0]
+        widget.setEnabled(self._sync_available)
+        widget.setToolTip(self._sync_reason if self._sync_reason else tr("editor_sync"))
 
     def _build_find_row(self):
         self.find_row = QtWidgets.QFrame()
@@ -487,6 +568,10 @@ class LinesPanel(QtWidgets.QWidget):
         return self.lineset.selected
 
     def run_editor_action(self, name):
+        if name == "sync":
+            # المزامنة شغل على الملف كله مش على سطر، فبتتنفّذ قبل شرط السطر
+            self.syncRequested.emit()
+            return True
         index = self._current_source()
         if index is None or index < 0:
             return False

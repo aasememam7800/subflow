@@ -366,6 +366,8 @@ _TABLE = {
     "editor_syncing": ("بيقرا الصوت وبيزامن...", "Reading the audio and syncing..."),
     "editor_synced": ("اترتبطت بالصوت: %s", "Synced: %s"),
     "editor_sync_failed": ("المزامنة فشلت: %s", "Sync failed: %s"),
+    "editor_sync_busy": ("استنى الشغل الحالي يخلص أو أوقفه قبل المزامنة",
+                         "Wait for the current job to finish or cancel it before syncing"),
     "open_after": ("افتح فولدر الناتج لما يخلص", "Open the output folder when it finishes"),
     "last_run_open": ("افتح الفيديو المحروق", "Open the burned video"),
     "last_run_folder": ("افتح فولدر الفيديوهات المحروقة", "Open the burned videos folder"),

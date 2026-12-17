@@ -314,6 +314,28 @@ class FakeEngine(object):
         self.memory_calls = getattr(self, "memory_calls", []) + [("export_tm", path)]
         return memory_io.write_tm(path, [("cue", "سطر")])
 
+    # ---- المزامنة مع الصوت ----
+    def sync_available(self):
+        return bool(self.behavior.get("sync", True))
+
+    def sync_reason(self):
+        if self.sync_available():
+            return ""
+        return "Install ffsubsync first: py -3.11 -m pip install ffsubsync"
+
+    def sync_with_video(self, srt, video, on_status=None, cancel=None):
+        if not self.sync_available():
+            raise RuntimeError(self.sync_reason())
+        if self.behavior.get("sync") == "fail":
+            raise RuntimeError("ffsubsync exited with code 3")
+        self.synced = getattr(self, "synced", []) + [(srt, video)]
+        if on_status:
+            on_status("syncing")
+        target = os.path.join(self.tmp, "synced.srt")
+        with open(srt, encoding="utf-8") as source, open(target, "w", encoding="utf-8") as out:
+            out.write(source.read())
+        return target
+
     # ---- حزمة فصل الموسيقى ----
     def musicpack_state(self):
         if self.behavior.get("pack_start") == "done":
@@ -357,6 +379,19 @@ class FakeEngine(object):
 
     def burn(self, video, srt, job, on_status, style, top=False):
         self.burned.append((video, srt, style, top))
+        mode = self.behavior.get("burn", "ok")
+        if mode == "fail":
+            raise RuntimeError("burn boom")
+        if mode == "cancel":
+            on_status("Burning...")
+            if not job["cancel"].wait(10):
+                raise RuntimeError("never cancelled")
+            raise self.Cancelled()
+        if mode == "slow":
+            on_status("Burning...")
+            if not job["cancel"].wait(0.6):
+                raise RuntimeError("burn was not cancelled")
+            raise self.Cancelled()
         return os.path.join(self.tmp, "burned.mp4")
 
     def preview_burn(self, video, srt, job, on_status, style, top=False, seconds=30):
@@ -660,6 +695,147 @@ class WorkspaceTest(unittest.TestCase):
             if out:
                 os.makedirs(out, exist_ok=True)
                 pix.save(os.path.join(out, "shell_%dx%d.png" % (width, height)))
+
+    # ---------- المزامنة ----------
+    def test_the_sync_button_is_disabled_with_the_reason_when_the_tool_is_missing(self):
+        engine, window = self.make(behavior={"sync": False})
+        widget = window.workspace.lines.tool_buttons["sync"][0]
+        self.assertFalse(widget.isEnabled())
+        self.assertIn("ffsubsync", widget.toolTip())
+
+    def test_the_sync_button_is_enabled_when_the_tool_is_there(self):
+        engine, window = self.make(behavior={"sync": True})
+        widget = window.workspace.lines.tool_buttons["sync"][0]
+        self.assertTrue(widget.isEnabled())
+        self.assertNotIn("ffsubsync", widget.toolTip())
+
+    def test_sync_runs_and_opens_the_synced_file(self):
+        engine, window = self.make(behavior={"sync": True})
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        self.assertTrue(window.sync_with_video())
+        self.assertTrue(wait_until(self.app, lambda: getattr(engine, "synced", None), timeout=15))
+        self.assertTrue(wait_until(self.app, lambda: window.lineset.path.endswith("synced.srt"),
+                                   timeout=15))
+        self.assertEqual(window.lineset.path, os.path.join(engine.tmp, "synced.srt"))
+        # الحرق والتصدير بياخدوا مسار الـ entry، فلازم يتحوّل هو كمان
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].srt ==
+                                   os.path.join(engine.tmp, "synced.srt"), timeout=15))
+
+    def test_sync_saves_the_open_edits_before_it_runs(self):
+        engine, window = self.make(behavior={"sync": True})
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.lineset.set_text(0, "edited before the sync")
+        seen = []
+        original = engine.sync_with_video
+
+        def spy(srt, video, on_status=None, cancel=None):
+            with open(srt, encoding="utf-8") as handle:
+                seen.append(handle.read())
+            return original(srt, video, on_status=on_status, cancel=cancel)
+
+        engine.sync_with_video = spy
+        self.assertTrue(window.sync_with_video())
+        self.assertTrue(wait_until(self.app, lambda: seen, timeout=15))
+        self.assertIn("edited before the sync", seen[0])
+
+    def test_the_sync_control_is_disabled_while_a_job_runs(self):
+        engine, window = self.make(behavior={"sync": True})
+        widget = window.workspace.lines.tool_buttons["sync"][0]
+        self.assertTrue(widget.isEnabled())
+        window.busy = True
+        window.set_sync_state()
+        self.assertFalse(widget.isEnabled())
+        self.assertTrue(widget.toolTip())
+        window.busy = False
+        window.set_sync_state()
+        self.assertTrue(widget.isEnabled())
+
+    def test_the_locks_follow_the_subtitles_to_the_synced_file(self):
+        engine, window = self.make(behavior={"sync": True})
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.lineset.toggle_protection([0])
+        self.assertTrue(window.lineset.is_protected(0))
+        self.assertTrue(window.sync_with_video())
+        target = os.path.join(engine.tmp, "synced.srt")
+        self.assertTrue(wait_until(self.app, lambda: window.lineset.path == target, timeout=15))
+        self.assertTrue(wait_until(self.app, lambda: window.lineset.is_protected(0), timeout=15))
+        self.assertTrue(os.path.exists(target + ".edits.json"))
+
+    def test_a_failed_sync_is_reported_and_leaves_the_file_alone(self):
+        engine, window = self.make(behavior={"sync": "fail"}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        self.assertTrue(window.sync_with_video())
+        self.assertTrue(wait_until(self.app, lambda: "Sync failed" in
+                                   window.workspace.lines.strip_text.text(), timeout=15))
+        self.assertEqual(window.lineset.path, path)
+
+    def test_a_failed_burn_reports_and_clears_the_running_state(self):
+        engine, window = self.make(behavior={"burn": "fail"}, lang="en")
+        window.ask_quit = lambda: True
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        window.burn_mp4(entry)
+        self.assertTrue(window.busy)
+        self.assertTrue(wait_until(self.app, lambda: entry.pipeline.get("burn") is not None and
+                                   entry.pipeline.get("burn").state == "failed", timeout=15))
+        self.assertIn("burn boom", entry.pipeline.get("burn").result)
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=15))
+
+    def test_a_burn_can_be_cancelled_while_it_runs(self):
+        engine, window = self.make(behavior={"burn": "slow"}, lang="en")
+        window.ask_quit = lambda: True
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        window.burn_mp4(entry)
+        self.assertTrue(window.busy)
+        window.cancel()
+        self.assertTrue(wait_until(self.app, lambda: entry.pipeline.get("burn") is not None and
+                                   entry.pipeline.get("burn").state == "failed", timeout=15))
+        self.assertIn("cancel", entry.pipeline.get("burn").result.lower())
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=15))
+
+    def test_a_second_job_cannot_start_while_a_burn_runs(self):
+        engine, window = self.make(behavior={"burn": "slow"}, lang="en")
+        window.ask_quit = lambda: True
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        window.burn_mp4(entry)
+        self.assertTrue(window.busy)
+        # الحرق نفسه بيبدأ في خيط، فبنستنى النداء الأول يوصل للمحرك
+        self.assertTrue(wait_until(self.app, lambda: len(engine.burned) == 1, timeout=10))
+        window.burn_mp4(entry)
+        self.assertEqual(len(engine.burned), 1)
+        self.assertFalse(window.start_batch())
+        window.cancel()
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=15))
 
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):

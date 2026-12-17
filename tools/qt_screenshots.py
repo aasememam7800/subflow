@@ -124,6 +124,12 @@ class DemoEngine(object):
     def burn_fonts(self):
         return ["Cairo", "Segoe UI", "Noto Naskh Arabic"]
 
+    def sync_available(self):
+        return True
+
+    def sync_reason(self):
+        return ""
+
     def burn_style(self, *_args, **_kwargs):
         return "FontName=Arial,FontSize=18"
 

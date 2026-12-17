@@ -72,6 +72,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # كل خيوط المهام بتتحفظ هنا: مرجع محلي بيتلم من الذاكرة وQThread بيتدمر
         # وهو شغال (Qt بيعمل abort). بنشيله بس لما finished توصل.
         self._runners = []
+        self._burn_runner = None
+        self._syncing = False
         self._runner = self._spawn_runner()
         self._runner.status.connect(self._on_task_status)
         self._runner.result.connect(self._on_task_result)
@@ -93,6 +95,8 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.pathRequested.connect(self.choose_output)
         ws.openFileRequested.connect(self.open_output)
 
+        self.workspace.lines.syncRequested.connect(self.sync_with_video)
+        self.set_sync_state()
         self.lineset.saved.connect(lambda _p: self.workspace.refresh_counts())
         self.lineset.saveFailed.connect(self._on_save_failed)
         try:
@@ -408,6 +412,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_task_finished(self):
         if self._running_entry() is None and self.busy and self.batch.mode == MODE_TRANSLATE:
             self.busy = False
+            self.set_sync_state()
             self.batch.changed.emit()
 
     def _running_entry(self):
@@ -423,6 +428,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.worker.cancel()
         if self._runner.is_running():
             self._runner.cancel()
+        if self._burn_runner is not None and self._burn_runner.is_running():
+            self._burn_runner.cancel()
         for entry in self.batch.files:
             if entry.state == RUNNING:
                 entry.state = WAITING
@@ -703,6 +710,82 @@ class MainWindow(QtWidgets.QMainWindow):
         runner = self._spawn_runner()
         runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
 
+    def set_sync_state(self):
+        """زرار المزامنة بيتقفل من غير ffsubsync، وكمان طول ما فيه شغل شغال."""
+        try:
+            available = bool(self.engine.sync_available())
+            reason = "" if available else str(self.engine.sync_reason())
+        except Exception:
+            available, reason = False, ""
+        # أثناء أي مهمة أو إلغاء: مفيش مزامنة، عشان ما نغيّرش الملف تحت شغل شغال
+        if available and (self.busy or self._syncing):
+            available, reason = False, tr("editor_sync_busy")
+        self.workspace.lines.set_sync_available(available, reason)
+
+    def sync_with_video(self):
+        """زامن الترجمة المعروضة مع صوت الفيديو، وافتح الناتج في المحرر."""
+        entry = self.batch.current()
+        if entry is None or not self.lineset.path:
+            return False
+        reason = ""
+        try:
+            reason = "" if self.engine.sync_available() else str(self.engine.sync_reason())
+        except Exception:
+            reason = ""
+        if reason:
+            self.workspace.lines.status_message(reason)
+            return False
+        if self.busy or self._syncing:
+            self.workspace.lines.status_message(tr("editor_sync_busy"))
+            return False
+        video, srt = entry.path, self.lineset.path
+        # التعديلات اللي لسه في المهلة تتحفظ الأول: ffsubsync بيقرا الملف من
+        # القرص، فلو سبناها كان هيزامن نسخة قديمة
+        try:
+            self.lineset.flush()
+        except Exception:
+            self.engine.log_exception("saving the edits before the sync failed")
+        protected = sorted(self.lineset.protected_indexes)
+        self.workspace.lines.status_message(tr("editor_syncing"))
+        self._syncing = True
+        self.set_sync_state()
+
+        def work(ctx):
+            return self.engine.sync_with_video(srt, video, on_status=ctx.status,
+                                               cancel=ctx.cancel)
+
+        runner = self._spawn_runner()
+        runner.result.connect(lambda target: self._synced(target, protected))
+        runner.failed.connect(lambda message: self.workspace.lines.status_message(
+            tr("editor_sync_failed") % self.engine.friendly_error(message)))
+        runner.finished.connect(self._sync_finished)
+        runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+        return True
+
+    def _sync_finished(self):
+        self._syncing = False
+        self.set_sync_state()
+
+    def _synced(self, target, protected=()):
+        if not target:
+            return
+        self.lineset.load(target)
+        # الحرق والتصدير بياخدوا مسار الـ entry، فلازم يتحوّل هو كمان للملف
+        # المتزامن، وإلا هما قعدوا على الملف القديم
+        entry = self.batch.current()
+        if entry is not None:
+            entry.srt = str(target)
+        # الأقفال بتاعة الملف القديم: الملف المتزامن مالوش sidecar، فبنشيل
+        # الأقفال معانا ونكتبها للمسار الجديد
+        missing = [index for index in protected if not self.lineset.is_protected(index)]
+        if missing:
+            try:
+                self.lineset.toggle_protection(missing)
+            except Exception:
+                self.engine.log_exception("carrying the locks to the synced file failed")
+        self.workspace.refresh_counts()
+        self.workspace.lines.status_message(tr("editor_synced") % os.path.basename(str(target)))
+
     def burn_mp4(self, entry, preview=False):
         if entry is None or not self.lineset.path:
             return
@@ -720,13 +803,57 @@ class MainWindow(QtWidgets.QMainWindow):
                 return self.engine.preview_burn(video, srt, job, ctx.status, burn_style, top)
             return self.engine.burn(video, srt, job, ctx.status, burn_style, top)
 
+        # الشغل الواحد بس: مفيش حرق تاني ولا دفعة جديدة وهو شغال،
+        # وإلا cancel() كانت بترجع فورًا لأن busy ما اتظبطش
+        if self.busy or (self._burn_runner is not None and self._burn_runner.is_running()):
+            return
         if not preview:
             entry.pipeline.add(stage_defs.BURN)
             entry.pipeline.start(stage_defs.BURN)
             self.workspace.refresh_pipeline(entry)
         runner = self._spawn_runner()
+        self._burn_runner = runner
+        self.busy = True
         runner.result.connect(lambda target: self._burned(entry, target, preview))
+        runner.failed.connect(lambda message: self._burn_failed(entry, message, preview))
+        runner.cancelled.connect(lambda: self._burn_cancelled(entry, preview))
+        runner.finished.connect(self._burn_finished)
         runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+
+    def _burn_failed(self, entry, message, preview):
+        """فشل الحرق: المرحلة تتقفل فاشلة والسبب يوصل للمستخدم، مش للسجل بس."""
+        text = str(message or "").strip()
+        if text:
+            try:
+                self.engine.log(text)
+            except Exception:
+                self.engine.log_exception("logging the burn failure failed")
+        if preview:
+            return
+        stage = entry.pipeline.get(stage_defs.BURN)
+        if stage is not None:
+            entry.pipeline.finish(stage_defs.BURN, stage_defs.FAILED,
+                                  text or i18n.t("The subtitles are in the output folder; the burn did not finish. The log has the reason."))
+        entry.state = FAILED
+        self.workspace.refresh_pipeline(entry)
+        self.batch.changed.emit()
+
+    def _burn_cancelled(self, entry, preview):
+        if preview:
+            return
+        stage = entry.pipeline.get(stage_defs.BURN)
+        if stage is not None:
+            entry.pipeline.finish(stage_defs.BURN, stage_defs.FAILED,
+                                  i18n.t("Burning the subtitles was cancelled"))
+        entry.state = WAITING
+        self.workspace.refresh_pipeline(entry)
+        self.batch.changed.emit()
+
+    def _burn_finished(self):
+        self._burn_runner = None
+        self.busy = False
+        self.set_sync_state()
+        self.batch.changed.emit()
 
     def burn_preview(self):
         entry = self.batch.current()
