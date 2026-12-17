@@ -590,6 +590,43 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(window.wait_for_thread(5000))
         self.assertEqual(window.batch.files[0].state, "waiting")
 
+    def test_closing_while_busy_asks_first_and_a_no_keeps_the_window(self):
+        """منقول من اختبار النافذة القديمة: القفل بيسأل الأول، و«لأ» بتسيب الشغل ماشي."""
+        engine, window = self.make(behavior={"a.mp4": "slow"})
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
+                                   timeout=10))
+        window.ask_quit = lambda: False
+        self.assertFalse(window.close())              # رفض: النافذة والشغل زي ما هما
+        self.assertTrue(window.is_busy())
+        window.ask_quit = lambda: True
+        self.assertTrue(window.close())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
+
+    def test_the_window_renders_something_at_both_sizes(self):
+        """الشاشة بترسم فعلًا: لقطة مش فاضية، بالمقاسين اللي التصميم اتسلّم بيهم."""
+        out = os.environ.get("SUBFLOW_SHOT_DIR")
+        engine, window = self.make()
+        window.add_paths([make_video(None, "lecture-1.mp4")])
+        self.app.processEvents()
+        for width, height in ((1440, 900), (1366, 768)):
+            window.resize(width, height)
+            self.app.processEvents()
+            window.repaint()
+            self.app.processEvents()
+            pix = window.grab()
+            self.assertFalse(pix.isNull())
+            image = pix.toImage()
+            self.assertEqual((image.width(), image.height()), (width, height))
+            colors = {image.pixel(x, y)
+                      for x in range(0, image.width(), 40)
+                      for y in range(0, image.height(), 40)}
+            self.assertGreater(len(colors), 3)
+            if out:
+                os.makedirs(out, exist_ok=True)
+                pix.save(os.path.join(out, "shell_%dx%d.png" % (width, height)))
+
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()
