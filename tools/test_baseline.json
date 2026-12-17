@@ -43,6 +43,10 @@
   "methods": 0,
   "plain": 52
  },
+ "tests/test_documents.py": {
+  "methods": 9,
+  "plain": 0
+ },
  "tests/test_editor_document.py": {
   "methods": 23,
   "plain": 0
@@ -203,6 +207,14 @@
   "methods": 15,
   "plain": 0
  },
+ "tests/test_text_route_engine.py": {
+  "methods": 4,
+  "plain": 0
+ },
+ "tests/test_text_translate.py": {
+  "methods": 6,
+  "plain": 0
+ },
  "tests/test_theme.py": {
   "methods": 9,
   "plain": 0
@@ -223,16 +235,8 @@
   "methods": 12,
   "plain": 0
  },
- "tests/test_text_translate.py": {
-  "methods": 6,
-  "plain": 0
- },
- "tests/test_documents.py": {
-  "methods": 9,
-  "plain": 0
- },
- "tests/test_text_route_engine.py": {
-  "methods": 4,
+ "tests/test_window_drop.py": {
+  "methods": 8,
   "plain": 0
  }
 }

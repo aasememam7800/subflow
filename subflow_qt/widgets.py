@@ -203,23 +203,20 @@ class PathPicker(QtWidgets.QFrame):
 
     def dropEvent(self, event):
         self._hover(False)
-        for url in event.mimeData().urls():
-            if not url.isLocalFile():
-                continue
-            path = url.toLocalFile()
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if not paths:
+            event.ignore()
+            return
+        # This picker owns local drops delivered to it, even when none fit.
+        event.acceptProposedAction()
+        for path in paths:
             if os.path.isdir(path):
-                # فولدر مالوش معنى في صندوق ملف واحد: مكانه المتابعة، وبنقولها
                 self.folderDropped.emit(path)
                 self._say(tr("picker_folder"))
-                event.acceptProposedAction()
                 return
             if self.set_path(path):
-                event.acceptProposedAction()
                 return
-            # نوع مش بتاع الصندوق ده: الرفض الصامت كان بيسيب المستخدم يفتكر
-            # إن السحب ما وصلش أصلًا
-            self._say(tr("picker_wrong_type") % "، ".join(self.exts))
-        event.ignore()
+        self._say(tr("picker_wrong_type") % ", ".join(self.exts))
 
     def _say(self, message):
         """رسالة مؤقتة مكان اسم الملف، وبعد شوية يرجع الصندوق لحالته."""

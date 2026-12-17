@@ -13,10 +13,12 @@ from .pages_music import MusicPage
 from .pages_export import ExportPage
 from .pages_tools import BurnPage, TranslatePage
 from .strings import tr
-from .widgets import label
+from .widgets import PathPicker, label
 
 
 class MainWindow(QtWidgets.QMainWindow):
+    folderDropped = QtCore.Signal(str)
+
     NAV = (("nav_transcribe", "transcribe"), ("nav_translate", "translate"), ("nav_burn", "burn"),
            ("nav_export", "export"), ("nav_editor", "editor"), ("nav_music", "music"),
            ("nav_check", "check"), ("nav_log", "log"), ("nav_settings", "settings"))
@@ -107,6 +109,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.transcribe.router = self.route_paths
         # النافذة كلها هدف سحب: مش صندوق واحد بيتصوّب عليه
         self.setAcceptDrops(True)
+        self._drop_frame = QtWidgets.QFrame(self)
+        self._drop_frame.setObjectName("WindowDropFrame")
+        self._drop_frame.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self._drop_frame.hide()
+        for picker in self.findChildren(PathPicker):
+            picker.folderDropped.connect(self.folderDropped)
         for page in self.workers:
             page.busyChanged.connect(self._on_busy)
         self.transcribe.translateRequested.connect(self._to_translate)
@@ -151,14 +159,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------- السحب على النافذة كلها ----------
     def dragEnterEvent(self, event):
-        """أي سحب فيه ملفات على أي حتة في النافذة: بنقبله ونبان مستعدين.
-
-        الهدف مش صندوق ترمي فيه: المستخدم بيسحب على البرنامج، والبرنامج بيودّي
-        الملف مكانه. الصندوق والصواريخ اللي جوه الصفحات بتاخد السحب الأول زي
-        ما هي - Qt بيوصّل للسطر الأعمق الأول، والحدث بيطلع لفوق بس لما الابن
-        ما يقبلوش، فما فيش ملف بيتعالج مرتين.
-        """
-        if event.mimeData().hasUrls():
+        if any(url.isLocalFile() for url in event.mimeData().urls()):
             event.acceptProposedAction()
             self._set_drop_hover(True)
         else:
@@ -174,16 +175,29 @@ class MainWindow(QtWidgets.QMainWindow):
             event.ignore()
             return
         event.acceptProposedAction()
-        # نفس مسار الصندوق بالظبط: الفيديو والصوت للطابور، والباقي بيتوزّع
-        # بنوعه (ترجمة للمحرر، قاموس للإعدادات، نص للترجمة النصية، فولدر للمتابعة)
-        self.transcribe.add_paths(paths)
-        self.stack.setCurrentWidget(self.transcribe)
-        self.nav[0][0].setChecked(True)
+        folders = [path for path in paths if os.path.isdir(path)]
+        files = [path for path in paths if path not in folders]
+        messages = []
+        if folders:
+            # The separate watch panel owns enabling or repointing a watch.
+            self.folderDropped.emit(folders[0])
+            messages.append(tr("drop_folder_unconnected") % os.path.basename(folders[0]))
+        if files:
+            if any(path.lower().endswith(tuple(self.engine.INPUT_EXTS)) for path in files):
+                self.show_page(self.transcribe)
+            # Let routing choose the destination instead of overriding it afterward.
+            self.transcribe.add_paths(files)
+            messages.append(self.transcribe.status.text())
+        if folders or self.stack.currentWidget() is not self.transcribe:
+            bar = self.statusBar()
+            bar.setSizeGripEnabled(False)
+            bar.showMessage("  \u00b7  ".join(messages), 8000)
 
     def _set_drop_hover(self, on):
-        self.setProperty("dropHover", "true" if on else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
+        if on:
+            self._drop_frame.setGeometry(self.rect())
+            self._drop_frame.raise_()
+        self._drop_frame.setVisible(on)
 
     def route_paths(self, paths):
         """كل ملف مش فيديو اتسحب على صفحة التفريغ: نوعه، ومكانه، ورد للمستخدم.

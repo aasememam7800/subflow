@@ -1,145 +1,160 @@
 # -*- coding: utf-8 -*-
-"""السحب على النافذة كلها: الملف بيروح لمكانه، والهدف القديم زي ما هو.
-
-المستخدم مش المفروض يصوّب على صندوق: بيسحب على البرنامج، والبرنامج بيودّي
-الملف بنوعه. الصندوق المنقّط وصناديق الاختيار بتفضل شغالة زي ما هي، وما بياخدوش
-الملف مرتين: Qt بيوصّل للسطر الأعمق الأول، والحدث بيطلع لفوق بس لما الابن يرفضه.
-"""
+"""Qt delivery tests for whole-window drops and existing child drop targets."""
 import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, "tests"))
-
-from test_qt import FakeEngine, HAVE_QT, wait_until  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_qt import FakeEngine, HAVE_QT  # noqa: E402
 
 if HAVE_QT:
     from PySide6 import QtCore, QtGui, QtWidgets
+    import i18n
+    from subflow_qt import theme
+    from subflow_qt.pages import TranscribePage
+    from subflow_qt.window import MainWindow
 
+    class TrackedWindow(MainWindow):
+        def __init__(self, *args):
+            self.received_drops = 0
+            super().__init__(*args)
 
-def make_file(folder, name, text="1\n00:00:00,000 --> 00:00:01,000\nHello\n"):
-    path = os.path.join(folder, name)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    return path
-
-
-def drop_event(paths):
-    """حدث سحب حقيقي بمسارات ملفات، زي اللي بيجي من ويندوز."""
-    data = QtCore.QMimeData()
-    data.setUrls([QtCore.QUrl.fromLocalFile(path) for path in paths])
-    event = QtGui.QDropEvent(QtCore.QPointF(10, 10), QtCore.Qt.CopyAction, data,
-                             QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
-    return event
+        def dropEvent(self, event):
+            self.received_drops += 1
+            super().dropEvent(event)
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class WindowDropTests(unittest.TestCase):
     def setUp(self):
-        from subflow_qt import theme
-        import i18n
-        self.i18n = i18n
-        self.i18n.set_language("ar")
         self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        self.theme = theme
-        self.folder = tempfile.mkdtemp()
-        self.windows = []
-
-    def tearDown(self):
-        for window in self.windows:
-            window.close()
-        self.app.processEvents()
-
-    def make(self):
-        from subflow_qt.window import MainWindow
+        i18n.load()
+        i18n.set_language("en")
+        theme.apply(self.app, False)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+        stub = patch.object(TranscribePage, "preflight", return_value=None)
+        stub.start()
+        self.addCleanup(stub.stop)
         engine = FakeEngine()
         settings = engine.load_settings()
-        settings["ui_language"] = "ar"
-        self.theme.apply(self.app, False)
-        window = MainWindow(engine, settings)
-        window.show()
+        settings["ui_language"] = "en"
+        self.window = TrackedWindow(engine, settings)
+        self.window.apply_direction()
+        self.window.show()
         self.app.processEvents()
-        self.windows.append(window)
-        return window, engine
+        self.addCleanup(self._close_window)
 
-    def test_the_window_accepts_a_drag_of_files(self):
-        window, _engine = self.make()
-        self.assertTrue(window.acceptDrops())
-        event = drop_event([make_file(self.folder, "a.srt")])
-        window.dragEnterEvent(QtGui.QDragEnterEvent(
-            QtCore.QPoint(10, 10), QtCore.Qt.CopyAction, event.mimeData(),
-            QtCore.Qt.LeftButton, QtCore.Qt.NoModifier))
-        self.assertTrue(window.property("dropHover") in (True, "true"))
+    def _close_window(self):
+        self.window.close()
+        self.window.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        self.app.processEvents()
 
-    def test_a_video_dropped_on_the_window_reaches_the_queue(self):
-        window, _engine = self.make()
-        video = os.path.join(self.folder, "movie.mp4")
-        with open(video, "wb") as handle:
-            handle.write(b"v")
-        window.dropEvent(drop_event([video]))
-        self.assertIn(video, window.transcribe.queue)
+    def file(self, name, text="sample"):
+        path = self.folder / name
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def subtitle(self):
+        return self.file("movie.srt", "1\n00:00:00,000 --> 00:00:01,000\nHello\n")
+
+    def drop(self, target, paths, after_enter=None):
+        # QDropEvent only borrows the MIME object. Keep both alive through delivery.
+        mime = QtCore.QMimeData()
+        mime.setUrls([QtCore.QUrl.fromLocalFile(str(path)) for path in paths])
+        pos = target.rect().center()
+        args = (QtCore.Qt.CopyAction, mime, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        enter = QtGui.QDragEnterEvent(pos, *args)
+        self.app.sendEvent(target, enter)
+        self.assertTrue(enter.isAccepted())
+        if after_enter:
+            after_enter()
+        drop = QtGui.QDropEvent(QtCore.QPointF(pos), *args)
+        self.app.sendEvent(target, drop)
+        self.assertTrue(drop.isAccepted())
+
+    def test_the_window_accepts_a_drag_and_clears_the_highlight_after_drop(self):
+        window = self.window
+        self.drop(window, [self.file("movie.mp4")],
+                  lambda: self.assertTrue(window._drop_frame.isVisible()))
+        self.assertFalse(window._drop_frame.isVisible())
+        self.assertEqual(window.received_drops, 1)
+
+    def test_a_video_on_a_non_drop_child_goes_to_transcribe(self):
+        window = self.window
+        window.show_page(window.editor)
+        video = self.file("movie.mp4")
+        self.drop(window.side, [video])
+        self.assertEqual(window.transcribe.queue, [video])
         self.assertIs(window.stack.currentWidget(), window.transcribe)
+        self.assertEqual(window.received_drops, 1)
 
-    def test_a_subtitle_dropped_on_the_window_lands_in_the_editor_and_says_so(self):
-        window, _engine = self.make()
-        subtitle = make_file(self.folder, "movie.srt")
-        window.dropEvent(drop_event([subtitle]))
-        self.assertEqual(window.editor.picker.path(), os.path.abspath(subtitle))
+    def test_a_subtitle_lands_in_the_editor_and_is_announced_there(self):
+        window = self.window
+        subtitle = self.subtitle()
+        self.drop(window.side, [subtitle])
+        self.assertEqual(window.editor.picker.path(), subtitle)
         self.assertIs(window.stack.currentWidget(), window.editor)
-        # والمستخدم بيتقال له إنها راحت المحرر، مش يدوّر عليها
-        self.assertIn(os.path.basename(subtitle), window.transcribe.status.text())
+        self.assertIn("Opened the subtitle in the editor: movie.srt", window.statusBar().currentMessage())
 
     def test_a_mixed_drop_routes_each_file_by_what_it_is(self):
-        window, _engine = self.make()
-        video = os.path.join(self.folder, "movie.mp4")
-        with open(video, "wb") as handle:
-            handle.write(b"v")
-        subtitle = make_file(self.folder, "movie.srt")
-        pairs = make_file(self.folder, "terms.csv", "SubFlow,سب فلو\ncue,سطر\n")
-        window.dropEvent(drop_event([video, subtitle, pairs]))
-        self.assertIn(video, window.transcribe.queue)
-        self.assertEqual(window.editor.picker.path(), os.path.abspath(subtitle))
+        window = self.window
+        video, subtitle = self.file("movie.mp4"), self.subtitle()
+        self.drop(window.side, [video, subtitle])
+        self.assertEqual(window.transcribe.queue, [video])
+        self.assertEqual(window.editor.picker.path(), subtitle)
+        self.assertIs(window.stack.currentWidget(), window.editor)
 
-    def test_an_unsupported_file_is_answered_not_swallowed(self):
-        window, _engine = self.make()
-        unknown = make_file(self.folder, "notes.xyz", "whatever")
-        window.dropEvent(drop_event([unknown]))
+    def test_an_unsupported_file_names_the_file_in_the_notice(self):
+        window = self.window
+        self.drop(window.side, [self.file("notes.xyz")])
         self.assertEqual(window.transcribe.queue, [])
-        self.assertTrue(window.transcribe.status.text().strip(),
-                        "the drop was answered with nothing")
+        self.assertIn("notes.xyz", window.transcribe.status.text())
 
-    def test_a_drop_on_the_panel_is_not_handled_twice(self):
-        """الصندوق بياخد السحب الأول؛ النافذة ما تاخدش نفس الملف تاني."""
-        window, _engine = self.make()
-        video = os.path.join(self.folder, "movie.mp4")
-        with open(video, "wb") as handle:
-            handle.write(b"v")
-        window.transcribe.drop.dropEvent(drop_event([video]))
-        self.assertEqual(window.transcribe.queue.count(video), 1)
-
-    def test_a_picker_says_why_it_refused_a_file(self):
-        window, _engine = self.make()
-        picker = window.transcribe.srt_picker
-        wrong = os.path.join(self.folder, "movie.mp4")
-        with open(wrong, "wb") as handle:
-            handle.write(b"v")
-        picker.dropEvent(drop_event([wrong]))
-        self.assertEqual(picker.path(), "")
-        self.assertIn(".srt", picker.text.text(), "the refusal said nothing")
-
-    def test_a_folder_on_a_picker_is_sent_to_the_watch_and_says_so(self):
-        window, _engine = self.make()
-        picker = window.transcribe.srt_picker
+    def test_the_dashed_panel_owns_its_drop_without_bubbling_to_the_window(self):
+        window = self.window
+        video = self.file("movie.mp4")
         seen = []
-        picker.folderDropped.connect(seen.append)
-        picker.dropEvent(drop_event([self.folder]))
-        self.assertEqual(seen, [self.folder])
-        self.assertEqual(picker.path(), "")
-        self.assertTrue(picker.text.text().strip())
+        window.transcribe.drop.pathsDropped.connect(seen.append)
+        self.drop(window.transcribe.drop, [video])
+        self.assertEqual(seen, [[video]])
+        self.assertEqual(window.received_drops, 0)
+
+    def test_the_picker_consumes_supported_and_wrong_types_without_bubbling(self):
+        window = self.window
+        window.show_page(window.editor)
+        picker = window.editor.picker
+        subtitle = self.subtitle()
+        accepted = []
+        picker.pathChanged.connect(accepted.append)
+        self.drop(picker, [subtitle])
+        self.drop(picker, [self.file("movie.mp4")])
+        self.assertEqual(picker.path(), subtitle)
+        self.assertEqual(accepted, [subtitle])
+        self.assertIn(".srt", picker.text.toolTip())
+        self.assertEqual(window.received_drops, 0)
+
+    def test_picker_and_window_emit_a_folder_without_queuing_existing_media(self):
+        window = self.window
+        window.show_page(window.editor)
+        self.file("existing.mp4")
+        seen = []
+        window.folderDropped.connect(seen.append)
+        self.drop(window.editor.picker, [self.folder])
+        self.assertEqual(window.received_drops, 0)
+        self.assertEqual(window.editor.picker.path(), "")
+        self.assertIn("folder", window.editor.picker.text.toolTip())
+        self.drop(window.side, [self.folder])
+        self.assertEqual(window.received_drops, 1)
+        self.assertEqual(seen, [str(self.folder), str(self.folder)])
+        self.assertEqual(window.transcribe.queue, [])
+        self.assertIn("was not queued", window.statusBar().currentMessage())
 
 
 if __name__ == "__main__":
