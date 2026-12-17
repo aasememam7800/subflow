@@ -263,6 +263,36 @@ class FakeEngine:
                 "state": filestate.state_for(notes)}
 
 
+    def import_glossary(self, path, settings):
+        import memory_io
+        pairs = memory_io.read_glossary(path)
+        text, added = memory_io.merge_glossary_text(
+            settings.get("glossary_text") or "", pairs)
+        settings["glossary_text"] = text
+        self.memory_calls = getattr(self, "memory_calls", []) + [("import_glossary", path)]
+        return {"read": len(pairs), "added": added, "total": added}
+
+    def export_glossary(self, path, settings):
+        import memory_io
+        pairs = []
+        for line in str(settings.get("glossary_text") or "").splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                source, _, target = line.partition("=")
+                pairs.append((source.strip(), target.strip()))
+        self.memory_calls = getattr(self, "memory_calls", []) + [("export_glossary", path)]
+        return memory_io.write_glossary(path, pairs)
+
+    def import_tm(self, path):
+        import memory_io
+        pairs = memory_io.read_tm(path)
+        self.memory_calls = getattr(self, "memory_calls", []) + [("import_tm", path)]
+        return {"read": len(pairs), "added": len(pairs), "total": len(pairs)}
+
+    def export_tm(self, path, source_lang="", target_lang=""):
+        import memory_io
+        self.memory_calls = getattr(self, "memory_calls", []) + [("export_tm", path)]
+        return memory_io.write_tm(path, [("cue", "سطر")])
+
     def completeness_for(self, srt):
         """حكم اكتمال التفريغ زي اللي المحرك بيكتبه في تقرير الثقة."""
         verdict = self.behavior.get("tail")

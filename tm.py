@@ -93,7 +93,11 @@ class Memory(object):
             self.conn.execute(
                 "INSERT INTO tm (key, source, target, engine, formality, content) VALUES (?,?,?,?,?,?) "
                 "ON CONFLICT(key) DO UPDATE SET target=excluded.target, updated=CURRENT_TIMESTAMP",
-                (key_for(source, engine, formality, content), normalize(source), str(target),
+                # المفتاح من النص المطبّع، لكن العمود بيحفظ النص زي ما المستخدم
+                # كتبه: التصدير لملف TMX بيمشي على العمود ده، والتطبيع بيضيّع
+                # حالة الحروف والتشكيل.
+                (key_for(source, engine, formality, content),
+                 " ".join(str(source).split()), str(target),
                  str(engine or "").lower(), str(formality or ""), str(content or "")))
             self.conn.commit()
         return True
