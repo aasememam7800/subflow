@@ -991,7 +991,23 @@ def derive(main, root, tests_dir):
             if name in called:
                 add("engine:%s" % name, "engine", evidence,
                     {"engine:%s" % main.engine_module}, set(), "engine")
-    return sorted(capabilities.values(), key=lambda c: (SURFACES.index(c["surface"]), c["id"])), files
+    # حارس ضد البطاقة الفاضية: مقارنة 0 بـ0 لازم تفشل، مستقلة عن الـallowlist.
+    # من غير الحارس ده، تغيير في التحليل بيسيب السطح فاضي والفحص بيقول أخضر
+    # وهو مش بيقيس حاجة.
+    if not capabilities:
+        raise ToolError("the derivation found no capabilities at all in %s: refusing to "
+                        "pass a comparison of nothing against nothing" % root)
+    found = list(capabilities.values())
+    controls = [c for c in found if c["surface"] == "ui-control"]
+    if not controls:
+        raise ToolError("the derivation found no operable controls in %s (test files: %d, "
+                        "controls the app builds: %d): that is a broken parse, not a clean "
+                        "result, so this run refuses to report"
+                        % (root, len(files), len(main.controls())))
+    if not [c for c in found if c["surface"] == "engine"]:
+        raise ToolError("the derivation found no engine entry points in %s: that is a broken "
+                        "parse, not a clean result, so this run refuses to report" % root)
+    return sorted(found, key=lambda c: (SURFACES.index(c["surface"]), c["id"])), files
 
 
 def evaluate(capability, target):
