@@ -333,6 +333,14 @@ class EditorPage(QtWidgets.QWidget):
         self.picker.show_path(target)
         return True
 
+    def _records_edits(self):
+        """الملف ده جاي من ترجمة؟ بنسجّل التعديلات للملفات اللي ليها أصل معروف بس.
+
+        تعديل سطر في ملف أصل (اللي بيتفرّغ منه) مش تعديل على ترجمة، فما
+        بيسيبش ملف `.edits.json` جانب الملف من غير سبب.
+        """
+        return bool(self.document.source_file)
+
     def _write(self, path):
         if not self.rows:
             # «اختار الكل ثم امسح ثم احفظ» كان بيكتب ملف صفر فوق ترجمته
@@ -346,8 +354,10 @@ class EditorPage(QtWidgets.QWidget):
         self.dirty = False
         self.document.target_file = str(target or path)
         self.document.sync(self.rows)
-        # الأصل لازم يتسجّل مع الملف، وإلا إعادة الترجمة مش هتعرف مين عدّل إيه
-        editor_document.save_sidecar(self.document, self.document.target_file)
+        # الأصل لازم يتسجّل مع الملف، وإلا إعادة الترجمة مش هتعرف مين عدّل إيه.
+        # وملف مش ترجمة (أصل المستخدم نفسه) ما بيسيبش ملف جانبي جنبه.
+        if self._records_edits():
+            editor_document.save_sidecar(self.document, self.document.target_file)
         if target and target != path:
             # ملف ass: اتحفظ SRT جانبه، والأصلي زي ما هو
             self.path = target
@@ -572,7 +582,7 @@ class EditorPage(QtWidgets.QWidget):
             return
         for row in freed:
             self._set_state_cell(row)
-        if self.path:
+        if self.path and self._records_edits():
             editor_document.save_sidecar(self.document, self.path)
         self.status.setText(tr("editor_unprotected") % len(freed))
         self._sync()

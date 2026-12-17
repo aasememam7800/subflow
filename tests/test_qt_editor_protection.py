@@ -228,6 +228,15 @@ class ProtectEditsTest(unittest.TestCase):
         document = ed.load_sidecar(first)
         self.assertEqual(document.protected(), [2])
 
+    def test_editing_a_plain_source_file_leaves_no_record_beside_it(self):
+        """ملف أصل مش ترجمة: تعديله بإيد المستخدم ما بيسيبش ملف .edits.json جنبه."""
+        page = self.window.editor
+        page.picker.set_path(self.source)
+        self.app.processEvents()
+        self.edit_line(page, 0, "Hello there, edited")
+        self.assertTrue(page.save())
+        self.assertFalse(os.path.exists(ed.sidecar_path(self.source)))
+
     def test_undo_brings_the_protection_back_with_the_text(self):
         first = self.translate().last_output
         editor = self.open_editor(first)
