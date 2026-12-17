@@ -26,6 +26,7 @@ import translate as _translate
 import editor_document as _edoc
 
 APP_VERSION = _vc.APP_VERSION
+ENGINE_VERSION = _vc.ENGINE_VERSION
 Cancelled = _vc.Cancelled
 QUALITIES = list(_vc.QUALITIES)
 DEVICES = list(_vc.DEVICES)

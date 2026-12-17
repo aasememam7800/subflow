@@ -9,7 +9,7 @@ import os
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import i18n
-from . import UI_NAME, theme, worker
+from . import UI_NAME, UI_VERSION, theme, worker
 from .lines import LinesPanel
 from .logview import LogDialog
 from .preflight import PreflightDialog
@@ -61,7 +61,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._back_index = 0
         self._bind_player_keys()
         self.setCentralWidget(self.workspace)
-        self.setWindowTitle(UI_NAME)
+        self.setWindowTitle("%s v%s" % (UI_NAME, UI_VERSION))
         self.setMinimumSize(SETTINGS_MIN_W, SETTINGS_MIN_H)
         width, height = self._start_size()
         self.resize(width, height)
@@ -158,7 +158,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------- نصوص ومظهر ----------
     def retranslate(self):
-        self.setWindowTitle(UI_NAME)
+        self.setWindowTitle("%s v%s" % (UI_NAME, UI_VERSION))
         self.workspace.retranslate()
 
     def apply_direction(self):

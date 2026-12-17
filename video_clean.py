@@ -158,7 +158,10 @@ def tool_path(name):
         if os.path.exists(candidate):
             return candidate
     return shutil.which(name)
-APP_VERSION = "3.4.36"
+APP_VERSION = "4.0.0"
+# رقم المحرك (فوق-الصوت/الترجمة) بيتابع لوحده: 3.4.36 لسه هو، ومش جزء من
+# ترقية نسخة البرنامج. أي مكان بيعرض «المحرك» لازم يقرا من هنا.
+ENGINE_VERSION = "3.4.36"
 VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".m4v", ".avi", ".webm")
 # ملفات صوت لوحدها: التفريغ والترجمة بيشتغلوا عليها، والحرق بيتخطى
 AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma")

@@ -15,7 +15,7 @@ import sys
 
 DEST = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(DEST, "setup-log.txt")
-APP_VERSION = "3.4.36"
+APP_VERSION = "4.0.0"
 
 PACKAGES = [
     ("faster_whisper", "faster-whisper"),

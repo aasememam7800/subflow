@@ -17,7 +17,7 @@ def main():
 
     engine.start_log()
     from subflow_qt import UI_NAME, UI_VERSION
-    engine.log("%s %s starting on engine %s" % (UI_NAME, UI_VERSION, engine.APP_VERSION))
+    engine.log("%s %s starting on engine %s" % (UI_NAME, UI_VERSION, engine.ENGINE_VERSION))
     sys.excepthook = lambda *args: engine.log("Uncaught:\n" + "".join(traceback.format_exception(*args)))
 
     settings = engine.load_settings()

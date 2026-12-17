@@ -1,5 +1,5 @@
 ; Inno Setup script for the SubFlow 4 (Qt UI) one-folder build in dist\SubFlow4.
-; Build: ISCC.exe /DMyAppVersion=3.4.36 installer_qt.iss
+; Build: ISCC.exe /DMyAppVersion=4.0.0 installer_qt.iss
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0"
 #endif
