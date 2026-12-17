@@ -5,6 +5,7 @@
 الموجة، فالواجهة بتتقري كأنها كائن واحد مش تلات حاجات منفصلة.
 """
 import math
+import os
 import random
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -12,6 +13,12 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from . import bidi, theme
 from .strings import tr
 from .widgets import label
+
+
+# الباكند صريح قبل تحميل مكتبة الوسائط: Qt 6.12 بيختار FFmpeg افتراضيًا على
+# ويندوز، وباكند Media Foundation متوقف من 6.10 ومتوقع يتشال خالص. تثبيته على
+# ffmpeg بيمنع السلوك إنه يختلف حسب بناء Qt اللي عند المستخدم.
+os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
 
 try:                                     # الفيديو اختياري: لو مفيش باكند بنرسم إطار
     from PySide6 import QtMultimedia
@@ -227,6 +234,7 @@ class PlayerCard(QtWidgets.QWidget):
         super().__init__(parent)
         self.duration = 0.0
         self.position = 0.0
+        self.burned_path = ""
         self.follow = True
         self.playing = False
         layout = QtWidgets.QVBoxLayout(self)
@@ -254,6 +262,8 @@ class PlayerCard(QtWidgets.QWidget):
         self.play_btn.setCursor(QtCore.Qt.PointingHandCursor)
         self.play_btn.clicked.connect(self._toggle_play)
         self.time = label("", "PlayerTime")
+        self.error = label("", "Warn")
+        self.error.hide()
         self.follow_btn = QtWidgets.QPushButton()
         self.follow_btn.setObjectName("Toggle")
         self.follow_btn.setCheckable(True)
@@ -265,6 +275,7 @@ class PlayerCard(QtWidgets.QWidget):
         controls.addStretch(1)
         controls.addWidget(self.time)
         controls.addWidget(self.play_btn)
+        layout.addWidget(self.error)
         layout.addLayout(controls)
 
         self._timer = QtCore.QTimer(self)
@@ -296,9 +307,21 @@ class PlayerCard(QtWidgets.QWidget):
         ok = self.surface.attach_video(path)
         if ok:
             self._timer.start()
+            self.error.setText("")
+            self.error.hide()
         else:
             self._timer.stop()
+            # إطار ساكت معناه المستخدم مش عارف إذا كان الملف اتفتح ولا لأ
+            self.error.setText(tr("player_cannot_open") % os.path.basename(str(path or "")))
+            self.error.show()
         return ok
+
+    def load_burned(self, path):
+        """الملف المحروق: اللي المستخدم هيشحنه، مش الأصل."""
+        if not path or not os.path.isfile(str(path)):
+            return False
+        self.burned_path = str(path)
+        return self.load_video(self.burned_path)
 
     def _toggle_play(self):
         if self.playing:
