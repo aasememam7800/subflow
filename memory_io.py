@@ -10,7 +10,8 @@
 - مفيش أي شبكة ولا محرّك هنا: قراءة وكتابة ملفات نصية بس.
 - القراءة متسامحة: UTF-8 (بـBOM أو من غيره)، وUTF-16 (تصدير Excel)،
   وترميز ويندوز القديم عربي (cp1256) أو لاتيني (cp1252) - والاتنين بيتفرّقوا
-  بالعدد مش بترتيب المحاولة، لأن نفس البايت بيطلع حرف مختلف في كل واحد.
+  بدليل من جيران البايتات مش بترتيب المحاولة، لأن نفس البايت بيطلع حرف مختلف
+  في كل واحد. ولو الملف ما فيهوش دليل، الاستيراد بيترفض بدل ما يخمّن.
   سطر العناوين بيتخطى لو موجود.
 - الكتابة UTF-8 بـBOM للملفات المفتوحة (CSV/TSV) عشان Excel على ويندوز
   يعرض العربي صح، وUTF-8 عادي لـTMX زي ما الستاندرد بيطلب.
@@ -75,10 +76,11 @@ def _looks_binary(raw):
 
 
 def _read_text(path):
-    """بيقرا الملف بترميز معقول: UTF-8، وبعده عربي ويندوز القديم، وبعده UTF-16.
+    """بيقرا الملف بترميز معقول: UTF-16 بـBOM، وبعده UTF-8، وبعده ترميز ويندوز.
 
-    القراءة بحجم محدود، والترميز بيتحدد من أول 256 كيلو وبعد كده الملف بيتفك
-    مرة واحدة - مش ثلاث مرات، اللي كان بيضاعف الذاكرة 15 مرة.
+    القراءة بحجم محدود (MAX_FILE_BYTES) وبمرة واحدة، والترميز بيتحدد من الملف
+    كله مش من عيّنة: العيّنة كانت بتقول ASCII والباقي يتفك غلط في صمت. الفك
+    النهائي مرة واحدة - مش ثلاث مرات، اللي كان بيضاعف الذاكرة 15 مرة.
     """
     try:
         # الحجم الأول، بعدين قراءة مرة واحدة بالحجم المضبوط: read(الحد) كان
@@ -150,36 +152,81 @@ def _read_text(path):
     return raw.decode(encoding)
 
 
-ARABIC_RANGE = (0x0600, 0x06FF)
-# علامات بتطلع عربي في cp1256 وهي في الأصل لاتيني في cp1252
-LATIN_TELLS = set("\u00c0\u00c1\u00c2\u00c3\u00c4\u00c5\u00c7\u00c8\u00c9\u00ca"
-                  "\u00cb\u00cc\u00cd\u00ce\u00cf\u00d1\u00d2\u00d3\u00d4\u00d5"
-                  "\u00d6\u00d9\u00da\u00db\u00dc\u00dd\u00e0\u00e1\u00e2\u00e3"
-                  "\u00e4\u00e5\u00e7\u00e8\u00e9\u00ea\u00eb\u00ec\u00ed\u00ee"
-                  "\u00ef\u00f1\u00f2\u00f3\u00f4\u00f5\u00f6\u00f9\u00fa\u00fb"
-                  "\u00fc\u00fd\u20ac\u2018\u2019\u201c\u201d\u2013\u2014")
+# البايتات اللي ليها قراءتين حرفيتين مختلفتين: حرف عربي في cp1256 وحرف لاتيني
+# في cp1252. اللي برّا القايمة دي (زي 0xA0 اللي بيطلع مسافة في الفكين) مش
+# بيفرّق حرف، فمش بيدخل في الحكم ومش بيولّد رفض.
+def _ambiguous_bytes():
+    values = []
+    for byte in range(0x80, 0x100):
+        raw = bytes([byte])
+        try:
+            arabic = raw.decode("cp1256")
+            latin = raw.decode("cp1252")
+        except UnicodeError:
+            continue
+        if 0x0600 <= ord(arabic) <= 0x06FF and latin.isalpha() and ord(latin) < 0x0250:
+            values.append(byte)
+    return bytes(values)
 
 
-def _count(text, low, high):
-    return sum(1 for ch in text if low <= ord(ch) <= high)
+AMBIGUOUS_BYTES = _ambiguous_bytes()
+# نسخة من الملف بعلامتين: بايت غامض وحرف ASCII. العدّ على النسخة دي بسرعة C
+# ومن غير قايمة ماتشات بحجم الملف.
+_MARK_ARABIC = 0x01
+_MARK_LATIN = 0x02
+_AA = bytes([_MARK_ARABIC, _MARK_ARABIC])
+_AL = bytes([_MARK_ARABIC, _MARK_LATIN])
+_LA = bytes([_MARK_LATIN, _MARK_ARABIC])
+
+
+def _evidence_table():
+    table = bytearray(range(256))
+    for byte in AMBIGUOUS_BYTES:
+        table[byte] = _MARK_ARABIC
+    for code in range(0x41, 0x5B):
+        table[code] = _MARK_LATIN
+    for code in range(0x61, 0x7B):
+        table[code] = _MARK_LATIN
+    return bytes(table)
+
+
+_EVIDENCE_TABLE = _evidence_table()
+
+
+def _script_evidence(marked):
+    """(دليل عربي, دليل لاتيني) من جيران البايتات الغامضة في النسخة المعلّمة.
+
+    العدّ لوحده ما بيفرّقش: كل حرف عربي في cp1256 بيطلع حرف لاتيني مشكول في
+    cp1252، فالعدّان بيتحركوا مع بعض على نفس البايتات. اللي بيفرّق هو الجيران:
+    الحرف في كلمة عربية جنبه بايت غامض، والحرف المشكول في كلمة لاتينية جنبه
+    حرف ASCII.
+    """
+    arabic = marked.count(_AA)
+    latin = marked.count(_AL) + marked.count(_LA)
+    return arabic, latin
 
 
 def _pick_encoding(raw):
-    """الترميز الصح للملف كله: cp1256 ولا cp1252.
+    """الترميز الصح للملف كله، أو None لما الملف ما يقولش.
 
-    نفس البايت (0xC7) بيطلع «Ç» في cp1252 و«ا» في cp1256، فملف إسباني فيه
-    حرف مشكول كان بيتقرا عربي. الحكم بالعدد على كل البايتات: ملف عربي حقيقي
-    فيه حروف عربية كتير، وملف لاتيني فيه حروف لاتينية مشكولة كتير. القليل
-    الغامض يفضل لاتيني، لأن الملف العربي دايمًا فيه أكتر من حرفين.
+    None مش خطأ: معناها إن الملف بيقبل الفكين وبيقرا معقول في الاتنين، ومفيش
+    دليل يرجّح واحد. المستدعي بيرفض الاستيراد بدل ما يخمّن، لأن نص معقول الشكل
+    بس غلط أصعب في الاكتشاف من رسالة بتقول احفظه UTF-8.
 
-    العيّنة الأولى ما بتصلحش للحكم: أول 256 كيلو ممكن تبقى ASCII سليم والحروف
-    اللي بتفرّق في الآخر، والقرار يطلع غلط في صمت. كل فك للفحص بيتعدّ والنص
-    بيتحرر على طول، فما فيش أكتر من نص واحد في الذاكرة.
+    الحكم من جيران كل بايت غامض (شوف _script_evidence)، مش من عدد الحروف:
+    ملف إسباني زي «España, niño, canción» عدّاد الحروف بيقول عربي، وجيرانه
+    بيقولوا لاتيني. ولو مفيش بايت بيقرا حرف مختلف في الفكين (مسافة أو ترقيم
+    بس) مفيش نص بيتشوّه، فبنمشي على cp1252 من غير رفض.
     """
-    arabic = _count(raw.decode("cp1256", errors="ignore"),
-                    ARABIC_RANGE[0], ARABIC_RANGE[1])
-    latin = _count(raw.decode("cp1252", errors="ignore"), 0x00C0, 0x00FF)
-    return "cp1256" if (arabic >= 3 or latin == 0) else "cp1252"
+    marked = raw.translate(_EVIDENCE_TABLE)
+    if bytes([_MARK_ARABIC]) not in marked:
+        return "cp1252"
+    arabic, latin = _script_evidence(marked)
+    if arabic > latin:
+        return "cp1256"
+    if latin > arabic:
+        return "cp1252"
+    return None
 
 
 # خلية بتبدأ بواحد من الحروف دي Excel وLibreOffice بيعتبروها معادلة وبيشغّلوها

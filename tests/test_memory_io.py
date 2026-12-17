@@ -378,6 +378,40 @@ class RealWorldFileTests(unittest.TestCase):
         source = self.write_bytes("es.csv", "España,niño\n".encode("cp1252"))
         self.assertEqual(memory_io.read_glossary(source), [("España", "niño")])
 
+    def test_three_accents_do_not_turn_spanish_into_arabic(self):
+        # إعادة إنتاج المراجعة: ثلاثة حروف مشكولة كانت بتخلّي العدّاد يقول
+        # عربي، فيتقرا «Espaٌa, niٌo, canciَن» بدل الإسباني الصح.
+        text_in = "canción,España niño\n"
+        source = self.write_bytes("es3.csv", text_in.encode("cp1252"))
+        self.assertEqual(memory_io.read_glossary(source),
+                         [("canción", "España niño")])
+
+    def test_arabic_with_a_latin_word_still_reads_as_arabic(self):
+        # الكلمة اللاتينية جوه ملف عربي مش دليل لاتيني: الجيران هما الدليل
+        source = self.write_bytes(
+            "ar_mixed.csv", "SubFlow,سب فلو\r\ncue,سطر بالإنجليزي SubFlow\r\n"
+            .encode("cp1256"))
+        self.assertEqual(memory_io.read_glossary(source),
+                         [("SubFlow", "سب فلو"),
+                          ("cue", "سطر بالإنجليزي SubFlow")])
+
+    def test_a_file_that_reads_two_ways_is_refused_not_guessed(self):
+        # زوج غامض ورا بعض (دليل عربي 1)، وبايت غامض ملزوق في حرف ASCII
+        # (دليل لاتيني 1): الملف بيقرا معقول في الاتنين، والاستيراد بيرفض بدل
+        # ما يطلّع نص معقول الشكل وغلط.
+        source = self.write_bytes("tie.csv", b"\xc7\xc8,a\xc7\r\n")
+        with self.assertRaises(memory_io.MemoryIOError) as caught:
+            memory_io.read_glossary(source)
+        self.assertIn("UTF-8", str(caught.exception))
+
+    def test_pick_encoding_can_say_it_does_not_know(self):
+        self.assertIsNone(memory_io._pick_encoding(b"\xc7\xc8,a\xc7"))
+
+    def test_a_punctuation_only_high_byte_is_not_a_refusal(self):
+        # 0xA0 مسافة في الفكين، فمفيش حرف بيتشوّه: الملف بيتقرا، وما بيترفضش
+        source = self.write_bytes("nbsp.csv", b"SubFlow,\xa0word\r\n")
+        self.assertEqual(memory_io.read_glossary(source), [("SubFlow", "\xa0word")])
+
     def test_the_csv_field_limit_is_put_back_after_reading(self):
         # csv.field_size_limit إعداد على مستوى العملية كلها: لو سِبناه مرفوع
         # بعد القراءة، كل قارئ تاني في التطبيق بيتغيّر سلوكه من غير ما حد يقصد.
