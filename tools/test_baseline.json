@@ -20,7 +20,7 @@
   "plain": 0
  },
  "tests/test_confidence.py": {
-  "methods": 9,
+  "methods": 11,
   "plain": 0
  },
  "tests/test_core.py": {
