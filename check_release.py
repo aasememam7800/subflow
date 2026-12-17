@@ -377,6 +377,50 @@ def rule_licenses():
 
 
 
+def ci_honesty_problems(root=HERE):
+    """CI must run every discovered test, not unittest discover's subset.
+
+    Pure-ish: reads files under root only. No workflow (packaged tree)
+    means nothing to guard; a workflow that reverts to discover, or a
+    missing runner/baseline, is a release-blocking problem.
+    """
+    workflow_path = os.path.join(root, ".github", "workflows",
+                                 "build-windows.yml")
+    if not os.path.exists(workflow_path):
+        return []
+    problems = []
+    with open(workflow_path, encoding="utf-8") as handle:
+        workflow = handle.read()
+    if "python tools/run_tests.py" not in workflow:
+        problems.append("build-windows.yml does not run tools/run_tests.py")
+    if "unittest discover" in workflow:
+        problems.append("build-windows.yml still uses unittest discover, "
+                        "which silently skips plain test_* functions")
+    if not os.path.exists(os.path.join(root, "tools", "run_tests.py")):
+        problems.append("tools/run_tests.py missing")
+    baseline_path = os.path.join(root, "tools", "test_baseline.json")
+    if not os.path.exists(baseline_path):
+        problems.append("tools/test_baseline.json missing")
+    else:
+        try:
+            with open(baseline_path, encoding="utf-8") as handle:
+                baseline = json.load(handle)
+            if not isinstance(baseline, dict) or not baseline:
+                problems.append("tools/test_baseline.json is empty or not "
+                                "an object")
+        except ValueError:
+            problems.append("tools/test_baseline.json is not valid JSON")
+    return problems
+
+
+def rule_ci_honesty():
+    problems = ci_honesty_problems()
+    if problems:
+        bad("14 CI runs every discovered test", "; ".join(problems))
+    else:
+        ok("14 CI runs every discovered test", "tools/run_tests.py + baseline")
+
+
 def main():
     print("SubFlow release check - %s" % HERE)
     print("=" * 62)
@@ -391,6 +435,7 @@ def main():
     rule_no_tk_in_workers()
     rule_no_stray_files()
     rule_licenses()
+    rule_ci_honesty()
     if "--selftest" in sys.argv:
         rule_selftest()
     print("=" * 62)

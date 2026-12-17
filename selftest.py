@@ -260,7 +260,7 @@ def t_google_stop():
 def t_work_folder():
     burn = os.path.join(vc.WORK_DIR, "burn")
     os.makedirs(burn, exist_ok=True)
-    open(os.path.join(burn, "subs.srt"), "w").write("keep")
+    open(os.path.join(burn, "subs.srt"), "w", encoding="utf-8").write("keep")
     _Model.mode = "ok"
     vc.process_one(os.path.join(MEDIA, "talk.mp4"), settings(), job(),
                    lambda text: None, lambda *a, **k: None)

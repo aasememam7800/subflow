@@ -1,0 +1,186 @@
+{
+ "tests/test_bidi.py": {
+  "methods": 7,
+  "plain": 0
+ },
+ "tests/test_blocker_fixes.py": {
+  "methods": 3,
+  "plain": 0
+ },
+ "tests/test_burn_isolation.py": {
+  "methods": 5,
+  "plain": 0
+ },
+ "tests/test_clean_rows.py": {
+  "methods": 0,
+  "plain": 6
+ },
+ "tests/test_completeness.py": {
+  "methods": 10,
+  "plain": 0
+ },
+ "tests/test_confidence.py": {
+  "methods": 9,
+  "plain": 0
+ },
+ "tests/test_core.py": {
+  "methods": 18,
+  "plain": 0
+ },
+ "tests/test_corrections.py": {
+  "methods": 0,
+  "plain": 5
+ },
+ "tests/test_default_engine.py": {
+  "methods": 0,
+  "plain": 3
+ },
+ "tests/test_engine_resilience.py": {
+  "methods": 8,
+  "plain": 0
+ },
+ "tests/test_filestate.py": {
+  "methods": 10,
+  "plain": 0
+ },
+ "tests/test_glossary.py": {
+  "methods": 0,
+  "plain": 5
+ },
+ "tests/test_glossary_tm.py": {
+  "methods": 6,
+  "plain": 0
+ },
+ "tests/test_hymt3.py": {
+  "methods": 13,
+  "plain": 0
+ },
+ "tests/test_hymt3_context.py": {
+  "methods": 3,
+  "plain": 0
+ },
+ "tests/test_install.py": {
+  "methods": 5,
+  "plain": 0
+ },
+ "tests/test_job_queue.py": {
+  "methods": 0,
+  "plain": 9
+ },
+ "tests/test_lock.py": {
+  "methods": 23,
+  "plain": 0
+ },
+ "tests/test_measure.py": {
+  "methods": 14,
+  "plain": 0
+ },
+ "tests/test_project_controller.py": {
+  "methods": 0,
+  "plain": 10
+ },
+ "tests/test_project_session.py": {
+  "methods": 0,
+  "plain": 12
+ },
+ "tests/test_project_store.py": {
+  "methods": 0,
+  "plain": 17
+ },
+ "tests/test_project_writer.py": {
+  "methods": 0,
+  "plain": 8
+ },
+ "tests/test_qa_cluster.py": {
+  "methods": 14,
+  "plain": 0
+ },
+ "tests/test_qa_viewer_gate.py": {
+  "methods": 12,
+  "plain": 0
+ },
+ "tests/test_qc.py": {
+  "methods": 18,
+  "plain": 0
+ },
+ "tests/test_qt.py": {
+  "methods": 11,
+  "plain": 0
+ },
+ "tests/test_qt_auto.py": {
+  "methods": 14,
+  "plain": 0
+ },
+ "tests/test_qt_check.py": {
+  "methods": 6,
+  "plain": 0
+ },
+ "tests/test_qt_editor.py": {
+  "methods": 26,
+  "plain": 0
+ },
+ "tests/test_qt_export.py": {
+  "methods": 7,
+  "plain": 0
+ },
+ "tests/test_qt_lastrun.py": {
+  "methods": 8,
+  "plain": 0
+ },
+ "tests/test_qt_music.py": {
+  "methods": 7,
+  "plain": 0
+ },
+ "tests/test_qt_phase2.py": {
+  "methods": 20,
+  "plain": 0
+ },
+ "tests/test_qt_precheck.py": {
+  "methods": 9,
+  "plain": 0
+ },
+ "tests/test_qt_real_engine.py": {
+  "methods": 21,
+  "plain": 0
+ },
+ "tests/test_qt_session.py": {
+  "methods": 4,
+  "plain": 0
+ },
+ "tests/test_regressions.py": {
+  "methods": 20,
+  "plain": 0
+ },
+ "tests/test_release_licenses.py": {
+  "methods": 5,
+  "plain": 0
+ },
+ "tests/test_report.py": {
+  "methods": 0,
+  "plain": 4
+ },
+ "tests/test_silence.py": {
+  "methods": 15,
+  "plain": 0
+ },
+ "tests/test_theme.py": {
+  "methods": 9,
+  "plain": 0
+ },
+ "tests/test_tk_project_adapter.py": {
+  "methods": 5,
+  "plain": 0
+ },
+ "tests/test_tm.py": {
+  "methods": 3,
+  "plain": 8
+ },
+ "tests/test_translate_fallback.py": {
+  "methods": 0,
+  "plain": 13
+ },
+ "tests/test_translation_qa.py": {
+  "methods": 12,
+  "plain": 0
+ }
+}
