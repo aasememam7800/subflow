@@ -12,7 +12,7 @@
   "plain": 0
  },
  "tests/test_burn_isolation.py": {
-  "methods": 6,
+  "methods": 7,
   "plain": 0
  },
  "tests/test_clean_rows.py": {
@@ -20,11 +20,11 @@
   "plain": 6
  },
  "tests/test_completeness.py": {
-  "methods": 10,
+  "methods": 11,
   "plain": 0
  },
  "tests/test_confidence.py": {
-  "methods": 11,
+  "methods": 13,
   "plain": 0
  },
  "tests/test_core.py": {
@@ -105,6 +105,14 @@
  },
  "tests/test_memory_io.py": {
   "methods": 62,
+  "plain": 0
+ },
+ "tests/test_no_speech_pipeline_wiring.py": {
+  "methods": 6,
+  "plain": 0
+ },
+ "tests/test_no_speech_rule.py": {
+  "methods": 10,
   "plain": 0
  },
  "tests/test_project_controller.py": {
