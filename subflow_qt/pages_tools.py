@@ -193,6 +193,7 @@ class TranslatePage(_ToolPage):
         super().__init__(engine, settings)
         self.missing = []
         self.last_output = ""
+        self._blocked_cues = 0
 
         self.file_card, fl = card()
         self.file_title = label("", "H2")
@@ -348,6 +349,14 @@ class TranslatePage(_ToolPage):
         if name == "argos":
             if src and dst and src != dst:
                 try:
+                    # مفيش طريق للزوج حاجة تانية خالص من «مفيش حزمة ناقصة»:
+                    # القايمة الفاضية كانت بتتقري «جاهز»، والمستخدم يكتشف
+                    # بعد التشغيل إن الأنجن مالوش طريق.
+                    if not self.engine.translate_has_route(src, dst):
+                        self.missing = []
+                        self.note.setText(tr("no_route") % (src, dst))
+                        self.download_btn.hide()
+                        return
                     self.missing = self.engine.translate_missing(src, dst)
                 except Exception:
                     self.engine.log_exception("translate_missing failed")
@@ -434,6 +443,10 @@ class TranslatePage(_ToolPage):
         if src == dst:
             self.status.setText(tr("same_lang"))
             return
+        if name == "argos" and src and dst and src != dst and not self.engine.translate_has_route(src, dst):
+            # الرسالة بتسمّي الزوج واللي يتعمل، بدل «الموديل مش منزّل»
+            self.status.setText(tr("no_route_run") % (src, dst))
+            return
         if name == "argos" and self.missing:
             self.status.setText(tr("need_model"))
             return
@@ -473,10 +486,13 @@ class TranslatePage(_ToolPage):
                 ctx.progress(int(100 * (step + done / float(max(1, total))) / max(1, steps)))
             glossary = self.engine.parse_glossary(self.settings.get("glossary_text"))
             corrections = self.engine.parse_corrections(self.settings.get("corrections_text"))
-            target, count = self.engine.translate_file(path, src, dst, name, progress, ctx.cancel,
-                                                       glossary=glossary, corrections=corrections,
-                                                       quality=bool(self.settings.get("reading_pass")))
-            return self._merge_edits(target, count, path, dst)
+            # المحرك بيرجّع كمان عدد السطور المحجوبة: سطر محتاج تصليح، مش فشل
+            target, count, blocked = self.engine.translate_file(
+                path, src, dst, name, progress, ctx.cancel,
+                glossary=glossary, corrections=corrections,
+                quality=bool(self.settings.get("reading_pass")))
+            merged = self._merge_edits(target, count, path, dst)
+            return tuple(merged) + (blocked,)
 
         self.runner.start(work, on_error=lambda error: self.engine.friendly_engine_error(name, error))
 
@@ -523,9 +539,14 @@ class TranslatePage(_ToolPage):
             self.open_btn.show()
             self.translated.emit(target)
             return
-        target, count, merged, report = value
+        # أربعة من _merge_edits، وخامس لو المحرك رجّع عدد المحجوب
+        target, count, merged, report = value[:4]
+        self._blocked_cues = int(value[4]) if len(value) > 4 else 0
         self.last_output = target
         lines = [tr("translate_done") % count + "\n" + os.path.basename(target)]
+        if getattr(self, "_blocked_cues", 0):
+            # سطر محتاج تصليح، مش ملف فشل: العدد والخطوة اللي بعدها
+            lines.append(tr("translate_blocked_cues") % self._blocked_cues)
         lines.extend(self._merge_lines(report))
         self._show_result("\n".join(lines), ok=True)
         self.go_burn_btn.show()

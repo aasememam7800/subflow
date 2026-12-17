@@ -335,6 +335,15 @@ def configure_keys(settings):
     _translate.set_online_allowed(bool((settings or {}).get("online_engines")))
 
 
+def translate_route(src, dst):
+    """حزم الطريق للزوج (فاضية = مفيش طريق أصلًا، مش «جاهز»)."""
+    return list(_translate.route(src, dst))
+
+
+def translate_has_route(src, dst):
+    return _translate.has_route(src, dst)
+
+
 def translate_missing(src, dst):
     """حزم Argos الناقصة للزوج ده (قايمة فاضية = جاهز)."""
     return list(_translate.missing(_vc.MODELS_DIR, src, dst))
@@ -638,27 +647,52 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         if not valid:
             raise _translate.EngineError(reason)
 
+    # الحكم على السطر بيتاخد قبل أي كتابة في الذاكرة: السطر اللي الترجمة بترفضه
+    # مايتخزنش، لأنه لو اتخزن هيرجع من الذاكرة في التشغيل الجاي كأنه ترجمة
+    # معتمدة. الفحص هنا مش زينة، فهو شرط للكتابة.
+    blocked = []
+    blocked_known = True
+    try:
+        _report = _qa.check_rows(rows, result, src=src, dst=dst)
+        blocked = list(_qa.viewer_blocked_lines(_report))
+    except Exception:
+        blocked_known = False
+        log_exception("could not check the translated rows for blocked lines")
+
     if memory is not None and engine_result:
-        try:
-            stored = 0
-            skipped = 0
-            for index, translated in zip(pending, engine_result):
-                if index >= len(rows):
-                    continue
-                if _qa.is_untranslated_cue(rows[index][2], translated[2], src, dst):
-                    # سطر رجع زي ما هو: مش ترجمة، وما بيتخزنش. تخزينه بيعني
-                    # إن التشغيل الجاي بيرجّعه من الذاكرة، فالعيب بيكرر نفسه
-                    # حتى بعد ما المستخدم يصلّحه بإيده.
-                    skipped += 1
-                    continue
-                if memory.put(rows[index][2], translated[2], used):
-                    stored += 1
-            if skipped:
-                _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)
-            if stored:
-                _vc.log("Translation memory: stored %d new line(s)" % stored)
-        except Exception:
-            log_exception("translation memory store failed")
+        if not blocked_known:
+            # «الفحص مش متاح» مش «صفر سطر محجوب»: من غير حكم موثوق ما بنكتبش
+            # صفوف جديدة خالص، بدل ما نخزّن سطر مرجوع ومش عارفين.
+            _vc.log("Translation memory: not updated because the line check did not run")
+        else:
+            blocked_set = set(blocked)
+            try:
+                stored = 0
+                skipped = 0
+                held = 0
+                for index, translated in zip(pending, engine_result):
+                    if index >= len(rows):
+                        continue
+                    if index in blocked_set:
+                        # سطر محجوب: بيتعرض بنصه الأصلي، ومايتخزنش
+                        held += 1
+                        continue
+                    if _qa.is_untranslated_cue(rows[index][2], translated[2], src, dst):
+                        # سطر رجع زي ما هو: مش ترجمة، وما بيتخزنش. تخزينه بيعني
+                        # إن التشغيل الجاي بيرجّعه من الذاكرة، فالعيب بيكرر نفسه
+                        # حتى بعد ما المستخدم يصلّحه بإيده.
+                        skipped += 1
+                        continue
+                    if memory.put(rows[index][2], translated[2], used):
+                        stored += 1
+                if skipped:
+                    _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)
+                if held:
+                    _vc.log("Translation memory: %d blocked line(s) were not stored" % held)
+                if stored:
+                    _vc.log("Translation memory: stored %d new line(s)" % stored)
+            except Exception:
+                log_exception("translation memory store failed")
 
     if protected:
         missing = 0
@@ -676,6 +710,15 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
             applied += count
         if applied:
             _vc.log("Corrections: %d replacement(s) after translating" % applied)
+    # سطر محجوب: بيتعلّم بنصه الأصلي وبيتعدّ، والملف بيتكتب كامل. المستخدم
+    # بيشوف سطر محتاج تصليح، مش ملف فشل - وده الفرق بين عيب في سطر وعيب في شغل.
+    for index in blocked:
+        if 0 <= index < len(result):
+            result[index][2] = rows[index][2]
+    if blocked:
+        _vc.log("Translation: %d line(s) stayed blocked and keep their source text: %s"
+                % (len(blocked), ",".join(str(i + 1) for i in blocked[:5])))
+
     family = _subtitles.family_for(dst)
     result = _subtitles.reflow(_subtitles.fix_timings(result), family)
     name = os.path.splitext(os.path.basename(path))[0]
@@ -684,7 +727,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if quality:
         result, _report = quality_pass(result, family, {"reading_pass": True}, target)
     _subtitles.write_srt(target, result)
-    return target, len(result)
+    return target, len(result), len(blocked)
 
 
 def friendly_engine_error(engine, error):
@@ -885,7 +928,7 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
         else:
             on_status(_i18n.t("Translating..."))
             try:
-                translated, _count = translate_file(srt, source, target, engine_name,
+                translated, _count, _blocked = translate_file(srt, source, target, engine_name,
                                                     progress, cancel,
                                                     quality=bool(settings.get("reading_pass")))
                 # إعادة الترجمة بتحمي السطور اللي المستخدم عدّلها بإيده

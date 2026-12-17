@@ -7,6 +7,10 @@
   "methods": 7,
   "plain": 0
  },
+ "tests/test_blocked_line_keeps_file.py": {
+  "methods": 3,
+  "plain": 0
+ },
  "tests/test_blocker_fixes.py": {
   "methods": 3,
   "plain": 0
@@ -274,6 +278,10 @@
  "tests/test_translate_fallback.py": {
   "methods": 0,
   "plain": 13
+ },
+ "tests/test_translate_route.py": {
+  "methods": 5,
+  "plain": 0
  },
  "tests/test_translation_qa.py": {
   "methods": 12,
