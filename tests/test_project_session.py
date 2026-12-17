@@ -33,6 +33,24 @@ def _row(text):
     return pc.SegmentRow(0, 0, 1000, text, text)
 
 
+class _NeverTimer:
+    """مؤقت لا ينطلق أبدًا: autosave الـdebounce (5s كحد أقصى) كان
+    يسبق محاكاة الانهيار على CI بطيء فيكتب الأصل قبل «القتل» —
+    سباق زمني أسقط test_snapshot_from_other_project_rejected في
+    ثالث تشغيل كامل. الحفظ هنا صريح فقط (flush/snapshot)."""
+
+    daemon = True
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def start(self):
+        pass
+
+    def cancel(self):
+        pass
+
+
 def _hash(path):
     with open(path, "rb") as fh:
         return hashlib.sha256(fh.read()).hexdigest()
@@ -42,7 +60,7 @@ def test_clean_close_marks_clean_and_reopens():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "p.subflow")
         _project(path)
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         with open(ps.marker_path(path), encoding="utf-8") as fh:
             assert json.load(fh)["state"] == "open"  # قبل أي تعديل
         session.submit_update(_row("جديد"))
@@ -52,14 +70,14 @@ def test_clean_close_marks_clean_and_reopens():
         offer = ps.inspect_recovery(path)
         assert offer.status == "clean" and offer.option_ids() == ["open_base"]
         assert _text(path) == "جديد"
-        ps.ProjectSession(path, debounce_ms=5000).close()
+        ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer).close()
 
 
 def test_snapshot_captures_pending_without_writing_base():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "p.subflow")
         _project(path)
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         session.submit_update(_row("معلّق"))
         info = session.snapshot()
         assert info["generation"] == 1 and session.is_dirty
@@ -76,7 +94,12 @@ def test_killed_session_offers_restore_without_silent_replace():
         script = (
             "import os, sys; sys.path.insert(0, %r)\n"
             "import project_controller as pc, project_session as ps\n"
-            "s = ps.ProjectSession(%r, debounce_ms=5000)\n"
+            "class T:\n"
+            " daemon=True\n"
+            " def __init__(self,*a,**k): pass\n"
+            " def start(self): pass\n"
+            " def cancel(self): pass\n"
+            "s = ps.ProjectSession(%r, debounce_ms=5000, timer_factory=T)\n"
             "s.submit_update(pc.SegmentRow(0, 0, 1000, 'بعد القتل', 'x'))\n"
             "s.snapshot()\n"
             "os._exit(3)\n" % (HERE, path))
@@ -105,7 +128,7 @@ def test_tampered_marker_not_trusted():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "p.subflow")
         _project(path)
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         session.submit_update(_row("لقطة"))
         session.snapshot()
         session._writer.close(flush=False)            # محاكاة انهيار
@@ -124,7 +147,7 @@ def test_marker_identity_tamper_blocks_restore():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "p.subflow")
         _project(path)
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         session.submit_update(_row("لقطة"))
         session.snapshot()
         session._writer.close(flush=False)
@@ -143,7 +166,7 @@ def test_corrupt_snapshot_falls_back_to_base_explicitly():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "p.subflow")
         _project(path)
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         session.submit_update(_row("لقطة"))
         session.snapshot()
         session._writer.close(flush=False)
@@ -166,7 +189,7 @@ def test_snapshot_from_other_project_rejected():
         other = os.path.join(tmp, "other.subflow")
         _project(path)
         _project(other, "آخر")
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         session.submit_update(_row("لقطة"))
         session.snapshot()
         session._writer.close(flush=False)
@@ -188,7 +211,7 @@ def test_corrupt_base_restores_snapshot_keeping_rollback():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "p.subflow")
         _project(path)
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         session.submit_update(_row("من اللقطة"))
         session.snapshot()
         session._writer.close(flush=False)
@@ -210,7 +233,7 @@ def test_corrupt_snapshot_and_base_fall_back_to_bak():
         _project(path, "من الاحتياطية")
         with open(path, "rb") as src, open(path + ".bak", "wb") as dst:
             dst.write(src.read())
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         session.submit_update(_row("لقطة"))
         session.snapshot()
         session._writer.close(flush=False)
@@ -228,7 +251,7 @@ def test_inspect_mutates_nothing_and_keep_choice_is_noop():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "p.subflow")
         _project(path)
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         session.submit_update(_row("لقطة"))
         session.snapshot()
         session._writer.close(flush=False)
@@ -244,7 +267,7 @@ def test_identity_stable_and_revision_increments():
         path = os.path.join(tmp, "p.subflow")
         project_id, revision = _project(path)
         assert project_id and revision == 1
-        session = ps.ProjectSession(path, debounce_ms=5000)
+        session = ps.ProjectSession(path, debounce_ms=5000, timer_factory=_NeverTimer)
         session.submit_update(_row("ثانٍ"))
         session.close()
         with store_mod.ProjectStore(path) as store:
