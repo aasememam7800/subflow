@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
-"""تصدير الترجمة لصيغ زيادة: vtt و docx و pdf.
+"""تصدير الترجمة لصيغ زيادة: vtt و txt و ssa و docx و pdf.
 
-الـsrt والـtxt بيتكتبوا في التطبيق نفسه، والـass في subtitles.write_ass.
-هنا الباقي. مفيش مكتبات مطلوبة غير fpdf2 للـpdf (لو مش موجودة بنقول للمستخدم).
+الـsrt بيتكتب في التطبيق نفسه، والـass في subtitles.write_ass. هنا الباقي.
+مفيش مكتبات مطلوبة غير fpdf2 للـpdf (لو مش موجودة بنقول للمستخدم).
 """
 
 import os
 import zipfile
 from xml.sax.saxutils import escape
+
+import subtitles
 
 
 # ---------------------------------------------------------------- vtt
@@ -29,6 +31,75 @@ def write_vtt(path, rows):
         lines.extend(body.split("\n"))
         lines.append("")
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(lines))
+
+
+# ---------------------------------------------------------------- txt
+def txt_lines(rows):
+    """سطور ملف TXT: سطر لكل كارت من غير توقيتات.
+
+    العربي اللي بينتهي بحاجة محايدة (رقم أو قوس أو كلمة لاتينية) بياخد علامة
+    RLM في آخره، بنفس قاعدة الحرق (subtitles.needs_rtl_mark)، عشان الترتيب
+    ما يتقلبش في أي عارض نص.
+    """
+    lines = []
+    for _start, _end, text in rows:
+        value = " ".join(str(text or "").replace("\r\n", "\n").replace("\r", "\n").split())
+        if not value:
+            continue
+        if subtitles.needs_rtl_mark(value) and not value.endswith(subtitles.RLM):
+            value += subtitles.RLM
+        lines.append(value)
+    return lines
+
+
+def write_txt(path, rows):
+    """ملف نصي عادي: سطر لكل كارت، من غير أرقام ولا توقيتات."""
+    lines = txt_lines(rows)
+    # newline="" عشان السطر ينتهي بـCRLF مرة واحدة بالظبط، مش مرتين
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write("\r\n".join(lines) + ("\r\n" if lines else ""))
+
+
+# ---------------------------------------------------------------- ssa
+def write_ssa(path, rows, font="Arial", size=22, color="#FFFFFF",
+              outline=2, position="Bottom"):
+    """يكتب SSA (v4.00): نفس ستايل الحرق، بصيغة أقدم من ASS.
+
+    الفرق الحقيقي عن ASS: ScriptType v4.00، وقسم [V4 Styles]، ومصفوفة الستايل
+    فيها TertiaryColour وAlphaLevel، وDialogue بيبدأ بـMarked، وأرقام المحاذاة
+    في v4 مختلفة (6 = فوق، مش 8).
+    """
+    value = str(color).lstrip("#")
+    if len(value) != 6:
+        value = "FFFFFF"
+    primary = "&H00%s%s%s" % (value[4:6], value[2:4], value[0:2])
+    align = 6 if str(position).lower() in ("top",) else 2
+    style = ("Style: Default,%s,%d,%s,&H00FFFFFF,&H00000000,&H00000000,"
+             "0,0,1,%d,0,%d,30,30,30,0,1"
+             % (font or "Arial", int(size), primary, int(outline), align))
+    lines = [
+        "[Script Info]",
+        "ScriptType: v4.00",
+        "Collisions: Normal",
+        "PlayResX: 384",
+        "PlayResY: 288",
+        "Timer: 100.0000",
+        "",
+        "[V4 Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+        "TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding",
+        style,
+        "",
+        "[Events]",
+        "Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    for start, end, text in rows:
+        body = str(text).replace("\r\n", "\n").replace("\n", "\\N")
+        lines.append("Dialogue: Marked=0,%s,%s,Default,,0,0,0,,%s" % (
+            subtitles.ass_time(start), subtitles.ass_time(end), body))
+    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as handle:
         handle.write("\n".join(lines))
 
 

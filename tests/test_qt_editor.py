@@ -105,9 +105,53 @@ class EditorTest(unittest.TestCase):
     def test_tidy_goes_through_the_engine(self):
         engine, page = self.make()
         self.load(page)
+        page.confirm_tidy = lambda plan: True
         page.tidy()
         self.assertEqual(engine.tidy_calls, 1)
         self.assertTrue(page.rows[0][2].startswith("tidy "))
+
+    def test_tidy_declares_the_change_and_waits_for_a_yes(self):
+        """«رتّب السطور» مش ترتيب: بيلم ويغيّر توقيتات، فلازم يعلن ويستأذن."""
+        engine, page = self.make()
+        self.load(page)
+        before = [list(row) for row in page.rows]
+        asked = []
+
+        def refuse(plan):
+            asked.append(plan)
+            return False
+
+        page.confirm_tidy = refuse
+        page.tidy()
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked[0]["before"], 2)
+        self.assertEqual(page.rows, before)          # مفيش تغيير من غير موافقة
+        self.assertIn("not changed", page.status.text())
+
+    def test_tidy_with_nothing_to_change_does_not_ask(self):
+        engine, page = self.make({"tidy": "same"})
+        self.load(page)
+        asked = []
+        page.confirm_tidy = lambda plan: asked.append(plan) or True
+        page.tidy()
+        self.assertEqual(asked, [])
+        self.assertEqual(page.rows[0][2], "first line")
+        self.assertIn("already tidy", page.status.text())
+
+    def test_save_as_changes_the_name_on_screen(self):
+        engine, page = self.make()
+        self.load(page)
+        target = os.path.join(tempfile.mkdtemp(), "renamed.srt")
+        real = QtWidgets.QFileDialog.getSaveFileName
+        QtWidgets.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (target, "SRT (*.srt)"))
+        try:
+            page.save_as()
+        finally:
+            QtWidgets.QFileDialog.getSaveFileName = real
+        self.assertEqual(page.path, target)
+        self.assertEqual(page.picker.path(), target)
+        self.assertIn("renamed.srt", page.picker.text._full)
+        self.assertEqual(engine.save_calls[-1], target)
 
     def test_check_reports_counts(self):
         engine, page = self.make()

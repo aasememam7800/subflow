@@ -45,9 +45,9 @@ class ExportPageTest(unittest.TestCase):
     def idle(self, page):
         return lambda: not page.is_busy()
 
-    def test_four_formats_and_nothing_enabled_without_a_file(self):
+    def test_six_formats_and_nothing_enabled_without_a_file(self):
         window, _engine, page = self.make()
-        self.assertEqual(sorted(page.buttons), ["ass", "docx", "pdf", "vtt"])
+        self.assertEqual(sorted(page.buttons), ["ass", "docx", "pdf", "ssa", "txt", "vtt"])
         for button in page.buttons.values():
             self.assertFalse(button.isEnabled())
 
@@ -59,7 +59,7 @@ class ExportPageTest(unittest.TestCase):
             self.assertTrue(button.isEnabled())
 
     def test_each_format_calls_the_engine_and_shows_the_file(self):
-        for kind in ("vtt", "ass", "docx", "pdf"):
+        for kind in ("vtt", "ass", "ssa", "txt", "docx", "pdf"):
             window, engine, page = self.make()
             page.picker.set_path(make_srt())
             page.export(kind)

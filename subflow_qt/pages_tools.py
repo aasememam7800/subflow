@@ -35,6 +35,7 @@ class _ToolPage(QtWidgets.QWidget):
         self.settings = settings
         self.locked = False
         self.busy = False
+        self._status_before_lock = ""
         self.runner = TaskRunner(self)
         self.runner.status.connect(self._on_status)
         self.runner.progress.connect(self._on_progress)
@@ -96,8 +97,17 @@ class _ToolPage(QtWidgets.QWidget):
         return self.busy
 
     def set_locked(self, locked):
+        was = self.locked
         self.locked = bool(locked)
         self._sync()
+        if self.locked and not was and not self.busy:
+            # الرسالة بتتكتب مرة واحدة، والنص اللي كان قبلها محفوظ عشان يرجع
+            self._status_before_lock = self.status.text()
+            self.status.setText(tr("locked_hint"))
+        elif was and not self.locked and self.status.text() == tr("locked_hint"):
+            # بعد ما الشغل يخلص أو يتلغي القفل بيفك، فالرسالة القديمة لازم تتشال
+            self.status.setText(self._status_before_lock or tr("idle"))
+            self._status_before_lock = ""
 
     def can_start(self):
         return True
@@ -111,8 +121,6 @@ class _ToolPage(QtWidgets.QWidget):
         self.start_btn.setEnabled(not self.busy and not self.locked and self.can_start())
         self.cancel_btn.setVisible(self.busy)
         self.cancel_btn.setEnabled(self.busy)
-        if self.locked and not self.busy:
-            self.status.setText(tr("locked_hint"))
 
     def _begin(self, mode, status_text, busy_bar=False):
         self._mode = mode
@@ -323,10 +331,15 @@ class TranslatePage(_ToolPage):
             else:
                 self.note.setText("")
         elif name == "auto":
-            # السلسلة بتجرّب Argos الأول، ولو الموديل ناقص بتكمّل أونلاين، فمفيش حاجة ناقصة تمنع.
+            # السلسلة محلية بالكامل: Hy-MT3 ثم Argos. مفيش تحويل أونلاين خالص،
+            # ولو مفيش محرك محلي جاهز الترجمة بتفشل برسالة واضحة.
             self.note.setText(tr("auto_note"))
+        elif name and self.engine.online_engine(name):
+            # الأونلاين بيعلن نفسه، ومقفول غير لما المستخدم يفعّله
+            self.note.setText(tr("online_note") if self.engine.online_allowed()
+                              else tr("online_engine_off"))
         else:
-            self.note.setText(tr("online_note"))
+            self.note.setText("")
         if not self.busy:
             self._sync()
 

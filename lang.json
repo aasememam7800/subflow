@@ -501,7 +501,8 @@
   "Any edits you had not saved are gone.": "أي تعديل لسه ما اتحفظش راح.",
   "The files on the disk were not changed.": "الملفات اللي على الجهاز ما اتغيّرتش.",
   "No translation engine worked: ": "مفيش محرك ترجمة اشتغل: ",
-  "not available": "مش متاح"
+  "not available": "مش متاح",
+  "Online engines are off: nothing was sent to any service. Turn them on in Settings first.": "محركات الترجمة الأونلاين مقفولة: مفيش أي نص اتبعت لأي خدمة. فعّلها من الإعدادات الأول."
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1005,6 +1006,7 @@
   "Any edits you had not saved are gone.": "Any edits you had not saved are gone.",
   "The files on the disk were not changed.": "The files on the disk were not changed.",
   "No translation engine worked: ": "No translation engine worked: ",
-  "not available": "not available"
+  "not available": "not available",
+  "Online engines are off: nothing was sent to any service. Turn them on in Settings first.": "Online engines are off: nothing was sent to any service. Turn them on in Settings first."
  }
 }

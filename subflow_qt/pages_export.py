@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""تصدير الترجمة لصيغ تانية: WebVTT وASS وWord وPDF.
+"""تصدير الترجمة لصيغ تانية: WebVTT وASS وSSA ونص عادي وWord وPDF.
 
 الصفحة بتشتغل على ملف ترجمة موجود (srt أو ass)، والملف الجديد بيتكتب في فولدر
 الناتج جنب باقي الملفات. الملف الأصلي ما بيتغيّرش خالص.
@@ -16,6 +16,8 @@ from .worker import TaskRunner
 # (المفتاح عند المحرك، الاسم على الزرار، الامتداد)
 KINDS = (("vtt", "WebVTT", ".vtt"),
          ("ass", "ASS", ".ass"),
+         ("ssa", "SSA", ".ssa"),
+         ("txt", "Text", ".txt"),
          ("docx", "Word", ".docx"),
          ("pdf", "PDF", ".pdf"))
 

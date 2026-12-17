@@ -91,7 +91,8 @@ class FakeEngine:
         return [("Arabic", "ar"), ("English", "en"), ("Korean", "ko")]
 
     def translate_engines(self, settings=None):
-        out = [("Argos (offline)", "argos"), ("Google (online)", "google")]
+        out = [("Auto (offline)", "auto"), ("Argos (offline)", "argos"),
+               ("Google (online)", "google")]
         if (settings or {}).get("deepl_key"):
             out.append(("DeepL (API key)", "deepl"))
         return out
@@ -346,6 +347,23 @@ class FakeEngine:
     def tidy_rows(self, rows, family=None):
         self.tidy_calls = getattr(self, "tidy_calls", 0) + 1
         return [[row[0], row[1], "tidy " + str(row[2])] for row in rows]
+
+    def tidy_plan(self, rows, family=None):
+        """زي المحرك الحقيقي: نتيجة + ملخص اللي هيتغيّر قبل التطبيق."""
+        self.tidy_calls = getattr(self, "tidy_calls", 0) + 1
+        self.tidy_plans = getattr(self, "tidy_plans", []) + [[list(row) for row in rows]]
+        mode = self.behavior.get("tidy", "changed")
+        result = [[row[0], row[1], "tidy " + str(row[2])] for row in rows]
+        return {"rows": result, "before": len(rows), "after": len(rows),
+                "merged": 0, "split": 0,
+                "retimed": 1 if mode == "changed" else 0,
+                "sorted": False, "changed": mode == "changed"}
+
+    def online_engine(self, name):
+        return str(name or "").lower() in ("mymemory", "google", "deepl", "google_cloud")
+
+    def online_allowed(self):
+        return bool(self.behavior.get("online", False))
 
     def check_rows(self, rows, family=None):
         return {"too_long": 1, "too_fast": 0, "lines": len(rows)}
