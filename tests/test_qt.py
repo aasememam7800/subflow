@@ -273,29 +273,11 @@ class FakeEngine(object):
     def video_hours(self, path):
         return float(self.behavior.get("hours", 0.25))
 
-    def preflight(self, videos, settings):
-        quality = (settings or {}).get("quality", "small")
-        cached = self.model_cached(quality)
-        free = self.free_space_gb()
-        hours = self.video_hours(videos[0]) if videos else 0.0
-        needed = 1.0 + (0.0 if cached else self.model_sizes_map.get(quality, 464) / 1024.0) + hours * 1.2
-        return {"free_gb": round(free, 1), "needed_gb": round(needed, 1),
-                "model_mb": 0 if cached else self.model_sizes_map.get(quality, 464),
-                "model_cached": cached, "hours": round(hours, 2), "enough": free >= needed}
+    # الدالة اللي فوق (preflight) هي المصدر: الدمج جاب نسخة تانية
+    # بتتجاهل free_gb/needed_gb اللي الاختبارات بتظبطها
+
 
     # ---- الخطوات التلقائية بعد التفريغ ----
-    def auto_after(self, video, srt, settings, on_status, job=None, progress=None):
-        self.auto_calls = getattr(self, "auto_calls", []) + [(video, srt, dict(settings))]
-        on_status("auto next steps")
-        notes = list(self.behavior.get("auto_notes") or [])
-        errors = [{"step": note, "message": self.behavior.get("auto_error", "engine down")}
-                  for note in notes if note in ("translate", "burn")]
-        import filestate
-        return {"srt": srt, "lines": 4,
-                "translated": "" if "translate" in notes else srt,
-                "burned": "" if "burn" in notes else os.path.join(self.tmp, "video_subtitled.mp4"),
-                "notes": notes, "errors": errors,
-                "state": filestate.state_for(notes)}
 
 
     def import_glossary(self, path, settings):
@@ -347,8 +329,6 @@ class FakeEngine(object):
         self.previews.append((video, srt, seconds))
         return os.path.join(self.tmp, "preview.mp4")
 
-    def font_for_srt(self, path):
-        return "Cairo"
 
     def export_subs(self, path, kind):
         self.exported = getattr(self, "exported", []) + [(path, kind)]
@@ -410,22 +390,12 @@ class FakeEngine(object):
     def session_lost(self):
         return bool(self.session_is_lost)
 
-    def completeness_for(self, path):
-        # مفيش تقرير اكتمال في المحرك المزيّف: الحكم بيبقى "سليم"
-        return {}
 
-    def video_hours(self, path):
-        return 0.01
 
     def audio_peaks(self, path, buckets=220):
         return [0.5] * buckets
 
-    def save_last_run(self, paths):
-        self.last_run = list(paths)
-        return True
 
-    def last_run_action(self):
-        return ("none", None)
 
     def pdf_available(self):
         return True
