@@ -680,3 +680,117 @@ if __name__ == "__main__":
         print("==", family, limits_for(family))
         for start, end, text in reflow(demo, family):
             print("  %6.2f-%6.2f %s" % (start, end, text.replace("\n", " / ")))
+
+
+# ---------- عمليات السطور (تنفيذ واحد يشترك فيه المحرر والشاشة الواحدة) ----------
+
+def add_row(rows, index, gap=1.0):
+    """سطر جديد بعد index، بدايته نهاية السطر اللي قبله ومدة ثانية واحدة."""
+    rows = [list(row) for row in rows]
+    if not rows:
+        return [[0.0, round(float(gap), 3), ""]]
+    position = max(0, min(int(index), len(rows) - 1))
+    start = float(rows[position][1])
+    rows.insert(position + 1, [round(start, 3), round(start + float(gap), 3), ""])
+    return rows
+
+
+def delete_rows(rows, indexes):
+    """يشيل السطور المطلوبة. بيرجّع (السطور الجديدة، العدد اللي اتشال)."""
+    rows = [list(row) for row in rows]
+    wanted = sorted({int(index) for index in indexes if 0 <= int(index) < len(rows)})
+    for index in reversed(wanted):
+        rows.pop(index)
+    return rows, len(wanted)
+
+
+def merge_with_next(rows, index):
+    """يدمج السطر مع اللي بعده: النص بيتلزق والوقت بياخد آخر نهاية."""
+    rows = [list(row) for row in rows]
+    position = int(index)
+    if not (0 <= position < len(rows) - 1):
+        return rows, False
+    current, following = rows[position], rows[position + 1]
+    text = (str(current[2]).strip() + " " + str(following[2]).strip()).strip()
+    rows[position] = [current[0], max(float(current[1]), float(following[1])), text]
+    rows.pop(position + 1)
+    return rows, True
+
+
+def split_row(rows, index):
+    """يقسم السطر نصين عند نص الكلمات. بيرجّع (السطور، نجح؟)."""
+    rows = [list(row) for row in rows]
+    position = int(index)
+    if not (0 <= position < len(rows)):
+        return rows, False
+    start, end, text = rows[position]
+    words = str(text).split()
+    if len(words) < 2:
+        return rows, False
+    cut = len(words) // 2
+    middle = round((float(start) + float(end)) / 2.0, 3)
+    rows[position] = [start, middle, " ".join(words[:cut])]
+    rows.insert(position + 1, [middle, end, " ".join(words[cut:])])
+    return rows, True
+
+
+def set_boundary(rows, index, which, seconds):
+    """يحط بداية أو نهاية السطر من علامة (in/out) من غير ما يقلب الترتيب."""
+    rows = [list(row) for row in rows]
+    position = int(index)
+    if not (0 <= position < len(rows)) or which not in ("start", "end"):
+        return rows, False
+    start, end = float(rows[position][0]), float(rows[position][1])
+    value = max(0.0, float(seconds))
+    if which == "start":
+        rows[position][0] = round(min(value, max(0.0, end - 0.05)), 3)
+    else:
+        rows[position][1] = round(max(value, start + 0.05), 3)
+    return rows, True
+
+
+def find_row(rows, needle, start=0, match_case=False):
+    """أول سطر فيه النص من start ورايح (بيلف على الأول). -1 لو مفيش."""
+    needle = str(needle or "")
+    if not needle or not rows:
+        return -1
+    haystack = needle if match_case else needle.lower()
+    total = len(rows)
+    for step in range(total):
+        position = (int(start) + step) % total
+        text = str(rows[position][2])
+        if not match_case:
+            text = text.lower()
+        if haystack in text:
+            return position
+    return -1
+
+
+def replace_in_rows(rows, before, after, match_case=False):
+    """استبدال نص في كل السطور. بيرجّع (السطور، عدد السطور اللي اتغيرت)."""
+    rows = [list(row) for row in rows]
+    if not before:
+        return rows, 0
+    changed = 0
+    for row in rows:
+        text = str(row[2])
+        probe = text if match_case else text.lower()
+        target = before if match_case else before.lower()
+        if target in probe:
+            row[2] = _replace_ci(text, before, after) if not match_case else text.replace(before, after)
+            changed += 1
+    return rows, changed
+
+
+def _replace_ci(text, before, after):
+    """استبدال من غير حساسية لحالة الحروف مع الحفاظ على باقي النص."""
+    out, index = [], 0
+    lowered, target = text.lower(), before.lower()
+    while True:
+        found = lowered.find(target, index)
+        if found < 0:
+            out.append(text[index:])
+            return "".join(out)
+        out.append(text[index:found])
+        out.append(after)
+        index = found + len(target)

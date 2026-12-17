@@ -228,6 +228,69 @@ class LineSet(QtCore.QObject):
         self.flaggedChanged.emit(index)
         return True
 
+    # ---------- عمليات السطور: تنفيذ واحد في subtitles.py ----------
+    def _rows(self):
+        return [[line.start, line.end, line.text] for line in self.lines]
+
+    def _apply_rows(self, rows, index=None, keep_index=None):
+        """يحط السطور الجديدة كخطوة واحدة قابلة للتراجع، وبتحفظ الثقة والعلامات."""
+        before = [line.copy() for line in self.lines]
+        # الثقة والعلامة بيتبعوا السطر نفسه مش رقمه: السطر اللي نصه وتوقيته زي ما هم
+        # بياخد ثقته القديمة، والسطر الجديد أو المعدّل بيتولد من غير ثقة
+        known = {}
+        for line in self.lines:
+            known[(round(line.start, 3), round(line.end, 3), line.text)] = (line.confidence, line.flagged)
+        after = []
+        for row in rows:
+            fresh = Line(row[0], row[1], row[2])
+            saved = known.get((round(float(row[0]), 3), round(float(row[1]), 3), str(row[2])))
+            if saved is not None:
+                fresh.confidence, fresh.flagged = saved
+            after.append(fresh)
+        if keep_index is not None and 0 <= keep_index < len(before) and 0 <= keep_index < len(after):
+            # السطر اللي اتحرر (بداية/نهاية، دمج، تقسيم) هو نفسه: ثقته وعلامته بتفضل
+            after[keep_index].confidence = before[keep_index].confidence
+            after[keep_index].flagged = before[keep_index].flagged
+        if [(l.start, l.end, l.text) for l in after] == [(l.start, l.end, l.text) for l in before]:
+            return False
+        self._push(("snapshot", before, after))
+        self.lines = after
+        self._touch(index if index is not None else 0)
+        self._timer.start()
+        self.changed.emit()
+        return True
+
+    def add_row(self, index):
+        import subtitles
+        return self._apply_rows(subtitles.add_row(self._rows(), index), index)
+
+    def delete_rows(self, indexes):
+        import subtitles
+        rows, removed = subtitles.delete_rows(self._rows(), indexes)
+        if not removed:
+            return False
+        return self._apply_rows(rows, min(indexes) if indexes else 0)
+
+    def merge_with_next(self, index):
+        import subtitles
+        rows, ok = subtitles.merge_with_next(self._rows(), index)
+        return self._apply_rows(rows, index, keep_index=index) if ok else False
+
+    def split_row(self, index):
+        import subtitles
+        rows, ok = subtitles.split_row(self._rows(), index)
+        return self._apply_rows(rows, index, keep_index=index) if ok else False
+
+    def set_boundary(self, index, which, seconds):
+        """علامة in/out بتحط بداية أو نهاية السطر المختار."""
+        import subtitles
+        rows, ok = subtitles.set_boundary(self._rows(), index, which, seconds)
+        return self._apply_rows(rows, index, keep_index=index) if ok else False
+
+    def find_next(self, needle, start=0, match_case=False):
+        import subtitles
+        return subtitles.find_row(self._rows(), needle, start, match_case)
+
     def replace_all(self, before, after):
         """استبدال نص في كل السطور كخطوة واحدة قابلة للتراجع."""
         changed = []
@@ -328,6 +391,10 @@ class LineSet(QtCore.QObject):
             _, before, after = op
             data = after if forward else before
             self.lines = [Line(row[0], row[1], row[2]) for row in data]
+        elif kind == "snapshot":
+            # صورة كاملة للسطور: بتحفظ الثقة والعلامات مع التراجع
+            _, before, after = op
+            self.lines = [line.copy() for line in (after if forward else before)]
 
     def _replaced(self, old):
         return old

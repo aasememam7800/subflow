@@ -164,8 +164,7 @@ class TranscribeWorker(QtCore.QObject):
                         # نفس ترتيب تاب التفريغ في Tk: ترتيب السطور، وبعدين ترجمة، وبعدين حرق
                         try:
                             info["auto"] = engine.auto_after(
-                                video, srt, settings,
-                                lambda text: self.status.emit(_text(text)), self.job)
+                                video, srt, settings, on_status, self.job)
                         except engine.Cancelled:
                             cancelled = True
                             engine.log("Cancelled: " + video)

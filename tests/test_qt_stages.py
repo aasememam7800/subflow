@@ -148,7 +148,8 @@ class AutoFlowTest(unittest.TestCase):
         self.assertEqual(entry.pipeline.ids(), [stages.AUDIO, stages.TRANSCRIBE, stages.TRANSLATE])
         translate_stage = entry.pipeline.get(stages.TRANSLATE)
         self.assertEqual(translate_stage.state, stages.DONE)
-        self.assertEqual(translate_stage.result, i18n.t_raw("ready"))
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(translate_stage.result, _tr("stage_result_ready"))
         self.assertTrue(entry.translated.endswith(".en.srt"))
 
 

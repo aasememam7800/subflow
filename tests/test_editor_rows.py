@@ -1,0 +1,129 @@
+# -*- coding: utf-8 -*-
+"""عمليات السطور: تنفيذ واحد في subtitles.py بيستخدمه المحرر والشاشة الواحدة."""
+import os
+import sys
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import tkstub  # noqa: E402
+
+tkstub.install()
+
+from PySide6 import QtWidgets  # noqa: E402
+
+import subtitles  # noqa: E402
+import i18n  # noqa: E402
+from subflow_qt.state import LineSet  # noqa: E402
+from test_qt import FakeEngine, make_srt  # noqa: E402
+
+ROWS = [[0.0, 1.0, "one"], [1.0, 2.0, "two"], [2.0, 3.0, "three"]]
+
+
+class PureRowsTest(unittest.TestCase):
+    """الدوال نفسها: من غير واجهة، عشان المحرر والشاشة يشتركوا فيها."""
+
+    def test_add_puts_the_new_row_after_the_current_one(self):
+        rows = subtitles.add_row(ROWS, 1)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[2][2], "")
+        self.assertAlmostEqual(rows[2][0], 2.0, places=3)
+        self.assertAlmostEqual(rows[2][1], 3.0, places=3)
+
+    def test_add_into_an_empty_file_makes_the_first_row(self):
+        self.assertEqual(subtitles.add_row([], 0), [[0.0, 1.0, ""]])
+
+    def test_delete_removes_every_named_row_once(self):
+        rows, removed = subtitles.delete_rows(ROWS, [0, 2, 2, 9])
+        self.assertEqual(removed, 2)
+        self.assertEqual([row[2] for row in rows], ["two"])
+
+    def test_merge_joins_the_text_and_keeps_the_later_end(self):
+        rows, ok = subtitles.merge_with_next(ROWS, 0)
+        self.assertTrue(ok)
+        self.assertEqual(rows[0][2], "one two")
+        self.assertAlmostEqual(rows[0][1], 2.0, places=3)
+        self.assertEqual(len(rows), 2)
+
+    def test_merge_on_the_last_row_does_nothing(self):
+        rows, ok = subtitles.merge_with_next(ROWS, 2)
+        self.assertFalse(ok)
+        self.assertEqual(rows, ROWS)
+
+    def test_split_cuts_at_the_middle_and_keeps_both_halves(self):
+        rows, ok = subtitles.split_row([[0.0, 2.0, "a b c d"]], 0)
+        self.assertTrue(ok)
+        self.assertEqual(rows[0][2], "a b")
+        self.assertEqual(rows[1][2], "c d")
+        self.assertAlmostEqual(rows[0][1], rows[1][0], places=3)
+
+    def test_split_refuses_a_single_word(self):
+        rows, ok = subtitles.split_row([[0.0, 2.0, "one"]], 0)
+        self.assertFalse(ok)
+
+    def test_a_mark_sets_the_boundary_and_cannot_cross_it(self):
+        rows, ok = subtitles.set_boundary(ROWS, 1, "start", 1.5)
+        self.assertTrue(ok)
+        self.assertAlmostEqual(rows[1][0], 1.5, places=3)
+        rows, _ = subtitles.set_boundary(ROWS, 1, "start", 99.0)
+        self.assertLess(rows[1][0], rows[1][1])
+        rows, _ = subtitles.set_boundary(ROWS, 1, "end", -5.0)
+        self.assertGreater(rows[1][1], rows[1][0])
+
+    def test_find_wraps_and_ignores_case_by_default(self):
+        self.assertEqual(subtitles.find_row(ROWS, "THREE"), 2)
+        self.assertEqual(subtitles.find_row(ROWS, "one", start=1), 0)
+        self.assertEqual(subtitles.find_row(ROWS, "nothing"), -1)
+
+    def test_replace_reports_how_many_rows_it_touched(self):
+        rows, changed = subtitles.replace_in_rows(ROWS, "t", "T")
+        self.assertEqual(changed, 2)
+        self.assertIn("Two", [row[2] for row in rows])
+
+
+class LineSetRowsTest(unittest.TestCase):
+    """الخطوات دي لازم تتراجع زي أي تعديل تاني، والثقة تفضل على سطرها."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self):
+        engine = FakeEngine()
+        lineset = LineSet(engine)
+        lineset.load(make_srt(None, "rows.srt", lines=3, low=[0.4, 0.9, 0.95]))
+        return lineset
+
+    def test_every_row_operation_can_be_undone(self):
+        for name in ("add_row", "merge_with_next", "split_row"):
+            lineset = self.make()
+            before = [line.text for line in lineset.lines]
+            getattr(lineset, name)(0)
+            self.assertTrue(lineset.undo(), name)
+            self.assertEqual([line.text for line in lineset.lines], before, name)
+
+    def test_confidence_stays_with_its_own_line(self):
+        lineset = self.make()
+        lineset.add_row(0)
+        self.assertEqual([line.confidence for line in lineset.lines], [0.4, None, 0.9, 0.95])
+
+    def test_a_mark_keeps_the_confidence_of_the_line_it_moved(self):
+        lineset = self.make()
+        lineset.set_boundary(0, "start", 0.5)
+        self.assertAlmostEqual(lineset.lines[0].start, 0.5, places=3)
+        self.assertEqual(lineset.lines[0].confidence, 0.4)
+
+    def test_delete_and_find_work_on_the_same_list(self):
+        lineset = self.make()
+        self.assertEqual(lineset.find_next("line 3"), 2)
+        self.assertTrue(lineset.delete_rows([1]))
+        self.assertEqual([line.text for line in lineset.lines], ["line 1", "line 3"])
+
+
+if __name__ == "__main__":
+    unittest.main()
