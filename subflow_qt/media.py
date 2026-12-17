@@ -34,6 +34,14 @@ def _colors():
     return theme.palette(bool(theme.current_dark()))
 
 
+def _audio_devices():
+    """كروت الصوت اللي Qt شايفها. قايمة فاضية = مفيش مكان يطلع منه صوت."""
+    try:
+        return list(QtMultimedia.QMediaDevices.audioOutputs())
+    except Exception:
+        return []
+
+
 class VideoSurface(QtWidgets.QGraphicsView):
     """مساحة 16:9: الفيديو لو الباكند موجود، وطبقة الترجمة فوقه في الحالتين.
 
@@ -66,8 +74,12 @@ class VideoSurface(QtWidgets.QGraphicsView):
             return False
         try:
             self.player = QtMultimedia.QMediaPlayer(self)
-            audio = QtMultimedia.QAudioOutput(self)
-            self.player.setAudioOutput(audio)
+            # جهاز بلا كارت صوت (رَنَر CI، أو صندوق من غير PulseAudio):
+            # توصيل QAudioOutput من غير جهاز بيسيب المشغّل واقف على Stopped،
+            # فالملف ما بيتشغّلش خالص. الصورة مش محتاجة صوت.
+            if _audio_devices():
+                audio = QtMultimedia.QAudioOutput(self)
+                self.player.setAudioOutput(audio)
             # عنصر الفيديو الرسمي جوه المشهد: الطبقة اللي فوقه بترسم الترجمة
             self.video_item = QtMultimediaWidgets.QGraphicsVideoItem()
             self.scene_.addItem(self.video_item)

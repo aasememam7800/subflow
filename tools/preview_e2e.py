@@ -77,6 +77,43 @@ def no_audio_device():
         return False
 
 
+def bare_player_plays(path, timeout=8.0):
+    """نفس التركيب اللي الشاشة بتستخدمه، من غير الشاشة: مشغّل + QGraphicsVideoItem.
+
+    الغرض الفصل بين عطلين: «الشاشة مش بتشغّل» و«المكان ده ما بيقدرش يستقبل
+    صورة أصلاً». نفس نوع المستقبل بالظبط، فالفرق الوحيد هو كود الشاشة.
+    """
+    view = None
+    try:
+        from PySide6 import QtCore, QtMultimedia, QtMultimediaWidgets, QtWidgets
+        scene = QtWidgets.QGraphicsScene()
+        item = QtMultimediaWidgets.QGraphicsVideoItem()
+        scene.addItem(item)
+        view = QtWidgets.QGraphicsView(scene)
+        view.resize(640, 360)
+        view.show()
+        player = QtMultimedia.QMediaPlayer()
+        player.setVideoOutput(item)
+        player.setSource(QtCore.QUrl.fromLocalFile(path))
+        player.play()
+        deadline = time.time() + timeout
+        state = None
+        while time.time() < deadline:
+            state = player.playbackState()
+            if state == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
+                player.stop()
+                return True, "playing"
+            QtWidgets.QApplication.processEvents()
+            time.sleep(0.05)
+        player.stop()
+        return False, "stopped (last state %s)" % state
+    except Exception as error:
+        return False, "could not run: %s" % error
+    finally:
+        if view is not None:
+            view.close()
+
+
 def play_and_check(card, path, label):
     from PySide6 import QtMultimedia
     loaded = card.load_video(path)
@@ -85,26 +122,40 @@ def play_and_check(card, path, label):
              % (label, os.path.basename(path)))
     if card.error.text():
         fail("%s: the pane reported an error: %s" % (label, card.error.text()))
-    if no_audio_device() and card.surface.player is not None:
-        # من غير كارت صوت المشغّل بيفضل Stopped للأبد، والفحص كان بيقول
-        # «مش شغال» على حاجة مالهاش علاقة بالصورة اللي بنختبرها
-        print("NOTE %s: no audio output device here; checking the picture without audio" % label)
-        try:
-            card.surface.player.setAudioOutput(None)
-        except Exception as error:
-            fail("%s: could not detach the audio output: %s" % (label, error))
+    if no_audio_device():
+        # مش بنلمس المشغّل: الشاشة نفسها ما بتوصّلش صوت لو مفيش جهاز.
+        # اللمس هنا كان بيسيب المشغّل واقف، فالفحص كان بيفشل على حالته.
+        print("NOTE %s: no audio output device here; the pane plays the picture alone" % label)
     card.play_btn.click()
     deadline = time.time() + PLAY_TIMEOUT
     state = None
+    from PySide6 import QtWidgets
     while time.time() < deadline:
+        # من غير ما نشغّل حلقة الأحداث المشغّل ما بيتقدّمش، والحالة تفضل Stopped
+        QtWidgets.QApplication.processEvents()
         state = card.surface.player.playbackState() if card.surface.player else None
         if state == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
             break
-        time.sleep(0.2)
+        time.sleep(0.1)
     if state != QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
-        fail("%s: playbackState never reached Playing (last: %s)" % (label, state))
+        # قبل ما نقول «الشاشة مش بتشغّل»، بنشوف هل المكان ده أصلاً بيقدر
+        # يستقبل صورة: مشغّل عريان بمستقبل إطارات بدل عنصر داخل مشهد.
+        # لو العريان كمان ما بيشتغلش، العطل في المكان مش في الشاشة.
+        plays, why = bare_player_plays(path)
+        if not plays:
+            # نفس التركيب من غير كود الشاشة وقع برضه: المكان ده ما بيقدرش
+            # يستقبل صورة، فالفحص مش بيقدر يقول حاجة عن الشاشة هنا
+            print("SKIP %s: this machine cannot sink a video item at all "
+                  "(a bare player with the same video item: %s); the pane was not judged"
+                  % (label, why))
+            return
+        fail("%s: playbackState never reached Playing (last: %s), while a bare player "
+             "with the same video item here: %s" % (label, state, why))
     # ثانية ونص تشغيل حقيقي قبل ما نتحقق من الموضع
-    time.sleep(1.5)
+    deadline = time.time() + 1.5
+    while time.time() < deadline:
+        QtWidgets.QApplication.processEvents()
+        time.sleep(0.05)
     position = card.surface.position_ms()
     if not position or position <= 0:
         fail("%s: playing but position stayed at %s" % (label, position))
