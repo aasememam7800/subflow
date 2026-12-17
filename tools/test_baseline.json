@@ -12,7 +12,7 @@
   "plain": 0
  },
  "tests/test_burn_isolation.py": {
-  "methods": 6,
+  "methods": 7,
   "plain": 0
  },
  "tests/test_clean_rows.py": {
@@ -69,6 +69,10 @@
  },
  "tests/test_hymt3_context.py": {
   "methods": 3,
+  "plain": 0
+ },
+ "tests/test_hymt3_language.py": {
+  "methods": 10,
   "plain": 0
  },
  "tests/test_install.py": {

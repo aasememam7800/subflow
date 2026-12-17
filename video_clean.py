@@ -1231,8 +1231,10 @@ def process_one(video, settings, job, on_status, on_progress):
         on_status(msg("Removing the background noise"))
         cleaned = os.path.join(WORK_DIR, "speech_clean.wav")
         try:
+            # Keep the prepared audio's format for export. Faster-whisper
+            # already downmixes and resamples the file when it reads it.
             run_ffmpeg([ffmpeg, "-y", "-i", speech, "-af",
-                        "highpass=f=80,afftdn=nf=-25", "-ac", "1", "-ar", "16000",
+                        "highpass=f=80,afftdn=nf=-25",
                         cleaned], 10, 14, msg("Removing the background noise"))
             if os.path.exists(cleaned) and os.path.getsize(cleaned) > 1000:
                 speech = cleaned
@@ -6295,13 +6297,22 @@ def run_cli_mode(argv):
         SubFlow.exe --pip ...        pip (تثبيت الإضافات في فولدر المستخدم)
         SubFlow.exe --demucs ...     فصل الموسيقى
         SubFlow.exe --ffsubsync ...  مزامنة الترجمة
+        SubFlow.exe --e2e ...        فحص شامل للنسخة المثبتة (للاختبار فقط)
 
     الأوضاع دي كان مكتوب إنها موجودة (pip_command وdemucs_command وزرار المزامنة)
     بس مفيش كود بيستقبلها، فكل واحدة منهم كانت بتفتح نافذة SubFlow تانية.
     بترجّع False لو مفيش وضع مطلوب، وإلا بتنهي العملية بكود الخروج.
+
+    --e2e وضع اختبار بحت: مش بيتنادى من أي مكان في الواجهة، ومش بيظهر
+    للمستخدم في أي مسار، وبيتوقف عند أول سطر قبل ما Qt تتفتح أصلاً.
+    اللي بيستخدمه هو خط CI في .github/workflows/build-windows.yml عشان
+    يثبت إن الملف التنفيذي المثبَّت بيفرّغ ويترجم ويحرق فعلاً.
     """
     if len(argv) >= 2 and argv[1] == "--selftest":
         raise SystemExit(run_selftest())
+    if len(argv) >= 2 and argv[1] == "--e2e":
+        import e2e_smoke
+        raise SystemExit(e2e_smoke.main(list(argv[2:])))
     if len(argv) < 2 or argv[1] not in ("--pip", "--demucs", "--ffsubsync"):
         return False
     mode, rest = argv[1], list(argv[2:])
