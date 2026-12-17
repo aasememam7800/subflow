@@ -16,6 +16,7 @@ measured.
 import argparse
 import json
 import os
+import re
 
 MODELS = {
     "argos": {
@@ -90,6 +91,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", default="results")
     parser.add_argument("--out", default="results/table.md")
+    parser.add_argument("--readme", default="",
+                        help="replace the <!-- TABLE --> marker in this file")
     args = parser.parse_args()
 
     metrics = load(os.path.join(args.results, "metrics.json"))
@@ -121,7 +124,7 @@ def main():
         entry = copy[name]
         if name == "fixture" or not entry.get("lines"):
             continue
-        cue = cues.get(entry["pair"], {})
+        cue = cues.get("%s.%s" % (entry["engine"], entry["pair"]), {})
         sample = entry.get("samples") or []
         out.append("| %s | %s | %d | %d (%.1f%%)%s | %d | %d | %d | %s |" % (
             entry["engine"], entry["pair"], entry["lines"], entry["copied"],
@@ -141,6 +144,15 @@ def main():
 
     text = "\n".join(out) + "\n"
     open(args.out, "w", encoding="utf-8").write(text)
+    if args.readme and os.path.exists(args.readme):
+        body = open(args.readme, encoding="utf-8").read()
+        pattern = re.compile(r"### Table 1.*?(?=## Online engines)", re.S)
+        if "<!-- TABLE -->" in body:
+            body = body.replace("<!-- TABLE -->", text)
+        elif pattern.search(body):
+            body = pattern.sub(text + "\n", body)
+        open(args.readme, "w", encoding="utf-8").write(body)
+        print("readme updated:", args.readme)
     print(text)
 
 

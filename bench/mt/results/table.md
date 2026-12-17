@@ -17,8 +17,8 @@
 | argos | en-ar | 1012 | 77 (7.6%) / 4 cues | 0 | 110 | 33 | see notes |
 | argos | en-ja | 300 | 0 (0.0%) | 0 | 0 | 0 | see notes |
 | argos | en-ko | 300 | 0 (0.0%) | 0 | 1 | 1 | see notes |
-| opus | ar-en | 300 | 0 (0.0%) / 0 cues | 0 | 0 | 0 | see notes |
-| opus | en-ar | 300 | 0 (0.0%) / 4 cues | 0 | 0 | 0 | see notes |
+| opus | ar-en | 300 | 0 (0.0%) | 0 | 0 | 0 | see notes |
+| opus | en-ar | 300 | 0 (0.0%) | 0 | 0 | 0 | see notes |
 | opus | en-ja | 300 | 0 (0.0%) | 0 | 0 | 0 | see notes |
 | opus | en-ko | 16 | 0 (0.0%) | 0 | 3 | 3 | see notes |
 

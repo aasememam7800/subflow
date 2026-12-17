@@ -18,6 +18,7 @@ addressed with a bare ISO code, and en->ar came back in Persian for every cue.
 import argparse
 import json
 import os
+import sys
 
 import engines
 
@@ -31,6 +32,37 @@ def read_lines(path):
         return [line.rstrip("\n") for line in handle]
 
 
+def guard_outputs(texts, outputs):
+    """(ok, reason): every input answered, with text in it."""
+    outputs = list(outputs or [])
+    if len(outputs) != len(texts):
+        return False, "engine returned %d of %d lines" % (len(outputs), len(texts))
+    if any(not str(output or "").strip() for output in outputs):
+        return False, "empty output"
+    return True, ""
+
+
+def self_test():
+    """The guard must fail on the two cases the reviewer found."""
+    cases = [
+        ([], "engine returned 0 of 6 lines"),
+        ([""], "engine returned 1 of 6 lines"),
+        (["x"] + [""] * 5, "empty output"),
+    ]
+    ok = True
+    for outputs, expected in cases:
+        passed, reason = guard_outputs(["a"] * 6, outputs)
+        if passed or expected.split()[0] not in reason:
+            print("self-test FAILED: %r -> %s %s" % (outputs, passed, reason))
+            ok = False
+    passed, reason = guard_outputs(["a"] * 2, ["نص", "نص"])
+    if not passed:
+        print("self-test FAILED: complete output rejected:", reason)
+        ok = False
+    print("self-test:", "ok" if ok else "failed")
+    return ok
+
+
 def classify(text):
     import py3langid
     lang, score = py3langid.classify(text)
@@ -38,12 +70,16 @@ def classify(text):
 
 
 def main():
+    if "--self-test" in sys.argv:          # needs no model and no data
+        raise SystemExit(0 if self_test() else 1)
     parser = argparse.ArgumentParser()
     parser.add_argument("--models", required=True)
     parser.add_argument("--data", required=True)
     parser.add_argument("--engine", required=True)
     parser.add_argument("--out", default="")
     parser.add_argument("--pairs", default="")
+    parser.add_argument("--self-test", action="store_true",
+                        help="prove the guard fails on empty and short output")
     args = parser.parse_args()
 
     pairs = PAIRS
@@ -61,11 +97,30 @@ def main():
             kwargs = ({"threads": 1} if args.engine in ("hymt3", "qwen")
                       else {"intra_threads": 1})
             engine = engines.build(args.engine, args.models, src, dst, **kwargs)
-            outputs = engine.translate(texts)
+            outputs = list(engine.translate(texts))
         except Exception as error:
             results["%s.%s-%s" % (args.engine, src, dst)] = {
                 "ok": None, "error": "%s: %s" % (error.__class__.__name__, error)}
             print("%-6s %s->%s  ERROR %s" % (args.engine, src, dst, error))
+            failures += 1
+            continue
+        # A language check that passes on nothing is not a check. Every input
+        # must come back, with text in it, before any scoring happens.
+        if len(outputs) != len(texts):
+            results["%s.%s-%s" % (args.engine, src, dst)] = {
+                "ok": False, "wrong": None, "lines": len(texts),
+                "error": "engine returned %d of %d lines" % (len(outputs), len(texts))}
+            print("%-6s %s->%s  FAIL  engine returned %d of %d lines" % (
+                args.engine, src, dst, len(outputs), len(texts)))
+            failures += 1
+            continue
+        empty = sum(1 for output in outputs if not str(output or "").strip())
+        if empty:
+            results["%s.%s-%s" % (args.engine, src, dst)] = {
+                "ok": False, "wrong": empty, "lines": len(texts),
+                "error": "%d empty output(s)" % empty}
+            print("%-6s %s->%s  FAIL  %d empty output(s)" % (
+                args.engine, src, dst, empty))
             failures += 1
             continue
         detected = []
