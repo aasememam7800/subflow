@@ -35,6 +35,10 @@
   "methods": 0,
   "plain": 3
  },
+ "tests/test_delivery_qa.py": {
+  "methods": 0,
+  "plain": 52
+ },
  "tests/test_editor_document.py": {
   "methods": 23,
   "plain": 0
@@ -113,6 +117,10 @@
  },
  "tests/test_qt_auto.py": {
   "methods": 14,
+  "plain": 0
+ },
+ "tests/test_qt_burn_check.py": {
+  "methods": 6,
   "plain": 0
  },
  "tests/test_qt_check.py": {
