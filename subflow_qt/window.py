@@ -186,8 +186,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings["ui_language"] = code
         self.apply_direction()
         self.retranslate()
-        # الحفظ المرفوض بيتقال هنا كمان، مش في صفحة الإعدادات بس:
-        # تغيير اللغة اللي ما اتحفظش كان بيفضل ساكت
+        try:
+            self.side.setFixedWidth(self._sidebar_width())
+        except Exception:
+            self.engine.log_exception("sidebar width after language change failed")
+        # الرفض بيتقال، والاختيار شغال في الذاكرة لحد ما البرنامج يقفل
         self._save_settings()
 
     def _save_settings(self):

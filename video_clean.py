@@ -476,15 +476,22 @@ def load_settings():
             saved = json.load(handle)
         if not isinstance(saved, dict):
             log("Settings: used defaults, %s does not hold an object" % SETTINGS_PATH)
+            _LAST_LOAD[0] = ""
+            _LAST_LOAD_ERROR[0] = "not an object"
             return defaults
     except Exception as error:
         # سطر واضح في اللوج: منين جت الإعدادات أو ليه رجعنا للافتراضي
         log("Settings: used defaults, could not read %s (%s)" % (SETTINGS_PATH, error))
+        # العلامة بتتمسح: قراءة ناجحة قبل كده ما بتصلحش قراية فاشلة دلوقتي،
+        # وإلا الحفظ بيكتب الافتراضيات فوق ملف المستخدم.
+        _LAST_LOAD[0] = ""
+        _LAST_LOAD_ERROR[0] = str(error)
         return defaults
     log("Settings: read from %s (raw language=%s, dark=%s, quality=%s, device=%s)"
         % (SETTINGS_PATH, saved.get("ui_language"), saved.get("dark"),
            saved.get("quality"), saved.get("device")))
     _LAST_LOAD[0] = SETTINGS_PATH
+    _LAST_LOAD_ERROR[0] = ""
     if saved.get("quality") not in QUALITY_CODES:
         saved["quality"] = defaults["quality"]
     if saved.get("device") not in [code for _, code in DEVICES]:
@@ -530,11 +537,27 @@ def load_settings():
 
 
 def save_settings(settings):
+    """بيكتب الإعدادات، ويرجّع False لو الكتابة اترفضت أو فشلت.
+
+    الرفض لما الملف موجود وما اتقراش في التشغيل ده: اللي في الإيد في الحالة
+    دي افتراضات، وكتابتها بتمسح إعدادات المستخدم. الحكم هنا مش عند اللي
+    بينادي، لأن كتابة مباشرة من Tk كانت بتتخطى الحارس.
+
+    الكتابة الناجحة بتحدّث علامة القراءة: الملف بقى فيه اللي في الإيد، فأي
+    كتابة بعده آمنة. من غير السطر ده، أول ملف بيتعمل (هجرة، أو أول تغيير في
+    بروفايل جديد) ما بيسجّلش علامة، والتغيير اللي بعده بيترفض ويعيش في الذاكرة بس.
+    """
     settings.pop("_loaded_from", None)
     if not _OWNS_SETTINGS[0]:
         # نسخة تانية هي اللي شغالة، فما نكتبش فوق إعداداتها
         log("Settings: not saving, another SubFlow copy owns this session")
-        return
+        _refuse_save("another SubFlow copy owns this session")
+        return False
+    if os.path.exists(SETTINGS_PATH) and str(_LAST_LOAD[0] or "") != str(SETTINGS_PATH):
+        log("Settings: not saving, the file exists and was not read in this run (%s)"
+            % (_LAST_LOAD_ERROR[0] or "no read"))
+        _refuse_save(_LAST_LOAD_ERROR[0] or "the file was not read in this run")
+        return False
     try:
         os.makedirs(APP_DATA, exist_ok=True)
         temp_path = SETTINGS_PATH + ".tmp"
@@ -543,6 +566,23 @@ def save_settings(settings):
         os.replace(temp_path, SETTINGS_PATH)
     except Exception:
         log("Could not save the settings: " + traceback.format_exc())
+        _refuse_save("the file could not be written")
+        return False
+    # الملف بقى مطابق لللي في الإيد، فالقراءة اللي بعد كده مش لازم تتكرر
+    _LAST_LOAD[0] = SETTINGS_PATH
+    _LAST_LOAD_ERROR[0] = ""
+    return True
+
+
+def _refuse_save(reason):
+    """بيبلّغ المستخدم مرة واحدة إن الحفظ اترفض، لو حد سجّل دالة تبليغ."""
+    hook = SAVE_REFUSED_HOOK[0]
+    if hook is None:
+        return
+    try:
+        hook(reason)
+    except Exception:
+        log("Could not show the save refusal: " + traceback.format_exc())
 
 
 def is_missing_dll_error(error):
@@ -1930,6 +1970,9 @@ def pack_failure(detail):
 
 class App:
     def __init__(self, root):
+        # رفض الحفظ بيتقال هنا: تطبيق Tk ما كانش بيوري حاجة غير سطر في اللوج،
+        # فالمستخدم كان بيفكر إن تغيير كلمة السر أو التوقيت اتحفظ.
+        SAVE_REFUSED_HOOK[0] = self._save_refused
         self.root = root
         self.settings = load_settings()
         i18n.set_language(self.settings.get("ui_language", "ar"))
@@ -2392,6 +2435,18 @@ class App:
                 diag.swallowed()
         self._hide_idle_parts = _hide_idle_parts
         self.root.after(300, _hide_idle_parts)
+
+
+    def _save_refused(self, reason):
+        """رسالة واحدة واضحة بدل سطر في اللوج، وبعدها المستخدم يعرف إن الاختيار مؤقت."""
+        try:
+            messagebox.showwarning(
+                "SubFlow",
+                t("The settings were not saved: the settings file exists but could not "
+                  "be read in this run, so writing over it would wipe it. What you see "
+                  "on this screen is in effect now and will not survive closing the app."))
+        except Exception:
+            log("Could not show the save refusal: " + traceback.format_exc())
 
     def toggle_theme(self):
         before = self.root.geometry()
@@ -4870,6 +4925,11 @@ def _raise_window(hwnd):
 # مين صاحب الإعدادات: النسخة اللي خدت الجلسة بس هي اللي بتكتب
 _OWNS_SETTINGS = [True]
 _LAST_LOAD = [""]
+# سبب فشل آخر قراءة، عشان رسالة الرفض تقول السبب مش «مفيش»
+_LAST_LOAD_ERROR = [""]
+# مين يبلّغ المستخدم إن الحفظ اترفض: تطبيق Tk بيحط هنا دالة بتفتح رسالة.
+# الحارس نفسه ما بيعرفش واجهة، ورفض صامت معناه إن المستخدم فاكر إن اختياره اتحفظ.
+SAVE_REFUSED_HOOK = [None]
 
 
 # نبض الجلسة: صاحب الجلسة بيلمس الملف كل SESSION_HEARTBEAT ثانية، والقفل بيتعبر
