@@ -70,6 +70,12 @@ class FakeEngine:
         on_status("Working on " + os.path.basename(video))
         if mode == "fail":
             raise RuntimeError("boom")
+        if mode == "fail_after_srt":
+            # زي تفريغ مبتور: الترجمة الجزئية بتتحفظ وبعدها استثناء
+            partial = os.path.join(self.tmp, "partial.srt")
+            with open(partial, "w", encoding="utf-8") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
+            raise RuntimeError("truncated")
         if mode == "slow":
             for step in range(400):
                 if job["cancel"].is_set():
@@ -246,9 +252,24 @@ class FakeEngine:
     def auto_after(self, video, srt, settings, on_status, job=None, progress=None):
         self.auto_calls = getattr(self, "auto_calls", []) + [(video, srt, dict(settings))]
         on_status("auto next steps")
-        return {"srt": srt, "lines": 4, "translated": "",
-                "burned": os.path.join(self.tmp, "video_subtitled.mp4"), "notes": []}
+        notes = list(self.behavior.get("auto_notes") or [])
+        errors = [{"step": note, "message": self.behavior.get("auto_error", "engine down")}
+                  for note in notes if note in ("translate", "burn")]
+        import filestate
+        return {"srt": srt, "lines": 4,
+                "translated": "" if "translate" in notes else srt,
+                "burned": "" if "burn" in notes else os.path.join(self.tmp, "video_subtitled.mp4"),
+                "notes": notes, "errors": errors,
+                "state": filestate.state_for(notes)}
 
+
+    def completeness_for(self, srt):
+        """حكم اكتمال التفريغ زي اللي المحرك بيكتبه في تقرير الثقة."""
+        verdict = self.behavior.get("tail")
+        if not verdict:
+            return {}
+        return {"verdict": verdict, "last_end": 120.0, "duration": 600.0,
+                "tail_gap": 480.0}
 
     def font_for_srt(self, path):
         return "Arial"
