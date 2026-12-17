@@ -115,6 +115,10 @@
   "methods": 0,
   "plain": 17
  },
+ "tests/test_project_translation_memory.py": {
+  "methods": 9,
+  "plain": 0
+ },
  "tests/test_project_writer.py": {
   "methods": 0,
   "plain": 8
@@ -132,7 +136,7 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 106,
+  "methods": 108,
   "plain": 0
  },
  "tests/test_qt_cue_preview.py": {

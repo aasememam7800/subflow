@@ -689,6 +689,50 @@ class WorkspaceTest(unittest.TestCase):
         states = [entry.state for entry in window.batch.files]
         self.assertEqual(states, ["failed", "done"])
         self.assertIn("boom", window.batch.files[0].error)
+    def test_deferred_result_fit_after_its_label_is_deleted(self):
+        """بورت: الصفحة نفسها (pages.TranscribePage) بدل نافذة Tk.
+
+        السلوك اللي بيتأكد عليه ما اتغيّرش: الطلب المؤجّل لمقاس النص ما
+        بيرميش بعد ما النص نفسه اتمسح.
+        """
+        from unittest.mock import patch
+        from shiboken6 import isValid
+        from subflow_qt.pages import TranscribePage
+
+        engine = FakeEngine()
+        page = TranscribePage(engine, engine.load_settings())
+        self.addCleanup(page.deleteLater)
+        page._burned = []
+        page._on_all_done(False, 0, 1)  # Schedules the next event-loop fit.
+        page.result_text.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(page.result_text, QtCore.QEvent.DeferredDelete)
+        self.assertFalse(isValid(page.result_text))
+        errors = []
+        with patch.object(sys, "excepthook", side_effect=lambda _type, error, _tb: errors.append(error)):
+            self.app.processEvents()
+        self.assertEqual(errors, [])
+
+    def test_settings_from_ui_reach_the_engine(self):
+        """بورت: نفس الصفحة، بس الملف جاي من هيلبر الملفات بتاع الاختبارات.
+
+        اللي بيتأكد عليه زي ما هو: اللي المستخدم بيختاره في الصفحة بيوصل
+        للمحرك نفسه، مش بيفضل في الواجهة.
+        """
+        from subflow_qt.pages import TranscribePage
+
+        engine = FakeEngine()
+        page = TranscribePage(engine, engine.load_settings())
+        self.addCleanup(page.deleteLater)
+        page.add_paths([make_video(None, "a.mp4")])
+        page.q_box.setCurrentIndex(1)
+        page.l_box.setCurrentIndex(2)
+        page.precise_cb.setChecked(True)
+        page.words_cb.setChecked(False)
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
+        used = engine.calls[0][1]
+        self.assertEqual((used["quality"], used["language"], used["timing"], used["word_times"]),
+                         ("medium", "en", "precise", False))
 
     def test_low_confidence_lines_put_the_file_in_review(self):
         engine, window = self.make(behavior={"a.mp4": "low"})

@@ -2,6 +2,7 @@
 import os
 
 from PySide6 import QtCore, QtWidgets
+from shiboken6 import isValid
 
 import filestate
 import i18n
@@ -698,12 +699,16 @@ class TranscribePage(QtWidgets.QWidget):
         QLabel بيلف النص، بس الـlayout بياخد sizeHint مش heightForWidth، فآخر
         سطر طويل (زي سطر الحالات) كان بيتقص. بنحسبه بعد كل تغيير للنص.
         """
-        width = self.result_text.width()
+        # A queued fit can outlive the QLabel during window teardown.
+        text = getattr(self, "result_text", None)
+        if text is None or not isValid(text):
+            return
+        width = text.width()
         if width <= 0:
             return
-        needed = self.result_text.heightForWidth(width)
-        if needed > 0 and self.result_text.minimumHeight() != needed:
-            self.result_text.setMinimumHeight(needed)
+        needed = text.heightForWidth(width)
+        if needed > 0 and text.minimumHeight() != needed:
+            text.setMinimumHeight(needed)
 
     def _counts_line(self):
         counts = filestate.summarize(self._states.get(video, filestate.DONE)
