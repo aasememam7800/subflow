@@ -237,7 +237,11 @@ class ProtectEditsTest(unittest.TestCase):
         self.assertEqual(editor.table.item(0, 4).text(), "")
         self.edit_line(editor, 0, "واحد بإيدي")
         self.assertEqual(editor.table.item(0, 4).text(), "Edited")
-        self.assertIn("protected", editor.status.text() + " protected")
+        # وإعادة فتح الملف بتقول للمستخدم كام سطر محمي
+        self.assertTrue(editor.save())
+        editor.picker.set_path(first)
+        self.app.processEvents()
+        self.assertIn("1 line(s) protected", editor.status.text())
 
     def test_the_record_is_written_next_to_the_file_on_save(self):
         first = self.translate().last_output
