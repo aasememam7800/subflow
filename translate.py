@@ -135,6 +135,11 @@ def is_installed(models_dir, pair):
             and os.path.exists(os.path.join(base, "sentencepiece.model")))
 
 
+def has_route(src, dst):
+    """هل فيه حزمة أصلًا للزوج ده؟ قايمة فاضية من missing مش معناها جاهز."""
+    return bool(route(src, dst))
+
+
 def missing(models_dir, src, dst):
     return [pair for pair in route(src, dst) if not is_installed(models_dir, pair)]
 
@@ -525,7 +530,10 @@ def engine_ready(engine, models_dir, src, dst):
     """هل المحرك ده يقدر يشتغل دلوقتي من غير ما نبدأ ترجمة فعلية؟"""
     if engine == "argos":
         try:
-            return all(is_installed(models_dir, pair) for pair in route(src, dst))
+            # all() على طريق فاضي بترجع True، فكانت بتقول «جاهز» لزوج مالوش
+            # حزمة أصلًا - نفس غلطة القايمة الفاضية اللي كانت في الصفحة
+            pairs = route(src, dst)
+            return bool(pairs) and all(is_installed(models_dir, pair) for pair in pairs)
         except Exception:
             return False
     if engine in ("hy-mt3", "hymt3"):
@@ -671,10 +679,14 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
         _engine_descriptors(models_dir, src, dst), policy,
         progress=progress, cancel=cancel, log=log)
     if remaining:
-        raise EngineError(
-            t("No translation engine worked: ") +
-            "lines %s blocked by copy/deletion gate" %
-            ",".join(str(i + 1) for i in remaining[:5]))
+        # سطر محجوب عابر مش سبب لرمي الملف كله: المستخدم ممكن يخسر 570 سطر
+        # سليمين عشان سطر واحد. بنبلّغ عنهم وبنكمّل، واللي بينادي بيعلّم
+        # السطر ويعدّه بدل ما يرمي الشغل.
+        if resilience_out is not None:
+            resilience_out["blocked"] = list(remaining)
+        if log:
+            log("Line repair left %d line(s) blocked: %s" %
+                (len(remaining), ",".join(str(i + 1) for i in remaining[:5])))
     attempts = session.attempts[before:]
     failures = [(a.engine_id, a.reason) for a in attempts if not a.ok]
     if resilience_out is not None:
