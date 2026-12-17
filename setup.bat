@@ -56,7 +56,7 @@ echo source: %SRC% >> "%INSTLOG%"
 echo target: %DEST% >> "%INSTLOG%"
 
 set "COPYFAIL=0"
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py memory_io.py project_memory.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py README.txt SubFlow4.bat subflow_qt_main.py) do (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do (
     if exist "%SRC%%%F" (
         copy /y "%SRC%%%F" "%DEST%\%%F" >nul
         if errorlevel 1 (
@@ -90,7 +90,7 @@ echo.
 echo Checking copied files:
 set "COUNT=0"
 set "TOTAL=0"
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py memory_io.py project_memory.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py README.txt SubFlow4.bat subflow_qt_main.py) do (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do (
     set /a TOTAL+=1
     if exist "%DEST%\%%F" (
         set /a COUNT+=1

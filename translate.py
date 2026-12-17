@@ -58,7 +58,44 @@ PACKAGES = {
 SIZES_MB = {"ar_en": 78, "en_ar": 84, "en_ko": 115, "ko_en": 115,
             "en_ja": 115, "ja_en": 115}
 
-LANG_NAMES = {"ar": "Arabic", "en": "English", "ko": "Korean", "ja": "Japanese"}
+# اسم اللغة الكامل لكل لغة بيقدمها التطبيق (FAMILY_OF_LANG في subtitles.py).
+# المحركات اللي بتتخاطب باسم لغة (Hy-MT3) لازم تاخد الاسم ده مش الكود: كارت
+# الموديل بيقول صريح «both source_lang and target_lang should use the full
+# language names». الجدول ده هو المصدر الوحيد، وtest_hymt3_language بيتأكد
+# إنه مغطي كل لغة معروضة.
+LANG_NAMES = {
+    "ar": "Arabic",
+    "en": "English",
+    "fr": "French",
+    "de": "German",
+    "tr": "Turkish",
+    "ko": "Korean",
+    "ja": "Japanese",
+}
+
+
+class UnknownLanguage(ValueError):
+    """كود لغة مالوش اسم كامل في الجدول.
+
+    مفيش رجوع صامت للكود: المحرك اللي بياخد الاسم كان بيرد بلغة غلط لما
+    وصله الكود الخام، فالفشل هنا لازم يبان وقت الترجمة مش يعدي بهدوء.
+    """
+
+    def __init__(self, code):
+        ValueError.__init__(self, "no full language name for %r" % (code,))
+        self.code = code
+
+
+def language_name(code):
+    """اسم اللغة الكامل للمحركات اللي بتتخاطب بالاسم.
+
+    الكود المش معروف بيرمي UnknownLanguage. النداء اللي عايز يعدّي بكود
+    خام لازم يقول كده بنفسه، مش يستخبى في افتراضي هنا.
+    """
+    value = str(code or "").strip().lower()
+    if value not in LANG_NAMES:
+        raise UnknownLanguage(code)
+    return LANG_NAMES[value]
 
 _TRANSLATORS = {}
 
@@ -96,6 +133,11 @@ def is_installed(models_dir, pair):
     base = model_path(models_dir, pair)
     return (os.path.exists(os.path.join(base, "model", "model.bin"))
             and os.path.exists(os.path.join(base, "sentencepiece.model")))
+
+
+def has_route(src, dst):
+    """هل فيه حزمة أصلًا للزوج ده؟ قايمة فاضية من missing مش معناها جاهز."""
+    return bool(route(src, dst))
 
 
 def missing(models_dir, src, dst):
@@ -389,8 +431,12 @@ def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
         except Exception:
             verdict = {"reject_engine": False, "reasons": []}
         if verdict["reject_engine"]:
-            return False, ("copy/deletion gate: " +
-                           "; ".join(verdict["reasons"]))
+            reason = "; ".join(verdict["reasons"])
+            if reason.startswith("wrong_script"):
+                return False, t("Target script does not match the translation language") + ": " + reason
+            return False, "copy/deletion gate: " + reason
+        if verdict.get("requires_script_review"):
+            return False, t("Han-only output under a Japanese target needs review: Japanese and Chinese share Han")
     return True, ""
 
 
@@ -484,7 +530,10 @@ def engine_ready(engine, models_dir, src, dst):
     """هل المحرك ده يقدر يشتغل دلوقتي من غير ما نبدأ ترجمة فعلية؟"""
     if engine == "argos":
         try:
-            return all(is_installed(models_dir, pair) for pair in route(src, dst))
+            # all() على طريق فاضي بترجع True، فكانت بتقول «جاهز» لزوج مالوش
+            # حزمة أصلًا - نفس غلطة القايمة الفاضية اللي كانت في الصفحة
+            pairs = route(src, dst)
+            return bool(pairs) and all(is_installed(models_dir, pair) for pair in pairs)
         except Exception:
             return False
     if engine in ("hy-mt3", "hymt3"):
@@ -562,8 +611,7 @@ def _repair_blocked_lines(models_dir, src, dst, rows, result, used_engine,
         for index, fixed_row in zip(remaining, fixed):
             issues = translation_qa.check_line(
                 rows[index][2], fixed_row[2], src=src, dst=dst)
-            if any(item["code"] in ("untranslated_copy", "too_short", "empty")
-                   for item in issues):
+            if any(item["code"] in translation_qa.VIEWER_BLOCKING_CODES for item in issues):
                 still.append(index)
             else:
                 repaired[index][2] = fixed_row[2]
@@ -631,10 +679,14 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
         _engine_descriptors(models_dir, src, dst), policy,
         progress=progress, cancel=cancel, log=log)
     if remaining:
-        raise EngineError(
-            t("No translation engine worked: ") +
-            "lines %s blocked by copy/deletion gate" %
-            ",".join(str(i + 1) for i in remaining[:5]))
+        # سطر محجوب عابر مش سبب لرمي الملف كله: المستخدم ممكن يخسر 570 سطر
+        # سليمين عشان سطر واحد. بنبلّغ عنهم وبنكمّل، واللي بينادي بيعلّم
+        # السطر ويعدّه بدل ما يرمي الشغل.
+        if resilience_out is not None:
+            resilience_out["blocked"] = list(remaining)
+        if log:
+            log("Line repair left %d line(s) blocked: %s" %
+                (len(remaining), ",".join(str(i + 1) for i in remaining[:5])))
     attempts = session.attempts[before:]
     failures = [(a.engine_id, a.reason) for a in attempts if not a.ok]
     if resilience_out is not None:

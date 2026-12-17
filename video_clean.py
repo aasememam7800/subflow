@@ -82,6 +82,7 @@ except Exception:
                    + "\nFolder: " + _APP_DIR)
     raise SystemExit(1)
 
+from bisect import bisect_left
 import importlib.util
 import json
 import os
@@ -89,6 +90,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -472,15 +474,22 @@ def load_settings():
             saved = json.load(handle)
         if not isinstance(saved, dict):
             log("Settings: used defaults, %s does not hold an object" % SETTINGS_PATH)
+            _LAST_LOAD[0] = ""
+            _LAST_LOAD_ERROR[0] = "not an object"
             return defaults
     except Exception as error:
         # سطر واضح في اللوج: منين جت الإعدادات أو ليه رجعنا للافتراضي
         log("Settings: used defaults, could not read %s (%s)" % (SETTINGS_PATH, error))
+        # العلامة بتتمسح: قراءة ناجحة قبل كده ما بتصلحش قراية فاشلة دلوقتي،
+        # وإلا الحفظ بيكتب الافتراضيات فوق ملف المستخدم.
+        _LAST_LOAD[0] = ""
+        _LAST_LOAD_ERROR[0] = str(error)
         return defaults
     log("Settings: read from %s (raw language=%s, dark=%s, quality=%s, device=%s)"
         % (SETTINGS_PATH, saved.get("ui_language"), saved.get("dark"),
            saved.get("quality"), saved.get("device")))
     _LAST_LOAD[0] = SETTINGS_PATH
+    _LAST_LOAD_ERROR[0] = ""
     if saved.get("quality") not in QUALITY_CODES:
         saved["quality"] = defaults["quality"]
     if saved.get("device") not in [code for _, code in DEVICES]:
@@ -518,11 +527,27 @@ def load_settings():
 
 
 def save_settings(settings):
+    """بيكتب الإعدادات، ويرجّع False لو الكتابة اترفضت أو فشلت.
+
+    الرفض لما الملف موجود وما اتقراش في التشغيل ده: اللي في الإيد في الحالة
+    دي افتراضات، وكتابتها بتمسح إعدادات المستخدم. الحكم هنا مش عند اللي
+    بينادي، لأن كتابة مباشرة من Tk كانت بتتخطى الحارس.
+
+    الكتابة الناجحة بتحدّث علامة القراءة: الملف بقى فيه اللي في الإيد، فأي
+    كتابة بعده آمنة. من غير السطر ده، أول ملف بيتعمل (هجرة، أو أول تغيير في
+    بروفايل جديد) ما بيسجّلش علامة، والتغيير اللي بعده بيترفض ويعيش في الذاكرة بس.
+    """
     settings.pop("_loaded_from", None)
     if not _OWNS_SETTINGS[0]:
         # نسخة تانية هي اللي شغالة، فما نكتبش فوق إعداداتها
         log("Settings: not saving, another SubFlow copy owns this session")
-        return
+        _refuse_save("another SubFlow copy owns this session")
+        return False
+    if os.path.exists(SETTINGS_PATH) and str(_LAST_LOAD[0] or "") != str(SETTINGS_PATH):
+        log("Settings: not saving, the file exists and was not read in this run (%s)"
+            % (_LAST_LOAD_ERROR[0] or "no read"))
+        _refuse_save(_LAST_LOAD_ERROR[0] or "the file was not read in this run")
+        return False
     try:
         os.makedirs(APP_DATA, exist_ok=True)
         temp_path = SETTINGS_PATH + ".tmp"
@@ -531,6 +556,23 @@ def save_settings(settings):
         os.replace(temp_path, SETTINGS_PATH)
     except Exception:
         log("Could not save the settings: " + traceback.format_exc())
+        _refuse_save("the file could not be written")
+        return False
+    # الملف بقى مطابق لللي في الإيد، فالقراءة اللي بعد كده مش لازم تتكرر
+    _LAST_LOAD[0] = SETTINGS_PATH
+    _LAST_LOAD_ERROR[0] = ""
+    return True
+
+
+def _refuse_save(reason):
+    """بيبلّغ المستخدم مرة واحدة إن الحفظ اترفض، لو حد سجّل دالة تبليغ."""
+    hook = SAVE_REFUSED_HOOK[0]
+    if hook is None:
+        return
+    try:
+        hook(reason)
+    except Exception:
+        log("Could not show the save refusal: " + traceback.format_exc())
 
 
 def is_missing_dll_error(error):
@@ -694,11 +736,28 @@ def console_python():
     return exe
 
 
+# Demucs 4.0.1 uses Python random.randint for its default time shift.
+# Seed in the child, keeping the shift and making it repeatable on one stack.
+DEMUCS_SHIFT_SEED = 0
+
+
 def demucs_command(args):
-    """أمر تشغيل demucs: جوّه الحزمة وضع --demucs، وبرّه -m demucs."""
+    """Run Demucs in a separate process with a repeatable time shift."""
     if FROZEN:
         return [sys.executable, "--demucs"] + list(args)
-    return [console_python(), "-m", "demucs"] + list(args)
+    script = ("import random,runpy;random.seed(%d);"
+              "runpy.run_module('demucs',run_name='__main__',alter_sys=True)"
+              % DEMUCS_SHIFT_SEED)
+    return [console_python(), "-c", script] + list(args)
+
+
+def _run_demucs_cli(args):
+    import random
+    import runpy
+
+    random.seed(DEMUCS_SHIFT_SEED)
+    sys.argv = ["demucs"] + list(args)
+    runpy.run_module("demucs", run_name="__main__", alter_sys=True)
 
 
 def demucs_env():
@@ -1070,7 +1129,7 @@ def cache_reusable(cache, signature, offset):
 
 
 def process_one(video, settings, job, on_status, on_progress):
-    """بيعالج فيديو واحد. بيرجع مسارين الملفات اللي طلعوا."""
+    """Process one file. No speech is a normal result with empty subtitle paths."""
     ffmpeg = tool_path("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(t("ffmpeg is not in PATH"))
@@ -1173,7 +1232,8 @@ def process_one(video, settings, job, on_status, on_progress):
         try:
             # العلم بيتكتب بعد نجاح الفصل بس: كاش قديم من غير العلم بيتعامل
             # كأن الفصل ما حصلش، فبينفصل تاني (تكلفة إعادة فصل، ومفيش كذب)
-            if reused and cache.get("demucs_done") and os.path.exists(vocals):
+            if (reused and cache.get("demucs_done") and os.path.exists(vocals)
+                    and cache.get("demucs_shift_seed") == DEMUCS_SHIFT_SEED):
                 log("The separated audio is from an earlier attempt")
                 speech = vocals
             else:
@@ -1188,6 +1248,7 @@ def process_one(video, settings, job, on_status, on_progress):
                     # الفصل خلص فعلًا: بنعلّم الكاش، وده اللي بيخلي المحاولة الجاية
                     # تعيد الاستخدام بأمان حتى لو العملية اتقتلت قبل كده
                     cache["demucs_done"] = True
+                    cache["demucs_shift_seed"] = DEMUCS_SHIFT_SEED
                     try:
                         with open(cache_path, "w", encoding="utf-8") as handle:
                             json.dump(cache, handle, ensure_ascii=False)
@@ -1206,12 +1267,15 @@ def process_one(video, settings, job, on_status, on_progress):
     if job["cancel"].is_set():
         raise Cancelled()
 
+    before_denoise = speech
     if settings.get("denoise"):
         on_status(msg("Removing the background noise"))
         cleaned = os.path.join(WORK_DIR, "speech_clean.wav")
         try:
+            # Keep the prepared audio's format for export. Faster-whisper
+            # already downmixes and resamples the file when it reads it.
             run_ffmpeg([ffmpeg, "-y", "-i", speech, "-af",
-                        "highpass=f=80,afftdn=nf=-25", "-ac", "1", "-ar", "16000",
+                        "highpass=f=80,afftdn=nf=-25",
                         cleaned], 10, 14, msg("Removing the background noise"))
             if os.path.exists(cleaned) and os.path.getsize(cleaned) > 1000:
                 speech = cleaned
@@ -1317,21 +1381,79 @@ def process_one(video, settings, job, on_status, on_progress):
                 % (chosen, traceback.format_exc()))
 
     on_status(msg("Transcribing"))
-    segments, info = model.transcribe(speech, **kwargs)
+    asr_track = speech
+    segments, info = model.transcribe(asr_track, **kwargs)
     duration = getattr(info, "duration", 0) or 0
+    # Denoise can erase weak speech before the VAD ever lets Whisper see it.
+    # If VAD kept nothing, retry once on the same track before denoising.
+    if speech != before_denoise and getattr(info, "duration_after_vad", None) == 0:
+        if job["cancel"].is_set():
+            raise Cancelled()
+        log("Voice activity detection kept no audio after denoising; retrying without denoise")
+        asr_track = before_denoise
+        segments, info = model.transcribe(asr_track, **kwargs)
+        duration = getattr(info, "duration", 0) or duration
+    log("Voice activity detection kept %s of %.3f s" % (
+        getattr(info, "duration_after_vad", "unknown"), duration))
     global LAST_DETECTED
     LAST_DETECTED = str(getattr(info, "language", "") or "")
     probability = getattr(info, "language_probability", 0) or 0
     log("Detected language: %s (%d%%)" % (LAST_DETECTED, int(probability * 100)))
 
+    raw_voice = None
+
+    def missing_original_voice(segment, signal):
+        """Ask the original track to corroborate ambiguous processed cues."""
+        nonlocal raw_voice
+        if asr_track == wav or not qc.needs_original_voice_check(signal):
+            return False
+        if raw_voice is None:
+            # Reuse faster-whisper's Silero VAD, once and only if needed.
+            # Its default regions already include 400 ms of boundary padding.
+            from faster_whisper.audio import decode_audio
+            from faster_whisper.vad import get_speech_timestamps
+            try:
+                intervals = get_speech_timestamps(decode_audio(wav))
+                raw_voice = ([r["start"] / 16000 for r in intervals],
+                             [r["end"] / 16000 for r in intervals])
+            except Exception:
+                # A missing corroboration check is not evidence of silence.
+                log("No-speech guard could not check voice activity on the original track:\n"
+                    + traceback.format_exc())
+                raw_voice = False
+        if raw_voice is False:
+            return False
+        starts, ends = raw_voice
+        index = bisect_left(ends, segment.start)
+        return index == len(starts) or starts[index] > segment.end
+
     rows = []
     signals = []
+    first_decoded = last_decoded = None
+    dropped_no_speech = 0
     transcribe_started = time.time()
     for segment in segments:
         if job["cancel"].is_set():
             raise Cancelled()
-        rows.append((segment.start, segment.end, segment.text))
-        signals.append(qc.confidence_signal(segment))
+        row = (segment.start, segment.end, segment.text)
+        if first_decoded is None or row[0] < first_decoded[0]:
+            first_decoded = row
+        if last_decoded is None or row[1] > last_decoded[1]:
+            last_decoded = row
+        signal = qc.confidence_signal(segment)
+        reason = None
+        if qc.is_likely_non_speech(signal):
+            reason = "Whisper no-speech and weak decoding"
+        elif missing_original_voice(segment, signal):
+            reason = "ambiguous processed cue without original-track voice activity"
+        if reason:
+            dropped_no_speech += 1
+            log("No-speech guard: dropped %.2f-%.2f s (%s; no_speech_prob=%s, avg_logprob=%s)"
+                % (segment.start, segment.end, reason,
+                   signal["no_speech_prob"], signal["avg_logprob"]))
+        else:
+            rows.append(row)
+            signals.append(signal)
         if duration:
             share = min(segment.end / duration, 1.0)
             elapsed = max(0.001, time.time() - transcribe_started)
@@ -1341,11 +1463,13 @@ def process_one(video, settings, job, on_status, on_progress):
                    human_seconds(left) if left is not None else None,
                    msg("Finished %d%% of the audio", int(share * 100)))
 
-    # اكتمال التفريغ: مولّد segments ممكن ينتهي مبكرًا دون استثناء،
-    # فمن غير المقارنة دي بيُكتب SRT مبتور ويُعامل كأنه كامل. القياس من
-    # الصفوف الخام قبل حذف التكرارات، لأن مدى المولّد هو محل الحكم.
-    completeness = qc.transcription_completeness(
-        rows, duration or total_seconds)
+    if job["cancel"].is_set():
+        raise Cancelled()
+
+    # Completeness is about how far the decoder ran, not where the last
+    # retained speech ended. Do not flag a tail just because we filtered it.
+    coverage_rows = [first_decoded, last_decoded] if last_decoded is not None else []
+    completeness = qc.transcription_completeness(coverage_rows, duration or total_seconds)
 
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
@@ -1355,7 +1479,13 @@ def process_one(video, settings, job, on_status, on_progress):
             log("Silence guard: dropped %d repeated or hallucinated line(s)" % dropped)
 
     if not rows:
-        raise RuntimeError(t("No speech found in this file"))
+        LAST_DETECTED = ""
+        note = msg("No speech found in this file")
+        log("No speech found in this file; no subtitles written")
+        clear_own_work()
+        on_status(note)
+        report(100, None, note)
+        return "", "", extras, 0
 
     log("Transcription completeness: %s (last cue %.2f s of %.2f s, "
         "tail %.2f s)" % (completeness["verdict"],
@@ -1399,7 +1529,11 @@ def process_one(video, settings, job, on_status, on_progress):
                       "file; check the tail before translating or burning"))
 
     clear_own_work()
-    report(100)
+    note = ""
+    if dropped_no_speech:
+        note = msg("Skipped %d likely non-speech cue(s)", dropped_no_speech)
+        on_status(note)
+    report(100, None, note)
     return srt_path, txt_path, extras, len(rows)
 
 
@@ -1443,6 +1577,8 @@ def write_burnable_srt(source, target, top=False):
             rows = subtitles.mark_rtl(rows)
             subtitles.write_srt(target, rows, newline="\n")
             return
+    except subtitles.SubtitleDecodeError:
+        raise  # An ambiguous subtitle must not be passed to FFmpeg as raw bytes.
     except Exception:
         log("Could not normalise the subtitles for burning:\n" + traceback.format_exc())
     shutil.copyfile(source, target)
@@ -1495,6 +1631,44 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
     # الصوت بتاع تفريغ شغال في نفس الوقت
     shutil.rmtree(burn_dir, ignore_errors=True)
     return target
+
+
+def burn_vertical(video, srt_path, job, on_status, style):
+    """One vertical MP4 with burned captions. The legacy burn is unchanged."""
+    import vertical_output
+
+    ffmpeg = tool_path("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError(t("ffmpeg is not in PATH"))
+    if not has_video_stream(video):
+        raise RuntimeError(t("Burning needs a file with a video track, and this file has none"))
+
+    platform = style["vertical_platform"]
+    layout = vertical_output.caption_layout(style)
+    color = dict(COLORS).get(style["font_color"], "#FFFFFF")
+    with tempfile.TemporaryDirectory(prefix="subflow-vertical-") as work:
+        measure = vertical_output.CaptionFitProbe(ffmpeg, work, style, layout,
+                                                  lambda args, **kw: run_cmd(args, job, **kw))
+        rows = vertical_output.prepared_rows(srt_path, layout, measure)
+        emitted = {line: measure.bounds[line] for _start, _end, text in rows for line in text.splitlines()}
+        os.makedirs(OUT_DIR, exist_ok=True)
+        name = fit_name(os.path.splitext(os.path.basename(video))[0])
+        target = unique_path(os.path.join(OUT_DIR, name + "_" + platform + "_9x16.mp4"))
+        on_status(msg("Burning the subtitles into the video (re-encode, takes time)"))
+        vertical_output.write_captions(os.path.join(work, "captions.ass"), rows, style, color, layout)
+        command = [ffmpeg, "-y", "-i", os.path.abspath(video),
+                   "-map", "0:V:0", "-map", "0:a:0?",
+                   "-vf", vertical_output.FRAME_FILTER + ",ass=captions.ass",
+                   "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
+                   "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                   "-ac", "2", "-ar", "48000", "-map_metadata", "-1",
+                   "-movflags", "+faststart", target]
+        try:
+            run_cmd(command, job, cwd=work)
+        except Exception:
+            _remove_quietly(target)
+            raise
+    return target, rows, emitted
 
 
 THEMES = {
@@ -1897,6 +2071,9 @@ def pack_failure(detail):
 
 class App:
     def __init__(self, root):
+        # رفض الحفظ بيتقال هنا: تطبيق Tk ما كانش بيوري حاجة غير سطر في اللوج،
+        # فالمستخدم كان بيفكر إن تغيير كلمة السر أو التوقيت اتحفظ.
+        SAVE_REFUSED_HOOK[0] = self._save_refused
         self.root = root
         self.settings = load_settings()
         i18n.set_language(self.settings.get("ui_language", "ar"))
@@ -2359,6 +2536,18 @@ class App:
                 diag.swallowed()
         self._hide_idle_parts = _hide_idle_parts
         self.root.after(300, _hide_idle_parts)
+
+
+    def _save_refused(self, reason):
+        """رسالة واحدة واضحة بدل سطر في اللوج، وبعدها المستخدم يعرف إن الاختيار مؤقت."""
+        try:
+            messagebox.showwarning(
+                "SubFlow",
+                t("The settings were not saved: the settings file exists but could not "
+                  "be read in this run, so writing over it would wipe it. What you see "
+                  "on this screen is in effect now and will not survive closing the app."))
+        except Exception:
+            log("Could not show the save refusal: " + traceback.format_exc())
 
     def toggle_theme(self):
         before = self.root.geometry()
@@ -3378,6 +3567,9 @@ class App:
         threading.Thread(target=self.show_info, args=(videos[0],), daemon=True).start()
         self.job = {"cancel": threading.Event(), "proc": None}
         self._last_error = ""
+        self._empty_files = 0
+        self._transcribed_files = 0
+        self.last_srt = ""
         self.reset_panel(buttons=False)
         self.show_bar(True)
         self.choose.state(["disabled"])
@@ -3446,6 +3638,11 @@ class App:
                         msg('Something went wrong with "%s". Details are in the error log.', n), "#ed313e"))
                     self.ui(lambda m=message: self.detail.configure(text=m))
                 else:
+                    if not lines and not srt_path:
+                        self._empty_files += 1
+                        self.ui(lambda: self.detail.configure(text=t("No speech found in this file")))
+                        continue
+                    self._transcribed_files += 1
                     self.last_srt = srt_path
                     log("Done: %s and %s" % (srt_path, txt_path))
                     try:
@@ -3622,6 +3819,12 @@ class App:
                 except Exception:
                     diag.swallowed()
             beep(False)
+        elif getattr(self, "_empty_files", 0) and not getattr(self, "_transcribed_files", 0):
+            text = (msg("No speech found in this file") if self._empty_files == 1
+                    else msg("No speech found in %d file(s)", self._empty_files))
+            self.reset_panel(text, "#73a89a")
+            self.detail.configure(text=t("No subtitle files were created."))
+            beep(True)
         else:
             if getattr(self, "burn_failed", False):
                 self.reset_panel(msg('Done. The files are ready in the output folder, '
@@ -3645,6 +3848,8 @@ class App:
                     diag.swallowed()
             else:
                 self.reset_panel(msg('Done. The files are ready in the output folder'), "#73a89a")
+            if getattr(self, "_empty_files", 0):
+                self.detail.configure(text=t("No speech found in %d file(s)") % self._empty_files)
             beep(True)
             # الفتح بيحترم خيار «افتح فولدر الناتج»، مش بيفتح على طول
             self.maybe_open_output()
@@ -4836,6 +5041,11 @@ def _raise_window(hwnd):
 # مين صاحب الإعدادات: النسخة اللي خدت الجلسة بس هي اللي بتكتب
 _OWNS_SETTINGS = [True]
 _LAST_LOAD = [""]
+# سبب فشل آخر قراءة، عشان رسالة الرفض تقول السبب مش «مفيش»
+_LAST_LOAD_ERROR = [""]
+# مين يبلّغ المستخدم إن الحفظ اترفض: تطبيق Tk بيحط هنا دالة بتفتح رسالة.
+# الحارس نفسه ما بيعرفش واجهة، ورفض صامت معناه إن المستخدم فاكر إن اختياره اتحفظ.
+SAVE_REFUSED_HOOK = [None]
 
 
 # نبض الجلسة: صاحب الجلسة بيلمس الملف كل SESSION_HEARTBEAT ثانية، والقفل بيتعبر
@@ -6127,8 +6337,7 @@ def run_tool_mode(argv):
         return True
     if "--demucs" in argv:
         index = argv.index("--demucs")
-        sys.argv = ["demucs"] + argv[index + 1:]
-        runpy.run_module("demucs", run_name="__main__", alter_sys=True)
+        _run_demucs_cli(argv[index + 1:])
         return True
     if "--ffsubsync" in argv:
         index = argv.index("--ffsubsync")
@@ -6189,13 +6398,22 @@ def run_cli_mode(argv):
         SubFlow.exe --pip ...        pip (تثبيت الإضافات في فولدر المستخدم)
         SubFlow.exe --demucs ...     فصل الموسيقى
         SubFlow.exe --ffsubsync ...  مزامنة الترجمة
+        SubFlow.exe --e2e ...        فحص شامل للنسخة المثبتة (للاختبار فقط)
 
     الأوضاع دي كان مكتوب إنها موجودة (pip_command وdemucs_command وزرار المزامنة)
     بس مفيش كود بيستقبلها، فكل واحدة منهم كانت بتفتح نافذة SubFlow تانية.
     بترجّع False لو مفيش وضع مطلوب، وإلا بتنهي العملية بكود الخروج.
+
+    --e2e وضع اختبار بحت: مش بيتنادى من أي مكان في الواجهة، ومش بيظهر
+    للمستخدم في أي مسار، وبيتوقف عند أول سطر قبل ما Qt تتفتح أصلاً.
+    اللي بيستخدمه هو خط CI في .github/workflows/build-windows.yml عشان
+    يثبت إن الملف التنفيذي المثبَّت بيفرّغ ويترجم ويحرق فعلاً.
     """
     if len(argv) >= 2 and argv[1] == "--selftest":
         raise SystemExit(run_selftest())
+    if len(argv) >= 2 and argv[1] == "--e2e":
+        import e2e_smoke
+        raise SystemExit(e2e_smoke.main(list(argv[2:])))
     if len(argv) < 2 or argv[1] not in ("--pip", "--demucs", "--ffsubsync"):
         return False
     mode, rest = argv[1], list(argv[2:])
@@ -6207,9 +6425,7 @@ def run_cli_mode(argv):
             from pip._internal.cli.main import main as pip_main
             code = pip_main(rest)
         elif mode == "--demucs":
-            import runpy
-            sys.argv = ["demucs"] + rest
-            runpy.run_module("demucs", run_name="__main__", alter_sys=True)
+            _run_demucs_cli(rest)
         else:
             from ffsubsync.ffsubsync import main as ffsubsync_main
             sys.argv = ["ffsubsync"] + rest

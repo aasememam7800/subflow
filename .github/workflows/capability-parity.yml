@@ -1,0 +1,121 @@
+name: Capability parity
+
+# البوّابة اللي كانت ناقصة: كل قدرة main كان بيوصّلها والفرع مش واصّلها تفشّل
+# البناء. الاختبارات القديمة كانت بتسوق النافذة القديمة، فلما النافذة اتغيّرت
+# مشيت معاها ومحدش لاحظ اللي اتشال؛ الفحص ده بيقارن سطح القدرات نفسه.
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      main_ref:
+        description: 'Commit to compare this checkout against. Leave empty for the commit before this checkout, which is not necessarily the tip the branch was on before a push; a base that is not an ancestor of this checkout is refused.'
+        required: false
+        default: ''
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          # التاريخ الكامل: الفحص بيحتاج الـcommit اللي قبل الـpush والـmerge
+          # commit بتاع الـPR، والاتنين مش موجودين في checkout سطحي.
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch the main branch
+        run: git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+
+      # الـbase بيتحدد لكل نوع حدث على حدة، ومفيش مسار بيقع على "main الحالية"
+      # بالصدفة:
+      # - PR: الـcheckout هو الـmerge commit اللي GitHub بناه، فأبوه الأول هو
+      #   الشجرة اللي اندمج فيها. `pull_request.base.sha` مش مستخدم: ده tip
+      #   بتاع main وقت فتح الـPR، فلو main اتحرّك المقارنة بتتم مع شجرة
+      #   محدش دمجها.
+      # - push على main: الـbase هو `github.event.before` — الـcommit اللي كان
+      #   main عليه قبل الـpush. من غير كده الـcheckout بيقارن نفسه بنفسه،
+      #   ولو main اتحرّك قبل تشغيل متأخر أو إعادة تشغيل الـbase يبقى أحدث من
+      #   الشجرة اللي اتدفعت. غيابه أو كونه كله أصفار (فرع جديد/force push)
+      #   فشل صريح، مش تخطٍّ.
+      # - workflow_dispatch: الـbase هو مدخل `main_ref`، ولو فاضي يبقى الـcommit
+      #   اللي قبل الـcheckout. برضه مش main الحالية.
+      - name: Compare this branch against main
+        env:
+          BEFORE: ${{ github.event.before }}
+          INPUT_REF: ${{ inputs.main_ref }}
+        run: |
+          set -euo pipefail
+          MERGE="$(git rev-parse HEAD)"
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              BASE="$(git rev-parse HEAD^1)"
+              PR_HEAD="$(git rev-parse HEAD^2)"
+              ;;
+            push)
+              BASE="${BEFORE:-}"
+              if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+                echo "::error::the push event carries no pre-push commit (before='$BASE'); refusing to compare a tree against itself"
+                exit 1
+              fi
+              if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+                git fetch --no-tags origin "$BASE" || {
+                  echo "::error::cannot fetch the pre-push commit $BASE, so there is no base to compare against"
+                  exit 1
+                }
+              fi
+              PR_HEAD="$MERGE"
+              ;;
+            workflow_dispatch)
+              BASE="${INPUT_REF:-}"
+              if [ -z "$BASE" ]; then
+                BASE="HEAD^"
+              fi
+              if ! BASE="$(git rev-parse --verify "${BASE}^{commit}")"; then
+                echo "::error::cannot resolve the base to compare against (input main_ref='${INPUT_REF:-}')"
+                exit 1
+              fi
+              PR_HEAD="$MERGE"
+              ;;
+            *)
+              echo "::error::unsupported event $GITHUB_EVENT_NAME: this gate has no defined base for it"
+              exit 1
+              ;;
+          esac
+          # الـbase لازم يكون سلف الـcommit اللي بنختبره: قاعدة أحدث منه، أو من
+          # فرع تاني، مش مقارنة يعتمد عليها حد.
+          if ! git merge-base --is-ancestor "$BASE" "$MERGE"; then
+            echo "::error::the base $BASE is not an ancestor of $MERGE, so this is not a comparison anyone can trust"
+            exit 1
+          fi
+          if [ "$BASE" = "$MERGE" ]; then
+            echo "::error::the base and the commit under test are the same commit ($MERGE); that comparison can only pass by comparing a tree against itself"
+            exit 1
+          fi
+          echo "event:          $GITHUB_EVENT_NAME"
+          echo "base resolved:  $BASE"
+          echo "merge compared: $MERGE"
+          echo "pr head:        $PR_HEAD"
+          {
+            echo "### What this run compared"
+            echo ""
+            echo "| | commit |"
+            echo "|---|---|"
+            echo "| base (the main side of the comparison) | \`$BASE\` |"
+            echo "| commit checked out | \`$MERGE\` |"
+            echo "| pull request head | \`$PR_HEAD\` |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          python tools/capability_parity.py \
+            --main-ref "$BASE" \
+            --target . \
+            --summary "$GITHUB_STEP_SUMMARY"

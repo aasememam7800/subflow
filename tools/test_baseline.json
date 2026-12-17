@@ -7,12 +7,20 @@
   "methods": 7,
   "plain": 0
  },
+ "tests/test_blocked_line_keeps_file.py": {
+  "methods": 3,
+  "plain": 0
+ },
  "tests/test_blocker_fixes.py": {
   "methods": 3,
   "plain": 0
  },
  "tests/test_burn_isolation.py": {
-  "methods": 5,
+  "methods": 7,
+  "plain": 0
+ },
+ "tests/test_capability_parity.py": {
+  "methods": 14,
   "plain": 0
  },
  "tests/test_clean_rows.py": {
@@ -20,15 +28,19 @@
   "plain": 6
  },
  "tests/test_completeness.py": {
-  "methods": 10,
+  "methods": 11,
   "plain": 0
  },
  "tests/test_confidence.py": {
-  "methods": 11,
+  "methods": 13,
   "plain": 0
  },
  "tests/test_core.py": {
   "methods": 18,
+  "plain": 0
+ },
+ "tests/test_coverage_audit.py": {
+  "methods": 11,
   "plain": 0
  },
  "tests/test_corrections.py": {
@@ -43,8 +55,16 @@
   "methods": 0,
   "plain": 52
  },
+ "tests/test_documents.py": {
+  "methods": 9,
+  "plain": 0
+ },
  "tests/test_editor_document.py": {
   "methods": 23,
+  "plain": 0
+ },
+ "tests/test_encoding_memory.py": {
+  "methods": 2,
   "plain": 0
  },
  "tests/test_engine_resilience.py": {
@@ -71,8 +91,12 @@
   "methods": 3,
   "plain": 0
  },
+ "tests/test_hymt3_language.py": {
+  "methods": 10,
+  "plain": 0
+ },
  "tests/test_install.py": {
-  "methods": 5,
+  "methods": 8,
   "plain": 0
  },
  "tests/test_job_queue.py": {
@@ -88,11 +112,23 @@
   "plain": 0
  },
  "tests/test_memory_engine.py": {
-  "methods": 7,
+  "methods": 9,
   "plain": 0
  },
  "tests/test_memory_io.py": {
-  "methods": 36,
+  "methods": 62,
+  "plain": 0
+ },
+ "tests/test_no_speech_pipeline_wiring.py": {
+  "methods": 6,
+  "plain": 0
+ },
+ "tests/test_no_speech_rule.py": {
+  "methods": 10,
+  "plain": 0
+ },
+ "tests/test_pdf_font_coverage.py": {
+  "methods": 10,
   "plain": 0
  },
  "tests/test_pdf_export.py": {
@@ -111,6 +147,10 @@
   "methods": 0,
   "plain": 17
  },
+ "tests/test_project_translation_memory.py": {
+  "methods": 9,
+  "plain": 0
+ },
  "tests/test_project_writer.py": {
   "methods": 0,
   "plain": 8
@@ -128,7 +168,7 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 11,
+  "methods": 20,
   "plain": 0
  },
  "tests/test_qt_auto.py": {
@@ -155,12 +195,20 @@
   "methods": 12,
   "plain": 0
  },
+ "tests/test_qt_encoding_dialog.py": {
+  "methods": 2,
+  "plain": 0
+ },
  "tests/test_qt_export.py": {
   "methods": 7,
   "plain": 0
  },
+ "tests/test_qt_folder_watch.py": {
+  "methods": 13,
+  "plain": 0
+ },
  "tests/test_qt_glossary_io.py": {
-  "methods": 10,
+  "methods": 13,
   "plain": 0
  },
  "tests/test_qt_lastrun.py": {
@@ -172,7 +220,7 @@
   "plain": 0
  },
  "tests/test_qt_phase2.py": {
-  "methods": 20,
+  "methods": 22,
   "plain": 0
  },
  "tests/test_qt_precheck.py": {
@@ -184,6 +232,10 @@
   "plain": 0
  },
  "tests/test_qt_session.py": {
+  "methods": 4,
+  "plain": 0
+ },
+ "tests/test_qt_vertical_output.py": {
   "methods": 4,
   "plain": 0
  },
@@ -199,8 +251,36 @@
   "methods": 0,
   "plain": 4
  },
+ "tests/test_run_tests_guards.py": {
+  "methods": 4,
+  "plain": 0
+ },
+ "tests/test_script_aware_length.py": {
+  "methods": 18,
+  "plain": 0
+ },
+ "tests/test_settings_guard.py": {
+  "methods": 6,
+  "plain": 0
+ },
  "tests/test_silence.py": {
   "methods": 15,
+  "plain": 0
+ },
+ "tests/test_subtitle_encodings.py": {
+  "methods": 7,
+  "plain": 0
+ },
+ "tests/test_subtitle_format_reimport.py": {
+  "methods": 6,
+  "plain": 0
+ },
+ "tests/test_text_route_engine.py": {
+  "methods": 4,
+  "plain": 0
+ },
+ "tests/test_text_translate.py": {
+  "methods": 6,
   "plain": 0
  },
  "tests/test_theme.py": {
@@ -219,8 +299,24 @@
   "methods": 0,
   "plain": 13
  },
+ "tests/test_translate_route.py": {
+  "methods": 5,
+  "plain": 0
+ },
  "tests/test_translation_qa.py": {
   "methods": 12,
+  "plain": 0
+ },
+ "tests/test_untranslated_cue.py": {
+  "methods": 8,
+  "plain": 0
+ },
+ "tests/test_vertical_output.py": {
+  "methods": 11,
+  "plain": 0
+ },
+ "tests/test_window_drop.py": {
+  "methods": 10,
   "plain": 0
  }
 }

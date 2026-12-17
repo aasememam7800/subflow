@@ -246,6 +246,131 @@ def _find_font():
     return None, None
 
 
+# A PDF carries one font, and a font draws only the characters its own cmap
+# holds. FPDF does not treat the rest as an error: it draws nothing, so a line
+# in a script the font has no glyphs for disappears from the page while the
+# export still reports success. The export therefore asks the font what it can
+# actually draw before it writes anything.
+#
+# Ranges are the blocks a subtitle file realistically carries. A character
+# outside every range is still reported, under its own code point, so an
+# unusual script is named rather than dropped.
+_SCRIPT_RANGES = (
+    ("Latin", ((0x0000, 0x024F), (0x1E00, 0x1EFF), (0x2C60, 0x2C7F),
+               (0xA720, 0xA7FF), (0xAB30, 0xAB6F))),
+    ("Greek", ((0x0370, 0x03FF), (0x1F00, 0x1FFF))),
+    ("Cyrillic", ((0x0400, 0x052F), (0x2DE0, 0x2DFF), (0xA640, 0xA69F))),
+    ("Armenian", ((0x0530, 0x058F),)),
+    ("Hebrew", ((0x0590, 0x05FF),)),
+    ("Arabic", ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF),
+                (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))),
+    ("Devanagari", ((0x0900, 0x097F), (0xA8E0, 0xA8FF))),
+    ("Bengali", ((0x0980, 0x09FF),)),
+    ("Gurmukhi", ((0x0A00, 0x0A7F),)),
+    ("Gujarati", ((0x0A80, 0x0AFF),)),
+    ("Oriya", ((0x0B00, 0x0B7F),)),
+    ("Tamil", ((0x0B80, 0x0BFF),)),
+    ("Telugu", ((0x0C00, 0x0C7F),)),
+    ("Kannada", ((0x0C80, 0x0CFF),)),
+    ("Malayalam", ((0x0D00, 0x0D7F),)),
+    ("Sinhala", ((0x0D80, 0x0DFF),)),
+    ("Thai", ((0x0E00, 0x0E7F),)),
+    ("Lao", ((0x0E80, 0x0EFF),)),
+    ("Tibetan", ((0x0F00, 0x0FFF),)),
+    ("Myanmar", ((0x1000, 0x109F),)),
+    ("Ethiopic", ((0x1200, 0x139F),)),
+    ("Khmer", ((0x1780, 0x17FF),)),
+    ("CJK", ((0x2E80, 0x2FDF), (0x3000, 0x303F), (0x3040, 0x30FF),
+             (0x3100, 0x312F), (0x3130, 0x318F), (0x31A0, 0x31FF),
+             (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xAC00, 0xD7AF),
+             (0xF900, 0xFAFF), (0xFF00, 0xFFEF), (0x20000, 0x2FA1F))),
+)
+
+
+class PdfFontCoverageError(RuntimeError):
+    """The export font cannot draw every script in the text."""
+
+    def __init__(self, font_name, font_path, scripts):
+        self.scripts = tuple(scripts)
+        self.font_name = font_name
+        self.font_path = font_path
+        listed = _join_names(self.scripts)
+        super().__init__(
+            "PDF not written: %s has no %s glyphs, so those lines would be "
+            "missing from the page. No font SubFlow can use on this PC covers %s."
+            % (font_name, listed, listed))
+
+
+def _join_names(names):
+    names = list(names)
+    if len(names) <= 1:
+        return names[0] if names else ""
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def script_of(char):
+    """The script a character belongs to, or None when no range claims it."""
+    code = ord(char)
+    for name, ranges in _SCRIPT_RANGES:
+        for low, high in ranges:
+            if low <= code <= high:
+                return name
+    return None
+
+
+def scripts_in_text(text):
+    """Every non-Latin script present in the text."""
+    found = set()
+    for char in str(text or ""):
+        name = script_of(char)
+        if name and name != "Latin":
+            found.add(name)
+    return found
+
+
+@lru_cache(maxsize=8)
+def _font_codepoints(font_path):
+    """The code points this font can draw, or None when the file cannot be read."""
+    try:
+        from fontTools.ttLib import TTFont
+    except Exception:
+        return None
+    try:
+        font = TTFont(str(font_path), fontNumber=0, lazy=True)
+        try:
+            cmap = font.getBestCmap() or {}
+        finally:
+            font.close()
+    except Exception:
+        return None
+    return frozenset(cmap)
+
+
+def unrenderable_scripts(text, font_path):
+    """Scripts in the text whose characters the font has no glyph for."""
+    covered = _font_codepoints(font_path)
+    if not covered:
+        # A font we cannot read is not a font we can accuse.
+        return []
+    missing = {}
+    for char in str(text or ""):
+        if char.isspace() or unicodedata.category(char) in ("Cc", "Cf", "Cs"):
+            continue
+        if ord(char) in covered:
+            continue
+        name = script_of(char) or ("U+%04X" % ord(char))
+        missing.setdefault(name, char)
+    return sorted(missing)
+
+
+def _pdf_check_coverage(rows, title, font_path, font_name):
+    """Refuse before writing when the font cannot draw every script in the text."""
+    text = "\n".join([str(title or "")] + [str(row[2]) for row in rows])
+    missing = unrenderable_scripts(text, font_path)
+    if missing:
+        raise PdfFontCoverageError(font_name, font_path, missing)
+
+
 def pdf_available():
     try:
         import fpdf  # noqa: F401
@@ -355,6 +480,7 @@ def write_pdf(path, rows, title=""):
     font_path, font_name = _find_font()
     if not font_path:
         raise RuntimeError("No font with Arabic support was found on this PC")
+    _pdf_check_coverage(rows, title, font_path, font_name)
 
     pdf = FPDF(orientation="P", unit="mm", format="A4")
     pdf.set_auto_page_break(True, margin=15)

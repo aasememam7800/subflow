@@ -9,11 +9,13 @@ import os
 
 from PySide6 import QtCore, QtGui, QtGui as _QtGui, QtWidgets
 
+from subtitles import SUBTITLE_FORMATS
+
 import editor_document
 from .pages import _scroll
 from .pages_export import KINDS
 from .strings import tr
-from .widgets import PathPicker, button, card, label
+from .widgets import PathPicker, SubtitlePathPicker, button, card, label
 from .worker import TaskRunner
 from . import cue_preview
 
@@ -115,7 +117,7 @@ class EditorPage(QtWidgets.QWidget):
         root.addWidget(self.title)
 
         self.file_card, fl = card()
-        self.picker = PathPicker((".srt", ".ass"))
+        self.picker = SubtitlePathPicker(SUBTITLE_FORMATS)
         self.picker.pathChanged.connect(self.load_file)
         fl.addWidget(self.picker)
         file_row = QtWidgets.QHBoxLayout()
