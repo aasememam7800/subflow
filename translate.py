@@ -74,10 +74,28 @@ LANG_NAMES = {
 }
 
 
+class UnknownLanguage(ValueError):
+    """كود لغة مالوش اسم كامل في الجدول.
+
+    مفيش رجوع صامت للكود: المحرك اللي بياخد الاسم كان بيرد بلغة غلط لما
+    وصله الكود الخام، فالفشل هنا لازم يبان وقت الترجمة مش يعدي بهدوء.
+    """
+
+    def __init__(self, code):
+        ValueError.__init__(self, "no full language name for %r" % (code,))
+        self.code = code
+
+
 def language_name(code):
-    """اسم اللغة الكامل للمحركات اللي بتتخاطب بالاسم. كود مش معروف يرجع زي ما هو."""
-    value = str(code or "").strip()
-    return LANG_NAMES.get(value.lower(), value)
+    """اسم اللغة الكامل للمحركات اللي بتتخاطب بالاسم.
+
+    الكود المش معروف بيرمي UnknownLanguage. النداء اللي عايز يعدّي بكود
+    خام لازم يقول كده بنفسه، مش يستخبى في افتراضي هنا.
+    """
+    value = str(code or "").strip().lower()
+    if value not in LANG_NAMES:
+        raise UnknownLanguage(code)
+    return LANG_NAMES[value]
 
 _TRANSLATORS = {}
 
