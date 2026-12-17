@@ -1261,6 +1261,35 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state != FAILED_STATE
                                    and not window.busy, timeout=20))
         self.assertNotEqual(window.batch.files[0].state, FAILED_STATE)
+    def test_repairing_missing_tools_is_closed_while_a_job_runs(self):
+        engine, window = self.make(behavior={}, lang="en")
+        engine.check_status = lambda: [{"key": "ffmpeg", "label": "ffmpeg", "state": "missing"}]
+        strip = window.workspace.tools
+        strip.refresh()
+        self.assertFalse(strip.isHidden())
+        self.assertTrue(strip.fix_btn.isEnabled())
+        window.busy = True
+        window._set_controls_busy()
+        self.assertFalse(strip.fix_btn.isEnabled())
+        window.busy = False
+        window._set_controls_busy()
+        self.assertTrue(strip.fix_btn.isEnabled())
+
+    def test_translate_only_output_is_what_the_burn_uses(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.ask_quit = lambda: True
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        entry.srt = path
+        window.burn_mp4(entry)
+        self.assertTrue(wait_until(self.app, lambda: engine.burned, timeout=15))
+        _video, burned_srt, _style, _top = engine.burned[0]
+        self.assertEqual(burned_srt, path,
+                         "the burn used a different subtitle than the one the editor holds")
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()

@@ -315,6 +315,7 @@ class MainWindow(QtWidgets.QMainWindow):
             entry.plan(settings, self.batch.mode, has_video)
         self.batch.changed.emit()
         self.busy = True
+        self._set_controls_busy()
         self._queue_paths = queue
         old_thread, old_worker = self.thread, self.worker
         if old_thread is not None:
@@ -422,8 +423,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_task_finished(self):
         if self._running_entry() is None and self.busy and self.batch.mode == MODE_TRANSLATE:
             self.busy = False
-            self.set_sync_state()
-            self.refresh_last_run()
+            self._set_controls_busy()
             self.batch.changed.emit()
 
     def _running_entry(self):
@@ -794,7 +794,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return pairs
 
         self.busy = True
-        self.set_sync_state()
+        self._set_controls_busy()
         runner = self._spawn_runner()
         runner.result.connect(lambda _pairs: self._models_ready(dialog))
         runner.failed.connect(lambda message: self.workspace.lines.status_message(
@@ -877,6 +877,15 @@ class MainWindow(QtWidgets.QMainWindow):
             available = False
         self.workspace.export_bar.set_format_available(
             "pdf", available, "" if available else tr("pdf_missing"))
+
+    def _set_controls_busy(self):
+        """كل الأزرار اللي ما ينفعش تشتغل وسط مهمة: مزامنة، آخر حرق، وصلّح الناقص."""
+        self.set_sync_state()
+        self.refresh_last_run()
+        try:
+            self.workspace.tools.set_job_busy(self.busy)
+        except Exception:
+            pass
 
     def set_sync_state(self):
         """زرار المزامنة بيتقفل من غير ffsubsync، وكمان طول ما فيه شغل شغال."""
@@ -1020,8 +1029,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _burn_finished(self):
         self._burn_runner = None
         self.busy = False
-        self.set_sync_state()
-        self.refresh_last_run()
+        self._set_controls_busy()
         self.batch.changed.emit()
 
     def burn_preview(self):

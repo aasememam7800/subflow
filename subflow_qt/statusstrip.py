@@ -31,6 +31,9 @@ class ToolsStrip(QtWidgets.QFrame):
         self.fix_btn.clicked.connect(self.fix)
         layout.addWidget(self.text, 1)
         layout.addWidget(self.fix_btn)
+        # شغل البرنامج كله (تفريغ/حرق) بيقفل «صلّح الناقص» كمان: مفيش pip
+        # بيشتغل تحت تفريغ شغال
+        self._job_busy = False
         self.runner = TaskRunner(self)
         self.runner.status.connect(self._on_status)
         self.runner.result.connect(lambda _r: self.refresh())
@@ -56,9 +59,13 @@ class ToolsStrip(QtWidgets.QFrame):
             return
         names = "، ".join(str(row.get("label")) for row in missing)
         self.text.setText(tr("tools_missing") % names)
-        self.fix_btn.setEnabled(not self.busy)
+        self.fix_btn.setEnabled(not self.busy and not self._job_busy)
         self.setVisible(True)
         self.changed.emit()
+
+    def set_job_busy(self, busy):
+        self._job_busy = bool(busy)
+        self.refresh()
 
     def fix(self):
         if self.busy:
