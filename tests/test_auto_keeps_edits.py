@@ -32,6 +32,12 @@ class MergeKeptEditsTest(unittest.TestCase):
         self.out = tempfile.mkdtemp()
         self.old_out = engine._vc.OUT_DIR
         engine._vc.OUT_DIR = self.out
+        # اللغة المكتشفة عالم في video_clean، واختبار تفريغ قبله في نفس
+        # العملية بيسيبها بلغة تانية؛ لو طلعت نفس لغة الهدف الكود بيعتبر
+        # الترجمة مش محتاجة ويتخطاها، فالاختبار كان بيتوقف على ترتيب الملفات.
+        self.old_detected = engine.detected_language
+        engine.detected_language = lambda: ""
+        self.addCleanup(setattr, engine, "detected_language", self.old_detected)
         self.source = write_srt(os.path.join(self.folder, "movie.srt"),
                                 ["Hello there", "World now", "Third line"])
         self.target = write_srt(os.path.join(self.out, "movie_ar.srt"),
@@ -157,6 +163,8 @@ class AutoAfterTest(unittest.TestCase):
         # بيثبّتها هنا زي ما اتعمل في test_qt_real_engine.
         self.real_detected = engine.detected_language
         engine.detected_language = lambda: "en"
+        # من غير الرجوع ده كان الـlambda بيفضل شغال لكل ملف بعده في نفس العملية.
+        self.addCleanup(setattr, engine, "detected_language", self.real_detected)
         self.machine = os.path.join(self.out, "movie_ar_2.srt")
 
         def fake_translate(path, src, dst, name, progress, cancel, **kwargs):

@@ -176,6 +176,10 @@ class TranscribeWorker(QtCore.QObject):
                             _output_dir(engine), fresh[-1])
                     self.file_failed.emit(video, str(message)[:300], info)
                 else:
+                    if not rows and not srt:
+                        self.file_done.emit(video, "", "", 0,
+                                            {"extras": list(extras or []), "state": filestate.NO_SPEECH})
+                        continue
                     successes += 1
                     engine.log("Done: %s and %s" % (srt, txt))
                     info = {"extras": list(extras or []), "auto": None,

@@ -214,9 +214,10 @@ class ProcessOneCompletenessTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _run(self, last_end, duration=1200.0):
-        segments = [_segment(0.0, 5.0, "hello"),
-                    _segment(last_end - 5.0, last_end, "world")]
+    def _run(self, last_end, duration=1200.0, segments=None):
+        if segments is None:
+            segments = [_segment(0.0, 5.0, "hello"),
+                        _segment(last_end - 5.0, last_end, "world")]
         info = types.SimpleNamespace(
             duration=duration, language="en", language_probability=0.99)
 
@@ -247,6 +248,22 @@ class ProcessOneCompletenessTests(unittest.TestCase):
         path = os.path.join(self.vc.OUT_DIR, "clip.confidence.json")
         with open(path, encoding="utf-8") as handle:
             return json.load(handle)
+
+    def test_rejected_tail_stays_out_of_srt_and_signals_but_not_coverage(self):
+        music = _segment(1193.0, 1198.0, "invented")
+        music.no_speech_prob, music.avg_logprob = 0.703, -0.920
+        speech = _segment(0.0, 5.0, "spoken")
+        srt_path, _, _, count = self._run(1198.0, segments=[speech, music])
+        self.assertEqual(count, 1)
+        with open(srt_path, encoding="utf-8") as handle:
+            srt = handle.read()
+        self.assertIn("spoken", srt)
+        self.assertNotIn("invented", srt)
+        confidence = self._confidence()
+        self.assertEqual(confidence["total"], 1)
+        self.assertEqual(confidence["segments"][0]["no_speech_prob"], 0.01)
+        self.assertEqual(confidence["completeness"]["last_end"], 1198.0)
+        self.assertEqual(self.statuses[-1], ("Skipped %d likely non-speech cue(s)", (1,)))
 
     def test_complete_transcript_returns_and_reports_100(self):
         srt_path, txt_path, extras, count = self._run(1198.0)

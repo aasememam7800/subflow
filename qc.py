@@ -393,6 +393,28 @@ def confidence_signal(segment):
     }
 
 
+def is_likely_non_speech(signal):
+    """Use both Whisper signals; preserve uncertain or missing evidence.
+
+    Whisper lets high no_speech_prob through when avg_logprob is above -1.
+    Close part of that gap without treating poor decoding alone as silence.
+    These are decoder-window signals, not independent per-word probabilities.
+    """
+    no_speech = _finite_float(signal.get("no_speech_prob"))
+    logprob = _finite_float(signal.get("avg_logprob"))
+    return (no_speech is not None and 0.60 < no_speech <= 1.0
+            and logprob is not None and logprob <= -0.80)
+
+
+def needs_original_voice_check(signal):
+    """An ambiguous cue on processed audio needs independent voice activity."""
+    no_speech = _finite_float(signal.get("no_speech_prob"))
+    logprob = _finite_float(signal.get("avg_logprob"))
+    return (no_speech is not None and no_speech <= 1.0
+            and (no_speech >= 0.45 or
+                 (no_speech >= 0.35 and logprob is not None and logprob <= -0.80)))
+
+
 def needs_review(signal, thresholds=None):
     """True لو أي إشارة موجودة عدّت عتبتها. الغائب لا يُعلَّم."""
     limits = dict(CONFIDENCE_THRESHOLDS)

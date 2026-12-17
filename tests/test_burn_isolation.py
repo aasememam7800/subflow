@@ -249,6 +249,23 @@ class BurnIsolation(unittest.TestCase):
                          "a cancelled separation left a partial vocals.wav to be reused")
         self.assertFalse(os.path.isdir(sep_dir), "the cancelled separation left its folder")
 
+    def test_source_demucs_child_seeds_the_shift_and_forwards_arguments(self):
+        import random
+
+        pkg = os.path.join(self.home, "demucs")
+        os.makedirs(pkg)
+        with open(os.path.join(pkg, "__init__.py"), "w", encoding="utf-8"):
+            pass
+        with open(os.path.join(pkg, "__main__.py"), "w", encoding="utf-8") as handle:
+            handle.write("import random,sys\nprint(random.randint(0,22050), *sys.argv[1:])\n")
+        env = dict(os.environ, PYTHONPATH=self.home)
+        args = ["--two-stems=vocals", "a clip.wav"]
+        cmd = video_clean.demucs_command(args)
+        expected = "%d %s" % (random.Random(video_clean.DEMUCS_SHIFT_SEED).randint(0, 22050),
+                              " ".join(args))
+        for _ in range(2):
+            self.assertEqual(subprocess.check_output(cmd, text=True, env=env).strip(), expected)
+
     def test_the_cache_says_demucs_done_only_after_a_finished_separation(self):
         """العلم هو اللي بيمنع إعادة استخدام vocals ناقص من مسار مش إلغاء.
 
@@ -278,8 +295,9 @@ class BurnIsolation(unittest.TestCase):
                 pass
 
             def transcribe(self, path, **kwargs):
-                return [], types.SimpleNamespace(duration=1.0, language="en",
-                                                 language_probability=0.9)
+                # Simulate a real failure after extraction so the cache stays
+                # available. An empty transcript is now a successful outcome.
+                raise RuntimeError("test: transcription interrupted")
 
         real_module = sys.modules.get("faster_whisper")
         sys.modules["faster_whisper"] = types.SimpleNamespace(WhisperModel=FakeModel)
@@ -309,8 +327,10 @@ class BurnIsolation(unittest.TestCase):
             video_clean.process_one(video, settings, {"cancel": threading.Event(), "proc": None},
                                     lambda text: None, lambda *args: None)
         with io.open(cache_file, encoding="utf-8") as handle:
-            self.assertTrue(json.load(handle).get("demucs_done"),
+            cache = json.load(handle)
+            self.assertTrue(cache.get("demucs_done"),
                             "a finished separation did not mark the cache")
+            self.assertEqual(cache.get("demucs_shift_seed"), video_clean.DEMUCS_SHIFT_SEED)
 
     def test_a_missing_demucs_does_not_rewrite_the_users_preference(self):
         """الأداة مش موجودة: الرن ده يمشي من غير فصل، واختيار المستخدم يفضل زي ما هو.
