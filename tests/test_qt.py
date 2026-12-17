@@ -2195,7 +2195,9 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(wait_until(self.app, lambda: len(getattr(engine, "exported", [])) >= 2,
                                    timeout=10))
         kinds = [kind for _path, kind in engine.exported]
-        self.assertEqual(kinds, ["txt", "docx"])
+        # كل صيغة بتتصدّر في runner لوحدها، فالترتيب اللي بيوصل بيه المحرك
+        # مش وعد: اللي بيتأكد عليه إن كل صيغة اتطلبت وصلت، مش مين خلص الأول.
+        self.assertEqual(sorted(kinds), ["docx", "txt"])
 
     def test_tidy_goes_through_the_engine_and_can_be_undone(self):
         engine, window = self.make()
