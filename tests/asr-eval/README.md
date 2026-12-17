@@ -1,0 +1,233 @@
+# Measuring Arabic transcription accuracy
+
+**Internal measurement only. This folder never ships.** The audio is cleared for
+research and evaluation use and nothing else. It must never go into the SubFlow
+installer, a public release, or a public repository, and this repository must stay
+private. That is a standing release invariant, not a note about this one set. The reason,
+and the in-house alternative if a shipped set is ever needed, is in `NOTICE.md`. The
+scoring script and the procedure are ours and carry no such limit.
+
+This folder holds a small reference set of real Egyptian Arabic speech with verbatim
+transcripts, and the procedure that turns one SubFlow transcription run into numbers.
+Use it before a release, and again after any change to the model, the decoding
+settings, the cue timing or the audio pre-processing.
+
+You do not need to install anything. The scoring script is `tools/measure.py` and it
+uses the Python that comes with the build.
+
+## What is in the set
+
+| | |
+| --- | --- |
+| clips | 30 |
+| total audio | 14 min 33 s |
+| clip length | 13.3 s to 37.6 s |
+| speakers | 13, one interview each |
+| reference segments | 133 (the cues a correct transcription should produce) |
+| reference words | 2,298 |
+| clips with no English | 13 |
+| clips with some English | 17 (1 to 27 English words each) |
+
+The speech is spontaneous conversation from informal interviews recorded at the
+German University in Cairo: people talking about their studies, work, travel and
+family. It is Egyptian dialect, not Modern Standard Arabic, and it includes the usual
+disfluencies, restarts, filler words, numbers and names.
+
+Each clip is one speaker's turns from one interview, kept in their original order and
+joined with 0.30 s of silence. The reference times are the boundaries of those turns,
+so they are exact rather than hand-marked.
+
+## Run it in three steps
+
+### 1. Transcribe the clips
+
+1. Open SubFlow and go to the transcribe screen.
+2. Add all 30 files from `tests\asr-eval\audio`. You can select them all at once in
+   the file picker, or drop the folder on the window.
+3. Set the language to Arabic.
+4. Leave these off: translation, burn, auto flow, denoise, clean video, audio only,
+   and the reading pass. The clips are already clean 16 kHz mono audio, so denoising
+   only adds a step, and the reading pass rewrites cue boundaries, which would show up
+   as merged and split cues the model never produced.
+5. Leave word timings on. Set the timing mode to the one you ship as the default, and
+   write down which one you used (fast or precise) and the model size, because the
+   numbers are only comparable between runs with the same settings.
+6. Start the queue. On a machine with a GPU this is faster than real time; on CPU only
+   expect several times longer than the audio.
+7. The SRT files land in `%LOCALAPPDATA%\SubFlow\output`, named after each clip
+   (`eg-01-S04.srt` and so on). If you run the same clip twice, the second file is
+   `eg-01-S04_2.srt`; the script uses the newest one and tells you when it did.
+
+Do not edit the SRT files. What you measure is what the app produced.
+
+### 2. Score it
+
+From the repo folder, in a normal command prompt:
+
+    py -3.11 tools\measure.py --check --refs tests\asr-eval\refs
+
+That only validates the reference files and prints a line per clip. Then:
+
+    py -3.11 tools\measure.py --refs tests\asr-eval\refs --srt "%LOCALAPPDATA%\SubFlow\output" --manifest tests\asr-eval\manifest.json
+
+Add `--json results.json` to keep the numbers for a release note or a comparison with
+an earlier run. Add `--help` for every option.
+
+If some clips are missing from the output folder, the script says so at the end and
+leaves them out of the numbers. Clips it could not find are not failures, they are
+missing data, so transcribe them before you quote a total.
+
+### 3. Read the numbers
+
+The per-clip table has one row per clip. The block at the end pools every clip: errors
+are added up and divided by the total, not averaged over clips, so long clips count
+more than short ones.
+
+    WER        word error rate: (substitutions + deletions + insertions) / reference words
+    CER        character error rate on the same text with spaces removed
+    sub/del/ins how many words were wrong, missing, or added
+    start      cue start bias in ms: the mean signed error, positive means cues start late
+    s|MAE      cue start mean absolute error in ms
+    e|MAE      cue end mean absolute error in ms
+    mrg        cues that carry words from more than one reference segment
+    drop       reference segments no cue covered at all
+    splt       reference segments spread over more than one cue
+
+How to use them:
+
+- **WER is the headline, CER is the fairer one for Arabic.** Dialect spelling varies
+  (يعني / يعنى, إن / ان), and normalization already folds the common variants, but
+  some differences survive. When WER is much worse than CER, the transcription is
+  probably right and spelled differently. When both are bad, it is mishearing.
+- **Bias and MAE are two different problems.** If the start bias is close to the start
+  MAE (say bias +180 ms, MAE 190 ms), the app is simply late by a constant, and the
+  number to act on is the bias itself: subtract it from the cue starts by hand for now.
+  A global timing offset setting is planned and is not in the build yet. If the MAE is
+  much larger than the bias, the timing is noisy and subtracting an offset will not
+  help.
+- **Merged and dropped segments are what a viewer notices.** A merged cue shows two
+  turns on screen at once; a dropped segment is a line that never appeared. They also
+  cost words in WER, but read them separately.
+- **One word error is 0.04 points of WER on this set.** With about 2,300 reference
+  words, a difference smaller than roughly 2 points of WER is inside the noise of a
+  set this size. Compare runs on the same clips and the same settings; do not compare
+  a number from this set with a number from a different one.
+- The `arabic` and `code-switched` lines split the pool. Egyptian speech mixes English
+  constantly, so a worse number on the code-switched clips is normal, but it should
+  not be dramatically worse: that would mean the app loses the Arabic around the
+  English words.
+
+## When the numbers are bad
+
+Read the group lines first, they say where the problem is.
+
+- WER up on the code-switched clips while the arabic group holds: the model still hears
+  the Arabic, and it is losing the English words around it. Open one of those SRTs before
+  changing anything.
+- WER up on both groups: the model, the model size or the decoding changed. Nothing
+  about dialect handling is implicated.
+- CER close to WER on both: words are being missed, not spelled differently. CER much
+  lower than WER means the transcription is mostly right and spelled its own way, which
+  is a normalization question, not a hearing one.
+- Start bias close to start MAE (say +250 ms bias, 260 ms MAE) is a systematic offset:
+  every cue is late by about the same amount. Until there is a global offset setting,
+  the fix is to subtract the bias from the cue starts by hand and re-export; a global
+  timing offset is planned, not shipped. If the MAE is far larger than the bias, the
+  error is random and subtracting an offset will not help; look at what is rebuilding
+  cue boundaries after transcription.
+
+## How the app's cues are matched to the reference
+
+The script does not try to line cues up by position. It flattens the reference and the
+SRT into two word sequences and aligns them with the usual edit-distance alignment,
+after normalizing both sides. That gives, for every reference word, the SRT word it
+corresponds to (or nothing, if it was deleted) and, through the SRT word, the cue it
+landed in. From there:
+
+- a reference segment whose words land in one cue is measured for timing: start error
+  and end error against the reference segment;
+- a segment whose words are spread over several cues counts as split and is left out
+  of the timing numbers, because no single cue has a timing to compare;
+- a cue holding words from two or more segments counts as merged, and the segments
+  involved are left out of the timing numbers for the same reason;
+- a segment with no aligned word at all counts as dropped.
+
+Insertions (words the app produced that are not in the reference) raise WER but do not
+affect timing.
+
+## Normalization
+
+Both sides go through the same function before anything is counted, so the numbers
+measure hearing and not spelling. It folds:
+
+- diacritics (tashkeel) and tatweel are removed;
+- أ إ آ ٱ become ا, ى and ئ become ي, ة becomes ه, ؤ becomes و, a standalone ء is dropped;
+- Arabic-Indic digits ٠-٩ and ۰-۹ become 0-9;
+- punctuation, symbols and bidi control marks are removed and become spaces;
+- Latin letters are lowercased;
+- runs of spaces collapse.
+
+This matches `tm.normalize` in the repo, so the app and the measurement agree on what
+counts as the same word. If you change one, change the other, or the numbers stop
+comparing.
+
+## What this set covers, and what it does not
+
+Covers: real Egyptian dialect, spontaneous speech with disfluencies, 13 speakers,
+13 interviews, mixed gender, a realistic amount of English code-switching, a few
+numbers and names, clean 16 kHz recordings.
+
+Does not cover, and this is why a good score here is an indicator and not a verdict:
+
+- **Overlap.** The source corpus cut each speaker's turn separately, so no clip has two
+  people talking at once. SubFlow will meet overlap on real material and this set says
+  nothing about it.
+- **One voice per clip.** Each clip is a single speaker, so a cue that spans a speaker
+  change is never tested.
+- **Register.** These are interviews, close to a microphone, not vlogs, phone calls,
+  street noise, music, shouting or whispering. There is no far-field or noisy audio.
+- **Speakers.** 13 people, all students or staff at one Cairo university, mostly in
+  their twenties. No children, no elderly voices, no regional accents from outside
+  Cairo.
+- **Content.** A few hundred words of vocabulary in total. Technical, religious,
+  medical or legal vocabulary, and long numbers, are barely present.
+- **Timing truth.** The reference boundaries are the corpus's own turn boundaries, so
+  they are the moment a turn starts and ends. A subtitler might legitimately place a
+  cue a little earlier; the bias number will show that as a constant offset.
+- **Length.** 14 minutes is enough to see a big regression and not enough to prove a
+  small improvement.
+
+Treat it as a tripwire: if the numbers move a lot, something changed. It is not a
+benchmark to publish and not a comparison against other apps.
+
+## Adding clips, or using a different set
+
+The script only needs two things: a folder of reference files and a folder of SRTs
+with matching names.
+
+A reference file is one line per segment, UTF-8, tab separated:
+
+    start_ms<TAB>end_ms<TAB>text
+
+   0	9220	أكيد لأن ببساطة أقلك أنت كنت واثقة في قرارك اوي
+   9520	10970	فأنت أصلا ماكنتش فاهمة نفسك
+
+`refs\eg-01-S04.txt` is scored against `eg-01-S04.srt`, `eg-01-S04_2.srt` and so on.
+Any set in this format works, including one recorded in-house, which is the best way
+to cover overlap, noise and the accents you actually sell into. Record with the phone
+or a camera, keep it 16 kHz mono or better, and write the text by hand. 20 clips of
+30 seconds is a useful addition; more is better.
+
+`make_set.py` in this folder rebuilds the set from the source corpus, so the selection
+and the splicing are reproducible rather than mysterious. It needs network access and
+ffmpeg; you do not need to run it to use the set.
+
+## Licence and attribution
+
+The audio comes from the ArzEn speech corpus (Hamed, Vu and Abdennadher, LREC 2020),
+test split, via the repackaged copy at
+`https://huggingface.co/datasets/marioraafat10/arzen-clean` (commit `b0ae14b`), which
+states CC BY-SA 4.0. Read `NOTICE.md` before you ship this folder anywhere: the terms
+of the original corpus are not stated as clearly as the repackaging suggests, so keep
+this folder out of the installer and out of any public repository unless that is
+confirmed. The scoring script and the procedure are ours and are not affected.
