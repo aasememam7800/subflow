@@ -25,7 +25,7 @@ class FolderWatchPolicyTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.history = History(str(self.root / "history.sqlite3"))
-        self.addCleanup(self.history.db.close)
+        self.history.initialize()
         self.inbox = Inbox(self.history)
 
     def observe(self, sample, now):
@@ -36,16 +36,18 @@ class FolderWatchPolicyTest(unittest.TestCase):
         def sample(size, modified):
             return {"old.mp4": existing, "new.MP4": Fingerprint(1, 20, size, modified)}
         self.observe({"old.mp4": existing}, 0)
-        for at, size, modified in ((5, 1, 1), (10, 2, 1), (15, 2, 2), (20, 2, 2)):
+        with patch.object(folder_watch.sqlite3, "connect", side_effect=AssertionError("idle DB access")):
+            self.observe({"old.mp4": existing}, 5)
+        for at, size, modified in ((10, 1, 1), (15, 2, 1), (20, 2, 2), (25, 2, 2)):
             self.observe(sample(size, modified), at)
             self.assertIsNone(self.inbox.next_ready())
-        self.observe(sample(2, 2), 25)
+        self.observe(sample(2, 2), 30)
         self.assertEqual(self.inbox.next_ready()[0], "new.MP4")
         self.assertEqual([row["path"] for row in self.history.recent(10)], ["new.MP4"])
         self.inbox.claim("new.MP4")
-        self.observe(sample(4, 3), 30)
+        self.observe(sample(4, 3), 35)
         self.assertEqual(len(self.history.recent(10)), 1)  # Changed in place, not a new arrival.
-        self.observe({"old.mp4": existing, "new.MP4": Fingerprint(1, 21, 4, 3)}, 35)
+        self.observe({"old.mp4": existing, "new.MP4": Fingerprint(1, 21, 4, 3)}, 40)
         self.assertEqual(len(self.history.recent(10)), 2)  # Identity changed.
 
     def test_sleep_zero_byte_and_disappearance(self):
@@ -86,19 +88,44 @@ class FolderWatchPolicyTest(unittest.TestCase):
     def test_history_survives_reopen_and_reports_interrupted(self):
         path = str(self.root / "second.sqlite3")
         first = History(path)
-        with first.db:
-            done = first.add("complete.mp4")
-            first.update(done, "done", output="complete.srt")
-            active = first.add("middle.mp4")
-            first.update(active, "running")
-            first.add("queued.mp4")
-        first.db.close()
+        first.initialize()
+        with first.transaction() as writer:
+            done = writer.add("complete.mp4")
+            writer.update(done, "done", output="complete.srt")
+            active = writer.add("middle.mp4")
+            writer.update(active, "running")
+            writer.add("queued.mp4")
         reopened = History(path)
-        self.addCleanup(reopened.db.close)
+        reopened.initialize()
         rows = reopened.recent(10)
         self.assertEqual([row["state"] for row in rows], ["interrupted", "interrupted", "done"])
         self.assertEqual(rows[-1]["output"], "complete.srt")
         self.assertEqual([row["id"] for row in reopened.recent(10, before=active)], [done])
+
+
+    def test_history_rollback_and_reads_release_file_handles(self):
+        opened = []
+        open_db = sqlite3.connect
+
+        def track(*args, **kwargs):
+            connection = open_db(*args, **kwargs)
+            opened.append(connection)
+            return connection
+
+        with patch.object(folder_watch.sqlite3, "connect", side_effect=track):
+            with self.assertRaisesRegex(RuntimeError, "abort the transaction"):
+                with self.history.transaction() as writer:
+                    writer.add("not-committed.mp4")
+                    raise RuntimeError("abort the transaction")
+            self.assertEqual(self.history.recent(10), [])
+            self.assertEqual(self.history.summaries(), (None, None))
+        self.assertEqual(len(opened), 3)
+        for connection in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.execute("SELECT 1")
+        # All three objects are still alive. In particular, Windows must let
+        # us delete the file without relying on garbage collection.
+        Path(self.history.path).unlink()
 
 
 class FolderWatchQtTest(unittest.TestCase):
@@ -169,9 +196,9 @@ class FolderWatchQtTest(unittest.TestCase):
             self.window.quit_action.trigger()
             self.assertFalse(self.watch.timer.isActive())
         self.assertEqual(self.engine.saved[-1]["watch_folder"], str(self.folder))
-        with sqlite3.connect(self.watch.history_path) as history:
-            found = dict(history.execute("SELECT path, state FROM arrivals"))
-            self.assertEqual(found, {str(good): "done", str(bad): "failed"})
+        rows = History(self.watch.history_path).recent(10)
+        self.assertEqual({row["path"]: row["state"] for row in rows}, {str(good): "done", str(bad): "failed"})
+        Path(self.watch.history_path).unlink()  # Windows rejects this if any handle is still open.
 
     def test_no_tray_closes_and_quit_records_a_cancelled_run(self):
         with patch.object(QtWidgets.QSystemTrayIcon, "isSystemTrayAvailable", return_value=False):
@@ -182,8 +209,9 @@ class FolderWatchQtTest(unittest.TestCase):
             self.wait_state(path, "running")
             self.assertTrue(wait_until(self.app, lambda: bool(self.engine.calls), 2))
             self.assertTrue(self.window.close())
-        with sqlite3.connect(self.watch.history_path) as history:
-            self.assertEqual(history.execute("SELECT state FROM arrivals").fetchone()[0], "cancelled")
+        rows = History(self.watch.history_path).recent(10)
+        self.assertEqual([row["state"] for row in rows], ["cancelled"])
+        Path(self.watch.history_path).unlink()
 
     def test_settable_poll_and_low_disk_fail_without_prompt_or_transcription(self):
         self.engine.behavior["free_gb"] = 0.1

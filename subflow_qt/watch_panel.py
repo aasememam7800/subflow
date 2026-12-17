@@ -107,10 +107,10 @@ class WatchPanel(QtWidgets.QWidget):
         if self.history is not None:
             return True
         try:
-            self.history = History(self.history_path)
-            self.inbox = Inbox(self.history)
-            self.last_outcome = self.history.latest_outcome()
-            self.last_issue = self.history.latest_issue()
+            history = History(self.history_path)
+            history.initialize()
+            self.last_outcome, self.last_issue = history.summaries()
+            self.history, self.inbox = history, Inbox(history)
         except (OSError, sqlite3.Error) as error:
             self._journal_failed(error)
             return False
@@ -260,8 +260,7 @@ class WatchPanel(QtWidgets.QWidget):
         _inbox, _path, item = self.active
         self.active = None
         try:
-            with self.history.db:
-                self.history.update(item.item_id, state, reason, detail, output)
+            self.history.update(item.item_id, state, reason, detail, output)
             self._history_changed()
         except sqlite3.Error as error:
             self._journal_failed(error)
@@ -278,8 +277,7 @@ class WatchPanel(QtWidgets.QWidget):
             if inbox is self.inbox and not self.stopping:
                 self.inbox.defer(path, item, detail)
             else:
-                with self.history.db:
-                    self.history.update(item.item_id, "interrupted", "watch_disabled", detail)
+                self.history.update(item.item_id, "interrupted", "watch_disabled", detail)
             self._history_changed()
         except sqlite3.Error as error:
             self._journal_failed(error)
@@ -295,12 +293,10 @@ class WatchPanel(QtWidgets.QWidget):
             except sqlite3.Error as error:
                 self._journal_failed(error)
             finally:
-                self.history.db.close()
                 self.history = self.inbox = None
 
     def _history_changed(self):
-        self.last_outcome = self.history.latest_outcome()
-        self.last_issue = self.history.latest_issue()
+        self.last_outcome, self.last_issue = self.history.summaries()
         self._refresh_status()
         if self.activity_dialog and self.activity_dialog.isVisible() and self.before is None:
             self._render_activity()

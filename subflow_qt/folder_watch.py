@@ -4,6 +4,7 @@ import os
 import sqlite3
 import stat
 import time
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
 
@@ -82,51 +83,70 @@ def check_input(path, expected):
         os.close(descriptor)
 
 
-class History:
-    """One durable row per arrival; no writes for unchanged idle snapshots."""
-    def __init__(self, path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        self.db = sqlite3.connect(path, timeout=0.2)
-        self.db.row_factory = sqlite3.Row
-        try:
-            with self.db:
-                self.db.execute("""CREATE TABLE IF NOT EXISTS arrivals (
-                    id INTEGER PRIMARY KEY, path TEXT NOT NULL, seen REAL NOT NULL, updated REAL NOT NULL,
-                    state TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL,
-                    output TEXT NOT NULL)""")
-                self.db.execute("""CREATE INDEX IF NOT EXISTS arrival_outcomes ON arrivals(updated)
-                    WHERE state NOT IN ('settling', 'ready', 'running')""")
-                # SubFlow claims a single session. Any unfinished rows left by a
-                # previous process are uncertain, not successes to infer or retry.
-                self.db.execute("""UPDATE arrivals SET state='interrupted', reason='watch_restart', detail='', updated=?
-                    WHERE state IN ('settling', 'ready', 'running')""", (time.time(),))
-        except sqlite3.Error:
-            self.db.close()
-            raise
+class _ArrivalWriter:
+    def __init__(self, db):
+        self._db = db
 
     def add(self, path):
         now = time.time()
-        return self.db.execute("INSERT INTO arrivals VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                               (None, path, now, now, "settling", "watch_waiting_copy", "", "")).lastrowid
+        return self._db.execute("INSERT INTO arrivals VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                (None, path, now, now, "settling", "watch_waiting_copy", "", "")).lastrowid
 
     def update(self, item_id, state, reason="", detail="", output=""):
-        self.db.execute("UPDATE arrivals SET state=?, reason=?, detail=?, output=?, updated=? WHERE id=?",
-                        (state, reason, detail, output, time.time(), item_id))
+        self._db.execute("UPDATE arrivals SET state=?, reason=?, detail=?, output=?, updated=? WHERE id=?",
+                         (state, reason, detail, output, time.time(), item_id))
 
-    def latest_outcome(self):
-        return self.db.execute("""SELECT * FROM arrivals WHERE state NOT IN ('settling', 'ready', 'running')
-                               ORDER BY updated DESC, id DESC LIMIT 1""").fetchone()
 
-    def latest_issue(self):
-        return self.db.execute("""SELECT * FROM arrivals WHERE state NOT IN ('settling', 'ready', 'running', 'done')
-                               ORDER BY updated DESC, id DESC LIMIT 1""").fetchone()
+class History:
+    """Durable arrival rows without a SQLite handle between operations."""
+    def __init__(self, path):
+        self.path = path
+
+    @contextmanager
+    def _connection(self):
+        # A SQLite connection's own context manager commits or rolls back;
+        # it doesn't close the handle. Release it on success and on error.
+        with closing(sqlite3.connect(self.path, timeout=0.2)) as db, db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+    def initialize(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with self._connection() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS arrivals (
+                id INTEGER PRIMARY KEY, path TEXT NOT NULL, seen REAL NOT NULL, updated REAL NOT NULL,
+                state TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL,
+                output TEXT NOT NULL)""")
+            db.execute("""CREATE INDEX IF NOT EXISTS arrival_outcomes ON arrivals(updated)
+                WHERE state NOT IN ('settling', 'ready', 'running')""")
+            # SubFlow claims a single session. Any unfinished rows left by a
+            # previous process are uncertain, not successes to infer or retry.
+            db.execute("""UPDATE arrivals SET state='interrupted', reason='watch_restart', detail='', updated=?
+                WHERE state IN ('settling', 'ready', 'running')""", (time.time(),))
+
+    @contextmanager
+    def transaction(self):
+        with self._connection() as db:
+            yield _ArrivalWriter(db)
+
+    def update(self, item_id, state, reason="", detail="", output=""):
+        with self.transaction() as writer:
+            writer.update(item_id, state, reason, detail, output)
+
+    def summaries(self):
+        with self._connection() as db:
+            last_outcome = db.execute("""SELECT * FROM arrivals WHERE state NOT IN ('settling', 'ready', 'running')
+                ORDER BY updated DESC, id DESC LIMIT 1""").fetchone()
+            last_issue = db.execute("""SELECT * FROM arrivals WHERE state NOT IN ('settling', 'ready', 'running', 'done')
+                ORDER BY updated DESC, id DESC LIMIT 1""").fetchone()
+        return last_outcome, last_issue
 
     def recent(self, limit, before=None):
-        if before is None:
-            return self.db.execute("SELECT * FROM arrivals ORDER BY id DESC LIMIT ?",
-                                   (limit,)).fetchall()
-        return self.db.execute("SELECT * FROM arrivals WHERE id < ? ORDER BY id DESC LIMIT ?",
-                               (before, limit)).fetchall()
+        with self._connection() as db:
+            if before is None:
+                return db.execute("SELECT * FROM arrivals ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            return db.execute("SELECT * FROM arrivals WHERE id < ? ORDER BY id DESC LIMIT ?",
+                              (before, limit)).fetchall()
 
 
 @dataclass
@@ -148,10 +168,10 @@ class Inbox:
         self.previous = None
         self.pending = {}
 
-    def _mark(self, item, state, reason="", detail=""):
+    def _mark(self, writer, item, state, reason="", detail=""):
         if (item.state, item.reason, item.detail) == (state, reason, detail):
             return False
-        self.history.update(item.item_id, state, reason, detail)
+        writer.update(item.item_id, state, reason, detail)
         item.state, item.reason, item.detail = state, reason, detail
         return True
 
@@ -159,20 +179,23 @@ class Inbox:
         if self.previous is None:
             self.previous = files  # The first successful scan is the baseline.
             return True
+        additions = files.keys() - self.previous.keys()
+        # A same-name atomic replacement is a separate arrival where the
+        # filesystem reports a usable inode. Editing an existing file isn't.
+        for path in files.keys() & self.previous.keys():
+            if self._replaced(path, files[path]):
+                additions.add(path)
+        if not additions and not self.pending:
+            self.previous = files
+            return False  # No SQLite connection or writes on idle snapshots.
         changed = False
-        with self.history.db:
+        with self.history.transaction() as writer:
             for path in list(self.pending):
                 if path not in files or self._replaced(path, files[path]):
-                    self.history.update(self.pending.pop(path).item_id, "skipped", "watch_removed")
+                    writer.update(self.pending.pop(path).item_id, "skipped", "watch_removed")
                     changed = True
-            additions = files.keys() - self.previous.keys()
-            # A same-name atomic replacement is a separate arrival where the
-            # filesystem reports a usable inode. Editing an existing file isn't.
-            for path in files.keys() & self.previous.keys():
-                if self._replaced(path, files[path]):
-                    additions.add(path)
             for path in sorted(additions, key=os.path.normcase):
-                self.pending[path] = Candidate(self.history.add(path), files[path], now, now)
+                self.pending[path] = Candidate(writer.add(path), files[path], now, now)
                 changed = True
             for path, item in self.pending.items():
                 sample = files[path]
@@ -183,13 +206,13 @@ class Inbox:
                     item.samples += 1
                 item.sampled_at = now
                 if isinstance(sample, str):
-                    changed |= self._mark(item, "settling", "watch_unreadable", sample)
+                    changed |= self._mark(writer, item, "settling", "watch_unreadable", sample)
                 elif sample.size == 0:
-                    changed |= self._mark(item, "settling", "watch_empty_file")
+                    changed |= self._mark(writer, item, "settling", "watch_empty_file")
                 elif item.samples >= 3 and now - item.stable_since >= SETTLE_SECONDS:
-                    changed |= self._mark(item, "ready", "watch_ready_reason")
+                    changed |= self._mark(writer, item, "ready", "watch_ready_reason")
                 elif item.reason != "watch_read_retry":
-                    changed |= self._mark(item, "settling", "watch_waiting_copy")
+                    changed |= self._mark(writer, item, "settling", "watch_waiting_copy")
         self.previous = files
         return changed
 
@@ -202,25 +225,25 @@ class Inbox:
 
     def claim(self, path):
         item = self.pending[path]
-        with self.history.db:
-            self._mark(item, "running")
+        with self.history.transaction() as writer:
+            self._mark(writer, item, "running")
         return self.pending.pop(path)
 
     def defer(self, path, item, detail):
         # The worker found a race or an exclusive handle. Require a new full
         # stability window instead of handing it straight back to the worker.
         if path not in (self.previous or {}) or path in self.pending:
-            with self.history.db:
-                self.history.update(item.item_id, "skipped", "watch_removed", detail)
+            self.history.update(item.item_id, "skipped", "watch_removed", detail)
             return
         item.sample, item.stable_since, item.sampled_at, item.samples = "", 0, 0, 0
-        with self.history.db:
-            self._mark(item, "settling", "watch_read_retry", detail)
+        with self.history.transaction() as writer:
+            self._mark(writer, item, "settling", "watch_read_retry", detail)
         self.pending[path] = item
 
     def stop(self, reason):
-        with self.history.db:
-            for item in self.pending.values():
-                self.history.update(item.item_id, "interrupted", reason)
+        if self.pending:
+            with self.history.transaction() as writer:
+                for item in self.pending.values():
+                    writer.update(item.item_id, "interrupted", reason)
         self.pending.clear()
         self.previous = None

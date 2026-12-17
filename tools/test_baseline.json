@@ -160,7 +160,7 @@
   "plain": 0
  },
  "tests/test_qt_folder_watch.py": {
-  "methods": 11,
+  "methods": 12,
   "plain": 0
  },
  "tests/test_qt_glossary_io.py": {
