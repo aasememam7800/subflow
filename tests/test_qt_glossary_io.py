@@ -17,7 +17,7 @@ from PySide6 import QtWidgets
 
 import i18n
 import memory_io
-from subflow_qt import theme
+from subflow_qt import pages, theme
 from subflow_qt.window import MainWindow
 from test_qt import FakeEngine
 
@@ -55,7 +55,7 @@ class GlossaryIoTest(unittest.TestCase):
         gate = threading.Event()
         started = []
 
-        def slow_import(path):
+        def slow_import(path, *rest):
             started.append(path)
             gate.wait(10)
             return {"read": 1, "added": 1, "total": 1}
@@ -86,7 +86,7 @@ class GlossaryIoTest(unittest.TestCase):
         page = window.prefs
         finished = []
 
-        def slow_import(path):
+        def slow_import(path, *rest):
             time.sleep(0.4)
             finished.append(path)
             return {"read": 1, "added": 1, "total": 1}
@@ -105,10 +105,60 @@ class GlossaryIoTest(unittest.TestCase):
         self.assertEqual(len(finished), 1)
         self.assertFalse(page.is_busy())
 
+    def test_an_import_that_is_waiting_for_review_is_visible_on_the_page(self):
+        engine, page = self.make()
+        source = os.path.join(tempfile.mkdtemp(), "tm.tmx")
+        memory_io.write_tm(source, [("SubFlow", "سب فلو")], "ar", "en")
+        with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName",
+                               return_value=(source, "")):
+            page.tm_import_btn.click()
+        self.wait(page)
+        # العدد لازم يبان في الصفحة على طول، مش مدفون في كارت الذاكرة
+        self.assertFalse(page.review_banner.isHidden())
+        self.assertIn("1", page.review_label.text())
+        self.assertIn("1", page.tm_label.text())
+
+    def test_the_review_list_shows_the_pair_the_file_claimed(self):
+        engine, page = self.make()
+        source = os.path.join(tempfile.mkdtemp(), "tm.tmx")
+        memory_io.write_tm(source, [("Total", "Gesamt")], "fr", "de")
+        with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName",
+                               return_value=(source, "")):
+            page.tm_import_btn.click()
+        self.wait(page)
+        dialog = pages.ImportReviewDialog(engine, ["ar", "en", "fr", "de"])
+        try:
+            self.assertEqual(dialog.table.rowCount(), 1)
+            self.assertEqual(dialog.table.item(0, 1).text(), "Total")
+            self.assertEqual(dialog.table.item(0, 2).text(), "Gesamt")
+            self.assertEqual(dialog.table.item(0, 3).text(), "fr → de")
+            self.assertEqual(dialog.approve_selected(), 1)
+            self.assertEqual(dialog.table.rowCount(), 0)
+        finally:
+            dialog.deleteLater()
+        self.assertEqual(engine.tm_pending_count(), 0)
+
+    def test_the_review_list_can_discard_a_row(self):
+        engine, page = self.make()
+        source = os.path.join(tempfile.mkdtemp(), "tm.tmx")
+        memory_io.write_tm(source, [("a", "١"), ("b", "٢")], "ar", "en")
+        with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName",
+                               return_value=(source, "")):
+            page.tm_import_btn.click()
+        self.wait(page)
+        dialog = pages.ImportReviewDialog(engine, ["ar", "en"])
+        try:
+            self.assertEqual(dialog.table.rowCount(), 2)
+            self.assertEqual(dialog.discard_selected(), 2)
+            self.assertEqual(dialog.table.rowCount(), 0)
+        finally:
+            dialog.deleteLater()
+        self.assertEqual(engine.tm_pending_count(), 0)
+
     def test_a_failing_import_shows_the_reason_and_unlocks_the_buttons(self):
         engine, page = self.make()
 
-        def refuse(path):
+        def refuse(path, *rest):
             raise memory_io.MemoryIOError("الملف أكبر من الحد المسموح (50 ميجا)")
 
         engine.import_tm = refuse

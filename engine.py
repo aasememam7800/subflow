@@ -397,25 +397,94 @@ def export_tm(path, source_lang="", target_lang=""):
     return _memory_io.write_tm(path, rows, source_lang or "", target_lang or "")
 
 
-def import_tm(path):
-    """بيدمج ذاكرة من ملف في ذاكرة الترجمة.
+def import_tm(path, source_lang="", target_lang=""):
+    """بيدمج ذاكرة من ملف في ذاكرة الترجمة، وبيوسمها بلغتها وحالتها.
 
-    الأسطر المستوردة بتتخزن بمحرك فاضي، والقراءة بقت بتقبلها زي أي سطر معتمد،
-    فترجمة اتستوردت من أداة تانية بتتستخدم فعلًا بدل ما تتحفظ وتقعد.
+    المستورد بيتخزن تحت محرك زي imp:pending:ar-en: اللغة اللي الملف قالها
+    (TMX) أو اللي المستخدم اختارها (CSV/TSV). يعني عمره ما يقع تحت المفتاح
+    الفاضي اللي الترجمة بترجع له، فملف fr-de ما يقدرش يجاوب مشروع ar-en -
+    وده كان أخطر عيب في الاستيراد: ترجمة سليمة بلغة غلط من غير أي علامة.
+
+    الصفوف بتستنى مراجعة المستخدم: الترجمة بتقرا imp:ok:<الزوج> بس، والموافقة
+    بتحوّل الصف من pending لـok في معاملة واحدة.
     """
     memory = tm_memory()
     if memory is None:
         raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
-    pairs = _memory_io.read_tm(path)
+    pairs, file_source, file_target = _memory_io.read_pairs_with_langs(path)
     if not pairs:
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
-    # الصفوف الموجودة بتتخطى (ما بنستبدلش ترجمة موجودة)، والباقي بيتكتب في
-    # معاملة واحدة: لو أي صف وقع، الاستيراد كله بيرجع زي ما كان.
-    fresh = [(source, target) for source, target in pairs
-             if not memory.get(source, "")]
-    added = memory.put_many(fresh, "") if fresh else 0
+    source_lang = source_lang or file_source
+    target_lang = target_lang or file_target
+    pending_engine = _tm.import_engine("pending", source_lang, target_lang)
+    approved_engine = _tm.import_engine("ok", source_lang, target_lang)
+    fresh = []
+    seen = set()
+    for source, target in pairs:
+        # نفس الجملة مرتين في الملف، أو مستوردة قبل كده بنفس الزوج: بتتخطى،
+        # وإلا العدد اللي بيتقال للمستخدم يبقى أكبر من اللي اتكتب فعلًا.
+        key = _tm.key_for(source, pending_engine, "", "")
+        if key in seen:
+            continue
+        if memory.get(source, pending_engine) or memory.get(source, approved_engine):
+            continue
+        seen.add(key)
+        fresh.append({"source": source, "target": target, "engine": pending_engine})
+    added = memory.put_many(fresh) if fresh else 0
     return {"read": len(pairs), "added": int(added),
+            "pending": int(memory.imported_count()),
+            "pair": _tm.lang_pair(source_lang, target_lang),
             "total": int(memory.stats().get("entries", 0))}
+
+
+def tm_pending_imports():
+    """الصفوف المستوردة المستنية مراجعة، ومعاها الزوج اللي الملف قاله."""
+    memory = tm_memory()
+    return memory.imported() if memory is not None else []
+
+
+def tm_pending_count():
+    memory = tm_memory()
+    return memory.imported_count() if memory is not None else 0
+
+
+def tm_approve_imports(keys=None, source_lang="", target_lang=""):
+    """موافقة على مستورد (كله أو المختار)، وزوج لغته لو المستخدم حدده."""
+    memory = tm_memory()
+    if memory is None:
+        return 0
+    return memory.approve_imports(keys, source_lang or None, target_lang or None)
+
+
+def tm_discard_imports(keys=None):
+    memory = tm_memory()
+    return memory.discard_imports(keys) if memory is not None else 0
+
+
+def tag_old_imports(settings):
+    """الصفوف اللي اتستوردت قبل التحديث ده (محركها فاضي) بتتحوّل لمستنية مراجعة.
+
+    بتتنفّذ مرة واحدة، وعلامتها في الإعدادات. البديل كان إنها تفضل بتتخدم زي
+    ما هي، وده يعني إن الذاكرة تفضل تجاوب بلغة غلط من غير علامة - وده بالظبط
+    اللي بنصلحه.
+    """
+    settings = settings if settings is not None else {}
+    if settings.get("imports_tagged_v1"):
+        return 0
+    memory = tm_memory()
+    moved = 0
+    if memory is not None:
+        try:
+            moved = memory.retag("", _tm.import_engine("pending", "", ""))
+        except Exception:
+            log_exception("tagging old imported rows failed")
+            return 0
+    settings["imports_tagged_v1"] = True
+    try:
+        save_settings(settings)
+    except Exception:
+        log_exception("saving settings after tagging failed")
+    return moved
 
 
 def quality_pass(rows, family, settings=None, target=""):
@@ -484,8 +553,10 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
             for index, row in enumerate(rows):
                 known = memory.get(row[2], engine)
                 if not known:
-                    # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي: بيتستخدم زي
-                    # أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما بيفيدش.
+                    # الذاكرة المستوردة بتتخدم بعد الموافقة بس، وبلغة المشروع
+                    # الحالي بس: صف fr-de عمره ما يجاوب سطر في مشروع ar-en.
+                    known = memory.get(row[2], _tm.import_engine("ok", src, dst))
+                if not known:
                     known = memory.get(row[2], "")
                 if known:
                     hits[index] = known

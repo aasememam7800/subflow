@@ -10,6 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import engine  # noqa: E402
+import tm  # noqa: E402
 import memory_io  # noqa: E402
 
 
@@ -111,14 +112,76 @@ class EngineMemoryTests(unittest.TestCase):
             memory.conn = real
         self.assertEqual(engine.tm_stats()["entries"], 2)
 
-    def test_an_imported_line_is_read_back_by_the_memory_lookup(self):
-        # الاستيراد بيكتب بمحرك فاضي، والقراءة في الترجمة بقت بتقبل ده
-        source = os.path.join(self.folder, "tm.csv")
-        memory_io.write_tm(source, [("SubFlow", "سب فلو")])
-        engine.import_tm(source)
+    def test_an_imported_row_is_not_served_until_the_user_approves_it(self):
+        # المستورد بيتخزن pending: الذاكرة ما بترجّعوش للترجمة قبل الموافقة،
+        # عشان ملف حد تاني ما يغيّرش ترجمة من غير ما المستخدم يشوفه.
+        source = os.path.join(self.folder, "tm.tmx")
+        memory_io.write_tm(source, [("Total", "Gesamt")], "fr", "de")
+        result = engine.import_tm(source)
+        self.assertEqual(result["added"], 1)
+        self.assertEqual(result["pending"], 1)
+        self.assertEqual(result["pair"], "fr-de")
         memory = engine.tm_memory()
-        self.assertIsNotNone(memory)
-        self.assertEqual(memory.get("SubFlow", ""), "سب فلو")
+        self.assertIsNone(memory.get("Total", ""))
+        self.assertIsNone(memory.get("Total", "hymt"))
+        self.assertIsNone(memory.get("Total", tm.import_engine("ok", "fr", "de")))
+
+    def test_a_foreign_pair_never_answers_a_different_project(self):
+        source = os.path.join(self.folder, "tm.tmx")
+        memory_io.write_tm(source, [("Total", "Gesamt")], "fr", "de")
+        engine.import_tm(source)
+        self.assertEqual(engine.tm_approve_imports(), 1)
+        memory = engine.tm_memory()
+        self.assertEqual(memory.get("Total", tm.import_engine("ok", "fr", "de")),
+                         "Gesamt")
+        self.assertIsNone(memory.get("Total", tm.import_engine("ok", "ar", "en")))
+        self.assertIsNone(memory.get("Total", ""))
+        self.assertIsNone(memory.get("Total", "hymt"))
+
+    def test_approving_one_row_leaves_the_others_waiting(self):
+        source = os.path.join(self.folder, "tm.tmx")
+        memory_io.write_tm(source, [("a", "١"), ("b", "٢"), ("c", "٣")], "ar", "en")
+        engine.import_tm(source)
+        rows = engine.tm_pending_imports()
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(engine.tm_approve_imports([rows[0]["key"]]), 1)
+        self.assertEqual(engine.tm_pending_count(), 2)
+        memory = engine.tm_memory()
+        self.assertEqual(memory.get("a", tm.import_engine("ok", "ar", "en")), "١")
+        self.assertIsNone(memory.get("b", tm.import_engine("ok", "ar", "en")))
+        self.assertEqual(engine.tm_discard_imports([rows[1]["key"]]), 1)
+        self.assertEqual(engine.tm_pending_count(), 1)
+
+    def test_a_csv_import_without_a_pair_is_unknown_until_the_user_says(self):
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("a", "١")])
+        result = engine.import_tm(source)
+        self.assertEqual(result["pair"], "?-?")
+        rows = engine.tm_pending_imports()
+        self.assertEqual(rows[0]["pair"], "?-?")
+        self.assertEqual(engine.tm_approve_imports(None, "ar", "en"), 1)
+        memory = engine.tm_memory()
+        self.assertEqual(memory.get("a", tm.import_engine("ok", "ar", "en")), "١")
+
+    def test_a_row_that_collides_on_the_key_is_counted_once(self):
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("Hello, world!", "مرحبا بالعالم"),
+                                    ("Hello world", "أهلا بالعالم")])
+        result = engine.import_tm(source)
+        self.assertEqual(result["added"], 1)
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(engine.tm_pending_count(), 1)
+
+    def test_old_imports_are_tagged_once_and_then_reviewed(self):
+        memory = engine.tm_memory()
+        memory.put_many([("Total", "Gesamt"), ("Haus", "منزل")], "")
+        settings = {}
+        self.assertEqual(engine.tag_old_imports(settings), 2)
+        self.assertTrue(settings.get("imports_tagged_v1"))
+        self.assertEqual(engine.tm_pending_count(), 2)
+        self.assertIsNone(memory.get("Total", ""))
+        self.assertEqual(engine.tag_old_imports(settings), 0)
+        self.assertEqual(engine.tm_pending_count(), 2)
 
 
 if __name__ == "__main__":

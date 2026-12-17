@@ -212,7 +212,8 @@ def _tmx_source_lang(root):
     return ""
 
 
-def _rows_from_tmx(text):
+def _tmx_rows_and_langs(text):
+    """بيرجّع (الصفوف، لغة الأصل، لغة الهدف) زي ما الملف نفسه بيقولهم."""
     try:
         root = ElementTree.fromstring(text)
     except ElementTree.ParseError as error:
@@ -221,6 +222,7 @@ def _rows_from_tmx(text):
         raise MemoryIOError("الملف مش TMX: الجذر «%s»" % root.tag)
     source_lang = _tmx_source_lang(root)
     rows = []
+    first_langs = None
     for unit in root.iter("tu"):
         found = []
         for variant in unit.iter("tuv"):
@@ -245,7 +247,19 @@ def _rows_from_tmx(text):
         if chosen is None:
             chosen = (found[0][1], found[1][1])
         rows.append(chosen)
-    return rows
+        if first_langs is None:
+            first_langs = [item[0] for item in found[:2]]
+    source = source_lang or (first_langs[0] if first_langs else "")
+    target = ""
+    if first_langs:
+        others = [lang for lang in first_langs
+                  if _primary(lang) != _primary(source)]
+        target = others[0] if others else first_langs[-1]
+    return rows, source, target
+
+
+def _rows_from_tmx(text):
+    return _tmx_rows_and_langs(text)[0]
 
 
 def _write_tmx(path, pairs, source_lang=TMX_UNDETERMINED,
@@ -307,6 +321,23 @@ def write_pairs(path, pairs, source_lang=TMX_UNDETERMINED,
     else:
         _write_csv(path, clean, "\t" if extension == ".tsv" else ",")
     return len(clean)
+
+
+def read_pairs_with_langs(path):
+    """زي read_pairs، ومعاها زوج اللغات اللي الملف نفسه بيقوله.
+
+    TMX بيقول لغته في الهيدر، وCSV/TSV مابيقولوش حاجة - بيرجعوا فاضيين،
+    والواجهة بتسأل المستخدم وقت الاستيراد.
+    """
+    if not path:
+        raise MemoryIOError("مفيش ملف محدد")
+    if not os.path.isfile(path):
+        raise MemoryIOError("الملف مش موجود: %s" % path)
+    text = _read_text(path)
+    if _extension(path) == ".tmx":
+        rows, source, target = _tmx_rows_and_langs(text)
+        return _dedupe(rows), source, target
+    return _dedupe(_rows_from_csv(text, path)), "", ""
 
 
 def read_glossary(path):
