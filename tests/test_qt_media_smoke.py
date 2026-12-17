@@ -81,6 +81,36 @@ class MediaSmoke(unittest.TestCase):
         self.wave.set_data(rows, 2.0, peaks=peaks)
         self.assertEqual(self.wave.peaks, peaks)
 
+    def test_a_file_the_player_cannot_open_says_so(self):
+        folder = tempfile.mkdtemp()
+        broken = os.path.join(folder, "clip.xyz")
+        with open(broken, "wb") as handle:
+            handle.write(b"nope")
+        self.card.load_video(broken)
+        if not self.media.HAVE_MEDIA:
+            self.assertTrue(self.card.error.isVisibleTo(self.card))
+            self.assertIn("clip.xyz", self.card.error.text())
+
+    def test_loading_a_file_never_starts_playback(self):
+        # المستخدم هو اللي بيشغّل، مش التطبيق لما الشغل يخلص
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "clip.mp4")
+        with open(path, "wb") as handle:
+            handle.write(b"x")
+        self.card.load_video(path)
+        self.assertFalse(self.card.playing)
+
+    def test_the_burned_file_can_be_loaded_when_it_exists(self):
+        folder = tempfile.mkdtemp()
+        burned = os.path.join(folder, "clip_burned.mp4")
+        with open(burned, "wb") as handle:
+            handle.write(b"x")
+        self.card.load_burned(burned)
+        self.assertEqual(self.card.burned_path, burned)
+        # وملف مش موجود ما بيغيّرش اللي مفتوح
+        self.assertFalse(self.card.load_burned(os.path.join(folder, "missing.mp4")))
+        self.assertEqual(self.card.burned_path, burned)
+
 
 if __name__ == "__main__":
     unittest.main()

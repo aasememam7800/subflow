@@ -386,7 +386,10 @@ class Workspace(QtWidgets.QWidget):
                               selected=self.lineset.selected + 1)
         self.player.set_duration(entry.duration or (rows[-1].end if rows else 0.0))
         self.player.set_position(0)
-        self.player.load_video(entry.path)
+        # المحروق لو موجود: المستخدم يشوف اللي هيشحنه، مش الأصل بس
+        burned = str(getattr(entry, "burned", "") or "")
+        if not (burned and os.path.isfile(burned) and self.player.load_burned(burned)):
+            self.player.load_video(entry.path)
         if rows:
             self.lines.select_source(0)
             self._selection(0)

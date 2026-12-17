@@ -3,6 +3,8 @@
 import i18n
 
 _TABLE = {
+    "player_cannot_open": ("المشغّل مش قادر يفتح الملف ده: %s",
+                           "The player cannot open this file: %s"),
     "nav_transcribe": ("التفريغ", "Transcribe"),
     "nav_log": ("السجل", "Log"),
     "nav_settings": ("الإعدادات", "Settings"),
