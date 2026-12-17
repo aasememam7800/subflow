@@ -212,8 +212,26 @@ def translate_engines(settings=None):
     return _translate.engine_choices(settings or {})
 
 
+_KEYS_LOADED = [False]
+
+
+def _ensure_keys(settings):
+    """المفاتيح بتتقرا مرة عند بدء التشغيل. لو الواجهة سألت قبل كده، بنقراها
+    هنا: سؤال «فيه مفتاح؟» ما ينفعش يترد عليه «لأ» من غير ما نسأل القبو أصلاً.
+
+    مرة واحدة بس: لو القبو بيرمي، كل سؤال كان هيعيد المحاولة الفاشلة.
+    """
+    if _KEYS_LOADED[0] or not settings:
+        return
+    try:
+        configure_keys(settings)
+    except Exception:
+        log_exception("configure_keys failed while answering an engine question")
+
+
 def engine_blocker(name, settings=None):
     """ليه المحرك ده مش قادر يشتغل دلوقتي: كود ثابت أو "" لو مفيش مانع."""
+    _ensure_keys(settings)
     return _translate.engine_blocker(name, settings or {})
 
 
@@ -224,6 +242,7 @@ def engine_needs_key(name):
 
 def engine_note(name, settings=None):
     """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي."""
+    _ensure_keys(settings)
     return _translate.engine_note(name, settings or {})
 
 
@@ -265,7 +284,7 @@ def _keyring():
         return None
 
 
-def load_keys(settings):
+def load_keys(settings, state=None):
     """مفاتيح الـAPI: المخزّن في Credential Manager هو المرجع.
 
     المفتاح المخزّن بيكسب لو موجود. قيمة في ملف الإعدادات بتُستخدم بس لما مفيش
@@ -273,21 +292,43 @@ def load_keys(settings):
     بالعكس: أي قيمة في الملف كانت بتكتب فوق المفتاح المخزّن، فقيمة قديمة في
     الملف كانت بتمسح مفتاح أحدث اتحفظ بعدها - نفس العيب اللي الفرع ده موجود
     عشان يمنعه، في الاتجاه التاني.
+
+    القبو اللي بيرمي استثناء حاجة تانية خالص من «مفيش مفتاح»: بنرجّع "" ونسجّل
+    الحالة `vault_failed` في `state`، وما بننقلش وما بنكتبش حاجة. الرجوع لقيمة
+    الملف في الحالة دي معناه إن قبو مش مقروء بيخفّض المستخدم لمفتاح قديم بصمت،
+    وممكن يكتبه فوق المفتاح السليم.
+
+    ولما المفتاح المخزّن يتأكد، نسخة الملف القديمة بتتشال من الإعدادات في
+    الذاكرة (الكتابة على القرص بتحصل في أول حفظ عادي - ما بنكتبش إعدادات من
+    هنا). لو سيبناها، أول قراءة فاشلة بعد كده هتلاقيها هي المرجع.
     """
     store = _keyring()
     values = {}
+    state = state if state is not None else {}
     for field in KEY_FIELDS:
         file_value = str(settings.get(field) or "")
         stored = ""
+        unreadable = False
         if store is not None:
             try:
                 stored = store.get_password(KEYRING_SERVICE, field) or ""
             except Exception:
-                stored = ""
+                unreadable = True
+                log_exception("could not read %s from Credential Manager" % field)
+        if unreadable:
+            values[field] = ""
+            state[field] = "vault_failed"
+            continue
         if stored:
             values[field] = stored
+            state[field] = "stored"
+            if file_value:
+                settings[field] = ""
+                log("Cleared the settings-file copy of %s: the stored key is the reference"
+                    % field)
             continue
         values[field] = file_value
+        state[field] = "file" if file_value else "missing"
         if store is not None and file_value:
             # النسخة القديمة اللي المفتاح فيها في الملف بس: بننقله مرة واحدة
             try:
@@ -322,9 +363,13 @@ def keys_in_keyring():
 
 
 def configure_keys(settings):
-    keys = load_keys(settings)
+    state = {}
+    keys = load_keys(settings, state)
     _translate.configure({"deepl": keys.get("deepl_key"),
-                          "google_cloud": keys.get("google_cloud_key")})
+                          "google_cloud": keys.get("google_cloud_key")},
+                         key_state={"deepl": state.get("deepl_key", ""),
+                                    "google_cloud": state.get("google_cloud_key", "")})
+    _KEYS_LOADED[0] = True
     # نفس القرار بيوصل للمحرك: الأونلاين مقفول إلا لو المستخدم فعّله
     _translate.set_online_allowed(bool((settings or {}).get("online_engines")))
 

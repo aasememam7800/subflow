@@ -100,7 +100,7 @@
   "plain": 0
  },
  "tests/test_key_sources.py": {
-  "methods": 6,
+  "methods": 10,
   "plain": 0
  },
  "tests/test_memory_io.py": {

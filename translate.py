@@ -714,6 +714,8 @@ ENGINE_LABEL = {"auto": "Auto (Hy-MT3, Argos fallback)",
                 "deepl": "DeepL (API key)",
                 "google_cloud": "Google Cloud (API key)"}
 API_KEYS = {}
+# منين المفتاح جه لكل محرك: stored / file / missing / vault_failed
+KEY_STATE = {}
 
 
 def is_online_engine(name):
@@ -755,9 +757,15 @@ def engine_blocker(name, settings=None):
     if not (bool(settings.get("online_engines")) or ONLINE_ALLOWED):
         return "online_off"
     field = CLOUD_KEY_FIELDS.get(name)
-    if field and not (str(API_KEYS.get(name) or "").strip()
-                      or str(settings.get(field) or "").strip()):
-        return "key_missing"
+    if field:
+        state = KEY_STATE.get(name, "")
+        if state == "vault_failed":
+            # القبو مش مقروء: مش معنى إن مفيش مفتاح، ومعنى إننا ما قدرناش نتأكد.
+            # ما بنرجعش لقيمة الملف هنا، لأنها ممكن تكون أقدم من المفتاح المخزّن.
+            return "key_vault_failed"
+        if not (str(API_KEYS.get(name) or "").strip()
+                or str(settings.get(field) or "").strip()):
+            return "key_missing"
     return ""
 
 
@@ -961,13 +969,22 @@ def mymemory_translate(texts, src, dst, progress=None, cancel=None, log=None):
 
 # ---------- محركات رسمية (مفتاح API من المستخدم) ----------
 
-def configure(keys=None):
-    """بيحدّث مفاتيح الـAPI من الإعدادات: {"deepl": "...", "google_cloud": "..."}."""
+def configure(keys=None, key_state=None):
+    """بيحدّث مفاتيح الـAPI من الإعدادات: {"deepl": "...", "google_cloud": "..."}.
+
+    `key_state` بيقول المفتاح جه منين: "stored" في القبو، "file" في الإعدادات،
+    "missing" مفيش، أو "vault_failed" القبو نفسه مش مقروء. التفرقة دي مهمة لأن
+    «القبو فشل» و«مفيش مفتاح» حقيقتين مختلفتين، والواجهة لازم تقول واحدة منهم.
+    """
     API_KEYS.clear()
     for name, value in (keys or {}).items():
         value = str(value or "").strip()
         if value:
             API_KEYS[name] = value
+    KEY_STATE.clear()
+    for name, value in (key_state or {}).items():
+        if value:
+            KEY_STATE[name] = str(value)
 
 
 def _post_json(url, payload, headers, name, timeout=30):

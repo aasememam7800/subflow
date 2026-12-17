@@ -30,6 +30,7 @@ def _fill(box, pairs, code):
 # نص كل حالة محرك: السبب لما مش قادر يشتغل، والإفصاح لما شغال.
 ENGINE_NOTES = {"online_off": "online_engine_off",
                 "key_missing": "engine_key_missing",
+                "key_vault_failed": "engine_key_vault_failed",
                 "keyed": "engine_keyed_note",
                 "online": "online_note"}
 

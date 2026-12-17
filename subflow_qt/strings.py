@@ -212,6 +212,8 @@ _TABLE = {
                             "The online engines are always in the translation list, same as the local ones. This switch is the permission to send: while it is off nothing leaves the PC and the engine says why beside it. When it is on, your full subtitle text goes to an online service (MyMemory/Google, or the service your key belongs to if you saved one)."),
     "engine_key_missing": ("المحرك ده بيشتغل بمفتاح API، ومفيش مفتاح متسجل. حطّه في الإعدادات ← المفاتيح. مفيش أي نص اتبعت لحد الآن.",
                            "That engine runs on an API key and none is saved. Add it in Settings, under keys. Nothing has been sent anywhere."),
+    "engine_key_vault_failed": ("المفتاح متحفظ في Windows Credential Manager، بس القبو ما اتقراش دلوقتي، فما قدرناش نتأكد إن المفتاح موجود. مفيش أي نص اتبعت لحد الآن. جرّب تاني، أو احفظ المفتاح من الإعدادات ← المفاتيح.",
+                                "The key is kept in Windows Credential Manager, but the vault could not be read just now, so there was no way to confirm the key is there. Nothing has been sent anywhere. Try again, or save the key again in Settings, under keys."),
     "engine_keyed_note": ("المحرك ده بيشتغل بمفتاح: نص الترجمة كامل بيتبعت للخدمة صاحبة المفتاح. الفيديو والصوت وأسماء الملفات ما بيطلعوش من الجهاز، والمفتاح متحفظ في Windows Credential Manager.",
                           "This engine runs on an API key: your full subtitle text goes to the service the key belongs to. The video, the audio and the file names stay on this PC, and the key is kept in Windows Credential Manager."),
     "online_engine_off": ("المحرك ده أونلاين ومقفول. فعّله من الإعدادات الأول، ومفيش أي نص اتبعت لحد الآن.",
