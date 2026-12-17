@@ -50,11 +50,20 @@ class EngineChoicesTest(unittest.TestCase):
         labels = [label for label, _code in translate.engine_choices({})]
         self.assertEqual(len(labels), len(set(labels)), "two engines share a label")
 
-    def test_default_choices_are_offline_only(self):
+    def test_every_engine_is_listed_and_the_online_ones_say_why_they_are_off(self):
+        """بورت (عقد #74): المحركات كلها ظاهرة دايمًا، والسبب جنبها.
+
+        الاختبار ده كان بيتأكد إن الأونلاين مخفي لحد ما المستخدم يفعّله.
+        العقد اتغيّر: الإخفاء بيوهم المستخدم إن النسخة مفيهاش أونلاين،
+        فالمطلوب بقى إن المحرك يبان وبانّه ليه مش شغال.
+        """
         codes = self.codes()
-        for name in translate.ONLINE_ENGINES:
-            self.assertNotIn(name, codes)
         self.assertIn("argos", codes)
+        for name in translate.ONLINE_ENGINES:
+            self.assertIn(name, codes, "engine %r is hidden from the list" % name)
+            self.assertTrue(translate.engine_note(name, {}),
+                            "engine %r is listed with no reason beside it" % name)
+        self.assertEqual(translate.engine_note("argos", {}), "")   # المحلي مالوش سبب
 
     def test_online_engines_appear_only_after_the_user_turns_them_on(self):
         codes = self.codes({"online_engines": True})
@@ -63,12 +72,20 @@ class EngineChoicesTest(unittest.TestCase):
         self.assertEqual(codes.count("auto"), 1)
 
     def test_a_key_alone_does_not_turn_an_engine_on(self):
-        self.assertNotIn("deepl", self.codes({"deepl_key": "secret"}))
-        self.assertNotIn("google_cloud", self.codes({"google_cloud_key": "secret"}))
+        """بورت: المحرك بيبان مع مفتاحه، بس السبب بيقول إنه محتاج تفعيل.
+
+        السلوك اللي بيتأكد عليه ما اتغيّرش: المفتاح لوحده مش تفعيل. اللي
+        اتغيّر إن المحرك ما بقاش يتخفي من القايمة، فالتأكيد بقى على السبب.
+        """
+        with_key = self.codes({"deepl_key": "secret"})
+        self.assertIn("deepl", with_key)
+        self.assertEqual(translate.engine_note("deepl", {"deepl_key": "secret"}), "online_off")
+        self.assertIn("google_cloud", self.codes({"google_cloud_key": "secret"}))
         both = {"online_engines": True, "deepl_key": "secret",
                 "google_cloud_key": "secret"}
         self.assertIn("deepl", self.codes(both))
         self.assertIn("google_cloud", self.codes(both))
+        self.assertEqual(translate.engine_note("deepl", both), "keyed")
 
     def test_the_offline_list_never_contains_an_online_engine(self):
         self.assertEqual(set(translate.ENGINES) & set(translate.ONLINE_ENGINES), set())

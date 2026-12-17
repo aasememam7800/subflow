@@ -773,9 +773,19 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_transcribe_completion_shows_save_refusal_without_losing_result(self):
+        """بورت: الصفحة نفسها (pages.TranscribePage) بدل نافذة Tk.
+
+        اللي بيتأكد عليه زي ما هو: لما الحفظ يترفض، الرفض يبان والنتيجة
+        ما تتشالش؛ والحفظ اللي بعده يخفي الرسالة.
+        """
         from subflow_qt.strings import tr
-        window, engine = self.make(lang="en")
-        page = window.transcribe
+        from subflow_qt.pages import TranscribePage
+
+        engine = FakeEngine()
+        page = TranscribePage(engine, engine.load_settings())
+        self.addCleanup(page.deleteLater)
+        page.show()
+        self.app.processEvents()
         saves = []
 
         def save(settings):

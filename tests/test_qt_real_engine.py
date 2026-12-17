@@ -131,10 +131,14 @@ class RealEngine(unittest.TestCase):
         self.assertIn("ar", langs)
         names = [name for _label, name in engine.translate_engines({})]
         self.assertIn("argos", names)
-        # الأونلاين مش بيظهر لوحده: لازم تفعيل صريح (مفيش تحويل صامت)
-        self.assertNotIn("google", names)
+        # بورت (عقد #74): الأونلاين بيبان دايمًا وبانّه ليه مقفول، ومفيش
+        # تحويل صامت: التفعيل لازم يكون صريح من الإعدادات.
+        self.assertIn("google", names)
+        self.assertEqual(engine.engine_note("google", {}), "online_off")
         self.assertEqual(engine.default_engine(), "auto")
-        self.assertNotIn("deepl", [name for _l, name in engine.translate_engines({"deepl_key": "k"})])
+        keyed = [name for _l, name in engine.translate_engines({"deepl_key": "k"})]
+        self.assertIn("deepl", keyed)
+        self.assertEqual(engine.engine_note("deepl", {"deepl_key": "k"}), "online_off")
         online = {"online_engines": True, "deepl_key": "k", "google_cloud_key": "k"}
         with_keys = [name for _l, name in engine.translate_engines(online)]
         self.assertIn("google", with_keys)
