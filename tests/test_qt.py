@@ -654,6 +654,52 @@ class WorkspaceTest(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(self.app.layoutDirection(), QtCore.Qt.RightToLeft)
 
+    # ---------- اللغة: النصوص نفسها ----------
+    def _arabic_labels(self, window):
+        """كل نص ظاهر لسه فيه حروف عربي. النصوص اللي بيحطها المستخدم مش هنا."""
+        found = []
+        for cls in (QtWidgets.QPushButton, QtWidgets.QLabel, QtWidgets.QCheckBox,
+                    QtWidgets.QRadioButton):
+            for widget in window.findChildren(cls):
+                text = widget.text()
+                if any("\u0600" <= letter <= "\u06ff" for letter in text):
+                    found.append((type(widget).__name__, widget.objectName(), text))
+        for combo in window.findChildren(QtWidgets.QComboBox):
+            for index in range(combo.count()):
+                text = combo.itemText(index)
+                if any("\u0600" <= letter <= "\u06ff" for letter in text):
+                    found.append(("QComboBox", combo.objectName(), text))
+        return found
+
+    def test_switching_the_language_rewrites_the_visible_labels(self):
+        """تغيير اللغة بيغيّر النصوص المرسومة فعلًا، مش بيرجع من غير ما يرفع."""
+        from subflow_qt.strings import tr
+        engine, window = self.make(lang="ar")
+        before = self._arabic_labels(window)
+        self.assertGreaterEqual(len(before), 20,
+                                "the Arabic window has almost no Arabic labels: %r" % (before,))
+        ws = window.workspace
+        self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
+
+        window.set_language("en")
+        self.app.processEvents()
+
+        left = self._arabic_labels(window)
+        self.assertEqual(left, [],
+                         "labels still in Arabic after switching to English: %r" % (left,))
+        self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
+        self.assertEqual(ws.export_bar.log_btn.text(), tr("nav_log"))
+        self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
+        self.assertEqual(ws.lines.preview.status.text(), tr("cue_preview_idle"))
+        self.assertEqual(ws.lines.preview.summary.text(), tr("cue_preview_idle"))
+
+        window.set_language("ar")
+        self.app.processEvents()
+        self.assertGreaterEqual(len(self._arabic_labels(window)), len(before),
+                                "switching back to Arabic lost labels")
+        self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
+        self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
+
     # ---------- الطابور ----------
     def test_add_paths_filters_dedupes_and_expands_folders(self):
         engine, window = self.make()

@@ -112,6 +112,10 @@ class ExportBar(QtWidgets.QWidget):
         self.stop_btn.setText(tr("stop_word"))
         self.title.setText(tr("export_word"))
         self.export_btn.setText(tr("burn_and_export"))
+        # الزرارين دول كانوا بيتكتبوا وقت البناء بس، فكانوا بيفضلوا عربي
+        # بعد ما الواجهة تتحوّل إنجليزي.
+        self.log_btn.setText(tr("nav_log"))
+        self.setup_btn.setText(tr("setup_open"))
         for key, text_key in FORMATS:
             self.checks[key].setText(tr(text_key))
         self.style_btn.setToolTip(tr("burn_style"))

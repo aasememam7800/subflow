@@ -448,6 +448,7 @@ class LinesPanel(QtWidgets.QWidget):
 
     def add_header_widget(self, widget):
         """شريط المراحل بيدخل جوه نفس البانل، فوق الفلتر (مش تاب جديد)."""
+        self.header_widget = widget
         self.header_slot.addWidget(widget)
 
     def _rtl(self):
@@ -456,6 +457,10 @@ class LinesPanel(QtWidgets.QWidget):
     # ---------- نصوص ----------
     def retranslate(self):
         self.title.setText(tr("lines_title"))
+        # الشريط اللي فوق (المراحل) عنده نصوصه، وكان بيفضل بلغة قديمة
+        header = getattr(self, "header_widget", None)
+        if header is not None and hasattr(header, "retranslate"):
+            header.retranslate()
         self.undo_btn.setText(tr("undo_short"))
         self.redo_btn.setText(tr("redo_short"))
         self.strip_undo.setText(tr("undo_button"))

@@ -21,6 +21,21 @@ def preview_failure(error):
     return key + "\n" + detail
 
 
+def _status_maker(key, args=()):
+    """دالة بترجّع نص الحالة باللغة الحالية.
+
+    المفتاح بيفضل مفتاح، والنص الجاهز اللي جاي من بره بيتسيب زي ما هو،
+    فالحالة بتتحوّل مع اللغة بدل ما تتجمّد على اللي كانت عليه.
+    """
+    text = str(key)
+    try:
+        tr(text)
+    except KeyError:
+        return lambda: text
+    args = tuple(args or ())
+    return lambda: tr(text) % args if args else tr(text)
+
+
 def _time_text(seconds):
     try:
         total = int(round(float(seconds) * 1000))
@@ -47,11 +62,14 @@ class CuePreviewPanel(QtWidgets.QFrame):
         self._frames = None
         self._preview_cue = -1
         self._workdir = ""
-        self._last_status = ""
+        # آخر رسالة بتتخزن كدالة بترجّع النص، مش كنص جاهز: النص المحفوظ
+        # كان بيفضل بلغة قديمة بعد تغيير لغة الواجهة.
+        self._last_status = None
+        self._frame_times = None
         self.runner = TaskRunner(self)
         self.runner.result.connect(self._on_frames)
         self.runner.failed.connect(self._on_failed)
-        self.runner.cancelled.connect(lambda: self.clear(tr("cue_preview_cancelled")))
+        self.runner.cancelled.connect(lambda: self.clear("cue_preview_cancelled"))
         self.runner.finished.connect(self._on_finished)
 
         self.setObjectName("Card")
@@ -110,7 +128,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
 
         outer.addWidget(self.body)
         self.retranslate()
-        self.clear(tr("cue_preview_idle"))
+        self.clear("cue_preview_idle")
         self.set_open(bool(self.settings.get("preview_open", False)), remember=False)
         self._sync()
 
@@ -135,7 +153,13 @@ class CuePreviewPanel(QtWidgets.QFrame):
         if self.body.isVisible():
             self.summary.setText("")
             return
-        self.summary.setText(self._last_status or tr("cue_preview_idle"))
+        self.summary.setText(self._status_text())
+
+    def _status_text(self):
+        """النص الحالي للحالة، بيتحسب باللغة اللي عليها الواجهة دلوقتي."""
+        if self._last_status is None:
+            return tr("cue_preview_idle")
+        return str(self._last_status())
 
     def retranslate(self):
         self.header_btn.setText(tr("cue_preview"))
@@ -146,14 +170,20 @@ class CuePreviewPanel(QtWidgets.QFrame):
             for key in ("start", "end"):
                 self.frame_labels[key].setText(tr("cue_preview_placeholder"))
                 self.frame_captions[key].setText("")
-            self.status.setText(tr("cue_preview_idle"))
+        elif self._frame_times:
+            self.frame_captions["start"].setText(
+                tr("cue_preview_at_start") % _time_text(self._frame_times[0]))
+            self.frame_captions["end"].setText(
+                tr("cue_preview_at_end") % _time_text(self._frame_times[1]))
+        if not self.runner.is_running():
+            self.status.setText(self._status_text())
 
     # ---------- حالة ----------
     def set_video(self, path):
         path = str(path or "")
         if path != self.video:
             self.video = path
-            self.clear(tr("cue_preview_cleared"))
+            self.clear("cue_preview_cleared")
 
     def set_style_provider(self, provider):
         self.burn_style_provider = provider
@@ -161,20 +191,27 @@ class CuePreviewPanel(QtWidgets.QFrame):
     def on_selection_changed(self, _index=None):
         """الكادرين بتوع كارت واحد: أول ما الاختيار يتغيّر بنمسحهم."""
         if self._frames is not None or self.runner.is_running():
-            self.clear(tr("cue_preview_cleared"))
+            self.clear("cue_preview_cleared")
         else:
             self._sync()
 
-    def clear(self, message=None):
+    def clear(self, key=None, args=()):
+        """يمسح الكادرين ويحفظ آخر رسالة كمفتاح، عشان تتحوّل مع اللغة."""
         self._frames = None
+        self._frame_times = None
         self._preview_cue = -1
-        for key in ("start", "end"):
-            self.frame_labels[key].clear()
-            self.frame_labels[key].setText(tr("cue_preview_placeholder"))
-            self.frame_captions[key].setText("")
-        if message is not None:
-            self.status.setText(str(message))
-            self._last_status = str(message)
+        for name in ("start", "end"):
+            self.frame_labels[name].clear()
+            self.frame_labels[name].setText(tr("cue_preview_placeholder"))
+            self.frame_captions[name].setText("")
+        if key is not None:
+            args = tuple(args or ())
+            if not key:
+                self._last_status = None
+                self.status.setText("")
+            else:
+                self._last_status = _status_maker(key, args)
+                self.status.setText(self._last_status())
         if not self.runner.is_running():
             self._drop_files()
         self._sync()
@@ -222,24 +259,24 @@ class CuePreviewPanel(QtWidgets.QFrame):
             return False
         cue = self._cue()
         if cue is None:
-            self.clear(tr("cue_preview_no_cue"))
+            self.clear("cue_preview_no_cue")
             return False
         if not self.video or not os.path.isfile(self.video):
-            self.clear(tr("cue_preview_no_video"))
+            self.clear("cue_preview_no_video")
             return False
         row = cue[0]
         try:
             burn = self._style()
         except Exception as error:
             self.engine.log_exception("preview style failed")
-            self.clear(tr("cue_preview_failed") % str(error)[:160])
+            self.clear("cue_preview_failed", (str(error)[:160],))
             return False
         rows = [[float(line.start), float(line.end), str(line.text)]
                 for line in self.lineset.lines]
         style, top = burn["style"], bool(burn.get("top"))
         self.clear("")
-        self.status.setText(tr("cue_preview_rendering"))
-        self._last_status = tr("cue_preview_rendering")
+        self._last_status = lambda: tr("cue_preview_rendering")
+        self.status.setText(self._last_status())
         self._preview_cue = row
         self.busyChanged.emit(True)
         self.runner.start(
@@ -253,7 +290,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
         cue = self._cue()
         if not isinstance(result, dict) or cue is None or cue[0] != self._preview_cue:
             # الكارت اتغيّر وهو بيتعرض: الكادرين دول مش بتوعه
-            self.clear(tr("cue_preview_cleared"))
+            self.clear("cue_preview_cleared")
             return
         times = list(result.get("times") or [0.0, 0.0])
         shown = {}
@@ -268,25 +305,26 @@ class CuePreviewPanel(QtWidgets.QFrame):
                 QtCore.Qt.SmoothTransformation))
             shown[key] = path
         if not shown:
-            self.clear(tr("cue_preview_failed") % "")
+            self.clear("cue_preview_failed", ("",))
             return
         self.frame_captions["start"].setText(tr("cue_preview_at_start") % _time_text(times[0]))
         self.frame_captions["end"].setText(tr("cue_preview_at_end") % _time_text(times[1]))
         self._frames = shown
+        self._frame_times = (times[0], times[1])
         self._workdir = str(result.get("workdir") or "")
-        self.status.setText("%s\n%s" % (tr("cue_preview_for") % (cue[0] + 1,
-                                                                _time_text(times[0]),
-                                                                _time_text(times[1])),
-                                       tr("cue_preview_ok")))
-        self._last_status = self.status.text()
+
+        def status_now(index=cue[0], first=times[0], second=times[1]):
+            return "%s\n%s" % (tr("cue_preview_for") % (index + 1, _time_text(first),
+                                                        _time_text(second)),
+                                tr("cue_preview_ok"))
+        self._last_status = status_now
+        self.status.setText(status_now())
         self._sync()
 
     def _on_failed(self, message):
         key, _sep, detail = str(message or "").partition("\n")
-        text = tr(key) if key else tr("cue_preview_failed")
-        if "%s" in text:
-            text = text % detail
-        self.clear(text)
+        key = key or "cue_preview_failed"
+        self.clear(key, (detail,) if "%s" in tr(key) else ())
 
     def _on_finished(self):
         self.busyChanged.emit(False)
