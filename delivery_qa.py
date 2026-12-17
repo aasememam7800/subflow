@@ -205,11 +205,11 @@ def check_speed(rows, profile):
                    _cue_numbers(bad), round(worst, 1), profile["cps_max"])
 
 
-def check_chars_per_line(rows, profile):
+def check_chars_per_line(rows, profile, *, ignore_rtl_marks=False):
     """أطول سطر جوه الكارت (مش مجموع الكارت)."""
     bad, worst = [], 0
     for index, (_start, _end, text) in enumerate(rows):
-        value = _cpl(text)
+        value = _cpl(text.replace(subtitles.RLM, "") if ignore_rtl_marks else text)
         worst = max(worst, value)
         if value > int(profile["cpl_max"]):
             bad.append(index)
@@ -593,7 +593,7 @@ class FfmpegProbe:
 
 def check_delivery(burned, subtitle="", profile=None, source="",
                    translation_expected=None, top=False, style="", burned_srt="",
-                   probe=None, ffmpeg="", ffprobe=""):
+                   probe=None, ffmpeg="", ffprobe="", rendered_rows=None):
     """الفحص الكامل: بيرجع تقريرًا قابلًا للتسلسل JSON.
 
     burned: ملف الفيديو المحروق اللي بيتسلّم.
@@ -603,8 +603,11 @@ def check_delivery(burned, subtitle="", profile=None, source="",
     التوليد، وبيكشف لو الحرق اشتغل من غير علامات الاتجاه).
     """
     settings = profile_for(profile)
-    rows = _read_rows(burned_srt or subtitle)
-    burned_rows = _read_rows(burned_srt) if burned_srt else burn_rows(rows, top=top)
+    if rendered_rows is not None:
+        burned_rows = rendered_rows  # Vertical ASS cues, after rewrapping and RTL marks.
+    else:
+        rows = _read_rows(burned_srt or subtitle)
+        burned_rows = _read_rows(burned_srt) if burned_srt else burn_rows(rows, top=top)
     source_rows = _read_rows(source)
     expected = bool(source) if translation_expected is None else bool(translation_expected)
 
@@ -613,7 +616,7 @@ def check_delivery(burned, subtitle="", profile=None, source="",
 
     checks = [
         check_speed(burned_rows, settings),
-        check_chars_per_line(burned_rows, settings),
+        check_chars_per_line(burned_rows, settings, ignore_rtl_marks=rendered_rows is not None),
         check_lines(burned_rows, settings),
         check_min_duration(burned_rows, settings),
         check_max_duration(burned_rows, settings),

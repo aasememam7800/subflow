@@ -181,13 +181,17 @@ class StylePreview(QtWidgets.QWidget):
         self.setMinimumHeight(150)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
         self.text = "Subtitles"
+        self.vertical = None
         self.size, self.color, self.position, self.outline, self.family = 22, "#FFFFFF", "Bottom", 2, "Segoe UI"
 
-    def set_style(self, size, color, position, outline, family, text=None):
+    def set_style(self, size, color, position, outline, family, text=None, *, vertical=None):
         self.size, self.color, self.position = int(size), color, position
         self.outline, self.family = int(outline), family or "Segoe UI"
         if text is not None:
             self.text = text
+        if bool(vertical) != bool(self.vertical):
+            self.setMinimumHeight(285 if vertical else 150)
+        self.vertical = vertical
         self.update()
 
     def heightForWidth(self, width):
@@ -197,6 +201,10 @@ class StylePreview(QtWidgets.QWidget):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         rect = QtCore.QRectF(self.rect())
+        if self.vertical:
+            frame_height = min(rect.height(), rect.width() * 16 / 9)
+            frame_width = frame_height * 9 / 16
+            rect = QtCore.QRectF((rect.width() - frame_width) / 2, 0, frame_width, frame_height)
         clip = QtGui.QPainterPath()
         clip.addRoundedRect(rect, 12, 12)
         painter.setClipPath(clip)
@@ -204,15 +212,24 @@ class StylePreview(QtWidgets.QWidget):
         grad.setColorAt(0, QtGui.QColor("#3a4150"))
         grad.setColorAt(1, QtGui.QColor("#15181d"))
         painter.fillRect(rect, grad)
-        scale = rect.height() / 288.0
+        if self.vertical:
+            scale = rect.height() / 1920
+            left, right, top, bottom = (margin * scale for margin in self.vertical.margins)
+            safe = rect.adjusted(left, top, -right, -bottom)
+            painter.fillRect(safe, QtGui.QColor(80, 180, 170, 40))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#79aba8"), 1, QtCore.Qt.DashLine))
+            painter.drawRect(safe)
+        else:
+            scale = rect.height() / 288.0
+            safe = rect.adjusted(0, 30 * scale, 0, -30 * scale)
         font = QtGui.QFont(self.family)
         font.setPixelSize(max(8, int(self.size * scale)))
         metrics = QtGui.QFontMetricsF(font)
-        x = (rect.width() - metrics.horizontalAdvance(self.text)) / 2
+        x = safe.center().x() - metrics.horizontalAdvance(self.text) / 2
         if str(self.position).lower() == "top":
-            y = 30 * scale + metrics.ascent()
+            y = safe.top() + metrics.ascent()
         else:
-            y = rect.height() - 30 * scale - metrics.descent()
+            y = safe.bottom() - metrics.descent()
         path = QtGui.QPainterPath()
         path.addText(x, y, font, self.text)
         if self.outline > 0:

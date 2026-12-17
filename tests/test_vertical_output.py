@@ -1,0 +1,171 @@
+"""Real FFmpeg coverage for the opt-in social crop and legacy burn."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+import subtitles
+import vertical_output
+import video_clean
+
+
+class VerticalOutputTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.ffmpeg = video_clean.tool_path("ffmpeg")
+        self.ffprobe = video_clean.tool_path("ffprobe")
+        self.assertTrue(self.ffmpeg and self.ffprobe, "vertical export tests require FFmpeg/ffprobe")
+        patch = mock.patch.multiple(video_clean, OUT_DIR=str(self.base / "output"),
+                                    WORK_DIR=str(self.base / "work"))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.srt = self.base / "caption's source.srt"
+        self.srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nLook closely at the frame!\n",
+                            encoding="utf-8")
+
+    def _clip(self, *, audio=True, sar="1/1"):
+        video = self.base / "wide clip.mp4"
+        command = [self.ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+                   "color=c=0x183248:s=320x180:r=4:d=1"]
+        if audio:
+            command += ["-f", "lavfi", "-i", "sine=r=44100:d=1", "-c:a", "aac"]
+        command += ["-vf", f"drawbox=x=0:y=0:w=70:h=180:c=red:t=fill,setsar={sar}",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)]
+        subprocess.run(command, check=True, capture_output=True, timeout=60)
+        return str(video)
+
+    def _export(self, video, style):
+        job = {"cancel": threading.Event(), "proc": None}
+        return video_clean.burn_vertical(video, str(self.srt), job, lambda _: None, style)
+
+    def _streams(self, path):
+        probe = subprocess.run([self.ffprobe, "-v", "error", "-show_streams", "-of", "json", path],
+                               check=True, capture_output=True, timeout=60)
+        return json.loads(probe.stdout)["streams"]
+
+    def _bounds(self, path):
+        # On this dark fixture, white pixels come from the real rendered ASS
+        # caption, not just its declared margins. Thick outlines may extend a
+        # few additional pixels, kept off overlays by inset preset margins.
+        pixels = subprocess.run([self.ffmpeg, "-v", "error", "-ss", "0.25", "-i", path,
+                                 "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                                check=True, capture_output=True, timeout=60).stdout
+        width, height = vertical_output.WIDTH, vertical_output.HEIGHT
+        self.assertEqual(len(pixels), width * height)
+        points = [(n % width, n // width) for n, b in enumerate(pixels) if b > 205]
+        self.assertGreater(len(points), 200, "no visible caption rendered")
+        leftmost = min(x for x, _ in points)
+        rightmost = max(x for x, _ in points)
+        uppermost = min(y for _, y in points)
+        lowermost = max(y for _, y in points)
+        return leftmost, rightmost, uppermost, lowermost, len(points)
+
+    def _wide_reference(self, platform, style, rows):
+        # Render the same caption, font, line breaks and vertical position,
+        # with relaxed side margins. A bright-pixel deficit in the normal
+        # export would detect a missing glyph, word or line for this fixture.
+        ass = self.base / "reference.ass"
+        subtitles.write_ass(ass, rows, font=style["font_name"], size=style["font_size"],
+                            outline=style["outline"], position=style["position"],
+                            play_res=(1080, 1920), margins=(10, 10, platform.margins[3]),
+                            literal=True)
+        reference = str(self.base / "reference.mp4")
+        subprocess.run([self.ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "color=c=0x183248:s=1080x1920:r=4:d=1", "-vf", "ass=reference.ass",
+                        "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", reference],
+                       cwd=self.base, check=True, capture_output=True, timeout=60)
+        return self._bounds(reference)
+
+    def test_platform_encodes_crop_and_draw_inside_safe_band(self):
+        video = self._clip()
+        original_srt = self.srt.read_bytes()
+        for key, platform in vertical_output.PLATFORMS.items():
+            with self.subTest(platform=key):
+                style = vertical_output.preset(key)
+                path, rows = self._export(video, style)
+                self.assertTrue(path.endswith(f"_{key}_9x16.mp4"))
+                streams = self._streams(path)
+                self.assertEqual([s["codec_name"] for s in streams], ["h264", "aac"])
+                v, a = streams
+                self.assertEqual((v["width"], v["height"], v["sample_aspect_ratio"], v["pix_fmt"]),
+                                 (1080, 1920, "1:1", "yuv420p"))
+                self.assertEqual((a["sample_rate"], a["channels"]), ("48000", 2))
+                self.assertEqual(rows[0][:2], [0.0, 1.0])
+                self.assertGreater(len(rows[0][2].splitlines()), 1)
+                self.assertEqual(" ".join(rows[0][2].split()), "Look closely at the frame!")
+                raw = Path(path).read_bytes()
+                self.assertLess(raw.index(b"moov"), raw.index(b"mdat"))
+                x1, x2, y1, y2, count = self._bounds(path)
+                rx1, rx2, ry1, ry2, reference_count = self._wide_reference(platform, style, rows)
+                self.assertAlmostEqual(x2 - x1, rx2 - rx1, delta=2)
+                self.assertAlmostEqual(y2 - y1, ry2 - ry1, delta=2)
+                self.assertLess(abs(count - reference_count), reference_count * 0.04)
+                left, right, top, bottom = platform.margins
+                self.assertGreaterEqual(x1, left)
+                self.assertLess(x2, 1080 - right)
+                self.assertGreaterEqual(y1, top)
+                self.assertLess(y2, 1920 - bottom)
+                self.assertGreater(y2, 1100, "the lower caption was put at the wrong height")
+                # At the left edge, red from the cropped-away side would
+                # register a much higher red channel than blue.
+                pixel = subprocess.run([self.ffmpeg, "-v", "error", "-i", path,
+                                        "-vf", "crop=2:2:0:0", "-frames:v", "1",
+                                        "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                                       check=True, capture_output=True, timeout=60).stdout
+                self.assertLess(pixel[0], pixel[2])
+        self.assertEqual(self.srt.read_bytes(), original_srt)
+
+    def test_anamorphic_silent_clip_and_top_placement(self):
+        path, _rows = self._export(self._clip(audio=False, sar="4/3"),
+                                   {**vertical_output.preset("shorts"), "position": "Top"})
+        v, = self._streams(path)
+        self.assertEqual((v["width"], v["height"], v["sample_aspect_ratio"]), (1080, 1920, "1:1"))
+        self.assertLess(self._bounds(path)[3], 550)
+
+    def test_horizontal_keeps_dimensions_and_audio_behavior(self):
+        job = {"cancel": threading.Event(), "proc": None}
+        path = video_clean.burn_subs(self._clip(), str(self.srt), job, lambda _: None)
+        self.assertTrue(path.endswith("_subtitled.mp4"))
+        v, a = self._streams(path)
+        self.assertEqual((v["width"], v["height"]), (320, 180))
+        self.assertEqual((a["sample_rate"], a["channels"]), ("44100", 1))
+
+    def test_cancel_removes_partial_output_and_temporary_ass(self):
+        video = self._clip()
+        temp_paths = []
+
+        def cancel(cmd, job, cwd):
+            temp_paths.append(Path(cwd))
+            self.assertTrue((Path(cwd) / "captions.ass").is_file())
+            Path(cmd[-1]).write_bytes(b"partial video")
+            raise video_clean.Cancelled()
+
+        with mock.patch.object(video_clean, "run_cmd", side_effect=cancel):
+            with self.assertRaises(video_clean.Cancelled):
+                self._export(video, vertical_output.preset("tiktok"))
+        self.assertEqual(list((self.base / "output").iterdir()), [])
+        self.assertFalse(temp_paths[0].exists())
+
+    def test_rewrap_preserves_cue_times_and_strips_position_overrides(self):
+        self.srt.write_text("1\n00:00:00,100 --> 00:00:01,200\n{\\an8}One short line then another line.\n\n"
+                            "2\n00:00:01,500 --> 00:00:03,000\nهذا نص (123)\n",
+                            encoding="utf-8")
+        rows = vertical_output.prepared_rows(self.srt, 13)
+        self.assertEqual([row[:2] for row in rows], [[0.1, 1.2], [1.5, 3.0]])
+        self.assertEqual(" ".join(rows[0][2].split()), "One short line then another line.")
+        self.assertTrue(all(len(line) <= 13 for line in rows[0][2].splitlines()))
+        self.assertTrue(rows[1][2].endswith("\u200f"))
+
+    def test_oversized_caption_fails_before_an_unusable_file_is_written(self):
+        video = self._clip()
+        for text in ("W" * 16, "W" * 60, "too much text " * 24):
+            with self.subTest(text=text):
+                self.srt.write_text(f"1\n00:00:00,000 --> 00:00:01,000\n{text}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "1"):
+                    self._export(video, vertical_output.preset("tiktok"))
+                self.assertFalse((self.base / "output").exists())

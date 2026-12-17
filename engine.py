@@ -717,6 +717,10 @@ def burn(video, srt, job, on_status, style, top=False):
     """top=True بتحط الترجمة فوق: المحرك بيعملها بعلامة {\an8} جوه كل سطر."""
     return _vc.burn_subs(video, srt, job, on_status, style, top=bool(top))
 
+def burn_vertical(video, srt, job, on_status, style):
+    return _vc.burn_vertical(video, srt, job, on_status, style)
+
+
 def has_video_stream(video):
     """فيه مسار فيديو فعلي؟ (نفس سؤال المحرك، عشان الخطوة التلقائية تعرف تتخطى الحرق لملف صوت)."""
     try:

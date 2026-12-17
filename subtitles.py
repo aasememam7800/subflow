@@ -95,10 +95,10 @@ def clean_lines(text):
     return "\n".join(parts)
 
 
-def split_lines(text, family, max_chars=None):
+def split_lines(text, family, max_chars=None, *, preserve_edges=False):
     """يقسّم نص كارت واحد لسطور من غير ما يعدي الحد."""
     limit = int(max_chars or limits_for(family)["max_chars"])
-    text = clean_text(text)
+    text = " ".join(str(text or "").split()) if preserve_edges else clean_text(text)
     if not text:
         return []
     if is_cjk(family):
@@ -629,7 +629,8 @@ def write_srt(path, rows, newline="\r\n"):
 
 
 def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
-              outline=2, position="Bottom"):
+              outline=2, position="Bottom", *, play_res=(384, 288),
+              margins=(30, 30, 30), literal=False):
     """يكتب ملف ass بسيط بنفس شكل الحرق، عشان المعاينة تبقى مطابقة."""
     value = str(color).lstrip("#")
     if len(value) != 6:
@@ -637,15 +638,15 @@ def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
     ass_colour = "&H00%s%s%s" % (value[4:6], value[2:4], value[0:2])
     align = 8 if str(position).lower() in ("top",) else 2
     style = ("Style: Default,%s,%d,%s,&H00FFFFFF,&H00000000,&H00000000,"
-             "0,0,0,0,100,100,0,0,1,%d,0,%d,30,30,30,1"
-             % (font or "Arial", int(size), ass_colour, int(outline), align))
+             "0,0,0,0,100,100,0,0,1,%d,0,%d,%d,%d,%d,1"
+             % ((font or "Arial", int(size), ass_colour, int(outline), align) + margins))
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
         "WrapStyle: 0",      # 0 = لف ذكي: فواصلنا الصريحة تفضل، والطويل بيتلفّ
         "ScaledBorderAndShadow: yes",
-        "PlayResX: 384",
-        "PlayResY: 288",
+        "PlayResX: %d" % play_res[0],
+        "PlayResY: %d" % play_res[1],
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
@@ -658,7 +659,12 @@ def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     for start, end, text in rows:
-        body = str(text).replace("\r\n", "\n").replace("\n", "\\N")
+        body = str(text).replace("\r\n", "\n")
+        if literal:
+            # A zero-width separator stops literal backslashes starting ASS
+            # escapes, and escaped braces cannot introduce position overrides.
+            body = body.replace("\\", "\\\u200b").replace("{", "\\{").replace("}", "\\}")
+        body = body.replace("\n", "\\N")
         lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (
             ass_time(start), ass_time(end), body))
     with open(path, "w", encoding="utf-8-sig", newline="\r\n") as handle:
