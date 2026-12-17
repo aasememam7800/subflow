@@ -22,7 +22,196 @@ on:
         type: boolean
 
 jobs:
+  # Fast, dependency-free gate: the static checks and the proof that the shards
+  # below cover every test file exactly once.
+  static:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+
+      - name: Static release checks
+        run: python check_release.py
+
+      # A shard that silently dropped a file would make CI faster and worthless
+      # at the same time. This fails unless the union of the shards is exactly
+      # the set of files tools/run_tests.py discovers, each of them once.
+      - name: Shard coverage check
+        run: python tools/shard_plan.py --check --of 4
+
+  # The suite used to be one 27-minute step. It is four parallel shards now,
+  # balanced by measured cost (tools/test_timings.json) rather than by count,
+  # because two files are two thirds of the time.
+  tests:
+    name: tests (shard ${{ matrix.shard }} of 4)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-qt.txt
+            requirements-build.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt -r requirements-build.txt
+
+      - name: Put ffmpeg and ffprobe in build\tools
+        shell: pwsh
+        env:
+          # Two different builds of the same FFmpeg line, each pinned by URL and
+          # its OWN sha256. They are not the same bytes, so they are not
+          # interchangeable artifacts with one hash: the primary is the gyan.dev
+          # "essentials" build, the fallback is a BtbN GPL autobuild of the 9.1
+          # branch. Both hashes were computed by downloading the artifact and
+          # hashing it, never copied from a page. When bumping, update the URL
+          # and its hash together and keep ffmpeg.json in step.
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+          FFMPEG_FALLBACK_URL: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-16-13-58/ffmpeg-n9.1-53-gc00b149001-win64-gpl-9.1.zip'
+          FFMPEG_FALLBACK_SHA256: 'c678a19b29bf283f296604f8c0c2a03e948385fa0e1ebfcf7fb1b9d0b458f16f'
+          FFMPEG_SOURCE: ${{ github.event.inputs.ffmpeg_source || 'auto' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path build\tools | Out-Null
+
+          # Download and verify one pinned artifact. Any failure - a 503, a
+          # timeout, a wrong hash - returns false so the caller can try the next
+          # source. A hash mismatch is never retried with the same bytes.
+          function Get-Pinned([string]$Url, [string]$Sha, [string]$Zip) {
+            try {
+              Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing -TimeoutSec 300
+            } catch {
+              Write-Host "ffmpeg download failed: $Url"
+              Write-Host $_.Exception.Message
+              return $false
+            }
+            $actual = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
+            Write-Host "sha256 for $Url -> $actual"
+            if ($actual -ne $Sha.ToLower()) {
+              Write-Host "sha256 mismatch: expected $($Sha.ToLower())"
+              Remove-Item $Zip -Force
+              return $false
+            }
+            return $true
+          }
+
+          $primary = @{ Name = 'primary'; Url = $env:FFMPEG_URL; Sha = $env:FFMPEG_SHA256 }
+          $fallback = @{ Name = 'fallback'; Url = $env:FFMPEG_FALLBACK_URL; Sha = $env:FFMPEG_FALLBACK_SHA256 }
+          $order = if ($env:FFMPEG_SOURCE -eq 'fallback') { @($fallback, $primary) } else { @($primary, $fallback) }
+
+          $used = $null
+          $zipPath = ''
+          foreach ($source in $order) {
+            $zip = "ffmpeg-$($source.Name).zip"
+            Write-Host "trying the $($source.Name) ffmpeg source"
+            if (Get-Pinned $source.Url $source.Sha $zip) {
+              $used = $source
+              $zipPath = $zip
+              break
+            }
+          }
+          if (-not $used) {
+            Write-Error 'no ffmpeg source could be downloaded and verified; refusing to build without a verified binary'
+            exit 1
+          }
+          Write-Host "ffmpeg source used: $($used.Name) $($used.Url)"
+
+          Expand-Archive -Path $zipPath -DestinationPath ffmpeg-tmp -Force
+          $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffprobe.exe | Select-Object -First 1
+          if (-not $ffmpeg -or -not $ffprobe) {
+            Write-Error 'the ffmpeg archive did not contain ffmpeg.exe/ffprobe.exe'
+            exit 1
+          }
+          Copy-Item $ffmpeg.FullName build\tools\ffmpeg.exe
+          Copy-Item $ffprobe.FullName build\tools\ffprobe.exe
+
+          # The license text must come from the archive we actually ship.
+          $license = Get-ChildItem -Path ffmpeg-tmp -Recurse -File |
+            Where-Object { $_.Name -in @('LICENSE', 'LICENSE.txt') } | Select-Object -First 1
+          if (-not $license) {
+            Write-Error 'the ffmpeg archive carries no license text; refusing to ship it'
+            exit 1
+          }
+          Copy-Item $license.FullName build\tools\LICENSE
+
+          # BtbN builds ship no README: record the provenance instead of faking
+          # an upstream one.
+          $readme = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter README.txt | Select-Object -First 1
+          if ($readme) {
+            Copy-Item $readme.FullName build\tools\README.txt
+          } else {
+            @(
+              'FFmpeg and ffprobe for SubFlow',
+              '',
+              "Source: $($used.Url)",
+              "sha256: $($used.Sha.ToLower())",
+              'This build ships no README of its own; this file records where the binary came from.',
+              'License: GPL-3.0 - see LICENSE next to this file and licenses/ in the app.'
+            ) | Set-Content -Path build\tools\README.txt -Encoding utf8
+          }
+          @(
+            "ffmpeg source: $($used.Name)",
+            "url: $($used.Url)",
+            "sha256: $($used.Sha.ToLower())"
+          ) | Set-Content -Path build\tools\SOURCE.txt -Encoding utf8
+
+          # مسح أي أرشيف نزل في المحاولة الفاشلة كمان، مش اللي اتستخدم بس
+          Remove-Item ffmpeg-*.zip -Force -ErrorAction SilentlyContinue
+          Remove-Item ffmpeg-tmp -Recurse -Force
+
+      - name: Put build\tools on PATH
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'build\tools'
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
+          & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
+
+      - name: Plan shard ${{ matrix.shard }} of 4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/shard_plan.py --shard ${{ matrix.shard }} --of 4 --out shard.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "shard_files=$((Get-Content shard.txt | Measure-Object -Line).Lines)"
+          Get-Content shard.txt
+
+      - name: Unit tests (shard ${{ matrix.shard }} of 4)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-Content shard.txt)
+          if (-not $files) { Write-Error 'the shard is empty'; exit 1 }
+          python tools/run_tests.py @files
+          exit $LASTEXITCODE
   build:
+    # Every shard and the static job must pass before anything is built:
+    # a green pipeline still means every test ran and passed.
+    needs: [static, tests]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -151,14 +340,6 @@ jobs:
           $tools = Join-Path $env:GITHUB_WORKSPACE 'build\tools'
           Add-Content -Path $env:GITHUB_PATH -Value $tools
           & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
-
-      - name: Static release checks
-        run: python check_release.py
-
-      - name: Unit tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: python tools/run_tests.py
 
       - name: Build the exe (PyInstaller, one folder)
         run: python -m PyInstaller --noconfirm --clean subflow_qt.spec
