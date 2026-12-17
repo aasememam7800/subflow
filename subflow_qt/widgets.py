@@ -3,6 +3,8 @@ import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from .strings import tr
+
 
 def card(layout_cls=QtWidgets.QVBoxLayout, margins=(18, 16, 18, 16), spacing=10):
     frame = QtWidgets.QFrame()
@@ -53,8 +55,15 @@ class DropZone(QtWidgets.QFrame):
         self.title.setAlignment(QtCore.Qt.AlignCenter)
         self.hint = label(hint, "Muted")
         self.hint.setAlignment(QtCore.Qt.AlignCenter)
+        # نتيجة آخر رمي، جوه المربع نفسه: المستخدم بيبص على المربع اللي رمى
+        # فيه، مش على قايمة تحته ولا على سطر حالة في آخر الصفحة.
+        self.result = label("", "DropResult")
+        self.result.setAlignment(QtCore.Qt.AlignCenter)
+        self.result.setWordWrap(True)
+        self.result.hide()
         layout.addWidget(self.title)
         layout.addWidget(self.hint)
+        layout.addWidget(self.result)
         self._hover(False)
 
     def set_texts(self, title, hint):
@@ -66,22 +75,52 @@ class DropZone(QtWidgets.QFrame):
         self.style().unpolish(self)
         self.style().polish(self)
 
+    def _state(self, state):
+        """حالة المربع للستايل: "ok" بعد رمي ناجح، "error" بعد رفض."""
+        self.setProperty("state", state or "")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def show_result(self, text, ok=True):
+        """نتيجة الرمي تظهر جوه المربع، ومعاها لون: نجاح أو رفض."""
+        self.result.setText(str(text or ""))
+        self.result.setVisible(bool(str(text or "").strip()))
+        self._state("ok" if ok else "error")
+
+    def clear_result(self):
+        self.result.setText("")
+        self.result.hide()
+        self._state("")
+
     def dragEnterEvent(self, event):
         if self.isEnabled() and event.mimeData().hasUrls():
             event.acceptProposedAction()
             self._hover(True)
+            # المربع يقول إنه هيقبل: مش بس لون الحدود بيتغير.
+            self._idle_hint = self.hint.text()
+            self.hint.setText(tr("drop_release"))
+            self._state("ok")
         else:
             event.ignore()
 
     def dragLeaveEvent(self, event):
         self._hover(False)
+        self.hint.setText(getattr(self, "_idle_hint", self.hint.text()))
+        # نتيجة سابقة بتفضل معروضة؛ الحالة بترجع زي ما كانت.
+        self._state("ok" if self.result.isVisible() and self.result.text() else "")
 
     def dropEvent(self, event):
         self._hover(False)
+        self.hint.setText(getattr(self, "_idle_hint", self.hint.text()))
         paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
         if paths:
             event.acceptProposedAction()
             self.pathsDropped.emit(paths)
+        else:
+            # رمي حاجة مش ملف من الجهاز (نص أو لينك): بنقولها بدل ما نسكت.
+            event.ignore()
+            self.show_result(tr("no_valid"), ok=False)
 
     def mouseReleaseEvent(self, event):
         if self.isEnabled() and event.button() == QtCore.Qt.LeftButton:

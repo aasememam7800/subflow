@@ -8,6 +8,15 @@ _TABLE = {
     "nav_settings": ("الإعدادات", "Settings"),
     "drop_title": ("ارمي الفيديو أو الصوت هنا", "Drop video or audio here"),
     "drop_hint": ("أو اضغط لاختيار ملفات أو فولدر", "or click to choose files or a folder"),
+    # الرد جوه المربع نفسه بعد الرمي: المستخدم بيرمي وبصّته على المربع، مش
+    # على قايمة تحت ولا على سطر حالة في آخر الصفحة.
+    "drop_release": ("سيب الملف هنا", "Release the file here"),
+    "drop_added_one": ("اتضاف: %s", "Added: %s"),
+    "drop_added_many": ("اتضاف %d ملفات: %s", "%d files added: %s"),
+    "drop_rejected_ext": ("ملف مش مدعوم: %s\nالأنواع: %s", "Unsupported file: %s\nSupported: %s"),
+    "drop_rejected_folder": ("مفيش ملفات مدعومة جوه الفولدر: %s", "No supported files in the folder: %s"),
+    "drop_rejected_missing": ("مش لاقي الملف: %s", "File not found: %s"),
+    "drop_rejected_duplicate": ("الملف موجود في القائمة خلاص: %s", "Already in the list: %s"),
     "queue": ("القايمة", "Queue"),
     "queue_empty": ("مفيش ملفات لسه", "No files yet"),
     "queue_count": ("%d ملف في القايمة", "%d file(s) in the queue"),

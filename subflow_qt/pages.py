@@ -320,6 +320,7 @@ class TranscribePage(QtWidgets.QWidget):
     def add_paths(self, paths):
         exts = tuple(self.engine.INPUT_EXTS)
         found = []
+        rejected = []          # (الاسم، ليه اترفض)
         for path in paths:
             path = os.path.abspath(path)
             if os.path.isdir(path):
@@ -327,16 +328,28 @@ class TranscribePage(QtWidgets.QWidget):
                     names = sorted(os.listdir(path))
                 except OSError:
                     names = []
-                found += [os.path.join(path, n) for n in names
+                    rejected.append((os.path.basename(path) or path, "missing"))
+                inside = [os.path.join(path, n) for n in names
                           if n.lower().endswith(exts) and os.path.isfile(os.path.join(path, n))]
+                if not inside:
+                    rejected.append((os.path.basename(path) or path, "folder"))
+                found += inside
             elif os.path.isfile(path) and path.lower().endswith(exts):
                 found.append(path)
-        added = 0
+            elif os.path.isfile(path):
+                rejected.append((os.path.basename(path), "ext"))
+            else:
+                rejected.append((os.path.basename(path) or path, "missing"))
+        added_names = []
+        duplicates = []
         for path in found:
             if path not in self.queue:
                 self.queue.append(path)
                 self.list.addItem(os.path.basename(path))
-                added += 1
+                added_names.append(os.path.basename(path))
+            else:
+                duplicates.append(os.path.basename(path))
+        added = len(added_names)
         self._update_count()
         self._update_precheck()
         self._sync_buttons()
@@ -345,7 +358,36 @@ class TranscribePage(QtWidgets.QWidget):
             self.status.setText(tr("added") % added)
         else:
             self.status.setText(tr("no_valid"))
+        self._report_drop(added_names, rejected, duplicates)
         return added
+
+    def _report_drop(self, added_names, rejected, duplicates):
+        """الرد على الرمي يظهر جوه مربع الرمي نفسه، بالاسم والسبب.
+
+        قبل كده كان الرد الوحيد سطر حالة في آخر الصفحة وقايمة تحت المربع،
+        فاللي بيرمي ملف وبصّته على المربع ما كانش شايف حاجة.
+        """
+        if added_names:
+            if len(added_names) == 1:
+                self.drop.show_result(tr("drop_added_one") % added_names[0], ok=True)
+            else:
+                shown = "، ".join(added_names[:3])
+                if len(added_names) > 3:
+                    shown += "…"
+                self.drop.show_result(tr("drop_added_many") % (len(added_names), shown), ok=True)
+            return
+        if duplicates:
+            self.drop.show_result(tr("drop_rejected_duplicate") % duplicates[0], ok=False)
+            return
+        if rejected:
+            name, why = rejected[0]
+            if why == "ext":
+                self.drop.show_result(
+                    tr("drop_rejected_ext") % (name, "، ".join(self.engine.INPUT_EXTS)), ok=False)
+            elif why == "folder":
+                self.drop.show_result(tr("drop_rejected_folder") % name, ok=False)
+            else:
+                self.drop.show_result(tr("drop_rejected_missing") % name, ok=False)
 
     def choose_files(self):
         if self.busy:

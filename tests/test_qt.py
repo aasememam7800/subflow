@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 try:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
     HAVE_QT = True
 except Exception:  # pragma: no cover
     HAVE_QT = False
@@ -536,6 +536,79 @@ class QtUi(unittest.TestCase):
         self.assertLess(window2.centralWidget().layout().itemAt(0).widget().geometry().x(),
                         window2.stack.geometry().x())
         self.make(lang="ar")  # يرجّع الاتجاه للعربي للاختبارات اللي بعده
+
+
+    # ---------- مربع الرمي: لازم يرد جوه المربع نفسه ----------
+
+    def _drag(self, page, path):
+        zone = page.drop
+        mime = QtCore.QMimeData()
+        mime.setUrls([QtCore.QUrl.fromLocalFile(path)])
+        point = QtCore.QPoint(zone.width() // 2, zone.height() // 2)
+        enter = QtGui.QDragEnterEvent(point, QtCore.Qt.CopyAction, mime,
+                                      QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        QtWidgets.QApplication.sendEvent(zone, enter)
+        return mime, point
+
+    def _drop(self, page, mime, point):
+        event = QtGui.QDropEvent(QtCore.QPointF(point), QtCore.Qt.CopyAction, mime,
+                                 QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        QtWidgets.QApplication.sendEvent(page.drop, event)
+        self.app.processEvents()
+
+    def test_the_drop_zone_says_it_will_accept_while_a_file_is_over_it(self):
+        window, _ = self.make()
+        page = window.transcribe
+        folder, (movie,) = self.files("movie.mp4")
+        before = page.drop.hint.text()
+        self._drag(page, movie)
+        self.assertNotEqual(page.drop.hint.text(), before)
+        self.assertEqual(page.drop.property("state"), "ok")
+        page.drop.dragLeaveEvent(QtGui.QDragLeaveEvent())
+        self.assertEqual(page.drop.hint.text(), before)
+
+    def test_an_accepted_drop_names_the_file_inside_the_zone(self):
+        window, _ = self.make()
+        page = window.transcribe
+        folder, (movie,) = self.files("movie.mp4")
+        mime, point = self._drag(page, movie)
+        self._drop(page, mime, point)
+        self.assertTrue(page.drop.result.isVisible())
+        self.assertIn("movie.mp4", page.drop.result.text())
+        self.assertEqual(page.drop.property("state"), "ok")
+        self.assertEqual([os.path.basename(p) for p in page.queue], ["movie.mp4"])
+
+    def test_a_rejected_file_says_why_inside_the_zone(self):
+        window, _ = self.make()
+        page = window.transcribe
+        folder, (notes,) = self.files("notes.txt")
+        mime, point = self._drag(page, notes)
+        self._drop(page, mime, point)
+        text = page.drop.result.text()
+        self.assertIn("notes.txt", text)
+        self.assertIn(".mp4", text)
+        self.assertEqual(page.drop.property("state"), "error")
+        self.assertEqual(page.queue, [])
+
+    def test_a_folder_with_nothing_usable_says_so_inside_the_zone(self):
+        window, _ = self.make()
+        page = window.transcribe
+        folder, _ = self.files("notes.txt")
+        mime, point = self._drag(page, folder)
+        self._drop(page, mime, point)
+        self.assertIn(os.path.basename(folder), page.drop.result.text())
+        self.assertEqual(page.drop.property("state"), "error")
+
+    def test_dropping_the_same_file_twice_says_it_is_already_there(self):
+        window, _ = self.make()
+        page = window.transcribe
+        folder, (movie,) = self.files("movie.mp4")
+        page.add_paths([movie])
+        mime, point = self._drag(page, movie)
+        self._drop(page, mime, point)
+        self.assertIn("movie.mp4", page.drop.result.text())
+        self.assertEqual(page.drop.property("state"), "error")
+        self.assertEqual(len(page.queue), 1)
 
     def test_add_paths_filters_dedupes_and_expands_folders(self):
         window, _ = self.make()

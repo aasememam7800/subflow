@@ -33,6 +33,11 @@ QLabel#FramePreview { background: $bg; border: 1px solid $border; border-radius:
 QFrame#Card { background: $card; border: 1px solid $border; border-radius: 14px; }
 QFrame#DropZone { background: $card; border: 2px dashed $border; border-radius: 16px; }
 QFrame#DropZone[hover="true"] { border-color: $accent; background: $soft; }
+QFrame#DropZone[state="ok"] { border-color: $accent; border-style: solid; background: $soft; }
+QFrame#DropZone[state="error"] { border-color: $danger; border-style: solid; background: $card; }
+QLabel#DropResult { font-size: 13px; color: $muted; }
+QFrame#DropZone[state="ok"] QLabel#DropResult { color: $accent; font-weight: 600; }
+QFrame#DropZone[state="error"] QLabel#DropResult { color: $danger; font-weight: 600; }
 QLabel#DropTitle { font-size: 17px; font-weight: 600; }
 QPushButton#Nav { background: transparent; border: none; border-radius: 10px;
                   padding: 10px 14px; text-align: start; font-size: 14px; }
