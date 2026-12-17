@@ -123,7 +123,7 @@ class WindowDropTests(unittest.TestCase):
         seen = []
         window.transcribe.drop.pathsDropped.connect(seen.append)
         self.drop(window.transcribe.drop, [video])
-        self.assertEqual(seen, [[video]])
+        self.assertEqual([[Path(path) for path in batch] for batch in seen], [[Path(video)]])
         self.assertEqual(window.received_drops, 0)
 
     def test_the_picker_consumes_supported_and_wrong_types_without_bubbling(self):
@@ -152,7 +152,7 @@ class WindowDropTests(unittest.TestCase):
         self.assertIn("folder", window.editor.picker.text.toolTip())
         self.drop(window.side, [self.folder])
         self.assertEqual(window.received_drops, 1)
-        self.assertEqual(seen, [str(self.folder), str(self.folder)])
+        self.assertEqual([Path(path) for path in seen], [self.folder, self.folder])
         self.assertEqual(window.transcribe.queue, [])
         self.assertIn("was not queued", window.statusBar().currentMessage())
 
