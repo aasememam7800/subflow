@@ -400,7 +400,8 @@ class TranscribePage(QtWidgets.QWidget):
         if hasattr(self, "last_run_btn"):
             self._refresh_last_run()
         self.cancel_btn.setEnabled(busy)
-        for widget in (self.drop, self.choose_btn, self.clear_btn, self.q_box, self.l_box,
+        self.drop.setEnabled(not busy and not self.locked)
+        for widget in (self.choose_btn, self.clear_btn, self.q_box, self.l_box,
                        self.d_box, self.words_cb, self.precise_cb, self.denoise_cb,
                        self.clean_cb, self.audio_cb, self.auto_cb, self.open_after_cb):
             widget.setEnabled(not busy)

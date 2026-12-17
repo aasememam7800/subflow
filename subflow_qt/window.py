@@ -175,6 +175,11 @@ class MainWindow(QtWidgets.QMainWindow):
             event.ignore()
             return
         event.acceptProposedAction()
+        if self.transcribe.is_busy() or self.transcribe.locked:
+            # Qt can deliver a drop rejected by the disabled panel to this
+            # window. Consuming that event must not sneak it into the queue.
+            self._drop_notice(tr("drop_busy"))
+            return
         folders = [path for path in paths if os.path.isdir(path)]
         files = [path for path in paths if path not in folders]
         messages = []
@@ -189,9 +194,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self.transcribe.add_paths(files)
             messages.append(self.transcribe.status.text())
         if folders or self.stack.currentWidget() is not self.transcribe:
-            bar = self.statusBar()
-            bar.setSizeGripEnabled(False)
-            bar.showMessage("  \u00b7  ".join(messages), 8000)
+            self._drop_notice("  \u00b7  ".join(messages))
+
+    def _drop_notice(self, message):
+        bar = self.statusBar()
+        bar.setSizeGripEnabled(False)
+        bar.showMessage(message, 8000)
 
     def _set_drop_hover(self, on):
         if on:
@@ -209,14 +217,16 @@ class MainWindow(QtWidgets.QMainWindow):
         said = []
         subtitles = groups.get(routing.SUBTITLE) or []
         if subtitles:
-            # المحرر بيقرا الملف ويعرض السطور على طول، ومنه المستخدم يترجم أو يحرق
-            self.stack.setCurrentWidget(self.editor)
-            self.nav[4][0].setChecked(True)
-            self.editor.picker.set_path(subtitles[0])
-            if len(subtitles) > 1:
-                said.append(tr("route_subtitle_first") % os.path.basename(subtitles[0]))
+            name = os.path.basename(subtitles[0])
+            if self.editor.has_unsaved():
+                # Routing can run with the editor hidden. Even reopening the
+                # same path would reload the file and reset its undo history.
+                said.append(tr("route_subtitle_unsaved") % name)
             else:
-                said.append(tr("route_subtitle") % os.path.basename(subtitles[0]))
+                self.show_page(self.editor)
+                self.editor.picker.set_path(subtitles[0])
+                key = "route_subtitle_first" if len(subtitles) > 1 else "route_subtitle"
+                said.append(tr(key) % name)
         pairs = groups.get(routing.PAIRS) or []
         if pairs:
             try:

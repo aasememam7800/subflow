@@ -51,7 +51,8 @@ class WindowDropTests(unittest.TestCase):
         self.addCleanup(self._close_window)
 
     def _close_window(self):
-        self.window.close()
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes):
+            self.window.close()
         self.window.deleteLater()
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         self.app.processEvents()
@@ -102,6 +103,43 @@ class WindowDropTests(unittest.TestCase):
         self.assertEqual(window.editor.picker.path(), subtitle)
         self.assertIs(window.stack.currentWidget(), window.editor)
         self.assertIn("Opened the subtitle in the editor: movie.srt", window.statusBar().currentMessage())
+
+    def test_a_sidebar_subtitle_drop_keeps_hidden_unsaved_editor_changes(self):
+        window = self.window
+        cue = "1\n00:00:00,000 --> 00:00:01,000\n{}\n"
+        first = self.file("first.srt", cue.format("Before the edit"))
+        second = self.file("second.srt", cue.format("A different file"))
+        window.show_page(window.editor)
+        self.assertTrue(window.editor.picker.set_path(first))
+        window.editor.table.item(0, 3).setText("My unsaved edit")
+        self.assertTrue(window.editor.has_unsaved())
+        self.assertTrue(window.editor._undo)
+        undo = list(window.editor._undo)
+        window.show_page(window.export_page)
+        self.drop(window.side, [second])
+        self.assertIs(window.stack.currentWidget(), window.export_page)
+        self.assertEqual(window.editor.picker.path(), first)
+        self.assertEqual(window.editor.path, first)
+        self.assertEqual(window.editor.rows[0][2], "My unsaved edit")
+        self.assertEqual(window.editor._undo, undo)
+        self.assertTrue(window.editor.has_unsaved())
+        self.assertIn("unsaved edits", window.statusBar().currentMessage())
+        self.assertIn("second.srt", window.statusBar().currentMessage())
+
+    def test_window_drop_does_not_bypass_disabled_or_locked_transcribe(self):
+        window = self.window
+        page = window.transcribe
+        video = self.file("movie.mp4")
+        for busy, locked in ((True, False), (False, True)):
+            with self.subTest(busy=busy, locked=locked), patch.object(page, "busy", busy):
+                page.set_locked(locked)
+                self.assertFalse(page.drop.isEnabled())
+                window.show_page(window.export_page)
+                self.drop(window.side, [video])
+                self.assertEqual(page.queue, [])
+                self.assertIs(window.stack.currentWidget(), window.export_page)
+                self.assertIn("Nothing was added", window.statusBar().currentMessage())
+        page.set_locked(False)
 
     def test_a_mixed_drop_routes_each_file_by_what_it_is(self):
         window = self.window
