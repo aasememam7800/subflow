@@ -138,6 +138,19 @@ def save_settings(settings):
     return _vc.save_settings(data)
 
 
+def settings_read_ok():
+    """هل آخر قراءة للإعدادات جابت الملف فعلًا؟
+
+    video_clean بترجّع الافتراضيات لو القراءة فشلت، وعلامة القراءة الناجحة
+    عندها في _LAST_LOAD. من غير السؤال ده، أي فشل قراءة يتحوّل لحفظ فوق ملف
+    المستخدم - وده كان بيضيّع الإعدادات كلها.
+    """
+    try:
+        return str(_vc._LAST_LOAD[0] or "") == str(_vc.SETTINGS_PATH)
+    except Exception:
+        return False
+
+
 def claim_session():
     """نفس قفل النسخة الواحدة بتاع تطبيق Tk، فمفيش نسختين (Tk وQt) يشتغلوا مع بعض.
 
@@ -421,6 +434,14 @@ def import_tm(path, source_lang="", target_lang=""):
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
     source_lang = source_lang or file_source
     target_lang = target_lang or file_target
+    if source_lang and target_lang:
+        pair = _tm.lang_pair(source_lang, target_lang)
+        if pair.split("-")[0] == pair.split("-")[1]:
+            # نفس اللغة مرتين: الملف كده مش ترجمة، والصفوف هتتخزن تحت زوج
+            # ما بتقريشه أي ترجمة. بنرفض بدل ما ندوّر على المعنى.
+            raise _memory_io.MemoryIOError(
+                "اللغتين في الملف زي بعض (%s)؛ الترجمة لازم تكون من لغة "
+                "للغة تانية" % pair)
     pending_engine = _tm.import_engine("pending", source_lang, target_lang)
     approved_engine = _tm.import_engine("ok", source_lang, target_lang)
     fresh = []
@@ -493,6 +514,12 @@ def tag_old_imports(settings=None):
         # النداء جاي من فتح الذاكرة: بنقرا الإعدادات من الملف، لأن اللي
         # بيتحفظ لازم يكون ملف المستخدم كامل - مش قاموس فاضي فيه العلامة بس.
         settings = load_settings()
+        if not settings_read_ok():
+            # القراءة نفسها فشلت، فاللي في الإيد افتراضات. لو حفظناه بنكتب
+            # فوق إعدادات المستخدم الحقيقية - فما بنكتبش حاجة خالص، وما
+            # بنهاجرش في الجلسة دي، والفتح الجاي بيحاول تاني.
+            log_exception("tagging old imports skipped: settings could not be read")
+            return 0
     if _IMPORTS_TAGGED[0]:
         return 0
     memory = tm_memory()

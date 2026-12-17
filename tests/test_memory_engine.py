@@ -222,6 +222,37 @@ class EngineMemoryTests(unittest.TestCase):
         self.assertEqual(engine.tm_pending_count(), 1)
         self.assertEqual(engine.tm_approve_imports(None, "ar", "en"), 1)
 
+    def test_a_settings_read_that_failed_never_writes_over_the_file(self):
+        # ملف إعدادات مش JSON: القراءة بترجع الافتراضيات. لو الهجرة حفظت
+        # علامتها، الافتراضيات بتمسح إعدادات المستخدم الحقيقية.
+        settings_path = os.path.join(self.folder, "settings.json")
+        broken = b'{"language": "ar", "denoise": tr'
+        with open(settings_path, "wb") as handle:
+            handle.write(broken)
+        saved = (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+                 engine._vc._LAST_LOAD[0], engine._IMPORTS_TAGGED[0])
+        engine._vc.SETTINGS_PATH = settings_path
+        engine._vc._OWNS_SETTINGS[0] = True
+        engine._vc._LAST_LOAD[0] = ""
+        engine._IMPORTS_TAGGED[0] = False
+        try:
+            engine.tm_memory()
+            tagged = engine.imports_tagged()      # قبل ما نرجّع الحالة القديمة
+        finally:
+            (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+             engine._vc._LAST_LOAD[0], engine._IMPORTS_TAGGED[0]) = saved
+        with open(settings_path, "rb") as handle:
+            self.assertEqual(handle.read(), broken)
+        # والهجرة ما اشتغلتش: الفتح الجاي بيحاول تاني
+        self.assertFalse(tagged)
+
+    def test_an_import_that_names_one_language_twice_is_refused(self):
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("a", "١")])
+        with self.assertRaises(memory_io.MemoryIOError):
+            engine.import_tm(source, "ar", "ar")
+        self.assertEqual(engine.tm_pending_count(), 0)
+
     def test_a_stale_empty_engine_row_is_never_served_after_the_retag(self):
         # العيب اللي Muse لقيته: الهجرة كانت مربوطة بصفحة الإعدادات، فاللي
         # بيترجم على طول كان ممكن يقابل الصف القديم ويتخدم.
