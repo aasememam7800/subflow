@@ -6,6 +6,7 @@ tested directly. The switch is tested through the real UpdateNotice, because
 the thing that matters is that the *request* is skipped, not that the offer is
 hidden: a person who turned the check off should see no traffic to GitHub.
 """
+from contextlib import ExitStack
 import os
 import shutil
 import sys
@@ -145,6 +146,19 @@ class NoticeGateTests(unittest.TestCase):
                          settings["update_checked_at"])
 
 
+    def test_a_refused_stamp_is_reported_in_the_log(self):
+        settings = {}
+        notice = self.notice(settings)
+        for result, error in ((False, None), (None, OSError("write failure"))):
+            with self.subTest(error=error), patch.object(
+                    notice, "save_settings", return_value=result, side_effect=error):
+                self.log.clear()
+                notice._stamp_check()
+                self.assertFalse(subflow_update.check_due(settings, time.time()))
+                self.assertEqual(len(self.log), 1)
+                self.assertIn("may check again on next launch", self.log[0])
+
+
 class SettingsToggleTests(unittest.TestCase):
     def test_toggle_saves_once_and_warns_on_a_real_write_failure(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -156,11 +170,26 @@ class SettingsToggleTests(unittest.TestCase):
         from subflow_qt.window import MainWindow
 
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        with tempfile.TemporaryDirectory() as folder:
+        with ExitStack() as cleanup:
+            folder = cleanup.enter_context(tempfile.TemporaryDirectory())
             settings_file = Path(folder) / "settings.json"
+            fixture_memory = []
+
+            def close_fixture_memory():
+                for memory in fixture_memory:
+                    if memory is not None:
+                        memory.close()
+
+            # MainWindow opens the process-wide TM while refreshing Settings.
+            # Keep that real store open through these writes, then close only
+            # this fixture's handle before Windows deletes the temp folder.
+            cleanup.callback(close_fixture_memory)
             with patch.object(video_clean, "APP_DATA", folder), \
                     patch.object(video_clean, "SETTINGS_PATH", str(settings_file)), \
                     patch.object(video_clean, "_OWNS_SETTINGS", [True]), \
+                    patch.object(video_clean, "_LAST_LOAD", [""]), \
+                    patch.object(video_clean, "_LAST_LOAD_ERROR", [""]), \
+                    patch.object(engine, "_TM_HANDLE", fixture_memory), \
                     patch.object(engine, "save_settings", wraps=engine.save_settings) as save, \
                     patch.object(updater.UpdateNotice, "_request"), \
                     patch.object(QtWidgets.QMessageBox, "warning") as warning:
@@ -172,15 +201,22 @@ class SettingsToggleTests(unittest.TestCase):
                 self.addCleanup(notice.stop)
                 app.processEvents()
                 self.assertTrue(window.prefs.update_cb.isChecked())
+                self.assertEqual(fixture_memory[0].stats(), {"entries": 0})
                 window.prefs.update_cb.setChecked(False)
                 self.assertEqual(save.call_count, 1, "the checkbox must save exactly once")
                 self.assertIn('"update_check_enabled": false', settings_file.read_text())
-                warning.assert_not_called()
-                with patch.object(video_clean.os, "replace", side_effect=OSError("test refusal")):
-                    window.prefs.update_cb.setChecked(True)
+                self.assertEqual(video_clean._LAST_LOAD[0], str(settings_file))
+                window.prefs.update_cb.setChecked(True)
                 self.assertEqual(save.call_count, 2)
-                self.assertTrue(settings["update_check_enabled"])
-                self.assertIn('"update_check_enabled": false', settings_file.read_text())
+                self.assertIn('"update_check_enabled": true', settings_file.read_text())
+                warning.assert_not_called()
+                with patch.object(video_clean.os, "replace", side_effect=OSError("test refusal")) as replace:
+                    window.prefs.update_cb.setChecked(False)
+                    replace.assert_called_once_with(str(settings_file) + ".tmp", str(settings_file))
+                self.assertEqual(save.call_count, 3)
+                self.assertFalse(settings["update_check_enabled"])
+                self.assertIn('"update_check_enabled": true', settings_file.read_text())
+                self.assertEqual(fixture_memory[0].stats(), {"entries": 0})
                 warning.assert_called_once_with(window.prefs, tr("update_title"),
                                                 tr("update_check_save_failed"))
 

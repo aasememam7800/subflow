@@ -78,9 +78,11 @@ class UpdateNotice(QtCore.QObject):
         if self.save_settings is None:
             return
         try:
-            self.save_settings(self.settings)
+            saved = self.save_settings(self.settings)
         except Exception:
-            self.log("Could not save the update check settings")
+            saved = False
+        if saved is False:
+            self.log("Could not save the last update check; SubFlow may check again on next launch.")
 
     def _stamp_check(self):
         record_check(self.settings, time.time())

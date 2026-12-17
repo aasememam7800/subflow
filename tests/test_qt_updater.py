@@ -89,8 +89,9 @@ class QtUpdaterTests(unittest.TestCase):
         self.addCleanup(self.window.close)
         self.log = []
 
-    def start(self):
-        self.notice = updater.UpdateNotice(self.window, "3.4.36", self.dir, self.log.append)
+    def start(self, settings=None):
+        self.notice = updater.UpdateNotice(self.window, "3.4.36", self.dir, self.log.append, settings)
+        self.window.update_notice = self.notice
         self.addCleanup(self.notice.stop)
         self.wait_until(lambda: self.notice.mode == "offer")
 
@@ -178,13 +179,29 @@ class QtUpdaterTests(unittest.TestCase):
         self.error.assert_not_called()
 
     def test_disabling_checks_keeps_the_approved_download_and_handoff(self):
+        import engine
+        from subflow_qt.window import MainWindow
+
+        self.enterContext(patch.object(engine, "tm_stats", return_value={"entries": 0}))
+        save = self.enterContext(patch.object(engine, "save_settings", return_value=True))
+        settings = {}
+        self.window = MainWindow(engine, settings)
+        self.window.show()
+        self.addCleanup(self.window.deleteLater)
         self.server.asset_part_sent = threading.Event()
         self.server.send_rest = threading.Event()
         self.addCleanup(self.server.send_rest.set)
-        self.start()
+        self.start(settings)
         self.begin_download()
         self.wait_until(lambda: self.notice.verifier.received > 0)
-        self.notice.set_enabled(False)
+        self.window.show_page(self.window.prefs)
+        self.assertTrue(self.window.prefs.update_cb.isChecked())
+        with patch.object(self.notice, "set_enabled", wraps=self.notice.set_enabled) as apply:
+            self.window.prefs.update_cb.click()
+        apply.assert_called_once_with(False)
+        self.assertFalse(settings["update_check_enabled"])
+        self.assertEqual(save.call_count, 2)  # The check stamp and the checkbox.
+        self.assertFalse(save.call_args.args[0]["update_check_enabled"])
         self.assertIsNotNone(self.notice.reply, "opt-out canceled the approved installer transfer")
         self.assertTrue(self.notice.button.isVisible())
         self.server.send_rest.set()

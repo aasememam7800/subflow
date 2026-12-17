@@ -553,7 +553,6 @@ def save_settings(settings):
         with open(temp_path, "w", encoding="utf-8") as handle:
             json.dump(settings, handle, ensure_ascii=False, indent=2)
         os.replace(temp_path, SETTINGS_PATH)
-        return True
     except Exception:
         log("Could not save the settings: " + traceback.format_exc())
         _refuse_save("the file could not be written")
