@@ -357,7 +357,7 @@ class Workspace(QtWidgets.QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         width = self.width()
-        queue = max(280, min(340, int(width * 0.22)))
+        queue = max(300, min(380, int(width * 0.26)))
         media = max(340, min(480, int(width * 0.33)))
         self.queue.setFixedWidth(queue)
         self.media.setFixedWidth(media)

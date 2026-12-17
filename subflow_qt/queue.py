@@ -169,7 +169,7 @@ class QueueRow(QtWidgets.QFrame):
         self.name.setText(bidi.filename(entry.name))
         self.name.setToolTip(entry.path)
         self.meta.setText(self._meta_text())
-        self.meta.setTextFormat(QtCore.Qt.RichText)
+        self.meta.setTextFormat(QtCore.Qt.PlainText)
         self.meta.setToolTip("")
         failed = entry.state == FAILED
         if failed:
@@ -204,9 +204,9 @@ class QueueRow(QtWidgets.QFrame):
         if entry.state == RUNNING:
             if entry.eta:
                 bits.append(tr("eta_left") % bidi.duration(entry.eta))
-            if entry.duration:
-                bits.append(bidi.duration(entry.duration))
-            bits.append(entry.language or tr("lang_auto"))
+            # المدة الكاملة بتشيل مكان "فاضل": الراوينج بيشيل الاتنين مع بعض
+            # بيعدّي عرض الخانة لما الشارة بتطول، فبنشيلها ونسيب الفاضل واللغة
+            bits.append(tr_lang(entry.language) if entry.language else tr("lang_auto"))
         else:
             if entry.language:
                 bits.append(tr_lang(entry.language))
