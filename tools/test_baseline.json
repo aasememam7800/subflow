@@ -48,7 +48,7 @@
   "plain": 0
  },
  "tests/test_editor_rows.py": {
-  "methods": 36,
+  "methods": 41,
   "plain": 0
  },
  "tests/test_engine_resilience.py": {

@@ -420,6 +420,14 @@ class LinesPanel(QtWidgets.QWidget):
         root.addWidget(self.view, 1)
         self._bind_editor_keys()
 
+        # معاينة الكارت: كادر البداية وكادر النهاية للسطر المختار
+        from .cuepreview_panel import CuePreviewPanel
+        self.preview = CuePreviewPanel(self.lineset.engine, self.lineset,
+                                       getattr(self.lineset, "settings", {}) or {}, self)
+        root.addWidget(self.preview)
+        self.lineset.selectionChanged.connect(self.preview.on_selection_changed)
+        self.lineset.changed.connect(self.preview.on_selection_changed)
+
         self.strip = QtWidgets.QFrame()
         self.strip.setObjectName("UndoStrip")
         strip_layout = QtWidgets.QHBoxLayout(self.strip)
@@ -451,6 +459,8 @@ class LinesPanel(QtWidgets.QWidget):
         self.undo_btn.setText(tr("undo_short"))
         self.redo_btn.setText(tr("redo_short"))
         self.strip_undo.setText(tr("undo_button"))
+        if hasattr(self, "preview"):
+            self.preview.retranslate()
         for name, (widget, key) in getattr(self, "tool_buttons", {}).items():
             widget.setText(tr(key))
             widget.setToolTip("%s (%s)" % (tr(key), self.SHORTCUTS[name]))

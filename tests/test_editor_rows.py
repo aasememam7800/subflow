@@ -20,6 +20,7 @@ from PySide6 import QtWidgets  # noqa: E402
 import subtitles  # noqa: E402
 import i18n  # noqa: E402
 from subflow_qt.state import LineSet  # noqa: E402
+from subflow_qt import cue_preview  # noqa: E402
 from test_qt import FakeEngine, make_srt, make_video  # noqa: E402
 
 ROWS = [[0.0, 1.0, "one"], [1.0, 2.0, "two"], [2.0, 3.0, "three"]]
@@ -483,3 +484,86 @@ class RestoredEditorControlsTest(unittest.TestCase):
         self.assertTrue(panel.shift_all())
         self.assertEqual([round(line.start, 3) for line in window.lineset.lines],
                          [round(value + 0.5, 3) for value in starts])
+
+
+class CuePreviewPanelTest(unittest.TestCase):
+    """معاينة الكارت: كادر البداية وكادر النهاية للسطر المختار.
+
+    كانت في صفحة المحرر القديمة بس، والشاشة الواحدة ما كانش فيها حاجة
+    بتوصلها، فالاتنين اتشالوا مع الصفحة.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self):
+        from subflow_qt import theme
+        from subflow_qt.window import MainWindow
+        engine = FakeEngine()
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        video = make_video(None, "preview.mp4")
+        window.add_paths([video])
+        window.show_file(0)
+        window.lineset.load(make_srt(os.path.dirname(video), "preview.srt", lines=3))
+        window.workspace.lines.select_source(0)
+        self.app.processEvents()
+        return window, window.workspace.lines.preview
+
+    def test_the_button_is_disabled_without_rows_or_a_video(self):
+        window, panel = self.make()
+        self.assertTrue(panel.render_btn.isEnabled())
+        panel.set_video("")
+        self.assertFalse(panel.render_btn.isEnabled())
+        panel.set_video(make_video(None, "again.mp4"))
+        window.lineset.load(make_srt(None, "empty.srt", lines=0))
+        window.lineset.clear()
+        self.app.processEvents()
+        self.assertFalse(panel.render_btn.isEnabled())
+
+    def test_the_frames_are_cleared_when_the_cue_changes(self):
+        window, panel = self.make()
+        panel._frames = {"start": "a.png", "end": "b.png"}
+        window.workspace.lines.select_source(2)
+        self.app.processEvents()
+        self.assertIsNone(panel._frames)
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(panel.status.text(), _tr("cue_preview_cleared"))
+
+    def test_a_render_that_finishes_for_another_cue_is_dropped(self):
+        window, panel = self.make()
+        panel._preview_cue = 0
+        window.workspace.lines.select_source(1)
+        self.app.processEvents()
+        panel._on_frames({"times": [1.0, 2.0], "start": "", "end": "", "workdir": ""})
+        self.assertIsNone(panel._frames)
+
+    def test_rendering_does_not_block_the_window(self):
+        import time
+        from unittest import mock
+        window, panel = self.make()
+        real = cue_preview.render
+
+        def slow(*args, **kwargs):
+            time.sleep(0.4)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(cue_preview, "render", slow):
+            started = time.time()
+            self.assertTrue(panel.render())
+            elapsed = time.time() - started
+        self.assertLess(elapsed, 0.3)
+        self.assertFalse(panel.render_btn.isEnabled())
+        self.assertTrue(window.lineset is not None)
+
+    def test_a_missing_video_is_said_in_the_user_s_words(self):
+        window, panel = self.make()
+        panel.set_video("/nowhere/missing.mp4")
+        self.assertFalse(panel.render())
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(panel.status.text(), _tr("cue_preview_no_video"))

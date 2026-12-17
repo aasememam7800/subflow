@@ -102,6 +102,8 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.openFileRequested.connect(self.open_output)
 
         self.workspace.lines.saveAsRequested.connect(self.save_subtitles_as)
+        # معاينة الكارت: الستايل من بانل الحرق، والفيديو من الملف المعروض
+        self.workspace.lines.preview.set_style_provider(self._preview_burn_style)
         self.workspace.lines.syncRequested.connect(self.sync_with_video)
         self.workspace.lines.tidyRequested.connect(self.tidy_lines)
         self.workspace.lines.checkRequested.connect(self.check_quality)
@@ -217,6 +219,11 @@ class MainWindow(QtWidgets.QMainWindow):
         entry = self.batch.files[index]
         self.workspace.queue.select(index)
         self.workspace.load_file(entry)
+        # معاينة الكارت بتعرف الفيديو اللي هيقص منه
+        try:
+            self.workspace.lines.preview.set_video(entry.path)
+        except Exception:
+            self.engine.log_exception("preview video failed")
         self._load_peaks(entry)
 
     def _load_peaks(self, entry):
@@ -1030,6 +1037,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.engine.log_exception("carrying the locks to the synced file failed")
         self.workspace.refresh_counts()
         self.workspace.lines.status_message(tr("editor_synced") % os.path.basename(str(target)))
+
+    def _preview_burn_style(self):
+        """نفس الستايل اللي الحرق هيستخدمه، من بانل الحرق اللي على الشاشة."""
+        style = self.workspace.burn_panel.style()
+        family = style["family"] or self.engine.font_for_srt(self.lineset.path or "")
+        return {"style": self.engine.burn_style(style["font_size"], style["color_label"],
+                                                style["position"], style["outline"], family),
+                "top": str(style["position"]).lower() == "top"}
 
     def burn_mp4(self, entry, preview=False):
         if entry is None:
