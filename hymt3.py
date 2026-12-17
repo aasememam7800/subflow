@@ -20,6 +20,18 @@ import urllib.request
 from dataclasses import dataclass
 
 ENGINE_ID = "hy-mt3"
+
+def _language_name(code):
+    """اسم اللغة الكامل من جدول translate الوحيد، بلا استيراد دائري.
+
+    translate بيستورد hymt3 في أوله، فالاستيراد هنا لازم يكون وقت النداء
+    مش وقت تحميل الوحدة، وإلا بيرجع للبديل الصامت ويبعت الكود الخام تاني.
+    """
+    try:
+        import translate
+        return translate.language_name(code)
+    except Exception:      # تشغيل مستقل للوحدة (اختبارات/سكربتات) بلا translate
+        return str(code or "").strip()
 MANIFEST_NAME = "hymt3.json"
 DEFAULT_FILENAME = "hy-mt3.gguf"
 
@@ -416,23 +428,29 @@ class HyMT3Client:
         self.timeout = timeout
 
     def translate_one(self, text, src, dst, prev_text="", next_text=""):
+        # كارت الموديل (tencent/Hy-MT3-1.8B-GGUF) بيقول صريح إن target_lang
+        # لازم يكون اسم اللغة الكامل، وبيقدم قالب واحد للترجمة الافتراضية.
+        # قبل كده كنا بنبعت الكود الخام («from en to ar»)، والموديل كان
+        # بيرد بالفارسية لهدف العربية: الكود مش اسم لغة بالنسباله.
+        target = _language_name(dst)
         if prev_text or next_text:
-            # JSON بفهارس كود لا ترقيم نموذج؛ target فقط يترجم
+            # السياق مش من قوالب الكارت: بنبعته كـJSON عشان الموديل ما
+            # يترجمش السطور المجاورة، والقالب نفسه هو قالب الكارت.
             payload_text = json.dumps(
                 {"previous": prev_text, "target": text, "next": next_text},
                 ensure_ascii=False)
             prompt = (
-                "Translate only the \"target\" field from %s to %s. "
-                "previous/next are context only. Reply with the "
-                "translation only, as one line. Preserve numbers, names, "
-                "tags and placeholders exactly.\n\n%s"
-                % (src, dst, payload_text))
+                "Translate the \"target\" field of the following JSON into "
+                "%s. The previous/next fields are context only and must not "
+                "be translated. Note that you should only output the "
+                "translated result without any additional explanation: %s"
+                % (target, payload_text))
         else:
             prompt = (
-                "Translate the following subtitle line from %s to %s. "
-                "Reply with the translation only, as one line. Preserve "
-                "numbers, names, tags and placeholders exactly.\n\n%s"
-                % (src, dst, text))
+                "Translate the following text into %s. Note that you should "
+                "only output the translated result without any additional "
+                "explanation: %s"
+                % (target, text))
         payload = {"model": "hy-mt3", "temperature": 0,
                    "messages": [{"role": "user", "content": prompt}]}
         request = urllib.request.Request(
