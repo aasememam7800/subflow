@@ -252,6 +252,19 @@ class PanelsTest(unittest.TestCase):
         page.refresh()
         return engine, page
 
+    def test_the_music_option_is_saved_and_unchecked_when_the_pack_goes_away(self):
+        """الخيار بيتحفظ للمحرك، ولما الحزمة تختفي بيتشال منه الاختيار والقفل."""
+        engine, page = self.music_page({"pack_state": "ready"})
+        page.demucs_cb.setChecked(True)
+        self.assertTrue(engine.settings_saved["demucs"])
+        self.assertTrue(page.demucs_cb.isEnabled())
+        # الحزمة اختفت (اتمسحت أو اتنقلت)
+        engine.behavior["pack_state"] = "missing"
+        page.refresh()
+        self.assertFalse(page.demucs_cb.isChecked())
+        self.assertFalse(page.demucs_cb.isEnabled())
+        self.assertFalse(engine.settings_saved["demucs"])
+
     def test_the_music_pack_page_still_works_as_a_dialog(self):
         engine, page = self.music_page()
         self.assertIsNotNone(page)

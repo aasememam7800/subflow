@@ -152,7 +152,7 @@
   "plain": 0
  },
  "tests/test_qt_panels.py": {
-  "methods": 22,
+  "methods": 23,
   "plain": 0
  },
  "tests/test_qt_real_engine.py": {
