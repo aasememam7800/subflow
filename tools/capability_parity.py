@@ -28,6 +28,7 @@ allowlist بقرار مكتوب)؛ 1 = فيه قدرة ضايعة أو allowlist
 """
 import argparse
 import ast
+import hashlib
 import collections
 import datetime
 import io
@@ -918,6 +919,37 @@ class Surface(object):
 # ---------------------------------------------------------------- capabilities
 
 
+def inputs_digest(root, ui_package, entry, engine_module, tests_dir):
+    """A digest of the files this comparison actually reads.
+
+    Two commits can differ and still hand the analysis the same bytes; then the
+    run has compared nothing, whatever the commit SHAs say. This digest is taken
+    over exactly the files the derivation opens, so "identical inputs" is a fact
+    about the comparison, not about the commits.
+    """
+    pkg_dir = os.path.join(root, ui_package.replace(".", os.sep))
+    paths = []
+    for dirpath, dirnames, filenames in os.walk(pkg_dir):
+        dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+        for filename in sorted(filenames):
+            if filename.endswith(".py"):
+                paths.append(os.path.join(dirpath, filename))
+    for single in (entry, engine_module):
+        path = os.path.join(root, single)
+        if os.path.exists(path):
+            paths.append(path)
+    paths.extend(test_files(root, tests_dir))
+    digest = hashlib.sha256()
+    count = 0
+    for path in sorted(set(paths)):
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        digest.update(rel.encode("utf-8") + b"\0")
+        with open(path, "rb") as handle:
+            digest.update(hashlib.sha256(handle.read()).digest())
+        count += 1
+    return digest.hexdigest(), count
+
+
 def test_files(root, tests_dir):
     base = os.path.join(root, tests_dir)
     found = []
@@ -1129,7 +1161,7 @@ def parse_allowlist(path):
 
 
 def build_report(args, main, target, main_files, capabilities, allowlist, allow_problems,
-                 main_sha, target_sha):
+                 main_sha, target_sha, main_digest="", target_digest="", main_input_count=0):
     allow_by_cap = {}
     for entry in allowlist:
         allow_by_cap.setdefault(entry["capability"], []).append(entry)
@@ -1238,8 +1270,18 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
                         for e in expired],
         },
         "open_losses": [c["id"] for c, _d in open_losses],
-        "ok": not (open_losses or allow_problems or unknown_entries or stale_entries
-                   or expired or lapsed),
+        "inputs": {
+            "main_digest": main_digest,
+            "target_digest": target_digest,
+            "files": main_input_count,
+            "identical": main_digest == target_digest,
+        },
+        "outcome": ("nothing-to-compare" if main_digest == target_digest
+                    else ("ok" if not (open_losses or allow_problems or unknown_entries
+                                       or stale_entries or expired or lapsed) else "losses")),
+        "ok": (main_digest != target_digest
+               and not (open_losses or allow_problems or unknown_entries or stale_entries
+                        or expired or lapsed)),
         "limits": LIMITS,
     }
     return report
@@ -1329,6 +1371,19 @@ def render_text(report, verbose):
         for item in allow["expired"]:
             out.append("  - %s expired %s (%s)" % (item["capability"], item["expires"], item["where"]))
     out.append("")
+    inputs = report.get("inputs") or {}
+    out.append("  inputs compared: %d files, sha256 %s (main) vs %s (target)"
+               % (inputs.get("files", 0), (inputs.get("main_digest") or "")[:16],
+                  (inputs.get("target_digest") or "")[:16]))
+    if inputs.get("identical"):
+        out.append("")
+        out.append("result: NOTHING TO COMPARE - both sides hand the analysis the same bytes "
+                   "(sha256 %s). The commits may differ, but the files this check reads do "
+                   "not, so this run cannot demonstrate that any capability survived."
+                   % inputs["main_digest"])
+        out.append("")
+        out.append(report["limits"])
+        return "\n".join(out)
     if report["ok"]:
         out.append("result: OK - every capability main reached, the target still reaches, "
                    "or it is written down in the allowlist with a written decision")
@@ -1412,7 +1467,13 @@ def render_markdown(report):
         for item in allow["expired"]:
             out.append("- `%s` expired %s" % (item["capability"], item["expires"]))
     out.append("")
-    out.append("**Result:** %s" % ("OK" if report["ok"] else "FAIL"))
+    inputs = report.get("inputs") or {}
+    if inputs.get("identical"):
+        out.append("**Result:** NOTHING TO COMPARE — both sides hand the analysis the same "
+                   "bytes (`%s`), so this run cannot demonstrate that any capability survived."
+                   % (inputs.get("main_digest") or "")[:16])
+    else:
+        out.append("**Result:** %s" % ("OK" if report["ok"] else "FAIL"))
     out.append("")
     out.append("<details><summary>What this check can and cannot see</summary>")
     out.append("")
@@ -1480,9 +1541,14 @@ def main(argv=None):
         main_surface = Surface(main_root, args.ui_package, args.entry, args.engine_module)
         target_surface = Surface(target_root, args.ui_package, args.entry, args.engine_module)
         capabilities, main_files = derive(main_surface, main_root, args.tests_dir)
+        main_digest, main_input_count = inputs_digest(main_root, args.ui_package, args.entry,
+                                                      args.engine_module, args.tests_dir)
+        target_digest, _target_count = inputs_digest(target_root, args.ui_package, args.entry,
+                                                     args.engine_module, args.tests_dir)
         allowlist, allow_problems = parse_allowlist(args.allowlist)
         report = build_report(args, main_surface, target_surface, main_files, capabilities,
-                              allowlist, allow_problems, main_sha, target_sha)
+                              allowlist, allow_problems, main_sha, target_sha,
+                              main_digest, target_digest, main_input_count)
     finally:
         for path in tempdirs:
             remove_tree(path)
@@ -1496,6 +1562,8 @@ def main(argv=None):
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as handle:
             handle.write(render_markdown(report) + "\n")
+    if report["outcome"] == "nothing-to-compare":
+        return 3
     return 0 if report["ok"] else 1
 
 
