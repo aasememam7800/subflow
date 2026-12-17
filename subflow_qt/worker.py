@@ -5,6 +5,8 @@ import threading
 
 from PySide6 import QtCore
 
+import filestate
+
 
 # دالة عرض الرسائل، بتتسجّل من الخيط الرئيسي وقت إنشاء النافذة.
 # قبل كده كان فيه `import engine` جوّه الخيط: أول استيراد لـengine بيسحب
@@ -29,6 +31,22 @@ def _text(value):
         except Exception:
             pass
     return str(value or "")
+
+
+def _srt_names(folder):
+    """أسماء ملفات الترجمة اللي موجودة في مجلد الخرج دلوقتي."""
+    try:
+        return set(name for name in os.listdir(folder)
+                   if name.lower().endswith(".srt"))
+    except OSError:
+        return set()
+
+
+def _output_dir(engine):
+    try:
+        return engine.output_dir()
+    except Exception:
+        return ""
 
 
 _GRAVEYARD = []
@@ -65,8 +83,8 @@ class TranscribeWorker(QtCore.QObject):
     progress = QtCore.Signal(int, object, str, bool)   # نسبة، وقت متبقي، ملاحظة، شريط بيلف
     file_started = QtCore.Signal(int, int, str)
     file_done = QtCore.Signal(str, str, str, int, object)   # فيديو، srt، txt، عدد السطور، تفاصيل
-    file_failed = QtCore.Signal(str, str)
-    # رسالة المحرك الخام + نصها المترجم: منها بتتحرك مراحل الملف
+    file_failed = QtCore.Signal(str, str, object)   # فيديو، رسالة، تفاصيل
+    # رسالة المحرك الخام + نصها المترجم: منها بتتحرك مراحل الملف في الشاشة الواحدة
     message = QtCore.Signal(str, object, str)
     all_done = QtCore.Signal(bool, int, int)           # اتلغى؟، عدد الفاشل، عدد الناجح
 
@@ -95,10 +113,14 @@ class TranscribeWorker(QtCore.QObject):
                     break
                 name = os.path.basename(video)
                 self.file_started.emit(index, total, name)
+                # بنصوّر مجلد الخرج قبل الملف: لو التفريغ وقع بعد ما كتب
+                # ترجمة جزئية، الفرق ده هو الدليل إن فيه ملف اتحفظ فعلاً.
+                before = _srt_names(_output_dir(engine))
                 settings = dict(self.settings)
                 override = (self.per_file or {}).get(video)
                 if override:
                     settings.update(override)
+
                 def on_status(value, _video=video):
                     rendered = _text(value)
                     self.message.emit(_video, value, rendered)
@@ -120,24 +142,53 @@ class TranscribeWorker(QtCore.QObject):
                         message = engine.friendly_error(error)
                     except Exception:
                         message = str(error)
-                    self.file_failed.emit(video, str(message)[:300])
+                    info = {}
+                    fresh = sorted(_srt_names(_output_dir(engine)) - before)
+                    if fresh:
+                        info["partial_srt"] = os.path.join(
+                            _output_dir(engine), fresh[-1])
+                    self.file_failed.emit(video, str(message)[:300], info)
                 else:
                     successes += 1
                     engine.log("Done: %s and %s" % (srt, txt))
-                    info = {"extras": list(extras or []), "auto": None}
+                    info = {"extras": list(extras or []), "auto": None,
+                            "state": filestate.DONE, "errors": []}
+                    # التفريغ ممكن ينتهي من غير استثناء وهو مبتور. الحكم
+                    # بيتقرا من تقرير المحرك، والحالة تقوله للمستخدم.
+                    tail = engine.completeness_for(srt)
+                    if str(tail.get("verdict") or "") == "suspect":
+                        info["tail"] = {"last_end": tail.get("last_end"),
+                                        "duration": tail.get("duration"),
+                                        "tail_gap": tail.get("tail_gap")}
                     if settings.get("auto_flow"):
                         # نفس ترتيب تاب التفريغ في Tk: ترتيب السطور، وبعدين ترجمة، وبعدين حرق
                         try:
                             info["auto"] = engine.auto_after(
-                                video, srt, settings, on_status, self.job)
+                                video, srt, settings,
+                                lambda text: self.status.emit(_text(text)), self.job)
                         except engine.Cancelled:
                             cancelled = True
                             engine.log("Cancelled: " + video)
                             break
-                        except Exception:
+                        except Exception as error:
+                            # السلسلة وقعت في النص: التفريغ سليم، والخطوات اللي
+                            # بعده ما اتعملتش. الحالة تقول كده بدل «تم» وخلاص.
                             engine.log_exception("Automatic next steps failed: " + video)
+                            info["state"] = filestate.DONE_WITHOUT_TRANSLATION_AND_BURN
+                            info["errors"] = [{"step": "auto",
+                                               "message": str(error)[:300]}]
                         if info["auto"]:
                             srt = info["auto"].get("srt") or srt
+                            # الحالة بتروح للواجهة مع الملف: تم / من غير ترجمة /
+                            # من غير حرق / فشل، ومعاها رسالة الخطأ الحقيقية
+                            info["state"] = (info["auto"].get("state")
+                                             or filestate.DONE)
+                            info["errors"] = list(info["auto"].get("errors") or [])
+                    # حالة الخطوات التلقائية بتتحفظ جنب الحالة النهائية، عشان
+                    # ملف مبتور اتخطّت ترجمته يبان فيه الاتنين مش واحد بس.
+                    info["auto_state"] = info["state"]
+                    if info.get("tail"):
+                        info["state"] = filestate.DONE_CHECK_TAIL
                     self.file_done.emit(video, srt, txt, int(rows), info)
         except BaseException:
             # BaseException مش Exception: SystemExit أو أي حاجة تانية كانت بتطلع

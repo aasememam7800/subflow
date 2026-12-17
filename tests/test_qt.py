@@ -291,6 +291,10 @@ class FakeEngine(object):
     def session_lost(self):
         return bool(self.session_is_lost)
 
+    def completeness_for(self, path):
+        # مفيش تقرير اكتمال في المحرك المزيّف: الحكم بيبقى "سليم"
+        return {}
+
     def video_hours(self, path):
         return 0.01
 

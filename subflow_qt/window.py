@@ -523,12 +523,16 @@ class MainWindow(QtWidgets.QMainWindow):
             self.engine.log_exception("collecting the outputs failed")
             entry.outputs = []
 
-    def _on_file_failed(self, video, message):
+    def _on_file_failed(self, video, message, info=None):
         entry, index = self._entry_for(video)
         if entry is None:
             return
         entry.state = FAILED
         entry.error = str(message)[:160]
+        # التفريغ ممكن يقع بعد ما يكون كتب ترجمة جزئية: المحرك بيقولها في التفاصيل
+        partial = dict(info or {}).get("partial_srt")
+        if partial:
+            entry.srt = partial
         running = entry.pipeline.running_id() or stage_defs.TRANSCRIBE
         entry.pipeline.fail(running, str(message)[:80])
         entry.pipeline.finish_all(failed=True)
