@@ -1,0 +1,90 @@
+{
+ "argos.ar-en": {
+  "lines": 1012,
+  "bleu": 29.35,
+  "bleu_signature": "BLEU = 29.35 61.5/35.7/22.7/14.9 (BP = 1.000 ratio = 1.027 hyp_len = 25379 ref_len = 24721)",
+  "chrf": 55.54,
+  "chrf_signature": "chrF2++ = 55.54",
+  "wrong_language": 0,
+  "wrong_language_checked": 1012,
+  "engine": "argos",
+  "pair": "ar-en"
+ },
+ "argos.en-ar": {
+  "lines": 1012,
+  "bleu": 17.19,
+  "bleu_signature": "BLEU = 17.19 43.1/21.9/12.7/7.6 (BP = 0.987 ratio = 0.987 hyp_len = 21079 ref_len = 21352)",
+  "chrf": 41.86,
+  "chrf_signature": "chrF2++ = 41.86",
+  "wrong_language": 112,
+  "wrong_language_checked": 1012,
+  "engine": "argos",
+  "pair": "en-ar"
+ },
+ "opus.ar-en": {
+  "lines": 300,
+  "bleu": 7.11,
+  "bleu_signature": "BLEU = 7.11 16.2/9.1/5.4/3.2 (BP = 1.000 ratio = 4.327 hyp_len = 31155 ref_len = 7200)",
+  "chrf": 40.26,
+  "chrf_signature": "chrF2++ = 40.26",
+  "wrong_language": 3,
+  "wrong_language_checked": 300,
+  "engine": "opus",
+  "pair": "ar-en"
+ },
+ "argos.en-ja": {
+  "lines": 300,
+  "bleu": 35.54,
+  "bleu_signature": "BLEU = 35.54 63.0/41.4/29.8/21.7 (BP = 0.986 ratio = 0.986 hyp_len = 17036 ref_len = 17271)",
+  "chrf": 23.4,
+  "chrf_signature": "chrF2++ = 23.40",
+  "wrong_language": 0,
+  "wrong_language_checked": 300,
+  "engine": "argos",
+  "pair": "en-ja"
+ },
+ "argos.en-ko": {
+  "lines": 300,
+  "bleu": 27.92,
+  "bleu_signature": "BLEU = 27.92 53.3/33.6/22.1/15.4 (BP = 1.000 ratio = 1.004 hyp_len = 15824 ref_len = 15764)",
+  "chrf": 22.16,
+  "chrf_signature": "chrF2++ = 22.16",
+  "wrong_language": 1,
+  "wrong_language_checked": 300,
+  "engine": "argos",
+  "pair": "en-ko"
+ },
+ "opus.en-ar": {
+  "lines": 300,
+  "bleu": 11.99,
+  "bleu_signature": "BLEU = 11.99 29.8/15.6/8.8/5.1 (BP = 1.000 ratio = 1.690 hyp_len = 10825 ref_len = 6405)",
+  "chrf": 44.32,
+  "chrf_signature": "chrF2++ = 44.32",
+  "wrong_language": 2,
+  "wrong_language_checked": 300,
+  "engine": "opus",
+  "pair": "en-ar"
+ },
+ "opus.en-ja": {
+  "lines": 300,
+  "bleu": 3.03,
+  "bleu_signature": "BLEU = 3.03 27.2/4.8/1.3/0.5 (BP = 1.000 ratio = 1.111 hyp_len = 19186 ref_len = 17271)",
+  "chrf": 4.7,
+  "chrf_signature": "chrF2++ = 4.70",
+  "wrong_language": 0,
+  "wrong_language_checked": 300,
+  "engine": "opus",
+  "pair": "en-ja"
+ },
+ "opus.en-ko": {
+  "lines": 16,
+  "bleu": 0.13,
+  "bleu_signature": "BLEU = 0.13 2.0/0.2/0.1/0.0 (BP = 1.000 ratio = 4.735 hyp_len = 4740 ref_len = 1001)",
+  "chrf": 1.0,
+  "chrf_signature": "chrF2++ = 1.00",
+  "wrong_language": 3,
+  "wrong_language_checked": 16,
+  "engine": "opus",
+  "pair": "en-ko"
+ }
+}

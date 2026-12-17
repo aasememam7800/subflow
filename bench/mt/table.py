@@ -1,0 +1,148 @@
+# -*- coding: utf-8 -*-
+"""Build the local-engine tables from measured JSON, so no number is typed by hand.
+
+    python table.py --results results --out results/table.md
+
+Table 1 ranks the engines on quality, speed, size and licence.
+Table 2 is the integrity table: copied-through lines and wrong-language output,
+which BLEU hides and a user notices.
+
+Every quality number comes from metrics.json (sacrebleu, written by score.py),
+every speed number from speed.json, every flag from copycheck.json and
+langcheck.json. The licence, size and coverage columns are facts about the
+artefact, recorded here with the page each was read from, because they are not
+measured.
+"""
+import argparse
+import json
+import os
+
+MODELS = {
+    "argos": {
+        "label": "Argos Translate (ships today as the default)",
+        "licence": "CC0 per the maintainer's audit; no licence file inside the packages",
+        "licence_url": "https://community.libretranslate.com/t/model-licenses-for-argos-translate/2442",
+        "ship": "yes, attribution recommended",
+        "download_mb": "78 + 84",
+        "coverage": "only the pairs in translate.PACKAGES (ar/en/ko/ja), pivoting through English",
+    },
+    "hymt3": {
+        "label": "Hy-MT3-1.8B (GGUF Q4_K_M, llama.cpp)",
+        "licence": "Apache-2.0",
+        "licence_url": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF",
+        "ship": "yes, with the Apache-2.0 notice",
+        "download_mb": "1348",
+        "coverage": "102 languages per the model card; addressed by full language name",
+    },
+    "qwen": {
+        "label": "Qwen3-1.7B-Instruct (GGUF Q4_K_M, llama.cpp)",
+        "licence": "Apache-2.0",
+        "licence_url": "https://huggingface.co/Qwen/Qwen3-1.7B",
+        "ship": "yes, with the Apache-2.0 notice",
+        "download_mb": "1107",
+        "coverage": "instruction-following, not a translation model; language set is whatever the prompt names",
+    },
+    "opus": {
+        "label": "OPUS-MT (Marian, CTranslate2 int8)",
+        "licence": "Apache-2.0 for ar-en/en-ar/en-jap; CC-BY-4.0 for tc-big-en-ko",
+        "licence_url": "https://huggingface.co/Helsinki-NLP/opus-mt-ar-en",
+        "ship": "yes, with attribution",
+        "download_mb": "77 per direction",
+        "coverage": "one model per direction; no direct ar<->ko or ar<->ja",
+    },
+    "nllb": {
+        "label": "NLLB-200-distilled-600M (CTranslate2 int8)",
+        "licence": "CC-BY-NC-4.0",
+        "licence_url": "https://huggingface.co/facebook/nllb-200-distilled-600M",
+        "ship": "no: NC covers reproducing and sharing the weights (and adapted weights) for non-commercial purposes only",
+        "download_mb": "622",
+        "coverage": "200 languages, any direction",
+    },
+    "m2m100": {
+        "label": "M2M100-418M (CTranslate2)",
+        "licence": "MIT",
+        "licence_url": "https://huggingface.co/facebook/m2m100_418M",
+        "ship": "yes",
+        "download_mb": "1900",
+        "coverage": "100 languages, any direction",
+    },
+}
+
+ORDER = ["argos", "hymt3", "qwen", "opus", "nllb", "m2m100"]
+
+
+def load(path):
+    if os.path.exists(path):
+        return json.load(open(path, encoding="utf-8"))
+    return {}
+
+
+def score(entry, target):
+    if not entry or not entry.get("bleu"):
+        return "unmeasured"
+    metric = "chrF %.1f" % entry["chrf"]
+    if target in ("ar", "en"):
+        metric = "BLEU %.1f / %s" % (entry["bleu"], metric)
+    return "%s (%d lines)" % (metric, entry["lines"])
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--results", default="results")
+    parser.add_argument("--out", default="results/table.md")
+    args = parser.parse_args()
+
+    metrics = load(os.path.join(args.results, "metrics.json"))
+    speed = load(os.path.join(args.results, "speed.json"))
+    copy = load(os.path.join(args.results, "copycheck.json"))
+    lang = load(os.path.join(args.results, "langcheck.json"))
+    cues = load(os.path.join(args.results, "copycheck-cues.json"))
+
+    out = []
+    out.append("### Table 1 - ranking\n")
+    out.append("| engine | ar->en | en->ar | s/cue | 25-min video | download | coverage | licence | ships? |")
+    out.append("|---|---|---|---|---|---|---|---|---|")
+    for engine in ORDER:
+        info = MODELS[engine]
+        fast = speed.get("%s.ar-en" % engine, {}).get("cues", {})
+        out.append("| %s | %s | %s | %s | %s | %s MB | %s | %s | %s |" % (
+            info["label"],
+            score(metrics.get("%s.ar-en" % engine), "en"),
+            score(metrics.get("%s.en-ar" % engine), "ar"),
+            ("%.3f" % fast["seconds_per_line"]) if fast else "unmeasured",
+            ("%.0f min" % fast["minutes_for_25_min_video"]) if fast else "unmeasured",
+            info["download_mb"], info["coverage"], info["licence"], info["ship"]))
+
+    out.append("\n### Table 2 - integrity (what BLEU hides)\n")
+    out.append("| engine | pair | lines | copied through | exempt (names/numbers/links) "
+               "| flagged | wrong language | false positives in sample |")
+    out.append("|---|---|---|---|---|---|---|---|")
+    for name in sorted(copy):
+        entry = copy[name]
+        if name == "fixture" or not entry.get("lines"):
+            continue
+        cue = cues.get(entry["pair"], {})
+        sample = entry.get("samples") or []
+        out.append("| %s | %s | %d | %d (%.1f%%)%s | %d | %d | %d | %s |" % (
+            entry["engine"], entry["pair"], entry["lines"], entry["copied"],
+            100.0 * entry["copied"] / entry["lines"],
+            (" / %d cues" % cue["flagged"]) if cue else "",
+            entry["copied_exempt"], entry["flagged"], entry["wrong_language"],
+            entry.get("false_positive_sample", "see notes")))
+
+    out.append("\nWrong-language check, per engine and pair (py3langid, 6 FLORES cues each):\n")
+    for name in sorted(lang):
+        entry = lang[name]
+        if "ok" not in entry:
+            continue
+        out.append("- %s: %s (%d wrong of %d)" % (
+            name, "pass" if entry["ok"] else "FAIL",
+            entry["wrong"], entry["lines"]))
+
+    text = "\n".join(out) + "\n"
+    open(args.out, "w", encoding="utf-8").write(text)
+    print(text)
+
+
+if __name__ == "__main__":
+    main()

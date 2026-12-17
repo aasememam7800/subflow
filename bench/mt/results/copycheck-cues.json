@@ -1,0 +1,14 @@
+{
+ "en-ar": {
+  "cues": 150,
+  "copied": 5,
+  "flagged": 4,
+  "exempt": 1
+ },
+ "ar-en": {
+  "cues": 147,
+  "copied": 0,
+  "flagged": 0,
+  "exempt": 0
+ }
+}
