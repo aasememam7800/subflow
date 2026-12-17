@@ -1,9 +1,11 @@
 # Measuring Arabic transcription accuracy
 
-**Do not ship this folder.** The audio is cleared for research and evaluation use, not
-for redistribution inside a product. It must never go into the SubFlow installer, a
-public repository, or any public release. The reason, and what to do instead, is in
-`NOTICE.md`. The scoring script and the procedure are ours and have no such limit.
+**Internal measurement only. This folder never ships.** The audio is cleared for
+research and evaluation use and nothing else. It must never go into the SubFlow
+installer, a public release, or a public repository, and this repository must stay
+private. That is a standing release invariant, not a note about this one set. The reason,
+and the in-house alternative if a shipped set is ever needed, is in `NOTICE.md`. The
+scoring script and the procedure are ours and carry no such limit.
 
 This folder holds a small reference set of real Egyptian Arabic speech with verbatim
 transcripts, and the procedure that turns one SubFlow transcription run into numbers.
