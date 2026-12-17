@@ -568,22 +568,41 @@ class EditorPage(QtWidgets.QWidget):
         self._sync()
 
     def _focused_rows(self):
-        """السطور المختارة، وإلا الصف اللي عليه المؤشر في الجدول دلوقتي.
+        """السطر اللي المستخدم واقف عليه في الجدول: الاختيار، وإلا مؤشر الجدول.
 
-        مش self.current: الرقم ده بيتحفظ من آخر مرة اتحرّك فيها المؤشر، وممكن
-        يكون قديم. فك الحماية بيمشي على اللي المستخدم شايفه مختار أو واقف عليه
-        في الجدول، عشان ما يفكش حماية سطر تاني بالغلط.
+        ده للحالات اللي مفيش فيها رقم صريح (زرار أو اختصار). القرار نفسه في
+        release_protection، وبياخد الأرقام من بره، عشان ما يبقاش معتمد على
+        حالة الجدول الداخلية اللي بتختلف بين الأنظمة.
         """
         model = self.table.selectionModel()
         rows = sorted(index.row() for index in model.selectedRows()) if model else []
         if not rows:
             current = self.table.currentRow()
+            if current < 0:
+                current = self.table.currentIndex().row()
             if current >= 0:
                 rows = [current]
         return [row for row in rows if 0 <= row < len(self.rows)]
 
+    def release_protection(self, rows):
+        """بيفك الحماية عن السطور اللي في rows بالظبط، ويحفظ السجل.
+
+        مفيش أي قراءة لحالة الجدول هنا: اللي بيطلب فك الحماية هو اللي بيقول
+        أنهي سطور. بيرجّع أرقام السطور اللي اتفكّت فعلاً.
+        """
+        freed = self.document.release(rows)
+        if not freed:
+            return []
+        for row in freed:
+            self._set_state_cell(row)
+        if self.path and self._records_edits():
+            editor_document.save_sidecar(self.document, self.path)
+        self.status.setText(tr("editor_unprotected") % len(freed))
+        self._sync()
+        return freed
+
     def unprotect(self):
-        """«اترجم السطور دي بالرغم من التعديل»: بتفك الحماية عن السطور المختارة.
+        """«اترجم السطور دي بالرغم من التعديل» من الزرار أو الاختصار.
 
         ده الطريق الصريح الوحيد لإعادة ترجمة سطر المستخدم عدّله: مفيش حاجة
         تمسح تعديله من غير ما يطلب هو.
@@ -591,16 +610,8 @@ class EditorPage(QtWidgets.QWidget):
         rows = self._focused_rows()
         if not rows:
             self.status.setText(tr("editor_select_first"))
-            return
-        freed = self.document.release(rows)
-        if not freed:
-            return
-        for row in freed:
-            self._set_state_cell(row)
-        if self.path and self._records_edits():
-            editor_document.save_sidecar(self.document, self.path)
-        self.status.setText(tr("editor_unprotected") % len(freed))
-        self._sync()
+            return []
+        return self.release_protection(rows)
 
     def delete_rows(self):
         rows = self._selected_rows()

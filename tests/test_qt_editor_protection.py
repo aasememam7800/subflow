@@ -182,25 +182,54 @@ class ProtectEditsTest(unittest.TestCase):
         rows = self.engine.read_subs(page.last_output)
         self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"])
 
-    def test_unprotect_uses_the_row_the_table_is_on_not_a_stale_one(self):
-        """لو مفيش اختيار صريح، بنفك الحماية عن السطر اللي المؤشر عليه دلوقتي.
+    def test_releasing_an_explicit_row_refreshes_it_on_the_next_run(self):
+        """فك الحماية بأرقام صريحة: مفيش أي اعتماد على حالة الجدول.
 
-        ده اللي كان بيقع على ويندوز: الجدول بيرجّع اختيار فاضي في نافذة مش
-        معروضة، فالكود القديم كان بيرجع لـself.current القديم (سطر 1) ويفك
-        حماية سطر تاني، والسطر اللي المستخدم قصده يفضل محمي.
+        ده الاختبار اللي بيثبت إن الطريق نفسه سليم على أي نظام، لأن الواجهة
+        هي اللي بتقول أنهي سطور، مش حالة الاختيار جوه الجدول.
         """
         first = self.translate().last_output
         editor = self.open_editor(first)
         self.edit_line(editor, 1, "اتنين بإيدي")
         editor.save()
-        editor.table.setCurrentCell(1, 3)
-        editor.table.clearSelection()
-        self.app.processEvents()
-        editor.current = 0                     # ذاكرة قديمة من أول تحميل
-        editor.unprotect()
+        freed = editor.release_protection([1])
+        self.assertEqual(freed, [1])
         self.app.processEvents()
         self.assertEqual(editor.document.protected(), [])
-        self.assertEqual(editor.document.state_of(1), ed.FRESH)
+        self.assertEqual(editor.table.item(1, 4).text(), "")
+        self.engine.machine = ["new one", "new two", "new three"]
+        page = self.translate()
+        rows = self.engine.read_subs(page.last_output)
+        self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"])
+
+    def test_the_unprotect_button_releases_the_row_the_user_is_on(self):
+        """الزرار نفسه، والجدول عمره ما اتعرض: لازم يفك حماية السطر المختار بس.
+
+        ويندوز هو اللي كشف الفرق ده، فالرسالة هنا بتطبع حالة الجدول ساعتها،
+        عشان لو فشل تاني نعرف بالظبط الجدول كان شايف إيه.
+        """
+        first = self.translate().last_output
+        # النافذة معروضة: الزرار بيتجرّب زي ما المستخدم بيشوفه، مش على جدول
+        # لسه ما اتعرضش (دي كانت الحالة اللي ويندوز اختلف فيها)
+        self.window.show()
+        self.app.processEvents()
+        editor = self.open_editor(first)
+        self.edit_line(editor, 1, "اتنين بإيدي")
+        editor.save()
+        editor.table.selectRow(1)
+        self.app.processEvents()
+        editor.unprotect_btn.click()
+        self.app.processEvents()
+        state = "protected=%r selection=%r currentRow=%r currentIndex=%r" % (
+            editor.document.protected(),
+            [index.row() for index in editor.table.selectionModel().selectedRows()],
+            editor.table.currentRow(), editor.table.currentIndex().row())
+        self.assertEqual(editor.document.protected(), [], state)
+        self.assertEqual(editor.document.state_of(1), ed.FRESH, state)
+        self.engine.machine = ["new one", "new two", "new three"]
+        page = self.translate()
+        rows = self.engine.read_subs(page.last_output)
+        self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"], state)
 
     # ---- الأصل اتغيّر: مش بنقول «محمي» كأنه سليم ----
     def test_a_changed_source_marks_the_kept_line_out_of_date(self):
