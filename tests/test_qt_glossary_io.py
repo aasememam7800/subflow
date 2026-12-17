@@ -29,18 +29,22 @@ class GlossaryIoTest(unittest.TestCase):
         i18n.load()
         i18n.set_language("en")
         theme.apply(cls.app, False)
+        cls.pages = []
 
     def make_window(self, settings=None):
+        """نفس نافذة الإعدادات اللي الشل بيفتحها، من غير ما نفتحها بالـexec."""
         engine = FakeEngine({})
         window = MainWindow(engine, engine.load_settings() if settings is None else settings)
         window.show()
-        window.show_page(window.prefs)
+        dialog = window.build_settings_dialog()
+        dialog.show()
         self.app.processEvents()
-        return engine, window
+        return engine, window, dialog
 
     def make(self, settings=None):
-        engine, window = self.make_window(settings)
-        return engine, window.prefs
+        engine, window, dialog = self.make_window(settings)
+        self.pages.append((window, dialog))     # عشان تفضل عايشة للاختبار
+        return engine, dialog.page
 
     def wait(self, page, timeout=15.0):
         """بنستنى خيط الاستيراد يخلص زي ما الواجهة الحقيقية بتستنى."""
@@ -82,8 +86,9 @@ class GlossaryIoTest(unittest.TestCase):
         self.assertIn("1", page.tm_label.text())
 
     def test_closing_the_window_while_an_import_runs_waits_for_it(self):
-        engine, window = self.make_window()
-        page = window.prefs
+        engine, window, dialog = self.make_window()
+        self.pages.append((window, dialog))
+        page = dialog.page
         finished = []
 
         def slow_import(path):
@@ -100,7 +105,7 @@ class GlossaryIoTest(unittest.TestCase):
         self.app.processEvents()
         self.assertTrue(page.is_busy())
         started = time.time()
-        self.assertTrue(window.close())
+        dialog.close()
         self.assertGreaterEqual(time.time() - started, 0.2)
         self.assertEqual(len(finished), 1)
         self.assertFalse(page.is_busy())
@@ -134,7 +139,7 @@ class GlossaryIoTest(unittest.TestCase):
         self.assertIn("SubFlow=سب فلو", page.glossary_edit.toPlainText())
         self.assertIn("cue=سطر", page.settings.get("glossary_text"))
         self.assertIn("2", page.glossary_hint.text())
-        self.assertEqual(engine.saved[-1].get("glossary_text"),
+        self.assertEqual(engine.settings_saved.get("glossary_text"),
                          page.settings.get("glossary_text"))
 
     def test_exporting_writes_what_is_in_the_box(self):

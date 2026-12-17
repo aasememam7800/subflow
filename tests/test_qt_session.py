@@ -74,6 +74,7 @@ class SessionStandDownTest(unittest.TestCase):
         self.assertFalse(window.session_timer.isActive())
         self.assertEqual(len(shown), 1, shown)
         self.assertIn("Another copy of SubFlow took over", shown[0])
+        self.assertIn("files on the disk were not changed", shown[0])
         self.assertFalse(window.isVisible())
 
     def test_stand_down_cancels_the_run_the_way_the_button_does(self):

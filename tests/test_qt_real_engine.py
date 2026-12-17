@@ -11,11 +11,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-sys.path.insert(0, os.path.join(ROOT, "tools"))
-
-import tkstub  # noqa: E402
-
-tkstub.install()
 
 try:
     from PySide6 import QtWidgets
@@ -107,11 +102,13 @@ class RealEngine(unittest.TestCase):
         clip = os.path.join(home, "clip.mp4")
         with open(clip, "wb") as handle:
             handle.write(b"not really a video")
-        window.add_paths([clip])
-        window.start_batch()
-        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
-        self.assertEqual(window.batch.files[0].state, "failed")
-        self.assertTrue(window.batch.files[0].error)
+        window.transcribe.add_paths([clip])
+        window.transcribe.start()
+        self.assertTrue(wait_until(self.app, lambda: window.transcribe.thread is None
+                                   and not window.transcribe.is_busy(), timeout=15))
+        self.assertTrue(window.transcribe.start_btn.isEnabled())
+        self.assertTrue(window.transcribe.result_card.isVisible())
+        self.assertFalse(window.transcribe.open_file_btn.isVisible())
         with open(engine.run_log_path(), encoding="utf-8", errors="replace") as handle:
             log_text = handle.read()
         self.assertIn("Failed:", log_text)
@@ -121,15 +118,16 @@ class RealEngine(unittest.TestCase):
         import tempfile
         langs = dict((code, key) for key, code in engine.translate_languages())
         self.assertIn("ar", langs)
-        # القاعدة: المجاني هو الافتراضي، والمدفوع ما يظهرش غير بمفتاح المستخدم
         names = [name for _label, name in engine.translate_engines({})]
         self.assertIn("argos", names)
+        # الأونلاين مش بيظهر لوحده: لازم تفعيل صريح (مفيش تحويل صامت)
         self.assertNotIn("google", names)
-        self.assertEqual(engine.default_engine(), "argos")
-        with_keys = [name for _l, name in engine.translate_engines({"deepl_key": "k", "google_cloud_key": "k"})]
+        self.assertEqual(engine.default_engine(), "auto")
+        self.assertNotIn("deepl", [name for _l, name in engine.translate_engines({"deepl_key": "k"})])
+        online = {"online_engines": True, "deepl_key": "k", "google_cloud_key": "k"}
+        with_keys = [name for _l, name in engine.translate_engines(online)]
+        self.assertIn("google", with_keys)
         self.assertTrue({"deepl", "google_cloud"} <= set(with_keys))
-        self.assertTrue(engine.translate_engine_paid("deepl"))
-        self.assertFalse(engine.translate_engine_paid("argos"))
         self.assertIsInstance(engine.translate_missing("en", "ar"), list)
         # المكان بيتعمل بـ{\an8} جوه كل سطر، والستايل دايمًا Alignment=2 (إصلاح 3.4.36)
         style = engine.burn_style(22, "Yellow", "Top", 2, "Arial")
@@ -177,27 +175,15 @@ class RealEngine(unittest.TestCase):
         window = MainWindow(engine, settings)
         window.show()
         self.addCleanup(window.close)
-        window.add_paths([video])
-        window.batch.files[0].srt = srt
-        window.show_file(0)
-        window.burn_mp4(window.batch.files[0])
-
-        def burned_ready():
-            """الملف جاهز لما ffprobe يلاقي فيه مسار فيديو (مش لما يتكتب اسمه بس)."""
-            if not os.path.isdir(engine.output_dir()):
-                return False
-            names = [name for name in os.listdir(engine.output_dir()) if name.endswith("_subtitled.mp4")]
-            if not names:
-                return False
-            probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
-                                    "-of", "csv=p=0", os.path.join(engine.output_dir(), names[0])],
-                                   capture_output=True, text=True)
-            return "video" in probe.stdout
-
-        self.assertTrue(wait_until(self.app, burned_ready, timeout=90))
-        self.app.processEvents()
+        page = window.burn
+        page.set_inputs(video, srt)
+        self.assertTrue(page.start_btn.isEnabled())
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: not page.is_busy() and not page.runner.is_running(),
+                                   timeout=90))
+        self.assertFalse(page.result_card.isHidden())
         outputs = [n for n in os.listdir(engine.output_dir()) if n.endswith("_subtitled.mp4")]
-        self.assertEqual(len(outputs), 1)
+        self.assertEqual(len(outputs), 1, page.result_text.text())
         burned = os.path.join(engine.output_dir(), outputs[0])
         probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", burned],
                                capture_output=True, text=True).stdout.split()
@@ -273,10 +259,7 @@ class RealEngine(unittest.TestCase):
         with open(srt, "rb") as handle:
             before = handle.read()
         made = {}
-        kinds = ["vtt", "ass", "docx"]
-        if engine.pdf_available():
-            kinds.append("pdf")
-        for kind in kinds:
+        for kind in ("vtt", "ass", "docx", "pdf"):
             target, count = engine.export_subs(srt, kind)
             self.assertTrue(os.path.isfile(target), target)
             self.assertEqual(count, 2)
@@ -292,10 +275,9 @@ class RealEngine(unittest.TestCase):
         self.assertIn("PlayResY: 288", ass)
         names = zipfile.ZipFile(made["docx"]).namelist()
         self.assertIn("word/document.xml", names)
-        if "pdf" in made:                 # fpdf2 مش متسطّبة على كل جهاز
-            with open(made["pdf"], "rb") as handle:
-                self.assertEqual(handle.read(5), b"%PDF-")
-            self.assertGreater(os.path.getsize(made["pdf"]), 800)
+        with open(made["pdf"], "rb") as handle:
+            self.assertEqual(handle.read(5), b"%PDF-")
+        self.assertGreater(os.path.getsize(made["pdf"]), 800)
         with open(srt, "rb") as handle:
             self.assertEqual(handle.read(), before)
         self.assertEqual(vtt.count("-->"), 2)

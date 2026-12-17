@@ -24,6 +24,24 @@ SETTINGS_MIN_W = 1000
 SETTINGS_MIN_H = 640
 
 
+class SettingsDialog(QtWidgets.QDialog):
+    """نافذة الإعدادات. القفل هنا بيستنى استيراد القاموس أو الذاكرة يخلص.
+
+    الصفحة القديمة كانت جوه النافذة الرئيسية، والقفل كان بيستنى الخيط. في
+    الشل الصفحة بقت في نافذة لوحدها، فلازم القفل يستنى بنفسه، وإلا الخيط
+    بيتفلت والنافذة بتقفل وهو شغال.
+    """
+
+    def __init__(self, page, parent=None):
+        super().__init__(parent)
+        self.page = page
+
+    def closeEvent(self, event):
+        if self.page.is_busy():
+            self.page.wait_for_thread(8000)
+        super().closeEvent(event)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     """الشاشة الواحدة. مفيش ويزارد ومفيش تاب لكل خطوة."""
 
@@ -788,19 +806,26 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog = LogDialog(self.engine, path, self)
         dialog.exec()
 
-    def open_settings(self):
+    def build_settings_dialog(self):
+        """بتبني نافذة الإعدادات وترجّعها من غير ما تفتحها.
+
+        البناء في دالة لوحده عشان الاختبارات تفتح نفس النافذة اللي المستخدم
+        بيشوفها، مش نسخة تانية بتحاكيها.
+        """
         from .pages import SettingsPage
-        dialog = QtWidgets.QDialog(self)
-        dialog.setWindowTitle(tr("nav_settings"))
-        dialog.setMinimumSize(620, 520)
-        layout = QtWidgets.QVBoxLayout(dialog)
         page = SettingsPage(self.engine, self.settings)
         page.darkChanged.connect(self.set_dark)
         page.fontScaleChanged.connect(self.set_font_scale)
         page.languageChanged.connect(self.set_language)
         page.keysChanged.connect(lambda: self.workspace.refresh())
-        layout.addWidget(page)
-        dialog.exec()
+        dialog = SettingsDialog(page, self)
+        dialog.setWindowTitle(tr("nav_settings"))
+        dialog.setMinimumSize(620, 520)
+        QtWidgets.QVBoxLayout(dialog).addWidget(page)
+        return dialog
+
+    def open_settings(self):
+        self.build_settings_dialog().exec()
 
     def open_music(self):
         from .pages_music import MusicPage
@@ -853,7 +878,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._standing_down = True
         if self.busy:
             self.cancel()
-        QtWidgets.QMessageBox.information(self, UI_NAME, tr("session_lost"))
+        # الرسالة بتقول للمستخدم إيه اللي حصل في ملفاته: لو فيه تعديل مش محفوظ
+        # بيضيع، لو مفيش بنطمنه إن اللي على الجهاز زي ما هو. الجملة التانية
+        # كانت في النسخة القديمة وضاعت في النقل
+        lost_edits = bool(getattr(self.lineset, "dirty", False))
+        message = tr("session_lost") + "\n\n" + tr(
+            "session_lost_unsaved" if lost_edits else "session_lost_kept")
+        QtWidgets.QMessageBox.information(self, UI_NAME, message)
         self.close()
 
     def closeEvent(self, event):
