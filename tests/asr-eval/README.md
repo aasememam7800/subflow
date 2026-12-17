@@ -99,8 +99,10 @@ How to use them:
   probably right and spelled differently. When both are bad, it is mishearing.
 - **Bias and MAE are two different problems.** If the start bias is close to the start
   MAE (say bias +180 ms, MAE 190 ms), the app is simply late by a constant, and the
-  global timing offset setting fixes it. If the MAE is much larger than the bias, the
-  timing is noisy and an offset will not help.
+  number to act on is the bias itself: subtract it from the cue starts by hand for now.
+  A global timing offset setting is planned and is not in the build yet. If the MAE is
+  much larger than the bias, the timing is noisy and subtracting an offset will not
+  help.
 - **Merged and dropped segments are what a viewer notices.** A merged cue shows two
   turns on screen at once; a dropped segment is a line that never appeared. They also
   cost words in WER, but read them separately.
@@ -126,9 +128,11 @@ Read the group lines first, they say where the problem is.
   lower than WER means the transcription is mostly right and spelled its own way, which
   is a normalization question, not a hearing one.
 - Start bias close to start MAE (say +250 ms bias, 260 ms MAE) is a systematic offset:
-  every cue is late by about the same amount, and the global timing offset setting
-  removes it. If the MAE is far larger than the bias, the error is random and an offset
-  will not help; look at what is rebuilding cue boundaries after transcription.
+  every cue is late by about the same amount. Until there is a global offset setting,
+  the fix is to subtract the bias from the cue starts by hand and re-export; a global
+  timing offset is planned, not shipped. If the MAE is far larger than the bias, the
+  error is random and subtracting an offset will not help; look at what is rebuilding
+  cue boundaries after transcription.
 
 ## How the app's cues are matched to the reference
 
