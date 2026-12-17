@@ -1147,6 +1147,120 @@ class WorkspaceTest(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(panel.protection.isHidden())
         self.assertIn("2 line(s) protected", panel.protection.text())
+    def test_an_autosave_failure_is_shown_to_the_user(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.lineset.saveFailed.emit("disk is full")
+        self.app.processEvents()
+        self.assertIn("disk is full", window.workspace.lines.strip_text.text())
+        self.assertTrue(any("Autosave failed" in line for line in engine.logs))
+
+    def test_a_failed_export_is_shown_to_the_user(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+
+        def boom(_path, _kind):
+            raise RuntimeError("no room on the output drive")
+
+        engine.export_subs = boom
+        window.export(["vtt"])
+        self.assertTrue(wait_until(self.app, lambda: "export failed" in
+                                   window.workspace.lines.strip_text.text().lower(), timeout=15))
+        self.assertIn("no room", window.workspace.lines.strip_text.text())
+
+    def test_a_finished_export_says_which_format(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.export(["ass"])
+        self.assertTrue(wait_until(self.app, lambda: "ASS" in
+                                   window.workspace.lines.strip_text.text(), timeout=15))
+    def test_a_low_disk_warning_can_be_answered_and_the_job_continues(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.ask_quit = lambda: True
+        engine.preflight = lambda paths, settings: {"enough": False, "needed_gb": 9.5,
+                                                    "free_gb": 1.2}
+        asked = []
+        import subflow_qt.window as window_module
+        real_question = window_module.QtWidgets.QMessageBox.question
+        window_module.QtWidgets.QMessageBox.question = staticmethod(
+            lambda *args, **kwargs: asked.append(args[2]) or window_module.QtWidgets.QMessageBox.Yes)
+        self.addCleanup(lambda: setattr(window_module.QtWidgets.QMessageBox, "question", real_question))
+        self.assertTrue(window._space_is_enough())
+        self.assertEqual(len(asked), 1)
+        self.assertIn("9.5", asked[0])
+
+    def test_a_low_disk_warning_can_be_declined(self):
+        engine, window = self.make(behavior={}, lang="en")
+        engine.preflight = lambda paths, settings: {"enough": False, "needed_gb": 3,
+                                                    "free_gb": 1}
+        import subflow_qt.window as window_module
+        real_question = window_module.QtWidgets.QMessageBox.question
+        window_module.QtWidgets.QMessageBox.question = staticmethod(
+            lambda *args, **kwargs: window_module.QtWidgets.QMessageBox.No)
+        self.addCleanup(lambda: setattr(window_module.QtWidgets.QMessageBox, "question", real_question))
+        self.assertFalse(window._space_is_enough())
+
+    def test_closing_during_a_burn_asks_first_and_cancels_it(self):
+        engine, window = self.make(behavior={"burn": "slow"}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        window.burn_mp4(entry)
+        self.assertTrue(window.busy)
+        asked = []
+        window.ask_quit = lambda: asked.append(1) or True
+        window.close()
+        self.app.processEvents()
+        self.assertEqual(asked, [1], "closing while a burn ran did not ask")
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=15))
+    def test_a_burn_without_subtitles_does_nothing_and_says_nothing_alarming(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.add_paths([make_video(None, "nosubs.mp4")])
+        window.show_file(0)
+        self.app.processEvents()
+        self.assertFalse(window.lineset.path)
+        self.assertFalse(window.burn_mp4(window.batch.files[0]))
+        self.assertEqual(engine.burned, [])
+
+    def test_a_failed_file_can_be_retried_and_then_succeeds(self):
+        engine, window = self.make(behavior={"bad.mp4": "fail"}, lang="en")
+        window.ask_quit = lambda: True
+        folder = tempfile.mkdtemp()
+        good = make_video(folder, "good.mp4")
+        bad = make_video(folder, "bad.mp4")
+        window.add_paths([bad, good])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.busy and
+                                   all(item.state != "running" for item in window.batch.files),
+                                   timeout=20))
+        from subflow_qt.state import FAILED as FAILED_STATE
+        self.assertEqual(window.batch.files[0].state, FAILED_STATE)
+        self.assertIn("boom", window.batch.files[0].error)
+        # نفس الملف بعد ما المشكلة اتصلحت: إعادة المحاولة بتنجح
+        engine.behavior["bad.mp4"] = "ok"
+        window.retry_file(0)
+        from subflow_qt.state import FAILED as FAILED_STATE
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state != FAILED_STATE
+                                   and not window.busy, timeout=20))
+        self.assertNotEqual(window.batch.files[0].state, FAILED_STATE)
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()

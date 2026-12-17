@@ -721,6 +721,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return self.engine.export_subs(self.lineset.path, kind)
 
         runner = self._spawn_runner()
+        # المستخدم لازم يعرف إن التصدير خلص أو فشل: مش سطر في السجل بس
+        runner.result.connect(lambda _value: self.workspace.lines.status_message(
+            tr("exported") % str(kind).upper()))
+        runner.failed.connect(lambda message: self.workspace.lines.status_message(
+            tr("export_failed") % self.engine.friendly_error(message)))
         runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
 
     def check_quality(self):
@@ -1156,7 +1161,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.workspace.player.seek(seconds)
 
     def _on_save_failed(self, message):
+        """فشل الحفظ لازم يبان للمستخدم، مش سطر في السجل بس."""
         self.engine.log("Autosave failed: " + str(message))
+        try:
+            self.workspace.lines.status_message(tr("save_failed") % str(message))
+        except Exception:
+            pass
 
     # ---------- قفل ----------
     def _ask_quit(self):
