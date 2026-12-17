@@ -69,11 +69,53 @@ class MemoryPrecedenceTests(unittest.TestCase):
         self.assertEqual(
             engine.memory_lookup(self.memory, "Total", "hy-mt3", "en", "ar"), "machine")
 
-    def test_the_export_never_writes_a_pending_row(self):
-        self.memory.put("Total", "pending text", tm.import_engine("pending", "en", "ar"))
+    def test_the_export_keeps_a_pending_row_and_it_comes_back_pending(self):
+        """الصف المستني مراجعة بيتصدّر، وبيرجع مستني مراجعة مش موافق عليه.
+
+        التصدير نسخة المستخدم: مكان شغله الوحيد لو قاعدة البيانات ضاعت، فإخفاء
+        الصف منه بيمسح شغله بدل ما يحجب ترجمة. الحجب مكانه القراءة، والرحلة
+        ذهاب وعودة بتحفظ النص وحالته مع بعض. الاختبار ده مش دعوة للموافقة على
+        الصف تلقائيًا - لو اتغيّر عشان "يبقى صح" يبقى ده العيب اللي كان هنا.
+        """
+        pending = tm.import_engine("pending", "en", "ar")
+        self.memory.put("Total", "pending text", pending)
         target = os.path.join(self.folder, "pending.tmx")
+        self.assertEqual(engine.export_tm(target, "en", "ar"), 1)
+        self.assertEqual(memory_io.read_tm(target), [("Total", "pending text")])
+
+        # القراءة لسه ما بتخدمش الصف ده: الترجمة بتقرا imp:ok بس
+        self.assertIsNone(engine.memory_lookup(self.memory, "Total", "hy-mt3", "en", "ar"))
+
+        # والرحلة ذهاب وعودة بترجّعه مستني مراجعة، مش موافق عليه
+        engine.import_tm(target)
+        engines = [row[0] for row in self.memory.conn.execute(
+            "SELECT engine FROM tm WHERE source = ?", ("Total",)).fetchall()]
+        self.assertTrue(any(str(name).startswith(tm.IMPORT_PENDING) for name in engines),
+                        engines)
+        self.assertFalse(any(str(name).startswith(tm.IMPORT_OK) for name in engines),
+                         engines)
+
+    def test_a_pending_row_of_another_pair_is_not_exported(self):
+        self.memory.put("Total", "gesamt", tm.import_engine("pending", "fr", "de"))
+        target = os.path.join(self.folder, "otherpair.tmx")
         self.assertEqual(engine.export_tm(target, "en", "ar"), 0)
         self.assertEqual(memory_io.read_tm(target), [])
+
+    def test_an_approved_row_beats_a_pending_one_for_the_same_source(self):
+        """صف واحد لكل أصل: الموافق عليه هو اللي بيتكتب، مش المستني مراجعة."""
+        for pending_first in (True, False):
+            with self.subTest(pending_first=pending_first):
+                engine._TM_HANDLE.clear()
+                engine.memory_path = lambda: os.path.join(
+                    tempfile.mkdtemp(), "tm.sqlite")
+                memory = engine.tm_memory()
+                pending = ("Total", "imported", tm.import_engine("pending", "en", "ar"))
+                approved = ("Total", "reviewed", tm.import_engine("ok", "en", "ar"))
+                for row in ((pending, approved) if pending_first else (approved, pending)):
+                    memory.put(*row)
+                target = os.path.join(self.folder, "both-%s.tmx" % pending_first)
+                engine.export_tm(target, "en", "ar")
+                self.assertEqual(dict(memory_io.read_tm(target)).get("Total"), "reviewed")
 
     def test_the_export_never_writes_another_pairs_row(self):
         self.approved("Total", "gesamt", "fr", "de")
