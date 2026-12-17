@@ -253,6 +253,28 @@ class EngineMemoryTests(unittest.TestCase):
             engine.import_tm(source, "ar", "ar")
         self.assertEqual(engine.tm_pending_count(), 0)
 
+    def test_a_first_run_with_no_settings_file_still_migrates(self):
+        # أول تشغيل: مفيش ملف إعدادات خالص، فمفيش حاجة تتكتب فوقها. الهجرة
+        # لازم تشتغل زي ما كانت، وإلا الصفوف القديمة ما تتراجعش أبدًا.
+        settings_path = os.path.join(self.folder, "absent.json")
+        memory = engine.tm_memory()
+        memory.put_many([("Total", "Gesamt")], "")
+        saved = (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+                 engine._vc._LAST_LOAD[0], engine._IMPORTS_TAGGED[0])
+        engine._vc.SETTINGS_PATH = settings_path
+        engine._vc._OWNS_SETTINGS[0] = False
+        engine._vc._LAST_LOAD[0] = ""
+        engine._IMPORTS_TAGGED[0] = False
+        engine._TM_HANDLE.clear()
+        try:
+            engine.tm_memory()
+            tagged = engine.imports_tagged()
+        finally:
+            (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+             engine._vc._LAST_LOAD[0], engine._IMPORTS_TAGGED[0]) = saved
+        self.assertTrue(tagged)
+        self.assertEqual(engine.tm_pending_count(), 1)
+
     def test_a_stale_empty_engine_row_is_never_served_after_the_retag(self):
         # العيب اللي Muse لقيته: الهجرة كانت مربوطة بصفحة الإعدادات، فاللي
         # بيترجم على طول كان ممكن يقابل الصف القديم ويتخدم.

@@ -146,7 +146,11 @@ def settings_read_ok():
     المستخدم - وده كان بيضيّع الإعدادات كلها.
     """
     try:
-        return str(_vc._LAST_LOAD[0] or "") == str(_vc.SETTINGS_PATH)
+        if str(_vc._LAST_LOAD[0] or "") == str(_vc.SETTINGS_PATH):
+            return True
+        # ملف مش موجود خالص حاجة تانية: أول تشغيل مفيش إعدادات تتكتب فوقها،
+        # فالحفظ بيعمل الملف - والهجرة لازم تشتغل عشان الصفوف القديمة تتراجع.
+        return not os.path.exists(_vc.SETTINGS_PATH)
     except Exception:
         return False
 
