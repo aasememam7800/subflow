@@ -115,8 +115,12 @@
   "methods": 6,
   "plain": 0
  },
+ "tests/test_qt_cue_preview.py": {
+  "methods": 27,
+  "plain": 0
+ },
  "tests/test_qt_editor.py": {
-  "methods": 26,
+  "methods": 31,
   "plain": 0
  },
  "tests/test_qt_export.py": {

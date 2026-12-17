@@ -66,6 +66,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.burn = BurnPage(engine, settings)
         self.export_page = ExportPage(engine, settings)
         self.editor = EditorPage(engine, settings)
+        # معاينة الكادر في المحرر بتاخد الستايل من صفحة الحرق نفسها، فاللي
+        # بيتشاف هو اللي هيتحرق لما المستخدم يضغط «ابدأ الحرق» بعد كده.
+        self.editor.burn_style_provider = self.burn.current_burn
         self.music = MusicPage(engine, settings)
         self.check_page = CheckPage(engine, settings)
         self.logs = LogPage(engine)

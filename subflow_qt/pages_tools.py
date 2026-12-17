@@ -663,6 +663,18 @@ class BurnPage(_ToolPage):
             self._fill_presets("")
             self.status.setText(tr("preset_deleted"))
 
+    def current_burn(self):
+        """الستايل والمكان اللي «ابدأ الحرق» بيستخدمهم دلوقتي.
+
+        المحرر بيسأل الدالة دي عشان معاينة الكادر تبقى بنفس الستايل اللي
+        هيتحرق فعلًا، مش ستايل محفوظ من مرة قديمة في الإعدادات.
+        """
+        style = self.engine.burn_style(self.size_box.value(), self.color_box.currentData(),
+                                       self.pos_box.currentData() or "Bottom",
+                                       self.outline_box.value(), self._family())
+        return {"style": style,
+                "top": str(self.pos_box.currentData() or "Bottom").lower() == "top"}
+
     def start(self):
         if self.busy or self.locked:
             return
@@ -673,13 +685,10 @@ class BurnPage(_ToolPage):
         if not srt or not os.path.isfile(srt):
             self.status.setText(tr("pick_srt"))
             return
-        family = self._family()
-        style = self.engine.burn_style(self.size_box.value(), self.color_box.currentData(),
-                                       self.pos_box.currentData() or "Bottom", self.outline_box.value(), family)
+        burn = self.current_burn()
+        style, top = burn["style"], burn["top"]
         self._save_style()
         self._begin("burn", tr("burn_running"), busy_bar=True)
-
-        top = str(self.pos_box.currentData() or "Bottom").lower() == "top"
 
         def work(ctx):
             job = self.engine.new_job()
