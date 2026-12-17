@@ -383,6 +383,25 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
         self.assertIn("no operable controls", out.stderr)
 
+    # ---- two commits, same inputs: nothing to compare, not a pass
+    def test_two_commits_with_identical_inputs_are_nothing_to_compare(self):
+        # a second branch off main that changes only a file the gate never reads
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "checkout", "-q", "-b", "notes")
+        with open(os.path.join(self.repo, "NOTES.md"), "w", encoding="utf-8") as handle:
+            handle.write("a commit that changes nothing the gate reads\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "notes only")
+        out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
+                       "--allowlist", self.allowlist, "--json")
+        report = json.loads(out.stdout) if out.stdout.strip() else None
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertEqual(report["outcome"], "nothing-to-compare")
+        self.assertTrue(report["inputs"]["identical"])
+        text = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
+                        "--allowlist", self.allowlist)
+        self.assertIn("NOTHING TO COMPARE", text.stdout)
+
     # ---- a check that cannot compare says so instead of passing
     def test_an_unknown_ref_is_an_error_not_a_pass(self):
         out = run_tool(self.repo, "--main-ref", "no-such-branch", "--target-ref", "feature")
