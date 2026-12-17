@@ -947,6 +947,14 @@ class ImportReviewDialog(QtWidgets.QDialog):
         index = self.target_box.findData(str(target_lang or ""))
         if index >= 0:
             self.target_box.setCurrentIndex(index)
+        # الصندوقين ما يبدأوش على نفس اللغة: الموافقة بكده بتكتب زوج بلغة
+        # واحدة، وده صف ما بيتخدمش في أي ترجمة.
+        if (self.source_box.currentData() == self.target_box.currentData()
+                and self.target_box.count() > 1):
+            for index in range(self.target_box.count()):
+                if self.target_box.itemData(index) != self.source_box.currentData():
+                    self.target_box.setCurrentIndex(index)
+                    break
         pair_row.addWidget(self.source_box)
         pair_row.addWidget(self.target_box)
         pair_row.addStretch(1)
@@ -1017,10 +1025,15 @@ class ImportReviewDialog(QtWidgets.QDialog):
         if without:
             moved += int(self.engine.tm_approve_imports(without) or 0)
         if with_pair:
-            moved += int(self.engine.tm_approve_imports(
-                with_pair,
-                str(self.source_box.currentData() or ""),
-                str(self.target_box.currentData() or "")) or 0)
+            source = str(self.source_box.currentData() or "")
+            target = str(self.target_box.currentData() or "")
+            if not source or not target or source == target:
+                # بلغة واحدة ما فيهاش ترجمة: بنقولها للمستخدم بدل ما نكتب صف
+                # بيتحول لزوج ما بيتقريش أبدًا.
+                QtWidgets.QMessageBox.warning(self, tr("review_title"),
+                                              tr("review_same_pair"))
+                return moved
+            moved += int(self.engine.tm_approve_imports(with_pair, source, target) or 0)
         self.reload()
         return moved
 
@@ -1399,7 +1412,14 @@ class SettingsPage(QtWidgets.QWidget):
         self._refresh_review_banner()
 
     def _review_imports(self):
-        dialog = ImportReviewDialog(self.engine, self._memory_languages(), parent=self)
+        # الزوج الافتراضي من إعدادات المشروع، عشان الصندوقين ما يبدأوش على نفس
+        # اللغة والموافقة تكتب زوج بلغة واحدة ما بتقريشه أي ترجمة.
+        source_lang = str(self.settings.get("language") or "")
+        target_lang = str(self.settings.get("auto_translate_to") or "")
+        if target_lang in ("off", "auto"):
+            target_lang = ""
+        dialog = ImportReviewDialog(self.engine, self._memory_languages(),
+                                    source_lang, target_lang, parent=self)
         dialog.exec()
         self._refresh_memory_label()
 

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """المحرك: تصدير القاموس والذاكرة واستيرادهم، والسطر المستورد بيتستخدم فعلًا."""
+import json
 import os
 import sqlite3
 import sys
@@ -185,6 +186,41 @@ class EngineMemoryTests(unittest.TestCase):
         # النداء التاني بيكلّف استعلام واحد وبيرجّع صفر
         self.assertEqual(engine.tag_old_imports({}), 0)
         self.assertEqual(engine.tm_pending_count(), 2)
+
+    def test_opening_the_memory_keeps_the_users_settings(self):
+        # أول فتح للذاكرة بيهاجر الصفوف القديمة، وكان بيحفظ علامة الهجرة على
+        # قاموس فاضي - فالملف كان بيتكتب من جديد ومفاتيح المستخدم كلها بتضيع.
+        settings_path = os.path.join(self.folder, "settings.json")
+        real = {"language": "ar", "denoise": True, "whisper_model": "medium",
+                "output_dir": "/home/u/out", "glossary_text": "أ=1", "font_scale": 120}
+        with open(settings_path, "w", encoding="utf-8") as handle:
+            json.dump(real, handle, ensure_ascii=False)
+        saved = (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+                 engine._IMPORTS_TAGGED[0])
+        engine._vc.SETTINGS_PATH = settings_path
+        engine._vc._OWNS_SETTINGS[0] = True
+        engine._IMPORTS_TAGGED[0] = False
+        try:
+            engine.tm_memory()          # أول ترجمة بعد التحديث، من غير ما حد يفتح الإعدادات
+        finally:
+            (engine._vc.SETTINGS_PATH, engine._vc._OWNS_SETTINGS[0],
+             engine._IMPORTS_TAGGED[0]) = saved
+        with open(settings_path, encoding="utf-8") as handle:
+            after = json.load(handle)
+        for key, value in real.items():
+            self.assertEqual(after.get(key), value, "settings key %r was lost" % key)
+        self.assertTrue(after.get("imports_tagged_v1"))
+
+    def test_approving_with_the_same_language_twice_writes_nothing(self):
+        # زوج ar-ar بيتبني لما المستخدم يوافق والصندوقين على نفس اللغة،
+        # والصف ده ما بيتقريش في أي ترجمة - يعني الموافقة بتضيّعه في صمت.
+        source = os.path.join(self.folder, "tm.csv")
+        memory_io.write_tm(source, [("a", "١")])
+        engine.import_tm(source)
+        self.assertEqual(engine.tm_pending_count(), 1)
+        self.assertEqual(engine.tm_approve_imports(None, "ar", "ar"), 0)
+        self.assertEqual(engine.tm_pending_count(), 1)
+        self.assertEqual(engine.tm_approve_imports(None, "ar", "en"), 1)
 
     def test_a_stale_empty_engine_row_is_never_served_after_the_retag(self):
         # العيب اللي Muse لقيته: الهجرة كانت مربوطة بصفحة الإعدادات، فاللي

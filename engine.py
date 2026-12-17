@@ -7,7 +7,6 @@
 """
 import json
 import os
-import threading
 import traceback
 
 import sys as _sys
@@ -355,7 +354,7 @@ def tm_memory():
         else:
             # أول لحظة ممكنة قبل أي قراءة: الهجرة بتتنفّذ هنا، مش في الإعدادات
             try:
-                tag_old_imports({})
+                tag_old_imports()
             except Exception:
                 log_exception("tagging old imports at open failed")
     return _TM_HANDLE[0]
@@ -459,6 +458,12 @@ def tm_approve_imports(keys=None, source_lang="", target_lang=""):
     memory = tm_memory()
     if memory is None:
         return 0
+    if source_lang and target_lang:
+        pair = _tm.lang_pair(source_lang, target_lang)
+        if pair.split("-")[0] == pair.split("-")[1]:
+            # نفس اللغة مرتين (ar-ar): الصف بيتحول لزوج الترجمة ما بتقريش
+            # أبدًا، فالموافقة بتبقى إهدار صامت. بنرفض ونسيبه مستني.
+            return 0
     return memory.approve_imports(keys, source_lang or None, target_lang or None)
 
 
@@ -484,7 +489,10 @@ def tag_old_imports(settings=None):
     العيب اللي بنصلحه. دلوقتي بتتنفّذ أول ما الذاكرة تتفتح، وأي نداء تاني
     بيكلّف استعلام واحد بيرجع صفر صفوف.
     """
-    settings = settings if settings is not None else {}
+    if settings is None:
+        # النداء جاي من فتح الذاكرة: بنقرا الإعدادات من الملف، لأن اللي
+        # بيتحفظ لازم يكون ملف المستخدم كامل - مش قاموس فاضي فيه العلامة بس.
+        settings = load_settings()
     if _IMPORTS_TAGGED[0]:
         return 0
     memory = tm_memory()
@@ -517,106 +525,6 @@ def memory_lookup(memory, text, engine, src, dst):
         known = memory.get(text, "")
     return known
 
-
-def tm_pending_imports():
-    """الصفوف المستوردة المستنية مراجعة، ومعاها الزوج اللي الملف قاله."""
-    memory = tm_memory()
-    return memory.imported() if memory is not None else []
-
-
-def tm_pending_count():
-    memory = tm_memory()
-    return memory.imported_count() if memory is not None else 0
-
-
-def tm_approve_imports(keys=None, source_lang="", target_lang=""):
-    """موافقة على مستورد (كله أو المختار)، وزوج لغته لو المستخدم حدده."""
-    memory = tm_memory()
-    if memory is None:
-        return 0
-    return memory.approve_imports(keys, source_lang or None, target_lang or None)
-
-
-def tm_discard_imports(keys=None):
-    memory = tm_memory()
-    return memory.discard_imports(keys) if memory is not None else 0
-
-
-# الهجرة اشتغلت في العملية دي؟ القراءة بترجع للصفوف اللي محركها فاضي بس لو
-# لأ، عشان صف قديم ما يتخدمش أبدًا بعد ما الهجرة تنجح.
-_IMPORTS_TAGGED = [False]
-
-
-def imports_tagged():
-    return bool(_IMPORTS_TAGGED[0])
-
-
-def tag_old_imports(settings=None):
-    """هجرة الصفوف القديمة، مرة واحدة في كل عملية، قبل أي قراءة من الذاكرة.
-
-    كانت مربوطة بتحديث صفحة الإعدادات، فاللي بيبدأ ترجمة من غير ما يفتح
-    الإعدادات كان ممكن يقابل الصفوف القديمة اللي محركها فاضي - وده بالظبط
-    العيب اللي بنصلحه. دلوقتي بتتنفّذ أول ما الذاكرة تتفتح، وأي نداء تاني
-    بيكلّف استعلام واحد بيرجع صفر صفوف.
-    """
-    settings = settings if settings is not None else {}
-    if _IMPORTS_TAGGED[0]:
-        return 0
-    memory = tm_memory()
-    moved = 0
-    if memory is not None:
-        try:
-            moved = memory.retag("", _tm.import_engine("pending", "", ""))
-        except Exception:
-            log_exception("tagging old imported rows failed")
-            return 0
-    _IMPORTS_TAGGED[0] = True
-    if settings.get("imports_tagged_v1") is None:
-        settings["imports_tagged_v1"] = True
-        try:
-            save_settings(settings)
-        except Exception:
-            log_exception("saving settings after tagging failed")
-    return moved
-
-
-def memory_lookup(memory, text, engine, src, dst):
-    """قراءة سطر من الذاكرة: المحرك، المستورد الموافق عليه لنفس الزوج، وبعدين
-    الصفوف اللي محركها فاضي - ودي بس لو الهجرة ما اشتغلتش في العملية دي."""
-    if memory is None:
-        return None
-    known = memory.get(text, engine)
-    if not known:
-        known = memory.get(text, _tm.import_engine("ok", src, dst))
-    if not known and not imports_tagged():
-        known = memory.get(text, "")
-    return known
-
-
-def _retired_tag_old_imports(settings):
-    """الصفوف اللي اتستوردت قبل التحديث ده (محركها فاضي) بتتحوّل لمستنية مراجعة.
-
-    بتتنفّذ مرة واحدة، وعلامتها في الإعدادات. البديل كان إنها تفضل بتتخدم زي
-    ما هي، وده يعني إن الذاكرة تفضل تجاوب بلغة غلط من غير علامة - وده بالظبط
-    اللي بنصلحه.
-    """
-    settings = settings if settings is not None else {}
-    if settings.get("imports_tagged_v1"):
-        return 0
-    memory = tm_memory()
-    moved = 0
-    if memory is not None:
-        try:
-            moved = memory.retag("", _tm.import_engine("pending", "", ""))
-        except Exception:
-            log_exception("tagging old imported rows failed")
-            return 0
-    settings["imports_tagged_v1"] = True
-    try:
-        save_settings(settings)
-    except Exception:
-        log_exception("saving settings after tagging failed")
-    return moved
 
 
 def quality_pass(rows, family, settings=None, target=""):

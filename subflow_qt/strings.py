@@ -291,6 +291,8 @@ _TABLE = {
     "review_approve_all": ("موافقة على الكل", "Approve all"),
     "review_discard": ("حذف المختار", "Discard selected"),
     "review_close": ("قفل", "Close"),
+    "review_same_pair": ("اختار لغتين مختلفين قبل الموافقة: الصف اللي بلغة واحدة ما بيستخدمش في أي ترجمة.",
+                         "Pick two different languages before approving: a row stored as one language is never used by any translation."),
     "review_unknown_pair": ("الملف ما قالش لغته:",
                             "The file did not say its language:"),
     "import_pair_title": ("الملف ده من أنهي لغة لأنهي لغة؟",
