@@ -9,13 +9,14 @@ import os
 
 from PySide6 import QtCore, QtGui, QtGui as _QtGui, QtWidgets
 
+import editor_document
 from .pages import _scroll
 from .pages_export import KINDS
 from .strings import tr
 from .widgets import PathPicker, StylePreview, button, card, label
 from .worker import TaskRunner
 
-COLUMNS = ("#", "start", "end", "text")
+COLUMNS = ("#", "start", "end", "text", "state")
 
 
 def _time_text(seconds):
@@ -61,6 +62,9 @@ class EditorPage(QtWidgets.QWidget):
         self.settings = settings
         self.path = ""
         self.rows = []
+        # مين كتب كل سطر: المحرك ولا المستخدم بإيده (editor_document).
+        # ده اللي بيحمي التعديل اليدوي لما الترجمة تتشغّل تاني.
+        self.document = editor_document.Document()
         self.dirty = False
         self._loading = False
         self._undo = []
@@ -123,9 +127,11 @@ class EditorPage(QtWidgets.QWidget):
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.Fixed)
         header.setSectionResizeMode(2, QtWidgets.QHeaderView.Fixed)
         header.setSectionResizeMode(3, QtWidgets.QHeaderView.Stretch)
+        header.setSectionResizeMode(4, QtWidgets.QHeaderView.Fixed)
         self.table.setColumnWidth(0, 52)
         self.table.setColumnWidth(1, 110)
         self.table.setColumnWidth(2, 110)
+        self.table.setColumnWidth(4, 110)
         # صفّين: البحث في صف، والاستبدال في صف. صف واحد طويل كان بيخلي أقل عرض
         # للنافذة أوسع من 900، فيطلع سكرول أفقي وزرار «اختار» يخرج بره الشاشة
         find_row = QtWidgets.QHBoxLayout()
@@ -184,10 +190,13 @@ class EditorPage(QtWidgets.QWidget):
         tool_row.addStretch(1)
         self.undo_btn = button("")
         self.redo_btn = button("")
+        self.unprotect_btn = button("")
         self.undo_btn.clicked.connect(self.undo)
         self.redo_btn.clicked.connect(self.redo)
+        self.unprotect_btn.clicked.connect(self.unprotect)
         tool_row.addWidget(self.undo_btn)
         tool_row.addWidget(self.redo_btn)
+        tool_row.addWidget(self.unprotect_btn)
         tl.addLayout(tool_row)
 
         extra = QtWidgets.QHBoxLayout()
@@ -252,7 +261,10 @@ class EditorPage(QtWidgets.QWidget):
         self.open_se_btn.setText(tr("editor_open_se"))
         self.sync_btn.setText(tr("editor_sync"))
         self.table.setHorizontalHeaderLabels([tr("editor_col_index"), tr("editor_col_start"),
-                                              tr("editor_col_end"), tr("editor_col_text")])
+                                              tr("editor_col_end"), tr("editor_col_text"),
+                                              tr("editor_col_state")])
+        self.unprotect_btn.setText(tr("editor_unprotect"))
+        self.unprotect_btn.setToolTip(tr("editor_unprotect_tip"))
         labels = {"add": tr("editor_add"), "delete": tr("editor_delete"), "merge": tr("editor_merge"),
                   "split": tr("editor_split"), "earlier": tr("editor_earlier"),
                   "later": tr("editor_later"), "tidy": tr("editor_tidy"), "check": tr("editor_check")}
@@ -277,6 +289,7 @@ class EditorPage(QtWidgets.QWidget):
         self.path = str(path or "")
         if not self.path or not os.path.isfile(self.path):
             self.rows = []
+            self.document = editor_document.Document()
             self._fill_table()
             self._sync()
             return
@@ -286,10 +299,12 @@ class EditorPage(QtWidgets.QWidget):
             self.status.setText(tr("editor_load_failed") % str(error)[:160])
             return
         self.rows = [[float(row[0]), float(row[1]), str(row[2])] for row in rows]
+        # الأصل بيجي من الملف الجانبي جنب الترجمة (لو موجود)، والنصوص من الملف
+        self.document = editor_document.attach(self.path, self.rows)
         self._undo, self._redo = [], []
         self.dirty = False
         self._fill_table()
-        self.status.setText(tr("editor_loaded") % len(self.rows))
+        self.status.setText((tr("editor_loaded") % len(self.rows)) + self._protection_text())
         self._sync()
 
     def save(self):
@@ -329,6 +344,10 @@ class EditorPage(QtWidgets.QWidget):
             self.status.setText(tr("editor_save_failed") % str(error)[:160])
             return False
         self.dirty = False
+        self.document.target_file = str(target or path)
+        self.document.sync(self.rows)
+        # الأصل لازم يتسجّل مع الملف، وإلا إعادة الترجمة مش هتعرف مين عدّل إيه
+        editor_document.save_sidecar(self.document, self.document.target_file)
         if target and target != path:
             # ملف ass: اتحفظ SRT جانبه، والأصلي زي ما هو
             self.path = target
@@ -348,7 +367,49 @@ class EditorPage(QtWidgets.QWidget):
             self.status.setText(str(problem))
 
     # ---------- الجدول ----------
+    def _protection_text(self):
+        """جملة قصيرة للمستخدم: كام سطر محمي، وكام واحد أصله اتغيّر."""
+        protected = len(self.document.protected())
+        stale = len(self.document.stale_cues())
+        parts = []
+        if protected:
+            parts.append(tr("editor_protected_count") % protected)
+        if stale:
+            parts.append(tr("editor_stale_count") % stale)
+        return (" · " + " · ".join(parts)) if parts else ""
+
+    @staticmethod
+    def _state_text(state):
+        if state == editor_document.STALE:
+            return tr("editor_state_stale")
+        if state == editor_document.EDITED:
+            return tr("editor_state_edited")
+        return ""
+
+    def _state_tip(self, state):
+        if state == editor_document.STALE:
+            return tr("editor_state_stale_tip")
+        if state == editor_document.EDITED:
+            return tr("editor_state_edited_tip")
+        return ""
+
+    def _set_state_cell(self, row):
+        """تحديث عمود الحماية لسطر واحد من غير ما نعيد رسم الجدول كله."""
+        item = self.table.item(row, 4)
+        if item is None or not 0 <= row < len(self.rows):
+            return
+        state = self.document.state_of(row)
+        was = self._loading
+        self._loading = True
+        try:
+            item.setText(self._state_text(state))
+            item.setToolTip(self._state_tip(state))
+        finally:
+            self._loading = was
+
     def _fill_table(self):
+        # المستند بيمشي مع السطور دايماً: أي تعديل يدوي بقى معروف باسم صاحبه
+        self.document.sync(self.rows)
         self._loading = True
         try:
             self.table.setRowCount(len(self.rows))
@@ -359,6 +420,10 @@ class EditorPage(QtWidgets.QWidget):
                 text = self._cell(str(row[2]))
                 text.setTextAlignment(self._alignment(str(row[2])))
                 self.table.setItem(index, 3, text)
+                state = self.document.state_of(index)
+                mark = self._cell(self._state_text(state), editable=False)
+                mark.setToolTip(self._state_tip(state))
+                self.table.setItem(index, 4, mark)
         finally:
             self._loading = False
         self._update_preview()
@@ -415,6 +480,8 @@ class EditorPage(QtWidgets.QWidget):
         else:
             self._push_undo()
             self.rows[row][2] = value
+            self.document.sync(self.rows)
+            self._set_state_cell(row)
         self.dirty = True
         self._update_preview()
         self._sync()
@@ -451,7 +518,8 @@ class EditorPage(QtWidgets.QWidget):
 
     # ---------- تعديل ----------
     def _push_undo(self):
-        self._undo.append([list(row) for row in self.rows])
+        # الحماية بتترجع مع التراجع: سطر كان محمي قبل التعديل يرجع محمي
+        self._undo.append(([list(row) for row in self.rows], self.document.snapshot()))
         if len(self._undo) > 50:
             self._undo.pop(0)
         self._redo = []
@@ -459,8 +527,9 @@ class EditorPage(QtWidgets.QWidget):
     def undo(self):
         if not self._undo:
             return
-        self._redo.append([list(row) for row in self.rows])
-        self.rows = self._undo.pop()
+        self._redo.append(([list(row) for row in self.rows], self.document.snapshot()))
+        self.rows, snapshot = self._undo.pop()
+        self.document.restore(snapshot)
         self._fill_table()
         self.dirty = True
         self.status.setText(tr("editor_undone"))
@@ -469,8 +538,9 @@ class EditorPage(QtWidgets.QWidget):
     def redo(self):
         if not self._redo:
             return
-        self._undo.append([list(row) for row in self.rows])
-        self.rows = self._redo.pop()
+        self._undo.append(([list(row) for row in self.rows], self.document.snapshot()))
+        self.rows, snapshot = self._redo.pop()
+        self.document.restore(snapshot)
         self._fill_table()
         self.dirty = True
         self._sync()
@@ -485,6 +555,26 @@ class EditorPage(QtWidgets.QWidget):
         self.rows.insert(max(0, row) + 1 if self.rows else 0, [round(start, 3), round(start + 1.0, 3), ""])
         self._fill_table()
         self.dirty = True
+        self._sync()
+
+    def unprotect(self):
+        """«اترجم السطور دي بالرغم من التعديل»: بتفك الحماية عن السطور المختارة.
+
+        ده الطريق الصريح الوحيد لإعادة ترجمة سطر المستخدم عدّله: مفيش حاجة
+        تمسح تعديله من غير ما يطلب هو.
+        """
+        rows = self._selected_rows()
+        if not rows:
+            self.status.setText(tr("editor_select_first"))
+            return
+        freed = self.document.release(rows)
+        if not freed:
+            return
+        for row in freed:
+            self._set_state_cell(row)
+        if self.path:
+            editor_document.save_sidecar(self.document, self.path)
+        self.status.setText(tr("editor_unprotected") % len(freed))
         self._sync()
 
     def delete_rows(self):
@@ -789,6 +879,7 @@ class EditorPage(QtWidgets.QWidget):
         self.sync_btn.setToolTip(reason or tr("editor_sync"))
         self.undo_btn.setEnabled(bool(self._undo))
         self.redo_btn.setEnabled(bool(self._redo))
+        self.unprotect_btn.setEnabled(bool(has_rows) and bool(self.document.protected()))
         self.shift_btn.setEnabled(has_rows)
         self.find_btn.setEnabled(has_rows)
         self.replace_btn.setEnabled(has_rows)

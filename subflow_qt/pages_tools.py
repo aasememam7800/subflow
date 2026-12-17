@@ -5,6 +5,7 @@ import os
 from PySide6 import QtCore, QtWidgets
 
 import i18n
+import editor_document
 from .icons import icon
 from .pages import _scroll
 from .strings import tr
@@ -227,6 +228,15 @@ class TranslatePage(_ToolPage):
         self.download_btn.clicked.connect(self.download_model)
         ol.addWidget(self.note)
         ol.addWidget(self.download_btn, 0, QtCore.Qt.AlignLeading)
+        # إعادة الترجمة بتحمي اللي المستخدم عدّله. الخيار ده هو الطريق الصريح
+        # الوحيد لتجاهل الحماية، وما بيفضلش متعّلّم بعد التشغيل (مش إعداد
+        # ثابت) عشان ما يبقاش قرار قديم بيمسح شغل جديد من غير ما حد ياخد باله.
+        self.keep_edited_box = QtWidgets.QCheckBox()
+        ol.addWidget(self.keep_edited_box, 0, QtCore.Qt.AlignLeading)
+        self.edit_note = label("", "Muted", wrap=True)
+        ol.addWidget(self.edit_note)
+        self._merge_document = None
+        self._translate_edited = False
         self.root.addWidget(self.opt_card)
 
         self.go_burn_btn = button("", "Primary")
@@ -277,6 +287,8 @@ class TranslatePage(_ToolPage):
         self.engine_label.setText(tr("engine"))
         self.download_btn.setText(tr("download_model"))
         self.start_btn.setText(tr("translate_start"))
+        self.keep_edited_box.setText(tr("translate_edited_too"))
+        self.keep_edited_box.setToolTip(tr("translate_edited_too_tip"))
         self.cancel_btn.setText(tr("cancel"))
         self.go_burn_btn.setText(tr("go_burn"))
         self.open_btn.setText(tr("open_file"))
@@ -306,7 +318,7 @@ class TranslatePage(_ToolPage):
 
     def _controls(self):
         return [self.picker, self.from_box, self.to_box, self.engine_box, self.swap_btn,
-                self.download_btn, self.use_last_btn]
+                self.download_btn, self.use_last_btn, self.keep_edited_box]
 
     def can_start(self):
         return bool(self.picker.path())
@@ -340,8 +352,49 @@ class TranslatePage(_ToolPage):
                               else tr("online_engine_off"))
         else:
             self.note.setText("")
+        self._show_edits()
         if not self.busy:
             self._sync()
+
+    def _edited_document(self):
+        """الترجمة القديمة المعدّلة لنفس الملف ونفس اللغة الهدف، لو موجودة.
+
+        الملف الجانبي (editor_document) هو اللي بيقول إن الملف ده فيه سطور
+        المستخدم كتبها بإيده، ومين الملف الأصلي اللي اترجمت منه.
+        """
+        path = self.picker.path()
+        dst = self.to_box.currentData()
+        if not path or not dst:
+            return "", None
+        try:
+            folder = self.engine.output_dir()
+        except Exception:
+            return "", None
+        try:
+            found = editor_document.find_document(folder, path, dst)
+        except Exception:
+            self.engine.log_exception("could not look for an edited translation")
+            return "", None
+        if not found:
+            return "", None
+        try:
+            document = editor_document.attach(found, self.engine.read_subs(found))
+        except Exception:
+            self.engine.log_exception("could not read the edited translation")
+            return "", None
+        if not document.protected():
+            return "", None
+        return found, document
+
+    def _show_edits(self):
+        """قبل التشغيل: المستخدم يعرف إن فيه ملف معدّل هيتحمى."""
+        found, document = self._edited_document()
+        self.keep_edited_box.setVisible(bool(found))
+        if found:
+            self.edit_note.setText(tr("translate_keep_edits") % (os.path.basename(found),
+                                                                len(document.protected())))
+        else:
+            self.edit_note.setText("")
 
     def _remember(self):
         self.settings["translate_from"] = self.from_box.currentData()
@@ -365,16 +418,24 @@ class TranslatePage(_ToolPage):
         self._remember()
         self.engine.configure_keys(self.settings)
         self.engine.save_settings(self.settings)
+        # القرار بيتقرا هنا (خيط الواجهة) قبل ما الشغل يبدأ في خيط تاني
+        found, document = self._edited_document()
+        self._merge_document = document
+        self._translate_edited = bool(self.keep_edited_box.isChecked())
         self._begin("translate", tr("translating"))
+        if document is not None:
+            self.status.setText(tr("translate_keep_edits") % (os.path.basename(found),
+                                                             len(document.protected())))
 
         def work(ctx):
             def progress(step, steps, done, total):
                 ctx.progress(int(100 * (step + done / float(max(1, total))) / max(1, steps)))
             glossary = self.engine.parse_glossary(self.settings.get("glossary_text"))
             corrections = self.engine.parse_corrections(self.settings.get("corrections_text"))
-            return self.engine.translate_file(path, src, dst, name, progress, ctx.cancel,
-                                              glossary=glossary, corrections=corrections,
-                                              quality=bool(self.settings.get("reading_pass")))
+            target, count = self.engine.translate_file(path, src, dst, name, progress, ctx.cancel,
+                                                       glossary=glossary, corrections=corrections,
+                                                       quality=bool(self.settings.get("reading_pass")))
+            return self._merge_edits(target, count, path, dst)
 
         self.runner.start(work, on_error=lambda error: self.engine.friendly_engine_error(name, error))
 
@@ -412,12 +473,77 @@ class TranslatePage(_ToolPage):
             self.go_burn_btn.hide()
             self.open_btn.hide()
             return
-        target, count = value
+        target, count, merged, report = value
         self.last_output = target
-        self._show_result(tr("translate_done") % count + "\n" + os.path.basename(target), ok=True)
+        lines = [tr("translate_done") % count + "\n" + os.path.basename(target)]
+        lines.extend(self._merge_lines(report))
+        self._show_result("\n".join(lines), ok=True)
         self.go_burn_btn.show()
         self.open_btn.show()
         self.translated.emit(target)
+
+    def _merge_lines(self, report):
+        """جملة صريحة عن اللي حصل لتعديلات المستخدم: محفوظة، قديمة، أو مش قادرين نطابق."""
+        if report is None:
+            return []
+        if not report.aligned:
+            return [tr("translate_merge_unaligned")]
+        lines = []
+        if report.kept or report.refreshed or report.stale:
+            lines.append(tr("translate_merge_report") % (report.kept, report.refreshed, report.stale))
+        if report.translated:
+            lines.append(tr("translate_merge_translated") % report.translated)
+        if report.stale:
+            lines.append(tr("translate_merge_stale"))
+        if report.unverified:
+            lines.append(tr("translate_merge_unverified") % report.unverified)
+        return lines
+
+    def _merge_edits(self, machine, count, source, dst):
+        """بيدمج ترجمة المحرك الجديدة مع تعديلات المستخدم في نفس الملف.
+
+        بيشتغل في خيط الشغل (ملفات، مش واجهة). بيرجّع (المسار، عدد السطور،
+        الملف المدموج أو ""، تقرير الدمج أو None).
+        """
+        document = self._merge_document
+        if document is None:
+            # أول ترجمة للملف ده: بنسجّل الأصل والمصدر، عشان التشغيل الجاي يعرف
+            # إيه اللي من حق المحرك يحدّثه وإيه اللي المستخدم عدّله.
+            self._record_provenance(machine, source, dst)
+            return machine, count, "", None
+        try:
+            machine_rows = self.engine.read_subs(machine)
+            source_rows = self.engine.read_subs(source)
+        except Exception:
+            self.engine.log_exception("could not read the translation before merging")
+            return machine, count, "", None
+        report = editor_document.merge_translation(
+            document, machine_rows, source_rows,
+            write=lambda rows: self.engine.save_subs(document.target_file, rows),
+            translate_edited=self._translate_edited,
+            source_file=source, target_lang=dst)
+        if not report.aligned:
+            # مش بنخمّن مين يقابل مين: ملف المستخدم زي ما هو، والترجمة الجديدة
+            # بتفضل في ملف لوحدها، والمستخدم بيتقال له كده.
+            return machine, count, "", report
+        merged = document.target_file
+        if os.path.abspath(str(merged)) != os.path.abspath(str(machine)):
+            try:
+                os.remove(machine)      # نسخة المحرك الخام اتدمجت، مالهاش لازمة
+            except OSError:
+                pass
+        return merged, len(document), merged, report
+
+    def _record_provenance(self, target, source, dst):
+        """بيسجّل مين كتب كل سطر في ترجمة جديدة (كلها محرك لحد دلوقتي)."""
+        try:
+            rows = self.engine.read_subs(target)
+            source_rows = self.engine.read_subs(source)
+        except Exception:
+            return
+        document = editor_document.record_translation(
+            rows, source_rows, source_file=source, target_lang=dst, target_file=target)
+        editor_document.save_sidecar(document, target)
 
     def _on_failed(self, message):
         key = "download_failed" if self._mode == "download" else "translate_failed"
@@ -432,6 +558,9 @@ class TranslatePage(_ToolPage):
 
     def _on_finished(self):
         super()._on_finished()
+        # الخيار مش إعداد ثابت: كل تشغيل بيبدأ من «التعديلات محمية»
+        self.keep_edited_box.setChecked(False)
+        self._merge_document = None
         self._after_change()
 
 

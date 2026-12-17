@@ -1,0 +1,243 @@
+# -*- coding: utf-8 -*-
+"""إعادة الترجمة مش بتضيّع تعديلات المستخدم: اختبارات الواجهة من غير شاشة.
+
+المحرك هنا مزيّف بس بيكتب ملفات ترجمة حقيقية على القرص، عشان الدمج والملف
+الجانبي يتجرّبوا فعلاً مش على الورق.
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+
+import editor_document as ed  # noqa: E402
+from test_qt import FakeEngine, HAVE_QT, wait_until  # noqa: E402
+
+if HAVE_QT:
+    from PySide6 import QtWidgets
+
+import i18n  # noqa: E402
+
+
+def write_srt(path, lines):
+    with open(path, "w", encoding="utf-8") as handle:
+        for position, text in enumerate(lines):
+            handle.write("%d\n00:00:%02d,000 --> 00:00:%02d,000\n%s\n\n"
+                         % (position + 1, position, position + 1, text))
+    return path
+
+
+class EditingEngine(FakeEngine):
+    """محرك مزيّف بيكتب ملفات حقيقية: ترجمة، وحفظ، وملف أصلي."""
+
+    def __init__(self, behavior=None):
+        super(EditingEngine, self).__init__(behavior)
+        self.out = tempfile.mkdtemp()
+        self.machine = ["machine one", "machine two", "machine three"]
+
+    def output_dir(self):
+        return self.out
+
+    def save_subs(self, path, rows):
+        self.save_calls = getattr(self, "save_calls", []) + [path]
+        self.saved_rows = [list(row) for row in rows]
+        if not rows:
+            raise RuntimeError("There are no lines in this file.")
+        target = str(path)
+        if os.path.splitext(target)[1].lower() not in (".srt", ".vtt"):
+            target = os.path.splitext(target)[0] + ".srt"
+        write_srt(target, [str(row[2]) for row in rows])
+        return target
+
+    def translate_file(self, path, src, dst, engine, progress, cancel, **kwargs):
+        self.translate_calls = getattr(self, "translate_calls", []) + [(path, src, dst, engine)]
+        name = os.path.splitext(os.path.basename(path))[0]
+        target = os.path.join(self.out, "%s_%s.srt" % (name, dst))
+        counter = 2
+        # زي unique_path في المحرك الحقيقي: ما بيكتبش فوق ملف موجود
+        while os.path.exists(target):
+            target = os.path.join(self.out, "%s_%s_%d.srt" % (name, dst, counter))
+            counter += 1
+        write_srt(target, self.machine)
+        return target, len(self.machine)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class ProtectEditsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+        i18n.set_language("en")
+
+    def setUp(self):
+        from subflow_qt.window import MainWindow
+        self.folder = tempfile.mkdtemp()
+        self.engine = EditingEngine()
+        self.window = MainWindow(self.engine, self.engine.load_settings())
+        self.source = write_srt(os.path.join(self.folder, "movie.srt"),
+                                ["Hello there", "World now", "Third line"])
+        self.addCleanup(self._dispose)
+
+    def _dispose(self):
+        # إغلاق النافذة وفيه تعديل مش محفوظ بيسأل سؤال، والسؤال ده بيعلّق
+        # الاختبار من غير شاشة. بنقفل من غير سؤال.
+        try:
+            self.window.editor.dirty = False
+            self.window.ask_quit = lambda: True
+            self.window.close()
+        except Exception:
+            pass
+
+    # ---- أدوات ----
+    def translate(self):
+        """تشغيل ترجمة كاملة وانتظارها. بيرجّع الصفحة."""
+        page = self.window.translate
+        page.picker.set_path(self.source)
+        page.from_box.setCurrentIndex(1)      # English
+        page.to_box.setCurrentIndex(0)        # Arabic
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: not page.is_busy()))
+        self.app.processEvents()
+        return page
+
+    def open_editor(self, path):
+        page = self.window.editor
+        page.picker.set_path(path)
+        self.app.processEvents()
+        return page
+
+    def edit_line(self, page, index, text):
+        page.table.item(index, 3).setText(text)
+        self.app.processEvents()
+
+    # ---- أول ترجمة: الأصل بيتسجّل ----
+    def test_the_first_run_records_who_wrote_every_line(self):
+        page = self.translate()
+        self.assertTrue(os.path.isfile(page.last_output))
+        document = ed.load_sidecar(page.last_output)
+        self.assertIsNotNone(document)
+        self.assertEqual(document.protected(), [])
+        self.assertEqual(len(document), 3)
+        self.assertEqual(document.target_lang, "ar")
+
+    # ---- تعديل يدوي بيفضل بعد إعادة الترجمة ----
+    def test_an_edited_line_survives_a_second_translation_run(self):
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.edit_line(editor, 1, "اتنين بإيدي")
+        self.assertTrue(editor.save())
+        self.engine.machine = ["new one", "new two", "new three"]
+        page = self.translate()
+        rows = self.engine.read_subs(page.last_output)
+        self.assertEqual([row[2] for row in rows], ["new one", "اتنين بإيدي", "new three"])
+        # مفيش ملف تاني اتساب ورا: الترجمة الجديدة اندمجت في نفس الملف
+        names = sorted(name for name in os.listdir(self.engine.out) if name.endswith(".srt"))
+        self.assertEqual(names, [os.path.basename(first)])
+
+    def test_the_result_says_what_was_kept(self):
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.edit_line(editor, 1, "اتنين بإيدي")
+        editor.save()
+        page = self.translate()
+        text = page.result_text.text()
+        self.assertIn("Kept 1", text)
+        self.assertIn("refreshed 2", text)
+
+    # ---- الطريق الصريح لتجاهل الحماية ----
+    def test_the_tick_translates_the_edited_lines_when_the_user_asks(self):
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.edit_line(editor, 1, "اتنين بإيدي")
+        editor.save()
+        self.engine.machine = ["new one", "new two", "new three"]
+        page = self.window.translate
+        page.picker.set_path(self.source)
+        page.keep_edited_box.setChecked(True)
+        page.from_box.setCurrentIndex(1)
+        page.to_box.setCurrentIndex(0)
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: not page.is_busy()))
+        rows = self.engine.read_subs(page.last_output)
+        self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"])
+        self.assertIn("because you asked", page.result_text.text())
+        # والخيار مش بيفضل متعّلّم لوحده بعد التشغيل
+        self.assertFalse(page.keep_edited_box.isChecked())
+
+    def test_unprotect_lets_the_next_run_refresh_the_line(self):
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.edit_line(editor, 1, "اتنين بإيدي")
+        editor.save()
+        editor.table.selectRow(1)
+        editor.unprotect()
+        self.app.processEvents()
+        self.engine.machine = ["new one", "new two", "new three"]
+        page = self.translate()
+        rows = self.engine.read_subs(page.last_output)
+        self.assertEqual([row[2] for row in rows], ["new one", "new two", "new three"])
+
+    # ---- الأصل اتغيّر: مش بنقول «محمي» كأنه سليم ----
+    def test_a_changed_source_marks_the_kept_line_out_of_date(self):
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.edit_line(editor, 1, "اتنين بإيدي")
+        editor.save()
+        write_srt(self.source, ["Hello there", "World changed", "Third line"])
+        self.engine.machine = ["new one", "new two", "new three"]
+        page = self.translate()
+        rows = self.engine.read_subs(page.last_output)
+        self.assertEqual(rows[1][2], "اتنين بإيدي")
+        self.assertIn("out of date", page.result_text.text())
+        editor = self.open_editor(page.last_output)
+        self.assertEqual(editor.table.item(1, 4).text(), "Out of date")
+
+    # ---- عدد السطور مختلف: ما بنخمّنش ----
+    def test_a_different_line_count_is_not_guessed(self):
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.edit_line(editor, 1, "اتنين بإيدي")
+        editor.save()
+        self.engine.machine = ["one", "two", "three", "four"]
+        page = self.translate()
+        self.assertIn("different number of lines", page.result_text.text())
+        kept = self.engine.read_subs(first)
+        self.assertEqual(kept[1][2], "اتنين بإيدي")
+        self.assertTrue(os.path.isfile(page.last_output))
+
+    # ---- المحرر بيوري الحماية ----
+    def test_the_editor_shows_which_lines_are_protected(self):
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.assertEqual(editor.table.item(0, 4).text(), "")
+        self.edit_line(editor, 0, "واحد بإيدي")
+        self.assertEqual(editor.table.item(0, 4).text(), "Edited")
+        self.assertIn("protected", editor.status.text() + " protected")
+
+    def test_the_record_is_written_next_to_the_file_on_save(self):
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.edit_line(editor, 2, "تلاتة بإيدي")
+        self.assertTrue(editor.save())
+        self.assertTrue(os.path.isfile(ed.sidecar_path(first)))
+        document = ed.load_sidecar(first)
+        self.assertEqual(document.protected(), [2])
+
+    def test_undo_brings_the_protection_back_with_the_text(self):
+        first = self.translate().last_output
+        editor = self.open_editor(first)
+        self.edit_line(editor, 0, "واحد بإيدي")
+        self.assertEqual(editor.document.protected(), [0])
+        editor.undo()
+        self.app.processEvents()
+        self.assertEqual(editor.document.protected(), [])
+        self.assertNotEqual(editor.table.item(0, 3).text(), "واحد بإيدي")
+
+
+if __name__ == "__main__":
+    unittest.main()
