@@ -22,6 +22,7 @@ import filestate as _filestate
 import qc as _qc
 import tm as _tm
 import translate as _translate
+import editor_document as _edoc
 
 APP_VERSION = _vc.APP_VERSION
 Cancelled = _vc.Cancelled
@@ -578,6 +579,55 @@ AUTO_NOTE_NO_VIDEO = "no_video"
 AUTO_NOTE_BURN = _filestate.NOTE_BURN
 
 
+def merge_kept_edits(machine, source, target_lang):
+    """ترجمة المحرك الجديدة بتندمج مع السطور اللي المستخدم عدّلها بإيده.
+
+    بتترجع مسار الملف النهائي: ملف الترجمة المعدّل لو الدمج حصل، وإلا ملف
+    المحرك زي ما هو.
+
+    الحالات اللي مش دمج (كلها بترجع ملف المحرك، وبتتكتب في السجل):
+    - مفيش ملف تعديل بنفس المفتاح (نفس الملف الأصلي ونفس اللغة الهدف):
+      أول ترجمة للملف ده، أو الملف المعدّل اتمسح. مفيش حاجة تتحمي.
+    - عدد السطور مختلف بين الترجمة القديمة والجديدة: مفيش مقابلة مضمونة بين
+      سطر وسطر، فبنرفض نخمّن. ملف المستخدم بيفضل زي ما هو، والترجمة الجديدة
+      بتفضل في ملفها، والحرق بيمشي بالجديدة عشان الفيديو ما ياخدش ترجمة قديمة.
+    - ملف التعديل تالف أو من إصدار أحدث: بنتجاهله بدل ما نقراه غلط.
+    - أي استثناء في الدمج: الترجمة نفسها نجحت، فما بنفشلش التشغيل بسبب الدمج.
+
+    الموديول اللي فيه القرار (editor_document) مابيستوردش أي حاجة من البرنامج
+    (المكتبة القياسية بس)، فمفيش استيراد دائري بينه وبين المحرك.
+    """
+    try:
+        target = _edoc.find_document(_vc.OUT_DIR, source, target_lang)
+        if not target:
+            return machine
+        document = _edoc.attach(target, _subtitles.read_subs(target))
+        if not document.protected():
+            return machine
+        report = _edoc.merge_translation(
+            document, _subtitles.read_subs(machine), _subtitles.read_subs(source),
+            write=lambda rows: save_subs(document.target_file, rows),
+            source_file=source, target_lang=target_lang)
+        if not report.aligned:
+            _vc.log("Re-translation: kept the edited file %s as it is (%d line(s) there, "
+                    "%d in the new translation), the new translation is in %s"
+                    % (os.path.basename(target), len(document), len(_subtitles.read_subs(machine)),
+                       os.path.basename(machine)))
+            return machine
+        merged = document.target_file
+        if os.path.abspath(str(merged)) != os.path.abspath(str(machine)):
+            try:
+                os.remove(machine)      # نسخة المحرك الخام اتدمجت، مالهاش لازمة
+            except OSError:
+                pass
+        _vc.log("Re-translation: kept %d edited line(s), refreshed %d, %d out of date (%s)"
+                % (report.kept, report.refreshed, report.stale, os.path.basename(merged)))
+        return merged
+    except Exception:
+        log_exception("Could not merge the kept edits, keeping the new translation")
+        return machine
+
+
 def auto_after(video, srt, settings, on_status, job=None, progress=None):
     """الخطوات اللي بعد التفريغ لما «الخطوات الجاية» شغالة: ترتيب السطور، ترجمة، حرق.
 
@@ -649,6 +699,8 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
                 translated, _count = translate_file(srt, source, target, engine_name,
                                                     progress, cancel,
                                                     quality=bool(settings.get("reading_pass")))
+                # إعادة الترجمة بتحمي السطور اللي المستخدم عدّلها بإيده
+                translated = merge_kept_edits(translated, srt, target)
                 srt = translated
                 out["srt"] = translated
                 out["translated"] = translated

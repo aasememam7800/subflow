@@ -1,4 +1,8 @@
 {
+ "tests/test_auto_keeps_edits.py": {
+  "methods": 8,
+  "plain": 0
+ },
  "tests/test_bidi.py": {
   "methods": 7,
   "plain": 0
