@@ -82,6 +82,7 @@ except Exception:
                    + "\nFolder: " + _APP_DIR)
     raise SystemExit(1)
 
+from bisect import bisect_left
 import importlib.util
 import json
 import os
@@ -1070,7 +1071,7 @@ def cache_reusable(cache, signature, offset):
 
 
 def process_one(video, settings, job, on_status, on_progress):
-    """بيعالج فيديو واحد. بيرجع مسارين الملفات اللي طلعوا."""
+    """Process one file. No speech is a normal result with empty subtitle paths."""
     ffmpeg = tool_path("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(t("ffmpeg is not in PATH"))
@@ -1206,6 +1207,7 @@ def process_one(video, settings, job, on_status, on_progress):
     if job["cancel"].is_set():
         raise Cancelled()
 
+    before_denoise = speech
     if settings.get("denoise"):
         on_status(msg("Removing the background noise"))
         cleaned = os.path.join(WORK_DIR, "speech_clean.wav")
@@ -1317,21 +1319,79 @@ def process_one(video, settings, job, on_status, on_progress):
                 % (chosen, traceback.format_exc()))
 
     on_status(msg("Transcribing"))
-    segments, info = model.transcribe(speech, **kwargs)
+    asr_track = speech
+    segments, info = model.transcribe(asr_track, **kwargs)
     duration = getattr(info, "duration", 0) or 0
+    # Denoise can erase weak speech before the VAD ever lets Whisper see it.
+    # If VAD kept nothing, retry once on the same track before denoising.
+    if speech != before_denoise and getattr(info, "duration_after_vad", None) == 0:
+        if job["cancel"].is_set():
+            raise Cancelled()
+        log("Voice activity detection kept no audio after denoising; retrying without denoise")
+        asr_track = before_denoise
+        segments, info = model.transcribe(asr_track, **kwargs)
+        duration = getattr(info, "duration", 0) or duration
+    log("Voice activity detection kept %s of %.3f s" % (
+        getattr(info, "duration_after_vad", "unknown"), duration))
     global LAST_DETECTED
     LAST_DETECTED = str(getattr(info, "language", "") or "")
     probability = getattr(info, "language_probability", 0) or 0
     log("Detected language: %s (%d%%)" % (LAST_DETECTED, int(probability * 100)))
 
+    raw_voice = None
+
+    def missing_original_voice(segment, signal):
+        """Ask the original track to corroborate ambiguous processed cues."""
+        nonlocal raw_voice
+        if asr_track == wav or not qc.needs_original_voice_check(signal):
+            return False
+        if raw_voice is None:
+            # Reuse faster-whisper's Silero VAD, once and only if needed.
+            # Its default regions already include 400 ms of boundary padding.
+            from faster_whisper.audio import decode_audio
+            from faster_whisper.vad import get_speech_timestamps
+            try:
+                intervals = get_speech_timestamps(decode_audio(wav))
+                raw_voice = ([r["start"] / 16000 for r in intervals],
+                             [r["end"] / 16000 for r in intervals])
+            except Exception:
+                # A missing corroboration check is not evidence of silence.
+                log("No-speech guard could not check voice activity on the original track:\n"
+                    + traceback.format_exc())
+                raw_voice = False
+        if raw_voice is False:
+            return False
+        starts, ends = raw_voice
+        index = bisect_left(ends, segment.start)
+        return index == len(starts) or starts[index] > segment.end
+
     rows = []
     signals = []
+    first_decoded = last_decoded = None
+    dropped_no_speech = 0
     transcribe_started = time.time()
     for segment in segments:
         if job["cancel"].is_set():
             raise Cancelled()
-        rows.append((segment.start, segment.end, segment.text))
-        signals.append(qc.confidence_signal(segment))
+        row = (segment.start, segment.end, segment.text)
+        if first_decoded is None or row[0] < first_decoded[0]:
+            first_decoded = row
+        if last_decoded is None or row[1] > last_decoded[1]:
+            last_decoded = row
+        signal = qc.confidence_signal(segment)
+        reason = None
+        if qc.is_likely_non_speech(signal):
+            reason = "Whisper no-speech and weak decoding"
+        elif missing_original_voice(segment, signal):
+            reason = "ambiguous processed cue without original-track voice activity"
+        if reason:
+            dropped_no_speech += 1
+            log("No-speech guard: dropped %.2f-%.2f s (%s; no_speech_prob=%s, avg_logprob=%s)"
+                % (segment.start, segment.end, reason,
+                   signal["no_speech_prob"], signal["avg_logprob"]))
+        else:
+            rows.append(row)
+            signals.append(signal)
         if duration:
             share = min(segment.end / duration, 1.0)
             elapsed = max(0.001, time.time() - transcribe_started)
@@ -1341,11 +1401,13 @@ def process_one(video, settings, job, on_status, on_progress):
                    human_seconds(left) if left is not None else None,
                    msg("Finished %d%% of the audio", int(share * 100)))
 
-    # اكتمال التفريغ: مولّد segments ممكن ينتهي مبكرًا دون استثناء،
-    # فمن غير المقارنة دي بيُكتب SRT مبتور ويُعامل كأنه كامل. القياس من
-    # الصفوف الخام قبل حذف التكرارات، لأن مدى المولّد هو محل الحكم.
-    completeness = qc.transcription_completeness(
-        rows, duration or total_seconds)
+    if job["cancel"].is_set():
+        raise Cancelled()
+
+    # Completeness is about how far the decoder ran, not where the last
+    # retained speech ended. Do not flag a tail just because we filtered it.
+    coverage_rows = [first_decoded, last_decoded] if last_decoded is not None else []
+    completeness = qc.transcription_completeness(coverage_rows, duration or total_seconds)
 
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
@@ -1355,7 +1417,13 @@ def process_one(video, settings, job, on_status, on_progress):
             log("Silence guard: dropped %d repeated or hallucinated line(s)" % dropped)
 
     if not rows:
-        raise RuntimeError(t("No speech found in this file"))
+        LAST_DETECTED = ""
+        note = msg("No speech found in this file")
+        log("No speech found in this file; no subtitles written")
+        clear_own_work()
+        on_status(note)
+        report(100, None, note)
+        return "", "", extras, 0
 
     log("Transcription completeness: %s (last cue %.2f s of %.2f s, "
         "tail %.2f s)" % (completeness["verdict"],
@@ -1399,7 +1467,11 @@ def process_one(video, settings, job, on_status, on_progress):
                       "file; check the tail before translating or burning"))
 
     clear_own_work()
-    report(100)
+    note = ""
+    if dropped_no_speech:
+        note = msg("Skipped %d likely non-speech cue(s)", dropped_no_speech)
+        on_status(note)
+    report(100, None, note)
     return srt_path, txt_path, extras, len(rows)
 
 
@@ -3378,6 +3450,9 @@ class App:
         threading.Thread(target=self.show_info, args=(videos[0],), daemon=True).start()
         self.job = {"cancel": threading.Event(), "proc": None}
         self._last_error = ""
+        self._empty_files = 0
+        self._transcribed_files = 0
+        self.last_srt = ""
         self.reset_panel(buttons=False)
         self.show_bar(True)
         self.choose.state(["disabled"])
@@ -3446,6 +3521,11 @@ class App:
                         msg('Something went wrong with "%s". Details are in the error log.', n), "#ed313e"))
                     self.ui(lambda m=message: self.detail.configure(text=m))
                 else:
+                    if not lines and not srt_path:
+                        self._empty_files += 1
+                        self.ui(lambda: self.detail.configure(text=t("No speech found in this file")))
+                        continue
+                    self._transcribed_files += 1
                     self.last_srt = srt_path
                     log("Done: %s and %s" % (srt_path, txt_path))
                     try:
@@ -3622,6 +3702,12 @@ class App:
                 except Exception:
                     diag.swallowed()
             beep(False)
+        elif getattr(self, "_empty_files", 0) and not getattr(self, "_transcribed_files", 0):
+            text = (msg("No speech found in this file") if self._empty_files == 1
+                    else msg("No speech found in %d file(s)", self._empty_files))
+            self.reset_panel(text, "#73a89a")
+            self.detail.configure(text=t("No subtitle files were created."))
+            beep(True)
         else:
             if getattr(self, "burn_failed", False):
                 self.reset_panel(msg('Done. The files are ready in the output folder, '
@@ -3645,6 +3731,8 @@ class App:
                     diag.swallowed()
             else:
                 self.reset_panel(msg('Done. The files are ready in the output folder'), "#73a89a")
+            if getattr(self, "_empty_files", 0):
+                self.detail.configure(text=t("No speech found in %d file(s)") % self._empty_files)
             beep(True)
             # الفتح بيحترم خيار «افتح فولدر الناتج»، مش بيفتح على طول
             self.maybe_open_output()

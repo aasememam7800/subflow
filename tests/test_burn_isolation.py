@@ -221,8 +221,9 @@ class BurnIsolation(unittest.TestCase):
                 pass
 
             def transcribe(self, path, **kwargs):
-                return [], types.SimpleNamespace(duration=1.0, language="en",
-                                                 language_probability=0.9)
+                # Simulate a real failure after extraction so the cache stays
+                # available. An empty transcript is now a successful outcome.
+                raise RuntimeError("test: transcription interrupted")
 
         real_module = sys.modules.get("faster_whisper")
         sys.modules["faster_whisper"] = types.SimpleNamespace(WhisperModel=FakeModel)
