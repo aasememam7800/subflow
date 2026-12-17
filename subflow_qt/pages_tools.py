@@ -6,14 +6,16 @@ from PySide6 import QtCore, QtWidgets
 
 from subtitles import SUBTITLE_FORMATS
 
+import documents
 import i18n
 import editor_document
 import delivery_qa
 import langs
+import vertical_output
 from .icons import icon
 from .pages import _scroll
 from .strings import tr
-from .widgets import PathPicker, SliderField, StylePreview, button, card, label
+from .widgets import PathPicker, SubtitlePathPicker, SliderField, StylePreview, button, card, label
 from .worker import TaskRunner
 
 
@@ -193,16 +195,21 @@ class TranslatePage(_ToolPage):
         super().__init__(engine, settings)
         self.missing = []
         self.last_output = ""
+        self._blocked_cues = 0
 
         self.file_card, fl = card()
         self.file_title = label("", "H2")
-        self.picker = PathPicker(SUBTITLE_FORMATS)
+        # الملف النصي مسموح: بيتترجم سطر بسطر، والناتج نص مش ترجمة
+        self.picker = SubtitlePathPicker(tuple(SUBTITLE_FORMATS) + (".txt",) + tuple(documents.SUPPORTED))
         self.picker.pathChanged.connect(lambda _p: self._after_change())
         self.use_last_btn = button("")
         self.use_last_btn.clicked.connect(self._use_last)
         self.use_last_btn.hide()
         fl.addWidget(self.file_title)
         fl.addWidget(self.picker)
+        self.text_note = label("", "Muted", wrap=True)
+        self.text_note.hide()
+        fl.addWidget(self.text_note)
         fl.addWidget(self.use_last_btn, 0, QtCore.Qt.AlignLeading)
         self.root.addWidget(self.file_card)
 
@@ -260,6 +267,15 @@ class TranslatePage(_ToolPage):
     # ---- تعبئة ----
     def set_icon_colors(self, colors):
         self.swap_btn.setIcon(icon("swap", colors["muted"]))
+
+    def text_mode(self):
+        """الملف المختار نص أو مستند: مالوش توقيتات، فالناتج نص ومفيش حرق."""
+        extension = os.path.splitext(str(self.picker.path() or ""))[1].lower()
+        return extension == ".txt" or extension in documents.SUPPORTED
+
+    def document_mode(self):
+        extension = os.path.splitext(str(self.picker.path() or ""))[1].lower()
+        return extension in documents.SUPPORTED
 
     def _fill_all(self, keep=None):
         langs = self.engine.translate_languages()
@@ -335,6 +351,14 @@ class TranslatePage(_ToolPage):
         if name == "argos":
             if src and dst and src != dst:
                 try:
+                    # مفيش طريق للزوج حاجة تانية خالص من «مفيش حزمة ناقصة»:
+                    # القايمة الفاضية كانت بتتقري «جاهز»، والمستخدم يكتشف
+                    # بعد التشغيل إن الأنجن مالوش طريق.
+                    if not self.engine.translate_has_route(src, dst):
+                        self.missing = []
+                        self.note.setText(tr("no_route") % (src, dst))
+                        self.download_btn.hide()
+                        return
                     self.missing = self.engine.translate_missing(src, dst)
                 except Exception:
                     self.engine.log_exception("translate_missing failed")
@@ -356,6 +380,11 @@ class TranslatePage(_ToolPage):
                               else tr("online_engine_off"))
         else:
             self.note.setText("")
+        # وضع النص بيقول نفسه صريح، مش يبان كأنه ترجمة ضاعت توقيتاتها
+        text_mode = self.text_mode()
+        self.text_note.setVisible(text_mode)
+        if text_mode:
+            self.text_note.setText(tr("text_mode_note"))
         self._show_edits()
         if not self.busy:
             self._sync()
@@ -416,12 +445,35 @@ class TranslatePage(_ToolPage):
         if src == dst:
             self.status.setText(tr("same_lang"))
             return
+        if name == "argos" and src and dst and src != dst and not self.engine.translate_has_route(src, dst):
+            # الرسالة بتسمّي الزوج واللي يتعمل، بدل «الموديل مش منزّل»
+            self.status.setText(tr("no_route_run") % (src, dst))
+            return
         if name == "argos" and self.missing:
             self.status.setText(tr("need_model"))
             return
         self._remember()
         self.engine.configure_keys(self.settings)
         self.engine.save_settings(self.settings)
+        if self.text_mode():
+            # وضع النص: مفيش توقيتات، فمفيش حماية تعديلات ومفيش حرق
+            self._begin("text", tr("text_translating"))
+
+            def text_work(ctx):
+                def report(done, total):
+                    ctx.progress(int(100 * done / max(1, total)))
+
+                if self.document_mode():
+                    target, count = self.engine.translate_document(path, src, dst, name,
+                                                                  report, ctx.cancel)
+                else:
+                    target, count = self.engine.translate_text_file(path, src, dst, name,
+                                                                    report, ctx.cancel)
+                return target, count, None, None
+
+            self.runner.start(text_work,
+                              on_error=lambda error: self.engine.friendly_engine_error(name, error))
+            return
         # القرار بيتقرا هنا (خيط الواجهة) قبل ما الشغل يبدأ في خيط تاني
         found, document = self._edited_document()
         self._merge_document = document
@@ -436,10 +488,13 @@ class TranslatePage(_ToolPage):
                 ctx.progress(int(100 * (step + done / float(max(1, total))) / max(1, steps)))
             glossary = self.engine.parse_glossary(self.settings.get("glossary_text"))
             corrections = self.engine.parse_corrections(self.settings.get("corrections_text"))
-            target, count = self.engine.translate_file(path, src, dst, name, progress, ctx.cancel,
-                                                       glossary=glossary, corrections=corrections,
-                                                       quality=bool(self.settings.get("reading_pass")))
-            return self._merge_edits(target, count, path, dst)
+            # المحرك بيرجّع كمان عدد السطور المحجوبة: سطر محتاج تصليح، مش فشل
+            target, count, blocked = self.engine.translate_file(
+                path, src, dst, name, progress, ctx.cancel,
+                glossary=glossary, corrections=corrections,
+                quality=bool(self.settings.get("reading_pass")))
+            merged = self._merge_edits(target, count, path, dst)
+            return tuple(merged) + (blocked,)
 
         self.runner.start(work, on_error=lambda error: self.engine.friendly_engine_error(name, error))
 
@@ -477,9 +532,23 @@ class TranslatePage(_ToolPage):
             self.go_burn_btn.hide()
             self.open_btn.hide()
             return
-        target, count, merged, report = value
+        if self._mode == "text":
+            target, count = value[0], value[1]
+            self.last_output = target
+            self._show_result(tr("text_translate_done") % (count, os.path.basename(target)), ok=True)
+            # مفيش توقيتات، فمفيش حرق: زرار الحرق مش بيظهر في وضع النص
+            self.go_burn_btn.hide()
+            self.open_btn.show()
+            self.translated.emit(target)
+            return
+        # أربعة من _merge_edits، وخامس لو المحرك رجّع عدد المحجوب
+        target, count, merged, report = value[:4]
+        self._blocked_cues = int(value[4]) if len(value) > 4 else 0
         self.last_output = target
         lines = [tr("translate_done") % count + "\n" + os.path.basename(target)]
+        if getattr(self, "_blocked_cues", 0):
+            # سطر محتاج تصليح، مش ملف فشل: العدد والخطوة اللي بعدها
+            lines.append(tr("translate_blocked_cues") % self._blocked_cues)
         lines.extend(self._merge_lines(report))
         self._show_result("\n".join(lines), ok=True)
         self.go_burn_btn.show()
@@ -576,7 +645,7 @@ class BurnPage(_ToolPage):
         self.in_card, il = card()
         self.video_title, self.srt_title = label("", "H2"), label("", "H2")
         self.video_picker = PathPicker(tuple(engine.INPUT_EXTS))
-        self.srt_picker = PathPicker(SUBTITLE_FORMATS)
+        self.srt_picker = SubtitlePathPicker(SUBTITLE_FORMATS)
         for picker in (self.video_picker, self.srt_picker):
             picker.pathChanged.connect(lambda _p: self._sync())
         self.srt_picker.pathChanged.connect(lambda _p: self._update_preview())
@@ -607,6 +676,11 @@ class BurnPage(_ToolPage):
         self.preset_row.addWidget(self.preset_delete_btn)
         self.preset_row.addStretch(1)
         sl.addLayout(self.preset_row)
+        self.crop_warning = label("", "Muted", wrap=True)
+        self.crop_warning.hide()
+        self.run_card.layout().insertWidget(0, self.crop_warning)
+        self._vertical_platform = ""
+        self._horizontal_style = None
 
         grid = QtWidgets.QGridLayout()
         grid.setHorizontalSpacing(14)
@@ -620,6 +694,12 @@ class BurnPage(_ToolPage):
         rows = ((self.size_label, self.size_box), (self.color_label, self.color_box),
                 (self.pos_label, self.pos_box), (self.outline_label, self.outline_box),
                 (self.font_label, self.font_box))
+        self.line_label = label()
+        self.line_box = SliderField(8, 32)
+        self.line_label.hide()
+        self.line_box.hide()
+        grid.addWidget(self.line_label, len(rows), 0)
+        grid.addWidget(self.line_box, len(rows), 1)
         for r, (lab, box) in enumerate(rows):
             grid.addWidget(lab, r, 0)
             grid.addWidget(box, r, 1)
@@ -651,13 +731,14 @@ class BurnPage(_ToolPage):
         self.check_btn.hide()
         self.result_row.insertWidget(2, self.check_btn)
         self._last_burn = None
+        self._vertical_delivery = None
         self.finish_layout()
 
         s = settings
         self.size_box.setValue(int(s.get("font_size", 22) or 22))
         self.outline_box.setValue(int(s.get("outline", 2) if s.get("outline") is not None else 2))
         self._fill_style(s.get("font_color", "White"), s.get("position", "Bottom"), s.get("font_name", ""))
-        for widget in (self.size_box, self.outline_box):
+        for widget in (self.size_box, self.outline_box, self.line_box):
             widget.valueChanged.connect(lambda _v: self._update_preview())
         for widget in (self.color_box, self.pos_box, self.font_box):
             widget.currentIndexChanged.connect(lambda _i: self._update_preview())
@@ -695,8 +776,11 @@ class BurnPage(_ToolPage):
         self.pos_label.setText(tr("position"))
         self.outline_label.setText(tr("outline"))
         self.font_label.setText(tr("font"))
-        self.preview_title.setText(tr("preview"))
-        self.start_btn.setText(tr("burn_start"))
+        self.line_label.setText(tr("vertical_line_length"))
+        self.line_label.setToolTip(tr("vertical_line_length_help"))
+        self.line_box.setToolTip(tr("vertical_line_length_help"))
+        self.crop_warning.setText(tr("vertical_crop_warning"))
+        self._show_output_mode()
         self.cancel_btn.setText(tr("cancel"))
         self.open_dir_btn.setText(tr("open_folder"))
         self.open_btn.setText(tr("open_file"))
@@ -715,7 +799,13 @@ class BurnPage(_ToolPage):
     def _controls(self):
         return [self.video_picker, self.srt_picker, self.size_box, self.outline_box,
                 self.color_box, self.pos_box, self.font_box, self.preset_box,
-                self.preset_save_btn, self.preset_delete_btn]
+                self.preset_save_btn, self.preset_delete_btn, self.line_box]
+
+    def _sync(self):
+        super()._sync()
+        if self._vertical_platform:
+            key = self.preset_box.currentData()
+            self.preset_delete_btn.setEnabled(not self.busy and key in self._custom_vertical_keys())
 
     def can_start(self):
         return bool(self.video_picker.path() and self.srt_picker.path())
@@ -729,32 +819,60 @@ class BurnPage(_ToolPage):
 
     def _update_preview(self):
         hex_color = dict(self.engine.burn_colors()).get(self.color_box.currentData(), "#FFFFFF")
+        layout = (vertical_output.caption_layout(self.current_style())
+                  if self._vertical_platform else None)
         self.preview.set_style(self.size_box.value(), hex_color, self.pos_box.currentData() or "Bottom",
-                               self.outline_box.value(), self._family(), tr("preview_text"))
+                               self.outline_box.value(), self._family(),
+                               tr("vertical_preview_sample" if layout else "preview_text"),
+                               vertical=layout)
 
     # ---- القوالب ----
     def _presets(self):
         return dict(self.settings.get("presets") or {})
 
+    def _vertical_presets(self):
+        return {name: style for name, style in (self.settings.get("vertical_presets") or {}).items()
+                if isinstance(style, dict) and style.get("vertical_platform") in vertical_output.PLATFORMS}
+
+    def _custom_vertical_keys(self):
+        return {("custom_vertical", name): style for name, style in self._vertical_presets().items()}
+
+    def _preset_index(self, key):
+        # QVariant's matching does not compare Python tuple values, even
+        # though itemData returns them intact. Keep tuple keys to avoid any
+        # collision with names stored by the horizontal/Tk preset picker.
+        if isinstance(key, tuple):
+            return next((i for i in range(self.preset_box.count())
+                         if self.preset_box.itemData(i) == key), -1)
+        return self.preset_box.findData(key)
+
     def _fill_presets(self, select=""):
         names = sorted(self._presets().keys())
+        custom = self._custom_vertical_keys()
         self.preset_box.blockSignals(True)
         self.preset_box.clear()
         self.preset_box.addItem(tr("preset_none"), "")
         for name in names:
             self.preset_box.addItem(name, name)
-        index = self.preset_box.findData(select) if select else 0
+        self.preset_box.insertSeparator(self.preset_box.count())
+        for key, platform in vertical_output.PLATFORMS.items():
+            self.preset_box.addItem(tr("vertical_preset") % platform.name, ("vertical", key))
+        for key in sorted(custom):
+            self.preset_box.addItem(tr("vertical_preset") % key[1], key)
+        index = self._preset_index(select) if select else 0
         self.preset_box.setCurrentIndex(max(0, index))
         self.preset_box.blockSignals(False)
-        self.preset_delete_btn.setEnabled(bool(select) and select in names)
+        self.preset_delete_btn.setEnabled(bool(select) and (select in names or select in custom))
 
     def current_style(self):
-        """نفس شكل قاموس القالب في Tk بالظبط."""
-        return {"font_size": self.size_box.value(),
-                "font_color": self.color_box.currentData(),
-                "position": self.pos_box.currentData(),
-                "outline": self.outline_box.value(),
-                "font_name": self.font_box.currentData() or ""}
+        style = {"font_size": self.size_box.value(),
+                 "font_color": self.color_box.currentData(),
+                 "position": self.pos_box.currentData(),
+                 "outline": self.outline_box.value(),
+                 "font_name": self.font_box.currentData() or ""}
+        if self._vertical_platform:
+            style.update(vertical_platform=self._vertical_platform, line_length=self.line_box.value())
+        return style
 
     def _save_style(self):
         style = self.current_style()
@@ -764,19 +882,48 @@ class BurnPage(_ToolPage):
         s["font_name"] = style["font_name"]
         self.engine.save_settings(s)
 
+    def _set_style(self, style):
+        self.size_box.setValue(int(style.get("font_size", 22) or 22))
+        outline = style.get("outline", 2)
+        self.outline_box.setValue(int(2 if outline is None else outline))
+        self._fill_style(style.get("font_color", "White"), style.get("position", "Bottom"),
+                         style.get("font_name", ""))
+        self._update_preview()
+
+    def _show_output_mode(self):
+        is_vertical = bool(self._vertical_platform)
+        for widget in (self.crop_warning, self.line_label, self.line_box):
+            widget.setVisible(is_vertical)
+        self.preview_title.setText(tr("vertical_preview_label" if is_vertical else "preview"))
+        self.start_btn.setText(tr("vertical_export" if is_vertical else "burn_start"))
+
     def apply_preset(self):
-        name = self.preset_box.currentData()
+        key = self.preset_box.currentData()
+        if key is None:
+            return
+        if isinstance(key, tuple) and key[0] == "vertical":
+            style = vertical_output.preset(key[1])
+        else:
+            style = self._custom_vertical_keys().get(key)
+        if style:
+            if not self._vertical_platform:
+                self._horizontal_style = self.current_style()
+            self._vertical_platform = style["vertical_platform"]
+            self.line_box.setValue(style["line_length"])
+            self._set_style(style)
+            self._show_output_mode()
+            self.preset_delete_btn.setEnabled(key in self._custom_vertical_keys())
+            return
+        if self._vertical_platform:
+            self._vertical_platform = ""
+            self._set_style(self._horizontal_style)
+            self._horizontal_style = None
+            self._show_output_mode()
         presets = self._presets()
-        if name in presets:
-            style = presets[name]
-            self.size_box.setValue(int(style.get("font_size", 22) or 22))
-            outline = style.get("outline", 2)
-            self.outline_box.setValue(int(2 if outline is None else outline))
-            self._fill_style(style.get("font_color", "White"),
-                             style.get("position", "Bottom"), style.get("font_name", ""))
-            self._update_preview()
+        if key in presets:
+            self._set_style(presets[key])
             self._save_style()
-        self.preset_delete_btn.setEnabled(name in presets)
+        self.preset_delete_btn.setEnabled(key in presets)
 
     def save_preset(self):
         if self.busy:
@@ -785,24 +932,39 @@ class BurnPage(_ToolPage):
         name = str(name or "").strip()
         if not ok or not name:
             return
-        presets = self._presets()
-        presets[name] = self.current_style()
-        self.settings["presets"] = presets
+        if self._vertical_platform:
+            presets = self._vertical_presets()
+            presets[name] = self.current_style()
+            self.settings["vertical_presets"] = presets
+            key = ("custom_vertical", name)
+        else:
+            presets = self._presets()
+            presets[name] = self.current_style()
+            self.settings["presets"] = presets
+            key = name
         self.engine.save_settings(self.settings)
-        self._fill_presets(name)
+        self._fill_presets(key)
         self.status.setText(tr("preset_saved"))
 
     def delete_preset(self):
         if self.busy:
             return
-        name = self.preset_box.currentData()
-        presets = self._presets()
-        if name in presets:
-            presets.pop(name, None)
+        key = self.preset_box.currentData()
+        if key in self._custom_vertical_keys():
+            presets = self._vertical_presets()
+            presets.pop(key[1])
+            self.settings["vertical_presets"] = presets
+            self._fill_presets(("vertical", self._vertical_platform))
+            self.apply_preset()
+        elif key in self._presets():
+            presets = self._presets()
+            presets.pop(key)
             self.settings["presets"] = presets
-            self.engine.save_settings(self.settings)
             self._fill_presets("")
-            self.status.setText(tr("preset_deleted"))
+        else:
+            return
+        self.engine.save_settings(self.settings)
+        self.status.setText(tr("preset_deleted"))
 
     def current_burn(self):
         """الستايل والمكان اللي «ابدأ الحرق» بيستخدمهم دلوقتي.
@@ -810,11 +972,17 @@ class BurnPage(_ToolPage):
         المحرر بيسأل الدالة دي عشان معاينة الكادر تبقى بنفس الستايل اللي
         هيتحرق فعلًا، مش ستايل محفوظ من مرة قديمة في الإعدادات.
         """
-        style = self.engine.burn_style(self.size_box.value(), self.color_box.currentData(),
-                                       self.pos_box.currentData() or "Bottom",
-                                       self.outline_box.value(), self._family())
-        return {"style": style,
-                "top": str(self.pos_box.currentData() or "Bottom").lower() == "top"}
+        # The editor preview remains a source-frame preview. The social
+        # layout preview is on this page; don't leak its style into the editor.
+        selected = self._horizontal_style if self._vertical_platform else self.current_style()
+        font = selected["font_name"]
+        if not font:
+            path = self.srt_picker.path()
+            font = self.engine.font_for_srt(path) if path else "Segoe UI"
+        position = selected["position"] or "Bottom"
+        style = self.engine.burn_style(selected["font_size"], selected["font_color"], position,
+                                       selected["outline"], font)
+        return {"style": style, "top": str(position).lower() == "top"}
 
     def start(self):
         if self.busy or self.locked:
@@ -825,6 +993,9 @@ class BurnPage(_ToolPage):
             return
         if not srt or not os.path.isfile(srt):
             self.status.setText(tr("pick_srt"))
+            return
+        if self._vertical_platform:
+            self._start_vertical(video, srt)
             return
         burn = self.current_burn()
         style, top = burn["style"], burn["top"]
@@ -842,24 +1013,53 @@ class BurnPage(_ToolPage):
 
         self.runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
 
+    def _start_vertical(self, video, srt):
+        style = self.current_style()
+        style["font_name"] = self._family()
+        self._begin("vertical", tr("vertical_checking_layout"), busy_bar=True)
+
+        def work(ctx):
+            job = self.engine.new_job()
+            job["cancel"] = ctx.cancel
+            target, rows, measured = self.engine.burn_vertical(video, srt, job, ctx.status, style)
+            ctx.status(tr("dc_checking"))
+            details = (srt, style, rows, measured)
+            return target, self._vertical_report(target, *details), details
+
+        def show_error(error):
+            key = "vertical_not_started" if isinstance(error, vertical_output.CaptionFitError) else "burn_failed"
+            return tr(key) % self.engine.friendly_error(error)
+
+        self.runner.start(work, on_error=show_error)
+
+    def _vertical_report(self, target, srt, style, rows, measured):
+        # The glyph probe uses a compact test canvas, not the 1920px ASS style.
+        glyph_style = self.engine.burn_style(22, "White", "Bottom", 2, style["font_name"])
+        return self._delivery(target, srt, glyph_style, False, rendered_rows=rows,
+                              layout=vertical_output.caption_layout(style), measured=measured)
+
     def _on_result(self, value):
         if self._mode == "check":
             self._show_report(value)
             return
-        target, report = value if isinstance(value, tuple) else (value, None)
+        if self._mode == "vertical":
+            target, report, self._vertical_delivery = value
+        else:
+            target, report = value if isinstance(value, tuple) else (value, None)
+            self._vertical_delivery = None
         self.last_output = target
         lines = [tr("burn_done") + "\n" + os.path.basename(target)]
         lines.extend(self._report_lines(report))
         self._show_result("\n".join(lines),
                           ok=bool(report and report.get("verdict") == delivery_qa.VERDICT_PASS))
-        self.check_btn.show()
+        for widget in (self.open_dir_btn, self.open_btn, self.check_btn):
+            widget.show()
 
     # ---- فحص التسليم ----
     def check_delivery(self):
         """إعادة الفحص على آخر ملف محروق (بعد تعديل الترجمة مثلًا)."""
-        if self.busy or self.locked or not self._last_burn:
+        if self.busy or self.locked or not (self._last_burn or self._vertical_delivery):
             return
-        _video, srt, style, top = self._last_burn
         burned = self.last_output
         if not burned or not os.path.isfile(burned):
             self._show_result(tr("dc_note_missing_file"), ok=False)
@@ -867,11 +1067,14 @@ class BurnPage(_ToolPage):
         self._begin("check", tr("dc_checking"), busy_bar=True)
 
         def work(ctx):
+            if self._vertical_delivery:
+                return self._vertical_report(burned, *self._vertical_delivery)
+            _video, srt, style, top = self._last_burn
             return self._delivery(burned, srt, style, top)
 
         self.runner.start(work, on_error=lambda error: str(error)[:200])
 
-    def _delivery(self, burned, srt, style, top):
+    def _delivery(self, burned, srt, style, top, *, rendered_rows=None, layout=None, measured=None):
         """الفحص نفسه. بيشتغل في خيط الشغل، وما بيرفعش استثناء للواجهة.
 
         أي عطل في الفحص نفسه بيطلع «ما اتأكدش» مش «عدّى»: الفحص اللي مش قادر
@@ -883,8 +1086,13 @@ class BurnPage(_ToolPage):
             family = "arabic"
         try:
             profile = langs.delivery_profile(family)
+            options = {}
+            if rendered_rows is not None:
+                profile["lines_max"] = layout.max_lines
+                options["rendered_rows"] = rendered_rows
+                options["rendered_rails"] = (layout.left, vertical_output.WIDTH - layout.right, measured)
             return delivery_qa.check_delivery(burned, srt, profile=profile,
-                                              top=top, style=style)
+                                              top=top, style=style, **options)
         except Exception as error:
             try:
                 self.engine.log_exception("delivery check failed")
@@ -958,4 +1166,12 @@ class BurnPage(_ToolPage):
         return self._label("dc_note_%s" % (note or "unknown"))
 
     def _on_failed(self, message):
-        self._show_result(tr("burn_failed") % message, ok=False)
+        if self._mode != "vertical":
+            self._show_result(tr("burn_failed") % message, ok=False)
+            return
+        self._show_result(message, ok=False)
+        # On a refused export there is no new file to reveal or recheck. Keep
+        # the reason in one place, and leave the crop warning by the action.
+        self.status.clear()
+        for widget in (self.open_dir_btn, self.open_btn, self.check_btn):
+            widget.hide()
