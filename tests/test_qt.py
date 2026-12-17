@@ -217,8 +217,127 @@ class FakeEngine(object):
         return ["Cairo", "Segoe UI"]
 
     def burn_style(self, size, color, position, outline, font=""):
-        self.style_args = (size, color, position, outline, font)
-        return "FontSize=%d" % int(size)
+        return "FontSize=%d,%s,%s,%d,%s" % (size, color, position, outline, font)
+
+    # ---- آخر تشغيل ----
+    def last_run(self):
+        return list(getattr(self, "last_run_files", []))
+
+    def save_last_run(self, paths):
+        self.last_run_files = list(paths or [])
+        return True
+
+    def last_run_action(self, paths=None):
+        items = self.last_run() if paths is None else list(paths)
+        if len(items) == 1:
+            return ("open", items[0])
+        if len(items) > 1:
+            return ("folder", None)
+        return ("none", None)
+
+    # ---- المزامنة مع الصوت ----
+    def sync_available(self):
+        return bool(self.behavior.get("sync", False))
+
+    def sync_reason(self):
+        return "" if self.sync_available() else "Install ffsubsync first: pip install ffsubsync"
+
+    def sync_with_video(self, srt, video, on_status=None, cancel=None):
+        self.sync_calls = getattr(self, "sync_calls", []) + [(srt, video)]
+        if on_status:
+            on_status("syncing")
+        if self.behavior.get("sync") == "fail":
+            raise RuntimeError("ffsubsync is not here")
+        target = os.path.join(self.tmp, "synced.srt")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,500 --> 00:00:02,000\nsynced line\n")
+        return target
+
+    # ---- قبل التشغيل: الموديل والمساحة ----
+    model_sizes_map = {"small": 464, "medium": 1460, "large": 2948}
+
+    def model_sizes(self):
+        return dict(self.model_sizes_map)
+
+    def model_cached(self, quality):
+        return bool(self.behavior.get("cached", False))
+
+    def free_space_gb(self):
+        return float(self.behavior.get("free_gb", 50.0))
+
+    def quality_note(self, quality):
+        if self.behavior.get("cached", False):
+            return ""
+        return "First run downloads the model (about %d MB)." % self.model_sizes_map.get(quality, 464)
+
+    def video_hours(self, path):
+        return float(self.behavior.get("hours", 0.25))
+
+    def preflight(self, videos, settings):
+        quality = (settings or {}).get("quality", "small")
+        cached = self.model_cached(quality)
+        free = self.free_space_gb()
+        hours = self.video_hours(videos[0]) if videos else 0.0
+        needed = 1.0 + (0.0 if cached else self.model_sizes_map.get(quality, 464) / 1024.0) + hours * 1.2
+        return {"free_gb": round(free, 1), "needed_gb": round(needed, 1),
+                "model_mb": 0 if cached else self.model_sizes_map.get(quality, 464),
+                "model_cached": cached, "hours": round(hours, 2), "enough": free >= needed}
+
+    # ---- الخطوات التلقائية بعد التفريغ ----
+    def auto_after(self, video, srt, settings, on_status, job=None, progress=None):
+        self.auto_calls = getattr(self, "auto_calls", []) + [(video, srt, dict(settings))]
+        on_status("auto next steps")
+        notes = list(self.behavior.get("auto_notes") or [])
+        errors = [{"step": note, "message": self.behavior.get("auto_error", "engine down")}
+                  for note in notes if note in ("translate", "burn")]
+        import filestate
+        return {"srt": srt, "lines": 4,
+                "translated": "" if "translate" in notes else srt,
+                "burned": "" if "burn" in notes else os.path.join(self.tmp, "video_subtitled.mp4"),
+                "notes": notes, "errors": errors,
+                "state": filestate.state_for(notes)}
+
+
+    def import_glossary(self, path, settings):
+        import memory_io
+        pairs = memory_io.read_glossary(path)
+        text, added = memory_io.merge_glossary_text(
+            settings.get("glossary_text") or "", pairs)
+        settings["glossary_text"] = text
+        self.memory_calls = getattr(self, "memory_calls", []) + [("import_glossary", path)]
+        return {"read": len(pairs), "added": added, "total": added}
+
+    def export_glossary(self, path, settings):
+        import memory_io
+        pairs = []
+        for line in str(settings.get("glossary_text") or "").splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                source, _, target = line.partition("=")
+                pairs.append((source.strip(), target.strip()))
+        self.memory_calls = getattr(self, "memory_calls", []) + [("export_glossary", path)]
+        return memory_io.write_glossary(path, pairs)
+
+    def import_tm(self, path):
+        import memory_io
+        pairs = memory_io.read_tm(path)
+        self.memory_calls = getattr(self, "memory_calls", []) + [("import_tm", path)]
+        return {"read": len(pairs), "added": len(pairs), "total": len(pairs)}
+
+    def export_tm(self, path, source_lang="", target_lang=""):
+        import memory_io
+        self.memory_calls = getattr(self, "memory_calls", []) + [("export_tm", path)]
+        return memory_io.write_tm(path, [("cue", "سطر")])
+
+    def completeness_for(self, srt):
+        """حكم اكتمال التفريغ زي اللي المحرك بيكتبه في تقرير الثقة."""
+        verdict = self.behavior.get("tail")
+        if not verdict:
+            return {}
+        return {"verdict": verdict, "last_end": 120.0, "duration": 600.0,
+                "tail_gap": 480.0}
+
+    def font_for_srt(self, path):
+        return "Arial"
 
     def burn(self, video, srt, job, on_status, style, top=False):
         self.burned.append((video, srt, style, top))
@@ -632,7 +751,7 @@ class WorkspaceTest(unittest.TestCase):
             window.workspace.burn_panel.size.findData(36))
         window.export(["mp4"])
         self.assertTrue(wait_until(self.app, lambda: bool(engine.burned), timeout=10))
-        self.assertEqual(engine.burned[0][2], "FontSize=36")
+        self.assertIn("FontSize=36", engine.burned[0][2])
 
     # ---------- الحجم والمدة ----------
     def test_sizes_are_reported_in_the_right_unit(self):

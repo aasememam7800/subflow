@@ -18,6 +18,7 @@ import i18n as _i18n
 import video_clean as _vc
 import subtitles as _subtitles
 import langs as _langs
+import memory_io as _memory_io
 import filestate as _filestate
 import qc as _qc
 import tm as _tm
@@ -359,6 +360,64 @@ def tm_stats():
     return memory.stats() if memory is not None else {"entries": 0}
 
 
+# ---------- تصدير واستيراد القاموس وذاكرة الترجمة ----------
+
+def export_glossary(path, settings):
+    """بيكتب قاموس المستخدم في ملف CSV/TSV/TMX، وبيرجّع عدد الأسطر المكتوبة."""
+    pairs = list(parse_glossary((settings or {}).get("glossary_text") or "").items())
+    if not pairs:
+        raise _memory_io.MemoryIOError("القاموس فاضي: مفيش حاجة تتصدّر")
+    return _memory_io.write_glossary(path, pairs)
+
+
+def import_glossary(path, settings):
+    """بيدمج قاموس من ملف في نص القاموس اللي المستخدم شايفه.
+
+    بيرجّع {"read": اللي في الملف، "added": اللي اتضاف فعلًا، "total": إجمالي القاموس}.
+    الأصل الموجود ما بيتغيّرش، فاستيراد ملف تاني ما بيدمّرش شغل المستخدم.
+    """
+    pairs = _memory_io.read_glossary(path)
+    if not pairs:
+        raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
+    text, added = _memory_io.merge_glossary_text(
+        (settings or {}).get("glossary_text") or "", pairs)
+    settings["glossary_text"] = text
+    return {"read": len(pairs), "added": added,
+            "total": len(parse_glossary(text))}
+
+
+def export_tm(path, source_lang="", target_lang=""):
+    """بيكتب ذاكرة الترجمة في CSV/TSV/TMX، وبيرجّع عدد الأسطر المكتوبة."""
+    memory = tm_memory()
+    if memory is None:
+        raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
+    # قراءة مباشرة للجدول: tm.py مابيعرضش سرد، ومش بنلمسه هنا.
+    rows = memory.conn.execute(
+        "SELECT source, target FROM tm ORDER BY source").fetchall()
+    return _memory_io.write_tm(path, rows, source_lang or "", target_lang or "")
+
+
+def import_tm(path):
+    """بيدمج ذاكرة من ملف في ذاكرة الترجمة.
+
+    الأسطر المستوردة بتتخزن بمحرك فاضي، والقراءة بقت بتقبلها زي أي سطر معتمد،
+    فترجمة اتستوردت من أداة تانية بتتستخدم فعلًا بدل ما تتحفظ وتقعد.
+    """
+    memory = tm_memory()
+    if memory is None:
+        raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
+    pairs = _memory_io.read_tm(path)
+    if not pairs:
+        raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
+    # الصفوف الموجودة بتتخطى (ما بنستبدلش ترجمة موجودة)، والباقي بيتكتب في
+    # معاملة واحدة: لو أي صف وقع، الاستيراد كله بيرجع زي ما كان.
+    fresh = [(source, target) for source, target in pairs
+             if not memory.get(source, "")]
+    added = memory.put_many(fresh, "") if fresh else 0
+    return {"read": len(pairs), "added": int(added),
+            "total": int(memory.stats().get("entries", 0))}
+
+
 def quality_pass(rows, family, settings=None, target=""):
     """تمريرة جودة القراءة (مقفولة افتراضيًا).
 
@@ -424,6 +483,10 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
             pending = []
             for index, row in enumerate(rows):
                 known = memory.get(row[2], engine)
+                if not known:
+                    # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي: بيتستخدم زي
+                    # أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما بيفيدش.
+                    known = memory.get(row[2], "")
                 if known:
                     hits[index] = known
                 else:
