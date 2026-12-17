@@ -32,7 +32,7 @@
   "plain": 0
  },
  "tests/test_coverage_audit.py": {
-  "methods": 10,
+  "methods": 11,
   "plain": 0
  },
  "tests/test_corrections.py": {

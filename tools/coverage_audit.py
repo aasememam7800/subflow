@@ -46,12 +46,18 @@ CHAR_RATE_NOTE = (
 REPETITION_NOTE = (
     "%(run)s or more identical tokens in a row, and consecutive identical cues. "
     "Fires on the loops a model gets stuck in. It does not fire where text was "
-    "lost.")
+    "lost. It also fires on legitimate content that repeats a token: a heading "
+    "whose punctuation is read aloud (\"= = =\" spoken as \"equals equals "
+    "equals\"), markup spelled out, or a narrator repeating a phrase. A TTS file or a "
+    "narrated one will trip it, so read a hit as a place to look, not a verdict. "
+    "No field evidence yet that it catches a real transcription failure.")
 CONFIDENCE_NOTE = (
     "Read from the .confidence.json the app already writes next to the SRT: how "
-    "many lines the transcriber's own signals mark for review. Whether those "
-    "signals flag a lost passage is still being measured, so this is reported "
-    "and not interpreted here.")
+    "many lines the transcriber's own signals mark for review. It is a signal for "
+    "the failure modes those signals do catch, not for lost text: on the one "
+    "damaged file measured so far, none of the 33 segments around a 20 s loss were "
+    "flagged, with avg_logprob -0.47 against a -1.0 threshold and "
+    "compression_ratio near 2.0 against 2.4. The model was confident and wrong.")
 CROSS_RUN_NOTE = (
     "Two runs over the same audio, compared window by window. This is the only "
     "reference-free check here that catches replacement, because a model does "

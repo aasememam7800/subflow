@@ -92,6 +92,21 @@ class DiagnosticTests(unittest.TestCase):
         self.assertTrue(report["duplicate_cues"])
         self.assertIn("does not fire where text was lost", report["note"])
 
+    def test_a_heading_read_aloud_trips_it_and_the_note_says_so(self):
+        """حالة حقيقية: عنوان مكتوب بـ= قُرئ بصوته في TTS، فطلع تكرار مش عيب.
+
+        ده مش تخمين: قياس على ملف TTS عربي لقى 22 عنوان في 40 دقيقة، 4 منهم في
+        أول 20 دقيقة، وهو نفس عدد "الحلقات" اللي كانت منسوبة للموديل.
+        """
+        rows = [(0.0, 2.0, "يساوي يساوي يساوي"),
+                (2.0, 4.0, "التاريخ يساوي يساوي")]
+        path = write(self.folder, "tts.srt", srt(rows))
+        report = audit.repetition(audit.read_cues(path))
+        self.assertTrue(report["repeated_tokens"])
+        self.assertIn("legitimate content", report["note"])
+        self.assertIn("TTS file", report["note"])
+        self.assertIn("No field evidence yet", report["note"])
+
     def test_the_confidence_sidecar_is_read_not_invented(self):
         path = write(self.folder, "c.srt", srt([(0.0, 2.0, "one")]))
         sidecar = os.path.splitext(path)[0] + ".confidence.json"
@@ -104,7 +119,7 @@ class DiagnosticTests(unittest.TestCase):
         self.assertTrue(report["found"])
         self.assertEqual(report["needs_review"], 3)
         self.assertEqual(report["flagged"], [{"index": 2, "start": 1.0}])
-        self.assertIn("still being measured", report["note"])
+        self.assertIn("confident and wrong", report["note"])
 
     def test_no_sidecar_is_reported_as_no_sidecar(self):
         path = write(self.folder, "n.srt", srt([(0.0, 2.0, "one")]))
