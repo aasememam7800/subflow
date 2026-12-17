@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 import i18n
 import memory_io
@@ -36,7 +36,14 @@ class GlossaryIoTest(unittest.TestCase):
         window.show()
         window.show_page(window.prefs)
         self.app.processEvents()
+        self.addCleanup(self.dispose_window, window)
         return engine, window
+
+    def dispose_window(self, window):
+        window.close()
+        window.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(window, QtCore.QEvent.DeferredDelete)
+        self.app.processEvents()
 
     def make(self, settings=None):
         engine, window = self.make_window(settings)
@@ -44,19 +51,23 @@ class GlossaryIoTest(unittest.TestCase):
 
     def wait(self, page, timeout=15.0):
         """بنستنى خيط الاستيراد يخلص زي ما الواجهة الحقيقية بتستنى."""
-        deadline = time.time() + timeout
-        while page._memory_thread is not None and time.time() < deadline:
+        deadline = time.monotonic() + timeout
+        while page._memory_thread is not None and time.monotonic() < deadline:
             self.app.processEvents()
             time.sleep(0.005)
         self.app.processEvents()
+        self.assertIsNone(page._memory_thread, "the memory job did not finish before the deadline")
 
     def test_the_buttons_are_locked_while_an_import_runs(self):
         engine, page = self.make()
         gate = threading.Event()
+        self.addCleanup(gate.set)
+        worker_started = threading.Event()
         started = []
 
         def slow_import(path):
             started.append(path)
+            worker_started.set()
             gate.wait(10)
             return {"read": 1, "added": 1, "total": 1}
 
@@ -66,8 +77,9 @@ class GlossaryIoTest(unittest.TestCase):
         with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName",
                                return_value=(source, "")):
             page.tm_import_btn.click()
+        self.assertTrue(worker_started.wait(5), "the import worker never started")
         self.app.processEvents()
-        self.assertTrue(started)
+        self.assertEqual(started, [source])
         self.assertFalse(page.tm_import_btn.isEnabled())
         self.assertFalse(page.tm_export_btn.isEnabled())
         self.assertFalse(page.glossary_import_btn.isEnabled())
@@ -85,9 +97,13 @@ class GlossaryIoTest(unittest.TestCase):
         engine, window = self.make_window()
         page = window.prefs
         finished = []
+        worker_started = threading.Event()
+        release_worker = threading.Event()
+        self.addCleanup(release_worker.set)
 
         def slow_import(path):
-            time.sleep(0.4)
+            worker_started.set()
+            release_worker.wait(10)
             finished.append(path)
             return {"read": 1, "added": 1, "total": 1}
 
@@ -97,12 +113,20 @@ class GlossaryIoTest(unittest.TestCase):
         with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName",
                                return_value=(source, "")):
             page.tm_import_btn.click()
+        self.assertTrue(worker_started.wait(5), "the import worker never started")
         self.app.processEvents()
         self.assertTrue(page.is_busy())
-        started = time.time()
-        self.assertTrue(window.close())
-        self.assertGreaterEqual(time.time() - started, 0.2)
-        self.assertEqual(len(finished), 1)
+        original_wait = page.wait_for_thread
+
+        def release_and_wait(timeout_ms):
+            self.assertEqual(finished, [], "close must reach the wait while the worker is active")
+            release_worker.set()
+            return original_wait(timeout_ms)
+
+        with mock.patch.object(page, "wait_for_thread", side_effect=release_and_wait) as wait:
+            self.assertTrue(window.close())
+        wait.assert_called_once()
+        self.assertEqual(finished, [source])
         self.assertFalse(page.is_busy())
 
     def test_a_failing_import_shows_the_reason_and_unlocks_the_buttons(self):
