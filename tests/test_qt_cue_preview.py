@@ -384,6 +384,21 @@ class CuePreviewPage(unittest.TestCase):
         self.addCleanup(lambda: setattr(pages_editor.cue_preview, "render", original))
         return calls
 
+    def select(self, page, row):
+        """بيختار سطر زي ما المستخدم بيعمل.
+
+        الويدجت بيسيب الاختيار فاضي في بعض البيئات بلا شاشة، والصفحة نفسها
+        بترجع لـself.current في الحالة دي، فبنمشي على نفس المسار بدل ما
+        الاختبار يعتمد على سلوك الويدجت.
+        """
+        page.table.selectRow(row)
+        self.app.processEvents()
+        if page._current_row() != row:
+            page.current = row
+            page._update_preview()
+            self.app.processEvents()
+        self.assertEqual(page._current_row(), row)
+
     def wait(self, page, timeout=8.0):
         from test_qt import wait_until
         return wait_until(self.app, lambda: not page.preview_runner.is_running(), timeout)
@@ -394,8 +409,7 @@ class CuePreviewPage(unittest.TestCase):
         self.load(page)
         page.video_picker.set_path(self.clip())
         calls = self.stub()
-        page.table.selectRow(1)
-        self.app.processEvents()
+        self.select(page, 1)
         page.render_frames()
         self.assertTrue(self.wait(page))
         self.assertEqual(len(calls), 1)
@@ -425,13 +439,11 @@ class CuePreviewPage(unittest.TestCase):
         self.load(page)
         page.video_picker.set_path(self.clip())
         self.stub()
-        page.table.selectRow(0)
-        self.app.processEvents()
+        self.select(page, 0)
         page.render_frames()
         self.assertTrue(self.wait(page))
         self.assertFalse(page.frame_labels["start"].pixmap().isNull())
-        page.table.selectRow(1)
-        self.app.processEvents()
+        self.select(page, 1)
         self.assertTrue(page.frame_labels["start"].pixmap().isNull())
         self.assertEqual(page.frame_captions["start"].text(), "")
         self.assertIn("cleared", page.preview_status.text())
@@ -442,11 +454,9 @@ class CuePreviewPage(unittest.TestCase):
         self.load(page)
         page.video_picker.set_path(self.clip())
         self.stub(delay=0.3)
-        page.table.selectRow(0)
-        self.app.processEvents()
+        self.select(page, 0)
         page.render_frames()
-        page.table.selectRow(1)
-        self.app.processEvents()
+        self.select(page, 1)
         self.assertTrue(self.wait(page))
         self.assertTrue(page.frame_labels["start"].pixmap().isNull())
 
