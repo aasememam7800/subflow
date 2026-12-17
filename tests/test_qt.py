@@ -537,6 +537,62 @@ class QtUi(unittest.TestCase):
                         window2.stack.geometry().x())
         self.make(lang="ar")  # يرجّع الاتجاه للعربي للاختبارات اللي بعده
 
+
+    def test_a_dropped_file_is_classified_by_what_it_is(self):
+        from subflow_qt import routing
+        folder = tempfile.mkdtemp()
+        made = {}
+        for name, body in (("movie.mp4", "x"), ("subs.srt", "1\n00:00:00,000 --> 00:00:01,000\nhi\n"),
+                           ("styled.ass", "[Script Info]\n"), ("glossary.txt", "name\tالاسم\nterm\tالمصطلح\n"),
+                           ("transcript.txt", "just some words with no timings at all\n"),
+                           ("sheet.docx", "x")):
+            path = os.path.join(folder, name)
+            open(path, "w", encoding="utf-8").write(body)
+            made[name] = path
+        exts = (".mp4", ".mp3", ".wav")
+        self.assertEqual(routing.classify(made["movie.mp4"], exts), routing.MEDIA)
+        self.assertEqual(routing.classify(made["subs.srt"], exts), routing.SUBTITLE)
+        self.assertEqual(routing.classify(made["styled.ass"], exts), routing.SUBTITLE)
+        self.assertEqual(routing.classify(made["glossary.txt"], exts), routing.PAIRS)
+        self.assertEqual(routing.classify(made["transcript.txt"], exts), routing.TEXT)
+        self.assertEqual(routing.classify(made["sheet.docx"], exts), routing.UNKNOWN)
+        # نص عادي فيه فاصل في سطر واحد بس مش قاموس
+        mixed = os.path.join(folder, "mixed.txt")
+        open(mixed, "w", encoding="utf-8").write("name\tالاسم\nand then a normal sentence\n")
+        self.assertEqual(routing.classify(mixed, exts), routing.TEXT)
+
+    def test_a_dropped_subtitle_opens_in_the_editor(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        srt = os.path.join(folder, "subs.srt")
+        open(srt, "w", encoding="utf-8").write(
+            "1\n00:00:00,000 --> 00:00:01,000\nhello\n\n2\n00:00:02,000 --> 00:00:03,000\nworld\n")
+        window.transcribe.add_paths([srt])
+        self.assertIs(window.stack.currentWidget(), window.editor)
+        self.assertEqual(len(window.editor.rows), 2)
+        # ومش اتضاف للقائمة كأنه فيديو
+        self.assertEqual(window.transcribe.queue, [])
+
+    def test_a_dropped_text_file_says_it_has_no_timings(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        txt = os.path.join(folder, "transcript.txt")
+        open(txt, "w", encoding="utf-8").write("words without any timing information\n")
+        window.transcribe.add_paths([txt])
+        self.assertIs(window.stack.currentWidget(), window.transcribe)
+        self.assertIn("توقيتات", window.transcribe.status.text())
+        self.assertEqual(window.transcribe.queue, [])
+
+    def test_a_dropped_glossary_goes_to_settings_ready_to_import(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        txt = os.path.join(folder, "glossary.txt")
+        open(txt, "w", encoding="utf-8").write("name\tالاسم\nterm\tالمصطلح\n")
+        window.transcribe.add_paths([txt])
+        self.assertIs(window.stack.currentWidget(), window.prefs)
+        self.assertEqual(window.prefs._pending_glossary, txt)
+        self.assertIn("glossary.txt", window.prefs.glossary_hint.text())
+
     def test_add_paths_filters_dedupes_and_expands_folders(self):
         window, _ = self.make()
         page = window.transcribe

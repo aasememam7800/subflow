@@ -337,12 +337,21 @@ class TranscribePage(QtWidgets.QWidget):
                 self.queue.append(path)
                 self.list.addItem(os.path.basename(path))
                 added += 1
+        # اللي مش فيديو ولا صوت مش «ملف غلط» بالضرورة: الترجمة والقاموس ليهم
+        # مكان تاني في التطبيق، والنافذة هي اللي بتعرف توّديهم فين.
+        others = [os.path.abspath(path) for path in paths
+                  if os.path.isfile(path) and not path.lower().endswith(exts)]
+        routed = ""
+        if others and callable(getattr(self, "router", None)):
+            routed = self.router(others) or ""
         self._update_count()
         self._update_precheck()
         self._sync_buttons()
         if added:
             self.result_card.hide()
-            self.status.setText(tr("added") % added)
+            self.status.setText(tr("added") % added + (("  \u00b7  " + routed) if routed else ""))
+        elif routed:
+            self.status.setText(routed)
         else:
             self.status.setText(tr("no_valid"))
         return added
@@ -1131,9 +1140,23 @@ class SettingsPage(QtWidgets.QWidget):
             if widget is not None:
                 widget.setEnabled(bool(enabled))
 
+    def offer_glossary(self, path):
+        """ملف قاموس اتسحب على صفحة التفريغ: بنجهّزه هنا بدل ما المستخدم يدوّر عليه.
+
+        مش بنستورد من غير ضغطة: الملف اللي اتسحب ممكن يكون قاموس وممكن يكون
+        نص عادي، والقرار قراره هو، بس الملف بيفضل جاهز.
+        """
+        self._pending_glossary = str(path or "")
+        if self._pending_glossary:
+            self.glossary_hint.setText(
+                tr("glossary_ready") % os.path.basename(self._pending_glossary))
+
     def _import_glossary(self):
-        path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
-            self, tr("glossary_import"), "", self._memory_filter())
+        path = getattr(self, "_pending_glossary", "")
+        self._pending_glossary = ""
+        if not path:
+            path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
+                self, tr("glossary_import"), "", self._memory_filter())
         if not path:
             return
         self.glossary_hint.setText(tr("memory_working"))

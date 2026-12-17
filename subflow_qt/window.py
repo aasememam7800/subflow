@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
+import os
 from PySide6 import QtCore, QtWidgets
 
 import i18n
-from . import icons, theme, worker
+import memory_io
+from . import icons, routing, theme, worker
 from . import UI_NAME, UI_VERSION
 from .pages import LogPage, SettingsPage, TranscribePage
 from .pages_editor import EditorPage
@@ -100,6 +102,9 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(side)      # أول عنصر: يمين في العربي، شمال في الإنجليزي
         row.addWidget(self.stack, 1)
 
+        # الملف اللي بيتسحب على صفحة التفريغ مش لازم يكون فيديو: النافذة هي
+        # اللي بتعرف الصفحات، فهي اللي بتوّدي كل نوع لمكانه.
+        self.transcribe.router = self.route_paths
         for page in self.workers:
             page.busyChanged.connect(self._on_busy)
         self.transcribe.translateRequested.connect(self._to_translate)
@@ -141,6 +146,43 @@ class MainWindow(QtWidgets.QMainWindow):
     def _burn_after_translate(self, srt):
         self.burn.set_inputs(self.session.get("video", ""), srt)
         self.show_page(self.burn)
+
+    def route_paths(self, paths):
+        """كل ملف مش فيديو اتسحب على صفحة التفريغ: نوعه، ومكانه، ورد للمستخدم.
+
+        بيرجّع سطر واحد يتحط جنب الملفات لو كان فيه فيديو معاهم، أو يبقى هو
+        رد الصفحة لو السحب كله ملفات مش فيديو.
+        """
+        groups = routing.split(paths, self.engine.INPUT_EXTS)
+        said = []
+        subtitles = groups.get(routing.SUBTITLE) or []
+        if subtitles:
+            # المحرر بيقرا الملف ويعرض السطور على طول، ومنه المستخدم يترجم أو يحرق
+            self.stack.setCurrentWidget(self.editor)
+            self.nav[4][0].setChecked(True)
+            self.editor.picker.set_path(subtitles[0])
+            if len(subtitles) > 1:
+                said.append(tr("route_subtitle_first") % os.path.basename(subtitles[0]))
+            else:
+                said.append(tr("route_subtitle") % os.path.basename(subtitles[0]))
+        pairs = groups.get(routing.PAIRS) or []
+        if pairs:
+            try:
+                count = len(memory_io.read_pairs(pairs[0]))
+            except Exception:
+                count = 0
+            self.prefs.offer_glossary(pairs[0])
+            said.append(tr("route_pairs") % count if count else tr("route_text"))
+            self.stack.setCurrentWidget(self.prefs)
+            self.nav[8][0].setChecked(True)
+        texts = groups.get(routing.TEXT) or []
+        if texts:
+            # نص من غير توقيتات: مفيش طريق في التطبيق بياخده، فبنقول السبب
+            said.append(tr("route_text"))
+        unknown = groups.get(routing.UNKNOWN) or []
+        if unknown:
+            said.append(tr("route_unknown") % os.path.basename(unknown[0]))
+        return "  \u00b7  ".join(said)
 
     def _on_busy(self, _busy=None):
         for page in self.workers:
