@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from urllib.parse import quote
 
 import project_store as _ps
+from project_memory import ProjectMemoryRef
 import project_writer as _pw
 
 MARKER_SUFFIX = ".session.json"
@@ -384,6 +385,11 @@ class ProjectSession:
     @property
     def path(self):
         return self._path
+
+    @property
+    def memory_ref(self):
+        self._ensure_accepting()
+        return ProjectMemoryRef(self._path, self._marker["project_id"])
 
     @property
     def is_dirty(self):
