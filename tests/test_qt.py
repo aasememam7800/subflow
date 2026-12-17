@@ -1445,6 +1445,28 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("21.4", window._last_verdict_detail)
         self.assertIn("17", window._last_verdict_detail)
 
+    def test_a_short_gap_the_tool_made_is_not_put_on_the_user(self):
+        """فاصل 0.04 ثانية سابه الترتيب نفسه: بيُقال كسبب، مش كطلب تصليح."""
+        import delivery_qa
+        rows = [[0.0, 1.0, "a"], [1.04, 2.0, "b"]]
+        profile = delivery_qa.profile_for()
+        check = delivery_qa.check_gap(rows, profile)
+        self.assertEqual(check.get("note"), "tidied")
+        engine, window = self.make(behavior={}, lang="en")
+        note = window._tidied_gap_note({"checks": [check]})
+        self.assertIn("on purpose", note)
+        self.assertNotIn("over the limit", note.lower())
+        self.assertIn("2", note)
+
+    def test_a_gap_bigger_than_the_tool_makes_is_not_excused(self):
+        import delivery_qa
+        rows = [[0.0, 1.0, "a"], [1.07, 2.0, "b"]]
+        profile = delivery_qa.profile_for()
+        check = delivery_qa.check_gap(rows, profile)
+        self.assertEqual(check.get("note"), "")
+        engine, window = self.make(behavior={}, lang="en")
+        self.assertEqual(window._tidied_gap_note({"checks": [check]}), "")
+
     def test_the_delivery_verdict_falls_back_to_the_check_note_without_cues(self):
         engine, window = self.make(behavior={}, lang="en")
         report = {"verdict": "fail", "summary": {"failed": 1},
@@ -1476,6 +1498,28 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("Overlapping cues", entry.error)
         self.assertNotIn("7", entry.error)
         self.assertIn("7", entry.delivery_cues)
+    def test_the_mode_decides_the_auto_settings_the_run_saves(self):
+        """وضع التشغيل هو اللي بيقول للمحرك يكمل ترجمة ولا لأ."""
+        from subflow_qt.state import MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE
+        engine, window = self.make(behavior={}, lang="en")
+        window.ask_quit = lambda: True
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.batch.mode = MODE_TRANSCRIBE
+        self.assertTrue(window.start_batch())
+        self.assertFalse(engine.settings_saved["auto_flow"])
+        self.assertEqual(engine.settings_saved["auto_translate_to"], "off")
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
+        window.batch.preset.dst = "en"
+        self.assertTrue(window.start_batch())
+        self.assertTrue(engine.settings_saved["auto_flow"])
+        self.assertEqual(engine.settings_saved["auto_translate_to"], "en")
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+
     def test_a_translate_failure_names_the_engine_that_failed(self):
         engine, window = self.make(behavior={}, lang="en")
         path = make_srt(None, "clip.srt", lines=3)

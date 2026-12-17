@@ -145,6 +145,12 @@ class LineSet(QtCore.QObject):
         except Exception as error:
             self.lines = []
             self.saveFailed.emit(str(error))
+        else:
+            # ملف موجود ومقروء بس مفيش منه ولا سطر: الترجمة مش سليمة،
+            # ومحرر فاضي من غير سبب مش بيقول للمستخدم حاجة
+            if self.path and not self.lines:
+                from .strings import tr
+                self.saveFailed.emit(tr("editor_broken_file") % os.path.basename(self.path))
         self.selected = 0
         self.edits = 0
         self.last_edit = 0
@@ -214,6 +220,17 @@ class LineSet(QtCore.QObject):
         seconds = max(0.0, float(seconds or 0.0))
         if abs(getattr(line, field) - seconds) < 0.0005:
             return False
+        # النهاية لازم تفضل بعد البداية: تعديل البداية لآخر النهاية بيزق
+        # النهاية بعده، وإلا السطر بيبقى مقلوب ومحدش بياخد باله
+        other = line.end if field == "start" else line.start
+        needs_push = (other < seconds + 0.2) if field == "start" else (other > seconds - 0.2)
+        if needs_push:
+            rows = [list(row) for row in self._rows()]
+            if field == "start":
+                rows[index] = [seconds, round(seconds + 0.2, 3), rows[index][2]]
+            else:
+                rows[index] = [max(0.0, round(seconds - 0.2, 3)), seconds, rows[index][2]]
+            return self._apply_rows(rows, index, keep_index=index)
         self._push(("time", index, field, getattr(line, field), seconds))
         setattr(line, field, seconds)
         self._touch(index)

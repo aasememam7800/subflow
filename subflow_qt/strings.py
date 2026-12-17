@@ -161,6 +161,7 @@ _TABLE = {
     "editor_loaded": ("اتفتح: %d سطر", "Opened: %d lines"),
     "editor_load_failed": ("مقدرتش أفتح الملف: %s", "Could not open the file: %s"),
     "editor_no_file": ("مفيش ملف مفتوح.", "No file is open."),
+    "editor_broken_file": ("الملف ده مش مقروء كترجمة: %s", "This file is not readable as subtitles: %s"),
     "editor_nothing": ("مفيش سطور.", "There are no lines."),
     "editor_save_failed": ("مقدرتش أحفظ: %s", "Could not save: %s"),
     "editor_empty_save": ("مفيش سطور. مش هحفظ ملف فاضي فوق ترجمتك.",

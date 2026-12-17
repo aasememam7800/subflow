@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """عمليات السطور: تنفيذ واحد في subtitles.py بيستخدمه المحرر والشاشة الواحدة."""
 import os
+import tempfile
 import sys
 import unittest
 from unittest import mock
@@ -412,6 +413,78 @@ class ProtectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EditorRulesTest(unittest.TestCase):
+    """قواعد المحرر اللي كانت بتتختبر في صفحة المحرر القديمة."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def make(self):
+        from subflow_qt import theme
+        from subflow_qt.window import MainWindow
+        engine = FakeEngine()
+        theme.apply(self.app, True, 100)
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        window.lineset.load(make_srt(None, "rules.srt", lines=3))
+        window.workspace.lines.select_source(0)
+        return window, window.workspace.lines
+
+    def test_moving_the_start_past_the_end_pushes_the_end_after_it(self):
+        window, panel = self.make()
+        line = window.lineset.lines[0]
+        self.assertTrue(window.lineset.set_time(0, "start", line.end + 5.0))
+        line = window.lineset.lines[0]
+        self.assertGreater(line.end, line.start)
+        self.assertAlmostEqual(line.end - line.start, 0.2, places=3)
+
+    def test_replace_one_touches_the_current_row_only(self):
+        window, panel = self.make()
+        window.lineset.set_text(0, "alpha one")
+        window.lineset.set_text(1, "alpha two")
+        panel.select_source(0)
+        panel.find_field.setText("alpha")
+        panel.replace_field.setText("beta")
+        self.assertTrue(panel.replace_one())
+        self.assertEqual(window.lineset.lines[0].text, "beta one")
+        self.assertEqual(window.lineset.lines[1].text, "alpha two")
+
+    def test_a_broken_file_is_reported(self):
+        window, panel = self.make()
+        folder = tempfile.mkdtemp()
+        broken = os.path.join(folder, "broken.srt")
+        with open(broken, "w", encoding="utf-8") as handle:
+            handle.write("not a subtitle file at all\x00\x01")
+        errors = []
+        window.lineset.saveFailed.connect(errors.append)
+        window.lineset.load(broken)
+        self.assertEqual(len(window.lineset), 0)
+        self.assertTrue(errors, "a broken file said nothing")
+
+    def test_export_without_a_file_says_so(self):
+        window, panel = self.make()
+        window.lineset.clear()
+        window.export(["vtt"])
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(panel.strip_text.text(), _tr("editor_no_file"))
+
+    def test_the_shifted_times_are_what_gets_saved(self):
+        window, panel = self.make()
+        starts = [line.start for line in window.lineset.lines]
+        panel.shift_box.setValue(500)
+        self.assertTrue(panel.shift_all())
+        window.lineset._dirty = True
+        self.assertTrue(window.lineset.save())
+        import subtitles
+        saved = subtitles.read_subs(window.lineset.path)
+        self.assertEqual([round(row[0], 3) for row in saved],
+                         [round(value + 0.5, 3) for value in starts])
 
 
 class RestoredEditorControlsTest(unittest.TestCase):

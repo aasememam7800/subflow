@@ -734,6 +734,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lineset.flush()
         entry = self.batch.current()
         if entry is None or not self.lineset.path:
+            # التصدير من غير ملف: نقولها بدل ما الزرار يبان إنه ما عملش حاجة
+            self.workspace.lines.status_message(tr("editor_no_file"))
             return
         if "srt" in kinds:
             self._export_srt(entry)
@@ -1185,6 +1187,11 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
         if delivery_qa.ready(report):
             entry.phase = "done"
+            # فاصل قصير من ترتيب التطبيق نفسه: مفيش حاجة تتصلّح، بس بيُقال
+            # بدل ما يختفي — ده اللي كان المحرر القديم بيعمله
+            note = self._tidied_gap_note(report)
+            if note:
+                self.workspace.lines.status_message(note)
             return report
         unverified = int(summary.get("unverified") or 0)
         failed = int(summary.get("failed") or 0)
@@ -1206,6 +1213,15 @@ class MainWindow(QtWidgets.QMainWindow):
                  "overlap": "dc_overlap", "empty": "dc_empty",
                  "untranslated": "dc_untranslated", "shaping": "dc_shaping",
                  "bidi": "dc_bidi", "glyphs": "dc_glyphs", "burned": "dc_burned"}
+
+    def _tidied_gap_note(self, report):
+        """الفواصل القصيرة اللي الترتيب نفسه سابها: بنقولها من غير ما نطلب تصليح."""
+        for check in (report or {}).get("checks") or []:
+            if str(check.get("id")) != "gap" or check.get("note") != "tidied":
+                continue
+            cues = ", ".join(str(number) for number in (check.get("cues") or [])[:8])
+            return tr("dc_gap_by_design") % (int(check.get("count") or 0), cues)
+        return ""
 
     def verdict_line(self, report, failed=True):
         """جملة الفحص: الحكم، والفحص اللي وقع، وأرقام السطور بتاعته."""
