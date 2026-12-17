@@ -1102,8 +1102,55 @@ class MainWindow(QtWidgets.QMainWindow):
         failed = int(summary.get("failed") or 0)
         entry.phase = "delivery_unverified" if unverified and not failed else "delivery_failed"
         entry.state = REVIEW
-        entry.error = tr("state_delivery_failed") if failed else tr("state_delivery_unverified")
+        # نفس اللي كان في المحرر القديم: الحكم ومعاه أرقام السطور اللي عدّت الحد،
+        # مش جملة عامة من غير أرقام
+        line = self.verdict_line(report, failed=bool(failed))
+        entry.error = line or (tr("state_delivery_failed") if failed
+                               else tr("state_delivery_unverified"))
+        # التفصيل الكامل (الأسوأ والحد) في التلميح، والسطر القصير في الكارت
+        entry.delivery_detail = str(getattr(self, "_last_verdict_detail", "") or "")
         return report
+
+    DC_LABELS = {"speed": "dc_speed", "chars_per_line": "dc_chars_per_line",
+                 "lines": "dc_lines", "min_duration": "dc_min_duration",
+                 "max_duration": "dc_max_duration", "gap": "dc_gap",
+                 "overlap": "dc_overlap", "empty": "dc_empty",
+                 "untranslated": "dc_untranslated", "shaping": "dc_shaping",
+                 "bidi": "dc_bidi", "glyphs": "dc_glyphs", "burned": "dc_burned"}
+
+    def verdict_line(self, report, failed=True):
+        """جملة الفحص: الحكم، والفحص اللي وقع، وأرقام السطور بتاعته."""
+        checks = list((report or {}).get("checks") or [])
+        statuses = ("fail",) if failed else ("unverified", "fail")
+        worst = None
+        for status in statuses:
+            for check in checks:
+                if str(check.get("status")) == status and check.get("severity") == "hard":
+                    worst = check
+                    break
+            if worst is not None:
+                break
+        if worst is None:
+            return ""
+        label = tr(self.DC_LABELS.get(str(worst.get("id")), "dc_verdict_fail"))
+        # أرقام السطور قايمة لاتينية وسط نص عربي: لازم تتحاصر عشان ترتيبها
+        # ما يتقلبش (LRI ... PDI)
+        raw = ", ".join(str(number) for number in (worst.get("cues") or [])[:8])
+        cues = ("\u2066%s\u2069" % raw) if raw else ""
+        count = int(worst.get("count") or 0)
+        if worst.get("limit") is not None and worst.get("value") is not None and cues:
+            detail = tr("dc_fail_over") % (count, worst.get("value"), worst.get("limit"), cues)
+        elif cues:
+            detail = tr("dc_fail_cues") % (count, cues)
+        else:
+            detail = str(worst.get("note") or "")
+        self._last_verdict_detail = ("%s %s — %s" % (label, count, detail)).strip()
+        # السطر في الكارت سطر واحد: أرقام السطور بتيجي الأول عشان ما تتقطعش،
+        # ولو مفيش أرقام بنقول السبب نفسه
+        if cues:
+            head = tr("dc_short_fail") % cues if failed else tr("dc_short_unverified") % cues
+            return ("%s · %s" % (head, label)).strip()
+        return ("%s: %s" % (label, str(worst.get("note") or ""))).strip()
 
     # ---------- نوافذ مساعدة ----------
     def choose_output(self):

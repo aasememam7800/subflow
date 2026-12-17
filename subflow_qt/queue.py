@@ -215,16 +215,19 @@ class QueueRow(QtWidgets.QFrame):
         self.meta.setTextFormat(QtCore.Qt.PlainText)
         self.meta.setToolTip("")
         failed = entry.state == FAILED
-        if failed:
-            # الملف الفاشل: السبب والسجل مكان الحجم والمدة — مش فوقهم
+        # كارت المراجعة (فحص التسليم) لازم يوري السبب وأرقام السطور زي الفاشل،
+        # بس من غير زرار إعادة المحاولة لأنه مش فشل تشغيل
+        reviewing = entry.state == REVIEW and bool(entry.error)
+        if failed or reviewing:
             reason = entry.error or tr("log_hint")
             self.reason.setText("%s — <a href='log' style='color:#f08a83;'>%s</a>"
                                 % (_escape(self._reason_room(reason)), tr("log_word")))
-            self.reason.setToolTip(str(reason))
+            detail = str(getattr(entry, "delivery_detail", "") or "")
+            self.reason.setToolTip(("%s\n%s" % (detail, reason)) if detail else str(reason))
             self.reason.show()
             self.meta.hide()
             self.retry.setText(tr("retry"))
-            self.retry.show()
+            self.retry.setVisible(failed)
         else:
             self.reason.hide()
             self.retry.hide()

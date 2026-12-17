@@ -1358,6 +1358,48 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIsNotNone(window._setup_panel)
         self.assertTrue(window._setup_panel.isVisible())
         window._setup_panel.close()
+    def test_the_delivery_verdict_names_the_cues_that_failed(self):
+        engine, window = self.make(behavior={}, lang="en")
+        report = {"verdict": "fail", "summary": {"failed": 1, "unverified": 0},
+                  "checks": [{"id": "speed", "severity": "hard", "status": "fail",
+                              "count": 2, "cues": [12, 34], "value": 21.4, "limit": 17}]}
+        line = window.verdict_line(report)
+        self.assertIn("Delivery check: failed", line)
+        self.assertIn("Reading speed", line)
+        # أرقام السطور في السطر نفسه، والأسوأ والحد في التلميح
+        self.assertIn("12, 34", line)
+        self.assertIn("21.4", window._last_verdict_detail)
+        self.assertIn("17", window._last_verdict_detail)
+
+    def test_the_delivery_verdict_falls_back_to_the_check_note_without_cues(self):
+        engine, window = self.make(behavior={}, lang="en")
+        report = {"verdict": "fail", "summary": {"failed": 1},
+                  "checks": [{"id": "burned", "severity": "hard", "status": "fail",
+                              "count": 1, "cues": [],
+                              "note": "the file has no video track"}]}
+        line = window.verdict_line(report)
+        self.assertIn("no video track", line)
+
+    def test_a_failed_delivery_puts_that_line_on_the_card(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        import delivery_qa
+        real = delivery_qa.check_delivery
+        delivery_qa.check_delivery = lambda *a, **k: {
+            "verdict": "fail", "summary": {"failed": 1, "unverified": 0},
+            "checks": [{"id": "overlap", "severity": "hard", "status": "fail",
+                        "count": 1, "cues": [7], "value": 0.3, "limit": 0.0}]}
+        self.addCleanup(lambda: setattr(delivery_qa, "check_delivery", real))
+        entry.burned = os.path.join(engine.tmp, "burned.mp4")
+        report = window._delivery_check(entry, entry.burned)
+        self.assertIsNotNone(report)
+        self.assertIn("7", entry.error)
+        self.assertIn("Overlapping cues", entry.error)
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()
