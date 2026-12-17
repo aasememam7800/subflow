@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Opt-in social video settings, measured in pixels on the final 1080x1920 frame."""
 from dataclasses import dataclass
+import math
 import re
 import unicodedata
 
@@ -8,8 +9,6 @@ import i18n
 import subtitles
 
 WIDTH, HEIGHT = 1080, 1920
-MAX_READABLE_LINES = 3
-MAX_RENDER_LINES = 6
 # Scale to cover using the displayed aspect ratio (including anamorphic inputs),
 # round scaled dimensions up to even numbers, then take the center of the image.
 FRAME_FILTER = (
@@ -40,6 +39,48 @@ PLATFORMS = {
 }
 
 
+@dataclass(frozen=True)
+class CaptionLayout:
+    """The caption band in final-frame pixels, including its ASS anchor."""
+    left: int
+    right: int
+    band_top: int
+    band_bottom: int
+    top_aligned: bool
+    size: int
+    outline: int
+    line_length: int
+
+    @property
+    def ass_margins(self):
+        vertical = self.band_top if self.top_aligned else HEIGHT - self.band_bottom
+        return self.left, self.right, vertical
+
+    @property
+    def word_budget(self):
+        return (WIDTH - self.left - self.right - 2 * self.outline) / self.size
+
+    @property
+    def max_lines(self):
+        # Leave room for font fallback, diacritics and the border: estimate
+        # a line's advance conservatively, rather than assuming one em.
+        advance = math.ceil(self.size * 1.18)
+        return (self.band_bottom - self.band_top - 2 * self.outline) // advance
+
+
+def caption_layout(style):
+    platform = PLATFORMS[style["vertical_platform"]]
+    left, right, upper, lower = platform.margins
+    # Captions should not fill the whole middle of the picture. Reserve the
+    # quarter of the clear area nearest the selected edge as the caption band.
+    clear_bottom = HEIGHT - lower
+    band_height = (clear_bottom - upper) // 4
+    top_aligned = style["position"] == "Top"
+    band_top = upper if top_aligned else clear_bottom - band_height
+    return CaptionLayout(left, right, band_top, band_top + band_height, top_aligned,
+                         style["font_size"], style["outline"], style["line_length"])
+
+
 def preset(platform):
     item = PLATFORMS[platform]
     return {"vertical_platform": platform, "font_name": item.font,
@@ -53,7 +94,9 @@ def _token_em_width(token):
     for char in token:
         if unicodedata.category(char) in {"Cf", "Mn", "Me"}:
             continue
-        if char in "WM@%" or unicodedata.east_asian_width(char) in {"F", "W"}:
+        if char == " ":
+            width += 0.35
+        elif char in "WM@%" or unicodedata.east_asian_width(char) in {"F", "W"}:
             width += 1.0
         elif char in "ilI.,:;!|()'":
             width += 0.38
@@ -64,16 +107,32 @@ def _token_em_width(token):
     return width
 
 
-def prepared_rows(path, line_length, *, style=None):
+def _wrap_words(text, layout):
+    lines = []
+    line = ""
+    for word in text.split():
+        candidate = f"{line} {word}" if line else word
+        if line and (len(candidate) > layout.line_length or
+                     _token_em_width(candidate) > layout.word_budget):
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+    return lines
+
+
+class CaptionFitError(ValueError):
+    """The output can't be encoded until the user changes the subtitle layout."""
+
+
+def prepared_rows(path, layout):
     rows = subtitles.read_subs(path)
     if not rows:
-        raise ValueError(i18n.t("The subtitle file has no readable cues."))
+        raise CaptionFitError(i18n.t("The subtitle file has no readable cues."))
     result = []
-    word_budget = None
-    if style is not None:
-        left, right, _top, _bottom = PLATFORMS[style["vertical_platform"]].margins
-        inner_width = WIDTH - left - right - 2 * style["outline"]
-        word_budget = inner_width / style["font_size"]
+    suggestion = i18n.t("Shorten or split the cue, choose a smaller font, or try another preset.")
     for number, (start, end, text) in enumerate(rows, 1):
         # Keep times, cue order and dialogue. Strip formatting that could
         # otherwise override the platform margins or font in the ASS renderer.
@@ -81,20 +140,19 @@ def prepared_rows(path, line_length, *, style=None):
                       flags=re.IGNORECASE)
         text = " ".join(text.split())
         family = subtitles.family_from_text(text)
-        # CJK characters tend to occupy a full em. Treat the controls as a
-        # maximum, and use a shorter target for wide scripts so libass isn't
-        # left trying to fit an unbroken Japanese line into a narrow rail.
-        limit = line_length
         if subtitles.is_cjk(family):
-            limit = max(1, min(line_length // 2, int(word_budget) - 1 if word_budget else line_length))
-        lines = subtitles.split_lines(text, family, limit, preserve_edges=True)
-        # Reject clearly oversized cues before producing a file. Libass can
-        # wrap at spaces, but won't wrap a very long unbroken word or URL.
-        too_wide = word_budget is not None and any(
-            _token_em_width(word) > word_budget for line in lines for word in line.split())
-        if too_wide or len(lines) > MAX_RENDER_LINES or any(len(line) > line_length for line in lines):
-            message = "Cue %d is too large for this vertical layout. Shorten or split it in the subtitle editor."
-            raise ValueError(i18n.t(message) % number)
+            # Wide characters approach a full em. Leave space for punctuation
+            # that the splitter can attach to the preceding line.
+            limit = max(1, min(layout.line_length // 2, int(layout.word_budget) - 1))
+            lines = subtitles.split_lines(text, family, limit, preserve_edges=True)
+        else:
+            lines = _wrap_words(text, layout)
+        if any(len(line) > layout.line_length or _token_em_width(line) > layout.word_budget
+               for line in lines):
+            raise CaptionFitError(f"{i18n.t('Cue %d is too wide for this vertical layout.') % number} {suggestion}")
+        if len(lines) > layout.max_lines:
+            message = i18n.t("Cue %d wraps to %d lines, but this vertical layout fits %d.")
+            raise CaptionFitError(f"{message % (number, len(lines), layout.max_lines)} {suggestion}")
         result.append([start, end, "\n".join(lines)])
     # In ASS each explicit line needs its own direction decision, especially
     # when the new wrap puts a number or parenthesis at the end of a line.
@@ -104,11 +162,11 @@ def prepared_rows(path, line_length, *, style=None):
     return result
 
 
-def write_captions(path, rows, style, color):
-    item = PLATFORMS[style["vertical_platform"]]
-    top = style["position"] == "Top"
-    left, right, upper, lower = item.margins
-    subtitles.write_ass(path, rows, font=style["font_name"], size=style["font_size"],
-                        color=color, outline=style["outline"], position=style["position"],
-                        play_res=(WIDTH, HEIGHT), margins=(left, right, upper if top else lower),
-                        literal=True)
+def write_captions(path, rows, style, color, layout):
+    # Don't allow libass to silently add a line after preparation has validated
+    # the explicit breaks. The source-size ASS writer keeps its old default.
+    subtitles.write_ass(path, rows, font=style["font_name"], size=layout.size,
+                        color=color, outline=layout.outline,
+                        position="Top" if layout.top_aligned else "Bottom",
+                        play_res=(WIDTH, HEIGHT), margins=layout.ass_margins,
+                        literal=True, wrap_style=2)

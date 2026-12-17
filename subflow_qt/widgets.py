@@ -214,8 +214,9 @@ class StylePreview(QtWidgets.QWidget):
         painter.fillRect(rect, grad)
         if self.vertical:
             scale = rect.height() / 1920
-            left, right, top, bottom = (margin * scale for margin in self.vertical.margins)
-            safe = rect.adjusted(left, top, -right, -bottom)
+            band = self.vertical
+            safe = rect.adjusted(band.left * scale, band.band_top * scale,
+                                 -band.right * scale, -(1920 - band.band_bottom) * scale)
             painter.fillRect(safe, QtGui.QColor(80, 180, 170, 40))
             painter.setPen(QtGui.QPen(QtGui.QColor("#79aba8"), 1, QtCore.Qt.DashLine))
             painter.drawRect(safe)

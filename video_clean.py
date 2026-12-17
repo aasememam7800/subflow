@@ -1642,14 +1642,15 @@ def burn_vertical(video, srt_path, job, on_status, style):
         raise RuntimeError(t("Burning needs a file with a video track, and this file has none"))
 
     platform = style["vertical_platform"]
-    rows = vertical_output.prepared_rows(srt_path, style["line_length"], style=style)
+    layout = vertical_output.caption_layout(style)
+    rows = vertical_output.prepared_rows(srt_path, layout)
     os.makedirs(OUT_DIR, exist_ok=True)
     name = fit_name(os.path.splitext(os.path.basename(video))[0])
     target = unique_path(os.path.join(OUT_DIR, name + "_" + platform + "_9x16.mp4"))
     color = dict(COLORS).get(style["font_color"], "#FFFFFF")
     on_status(msg("Burning the subtitles into the video (re-encode, takes time)"))
     with tempfile.TemporaryDirectory(prefix="subflow-vertical-") as work:
-        vertical_output.write_captions(os.path.join(work, "captions.ass"), rows, style, color)
+        vertical_output.write_captions(os.path.join(work, "captions.ass"), rows, style, color, layout)
         command = [ffmpeg, "-y", "-i", os.path.abspath(video),
                    "-map", "0:V:0", "-map", "0:a:0?",
                    "-vf", vertical_output.FRAME_FILTER + ",ass=captions.ass",

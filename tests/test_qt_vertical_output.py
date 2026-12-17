@@ -1,6 +1,8 @@
 """The shipped presets are opt-in and don't change existing burn settings."""
 import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -9,10 +11,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 
 import delivery_qa
+import engine as real_engine
 import i18n
 from subflow_qt.pages_tools import BurnPage
 from test_qt import FakeEngine, wait_until
 import vertical_output
+import video_clean
 
 
 class QtVerticalOutputTest(unittest.TestCase):
@@ -103,3 +107,77 @@ class QtVerticalOutputTest(unittest.TestCase):
             self.assertEqual(check.call_count, 2)
         self.assertFalse(getattr(engine, "burn_calls", []))
         self.assertEqual(settings, {"font_size": 27})
+
+    def test_caption_fit_refuses_once_then_smaller_font_passes_real_export_and_qa(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        clip = root / "source.mp4"
+        ffmpeg = video_clean.tool_path("ffmpeg")
+        self.assertTrue(ffmpeg and video_clean.tool_path("ffprobe"))
+        subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+                        "color=c=black:s=320x180:r=4:d=5", "-c:v", "libx264", str(clip)],
+                       check=True, capture_output=True, timeout=60)
+        scenarios = (
+            ("en", "Quiet birds wait before flying south and leave the meadow.", 5),
+            ("ja", "今日は公園で友達に会って一緒に散歩して夕方に帰りました", 4),
+        )
+        for language, cue, default_lines in scenarios:
+            with self.subTest(language=language):
+                output = root / f"out-{language}"
+                srt = root / f"{language}.srt"
+                srt.write_text(f"1\n00:00:00,000 --> 00:00:04,700\n{cue}\n", encoding="utf-8")
+                engine, page = self.make({"language": language})
+                engine.burn_vertical = real_engine.burn_vertical
+                engine.current_family = real_engine.current_family
+                page.set_inputs(str(clip), str(srt))
+                self.select(page, ("vertical", "tiktok"))
+                failures = []
+                page.runner.failed.connect(failures.append)
+                # Don't require this OS image to have the same Japanese font
+                # coverage as Windows. Encode, layout and all other QA are real.
+                glyphs_pass = delivery_qa._result("glyphs", delivery_qa.HARD, delivery_qa.PASS)
+                reports = []
+
+                def record(*args, **kwargs):
+                    report = real_check(*args, **kwargs)
+                    reports.append(report)
+                    return report
+
+                real_check = delivery_qa.check_delivery
+                with mock.patch.object(video_clean, "OUT_DIR", str(output)), \
+                        mock.patch.object(video_clean, "run_cmd", wraps=video_clean.run_cmd) as encode, \
+                        mock.patch.object(delivery_qa, "check_glyphs", return_value=glyphs_pass), \
+                        mock.patch.object(delivery_qa, "check_delivery", side_effect=record) as check:
+                    page.start_btn.click()
+                    self.assertTrue(wait_until(self.app, lambda: not page.is_busy(), 8000))
+                    self.assertEqual(len(failures), 1)
+                    self.assertIn(f"Cue 1 wraps to {default_lines} lines", failures[0])
+                    self.assertIn("this vertical layout fits 3", failures[0])
+                    result_text = page.result_text.text()
+                    self.assertTrue(result_text.startswith("Export not started:"))
+                    self.assertEqual(result_text.count("Cue 1"), 1)
+                    self.assertIn("choose a smaller font", result_text)
+                    self.assertNotIn("Cue 1", page.status.text())
+                    for control in (page.open_dir_btn, page.open_btn, page.check_btn):
+                        self.assertTrue(control.isHidden())
+                    encode.assert_not_called()
+                    check.assert_not_called()
+                    self.assertEqual(page.last_output, "")
+                    self.assertFalse(output.exists())
+
+                    # Same text fits at this smaller size and still takes four
+                    # lines. This would fail under a second, hard-coded QA cap.
+                    page.size_box.setValue(34)
+                    page.start_btn.click()
+                    self.assertTrue(wait_until(self.app, lambda: not page.is_busy(), 12000))
+                    self.assertEqual(len(failures), 1)
+                    encode.assert_called_once()
+                    check.assert_called_once()
+                    self.assertTrue(Path(page.last_output).is_file())
+                    self.assertFalse(page.open_btn.isHidden())
+                    self.assertEqual(reports[0]["verdict"], delivery_qa.VERDICT_PASS)
+                    self.assertEqual(reports[0]["profile"]["lines_max"], 5)
+                    lines = next(item for item in reports[0]["checks"] if item["id"] == "lines")
+                    self.assertEqual(lines["value"], 4)
+                    self.assertEqual(lines["status"], delivery_qa.PASS)

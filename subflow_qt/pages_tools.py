@@ -794,10 +794,12 @@ class BurnPage(_ToolPage):
 
     def _update_preview(self):
         hex_color = dict(self.engine.burn_colors()).get(self.color_box.currentData(), "#FFFFFF")
+        layout = (vertical_output.caption_layout(self.current_style())
+                  if self._vertical_platform else None)
         self.preview.set_style(self.size_box.value(), hex_color, self.pos_box.currentData() or "Bottom",
                                self.outline_box.value(), self._family(),
-                               tr("vertical_preview_sample" if self._vertical_platform else "preview_text"),
-                               vertical=vertical_output.PLATFORMS.get(self._vertical_platform))
+                               tr("vertical_preview_sample" if layout else "preview_text"),
+                               vertical=layout)
 
     # ---- القوالب ----
     def _presets(self):
@@ -989,7 +991,7 @@ class BurnPage(_ToolPage):
     def _start_vertical(self, video, srt):
         style = self.current_style()
         style["font_name"] = self._family()
-        self._begin("vertical", tr("burn_running"), busy_bar=True)
+        self._begin("vertical", tr("vertical_checking_layout"), busy_bar=True)
 
         def work(ctx):
             job = self.engine.new_job()
@@ -999,13 +1001,17 @@ class BurnPage(_ToolPage):
             details = (srt, style, rows)
             return target, self._vertical_report(target, *details), details
 
-        self.runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+        def show_error(error):
+            key = "vertical_not_started" if isinstance(error, vertical_output.CaptionFitError) else "burn_failed"
+            return tr(key) % self.engine.friendly_error(error)
+
+        self.runner.start(work, on_error=show_error)
 
     def _vertical_report(self, target, srt, style, rows):
         # The glyph probe uses a compact test canvas, not the 1920px ASS style.
         glyph_style = self.engine.burn_style(22, "White", "Bottom", 2, style["font_name"])
         return self._delivery(target, srt, glyph_style, False, rendered_rows=rows,
-                              line_length=style["line_length"])
+                              layout=vertical_output.caption_layout(style))
 
     def _on_result(self, value):
         if self._mode == "check":
@@ -1021,7 +1027,8 @@ class BurnPage(_ToolPage):
         lines.extend(self._report_lines(report))
         self._show_result("\n".join(lines),
                           ok=bool(report and report.get("verdict") == delivery_qa.VERDICT_PASS))
-        self.check_btn.show()
+        for widget in (self.open_dir_btn, self.open_btn, self.check_btn):
+            widget.show()
 
     # ---- فحص التسليم ----
     def check_delivery(self):
@@ -1042,7 +1049,7 @@ class BurnPage(_ToolPage):
 
         self.runner.start(work, on_error=lambda error: str(error)[:200])
 
-    def _delivery(self, burned, srt, style, top, *, rendered_rows=None, line_length=None):
+    def _delivery(self, burned, srt, style, top, *, rendered_rows=None, layout=None):
         """الفحص نفسه. بيشتغل في خيط الشغل، وما بيرفعش استثناء للواجهة.
 
         أي عطل في الفحص نفسه بيطلع «ما اتأكدش» مش «عدّى»: الفحص اللي مش قادر
@@ -1056,8 +1063,8 @@ class BurnPage(_ToolPage):
             profile = langs.delivery_profile(family)
             options = {}
             if rendered_rows is not None:
-                profile["cpl_max"] = line_length
-                profile["lines_max"] = vertical_output.MAX_READABLE_LINES
+                profile["cpl_max"] = layout.line_length
+                profile["lines_max"] = layout.max_lines
                 options["rendered_rows"] = rendered_rows
             return delivery_qa.check_delivery(burned, srt, profile=profile,
                                               top=top, style=style, **options)
@@ -1134,4 +1141,12 @@ class BurnPage(_ToolPage):
         return self._label("dc_note_%s" % (note or "unknown"))
 
     def _on_failed(self, message):
-        self._show_result(tr("burn_failed") % message, ok=False)
+        if self._mode != "vertical":
+            self._show_result(tr("burn_failed") % message, ok=False)
+            return
+        self._show_result(message, ok=False)
+        # On a refused export there is no new file to reveal or recheck. Keep
+        # the reason in one place, and leave the crop warning by the action.
+        self.status.clear()
+        for widget in (self.open_dir_btn, self.open_btn, self.check_btn):
+            widget.hide()

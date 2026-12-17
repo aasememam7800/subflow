@@ -630,7 +630,7 @@ def write_srt(path, rows, newline="\r\n"):
 
 def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
               outline=2, position="Bottom", *, play_res=(384, 288),
-              margins=(30, 30, 30), literal=False):
+              margins=(30, 30, 30), literal=False, wrap_style=0):
     """يكتب ملف ass بسيط بنفس شكل الحرق، عشان المعاينة تبقى مطابقة."""
     value = str(color).lstrip("#")
     if len(value) != 6:
@@ -643,7 +643,7 @@ def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
-        "WrapStyle: 0",      # 0 = لف ذكي: فواصلنا الصريحة تفضل، والطويل بيتلفّ
+        "WrapStyle: %d" % wrap_style,  # 0: smart wrap. 2: explicit breaks only.
         "ScaledBorderAndShadow: yes",
         "PlayResX: %d" % play_res[0],
         "PlayResY: %d" % play_res[1],

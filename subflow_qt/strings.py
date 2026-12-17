@@ -382,6 +382,8 @@ _TABLE = {
     "vertical_line_length": ("الحد الأقصى لحروف السطر", "Characters per line"),
     "vertical_preview_label": ("معاينة مكان الترجمة", "Caption placement"),
     "vertical_preview_sample": ("نص تجريبي", "Sample text"),
+    "vertical_checking_layout": ("جاري فحص مساحة الترجمة…", "Checking caption fit…"),
+    "vertical_not_started": ("التصدير ما بدأش: %s", "Export not started: %s"),
     "vertical_export": ("صدّر الفيديو العمودي", "Export vertical MP4"),
     "preset_save": ("حفظ كقالب", "Save preset"),
     "preset_delete": ("امسح القالب", "Delete preset"),

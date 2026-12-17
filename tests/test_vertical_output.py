@@ -48,11 +48,11 @@ class VerticalOutputTest(unittest.TestCase):
                                check=True, capture_output=True, timeout=60)
         return json.loads(probe.stdout)["streams"]
 
-    def _bounds(self, path):
+    def _bounds(self, path, timestamp="0.25"):
         # On this dark fixture, white pixels come from the real rendered ASS
         # caption, not just its declared margins. Thick outlines may extend a
         # few additional pixels, kept off overlays by inset preset margins.
-        pixels = subprocess.run([self.ffmpeg, "-v", "error", "-ss", "0.25", "-i", path,
+        pixels = subprocess.run([self.ffmpeg, "-v", "error", "-ss", timestamp, "-i", path,
                                  "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
                                 check=True, capture_output=True, timeout=60).stdout
         width, height = vertical_output.WIDTH, vertical_output.HEIGHT
@@ -65,15 +65,14 @@ class VerticalOutputTest(unittest.TestCase):
         lowermost = max(y for _, y in points)
         return leftmost, rightmost, uppermost, lowermost, len(points)
 
-    def _wide_reference(self, platform, style, rows):
+    def _wide_reference(self, font, size, rows):
         # Render the same caption, font, line breaks and vertical position,
         # with relaxed side margins. A bright-pixel deficit in the normal
         # export would detect a missing glyph, word or line for this fixture.
         ass = self.base / "reference.ass"
-        subtitles.write_ass(ass, rows, font=style["font_name"], size=style["font_size"],
-                            outline=style["outline"], position=style["position"],
-                            play_res=(1080, 1920), margins=(10, 10, platform.margins[3]),
-                            literal=True)
+        subtitles.write_ass(ass, rows, font=font, size=size, outline=3, position="Bottom",
+                            play_res=(1080, 1920), margins=(10, 10, 720),
+                            literal=True, wrap_style=2)
         reference = str(self.base / "reference.mp4")
         subprocess.run([self.ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
                         "color=c=0x183248:s=1080x1920:r=4:d=1", "-vf", "ass=reference.ass",
@@ -84,7 +83,12 @@ class VerticalOutputTest(unittest.TestCase):
     def test_platform_encodes_crop_and_draw_inside_safe_band(self):
         video = self._clip()
         original_srt = self.srt.read_bytes()
-        for key, platform in vertical_output.PLATFORMS.items():
+        # Expected visual anchors and reference font metrics are independent
+        # of the preset code. Stay close to the anchor, not just inside a wide safe area.
+        expected = {"tiktok": (540, 320, 760, 970, "Arial", 54),
+                    "reels": (540, 245, 835, 977, "Segoe UI", 52),
+                    "shorts": (473, 96, 850, 982, "Arial", 50)}
+        for key, (center, left, right_edge, band_top, font, size) in expected.items():
             with self.subTest(platform=key):
                 style = vertical_output.preset(key)
                 path, rows = self._export(video, style)
@@ -101,16 +105,18 @@ class VerticalOutputTest(unittest.TestCase):
                 raw = Path(path).read_bytes()
                 self.assertLess(raw.index(b"moov"), raw.index(b"mdat"))
                 x1, x2, y1, y2, count = self._bounds(path)
-                rx1, rx2, ry1, ry2, reference_count = self._wide_reference(platform, style, rows)
+                rx1, rx2, ry1, ry2, reference_count = self._wide_reference(font, size, rows)
                 self.assertAlmostEqual(x2 - x1, rx2 - rx1, delta=2)
                 self.assertAlmostEqual(y2 - y1, ry2 - ry1, delta=2)
                 self.assertLess(abs(count - reference_count), reference_count * 0.04)
-                left, right, top, bottom = platform.margins
+                self.assertAlmostEqual((x1 + x2) / 2, center, delta=6)
                 self.assertGreaterEqual(x1, left)
-                self.assertLess(x2, 1080 - right)
-                self.assertGreaterEqual(y1, top)
-                self.assertLess(y2, 1920 - bottom)
-                self.assertGreater(y2, 1100, "the lower caption was put at the wrong height")
+                self.assertLess(x2, right_edge)
+                self.assertGreaterEqual(y1, band_top)
+                # Glyphs sit a few pixels inside the ASS baseline/descender
+                # margin. A whole-line shift must not pass on containment alone.
+                self.assertGreaterEqual(y2, 1180)
+                self.assertLess(y2, 1200)
                 # At the left edge, red from the cropped-away side would
                 # register a much higher red channel than blue.
                 pixel = subprocess.run([self.ffmpeg, "-v", "error", "-i", path,
@@ -121,11 +127,27 @@ class VerticalOutputTest(unittest.TestCase):
         self.assertEqual(self.srt.read_bytes(), original_srt)
 
     def test_anamorphic_silent_clip_and_top_placement(self):
-        path, _rows = self._export(self._clip(audio=False, sar="4/3"),
-                                   {**vertical_output.preset("shorts"), "position": "Top"})
+        subtitles.write_srt(self.srt, [(0.0, 0.5, "Look closely at the frame!"),
+                                       (0.5, 1.0, "Go now.")], newline="\n")
+        path, rows = self._export(self._clip(audio=False, sar="4/3"),
+                                  {**vertical_output.preset("shorts"), "position": "Top"})
         v, = self._streams(path)
         self.assertEqual((v["width"], v["height"], v["sample_aspect_ratio"]), (1080, 1920, "1:1"))
-        self.assertLess(self._bounds(path)[3], 550)
+        self.assertEqual([row[:2] for row in rows], [[0.0, 0.5], [0.5, 1.0]])
+        widths = []
+        for time in ("0.25", "0.75"):
+            with self.subTest(time=time):
+                x1, x2, y1, y2, _count = self._bounds(path, time)
+                self.assertAlmostEqual((x1 + x2) / 2, 473, delta=6)
+                self.assertGreaterEqual(x1, 96)
+                self.assertLess(x2, 850)
+                self.assertGreaterEqual(y1, 325)  # Minimum Top edge clearance.
+                self.assertLess(y1, 345)          # And close to that anchor.
+                self.assertLess(y2, 543)          # Inside the independently expected top band.
+                widths.append(x2 - x1)
+        # The second cue is much shorter. Checking the width change proves
+        # the second frame contains the new cue rather than a stale first one.
+        self.assertGreater(widths[0] - widths[1], 40)
 
     def test_horizontal_keeps_dimensions_and_audio_behavior(self):
         job = {"cancel": threading.Event(), "proc": None}
@@ -155,7 +177,8 @@ class VerticalOutputTest(unittest.TestCase):
         self.srt.write_text("1\n00:00:00,100 --> 00:00:01,200\n{\\an8}One short line then another line.\n\n"
                             "2\n00:00:01,500 --> 00:00:03,000\nهذا نص (123)\n",
                             encoding="utf-8")
-        rows = vertical_output.prepared_rows(self.srt, 13)
+        layout = vertical_output.caption_layout({**vertical_output.preset("reels"), "line_length": 13})
+        rows = vertical_output.prepared_rows(self.srt, layout)
         self.assertEqual([row[:2] for row in rows], [[0.1, 1.2], [1.5, 3.0]])
         self.assertEqual(" ".join(rows[0][2].split()), "One short line then another line.")
         self.assertTrue(all(len(line) <= 13 for line in rows[0][2].splitlines()))
