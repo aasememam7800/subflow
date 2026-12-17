@@ -55,7 +55,7 @@ class GlossaryIoTest(unittest.TestCase):
         gate = threading.Event()
         started = []
 
-        def slow_import(path):
+        def slow_import(path, encoding=""):
             started.append(path)
             gate.wait(10)
             return {"read": 1, "added": 1, "total": 1}
@@ -86,7 +86,7 @@ class GlossaryIoTest(unittest.TestCase):
         page = window.prefs
         finished = []
 
-        def slow_import(path):
+        def slow_import(path, encoding=""):
             time.sleep(0.4)
             finished.append(path)
             return {"read": 1, "added": 1, "total": 1}
@@ -108,7 +108,7 @@ class GlossaryIoTest(unittest.TestCase):
     def test_a_failing_import_shows_the_reason_and_unlocks_the_buttons(self):
         engine, page = self.make()
 
-        def refuse(path):
+        def refuse(path, encoding=""):
             raise memory_io.MemoryIOError("الملف أكبر من الحد المسموح (50 ميجا)")
 
         engine.import_tm = refuse
