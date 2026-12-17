@@ -124,6 +124,12 @@ def save_settings(settings):
     من غير الحجب ده، القيم المحقونة في الذاكرة كانت هتتكتب plaintext في الملف
     وتلغي فايدة keyring من غير ما حد ياخد باله.
     """
+    # الحجب هنا مش عند اللي بينادي: صفحة الإعدادات بتبعت قاموس جاهز، فأي
+    # حماية في مكان النداء بتتخطى. لو القراءة فشلت والملف موجود، اللي في الإيد
+    # افتراضات - وكتابتها بتمسح إعدادات المستخدم الحقيقية.
+    if not settings_read_ok():
+        log_exception("settings not saved: the file exists but could not be read")
+        return False
     data = dict(settings)
     store = _keyring()
     if store is not None:
@@ -138,6 +144,23 @@ def save_settings(settings):
             if stored == value:
                 data[field] = ""
     return _vc.save_settings(data)
+
+
+def settings_read_ok():
+    """هل آخر قراءة للإعدادات جابت الملف فعلًا؟
+
+    video_clean بترجّع الافتراضيات لو القراءة فشلت، وعلامة القراءة الناجحة
+    عندها في _LAST_LOAD. من غير السؤال ده، أي فشل قراءة يتحوّل لحفظ فوق ملف
+    المستخدم - وده كان بيضيّع الإعدادات كلها.
+    """
+    try:
+        if str(_vc._LAST_LOAD[0] or "") == str(_vc.SETTINGS_PATH):
+            return True
+        # ملف مش موجود خالص حاجة تانية: أول تشغيل مفيش إعدادات تتكتب فوقها،
+        # فالحفظ بيعمل الملف - والهجرة لازم تشتغل عشان الصفوف القديمة تتراجع.
+        return not os.path.exists(_vc.SETTINGS_PATH)
+    except Exception:
+        return False
 
 
 def claim_session():
