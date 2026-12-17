@@ -99,8 +99,12 @@
   "methods": 36,
   "plain": 0
  },
+ "tests/test_no_speech_pipeline_wiring.py": {
+  "methods": 6,
+  "plain": 0
+ },
  "tests/test_no_speech_rule.py": {
-  "methods": 9,
+  "methods": 10,
   "plain": 0
  },
  "tests/test_project_controller.py": {

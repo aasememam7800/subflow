@@ -4,14 +4,9 @@ This suite runs the production SubFlow transcription path with FFmpeg, faster-wh
 
 ## How this is split from the rule tests
 
-The rule itself — `qc.is_likely_non_speech` and `qc.needs_original_voice_check` — is covered by `tests/test_no_speech_rule.py`, which needs no model, no audio and no FFmpeg, so it runs in CI on every commit. It pins the thresholds, the missing-evidence behaviour and the difference between "drop this cue" and "corroborate this cue".
+The pure rule is covered by `tests/test_no_speech_rule.py`. `tests/test_no_speech_pipeline_wiring.py` covers the production transcription and Qt worker wiring with fake raw/processed tracks: original-track overlap, fallback when denoise removes all VAD activity, and skipping Arabic translation when no cue is left. They run on every push with the normal unit suite and do not download Whisper or media.
 
-This file is the acoustic evidence on top of that. It is **not** discovered by `tools/run_tests.py` (the name does not match `test_*.py`) because every case needs real Whisper fixtures, and a suite whose only proof skips wherever the fixtures are absent is a suite nobody is checking. Run it deliberately:
-
-```bash
-SUBFLOW_ASR_FIXTURES=/path/to/fixtures python tests/asr_no_speech_e2e.py
-SUBFLOW_ASR_FIXTURES=/path/to/fixtures SUBFLOW_ASR_DEMUCS=1 python tests/asr_no_speech_e2e.py
-```
+The acoustic suite deliberately stays outside normal `test_*.py` discovery. GitHub Actions' **Real-audio no-speech regression** runs it weekly and on manual dispatch with real fixtures, in separate jobs with Demucs off and on. A fixture download/setup failure, skipped selected case or zero execution fails the job.
 
 ## Prepare local inputs
 
@@ -31,12 +26,15 @@ Music credit and licensing: [Incompetech licensing FAQ](https://incompetech.com/
 
 ## Run
 
-Use Python 3.11 with `requirements-qt.txt` and `requirements.txt` installed, and FFmpeg/ffprobe on PATH. Set `SUBFLOW_ASR_FIXTURES` to the directory above and run:
+Use Python 3.11 with `requirements-qt.txt` installed, and FFmpeg/ffprobe on PATH. From the repository root, set `SUBFLOW_ASR_FIXTURES` to the fixture directory and invoke the script, not default unittest discovery:
 
-```text
-python -m unittest discover -s tests -p test_no_speech_pipeline.py -v
+```bash
+SUBFLOW_ASR_FIXTURES=/path/to/fixtures python tests/asr_no_speech_e2e.py
+SUBFLOW_ASR_FIXTURES=/path/to/fixtures SUBFLOW_ASR_DEMUCS=1 python tests/asr_no_speech_e2e.py
 ```
 
-Set `SUBFLOW_ASR_SMALL_MODEL` to the path of a local Systran faster-whisper-small snapshot, or leave it unset to use the installed/cached `small` model (which may download on first use). For full separation runs set `SUBFLOW_ASR_DEMUCS=1`, install Demucs 4.0.1 and cache the default `htdemucs` weights. The non-silence cases fail if separation silently falls back to unseparated audio. On all-zero audio htdemucs itself can fail; the silence test permits the application's normal fallback there and still requires an empty result. You can run individual cases from the repository root with `PYTHONPATH=.:tests python -m unittest test_no_speech_pipeline.NoSpeechPipelineTests.test_credits_skip_automatic_arabic_translation` (use the equivalent path syntax on Windows).
+On Windows, set those environment variables in the shell before running `python tests/asr_no_speech_e2e.py`. A successful run prints the number of cases executed (9 without Demucs, 10 with Demucs). No cases, missing fixtures, an unknown test name, or an incomplete run exit nonzero. To select one case, append its method name, for example `python tests/asr_no_speech_e2e.py test_credits_skip_automatic_arabic_translation`.
+
+Set `SUBFLOW_ASR_SMALL_MODEL` to the path of a local Systran faster-whisper-small snapshot, or leave it unset to use the installed/cached `small` model (which may download on first use). For full separation runs install Demucs 4.0.1 and cache or permit downloading the default `htdemucs` weights. The non-silence cases fail if separation silently falls back to unseparated audio. On all-zero audio htdemucs itself can fail; the silence test permits the application's normal fallback there and still requires an empty result.
 
 Demucs keeps its default time shift, but SubFlow seeds the separation subprocess so the shift is repeatable on the same software and hardware stack. Cross-machine byte identity is not guaranteed. Individual transcript scores are not the assertions. With denoise on, the credits and the music bed can contain VAD false positives; a positive VAD region or an English language guess is not itself evidence for a subtitle. On a constrained Linux runner, default htdemucs was killed under the system allocator; the same default command completed when run with jemalloc and one CPU thread. This was a test environment workaround, not a product dependency or a change to separation options.

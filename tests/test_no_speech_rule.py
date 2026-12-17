@@ -2,9 +2,8 @@
 """The no-speech rule itself, with no model and no audio.
 
 The acoustic end-to-end cases live in tests/asr_no_speech_e2e.py and need real
-Whisper fixtures, so they cannot be the only proof of this rule: they skip
-wherever the fixtures are absent, and a rule whose only test skips is a rule
-nobody is checking. These tests drive the two pure functions in qc directly, so
+Whisper fixtures, so they cannot be the only proof of this rule. These tests
+drive the two pure functions in qc directly, so
 a change to the thresholds or to the missing-evidence handling fails in CI on
 every run.
 
@@ -61,6 +60,14 @@ class NeedsOriginalVoiceCheckTests(unittest.TestCase):
         self.assertTrue(qc.needs_original_voice_check({"no_speech_prob": 0.45}))
         self.assertTrue(qc.needs_original_voice_check(
             {"no_speech_prob": 0.44, "avg_logprob": -0.85}))
+
+    def test_weak_decode_corroboration_includes_exact_point_35(self):
+        for no_speech, logprob, expected in (
+                (0.349999, -0.81, False), (0.35, -0.80, True),
+                (0.35, -0.799999, False)):
+            with self.subTest(no_speech=no_speech, logprob=logprob):
+                self.assertEqual(qc.needs_original_voice_check(
+                    {"no_speech_prob": no_speech, "avg_logprob": logprob}), expected)
 
     def test_a_clear_cue_does_not(self):
         self.assertFalse(qc.needs_original_voice_check({"no_speech_prob": 0.10}))

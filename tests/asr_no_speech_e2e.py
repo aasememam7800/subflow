@@ -15,8 +15,6 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-@unittest.skipUnless(os.environ.get("SUBFLOW_ASR_FIXTURES"),
-                     "set SUBFLOW_ASR_FIXTURES to run real Whisper small tests")
 class NoSpeechPipelineTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -139,8 +137,14 @@ class NoSpeechPipelineTests(unittest.TestCase):
         if not self.demucs:
             self.assertIn("No-speech guard: dropped", log)
 
-    def test_other_music_skips_automatic_arabic_translation(self):
-        self._assert_no_speech("beat.wav", "bed.wav", "cinema.wav")
+    def test_instrumental_beat_skips_automatic_arabic_translation(self):
+        self._assert_no_speech("beat.wav")
+
+    def test_ambient_music_skips_automatic_arabic_translation(self):
+        self._assert_no_speech("bed.wav")
+
+    def test_cinematic_music_skips_automatic_arabic_translation(self):
+        self._assert_no_speech("cinema.wav")
 
     def test_digital_silence_skips_automatic_arabic_translation(self):
         self._assert_no_speech("silence.mp4")
@@ -195,5 +199,44 @@ class NoSpeechPipelineTests(unittest.TestCase):
         self.assertIn("blade has", text.lower())
 
 
+def main(argv):
+    """Fail on missing fixtures, zero execution or an incomplete run."""
+    if not os.environ.get("SUBFLOW_ASR_FIXTURES"):
+        print("No acoustic tests ran: set SUBFLOW_ASR_FIXTURES to the fixture directory.",
+              file=sys.stderr)
+        return 1
+
+    loader = unittest.defaultTestLoader
+    available = loader.getTestCaseNames(NoSpeechPipelineTests)
+    if os.environ.get("SUBFLOW_ASR_DEMUCS") != "1":
+        available = [name for name in available
+                     if name != "test_demucs_can_recover_speech_the_raw_vad_misses"]
+    selected = argv or available
+    invalid = sorted(set(selected) - set(available))
+    if not selected or invalid or len(set(selected)) != len(selected):
+        print("No acoustic tests ran: select distinct methods available in this mode. "
+              "Unknown or unavailable: %s. Available: %s."
+              % (", ".join(invalid) or "none", ", ".join(available)), file=sys.stderr)
+        return 1
+
+    expected = os.environ.get("SUBFLOW_ASR_EXPECT_CASES")
+    if expected is not None and expected != str(len(selected)):
+        print("No acoustic tests ran: scheduling requires %s cases, but selected %d."
+              % (expected, len(selected)), file=sys.stderr)
+        return 1
+
+    suite = unittest.TestSuite(NoSpeechPipelineTests(name) for name in selected)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    executed = result.testsRun - len(result.skipped)
+    if executed == 0:
+        print("No acoustic tests ran.", file=sys.stderr)
+    elif executed != len(selected):
+        print("Incomplete acoustic run: executed %d of %d selected tests."
+              % (executed, len(selected)), file=sys.stderr)
+    else:
+        print("Acoustic tests executed: %d of %d." % (executed, len(selected)))
+    return 0 if executed == len(selected) and executed > 0 and result.wasSuccessful() else 1
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    raise SystemExit(main(sys.argv[1:]))
