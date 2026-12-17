@@ -110,11 +110,12 @@ class InstallTest(unittest.TestCase):
         """
         lists = _setup_bat_lists()
         self.assertGreaterEqual(len(lists), 2, "setup.bat should copy and then verify")
-        copied, verified = lists[0], lists[1]
-        self.assertGreaterEqual(len(copied), 40, "the copy list looks truncated")
-        self.assertGreaterEqual(len(verified), 40, "the verify list looks truncated")
-        self.assertEqual(_list_parity_problems(copied, verified), [],
-                         "setup.bat copies one set of files and verifies another")
+        first = lists[0]
+        self.assertGreaterEqual(len(first), 40, "the copy list looks truncated")
+        for index, block in enumerate(lists):
+            self.assertGreaterEqual(len(block), 40, "list %d looks truncated" % index)
+            self.assertEqual(_list_parity_problems(first, block), [],
+                             "setup.bat block %d carries a different set of files" % index)
 
     def test_the_parity_check_catches_a_module_dropped_from_one_list_only(self):
         """التحقق من التحقق: لو موديول اتشال من قايمة واحدة بس، الفحص يمسكه.
@@ -135,6 +136,38 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(_list_parity_problems(copied, verified),
                          ["verified but not copied: " + module])
         self.assertEqual(_list_parity_problems(lists[0], lists[1]), [])
+
+    def test_the_verify_step_compares_the_bytes_not_only_the_names(self):
+        """الوجود مش كفاية: ملف صفر بايت أو نسخة قديمة بنفس الاسم بتعدّي الفحص.
+
+        الفحص القديم كان `if exist` بس، فالملف اللي اتحطّ ناقص أو نسخة قديمة
+        بنفس الاسم بيعدّي، والتطبيق بيفضل عطل من غير ما حد يقول حاجة.
+        """
+        text = _read("setup.bat")
+        self.assertIn("EMPTY", text)
+        self.assertIn("DIFFERENT", text)
+        self.assertIn('"%%~zD"=="0"', text, "no zero-byte check on the installed file")
+        self.assertIn('if not "%%~zS"=="%%~zD"', text,
+                      "no size comparison against the package")
+        # والمقارنة لازم توقف التركيب، مش تسجّل وتكمّل
+        self.assertRegex(text, r"if defined BADCOPY[\s\S]{0,400}exit /b 1")
+
+    def test_a_leftover_module_is_reported_and_never_deleted(self):
+        """موديول زيادة بيتقال عليه بالاسم، ومش بيتشال من مجلد التركيب.
+
+        المجلد ده هو نفسه مجلد بيانات التطبيق، فأي ملف جواه ممكن يكون بتاع
+        المستخدم. التركيب مالوش حق يقرر إن ملف مش بتاعه ويحذفه.
+        """
+        text = _read("setup.bat")
+        self.assertIn("LEFTOVER", text)
+        start = text.index('for %%F in ("%DEST%\\*.py")')
+        end = text.index("if defined LEFTOVER", start)
+        block = text[start:end]
+        self.assertIn('>> "%INSTLOG%"', block,
+                      "a leftover is not written to the install log")
+        for danger in ("del ", "erase ", "rmdir", " rd /", "move "):
+            self.assertNotIn(danger, block.lower(),
+                             "the leftover pass must not touch the file: " + danger)
 
     def test_check_release_requires_what_the_launcher_runs(self):
         for name in _launcher_files():
