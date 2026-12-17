@@ -2,6 +2,17 @@
 
 This suite runs the production SubFlow transcription path with FFmpeg, faster-whisper 1.2.1 / CTranslate2 4.9.3 and the multilingual Systran Whisper **small** checkpoint on CPU int8. Auto language and word timestamps are enabled. Denoise is on. The empty-result tests run the real Qt worker with automatic Arabic translation enabled and verify it never calls the downstream stage and writes no subtitle or text output. The speech cases inspect the actual generated cues. No media, model downloads or Qt display are needed for the default unit suite.
 
+## How this is split from the rule tests
+
+The rule itself — `qc.is_likely_non_speech` and `qc.needs_original_voice_check` — is covered by `tests/test_no_speech_rule.py`, which needs no model, no audio and no FFmpeg, so it runs in CI on every commit. It pins the thresholds, the missing-evidence behaviour and the difference between "drop this cue" and "corroborate this cue".
+
+This file is the acoustic evidence on top of that. It is **not** discovered by `tools/run_tests.py` (the name does not match `test_*.py`) because every case needs real Whisper fixtures, and a suite whose only proof skips wherever the fixtures are absent is a suite nobody is checking. Run it deliberately:
+
+```bash
+SUBFLOW_ASR_FIXTURES=/path/to/fixtures python tests/asr_no_speech_e2e.py
+SUBFLOW_ASR_FIXTURES=/path/to/fixtures SUBFLOW_ASR_DEMUCS=1 python tests/asr_no_speech_e2e.py
+```
+
 ## Prepare local inputs
 
 Download the following into an external directory using the listed names. The regression generates the cuts and mixes with FFmpeg; no fixture media is stored in the repo or included in a release.

@@ -95,8 +95,8 @@
   "methods": 36,
   "plain": 0
  },
- "tests/test_no_speech_pipeline.py": {
-  "methods": 8,
+ "tests/test_no_speech_rule.py": {
+  "methods": 9,
   "plain": 0
  },
  "tests/test_project_controller.py": {
