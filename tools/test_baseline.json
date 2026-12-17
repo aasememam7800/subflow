@@ -231,6 +231,10 @@
   "methods": 4,
   "plain": 0
  },
+ "tests/test_script_aware_length.py": {
+  "methods": 18,
+  "plain": 0
+ },
  "tests/test_settings_guard.py": {
   "methods": 6,
   "plain": 0
