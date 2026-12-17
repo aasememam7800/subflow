@@ -25,6 +25,8 @@ except Exception:      # بيشتغل من غير واجهة (اختبارات �
         return text
 import re
 
+SUBTITLE_FORMATS = (".srt", ".ass", ".vtt", ".ssa")
+
 FAMILY_OF_LANG = {
     "ar": "arabic",
     "en": "latin", "fr": "latin", "de": "latin", "tr": "latin",
@@ -825,3 +827,76 @@ if __name__ == "__main__":
         print("==", family, limits_for(family))
         for start, end, text in reflow(demo, family):
             print("  %6.2f-%6.2f %s" % (start, end, text.replace("\n", " / ")))
+
+
+# In-place editing is narrower than reading or exporting: a cue-only editor
+# must not discard project-specific notes, cue geometry, or per-cue styles.
+_VTT_EDITABLE_TIME = re.compile(
+    r"^(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}\s+-->\s+(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}$")
+_SSA_FIELDS = ("marked", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text")
+
+
+def _save_refused():
+    return RuntimeError(t("This subtitle file has format data the editor cannot preserve. Use Save As to keep the original."))
+
+
+def write_edited_vtt(destination, original, rows):
+    if os.path.exists(original):
+        with open(original, encoding="utf-8-sig") as handle:
+            blocks = re.split(r"\n[ \t]*\n", handle.read().strip("\n"))
+        if not blocks or blocks[0].strip() != "WEBVTT":
+            raise _save_refused()
+        for number, block in enumerate(blocks[1:], 1):
+            lines = block.splitlines()
+            if lines and lines[0].strip() == str(number):
+                lines.pop(0)
+            if (len(lines) < 2 or not _VTT_EDITABLE_TIME.fullmatch(lines[0].strip()) or
+                    any(re.search(r"<[^>]+>", line) for line in lines[1:])):
+                raise _save_refused()
+    for _start, _end, text in rows:
+        if any(not line.strip() or "-->" in line for line in text.split("\n")):
+            raise _save_refused()
+    import exports
+    return exports.write_vtt(destination, rows)
+
+
+def write_edited_ssa(destination, original, rows):
+    if not os.path.exists(original):
+        import exports
+        return exports.write_ssa(destination, rows)
+    with open(original, encoding="utf-8-sig") as handle:
+        lines = handle.read().splitlines()
+    events = [index for index, line in enumerate(lines) if line.strip().lower() == "[events]"]
+    if len(events) != 1 or not any("scripttype: v4.00" == line.strip().lower() for line in lines):
+        raise _save_refused()
+    header = events[0] + 1
+    while header < len(lines) and not lines[header].strip():
+        header += 1
+    if header >= len(lines):
+        raise _save_refused()
+    key, _, fields = lines[header].partition(":")
+    if key.strip().lower() != "format" or tuple(f.strip().lower() for f in fields.split(",")) != _SSA_FIELDS:
+        raise _save_refused()
+    template = None
+    for line in lines[header + 1:]:
+        if not line.strip():
+            continue
+        key, _, value = line.partition(":")
+        fields = value.lstrip().split(",", 9)
+        if key.strip().lower() != "dialogue" or len(fields) != 10:
+            raise _save_refused()
+        # The editor has timestamps and text, not cue-specific style fields.
+        prefix = fields[:1] + fields[3:9]
+        if template is None:
+            template = prefix
+        if template != prefix or re.search(r"\{\\[^}]*\}", fields[9]):
+            raise _save_refused()
+    if template is None:
+        raise _save_refused()
+    result = lines[:header + 1]
+    for start, end, text in rows:
+        body = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
+        fields = template[:1] + [ass_time(start), ass_time(end)] + template[1:] + [body]
+        result.append("Dialogue: " + ",".join(fields))
+    with open(destination, "w", encoding="utf-8-sig", newline="\r\n") as handle:
+        handle.write("\n".join(result) + "\n")

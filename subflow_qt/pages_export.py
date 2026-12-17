@@ -8,6 +8,8 @@ import os
 
 from PySide6 import QtCore, QtWidgets
 
+from subtitles import SUBTITLE_FORMATS
+
 from .pages import _scroll
 from .strings import tr
 from .widgets import SubtitlePathPicker, button, card, label
@@ -49,7 +51,7 @@ class ExportPage(QtWidgets.QWidget):
 
         self.file_card, fl = card()
         self.file_title = label("", "H2")
-        self.picker = SubtitlePathPicker((".srt", ".ass"))
+        self.picker = SubtitlePathPicker(SUBTITLE_FORMATS)
         self.picker.pathChanged.connect(lambda _p: self._sync())
         self.hint = label("", "Muted", wrap=True)
         fl.addWidget(self.file_title)

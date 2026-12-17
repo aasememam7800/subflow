@@ -259,6 +259,10 @@
   "methods": 7,
   "plain": 0
  },
+ "tests/test_subtitle_format_reimport.py": {
+  "methods": 6,
+  "plain": 0
+ },
  "tests/test_text_route_engine.py": {
   "methods": 4,
   "plain": 0

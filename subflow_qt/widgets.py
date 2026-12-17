@@ -215,7 +215,7 @@ class SubtitleEncodingDialog(QtWidgets.QDialog):
             self.accept()
 
 
-SUBTITLE_ENCODING_EXTS = (".srt", ".ass")
+SUBTITLE_ENCODING_EXTS = (".srt", ".ass", ".vtt", ".ssa")
 
 
 class SubtitlePathPicker(PathPicker):
