@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - demucs: '0'
-            cases: '9'
-          - demucs: '1'
             cases: '10'
+          - demucs: '1'
+            cases: '17'
     env:
       QT_QPA_PLATFORM: offscreen
       OMP_NUM_THREADS: '2'
@@ -69,6 +69,15 @@ jobs:
           fetch jfk.wav 'https://raw.githubusercontent.com/ggerganov/whisper.cpp/b0a11594aec50892a02cd8d129eee2dfe93a8bb8/samples/jfk.wav'
           fetch whisper.wav 'https://journals.plos.org/plosone/article/file?type=supplementary&id=10.1371/journal.pone.0086980.s002'
           fetch hello.ogg 'https://upload.wikimedia.org/wikipedia/commons/5/52/En-us-hello.ogg'
+          if [ "$SUBFLOW_ASR_DEMUCS" = 1 ]; then
+            acceptance_dir="$RUNNER_TEMP/subflow-asr-sentinels"
+            mkdir -p "$acceptance_dir"
+            fixture_ref='https://raw.githubusercontent.com/aasememam7800/subflow/de2aadcc2070666798894023cb93da55caef30de/tests/acceptance-video/media'
+            for clip in music_only sports silence applause beat noise; do
+              fetch "$acceptance_dir/$clip.mp4" "$fixture_ref/$clip.mp4"
+            done
+            printf 'SUBFLOW_ASR_SENTINEL_FIXTURES=%s\n' "$acceptance_dir" >> "$GITHUB_ENV"
+          fi
       - name: Fetch pinned Whisper small weights
         env:
           HF_HUB_DISABLE_XET: '1'

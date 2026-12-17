@@ -1,4 +1,5 @@
 """Opt-in real Whisper small + FFmpeg regression. See tests/asr-no-speech.md."""
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -13,6 +14,16 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+# Exact bytes from the acceptance run's checkout, not local re-encodes.
+ACCEPTANCE_SHA256 = {
+    "music_only": "cb72b7896ff07a26619e2ec8a67f785c87f7dce40bc2d8311adf3348bfd9a30d",
+    "sports": "b93338b0732da3111fc8e6d96222515d43996c1a96d894c46036c52770d15f6a",
+    "silence": "b7280c08ee812bf0b8dc8553c8fbbb5062d610feb059bd1a6de3926ef92209f4",
+    "applause": "2d0d869c44029eab405868ff3ab3d219f314cfe997ec8a546e78eb6f0e2616ad",
+    "beat": "f9dbfa511730bd12269bf7a4a336d7f71c9e6070d48900158607d34f450e269e",
+    "noise": "bb115a5788298a66e3f7a8deaa294d5e084eb9a5ac32bc81ec20c52f89178463",
+}
 
 
 class NoSpeechPipelineTests(unittest.TestCase):
@@ -36,6 +47,16 @@ class NoSpeechPipelineTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(prefix="subflow-asr-")
         cls.addClassCleanup(folder.cleanup)
         cls.inputs = Path(folder.name)
+        exact_root = os.environ.get("SUBFLOW_ASR_SENTINEL_FIXTURES")
+        if exact_root:
+            for name, expected in ACCEPTANCE_SHA256.items():
+                source = Path(exact_root) / (name + ".mp4")
+                if not source.is_file():
+                    raise RuntimeError("Missing acceptance fixture: " + str(source))
+                actual = hashlib.sha256(source.read_bytes()).hexdigest()
+                if actual != expected:
+                    raise RuntimeError("Wrong SHA-256 for the acceptance fixture: " + str(source))
+                shutil.copyfile(source, cls.inputs / ("acceptance-" + name + ".mp4"))
         needed = ["sintel.webm", "pamgaea.mp3", "fluidscape.mp3", "odyssey.mp3",
                   "jfk.wav", "whisper.wav", "hello.ogg"]
         for name in needed:
@@ -60,6 +81,9 @@ class NoSpeechPipelineTests(unittest.TestCase):
         line = ff("sintel-line.wav", "-ss", 106.55, "-i", sintel, "-t", 2.8, "-vn")
         ff("distant.wav", "-i", line, "-af", "volume=-24dB,lowpass=f=3400,aecho=0.8:0.85:45|90:0.23|0.10")
         ff("hello.wav", "-i", hello, "-af", "adelay=350:all=1,apad", "-t", 2)
+        ff("hello-tail.mp4", "-f", "lavfi", "-i", "color=c=black:s=320x240",
+           "-i", hello, "-af", "adelay=100:all=1,apad", "-t", 10,
+           "-c:v", "libx264", "-c:a", "aac")
         ff("mostly-music.wav", "-ss", 26, "-i", beat, "-i", line, "-filter_complex",
            "[0:a]atrim=duration=18,volume=0.055[m];[1:a]volume=4,adelay=8000:all=1[s];"
            "[m][s]amix=inputs=2:duration=first:normalize=0")
@@ -130,7 +154,7 @@ class NoSpeechPipelineTests(unittest.TestCase):
         self.assertTrue(all(r[4]["state"] == "no_speech" for r in done))
         self.assertEqual(status.count("No speech found in this file"), len(media))
         self.assertEqual(list(self.out.iterdir()), [])
-        return self._logs(expect_demucs=names != ("silence.mp4",))
+        return self._logs(expect_demucs=names not in (("silence.mp4",), ("acceptance-silence.mp4",)))
 
     def test_credits_skip_automatic_arabic_translation(self):
         log = self._assert_no_speech("credits.mp4")
@@ -148,6 +172,35 @@ class NoSpeechPipelineTests(unittest.TestCase):
 
     def test_digital_silence_skips_automatic_arabic_translation(self):
         self._assert_no_speech("silence.mp4")
+
+    def test_acceptance_music_only_does_not_reach_translation(self):
+        self._assert_no_speech("acceptance-music_only.mp4")
+
+    def test_acceptance_sports_does_not_reach_translation(self):
+        self._assert_no_speech("acceptance-sports.mp4")
+
+    def test_acceptance_silence_stays_empty(self):
+        self._assert_no_speech("acceptance-silence.mp4")
+
+    def test_acceptance_applause_stays_empty(self):
+        self._assert_no_speech("acceptance-applause.mp4")
+
+    def test_acceptance_beat_stays_empty(self):
+        self._assert_no_speech("acceptance-beat.mp4")
+
+    def test_acceptance_noisy_market_keeps_real_arabic_speech(self):
+        srt, _, _, count, _, _ = self._run("acceptance-noise.mp4")
+        self.assertGreater(count, 0)
+        self.assertEqual(self.vc.LAST_DETECTED, "ar")
+        self.assertRegex(Path(srt).read_text(encoding="utf-8"), r"[\u0600-\u06ff]")
+
+    def test_short_greeting_with_long_silent_tail_survives(self):
+        srt, _, _, count, _, _ = self._run("hello-tail.mp4")
+        self.assertEqual(count, 1)
+        (start, end, text), = self.subtitles.read_subs(srt)
+        self.assertGreaterEqual(start, 0)
+        self.assertLessEqual(end, 1.5)
+        self.assertRegex(text.lower(), r"\bhello\b")
 
     def test_real_dialogue_with_a_score_survives(self):
         srt, _, _, count, _, _ = self._run("dialogue.mp4")
@@ -211,6 +264,8 @@ def main(argv):
     if os.environ.get("SUBFLOW_ASR_DEMUCS") != "1":
         available = [name for name in available
                      if name != "test_demucs_can_recover_speech_the_raw_vad_misses"]
+    if not os.environ.get("SUBFLOW_ASR_SENTINEL_FIXTURES"):
+        available = [name for name in available if not name.startswith("test_acceptance_")]
     selected = argv or available
     invalid = sorted(set(selected) - set(available))
     if not selected or invalid or len(set(selected)) != len(selected):
