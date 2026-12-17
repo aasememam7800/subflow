@@ -156,7 +156,7 @@
   "plain": 0
  },
  "tests/test_qt_glossary_io.py": {
-  "methods": 7,
+  "methods": 10,
   "plain": 0
  },
  "tests/test_qt_lastrun.py": {
