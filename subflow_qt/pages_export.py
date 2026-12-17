@@ -10,7 +10,7 @@ from PySide6 import QtCore, QtWidgets
 
 from .pages import _scroll
 from .strings import tr
-from .widgets import PathPicker, button, card, label
+from .widgets import SubtitlePathPicker, button, card, label
 from .worker import TaskRunner
 
 # (المفتاح عند المحرك، الاسم على الزرار، الامتداد)
@@ -49,7 +49,7 @@ class ExportPage(QtWidgets.QWidget):
 
         self.file_card, fl = card()
         self.file_title = label("", "H2")
-        self.picker = PathPicker((".srt", ".ass"))
+        self.picker = SubtitlePathPicker((".srt", ".ass"))
         self.picker.pathChanged.connect(lambda _p: self._sync())
         self.hint = label("", "Muted", wrap=True)
         fl.addWidget(self.file_title)

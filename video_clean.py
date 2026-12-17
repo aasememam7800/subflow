@@ -1445,6 +1445,8 @@ def write_burnable_srt(source, target, top=False):
             rows = subtitles.mark_rtl(rows)
             subtitles.write_srt(target, rows, newline="\n")
             return
+    except subtitles.SubtitleDecodeError:
+        raise  # An ambiguous subtitle must not be passed to FFmpeg as raw bytes.
     except Exception:
         log("Could not normalise the subtitles for burning:\n" + traceback.format_exc())
     shutil.copyfile(source, target)

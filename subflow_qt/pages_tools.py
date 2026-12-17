@@ -11,7 +11,7 @@ import langs
 from .icons import icon
 from .pages import _scroll
 from .strings import tr
-from .widgets import PathPicker, SliderField, StylePreview, button, card, label
+from .widgets import PathPicker, SubtitlePathPicker, SliderField, StylePreview, button, card, label
 from .worker import TaskRunner
 
 
@@ -194,7 +194,7 @@ class TranslatePage(_ToolPage):
 
         self.file_card, fl = card()
         self.file_title = label("", "H2")
-        self.picker = PathPicker((".srt",))
+        self.picker = SubtitlePathPicker((".srt",))
         self.picker.pathChanged.connect(lambda _p: self._after_change())
         self.use_last_btn = button("")
         self.use_last_btn.clicked.connect(self._use_last)
@@ -574,7 +574,7 @@ class BurnPage(_ToolPage):
         self.in_card, il = card()
         self.video_title, self.srt_title = label("", "H2"), label("", "H2")
         self.video_picker = PathPicker(tuple(engine.INPUT_EXTS))
-        self.srt_picker = PathPicker((".srt",))
+        self.srt_picker = SubtitlePathPicker((".srt",))
         for picker in (self.video_picker, self.srt_picker):
             picker.pathChanged.connect(lambda _p: self._sync())
         self.srt_picker.pathChanged.connect(lambda _p: self._update_preview())
