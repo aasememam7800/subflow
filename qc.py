@@ -16,7 +16,9 @@
 import csv
 import math
 import os
+import shutil
 import subprocess
+import tempfile
 
 import subtitles
 
@@ -506,6 +508,57 @@ def speech_seconds(path, start=0.0, end=None, noise="-30dB", min_silence=0.4, ff
     return max(0.0, total - silent)
 
 
+def slice_audio(path, start, end, ffmpeg=None):
+    """قص مقطع من الملف لملف مؤقت، عشان نشغّل الموديل على الجزء بس."""
+    exe = ffmpeg or find_tool("ffmpeg")
+    if not exe:
+        return None
+    folder = tempfile.mkdtemp(prefix="subflow-slice-")
+    clip = os.path.join(folder, "slice.wav")
+    command = [exe, "-y", "-loglevel", "error", "-ss", "%.3f" % start,
+               "-t", "%.3f" % max(0.0, end - start), "-i", path,
+               "-vn", "-ac", "1", "-ar", "16000", clip]
+    try:
+        done = subprocess.run(command, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=120)
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        return None
+    if done.returncode != 0 or not os.path.exists(clip):
+        shutil.rmtree(folder, ignore_errors=True)
+        return None
+    return clip
+
+
+def model_speech_seconds(model, path, start, end, ffmpeg=None):
+    """ثواني الكلام في نطاق زمني بحكم VAD الموديل نفسه، مش بكشف طاقة.
+
+    كشف الطاقة بيحسب الموسيقى والتصفيق كلام، عشان كده مش بنعتمد عليه في
+    process_one: بنقص الجزء ونشغّل عليه نفس الموديل بـvad_filter=True.
+    None معناها «مش عارف» (مفيش ffmpeg أو الموديل فشل)، مش صفر.
+    """
+    if model is None or not path:
+        return None
+    clip = slice_audio(path, start, end, ffmpeg=ffmpeg)
+    if not clip:
+        return None
+    try:
+        segments, _info = model.transcribe(
+            clip, vad_filter=True, without_timestamps=True,
+            condition_on_previous_text=False)
+        total = 0.0
+        for segment in segments or []:
+            try:
+                total += max(0.0, float(segment.end) - float(segment.start))
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return total
+    except Exception:
+        return None
+    finally:
+        shutil.rmtree(os.path.dirname(clip), ignore_errors=True)
+
+
 def _gaps(rows, total):
     """الفراغات: بين كل سطر واللي بعده، وبعد آخر سطر لحد آخر الملف."""
     spans = []
@@ -520,7 +573,8 @@ def _gaps(rows, total):
     return spans
 
 
-def transcription_completeness(rows, duration, audio="", min_speech=3.0):
+def transcription_completeness(rows, duration, audio="", min_speech=3.0,
+                               model=None):
     """هل التفريغ غطّى الملف، أم توقف المولّد مبكرًا دون خطأ؟
 
     مقارنة آخر cue بمدة الوسائط وحدها لا تكفي للحكم القاطع: ذيل صامت أو
@@ -557,13 +611,19 @@ def transcription_completeness(rows, duration, audio="", min_speech=3.0):
     # الحالة اللي سطر مهلوس في الآخر بيخلي التغطية تبان كاملة
     loudest = None
     if audio:
-        for start, end in _gaps(rows, total):
-            if end - start < min_speech:
-                continue
-            spoken = speech_seconds(audio, start, end)
-            if spoken is None:
-                break
-            if spoken >= min_speech and (loudest is None or spoken > loudest[2]):
+        # أكبر فراغ غير مغطى بس: واحد كفاية، ومش بنعمل فحص لكل فراغ
+        spans = [span for span in _gaps(rows, total)
+                 if span[1] - span[0] >= min_speech]
+        if spans:
+            start, end = max(spans, key=lambda span: span[1] - span[0])
+            if model is not None:
+                # VAD الموديل وحده: كشف الطاقة بيحسب الموسيقى والنغمة كلام،
+                # فلو الموديل مش قادر يشتغل بنسيب حكم النسبة زي ما هو بدل
+                # ما نلفّق إنذار من الطاقة.
+                spoken = model_speech_seconds(model, audio, start, end)
+            else:
+                spoken = speech_seconds(audio, start, end)
+            if spoken is not None and spoken >= min_speech:
                 loudest = (start, end, spoken)
         if loudest is not None:
             verdict = "truncated"

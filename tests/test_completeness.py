@@ -20,6 +20,27 @@ sys.path.insert(0, HERE)
 import qc  # noqa: E402
 
 
+def _fake_model(seconds):
+    """موديل وهمي بيرد على نداء الـVAD بمدة كلام محددة."""
+    class _Segment(object):
+        def __init__(self, start, end):
+            self.start = start
+            self.end = end
+
+    class _Model(object):
+        def __init__(self):
+            self.calls = []
+
+        def transcribe(self, path, **kwargs):
+            self.calls.append(dict(kwargs))
+            if kwargs.get("without_timestamps") and seconds > 0:
+                return ([_Segment(0.0, seconds)],
+                        types.SimpleNamespace(duration=seconds))
+            return [], types.SimpleNamespace(duration=0.0)
+
+    return _Model()
+
+
 def rows_ending_at(end):
     return [(0.0, 5.0, "a"), (end - 5.0, end, "b")]
 
@@ -90,6 +111,52 @@ class CompletenessVerdictTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "ok")
         self.assertNotIn("speech_gap", result)
 
+    def test_the_model_vad_over_the_uncovered_tail_means_truncated(self):
+        """ذيل طويل: النسبة تقول suspect، والـVAD اللي فيه كلام يقلبها مبتور."""
+        rows = [[0.0, 4.0, "a"], [5.0, 9.0, "b"]]
+        model = _fake_model(20.0)
+        with mock.patch.object(qc, "slice_audio", lambda *a, **k: "/tmp/clip.wav"):
+            result = qc.transcription_completeness(rows, 60.0, audio="a.wav",
+                                                   model=model)
+        self.assertEqual(result["verdict"], "truncated")
+        self.assertGreaterEqual(result["speech_gap"]["seconds"], 3.0)
+        self.assertEqual(model.calls[0]["without_timestamps"], True)
+
+    def test_the_model_vad_hearing_nothing_in_a_music_tail_stays_suspect(self):
+        rows = [[0.0, 4.0, "a"], [36.0, 40.0, "b"]]
+        model = _fake_model(0.0)
+        with mock.patch.object(qc, "slice_audio", lambda *a, **k: "/tmp/clip.wav"):
+            result = qc.transcription_completeness(rows, 60.0, audio="a.wav",
+                                                   model=model)
+        self.assertEqual(result["verdict"], "suspect")
+        self.assertNotIn("speech_gap", result)
+
+    def test_a_hallucinated_last_cue_does_not_hide_the_gap_before_it(self):
+        """سطر مهلوس في آخر الملف: التغطية 100% والكلام اللي في النص ضايع."""
+        rows = [[0.0, 3.0, "a"], [57.0, 60.0, "b"]]
+        model = _fake_model(40.0)
+        with mock.patch.object(qc, "slice_audio", lambda *a, **k: "/tmp/clip.wav"):
+            result = qc.transcription_completeness(rows, 60.0, audio="a.wav",
+                                                   model=model)
+        self.assertEqual(result["verdict"], "truncated")
+        self.assertEqual(result["speech_gap"]["start"], 3.0)
+        self.assertEqual(result["speech_gap"]["end"], 57.0)
+
+    def test_a_gap_shorter_than_the_threshold_is_never_probed(self):
+        rows = [[0.0, 4.0, "a"], [5.0, 9.0, "b"]]
+        model = _fake_model(9.0)
+        with mock.patch.object(qc, "slice_audio", lambda *a, **k: "/tmp/clip.wav"):
+            result = qc.transcription_completeness(rows, 11.0, audio="a.wav",
+                                                   model=model)
+        self.assertEqual(model.calls, [])
+        self.assertEqual(result["verdict"], "ok")
+
+    def test_without_a_model_the_energy_scan_still_answers(self):
+        audio = self._wav(12, tone=True)
+        rows = [[0.0, 1.0, "a"], [11.0, 12.0, "b"]]
+        result = qc.transcription_completeness(rows, 12.0, audio=audio)
+        self.assertEqual(result["verdict"], "truncated")
+
     def test_without_audio_the_fraction_rule_still_applies(self):
         rows = rows_ending_at(10.0)
         self.assertEqual(qc.transcription_completeness(rows, 90.0)["verdict"], "truncated")
@@ -159,6 +226,11 @@ class ProcessOneCompletenessTests(unittest.TestCase):
 
             def transcribe(self, speech, **kwargs):
                 # A generator that simply ends: the silent-truncation case.
+                # نداء فحص الفراغ (without_timestamps=True، على مقطع مقصوص):
+                # الموديل الوهمي مش سامع حاجة فبيرجّع ولا سطر. لو رجّع نفس
+                # السطور الكانسة، كل ملف كان هيطلع مبتور.
+                if kwargs.get("without_timestamps"):
+                    return [], types.SimpleNamespace(duration=0.0)
                 return (item for item in segments), info
 
         fake = types.ModuleType("faster_whisper")

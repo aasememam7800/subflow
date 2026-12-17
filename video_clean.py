@@ -1373,8 +1373,10 @@ def process_one(video, settings, job, on_status, on_progress):
     # اكتمال التفريغ: مولّد segments ممكن ينتهي مبكرًا دون استثناء،
     # فمن غير المقارنة دي بيُكتب SRT مبتور ويُعامل كأنه كامل. القياس من
     # الصفوف الخام قبل حذف التكرارات، لأن مدى المولّد هو محل الحكم.
+    # بنمرّر الموديل والملف عشان أكبر فراغ فيه كلام مسموع (بـVAD الموديل،
+    # مش بكشف طاقة) يقلب الحكم لـtruncated مهما كانت النسبة.
     completeness = qc.transcription_completeness(
-        rows, duration or total_seconds)
+        rows, duration or total_seconds, audio=speech, model=model)
 
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
