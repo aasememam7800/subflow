@@ -397,6 +397,7 @@ _TABLE = {
         "Unless you tick this, re-translating keeps the lines you edited by hand."),
     "translate_keep_edits": ("%s فيه %d سطر من تعديلك، وهيتحموا في التشغيل ده.",
                              "%s has %d line(s) you edited; they will be kept in this run."),
+    "this_file": ("الملف المفتوح", "The open file"),
     "translate_merge_report": ("سيبنا %d سطر معدّل، وحدّثنا %d، و%d أصله اتغيّر",
                                "Kept %d edited line(s), refreshed %d, %d out of date"),
     "translate_merge_translated": ("وترجمنا %d سطر معدّل لأنك طلبت.",

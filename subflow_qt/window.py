@@ -277,6 +277,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         dialog = PreflightDialog(self.batch, self)
         self._fill_space_line(dialog)
+        try:
+            count = int(self.lineset.protected_count())
+            name = os.path.basename(self.lineset.path or "")
+            dialog.set_protected_lines(count, name)
+        except Exception:
+            self.engine.log_exception("reading the protected lines failed")
         dialog.startRequested.connect(lambda: self.start_batch())
         dialog.musicRequested.connect(self.open_music)
         dialog.downloadRequested.connect(
@@ -417,9 +423,16 @@ class MainWindow(QtWidgets.QMainWindow):
         engine_name = preset.engine_name or self.engine.default_engine()
 
         def work(ctx):
-            return self.engine.translate_file(source, preset.src, preset.dst, engine_name,
-                                             lambda percent, note="": ctx.progress(percent, note),
-                                             ctx.cancel)
+            translated = self.engine.translate_file(
+                source, preset.src, preset.dst, engine_name,
+                lambda percent, note="": ctx.progress(percent, note), ctx.cancel)
+            # نفس مسار الترجمة الكامل: السطور المعدّلة بتتحمي بعد الترجمة كمان،
+            # مش بس في وضع «تفريغ + ترجمة»
+            try:
+                return self.engine.merge_kept_edits(translated, source, preset.dst)
+            except Exception:
+                self.engine.log_exception("merging the kept edits after a translation failed")
+                return translated
 
         self._runner = self._spawn_runner()
         self._runner.result.connect(lambda value, e=entry: self._translated(e, value))

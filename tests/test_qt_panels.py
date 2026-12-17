@@ -131,6 +131,26 @@ class PanelsTest(unittest.TestCase):
         dialog.modes.select(MODE_TRANSCRIBE_TRANSLATE)
         self.assertIn("مجان", dialog.modes.hint.text())      # شرح المحركات المجانية
 
+    def test_the_preflight_says_edits_are_kept_before_a_translation(self):
+        """قبل ما الترجمة تبدأ: «فيه سطور من تعديلك وهتتحمي» — مش بعدها."""
+        from subflow_qt.strings import tr as _tr
+        from subflow_qt.state import MODE_TRANSCRIBE, MODE_TRANSLATE
+        engine, window = self.make()
+        self.with_files(window, 1)
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.set_protected_lines(3, "clip.srt")
+        dialog.modes.select(MODE_TRANSCRIBE)
+        self.assertTrue(dialog.kept_note.isHidden())
+        dialog.modes.select(MODE_TRANSLATE)
+        self.assertFalse(dialog.kept_note.isHidden())
+        self.assertIn("clip.srt", dialog.kept_note.text())
+        self.assertIn("3", dialog.kept_note.text())
+        self.assertEqual(dialog.kept_note.text(),
+                         _tr("translate_keep_edits") % ("clip.srt", 3))
+        dialog.set_protected_lines(0, "")
+        self.assertTrue(dialog.kept_note.isHidden())
+
     def test_the_space_line_appears_once_a_file_is_in_the_queue(self):
         engine, window = self.make()
         dialog = PreflightDialog(window.batch, window)

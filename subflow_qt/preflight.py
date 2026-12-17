@@ -462,6 +462,13 @@ class PreflightDialog(QtWidgets.QDialog):
         self.modes.changed.connect(self._on_mode)
         root.addWidget(self.modes)
 
+        # قبل ما الترجمة تبدأ: لو الترجمة المفتوحة فيها سطور معدّلة، المستخدم
+        # لازم يعرف إنها بتتحمي — قبل التشغيل مش بعده
+        self.kept_note = label("", "Hint", wrap=True)
+        self.kept_note.hide()
+        self.protected_lines = (0, "")
+        root.addWidget(self.kept_note)
+
         # سطر المساحة: بيبان لما يكون فيه ملفات في الطابور، وبس
         self.space_line = label("", "Muted")
         self.space_line.hide()
@@ -599,6 +606,24 @@ class PreflightDialog(QtWidgets.QDialog):
 
     def _on_mode(self, mode):
         self.batch.mode = mode
+        self._refresh_kept_note()
+
+    def set_protected_lines(self, count, name=""):
+        """كام سطر معدّل في الترجمة المفتوحة، واسمها."""
+        self.protected_lines = (int(count or 0), str(name or ""))
+        self._refresh_kept_note()
+
+    def _refresh_kept_note(self):
+        count, name = self.protected_lines
+        translating = self.batch.mode in (MODE_TRANSCRIBE_TRANSLATE,
+                                          MODE_TRANSCRIBE_TRANSLATE_BURN,
+                                          MODE_TRANSLATE)
+        if not count or not translating:
+            self.kept_note.hide()
+            self.kept_note.setText("")
+            return
+        self.kept_note.setText(tr("translate_keep_edits") % (name or tr("this_file"), count))
+        self.kept_note.show()
 
     def _start(self):
         self.preset_card.apply_to_batch()
