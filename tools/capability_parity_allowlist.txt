@@ -1,0 +1,32 @@
+# capability parity allowlist
+#
+# Nothing is retired. This file is empty on purpose and it stays empty unless
+# Aasem himself decides otherwise: a capability that main shipped and a branch
+# no longer reaches is a red build, with no exemption path.
+#
+# An entry here is a written decision, not a way to get a build green. Only add
+# one with Aasem's own words behind it, and expect the gate to keep failing the
+# build once the entry expires.
+#
+# Format - one block per decision, blank line between blocks:
+#
+#   capability: ui-control:sync_btn
+#   capability: engine:sync_with_video
+#   decision: restore
+#   decided-by: <who decided, in their own name>
+#   expires: 2027-01-31
+#   reason: <a sentence saying why this loss is accepted until then>
+#
+# `decision:` is one of:
+#   restore  the capability is coming back; the entry only holds the build
+#            green until `expires`, and the gate fails once that date passes.
+#   hold     the capability is waiting on a person's decision; same expiry.
+# There is no `retire`: dropping a capability silently is what this gate exists
+# to stop, and dropping one on purpose is a code change, not a line here.
+#
+# Rules the gate enforces on this file:
+#   - every block needs capability, decision, decided-by, expires and reason;
+#   - an entry that is no longer lost (the capability is reached again) fails
+#     the build, so the file cannot rot;
+#   - an entry naming a capability main never derived fails the build;
+#   - an entry past its `expires` date fails the build.
