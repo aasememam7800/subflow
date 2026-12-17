@@ -22,6 +22,8 @@ import memory_io as _memory_io
 import filestate as _filestate
 import qc as _qc
 import tm as _tm
+import translation_qa as _qa
+import text_translate as _text_translate
 import translate as _translate
 import editor_document as _edoc
 
@@ -499,6 +501,51 @@ def quality_pass(rows, family, settings=None, target=""):
     return fixed, path
 
 
+def _translate_texts(engine_name, src, dst, texts):
+    """نصوص من مسار المستندات والنصوص، بنفس المحرك اللي المستخدم اختاره.
+
+    المسار ده كان بينده `translate_texts` مباشرة، ودي طريق Argos بس: الاختيار
+    كان بيتجاهَل، فالمستخدم اللي مختار Hy-MT3 أو DeepL كان بياخد Argos أو رسالة
+    «مفيش حزمة». الصفوف هنا وعاء للنص بس (مفيش توقيتات)، والترجمة بتعدي على نفس
+    التوجيه اللي بيستخدمه تاب الترجمة، فكل محرك بيتصرف زي ما هو معرّف.
+    """
+    rows = [[float(index), float(index + 1), str(text)]
+            for index, text in enumerate(texts)]
+    translated = _translate.translate_rows(
+        _vc.MODELS_DIR, src, dst, rows, engine=str(engine_name or "auto"),
+        log=_vc.log)
+    return [row[2] for row in translated]
+
+
+def translate_document(path, src, dst, engine_name, progress, cancel):
+    """مستند (docx/xlsx/odt/epub/csv): نصه بيتستخرج ويترجم، والناتج .txt."""
+    def translate(texts):
+        return _translate_texts(engine_name, src, dst, texts)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_document(path, src, dst, translate,
+                                               progress=report, cancel=cancel)
+
+
+def translate_text_file(path, src, dst, engine_name, progress, cancel):
+    """ترجمة ملف نصي: سطر بسطر، والناتج نص مش ترجمة لأن مفيش توقيتات.
+
+    المحرك هو نفسه المستخدم في الترجمة العادية، فالفرق في الشكل مش في الجودة.
+    """
+    def translate(texts):
+        return _translate_texts(engine_name, src, dst, texts)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_text_file(path, src, dst, translate,
+                                                progress=report, cancel=cancel)
+
+
 def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glossary=None,
                    corrections=None, quality=False):
     """نفس خطوات تاب الترجمة في Tk: قراءة، ترجمة، إعادة تقطيع، كتابة. بيرجّع (المسار، عدد السطور).
@@ -539,6 +586,10 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                     # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي: بيتستخدم زي
                     # أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما بيفيدش.
                     known = memory.get(row[2], "")
+                if known and _qa.is_untranslated_cue(row[2], known, src, dst):
+                    # صف قديم في الذاكرة ترجمته هي نفسه: مش دليل ترجمة،
+                    # فبيتعامل كأنه مش موجود ويتترجم من جديد
+                    known = ""
                 if known:
                     hits[index] = known
                 else:
@@ -590,9 +641,20 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if memory is not None and engine_result:
         try:
             stored = 0
+            skipped = 0
             for index, translated in zip(pending, engine_result):
-                if index < len(rows) and memory.put(rows[index][2], translated[2], used):
+                if index >= len(rows):
+                    continue
+                if _qa.is_untranslated_cue(rows[index][2], translated[2], src, dst):
+                    # سطر رجع زي ما هو: مش ترجمة، وما بيتخزنش. تخزينه بيعني
+                    # إن التشغيل الجاي بيرجّعه من الذاكرة، فالعيب بيكرر نفسه
+                    # حتى بعد ما المستخدم يصلّحه بإيده.
+                    skipped += 1
+                    continue
+                if memory.put(rows[index][2], translated[2], used):
                     stored += 1
+            if skipped:
+                _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)
             if stored:
                 _vc.log("Translation memory: stored %d new line(s)" % stored)
         except Exception:

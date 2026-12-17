@@ -31,9 +31,9 @@ QLabel#Status { font-size: 14px; }
 QLabel#FramePreview { background: $bg; border: 1px solid $border; border-radius: 10px;
                       color: $muted; }
 QFrame#Card { background: $card; border: 1px solid $border; border-radius: 14px; }
-QFrame#DropZone { background: $card; border: 2px dashed $border; border-radius: 16px; }
-QFrame#DropZone[hover="true"] { border-color: $accent; background: $soft; }
-QLabel#DropTitle { font-size: 17px; font-weight: 600; }
+
+/* سحب على النافذة كلها: إطار خفيف حول المحتوى، من غير ما يتحرك أي حاجة */
+QFrame#WindowDropFrame { background: transparent; border: 3px solid $accent; }
 QPushButton#Nav { background: transparent; border: none; border-radius: 10px;
                   padding: 10px 14px; text-align: start; font-size: 14px; }
 QPushButton#Nav:hover { background: $soft; }
