@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtWidgets
 
 from subflow_qt import updater
-from subflow_update import GH_REPO
+from subflow_update import CHECKED_AT_SETTING, CHECK_INTERVAL_SECONDS, GH_REPO
 
 BODY = b"installer test data" * 1000
 VERSION = "3.4.99"
@@ -224,3 +224,40 @@ class QtUpdaterTests(unittest.TestCase):
             self.assertFalse(self.window.statusBar().isVisible(), "disabled offer was shown again")
             self.assertFalse(self.notice.button.isVisible())
         self.assertEqual(self.server.requests, ["/feed"])
+
+    def test_showing_the_window_refreshes_once_only_when_due_and_enabled(self):
+        now = int(time.time())
+        settings = {}
+        with patch.object(updater.time, "time", return_value=now):
+            self.start(settings)
+            self.assertEqual(self.server.requests, ["/feed"])
+            self.assertEqual(settings[CHECKED_AT_SETTING], now)
+
+            def pump_events():
+                for _ in range(6):
+                    self.app.processEvents()
+                    time.sleep(0.005)
+
+            self.window.hide()
+            self.window.show()
+            pump_events()
+            self.assertEqual(self.server.requests, ["/feed"], "fresh stamp fetched again")
+
+            self.window.hide()
+            settings[CHECKED_AT_SETTING] = now - CHECK_INTERVAL_SECONDS - 1
+            pump_events()
+            self.assertEqual(self.server.requests, ["/feed"], "hidden window fetched the feed")
+            self.window.show()
+            self.wait_until(lambda: len(self.server.requests) == 2 and self.notice.mode == "offer")
+            self.assertEqual(settings[CHECKED_AT_SETTING], now)
+            self.window.hide()
+            self.window.show()
+            pump_events()
+            self.assertEqual(self.server.requests, ["/feed", "/feed"], "show caused duplicate requests")
+
+            self.notice.set_enabled(False)
+            self.window.hide()
+            settings[CHECKED_AT_SETTING] = now - CHECK_INTERVAL_SECONDS - 1
+            self.window.show()
+            pump_events()
+            self.assertEqual(self.server.requests, ["/feed", "/feed"], "opt-out fetched the feed")

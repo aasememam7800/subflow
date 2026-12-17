@@ -1,8 +1,10 @@
 # Windows updates and first-release checklist
 
 By default the frozen Windows Qt app checks the public GitHub latest stable
-release on startup if its last definitive check was at least 24 hours ago.
-Settings can turn that check off. The app saves the check time, not the offer;
+release on startup and when the window is shown again, if its last definitive
+check was at least 24 hours ago. It does not poll in the tray or interrupt an
+already approved download or verified installer handoff. Settings can turn
+automatic checks off. The app saves the check time, not the offer;
 restarting inside the 24-hour window won't show a previous offer or request a
 fresh one. Turning off checks does not cancel a download already accepted. The
 app ignores older builds and won't download an installer without acceptance. This is an

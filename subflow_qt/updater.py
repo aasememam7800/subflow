@@ -54,16 +54,29 @@ class UpdateNotice(QtCore.QObject):
         window.statusBar().hide()
         window.prefs.languageChanged.connect(self._render)
         QtWidgets.QApplication.instance().aboutToQuit.connect(self.stop)
+        window.installEventFilter(self)
         QtCore.QTimer.singleShot(0, self, self.check)
 
+    def eventFilter(self, watched, event):
+        if watched is self.window and event.type() == QtCore.QEvent.Type.Show:
+            QtCore.QTimer.singleShot(0, self, self._check_when_shown)
+        return super().eventFilter(watched, event)
+
+    def _check_when_shown(self):
+        if self.window.isVisible():
+            self.check()
+
     def check(self):
-        if self.mode != "check" or self.reply is not None:
+        # Keep an approved transfer or verified installer handoff intact.
+        if self.mode not in ("check", "offer") or self.reply is not None:
             return
         # Read the switch and the stamp here, at the call itself. Hiding the
         # offer is not enough: a person who turned the check off must not have
         # the app talk to GitHub at all.
         if not check_due(self.settings, time.time()):
             return
+        self.mode = "check"
+        self._render()
         self._request(FEED_URL)
 
     def set_enabled(self, enabled):
@@ -72,6 +85,7 @@ class UpdateNotice(QtCore.QObject):
         if not enabled and self.mode == "check":
             self._drop_reply()
             self.feed.clear()
+            self.mode = "offer"
         self._render()
 
     def _save_settings(self):
@@ -153,7 +167,9 @@ class UpdateNotice(QtCore.QObject):
             try:
                 if success:
                     self.update = parse_release(bytes(self.feed), self.installed)
-                elif status != 404:
+                elif status == 404:
+                    self.update = None
+                else:
                     self.log("Update check unavailable (HTTP %s)" % status)
             except UpdateError as exc:
                 answered = False
@@ -236,7 +252,7 @@ class UpdateNotice(QtCore.QObject):
                                               tr("update_instructions") % self.update.name)
             if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self.target.parent))):
                 QtWidgets.QMessageBox.information(self.window, tr("update_title"), str(self.target))
-        elif self.update is not None:
+        elif self.mode == "offer" and self.update is not None:
             yes = QtWidgets.QMessageBox.StandardButton.Yes
             no = QtWidgets.QMessageBox.StandardButton.No
             if QtWidgets.QMessageBox.question(self.window, tr("update_title"),
@@ -262,7 +278,8 @@ class UpdateNotice(QtCore.QObject):
         self._request(self.update.url)
 
     def _render(self, *_args):
-        if self.update is None or (self.mode == "offer" and not check_enabled(self.settings)):
+        if (self.update is None or self.mode == "check"
+                or (self.mode == "offer" and not check_enabled(self.settings))):
             self.notice.hide()
             self.button.hide()
             self.window.statusBar().hide()
