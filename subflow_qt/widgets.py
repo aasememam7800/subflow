@@ -173,6 +173,77 @@ class PathPicker(QtWidgets.QFrame):
         self._say_timer.start(4000)
 
 
+class SubtitleEncodingDialog(QtWidgets.QDialog):
+    """Ask for a choice without preselecting one of the possible readings."""
+
+    def __init__(self, filename, previews, parent=None):
+        super().__init__(parent)
+        self.choice = ""
+        self.setWindowTitle(tr("subtitle_encoding_title"))
+        self.resize(540, 270)
+        layout = QtWidgets.QVBoxLayout(self)
+        hint = label(tr("subtitle_encoding_hint") % filename, wrap=True)
+        hint.setTextFormat(QtCore.Qt.PlainText)
+        layout.addWidget(hint)
+        self.encodings = QtWidgets.QComboBox()
+        self.encodings.addItem(tr("subtitle_encoding_select"), "")
+        for name in previews:
+            self.encodings.addItem(name, name)
+        layout.addWidget(self.encodings)
+        self.preview = QtWidgets.QPlainTextEdit()
+        self.preview.setReadOnly(True)
+        layout.addWidget(self.preview)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Open |
+                                             QtWidgets.QDialogButtonBox.Cancel)
+        buttons.button(QtWidgets.QDialogButtonBox.Open).setText(tr("subtitle_encoding_open"))
+        buttons.button(QtWidgets.QDialogButtonBox.Cancel).setText(tr("subtitle_encoding_cancel"))
+        layout.addWidget(buttons)
+        buttons.rejected.connect(self.reject)
+        buttons.accepted.connect(self._choose)
+
+        def update(_index):
+            name = self.encodings.currentData()
+            self.preview.setPlainText("\n".join(previews.get(name, ())))
+            buttons.button(QtWidgets.QDialogButtonBox.Open).setEnabled(bool(name))
+
+        self.encodings.currentIndexChanged.connect(update)
+        update(0)
+
+    def _choose(self):
+        self.choice = self.encodings.currentData() or ""
+        if self.choice:
+            self.accept()
+
+
+SUBTITLE_ENCODING_EXTS = (".srt", ".ass")
+
+
+class SubtitlePathPicker(PathPicker):
+    """Ask before changing the selection, so cancelling keeps the old file.
+
+    The prompt is about subtitle encodings, so it only fires for subtitle
+    files: a picker may also accept text or document files, which have no
+    subtitle encoding to ask about and would only see noise.
+    """
+
+    def set_path(self, path):
+        if path and os.path.isfile(path) \
+                and str(path).lower().endswith(SUBTITLE_ENCODING_EXTS):
+            import subtitles
+            try:
+                try:
+                    subtitles.read_text(path)
+                except subtitles.SubtitleEncodingNeeded as needs:
+                    dialog = SubtitleEncodingDialog(os.path.basename(path), needs.previews, self)
+                    if dialog.exec() != QtWidgets.QDialog.Accepted or not dialog.choice:
+                        return False
+                    subtitles.remember_subtitle_encoding(path, dialog.choice, needs.source_digest)
+            except (subtitles.SubtitleDecodeError, OSError) as error:
+                QtWidgets.QMessageBox.warning(self, tr("subtitle_encoding_title"), str(error))
+                return False
+        return super().set_path(path)
+
+
 class StylePreview(QtWidgets.QWidget):
     """معاينة حيّة لشكل الترجمة (نفس مقياس libass: الارتفاع 288، هامش 30)."""
 
