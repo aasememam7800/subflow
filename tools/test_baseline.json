@@ -230,5 +230,9 @@
  "tests/test_translate_route.py": {
   "methods": 5,
   "plain": 0
+ },
+ "tests/test_empty_means_nothing_checked.py": {
+  "methods": 0,
+  "plain": 5
  }
 }

@@ -445,6 +445,10 @@ def verdict(checks):
         return VERDICT_FAIL
     if any(check["severity"] == HARD and check["status"] == UNVERIFIED for check in checks):
         return VERDICT_UNVERIFIED
+    if not checks:
+        # مفيش فحص واحد اتعمل: ده «متحقّقش»، مش «عدّى». الحكم بالسلامة هنا
+        # هو اللي بيخلي ملف ما اتفحصش يطلع جاهز للتسليم.
+        return VERDICT_UNVERIFIED
     return VERDICT_PASS
 
 
