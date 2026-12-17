@@ -574,6 +574,29 @@ class QtUi(unittest.TestCase):
         self.assertTrue(page.start_btn.isEnabled())
         self.assertTrue(engine.saved)                           # الإعدادات اتحفظت
 
+    def test_transcribe_completion_shows_save_refusal_without_losing_result(self):
+        from subflow_qt.strings import tr
+        window, engine = self.make(lang="en")
+        page = window.transcribe
+        saves = []
+
+        def save(settings):
+            saves.append(dict(settings))
+            return len(saves) > 1
+
+        engine.save_settings = save
+        page._burned = []
+        page._on_all_done(False, 0, 1)
+        self.app.processEvents()
+        self.assertEqual(len(saves), 1)
+        self.assertTrue(page.result_card.isVisible())
+        self.assertTrue(page.save_status.isVisible())
+        self.assertEqual(page.save_status.text(), tr("settings_not_saved"))
+        page._on_all_done(False, 0, 1)
+        self.app.processEvents()
+        self.assertEqual(len(saves), 2)
+        self.assertTrue(page.save_status.isHidden())
+
     def test_settings_from_ui_reach_the_engine(self):
         window, engine = self.make()
         page = window.transcribe

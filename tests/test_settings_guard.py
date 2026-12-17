@@ -15,6 +15,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -96,6 +97,15 @@ class SettingsGuardTests(unittest.TestCase):
         self.assertFalse(video_clean.save_settings({"dark": False}))
         self.assertEqual(len(shown), 1)
         self.assertIn("access denied", shown[0])
+
+    def test_a_failed_replace_reports_failure_and_preserves_the_previous_file(self):
+        self.assertTrue(video_clean.save_settings({"dark": True}))
+        shown = []
+        video_clean.SAVE_REFUSED_HOOK[0] = shown.append
+        with patch.object(video_clean.os, "replace", side_effect=PermissionError("test refusal")):
+            self.assertIs(engine.save_settings({"dark": False}), False)
+        self.assertTrue(self.read_file()["dark"])
+        self.assertEqual(shown, ["the file could not be written"])
 
     def test_a_successful_save_marks_the_file_as_read(self):
         self.assertTrue(video_clean.save_settings({"dark": True}))

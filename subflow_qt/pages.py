@@ -159,6 +159,9 @@ class TranscribePage(QtWidgets.QWidget):
         self.bar.setTextVisible(False)
         self.eta = label("", "Muted")
         rl.addWidget(self.status)
+        self.save_status = label("", "Warn", wrap=True)
+        self.save_status.hide()
+        rl.addWidget(self.save_status)
         rl.addWidget(self.bar)
         rl.addWidget(self.eta)
         # الخطوات الجاية تلقائي: ترتيب، ترجمة، حرق — في كارت التشغيل تحت عشان
@@ -533,7 +536,7 @@ class TranscribePage(QtWidgets.QWidget):
         if not self._space_is_enough():
             self.status.setText(tr("space_cancelled"))
             return
-        self.engine.save_settings(settings)
+        _save_with_notice(self, self.engine, settings)
         self.busy = True
         self._done = self._failed = 0
         self.last_result = ""
@@ -799,7 +802,7 @@ class TranscribePage(QtWidgets.QWidget):
             self.engine.open_folder(self.engine.output_dir())
         self._sync_buttons()
         self.busyChanged.emit(False)
-        self._persist_settings()
+        _save_with_notice(self, self.engine, self.settings)
 
     def _cleanup_thread(self, thread, worker):
         try:
@@ -1178,7 +1181,9 @@ class SettingsPage(QtWidgets.QWidget):
         self.glossary_edit.blockSignals(True)
         self.glossary_edit.setPlainText(str(self.settings.get("glossary_text") or ""))
         self.glossary_edit.blockSignals(False)
-        self._persist_settings()
+        if self._persist_settings() is False:
+            self.glossary_hint.setText(tr("settings_not_saved"))
+            return
         self.glossary_hint.setText(
             tr("glossary_imported") % (int(result.get("added", 0)),
                                        int(result.get("total", 0))))

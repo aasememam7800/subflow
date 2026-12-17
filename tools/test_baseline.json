@@ -128,7 +128,7 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 11,
+  "methods": 12,
   "plain": 0
  },
  "tests/test_qt_auto.py": {
@@ -203,6 +203,10 @@
   "methods": 4,
   "plain": 0
  },
+ "tests/test_settings_guard.py": {
+  "methods": 6,
+  "plain": 0
+ },
  "tests/test_silence.py": {
   "methods": 15,
   "plain": 0
@@ -225,10 +229,6 @@
  },
  "tests/test_translation_qa.py": {
   "methods": 12,
-  "plain": 0
- },
- "tests/test_settings_guard.py": {
-  "methods": 5,
   "plain": 0
  }
 }
