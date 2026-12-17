@@ -472,15 +472,22 @@ def load_settings():
             saved = json.load(handle)
         if not isinstance(saved, dict):
             log("Settings: used defaults, %s does not hold an object" % SETTINGS_PATH)
+            _LAST_LOAD[0] = ""
+            _LAST_LOAD_ERROR[0] = "not an object"
             return defaults
     except Exception as error:
         # سطر واضح في اللوج: منين جت الإعدادات أو ليه رجعنا للافتراضي
         log("Settings: used defaults, could not read %s (%s)" % (SETTINGS_PATH, error))
+        # العلامة بتتمسح: قراءة ناجحة قبل كده ما بتصلحش قراية فاشلة دلوقتي،
+        # وإلا الحفظ بيكتب الافتراضيات فوق ملف المستخدم.
+        _LAST_LOAD[0] = ""
+        _LAST_LOAD_ERROR[0] = str(error)
         return defaults
     log("Settings: read from %s (raw language=%s, dark=%s, quality=%s, device=%s)"
         % (SETTINGS_PATH, saved.get("ui_language"), saved.get("dark"),
            saved.get("quality"), saved.get("device")))
     _LAST_LOAD[0] = SETTINGS_PATH
+    _LAST_LOAD_ERROR[0] = ""
     if saved.get("quality") not in QUALITY_CODES:
         saved["quality"] = defaults["quality"]
     if saved.get("device") not in [code for _, code in DEVICES]:
@@ -518,11 +525,21 @@ def load_settings():
 
 
 def save_settings(settings):
+    """بيكتب الإعدادات، ويرجّع False لو الكتابة اترفضت أو فشلت.
+
+    الرفض لما الملف موجود وما اتقراش في التشغيل ده: اللي في الإيد في الحالة
+    دي افتراضات، وكتابتها بتمسح إعدادات المستخدم. الحكم هنا مش عند اللي
+    بينادي، لأن كتابة مباشرة من Tk كانت بتتخطى الحارس.
+    """
     settings.pop("_loaded_from", None)
     if not _OWNS_SETTINGS[0]:
         # نسخة تانية هي اللي شغالة، فما نكتبش فوق إعداداتها
         log("Settings: not saving, another SubFlow copy owns this session")
-        return
+        return False
+    if os.path.exists(SETTINGS_PATH) and str(_LAST_LOAD[0] or "") != str(SETTINGS_PATH):
+        log("Settings: not saving, the file exists and was not read in this run (%s)"
+            % (_LAST_LOAD_ERROR[0] or "no read"))
+        return False
     try:
         os.makedirs(APP_DATA, exist_ok=True)
         temp_path = SETTINGS_PATH + ".tmp"
@@ -531,6 +548,8 @@ def save_settings(settings):
         os.replace(temp_path, SETTINGS_PATH)
     except Exception:
         log("Could not save the settings: " + traceback.format_exc())
+        return False
+    return True
 
 
 def is_missing_dll_error(error):
@@ -4836,6 +4855,8 @@ def _raise_window(hwnd):
 # مين صاحب الإعدادات: النسخة اللي خدت الجلسة بس هي اللي بتكتب
 _OWNS_SETTINGS = [True]
 _LAST_LOAD = [""]
+# سبب فشل آخر قراءة، عشان رسالة الرفض تقول السبب مش «مفيش»
+_LAST_LOAD_ERROR = [""]
 
 
 # نبض الجلسة: صاحب الجلسة بيلمس الملف كل SESSION_HEARTBEAT ثانية، والقفل بيتعبر

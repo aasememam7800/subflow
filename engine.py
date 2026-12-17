@@ -414,15 +414,70 @@ def import_glossary(path, settings):
             "total": len(parse_glossary(text))}
 
 
+def _export_rank(engine, pair):
+    """ترتيب الصف في التصدير، أو None لو مايتصدّرش.
+
+    القاعدة مكتوبة هنا ومرة واحدة، مش متروكة لترتيب الإدخال: الصف الموافق عليه
+    بشريًا (imp:ok) بيكسب صف المحرك، وصف المحرك بيكسب الصف القديم اللي محركه
+    فاضي. الصف المستني مراجعة ما بيتصدّرش، وصف زوج لغات تاني ما بيتصدّرش لو
+    الزوج معروف - الاتنين corruption في الملف اللي المستخدم بيحتفظ بيه.
+    """
+    engine = str(engine or "")
+    if engine.startswith(_tm.IMPORT_PENDING):
+        return None
+    if _tm.is_import_engine(engine):
+        return 3 if (not pair or _tm.engine_pair(engine) == pair) else None
+    return 2 if engine else 1
+
+
+def _export_pair(memory, source_lang="", target_lang=""):
+    """زوج اللغات اللي بيتكتب في الملف: اللي المستخدم قاله، وإلا الأغلب في
+    الصفوف الموافق عليها. فاضي معناه إن الذاكرة نفسها ما بتقولش."""
+    if source_lang and target_lang:
+        return _tm.lang_pair(source_lang, target_lang)
+    rows = memory.conn.execute(
+        "SELECT engine FROM tm WHERE engine LIKE ?",
+        (_tm.IMPORT_OK + "%",)).fetchall()
+    counts = {}
+    for (engine,) in rows:
+        pair = _tm.engine_pair(engine)
+        if pair and pair != _tm.lang_pair("", ""):
+            counts[pair] = counts.get(pair, 0) + 1
+    if not counts:
+        return ""
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+
+
 def export_tm(path, source_lang="", target_lang=""):
-    """بيكتب ذاكرة الترجمة في CSV/TSV/TMX، وبيرجّع عدد الأسطر المكتوبة."""
+    """بيكتب ذاكرة الترجمة في CSV/TSV/TMX، وبيرجّع عدد الأسطر المكتوبة.
+
+    صف واحد لكل أصل، واختياره بالترتيب المكتوب في _export_rank. الترتيب ده
+    بيمنع الحالة اللي التصدير كان بيضيّع فيها تعديل بشري: صف محرك وصف موافق
+    عليه لنفس الأصل، والملف كان بياخد واحد منهم حسب ترتيب الإدخال.
+    """
     memory = tm_memory()
     if memory is None:
         raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
+    pair = _export_pair(memory, source_lang, target_lang)
     # قراءة مباشرة للجدول: tm.py مابيعرضش سرد، ومش بنلمسه هنا.
     rows = memory.conn.execute(
-        "SELECT source, target FROM tm ORDER BY source").fetchall()
-    return _memory_io.write_tm(path, rows, source_lang or "", target_lang or "")
+        "SELECT source, target, engine FROM tm ORDER BY source, engine").fetchall()
+    best = {}
+    for source, target, engine in rows:
+        rank = _export_rank(engine, pair)
+        if rank is None:
+            continue
+        key = str(source or "").casefold()
+        current = best.get(key)
+        # التعادل بيتحل بالمحرك أبجديًا، عشان نفس الذاكرة تطلع نفس الملف في كل مرة.
+        if (current is None or rank > current[0]
+                or (rank == current[0] and str(engine or "") < current[3])):
+            best[key] = (rank, str(source or ""), str(target or ""), str(engine or ""))
+    pairs = [(source, target) for _rank, source, target, _engine in best.values()]
+    pairs.sort(key=lambda item: item[0].casefold())
+    parts = pair.split("-", 1) if "-" in pair else ["", ""]
+    clean = ["" if part in ("", _tm.IMPORT_UNKNOWN) else part for part in parts]
+    return _memory_io.write_tm(path, pairs, clean[0], clean[1] if len(clean) > 1 else "")
 
 
 def import_tm(path, source_lang="", target_lang=""):
@@ -553,13 +608,18 @@ def tag_old_imports(settings=None):
 
 
 def memory_lookup(memory, text, engine, src, dst):
-    """قراءة سطر من الذاكرة: المحرك، المستورد الموافق عليه لنفس الزوج، وبعدين
-    الصفوف اللي محركها فاضي - ودي بس لو الهجرة ما اشتغلتش في العملية دي."""
+    """قراءة سطر من الذاكرة، بترتيب مكتوب: الموافق عليه بشريًا بيكسب.
+
+    الترتيب قبل كده كان المحرك الأول، فالمراجعة البشرية كانت بتتحفظ وتتصدّر
+    وبعدين الترجمة تفضل تاخد صف المحرك - يعني تصحيح المستخدم ما بيوصلش للشغل.
+    دلوقتي: صف موافق عليه لنفس الزوج، وبعده صف المحرك، وبعده الصف القديم اللي
+    محركه فاضي (ودي بس لو الهجرة ما اشتغلتش في العملية دي).
+    """
     if memory is None:
         return None
-    known = memory.get(text, engine)
+    known = memory.get(text, _tm.import_engine("ok", src, dst))
     if not known:
-        known = memory.get(text, _tm.import_engine("ok", src, dst))
+        known = memory.get(text, engine)
     if not known and not imports_tagged():
         known = memory.get(text, "")
     return known

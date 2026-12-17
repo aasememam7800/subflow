@@ -1068,6 +1068,11 @@ class SettingsPage(QtWidgets.QWidget):
         layout.setSpacing(16)
         self.title = label("", "H1")
         layout.addWidget(self.title)
+        # رفض الحفظ لازم يبان: صفحة بتفضل شبه محفوظة بعد رفض هي نفس الفشل
+        # الصامت اللي بيتكرر في التطبيق.
+        self.save_status = label("", "Warn", wrap=True)
+        self.save_status.hide()
+        layout.addWidget(self.save_status)
 
         # عدّاد المستورد المستني: لازم يبان للمستخدم بعد الاستيراد على طول،
         # مش مدفون في كارت الذاكرة.
@@ -1233,7 +1238,17 @@ class SettingsPage(QtWidgets.QWidget):
         if bool(self.settings.get(key)) == bool(checked):
             return
         self.settings[key] = bool(checked)
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
+
+    def _persist_settings(self):
+        """حفظ الإعدادات من الصفحة، والرفض بيتقال هنا بدل ما يتبلع."""
+        ok = self.engine.save_settings(self.settings)
+        if ok:
+            self.save_status.hide()
+        else:
+            self.save_status.setText(tr("settings_not_saved"))
+            self.save_status.show()
+        return ok
 
     def _save_online(self, checked):
         """تفعيل/إيقاف المحركات الأونلاين: بيتحفظ، وبيوصل للمحرك، والقايمة بتتحدّث."""
@@ -1241,7 +1256,7 @@ class SettingsPage(QtWidgets.QWidget):
         if bool(self.settings.get("online_engines")) == checked:
             return
         self.settings["online_engines"] = checked
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
         try:
             self.engine.configure_keys(self.settings)
         except Exception:
@@ -1253,7 +1268,7 @@ class SettingsPage(QtWidgets.QWidget):
         if text == str(self.settings.get("corrections_text") or ""):
             return
         self.settings["corrections_text"] = text
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
 
     def _clear_memory(self):
         answer = QtWidgets.QMessageBox.question(
@@ -1347,7 +1362,7 @@ class SettingsPage(QtWidgets.QWidget):
         self.glossary_edit.blockSignals(True)
         self.glossary_edit.setPlainText(str(self.settings.get("glossary_text") or ""))
         self.glossary_edit.blockSignals(False)
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
         self.glossary_hint.setText(
             tr("glossary_imported") % (int(result.get("added", 0)),
                                        int(result.get("total", 0))))
@@ -1440,8 +1455,12 @@ class SettingsPage(QtWidgets.QWidget):
         if not path:
             return
         self.tm_label.setText(tr("memory_working"))
+        # زوج اللغات اللي المشروع شغال عليه: من غيره الملف بيتكتب und-und،
+        # واللي بيستورد الملف بعدين ما يعرفش هو لأي زوج.
+        source = str(self.settings.get("translate_from") or "")
+        target = str(self.settings.get("translate_to") or "")
         self._memory_job(
-            lambda: int(self.engine.export_tm(path) or 0),
+            lambda: int(self.engine.export_tm(path, source, target) or 0),
             lambda count: self.tm_label.setText(tr("tm_exported") % count),
             lambda message: self.tm_label.setText(
                 tr("memory_io_failed") % message))
@@ -1465,14 +1484,14 @@ class SettingsPage(QtWidgets.QWidget):
         if text == str(self.settings.get("glossary_text") or ""):
             return
         self.settings["glossary_text"] = text
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
 
     def _save_font_scale(self, _index):
         value = int(self.font_box.currentData() or 100)
         if int(self.settings.get("font_scale", 100) or 100) == value:
             return
         self.settings["font_scale"] = value
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
         self.fontScaleChanged.emit(value)
 
     def _save_keys(self):
@@ -1489,7 +1508,7 @@ class SettingsPage(QtWidgets.QWidget):
                 self.settings[field] = value
                 plain = True
         self.engine.configure_keys(new)
-        self.engine.save_settings(self.settings)
+        self._persist_settings()
         self.keys_note.setText(tr("keys_plain_note") if plain else tr("keys_note"))
         self.keysChanged.emit()
 

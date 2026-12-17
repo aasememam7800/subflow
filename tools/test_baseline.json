@@ -95,6 +95,10 @@
   "methods": 20,
   "plain": 0
  },
+ "tests/test_memory_precedence.py": {
+  "methods": 10,
+  "plain": 0
+ },
  "tests/test_memory_io.py": {
   "methods": 37,
   "plain": 0
