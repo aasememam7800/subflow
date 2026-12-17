@@ -6,6 +6,8 @@ from PySide6 import QtCore, QtWidgets
 
 import i18n
 import editor_document
+import delivery_qa
+import langs
 from .icons import icon
 from .pages import _scroll
 from .strings import tr
@@ -640,6 +642,13 @@ class BurnPage(_ToolPage):
         self.open_btn.clicked.connect(lambda: self.last_output and self.engine.reveal(self.last_output))
         self.result_row.insertWidget(0, self.open_dir_btn)
         self.result_row.insertWidget(1, self.open_btn)
+        # فحص التسليم: بيتشغّل تلقائيًا بعد كل حرق، والزرار بيعيده لو المستخدم
+        # عدّل الترجمة بعد الحرق.
+        self.check_btn = button("")
+        self.check_btn.clicked.connect(self.check_delivery)
+        self.check_btn.hide()
+        self.result_row.insertWidget(2, self.check_btn)
+        self._last_burn = None
         self.finish_layout()
 
         s = settings
@@ -689,6 +698,7 @@ class BurnPage(_ToolPage):
         self.cancel_btn.setText(tr("cancel"))
         self.open_dir_btn.setText(tr("open_folder"))
         self.open_btn.setText(tr("open_file"))
+        self.check_btn.setText(tr("dc_check_btn"))
         self._fill_style(*keep)
         if not self.busy and not self.result_card.isVisible():
             self.status.setText(tr("idle"))
@@ -819,16 +829,131 @@ class BurnPage(_ToolPage):
         self._save_style()
         self._begin("burn", tr("burn_running"), busy_bar=True)
 
+        self._last_burn = (video, srt, style, top)
+
         def work(ctx):
             job = self.engine.new_job()
             job["cancel"] = ctx.cancel
-            return self.engine.burn(video, srt, job, ctx.status, style, top)
+            target = self.engine.burn(video, srt, job, ctx.status, style, top)
+            ctx.status(tr("dc_checking"))
+            return target, self._delivery(target, srt, style, top)
 
         self.runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
 
-    def _on_result(self, target):
+    def _on_result(self, value):
+        if self._mode == "check":
+            self._show_report(value)
+            return
+        target, report = value if isinstance(value, tuple) else (value, None)
         self.last_output = target
-        self._show_result(tr("burn_done") + "\n" + os.path.basename(target), ok=True)
+        lines = [tr("burn_done") + "\n" + os.path.basename(target)]
+        lines.extend(self._report_lines(report))
+        self._show_result("\n".join(lines),
+                          ok=bool(report and report.get("verdict") == delivery_qa.VERDICT_PASS))
+        self.check_btn.show()
+
+    # ---- فحص التسليم ----
+    def check_delivery(self):
+        """إعادة الفحص على آخر ملف محروق (بعد تعديل الترجمة مثلًا)."""
+        if self.busy or self.locked or not self._last_burn:
+            return
+        _video, srt, style, top = self._last_burn
+        burned = self.last_output
+        if not burned or not os.path.isfile(burned):
+            self._show_result(tr("dc_note_missing_file"), ok=False)
+            return
+        self._begin("check", tr("dc_checking"), busy_bar=True)
+
+        def work(ctx):
+            return self._delivery(burned, srt, style, top)
+
+        self.runner.start(work, on_error=lambda error: str(error)[:200])
+
+    def _delivery(self, burned, srt, style, top):
+        """الفحص نفسه. بيشتغل في خيط الشغل، وما بيرفعش استثناء للواجهة.
+
+        أي عطل في الفحص نفسه بيطلع «ما اتأكدش» مش «عدّى»: الفحص اللي مش قادر
+        يشتغل مش دليل على إن الملف سليم.
+        """
+        try:
+            family = self.engine.current_family(self.settings, srt)
+        except Exception:
+            family = "arabic"
+        try:
+            profile = langs.delivery_profile(family)
+            return delivery_qa.check_delivery(burned, srt, profile=profile,
+                                              top=top, style=style)
+        except Exception as error:
+            try:
+                self.engine.log_exception("delivery check failed")
+            except Exception:
+                pass
+            return {"verdict": delivery_qa.VERDICT_UNVERIFIED, "checks": [],
+                    "cues": 0, "error": str(error)[:200]}
+
+    def _show_report(self, report):
+        self._show_result("\n".join(self._report_lines(report)),
+                          ok=bool(report and report.get("verdict") == delivery_qa.VERDICT_PASS))
+
+    def _report_lines(self, report):
+        """سطور التقرير اللي المستخدم بيقراها: الحكم، وبعده كل فحص بنتيجته."""
+        if not report:
+            return []
+        lines = [tr("dc_verdict_%s" % str(report.get("verdict") or "unverified"))]
+        if report.get("error"):
+            lines.append(tr("dc_unverified") % str(report["error"]))
+        checks = list(report.get("checks") or [])
+        order = {delivery_qa.FAIL: 0, delivery_qa.UNVERIFIED: 1,
+                 delivery_qa.PASS: 2, delivery_qa.SKIPPED: 3}
+        checks.sort(key=lambda check: order.get(check.get("status"), 4))
+        for check in checks:
+            title = self._label("dc_%s" % check.get("id"))
+            lines.append("• %s: %s" % (title, self._check_text(check)))
+        return lines
+
+    def _check_text(self, check):
+        status = check.get("status")
+        count = int(check.get("count") or 0)
+        cues = self._cues(check.get("cues") or [])
+        limit = check.get("limit")
+        value = check.get("value")
+        if status == delivery_qa.SKIPPED:
+            return tr("dc_skipped")
+        if status == delivery_qa.UNVERIFIED:
+            return tr("dc_unverified") % self._note(check.get("note"))
+        if status == delivery_qa.FAIL:
+            if check.get("note") == "tidied":
+                # فاصل من ترتيب التطبيق نفسه: معلومة، مش طلب تعديل
+                return tr("dc_gap_by_design") % (count, cues)
+            if limit is not None and value is not None:
+                return tr("dc_fail_over") % (count, self._number(value),
+                                             self._number(limit), cues)
+            return tr("dc_fail_cues") % (count, cues)
+        if limit is not None and value is not None:
+            return tr("dc_pass_over") % (self._number(value), self._number(limit))
+        return tr("dc_ok")
+
+    def _cues(self, numbers):
+        shown = [str(number) for number in numbers[:12]]
+        if len(numbers) > len(shown):
+            shown.append(tr("dc_more") % (len(numbers) - len(shown)))
+        return ", ".join(shown) or "-"
+
+    @staticmethod
+    def _number(value):
+        if isinstance(value, float):
+            return ("%.2f" % value).rstrip("0").rstrip(".")
+        return str(value)
+
+    @staticmethod
+    def _label(key):
+        try:
+            return tr(key)
+        except KeyError:
+            return key
+
+    def _note(self, note):
+        return self._label("dc_note_%s" % (note or "unknown"))
 
     def _on_failed(self, message):
         self._show_result(tr("burn_failed") % message, ok=False)

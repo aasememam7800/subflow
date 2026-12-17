@@ -38,7 +38,7 @@ hiddenimports = ["engine", "diag", "video_clean", "subflow_qt", "subflow_qt.wind
                  "subflow_qt.pages_export", "subflow_qt.pages_music", "subflow_qt.pages_check",
                  "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets", "PySide6.QtSvg",
                  "keyring", "keyring.backends.Windows", "keyring.backends.fail", "tm", "report", "qc", "ui", "i18n", "exports", "subtitles", "translate", "firstrun",
-                 "musicpack", "lastrun", "diag", "tkinter", "tkinter.ttk", "tkinter.filedialog",
+                 "musicpack", "lastrun", "diag", "delivery_qa", "tkinter", "tkinter.ttk", "tkinter.filedialog",
                  "tkinter.messagebox", "tkinter.simpledialog"]
 
 # Packages with native libs / data files that plain import analysis misses.

@@ -111,6 +111,33 @@ def limits(family, content=DEFAULT_CONTENT):
     return base
 
 
+def delivery_profile(lang="ar", content=DEFAULT_CONTENT, overrides=None):
+    """ملف فحص التسليم: حدود القراءة اللي الملف المحروق بيتقاس عليها.
+
+    الحدود الأساسية (سرعة القراءة، حرف/ثانية، السطور، أقصر كارت) بتيجي من
+    نفس مصدر تنسيق السطور هنا — subtitles.LIMITS عبر limits() — عشان الفحص
+    والتنسيق ما يتناقضوش: لو الفحص أقسى من التنسيق، الملف اللي التطبيق نفسه
+    كتبه هيفشل الفحص. الحدود اللي مالهاش مقابل في التنسيق (أقصى مدة، أقصر
+    فاصل، سماحية التداخل) بتيجي من delivery_qa.DEFAULT_PROFILE ومصدرها
+    مكتوب هناك في PROVENANCE.
+
+    نوع المحتوى بيعدّل الأرقام بنفس شكل limits(): الشرح بياخد سطر أطول وسرعة
+    قراءة أهدى.
+    """
+    import delivery_qa as _delivery
+
+    code = base_language(lang) or str(lang or "")
+    family = code if code in _subtitles.LIMITS else _subtitles.family_for(code)
+    info = limits(family, content)
+    profile = _delivery.profile_for(overrides)
+    profile.update({"lang": code, "family": family,
+                    "content": info.get("content", DEFAULT_CONTENT),
+                    "cps_max": info["cps"], "cpl_max": int(info["max_chars"]),
+                    "lines_max": int(info["max_lines"]),
+                    "min_duration": info["min_seconds"]})
+    return profile
+
+
 def dialect_capable_engines():
     """المحركات اللي بتاخد تعليمات لهجة (سياق). الباقي بيطلع فصحى."""
     return tuple(name for name in _translate.READY_ENGINES
