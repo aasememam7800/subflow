@@ -42,6 +42,16 @@ _SCRIPTS = {
     "han": (0x4E00, 0x9FFF), "latin": (0x0041, 0x024F),
     "cyrillic": (0x0400, 0x04FF), "greek": (0x0370, 0x03FF),
 }
+# لغات مش بتفصل كلمات بمسافات. عدّ الكلمات فيها بيطلع «كلمة واحدة» على جملة
+# كاملة، فبوابة الحذف كانت بتقيس إزاي الكاتب بيستخدم المسافات مش إزاي الترجمة
+# كاملة: جملة يابانية سليمة من جملة إنجليزية قصيرة بتطلع «كلمات=1.00 مقابل 4»
+# و«حروف=0.40»، فالسطر يتعلّم محجوب والملف كله يترمي. القياس هنا بالحروف،
+# والعتبة أقل لأن اليابانية والصينية أكثف من الإنجليزية في عدد الحروف.
+SPACELESS_LANGUAGES = {"ja", "zh", "ko", "th", "lo", "my", "km"}
+SPACELESS_CHAR_LIMIT = 0.20
+_SPACELESS_CHARS = re.compile(
+    "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0eff]")
+
 _LANG_SCRIPT = {
     "ar": ("arabic",), "fa": ("arabic",), "ur": ("arabic",),
     "he": ("hebrew",), "ko": ("hangul",), "ja": ("kana", "han"),
@@ -100,6 +110,14 @@ def _script_counts(text):
         else:
             counts["other"] += 1
     return counts
+
+
+def _is_spaceless(text):
+    """نص مش بيفصل كلمات بمسافات (ياباني، صيني، تايلاندي...)."""
+    text = str(text or "").strip()
+    if not text or " " in text:
+        return False
+    return bool(_SPACELESS_CHARS.search(text))
 
 
 def _expected_scripts(dst):
@@ -256,19 +274,26 @@ def check_line(source, target, src="", dst="", glossary=None,
         char_ratio = len(dst_text) / float(len(src_text))
         src_word_count = len(src_text.split())
         word_ratio = len(dst_text.split()) / float(max(1, src_word_count))
-        if (src_code, dst_code) == ("en", "ar"):
-            char_limit = 0.45
-        elif (src_code, dst_code) == ("ar", "en"):
-            char_limit = 0.50
+        spaceless = dst_code in SPACELESS_LANGUAGES or _is_spaceless(dst_text)
+        detail = "chars=%.2f words=%.2f src_words=%d" % (
+            char_ratio, word_ratio, src_word_count)
+        if spaceless:
+            # الهدف مش بيفصل كلمات: الطول بالحروف بس، والعتبة أقل. عدّ الكلمات
+            # هنا بيعدّ المسافات، فأي جملة يابانية قصيرة كانت بتبان محذوفة.
+            if char_ratio < SPACELESS_CHAR_LIMIT:
+                issues.append(_issue("too_short", "error", detail + " spaceless"))
         else:
-            char_limit = 0.45
-        if char_ratio < char_limit and word_ratio < 0.50:
-            detail = "chars=%.2f words=%.2f src_words=%d" % (
-                char_ratio, word_ratio, src_word_count)
-            if src_word_count > 30:
-                issues.append(_issue("deletion_review", "warning", detail))
+            if (src_code, dst_code) == ("en", "ar"):
+                char_limit = 0.45
+            elif (src_code, dst_code) == ("ar", "en"):
+                char_limit = 0.50
             else:
-                issues.append(_issue("too_short", "error", detail))
+                char_limit = 0.45
+            if char_ratio < char_limit and word_ratio < 0.50:
+                if src_word_count > 30:
+                    issues.append(_issue("deletion_review", "warning", detail))
+                else:
+                    issues.append(_issue("too_short", "error", detail))
 
     if len(src_text) >= 10 and dst_text:
         low, high = ratio_bounds or LENGTH_RATIO.get(dst_code, DEFAULT_RATIO)
@@ -387,9 +412,14 @@ def assess_project(report):
     deleted = [line["index"] for line in lines if line.get("deletion_blocked")]
     blocked = [line["index"] for line in lines if line.get("viewer_blocked")]
     reasons = []
-    if len(copied) / float(total) > 0.03:
+    # نسبة على ملف من سطر أو سطرين مش نمط فشل: السطر المحجوب هو الملف كله،
+    # والنسبة 100% بتقول «الملف بايظ» بينما الحقيقة ممكن تكون سطر واحد بايظ.
+    # الحكم الصح في الحالة دي إن الملف يتكتب والسطر يتعلّم - نفس مبدأ بقية
+    # الإصلاح. النسبة بتبقى دليل نمط لما يكون فيه سطرين محجوبين على الأقل.
+    rate_is_a_pattern = len(blocked) >= 2 and total >= 3
+    if rate_is_a_pattern and len(copied) / float(total) > 0.03:
         reasons.append("copy_rate %.1f%%" % (100.0 * len(copied) / total))
-    if len(deleted) / float(total) > 0.10:
+    if rate_is_a_pattern and len(deleted) / float(total) > 0.10:
         reasons.append("deletion_rate %.1f%%" % (100.0 * len(deleted) / total))
     run = longest = 0
     blocked_set = set(blocked)
