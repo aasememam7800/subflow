@@ -198,6 +198,111 @@ class PanelsTest(unittest.TestCase):
         self.assertEqual(panel.rows["ffmpeg"]["state"].text(), "Missing")
         self.assertIn("ffmpeg, ffprobe", panel.rows["ffmpeg"]["note"].text())
 
+    def test_a_queued_video_and_a_standalone_srt_keep_the_term_the_edit_and_the_block(self):
+        """الاختبار الحاسم: مدخل فيديو ومدخل ترجمة لوحده، نفس الاسم المعتمد.
+
+        الاتنين لازم يستخدموا الاسم المعتمد من القاموس العام، والاتنين لازم
+        يسيبوا السطر المعدّل بإيد المستخدم، والاتنين لازم يقولوا إن فيه سطر
+        محمي اتصدّ (أصله اتغيّر) بدل ما يعدّي في صمت.
+        """
+        import engine as engine_module
+        import translate
+        from subflow_qt.window import MainWindow  # noqa: F401  (shell is built below)
+
+        folder = tempfile.mkdtemp()
+        out = os.path.join(folder, "out")
+        os.makedirs(out, exist_ok=True)
+        old_out = engine_module._vc.OUT_DIR
+        old_data = engine_module._vc.APP_DATA
+        engine_module._vc.OUT_DIR = out
+        engine_module._vc.APP_DATA = os.path.join(folder, "app")
+        os.makedirs(engine_module._vc.APP_DATA, exist_ok=True)
+        engine_module._TM_HANDLE[:] = []
+        self.addCleanup(setattr, engine_module._vc, "OUT_DIR", old_out)
+        self.addCleanup(setattr, engine_module._vc, "APP_DATA", old_data)
+        self.addCleanup(engine_module._TM_HANDLE.clear)
+
+        def fake_rows(models_dir, src_lang, dst, rows, engine="", progress=None,
+                      cancel=None, log=None):
+            # المحرك بيعيد النص متغيّر الشكل، والاسم المعتمد لازم يرجع من الحماية
+            return [[row[0], row[1], "MACHINE: " + row[2]] for row in rows]
+
+        original_rows = translate.translate_rows
+        translate.translate_rows = fake_rows
+        self.addCleanup(setattr, translate, "translate_rows", original_rows)
+
+        engine, window = self.make(lang="en")
+        engine.parse_glossary = engine_module.parse_glossary
+        engine.parse_corrections = engine_module.parse_corrections
+        engine.translate_file = engine_module.translate_file
+        engine.merge_kept_edits = engine_module.merge_kept_edits
+        engine.last_merge_report = engine_module.last_merge_report
+        engine.last_translate_report = engine_module.last_translate_report
+        engine.log = engine_module.log
+        engine.log_exception = engine_module.log_exception
+        window.settings["glossary_text"] = "Ahmed=أحمد"
+
+        def prepare(name, source_lines, blocked):
+            source = make_srt(folder, name + ".srt", lines=len(source_lines))
+            with open(source, "w", encoding="utf-8") as handle:
+                for index, text in enumerate(source_lines):
+                    handle.write("%d\n00:00:%02d,000 --> 00:00:%02d,000\n%s\n\n"
+                                 % (index + 1, index, index + 1, text))
+            target = os.path.join(out, name + "_ar.srt")
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:01,000\nواحد\n\n"
+                             "2\n00:00:01,000 --> 00:00:02,000\nاتنين بإيدي\n\n"
+                             "3\n00:00:02,000 --> 00:00:03,000\nتلاتة\n")
+            import editor_document as ed
+            document = ed.record_translation(
+                [[0.0, 1.0, "واحد"], [1.0, 2.0, "اتنين"], [2.0, 3.0, "تلاتة"]],
+                [[0.0, 1.0, source_lines[0]], [1.0, 2.0, source_lines[1]],
+                 [2.0, 3.0, source_lines[2]]],
+                source_file=source, target_lang="ar", target_file=target)
+            document.set_text(1, "اتنين بإيدي")
+            ed.save_sidecar(document, target)
+            if blocked:
+                # أصل السطر المحمي اتغيّر بعد ما المستخدم عدّله
+                with open(source, "w", encoding="utf-8") as handle:
+                    for index, text in enumerate(source_lines):
+                        changed = text + " CHANGED" if index == 1 else text
+                        handle.write("%d\n00:00:%02d,000 --> 00:00:%02d,000\n%s\n\n"
+                                     % (index + 1, index, index + 1, changed))
+            return source
+
+        def run(entry):
+            source = window._subtitle_for(entry)
+            value = window.engine.translate_file(
+                source, "en", "ar", "argos", lambda *a: None, None,
+                **window._translate_options())
+            merged = window._merged_translation(value, source, "ar")
+            window._translated(entry, merged)
+            return engine.last_merge_report()
+
+        video_source = prepare("movie", ["Hello Ahmed", "World now", "Third line"], blocked=False)
+        srt_source = prepare("clip", ["Hello Ahmed", "World now", "Third line"], blocked=True)
+        video = make_video(folder, "movie.mp4")
+        window.add_paths([video])
+        window.add_paths([srt_source])
+        self.assertEqual(len(window.batch.files), 2)
+        video_entry, srt_entry = window.batch.files
+        video_entry.srt = video_source
+        self.assertEqual(srt_entry.srt, srt_source)     # ترجمة لوحدها في الطابور
+
+        first = run(video_entry)
+        second = run(srt_entry)
+
+        for entry, report in ((video_entry, first), (srt_entry, second)):
+            rows = [row[2] for row in engine_module._subtitles.read_subs(entry.translated)]
+            self.assertIn("أحمد", " ".join(rows))       # الاسم المعتمد في الاتنين
+            self.assertIn("اتنين بإيدي", rows)           # والسطر المعدّل اتحفظ
+        self.assertEqual(first.get("kept"), 1)
+        self.assertEqual(first.get("stale") or 0, 0)
+        self.assertEqual(second.get("stale"), 1)        # السطر المحمي اتصدّ
+        self.assertEqual(second.get("kept") or 0, 0)
+        # والصدّ اتقال على الشاشة، مش في السجل بس
+        self.assertIn("1", window.workspace.lines.strip_text.text())
+
     def test_the_space_line_appears_once_a_file_is_in_the_queue(self):
         engine, window = self.make()
         dialog = PreflightDialog(window.batch, window)
