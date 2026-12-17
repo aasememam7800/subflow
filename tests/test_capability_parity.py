@@ -321,6 +321,68 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertTrue(any("replaced-by" in problem
                             for problem in report["allowlist"]["problems"]))
 
+    # ---- an empty derivation fails on its own, allowlist or not
+    def test_an_empty_derivation_fails_even_with_an_empty_allowlist(self):
+        repo = os.path.join(self.tmp, "empty")
+        os.makedirs(repo)
+        git(repo, "init", "-q", "-b", "main")
+        write_tree(repo, {
+            "subflow_qt_main.py": (
+                "from subflow_qt.window import MainWindow\n"
+                "\n"
+                "\n"
+                "def main():\n"
+                "    return MainWindow()\n"
+            ),
+            "subflow_qt/__init__.py": "",
+            "subflow_qt/widgets.py": (
+                "from PySide6 import QtWidgets\n"
+                "\n"
+                "\n"
+                "def label(text='', name=None):\n"
+                "    return QtWidgets.QLabel(text)\n"
+            ),
+            "subflow_qt/window.py": (
+                "from PySide6 import QtWidgets\n"
+                "from .pages import Page\n"
+                "\n"
+                "\n"
+                "class MainWindow(QtWidgets.QMainWindow):\n"
+                "    def __init__(self):\n"
+                "        super().__init__()\n"
+                "        self.page = Page()\n"
+                "        QtWidgets.QVBoxLayout().addWidget(self.page)\n"
+            ),
+            "subflow_qt/pages.py": (
+                "from PySide6 import QtWidgets\n"
+                "from .widgets import label\n"
+                "\n"
+                "\n"
+                "class Page(QtWidgets.QWidget):\n"
+                "    def __init__(self):\n"
+                "        super().__init__()\n"
+                "        self.title = label('nothing to operate here')\n"
+                "        QtWidgets.QVBoxLayout(self).addWidget(self.title)\n"
+                "        self.engine.save_things()\n"
+            ),
+            "engine.py": "def save_things():\n    return 1\n",
+            "tests/test_ui.py": (
+                "from subflow_qt.window import MainWindow\n"
+                "\n"
+                "\n"
+                "def test_nothing():\n"
+                "    engine = FakeEngine()\n"
+                "    MainWindow(engine)\n"
+                "    engine.save_things()\n"
+            ),
+        })
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "main")
+        out = run_tool(repo, "--main-ref", "main", "--target-ref", "main",
+                       "--allowlist", self.allowlist)
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("no operable controls", out.stderr)
+
     # ---- a check that cannot compare says so instead of passing
     def test_an_unknown_ref_is_an_error_not_a_pass(self):
         out = run_tool(self.repo, "--main-ref", "no-such-branch", "--target-ref", "feature")
