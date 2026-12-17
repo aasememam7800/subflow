@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 import os
 
+from .strings import tr
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 
@@ -115,6 +117,7 @@ class PathPicker(QtWidgets.QFrame):
     """صندوق اختيار ملف واحد: سحب وإفلات أو زرار. بيعرض اسم الملف بعد الاختيار."""
 
     pathChanged = QtCore.Signal(str)
+    folderDropped = QtCore.Signal(str)
 
     def __init__(self, exts):
         super().__init__()
@@ -122,6 +125,7 @@ class PathPicker(QtWidgets.QFrame):
         self._path = ""
         self._hint = ""
         self._dialog_title = ""
+        self._say_timer = None
         self.setObjectName("Picker")
         self.setAcceptDrops(True)
         self.setMinimumHeight(58)
@@ -200,9 +204,31 @@ class PathPicker(QtWidgets.QFrame):
     def dropEvent(self, event):
         self._hover(False)
         for url in event.mimeData().urls():
-            if url.isLocalFile() and self.set_path(url.toLocalFile()):
+            if not url.isLocalFile():
+                continue
+            path = url.toLocalFile()
+            if os.path.isdir(path):
+                # فولدر مالوش معنى في صندوق ملف واحد: مكانه المتابعة، وبنقولها
+                self.folderDropped.emit(path)
+                self._say(tr("picker_folder"))
                 event.acceptProposedAction()
                 return
+            if self.set_path(path):
+                event.acceptProposedAction()
+                return
+            # نوع مش بتاع الصندوق ده: الرفض الصامت كان بيسيب المستخدم يفتكر
+            # إن السحب ما وصلش أصلًا
+            self._say(tr("picker_wrong_type") % "، ".join(self.exts))
+        event.ignore()
+
+    def _say(self, message):
+        """رسالة مؤقتة مكان اسم الملف، وبعد شوية يرجع الصندوق لحالته."""
+        self.text.setText(message)
+        if self._say_timer is None:
+            self._say_timer = QtCore.QTimer(self)
+            self._say_timer.setSingleShot(True)
+            self._say_timer.timeout.connect(self._refresh)
+        self._say_timer.start(4000)
 
 
 class StylePreview(QtWidgets.QWidget):

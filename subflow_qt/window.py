@@ -105,6 +105,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # الملف اللي بيتسحب على صفحة التفريغ مش لازم يكون فيديو: النافذة هي
         # اللي بتعرف الصفحات، فهي اللي بتوّدي كل نوع لمكانه.
         self.transcribe.router = self.route_paths
+        # النافذة كلها هدف سحب: مش صندوق واحد بيتصوّب عليه
+        self.setAcceptDrops(True)
         for page in self.workers:
             page.busyChanged.connect(self._on_busy)
         self.transcribe.translateRequested.connect(self._to_translate)
@@ -146,6 +148,42 @@ class MainWindow(QtWidgets.QMainWindow):
     def _burn_after_translate(self, srt):
         self.burn.set_inputs(self.session.get("video", ""), srt)
         self.show_page(self.burn)
+
+    # ---------- السحب على النافذة كلها ----------
+    def dragEnterEvent(self, event):
+        """أي سحب فيه ملفات على أي حتة في النافذة: بنقبله ونبان مستعدين.
+
+        الهدف مش صندوق ترمي فيه: المستخدم بيسحب على البرنامج، والبرنامج بيودّي
+        الملف مكانه. الصندوق والصواريخ اللي جوه الصفحات بتاخد السحب الأول زي
+        ما هي - Qt بيوصّل للسطر الأعمق الأول، والحدث بيطلع لفوق بس لما الابن
+        ما يقبلوش، فما فيش ملف بيتعالج مرتين.
+        """
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            self._set_drop_hover(True)
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self._set_drop_hover(False)
+
+    def dropEvent(self, event):
+        self._set_drop_hover(False)
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if not paths:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        # نفس مسار الصندوق بالظبط: الفيديو والصوت للطابور، والباقي بيتوزّع
+        # بنوعه (ترجمة للمحرر، قاموس للإعدادات، نص للترجمة النصية، فولدر للمتابعة)
+        self.transcribe.add_paths(paths)
+        self.stack.setCurrentWidget(self.transcribe)
+        self.nav[0][0].setChecked(True)
+
+    def _set_drop_hover(self, on):
+        self.setProperty("dropHover", "true" if on else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     def route_paths(self, paths):
         """كل ملف مش فيديو اتسحب على صفحة التفريغ: نوعه، ومكانه، ورد للمستخدم.

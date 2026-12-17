@@ -31,6 +31,9 @@ QLabel#Status { font-size: 14px; }
 QLabel#FramePreview { background: $bg; border: 1px solid $border; border-radius: 10px;
                       color: $muted; }
 QFrame#Card { background: $card; border: 1px solid $border; border-radius: 14px; }
+
+/* سحب على النافذة كلها: إطار خفيف حول المحتوى، من غير ما يتحرك أي حاجة */
+QWidget[dropHover="true"] { border: 2px solid $accent; }
 QFrame#DropZone { background: $card; border: 2px dashed $border; border-radius: 16px; }
 QFrame#DropZone[hover="true"] { border-color: $accent; background: $soft; }
 QLabel#DropTitle { font-size: 17px; font-weight: 600; }
