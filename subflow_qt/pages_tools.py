@@ -191,6 +191,7 @@ class TranslatePage(_ToolPage):
         super().__init__(engine, settings)
         self.missing = []
         self.last_output = ""
+        self._blocked_cues = 0
 
         self.file_card, fl = card()
         self.file_title = label("", "H2")
@@ -333,6 +334,14 @@ class TranslatePage(_ToolPage):
         if name == "argos":
             if src and dst and src != dst:
                 try:
+                    # مفيش طريق للزوج حاجة تانية خالص من «مفيش حزمة ناقصة»:
+                    # القايمة الفاضية كانت بتتقري «جاهز»، والمستخدم يكتشف
+                    # بعد التشغيل إن الأنجن مالوش طريق.
+                    if not self.engine.translate_has_route(src, dst):
+                        self.missing = []
+                        self.note.setText(tr("no_route") % (src, dst))
+                        self.download_btn.hide()
+                        return
                     self.missing = self.engine.translate_missing(src, dst)
                 except Exception:
                     self.engine.log_exception("translate_missing failed")
@@ -414,6 +423,10 @@ class TranslatePage(_ToolPage):
         if src == dst:
             self.status.setText(tr("same_lang"))
             return
+        if name == "argos" and src and dst and src != dst and not self.engine.translate_has_route(src, dst):
+            # الرسالة بتسمّي الزوج واللي يتعمل، بدل «الموديل مش منزّل»
+            self.status.setText(tr("no_route_run") % (src, dst))
+            return
         if name == "argos" and self.missing:
             self.status.setText(tr("need_model"))
             return
@@ -478,6 +491,9 @@ class TranslatePage(_ToolPage):
         target, count, merged, report = value
         self.last_output = target
         lines = [tr("translate_done") % count + "\n" + os.path.basename(target)]
+        if getattr(self, "_blocked_cues", 0):
+            # سطر محتاج تصليح، مش ملف فشل: العدد والخطوة اللي بعدها
+            lines.append(tr("translate_blocked_cues") % self._blocked_cues)
         lines.extend(self._merge_lines(report))
         self._show_result("\n".join(lines), ok=True)
         self.go_burn_btn.show()

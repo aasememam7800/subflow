@@ -311,6 +311,15 @@ def configure_keys(settings):
     _translate.set_online_allowed(bool((settings or {}).get("online_engines")))
 
 
+def translate_route(src, dst):
+    """حزم الطريق للزوج (فاضية = مفيش طريق أصلًا، مش «جاهز»)."""
+    return list(_translate.route(src, dst))
+
+
+def translate_has_route(src, dst):
+    return _translate.has_route(src, dst)
+
+
 def translate_missing(src, dst):
     """حزم Argos الناقصة للزوج ده (قايمة فاضية = جاهز)."""
     return list(_translate.missing(_vc.MODELS_DIR, src, dst))
@@ -570,6 +579,21 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
             applied += count
         if applied:
             _vc.log("Corrections: %d replacement(s) after translating" % applied)
+    # سطر محجوب: بيتعلّم بنصه الأصلي وبيتعدّ، والملف بيتكتب كامل. المستخدم
+    # بيشوف سطر محتاج تصليح، مش ملف فشل - وده الفرق بين عيب في سطر وعيب في شغل.
+    blocked = []
+    try:
+        report = _qa.check_rows(rows, result, src=src, dst=dst)
+        blocked = list(_qa.viewer_blocked_lines(report))
+    except Exception:
+        log_exception("could not check the translated rows for blocked lines")
+    for index in blocked:
+        if 0 <= index < len(result):
+            result[index][2] = rows[index][2]
+    if blocked:
+        _vc.log("Translation: %d line(s) stayed blocked and keep their source text: %s"
+                % (len(blocked), ",".join(str(i + 1) for i in blocked[:5])))
+
     family = _subtitles.family_for(dst)
     result = _subtitles.reflow(_subtitles.fix_timings(result), family)
     name = os.path.splitext(os.path.basename(path))[0]
@@ -578,7 +602,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if quality:
         result, _report = quality_pass(result, family, {"reading_pass": True}, target)
     _subtitles.write_srt(target, result)
-    return target, len(result)
+    return target, len(result), len(blocked)
 
 
 def friendly_engine_error(engine, error):
@@ -775,7 +799,7 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
         else:
             on_status(_i18n.t("Translating..."))
             try:
-                translated, _count = translate_file(srt, source, target, engine_name,
+                translated, _count, _blocked = translate_file(srt, source, target, engine_name,
                                                     progress, cancel,
                                                     quality=bool(settings.get("reading_pass")))
                 # إعادة الترجمة بتحمي السطور اللي المستخدم عدّلها بإيده
