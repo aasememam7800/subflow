@@ -958,6 +958,16 @@ class SettingsPage(QtWidgets.QWidget):
         gl.addWidget(self.glossary_title)
         gl.addWidget(self.glossary_hint)
         gl.addWidget(self.glossary_edit)
+        # القاموس كان نص محبوس في الخانة دي: مفيش استيراد ولا تصدير
+        gio_row = QtWidgets.QHBoxLayout()
+        self.glossary_import_btn = button("")
+        self.glossary_export_btn = button("")
+        self.glossary_import_btn.clicked.connect(self._import_glossary)
+        self.glossary_export_btn.clicked.connect(self._export_glossary)
+        gio_row.addWidget(self.glossary_import_btn)
+        gio_row.addWidget(self.glossary_export_btn)
+        gio_row.addStretch(1)
+        gl.addLayout(gio_row)
         self.corrections_title = label("", "H2")
         self.corrections_hint = label("", "Muted", wrap=True)
         self.corrections_edit = QtWidgets.QPlainTextEdit()
@@ -974,9 +984,15 @@ class SettingsPage(QtWidgets.QWidget):
         gl.addWidget(self.corrections_edit)
         tm_row = QtWidgets.QHBoxLayout()
         self.tm_label = label("", "Muted")
+        self.tm_import_btn = button("")
+        self.tm_export_btn = button("")
         self.tm_clear_btn = button("")
+        self.tm_import_btn.clicked.connect(self._import_memory)
+        self.tm_export_btn.clicked.connect(self._export_memory)
         self.tm_clear_btn.clicked.connect(self._clear_memory)
         tm_row.addWidget(self.tm_label, 1)
+        tm_row.addWidget(self.tm_import_btn)
+        tm_row.addWidget(self.tm_export_btn)
         tm_row.addWidget(self.tm_clear_btn)
         gl.addLayout(tm_row)
         layout.addWidget(self.glossary_card)
@@ -1053,6 +1069,67 @@ class SettingsPage(QtWidgets.QWidget):
             return
         self._refresh_memory_label()
 
+    def _memory_filter(self):
+        return tr("memory_files")
+
+    def _import_glossary(self):
+        path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
+            self, tr("glossary_import"), "", self._memory_filter())
+        if not path:
+            return
+        try:
+            result = self.engine.import_glossary(path, self.settings)
+        except Exception as error:
+            self.glossary_hint.setText(tr("memory_io_failed") % str(error)[:160])
+            return
+        # الخانة بتعرض النص المدمج، والحفظ التلقائي بيتوقف عن الكتابة فوقه
+        self._glossary_timer.stop()
+        self.glossary_edit.blockSignals(True)
+        self.glossary_edit.setPlainText(str(self.settings.get("glossary_text") or ""))
+        self.glossary_edit.blockSignals(False)
+        self.engine.save_settings(self.settings)
+        self.glossary_hint.setText(
+            tr("glossary_imported") % (int(result.get("added", 0)),
+                                       int(result.get("total", 0))))
+
+    def _export_glossary(self):
+        path, _chosen = QtWidgets.QFileDialog.getSaveFileName(
+            self, tr("glossary_export"), "glossary.csv", self._memory_filter())
+        if not path:
+            return
+        try:
+            count = int(self.engine.export_glossary(path, self.settings) or 0)
+        except Exception as error:
+            self.glossary_hint.setText(tr("memory_io_failed") % str(error)[:160])
+            return
+        self.glossary_hint.setText(tr("glossary_exported") % count)
+
+    def _import_memory(self):
+        path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
+            self, tr("tm_import"), "", self._memory_filter())
+        if not path:
+            return
+        try:
+            result = self.engine.import_tm(path)
+        except Exception as error:
+            self.tm_label.setText(tr("memory_io_failed") % str(error)[:160])
+            return
+        self.tm_label.setText(
+            tr("tm_imported") % (int(result.get("added", 0)),
+                                 int(result.get("total", 0))))
+
+    def _export_memory(self):
+        path, _chosen = QtWidgets.QFileDialog.getSaveFileName(
+            self, tr("tm_export"), "translation-memory.tmx", self._memory_filter())
+        if not path:
+            return
+        try:
+            count = int(self.engine.export_tm(path) or 0)
+        except Exception as error:
+            self.tm_label.setText(tr("memory_io_failed") % str(error)[:160])
+            return
+        self.tm_label.setText(tr("tm_exported") % count)
+
     def _refresh_memory_label(self):
         try:
             count = int(self.engine.tm_stats().get("entries", 0))
@@ -1108,6 +1185,10 @@ class SettingsPage(QtWidgets.QWidget):
         self.model_by_language_cb.setText(tr("model_by_language"))
         self.corrections_title.setText(tr("corrections"))
         self.corrections_hint.setText(tr("corrections_hint"))
+        self.glossary_import_btn.setText(tr("glossary_import"))
+        self.glossary_export_btn.setText(tr("glossary_export"))
+        self.tm_import_btn.setText(tr("tm_import"))
+        self.tm_export_btn.setText(tr("tm_export"))
         self.tm_clear_btn.setText(tr("tm_clear"))
         self._refresh_memory_label()
         self.keys_title.setText(tr("keys"))
