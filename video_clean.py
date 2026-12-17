@@ -460,7 +460,8 @@ def load_settings():
     defaults = {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
                 "timing": "fast", "word_times": True,
                 "clean_video": False, "audio_only": False, "denoise": False,
-                "ui_language": "ar", "position": "Bottom", "font_color": "White",
+                # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
+                "ui_language": "en", "position": "Bottom", "font_color": "White",
                 "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
                 "open_output_after": False, "open_output_after_user": False,
                 # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
@@ -489,7 +490,13 @@ def load_settings():
     # المستخدم لو اختار بنفسه، والافتراضي الجديد بيطبّق على أي إعداد جديد
     if saved.get("language") not in [code for _, code in LANGUAGES]:
         saved["language"] = defaults["language"]
-    saved["ui_language"] = "en" if str(saved.get("ui_language", "ar")).lower().startswith("en") else "ar"
+    _lang = str(saved.get("ui_language", "en")).lower()
+    if _lang.startswith("en"):
+        saved["ui_language"] = "en"
+    elif _lang.startswith("ar"):
+        saved["ui_language"] = "ar"
+    else:
+        saved["ui_language"] = "en"
     saved["position"] = i18n.migrate_label(saved.get("position"), "Bottom")
     saved["font_color"] = i18n.migrate_label(saved.get("font_color") or saved.get("font_color_label"), "White")
     if saved["font_color"] not in [label for label, _ in COLORS]:

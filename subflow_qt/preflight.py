@@ -84,6 +84,7 @@ class PresetCard(QtWidgets.QFrame):
     """قالب العميل في نفس النافذة: الاسم، زوج اللغات، المحرك، الإخراج، التسمية."""
 
     changed = QtCore.Signal()
+    musicRequested = QtCore.Signal()
 
     def __init__(self, batch, parent=None):
         super().__init__(parent)
@@ -128,6 +129,8 @@ class PresetCard(QtWidgets.QFrame):
         self.device_label = label("", "BurnLabel")
         self.device = QtWidgets.QComboBox()
         self.device.setObjectName("Small")
+        self.music_btn = button("", "Mini")
+        self.music_btn.clicked.connect(self.musicRequested.emit)
         self.device_hint = label("", "Hint")
         self.device.currentIndexChanged.connect(lambda _i: self._device_changed())
 
@@ -176,7 +179,8 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(self.style, 1, 5)
         grid.addWidget(self.device_label, 2, 0)
         grid.addWidget(self.device, 2, 1, 1, 2)
-        grid.addWidget(self.device_hint, 2, 3, 1, 3)
+        grid.addWidget(self.music_btn, 2, 3)
+        grid.addWidget(self.device_hint, 2, 4, 1, 2)
         for column in (1, 3, 5):
             grid.setColumnStretch(column, 1)
         root.addLayout(grid)
@@ -203,6 +207,7 @@ class PresetCard(QtWidgets.QFrame):
         self.cloud_chip.setText(tr("engine_cloud"))
         self.note.setText(tr("engine_note"))
         self.device_label.setText(tr("device"))
+        self.music_btn.setText(tr("nav_music"))
         self._fill_device()
         self._device_hint()
 
@@ -370,6 +375,7 @@ class PreflightDialog(QtWidgets.QDialog):
     """النافذة نفسها. بترجّع الوضع والقالب لما المستخدم يضغط «ابدأ النسخ»."""
 
     startRequested = QtCore.Signal()
+    musicRequested = QtCore.Signal()
 
     def __init__(self, batch, parent=None):
         super().__init__(parent)
@@ -418,6 +424,7 @@ class PreflightDialog(QtWidgets.QDialog):
 
         self.preset_card = PresetCard(batch)
         self.preset_card.changed.connect(self._refresh_totals)
+        self.preset_card.musicRequested.connect(self.musicRequested.emit)
         root.addWidget(self.preset_card)
 
         foot = QtWidgets.QHBoxLayout()

@@ -39,6 +39,7 @@ class ExportBar(QtWidgets.QWidget):
     burnStyleToggled = QtCore.Signal(bool)
     pathRequested = QtCore.Signal()
     lastRunRequested = QtCore.Signal()
+    logRequested = QtCore.Signal()
     openFileRequested = QtCore.Signal(str)
 
     def __init__(self, parent=None):
@@ -68,12 +69,15 @@ class ExportBar(QtWidgets.QWidget):
         self.last_run_btn.clicked.connect(self.lastRunRequested.emit)
         self.last_run_btn.setEnabled(False)
         self._last_run_kind = "none"
+        self.log_btn = button("", "Mini")
+        self.log_btn.clicked.connect(self.logRequested.emit)
         self.style_btn = QtWidgets.QPushButton("\u2699")
         self.style_btn.setObjectName("Mini")
         self.style_btn.setCheckable(True)
         self.style_btn.setToolTip(tr("burn_style"))
         self.last_run_btn.setText(tr("last_run_folder") if self._last_run_kind == "folder"
                                   else tr("last_run_open"))
+        self.log_btn.setText(tr("nav_log"))
         self.style_btn.toggled.connect(self.burnStyleToggled.emit)
 
         layout.addWidget(self.export_btn)
@@ -83,6 +87,7 @@ class ExportBar(QtWidgets.QWidget):
         for key, _text in reversed(FORMATS):
             layout.addWidget(self.checks[key])
         layout.addWidget(self.last_run_btn)
+        layout.addWidget(self.log_btn)
         layout.addWidget(self.style_btn)
         layout.addWidget(self.title)
         self.retranslate()
@@ -142,6 +147,8 @@ class Workspace(QtWidgets.QWidget):
     retryRequested = QtCore.Signal(int)
     exportRequested = QtCore.Signal(list)
     previewRequested = QtCore.Signal()
+    recheckRequested = QtCore.Signal()
+    subtitleEditRequested = QtCore.Signal()
     seekRequested = QtCore.Signal(float)
     settingsRequested = QtCore.Signal()
     presetRequested = QtCore.Signal()
@@ -198,6 +205,8 @@ class Workspace(QtWidgets.QWidget):
         self.burn_panel.hide()
         self.burn_panel.styleChanged.connect(self._style_changed)
         self.burn_panel.previewRequested.connect(self.previewRequested.emit)
+        self.burn_panel.recheckRequested.connect(self.recheckRequested.emit)
+        self.burn_panel.subtitleEditRequested.connect(self.subtitleEditRequested.emit)
         self.burn_panel.burnRequested.connect(lambda: self.exportRequested.emit(["mp4"]))
         panel_wrap = QtWidgets.QWidget()
         panel_layout = QtWidgets.QVBoxLayout(panel_wrap)
@@ -211,6 +220,7 @@ class Workspace(QtWidgets.QWidget):
         self.export_bar.burnStyleToggled.connect(self._toggle_burn_panel)
         self.export_bar.pathRequested.connect(self.pathRequested.emit)
         self.export_bar.lastRunRequested.connect(self.lastRunRequested.emit)
+        self.export_bar.logRequested.connect(lambda: self.logRequested.emit(-1))
         root.addWidget(self.export_bar)
 
         self.batch.changed.connect(self.refresh)

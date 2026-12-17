@@ -89,6 +89,8 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.retryRequested.connect(self.retry_file)
         ws.exportRequested.connect(self.export)
         ws.previewRequested.connect(lambda: self.burn_preview())
+        ws.recheckRequested.connect(self.recheck_last_burn)
+        ws.subtitleEditRequested.connect(self.open_in_subtitle_edit)
         ws.lastRunRequested.connect(self.open_last_run)
         ws.seekRequested.connect(self._seek)
         ws.settingsRequested.connect(self.open_settings)
@@ -97,6 +99,8 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.openFileRequested.connect(self.open_output)
 
         self.workspace.lines.syncRequested.connect(self.sync_with_video)
+        self.workspace.lines.tidyRequested.connect(self.tidy_lines)
+        self.workspace.lines.checkRequested.connect(self.check_quality)
         self.set_sync_state()
         self.set_export_formats()
         self.refresh_last_run()
@@ -251,6 +255,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         dialog = PreflightDialog(self.batch, self)
         dialog.startRequested.connect(lambda: self.start_batch())
+        dialog.musicRequested.connect(self.open_music)
         dialog.exec()
 
     # ---------- التشغيل ----------
@@ -715,6 +720,88 @@ class MainWindow(QtWidgets.QMainWindow):
 
         runner = self._spawn_runner()
         runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+
+    def check_quality(self):
+        """نفس فحص الجودة اللي كان في المحرر القديم: بيعدّ المشاكل ويقولها."""
+        rows = [[line.start, line.end, line.text] for line in self.lineset.lines]
+        if not rows:
+            return False
+        try:
+            counts = self.engine.check_rows(rows)
+        except Exception:
+            self.engine.log_exception("checking the lines failed")
+            return False
+        total = sum(value for key, value in counts.items() if key != "lines")
+        if not total:
+            self.workspace.lines.status_message(tr("editor_check_ok"))
+            return True
+        parts = []
+        for kind, text in (("too_long", tr("editor_issue_long")), ("too_fast", tr("editor_issue_fast")),
+                           ("too_short", tr("editor_issue_short")), ("overlap", tr("editor_issue_overlap")),
+                           ("backwards", tr("editor_issue_backwards"))):
+            if counts.get(kind):
+                parts.append(text % counts[kind])
+        self.workspace.lines.status_message(tr("editor_check_result") % ", ".join(parts))
+        return True
+
+    def recheck_last_burn(self):
+        """بيفحص آخر ملف محروق تاني بنفس فحص التسليم، ويوري النتيجة."""
+        entry = None
+        for item in self.batch.files:
+            if item.burned:
+                entry = item
+        if entry is None:
+            self.workspace.lines.status_message(tr("recheck_none"))
+            return False
+        report = self._delivery_check(entry, entry.burned)
+        self.workspace.refresh_pipeline(entry)
+        index = self.batch.files.index(entry)
+        self.batch.fileChanged.emit(index)
+        return report is not None
+
+    def open_in_subtitle_edit(self):
+        entry = self.batch.current()
+        target = (entry.srt if entry is not None and entry.srt else self.lineset.path)
+        if not target:
+            return False
+        try:
+            return bool(self.engine.open_in_subtitle_edit(target))
+        except Exception:
+            self.engine.log_exception("opening Subtitle Edit failed")
+            return False
+
+    def tidy_lines(self):
+        """«رتّب السطور» بيغيّر أكتر من الترتيب، فبيعلن اللي هيتغيّر ويستأذن قبل التنفيذ."""
+        rows = [[line.start, line.end, line.text] for line in self.lineset.lines]
+        if not rows:
+            return False
+        try:
+            plan = self.engine.tidy_plan(rows)
+        except Exception:
+            self.engine.log_exception("planning the tidy failed")
+            return False
+        if not plan.get("changed"):
+            self.workspace.lines.status_message(tr("editor_tidy_none"))
+            return False
+        if not self._confirm_tidy(plan):
+            self.workspace.lines.status_message(tr("editor_tidy_kept"))
+            return False
+        done = self.lineset.tidy()
+        if done:
+            self.workspace.refresh_counts()
+            self.workspace.lines.status_message(tr("editor_tidied") % done)
+        return bool(done)
+
+    def _confirm_tidy(self, plan):
+        """حوار التأكيد: بيقول بالظبط كام سطر هيتحول لكام وكام توقيت هيتغير."""
+        if plan.get("merged") or plan.get("split") or plan.get("retimed"):
+            question = tr("editor_tidy_plan") % (plan.get("before", len(self.lineset)),
+                                                 plan.get("after", len(self.lineset)),
+                                                 plan.get("retimed", 0))
+        else:
+            question = tr("editor_tidy_sort_only") % plan.get("before", len(self.lineset))
+        answer = QtWidgets.QMessageBox.question(self, tr("editor_tidy"), question)
+        return answer == QtWidgets.QMessageBox.Yes
 
     def refresh_last_run(self):
         """زر آخر تشغيل: بيبان لما يكون فيه فيديو محروق، ومقفول طول ما فيه شغل."""

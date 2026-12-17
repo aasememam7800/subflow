@@ -366,6 +366,8 @@ class LinesPanel(QtWidgets.QWidget):
     undoRequested = QtCore.Signal()
     redoRequested = QtCore.Signal()
     syncRequested = QtCore.Signal()
+    tidyRequested = QtCore.Signal()
+    checkRequested = QtCore.Signal()
 
     def __init__(self, lineset, parent=None):
         super().__init__(parent)
@@ -500,6 +502,8 @@ class LinesPanel(QtWidgets.QWidget):
         "protect": "Ctrl+L",
         "unlock": "",
         "sync": "",
+        "tidy": "",
+        "check": "",
     }
 
     def _build_tools(self):
@@ -509,7 +513,8 @@ class LinesPanel(QtWidgets.QWidget):
                           ("merge", "editor_merge"), ("split", "editor_split"),
                           ("find", "editor_find_open"), ("replace", "editor_replace_open"),
                           ("protect", "protect_toggle"), ("unlock", "protect_clear"),
-                          ("sync", "editor_sync")):
+                          ("sync", "editor_sync"), ("tidy", "editor_tidy"),
+                          ("check", "editor_check")):
             widget = button("", "Mini")
             widget.setObjectName("Mini")
             widget.clicked.connect(lambda _c=False, n=name: self.run_editor_action(n))
@@ -571,6 +576,13 @@ class LinesPanel(QtWidgets.QWidget):
         if name == "sync":
             # المزامنة شغل على الملف كله مش على سطر، فبتتنفّذ قبل شرط السطر
             self.syncRequested.emit()
+            return True
+        if name == "check":
+            self.checkRequested.emit()
+            return True
+        if name == "tidy":
+            # الترتيب بيغيّر الملف كله، وبيسأل قبل ما يلمس أي سطر
+            self.tidyRequested.emit()
             return True
         index = self._current_source()
         if index is None or index < 0:

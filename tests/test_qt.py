@@ -152,7 +152,18 @@ class FakeEngine(object):
         return path
 
     def tidy_rows(self, rows, _family=None):
-        return [list(row) for row in rows]
+        self.tidied = getattr(self, "tidied", 0) + 1
+        out = [list(row) for row in rows]
+        if out:
+            out[0][2] = "tidied " + str(out[0][2]).strip()
+        return out
+
+    def tidy_plan(self, rows, _family=None):
+        before = len(rows)
+        after = max(1, before - 1) if before > 1 else before
+        return {"changed": before > 0, "before": before, "after": after,
+                "merged": max(0, before - after), "split": 0, "retimed": 1 if before else 0,
+                "rows": [list(row) for row in rows]}
 
     # ---- الترجمة ----
     def translate_languages(self):
@@ -459,6 +470,10 @@ class FakeEngine(object):
 
     def output_dir(self):
         return os.path.join(self.tmp, "out")
+
+    def open_in_subtitle_edit(self, path):
+        self.opened.append(("subtitle_edit", path))
+        return True
 
     def open_folder(self, path):
         self.opened.append(("folder", path))
@@ -972,6 +987,120 @@ class WorkspaceTest(unittest.TestCase):
     def test_a_fresh_settings_file_starts_on_automatic(self):
         engine, window = self.make(behavior={"cuda": True}, lang="en")
         self.assertEqual(engine.load_settings()["device"], "auto")
+    def test_tidy_asks_before_it_changes_any_line(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=4)
+        window.lineset.load(path)
+        self.app.processEvents()
+        before = [line.text for line in window.lineset.lines]
+        window.ask_quit = lambda: True
+        answers = []
+        window._confirm_tidy = lambda plan: answers.append(plan) or False
+        self.assertFalse(window.tidy_lines())
+        self.assertEqual([line.text for line in window.lineset.lines], before)
+        self.assertEqual(len(answers), 1)
+        self.assertIn("after", answers[0])
+
+    def test_tidy_runs_after_the_user_agrees(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=4)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.ask_quit = lambda: True
+        window._confirm_tidy = lambda plan: True
+        self.assertTrue(window.tidy_lines())
+        self.assertEqual(getattr(engine, "tidied", 0), 1)
+
+    def test_tidy_says_there_is_nothing_to_do_without_asking(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=4)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.ask_quit = lambda: True
+        asked = []
+        window._confirm_tidy = lambda plan: asked.append(plan) or True
+        engine.tidy_plan = lambda rows, _family=None: {"changed": False, "before": len(rows)}
+        self.assertFalse(window.tidy_lines())
+        self.assertEqual(asked, [])
+    def test_the_burn_panel_offers_a_recheck_and_subtitle_edit(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.workspace._toggle_burn_panel(True)
+        self.app.processEvents()
+        panel = window.workspace.burn_panel
+        self.assertTrue(panel.isVisibleTo(window.workspace))
+        self.assertEqual(panel.recheck_btn.text(), "Recheck the last burn")
+        self.assertEqual(panel.subtitle_edit_btn.text(), "Open in Subtitle Edit")
+
+    def test_recheck_without_a_burn_says_there_is_nothing_to_recheck(self):
+        engine, window = self.make(behavior={}, lang="en")
+        self.assertFalse(window.recheck_last_burn())
+        self.assertIn("no burned file", window.workspace.lines.strip_text.text().lower())
+
+    def test_recheck_runs_the_delivery_check_on_the_last_burn(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        entry.burned = os.path.join(engine.tmp, "burned.mp4")
+        calls = []
+        window._delivery_check = lambda e, b: calls.append((e, b)) or {"verdict": "ready"}
+        self.assertTrue(window.recheck_last_burn())
+        self.assertEqual(calls[0][1], entry.burned)
+
+    def test_open_in_subtitle_edit_uses_the_entry_subtitles(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        self.assertTrue(window.open_in_subtitle_edit())
+        self.assertIn(("subtitle_edit", path), engine.opened)
+    def test_the_music_page_has_a_way_in_from_the_pre_flight(self):
+        engine, window = self.make(behavior={}, lang="en")
+        from subflow_qt.preflight import PreflightDialog
+        dialog = PreflightDialog(window.batch, window)
+        opened = []
+        window.open_music = lambda: opened.append(1)
+        dialog.musicRequested.connect(window.open_music)
+        dialog.show()
+        self.app.processEvents()
+        self.assertEqual(dialog.preset_card.music_btn.text(), "Music")
+        dialog.preset_card.music_btn.click()
+        self.assertEqual(opened, [1])
+        dialog.close()
+    def test_the_log_has_a_control_that_is_always_there(self):
+        engine, window = self.make(behavior={}, lang="en")
+        bar = window.workspace.export_bar
+        self.assertEqual(bar.log_btn.text(), "Log")
+        self.assertTrue(bar.log_btn.isEnabled())
+        seen = []
+        # النافذة بتربط نفسها بفتح السجل، والاختبار مش عايز يفتح حوار مودال
+        window.workspace.logRequested.disconnect()
+        window.workspace.logRequested.connect(lambda index: seen.append(index))
+        bar.log_btn.click()
+        self.assertEqual(seen, [-1])
+
+    def test_check_quality_counts_the_problems(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.lineset.load(path)
+        self.app.processEvents()
+        engine.check_rows = lambda rows: {"lines": len(rows), "too_long": 2, "overlap": 1}
+        self.assertTrue(window.check_quality())
+        self.assertIn("2", window.workspace.lines.strip_text.text())
+
+    def test_check_quality_says_when_there_is_nothing_wrong(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.lineset.load(path)
+        self.app.processEvents()
+        engine.check_rows = lambda rows: {"lines": len(rows)}
+        self.assertTrue(window.check_quality())
+        self.assertIn("No problems", window.workspace.lines.strip_text.text())
     # ---------- السطور ----------
     def test_loading_a_file_fills_the_lines_and_the_chips(self):
         engine, window = self.make()

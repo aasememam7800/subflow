@@ -26,6 +26,8 @@ class BurnSettings(QtWidgets.QFrame):
 
     styleChanged = QtCore.Signal(dict)
     previewRequested = QtCore.Signal()
+    recheckRequested = QtCore.Signal()
+    subtitleEditRequested = QtCore.Signal()
     burnRequested = QtCore.Signal()
 
     def __init__(self, engine, settings, parent=None):
@@ -85,6 +87,10 @@ class BurnSettings(QtWidgets.QFrame):
         self.preset_save.clicked.connect(self.save_preset)
         self.preset_delete.clicked.connect(self.delete_preset)
         self.preset.currentIndexChanged.connect(self._apply_preset)
+        self.recheck_btn = button("", "Mini")
+        self.recheck_btn.clicked.connect(self.recheckRequested.emit)
+        self.subtitle_edit_btn = button("", "Mini")
+        self.subtitle_edit_btn.clicked.connect(self.subtitleEditRequested.emit)
         self.preview_btn = button("", "Mini")
         self.preview_btn.clicked.connect(self.previewRequested.emit)
         self.burn_btn = button("", "Mini")
@@ -94,6 +100,8 @@ class BurnSettings(QtWidgets.QFrame):
         row2.addWidget(self.preset_save)
         row2.addWidget(self.preset_delete)
         row2.addStretch(1)
+        row2.addWidget(self.recheck_btn)
+        row2.addWidget(self.subtitle_edit_btn)
         row2.addWidget(self.preview_btn)
         row2.addWidget(self.burn_btn)
         root.addLayout(row2)
@@ -106,6 +114,8 @@ class BurnSettings(QtWidgets.QFrame):
     # ---------- نصوص ----------
     def retranslate(self):
         self.title.setText(tr("burn_style"))
+        self.recheck_btn.setText(tr("recheck_last"))
+        self.subtitle_edit_btn.setText(tr("open_subtitle_edit"))
         self.auto_font.setText(tr("font_auto"))
         self.size_label.setText(tr("font_size"))
         self.color_label.setText(tr("color"))
