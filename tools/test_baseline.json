@@ -409,7 +409,7 @@
   },
   "tests/test_version_readback.py": {
     "plain": 0,
-    "methods": 5
+    "methods": 13
   },
   "tests/test_version_stamp.py": {
     "plain": 0,

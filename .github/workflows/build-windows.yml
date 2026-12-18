@@ -416,24 +416,11 @@ jobs:
           "file_version=$($info.FileVersion)"
           "product_version=$($info.ProductVersion)"
           "file_version_raw=$($info.FileVersionRaw)"
-          if ([string]::IsNullOrWhiteSpace("$($info.FileVersion)")) {
-            Write-Error "the built exe has no FileVersion: the version resource is missing from $exe"
-            exit 1
-          }
-          if ([string]::IsNullOrWhiteSpace("$($info.ProductVersion)")) {
-            Write-Error "the built exe has no ProductVersion: only half the resource was written"
-            exit 1
-          }
-          $match = Select-String -Path 'video_clean.py' -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
-          $expected = $match.Matches[0].Groups[1].Value
-          # .NET returns the FileVersion string as written in the resource; some
-          # tools pad it with a fourth zero, so the first three numbers decide.
-          if (-not "$($info.FileVersion)".Trim().StartsWith($expected)) {
-            Write-Error "the exe says FileVersion $($info.FileVersion), APP_VERSION says $expected"
-            exit 1
-          }
-          "version read back from the exe: $($info.FileVersion)"
-
+          # The comparison lives in tools/version_stamp.py, where it is tested, and
+          # it reads APP_VERSION itself. It compares numbers, not prefixes: 4.0.10
+          # must not pass as 4.0.1, and 4.0.1.0 is the same build as 4.0.1.
+          python tools/version_stamp.py --verify-stamp --file-version "$($info.FileVersion)" --product-version "$($info.ProductVersion)" --raw-file-version "$($info.FileVersionRaw)"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Build the installer (Inno Setup)
         shell: pwsh
         run: |

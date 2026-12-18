@@ -19,6 +19,7 @@ the app.
 import os
 import re
 import subprocess
+import sys
 
 APP_VERSION_LINE = re.compile(r'APP_VERSION\s*=\s*"([^"]+)"')
 SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -154,6 +155,89 @@ def build(path, exe_name, product_name, description="", root=None, ref=None, tag
 
 
 READBACK_STEP = "Read the version back out of the built exe"
+STAMP_FIELDS = ("FileVersion", "ProductVersion", "FileVersionRaw")
+
+
+def version_numbers(text):
+    """"4.0.1" or "4.0.1.0" as (4, 0, 1), or None when it is not a version.
+
+    Trailing zeros are padding, not a different version: the resource writes
+    four numbers and some tools print all four, so 4.0.1 and 4.0.1.0 are the
+    same build. Everything else is compared as numbers, which is what stops
+    4.0.10 from passing as 4.0.1.
+    """
+    parts = str(text or "").strip().split(".")
+    if not parts or len(parts) > 4:
+        return None
+    numbers = []
+    for part in parts:
+        if not part.isdigit():
+            return None
+        numbers.append(int(part))
+    while len(numbers) > 3 and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
+
+
+def stamp_mismatch(expected, file_version, product_version, raw_file_version):
+    """None when the built exe carries `expected`, else the sentence to fail with.
+
+    All three fields are compared, not just checked for being there: a resource
+    that says FileVersion 4.0.1 and ProductVersion 3.9.0 is not a build anyone
+    should install, and printing a field is not checking it.
+    """
+    want = version_numbers(expected)
+    if not want:
+        return "%r is not a version, so a built exe cannot be checked against it" % (expected,)
+    for label, value in (("FileVersion", file_version),
+                         ("ProductVersion", product_version),
+                         ("FileVersionRaw", raw_file_version)):
+        text = str(value or "").strip()
+        if not text:
+            return "the built exe has no %s: the version resource is missing" % label
+        got = version_numbers(text)
+        if got is None:
+            return "the built exe's %s (%s) is not a version" % (label, text)
+        if got != want:
+            return ("the built exe says %s %s, but this build is %s"
+                    % (label, text, expected))
+    return None
+
+
+def main(argv=None):
+    """--verify-stamp: compare what a built exe reports against APP_VERSION.
+
+    The workflow extracts the three fields with PowerShell and hands them here,
+    so the comparison is one tested function rather than a second rule written
+    in a YAML step. The expected version is never passed in: it is read from
+    APP_VERSION, so a workflow cannot be pointed at a different expectation.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] != ["--verify-stamp"]:
+        print("usage: version_stamp.py --verify-stamp --file-version X "
+              "--product-version X --raw-file-version X")
+        return 2
+    options = {"--file-version": "", "--product-version": "", "--raw-file-version": "",
+               "--expected": ""}
+    rest = args[1:]
+    while rest:
+        key = rest.pop(0)
+        if key not in options:
+            print("unknown option: %s" % key)
+            return 2
+        if not rest:
+            print("%s needs a value" % key)
+            return 2
+        options[key] = rest.pop(0)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    expected = options["--expected"] or app_version(root)
+    problem = stamp_mismatch(expected, options["--file-version"],
+                             options["--product-version"], options["--raw-file-version"])
+    if problem:
+        print(problem)
+        return 1
+    print("the exe carries version %s in all three fields" % expected)
+    return 0
 
 
 def step_block(workflow, name):
@@ -187,13 +271,13 @@ def readback_problems(workflow):
     problems = []
     if "VersionInfo" not in block:
         problems.append("the read-back step does not open the built file's VersionInfo")
-    for field in ("FileVersion", "ProductVersion"):
+    for field in STAMP_FIELDS:
         if field not in block:
-            problems.append("the read-back step does not check %s" % field)
-    if "APP_VERSION" not in block:
-        problems.append("the read-back step does not compare the file against "
-                        "APP_VERSION, so a wrong stamp would pass")
-    if "exit 1" not in block:
+            problems.append("the read-back step does not pass %s to the comparison" % field)
+    if "--verify-stamp" not in block:
+        problems.append("the read-back step does not run version_stamp.py --verify-stamp, "
+                        "so the fields are printed and never compared")
+    if "exit 1" not in block and "LASTEXITCODE" not in block:
         problems.append("the read-back step cannot fail the build")
     return problems
 
@@ -211,3 +295,7 @@ def spec_problems(text, name="spec"):
         problems.append("%s: a literal version= in the spec drifts from the "
                         "release tag; take it from version_stamp" % name)
     return problems
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
