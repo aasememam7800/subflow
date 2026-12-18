@@ -75,7 +75,7 @@ def tokens(text):
 # ---------- alignment ----------
 
 def align(ref, hyp):
-    """Levenshtein alignment of two word lists: (ops, mapping)."""
+    """Levenshtein alignment as (operation, reference index, hypothesis index) tuples."""
     rows, cols = len(ref), len(hyp)
     cost = [[0] * (cols + 1) for _ in range(rows + 1)]
     for i in range(1, rows + 1):
@@ -126,24 +126,23 @@ def read_text(path):
 
 
 def parse_srt(text):
-    """srt text -> [(start, end, text)] in seconds."""
+    """Parse SRT cues, including consecutive cues without blank separators."""
     rows = []
-    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip()):
-        lines = [line for line in block.split("\n") if line.strip()]
-        if not lines:
-            continue
-        found = None
-        for index, line in enumerate(lines):
-            if "-->" in line:
-                found = index
-                break
-        if found is None:
-            continue
-        times = lines[found].split("-->")
-        if len(times) != 2:
-            continue
-        rows.append((srt_seconds(times[0]), srt_seconds(times[1]),
-                     " ".join(lines[found + 1:])))
+    cue = None
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    for line in normalized.split("\n"):
+        if "-->" in line:
+            if cue is not None:
+                rows.append((cue[0], cue[1], " ".join(cue[2])))
+            times = line.split("-->")
+            if len(times) != 2:
+                cue = None
+                continue
+            cue = [srt_seconds(times[0]), srt_seconds(times[1]), []]
+        elif cue is not None and line.strip():
+            cue[2].append(line)
+    if cue is not None:
+        rows.append((cue[0], cue[1], " ".join(cue[2])))
     return rows
 
 

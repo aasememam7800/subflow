@@ -37,12 +37,11 @@ class TestNormalize(unittest.TestCase):
 
 class TestAlignment(unittest.TestCase):
     def test_identical_text_has_no_errors(self):
-        ops, mapping = measure.align(["a", "b"], ["a", "b"])
+        ops = measure.align(["a", "b"], ["a", "b"])
         self.assertEqual([op for op, _i, _j in ops], ["=", "="])
-        self.assertEqual(mapping, [0, 1])
 
     def test_substitution_delete_insert(self):
-        ops, _mapping = measure.align(["a", "b", "c"], ["a", "x", "c", "d"])
+        ops = measure.align(["a", "b", "c"], ["a", "x", "c", "d"])
         kinds = [op for op, _i, _j in ops]
         self.assertEqual(kinds.count("="), 2)
         self.assertEqual(kinds.count("S"), 1)
