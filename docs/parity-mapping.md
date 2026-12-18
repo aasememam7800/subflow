@@ -111,6 +111,17 @@ already carried under another label, three gaps. Each says what it would take.
 | `buttons[vtt]` | the export bar's format buttons | the export bar offers vtt through its format choice | **to verify** - the registry button exists under a different label; the gate compares names, so this row needs the Qt control named before it can close |
 | `op_buttons[tidy]` | the subtitle tools | nothing yet | **gap** - "tidy" has no shell control; the engine call exists, so this is a control to build rather than a capability to restore |
 
+### The cue preview header keeps the control and changes its class
+
+`ui-control:header_btn` is the cue preview's expander. It is still the same
+control in the same place with the same label, but it is no longer a bare
+`QToolButton`: it is `CueHeaderButton`, a subclass that paints its own chevron,
+because Qt's `arrowType` draws nothing in a right-to-left layout and clips the
+Arabic label. The name comparison reads the class, so it reports the control as
+lost; the row below names it and the test that guards the behaviour it kept -
+the row follows the language, the chevron sits on the side the row starts from
+and points into the panel.
+
 ## The mapping the gate reads
 
 This is the section `tools/capability_parity.py` parses. One row per capability derived
@@ -136,6 +147,7 @@ and the gate leaves it open without complaining. A capability with no row at all
 | `ui-control:from_box` | gap | - | - |
 | `ui-control:go_burn_btn` | reached | subflow_qt/workspace.py:mode_chip | tests/test_parity_controls.py::test_go_burn_btn_is_wired |
 | `ui-control:go_translate_btn` | reached | subflow_qt/workspace.py:mode_chip | tests/test_parity_controls.py::test_go_translate_btn_is_wired |
+| `ui-control:header_btn` | reached | subflow_qt/cuepreview_panel.py:header_btn | tests/test_layout_fit.py::test_the_preview_header_row_follows_the_language_direction |
 | `ui-control:keep_edited_box` | gap | - | - |
 | `ui-control:l_box` | reached | subflow_qt/preflight.py:dst | tests/test_parity_controls.py::test_l_box_is_wired |
 | `ui-control:open_btn` | gap | - | - |
