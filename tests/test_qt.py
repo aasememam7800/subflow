@@ -719,22 +719,22 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(ws.lines.preview.status.text(), tr("cue_preview_idle"))
         self.assertEqual(ws.lines.preview.summary.text(), tr("cue_preview_idle"))
 
-<<<<<<< HEAD
         window.set_language("ar")
         self.app.processEvents()
         self.assertGreaterEqual(len(self._arabic_labels(window)), len(before),
                                 "switching back to Arabic lost labels")
         self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
         self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
-=======
     def test_a_fade_runs_and_then_leaves_nothing_behind(self):
         from subflow_qt import motion
         old = os.environ.get("SUBFLOW_REDUCED_MOTION")
         os.environ["SUBFLOW_REDUCED_MOTION"] = "0"
         motion.forget()
         try:
-            window, _ = self.make()
-            label = window.transcribe.status
+            _engine, window = self.make()
+            # الشاشة الواحدة ملهاش «سطر حالة» في صفحة التفريغ؛ العنوان اللي
+            # في رأس السطور هو الودجت اللي الحركة بتشتغل عليه هنا.
+            label = window.workspace.lines.header_widget.title
             animation = motion.fade_in(label)
             self.assertIsNotNone(animation)
             self.assertEqual(animation.duration(), motion.BASE)
@@ -750,28 +750,9 @@ class WorkspaceTest(unittest.TestCase):
                 os.environ["SUBFLOW_REDUCED_MOTION"] = old
             motion.forget()
 
-    def test_progress_moves_instead_of_jumping(self):
-        from subflow_qt import motion
-        old = os.environ.get("SUBFLOW_REDUCED_MOTION")
-        os.environ["SUBFLOW_REDUCED_MOTION"] = "0"
-        motion.forget()
-        try:
-            window, _ = self.make()
-            page = window.transcribe
-            page._on_progress(60, "", "", False)
-            self.assertLess(page.bar.value(), 60)
-            self.assertTrue(wait_until(self.app, lambda: page.bar.value() == 60, 8),
-                            "the progress bar never reached 60 after its animation")
-        finally:
-            if old is None:
-                os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
-            else:
-                os.environ["SUBFLOW_REDUCED_MOTION"] = old
-            motion.forget()
-
     def test_the_status_colour_follows_the_outcome(self):
         window, engine = self.make()
-        page = window.transcribe
+        page = window.workspace.lines
         folder, (a, b) = self.files("a.mp4", "b.mp4")
         page.add_paths([a, b])
         self.assertEqual(page.status.property("tone"), "ok")
@@ -782,7 +763,7 @@ class WorkspaceTest(unittest.TestCase):
     def test_the_status_line_names_the_first_failure_and_its_reason(self):
         # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق
         window, _ = self.make()
-        page = window.transcribe
+        page = window.workspace.lines
         folder, (a, b) = self.files("a.mp4", "b.mp4")
         page.add_paths([a, b])
         page._on_file_failed(a, "ffmpeg said the audio stream is missing")
@@ -798,7 +779,7 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_a_disabled_start_button_says_why(self):
         window, _ = self.make()
-        page = window.transcribe
+        page = window.workspace.lines
         self.assertFalse(page.start_btn.isEnabled())
         self.assertTrue(page.start_btn.toolTip().strip())
         folder, (movie,) = self.files("movie.mp4")
@@ -908,7 +889,6 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIs(window.stack.currentWidget(), window.prefs)
         self.assertEqual(window.prefs._pending_glossary, txt)
         self.assertIn("glossary.txt", window.prefs.glossary_hint.text())
->>>>>>> c7c21d976b6967ac04ebef1a4f5f598095ab48b6
 
     # ---------- الطابور ----------
     def test_add_paths_filters_dedupes_and_expands_folders(self):

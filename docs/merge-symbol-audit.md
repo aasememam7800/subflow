@@ -58,3 +58,11 @@ longer exists: main deleted `DropZone`, and a line still calling it would have
 surfaced as an `AttributeError` at runtime rather than as a lost name. That limit
 is written in the tool's own docstring as well, because a check that says what it
 does not measure is worth more than one that leaves a reader to find the hole.
+
+### Added when main was merged again (c7c21d9)
+
+Main's `test_progress_moves_instead_of_jumping` has no shell counterpart and was
+not carried over: it drives the transcribe page's progress bar, and the shell has
+no such bar - a run's progress lives on its queue row. The fade test was kept and
+pointed at the shell's own widget (the lines header title), because the shell does
+animate, and leaving motion untested would be the loss this audit exists to stop.
