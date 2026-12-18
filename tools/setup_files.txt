@@ -1,0 +1,69 @@
+# The one list of files the installer copies and verifies.
+#
+# setup.bat needs the same list in five places: the copy loop, the verify loop,
+# the empty-file check and the byte-size comparison that tests/setup-verify-sizes
+# added, and the delete/known-files loop. Written by hand five times it drifts:
+# three of those blocks were three files behind when this was introduced.
+#
+# So this file is the source, and tools/gen_setup_lists.py writes it into every
+# list-shaped `for %%F in (...)` in setup.bat. setup.bat still ships literals, so
+# tests/test_install.py keeps parsing the file the user's installer actually runs.
+#
+# Add a module to the tree: add its name here, run
+#     python tools/gen_setup_lists.py
+# and commit setup.bat with it. `--check` reports drift without writing.
+video_clean.py
+ui.py
+i18n.py
+exports.py
+subtitles.py
+ass_writer.py
+translate.py
+editor_document.py
+firstrun.py
+bootstrap.py
+musicpack.py
+lastrun.py
+diag.py
+engine.py
+engine_resilience.py
+hymt3.py
+qc.py
+report.py
+tm.py
+glossary_tm.py
+updates.py
+localmodel.py
+engine_api.py
+job_queue.py
+project_controller.py
+project_session.py
+project_store.py
+project_writer.py
+tk_project_adapter.py
+translation_qa.py
+delivery_qa.py
+vertical_output.py
+memory_io.py
+project_memory.py
+project_translation_memory.py
+documents.py
+text_translate.py
+tighten.py
+project.py
+langs.py
+filestate.py
+lang.json
+run.bat
+uninstall.bat
+app.ico
+SubFlow.vbs
+fix-console-shortcut.bat
+check-tools.bat
+check-release.bat
+check_release.py
+selftest.py
+e2e_smoke.py
+README.txt
+SubFlow4.bat
+subflow_qt_main.py

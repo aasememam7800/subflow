@@ -110,6 +110,51 @@ if not "%COUNT%"=="%TOTAL%" (
     pause
     exit /b 1
 )
+REM Existence is not enough: a zero-byte file, or an older copy under the same
+REM name, passes the check above and leaves the app broken. Compare the bytes.
+echo.
+echo Checking the copied files match the package:
+set "BADCOPY="
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do for %%D in ("%DEST%\%%F") do if exist "%%~fD" if "%%~zD"=="0" (
+    echo   EMPTY      %%F
+    set "BADCOPY=1"
+)
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do for %%S in ("%SRC%%%F") do for %%D in ("%DEST%\%%F") do if exist "%%~fS" if exist "%%~fD" if not "%%~zS"=="%%~zD" (
+    echo   DIFFERENT  %%F  - %%~zS bytes in the package, %%~zD installed
+    set "BADCOPY=1"
+)
+if defined BADCOPY (
+    echo.
+    echo ERROR: some files do not match the package - see EMPTY / DIFFERENT above.
+    echo ERROR: a copy that landed wrong is not an install, so nothing was installed.
+    echo ERROR: the copy does not match the package >> "%INSTLOG%"
+    pause
+    exit /b 1
+)
+
+REM This folder is also the app data folder, so a .py here can be the user's
+REM own. Report a module this version does not ship; never delete anything.
+echo.
+echo Checking for modules this version does not ship:
+> "%TEMP%\subflow-known.txt" (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do (
+    echo %%F
+)
+)
+set "LEFTOVER="
+if exist "%DEST%\*.py" for %%F in ("%DEST%\*.py") do findstr /i /x /c:"%%~nxF" "%TEMP%\subflow-known.txt" >nul || (
+    echo   LEFTOVER   %%~nxF  - not part of this version, left where it is
+    echo leftover: %%~nxF >> "%INSTLOG%"
+    set "LEFTOVER=1"
+)
+if defined LEFTOVER (
+    echo.
+    echo Those files are not part of this version, so they were left where they are.
+    echo If you put them there yourself, ignore this. Otherwise they came from an older install.
+    echo leftover files were reported >> "%INSTLOG%"
+)
+del "%TEMP%\subflow-known.txt" >nul 2>nul
+
 for %%F in ("%DEST%\video_clean.py") do echo Installed video_clean.py: %%~zF bytes  %%~tF
 
 if not exist "%DEST%\video_clean.py" (
