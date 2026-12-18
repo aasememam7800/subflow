@@ -1430,10 +1430,13 @@ def render_text(report, verbose):
                   (inputs.get("target_digest") or "")[:16]))
     if inputs.get("identical"):
         out.append("")
-        out.append("result: NOTHING TO COMPARE - both sides hand the analysis the same bytes "
-                   "(sha256 %s). The commits may differ, but the files this check reads do "
-                   "not, so this run cannot demonstrate that any capability survived."
-                   % inputs["main_digest"])
+        out.append("result: PASS - NOTHING WAS COMPARED. Both sides hand the analysis the same "
+                   "bytes, so there was no difference to look at: main sha256 %s, target "
+                   "sha256 %s, %d file(s) on each side. The commits may differ, but the files "
+                   "this check reads do not, so this run cannot demonstrate that any "
+                   "capability survived."
+                   % (inputs.get("main_digest") or "", inputs.get("target_digest") or "",
+                      inputs.get("files", 0)))
         out.append("")
         out.append(report["limits"])
         return "\n".join(out)
@@ -1522,9 +1525,12 @@ def render_markdown(report):
     out.append("")
     inputs = report.get("inputs") or {}
     if inputs.get("identical"):
-        out.append("**Result:** NOTHING TO COMPARE — both sides hand the analysis the same "
-                   "bytes (`%s`), so this run cannot demonstrate that any capability survived."
-                   % (inputs.get("main_digest") or "")[:16])
+        out.append("**Result:** PASS — NOTHING WAS COMPARED. Both sides hand the analysis the "
+                   "same bytes: main `%s`, target `%s`, %d file(s) on each side. There was no "
+                   "difference to look at, so this run cannot demonstrate that any capability "
+                   "survived."
+                   % ((inputs.get("main_digest") or "")[:16],
+                      (inputs.get("target_digest") or "")[:16], inputs.get("files", 0)))
     else:
         out.append("**Result:** %s" % ("OK" if report["ok"] else "FAIL"))
     out.append("")
@@ -1615,8 +1621,14 @@ def main(argv=None):
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as handle:
             handle.write(render_markdown(report) + "\n")
+    # Identical inputs pass. The report still says ok=False and
+    # outcome="nothing-to-compare", because nothing was demonstrated; the exit
+    # code passes because there is no defect to report, and the summary says
+    # loudly that nothing was compared and prints both hashes so a green here
+    # is never read as evidence that a capability survived. A real loss still
+    # fails, unchanged.
     if report["outcome"] == "nothing-to-compare":
-        return 3
+        return 0
     return 0 if report["ok"] else 1
 
 

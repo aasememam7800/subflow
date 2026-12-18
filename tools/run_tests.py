@@ -64,7 +64,14 @@ BASELINE_PATH = Path(__file__).resolve().parent / "test_baseline.json"
 # لا "ClassName.*" ولا أي نمط: skipUnless على class كاملة تُسجَّل
 # طريقةً طريقة. فارغة الآن عمدًا: أول تشغيل على رأس main الحالي
 # يكشف أي skip فعلي في CI، فيُضاف اسمه هنا بسبب أو يُصلح الاختبار.
-EXPLICIT_SKIPS = {}
+EXPLICIT_SKIPS = {
+    # The Explorer registration writes HKCU on Windows and refuses everywhere
+    # else. This test asserts the refusal, so on Windows there is nothing for it
+    # to check; the Windows side is covered by the registration tests above it.
+    "tests/test_explorer_menu.py::RegisterAndRemove."
+    "test_off_windows_nothing_is_written_and_nothing_raises":
+        "checks the non-Windows answer; on Windows the refusal cannot happen",
+}
 
 
 class MonkeyPatch:

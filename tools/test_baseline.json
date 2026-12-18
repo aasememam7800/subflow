@@ -83,6 +83,10 @@
   "methods": 12,
   "plain": 0
  },
+ "tests/test_explorer_menu.py": {
+  "methods": 30,
+  "plain": 0
+ },
  "tests/test_filestate.py": {
   "methods": 10,
   "plain": 0
@@ -184,7 +188,7 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 28,
+  "methods": 32,
   "plain": 0
  },
  "tests/test_qt_auto.py": {
