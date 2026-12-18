@@ -428,7 +428,11 @@ class FolderWatchQtTest(unittest.TestCase):
         self.assertEqual(self.state(path)["state"], "done")
 
     def test_watched_no_speech_is_not_reported_as_a_missing_output_failure(self):
-        # **__ مقصود: العامل بينادي on_cue= كوسيط مسمّى، و*_ لوحدها بترفضه
+        # **__ is deliberate: the worker passes on_cue= by name, and a bare
+        # `lambda *_:` rejects every keyword argument. A double that only takes
+        # positional arguments fails as a timeout when a named parameter is
+        # added, which is exactly what tests/test_process_one_signatures.py
+        # exists to catch at the double instead.
         self.engine.process_one = lambda *_, **__: ("", "", [], 0)
         self.start_watch()
         path = self.folder / "silent.mp4"

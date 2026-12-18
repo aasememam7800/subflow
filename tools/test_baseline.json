@@ -199,6 +199,10 @@
     "methods": 0,
     "plain": 8
   },
+  "tests/test_process_one_signatures.py": {
+    "methods": 0,
+    "plain": 8
+  },
   "tests/test_project_controller.py": {
     "methods": 0,
     "plain": 10
