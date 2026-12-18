@@ -2,7 +2,6 @@
 """Opt-in social video settings, measured in pixels on the final 1080x1920 frame."""
 from dataclasses import dataclass
 from bisect import bisect_right
-import math
 import os
 import re
 import unicodedata
@@ -41,32 +40,17 @@ PLATFORMS = {
 }
 
 
-@dataclass(frozen=True)
-class CaptionLayout:
-    """The caption band in final-frame pixels, including its ASS anchor."""
-    left: int
-    right: int
-    band_top: int
-    band_bottom: int
-    top_aligned: bool
-    size: int
-    outline: int
-    line_length: int
-
-    @property
-    def ass_margins(self):
-        vertical = self.band_top if self.top_aligned else HEIGHT - self.band_bottom
-        return self.left, self.right, vertical
-
-    @property
-    def max_lines(self):
-        # Leave room for font fallback, diacritics and the border: estimate
-        # a line's advance conservatively, rather than assuming one em.
-        advance = math.ceil(self.size * 1.18)
-        return (self.band_bottom - self.band_top - 2 * self.outline) // advance
+# الكلاس نفسه في subtitles.py، لأنه المكان الوحيد اللي فيه حدود الكارت. الاسم
+# هنا بيفضل متاح عشان أي كود أو اختبار بينادي vertical_output.CaptionLayout.
+CaptionLayout = subtitles.CaptionLayout
 
 
-def caption_layout(style):
+def caption_layout(style, family="arabic"):
+    """التخطيط اللي التصدير الرأسي بيتحرق بيه — ونفس الكائن هو اللي بيتفحص بيه.
+
+    عدد السطور بيطلع من ارتفاع الشريط بالبكسل، وعرض السطر هنا بيتقاس بالحبر
+    (max_chars=0)، وسرعة القراءة بتيجي من عائلة اللغة.
+    """
     platform = PLATFORMS[style["vertical_platform"]]
     left, right, upper, lower = platform.margins
     # Captions should not fill the whole middle of the picture. Reserve the
@@ -75,8 +59,11 @@ def caption_layout(style):
     band_height = (clear_bottom - upper) // 4
     top_aligned = style["position"] == "Top"
     band_top = upper if top_aligned else clear_bottom - band_height
-    return CaptionLayout(left, right, band_top, band_top + band_height, top_aligned,
-                         style["font_size"], style["outline"], style["line_length"])
+    return CaptionLayout.for_band(band_top, band_top + band_height,
+                                  style["font_size"], style["outline"],
+                                  left=left, right=right, top_aligned=top_aligned,
+                                  line_length=style["line_length"], frame_height=HEIGHT,
+                                  cps=subtitles.layout_for(family).cps)
 
 
 def preset(platform):
