@@ -374,22 +374,19 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         self._restore_window()
         groups = routing.split(paths, self.engine.INPUT_EXTS)
-        usable = any(groups.get(kind) for kind in
-                     (routing.MEDIA, routing.SUBTITLE, routing.TEXT, routing.PAIRS,
-                      routing.DOCUMENT))
-        added = self.add_paths(paths)
+        # الفيديو والصوت بس هما اللي بيدخلوا الطابور: الترجمة كان بيدخل الطابور
+        # كأنها فيديو فيتبعت للتفريغ، والنص والمستند مالهمش مكان فيه أصلًا.
+        media = list(groups.get(routing.MEDIA) or [])
+        added = self.add_paths(media) if media else 0
         if added and not self.is_busy():
             self.start_batch()
-        elif not usable:
-            name = os.path.basename(str(paths[0])) if paths else ""
-            QtWidgets.QMessageBox.information(self, UI_NAME,
-                                              tr("route_unknown") % name)
-
+        folders = list(groups.get(routing.FOLDER) or [])
         said = []
         if folders:
             said.append(tr("drop_folder_unconnected") % os.path.basename(folders[0]))
-        if files:
-            said.extend(self._route_dropped(files))
+        others = [p for p in paths if p not in media and p not in folders]
+        if others:
+            said.extend(self._route_dropped(others))
         if said:
             self._drop_notice("  \u00b7  ".join(said))
 

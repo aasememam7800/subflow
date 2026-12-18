@@ -91,3 +91,7 @@ reason: the phase-2 page tests moved to tests/test_qt_stages.py and tests/test_q
 module: tests/test_qt_precheck.py
 decision: deleted
 reason: the pre-flight panel is tested in tests/test_qt_panels.py, which drives the panel in the shell instead of on its own page.
+
+module: tests/test_window_drop.py
+decision: deleted
+reason: the drop tests were written against the old shell's four pages; the behaviours they protected are driven in the one-workspace shell by tests/test_qt.py - test_dropping_files_on_the_window_fills_the_queue, test_a_dropped_subtitle_opens_in_the_lines_panel_and_other_kinds_say_why, test_dropping_while_busy_adds_nothing_and_says_so, and the five test_a_dropped_* classifiers - and docs/merge-symbol-audit.md carries the row-per-behaviour table naming what replaced each one.
