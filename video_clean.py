@@ -5992,7 +5992,7 @@ class PackagesPanel:
         row.pack(fill="x", pady=(8, 0))
         self.buttons = []
         for text, command in ((t("Reload list"), self.reload),
-                              (t("Check for updates"), self.check_updates),
+                              (t("Check for package updates"), self.check_updates),
                               (t("Update selected"), self.update_selected),
                               (t("Update all"), self.update_all)):
             button = ttk.Button(row, text=text, command=command)
@@ -6114,7 +6114,7 @@ class PackagesPanel:
 
         def tick():
             # عدّاد بسيط في سطر الحالة، عشان يبان إن الشغل شغال مش واقف
-            text = msg("Searching for updates (needs internet)... %d s", int(time.time() - started))
+            text = msg("Searching for package updates (needs internet)... %d s", int(time.time() - started))
             ui_call(self.frame, lambda: self.say(text, "#251f21"))
 
         def work():
@@ -6125,9 +6125,9 @@ class PackagesPanel:
             log("Update check finished in %.1f s: %d package(s) have a newer version"
                 % (time.time() - started, len(result)))
             self.finish(msg("%d packages can be updated.", len(result)) if result
-                        else msg("Everything is up to date."), "#73a89a")
+                        else msg("All packages are up to date."), "#73a89a")
         self.log("Looking for package updates")
-        self.start(msg("Searching for updates (needs internet)..."), work, done)
+        self.start(msg("Searching for package updates (needs internet)..."), work, done)
 
     def selected_names(self):
         picked = []
@@ -6178,7 +6178,7 @@ class PackagesPanel:
         known = [(name, kind) for item, (name, kind) in self.names.items()
                  if name.lower() in self.latest]
         if not known:
-            self.say(msg("Press Check for updates first."), "#b4791a")
+            self.say(msg("Press Check for package updates first."), "#b4791a")
             return
         names, blocked = self.split_bundled(known)
         # "حدّث الكل" بيسيب الحزم الأساسية (ممكن ترقيتها تكسر البرنامج). المستخدم يحدّثها بنفسه لو عايز.

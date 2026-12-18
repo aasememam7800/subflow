@@ -134,6 +134,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.prefs.fontScaleChanged.connect(self.set_font_scale)
         self.prefs.languageChanged.connect(self.set_language)
         self.prefs.keysChanged.connect(self.translate.refresh_engines)
+        self.prefs.updateCheckChanged.connect(self.set_update_check)
         self.watch = WatchPanel(self.transcribe)
         self.transcribe.install_watch_panel(self.watch)
         self._init_tray()
@@ -293,6 +294,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self.translate.offer_last(self.transcribe.last_result)
 
     # ---------- مظهر ولغة ----------
+    def set_update_check(self, enabled):
+        """Settings switch: applied to the live notice, which gates its own call."""
+        notice = getattr(self, "update_notice", None)
+        if notice is not None:
+            notice.set_enabled(bool(enabled))
+
     def _refresh_icons(self):
         colors = theme.palette(bool(self.settings.get("dark")))
         for (btn, _key), (_k, icon_name) in zip(self.nav, self.NAV):
