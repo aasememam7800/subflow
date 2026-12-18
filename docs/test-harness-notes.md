@@ -1,9 +1,9 @@
-# Merge and test audit
+# Test harness notes
 
-Per-file reasoning that a count cannot carry. Rule 31: a test that is removed,
-skipped or changed names the capability it protected and what covers it now.
-This file is where the reasons live, so the next reader does not have to
-reconstruct them from a commit message.
+Properties of the harness itself: how a test can pass for the wrong reason, and
+what that looks like in a run. This file is not the per-file audit - rule 31's
+per-test reasons live in `docs/merge-symbol-audit.md`. The two point at each
+other and neither repeats the other's list.
 
 ## Tests that carry state between files
 
@@ -34,11 +34,14 @@ went from 267 pass 2 fail to 269 pass 0 fail. The same shape appeared three
 times earlier in `tests/test_qt.py`'s timing helpers, which is why this is
 written as a property of the harness rather than as a patch note.
 
-The four instances, with the behaviour each test was protecting, are catalogued in
-`docs/merge-symbol-audit.md` on the #58 branch, which is not merged at the time of
-writing. When it lands, the two documents point at each other: the audit records
-what reached the user and what did not, and these notes record why the checks can
-lie about it.
+These four instances are the state-carrying ones and they are listed here, not
+in the audit: `tests/test_qt_cue_preview.py` (the selection read back over the
+fallback) and the three earlier ones in `tests/test_qt.py`'s timing helpers. The
+audit has a different four - `set_key_state`, `_ensure_keys`, the watch panel and
+tray entries, the burn panel's preset row - which are code written and never
+reached. Two lists of four, two different failures; the audit records what
+reached the user and what did not, and these notes record why a check can lie
+about it.
 
 Constraints the harness lives with, written down so they are not rediscovered as
 surprises.

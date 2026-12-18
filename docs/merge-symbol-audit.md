@@ -184,12 +184,21 @@ removal, and nothing else in the file changed count.
 
 ## Why the parity count grows as the port proceeds
 
-The count went 43, 46, 47 in one night, and that is the honest direction. Every
-new row is a destination the shell does not have, found by porting a test that
-used to exercise it: the translate page in text mode, the glossary destination,
-the start-button reason, the status line's colour. None of them was discovered
-by reading the code; each was discovered by a test that had somewhere to go and
-now has nowhere.
+The capability gate on this head reports **43 open and 7 allowlisted** out of
+142 capabilities derived from main. Separately, porting tests found four
+capabilities the shell does not have - the translate page in text mode, the
+glossary destination, the start-button reason, the status line's colour - which
+are recorded as four rows appended to the table in
+`/home/sandbox/parity_table.md`, which the gate does not read: the gate's 43 and
+that table's rows are not the same list. The two numbers count different things: the
+gate compares main's Tk controls against the shell's Qt controls, and the table
+tracks the behaviours the port found missing. A reviewer holding 47 and 43 is
+holding both, and this paragraph is the explanation.
+
+The growth in the table is the honest direction. Every new row is a destination
+the shell does not have, found by porting a test that used to exercise it. None
+was discovered by reading the code; each was discovered by a test that had
+somewhere to go and now has nowhere.
 
 The distinction that has to stay explicit in every row, because it is the
 difference between a debt and a lie: **a capability the shell genuinely lacks is
@@ -198,22 +207,32 @@ wearing a row's clothes.** The rows added tonight are the first kind. A reviewer
 seeing 47 should read it as the port finding the shell's missing destinations,
 not as scope creep and not as the port failing.
 
-The closure plan, so it is not decided row by row: each row is either built,
-or written into the merge-symbol allowlist with the behaviour it named and where
-that behaviour lives now, or escalated to Aasem as a scope decision. No blanket
-allowlist, and no row closed by editing its test.
+The closure plan, decided by Aasem on 18 December: **no 42-entry allowlist.**
+An entry per old Tk control saying the shell has no widget of that name is a
+blanket allowlist with more words - the same true sentence 42 times, which makes
+the gate pass and teaches it nothing. What replaces it is a mapping table, one
+row per old control, naming the Qt control that carries the same capability now,
+or the word "gap" and what it would take. The gate then reads the mapping
+instead of comparing widget names across two toolkits, and a row with no Qt
+counterpart becomes a capability to build or a scope decision for Aasem - never
+a line written to make a number go down. The per-control reasons for parity live
+in `tools/capability_parity_allowlist.txt`; the merge-symbol allowlist in
+`tools/merge_symbols_allowlist.txt` is a different gate and does not take parity
+rows. No row is closed by editing its test.
 
-### Open question: the toggle writes more than once
+### The toggle's write count was counted from the wrong zero
 
 `test_toggle_saves_once_and_warns_on_a_real_write_failure` was written against a
 stub whose checkbox flipped a flag and called `set_enabled`. With the real
-settings page in place, one toggle produces two writes to the settings file, and
-the second one is not explained: nothing connects to `updateCheckChanged`, and
-the page connects `toggled` to its save handler exactly once. The likely
-explanation is the update notice writing its own stamp as the setting changes,
-but that is a guess and it is written here as one.
+settings page the count moved, and the cause was the test's own arithmetic: it
+asserted an absolute `save.call_count == 3` for three toggles, while the run
+recorded four. Four for three toggles means one write happened before any
+toggle. The test never captured where that write came from, and this document
+does not claim to know: what it can say is that counting from zero made the
+assertion depend on it.
 
-The test now asserts that a toggle reaches a save and that the file carries the
-new value, which is the contract; the count is not. The open question is the
-second write: it should be either explained and asserted, or removed, and it
-cannot be either until the Qt tests run somewhere with PySide6.
+The test now counts from a captured `before` and asserts the increments exactly:
+one save per toggle, three toggles, three saves. The absolute number is gone
+because it depended on a write that happened before the test's first toggle,
+which is not what the test is about. Where that write comes from is still
+unlocated, and the test no longer depends on it either way.

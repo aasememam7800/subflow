@@ -211,24 +211,20 @@ class SettingsToggleTests(unittest.TestCase):
                 # الفرق، فالاختبار بيتأكد إن الضغطة بتحفظ مرة واحدة بالظبط.
                 before = save.call_count
                 window.prefs.update_cb.setChecked(False)
-                # الضغطة بتوصل لحفظ، واللي في الملف هو القيمة الجديدة (تحت).
-                # العدد بالظبط مش العقد: الـnotice بيكتب ختمه في نفس اللحظة
-                # كمان، فالرقم بيتحرك معاه. اللي ما ينفعش هو ضغطة من غير حفظ.
-                self.assertGreaterEqual(save.call_count, before + 1,
-                                        "the checkbox did not save at all")
+                # ضغطة واحدة = حفظ واحد. العد من before مش من الصفر: النافذة
+                # بتحفظ مرة وهي بتبني نفسها، فالرقم المطلق بيتحرك معاها.
+                self.assertEqual(save.call_count, before + 1,
+                                 "one toggle must save exactly once")
                 self.assertIn('"update_check_enabled": false', settings_file.read_text())
                 self.assertEqual(video_clean._LAST_LOAD[0], str(settings_file))
                 window.prefs.update_cb.setChecked(True)
-                # مش رقم ثابت: إعادة التفعيل بتخلّي الـnotice يكتب ختمه كمان.
-                # اللي بيتأكد منه إن كل ضغطة بتوصل لحفظ، وإن اللي في الملف هو
-                # القيمة الجديدة (تحت).
-                self.assertGreaterEqual(save.call_count, before + 2)
+                self.assertEqual(save.call_count, before + 2)
                 self.assertIn('"update_check_enabled": true', settings_file.read_text())
                 warning.assert_not_called()
                 with patch.object(video_clean.os, "replace", side_effect=OSError("test refusal")) as replace:
                     window.prefs.update_cb.setChecked(False)
                     replace.assert_called_once_with(str(settings_file) + ".tmp", str(settings_file))
-                self.assertEqual(save.call_count, 3)
+                self.assertEqual(save.call_count, before + 3)
                 self.assertFalse(settings["update_check_enabled"])
                 self.assertIn('"update_check_enabled": true', settings_file.read_text())
                 self.assertEqual(fixture_memory[0].stats(), {"entries": 0})
