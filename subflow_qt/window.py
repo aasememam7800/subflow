@@ -230,6 +230,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def retranslate(self):
         self.setWindowTitle("SubFlow %s" % UI_VERSION)
         self.workspace.retranslate()
+        # بانل المتابعة وقائمة الأيقونة نصوصهم من عندهم: من غير النداء ده
+        # بيفضلوا بلغة البناء بعد ما الواجهة تتغيّر.
+        watch = getattr(self, "watch", None)
+        if watch is not None and hasattr(watch, "retranslate"):
+            watch.retranslate()
+        if hasattr(self, "retranslate_tray"):
+            self.retranslate_tray()
 
     def apply_direction(self):
         rtl = i18n.language() == "ar"
