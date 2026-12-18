@@ -782,7 +782,9 @@ class WorkspaceTest(unittest.TestCase):
         folder, (video,) = self.files("clip.mp4")
         window.add_paths([video])
         entry = window.batch.files[0]
-        real_family = engine.current_family
+        # النافذة بتوصل للعائلة بـgetattr، فالمحرك المزيّف مش ملزم يوفّرها.
+        # الاختبار بيحطها بنفسه وبيشيلها بعدين، بدل ما يفترض إنها موجودة.
+        self.addCleanup(lambda: engine.__dict__.pop("current_family", None))
         for family, expected in (("latin", 0.8), ("arabic", 0.9)):
             engine.current_family = lambda settings, srt="", _f=family: _f
             seen.clear()
@@ -790,7 +792,6 @@ class WorkspaceTest(unittest.TestCase):
             self.assertTrue(seen, "the delivery check was never called")
             self.assertEqual(seen[0].get("min_duration"), expected,
                              "%s file measured with %r" % (family, seen[0].get("min_duration")))
-        engine.current_family = real_family
 
     def test_the_status_line_names_the_first_failure_and_its_reason(self):
         # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق. في الشاشة
