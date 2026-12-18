@@ -23,16 +23,18 @@
 - **ما اتجرّبتش على ويندوز.** النسخة المستقرة لسه Tk (`SubFlow.exe`). التفاصيل في `DECISIONS.md`.
 
 ## تشغيل الاختبارات محليًا (Linux / Bash)
-استخدم Python 3.11 زي Windows CI، وشغّل نفس مشغّل الاختبارات عشان يشغّل كمان الاختبارات المكتوبة كدوال عادية. من جذر المشروع، بعد تثبيت `uv`:
+المشغّل بيرفض أي بايثون غير 3.11، لأن ده اللي Windows CI بيشغّل عليه. السكربت
+`tools/py311.sh` بيعمل البيئة مرة واحدة وبيطبع مسار المفسّر، وبعدها أي تشغيل
+بيستخدم نفس المسار من غير ما يعيد التثبيت. محتاج `uv` متثبت.
 
 ```bash
-uv python install 3.11
-uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python -r requirements-qt.txt -r requirements-build.txt
-QT_QPA_PLATFORM=offscreen .venv/bin/python tools/run_tests.py
+PY=$(tools/py311.sh)
+QT_QPA_PLATFORM=offscreen "$PY" tools/run_tests.py
 ```
 
-لاختبار ملفات محددة، زوّد مساراتها في آخر الأمر. التشغيل ده محلي ومش بديل لاختبار Windows أو نسخة FFmpeg المحددة في CI.
+لاختبار ملفات محددة، زوّد مساراتها في آخر الأمر. البيئة بتتخزن في
+`~/.cache/subflow-py311` مش في `/tmp`، عشان تفضل موجودة بعد إعادة التشغيل.
+التشغيل ده محلي ومش بديل لاختبار Windows أو نسخة FFmpeg المحددة في CI.
 
 ### Folder watch (Qt)
 
