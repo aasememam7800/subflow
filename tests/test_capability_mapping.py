@@ -117,6 +117,13 @@ class MappingTable(unittest.TestCase):
 class TheRealGate(unittest.TestCase):
     """The gate itself, on the real tree, with a table that is missing a row."""
 
+    def test_the_real_tree_has_a_mapping_table(self):
+        # The gate treats a repository with no table as one that does not use
+        # one, so the table's own presence needs a check that lives in the tree:
+        # deleting the file to hide its rows turns this red.
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "docs", "parity-mapping.md")),
+                        "the parity mapping table is gone from the tree")
+
     def test_the_gate_fails_and_names_the_capability_with_no_row(self):
         source = os.path.join(ROOT, "docs", "parity-mapping.md")
         with open(source, encoding="utf-8") as handle:
@@ -125,6 +132,14 @@ class TheRealGate(unittest.TestCase):
                  if not line.startswith("| `ui-control:slider` |")]
         self.assertNotEqual(len(lines), len(body.splitlines()),
                             "the table no longer has the row this test removes")
+        probe = subprocess.run(["git", "rev-parse", "--verify", "origin/main"],
+                               cwd=ROOT, capture_output=True, text=True)
+        if probe.returncode != 0:
+            # CI checks out the pull request's merge ref shallowly and has no
+            # origin/main. The rule itself is covered by the unit tests above;
+            # this one runs wherever a main ref exists.
+            self.skipTest("no origin/main in this checkout (CI checks out the "
+                          "merge ref only); the unit tests cover the missing-row rule")
         folder = tempfile.mkdtemp()
         broken = os.path.join(folder, "parity-mapping.md")
         with open(broken, "w", encoding="utf-8") as handle:

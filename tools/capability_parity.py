@@ -127,7 +127,11 @@ def parse_mapping(path):
     """
     problems = []
     if not os.path.exists(path):
-        return {}, ["mapping table missing: %s" % path]
+        # A repository without a mapping table is not using one: the gate falls
+        # back to the allowlist alone. Deleting the table to hide its rows is
+        # covered where it can be seen - tests/test_capability_mapping.py asserts
+        # the real tree has one, so its absence is a red test, not a quiet pass.
+        return {}, []
     lines = open(path, encoding="utf-8").read().splitlines()
     start = None
     for index, line in enumerate(lines):
@@ -1386,9 +1390,11 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
         if not applied[capability["id"]]:
             open_losses.append((capability, detail))
     mapping_path = getattr(args, "mapping", None) or os.path.join(args.repo, DEFAULT_MAPPING)
+    mapping_present = os.path.exists(mapping_path)
     mapping_rows, mapping_problems = parse_mapping(mapping_path)
-    mapping_problems = mapping_problems + check_mapping(
-        mapping_rows, [c for c, _d in open_losses], args.repo)
+    if mapping_present:
+        mapping_problems = mapping_problems + check_mapping(
+            mapping_rows, [c for c, _d in open_losses], args.repo)
     # A capability with a row is decided, not lost: `gap` is a written decision
     # that there is nothing yet, and `reached` says which control carries it.
     # Only a capability nobody has looked at stays a failure.
@@ -1444,7 +1450,8 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
         "decided_open": [{"id": c["id"], "status": mapping_rows[c["id"]]["status"]}
                          for c, _d in decided_open],
         "mapping": {
-            "path": os.path.relpath(mapping_path, args.repo) if os.path.exists(mapping_path)
+            "present": mapping_present,
+            "path": os.path.relpath(mapping_path, args.repo) if mapping_present
                     else mapping_path,
             "rows": len(mapping_rows),
             "reached": sum(1 for row in mapping_rows.values() if row["status"] == "reached"),
