@@ -311,6 +311,39 @@ def build_suite(module, methods):
     return suite, problems
 
 
+REQUIRED_PYTHON = (3, 11)
+
+
+def python_version_text(version_info=None):
+    """The interpreter version as `3.11.8`, without trusting what it returns."""
+    info = sys.version_info if version_info is None else version_info
+    try:
+        return "%d.%d.%d" % tuple(info[:3])
+    except Exception:
+        return "an unreadable version"
+
+
+def python_version_problem(version_info=None):
+    """None when this interpreter matches the Windows build, else the reason.
+
+    The tests run on 3.11 in Windows CI, so a local run on another minor
+    version can pass for reasons CI will never see, and a missing
+    TestCase.enterContext on 3.10 shows up as a load error rather than as
+    "the interpreter is wrong". Anything unreadable counts as a mismatch:
+    a check that cannot be made must not let tests run on an unknown Python.
+    """
+    info = sys.version_info if version_info is None else version_info
+    try:
+        major, minor = tuple(info[:2])
+    except Exception:
+        return "the Python version could not be read"
+    if (major, minor) != REQUIRED_PYTHON:
+        return ("tests must run on Python %d.%d to match Windows CI, not %s"
+                % (REQUIRED_PYTHON[0], REQUIRED_PYTHON[1],
+                   python_version_text(info)))
+    return None
+
+
 def main(argv):
     # Windows CI: stdout بترميز charmap ينهار عند طباعة مشكلة فيها
     # عربي (UnicodeEncodeError) فيخفي بقية المشاكل. UTF-8 صريح.
@@ -319,6 +352,19 @@ def main(argv):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
         except Exception:
             pass
+    # Validate the same Python minor version as the Windows build. Fails
+    # closed: a version that cannot be read is a refusal, not a pass.
+    try:
+        problem = python_version_problem()
+    except Exception:
+        problem = "the Python version could not be read"
+    if problem:
+        try:
+            print("SubFlow %s (%s). No tests were run."
+                  % (problem, sys.executable), file=sys.stderr)
+        except Exception:
+            pass
+        return 2
     unknown = [a for a in argv if a.startswith("--")
                and a not in ("--write-baseline", "--timings", "--check-baseline")]
     if unknown:

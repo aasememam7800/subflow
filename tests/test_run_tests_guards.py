@@ -101,3 +101,62 @@ class RunnerGuards(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("tests/extra_test.py", result.stdout)
         self.assertIn("never collected", result.stdout)
+
+
+class PythonVersionGuard(unittest.TestCase):
+    """حارس نسخة بايثون: 3.11 زي Windows CI، وبيرفض لما الفحص نفسه يفشل.
+
+    الفحص اتحط عشان تشغيل محلي على 3.10 كان بيفشل في `TestCase.enterContext`
+    قبل ما أي اختبار يشتغل، فالنتيجة كانت «ملف مش بيتحمّل» مش «نسخة غلط».
+    """
+
+    def runner(self):
+        sys.path.insert(0, str(RUNNER.parent))
+        import run_tests
+        return run_tests
+
+    def test_the_windows_version_passes(self):
+        module = self.runner()
+        self.assertIsNone(module.python_version_problem((3, 11, 8)))
+        self.assertIsNone(module.python_version_problem((3, 11, 0, "final", 0)))
+
+    def test_another_minor_version_is_refused_and_named(self):
+        module = self.runner()
+        older = module.python_version_problem((3, 10, 12))
+        newer = module.python_version_problem((3, 12, 1))
+        self.assertIn("3.10.12", older)
+        self.assertIn("3.12.1", newer)
+        self.assertIn("3.11", older)
+
+    def test_an_unreadable_version_is_refused(self):
+        """الفحص نفسه لو وقع، ما نسمحش بتشغيل اختبارات على نسخة مش معروفة."""
+        module = self.runner()
+
+        class Broken(object):
+            def __getitem__(self, item):
+                raise RuntimeError("no version here")
+
+        self.assertEqual(module.python_version_problem(Broken()),
+                         "the Python version could not be read")
+        self.assertEqual(module.python_version_text(Broken()), "an unreadable version")
+
+    def test_the_runner_exits_two_and_runs_nothing_off_version(self):
+        """من غير ما نعتمد على نسخة المفسّر اللي بنشغّل بيها الاختبار نفسه."""
+        script = ("import runpy, sys\n"
+                  "sys.version_info = (3, 10, 12, 'final', 0)\n"
+                  "runpy.run_path(%r, run_name='__main__')\n" % str(RUNNER))
+        done = subprocess.run([sys.executable, "-c", script],
+                              capture_output=True, text=True, timeout=180)
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("No tests were run", done.stderr)
+        self.assertIn("3.10.12", done.stderr)
+        self.assertEqual(done.stdout.strip(), "", "a refused run must not report tests")
+
+    def test_the_same_script_does_not_refuse_the_windows_version(self):
+        """الضابط السالب: نفس الطريقة بترجع غير 2 لما النسخة تكون 3.11."""
+        script = ("import runpy, sys\n"
+                  "sys.version_info = (3, 11, 0, 'final', 0)\n"
+                  "runpy.run_path(%r, run_name='__main__')\n" % str(RUNNER))
+        done = subprocess.run([sys.executable, "-c", script, "--check-baseline"],
+                              capture_output=True, text=True, timeout=180)
+        self.assertNotEqual(done.returncode, 2, done.stdout + done.stderr)
