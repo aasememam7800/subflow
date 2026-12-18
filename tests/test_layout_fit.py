@@ -420,6 +420,14 @@ class LayoutFitTest(unittest.TestCase):
             self.assertGreaterEqual(window.workspace.lines.view.height(), 280,
                                     "%s: the line list is %d px while running"
                                     % (lang, window.workspace.lines.view.height()))
+            # ولما السطر يسيب الكارت، الكارت بيرجع لطوله في نفس اللحظة مش مع
+            # أول تحديث بعده: كان بيفضل بطول السطر (٢٢ بكسل) لحد refresh.
+            grown, line_height = rows[1].height(), strip.height()
+            self.assertIs(rows[1].release_stage_line(), strip)
+            self.app.processEvents()
+            self.assertEqual(rows[1].height(), grown - line_height - 2,
+                             "%s: the card stayed %d px after the line left it"
+                             % (lang, rows[1].height()))
 
     def test_the_queue_badge_stays_inside_the_card_at_its_narrowest(self):
         """الشارة جوه الكارت في أضيق عرض بياخده العمود، في اللغتين.

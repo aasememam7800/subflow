@@ -182,6 +182,25 @@ matters: the line names the first failure and its reason.
 The baseline drops from 136 to 135 methods in `tests/test_qt.py` for that one
 removal, and nothing else in the file changed count.
 
+### One assertion moved from the More menu to the toolbar
+
+`test_switching_the_language_rewrites_the_visible_labels` read the Add label
+through `ws.lines.menu_actions["add"]`, which is where Add lived before the
+toolbar change. Add is on the bar now (`tool_buttons["add"]`, from
+`BAR_ACTIONS`), so the lookup raised `KeyError: 'add'` instead of failing an
+assertion - the test was not wrong about the behaviour, it was pointing at the
+control that moved. It is the shape rule 31 warns about seen from the other
+side: the test stayed in place, kept its name, and stopped proving anything the
+moment the code moved under it.
+
+The capability is the same one and the test still carries it, with more than
+before: after the switch to English the toolbar's Add button carries the English
+label, the button is on the bar, clicking it runs the add action (captured from
+`run_editor_action`), and `"add"` is asserted *absent* from the More menu - so
+the test proves Add works from its new place and cannot quietly drift back into
+the menu. Nothing was lost and nothing moved to another test; `tests/test_qt.py`
+stays at 136 methods.
+
 ## Why the parity count grows as the port proceeds
 
 The capability gate on this head reports **43 open, 7 allowlisted and 11 rebuilt under a new name** out of 142 capabilities derived from main. The mapping for every one of those 43 is in `docs/parity-mapping.md`, in the tree, one row per old Tk control with the shell control that carries it or the word gap and what it would take. There is one number for this subject and this paragraph uses it.
