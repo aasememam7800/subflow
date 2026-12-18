@@ -67,6 +67,10 @@
   "methods": 12,
   "plain": 0
  },
+ "tests/test_empty_means_nothing_checked.py": {
+  "methods": 0,
+  "plain": 5
+ },
  "tests/test_encoding_memory.py": {
   "methods": 2,
   "plain": 0
