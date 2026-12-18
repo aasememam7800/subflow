@@ -67,6 +67,10 @@
   "methods": 9,
   "plain": 0
  },
+ "tests/test_drop_routing.py": {
+  "methods": 15,
+  "plain": 0
+ },
  "tests/test_editor_document.py": {
   "methods": 24,
   "plain": 0
