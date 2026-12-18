@@ -161,7 +161,9 @@ class Report(object):
 
     @property
     def ok(self):
-        return all(item["ok"] for item in self.checks)
+        # all() على تقرير فاضي بترجع True: تشغيل ما عملش ولا فحص كان بيقول
+        # «نجح». مفيش فحص معناه مفيش دليل، مش دليل على النجاح.
+        return bool(self.checks) and all(item["ok"] for item in self.checks)
 
 
 def main(argv=None):

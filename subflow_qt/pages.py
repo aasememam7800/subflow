@@ -7,8 +7,9 @@ from shiboken6 import isValid
 import filestate
 import i18n
 import memory_io
+from . import motion
 from .strings import tr
-from .widgets import DropZone, button, card, label
+from .widgets import button, card, label
 from .worker import (MemoryIOWorker, TranscribeWorker, _text, release_thread,
                      track_thread)
 
@@ -48,12 +49,16 @@ class TranscribePage(QtWidgets.QWidget):
     busyChanged = QtCore.Signal(bool)
     translateRequested = QtCore.Signal(str)
     burnRequested = QtCore.Signal(str, str)
+    watchedOutcome = QtCore.Signal(str, str, str, str, str)
+    watchedDeferred = QtCore.Signal(str, str)
 
     def __init__(self, engine, settings):
         super().__init__()
         self.engine = engine
         self.settings = settings
         self.queue = []
+        self._watched_path = ""
+        self._watch_reported = self._watch_waiting = False
         self.thread = None
         self.worker = None
         self.busy = False
@@ -80,10 +85,7 @@ class TranscribePage(QtWidgets.QWidget):
         self.title = label("", "H1")
         root.addWidget(self.title)
 
-        self.drop = DropZone("", "")
-        self.drop.pathsDropped.connect(self.add_paths)
-        self.drop.clicked.connect(self.choose_files)
-        root.addWidget(self.drop)
+        self._content_layout = root
 
         # القايمة
         self.queue_card, ql = card()
@@ -261,6 +263,9 @@ class TranscribePage(QtWidgets.QWidget):
         self.retranslate()
         self._sync_buttons()
 
+    def install_watch_panel(self, panel):
+        self._content_layout.insertWidget(1, panel)
+
     # ---------- نصوص ----------
     def _fill(self, box, pairs, code):
         box.blockSignals(True)
@@ -281,7 +286,6 @@ class TranscribePage(QtWidgets.QWidget):
 
     def retranslate(self):
         self.title.setText(tr("nav_transcribe"))
-        self.drop.set_texts(tr("drop_title"), tr("drop_hint"))
         self.queue_title.setText(tr("queue"))
         self.choose_btn.setText(tr("choose_files"))
         self.clear_btn.setText(tr("clear"))
@@ -318,7 +322,7 @@ class TranscribePage(QtWidgets.QWidget):
         self._update_count()
         self._update_precheck()
         if not self.busy and not self.result_card.isVisible():
-            self.status.setText(tr("idle"))
+            self.set_status(tr("idle"))
 
     def _fill_combos_keep(self):
         q, l, d = self.settings_codes
@@ -339,6 +343,24 @@ class TranscribePage(QtWidgets.QWidget):
         self.auto_burn_cb.setEnabled(on)
 
     # ---------- القايمة ----------
+    def set_status(self, text, tone=""):
+        """نص الحالة مع لونه، وبيظهر مش بيقفز.
+
+        اللون هو اللي بيقول نجح ولا فشل من غير ما المستخدم يقرا السطر كله:
+        أخضر لما حاجة تمت، أحمر لما حاجة اترفضت أو فشلت، ولون عادي غير كده.
+        """
+        self.status.setText(text)
+        self._set_tone(self.status, tone)
+        motion.fade_in(self.status, motion.FAST)
+
+    @staticmethod
+    def _set_tone(widget, tone):
+        if widget.property("tone") == tone:
+            return
+        widget.setProperty("tone", tone)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
     def _update_count(self):
         self.queue_count.setText(tr("queue_count") % len(self.queue) if self.queue
                                  else tr("queue_empty"))
@@ -363,14 +385,29 @@ class TranscribePage(QtWidgets.QWidget):
                 self.queue.append(path)
                 self.list.addItem(os.path.basename(path))
                 added += 1
+        # اللي مش فيديو ولا صوت مش «ملف غلط» بالضرورة: الترجمة والقاموس ليهم
+        # مكان تاني في التطبيق، والنافذة هي اللي بتعرف توّديهم فين.
+        others = [os.path.abspath(path) for path in paths
+                  if os.path.isfile(path) and not path.lower().endswith(exts)]
+        routed = ""
+        if others and callable(getattr(self, "router", None)):
+            routed = self.router(others) or ""
         self._update_count()
         self._update_precheck()
         self._sync_buttons()
         if added:
             self.result_card.hide()
-            self.status.setText(tr("added") % added)
+            self.set_status(tr("added") % added + (("  \u00b7  " + routed) if routed else ""), "ok")
+            # العدد اللي اتغيّر هو اللي بيلمع، مش القايمة كلها: المستخدم عينه
+            # على المكان اللي ضاف فيه
+            motion.fade_in(self.queue_count, motion.BASE)
+        elif routed:
+            self.set_status(routed)
         else:
-            self.status.setText(tr("no_valid"))
+            self.set_status(tr("no_valid"), "warn")
+            # الملف اترفض: كارت القايمة هو اللي المستخدم رمى عليه، فهو مكان
+            # الرفض. منطقة السحب بقت على مستوى النافذة، فمفيش مربع جوه الصفحة.
+            motion.settle(self.queue_card, 10)
         return added
 
     def choose_files(self):
@@ -414,10 +451,18 @@ class TranscribePage(QtWidgets.QWidget):
     def _sync_buttons(self):
         busy = self.busy
         self.start_btn.setEnabled(bool(self.queue) and not busy and not self.locked)
+        if busy:
+            self.start_btn.setToolTip(tr("why_start_busy"))
+        elif self.locked:
+            self.start_btn.setToolTip(tr("why_start_locked"))
+        elif not self.queue:
+            self.start_btn.setToolTip(tr("why_start_empty"))
+        else:
+            self.start_btn.setToolTip("")
         if hasattr(self, "last_run_btn"):
             self._refresh_last_run()
         self.cancel_btn.setEnabled(busy)
-        for widget in (self.drop, self.choose_btn, self.clear_btn, self.q_box, self.l_box,
+        for widget in (self.choose_btn, self.clear_btn, self.q_box, self.l_box,
                        self.d_box, self.words_cb, self.precise_cb, self.denoise_cb,
                        self.clean_cb, self.audio_cb, self.auto_cb, self.open_after_cb):
             widget.setEnabled(not busy)
@@ -454,6 +499,9 @@ class TranscribePage(QtWidgets.QWidget):
         self.last_run_btn.setText(tr("last_run_folder") if kind == "folder"
                                   else tr("last_run_open"))
         self.last_run_btn.setEnabled(kind != "none" and not self.busy)
+        # الزر معطّل لحد ما يبقى فيه ملف محروق: بنقولها بدل ما يفضل صامت
+        self.last_run_btn.setToolTip("" if (kind != "none" and not self.busy)
+                                     else tr("why_last_run_disabled"))
         self.last_run_btn.setVisible(True)
 
     def open_last_run(self):
@@ -538,19 +586,36 @@ class TranscribePage(QtWidgets.QWidget):
         if not self._space_is_enough():
             self.status.setText(tr("space_cancelled"))
             return
-        _save_with_notice(self, self.engine, settings)
+        if not self.busy and not self.locked:
+            self._start_run(self.queue, settings)
+
+    def start_watched(self, path, signature):
+        if self.busy or self.locked:
+            raise RuntimeError("The conversion engine is busy")
+        settings = dict(self._collect(), open_output_after=False)
+        self._start_run([path], settings, watch_signature=signature)
+
+    def _start_run(self, paths, settings, *, watch_signature=None):
+        # Create the worker before locking the UI, so setup failures don't
+        # leave the run page busy. The worker gets its own copy of the inputs.
+        worker = TranscribeWorker(self.engine, paths, settings, watch_signature=watch_signature)
+        self._watched_path = paths[0] if watch_signature is not None else ""
+        self._watch_reported = self._watch_waiting = False
+        if not self._watched_path:
+            _save_with_notice(self, self.engine, self.settings)
         self.busy = True
-        self._done = self._failed = 0
-        self.last_result = ""
-        self.last_info = {}
-        self._burned = []
-        # تشغيل جديد: الحالات القديمة ما تورّثش لملف اتشغّل تاني
-        self._states.clear()
-        self._reasons.clear()
-        self._partial_failed = []
-        self.engine.save_last_run([])
-        self._refresh_last_run()
-        self.result_card.hide()
+        if not self._watched_path:
+            self._done = self._failed = 0
+            self.last_result = ""
+            self.last_info = {}
+            self._burned = []
+            # تشغيل جديد: الحالات القديمة ما تورّثش لملف اتشغّل تاني
+            self._states.clear()
+            self._reasons.clear()
+            self._partial_failed = []
+            self.engine.save_last_run([])
+            self._refresh_last_run()
+            self.result_card.hide()
         self.bar.setRange(0, 100)
         self.bar.setValue(0)
         self.eta.setText("")
@@ -567,7 +632,6 @@ class TranscribePage(QtWidgets.QWidget):
                 old_worker.deleteLater()
             self.thread = self.worker = None
         thread = track_thread(QtCore.QThread())
-        worker = TranscribeWorker(self.engine, self.queue, settings)
         self.thread, self.worker = thread, worker
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -576,6 +640,7 @@ class TranscribePage(QtWidgets.QWidget):
         worker.file_started.connect(self._on_file_started)
         worker.file_done.connect(self._on_file_done)
         worker.file_failed.connect(self._on_file_failed)
+        worker.watch_deferred.connect(self._on_watch_deferred)
         worker.all_done.connect(self._on_all_done)
         # مباشر (مش queued): لو الواجهة واقفة في thread.wait() وقت القفل، الـqueued مكانش هيتنفّذ
         # أبدًا (deadlock لحد ما المهلة تخلص). quit() آمنة من أي خيط.
@@ -599,7 +664,7 @@ class TranscribePage(QtWidgets.QWidget):
             self.bar.setRange(0, 0)
         else:
             self.bar.setRange(0, 100)
-            self.bar.setValue(max(0, min(100, percent)))
+            motion.progress(self.bar, max(0, min(100, percent)))
         parts = []
         if note:
             parts.append(note)
@@ -613,20 +678,30 @@ class TranscribePage(QtWidgets.QWidget):
         self.bar.setValue(0)
 
     def _on_file_done(self, video, srt, txt, rows, info=None):
-        if (info or {}).get("state") == filestate.NO_SPEECH:
-            self._set_state(video, filestate.NO_SPEECH)
+        info = dict(info or {})
+        auto = info.get("auto") or {}
+        burned = auto.get("burned")
+        state = info.get("state") or filestate.DONE
+        tail_reason = self._tail_reason(info)
+        if self._watched_path == video:
+            errors = [str(error.get("message")) for error in info.get("errors") or ()
+                      if error and error.get("message")]
+            details = list(dict.fromkeys(filter(None, [tail_reason, *errors])))
+            outputs = list(dict.fromkeys(filter(None, [srt, auto.get("translated"), burned])))
+            self._watch_reported = True
+            self.watchedOutcome.emit(video, state, "", "\n".join(details), "\n".join(outputs))
+            return
+        if state == filestate.NO_SPEECH:
+            self._set_state(video, state)
             self.status.setText(tr("state_no_speech"))
             return
         self._done += 1
         self.last_result = srt
         self.last_video = video
-        self.last_info = dict(info or {})
-        burned = (self.last_info.get("auto") or {}).get("burned")
+        self.last_info = info
         if burned:
             self._burned.append(burned)
-        self._set_state(video, self.last_info.get("state") or filestate.DONE,
-                        self.last_info.get("errors") or [],
-                        reason=self._tail_reason(self.last_info))
+        self._set_state(video, state, info.get("errors") or [], reason=tail_reason)
 
     def _tail_reason(self, info):
         """سبب «راجع آخر الملف»: الأرقام الحقيقية، ومعاها حالة الخطوات
@@ -701,13 +776,23 @@ class TranscribePage(QtWidgets.QWidget):
         return lines
 
     def _on_file_failed(self, video, message, info=None):
+        partial_srt = (info or {}).get("partial_srt", "")
+        self.set_status(tr("failed_file") % (os.path.basename(video), message), "warn")
+        if self._watched_path == video:
+            self._watch_reported = True
+            self.watchedOutcome.emit(video, filestate.FAILED, "", message, partial_srt)
+            return
         self._failed += 1
-        if (info or {}).get("partial_srt"):
+        if partial_srt:
             # فشل بس الترجمة الجزئية اتحفظت: السطر بيقول السبب، والملخص
             # بيقول إن فيه ناتج على الجهاز مش إن مفيش حاجة خالص
             self._partial_failed.append(video)
         self._set_state(video, filestate.FAILED, [{"message": message}])
-        self.status.setText(tr("failed_file") % (os.path.basename(video), message))
+
+    @QtCore.Slot(str, str)
+    def _on_watch_deferred(self, path, detail):
+        self._watch_waiting = True
+        self.watchedDeferred.emit(path, detail)
 
     def _state_lines(self):
         """سطر لكل ملف مش «تم»: اسمه وحالته وسبب الفشل الحقيقي."""
@@ -752,6 +837,21 @@ class TranscribePage(QtWidgets.QWidget):
                                      counts[filestate.FAILED],
                                      len(self._partial_failed))
 
+    def _first_failure(self):
+        """مين فشل وليه، لسطر الحالة اللي المستخدم شايفه جنب الزرار.
+
+        سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق الشاشة.
+        الكارت نفسه بيعرض كل ملف بسطر، فالسطر ده بيسمّي أول فشل بس، ومش
+        بيكرر التفاصيل اللي تحته.
+        """
+        for video in self.queue:
+            if self._states.get(video) == filestate.FAILED:
+                name = os.path.basename(video)
+                reason = (self._reasons.get(video) or "").strip()
+                return (" · " + (tr("counts_first_failure") % (name, reason) if reason
+                                 else tr("counts_first_failure_bare") % name))
+        return ""
+
     def _partial_count(self):
         return sum(1 for video in self.queue
                    if filestate.is_partial(self._states.get(video, filestate.DONE)))
@@ -762,11 +862,25 @@ class TranscribePage(QtWidgets.QWidget):
                    if filestate.is_review(self._states.get(video, filestate.DONE)))
 
     def _on_all_done(self, cancelled, failures, successes):
+        watched = self._watched_path
+        if watched and not self._watch_reported and not self._watch_waiting:
+            self.watchedOutcome.emit(watched, "cancelled" if cancelled else filestate.FAILED,
+                                     "watch_cancel_reason" if cancelled else "watch_no_outcome", "", "")
         self.busy = False
         self.bar.setRange(0, 100)
-        no_speech = sum(state == filestate.NO_SPEECH for state in self._states.values())
+        no_speech = 0 if watched else sum(state == filestate.NO_SPEECH for state in self._states.values())
         self.bar.setValue(0 if cancelled or not (successes or no_speech) else 100)
         self.eta.setText("")
+        if watched:
+            # The permanent watch activity is the result view for automatic
+            # jobs. Don't replace manual results or their Translate/Burn buttons.
+            status = "watch_read_retry" if self._watch_waiting else "watch_see_activity"
+            self.status.setText(tr(status))
+            self._watched_path = ""
+            self._watch_waiting = False
+            self._sync_buttons()
+            self.busyChanged.emit(False)
+            return
         if cancelled:
             text = tr("cancelled")
         elif successes and failures:
@@ -802,18 +916,21 @@ class TranscribePage(QtWidgets.QWidget):
         self.result_card.show()
         # الارتفاع بيتحسب بعد ما الكارت يظهر، لأن عرضه قبل كده مش عرضه الحقيقي
         self._fit_result_text()
-        QtCore.QTimer.singleShot(0, self._fit_result_text)
+        QtCore.QTimer.singleShot(0, self, self._fit_result_text)
+        # كارت النتيجة بيظهر بالحركة: ده اللي المستخدم مستني يشوفه
+        motion.fade_in(self.result_card, motion.BASE)
         if cancelled:
-            self.status.setText(text)
+            self.set_status(text)
         elif partial or failures:
-            self.status.setText(tr("done_incomplete"))
+            self.set_status(tr("done_incomplete") + self._first_failure(), "warn")
         elif review:
             # اتكتب، بس التفريغ مش مضمون: العنوان نفسه بيطلب المراجعة
-            self.status.setText(tr("state_check_tail"))
+            self.set_status(tr("state_check_tail"), "warn")
         elif successes and no_speech:
-            self.status.setText(tr("done_with_no_speech") % no_speech)
+            self.set_status(tr("done_with_no_speech") % no_speech, "warn")
         else:
-            self.status.setText(tr("done_title") if successes else text.split("\n", 1)[0])
+            self.set_status(tr("done_title") if successes else text.split("\n", 1)[0],
+                            "ok" if successes else "warn")
         if not cancelled:
             self.engine.save_last_run(self._burned)
         self._refresh_last_run()
@@ -951,6 +1068,7 @@ class SettingsPage(QtWidgets.QWidget):
     languageChanged = QtCore.Signal(str)
     fontScaleChanged = QtCore.Signal(int)
     keysChanged = QtCore.Signal()
+    updateCheckChanged = QtCore.Signal(bool)
 
     def __init__(self, engine, settings):
         super().__init__()
@@ -979,6 +1097,12 @@ class SettingsPage(QtWidgets.QWidget):
         self.dark_cb.setChecked(bool(settings.get("dark")))
         self.dark_cb.toggled.connect(self.darkChanged.emit)
         ll.addWidget(self.dark_cb)
+        # Automatic update check: on by default, and off means the app makes no
+        # request at all - not that the offer is hidden.
+        self.update_cb = QtWidgets.QCheckBox()
+        self.update_cb.setChecked(bool(settings.get("update_check_enabled", True)))
+        self.update_cb.toggled.connect(self._save_update_check)
+        ll.addWidget(self.update_cb)
         row = QtWidgets.QHBoxLayout()
         self.lang_label = label()
         self.lang_box = QtWidgets.QComboBox()
@@ -1020,7 +1144,8 @@ class SettingsPage(QtWidgets.QWidget):
         kl.addWidget(self.keys_title)
         kl.addWidget(self.keys_note)
         # قرار المستخدم وحده: المحركات الأونلاين (MyMemory/Google) مقفولة
-        # افتراضيًا، وتفعيلها بيوسّع قايمة المحركات في صفحة الترجمة.
+        # افتراضيًا. القايمة بتعرض كل المحركات على طول، فالتفعيل ده إذن الإرسال
+        # بس، والمحرك المقفول أو اللي مفتاحه ناقص بيقول السبب جنبه في صفحة الترجمة.
         self.online_cb = QtWidgets.QCheckBox()
         self.online_hint = label("", "Muted", wrap=True)
         self.online_cb.setChecked(bool(settings.get("online_engines")))
@@ -1310,9 +1435,23 @@ class SettingsPage(QtWidgets.QWidget):
             if widget is not None:
                 widget.setEnabled(bool(enabled))
 
+    def offer_glossary(self, path):
+        """ملف قاموس اتسحب على صفحة التفريغ: بنجهّزه هنا بدل ما المستخدم يدوّر عليه.
+
+        مش بنستورد من غير ضغطة: الملف اللي اتسحب ممكن يكون قاموس وممكن يكون
+        نص عادي، والقرار قراره هو، بس الملف بيفضل جاهز.
+        """
+        self._pending_glossary = str(path or "")
+        if self._pending_glossary:
+            self.glossary_hint.setText(
+                tr("glossary_ready") % os.path.basename(self._pending_glossary))
+
     def _import_glossary(self):
-        path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
-            self, tr("glossary_import"), "", self._memory_filter())
+        path = getattr(self, "_pending_glossary", "")
+        self._pending_glossary = ""
+        if not path:
+            path, _chosen = QtWidgets.QFileDialog.getOpenFileName(
+                self, tr("glossary_import"), "", self._memory_filter())
         if not path:
             return
         self.glossary_hint.setText(tr("memory_working"))
@@ -1454,10 +1593,21 @@ class SettingsPage(QtWidgets.QWidget):
         self.keys_note.setText(tr("keys_plain_note") if plain else tr("keys_note"))
         self.keysChanged.emit()
 
+    def _save_update_check(self, checked):
+        self.settings["update_check_enabled"] = bool(checked)
+        self.updateCheckChanged.emit(bool(checked))
+        try:
+            saved = self.engine.save_settings(self.settings)
+        except Exception:
+            saved = False
+        if saved is False:
+            QtWidgets.QMessageBox.warning(self, tr("update_title"), tr("update_check_save_failed"))
+
     def retranslate(self):
         self.title.setText(tr("nav_settings"))
         self.look_title.setText(tr("appearance"))
         self.dark_cb.setText(tr("dark_mode"))
+        self.update_cb.setText(tr("update_check_toggle"))
         self.lang_label.setText(tr("ui_language"))
         self.font_label.setText(tr("font_size"))
         self.glossary_title.setText(tr("glossary"))

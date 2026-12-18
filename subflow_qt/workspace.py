@@ -218,7 +218,18 @@ class Workspace(QtWidgets.QWidget):
         self.lines.undoRequested.connect(self._undo)
         self.lines.redoRequested.connect(self._redo)
         self.media = self._build_media()
-        body_layout.addWidget(self.queue)
+        # عمود الطابور: الطابور فوق، وبانل المتابعة تحته. المتابعة بتحط
+        # ناتجها في الطابور، فمكانها جنبه مش في التطبيق كله.
+        queue_column = QtWidgets.QWidget()
+        queue_layout = QtWidgets.QVBoxLayout(queue_column)
+        queue_layout.setContentsMargins(0, 0, 0, 0)
+        queue_layout.setSpacing(6)
+        queue_layout.addWidget(self.queue, 1)
+        self.watch_slot = QtWidgets.QVBoxLayout()
+        self.watch_slot.setContentsMargins(0, 0, 0, 0)
+        self.watch_slot.setSpacing(6)
+        queue_layout.addLayout(self.watch_slot)
+        body_layout.addWidget(queue_column)
         body_layout.addWidget(self.lines, 1)
         body_layout.addWidget(self.media)
         root.addWidget(body, 1)
@@ -302,6 +313,10 @@ class Workspace(QtWidgets.QWidget):
         return panel
 
     # ---------- نصوص ----------
+    def add_watch_panel(self, panel):
+        """بانل المتابعة بيدخل تحت الطابور، لأن ناتجه بيتحوّل لملف في الطابور."""
+        self.watch_slot.addWidget(panel)
+
     def retranslate(self):
         self.queue.retranslate()
         self.lines.retranslate()

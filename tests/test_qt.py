@@ -24,7 +24,7 @@ import tkstub  # noqa: E402
 tkstub.install()
 
 try:
-    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6 import QtCore, QtGui, QtTest, QtWidgets
     HAVE_QT = True
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
@@ -177,10 +177,24 @@ class FakeEngine(object):
         return dict(getattr(self, "translate_report", {}) or {})
 
     def translate_engines(self, settings=None):
-        out = [("Argos (offline)", "argos")]
-        if (settings or {}).get("deepl_key"):
-            out.append(("DeepL (API key)", "deepl"))
-        return out
+        # كل المحركات دايماً، زي النسخة الحقيقية: الإعدادات بتغيّر إن المحرك
+        # يشتغل ولا لأ، مش وجوده في القايمة.
+        return [("Auto (offline)", "auto"), ("Argos (offline)", "argos"),
+                ("Google (online)", "google"), ("MyMemory (online)", "mymemory"),
+                ("DeepL (API key)", "deepl"), ("Google Cloud (API key)", "google_cloud")]
+
+    def engine_needs_key(self, name):
+        return str(name or "").lower() in ("deepl", "google_cloud")
+
+    def engine_note(self, name, settings=None):
+        settings = settings if settings is not None else getattr(self, "settings", {})
+        if not self.online_engine(name):
+            return ""
+        if not (bool(settings.get("online_engines")) or self.behavior.get("online", False)):
+            return "online_off"
+        if self.engine_needs_key(name) and not str(settings.get("deepl_key") or "").strip():
+            return "key_missing"
+        return "keyed" if self.engine_needs_key(name) else "online"
 
     def translate_engine_paid(self, name):
         return name in ("deepl", "google_cloud", "google")
@@ -212,14 +226,26 @@ class FakeEngine(object):
         return [list(row) for row in rows], ""
 
     def translate_file(self, path, src, dst, engine, progress, cancel, **kwargs):
-        # التوقيع لازم يطابق engine.translate_file وإلا النداء بيفشل جوه الخيط
+        # المحرك الحقيقي بياخد glossary/corrections/quality؛ الاختبار بيتجاهلها
+        # بس لازم يقبلها، وإلا أي نداء من الواجهة كان بيرمي TypeError
+        self.translate_calls = getattr(self, "translate_calls", []) + [(path, src, dst, engine)]
         self.translated.append((path, src, dst, engine))
-        if progress:
-            progress(100, "")
-        target = os.path.splitext(path)[0] + "." + str(dst) + ".srt"
-        with open(target, "w", encoding="utf-8") as handle:
-            handle.write("1\n00:00:00,000 --> 00:00:02,000\ntranslated\n")
-        return target, 1
+        self.translate_kwargs = getattr(self, "translate_kwargs", []) + [dict(kwargs)]
+        mode = self.behavior.get(os.path.basename(path), "ok")
+        for step in range(40 if mode == "slow" else 3):
+            if cancel.is_set():
+                raise self.Cancelled()
+            progress(0, 1, step, 40 if mode == "slow" else 3)
+            time.sleep(0.01)
+        if mode == "fail":
+            raise RuntimeError("engine down")
+        return os.path.join(self.tmp, "out_%s.srt" % dst), 12, 0
+
+    def translate_has_route(self, src, dst):
+        """الطريق موجود ولا لأ: الاختبار بيحدده بـno_route، والافتراضي موجود."""
+        if self.behavior.get("no_route"):
+            return False
+        return bool(src) and bool(dst) and src != dst
 
     def translate_missing(self, src, dst):
         if src == dst:
@@ -715,6 +741,50 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(window.workspace.queue.count.text(),
                          window.workspace.queue.count.text())
         self.assertEqual(len(window.workspace.queue.rows), 2)
+
+    def _drop(self, window, paths):
+        """سحب حقيقي على النافذة: نفس الحدث اللي Qt بيبعته، مش نداء للدالة."""
+        mime = QtCore.QMimeData()
+        mime.setUrls([QtCore.QUrl.fromLocalFile(path) for path in paths])
+        point = QtCore.QPointF(window.rect().center())
+        event = QtGui.QDropEvent(point, QtCore.Qt.CopyAction, mime,
+                                 QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        window.dropEvent(event)
+        return event
+
+    def test_dropping_files_on_the_window_fills_the_queue(self):
+        """السحب على أي حتة في الشاشة الواحدة بيضيف الملفات، والفولدر بيقول ليه لأ."""
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        clip = make_video(folder, "dropped.mp4")
+        note = os.path.join(folder, "notes.txt")
+        with open(note, "w", encoding="utf-8") as handle:
+            handle.write("x")
+        self._drop(window, [clip])
+        self.app.processEvents()
+        self.assertEqual([os.path.basename(entry.path) for entry in window.batch.files],
+                         ["dropped.mp4"])
+        # الفولدر مالوش مكان في الطابور، والرد بيقول كده بدل ما يبلع السحبة
+        self._drop(window, [folder])
+        self.app.processEvents()
+        self.assertEqual(len(window.batch.files), 1)
+        self.assertIn(os.path.basename(folder), window.statusBar().currentMessage())
+
+    def test_dropping_while_busy_adds_nothing_and_says_so(self):
+        engine, window = self.make(behavior={"a.mp4": "slow"})
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
+                                   timeout=10))
+        before = len(window.batch.files)
+        self._drop(window, [make_video(None, "late.mp4")])
+        self.app.processEvents()
+        self.assertEqual(len(window.batch.files), before)
+        from subflow_qt.strings import tr
+        self.assertEqual(window.statusBar().currentMessage(), tr("drop_busy"))
+        window.ask_quit = lambda: True
+        window.cancel()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
 
     def test_rows_show_the_real_state_with_the_reason_and_the_log(self):
         engine, window = self.make()

@@ -7,6 +7,9 @@ from PySide6 import QtCore
 
 import filestate
 
+from .folder_watch import check_input
+from .strings import tr
+
 
 # دالة عرض الرسائل، بتتسجّل من الخيط الرئيسي وقت إنشاء النافذة.
 # قبل كده كان فيه `import engine` جوّه الخيط: أول استيراد لـengine بيسحب
@@ -113,9 +116,10 @@ class TranscribeWorker(QtCore.QObject):
     file_failed = QtCore.Signal(str, str, object)   # فيديو، رسالة، تفاصيل
     # رسالة المحرك الخام + نصها المترجم: منها بتتحرك مراحل الملف في الشاشة الواحدة
     message = QtCore.Signal(str, object, str)
+    watch_deferred = QtCore.Signal(str, str)
     all_done = QtCore.Signal(bool, int, int)           # اتلغى؟، عدد الفاشل، عدد الناجح
 
-    def __init__(self, engine, queue, settings):
+    def __init__(self, engine, queue, settings, *, watch_signature=None):
         super().__init__()
         self.engine = engine
         self.queue = list(queue)
@@ -124,9 +128,20 @@ class TranscribeWorker(QtCore.QObject):
         # منطق التفريغ نفسه: بنبعت قاموس إعدادات مكمّل لـprocess_one.
         self.per_file = {}
         self.job = engine.new_job()
+        self.watch_signature = watch_signature
 
     def cancel(self):
         self.job["cancel"].set()
+
+    def _still_ready(self, path):
+        try:
+            if check_input(path, self.watch_signature):
+                return True
+        except OSError as error:
+            self.watch_deferred.emit(path, str(error))
+        else:
+            self.watch_deferred.emit(path, "")
+        return False
 
     @QtCore.Slot()
     def run(self):
@@ -154,10 +169,24 @@ class TranscribeWorker(QtCore.QObject):
                     self.status.emit(rendered)
 
                 try:
+                    if self.watch_signature is not None:
+                        if not self._still_ready(video):
+                            break
+                        space = engine.preflight([video], self.settings)
+                        if not space["enough"]:
+                            failures += 1
+                            self.file_failed.emit(video, tr("watch_low_space") %
+                                                  (space["needed_gb"], space["free_gb"]), {})
+                            break
+                        if not self._still_ready(video):
+                            break  # Preflight may have taken time; don't read a changed copy.
                     srt, txt, extras, rows = engine.process_one(
                         video, settings, self.job, on_status,
                         lambda percent, eta, note, busy=False: self.progress.emit(
                             int(percent or 0), eta, _text(note), bool(busy)))
+                    if (self.watch_signature is not None and (rows or srt)
+                            and (not srt or not os.path.isfile(srt))):
+                        raise RuntimeError(tr("watch_missing_output"))
                 except engine.Cancelled:
                     cancelled = True
                     engine.log("Cancelled: " + video)

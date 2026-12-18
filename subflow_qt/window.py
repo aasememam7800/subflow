@@ -5,6 +5,8 @@
 (الإعدادات، السجل، الموسيقى)، وقفل الجلسة — يعني كل حاجة بتلمس المحرك.
 """
 import os
+import sys
+import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -19,6 +21,7 @@ from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, LineSet,
                     MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE, load_lines)
 from .strings import tr
 from .workspace import Workspace
+from .watch_panel import WatchPanel
 from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 
 SETTINGS_MIN_W = 1000
@@ -52,7 +55,43 @@ def _delivery_ready(report):
         return True
 
 
+class _WatchHost(QtWidgets.QWidget):
+    """اللي بانل المتابعة بيطلبه من «الصفحة» اللي اتكتب عليها.
+
+    البانل اتعمل لصفحة التفريغ القديمة؛ في الشاشة الواحدة نفس الأربع حاجات
+    موجودة في النافذة والدفعة، فالوصلة هنا بدل ما البانل يتغيّر.
+    """
+
+    watchedOutcome = QtCore.Signal(str, str, str, str, str)
+    watchedDeferred = QtCore.Signal(str, str)
+
+    def __init__(self, window):
+        # بانل المتابعة بياخد الأب كـQWidget، فالوصلة نفسها widget مخفي
+        super(_WatchHost, self).__init__(window)
+        self.hide()
+        self.window = window
+        self.engine = window.engine
+        self.settings = window.settings
+        self.locked = False
+
+    def _collect(self):
+        return dict(self.settings)
+
+    def is_busy(self):
+        return self.window.is_busy()
+
+    def start_watched(self, path, signature):
+        if self.window.is_busy():
+            raise RuntimeError("The conversion engine is busy")
+        if not self.window.add_paths([path]):
+            return False
+        index = len(self.window.batch.files) - 1
+        return self.window.start_batch(only=[index], watch_signature=signature)
+
+
 class MainWindow(QtWidgets.QMainWindow):
+    languageChanged = QtCore.Signal(str)
+
     """الشاشة الواحدة. مفيش ويزارد ومفيش تاب لكل خطوة."""
 
     def __init__(self, engine, settings):
@@ -71,6 +110,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self._back_index = 0
         self._bind_player_keys()
         self.setCentralWidget(self.workspace)
+        # المتابعة: بانل تحت الطابور، لأن ناتجه ملف بيدخل الطابور
+        self.watch = WatchPanel(_WatchHost(self))
+        self.workspace.add_watch_panel(self.watch)
+        self.watch.notice.connect(self._watch_notice)
+        self.watch.configured.connect(self._sync_tray)
+        self._quitting = False
+        self._tray_hidden = False
+        self._last_watch_notice = float("-inf")
+        self._previous_quit_policy = True
+        self._init_tray()
+        # النافذة كلها بتستقبل السحب: الإطار الشفاف هو اللي بيوضّح إنها
+        # بقت هدف، وبيتشال أول ما السحب يخرج
+        self.setAcceptDrops(True)
+        self._drop_frame = QtWidgets.QFrame(self)
+        self._drop_frame.setObjectName("WindowDropFrame")
+        self._drop_frame.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self._drop_frame.hide()
         self.setWindowTitle("SubFlow %s" % UI_VERSION)
         self.setMinimumSize(SETTINGS_MIN_W, SETTINGS_MIN_H)
         width, height = self._start_size()
@@ -186,6 +242,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings["ui_language"] = code
         self.apply_direction()
         self.retranslate()
+        self.languageChanged.emit(code)
         # الرفض بيتقال، والاختيار شغال في الذاكرة لحد ما البرنامج يقفل
         self._save_settings()
 
@@ -226,6 +283,56 @@ class MainWindow(QtWidgets.QMainWindow):
             if not self.busy and self.batch.index == 0:
                 self.show_file(0)
         return len(added)
+
+    # ---------- السحب على النافذة كلها ----------
+    # النافذة كلها هدف سحب، مش صندوق واحد: المستخدم بيسحب الملف على أي حتة
+    # في الشاشة الواحدة. الفولدر مالوش مكان في الطابور، فبيتقول ليه ليه.
+    def dragEnterEvent(self, event):
+        if any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+            self._set_drop_hover(True)
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self._set_drop_hover(False)
+
+    def dropEvent(self, event):
+        self._set_drop_hover(False)
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if not paths:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        if self.is_busy():
+            # سحب على نافذة مشغولة ما يضيفش ولا ملف: الطابور بيتغيّر تحت الشغل
+            self._drop_notice(tr("drop_busy"))
+            return
+        folders = [path for path in paths if os.path.isdir(path)]
+        files = [path for path in paths if path not in folders]
+        said = []
+        if folders:
+            said.append(tr("drop_folder_unconnected") % os.path.basename(folders[0]))
+        if files:
+            added = self.add_paths(files)
+            said.append(self.workspace.queue.count.text() if added else
+                        tr("route_unknown") % os.path.basename(files[0]))
+        if said:
+            self._drop_notice("  \u00b7  ".join(said))
+
+    def _drop_notice(self, message):
+        bar = self.statusBar()
+        bar.setSizeGripEnabled(False)
+        bar.showMessage(str(message), 8000)
+
+    def _set_drop_hover(self, on):
+        frame = getattr(self, "_drop_frame", None)
+        if frame is None:
+            return
+        if on:
+            frame.setGeometry(self.rect())
+            frame.raise_()
+        frame.setVisible(bool(on))
 
     def choose_files(self):
         pattern = " ".join("*" + ext for ext in getattr(self.engine, "INPUT_EXTS", (".mp4",)))
@@ -329,8 +436,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def is_busy(self):
         return bool(self.busy)
 
-    def start_batch(self, only=None):
-        """بيشغّل الدفعة بالوضع والقالب اللي في «قبل البدء»."""
+    def start_batch(self, only=None, watch_signature=None):
+        """بيشغّل الدفعة بالوضع والقالب اللي في «قبل البدء».
+
+        watch_signature بييجي من بانل المتابعة: النسخة دي من الملف اتشغلت
+        خلاص، فالعامل بيقارنها قبل ما يبدأ تاني.
+        """
         if self.busy:
             # «فيه شغل تاني شغال» رسالة، مش صمت: الزر بيقول ليه مش بيعمل حاجة
             self.workspace.lines.status_message(tr("locked_hint"))
@@ -386,7 +497,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 old_worker.deleteLater()
             self.thread = self.worker = None
         thread = track_thread(QtCore.QThread())
-        worker_ = TranscribeWorker(self.engine, queue, settings)
+        worker_ = TranscribeWorker(self.engine, queue, settings,
+                                   watch_signature=watch_signature)
         worker_.per_file = {entry.path: {"language": entry.language or settings.get("language", "auto")}
                             for entry in files}
         self.thread, self.worker = thread, worker_
@@ -1598,6 +1710,89 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
 
     # ---------- قفل ----------
+    # ---------- الأيقونة في شريط النظام ----------
+    # ويندوز ١١ بيخفي أيقونات الشريط افتراضيًا، فالأيقونة مش المكان الوحيد
+    # للمتابعة: البانل تحت الطابور، والأيقونة للرجوع وللخروج.
+    def _init_tray(self):
+        icon = QtGui.QIcon(os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.ico"))
+        if icon.isNull():
+            icon = self.style().standardIcon(QtWidgets.QStyle.SP_MediaPlay)
+        self.setWindowIcon(icon)
+        self.tray = QtWidgets.QSystemTrayIcon(icon, self)
+        self.tray_menu = QtWidgets.QMenu(self)
+        self.open_action = self.tray_menu.addAction("", self._restore_window)
+        self.activity_action = self.tray_menu.addAction("", self._open_watch_activity)
+        self.tray_menu.addSeparator()
+        self.quit_action = self.tray_menu.addAction("", self._request_quit)
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self._tray_activated)
+        self.tray.messageClicked.connect(self._open_watch_activity)
+        self.app_menu = self.menuBar().addMenu("")
+        self.app_activity_action = self.app_menu.addAction("", self._open_watch_activity)
+        self.app_menu.addSeparator()
+        self.app_quit_action = self.app_menu.addAction("", self._request_quit)
+        self.app_quit_action.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
+        self.retranslate_tray()
+
+    def retranslate_tray(self):
+        self.open_action.setText(tr("tray_open"))
+        self.activity_action.setText(tr("watch_activity"))
+        self.quit_action.setText(tr("tray_quit"))
+        self.app_menu.setTitle(tr("watch_app_menu"))
+        self.app_activity_action.setText(tr("watch_activity"))
+        self.app_quit_action.setText(tr("tray_quit"))
+        self.tray.setToolTip("SubFlow: " + tr("watch_title"))
+
+    def _sync_tray(self):
+        active = bool(getattr(self.watch, "folder", "")) and \
+            QtWidgets.QSystemTrayIcon.isSystemTrayAvailable()
+        self.watch.has_tray = active
+        try:
+            self.watch._refresh_status()
+        except Exception:
+            self.engine.log_exception("watch status refresh failed")
+        self.tray.setVisible(active)
+
+    def _tray_activated(self, reason):
+        if reason in (QtWidgets.QSystemTrayIcon.Trigger, QtWidgets.QSystemTrayIcon.DoubleClick):
+            self._restore_window()
+
+    def _restore_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if self._tray_hidden:
+            self._tray_hidden = False
+            QtWidgets.QApplication.instance().setQuitOnLastWindowClosed(
+                self._previous_quit_policy)
+
+    def _open_watch_activity(self):
+        self._restore_window()
+        self.watch.show_activity()
+
+    def _watch_notice(self, text):
+        if self._tray_hidden and time.monotonic() - self._last_watch_notice >= 30:
+            self._last_watch_notice = time.monotonic()
+            self.tray.showMessage(tr("watch_activity"), str(text),
+                                  QtWidgets.QSystemTrayIcon.Warning)
+
+    def _request_quit(self):
+        if self._quitting:
+            return
+        self._quitting = True
+        if self._tray_hidden:
+            self._restore_window()
+        try:
+            self.close()
+        finally:
+            self._quitting = False
+
+    def set_update_check(self, enabled):
+        """مفتاح الإعدادات بيتطبّق على سطر التحديث اللي في شريط الحالة."""
+        notice = getattr(self, "update_notice", None)
+        if notice is not None:
+            notice.set_enabled(bool(enabled))
+
     def _ask_quit(self):
         answer = QtWidgets.QMessageBox.question(self, UI_NAME, tr("confirm_quit"))
         return answer == QtWidgets.QMessageBox.Yes

@@ -1,0 +1,74 @@
+# capability parity allowlist
+#
+# Nothing is retired. This file is empty unless a decision has been written
+# down, and every entry has to survive the gate re-checking it: an entry that
+# has stopped being true fails the build instead of quietly hiding a loss.
+#
+# Format - one block per decision, blank line between blocks:
+#
+#   capability: ui-registry:nav[nav_transcribe]
+#   replaced-by: ui-control:mode_chip
+#   decision: replaced
+#   decided-by: <who decided, in their own name>
+#   expires: 2027-01-31          (only on `restore` and `hold`)
+#   reason: <a sentence saying why this is accepted, and what does the job now>
+#
+# `decision:` is one of:
+#   restore   the capability is coming back; the entry holds the build only
+#             until `expires`, and the gate fails once that date passes.
+#   hold      the capability is waiting on a person's decision; same expiry.
+#   replaced  the capability is genuinely gone and something else does the job.
+#             It must name that something with `replaced-by:`, using the same
+#             capability ids the gate reports. The gate checks the named
+#             replacement is itself built and reached in the branch under test;
+#             if the replacement disappears or stops being reached, the entry
+#             stops applying and the loss goes back to being an open finding.
+#             No free text can stand in for a replacement.
+# There is no `retire`: dropping a capability silently is what this gate exists
+# to stop, and dropping one on purpose is a code change, not a line here.
+#
+# Rules the gate enforces on this file:
+#   - every block needs capability, decision, decided-by and reason;
+#   - `restore` and `hold` need `expires: YYYY-MM-DD`;
+#   - `replaced` needs at least one `replaced-by:` and its replacement must be
+#     reached, otherwise the entry does not apply;
+#   - an entry whose capability is reached again fails the build, so the file
+#     cannot rot;
+#   - an entry naming a capability main never derived fails the build;
+#   - an entry past its `expires` date fails the build.
+
+# The shell replaced the old sidebar with one workspace: there is no page to
+# navigate to, the pipeline, the lines and the outputs are all on screen, and
+# the mode is chosen instead of a page. Five of the eight sidebar labels have a
+# control that does that job. The other three (nav_check, nav_log, nav_music)
+# have none in the shell, so they are not listed here and stay open findings.
+
+capability: ui-registry:nav[nav_transcribe]
+replaced-by: ui-control:mode_chip
+decision: replaced
+decided-by: Aasem Emam, 2026-12-17
+reason: the sidebar's Transcribe button is gone with the sidebar; the one-workspace shell chooses transcribe as a mode, and mode_chip is the control that does it.
+
+capability: ui-registry:nav[nav_translate]
+replaced-by: ui-control:mode_chip
+decision: replaced
+decided-by: Aasem Emam, 2026-12-17
+reason: translating is a mode in the shell, not a page; mode_chip switches the run to translate the way the sidebar button used to open that page.
+
+capability: ui-registry:nav[nav_burn]
+replaced-by: ui-control:burn_btn
+decision: replaced
+decided-by: Aasem Emam, 2026-12-17
+reason: burning is a step the shell runs from the workspace itself, and burn_btn is the control that starts it.
+
+capability: ui-registry:nav[nav_export]
+replaced-by: ui-control:export_btn
+decision: replaced
+decided-by: Aasem Emam, 2026-12-17
+reason: the export page became the export bar; export_btn is the control that does what the sidebar's Export button opened.
+
+capability: ui-registry:nav[nav_editor]
+replaced-by: ui-control:table
+decision: replaced
+decided-by: Aasem Emam, 2026-12-17
+reason: the editor is no longer a page to open, it is the line table the shell keeps on screen, so the table is the surface the sidebar button used to lead to.

@@ -168,8 +168,9 @@ class AutoAfterTest(unittest.TestCase):
         self.machine = os.path.join(self.out, "movie_ar_2.srt")
 
         def fake_translate(path, src, dst, name, progress, cancel, **kwargs):
+            # زي المحرك الحقيقي: المسار، عدد السطور، عدد المحجوب
             write_srt(self.machine, ["new one", "new two", "new three"])
-            return self.machine, 3
+            return self.machine, 3, 0
 
         engine.translate_file = fake_translate
 

@@ -55,23 +55,24 @@ class GlossaryIoTest(unittest.TestCase):
 
     def wait(self, page, timeout=15.0):
         """بنستنى خيط الاستيراد يخلص زي ما الواجهة الحقيقية بتستنى."""
-        deadline = time.time() + timeout
-        while page._memory_thread is not None and time.time() < deadline:
+        deadline = time.monotonic() + timeout
+        while page._memory_thread is not None and time.monotonic() < deadline:
             self.app.processEvents()
             time.sleep(0.005)
         self.app.processEvents()
+        self.assertIsNone(page._memory_thread, "the memory job did not finish before the deadline")
 
     def test_the_buttons_are_locked_while_an_import_runs(self):
         engine, page = self.make()
         gate = threading.Event()
         self.addCleanup(gate.set)
-        started_signal = threading.Event()
+        worker_started = threading.Event()
         started = []
 
         def slow_import(path, encoding=""):
             started.append(path)
-            started_signal.set()
-            gate.wait(5)
+            worker_started.set()
+            gate.wait(10)
             return {"read": 1, "added": 1, "total": 1}
 
         engine.import_tm = slow_import
@@ -80,7 +81,7 @@ class GlossaryIoTest(unittest.TestCase):
         with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName",
                                return_value=(source, "")):
             page.tm_import_btn.click()
-        self.assertTrue(started_signal.wait(2))
+        self.assertTrue(worker_started.wait(5), "the import worker never started")
         self.app.processEvents()
         self.assertEqual(started, [source])
         self.assertFalse(page.tm_import_btn.isEnabled())
@@ -101,9 +102,13 @@ class GlossaryIoTest(unittest.TestCase):
         self.pages.append((window, dialog))
         page = dialog.page
         finished = []
+        worker_started = threading.Event()
+        release_worker = threading.Event()
+        self.addCleanup(release_worker.set)
 
         def slow_import(path, encoding=""):
-            time.sleep(0.4)
+            worker_started.set()
+            release_worker.wait(10)
             finished.append(path)
             return {"read": 1, "added": 1, "total": 1}
 
@@ -113,6 +118,7 @@ class GlossaryIoTest(unittest.TestCase):
         with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName",
                                return_value=(source, "")):
             page.tm_import_btn.click()
+        self.assertTrue(worker_started.wait(5), "the import worker never started")
         self.app.processEvents()
         self.assertTrue(page.is_busy())
         started = time.time()

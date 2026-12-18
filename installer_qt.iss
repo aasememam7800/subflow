@@ -19,6 +19,11 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
+; Protect current builds via the mutex and older builds via Restart Manager.
+; Never force-close an app or restart apps at the end of Setup.
+AppMutex=SubFlow4_Running_9C1B4A2E
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -35,4 +40,4 @@ Name: "{autoprograms}\SubFlow 4"; Filename: "{app}\SubFlow4.exe"
 Name: "{autodesktop}\SubFlow 4"; Filename: "{app}\SubFlow4.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\SubFlow4.exe"; Description: "{cm:LaunchProgram,SubFlow 4}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\SubFlow4.exe"; Description: "{cm:LaunchProgram,SubFlow 4}"; Flags: nowait postinstall skipifsilent unchecked

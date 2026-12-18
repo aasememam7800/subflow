@@ -22,6 +22,7 @@ PACKAGES = [
     ("fpdf", "fpdf2"),
     ("arabic_reshaper", "arabic-reshaper"),
     ("bidi", "python-bidi"),
+    ("uharfbuzz", "uharfbuzz"),
     ("tkinterdnd2", "tkinterdnd2"),
     ("pysubs2", "pysubs2"),
     ("ctranslate2", "ctranslate2"),

@@ -90,6 +90,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -1614,6 +1615,8 @@ def write_burnable_srt(source, target, top=False):
             rows = subtitles.mark_rtl(rows)
             subtitles.write_srt(target, rows, newline="\n")
             return
+    except subtitles.SubtitleDecodeError:
+        raise  # An ambiguous subtitle must not be passed to FFmpeg as raw bytes.
     except Exception:
         log("Could not normalise the subtitles for burning:\n" + traceback.format_exc())
     shutil.copyfile(source, target)
@@ -1666,6 +1669,44 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
     # الصوت بتاع تفريغ شغال في نفس الوقت
     shutil.rmtree(burn_dir, ignore_errors=True)
     return target
+
+
+def burn_vertical(video, srt_path, job, on_status, style):
+    """One vertical MP4 with burned captions. The legacy burn is unchanged."""
+    import vertical_output
+
+    ffmpeg = tool_path("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError(t("ffmpeg is not in PATH"))
+    if not has_video_stream(video):
+        raise RuntimeError(t("Burning needs a file with a video track, and this file has none"))
+
+    platform = style["vertical_platform"]
+    layout = vertical_output.caption_layout(style)
+    color = dict(COLORS).get(style["font_color"], "#FFFFFF")
+    with tempfile.TemporaryDirectory(prefix="subflow-vertical-") as work:
+        measure = vertical_output.CaptionFitProbe(ffmpeg, work, style, layout,
+                                                  lambda args, **kw: run_cmd(args, job, **kw))
+        rows = vertical_output.prepared_rows(srt_path, layout, measure)
+        emitted = {line: measure.bounds[line] for _start, _end, text in rows for line in text.splitlines()}
+        os.makedirs(OUT_DIR, exist_ok=True)
+        name = fit_name(os.path.splitext(os.path.basename(video))[0])
+        target = unique_path(os.path.join(OUT_DIR, name + "_" + platform + "_9x16.mp4"))
+        on_status(msg("Burning the subtitles into the video (re-encode, takes time)"))
+        vertical_output.write_captions(os.path.join(work, "captions.ass"), rows, style, color, layout)
+        command = [ffmpeg, "-y", "-i", os.path.abspath(video),
+                   "-map", "0:V:0", "-map", "0:a:0?",
+                   "-vf", vertical_output.FRAME_FILTER + ",ass=captions.ass",
+                   "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
+                   "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                   "-ac", "2", "-ar", "48000", "-map_metadata", "-1",
+                   "-movflags", "+faststart", target]
+        try:
+            run_cmd(command, job, cwd=work)
+        except Exception:
+            _remove_quietly(target)
+            raise
+    return target, rows, emitted
 
 
 THEMES = {
@@ -5324,7 +5365,12 @@ def friendly_engine_error(engine, error):
     if "cancel" in text.lower():
         return t("Cancelled.")
     low = text.lower()
-    if "api key" in low and ("missing" in low or "rejected" in low):
+    # مفتاح ناقص ومفتاح مرفوض حاجتين مختلفتين: الأولى المستخدم يحطّه، والتانية
+    # الخدمة رفضته. الرسالة الغلط بتخلّي المستخدم يدوّر على مفتاح جديد وهو لسه
+    # ما حطش واحد أصلاً.
+    if "api key" in low and "missing" in low:
+        return t("That engine needs an API key and none is saved. Add it in Settings; nothing was sent anywhere.")
+    if "api key" in low and "rejected" in low:
         return t("The translation service rejected the API key")
     if "quota" in low:
         return t("The translation service quota is finished")
@@ -5985,7 +6031,7 @@ class PackagesPanel:
         row.pack(fill="x", pady=(8, 0))
         self.buttons = []
         for text, command in ((t("Reload list"), self.reload),
-                              (t("Check for updates"), self.check_updates),
+                              (t("Check for package updates"), self.check_updates),
                               (t("Update selected"), self.update_selected),
                               (t("Update all"), self.update_all)):
             button = ttk.Button(row, text=text, command=command)
@@ -6107,7 +6153,7 @@ class PackagesPanel:
 
         def tick():
             # عدّاد بسيط في سطر الحالة، عشان يبان إن الشغل شغال مش واقف
-            text = msg("Searching for updates (needs internet)... %d s", int(time.time() - started))
+            text = msg("Searching for package updates (needs internet)... %d s", int(time.time() - started))
             ui_call(self.frame, lambda: self.say(text, "#251f21"))
 
         def work():
@@ -6118,9 +6164,9 @@ class PackagesPanel:
             log("Update check finished in %.1f s: %d package(s) have a newer version"
                 % (time.time() - started, len(result)))
             self.finish(msg("%d packages can be updated.", len(result)) if result
-                        else msg("Everything is up to date."), "#73a89a")
+                        else msg("All packages are up to date."), "#73a89a")
         self.log("Looking for package updates")
-        self.start(msg("Searching for updates (needs internet)..."), work, done)
+        self.start(msg("Searching for package updates (needs internet)..."), work, done)
 
     def selected_names(self):
         picked = []
@@ -6171,7 +6217,7 @@ class PackagesPanel:
         known = [(name, kind) for item, (name, kind) in self.names.items()
                  if name.lower() in self.latest]
         if not known:
-            self.say(msg("Press Check for updates first."), "#b4791a")
+            self.say(msg("Press Check for package updates first."), "#b4791a")
             return
         names, blocked = self.split_bundled(known)
         # "حدّث الكل" بيسيب الحزم الأساسية (ممكن ترقيتها تكسر البرنامج). المستخدم يحدّثها بنفسه لو عايز.
