@@ -15,7 +15,7 @@
 import itertools
 import json
 import os
-import select
+import queue
 import socket
 import subprocess
 import sys
@@ -289,6 +289,7 @@ class Handover(unittest.TestCase):
                                       stdout=subprocess.PIPE, text=True)
         self.assertEqual(self.child.stdout.readline().strip(), "CLAIM True",
                          "the helper could not take the session")
+        self._start_reader()
         return self.child
 
     def _live_port(self, timeout=3.0):
@@ -302,9 +303,37 @@ class Handover(unittest.TestCase):
                 self.fail("the holder answers on none of the lock ports")
             time.sleep(0.05)
 
+    def _start_reader(self):
+        """يقرا سطور المساعد على خيط ويحطها في طابور.
+
+        select() على pipe مش مدعوم على ويندوز (WinError 10038: مش socket)،
+        فالاختبار اللي بيخصّ ويندوز كان بيفشل على ويندوز نفسه. القاعدة زي ما هي:
+        سطر، أو "" لو مفيش حاجة وصلت في الوقت.
+        """
+        self._lines = queue.Queue()
+        stream = self.child.stdout
+
+        def pump():
+            try:
+                for line in stream:
+                    self._lines.put(line.rstrip("\r\n"))
+            except Exception:
+                pass
+            finally:
+                self._lines.put(None)
+
+        self._reader = threading.Thread(target=pump, daemon=True)
+        self._reader.start()
+
     def _next_line(self, timeout=5.0):
-        ready, _, _ = select.select([self.child.stdout], [], [], timeout)
-        return self.child.stdout.readline().strip() if ready else ""
+        lines = getattr(self, "_lines", None)
+        if lines is None:
+            self.fail("no reader was started: call _holder() first")
+        try:
+            line = lines.get(timeout=timeout)
+        except queue.Empty:
+            return ""
+        return "" if line is None else line.strip()
 
     def test_a_running_copy_takes_the_files_whole(self):
         self._holder()
