@@ -140,6 +140,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._refresh_icons()
         self.retranslate()
         self._standing_down = False
+        # ملفات جاية من قايمة كليك يمين في المستكشف: المحرك بيسيبها في طابور،
+        # والنافذة بتسحبه هنا على خيط الواجهة (خيط البورت ما ينفعش يلمس Qt)
+        self.open_timer = QtCore.QTimer(self)
+        self.open_timer.setInterval(300)
+        self.open_timer.timeout.connect(self._take_open_paths)
+        self.open_timer.start()
         # نبض الجلسة: بنسأل المحرك كل ٥ ثواني لو نسخة تانية خدت الجلسة
         self.session_timer = QtCore.QTimer(self)
         self.session_timer.setInterval(5000)
@@ -218,6 +224,40 @@ class MainWindow(QtWidgets.QMainWindow):
             self._drop_frame.setGeometry(self.rect())
             self._drop_frame.raise_()
         self._drop_frame.setVisible(on)
+
+    # ---------- ملفات من كليك يمين في المستكشف ----------
+    def _take_open_paths(self):
+        take = getattr(self.engine, "take_open_paths", None)
+        if not callable(take):
+            return
+        try:
+            paths = take()
+        except Exception:
+            self.engine.log_exception("take_open_paths failed")
+            return
+        if paths:
+            self.open_paths(paths)
+
+    def open_paths(self, paths):
+        """ملف من قايمة كليك يمين: النافذة بتظهر، والملف بياخد مساره ويبدأ.
+
+        الفيديو والصوت بيروحوا للتفريغ ويبدأ على طول، لأن ده كل الغرض من اللفة دي.
+        الترجمة والنص والمستند بيروحوا لمكانهم في route_paths. النوع اللي التطبيق
+        ما بيعرفهوش بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش في نافذة لسه ظاهرة.
+        """
+        self._restore_window()
+        self.show_page(self.transcribe)
+        groups = routing.split(paths, self.engine.INPUT_EXTS)
+        usable = any(groups.get(kind) for kind in
+                     (routing.MEDIA, routing.SUBTITLE, routing.TEXT, routing.PAIRS,
+                      routing.DOCUMENT))
+        added = self.transcribe.add_paths(paths)
+        if added and not self.transcribe.is_busy() and not self.transcribe.locked:
+            self.transcribe.start()
+        elif not usable:
+            name = os.path.basename(str(paths[0])) if paths else ""
+            QtWidgets.QMessageBox.information(self, "SubFlow",
+                                              tr("route_unknown") % name)
 
     def route_paths(self, paths):
         """كل ملف مش فيديو اتسحب على صفحة التفريغ: نوعه، ومكانه، ورد للمستخدم.

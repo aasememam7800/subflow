@@ -14,6 +14,9 @@ REM The Start Menu folder is ours, so it goes. A folder called SubFlow on the
 REM Desktop may be the user's own, so only our shortcut is deleted there.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[Environment]::GetFolderPath('Programs'); if($s){ $sub=Join-Path $s 'SubFlow'; if(Test-Path $sub){ Remove-Item $sub -Recurse -Force -ErrorAction SilentlyContinue; Write-Host ('Removed start-menu folder: ' + $sub) } }"
 
+REM قايمة كليك يمين بتاعتنا، فبتمشي مع البرنامج: خيار ميت على كل ملف أسوأ من مفيش خيار
+reg delete "HKCU\Software\Classes\*\shell\SubFlow" /f >nul 2>nul
+
 if not exist "%DEST%" (
     echo The program folder was not found. Nothing to remove.
     pause
@@ -44,7 +47,7 @@ REM Files are deleted one by one like the installer does it, never the whole
 REM folder in one blow: settings.json, the models and the logs may matter to the user.
 set "DELFAIL=0"
 if exist "%DEST%\subflow_qt" rmdir /s /q "%DEST%\subflow_qt"
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat setup.bat app.ico SubFlow.vbs SubFlow4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt setup-log.txt startup-error.txt Uninstall.exe) do (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat setup.bat app.ico SubFlow.vbs SubFlow4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt setup-log.txt startup-error.txt Uninstall.exe) do (
     if exist "%DEST%\%%F" (
         del /q "%DEST%\%%F" >nul 2>nul
         if exist "%DEST%\%%F" (
