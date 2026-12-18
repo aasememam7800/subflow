@@ -14,6 +14,15 @@ on:
       - 'tools/preview_e2e.py'
       - '.github/workflows/preview-pane.yml'
 
+# One run per pull request: a new head cancels the run for the head it replaced.
+# Nothing else is cancelled - a push to main, a merge-queue entry or another
+# pull request falls through to a group keyed on the ref, and cancel-in-progress
+# is off for every event except pull_request. Without this we pay for runs whose
+# head no longer exists.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   preview:
     runs-on: windows-latest
