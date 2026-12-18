@@ -264,7 +264,7 @@
   "plain": 4
  },
  "tests/test_run_tests_guards.py": {
-  "methods": 4,
+  "methods": 9,
   "plain": 0
  },
  "tests/test_script_aware_length.py": {

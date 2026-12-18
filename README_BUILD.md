@@ -21,7 +21,18 @@
 - تشغيل من الكود: `python subflow_qt_main.py` (محتاج `pip install -r requirements.txt`).
 - exe تجريبي: `build_qt_exe.bat` (بعد ما تشغّل `build_exe.bat` مرة). الناتج `dist\SubFlow4\SubFlow4.exe`.
 - **ما اتجرّبتش على ويندوز.** النسخة المستقرة لسه Tk (`SubFlow.exe`). التفاصيل في `DECISIONS.md`.
-- اختبارات الواجهة بتشتغل من غير شاشة: `python -m unittest discover -s tests`.
+
+## تشغيل الاختبارات محليًا (Linux / Bash)
+استخدم Python 3.11 زي Windows CI، وشغّل نفس مشغّل الاختبارات عشان يشغّل كمان الاختبارات المكتوبة كدوال عادية. من جذر المشروع، بعد تثبيت `uv`:
+
+```bash
+uv python install 3.11
+uv venv --python 3.11 .venv
+uv pip install --python .venv/bin/python -r requirements-qt.txt -r requirements-build.txt
+QT_QPA_PLATFORM=offscreen .venv/bin/python tools/run_tests.py
+```
+
+لاختبار ملفات محددة، زوّد مساراتها في آخر الأمر. التشغيل ده محلي ومش بديل لاختبار Windows أو نسخة FFmpeg المحددة في CI.
 
 ### Folder watch (Qt)
 
