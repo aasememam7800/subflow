@@ -284,11 +284,21 @@ class TheGateWithNoDiff(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, os.path.join(ROOT, "tools", "capability_parity.py"),
              "--repo", ROOT, "--main-ref", "HEAD", "--target-ref", "HEAD",
-             "--mapping", broken],
+             "--mapping", broken, "--json"],
             capture_output=True, text=True, cwd=ROOT)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("engine:a_row_with_no_decision", result.stdout)
-        self.assertIn("NOTHING WAS COMPARED", result.stdout)
+        # The machine-readable report, not the printed one. The first version of
+        # this test asserted on stdout and went red on Windows with an empty
+        # stdout, which says the process died rather than what it decided. The
+        # JSON either parses or it does not, and the message carries stderr.
+        self.assertTrue(result.stdout.strip(),
+                        "the gate printed nothing: %r" % (result.stderr,))
+        report = json.loads(result.stdout)
+        self.assertEqual(report["outcome"], "losses",
+                         "identical inputs swallowed the broken row: %r" % (report,))
+        self.assertFalse(report["ok"])
+        self.assertIn("engine:a_row_with_no_decision",
+                      " ".join(report["mapping"]["problems"]))
+        self.assertEqual(result.returncode, 1, result.stderr)
 
 
 class TheGateOnAChangedSurface(unittest.TestCase):
