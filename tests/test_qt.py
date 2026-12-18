@@ -719,12 +719,196 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(ws.lines.preview.status.text(), tr("cue_preview_idle"))
         self.assertEqual(ws.lines.preview.summary.text(), tr("cue_preview_idle"))
 
+<<<<<<< HEAD
         window.set_language("ar")
         self.app.processEvents()
         self.assertGreaterEqual(len(self._arabic_labels(window)), len(before),
                                 "switching back to Arabic lost labels")
         self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
         self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
+=======
+    def test_a_fade_runs_and_then_leaves_nothing_behind(self):
+        from subflow_qt import motion
+        old = os.environ.get("SUBFLOW_REDUCED_MOTION")
+        os.environ["SUBFLOW_REDUCED_MOTION"] = "0"
+        motion.forget()
+        try:
+            window, _ = self.make()
+            label = window.transcribe.status
+            animation = motion.fade_in(label)
+            self.assertIsNotNone(animation)
+            self.assertEqual(animation.duration(), motion.BASE)
+            self.assertIsNotNone(label.graphicsEffect())
+            # بنستنى الحركة تخلص، مش بنستنى الساعة: الودجت على مشغّل بطيء
+            # بتاخد وقت أطول، والاختبار اللي بيقيس الوقت بيفشل عشوائيًا.
+            self.assertTrue(wait_until(self.app, lambda: label.graphicsEffect() is None, 8),
+                            "the fade finished but left its opacity effect on the widget")
+        finally:
+            if old is None:
+                os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
+            else:
+                os.environ["SUBFLOW_REDUCED_MOTION"] = old
+            motion.forget()
+
+    def test_progress_moves_instead_of_jumping(self):
+        from subflow_qt import motion
+        old = os.environ.get("SUBFLOW_REDUCED_MOTION")
+        os.environ["SUBFLOW_REDUCED_MOTION"] = "0"
+        motion.forget()
+        try:
+            window, _ = self.make()
+            page = window.transcribe
+            page._on_progress(60, "", "", False)
+            self.assertLess(page.bar.value(), 60)
+            self.assertTrue(wait_until(self.app, lambda: page.bar.value() == 60, 8),
+                            "the progress bar never reached 60 after its animation")
+        finally:
+            if old is None:
+                os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
+            else:
+                os.environ["SUBFLOW_REDUCED_MOTION"] = old
+            motion.forget()
+
+    def test_the_status_colour_follows_the_outcome(self):
+        window, engine = self.make()
+        page = window.transcribe
+        folder, (a, b) = self.files("a.mp4", "b.mp4")
+        page.add_paths([a, b])
+        self.assertEqual(page.status.property("tone"), "ok")
+        page._on_file_failed(a, "the audio stream is missing")
+        self.assertEqual(page.status.property("tone"), "warn")
+        self.assertIn("a.mp4", page.status.text())
+
+    def test_the_status_line_names_the_first_failure_and_its_reason(self):
+        # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق
+        window, _ = self.make()
+        page = window.transcribe
+        folder, (a, b) = self.files("a.mp4", "b.mp4")
+        page.add_paths([a, b])
+        page._on_file_failed(a, "ffmpeg said the audio stream is missing")
+        page._set_state(b, "done")
+        page._on_all_done(False, 1, 1)
+        status = page.status.text()
+        self.assertIn("a.mp4", status)
+        self.assertIn("ffmpeg said the audio stream is missing", status)
+        # ومش مكرر في كارت النتيجة: الكارت بيعرض كل ملف بسطر، والملخص أعداد
+        body = page.result_text.text()
+        self.assertEqual(body.count("a.mp4"), 1)
+        self.assertEqual(body.count("ffmpeg said the audio stream is missing"), 1)
+
+    def test_a_disabled_start_button_says_why(self):
+        window, _ = self.make()
+        page = window.transcribe
+        self.assertFalse(page.start_btn.isEnabled())
+        self.assertTrue(page.start_btn.toolTip().strip())
+        folder, (movie,) = self.files("movie.mp4")
+        page.add_paths([movie])
+        self.assertTrue(page.start_btn.isEnabled())
+        self.assertEqual(page.start_btn.toolTip(), "")
+
+    def test_every_button_style_answers_a_press(self):
+        css = self.theme.stylesheet(False, 100)
+        for name in ("Primary", "Ghost", "Danger", "Nav"):
+            self.assertIn("QPushButton#%s:pressed" % name, css)
+
+    def test_a_dropped_docx_goes_to_translate_in_text_mode(self):
+        import zipfile
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "report.docx")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("word/document.xml",
+                             '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                             'wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>نص</w:t>'
+                             '</w:r></w:p></w:body></w:document>')
+        window.transcribe.add_paths([path])
+        self.assertIs(window.stack.currentWidget(), window.translate)
+        self.assertTrue(window.translate.text_mode())
+        self.assertTrue(window.translate.document_mode())
+
+    def test_an_encrypted_document_says_password_not_unsupported(self):
+        # «محمي بكلمة سر» و«صيغة مش مدعومة» مشكلة مختلفة وحل مختلف
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "locked.docx")
+        with open(path, "wb") as handle:
+            handle.write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 32)
+        window.transcribe.add_paths([path])
+        message = window.transcribe.status.text()
+        self.assertIn("كلمة سر", message)
+        self.assertNotIn("مش مدعوم", message)
+
+    def test_an_old_doc_says_which_format_and_what_to_do(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "old.doc")
+        open(path, "wb").write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        window.transcribe.add_paths([path])
+        message = window.transcribe.status.text()
+        self.assertIn(".docx", message)
+
+    def test_a_dropped_file_is_classified_by_what_it_is(self):
+        from subflow_qt import routing
+        folder = tempfile.mkdtemp()
+        made = {}
+        for name, body in (("movie.mp4", "x"), ("subs.srt", "1\n00:00:00,000 --> 00:00:01,000\nhi\n"),
+                           ("styled.ass", "[Script Info]\n"), ("glossary.txt", "name\tالاسم\nterm\tالمصطلح\n"),
+                           ("transcript.txt", "just some words with no timings at all\n"),
+                           ("sheet.docx", "x")):
+            path = os.path.join(folder, name)
+            open(path, "w", encoding="utf-8").write(body)
+            made[name] = path
+        exts = (".mp4", ".mp3", ".wav")
+        self.assertEqual(routing.classify(made["movie.mp4"], exts), routing.MEDIA)
+        self.assertEqual(routing.classify(made["subs.srt"], exts), routing.SUBTITLE)
+        self.assertEqual(routing.classify(made["styled.ass"], exts), routing.SUBTITLE)
+        self.assertEqual(routing.classify(made["glossary.txt"], exts), routing.PAIRS)
+        self.assertEqual(routing.classify(made["transcript.txt"], exts), routing.TEXT)
+        # المستندات بقت مدعومة: docx بيتبعت لوضع النص، والنوع المجهول لسه مجهول
+        self.assertEqual(routing.classify(made["sheet.docx"], exts), routing.DOCUMENT)
+        unknown = os.path.join(folder, "thing.xyz")
+        open(unknown, "w").write("x")
+        self.assertEqual(routing.classify(unknown, exts), routing.UNKNOWN)
+        # نص عادي فيه فاصل في سطر واحد بس مش قاموس
+        mixed = os.path.join(folder, "mixed.txt")
+        open(mixed, "w", encoding="utf-8").write("name\tالاسم\nand then a normal sentence\n")
+        self.assertEqual(routing.classify(mixed, exts), routing.TEXT)
+
+    def test_a_dropped_subtitle_opens_in_the_editor(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        srt = os.path.join(folder, "subs.srt")
+        open(srt, "w", encoding="utf-8").write(
+            "1\n00:00:00,000 --> 00:00:01,000\nhello\n\n2\n00:00:02,000 --> 00:00:03,000\nworld\n")
+        window.transcribe.add_paths([srt])
+        self.assertIs(window.stack.currentWidget(), window.editor)
+        self.assertEqual(len(window.editor.rows), 2)
+        # ومش اتضاف للقائمة كأنه فيديو
+        self.assertEqual(window.transcribe.queue, [])
+
+    def test_a_dropped_text_file_says_it_has_no_timings(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        txt = os.path.join(folder, "transcript.txt")
+        open(txt, "w", encoding="utf-8").write("words without any timing information\n")
+        window.transcribe.add_paths([txt])
+        # النص مالوش توقيتات، فمكانه صفحة الترجمة في وضع النص
+        self.assertIs(window.stack.currentWidget(), window.translate)
+        self.assertEqual(window.translate.picker.path(), txt)
+        self.assertTrue(window.translate.text_mode())
+        self.assertIn("توقيتات", window.translate.text_note.text())
+        self.assertEqual(window.transcribe.queue, [])
+
+    def test_a_dropped_glossary_goes_to_settings_ready_to_import(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        txt = os.path.join(folder, "glossary.txt")
+        open(txt, "w", encoding="utf-8").write("name\tالاسم\nterm\tالمصطلح\n")
+        window.transcribe.add_paths([txt])
+        self.assertIs(window.stack.currentWidget(), window.prefs)
+        self.assertEqual(window.prefs._pending_glossary, txt)
+        self.assertIn("glossary.txt", window.prefs.glossary_hint.text())
+>>>>>>> c7c21d976b6967ac04ebef1a4f5f598095ab48b6
 
     # ---------- الطابور ----------
     def test_add_paths_filters_dedupes_and_expands_folders(self):
