@@ -13,6 +13,8 @@
 """
 import os
 
+from subtitles import SUBTITLE_FORMATS as SUBTITLE_EXTS
+
 MEDIA = "media"
 SUBTITLE = "subtitle"
 DOCUMENT = "document"
@@ -21,7 +23,6 @@ PAIRS = "pairs"
 TEXT = "text"
 UNKNOWN = "unknown"
 
-SUBTITLE_EXTS = (".srt", ".ass")
 TEXT_EXTS = (".txt",)
 # الملف الأكبر من كده مش قاموس بيدوي: بنقرا أول جزء بس ونحكم عليه
 PAIRS_SAMPLE_BYTES = 512 * 1024
