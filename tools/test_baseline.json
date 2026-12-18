@@ -104,7 +104,7 @@
   "plain": 0
  },
  "tests/test_install.py": {
-  "methods": 8,
+  "methods": 10,
   "plain": 0
  },
  "tests/test_job_queue.py": {
