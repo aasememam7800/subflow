@@ -364,6 +364,9 @@ class QueueRow(QtWidgets.QFrame):
         self.stage_line_holder.hide()
         if widget is not None:
             widget.setParent(None)
+        # الكارت بيرجع لطوله في نفس اللحظة: من غير الحساب ده الارتفاع القديم
+        # بيفضل (٢٢ بكسل زيادة) لحد أول تحديث حالة بعده.
+        self._apply_height()
         return widget
 
     def refresh_stages(self, entry):
