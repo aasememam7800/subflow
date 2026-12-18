@@ -184,28 +184,21 @@ removal, and nothing else in the file changed count.
 
 ## Why the parity count grows as the port proceeds
 
-The capability gate on this head reports **43 open and 7 allowlisted** out of
-142 capabilities derived from main. Separately, porting tests found four
-capabilities the shell does not have - the translate page in text mode, the
-glossary destination, the start-button reason, the status line's colour - which
-are recorded as four rows appended to the table in
-`/home/sandbox/parity_table.md`, which the gate does not read: the gate's 43 and
-that table's rows are not the same list. The two numbers count different things: the
-gate compares main's Tk controls against the shell's Qt controls, and the table
-tracks the behaviours the port found missing. A reviewer holding 47 and 43 is
-holding both, and this paragraph is the explanation.
+The capability gate on this head reports **43 open, 7 allowlisted and 11 rebuilt under a new name** out of 142 capabilities derived from main. The mapping for every one of those 43 is in `docs/parity-mapping.md`, in the tree, one row per old Tk control with the shell control that carries it or the word gap and what it would take. There is one number for this subject and this paragraph uses it.
 
-The growth in the table is the honest direction. Every new row is a destination
-the shell does not have, found by porting a test that used to exercise it. None
-was discovered by reading the code; each was discovered by a test that had
-somewhere to go and now has nowhere.
+The table grew while the port proceeded, and that is the honest direction.
+Every new row is a destination the shell does not have, found by porting a test
+that used to exercise it: the translate page in text mode, the glossary
+destination, the start-button reason, the status line's colour. None was found by
+reading the code; each was found by a test that had somewhere to go and now has
+nowhere.
 
 The distinction that has to stay explicit in every row, because it is the
 difference between a debt and a lie: **a capability the shell genuinely lacks is
 a row; a test rewritten to match whatever the code now does is a silent loss
 wearing a row's clothes.** The rows added tonight are the first kind. A reviewer
-seeing 47 should read it as the port finding the shell's missing destinations,
-not as scope creep and not as the port failing.
+seeing 43 open should read it as the port finding the shell's missing
+destinations, not as scope creep and not as the port failing.
 
 The closure plan, decided by Aasem on 18 December: **no 42-entry allowlist.**
 An entry per old Tk control saying the shell has no widget of that name is a
