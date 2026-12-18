@@ -156,6 +156,12 @@ def build(path, exe_name, product_name, description="", root=None, ref=None, tag
 
 READBACK_STEP = "Read the version back out of the built exe"
 STAMP_FIELDS = ("FileVersion", "ProductVersion", "FileVersionRaw")
+# What "acts on the exit code" looks like in a PowerShell step: either the step
+# ends on the verifier's code, or it branches on it and exits. Reading
+# $LASTEXITCODE and doing nothing with it is the shape this refuses, because a
+# step that only prints it satisfies every other requirement here.
+PROPAGATES = re.compile(r"exit\s+\$LASTEXITCODE"
+                        r"|if\s*\(\s*\$LASTEXITCODE[^)]*\)\s*\{(?:[^}]|\n)*?exit\s+1")
 
 
 def version_numbers(text):
@@ -204,33 +210,38 @@ def stamp_mismatch(expected, file_version, product_version, raw_file_version):
     return None
 
 
+VERIFY_OPTIONS = ("--file-version", "--product-version", "--raw-file-version")
+
+
 def main(argv=None):
     """--verify-stamp: compare what a built exe reports against APP_VERSION.
 
     The workflow extracts the three fields with PowerShell and hands them here,
     so the comparison is one tested function rather than a second rule written
-    in a YAML step. The expected version is never passed in: it is read from
-    APP_VERSION, so a workflow cannot be pointed at a different expectation.
+    in a YAML step.
+
+    There is deliberately no way to pass the expected version: the verifier's
+    job is to compare the exe against the constant in this tree, and a check
+    that can be told a different constant is not a check on what was built.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] != ["--verify-stamp"]:
         print("usage: version_stamp.py --verify-stamp --file-version X "
               "--product-version X --raw-file-version X")
         return 2
-    options = {"--file-version": "", "--product-version": "", "--raw-file-version": "",
-               "--expected": ""}
+    options = dict.fromkeys(VERIFY_OPTIONS, "")
     rest = args[1:]
     while rest:
         key = rest.pop(0)
         if key not in options:
-            print("unknown option: %s" % key)
+            print("unknown option: %s (the expected version is APP_VERSION in "
+                  "video_clean.py and cannot be passed in)" % key)
             return 2
         if not rest:
             print("%s needs a value" % key)
             return 2
         options[key] = rest.pop(0)
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    expected = options["--expected"] or app_version(root)
+    expected = app_version(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     problem = stamp_mismatch(expected, options["--file-version"],
                              options["--product-version"], options["--raw-file-version"])
     if problem:
@@ -264,6 +275,11 @@ def readback_problems(workflow):
     Writing the resource and Windows being able to read it out of the shipped
     file are two different claims. Only a step that opens the built exe can
     check the second one, so this refuses a workflow that stops at the first.
+
+    What this cannot do: run the step. It reads the YAML, so it proves the step
+    names the verifier, hands it all three fields and contains an exit that
+    propagates the verifier's code. It cannot prove that branch is reachable,
+    which is why the step is kept to five lines a person can read.
     """
     block = step_block(workflow, READBACK_STEP)
     if not block:
@@ -277,8 +293,9 @@ def readback_problems(workflow):
     if "--verify-stamp" not in block:
         problems.append("the read-back step does not run version_stamp.py --verify-stamp, "
                         "so the fields are printed and never compared")
-    if "exit 1" not in block and "LASTEXITCODE" not in block:
-        problems.append("the read-back step cannot fail the build")
+    elif not PROPAGATES.search(block):
+        problems.append("the read-back step does not act on the verifier's exit code, "
+                        "so a wrong version would pass the build")
     return problems
 
 
