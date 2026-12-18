@@ -29,15 +29,10 @@ DEFAULT_RATIO = (0.3, 3.2)
 # حدود عرض عربية (تحذير فقط). عدد الحروف والسطور بييجي من CaptionLayout،
 # نفس المصدر اللي التنسيق والفحص بيقراوا منه، فمفيش رقم تاني ليهم هنا.
 #
-# سرعة القراءة **مختلفة عن بوابة التسليم**: 20.0 هنا (دليل نيتفليكس للكبار)
-# مقابل delivery_qa.DEFAULT_PROFILE["cps_max"] = 18.0 (subtitles.CaptionLayout
-# للعربي). الرقمين مقصودين في مكانهم حاليًا، والاختيار بينهم قرار منتج مش
-# قرار كود، فالاتنين مسجلين زي ما هما لحد ما يتقرر: 18 أقسى من 20، فسطر
-# بيعدي التحذير ده ممكن يترفض في فحص التسليم.
+# سرعة القراءة بقت نفس رقم بوابة التسليم (20.0 للعربي، قرار Aasem في
+# 2026-12-18)، فالتحذير مش ممكن يبقى فوق البوابة أو تحتها: رقم واحد للاتنين.
 _ARABIC_DISPLAY = subtitles.layout_for("arabic")
-DISPLAY = {"ar": {"max_chars": _ARABIC_DISPLAY.max_chars,
-                  "max_lines": _ARABIC_DISPLAY.max_lines,
-                  "cps": 20.0}}
+DISPLAY = {"ar": _ARABIC_DISPLAY.limits()}
 
 _ARABIC_DIGITS = {ord(a): str(i) for i, a in enumerate("٠١٢٣٤٥٦٧٨٩")}
 _ARABIC_DIGITS.update({ord(a): str(i) for i, a in enumerate("۰۱۲۳۴۵۶۷۸۹")})

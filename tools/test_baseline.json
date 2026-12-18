@@ -157,7 +157,7 @@
  },
  "tests/test_preset_delivery_gate.py": {
   "methods": 0,
-  "plain": 7
+  "plain": 8
  },
  "tests/test_project_controller.py": {
   "methods": 0,

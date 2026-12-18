@@ -180,10 +180,9 @@ def test_every_consumer_reports_the_layout_number():
     assert delivery_qa.DEFAULT_PROFILE["lines_max"] == arabic.max_lines
     assert delivery_qa.DEFAULT_PROFILE["cpl_max"] == arabic.max_chars
     assert delivery_qa.DEFAULT_PROFILE["cps_max"] == arabic.cps
-    # عدد الحروف والسطور في تحذير العرض بييجي من نفس المكان كمان. سرعة
-    # القراءة هناك رقم مفتوح (20.0 مقابل 18.0) ومسجّل في التقرير، مش بيتحسم هنا.
-    assert translation_qa.DISPLAY["ar"]["max_chars"] == arabic.max_chars
-    assert translation_qa.DISPLAY["ar"]["max_lines"] == arabic.max_lines
+    # تحذير العرض كمان بياخد التلاتة من نفس المكان، فمفيش رقم بيقف فوق
+    # البوابة أو تحتها.
+    assert translation_qa.DISPLAY["ar"] == arabic.limits()
 
 
 def test_line_count_boundary_is_the_layout_boundary():
@@ -229,3 +228,28 @@ def test_cps_boundary_is_the_layout_boundary():
         assert (at_limit["status"], at_limit["limit"]) == (delivery_qa.PASS, layout.cps), family
         assert (over["status"], over["limit"], over["cues"]) == \
                (delivery_qa.FAIL, layout.cps, [1]), family
+
+
+def test_arabic_cps_is_twenty_and_latin_is_unchanged():
+    """الحد العربي 20.0 (قرار 2026-12-18): عند الحد يعدّي، وبعده بواحد يفشل.
+
+    قبل القرار كان 18.0، وكان سطر 20 حرف/ثانية بيترفض هنا. الرقم اللاتيني
+    ما اتغيّرش (20.0)، والتحذير في translation_qa بقى نفس رقم البوابة بدل ما
+    يبقى رقمين لنفس الحاجة.
+    """
+    arabic = subtitles.layout_for("arabic")
+    latin = subtitles.layout_for("latin")
+    assert arabic.cps == 20.0, arabic.cps
+    assert latin.cps == 20.0, latin.cps
+    assert translation_qa.DISPLAY["ar"]["cps"] == arabic.cps
+    settings = delivery_qa.from_layout(delivery_qa.profile_for(), arabic)
+    at_limit = delivery_qa.check_speed(_rows(1, "a" * 20), settings)
+    over = delivery_qa.check_speed(_rows(1, "a" * 21), settings)
+    assert (at_limit["status"], at_limit["value"], at_limit["limit"]) == \
+           (delivery_qa.PASS, 20.0, arabic.cps)
+    assert (over["status"], over["cues"], over["limit"]) == \
+           (delivery_qa.FAIL, [1], arabic.cps)
+    # الرقم اللي في التقرير هو اللي الفحص قاس بيه، للعربي وللاتيني.
+    for layout in (arabic, latin):
+        report_profile = delivery_qa.from_layout(delivery_qa.profile_for(), layout)
+        assert report_profile["cps_max"] == layout.cps

@@ -98,7 +98,7 @@ class CaptionLayout:
 # التلاتة اللي كل حاجة بتقرا منها: عدد السطور، عرض السطر، وسرعة القراءة.
 # مفيش رقم منهم مكتوب في أي ملف تاني — الباقي بياخده من الكائن ده.
 _FAMILY_LAYOUTS = {
-    "arabic": CaptionLayout(max_chars=42, max_lines=2, cps=18.0),
+    "arabic": CaptionLayout(max_chars=42, max_lines=2, cps=20.0),
     "latin": CaptionLayout(max_chars=42, max_lines=2, cps=20.0),
     "japanese": CaptionLayout(max_chars=20, max_lines=2, cps=9.0),
     "korean": CaptionLayout(max_chars=18, max_lines=2, cps=12.0),
