@@ -452,6 +452,57 @@ def analyse_class(info, node, consts, factories, widget_classes):
         for item in node.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 _scan(item.body, dict(scope), {}, info, factories, widget_classes, local_kinds)
+    _row_list_controls(node, info, factories, widget_classes)
+
+
+def _row_list_controls(node, info, factories, widget_classes):
+    """صندوق بيمشي جواه صفوف متكررة قايمة، مش حاوية.
+
+    الطابور في الشاشة الواحدة QScrollArea جواه QVBoxLayout بيضيف صف لكل ملف
+    في حلقة، مش QListWidget. البوّابة كانت بتشوف النوع ده «حاوية» فالقايمة
+    تبان ضايعة وهي موجودة. القاعدة هنا ضيّقة عن قصد: لازم الحاوية تكون
+    QScrollArea، ولازم يكون في نفس الصنف حلقة بتضيف عنصر واجهة على layout،
+    وساعتها بس بنرقّي الحاوية لقايمة.
+    """
+    scrolls = set()
+    repeated = False
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Assign) and len(sub.targets) == 1 \
+                and isinstance(sub.targets[0], ast.Attribute) \
+                and isinstance(sub.targets[0].value, ast.Name) \
+                and sub.targets[0].value.id == "self" \
+                and isinstance(sub.value, ast.Call) \
+                and isinstance(sub.value.func, ast.Attribute) \
+                and isinstance(sub.value.func.value, ast.Name) \
+                and sub.value.func.value.id in QT_MODULES \
+                and sub.value.func.attr == "QScrollArea":
+            scrolls.add(sub.targets[0].attr)
+    if not scrolls:
+        return
+    for loop in [item for item in ast.walk(node) if isinstance(item, ast.For)]:
+        # الصف بيتعمل في متغير جوه الحلقة وبعدين بيتضاف؛ فالاسم ده صف
+        row_names = set()
+        for sub in ast.walk(loop):
+            if isinstance(sub, ast.Assign) and len(sub.targets) == 1 \
+                    and isinstance(sub.targets[0], ast.Name) \
+                    and widget_kind(sub.value, factories, widget_classes, {}) is not None:
+                row_names.add(sub.targets[0].id)
+        for sub in ast.walk(loop):
+            if not isinstance(sub, ast.Call) or not isinstance(sub.func, ast.Attribute):
+                continue
+            if sub.func.attr not in ("addWidget", "insertWidget") or not sub.args:
+                continue
+            added = sub.args[0]
+            if widget_kind(added, factories, widget_classes, {}) is not None \
+                    or (isinstance(added, ast.Name) and added.id in row_names):
+                repeated = True
+                break
+        if repeated:
+            break
+    if not repeated:
+        return
+    for attr in scrolls:
+        _control(info, attr, "list", set())
 
 
 def _method_shape(info, node):
