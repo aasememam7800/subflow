@@ -536,7 +536,14 @@ def speech_seconds(path, start=0.0, end=None, noise="-30dB", min_silence=0.4, ff
 
 
 def slice_audio(path, start, end, ffmpeg=None):
-    """قص مقطع من الملف لملف مؤقت، عشان نشغّل الموديل على الجزء بس."""
+    """قص مقطع من الملف لملف مؤقت، عشان نشغّل الموديل على الجزء بس.
+
+    بيرجّع (المجلد اللي عمله، الملف جوّاه) - الملكية جزء من النتيجة، مش
+    اتفاق: اللي بياخد النتيجة بيمسح المجلد اللي رجع، مش أبو الملف اللي
+    شافه في المسار. النسخة القديمة كانت بتمسح `os.path.dirname(clip)`،
+    فأي حد بيرجّع مسار تاني (stub في اختبار، أو نداء تاني بكرة) كان بيخلي
+    الدالة تمسح مجلد مش بتاعها.
+    """
     exe = ffmpeg or find_tool("ffmpeg")
     if not exe:
         return None
@@ -554,7 +561,7 @@ def slice_audio(path, start, end, ffmpeg=None):
     if done.returncode != 0 or not os.path.exists(clip):
         shutil.rmtree(folder, ignore_errors=True)
         return None
-    return clip
+    return folder, clip
 
 
 def model_speech_seconds(model, path, start, end, ffmpeg=None):
@@ -566,9 +573,10 @@ def model_speech_seconds(model, path, start, end, ffmpeg=None):
     """
     if model is None or not path:
         return None
-    clip = slice_audio(path, start, end, ffmpeg=ffmpeg)
-    if not clip:
+    made = slice_audio(path, start, end, ffmpeg=ffmpeg)
+    if not made:
         return None
+    folder, clip = made
     try:
         segments, _info = model.transcribe(
             clip, vad_filter=True, without_timestamps=True,
@@ -583,7 +591,9 @@ def model_speech_seconds(model, path, start, end, ffmpeg=None):
     except Exception:
         return None
     finally:
-        shutil.rmtree(os.path.dirname(clip), ignore_errors=True)
+        # المجلد اللي slice_audio رجّعه، مش أبو clip: لو حد رجّع مسار تاني
+        # (اختبار، أو نداء بكرة)، الدالة ما تمسحش مجلد مش بتاعها.
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _gaps(rows, total):
