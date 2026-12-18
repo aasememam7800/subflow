@@ -758,7 +758,13 @@ ENGINE_LABEL = {"auto": "Auto (Hy-MT3, Argos fallback)",
                 "google_cloud": "Google Cloud (API key)"}
 API_KEYS = {}
 # منين المفتاح جه لكل محرك: stored / file / missing / vault_failed
-KEY_STATE = {}
+KEY_STATE = {}          # محرك -> "vault_failed" لما قراءة المفتاح المخزّن تفشل
+
+
+def set_key_state(states):
+    """حالة قراءة المفاتيح المخزّنة: "vault_failed" لكل محرك قبو مخزنه ما اتقراش."""
+    KEY_STATE.clear()
+    KEY_STATE.update(dict(states or {}))
 
 
 def is_online_engine(name):
