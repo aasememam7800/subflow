@@ -251,6 +251,10 @@
   "methods": 4,
   "plain": 0
  },
+ "tests/test_qt_updater.py": {
+  "methods": 8,
+  "plain": 0
+ },
  "tests/test_qt_vertical_output.py": {
   "methods": 4,
   "plain": 0
@@ -281,6 +285,10 @@
  },
  "tests/test_silence.py": {
   "methods": 15,
+  "plain": 0
+ },
+ "tests/test_subflow_update.py": {
+  "methods": 8,
   "plain": 0
  },
  "tests/test_subtitle_encodings.py": {
@@ -325,6 +333,10 @@
  },
  "tests/test_untranslated_cue.py": {
   "methods": 8,
+  "plain": 0
+ },
+ "tests/test_update_check_cadence.py": {
+  "methods": 16,
   "plain": 0
  },
  "tests/test_vertical_output.py": {
