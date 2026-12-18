@@ -400,6 +400,12 @@ class CuePreviewPage(unittest.TestCase):
         page.table.selectRow(row)
         self.app.processEvents()
         if page._current_row() != row:
+            # The table can keep a stale selection when a lot of tests have run
+            # in one process, and _update_preview reads that selection back over
+            # self.current. Clear it first, so the fallback below is what the
+            # page actually sees.
+            page.table.clearSelection()
+            self.app.processEvents()
             page.current = row
             page._update_preview()
             self.app.processEvents()
