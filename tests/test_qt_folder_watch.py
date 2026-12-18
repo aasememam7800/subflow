@@ -169,6 +169,50 @@ class FolderWatchQtTest(unittest.TestCase):
         settings.start()
         self.addCleanup(settings.stop)
 
+    def test_a_scan_returns_the_folder_in_name_order(self):
+        """الـscan بيرجّع الأسماء بترتيب أبجدي، مش بترتيب الدليل.
+
+        الترتيب ده هو اللي طابور المتابعة بيمشي عليه، والمستخدم بيشوفه: أنهي
+        ملف بيتعالج الأول. من غير الترتيب ده كان بييجي من فهرسة الـNTFS،
+        فالاختبار اللي بيقارن الطابور كان بيعتمد على حظّ التشغيل.
+        """
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        # بالعكس: الأبجدي الأخير بيتعمل الأول
+        for name in ("zulu.mp4", "mike.mp4", "Alpha.mp4"):
+            (folder / name).write_bytes(b"v")
+        found = scan_directory(str(folder), (".mp4",), ())
+        self.assertEqual([os.path.basename(path) for path in found],
+                         ["Alpha.mp4", "mike.mp4", "zulu.mp4"])
+
+    def test_the_watch_panel_is_built_after_the_state_its_slots_read(self):
+        """اللوحة بتتبني بعد الحالة اللي الـslot بتقراها.
+
+        scan بينزل بين بناء اللوحة وتهيئة busy بيرمي AttributeError من جوّه
+        الـslot؛ Qt بيطبع التريس ويكمّل، فالـscan بيتشال بصمت - وملف المستخدم
+        اللي المفروض يتلقّط ممكن ما يتلقّطش خالص، بشكل متقطّع ومستحيل يتكرر
+        من تقرير عطل.
+        """
+        import subflow_qt.window as window_module
+        seen = {}
+        original = window_module.WatchPanel
+
+        class Probe(original):
+            def __init__(self, host):
+                seen["busy"] = hasattr(host.window, "busy")
+                seen["thread"] = hasattr(host.window, "thread")
+                super().__init__(host)
+
+        with patch.object(window_module, "WatchPanel", Probe):
+            window = MainWindow(self.engine, self.engine.load_settings())
+            self.addCleanup(window.close)
+        self.assertTrue(seen.get("busy"),
+                        "the watch panel is built before window.busy exists: a "
+                        "scan landing in that window raises AttributeError out of "
+                        "the slot and is dropped")
+        self.assertTrue(seen.get("thread"),
+                        "the watch panel is built before window.thread exists")
+
     def start_watch(self, folder=None):
         self.watch.set_folder(str(folder or self.folder))
         self.watch.timer.setInterval(30)
