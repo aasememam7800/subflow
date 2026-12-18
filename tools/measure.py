@@ -1,31 +1,32 @@
 # -*- coding: utf-8 -*-
-"""قياس دقة التفريغ العربي: نصوص مرجعية مقابل ملفات srt اللي التطبيق طلعها.
+"""Measure set v1: three numbers per run, and the lock that keeps the set still.
 
-النصوص المرجعية والمانيفست مش في الريبو، بيتمسكوا في نسخة خاصة محليًا،
-والأمثلة دي بتستخدم %SUBFLOW_ASR_EVAL% للفولدر الخاص ده.
+One command produces the numbers a change has to report:
 
-    py -3.11 tools\\measure.py --refs "%SUBFLOW_ASR_EVAL%\\refs" --srt "%LOCALAPPDATA%\\SubFlow\\output"
-    py -3.11 tools\\measure.py --refs "%SUBFLOW_ASR_EVAL%\\refs" --srt OUT --manifest "%SUBFLOW_ASR_EVAL%\\manifest.json" --json results.json
-    py -3.11 tools\\measure.py --check --refs "%SUBFLOW_ASR_EVAL%\\refs"
+    py -3.11 tools/measure.py --set "%SUBFLOW_ASR_EVAL%\\set-v1" --srt OUT \\
+        --lock "%SUBFLOW_ASR_EVAL%\\set-v1\\set-v1.lock.json" --json results.json
 
-بيطبع لكل مقطع: WER و CER وعدد الاستبدال/الحذف/الإضافة، وتحيز بداية الكارت
-(متوسط الخطأ بالإشارة: موجب = الكارت متأخر)، ومتوسط الخطأ المطلق لنهاية
-الكارت، وعدد الكروت اللي دمجت أكتر من مقطع، والمقاطع اللي ضاعت.
+The three headline numbers are word error rate, start-timing error and speech
+coverage. Coverage is the one that catches a pipeline quietly dropping audio:
+it is the share of the reference speech, in seconds, that produced at least one
+cue word. A run that loses the second half of a long file still looks fine on
+WER alone if the words it did produce were right; coverage does not.
 
-الطريقة بالكامل في tests/asr-eval/README.md. مكتبات بايثون القياسية بس.
+Everything else the script prints is a breakdown of those three. Nothing here
+changes the app: it only reads the srt files the app wrote.
 """
-
 import argparse
+import hashlib
 import json
 import os
 import re
 import sys
 import unicodedata
 
-# ---------- تطبيع النص العربي ----------
-# نفس قواعد tm.normalize في المستودع، وزيادة عليها: التشكيل والتطويل والأرقام
-# الهندية وعلامات الاتجاه. القاعدة اللي بنقيس بيها لازم تكون واحدة للطرفين،
-# وإلا فروق الكتابة (أ/إ، ى/ي، ة/ه، ٢/2) تتحسب أخطاء تفريغ وهي مش أخطاء.
+# ---------- Arabic text normalisation ----------
+# Same rules as tm.normalize in the repository, plus diacritics, tatweel,
+# Arabic-Indic digits and bidi marks. One rule for both sides, otherwise
+# spelling differences (أ/ا, ى/ي, ة/ه, ٢/2) are counted as hearing errors.
 
 DIACRITICS = re.compile("[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed]")
 BIDI_MARKS = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
@@ -50,12 +51,12 @@ for _index in range(10):
 
 
 def normalize(text):
-    """تطبيع للمقارنة: تشكيل، تطويل، همزات، ترقيم، أرقام هندية، مسافات."""
+    """Normalise for comparison: diacritics, tatweel, hamza, punctuation, digits."""
     value = unicodedata.normalize("NFKC", str(text or ""))
     value = BIDI_MARKS.sub("", value)
     value = value.translate(DIGITS)
     value = DIACRITICS.sub("", value)
-    value = value.replace("\u0640", "")      # ـ التطويل
+    value = value.replace("\u0640", "")
     value = "".join(LETTER_FOLD.get(char, char) for char in value)
     kept = []
     for char in value:
@@ -71,15 +72,10 @@ def tokens(text):
     return normalize(text).split()
 
 
-# ---------- محاذاة ----------
+# ---------- alignment ----------
 
 def align(ref, hyp):
-    """محاذاة ليفنشتاين بين كلمتين. بترجع (ops, mapping).
-
-    ops سطر لكل كلمة في المرجع أو الفرض: ("=", i, j) / ("S", i, j) /
-    ("D", i, None) / ("I", None, j). mapping: فهرس كلمة المرجع -> فهرس كلمة
-    الفرض (أو None لو الكلمة اتحذفت).
-    """
+    """Levenshtein alignment as (operation, reference index, hypothesis index) tuples."""
     rows, cols = len(ref), len(hyp)
     cost = [[0] * (cols + 1) for _ in range(rows + 1)]
     for i in range(1, rows + 1):
@@ -87,19 +83,16 @@ def align(ref, hyp):
     for j in range(1, cols + 1):
         cost[0][j] = j
     for i in range(1, rows + 1):
-        row, prev = cost[i], cost[i - 1]
         for j in range(1, cols + 1):
-            sub = prev[j - 1] + (0 if ref[i - 1] == hyp[j - 1] else 1)
-            row[j] = min(sub, prev[j] + 1, row[j - 1] + 1)
+            same = ref[i - 1] == hyp[j - 1]
+            cost[i][j] = min(cost[i - 1][j] + 1, cost[i][j - 1] + 1,
+                             cost[i - 1][j - 1] + (0 if same else 1))
     ops = []
-    mapping = [None] * rows
     i, j = rows, cols
     while i > 0 or j > 0:
         if i > 0 and j > 0 and cost[i][j] == cost[i - 1][j - 1] + (
                 0 if ref[i - 1] == hyp[j - 1] else 1):
-            same = ref[i - 1] == hyp[j - 1]
-            ops.append(("=" if same else "S", i - 1, j - 1))
-            mapping[i - 1] = j - 1
+            ops.append(("=" if ref[i - 1] == hyp[j - 1] else "S", i - 1, j - 1))
             i, j = i - 1, j - 1
         elif i > 0 and cost[i][j] == cost[i - 1][j] + 1:
             ops.append(("D", i - 1, None))
@@ -108,95 +101,77 @@ def align(ref, hyp):
             ops.append(("I", None, j - 1))
             j -= 1
     ops.reverse()
-    return ops, mapping
+    return ops
 
 
-def char_distance(left, right):
-    """مسافة تعديل على الحروف (لـ CER)."""
-    if left == right:
-        return 0
-    if not left:
-        return len(right)
-    if not right:
-        return len(left)
-    previous = list(range(len(right) + 1))
-    for i, lchar in enumerate(left, 1):
+def char_distance(ref, hyp):
+    """Levenshtein distance over two strings (for CER)."""
+    if not ref:
+        return len(hyp)
+    previous = list(range(len(hyp) + 1))
+    for i, ref_char in enumerate(ref, 1):
         current = [i]
-        for j, rchar in enumerate(right, 1):
+        for j, hyp_char in enumerate(hyp, 1):
             current.append(min(previous[j] + 1, current[j - 1] + 1,
-                               previous[j - 1] + (0 if lchar == rchar else 1)))
+                               previous[j - 1] + (0 if ref_char == hyp_char else 1)))
         previous = current
     return previous[-1]
 
 
-# ---------- قراءة الملفات ----------
+# ---------- reading files ----------
 
 def read_text(path):
-    for encoding in ("utf-8-sig", "utf-16", "cp1256", "latin-1"):
-        try:
-            with open(path, "r", encoding=encoding) as handle:
-                return handle.read()
-        except Exception:
-            continue
-    raise RuntimeError("Could not read: " + str(path))
+    with open(path, "r", encoding="utf-8-sig") as handle:
+        return handle.read()
 
 
-def parse_time(value):
-    text = str(value).strip().replace(".", ",")
-    parts = text.split(":")
-    try:
-        if len(parts) == 3:
-            hours, minutes, rest = parts
-        elif len(parts) == 2:
-            hours, minutes, rest = "0", parts[0], parts[1]
-        else:
-            return None
-        if "," in rest:
-            seconds, millis = rest.split(",")
-        else:
-            seconds, millis = rest, "0"
-        return (int(hours) * 3600 + int(minutes) * 60 + int(seconds)
-                + int((millis + "000")[:3]) / 1000.0)
-    except Exception:
-        return None
+def starts_a_cue_number(lines, index):
+    """A bare integer is a cue number only when a timestamp line follows it."""
+    for line in lines[index + 1:]:
+        if line.strip():
+            return "-->" in line
+    return False
 
 
 def parse_srt(text):
-    """كروت srt: كل سطر فيه --> بيفتح كارت. بيستحمل الملفات اللي من غير سطر فاضي."""
-    rows, start, end, buf = [], None, None, []
-
-    def flush():
-        if start is None or end is None:
-            return
-        body = " ".join(line for line in buf if line.strip()).strip()
-        if body:
-            rows.append((start, end, body))
-
-    for raw in str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        line = raw.strip()
+    """Parse SRT cues, including consecutive cues without blank separators."""
+    rows = []
+    cue = None
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+    for index, line in enumerate(lines):
         if "-->" in line:
-            left, right = line.split("-->", 1)
-            found_start, found_end = parse_time(left), parse_time(right)
-            if found_start is not None and found_end is not None:
-                while buf and buf[-1].strip().isdigit():
-                    buf.pop()
-                flush()
-                start, end, buf = found_start, found_end, []
+            if cue is not None:
+                rows.append((cue[0], cue[1], " ".join(cue[2])))
+            times = line.split("-->")
+            if len(times) != 2:
+                cue = None
                 continue
-        if start is None:
-            continue
-        buf.append(line)
-    while buf and buf[-1].strip().isdigit():
-        buf.pop()
-    flush()
+            cue = [srt_seconds(times[0]), srt_seconds(times[1]), []]
+        elif cue is not None and line.strip():
+            if line.strip().isdigit() and starts_a_cue_number(lines, index):
+                rows.append((cue[0], cue[1], " ".join(cue[2])))
+                cue = None
+                continue
+            cue[2].append(line)
+    if cue is not None:
+        rows.append((cue[0], cue[1], " ".join(cue[2])))
     return rows
 
 
+def srt_seconds(value):
+    match = re.search(r"(\d+):(\d+):(\d+)[,.](\d+)", value)
+    if not match:
+        return 0.0
+    hours, minutes, seconds, millis = match.groups()
+    return (int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+            + int(millis.ljust(3, "0")[:3]) / 1000.0)
+
+
 def read_reference(path):
-    """ملف المرجع: سطر لكل مقطع «بداية_ms<TAB>نهاية_ms<TAB>النص»."""
+    """Reference file: one start_ms<TAB>end_ms<TAB>text line per segment."""
     rows = []
     for number, line in enumerate(read_text(path).split("\n"), 1):
-        line = line.strip("\r")
         if not line.strip():
             continue
         parts = line.split("\t")
@@ -207,10 +182,10 @@ def read_reference(path):
     return rows
 
 
-# ---------- القياس ----------
+# ---------- measuring ----------
 
 def measure_clip(reference, hypothesis):
-    """يقيس مقطع واحد. المرجع والفرض قوائم (بداية، نهاية، نص)."""
+    """Measure one clip. Both sides are lists of (start, end, text)."""
     ref_words, ref_seg_of = [], []
     for index, (_start, _end, text) in enumerate(reference):
         for word in tokens(text):
@@ -222,7 +197,7 @@ def measure_clip(reference, hypothesis):
             hyp_words.append(word)
             hyp_cue_of.append(index)
 
-    ops, _mapping = align(ref_words, hyp_words)
+    ops = align(ref_words, hyp_words)
     subs = sum(1 for op, _i, _j in ops if op == "S")
     dels = sum(1 for op, _i, _j in ops if op == "D")
     ins = sum(1 for op, _i, _j in ops if op == "I")
@@ -239,8 +214,16 @@ def measure_clip(reference, hypothesis):
     dropped = 0
     split = 0
     start_errors, end_errors = [], []
+    speech_seconds = 0.0
+    covered_seconds = 0.0
     for index, (start, end, _text) in enumerate(reference):
         cues = seg_cues.get(index, [])
+        span = max(0.0, end - start)
+        speech_seconds += span
+        if cues:
+            # A segment that produced at least one aligned word was transcribed.
+            # A segment with none was not, whatever the words around it looked like.
+            covered_seconds += span
         if not cues:
             dropped += 1
             continue
@@ -252,7 +235,7 @@ def measure_clip(reference, hypothesis):
             split += 1
             continue
         if len(cue_segs.get(primary, ())) > 1:
-            continue          # كارت مشترك بين مقاطعين: توقيته مش بيقيس حاجة
+            continue          # a cue shared by two segments has no timing of its own
         start_errors.append(hypothesis[primary][0] - start)
         end_errors.append(hypothesis[primary][1] - end)
 
@@ -260,7 +243,7 @@ def measure_clip(reference, hypothesis):
     hyp_chars = len("".join(hyp_words))
     edits = char_distance("".join(ref_words), "".join(hyp_words))
 
-    result = {
+    return {
         "ref_words": len(ref_words),
         "ref_chars": ref_chars,
         "hyp_words": len(hyp_words),
@@ -280,8 +263,10 @@ def measure_clip(reference, hypothesis):
         "start_mae": mean([abs(value) for value in start_errors]),
         "end_bias": mean(end_errors),
         "end_mae": mean([abs(value) for value in end_errors]),
+        "speech_seconds": speech_seconds,
+        "covered_seconds": covered_seconds,
+        "coverage": (covered_seconds / speech_seconds) if speech_seconds else None,
     }
-    return result
 
 
 def mean(values):
@@ -289,11 +274,13 @@ def mean(values):
 
 
 def pool(results):
-    """يجمع مقاطع في رقم واحد: الأخطاء بتتجمع، مش متوسط متوسطات."""
+    """Pool clips into one number: errors are added, not averaged over clips."""
     words = sum(item["ref_words"] for item in results)
     chars = sum(item["ref_chars"] for item in results)
     errors = sum(item["substitutions"] + item["deletions"] + item["insertions"]
                  for item in results)
+    speech = sum(item["speech_seconds"] for item in results)
+    covered = sum(item["covered_seconds"] for item in results)
     return {
         "clips": len(results),
         "ref_words": words,
@@ -302,8 +289,8 @@ def pool(results):
         "deletions": sum(item["deletions"] for item in results),
         "insertions": sum(item["insertions"] for item in results),
         "wer": (errors / float(words)) if words else None,
-        "cer": (sum(item["cer"] * item["ref_chars"] for item in results if item["cer"] is not None)
-                / float(chars)) if chars else None,
+        "cer": (sum(item["cer"] * item["ref_chars"] for item in results
+                    if item["cer"] is not None) / float(chars)) if chars else None,
         "ref_segments": sum(item["ref_segments"] for item in results),
         "cues": sum(item["cues"] for item in results),
         "merged_cues": sum(item["merged_cues"] for item in results),
@@ -314,6 +301,9 @@ def pool(results):
         "start_mae": weighted(results, "start_mae", "timed_segments"),
         "end_bias": weighted(results, "end_bias", "timed_segments"),
         "end_mae": weighted(results, "end_mae", "timed_segments"),
+        "speech_seconds": speech,
+        "covered_seconds": covered,
+        "coverage": (covered / speech) if speech else None,
     }
 
 
@@ -326,10 +316,101 @@ def weighted(results, field, weight_field):
     return sum(value * weight for value, weight in pairs) / total
 
 
-# ---------- تشغيل ----------
+# ---------- the lock: the set must not move ----------
+
+def verify_lock(lock_path, refs_dir, manifest_path=""):
+    """Check the reference files against the lock. Returns a list of problems."""
+    with open(lock_path, encoding="utf-8") as handle:
+        lock = json.load(handle)
+    problems = []
+    expected = lock.get("files") or {}
+    for relative, entry in sorted(expected.items()):
+        if not relative.startswith("refs/"):
+            continue
+        path = os.path.join(os.path.dirname(os.path.abspath(lock_path)),
+                            os.path.basename(refs_dir), os.path.basename(relative))
+        if not os.path.exists(path):
+            problems.append("missing " + os.path.basename(relative))
+            continue
+        with open(path, "rb") as handle:
+            actual = hashlib.sha256(handle.read()).hexdigest()
+        if actual != entry["sha256"]:
+            problems.append("changed " + os.path.basename(relative))
+    if manifest_path and os.path.exists(manifest_path):
+        with open(manifest_path, encoding="utf-8") as handle:
+            clips = json.load(handle).get("clips", [])
+        names = sorted(clip["id"] for clip in clips)
+        have = sorted(os.path.splitext(name)[0] for name in os.listdir(refs_dir)
+                      if name.endswith(".txt"))
+        for name in names:
+            if name not in have:
+                problems.append("no reference for " + name)
+        for name in have:
+            if name not in names:
+                problems.append("reference not in the set: " + name)
+    return problems, lock
+
+
+# ---------- printing ----------
+
+def percent(value):
+    return "  n/a " if value is None else "%5.1f%%" % (value * 100.0)
+
+
+def ms(value):
+    return "  n/a " if value is None else "%+6.0f" % (value * 1000.0)
+
+
+def mabs(value):
+    return "  n/a " if value is None else "%5.0f" % (value * 1000.0)
+
+
+def print_table(results):
+    head = ("%-16s %4s %4s %7s %7s %4s %4s %4s %8s %6s %6s %4s %4s %4s %7s"
+            % ("clip", "segs", "cues", "WER", "CER", "sub", "del", "ins",
+               "start", "s|MAE", "e|MAE", "mrg", "drop", "splt", "cov"))
+    print(head)
+    print("-" * len(head))
+    for item in results:
+        print("%-16s %4d %4d %7s %7s %4d %4d %4d %8s %6s %6s %4d %4d %4d %7s" % (
+            item["id"], item["ref_segments"], item["cues"], percent(item["wer"]),
+            percent(item["cer"]), item["substitutions"], item["deletions"],
+            item["insertions"], ms(item["start_bias"]), mabs(item["start_mae"]),
+            mabs(item["end_mae"]), item["merged_cues"], item["dropped_segments"],
+            item["split_segments"], percent(item["coverage"])))
+
+
+def summary_line(label, pooled):
+    print("%s: %d clips, %d cues, %d reference words"
+          % (label, pooled["clips"], pooled["cues"], pooled["ref_words"]))
+    print("  WER %s   CER %s   (substitutions %d, deletions %d, insertions %d)"
+          % (percent(pooled["wer"]).strip(), percent(pooled["cer"]).strip(),
+             pooled["substitutions"], pooled["deletions"], pooled["insertions"]))
+    print("  cue start: bias %s ms, MAE %s ms     cue end: bias %s ms, MAE %s ms"
+          % (ms(pooled["start_bias"]).strip(), mabs(pooled["start_mae"]).strip(),
+             ms(pooled["end_bias"]).strip(), mabs(pooled["end_mae"]).strip()))
+    print("  speech coverage %s (%d of %d s of speech produced a cue)"
+          % (percent(pooled["coverage"]).strip(), round(pooled["covered_seconds"]),
+             round(pooled["speech_seconds"])))
+    print("  merged cues %d of %d, dropped segments %d, split segments %d"
+          % (pooled["merged_cues"], pooled["cues"], pooled["dropped_segments"],
+             pooled["split_segments"]))
+
+
+def headline(label, pooled):
+    """The three numbers a change has to report, and nothing else."""
+    print("")
+    print("%s - three numbers" % label)
+    print("  word error rate   %s" % percent(pooled["wer"]).strip())
+    print("  start timing      bias %s ms, MAE %s ms"
+          % (ms(pooled["start_bias"]).strip(), mabs(pooled["start_mae"]).strip()))
+    print("  speech coverage   %s" % percent(pooled["coverage"]).strip())
+
+
+# ---------- running ----------
 
 def find_srt(folder, clip_id):
-    """أحدث ملف للكليب في الفولدر: <id>.srt أو <id>_2.srt لو التشغيل اتكرر."""
+    """Newest file for the clip: <id>.srt or <id>_2.srt when it ran twice."""
     if not os.path.isdir(folder):
         return None, []
     found = []
@@ -345,54 +426,26 @@ def find_srt(folder, clip_id):
     return found[-1], found
 
 
-def percent(value):
-    return "  n/a " if value is None else "%5.1f%%" % (value * 100.0)
-
-
-def ms(value):
-    """ثواني -> نص بالميلي ثانية بالإشارة."""
-    return "  n/a " if value is None else "%+6.0f" % (value * 1000.0)
-
-
-def mabs(value):
-    return "  n/a " if value is None else "%5.0f" % (value * 1000.0)
-
-
-def print_table(results):
-    head = ("%-14s %4s %4s %7s %7s %4s %4s %4s %8s %6s %6s %4s %4s %4s"
-            % ("clip", "segs", "cues", "WER", "CER", "sub", "del", "ins",
-               "start", "s|MAE", "e|MAE", "mrg", "drop", "splt"))
-    print(head)
-    print("-" * len(head))
-    for item in results:
-        print("%-14s %4d %4d %7s %7s %4d %4d %4d %8s %6s %6s %4d %4d %4d" % (
-            item["id"], item["ref_segments"], item["cues"], percent(item["wer"]),
-            percent(item["cer"]), item["substitutions"], item["deletions"],
-            item["insertions"], ms(item["start_bias"]), mabs(item["start_mae"]),
-            mabs(item["end_mae"]), item["merged_cues"], item["dropped_segments"],
-            item["split_segments"]))
-
-
-def summary_line(label, pooled):
-    """الأرقام المجمعة، سطر لكل حاجة عشان تتقرا من غير شرح."""
-    print("%s: %d clips, %d cues, %d reference words"
-          % (label, pooled["clips"], pooled["cues"], pooled["ref_words"]))
-    print("  WER %s   CER %s   (substitutions %d, deletions %d, insertions %d)"
-          % (percent(pooled["wer"]).strip(), percent(pooled["cer"]).strip(),
-             pooled["substitutions"], pooled["deletions"], pooled["insertions"]))
-    print("  cue start: bias %s ms, MAE %s ms     cue end: bias %s ms, MAE %s ms"
-          % (ms(pooled["start_bias"]).strip(), mabs(pooled["start_mae"]).strip(),
-             ms(pooled["end_bias"]).strip(), mabs(pooled["end_mae"]).strip()))
-    print("  merged cues %d of %d, dropped segments %d, split segments %d"
-          % (pooled["merged_cues"], pooled["cues"], pooled["dropped_segments"],
-             pooled["split_segments"]))
-
-
 def run(args):
     refs_dir = args.refs
     if not os.path.isdir(refs_dir):
         print("No such folder: " + refs_dir)
         return 2
+
+    if args.lock:
+        problems, lock = verify_lock(args.lock, refs_dir, args.manifest)
+        if problems:
+            print("The set does not match its lock (%d problem(s)):" % len(problems))
+            for problem in problems[:20]:
+                print("  " + problem)
+            print("Numbers from a moved set are not comparable with earlier runs. "
+                  "Restore it, or build a new version and re-measure.")
+            if not args.allow_moved:
+                return 3
+        else:
+            print("Set lock verified: %s (%s)"
+                  % (os.path.basename(args.lock), lock.get("set", "")))
+
     clip_ids = sorted(os.path.splitext(name)[0] for name in os.listdir(refs_dir)
                       if name.lower().endswith(".txt"))
     if not clip_ids:
@@ -411,7 +464,7 @@ def run(args):
                 if end <= start:
                     print("  BAD TIME  %s  %.2f -> %.2f" % (clip_id, start, end))
                     problems += 1
-            print("  ok  %-14s %2d segments, %3d words, %.1f s"
+            print("  ok  %-16s %2d segments, %3d words, %.1f s"
                   % (clip_id, len(segments),
                      sum(len(tokens(text)) for _s, _e, text in segments),
                      segments[-1][1]))
@@ -453,11 +506,14 @@ def run(args):
     print_table(results)
     print("")
     summary_line("ALL CLIPS", pool(results))
+    headline("ALL CLIPS", pool(results))
     if groups:
         for name in sorted({item.get("group", "") for item in results}):
             subset = [item for item in results if item.get("group", "") == name]
             if subset:
+                print("")
                 summary_line("  " + (name or "unlabelled"), pool(subset))
+                headline("  " + (name or "unlabelled"), pool(subset))
     if duplicates:
         print("")
         print("Used the newest srt for: " + ", ".join(
@@ -465,15 +521,11 @@ def run(args):
     if missing:
         print("")
         print("No srt found for %d of %d clips: %s" % (len(missing), len(clip_ids),
-                                                       ", ".join(missing)))
+                                                      ", ".join(missing)))
         print("Those clips are not in the numbers above.")
 
     if args.json:
-        payload = {
-            "clips": results,
-            "summary": pool(results),
-            "missing": missing,
-        }
+        payload = {"clips": results, "summary": pool(results), "missing": missing}
         if groups:
             payload["groups"] = {name or "unlabelled": pool(
                 [item for item in results if item.get("group", "") == name])
@@ -486,17 +538,28 @@ def run(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="WER/CER and cue timing for Arabic transcripts against the app's srt")
-    parser.add_argument("--refs", required=True,
-                        help="folder of reference files, one <clip>.txt per clip")
-    parser.add_argument("--srt", default="",
-                        help="folder holding the app's <clip>.srt files")
-    parser.add_argument("--manifest", default="",
-                        help="optional manifest.json, to break numbers down by group")
+        description="WER, start-timing error and speech coverage against set v1")
+    parser.add_argument("--refs", default="", help="folder of reference files")
+    parser.add_argument("--set", default="",
+                        help="set folder: uses its refs/, manifest.json and set-v1.lock.json")
+    parser.add_argument("--srt", default="", help="folder holding the app's <clip>.srt files")
+    parser.add_argument("--manifest", default="", help="manifest.json, to break numbers down by group")
+    parser.add_argument("--lock", default="", help="set-v1.lock.json to verify before scoring")
+    parser.add_argument("--allow-moved", action="store_true",
+                        help="score even when the set does not match its lock")
     parser.add_argument("--json", default="", help="write the numbers to this json file")
     parser.add_argument("--check", action="store_true",
                         help="only validate the reference files, no srt needed")
     args = parser.parse_args(argv)
+
+    if args.set:
+        args.refs = args.refs or os.path.join(args.set, "refs")
+        args.manifest = args.manifest or os.path.join(args.set, "manifest.json")
+        args.lock = args.lock or os.path.join(args.set, "set-v1.lock.json")
+        if not os.path.exists(args.lock):
+            args.lock = ""
+    if not args.refs:
+        parser.error("--refs or --set is required")
     if not args.check and not args.srt:
         parser.error("--srt is required unless you use --check")
     return run(args)
