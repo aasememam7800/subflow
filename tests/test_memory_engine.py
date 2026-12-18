@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -119,6 +120,57 @@ class EngineMemoryTests(unittest.TestCase):
         memory = engine.tm_memory()
         self.assertIsNotNone(memory)
         self.assertEqual(memory.get("SubFlow", ""), "سب فلو")
+
+
+
+    def test_a_line_that_came_back_unchanged_is_never_stored(self):
+        # Keep a usable file: this exercises the per-cue TM write filter,
+        # not the whole-output gate for a completely untranslated file.
+        line = "the committee approved the budget for next year"
+        neighbours = [
+            ("The meeting starts early in the morning.", "يبدأ الاجتماع مبكرا في الصباح."),
+            ("Keep the doors closed until the rain stops.", "أبق الأبواب مغلقة حتى يتوقف المطر."),
+        ]
+        source = os.path.join(self.folder, "in.srt")
+        translated = dict(neighbours)
+        rows = [[0.0, 3.0, neighbours[0][0]], [4.0, 7.0, line], [8.0, 11.0, neighbours[1][0]]]
+        engine._subtitles.write_srt(source, rows)
+
+        def fake(_models, _src, _dst, batch, **_kwargs):
+            self.assertEqual(batch, rows)
+            return [[start, end, translated.get(text, text)] for start, end, text in batch]
+
+        with patch.object(engine._translate, "translate_rows", side_effect=fake), \
+                patch.object(engine._vc, "OUT_DIR", self.folder):
+            result = engine.translate_file(source, "en", "ar", "argos", lambda *a: None, lambda: False)
+        self.assertTrue(os.path.isfile(result[0]), "the usable mixed translation must be written")
+        memory = engine.tm_memory()
+        for original, target in neighbours:
+            self.assertEqual(memory.get(original, "argos"), target)
+        self.assertIsNone(memory.get(line, "argos"))
+
+    def test_a_stored_row_that_equals_its_source_is_not_served(self):
+        # صفوف قديمة موجودة عند المستخدمين فعلًا: تجاهلها مش كفاية
+        line = "the committee approved the budget for next year"
+        engine.tm_memory().put(line, line, "argos")
+        self.assertTrue(engine.tm_memory().get(line, "argos"))
+        source = os.path.join(self.folder, "in2.srt")
+        with open(source, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\n%s\n\n" % line)
+        called = []
+        real = engine._translate.translate_rows
+
+        def fake(models_dir, src, dst, rows, **kwargs):
+            called.append([row[2] for row in rows])
+            return [[row[0], row[1], "اللجنة وافقت على الموازنة"] for row in rows]
+
+        try:
+            engine._translate.translate_rows = fake
+            engine.translate_file(source, "en", "ar", "argos", lambda *a: None, lambda: False)
+        finally:
+            engine._translate.translate_rows = real
+        self.assertTrue(called)
+        self.assertEqual(called[0], [line])
 
 
 if __name__ == "__main__":
