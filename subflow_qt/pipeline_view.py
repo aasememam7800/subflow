@@ -168,8 +168,9 @@ class PipelineStrip(QtWidgets.QWidget):
         self.title = label("", "StageTitle")
         self.line = label("", "StageLine")
         self.line.setTextFormat(QtCore.Qt.RichText)
+        # سطر المراحل بيلف على سطر تاني بدل ما يقطع «Translate» عند ١٠٦٠
         self.line.setWordWrap(True)
-        self.line.setFixedHeight(34)
+        self.line.setMinimumHeight(17)
         self.line.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignTop)
         self.title.setFixedHeight(16)
         self.outputs = QtWidgets.QLabel()
@@ -184,9 +185,9 @@ class PipelineStrip(QtWidgets.QWidget):
         layout.addWidget(self.title)
         layout.addWidget(self.line)
         layout.addWidget(self.outputs)
-        self.setFixedHeight(78)
+        self.setMinimumHeight(78)
         self.setMinimumWidth(0)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self.retranslate()
 
     def retranslate(self):

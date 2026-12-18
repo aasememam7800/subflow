@@ -586,6 +586,21 @@ class LineDetail(QtWidgets.QWidget):
         root.addWidget(self.preview, 1)
         self.retranslate()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # لما العمود يبقى قصير (شريط الحرق مفتوح) الكارت بيتزنق وصناديق
+        # التايم كود بتتقص. معاينة الأسلوب أول حاجة تتنازل، وهي أصغر جزء.
+        # الترتيب: معاينة الأسلوب الأول، وبعدها سطر سرعة القراءة. «من» و«إلى»
+        # ما بيصغروش ولا بيتقصّوا في أي حال.
+        short = self.height() < 260
+        if hasattr(self, "preview"):
+            self.preview.setVisible(not short)
+            self.preview_title.setVisible(not short)
+        tight = self.height() < 220
+        if hasattr(self, "speed"):
+            self.speed.setVisible(not tight)
+            self.speed_bar.setVisible(not tight)
+
     def retranslate(self):
         self.from_label.setText(tr("from_word"))
         self.to_label.setText(tr("to_word"))
@@ -637,7 +652,7 @@ class LineDetail(QtWidgets.QWidget):
             return
         family = self.style.get("family") or tr("lang_auto")
         bits = ["%s %s" % (family, bidi.number(self.style.get("font_size", 28))),
-                tr("outline_line") % bidi.percent(self.style.get("outline_pct", 6))]
+                tr("outline_line") % bidi.percent(self.style.get("outline", 3))]
         self.style_line.setText("  ·  ".join(str(bit) for bit in bits if str(bit).strip()))
 
     def _commit(self, field):

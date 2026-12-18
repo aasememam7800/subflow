@@ -218,6 +218,7 @@ class QueueRow(QtWidgets.QFrame):
         self.chip.setText(self._chip_text())
         self.name.setText(bidi.filename(entry.name))
         self.name.setToolTip(entry.path)
+        self._fit_name()
         self.meta.setText(self._meta_text())
         self.meta.setTextFormat(QtCore.Qt.PlainText)
         self.meta.setToolTip("")
@@ -360,8 +361,21 @@ class QueueRow(QtWidgets.QFrame):
         if self.height() != wanted:
             self.setFixedHeight(wanted)
 
+    def _fit_name(self):
+        """اسم الملف بيتقص بـ«…» عند عرضه: من غير كده كان بيمشي تحت شيب
+        الحالة في عمود ضيق، فيبان الاتنين فوق بعض."""
+        room = self.width() - 22 - (self.chip.sizeHint().width() + 12)
+        if room <= 40:
+            return
+        full = bidi.filename(self.entry.name)
+        elided = self.name.fontMetrics().elidedText(
+            full, QtCore.Qt.ElideMiddle, room)
+        if elided != self.name.text():
+            self.name.setText(elided)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._fit_name()
         # أول حساب للارتفاع بيحصل قبل ما الصف ياخد عرضه الحقيقي، فالمراحل
         # بتتثبّت على عرض ضيّق والنص بيتقص. أول ما العرض يتحدد بنعيد الحساب
         if self.expanded:
@@ -560,7 +574,10 @@ class QueuePanel(QtWidgets.QWidget):
 
     def refresh_summary(self):
         files = self.batch.files
-        self.count.setText(bidi.count("%d" % len(files), tr("files_word")) if files else "")
+        word = tr("files_word") if len(files) != 1 else tr("file_word_one")
+        self.count.setText(bidi.count("%d" % len(files), word) if files else "")
+        # الصندوق المستدير ما بيترسمش وهو فاضي: كان بيبان إطار ملهوش لازمة
+        self.summary.setVisible(bool(files))
         if not files:
             self.summary_line.setText("")
             self.summary_mode.setText("")

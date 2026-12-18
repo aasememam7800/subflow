@@ -9,18 +9,20 @@ from PySide6 import QtGui
 
 LIGHT = dict(bg="#f5f3f1", card="#ffffff", border="#e3ded9", text="#201e1d", muted="#6b655f",
              accent="#1f7a64", accent_hover="#186553", accent_text="#ffffff",
-             danger="#c93a3a", danger_hover="#a92f2f", soft="#ece8e4", input_bg="#ffffff",
+             danger="#b32f2f", danger_hover="#962626", soft="#ece8e4", input_bg="#ffffff",
              selection="#cfe9e1", side="#ffffff",
              deep="#eeeae6", panel="#ffffff", row="#f7f5f3", row_hover="#efece8",
              border_soft="#e6e1dc", blue="#1f6feb", blue_hover="#1a5fd0",
-             amber="#a9711a", green="#1f7a64", chip_text="#4a453f")
+             amber="#7a5210", green="#1f7a64", chip_text="#4a453f",
+             reason="#a3261f")
 DARK = dict(bg="#151617", card="#1e2022", border="#2d3033", text="#eceae8", muted="#9b9792",
             accent="#35a085", accent_hover="#2b8970", accent_text="#0d1512",
-            danger="#e05a5a", danger_hover="#c94a4a", soft="#272a2d", input_bg="#181a1c",
+            danger="#ef7070", danger_hover="#d95a5a", soft="#272a2d", input_bg="#181a1c",
             selection="#24483f", side="#1a1b1d",
             deep="#0d0f11", panel="#14171a", row="#191d21", row_hover="#1d2227",
             border_soft="#23282d", blue="#2f6fed", blue_hover="#3b7bf5",
-            amber="#d9a13b", green="#35a085", chip_text="#8b9299")
+            amber="#d9a13b", green="#35a085", chip_text="#8b9299",
+            reason="#f2a29c")
 
 # ويندوز: Segoe UI فيه عربي. الباقي احتياطي لو الخط مش موجود.
 # الخط بيتبعت مع البرنامج (fonts/) ومش معتمد على اللي على جهاز المستخدم: خط
@@ -81,7 +83,7 @@ QPushButton#Nav { background: transparent; border: none; border-radius: 10px;
                   padding: 10px 14px; text-align: start; font-size: 14px; }
 QPushButton#Nav:hover { background: $soft; }
 QPushButton#Nav:pressed { background: $selection; }
-QPushButton#Nav:checked { background: $selection; color: $accent; font-weight: 600; }
+QPushButton#Nav:checked { background: $selection; color: $text; font-weight: 600; }
 QPushButton#Primary { background: $accent; color: $accent_text; border: none;
                       border-radius: 10px; padding: 10px 22px; font-size: 14px; font-weight: 600; }
 QPushButton#Primary:hover { background: $accent_hover; }
@@ -90,7 +92,7 @@ QPushButton#Primary:disabled { background: $soft; color: $muted; }
 QPushButton#Danger { background: transparent; color: $danger; border: 1px solid $danger;
                      border-radius: 10px; padding: 9px 20px; font-size: 14px; }
 QPushButton#Danger:hover { background: $danger; color: $accent_text; }
-QPushButton#Danger:pressed { background: $danger_hover; color: $accent_text; }
+QPushButton#Danger:pressed { background: $danger; color: $deep; }
 QPushButton#Danger:disabled { color: $muted; border-color: $border; }
 QPushButton#Ghost { background: transparent; border: 1px solid $border; border-radius: 10px;
                     padding: 8px 16px; }
@@ -162,7 +164,7 @@ QFrame#QueueRow[state="failed"] { background: #1c1315; border-color: #3a1a1a; }
 QFrame#QueueRow[selected="true"] { border-color: $blue; }
 QLabel#QueueName { font-size: 13px; font-weight: 600; }
 QLabel#QueueMeta { color: $chip_text; font-size: 13px; }
-QLabel#QueueReason { color: #f08a83; font-size: 13px; }
+QLabel#QueueReason { color: $reason; font-size: 13px; }
 QPushButton#Mini { background: transparent; border: 1px solid $border_soft; border-radius: 7px;
                    padding: 3px 9px; font-size: 13px; color: $text; }
 QPushButton#Mini:hover { background: $row_hover; }
@@ -190,7 +192,7 @@ QFrame#Player { background: #0a0c0e; border: 1px solid $border_soft; border-radi
 QLabel#PlayerBadge { background: #1a2027; color: #9fb3c8; border-radius: 6px;
                      padding: 2px 8px; font-size: 13px; }
 QLabel#PlayerTime { font-size: 13px; color: $text; }
-QPushButton#PlayButton { background: #1a2027; border: none; border-radius: 15px; color: $text;
+QPushButton#PlayButton { background: #1a2027; border: none; border-radius: 15px; color: #ffffff;
                          font-size: 14px; }
 QPushButton#PlayButton:hover { background: #232b34; }
 QPushButton#PlayButton:pressed { background: #2b3540; }

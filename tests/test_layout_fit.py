@@ -181,12 +181,12 @@ class LayoutFitTest(unittest.TestCase):
         bar = window.workspace.export_bar
         for kind in ("mp4", "srt", "vtt", "txt", "docx", "ass", "ssa", "pdf"):
             self.assertIn(kind, bar.checks)
-            self.assertIs(bar.checks[kind].parentWidget(), bar.formats_menu)
+            self.assertIs(bar.checks[kind].parentWidget(), bar.options)
         self.assertEqual(bar.chosen(), ["mp4", "srt"])
         bar.checks["pdf"].setChecked(True)
         self.app.processEvents()
         self.assertIn("pdf", bar.chosen())
-        self.assertIn("3", bar.formats_btn.text())
+        self.assertIn("MP4", bar.export_btn.text())
 
     # ---------- الأماكن التانية اللي كانت بتتقصّ ----------
     def test_the_queue_header_and_the_cue_preview_fit_too(self):
@@ -196,6 +196,62 @@ class LayoutFitTest(unittest.TestCase):
                 self.assertEqual(overlaps(holder), [], overlaps(holder))
                 for widget in direct_children(holder):
                     self.assertEqual(squeezed(widget), "", squeezed(widget))
+
+    def test_the_burn_bar_open_state_fits_at_the_opening_size(self):
+        """شريط الحرق مفتوح على مقاس الفتح 1342x708: مفيش نص أوسع من مساحته.
+
+        الحالة دي ما كانتش متغطية، وعشان كده صناديق «من/إلى» كانت بتتقصّ تحت
+        شريط الحرق وما حدش لاحظ.
+        """
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            window.resize(1342, 708)
+            self.app.processEvents()
+            window.workspace._toggle_burn_panel(True)
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertTrue(window.workspace.burn_panel.isVisible())
+            found = [complaint for complaint in
+                     (squeezed(widget) for widget in walk(window.workspace))
+                     if complaint]
+            self.assertEqual(found, [], "%s burn open: %s" % (lang, "; ".join(found)))
+            for holder in [window.workspace] + list(walk(window.workspace)):
+                self.assertEqual(overlaps(holder), [],
+                                 "%s burn open: %s" % (lang, "; ".join(overlaps(holder))))
+
+    def test_every_filter_chip_draws_inside_its_row(self):
+        """الشيبس التلاتة لازم يكونوا جوه حدود صفهم، في اللغتين.
+
+        FlowLayout كان بيرجّع أوسع عنصر كـsizeHint، فالودجت بياخد عرض شيب
+        واحد والباقي بيتحط بره حدوده — الشيبس اختفت مرة.
+        """
+        for lang in ("en", "ar"):
+            for window in self.states(lang):
+                chips = window.workspace.lines.filters
+                self.assertGreater(chips.width(), 0)
+                for key, chip in chips.buttons.items():
+                    self.assertTrue(chip.isVisible(), "%s: chip %s hidden" % (lang, key))
+                    rect = chip.geometry()
+                    self.assertLessEqual(
+                        rect.right(), chips.width(),
+                        "%s: chip %s ends at %d, the row is %d wide"
+                        % (lang, key, rect.right(), chips.width()))
+                    self.assertLessEqual(
+                        rect.bottom(), chips.height(),
+                        "%s: chip %s ends at %d, the row is %d tall"
+                        % (lang, key, rect.bottom(), chips.height()))
+
+    def test_the_burn_open_state_keeps_the_line_list_usable(self):
+        """والشريط مفتوح على ١٠٦٠: القايمة لازم تفضل تشيل سطور، مش ٧٢ بكسل."""
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            window.workspace._toggle_burn_panel(True)
+            for _ in range(3):
+                self.app.processEvents()
+            view = window.workspace.lines.view
+            self.assertGreaterEqual(view.height(), 110,
+                                    "%s: the list is %d px tall with the burn bar open"
+                                    % (lang, view.height()))
 
     # ---------- الشاشة كلها ----------
     def test_no_two_visible_widgets_overlap_anywhere(self):
