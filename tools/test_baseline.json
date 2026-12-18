@@ -1,4 +1,8 @@
 {
+ "tests/test_asr_eval_set.py": {
+  "methods": 17,
+  "plain": 0
+ },
  "tests/test_auto_keeps_edits.py": {
   "methods": 8,
   "plain": 0

@@ -96,11 +96,31 @@ jobs:
       - name: Check the set against its lock
         shell: bash
         # The reference text must match set-v1.lock.json exactly: that is what
-        # makes a number comparable with earlier runs. Audio bytes can differ
-        # between ffmpeg builds, so this step reports rather than gates, and
-        # tools/measure.py enforces the text lock on its own below.
-        continue-on-error: true
-        run: python tests/asr-eval/build_set.py --verify set-v1
+        # makes a number comparable with earlier runs, and tools/measure.py
+        # enforces that below with a hard failure. Audio bytes can differ
+        # between ffmpeg builds, so this step reports instead of gating.
+        #
+        # It reports in the job summary, always, and in words that name which
+        # of the three outcomes happened. A green job that says nothing is how
+        # a check ends up reporting success for measuring nothing: a run whose
+        # audio drifted is not comparable with earlier runs, and the job has to
+        # say so rather than leave it to a neutral step nobody reads.
+        run: |
+          set -uo pipefail
+          output="$(python tests/asr-eval/build_set.py --verify set-v1 2>&1)"
+          status=$?
+          printf '%s\n' "$output"
+          changed=$(printf '%s\n' "$output" | grep -c 'CHANGED' || true)
+          if [ "$status" -eq 0 ]; then
+            line="set v1 lock: audio and reference text match the lock"
+          elif [ "$changed" -gt 0 ]; then
+            line="set v1 lock: AUDIO DIFFERS in $changed file(s); numbers from this run are not comparable with earlier runs"
+          else
+            line="set v1 lock: THE CHECK FAILED TO RUN (exit $status); numbers from this run are unverified"
+          fi
+          echo "$line"
+          printf '**%s**\n\n' "$line" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          exit 0
 
       - name: Transcribe the Egyptian slot at ${{ matrix.model }}
         shell: bash

@@ -153,6 +153,38 @@ class CopiedFunctionTests(unittest.TestCase):
         self.assertEqual(run_main.build_srt(rows), video_clean.build_srt(rows))
 
 
+class LockVerdictIsReportedTests(unittest.TestCase):
+    """The lock step cannot gate on audio, so it must always say what it saw.
+
+    Audio bytes can differ between ffmpeg builds, so the step reports instead of
+    failing the job. That only works if the verdict reaches the job summary: a
+    neutral step whose output nobody reads is a check that reports success for
+    measuring nothing, which is the failure this whole set exists to stop.
+    """
+
+    def step(self):
+        with open(os.path.join(ROOT, ".github", "workflows",
+                               "asr-eval-models.yml"), encoding="utf-8") as handle:
+            text = handle.read()
+        start = text.index("- name: Check the set against its lock")
+        end = text.find("- name:", start + 10)
+        return text[start:end if end != -1 else len(text)]
+
+    def test_the_verdict_goes_to_the_job_summary_instead_of_continue_on_error(self):
+        step = self.step()
+        self.assertNotIn("continue-on-error", step,
+                         "a neutral step is invisible; the verdict belongs in "
+                         "the job summary")
+        self.assertIn("GITHUB_STEP_SUMMARY", step)
+
+    def test_the_summary_line_names_all_three_outcomes(self):
+        step = self.step()
+        self.assertIn("match the lock", step)
+        self.assertIn("AUDIO DIFFERS", step)
+        self.assertIn("not comparable with earlier runs", step)
+        self.assertIn("FAILED TO RUN", step)
+
+
 class BuilderTests(unittest.TestCase):
     def test_selection_rules_are_in_the_lock_and_change_the_version(self):
         self.assertEqual(build_set.VERSION, "v1")
