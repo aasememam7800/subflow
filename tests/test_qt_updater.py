@@ -186,8 +186,10 @@ class QtUpdaterTests(unittest.TestCase):
         save = self.enterContext(patch.object(engine, "save_settings", return_value=True))
         settings = {}
         self.window = MainWindow(engine, settings)
-        # الاختبار بيبني نافذته بنفسه، فالـstub اللي في setUp مش عليها
-        self.window.prefs = Preferences(self.window)
+        # الاختبار بيبني نافذته بنفسه، فبياخد صفحة الإعدادات الحقيقية اللي
+        # فيها الـcheckbox، مش نسخة بتحاكيها.
+        from subflow_qt.pages import SettingsPage
+        self.window.prefs = SettingsPage(engine, settings)
         self.window.show()
         self.addCleanup(self.window.deleteLater)
         self.server.asset_part_sent = threading.Event()

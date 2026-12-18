@@ -832,12 +832,19 @@ def engine_needs_key(name):
 
 
 def engine_blocker(name, settings=None, src="", dst=""):
-    """ليه المحرك ده مش قادر يشتغل دلوقتي (كود)، أو "" لو شغال."""
+    """ليه المحرك ده مش قادر يشتغل دلوقتي (كود)، أو "" لو شغال.
+
+    بنقرا المفاتيح قبل ما نجاوب: «فيه مفتاح؟» ما ينفعش يترد عليها «لأ» من
+    غير ما نسأل القبو أصلاً. الدالة كانت بتسأل من غير القراءة دي، فمفتاح
+    مخزّن كان بيتقال عليه «مفيش مفتاح».
+    """
+    _ensure_keys(settings)
     return _translate.engine_blocker(name, settings, src, dst)
 
 
 def engine_note(name, settings=None, src="", dst=""):
     """النص اللي بيتكتب جنب المحرك: السبب، أو إفصاح عن اللي بيطلع من الجهاز."""
+    _ensure_keys(settings)
     return _translate.engine_note(name, settings, src, dst)
 
 

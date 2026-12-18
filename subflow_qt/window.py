@@ -11,7 +11,7 @@ import time
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import i18n
-from . import UI_NAME, UI_VERSION, theme, worker
+from . import UI_NAME, UI_VERSION, routing, theme, worker
 from .lines import LinesPanel
 from .logview import LogDialog
 from .preflight import PreflightDialog

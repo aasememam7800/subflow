@@ -1031,10 +1031,14 @@ def configure(keys=None, key_state=None):
         value = str(value or "").strip()
         if value:
             API_KEYS[name] = value
-    KEY_STATE.clear()
-    for name, value in (key_state or {}).items():
-        if value:
-            KEY_STATE[name] = str(value)
+    # الحالة بتتمسح بس لما حد يبعتها: `configure(keys)` معناه «المفاتيح دي
+    # هي المتاحة»، مش «القبو بقى مقروء». مسحها هنا كان بيحوّل «مش قادرين
+    # نقرا المفتاح» لـ«مفيش مفتاح» عند أول تحميل مفاتيح.
+    if key_state is not None:
+        KEY_STATE.clear()
+        for name, value in key_state.items():
+            if value:
+                KEY_STATE[name] = str(value)
 
 
 def _post_json(url, payload, headers, name, timeout=30):
