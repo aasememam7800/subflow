@@ -8,7 +8,7 @@
   "plain": 0
  },
  "tests/test_bidi.py": {
-  "methods": 7,
+  "methods": 10,
   "plain": 0
  },
  "tests/test_blocked_line_keeps_file.py": {
@@ -152,7 +152,7 @@
   "plain": 0
  },
  "tests/test_layout_fit.py": {
-  "methods": 11,
+  "methods": 13,
   "plain": 0
  },
  "tests/test_lock.py": {
