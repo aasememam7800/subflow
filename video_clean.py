@@ -52,7 +52,9 @@ _APP_FILES = ("ui.py", "i18n.py", "exports.py", "subtitles.py",
               "musicpack.py", "lastrun.py", "diag.py",
               # الموديولات دي بتستوردها الواجهة أو المحرك، ولو مش موجودة النسخة
               # المركّبة بتفشل في أول سطر من غير رسالة
-              "qc.py", "report.py", "tm.py", "engine.py", "translation_qa.py")
+              "qc.py", "report.py", "tm.py", "engine.py", "translation_qa.py",
+              # قايمة كليك يمين في المستكشف: المحرك بيرد على طلبها
+              "explorer_menu.py")
 _APP_DIR = _os.path.dirname(_os.path.abspath(__file__))
 # جوّه حزمة PyInstaller الموديولات جوّه الأرشيف مش ملفات جنب video_clean.py،
 # فالفحص ده بيتعمل بس لما البرنامج بيشتغل من الكود المصدري.
@@ -75,6 +77,7 @@ try:
     import firstrun  # noqa: E402
     import musicpack  # noqa: E402
     import lastrun  # noqa: E402
+    import explorer_menu  # noqa: E402
     from i18n import t, sep  # noqa: E402
 except Exception:
     _startup_error("SubFlow could not load its own files.\n\n"
@@ -86,6 +89,7 @@ from bisect import bisect_left
 import importlib.util
 import json
 import os
+import queue
 import re
 import shutil
 import socket
@@ -3528,6 +3532,21 @@ class App:
         if paths:
             self.enqueue(list(paths))
 
+    def open_from_explorer(self, paths):
+        """ملف جاي من قايمة كليك يمين في المستكشف: بيتضاف ويبدأ على طول.
+
+        الفيديو والصوت بيمشوا في نفس مسار السحب (enqueue)، فمفيش مسار تشغيل تاني
+        يتفرّع. النوع اللي التطبيق ما بيشتغلوش بيتقال بصراحة بدل ما يتبلع.
+        """
+        media = [path for path in paths
+                 if os.path.splitext(str(path))[1].lower() in INPUT_EXTS]
+        if media:
+            self.enqueue(media)
+            return
+        name = os.path.basename(str(paths[0])) if paths else ""
+        self.set_status(t("The app does not handle this file type: %s") % name,
+                        "#ed313e")
+
     def enqueue(self, paths):
         if self.busy:
             self.set_status(msg('Wait for the current run to finish, then drop the files again.'),
@@ -4948,8 +4967,17 @@ def _answer_probes(sock):
                 return
             try:
                 connection.settimeout(0.5)
-                connection.recv(32)
-                connection.sendall(("subflow %d\n" % pid).encode())
+                line = _read_open_request(connection)
+                paths, refused = _open_paths_from_request(line)
+                if paths:
+                    OPEN_PATHS.put(paths)
+                    reply = "subflow %d took %d\n" % (pid, len(paths))
+                elif paths == []:
+                    # طلب مننا بس مش مفهوم: بنقولها، عشان اللي بعت يعرف إنها ما اتقبلتش
+                    reply = "subflow %d ignored %s\n" % (pid, refused)
+                else:
+                    reply = "subflow %d\n" % pid
+                connection.sendall(reply.encode())
             except Exception:
                 diag.swallowed()
             finally:
@@ -4990,6 +5018,97 @@ def _probe_lock(port, timeout=0.6):
         except Exception:
             result["pid"] = None
     return result
+
+
+# ---------------------------------------------------------------- كليك يمين
+# قايمة كليك يمين في المستكشف بتشغّل نسخة تانية من البرنامج ومعاها مسارات الملفات.
+# النسخة دي مش بتفتح نافذة: بتسلّم المسارات للنسخة اللي ماسكة الجلسة عن طريق نفس
+# بورت الـloopback اللي القفل بيرد عليه، وبعدين بتقفل. الطابور هنا هو الحد الفاصل:
+# خيط البورت بيكتب فيه، وخيط الواجهة هو الوحيد اللي بيقرا منه.
+OPEN_PATHS = queue.Queue()
+OPEN_REQUEST_PREFIX = "subflow open "
+OPEN_REQUEST_BYTES = 64 * 1024
+
+
+def take_open_paths():
+    """كل الملفات اللي اتسلّمت من آخر مرة، بالترتيب. بتتنادى من خيط الواجهة."""
+    paths = []
+    while True:
+        try:
+            batch = OPEN_PATHS.get_nowait()
+        except queue.Empty:
+            return paths
+        paths.extend(batch)
+
+
+def _read_open_request(connection):
+    """سطر الطلب كامل، بحد أقصى. b"" لو الطرف التاني ما بعتش حاجة."""
+    chunks = []
+    total = 0
+    while total < OPEN_REQUEST_BYTES:
+        try:
+            chunk = connection.recv(min(4096, OPEN_REQUEST_BYTES - total))
+        except Exception:
+            break
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if chunk.endswith(b"\n"):
+            break
+    return b"".join(chunks)
+
+
+def _open_paths_from_request(line):
+    """(المسارات، سبب الرفض). (None، "") لما الطلب يبقى مجرد سؤال قفل عادي."""
+    text = line.decode("utf-8", "replace").strip()
+    if not text.startswith(OPEN_REQUEST_PREFIX):
+        return None, ""
+    try:
+        data = json.loads(text[len(OPEN_REQUEST_PREFIX):])
+    except ValueError:
+        return [], "unreadable"
+    if not isinstance(data, list):
+        return [], "unreadable"
+    paths = [str(item) for item in data if isinstance(item, str) and item]
+    if not paths:
+        return [], "empty"
+    return paths[:explorer_menu.MAX_PATHS], ""
+
+
+def open_in_running_copy(paths, timeout=1.5):
+    """ملفات من كليك يمين: بنديها للنسخة اللي ماسكة الجلسة. True لو خدتها.
+
+    نفس البورتات اللي القفل بيرد عليها: نسخة مش شغالة، أو نسخة قديمة بترد على
+    سؤال القفل بس، أو بورت مش بتاعنا - كله بيرجع False، واللي نادى بيكمّل تشغيل عادي.
+    """
+    paths = [str(path) for path in paths if str(path)][:explorer_menu.MAX_PATHS]
+    if not paths:
+        return False
+    # ensure_ascii (الافتراضي) مقصود: الطلب بيفضل ASCII فمفيش ترميز يتلخبط في الطريق
+    line = (OPEN_REQUEST_PREFIX + json.dumps(paths)).encode("utf-8") + b"\n"
+    for port in LOCK_PORTS:
+        try:
+            probe = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        except Exception:
+            continue
+        reply = ""
+        try:
+            probe.settimeout(timeout)
+            probe.sendall(line)
+            reply = probe.recv(128).decode("ascii", "ignore").strip()
+        except Exception:
+            reply = ""
+        finally:
+            try:
+                probe.close()
+            except Exception:
+                diag.swallowed()
+        if reply.startswith("subflow ") and " took " in reply:
+            log("Explorer: handed %d file(s) to the copy that owns the session"
+                % len(paths))
+            return True
+    return False
 
 
 def _pid_alive(pid):
@@ -6431,6 +6550,10 @@ def run_cli_mode(argv):
     if len(argv) >= 2 and argv[1] == "--e2e":
         import e2e_smoke
         raise SystemExit(e2e_smoke.main(list(argv[2:])))
+    if len(argv) >= 2 and argv[1] in ("--register-shell", "--unregister-shell",
+                                      "--show-shell"):
+        # قايمة كليك يمين: نفس الموديول اللي setup.bat بينادي عليه من الكود المصدري
+        raise SystemExit(explorer_menu.main(list(argv[1:])))
     if len(argv) < 2 or argv[1] not in ("--pip", "--demucs", "--ffsubsync"):
         return False
     mode, rest = argv[1], list(argv[2:])
@@ -6466,6 +6589,11 @@ def main():
     log("Python: %s" % sys.version.split()[0])
     log("Path: " + BASE_DIR)
     log("App data: " + APP_DATA)
+    # ملف جاي من قايمة كليك يمين في المستكشف: لو فيه نسخة ماسكة الجلسة، هي اللي
+    # بتاخده، والنسخة دي بتقفل من غير نافذة ومن غير رسالة "البرنامج مفتوح بالفعل"
+    handed = explorer_menu.paths_from_argv(sys.argv[1:])
+    if handed and open_in_running_copy(handed):
+        return
     ui.pin_scaling(1.0)
     root = ui.Root()
     # نافذة واحدة بس: الرئيسية مستخبية لحد ما تتبني وتتلوّن كلها وبعدين تظهر مرة واحدة.
@@ -6552,6 +6680,28 @@ def main():
         log("Single-instance check failed:\n" + traceback.format_exc())
     else:
         _OWNS_SETTINGS[0] = True
+
+    # الملفات اللي جت مع التشغيل ده، واللي بتوصل بعد كده من كليك يمين: بتتسحب هنا
+    # على خيط الواجهة، لأن خيط البورت ما ينفعش يلمس Tk
+    if handed:
+        app.open_from_explorer(handed)
+
+    def take_handed_over():
+        try:
+            paths = take_open_paths()
+        except Exception:
+            paths = []
+            log("Could not read the handed-over files:\n" + traceback.format_exc())
+        if paths:
+            try:
+                root.deiconify()
+                root.lift()
+            except Exception:
+                diag.swallowed()
+            app.open_from_explorer(paths)
+        root.after(400, take_handed_over)
+
+    root.after(400, take_handed_over)
 
     def watch_session():
         """لو نسخة تانية خدت الجلسة: بنوقف الشغل بمسار زرار الإلغاء، وبعدين نقفل.
