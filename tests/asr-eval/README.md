@@ -231,8 +231,8 @@ A reference file is one line per segment, UTF-8, tab separated:
 
     start_ms<TAB>end_ms<TAB>text
 
-   0	9220	أكيد لأن ببساطة أقلك أنت كنت واثقة في قرارك اوي
-   9520	10970	فأنت أصلا ماكنتش فاهمة نفسك
+    <start_ms><TAB><end_ms><TAB><private reference text omitted>
+    <start_ms><TAB><end_ms><TAB><private reference text omitted>
 
 `refs\eg-01-S04.txt` in the private folder is scored against `eg-01-S04.srt`,
 `eg-01-S04_2.srt` and so on.
