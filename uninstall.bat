@@ -15,6 +15,8 @@ REM Desktop may be the user's own, so only our shortcut is deleted there.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[Environment]::GetFolderPath('Programs'); if($s){ $sub=Join-Path $s 'SubFlow'; if(Test-Path $sub){ Remove-Item $sub -Recurse -Force -ErrorAction SilentlyContinue; Write-Host ('Removed start-menu folder: ' + $sub) } }"
 
 REM قايمة كليك يمين بتاعتنا، فبتمشي مع البرنامج: خيار ميت على كل ملف أسوأ من مفيش خيار
+REM المفتاح ده بتاع SubFlow (Tk) وبس. SubFlow 4 بيكتب مفتاحه هو (SubFlow4) وبيمسحه
+REM uninstaller بتاعه، فالبرنامجين مش بيشيلوا قايمة بعض.
 reg delete "HKCU\Software\Classes\*\shell\SubFlow" /f >nul 2>nul
 
 if not exist "%DEST%" (
