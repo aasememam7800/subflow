@@ -7,6 +7,7 @@
 """
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -98,11 +99,31 @@ class MappingTable(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(parity.check_mapping(rows, self.lost("ui-control:save_btn"), self.root), [])
 
-    def test_a_row_for_a_capability_main_never_had_fails(self):
+    def test_a_row_for_a_capability_main_never_had_is_stale_not_a_failure(self):
+        # Changed on purpose: this used to assert a failure. A row that names a
+        # capability the current main never had describes a surface main no
+        # longer has, which is the table being written against an older main, not
+        # a defect in the branch under test. It is reported by
+        # stale_mapping_rows and named in the log, and it does not fail.
         rows, _ = self.parse(["| `ui-control:invented` | gap | - | - |"])
-        problems = parity.check_mapping(rows, [], self.root)
+        self.assertEqual(parity.check_mapping(rows, [], self.root), [])
+        self.assertEqual(parity.stale_mapping_rows(rows, ["ui-control:save_btn"]),
+                         ["ui-control:invented"])
+
+    def test_a_missing_row_still_fails_when_the_table_also_has_stale_rows(self):
+        # The teeth: a capability main has, the branch drops, and no row covers
+        # is still a failure, even when the table is full of stale rows.
+        rows, _ = self.parse(["| `ui-control:invented` | gap | - | - |"])
+        problems = parity.check_mapping(rows, self.lost("ui-control:slider"), self.root)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("ui-control:invented", problems[0])
+        self.assertIn("ui-control:slider", problems[0])
+        self.assertIn("no row", problems[0])
+        self.assertEqual(parity.stale_mapping_rows(rows, ["ui-control:slider"]),
+                         ["ui-control:invented"])
+
+    def test_a_live_row_is_not_stale(self):
+        rows, _ = self.parse(["| `ui-control:save_btn` | gap | - | - |"])
+        self.assertEqual(parity.stale_mapping_rows(rows, ["ui-control:save_btn"]), [])
 
     def test_a_status_the_gate_does_not_understand_fails(self):
         rows, problems = self.parse(["| `ui-control:save_btn` | maybe | - | - |"])
@@ -166,6 +187,32 @@ class TheRealGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("ui-control:slider", result.stdout)
         self.assertIn("no row", result.stdout)
+
+
+class TheGateOnAChangedSurface(unittest.TestCase):
+    """The gate on a main whose surface moved: stale decisions do not block."""
+
+    def test_a_stale_allowlist_entry_does_not_fail_the_run(self):
+        # The allowlist is keyed to the surface it was written against, the same
+        # way the mapping table is. After a surface change its entries name
+        # capabilities the new main never had. That is reported, and it does not
+        # fail the branch under test. The target here is the tree minus one UI
+        # module, so the comparison really runs rather than short-circuiting on
+        # identical inputs.
+        folder = tempfile.mkdtemp()
+        copy = os.path.join(folder, "tree")
+        os.makedirs(copy)
+        shutil.copytree(os.path.join(ROOT, "subflow_qt"), os.path.join(copy, "subflow_qt"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        for single in ("engine.py", "subflow_qt_main.py"):
+            shutil.copy2(os.path.join(ROOT, single), os.path.join(copy, single))
+        os.remove(os.path.join(copy, "subflow_qt", "pages_tools.py"))
+        result = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tools", "capability_parity.py"),
+             "--repo", ROOT, "--main-ref", "HEAD", "--target", copy],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("stale, not a failure", result.stdout)
 
 
 class TheGateOutput(unittest.TestCase):
