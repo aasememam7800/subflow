@@ -136,6 +136,22 @@ class MainWindow(QtWidgets.QMainWindow):
         # المتابعة: بانل تحت الطابور، لأن ناتجه ملف بيدخل الطابور.
         # مقفولة لحد قرار الفتح: البانل نفسه مش بيتبني، فمفيش مدخل يوصله
         # المستخدم - لا بالماوس ولا بالكيبورد ولا بتخطيط محفوظ.
+        # الحالة اللي الـslots بتقراها لازم تكون موجودة قبل بناء أي بانل: scan
+        # بيوصل من الـevent loop، والبانل بيتبني قبل ما النافذة تخلص، فقراية
+        # سمة لسه ما اتعملتش بترمي AttributeError من جوّه الـslot. Qt بيطبعها
+        # ويكمّل، والـscan بيتشال بصمت - وملف المستخدم ممكن ما يتلقّطش خالص.
+        self.thread = None
+        self.worker = None
+        self.busy = False
+        # كل خيوط المهام بتتحفظ هنا: مرجع محلي بيتلم من الذاكرة وQThread بيتدمر
+        # وهو شغال (Qt بيعمل abort). بنشيله بس لما finished توصل.
+        self._runners = []
+        self._burn_runner = None
+        self._syncing = False
+        self._sync_runner = None
+        self._setup_panel = None
+        self._setup_shown = False
+
         self.watch_host = _WatchHost(self)
         self.watch = WatchPanel(self.watch_host)
         if frozen.enabled("folder_watch"):
@@ -181,17 +197,6 @@ class MainWindow(QtWidgets.QMainWindow):
                             max(SETTINGS_MIN_H, min(probe.height(), 760)))
         self.resize(width, height)
 
-        self.thread = None
-        self.worker = None
-        self.busy = False
-        # كل خيوط المهام بتتحفظ هنا: مرجع محلي بيتلم من الذاكرة وQThread بيتدمر
-        # وهو شغال (Qt بيعمل abort). بنشيله بس لما finished توصل.
-        self._runners = []
-        self._burn_runner = None
-        self._syncing = False
-        self._sync_runner = None
-        self._setup_panel = None
-        self._setup_shown = False
         self._runner = self._spawn_runner()
         self._runner.status.connect(self._on_task_status)
         self._runner.result.connect(self._on_task_result)

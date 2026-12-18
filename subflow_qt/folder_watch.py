@@ -53,7 +53,11 @@ def scan_directory(folder, extensions, excluded):
             raise UnsafeFolder(folder)
     files = {}
     with os.scandir(folder) as entries:
-        for entry in entries:
+        # اسم مرتّب، مش ترتيب الدليل: os.scandir بيرجّع بترتيب فهرسة الـNTFS
+        # (غالبًا ترتيب الإنشاء، وبيتغيّر لما ملف يتشال ويتعمل تاني)، فطابور
+        # المتابعة كان بياخد الملفات بترتيب مش ثابت من جهاز لجهاز ومن تشغيل
+        # لتشغيل. الترتيب ده هو اللي الاختبارات بتعتمد عليه.
+        for entry in sorted(entries, key=lambda item: item.name.lower()):
             if not entry.name.lower().endswith(extensions):
                 continue
             try:

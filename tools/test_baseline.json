@@ -244,7 +244,7 @@
   "plain": 0
  },
  "tests/test_qt_folder_watch.py": {
-  "methods": 13,
+  "methods": 17,
   "plain": 0
  },
  "tests/test_qt_glossary_io.py": {
