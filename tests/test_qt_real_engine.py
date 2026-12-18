@@ -50,6 +50,11 @@ def media():
 
 @unittest.skipUnless(HAVE, "needs PySide6 + the real engine: %s" % WHY)
 class RealEngine(unittest.TestCase):
+    def setUp(self):
+        # حالة القبو عالمية؛ اختبار بيقول «مفيش مفتاح» لازم يبدأ من غير حالة
+        import translate
+        translate.set_key_state({})
+
     @classmethod
     def setUpClass(cls):
         import i18n

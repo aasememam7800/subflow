@@ -1039,6 +1039,9 @@ def configure(keys=None, key_state=None):
         for name, value in key_state.items():
             if value:
                 KEY_STATE[name] = str(value)
+    elif keys is None:
+        # نداء من غير أي وسيط = إعادة ضبط كاملة، وده اللي الاختبارات بتستخدمه
+        KEY_STATE.clear()
 
 
 def _post_json(url, payload, headers, name, timeout=30):
