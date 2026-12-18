@@ -168,10 +168,20 @@ class CuePreviewPanel(QtWidgets.QFrame):
 
         # رأس مطوي: المعاينة بتاخد مساحة الجدول لو فضلت مفتوحة على طول،
         # والاختيار بيتفضل محفوظ للمستخدم بين التشغيلات
-        head = QtWidgets.QHBoxLayout()
+        # السطر في هولدر باتجاه LTR مثبّت: الويدجت بيورّث اتجاه التطبيق (اللي
+        # بيتغيّر مع اللغة على مستوى QApplication) وبيسحب التخطيط معاه، فسطر
+        # واحد كان بيتقلب في لغة ويفضل زي ما هو في تانية حسب اللي حصل قبله
+        # في نفس العملية. الترتيب نفسه بيتحط بإيدينا في _apply_direction.
+        self.head_holder = QtWidgets.QWidget()
+        self.head_holder.setLayoutDirection(QtCore.Qt.LeftToRight)
+        head = QtWidgets.QHBoxLayout(self.head_holder)
+        head.setContentsMargins(0, 0, 0, 0)
         self.head = head
         head.setSpacing(6)
         self.header_btn = CueHeaderButton()
+        # النص بيتقري LTR مهما كان اتجاه السطر: Qt بيقص النص العربي في
+        # QToolButton RTL، والسهم بيترسم بإيدينا مش من الستايل.
+        self.header_btn.setLayoutDirection(QtCore.Qt.LeftToRight)
         self.header_btn.toggled.connect(self.set_open)
         # الحالة بتتقصّ بـ(…) ومعاها التلميح: على عمود السطور (360) كانت
         # بتفرض 417 بكسل، فالكارت كان بيبقى أوسع من عموده والنص بيتقطع
@@ -192,7 +202,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
         self.pick_btn.clicked.connect(self.pickRequested.emit)
         self.pick_btn.hide()
         head.addWidget(self.pick_btn, 0)
-        outer.addLayout(head)
+        outer.addWidget(self.head_holder)
 
         self._apply_direction()
 
@@ -246,10 +256,18 @@ class CuePreviewPanel(QtWidgets.QFrame):
         الصح في اللغتين بدل ما يفضل في نفس الناحية.
         """
         rtl = i18n.is_rtl()
-        # السطر نفسه بيتقلب: أول حاجة بتتضاف بتبقى في الطرف اللي بيبدأ منه
-        # السطر، فأي كنترول جديد بياخد مكانه من غير ما يتكتب فيه اتجاه.
-        self.head.setDirection(QtWidgets.QBoxLayout.RightToLeft if rtl
-                               else QtWidgets.QBoxLayout.LeftToRight)
+        # الترتيب بيتحط بإيدينا، مش بالاعتماد على اتجاه التخطيط: الويدجت
+        # بيورّث اتجاه التطبيق (اللي بيتغيّر مع اللغة على مستوى
+        # QApplication)، فسطر واحد ممكن يتقلب في لغة ويفضل زي ما هو في
+        # تانية حسب اللي حصل قبله في نفس العملية. الترتيب الصريح ده بيخلي
+        # السطر واحد في اللغتين مهما كان اتجاه التطبيق، وأي كنترول جديد
+        # بيتضاف في `parts` بياخد مكانه الصح.
+        parts = [self.header_btn, self.summary, self.retry_btn, self.pick_btn]
+        if rtl:
+            parts.reverse()
+        for index, widget in enumerate(parts):
+            self.head.removeWidget(widget)
+            self.head.insertWidget(index, widget, 1 if widget is self.summary else 0)
         self.header_btn.set_chevron(self._chevron(self.header_btn.isChecked()))
 
     def _chevron(self, opened):
