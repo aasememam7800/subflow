@@ -38,8 +38,7 @@ Where a line does not say which it is, treat it as proposed rather than confirme
 - Visible glossary, and term extraction for the user to approve
 - CPS with preview and undo
 - Multi-target translation
-- Chapters and description
-- Watch folder
+- Basic ASS templates
 
 ### Paid, optional
 - Brand kit and professional templates
@@ -57,13 +56,13 @@ Merging is an event, not an upgrade. A thing that is merged and frozen is decide
 
 How a frozen thing ships: **hidden and locked**. No announcement, no support, and no entry point the user can reach until it is unfrozen. The reason is not secrecy, it is arithmetic. Merging early stops the old branch from ageing into a permanent conflict, which is the same problem #67 had, and leaving the code on a side branch instead means it drifts against main forever. A lock means the user never meets it, so there is nothing to complain about and nothing to support.
 
-Unfreezing is one written decision: which golden item closes it, and who signs that off. Nothing unfreezes because it has been sitting there a while.
+**There is one list of frozen things, and it is the table in Article 5**, in the rows marked *merged, frozen*. A second list anywhere else is how two people end up reading two different scopes.
 
-- Vertical output for TikTok, Reels and Shorts, including the platform presets.
-- Folder watch.
+**A frozen thing unfreezes at triage, not at a whim and not at a date.** Triage is the same moment the queue cap is released: when the open work has been sorted, the frozen rows are reviewed with it, and each one either stays frozen or takes its single written decision naming the feature, the SHA it will be unfrozen at, and the evidence required. Nothing unfreezes because it has been sitting there a while, and a merge or a green local run is not a release.
 
-### Unplaced: needs a decision
-- **Basic ASS templates.** Muse's first list put these in golden; the agreed five do not mention them. Neither in nor out, and nobody treats either reading as decided.
+What is frozen today, in the Article 5 table: vertical output for TikTok, Reels and Shorts including the platform presets, and folder watch.
+
+**Folder watch is merged, and one half of it is not connected.** Dragging a folder onto the window is still not wired: `folderDropped` has no consumer, and the pull request that would have connected it closed without merging. That is part of what the unfreeze decision has to settle, not a separate piece of work someone can pick up.
 
 ---
 
@@ -76,6 +75,7 @@ These outrank any single feature.
 3. **Arabic-first is a claim to be earned.** It comes out of the marketing if the accuracy gap is never closed.
 4. **A silent installer does not pop a window.** No change that landed for a reason is reversed by a merge.
 5. **Nothing is decided by being written down.** Writing it here makes it checkable, not true.
+6. **The interface opens in English, and the language is a setting.** English is the default on a fresh install. The interface language is chosen from settings, and every other language is optional and off until the user picks it. This sits beside constraint 3 rather than against it: Arabic-first is a claim about quality, not a claim about what the app assumes on first open.
 
 ---
 
@@ -118,31 +118,33 @@ Sequencing: after #58, built on #82's tray, no parallel work.
 
 Every line here carries its state and the main SHA it was verified against: **merged**, **open PR**, or **published release**. A line without a state and a SHA is a proposal, however confident it sounds.
 
-Verified against the repository at the time of writing, and re-verified before this document is treated as complete. Anything whose merge commit could not be confirmed is listed as unverified rather than given a guessed SHA. Every SHA below was read from `git log` on main, not from memory, and main was at `c7c21d976b6967ac04ebef1a4f5f598095ab48b6` when the table was filled.
+Verified against the repository at the time of writing, and re-verified before this document is treated as complete. Anything whose merge commit could not be confirmed is listed as unverified rather than given a guessed SHA. Every SHA below was read from `git log` on main, not from memory, and main was at `d285ed14594ec3e3470b4942b5ddd216bfa1b9f0` when the table was filled.
 
 | what | state | main SHA |
 |---|---|---|
-| Vertical output for TikTok, Reels and Shorts | merged, frozen | `4d8c4f611726af6140f2845baaa5ddd2cb423456`, merge of #80 |
-| Folder watch | merged, frozen | `806dc7bee7da9149a5af04e4453195a589568fa3`, merge of #82 |
+| Vertical output for TikTok, Reels and Shorts | needs re-verification: main moved in `vertical_output.py` at `9107fb2`, in the merge of #103 | `4d8c4f611726af6140f2845baaa5ddd2cb423456`, merge of #80 |
+| Folder watch | merged, frozen; the folder drop is not connected, see Article 1 | `806dc7bee7da9149a5af04e4453195a589568fa3`, merge of #82 |
 | Right-click any file in Explorer to send it to SubFlow | merged | `169f82f67582d0cbccfa0b2c9a536f538c10229f`, merge of #95 |
-| Cue duration capped at 7 seconds in reflow | merged | `dfad6b0dbeb95b94eeab5a877844e32a9cb3d910`, merge of #96 |
+| Cue duration capped at 7 seconds in reflow | needs re-verification: main moved in `subtitles.py` at `9107fb2`, in the merge of #103 | `dfad6b0dbeb95b94eeab5a877844e32a9cb3d910`, merge of #96 |
 | The updater | merged | `c25ff04904f705af50bf246c9dd59153df991917`, a direct commit on main, not a merge |
 | Per-project memory, storage half | merged, consumer still being wired | `57851a4bb634e2283e1af079b6b6e95aa1c02fa6`, merge of #77 |
-| Export and delivery: SRT, VTT, ASS, SSA, TXT, Word, PDF, the QC check, the translation memory | merged | `cf10752143c3e18380af76bd3b11f75fef76fa19` for the formats in the base import; `60d4afe5bcb22330d0f312694d94beeff72654fd` for the delivery QC check; `b3bafd845232ef12a0192caac2eb2a69abf717c4` for the translation memory, carried further by `5c357d659cb818f3f03bdf3939d978316fbd36b9`, the merge of #69. The first three are direct commits on main |
-| Languages: Arabic and English interface, plus Turkish, French, Spanish, Russian | merged | `cf10752143c3e18380af76bd3b11f75fef76fa19`, the base import. No later commit adds those four languages, so they arrived with the base tree rather than through a pull request |
+| Export and delivery: SRT, VTT, ASS, SSA, TXT, Word, PDF, the QC check, the translation memory | needs re-verification: main moved in `delivery_qa.py`, `qc.py` and `translation_qa.py` at `9107fb2`, in the merge of #103 | `cf10752143c3e18380af76bd3b11f75fef76fa19` for the formats in the base import; `60d4afe5bcb22330d0f312694d94beeff72654fd` for the delivery QC check; `b3bafd845232ef12a0192caac2eb2a69abf717c4` for the translation memory, carried further by `5c357d659cb818f3f03bdf3939d978316fbd36b9`, the merge of #69. The first three are direct commits on main |
+| Languages: the interface in Arabic and English, English by default and switchable in settings; translation targets Arabic, English, Korean and Japanese; French and Turkish are source languages for transcription; Spanish and Russian are not in the build | needs re-verification: main moved in `langs.py` at `9107fb2`, in the merge of #103 | `cf10752143c3e18380af76bd3b11f75fef76fa19` for the language set, the base import: `lang.json` carries the `ar` and `en` interface only, and `translate.py` lists `fr`, `tr`, `ko` and `ja` with no `es` or `ru`. The default is read from the tree at the same commit: `subflow_qt_main.py` calls `i18n.set_language(settings.get("ui_language", "ar"))`, `video_clean.py` defaults `ui_language` to `"ar"` in its settings, and both shells expose the choice (`subflow_qt/pages.py` language box, `video_clean.py` settings). So constraint 6 describes where the build is going, not where it is |
 | The gates: release checks, capability parity, merge-symbols, Windows end-to-end, the merge queue | merged, except the merge-symbols gate, which is in open PR #100 and not on main | `cf10752143c3e18380af76bd3b11f75fef76fa19` for the release checks and for the merge queue in the Windows workflow; `03cab9569b46478bc271f0fbeabe9acc88daf543`, merge of #61, for capability parity; `b821072c550b74b5633e7d5cd6641d2492e213f5`, merge of #62, for the Windows end-to-end job |
-
-Three features landed first as a direct commit and were carried further by a pull request: vertical output at `dcc512d0871c254ffdfc8b1e05b36bfbb0ea16e0`, folder watch at `a03fb35e888780ea81e951e34c4168b0e14adb63`, and the Explorer menu at `243820dd2b5b92fbe245977e573f2bfe132942ba`. The SHA in the row is the merge that carried the behaviour the row describes.
 
 Nothing in this table is in a published release. The shipped build remains 4.0.0. Pull request numbers and history live in the repository, not here.
 
-## Article 6: the open contradictions
+**A row is *needs re-verification* when main has moved in the files that row describes.** The state it records was true at its commit and is not a promise about later ones. So a row whose area has not been touched stays current however far main has moved, and a row whose area has been touched is not current however recently it was checked.
 
-None of these is decided. They are written down so they can be.
+The trigger is deliberately the files and not the head. "Older than the head" would fire on every row the moment anything merged, and a flag that is always on says nothing, which is the same defect as a check that cannot fail. Without any trigger at all, the table quietly becomes a set of certificates against older commits, which is exactly what happened to its first version: the states were recorded against `c7c21d9` and then read as if they described whatever main had become.
 
-1. **Hy-MT3 against the standing rule.** Golden 5 brings in Hy-MT3. There is limited evidence that its output in the samples tested was in Arabic, which is not evidence that the Arabic is good. What is missing is a quality measurement on Arabic. Either it is measured before golden, or golden 5 reduces to transparency plus a first run on whatever the default engine is.
-2. **The confidence chip.** The approved mockup shows confidence as a green, amber and red number band; golden 3 forbids showing an uncalibrated score as a number. One must change. Option A, the tree wins: a plain flag plus a weak-cue list, costing one new screen and a threshold nobody has calibrated yet, and it is the only version where a red mark means something actionable. Option B, the mockup wins: the bands stay, costing nothing to build because the sidecar carries the score, but putting a number on screen that this build has not measured, and a wrong 0.9 is worse than no number because people will trust it.
-3. **Chapters and description** are a publishing feature in a tree built for subtitlers. The one item worth cutting rather than scheduling.
+## Article 6: the contradictions, and how they were closed
+
+The first three are decided and the decision is written beside each one, so that nobody reopens them by accident. The fourth is still open. A contradiction that is written down and left open is honest; one that is written down and then quietly read as settled is how a document starts lying.
+
+1. **Hy-MT3 against the standing rule.** Closed: **Hy-MT3 is out of golden.** Golden 5 means transparency and a first run on whatever the default engine is, and nothing more. There is limited evidence that the output in the samples tested was in Arabic, which is not evidence that the Arabic is good, and the standing rule forbids shipping a language on unmeasured quality. It comes back only with a measurement on Arabic.
+2. **The confidence chip.** Closed: **Option A, the tree wins.** A plain flag plus a weak-cue list. The mockup's green, amber and red number band is out, because golden 3 forbids showing an uncalibrated score as a number and a wrong 0.9 is worse than no number, since people trust it. The cost is one new screen and a threshold nobody has calibrated yet, and it is the only version where a red mark means something a user can act on.
+3. **Chapters and description.** Closed: **cut.** They are a publishing feature in a tree built for subtitlers, and the one item worth cutting rather than scheduling. Basic ASS templates take their place in 1.1.
 4. **Colour in the approved design.** The redesign adds four semantic colours on its components page and five in one queue mockup. If the rule is one colour for confirmation and red only for real trouble, the design document needs the same edit the app does, or the new shell ships the same problem.
 
 ---
@@ -181,4 +183,8 @@ These rules came out of one long night and they outlast any feature. They are th
 28. **The freeze ends when the queue is triaged, not when it is empty.** Fixing a broken main or a data-loss path is exempt from the cap and says so in its own name.
 29. **A green local run on a different interpreter is evidence, not proof.** CI on 3.11 is the judge, and a local pass on anything else is reported as evidence.
 30. **Unfreezing is one written decision naming the feature, the SHA and the evidence required.** A merge is not a release, and a green local run is not a release.
-31. **When a test is removed or skipped, the record says what behaviour it protected and what replaced it, or why it went.** Matching test counts prove nothing about coverage: a count that stays the same while the tests underneath it change is the most comfortable way to lose a behaviour.
+31. **When a test is removed, skipped or changed, the record names the capability that was lost and what covers it now, or why it went.** Matching test counts prove nothing about coverage. A deleted or skipped test is the visible case; the dangerous one is a test that stays in place, keeps its name and its count, and quietly stops asserting the behaviour it was written for.
+32. **An objection must name what it objects to.** A no-go that names no rule, change or line is recorded and answered once, but it does not hold a merge. An unnamed objection is a veto nobody can lift, which is worse than a disagreement, because a disagreement can be settled.
+33. **An objection to something the owner decided goes to the owner in the same block.** The answer is either change it, or keep it with the reason written down, and then the work moves. Nothing rests in "awaiting review": a green change held on an unanswered objection is time spent and nothing bought.
+34. **A check whose red is structural is fixed by a decision, not by entries.** When a gate fails because it compares the wrong things, the fix is to change what the gate reads, not to write N exceptions. N exceptions that all say the same sentence is a blanket allowlist wearing a different coat.
+35. **A stall caused by the process is a defect in the process.** When a rule, a gate, a review or a cap is the only thing holding work that is otherwise ready, moving the work outranks the process. Whoever unblocks it records what they set aside, why, and what they did instead, and puts it in front of the owner at the earliest opportunity. A process that stops work is not being followed carefully, it is failing. Two things are never covered by this rule: spending money, and sending words as the owner to anyone outside this work.
