@@ -12,7 +12,7 @@ scoring script and the procedure are ours and carry no such limit.
 than the Egyptian clips described below: modern standard Arabic, English,
 background noise and one long file, as well as the Egyptian slot. Its definition,
 its sources, its freeze rule and what it does not cover are in `SET.md`. The
-numbers on the current main are in `RESULTS-v1.md`.
+numbers measured on main at `9beae26` are in `RESULTS-v1.md`.
 
 Three numbers per run, and only three: **word error rate**, **start-timing
 error** (bias and MAE) and **speech coverage** - the share of the reference
@@ -45,7 +45,7 @@ uses the Python that comes with the build.
 | clip length | 13.3 s to 37.6 s |
 | speakers | 13, one interview each |
 | reference segments | 133 (the cues a correct transcription should produce) |
-| reference words | 2,298 |
+| reference words | 2,293 |
 | clips with no English | 13 |
 | clips with some English | 17 (1 to 27 English words each) |
 

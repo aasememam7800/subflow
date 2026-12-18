@@ -1,8 +1,9 @@
-# Numbers on current main, and what still needs a human
+# Historical numbers measured at 9beae26, and what still needs a human
 
 Measured on set v1 (`SET.md`), through the app's default transcription path
 (`run_main.py`: small model, int8, beam 5, VAD on, word timestamps on, no
-denoise, no reading pass, no skip-silence), head `9beae26`.
+denoise, no reading pass, no skip-silence), on main head `9beae26`. This is the
+code revision measured, not a claim about the current main head.
 
 **Read the coverage row before the WER row.** It is the number that catches a
 pipeline quietly dropping audio, and it is the one that behaved differently
@@ -48,7 +49,7 @@ What the three numbers say, in order of how much they should worry someone:
    the case the coverage number exists for: without it, a run that silently
    drops a third of a noisy file looks like "a hard file" instead of "a pipeline
    losing audio".
-2. **WER on Egyptian with the shipped default model is 63.6%.** One word error is
+2. **At measured head `9beae26`, WER on Egyptian with the small default model was 63.6%.** One word error is
    0.04 points here, so that number is stable; it is not a measurement artefact.
    The CER/WER gap (34.9% against 63.6%) says a good part of it is spelling and
    morphology rather than mishearing, which is what dialect Arabic does to a
@@ -65,7 +66,7 @@ What the three numbers say, in order of how much they should worry someone:
 `tests/asr-eval/calibrate.py`, on 289 cues from the 32 measured clips, labels each
 cue by aligning its words with the reference and asks what the marker achieves.
 
-Today's marker (`avg_logprob < -1.0`, `no_speech_prob > 0.6`,
+The marker at measured head `9beae26` (`avg_logprob < -1.0`, `no_speech_prob > 0.6`,
 `compression_ratio > 2.4`), with "needs a human" defined as a cue whose own word
 error rate is above 30% or that contains no reference word at all:
 
@@ -89,7 +90,7 @@ separates a line needing a human from one that does not, because on this materia
 Two conclusions, both of which are about design rather than tuning:
 
 - **Do not ship a per-line "needs review" marker on Arabic with this signal.**
-  At the current threshold it marks one bad line in eight; at a threshold that
+  At this threshold it marks one bad line in eight; at a threshold that
   catches them it marks everything. A marker that is wrong in both directions is
   worse than no marker, because it teaches the user to ignore it.
 - **What is needed is a signal that tracks errors, not decoding confidence**:
@@ -105,11 +106,11 @@ not support would have made this file look better and the product worse.
 
 `tests/asr-eval/translation/` selects 12 samples from 12 clips (the lines that
 carry a number or a Latin word), pre-screens them mechanically, and produces the
-worksheet. All 12 currently report "nothing to check: run the app on this sample
-first", because no machine output has been filled in yet - that is the honest
-state, and `check_translation.py` refuses to call an empty line a pass.
+worksheet. The generator selects 12 rows and leaves `machine` empty; no sample
+JSON is committed, so the checker says "nothing to check" until a run fills it.
+It refuses to call an empty line a pass.
 
-What is verified today, by unit test rather than by a full run:
+What the unit tests verify, not full translation results:
 
 - a changed number fails (`٣٥` rendered as `53`);
 - a Latin-letter transliteration of the source fails the prose check

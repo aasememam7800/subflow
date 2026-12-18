@@ -21,8 +21,8 @@ Slots, and why each one is here:
                (other speakers from this set) and pink noise. Synthetic and
                deterministic, so it is reproducible; real street/cafe noise is
                still missing and is listed as a gap in SET.md.
-    long       one 14-minute file made of the whole Egyptian slot, to catch a
-               pipeline that quietly stops partway through a long file.
+    long       one six-minute file made from the first 12 Egyptian clips in
+               sorted id order, to catch a pipeline that quietly stops partway through.
 
 The audio and the reference text are written to --out and never belong in this
 repository. Only this script, the lock format and the numbers go in.
@@ -403,7 +403,7 @@ def slot_noise(out_dir, manifest, seed=20261218):
 
 
 def slot_long(out_dir, manifest):
-    """One long file: the whole Egyptian slot, joined with 0.3 s of silence."""
+    """One long file made from the first 12 Egyptian clips in sorted id order."""
     egyptian = [clip for clip in manifest if clip["group"] == "egyptian"]
     if not egyptian:
         print("  long: no egyptian clips, slot skipped")

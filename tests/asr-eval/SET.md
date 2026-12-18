@@ -17,8 +17,8 @@ format, and the numbers.
 | `msa` | 40 | 3 min 52 s | 378 | Modern Standard Arabic read sentences, Mozilla Common Voice 18. Egyptian is not MSA; a set of one dialect says nothing about the other. |
 | `english` | 20 | 3 min 10 s | 458 | read English sentences, LibriSpeech test-clean. |
 | `noise` | 4 | 1 min 3 s | 201 | the same clips with babble (other speakers from this set) at 10 dB SNR and pink noise at 5 dB SNR, mixed deterministically. |
-| `long` | 1 | 14 min 42 s | 2,293 | the whole `egyptian` slot joined with 0.30 s of silence, to catch a pipeline that stops partway through a long file. |
-| **total** | **95** | **37 min 20 s** | **5,623** | |
+| `long` | 1 | 6 min 2 s | 893 | the first 12 Egyptian clips by sorted id, joined with 0.30 s of silence, to catch a pipeline that stops partway through a long file. |
+| **total** | **95** | **28 min 40 s** | **4,223** | |
 
 Reference lines are the truth for scoring: for `egyptian` they are the corpus's
 own turn boundaries, for `msa` and `english` one segment per clip, and for
