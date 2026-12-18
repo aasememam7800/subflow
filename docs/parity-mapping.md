@@ -1,10 +1,10 @@
 # Final table: every capability main has, and where it stands
 
-Source: `tools/capability_parity.py` on this tree. Capabilities derived from main: **142**. Reached by name: **81**. Rebuilt under a new name: **11**. Allowlisted with a written decision: **7**. Not reached: **43** - every one of those 43 has a row below, with the Qt control that carries it or the word gap and what it would take.
+Source: `tools/capability_parity.py` on this tree. Capabilities derived from main: **142**. Reached by name: **81**. Rebuilt under a new name: **11**. Allowlisted with a written decision: **7**. Left open by the name comparison: **43** - and every one of those 43 has a row in the table the gate reads: **33 reached** (a control and a test that names it) and **10 gap** (a decision, with its reason in the row).
 
 This file is the parity gate's mapping: one row per old Tk control, and the shell control that carries the same capability now. It lives in the tree because an artifact on one machine is a note to self, not a plan.
 
-The 52 split into six groups. Nothing in this table is silently dropped; a row is either guarded by a named test, or blocked with the reason it cannot land in this PR.
+The sections below are the per-control reasoning, in the order the gate lists them. Nothing here is silently dropped: a row is either guarded by a named test, or a gap with the reason and what it would take. Section G carries the rows the gate reports open, section F the engine entry points, and the last section is the table the gate parses.
 
 ## A. Transcription options (12 rows) - shell equivalent: the pre-flight dialog and the queue
 
