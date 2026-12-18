@@ -391,13 +391,21 @@ class CuePreviewPage(unittest.TestCase):
         بترجع لـself.current في الحالة دي، فبنمشي على نفس المسار بدل ما
         الاختبار يعتمد على سلوك الويدجت.
         """
+        # الصف لازم يكون موجود قبل ما نختاره: الجدول بيتملي من التحميل، وعلى
+        # مشغّل بطيء الاختيار بييجي قبل الصف فيفضل على 0.
+        from test_qt import wait_until
+        self.assertTrue(wait_until(self.app, lambda: page.table.rowCount() > row, 8),
+                        "the table only has %d row(s); row %d was never there to select"
+                        % (page.table.rowCount(), row))
         page.table.selectRow(row)
         self.app.processEvents()
         if page._current_row() != row:
             page.current = row
             page._update_preview()
             self.app.processEvents()
-        self.assertEqual(page._current_row(), row)
+        self.assertTrue(wait_until(self.app, lambda: page._current_row() == row, 8),
+                        "selecting row %d left the page on row %d"
+                        % (row, page._current_row()))
 
     def wait(self, page, timeout=8.0):
         from test_qt import wait_until
