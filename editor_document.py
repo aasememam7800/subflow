@@ -264,7 +264,7 @@ class Document(object):
             return MergeReport(False, "provenance")
         if len(texts or []) != len(self.cues) or len(sources or []) != len(self.cues):
             return MergeReport(False, "count")
-        whole_file_changed = bool(src_changed)
+        whole_file_changed = None if src_changed is None else bool(src_changed)
         for index, cue in enumerate(self.cues):
             new_text = texts[index]
             source = str(sources[index] or "")
@@ -282,12 +282,13 @@ class Document(object):
                         report.kept += 1
                 else:
                     # مفيش نص أصلي مسجّل للسطر ده: الحكم من الملف كله.
-                    cue.stale = whole_file_changed
+                    cue.stale = bool(whole_file_changed)
                     if cue.stale:
                         report.stale += 1
                     else:
                         report.kept += 1
-                        report.unverified += 1
+                        if whole_file_changed is None:
+                            report.unverified += 1
             else:
                 if new_text is not None and str(new_text) != cue.text:
                     cue.text = str(new_text)

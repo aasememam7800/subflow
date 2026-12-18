@@ -120,9 +120,18 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(document.state_of(0), ed.STALE)
         fresh = ed.Document.from_rows(rows("واحد", "اتنين"))
         fresh.set_text(0, "واحد بإيدي")
-        report = fresh.apply_machine(["a", "b"], ["", ""], src_changed=False)
+        report = fresh.apply_machine(["a", "b"], ["", ""], src_changed=None)
         self.assertEqual(report.kept, 1)
         self.assertEqual(report.unverified, 1)
+        self.assertEqual(fresh.rows()[0][2], "واحد بإيدي")
+
+    def test_a_compared_unchanged_whole_file_does_not_count_as_unverified(self):
+        fresh = ed.Document.from_rows(rows("واحد", "اتنين"))
+        fresh.set_text(0, "واحد بإيدي")
+        report = fresh.apply_machine(["a", "b"], ["", ""], src_changed=False)
+        self.assertEqual(report.kept, 1)
+        self.assertEqual(report.unverified, 0)
+        self.assertEqual(fresh.rows()[0][2], "واحد بإيدي")
 
     def test_translate_anyway_replaces_the_edit_when_the_user_asks(self):
         self.doc.set_text(1, "اتنين بإيد المستخدم")
