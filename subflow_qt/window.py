@@ -108,6 +108,7 @@ class _WatchHost(QtWidgets.QWidget):
 
 class MainWindow(QtWidgets.QMainWindow):
     languageChanged = QtCore.Signal(str)
+    folderDropped = QtCore.Signal(str)
 
     """الشاشة الواحدة. مفيش ويزارد ومفيش تاب لكل خطوة."""
 
@@ -210,6 +211,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.stage_timer.start()
 
         self._standing_down = False
+        # ملفات جاية من قايمة كليك يمين في المستكشف: المحرك بيسيبها في طابور،
+        # والنافذة بتسحبه هنا على خيط الواجهة (خيط البورت ما ينفعش يلمس Qt)
+        self.open_timer = QtCore.QTimer(self)
+        self.open_timer.setInterval(300)
+        self.open_timer.timeout.connect(self._take_open_paths)
+        self.open_timer.start()
+        # نبض الجلسة: بنسأل المحرك كل ٥ ثواني لو نسخة تانية خدت الجلسة
         self.session_timer = QtCore.QTimer(self)
         self.session_timer.setInterval(5000)
         self.session_timer.timeout.connect(self._watch_session)
@@ -336,6 +344,43 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         folders = [path for path in paths if os.path.isdir(path)]
         files = [path for path in paths if path not in folders]
+        if folders:
+            # لوحة المتابعة هي اللي بتفعّل أو تغيّر مجلد المتابعة
+            self.folderDropped.emit(folders[0])
+
+    # ---------- ملفات من كليك يمين في المستكشف ----------
+    def _take_open_paths(self):
+        take = getattr(self.engine, "take_open_paths", None)
+        if not callable(take):
+            return
+        try:
+            paths = take()
+        except Exception:
+            self.engine.log_exception("take_open_paths failed")
+            return
+        if paths:
+            self.open_paths(paths)
+
+    def open_paths(self, paths):
+        """ملف من قايمة كليك يمين: النافذة بترجع، والملف بياخد مساره.
+
+        الفيديو والصوت بيروحوا للطابور ويبدأ على طول، لأن ده كل الغرض من
+        اللفة دي. الترجمة والنص والمستند بيروحوا لمكانهم. النوع اللي التطبيق
+        ما بيعرفهوش بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش.
+        """
+        self._restore_window()
+        groups = routing.split(paths, self.engine.INPUT_EXTS)
+        usable = any(groups.get(kind) for kind in
+                     (routing.MEDIA, routing.SUBTITLE, routing.TEXT, routing.PAIRS,
+                      routing.DOCUMENT))
+        added = self.add_paths(paths)
+        if added and not self.is_busy():
+            self.start_batch()
+        elif not usable:
+            name = os.path.basename(str(paths[0])) if paths else ""
+            QtWidgets.QMessageBox.information(self, UI_NAME,
+                                              tr("route_unknown") % name)
+
         said = []
         if folders:
             said.append(tr("drop_folder_unconnected") % os.path.basename(folders[0]))

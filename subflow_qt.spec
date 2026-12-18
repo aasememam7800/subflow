@@ -35,7 +35,7 @@ datas = [
     (os.path.join(HERE, "licenses", "HarfBuzz.txt"), "licenses"),
 ]
 binaries = []
-hiddenimports = ["engine", "diag", "video_clean", "subflow_qt", "subflow_qt.window", "subflow_qt.pages",
+hiddenimports = ["engine", "diag", "video_clean", "explorer_menu", "subflow_qt", "subflow_qt.window", "subflow_qt.pages",
                  "subflow_qt.widgets", "subflow_qt.worker", "subflow_qt.theme", "subflow_qt.strings",
                  "subflow_qt.icons", "subflow_qt.pages_tools", "subflow_qt.pages_editor",
                  "subflow_qt.pages_export", "subflow_qt.pages_music", "subflow_qt.pages_check",

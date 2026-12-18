@@ -40,4 +40,10 @@ Name: "{autoprograms}\SubFlow 4"; Filename: "{app}\SubFlow4.exe"
 Name: "{autodesktop}\SubFlow 4"; Filename: "{app}\SubFlow4.exe"; Tasks: desktopicon
 
 [Run]
+; The right-click entry writes itself through the program, so the registry values
+; live in one file (explorer_menu.py) and not in a second copy here.
+Filename: "{app}\SubFlow4.exe"; Parameters: "--register-shell"; Flags: runhidden
 Filename: "{app}\SubFlow4.exe"; Description: "{cm:LaunchProgram,SubFlow 4}"; Flags: nowait postinstall skipifsilent unchecked
+
+[UninstallRun]
+Filename: "{app}\SubFlow4.exe"; Parameters: "--unregister-shell"; Flags: runhidden

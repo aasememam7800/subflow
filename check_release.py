@@ -34,7 +34,7 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
             "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py",
             "lastrun.py", "lang.json", "run.bat", "setup.bat", "uninstall.bat",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
-            "engine.py", "diag.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "delivery_qa.py", "vertical_output.py", "glossary_tm.py", "memory_io.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "filestate.py", "THIRD_PARTY_LICENSES.md", "ffmpeg.json",
+            "engine.py", "diag.py", "explorer_menu.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "delivery_qa.py", "vertical_output.py", "glossary_tm.py", "memory_io.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "filestate.py", "THIRD_PARTY_LICENSES.md", "ffmpeg.json",
             "licenses/README.md", "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt",
             "licenses/Apache-2.0.txt", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md"]
 
@@ -442,6 +442,79 @@ def ci_honesty_problems(root=HERE):
     return problems
 
 
+
+def _always_leaves(stmt):
+    """True when this statement cannot fall through to the next one."""
+    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+        return True
+    if isinstance(stmt, ast.If):
+        return (bool(stmt.body) and bool(stmt.orelse)
+                and _block_leaves(stmt.body) and _block_leaves(stmt.orelse))
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        return _block_leaves(stmt.body)
+    if isinstance(stmt, getattr(ast, "Try", ())) \
+            or isinstance(stmt, getattr(ast, "TryStar", ())):
+        if not _block_leaves(stmt.body):
+            return False
+        for handler in stmt.handlers:
+            if not _block_leaves(handler.body):
+                return False
+        if stmt.orelse and not _block_leaves(stmt.orelse):
+            return False
+        return True
+    return False
+
+
+def _block_leaves(block):
+    for stmt in block:
+        if _always_leaves(stmt):
+            return True
+    return False
+
+
+def _statement_blocks(node):
+    """Every statement list that runs as one block, for one AST node."""
+    for field in ("body", "orelse", "finalbody"):
+        block = getattr(node, field, None)
+        if isinstance(block, list) and block and isinstance(block[0], ast.stmt):
+            yield block
+    for handler in getattr(node, "handlers", []) or []:
+        yield handler.body
+
+
+def unreachable_problems():
+    """Statements that can never run because the statement before them cannot
+    fall through: a return, raise, break or continue, an if with both branches
+    leaving, a with whose body leaves, or a try whose body and every handler
+    leave. Narrow on purpose - it never guesses about loops or conditions."""
+    problems = []
+    for name in sorted(os.listdir(HERE)):
+        if not name.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(read(name))
+        except Exception:
+            continue
+        for node in ast.walk(tree):
+            for block in _statement_blocks(node):
+                for index, stmt in enumerate(block[:-1]):
+                    if not _always_leaves(stmt):
+                        continue
+                    dead = block[index + 1]
+                    problems.append(
+                        "%s:%d %s never runs (line %d always leaves)"
+                        % (name, dead.lineno, type(dead).__name__, stmt.lineno))
+                    break
+    return problems
+
+
+def rule_unreachable():
+    problems = unreachable_problems()
+    if problems:
+        bad("16 nothing after a return", "; ".join(problems[:5]))
+    else:
+        ok("16 nothing after a return")
+
 def rule_ci_honesty():
     problems = ci_honesty_problems()
     if problems:
@@ -505,6 +578,7 @@ def main():
     rule_licenses()
     rule_ci_honesty()
     rule_setup_lists()
+    rule_unreachable()
     if "--selftest" in sys.argv:
         rule_selftest()
     print("=" * 62)

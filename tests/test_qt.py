@@ -2409,6 +2409,46 @@ class WorkspaceTest(unittest.TestCase):
                 colors.add(image.pixelColor(x, y).name())
         self.assertGreater(len(colors), 3)
 
+    # ---------- ملفات جاية من كليك يمين في المستكشف ----------
+    def test_a_handed_over_video_is_added_and_starts(self):
+        window, engine = self.make({"slow.mp4": "slow"})
+        page = window.transcribe
+        _, (path,) = self.files("slow.mp4")
+        window.open_paths([path])
+        self.assertIn(path, page.queue)
+        self.assertTrue(wait_until(self.app, lambda: len(engine.calls) == 1),
+                        "a file handed over from Explorer did not start")
+        page.cancel()
+        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
+
+    def test_a_handed_over_text_file_goes_where_it_belongs(self):
+        window, engine = self.make()
+        _, (path,) = self.files("notes.txt")
+        window.open_paths([path])
+        self.assertIs(window.stack.currentWidget(), window.translate)
+        self.assertEqual(engine.calls, [], "a text file must not start a transcription")
+
+    def test_a_type_the_app_cannot_use_is_said_in_a_message(self):
+        window, engine = self.make()
+        _, (path,) = self.files("archive.zip")
+        seen = []
+        real = QtWidgets.QMessageBox.information
+        QtWidgets.QMessageBox.information = staticmethod(
+            lambda _parent, _title, text, *a, **k: seen.append(text))
+        self.addCleanup(lambda: setattr(QtWidgets.QMessageBox, "information", real))
+        window.open_paths([path])
+        self.assertTrue(seen, "a file type the app cannot use was refused silently")
+        self.assertIn("archive.zip", seen[0])
+        self.assertEqual(engine.calls, [])
+
+    def test_the_window_comes_up_when_the_app_is_in_the_tray(self):
+        window, _ = self.make()
+        window.hide()
+        self.assertFalse(window.isVisible())
+        _, (path,) = self.files("notes.txt")
+        window.open_paths([path])
+        self.assertTrue(window.isVisible(), "the window stayed hidden in the tray")
+
 
 if __name__ == "__main__":
     unittest.main()

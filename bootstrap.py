@@ -29,6 +29,8 @@ PACKAGES = [
     ("sentencepiece", "sentencepiece"),
 ]
 
+OPTIONAL_PACKAGES = {"uharfbuzz"}
+
 SUBTITLE_PATHS = [
     r"C:\Program Files\Subtitle Edit\SubtitleEdit.exe",
     r"C:\Program Files (x86)\Subtitle Edit\SubtitleEdit.exe",
@@ -146,20 +148,33 @@ def install_ffmpeg():
 
 
 def install_packages():
-    missing = [(module, package) for module, package in PACKAGES if not have_module(module)]
+    missing = [(module, package) for module, package in PACKAGES
+               if module not in OPTIONAL_PACKAGES and not have_module(module)]
     if not missing:
         out("  OK   كل حزم بايثون موجودة")
-        return True
+        return core_packages_available()
     for module, package in missing:
         out("  بنثبت %s ..." % package)
         code, text = run([sys.executable, "-m", "pip", "install", "--upgrade", package])
         if code == 0 and have_module(module):
             out("  OK   %s" % package)
         else:
-            out("  FAILED  %s" % package)
+            out("  %s  %s" % (package_status(module), package))
             for line in (text or "").strip().splitlines()[-3:]:
                 out("    " + line)
-    return all(have_module(module) for module, _ in PACKAGES)
+    return core_packages_available()
+
+
+def core_packages_available():
+    """الحزم الأساسية بس: حزمة اختيارية ناقصة مش فشل في الإعداد."""
+    return all(have_module(module) for module, _ in PACKAGES
+               if module not in OPTIONAL_PACKAGES)
+
+
+def package_status(module):
+    if have_module(module):
+        return "OK  "
+    return "OPTIONAL" if module in OPTIONAL_PACKAGES else "FAILED"
 
 
 def model_state():

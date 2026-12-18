@@ -1,0 +1,408 @@
+# -*- coding: utf-8 -*-
+"""قايمة كليك يمين في المستكشف: القيم اللي بتتكتب، والمسارات اللي بتوصل.
+
+اللي بيتجرّب هنا على أي نظام:
+- شكل الريجستري: المفتاح تحت HKCU وعلى كل الملفات، والليبل، والأيقونة، وMultiSelectModel.
+- سطر الأوامر: كل مسار بين علامتي تنصيص، والـplaceholder بيفضل placeholder.
+- تحليل سطر الأوامر اللي التطبيق بياخده من المستكشف.
+- إن كل سكربت تسطيب بيحط وبيشيل نفس المفتاح اللي الموديول بيكتبه.
+- التسليم نفسه بين نسختين حقيقيتين على بورتات مؤقتة: النسخة اللي شغالة بتاخد
+  المسارات كاملة، والنسخة اللي بعدها بتقفل من غير نافذة.
+
+اللي محتاج ويندوز ونقرة حقيقية، ومش بيتجرّب هنا: إن الخيار يظهر في المستكشف
+(وتحت "Show more options" في ويندوز 11)، وإن اختيار أكتر من ملف بيوصل كامل.
+"""
+import itertools
+import json
+import os
+import queue
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import explorer_menu
+import video_clean
+
+
+def _read(name):
+    with open(os.path.join(ROOT, name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+class FakeKey:
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+class FakeRegistry:
+    """نفس سطح winreg اللي الموديول بيستخدمه، وبيسجّل كل نداء."""
+    HKEY_CURRENT_USER = "HKCU"
+    REG_SZ = 1
+
+    def __init__(self, fail=None):
+        self.values = {}
+        self.created = []
+        self.deleted = []
+        self.fail = fail
+
+    def CreateKey(self, parent, path):
+        if self.fail:
+            raise self.fail
+        full = path if parent == self.HKEY_CURRENT_USER else parent.path + "\\" + path
+        self.created.append(full)
+        self.values.setdefault(full, {})
+        return FakeKey(full)
+
+    def SetValueEx(self, key, name, _reserved, _kind, value):
+        self.values[key.path][name] = value
+
+    def DeleteKey(self, parent, path):
+        if path not in self.values:
+            raise FileNotFoundError(2, "not found", path)
+        self.deleted.append(path)
+        del self.values[path]
+
+    def OpenKey(self, parent, path):
+        if path not in self.values:
+            raise FileNotFoundError(2, "not found", path)
+        return FakeKey(path)
+
+    def QueryValueEx(self, key, name):
+        return self.values[key.path][name], self.REG_SZ
+
+
+class RegistrationValues(unittest.TestCase):
+    def test_the_verb_is_per_user_and_on_every_file(self):
+        # HKCU مش HKLM: مفيش سؤال أدمن على عنصر قايمة
+        self.assertTrue(explorer_menu.KEY_PATH.startswith("Software\\Classes\\"))
+        self.assertNotIn("HKLM", explorer_menu.KEY_PATH)
+        self.assertIn("\\*\\shell\\", explorer_menu.KEY_PATH)
+        self.assertTrue(explorer_menu.KEY_PATH.endswith("\\" + explorer_menu.VERB))
+
+    def test_the_menu_line_is_the_one_he_was_told(self):
+        self.assertEqual(explorer_menu.LABEL, "Extract with SubFlow")
+
+    def test_multi_select_runs_once_for_the_whole_selection(self):
+        values = dict(explorer_menu.verb_values())
+        self.assertEqual(values[""], explorer_menu.LABEL)
+        self.assertEqual(values["MultiSelectModel"], "Player")
+
+    def test_the_icon_is_a_quoted_file_path(self):
+        values = dict(explorer_menu.verb_values(icon=r"C:\Users\A B\SubFlow\app.ico"))
+        self.assertEqual(values["Icon"], '"C:\\Users\\A B\\SubFlow\\app.ico"')
+
+    def test_no_icon_is_written_when_there_is_none(self):
+        self.assertNotIn("Icon", dict(explorer_menu.verb_values()))
+
+    def test_the_command_quotes_every_path_it_carries(self):
+        line = explorer_menu.command_line(
+            r"C:\Program Files\Python311\pythonw.exe",
+            r"C:\Users\A B\AppData\Local\SubFlow\video_clean.py")
+        self.assertEqual(
+            line,
+            '"C:\\Program Files\\Python311\\pythonw.exe" '
+            '"C:\\Users\\A B\\AppData\\Local\\SubFlow\\video_clean.py" '
+            '--open-paths "%1" %*')
+
+    def test_the_frozen_command_is_the_exe_alone(self):
+        line = explorer_menu.command_line(r"C:\Program Files\SubFlow\SubFlow.exe")
+        self.assertEqual(line, '"C:\\Program Files\\SubFlow\\SubFlow.exe" --open-paths "%1" %*')
+
+
+class Argv(unittest.TestCase):
+    def test_paths_after_the_flag_keep_their_order(self):
+        paths = explorer_menu.paths_from_argv(
+            ["--open-paths", r"C:\a b\one.mp4", r"C:\ملفات\اتنين.srt"])
+        self.assertEqual(paths, [r"C:\a b\one.mp4", r"C:\ملفات\اتنين.srt"])
+
+    def test_a_repeated_file_arrives_once(self):
+        # Player model + %* ممكن يبعتوا الملف الأول مرتين
+        paths = explorer_menu.paths_from_argv(
+            ["--open-paths", r"C:\x\a.mp4", r"C:\x\b.mp4", r"C:\x\a.mp4"])
+        self.assertEqual(paths, [r"C:\x\a.mp4", r"C:\x\b.mp4"])
+
+    def test_a_placeholder_the_shell_did_not_expand_is_not_a_file(self):
+        paths = explorer_menu.paths_from_argv(["--open-paths", "%*", "%1", r"C:\x\a.mp4"])
+        self.assertEqual(paths, [r"C:\x\\a.mp4"] if False else [r"C:\x\a.mp4"])
+
+    def test_another_flag_is_not_a_file(self):
+        self.assertEqual(explorer_menu.paths_from_argv(["--open-paths", "--pip"]), [])
+
+    def test_no_flag_means_no_files(self):
+        self.assertEqual(explorer_menu.paths_from_argv([r"C:\x\a.mp4"]), [])
+        self.assertEqual(explorer_menu.paths_from_argv([]), [])
+
+    def test_a_percent_inside_a_real_name_is_kept(self):
+        self.assertEqual(explorer_menu.paths_from_argv(["--open-paths", r"C:\x\a%20b.mp4"]),
+                         [r"C:\x\a%20b.mp4"])
+
+    def test_one_request_carries_a_bounded_selection(self):
+        many = ["--open-paths"] + ["C:\\x\\%02d.mp4" % index
+                                   for index in range(explorer_menu.MAX_PATHS + 5)]
+        self.assertEqual(len(explorer_menu.paths_from_argv(many)), explorer_menu.MAX_PATHS)
+
+
+class RegisterAndRemove(unittest.TestCase):
+    def test_register_writes_the_verb_and_its_command(self):
+        registry = FakeRegistry()
+        ok, detail = explorer_menu.register(
+            r"C:\Python311\pythonw.exe", r"C:\SubFlow\video_clean.py",
+            icon=r"C:\SubFlow\app.ico", registry=registry)
+        self.assertTrue(ok, detail)
+        self.assertEqual(registry.created[0], explorer_menu.KEY_PATH)
+        verb = registry.values[explorer_menu.KEY_PATH]
+        self.assertEqual(verb[""], explorer_menu.LABEL)
+        self.assertEqual(verb["MultiSelectModel"], "Player")
+        self.assertEqual(verb["Icon"], '"C:\\SubFlow\\app.ico"')
+        command = registry.values[explorer_menu.KEY_PATH + "\\command"][""]
+        self.assertIn('"C:\\SubFlow\\video_clean.py"', command)
+        self.assertTrue(command.endswith('--open-paths "%1" %*'))
+
+    def test_register_says_so_when_it_cannot_write(self):
+        registry = FakeRegistry(fail=PermissionError(5, "denied"))
+        ok, detail = explorer_menu.register("x", None, registry=registry)
+        self.assertFalse(ok)
+        self.assertIn("PermissionError", detail)
+
+    def test_unregister_removes_the_command_before_the_verb(self):
+        registry = FakeRegistry()
+        explorer_menu.register(r"C:\Python311\pythonw.exe", r"C:\SubFlow\video_clean.py",
+                               registry=registry)
+        ok, detail = explorer_menu.unregister(registry=registry)
+        self.assertTrue(ok, detail)
+        self.assertEqual(registry.deleted,
+                         [explorer_menu.KEY_PATH + "\\command", explorer_menu.KEY_PATH])
+        self.assertEqual(registry.values, {})
+
+    def test_unregistering_twice_is_not_an_error(self):
+        registry = FakeRegistry()
+        self.assertTrue(explorer_menu.unregister(registry=registry)[0])
+        self.assertTrue(explorer_menu.unregister(registry=registry)[0])
+
+    @unittest.skipIf(os.name == "nt", "this checks the non-Windows answer")
+    def test_off_windows_nothing_is_written_and_nothing_raises(self):
+        ok, detail = explorer_menu.register("x")
+        self.assertFalse(ok)
+        self.assertIn("Windows", detail)
+        self.assertFalse(explorer_menu.unregister()[0])
+        self.assertEqual(explorer_menu.installed_command(), "")
+
+
+class InstallersAgree(unittest.TestCase):
+    """اللي بيسطّب هو اللي بيشيل: نفس المفتاح، ومفيش نسخة تانية من القيم."""
+
+    def test_the_uninstaller_removes_the_key_the_module_writes(self):
+        text = _read("uninstall.bat")
+        self.assertIn('reg delete "HKCU\\%s" /f' % explorer_menu.KEY_PATH, text)
+
+    def test_setup_registers_through_the_module_and_ships_it(self):
+        text = _read("setup.bat")
+        self.assertIn("explorer_menu.py\" --register-shell", text)
+        with open(os.path.join(ROOT, "tools", "setup_files.txt"), encoding="utf-8") as handle:
+            self.assertIn("explorer_menu.py", handle.read().split())
+
+    def test_both_windows_installers_register_and_unregister(self):
+        for name in ("installer.nsi", "installer_qt.nsi"):
+            text = _read(name)
+            self.assertIn("--register-shell", text, name)
+            self.assertIn("--unregister-shell", text, name)
+
+    def test_the_inno_installer_registers_and_unregisters(self):
+        text = _read("installer_qt.iss")
+        self.assertIn('[UninstallRun]', text)
+        self.assertIn('Parameters: "--register-shell"', text)
+        self.assertIn('Parameters: "--unregister-shell"', text)
+
+
+CHILD = """
+import json, os, sys, time
+sys.path.insert(0, %r)
+import video_clean
+video_clean.LOCK_FILE = os.environ["LOCK_FILE"]
+video_clean.LOCK_PORTS = tuple(int(p) for p in os.environ["LOCK_PORTS"].split(","))
+video_clean.LOCK_SOCKET = None
+print("CLAIM", video_clean.acquire_single_instance(), flush=True)
+end = time.time() + float(os.environ.get("HOLD", "10"))
+while time.time() < end:
+    time.sleep(0.05)
+    got = video_clean.take_open_paths()
+    if got:
+        print("GOT " + json.dumps(got), flush=True)
+"""
+
+
+_PORTS = itertools.count()
+
+
+class Handover(unittest.TestCase):
+    """نسختين حقيقيتين: واحدة ماسكة الجلسة، والتانية بتسلّمها الملفات."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.old = (video_clean.LOCK_FILE, video_clean.LOCK_PORTS, video_clean.LOCK_SOCKET)
+        video_clean.LOCK_FILE = os.path.join(self.home, "session.lock")
+        # بورت لكل اختبار: اختبارين ورا بعض بنفس البورتات بيسيبوا واحد منهم مش قادر
+        # يربط، والقفل بيفضل شغال من غير بورت - فالاختبار يفشل لسبب مش بتاعه
+        base = 52300 + (next(_PORTS) % 300) * 4
+        video_clean.LOCK_PORTS = (base, base + 1, base + 2)
+        video_clean.LOCK_SOCKET = None
+        video_clean.OPEN_PATHS.queue.clear()
+        self.child = None
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        if self.child is not None:
+            self.child.kill()
+            self.child.wait(timeout=10)
+            self.child.stdout.close()
+        sock = video_clean.LOCK_SOCKET
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+        video_clean.LOCK_FILE, video_clean.LOCK_PORTS, video_clean.LOCK_SOCKET = self.old
+        video_clean.OPEN_PATHS.queue.clear()
+
+    def _holder(self, hold="10"):
+        script = os.path.join(tempfile.mkdtemp(), "holder.py")
+        with open(script, "w", encoding="utf-8") as handle:
+            handle.write(CHILD % ROOT)
+        env = dict(os.environ)
+        env.update({"LOCK_FILE": video_clean.LOCK_FILE,
+                    "LOCK_PORTS": ",".join(str(port) for port in video_clean.LOCK_PORTS),
+                    "HOLD": hold})
+        self.child = subprocess.Popen([sys.executable, script], env=env,
+                                      stdout=subprocess.PIPE, text=True)
+        self.assertEqual(self.child.stdout.readline().strip(), "CLAIM True",
+                         "the helper could not take the session")
+        self._start_reader()
+        return self.child
+
+    def _live_port(self, timeout=3.0):
+        """البورت اللي النسخة الحية بترد عليه (مش بالضرورة الأول: ممكن يكون مشغول)."""
+        end = time.monotonic() + timeout
+        while True:
+            for port in video_clean.LOCK_PORTS:
+                if video_clean._probe_lock(port).get("alive"):
+                    return port
+            if time.monotonic() >= end:
+                self.fail("the holder answers on none of the lock ports")
+            time.sleep(0.05)
+
+    def _start_reader(self):
+        """يقرا سطور المساعد على خيط ويحطها في طابور.
+
+        select() على pipe مش مدعوم على ويندوز (WinError 10038: مش socket)،
+        فالاختبار اللي بيخصّ ويندوز كان بيفشل على ويندوز نفسه. القاعدة زي ما هي:
+        سطر، أو "" لو مفيش حاجة وصلت في الوقت.
+        """
+        self._lines = queue.Queue()
+        stream = self.child.stdout
+
+        def pump():
+            try:
+                for line in stream:
+                    self._lines.put(line.rstrip("\r\n"))
+            except Exception:
+                pass
+            finally:
+                self._lines.put(None)
+
+        self._reader = threading.Thread(target=pump, daemon=True)
+        self._reader.start()
+
+    def _next_line(self, timeout=5.0):
+        lines = getattr(self, "_lines", None)
+        if lines is None:
+            self.fail("no reader was started: call _holder() first")
+        try:
+            line = lines.get(timeout=timeout)
+        except queue.Empty:
+            return ""
+        return "" if line is None else line.strip()
+
+    def test_a_running_copy_takes_the_files_whole(self):
+        self._holder()
+        paths = [r"C:\Users\A B\فيديو.mp4", r"C:\Users\A B\two words.srt"]
+        self.assertTrue(video_clean.open_in_running_copy(paths))
+        self.assertEqual(json.loads(self._next_line()[len("GOT "):]), paths)
+
+    def test_a_path_longer_than_the_old_windows_limit_survives(self):
+        """مسارات طويلة: الطلب JSON فمفيش حد أقصى للطول غير الحد بتاعنا."""
+        long_path = "C:\\" + ("a_very_long_folder_name\\" * 12) + "ملف.mp4"
+        self.assertGreater(len(long_path), 260)
+        self._holder()
+        self.assertTrue(video_clean.open_in_running_copy([long_path]))
+        self.assertEqual(json.loads(self._next_line()[len("GOT "):]), [long_path])
+
+    def test_nothing_running_means_the_caller_starts_normally(self):
+        self.assertFalse(video_clean.open_in_running_copy([r"C:\x\a.mp4"]))
+
+    def test_an_older_copy_that_only_answers_the_lock_is_not_a_delivery(self):
+        """نسخة قديمة بترد "subflow <pid>" بس: مش استلام، فاللي نادى يكمل عادي."""
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        video_clean.LOCK_PORTS = (port,)
+        self.addCleanup(server.close)
+
+        def answer():
+            try:
+                connection, _ = server.accept()
+                connection.settimeout(1.0)
+                connection.recv(64)
+                connection.sendall(b"subflow 4242\n")
+                connection.close()
+            except Exception:
+                pass
+
+        threading.Thread(target=answer, daemon=True).start()
+        self.assertFalse(video_clean.open_in_running_copy([r"C:\x\a.mp4"]))
+
+    def test_the_plain_lock_question_gets_the_plain_answer(self):
+        """القفل ما اتغيرش: سؤال النسخة التانية لسه بيرد بالـpid."""
+        self._holder()
+        port = self._live_port()
+        probe = socket.create_connection(("127.0.0.1", port), timeout=2)
+        self.addCleanup(probe.close)
+        probe.sendall(b"subflow?\n")
+        reply = probe.recv(64).decode("ascii", "ignore").strip()
+        self.assertTrue(reply.startswith("subflow "), reply)
+        self.assertNotIn("took", reply)
+        self.assertTrue(reply.split()[1].isdigit())
+
+    def test_a_broken_request_is_refused_and_named(self):
+        self._holder()
+        port = self._live_port()
+        probe = socket.create_connection(("127.0.0.1", port), timeout=2)
+        self.addCleanup(probe.close)
+        probe.sendall(b"subflow open not-json\n")
+        reply = probe.recv(64).decode("ascii", "ignore").strip()
+        self.assertIn("ignored unreadable", reply)
+        self.assertFalse(video_clean.open_in_running_copy([r"C:\x\a.mp4"]) is None)
+
+    def test_the_queue_hands_over_once(self):
+        video_clean.OPEN_PATHS.put([r"C:\a.mp4"])
+        video_clean.OPEN_PATHS.put([r"C:\b.srt", r"C:\c.mp3"])
+        self.assertEqual(video_clean.take_open_paths(),
+                         [r"C:\a.mp4", r"C:\b.srt", r"C:\c.mp3"])
+        self.assertEqual(video_clean.take_open_paths(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -213,6 +213,26 @@ def raise_other_window():
         return False
 
 
+def open_in_running_copy(paths):
+    """ملفات من قايمة كليك يمين: بنديها للنسخة اللي ماسكة الجلسة.
+
+    بيرجّع True لو نسخة شغالة خدتها، والنسخة دي بعدها بتقفل من غير نافذة.
+    """
+    try:
+        return bool(_vc.open_in_running_copy(paths))
+    except Exception:
+        log_exception("open_in_running_copy failed")
+        return False
+
+
+def take_open_paths():
+    """الملفات اللي اتسلّمت للنسخة دي من كليك يمين. بتتنادى من خيط الواجهة."""
+    try:
+        return list(_vc.take_open_paths())
+    except Exception:
+        return []
+
+
 def session_lost():
     """النسخة دي كانت صاحبة الجلسة وبقت مش صاحبتها: لازم تقفل نفسها."""
     try:

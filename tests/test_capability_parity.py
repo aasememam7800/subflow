@@ -383,8 +383,8 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
         self.assertIn("no operable controls", out.stderr)
 
-    # ---- two commits, same inputs: nothing to compare, not a pass
-    def test_two_commits_with_identical_inputs_are_nothing_to_compare(self):
+    # ---- two commits, same inputs: a pass that says it compared nothing
+    def test_two_commits_with_identical_inputs_pass_and_say_nothing_was_compared(self):
         # a second branch off main that changes only a file the gate never reads
         git(self.repo, "checkout", "-q", "main")
         git(self.repo, "checkout", "-q", "-b", "notes")
@@ -395,12 +395,20 @@ class CapabilityParityTest(unittest.TestCase):
         out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
                        "--allowlist", self.allowlist, "--json")
         report = json.loads(out.stdout) if out.stdout.strip() else None
-        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        # القرار: مدخلات متطابقة تعدّي، لأن مفيش عيب يتبلّغ عنه، بس التقرير
+        # لازم يقول بصوت عالي إن مفيش حاجة اتقارنت ويطبع الهاشين.
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual(report["outcome"], "nothing-to-compare")
+        self.assertFalse(report["ok"], "identical inputs must not read as a proven pass")
         self.assertTrue(report["inputs"]["identical"])
         text = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
                         "--allowlist", self.allowlist)
-        self.assertIn("NOTHING TO COMPARE", text.stdout)
+        self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
+        self.assertIn("PASS", text.stdout)
+        self.assertIn("NOTHING WAS COMPARED", text.stdout)
+        self.assertIn(report["inputs"]["main_digest"], text.stdout)
+        self.assertIn(report["inputs"]["target_digest"], text.stdout)
+        self.assertNotIn("result: OK", text.stdout)
 
     # ---- a check that cannot compare says so instead of passing
     def test_an_unknown_ref_is_an_error_not_a_pass(self):
