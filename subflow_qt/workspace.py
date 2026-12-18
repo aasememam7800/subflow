@@ -47,9 +47,13 @@ class ExportBar(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("ExportBar")
+        # سطر واحد، والصيغ التمانية في قايمة: الشريط ده كان بيطلب 1367 بكسل
+        # على شاشة 1060، والتشيك بوكس لوحده كان 446 منها. القايمة بتحل العرض
+        # من غير ما تزوّد سطر (الطول في العمود اللي جنبه محسوب بالملّي)،
+        # وكل صيغة لسه بتتظبط من نفس الـcheckbox اللي كانت في السطر.
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         self.export_btn = button("", "PrimaryBlue")
         self.export_btn.setMinimumHeight(38)
@@ -61,12 +65,22 @@ class ExportBar(QtWidgets.QWidget):
         self.count = label("", "ExportCount")
         self.title = label("", "DetailMeta")
         self.checks = {}
+        self.formats_btn = QtWidgets.QToolButton()
+        self.formats_btn.setObjectName("Mini")
+        self.formats_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.formats_btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
+        self.formats_menu = QtWidgets.QMenu(self.formats_btn)
         for key, text_key in FORMATS:
             box = QtWidgets.QCheckBox()
             box.setObjectName("ExportCheck")
             box.setProperty("text_key", text_key)
             box.setChecked(key in ("mp4", "srt"))
+            box.toggled.connect(lambda _on: self._say_formats())
+            action = QtWidgets.QWidgetAction(self.formats_menu)
+            action.setDefaultWidget(box)
+            self.formats_menu.addAction(action)
             self.checks[key] = box
+        self.formats_btn.setMenu(self.formats_menu)
         self.last_run_btn = button("", "Mini")
         self.last_run_btn.clicked.connect(self.lastRunRequested.emit)
         self.last_run_btn.setEnabled(False)
@@ -93,10 +107,8 @@ class ExportBar(QtWidgets.QWidget):
         layout.addWidget(self.export_btn)
         layout.addWidget(self.stop_btn)
         layout.addWidget(self.path, 1)
-        layout.addStretch(0)
         layout.addWidget(self.count)
-        for key, _text in reversed(FORMATS):
-            layout.addWidget(self.checks[key])
+        layout.addWidget(self.formats_btn)
         layout.addWidget(self.last_run_btn)
         layout.addWidget(self.setup_btn)
         layout.addWidget(self.log_btn)
@@ -118,6 +130,7 @@ class ExportBar(QtWidgets.QWidget):
         self.setup_btn.setText(tr("setup_open"))
         for key, text_key in FORMATS:
             self.checks[key].setText(tr(text_key))
+        self._say_formats()
         self.style_btn.setToolTip(tr("burn_style"))
         self.last_run_btn.setText(tr("last_run_folder") if self._last_run_kind == "folder"
                                   else tr("last_run_open"))
@@ -133,6 +146,13 @@ class ExportBar(QtWidgets.QWidget):
         self._full = str(path or "")
         self.path.setText(tr("to_path") % bidi.path_segments(self._full))
         self.path.setToolTip(self._full)
+
+    def _say_formats(self):
+        """الزرار بيقول كام صيغة مختارة، والقايمة نفسها فيها الأسماء."""
+        chosen = [tr(self.checks[key].property("text_key"))
+                  for key, _text in FORMATS if self.checks[key].isChecked()]
+        self.formats_btn.setText(tr("formats_picked") % bidi.isolate(str(len(chosen))))
+        self.formats_btn.setToolTip("\n".join(chosen) if chosen else tr("formats_none"))
 
     def set_counts(self, low, total):
         if low:
@@ -441,8 +461,15 @@ class Workspace(QtWidgets.QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         width = self.width()
-        queue = max(300, min(380, int(width * 0.26)))
-        media = max(340, min(480, int(width * 0.33)))
+        # العمودين الجانبيين ثابتين والعرض كله 1060 في الديفولت: الطابور محتاج
+        # 320 عشان أزراره تبان كاملة (الحد الأدنى بتاعه كان 326 والنص كان
+        # بيتقصّ على 300)، والفيديو 340، والباقي للسطور.
+        queue = max(320, min(380, int(width * 0.28)))
+        media = max(340, min(480, int(width * 0.32)))
         self.queue.setFixedWidth(queue)
         self.media.setFixedWidth(media)
-        self.player.surface.setFixedHeight(int(max(150, (media - 20) * 9 / 16.0)))
+        # سطح الفيديو بياخد نسبته، بس على نافذة قصيرة يقدر يقلّ لحد 150
+        # بدل ما يزقّ اللي تحته بره الشاشة
+        height = int(max(150, (media - 20) * 9 / 16.0))
+        self.player.surface.setMinimumHeight(150)
+        self.player.surface.setMaximumHeight(height)

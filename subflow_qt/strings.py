@@ -882,6 +882,10 @@ _TABLE = {
     'pdf_missing': ('تصدير PDF محتاج مكتبة زيادة (fpdf2): شغّل الإعداد تاني عشان تتسطّب',
                     'PDF export needs one extra library (fpdf2): run the setup again to install it'),
     'export_word': ('التصدير', 'Export'),
+    # الصيغ بقت في قايمة جوه شريط التصدير: الزرار بيقول العدد، والقايمة
+    # فيها الاسم الكامل لكل صيغة
+    'formats_picked': ('الصيغ (%s)', 'Formats (%s)'),
+    'formats_none': ('مفيش صيغة مختارة', 'No format chosen'),
     'burn_and_export': ('حرق وتصدير', 'Burn and export'),
     'to_path': ('إلى %s', 'to %s'),
     'low_left': ('%d سطور لسه منخفضة الثقة', '%d lines still low confidence'),

@@ -385,7 +385,9 @@ class Waveform(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("Waveform")
-        self.setMinimumHeight(88)
+        # 88 هو الارتفاع المفضّل، بس على نافذة 760 يقدر يقلّ لـ56 بدل ما
+        # يزقّ كارت التفاصيل بره الشاشة
+        self.setMinimumHeight(56)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
         self.peaks = []
         self.rows = []
@@ -393,6 +395,12 @@ class Waveform(QtWidgets.QWidget):
         self.position = 0.0
         self.selected = 0
         self.setCursor(QtCore.Qt.PointingHandCursor)
+
+    def sizeHint(self):
+        """المفضّل 88 زي الأول، والحد الأدنى 56 هو اللي بيسمح بالتصغير."""
+        hint = super().sizeHint()
+        width = hint.width() if hint.width() > 0 else 240
+        return QtCore.QSize(width, max(88, hint.height()))
 
     def set_data(self, rows, duration, peaks=None, selected=0):
         self.rows = list(rows or [])
@@ -648,7 +656,9 @@ class _StylePreview(QtWidgets.QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(64)
+        # 64 هو المفضّل؛ على نافذة 760 بيقدر يقلّ لـ48 بدل ما يمنع
+        # العمود كله إنه يقصر
+        self.setMinimumHeight(48)
         self.text = ""
         self.style = {}
 

@@ -416,11 +416,13 @@ class QueuePanel(QtWidgets.QWidget):
         self._expanded = 0
 
         root = QtWidgets.QVBoxLayout(self)
-        root.setContentsMargins(10, 8, 10, 8)
+        # الهامش والمسافات أضيق شوية: على عمود 320 كان الرأس محتاج 326،
+        # فزرار «مسح القايمة» و«إضافة ملفات» كانوا بيتقصّوا ("lear queu").
+        root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(8)
 
         head = QtWidgets.QHBoxLayout()
-        head.setSpacing(8)
+        head.setSpacing(4)
         self.title = label("", "PanelTitle")
         self.count = label("", "PanelCount")
         self.add_btn = button("", "Mini")
