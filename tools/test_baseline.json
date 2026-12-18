@@ -255,6 +255,10 @@
   "methods": 4,
   "plain": 0
  },
+ "tests/test_reflow_duration.py": {
+  "methods": 8,
+  "plain": 0
+ },
  "tests/test_regressions.py": {
   "methods": 20,
   "plain": 0

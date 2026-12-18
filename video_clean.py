@@ -1497,15 +1497,27 @@ def process_one(video, settings, job, on_status, on_progress):
 
     on_status(msg("Saving the files"))
     report(96)
+    # السقف بيطبق على الملف اللي بيطلع من التفريغ نفسه، مش على مسار الترجمة بس:
+    # «فرّغ وبعدين احرق» هو المسار الأساسي، وreflow هي اللي بتقسّم عند حد كلمة.
+    # تقرير الثقة بيتكتب على نفس الكروت الناتجة، وكل كارت بياخد إشارات الصف
+    # اللي اتقسم منه، عشان شاشة الثقة تفضل متطابقة مع الـSRT.
+    detected = settings.get("language") or ""
+    if str(detected).lower() in ("", "auto"):
+        detected = LAST_DETECTED
+    family = subtitles.family_for(detected)
+    fixed_rows, fixed_sources = subtitles.reflow_with_source(
+        subtitles.fix_timings(rows), family)
     srt_path = os.path.join(OUT_DIR, name + ".srt")
     txt_path = os.path.join(OUT_DIR, name + ".txt")
     with open(srt_path, "w", encoding="utf-8") as handle:
-        handle.write(build_srt(rows))
+        handle.write(build_srt(fixed_rows))
     with open(txt_path, "w", encoding="utf-8") as handle:
         handle.write(build_txt(rows))
     # إشارات الثقة الحقيقية جنب الترجمة، بلا نسبة مخترعة؛ فشلها لا يوقع الشغل
     try:
-        confidence_data = qc.confidence_report(rows, signals)
+        row_signals = [signals[index] if 0 <= index < len(signals) else qc.confidence_signal(None)
+                       for index in fixed_sources]
+        confidence_data = qc.confidence_report(fixed_rows, row_signals)
         confidence_data["completeness"] = completeness
         confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
         with open(confidence_path, "w", encoding="utf-8") as handle:
@@ -1534,7 +1546,7 @@ def process_one(video, settings, job, on_status, on_progress):
         note = msg("Skipped %d likely non-speech cue(s)", dropped_no_speech)
         on_status(note)
     report(100, None, note)
-    return srt_path, txt_path, extras, len(rows)
+    return srt_path, txt_path, extras, len(fixed_rows)
 
 
 SUBTITLE_EDIT_PATHS = [
