@@ -172,6 +172,30 @@ class Phase2(unittest.TestCase):
         self.assertEqual(engine.saved[-1]["deepl_key"], "secret-key")
         page.engine_box.setCurrentIndex(names().index("deepl"))
         self.assertEqual(page.note.text(), tr("engine_keyed_note"))
+    def test_a_refused_save_is_visible_on_the_settings_page(self):
+        window, engine = self.make()
+        page = window.prefs
+        refused = []
+        engine.save_settings = lambda settings: (refused.append(dict(settings)), False)[1]
+        page._persist_settings()
+        self.assertTrue(refused, "the page did not try to save")
+        self.assertFalse(page.save_status.isHidden(), "the refusal was swallowed")
+        # الرسالة بلغة الواجهة: في العربية بنتحقق إنها موجودة، مش نصها
+        self.assertTrue(page.save_status.text().strip())
+        # والحفظ الناجح بيخفي الرسالة تاني
+        engine.save_settings = lambda settings: True
+        page._persist_settings()
+        self.assertTrue(page.save_status.isHidden())
+
+    def test_a_refused_save_on_a_language_change_is_shown(self):
+        window, engine = self.make()
+        engine.save_settings = lambda settings: False
+        shown = []
+        from unittest import mock
+        with mock.patch.object(QtWidgets.QMessageBox, "warning",
+                               side_effect=lambda *args: shown.append(args)):
+            window.set_language("en")
+        self.assertTrue(shown, "the language change was refused in silence")
 
     def test_language_switch_keeps_translate_choices(self):
         window, _ = self.make()

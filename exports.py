@@ -2,11 +2,14 @@
 """تصدير الترجمة لصيغ زيادة: vtt و txt و ssa و docx و pdf.
 
 الـsrt بيتكتب في التطبيق نفسه، والـass في subtitles.write_ass. هنا الباقي.
-مفيش مكتبات مطلوبة غير fpdf2 للـpdf (لو مش موجودة بنقول للمستخدم).
+الـPDF بيستخدم fpdf2 ومكتبات تشكيل العربي؛ HarfBuzz اختياري للضبط الأدق.
 """
 
 import os
+import re
+import unicodedata
 import zipfile
+from functools import lru_cache
 from xml.sax.saxutils import escape
 
 import subtitles
@@ -243,6 +246,131 @@ def _find_font():
     return None, None
 
 
+# A PDF carries one font, and a font draws only the characters its own cmap
+# holds. FPDF does not treat the rest as an error: it draws nothing, so a line
+# in a script the font has no glyphs for disappears from the page while the
+# export still reports success. The export therefore asks the font what it can
+# actually draw before it writes anything.
+#
+# Ranges are the blocks a subtitle file realistically carries. A character
+# outside every range is still reported, under its own code point, so an
+# unusual script is named rather than dropped.
+_SCRIPT_RANGES = (
+    ("Latin", ((0x0000, 0x024F), (0x1E00, 0x1EFF), (0x2C60, 0x2C7F),
+               (0xA720, 0xA7FF), (0xAB30, 0xAB6F))),
+    ("Greek", ((0x0370, 0x03FF), (0x1F00, 0x1FFF))),
+    ("Cyrillic", ((0x0400, 0x052F), (0x2DE0, 0x2DFF), (0xA640, 0xA69F))),
+    ("Armenian", ((0x0530, 0x058F),)),
+    ("Hebrew", ((0x0590, 0x05FF),)),
+    ("Arabic", ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF),
+                (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))),
+    ("Devanagari", ((0x0900, 0x097F), (0xA8E0, 0xA8FF))),
+    ("Bengali", ((0x0980, 0x09FF),)),
+    ("Gurmukhi", ((0x0A00, 0x0A7F),)),
+    ("Gujarati", ((0x0A80, 0x0AFF),)),
+    ("Oriya", ((0x0B00, 0x0B7F),)),
+    ("Tamil", ((0x0B80, 0x0BFF),)),
+    ("Telugu", ((0x0C00, 0x0C7F),)),
+    ("Kannada", ((0x0C80, 0x0CFF),)),
+    ("Malayalam", ((0x0D00, 0x0D7F),)),
+    ("Sinhala", ((0x0D80, 0x0DFF),)),
+    ("Thai", ((0x0E00, 0x0E7F),)),
+    ("Lao", ((0x0E80, 0x0EFF),)),
+    ("Tibetan", ((0x0F00, 0x0FFF),)),
+    ("Myanmar", ((0x1000, 0x109F),)),
+    ("Ethiopic", ((0x1200, 0x139F),)),
+    ("Khmer", ((0x1780, 0x17FF),)),
+    ("CJK", ((0x2E80, 0x2FDF), (0x3000, 0x303F), (0x3040, 0x30FF),
+             (0x3100, 0x312F), (0x3130, 0x318F), (0x31A0, 0x31FF),
+             (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xAC00, 0xD7AF),
+             (0xF900, 0xFAFF), (0xFF00, 0xFFEF), (0x20000, 0x2FA1F))),
+)
+
+
+class PdfFontCoverageError(RuntimeError):
+    """The export font cannot draw every script in the text."""
+
+    def __init__(self, font_name, font_path, scripts):
+        self.scripts = tuple(scripts)
+        self.font_name = font_name
+        self.font_path = font_path
+        listed = _join_names(self.scripts)
+        super().__init__(
+            "PDF not written: %s has no %s glyphs, so those lines would be "
+            "missing from the page. No font SubFlow can use on this PC covers %s."
+            % (font_name, listed, listed))
+
+
+def _join_names(names):
+    names = list(names)
+    if len(names) <= 1:
+        return names[0] if names else ""
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def script_of(char):
+    """The script a character belongs to, or None when no range claims it."""
+    code = ord(char)
+    for name, ranges in _SCRIPT_RANGES:
+        for low, high in ranges:
+            if low <= code <= high:
+                return name
+    return None
+
+
+def scripts_in_text(text):
+    """Every non-Latin script present in the text."""
+    found = set()
+    for char in str(text or ""):
+        name = script_of(char)
+        if name and name != "Latin":
+            found.add(name)
+    return found
+
+
+@lru_cache(maxsize=8)
+def _font_codepoints(font_path):
+    """The code points this font can draw, or None when the file cannot be read."""
+    try:
+        from fontTools.ttLib import TTFont
+    except Exception:
+        return None
+    try:
+        font = TTFont(str(font_path), fontNumber=0, lazy=True)
+        try:
+            cmap = font.getBestCmap() or {}
+        finally:
+            font.close()
+    except Exception:
+        return None
+    return frozenset(cmap)
+
+
+def unrenderable_scripts(text, font_path):
+    """Scripts in the text whose characters the font has no glyph for."""
+    covered = _font_codepoints(font_path)
+    if not covered:
+        # A font we cannot read is not a font we can accuse.
+        return []
+    missing = {}
+    for char in str(text or ""):
+        if char.isspace() or unicodedata.category(char) in ("Cc", "Cf", "Cs"):
+            continue
+        if ord(char) in covered:
+            continue
+        name = script_of(char) or ("U+%04X" % ord(char))
+        missing.setdefault(name, char)
+    return sorted(missing)
+
+
+def _pdf_check_coverage(rows, title, font_path, font_name):
+    """Refuse before writing when the font cannot draw every script in the text."""
+    text = "\n".join([str(title or "")] + [str(row[2]) for row in rows])
+    missing = unrenderable_scripts(text, font_path)
+    if missing:
+        raise PdfFontCoverageError(font_name, font_path, missing)
+
+
 def pdf_available():
     try:
         import fpdf  # noqa: F401
@@ -253,20 +381,96 @@ def pdf_available():
     return _find_font()[0] is not None
 
 
-def _shape(text):
-    """يظبط شكل الحروف العربية (وصل الحروف) واتجاه السطر."""
-    text = str(text)
-    if not text:
-        return ""
+@lru_cache(maxsize=1)
+def _pdf_reshaper():
+    from arabic_reshaper import ArabicReshaper
+
+    # python-bidi reverses the marks along with the letters. Shift them first
+    # so they follow their own glyph again after that reversal. The Allah
+    # ligature would collapse several independently marked letters to one.
+    return ArabicReshaper(configuration={
+        "delete_harakat": False,
+        "shift_harakat_position": True,
+        "ARABIC LIGATURE ALLAH": False,
+    })
+
+
+def _shape(text, base_dir=None):
+    """Return one display line in the order FPDF draws it."""
     try:
-        import arabic_reshaper
         from bidi.algorithm import get_display
+
+        return get_display(_pdf_reshaper().reshape(str(text)), base_dir=base_dir)
     except Exception:
-        return text
+        return str(text)
+
+
+def _pdf_wrap_line(line, fits):
+    """Wrap in logical order; fits() measures the glyphs that will be drawn."""
+    current = ""
+    for token in re.findall(r"\s*\S+", line.rstrip()):
+        candidate = current + token if current else token.lstrip()
+        if fits(candidate):
+            current = candidate
+            continue
+        if current:
+            yield current
+        current = token.lstrip()
+        if fits(current):
+            continue
+
+        # A long unbroken word (for example a URL) still has to fit. Keep
+        # combining marks with their base text when breaking such a word.
+        clusters = []
+        for char in current:
+            if clusters and unicodedata.category(char).startswith("M"):
+                clusters[-1] += char
+            else:
+                clusters.append(char)
+        current = ""
+        for cluster in clusters:
+            if current and not fits(current + cluster):
+                yield current
+                current = ""
+            current += cluster
+    yield current
+
+
+def _pdf_has_rtl(text):
+    return any(unicodedata.bidirectional(char) in ("R", "AL", "AN") for char in text)
+
+
+def _pdf_native_shaping():
     try:
-        return get_display(arabic_reshaper.reshape(text))
-    except Exception:
-        return text
+        import uharfbuzz  # noqa: F401
+    except (ImportError, OSError):
+        return False
+    return True
+
+
+def _pdf_cue_lines(pdf, text, native_shaping):
+    from bidi.algorithm import get_base_level
+
+    width = pdf.epw - 2 * pdf.c_margin
+    for line in str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        # A continuation inherits its source line's paragraph direction. An
+        # explicit new line can start a new paragraph in the other direction.
+        base_dir = "R" if get_base_level(line) else "L"
+
+        # Pass logical Arabic to FPDF/HarfBuzz so that the font's mark
+        # anchors can be applied, rather than drawing presentation forms.
+        # Leave plain LTR lines on the previous rendering path.
+        shape_natively = native_shaping and _pdf_has_rtl(line)
+        if shape_natively:
+            pdf.set_text_shaping(direction="rtl" if base_dir == "R" else "ltr")
+        else:
+            pdf.set_text_shaping(False)
+
+        def render(logical):
+            return logical if shape_natively else _shape(logical, base_dir)
+
+        for logical in _pdf_wrap_line(line, lambda value: pdf.get_string_width(render(value)) <= width):
+            yield render(logical)
 
 
 def write_pdf(path, rows, title=""):
@@ -276,6 +480,7 @@ def write_pdf(path, rows, title=""):
     font_path, font_name = _find_font()
     if not font_path:
         raise RuntimeError("No font with Arabic support was found on this PC")
+    _pdf_check_coverage(rows, title, font_path, font_name)
 
     pdf = FPDF(orientation="P", unit="mm", format="A4")
     pdf.set_auto_page_break(True, margin=15)
@@ -285,8 +490,15 @@ def write_pdf(path, rows, title=""):
         pdf.add_font(font_name, "", font_path, uni=True)
     pdf.set_font(font_name, size=15)
     pdf.add_page()
+    native_shaping = _pdf_native_shaping()
     if title:
-        pdf.cell(0, 10, _shape(title), align="R", new_x="LMARGIN", new_y="NEXT")
+        # File names are also Unicode and may have Arabic vowel marks.
+        if native_shaping and _pdf_has_rtl(title):
+            pdf.set_text_shaping()
+            pdf.cell(0, 10, title, align="R", new_x="LMARGIN", new_y="NEXT")
+            pdf.set_text_shaping(False)
+        else:
+            pdf.cell(0, 10, _shape(title), align="R", new_x="LMARGIN", new_y="NEXT")
         pdf.ln(2)
     pdf.set_font(font_name, size=10)
     for index, row in enumerate(rows, 1):
@@ -297,7 +509,8 @@ def write_pdf(path, rows, title=""):
         pdf.set_text_color(90, 90, 90)
         pdf.cell(0, 5, _shape(stamp), align="R", new_x="LMARGIN", new_y="NEXT")
         pdf.set_text_color(20, 20, 20)
-        text = " ".join(str(row[2]).replace("\r\n", "\n").replace("\r", "\n").split("\n"))
-        pdf.multi_cell(0, 6, _shape(text), align="R", new_x="LMARGIN", new_y="NEXT")
+        for line in _pdf_cue_lines(pdf, row[2], native_shaping):
+            pdf.cell(0, 6, line, align="R", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_text_shaping(False)
         pdf.ln(1.5)
     pdf.output(path)

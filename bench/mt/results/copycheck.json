@@ -1,0 +1,185 @@
+{
+ "argos.ar-en": {
+  "lines": 1012,
+  "copied": 0,
+  "copied_exempt": 0,
+  "flagged": 0,
+  "wrong_language": 0,
+  "samples": [],
+  "engine": "argos",
+  "pair": "ar-en"
+ },
+ "argos.en-ar": {
+  "lines": 1012,
+  "copied": 77,
+  "copied_exempt": 0,
+  "flagged": 110,
+  "wrong_language": 33,
+  "samples": [
+   {
+    "src": "On Monday, Sara Danius, permanent secretary of the Nobel Committee for Literature at the S",
+    "hyp": "On Monday, Sara Danius, permanent secretary of the Nobel Committee for Literature at the S",
+    "reason": "wrong-language"
+   },
+   {
+    "src": "Ring also settled a lawsuit with competing security company, the ADT Corporation.",
+    "hyp": "Ring also settled a lawsuit with competing security company, the ADT Corporation.",
+    "reason": "copied"
+   },
+   {
+    "src": "One antibody cocktail, ZMapp, initially showed promise in the field, but formal studies in",
+    "hyp": "One antibody cocktail, ZMapp, initially showed promise in the field, but formal studies in",
+    "reason": "copied"
+   },
+   {
+    "src": "In the PALM trial, ZMapp served as a control, meaning scientists used it as a baseline and",
+    "hyp": "In the PALM trial, ZMapp served as a control, meaning scientists used it as a baseline and",
+    "reason": "copied"
+   },
+   {
+    "src": "During the 1976 selections he advised Carter on foreign policy, then served as National Se",
+    "hyp": "During the 1976 selections he advised Carter on foreign policy, then served as National Se",
+    "reason": "wrong-language"
+   },
+   {
+    "src": "The movie, featuring Ryan Gosling and Emma Stone, received nominations in all major catego",
+    "hyp": "The movie, featuring Ryan Gosling and Emma Stone, received nominations in all major catego",
+    "reason": "copied"
+   },
+   {
+    "src": "This not only confirms that at least some dinosaurs had feathers, a theory already widespr",
+    "hyp": "This not only confirms that at least some dinosaurs had feathers, a theory already widespr",
+    "reason": "copied"
+   },
+   {
+    "src": "A car bomb detonated at police headquarters in Gaziantep, Turkey yesterday morning killed ",
+    "hyp": "A car bomb detonated at police headquarters in Gaziantep, Turkey last morning killed two p",
+    "reason": "wrong-language"
+   },
+   {
+    "src": "Police said they suspect an alleged Daesh (ISIL) militant of responsibility for the attack",
+    "hyp": "Police said they suspect an alleged Daesh (ISIL) militant of responsibility for the attack",
+    "reason": "copied"
+   },
+   {
+    "src": "He was robbed by pirates, attacked in Tibet by a rabid dog, escaped marriage in Nepal and ",
+    "hyp": "He was robbed by pirates, attacked in Tibet by a rabid dog, escaped marriage in Nepal and ",
+    "reason": "copied"
+   },
+   {
+    "src": "The 802.11n standard operates on both the 2.4Ghz and 5.0Ghz frequencies.",
+    "hyp": "The 802.11n standard operates on both the 2.4Ghz and 5.0Ghz frequencies.",
+    "reason": "copied"
+   },
+   {
+    "src": "The speeds of 802.11n are substantially faster than that of its predecessors with a maximu",
+    "hyp": "The speeds of 802.11n are significantly faster than that of its predecessors with a maximu",
+    "reason": "wrong-language"
+   }
+  ],
+  "engine": "argos",
+  "pair": "en-ar"
+ },
+ "argos.en-ja": {
+  "lines": 300,
+  "copied": 0,
+  "copied_exempt": 0,
+  "flagged": 0,
+  "wrong_language": 0,
+  "samples": [],
+  "engine": "argos",
+  "pair": "en-ja"
+ },
+ "argos.en-ko": {
+  "lines": 300,
+  "copied": 0,
+  "copied_exempt": 0,
+  "flagged": 1,
+  "wrong_language": 1,
+  "samples": [
+   {
+    "src": "The other nominations include Best Picture, Director, Cinematography, Costume Design, Film",
+    "hyp": "다른 지명은 Best Picture, Director, Cinematography, Costume Design, Film-editing, Original Scor",
+    "reason": "wrong-language"
+   }
+  ],
+  "engine": "argos",
+  "pair": "en-ko"
+ },
+ "hymt3.ar-en": {
+  "lines": 0,
+  "copied": 0,
+  "copied_exempt": 0,
+  "flagged": 0,
+  "wrong_language": 0,
+  "samples": [],
+  "engine": "hymt3",
+  "pair": "ar-en"
+ },
+ "hymt3.en-ar": {
+  "lines": 0,
+  "copied": 0,
+  "copied_exempt": 0,
+  "flagged": 0,
+  "wrong_language": 0,
+  "samples": [],
+  "engine": "hymt3",
+  "pair": "en-ar"
+ },
+ "opus.ar-en": {
+  "lines": 300,
+  "copied": 0,
+  "copied_exempt": 0,
+  "flagged": 0,
+  "wrong_language": 0,
+  "samples": [],
+  "engine": "opus",
+  "pair": "ar-en"
+ },
+ "opus.en-ar": {
+  "lines": 300,
+  "copied": 0,
+  "copied_exempt": 0,
+  "flagged": 0,
+  "wrong_language": 0,
+  "samples": [],
+  "engine": "opus",
+  "pair": "en-ar"
+ },
+ "opus.en-ja": {
+  "lines": 300,
+  "copied": 0,
+  "copied_exempt": 0,
+  "flagged": 0,
+  "wrong_language": 0,
+  "samples": [],
+  "engine": "opus",
+  "pair": "en-ja"
+ },
+ "opus.en-ko": {
+  "lines": 16,
+  "copied": 0,
+  "copied_exempt": 0,
+  "flagged": 3,
+  "wrong_language": 3,
+  "samples": [
+   {
+    "src": "Previously, Ring's CEO, Jamie Siminoff, remarked the company started when his doorbell was",
+    "hyp": " ⁇ , ⁇  HotelingSee, ⁇  comp 질문 Hin, ⁇  well ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇",
+    "reason": "wrong-language"
+   },
+   {
+    "src": "Siminoff said sales boosted after his 2013 appearance in a Shark Tank episode where the sh",
+    "hyp": "질문 Hin mosqui ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ",
+    "reason": "wrong-language"
+   },
+   {
+    "src": "While one experimental vaccine appears able to reduce Ebola mortality, up until now, no dr",
+    "hyp": "grant ⁇  KC, grant ⁇  KC, cooking ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ⁇   ",
+    "reason": "wrong-language"
+   }
+  ],
+  "engine": "opus",
+  "pair": "en-ko"
+ }
+}
