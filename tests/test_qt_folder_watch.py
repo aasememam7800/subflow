@@ -130,6 +130,22 @@ class FolderWatchPolicyTest(unittest.TestCase):
 
 
 class FolderWatchQtTest(unittest.TestCase):
+    """المتابعة مقفولة للمستخدم دلوقتي؛ الاختبارات دي بتفتح القفل لنفسها.
+
+    القفل بيتأكد في tests/test_frozen_features.py: المدخل مش موجود. هنا
+    بنختبر السلوك اللي وراه، فلازم الميزة تكون مفتوحة للاختبار نفسه.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from subflow_qt import frozen
+        frozen.UNLOCKED.add("folder_watch")
+
+    @classmethod
+    def tearDownClass(cls):
+        from subflow_qt import frozen
+        frozen.UNLOCKED.discard("folder_watch")
+
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

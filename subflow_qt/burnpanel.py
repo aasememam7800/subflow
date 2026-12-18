@@ -8,6 +8,7 @@ from PySide6 import QtCore, QtWidgets
 
 from . import bidi
 from .strings import tr
+from . import frozen
 from .widgets import button, label
 
 STYLE_KEYS = ("font_size", "font_color", "position", "outline", "font_name")
@@ -95,10 +96,15 @@ class BurnSettings(QtWidgets.QFrame):
         self.preview_btn.clicked.connect(self.previewRequested.emit)
         self.burn_btn = button("", "Mini")
         self.burn_btn.clicked.connect(self.burnRequested.emit)
-        row2.addWidget(self.preset_label)
-        row2.addWidget(self.preset)
-        row2.addWidget(self.preset_save)
-        row2.addWidget(self.preset_delete)
+        # قوالب الشكل والخرج الرأسي مقفولين لحد قرار الفتح: الصف مش بيتحط
+        # في البانل، فمفيش قايمة قوالب يوصلهاش المستخدم - لا بالماوس ولا
+        # بالكيبورد ولا بتخطيط محفوظ.
+        self.presets_offered = frozen.enabled("vertical_output")
+        if self.presets_offered:
+            row2.addWidget(self.preset_label)
+            row2.addWidget(self.preset)
+            row2.addWidget(self.preset_save)
+            row2.addWidget(self.preset_delete)
         row2.addStretch(1)
         row2.addWidget(self.recheck_btn)
         row2.addWidget(self.subtitle_edit_btn)

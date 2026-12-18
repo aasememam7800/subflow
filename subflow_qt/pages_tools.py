@@ -12,6 +12,8 @@ import editor_document
 import delivery_qa
 import langs
 import vertical_output
+
+from . import frozen
 from .icons import icon
 from .pages import _scroll
 from .strings import tr
@@ -775,7 +777,12 @@ class BurnPage(_ToolPage):
         self.preset_row.addWidget(self.preset_save_btn)
         self.preset_row.addWidget(self.preset_delete_btn)
         self.preset_row.addStretch(1)
-        sl.addLayout(self.preset_row)
+        # الخرج الرأسي وقوالبه مقفولين لحد قرار الفتح: الصف نفسه مش بيتحط
+        # في الصفحة، فمفيش قايمة قوالب يوصلهاش المستخدم من الكيبورد ولا
+        # من تخطيط محفوظ. الودجت موجود في الشجرة، والمكان اللي بيتعرض فيه لأ.
+        self.presets_offered = frozen.enabled("vertical_output")
+        if self.presets_offered:
+            sl.addLayout(self.preset_row)
         self.crop_warning = label("", "Muted", wrap=True)
         self.crop_warning.hide()
         self.run_card.layout().insertWidget(0, self.crop_warning)
@@ -955,10 +962,11 @@ class BurnPage(_ToolPage):
         for name in names:
             self.preset_box.addItem(name, name)
         self.preset_box.insertSeparator(self.preset_box.count())
-        for key, platform in vertical_output.PLATFORMS.items():
-            self.preset_box.addItem(tr("vertical_preset") % platform.name, ("vertical", key))
-        for key in sorted(custom):
-            self.preset_box.addItem(tr("vertical_preset") % key[1], key)
+        if frozen.enabled("vertical_output"):
+            for key, platform in vertical_output.PLATFORMS.items():
+                self.preset_box.addItem(tr("vertical_preset") % platform.name, ("vertical", key))
+            for key in sorted(custom):
+                self.preset_box.addItem(tr("vertical_preset") % key[1], key)
         index = self._preset_index(select) if select else 0
         self.preset_box.setCurrentIndex(max(0, index))
         self.preset_box.blockSignals(False)

@@ -22,6 +22,7 @@ from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, LineSet,
 from .strings import tr
 from .workspace import Workspace
 from .watch_panel import WatchPanel
+from . import frozen
 from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 
 SETTINGS_MIN_W = 1000
@@ -128,12 +129,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._back_index = 0
         self._bind_player_keys()
         self.setCentralWidget(self.workspace)
-        # المتابعة: بانل تحت الطابور، لأن ناتجه ملف بيدخل الطابور
+        # المتابعة: بانل تحت الطابور، لأن ناتجه ملف بيدخل الطابور.
+        # مقفولة لحد قرار الفتح: البانل نفسه مش بيتبني، فمفيش مدخل يوصله
+        # المستخدم - لا بالماوس ولا بالكيبورد ولا بتخطيط محفوظ.
         self.watch_host = _WatchHost(self)
         self.watch = WatchPanel(self.watch_host)
-        self.workspace.add_watch_panel(self.watch)
-        self.watch.notice.connect(self._watch_notice)
-        self.watch.configured.connect(self._sync_tray)
+        if frozen.enabled("folder_watch"):
+            self.workspace.add_watch_panel(self.watch)
+            self.watch.notice.connect(self._watch_notice)
+            self.watch.configured.connect(self._sync_tray)
         self._quitting = False
         self._tray_hidden = False
         self._last_watch_notice = float("-inf")
@@ -1894,14 +1898,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tray = QtWidgets.QSystemTrayIcon(icon, self)
         self.tray_menu = QtWidgets.QMenu(self)
         self.open_action = self.tray_menu.addAction("", self._restore_window)
-        self.activity_action = self.tray_menu.addAction("", self._open_watch_activity)
+        # مدخل المتابعة في الشريط والقايمة بيتبني بس لما الميزة مفتوحة؛
+        # مقفولة يعني المدخل مش موجود، مش رمادي.
+        self.activity_action = None
+        self.app_activity_action = None
+        if frozen.enabled("folder_watch"):
+            self.activity_action = self.tray_menu.addAction("", self._open_watch_activity)
         self.tray_menu.addSeparator()
         self.quit_action = self.tray_menu.addAction("", self._request_quit)
         self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self._tray_activated)
         self.tray.messageClicked.connect(self._open_watch_activity)
         self.app_menu = self.menuBar().addMenu("")
-        self.app_activity_action = self.app_menu.addAction("", self._open_watch_activity)
+        if frozen.enabled("folder_watch"):
+            self.app_activity_action = self.app_menu.addAction("", self._open_watch_activity)
         self.app_menu.addSeparator()
         self.app_quit_action = self.app_menu.addAction("", self._request_quit)
         self.app_quit_action.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
@@ -1909,10 +1919,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def retranslate_tray(self):
         self.open_action.setText(tr("tray_open"))
-        self.activity_action.setText(tr("watch_activity"))
+        if self.activity_action is not None:
+            self.activity_action.setText(tr("watch_activity"))
         self.quit_action.setText(tr("tray_quit"))
         self.app_menu.setTitle(tr("watch_app_menu"))
-        self.app_activity_action.setText(tr("watch_activity"))
+        if self.app_activity_action is not None:
+            self.app_activity_action.setText(tr("watch_activity"))
         self.app_quit_action.setText(tr("tray_quit"))
         self.tray.setToolTip("SubFlow: " + tr("watch_title"))
 
