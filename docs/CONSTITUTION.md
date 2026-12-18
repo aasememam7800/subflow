@@ -121,7 +121,9 @@ Every row separates **status** from **verification freshness**. Status is one of
 
 The table was checked against main `7b2d0583e3c1560239c0ba5a14dfcdcb581ceec9`. Rows changed in relevant files are marked stale or not remeasured. Article 3 records the outstanding running-build remeasurement for the Golden five. No item below is recorded as a published release.
 
-| item | status | verification freshness | SHA |
+Verification going stale never changes status: a merged feature remains merged and only its evidence needs refreshing.
+
+| item | status | verification freshness | Implementation SHA (merge or PR head) |
 |---|---|---|---|
 | Vertical output for TikTok, Reels and Shorts (frozen) | merged | Stale: main changed `vertical_output.py` in `9107fb22bb1f4ad4dd0a4a6240bed1b5f5cf134f` (merge #103); current-shell remeasurement outstanding | `4d8c4f611726af6140f2845baaa5ddd2cb423456` (merge #80) |
 | Folder watch (frozen) | merged | Verified against main `7b2d0583e3c1560239c0ba5a14dfcdcb581ceec9`; folder drop remains disconnected, see Article 1 | `806dc7bee7da9149a5af04e4453195a589568fa3` (merge #82) |
@@ -137,7 +139,7 @@ The table was checked against main `7b2d0583e3c1560239c0ba5a14dfcdcb581ceec9`. R
 
 Nothing in this table is in a published release. The shipped build remains 4.0.0. PR numbers may remain as merge identifiers; SHAs are the verification evidence.
 
-A row's verification is stale when main has moved in the files that row describes. The implementation status does not change when verification becomes stale: a merged feature remains merged, while the evidence that it still behaves as described may need refreshing. The trigger is deliberately the files and not the head. "Older than the head" would fire on every row the moment anything merged, and a flag that is always on says nothing, which is the same defect as a check that cannot fail. Without any trigger at all, the table quietly becomes a set of certificates against older commits, which is exactly what happened to its first version: the states were recorded against `c7c21d9` and then read as if they described whatever main had become.
+A row's verification is stale when main has moved in the files that row describes. The trigger is deliberately the files and not the head. "Older than the head" would fire on every row the moment anything merged, and a flag that is always on says nothing, which is the same defect as a check that cannot fail. Without any trigger at all, the table quietly becomes a set of certificates against older commits, which is exactly what happened to its first version: the states were recorded against `c7c21d9` and then read as if they described whatever main had become.
 
 ## Article 6: the contradictions, and how they were closed
 
