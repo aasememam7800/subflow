@@ -530,7 +530,9 @@ jobs:
           # it reads APP_VERSION itself. It compares numbers, not prefixes: 4.0.10
           # must not pass as 4.0.1, and 4.0.1.0 is the same build as 4.0.1.
           python tools/version_stamp.py --verify-stamp --file-version "$($info.FileVersion)" --product-version "$($info.ProductVersion)" --raw-file-version "$($info.FileVersionRaw)"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # The step's own exit code is the verifier's: a wrong or missing stamp
+          # fails the build here, not only in the log.
+          exit $LASTEXITCODE
       - name: Build the installer (Inno Setup)
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
