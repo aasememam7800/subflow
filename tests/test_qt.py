@@ -2291,6 +2291,77 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn(burned, engine.last_run())
         self.assertEqual(entry.state, "review")
 
+    def test_a_file_with_no_speech_keeps_the_state_the_engine_gave_it(self):
+        """ملف من غير كلام: المحرك بيقول no_speech، والصف مايقولش «تم».
+
+        الشل التاني (pages.py) كان بيحترم الحالة دي، وشل النافذة كان بيحسب
+        «تم» من عدّاد سطور فضل صفر بعد ما قراية الترجمة الفاضية ترمي.
+        """
+        engine, window = self.make(behavior={}, lang="en")
+        video = make_video(None, "silent.mp4")
+        window.add_paths([video])
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        entry.plan(window.settings, "transcribe", True)
+        # نفس الحمولة اللي worker.py بيبعتها لما التفريغ مايلاقيش كلام
+        window._on_file_done(video, "", "", 0, {"extras": [], "state": "no_speech"})
+        self.app.processEvents()
+        self.assertEqual(entry.state, "no_speech")
+        self.assertEqual(entry.state_key(), "state_no_speech")
+        self.assertNotIn("counting low confidence lines failed", engine.logs)
+
+    def test_the_translate_row_says_why_when_the_file_is_already_in_the_target(self):
+        """المحرك بيقول «أصلًا بالإنجليزي»، فالصف يقول السبب بدل شرطة ساكتة."""
+        engine, window = self.make(behavior={}, lang="en")
+        video = make_video(None, "english.mp4")
+        window.add_paths([video])
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        srt_path = make_srt(os.path.dirname(video), "english.srt", lines=3)
+        entry.plan(window.settings, "transcribe_translate", True)
+        info = {"auto": {"srt": srt_path, "lines": 3, "translated": "", "burned": "",
+                         "notes": ["already"], "errors": [], "state": "done",
+                         "already_in": "en"},
+                "state": "done"}
+        window._on_file_done(video, srt_path, "", 3, info)
+        self.app.processEvents()
+        translate = entry.pipeline.get("translate")
+        self.assertEqual(translate.state, "skipped")
+        self.assertEqual(translate.result, "already English")
+        self.assertEqual(entry.state, "done")
+
+    def test_the_pair_card_shows_the_source_the_run_will_use(self):
+        """البطاقة بتعرض الزوج اللي هيتنفّذ، مش مصدر القالب.
+
+        الملفات بتتضاف بـAutomatic، والقالب افتراضيًا عربي/إنجليزي، فالبطاقة
+        كانت بتقول عربي/إنجليزي والتشغيل بيمشي إنجليزي/إنجليزي.
+        """
+        from subflow_qt.preflight import PreflightDialog
+        engine, window = self.make(behavior={}, lang="en")
+        window.add_paths([make_video(None, "english.mp4")])
+        self.app.processEvents()
+        self.assertEqual(window.batch.files[0].language, "auto")
+        self.assertEqual(window.batch.preset.src, "ar")      # القالب زي ما هو
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        self.assertEqual(card.src.currentData(), "auto")
+        # والاختيار من البطاقة هو اللي بيمشي على الملفات
+        card.src.setCurrentIndex(card.src.findData("ar"))
+        self.app.processEvents()
+        self.assertEqual(window.batch.files[0].language, "ar")
+        self.assertEqual(card.src.currentData(), "ar")
+        # وملف تاني بلغة تانية بيخلّي البطاقة تقول «مختلف» بدل ما تدّعي لغة واحدة
+        window.add_paths([make_video(None, "second.mp4")])
+        self.app.processEvents()
+        window.batch.files[1].language = "en"
+        card.refresh_source()
+        self.assertEqual(card.src.itemText(card.src.currentIndex()), "Mixed")
+        item = card.src.model().item(card.src.currentIndex())
+        self.assertFalse(item.isEnabled())             # عرض مش اختيار
+        dialog.close()
+
     def test_the_merge_report_says_what_was_kept_after_a_translation(self):
         engine, window = self.make(behavior={}, lang="en")
         engine.merge_report = {"kept": 2, "refreshed": 5, "stale": 1, "aligned": True}

@@ -618,6 +618,7 @@ class Preset(object):
 
 
 PHASE_KEYS = {
+    "no_speech": "state_no_speech",
     "done_without_translation": "state_without_translation",
     "done_without_burn": "state_without_burn",
     "done_without_translation_and_burn": "state_without_translation_and_burn",
