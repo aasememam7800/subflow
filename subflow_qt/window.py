@@ -377,13 +377,13 @@ class MainWindow(QtWidgets.QMainWindow):
         # الفيديو والصوت بس هما اللي بيدخلوا الطابور: الترجمة كان بيدخل الطابور
         # كأنها فيديو فيتبعت للتفريغ، والنص والمستند مالهمش مكان فيه أصلًا.
         media = list(groups.get(routing.MEDIA) or [])
-        added = self.add_paths(media) if media else 0
+        # الفولدر بيتفتح زي ما main كان بيعمل: الملفات اللي جواه هي اللي بتدخل
+        # الطابور، مش الفولدر نفسه.
+        folders = [p for p in paths if os.path.isdir(p)]
+        added = self.add_paths(media + folders) if (media or folders) else 0
         if added and not self.is_busy():
             self.start_batch()
-        folders = list(groups.get(routing.FOLDER) or [])
         said = []
-        if folders:
-            said.append(tr("drop_folder_unconnected") % os.path.basename(folders[0]))
         others = [p for p in paths if p not in media and p not in folders]
         if others:
             said.extend(self._route_dropped(others))

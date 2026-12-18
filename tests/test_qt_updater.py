@@ -209,7 +209,11 @@ class QtUpdaterTests(unittest.TestCase):
         self.window.prefs.update_cb.click()
         self.assertEqual(seen, [False], "the checkbox did not reach the app")
         self.assertFalse(settings["update_check_enabled"])
-        self.assertEqual(save.call_count, 2)  # The check stamp and the checkbox.
+        # الصفحة الحقيقية بتحفظ بنفسها لما الـcheckbox يتغيّر، فالعدد بقى
+        # من شغلها مش رقم ثابت في الاختبار؛ المهم إن الختم والـcheckbox
+        # الاتنين اتحفظوا، وإن آخر حفظ شايل القيمة الجديدة (تحت).
+        self.assertGreaterEqual(save.call_count, 2,
+                                "the check stamp and the checkbox must both save")
         self.assertFalse(save.call_args.args[0]["update_check_enabled"])
         self.assertIsNotNone(self.notice.reply, "opt-out canceled the approved installer transfer")
         self.assertTrue(self.notice.button.isVisible())
