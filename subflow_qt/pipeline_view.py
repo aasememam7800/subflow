@@ -57,19 +57,54 @@ def stage_line(stage, now=None):
     return " ".join(bits)
 
 
-def strip_html(snapshot, now=None):
-    """سطر مضغوط للمراحل: بيرسم كل المراحل في سطر واحد بيلف لو المساحة ضاقت."""
-    parts = []
-    for stage in snapshot:
-        color = STATE_COLORS.get(stage["state"], STATE_COLORS[COMING])
-        mark = STATE_MARKS.get(stage["state"], "\u00b7")
-        text = _escape(stage["title"])
+def current_stage(snapshot):
+    """المرحلة اللي الملف واقف عندها دلوقتي، وموقعها من المراحل.
+
+    الترتيب: الشغالة، وبعدها اللي فشلت (الملف وقف عندها)، وبعدها أول واحدة
+    لسه ما بدأتش، وأخيرًا الأخيرة لو كله خلص.
+    """
+    if not snapshot:
+        return None, 0
+    for index, stage in enumerate(snapshot):
         if stage["state"] == RUNNING:
-            text = "%s %s" % (text, bidi.duration(stage["elapsed"]))
-        parts.append('<span style="color:%s;">%s</span> <span style="color:%s;">%s</span>'
-                     % (color, mark, _colors()["text"] if stage["state"] != COMING
-                        else _colors()["muted"], text))
-    return "  \u00b7  ".join(parts)
+            return stage, index
+    for index, stage in enumerate(snapshot):
+        if stage["state"] == FAILED:
+            return stage, index
+    for index, stage in enumerate(snapshot):
+        if stage["state"] == COMING:
+            return stage, index
+    return snapshot[-1], len(snapshot) - 1
+
+
+def strip_html(snapshot, now=None):
+    """سطر واحد للمرحلة الحالية بس: الحالة، الاسم، وموقعها من المراحل.
+
+    الشريط ده بيرد على سؤال «الملف واقف فين دلوقتي». القايمة الكاملة بترسم
+    في كارت الطابور تحت الملف، فرسمها هنا تاني كان بيكلّف ٧٨ بكسل من قايمة
+    السطور ويقول نفس الكلام مرتين — وكان بيخلي سطر المراحل يلف على سطرين
+    على ١٠٦٠.
+    """
+    stage, index = current_stage(snapshot)
+    if stage is None:
+        return ""
+    color = STATE_COLORS.get(stage["state"], STATE_COLORS[COMING])
+    mark = STATE_MARKS.get(stage["state"], "\u00b7")
+    bits = ['<span style="color:%s;">%s</span>' % (color, mark),
+            '<span style="color:%s;">%s</span>'
+            % (_colors()["text"] if stage["state"] != COMING else _colors()["muted"],
+               _escape(stage["title"]))]
+    if stage["state"] == RUNNING:
+        bits.append('<span style="color:%s;">%s</span>'
+                    % (color, bidi.duration(stage["elapsed"])))
+    elif stage["state"] in (DONE, FAILED, SKIPPED) and stage.get("elapsed"):
+        bits.append('<span style="color:%s;">%s</span>'
+                    % (_colors()["muted"], bidi.duration(stage["elapsed"])))
+    # الرقم لوحده جنب الوقت مش بيقول هو إيه: «2 من 5» بيقول مرحلة كام من كام.
+    bits.append('<span style="color:%s;">%s</span>'
+                % (_colors()["muted"],
+                   bidi.isolate(tr("stage_position") % (index + 1, len(snapshot)))))
+    return " ".join(bits)
 
 
 def _escape(text):
@@ -154,53 +189,45 @@ class StageList(QtWidgets.QWidget):
 
 
 class PipelineStrip(QtWidgets.QWidget):
-    """شريط المراحل في النص: سطر مضغوط + مخارج الملف بزرار فتح لكل واحد."""
+    """سطر المرحلة الحالية: الملف واقف فين دلوقتي.
 
-    openRequested = QtCore.Signal(str)
+    مكانه في كارت الطابور مش في عمود المحرر: سطر التقدّم في المحرر كان بياكل
+    من قايمة السطور، والقايمة الكاملة أصلاً في نفس الكارت اللي جنبه.
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("PipelineStrip")
         self.entry = None
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
-        self.title = label("", "StageTitle")
+        self._has_snapshot = False
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(2, 0, 2, 0)
+        layout.setSpacing(0)
         self.line = label("", "StageLine")
         self.line.setTextFormat(QtCore.Qt.RichText)
-        # سطر المراحل بيلف على سطر تاني بدل ما يقطع «Translate» عند ١٠٦٠
-        self.line.setWordWrap(True)
-        self.line.setMinimumHeight(17)
+        # سطر واحد ثابت: النص قصير (المرحلة، وقتها، وموقعها) والكارت أوسع
+        # من كده. الارتفاع ثابت لأن كارت الطابور بيحسب طوله من السطر ده.
+        self.line.setWordWrap(False)
+        self.line.setFixedHeight(20)
+        self.line.setMinimumWidth(0)
+        _width_ignored(self.line)
         self.line.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignTop)
-        self.title.setFixedHeight(16)
-        self.outputs = QtWidgets.QLabel()
-        self.outputs.setTextFormat(QtCore.Qt.RichText)
-        self.outputs.setWordWrap(True)
-        self.outputs.setMinimumWidth(0)
-        _width_ignored(self.outputs)
-        self.outputs.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignTop)
-        self.outputs.linkActivated.connect(self.openRequested.emit)
-        self.outputs.setFixedHeight(20)
-        self.outputs.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
-        layout.addWidget(self.title)
         layout.addWidget(self.line)
-        layout.addWidget(self.outputs)
-        self.setMinimumHeight(78)
+        self.setFixedHeight(20)
         self.setMinimumWidth(0)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self.retranslate()
 
     def retranslate(self):
-        self.title.setText(tr("stages_word"))
         if self.entry is not None:
             self.refresh(self.entry)
+
+    def _apply_visibility(self):
+        self.setVisible(bool(self._has_snapshot))
 
     def refresh(self, entry):
         self.entry = entry
         snapshot = entry.pipeline.snapshot() if entry is not None else []
         self.line.setText(strip_html(snapshot))
-        self.setVisible(bool(snapshot))
-        outputs = list(getattr(entry, "outputs", []) or []) if entry is not None else []
-        self.outputs.setText(outputs_html(outputs))
-        self.outputs.setToolTip(tr("open_word"))
-        self.outputs.setVisible(bool(outputs))
+        self._has_snapshot = bool(snapshot)
+        self._apply_visibility()
