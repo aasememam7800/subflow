@@ -153,12 +153,23 @@ _TABLE = {
     "route_subtitle": ("فتحت الترجمة في المحرر: %s", "Opened the subtitle in the editor: %s"),
     "route_subtitle_first": ("فيه أكتر من ترجمة في السحب: فتحت %s.",
                              "More than one subtitle in the drop: opened %s."),
-    "route_pairs": ("ده قاموس بـ%d زوج، مش فيديو: الإعدادات ← استيراد القاموس، والملف جاهز هناك.",
-                    "This is a glossary with %d pairs, not a video: Settings → import glossary, "
-                    "and the file is already staged there."),
+    "route_pairs": ("قاموس: جهّزته للاستيراد في الإعدادات ← استورد قاموس (%s).",
+                    "Glossary: staged for import in Settings → Import glossary (%s)."),
+    "route_pairs_first": ("سحب فيه أكتر من قاموس: جهّزت %s، و%s مستني (واحد بس بيتستورد في المرة).",
+                          "More than one glossary: staged %s, and %s is waiting "
+                          "(one is imported at a time)."),
+    "route_memory": ("ذاكرة ترجمة (tmx): مكانها الإعدادات ← استورد الذاكرة، في قسم القاموس والذاكرة (%s).",
+                     "A translation memory (tmx): Settings → Import memory, in the glossary and "
+                     "memory section (%s)."),
+    "route_queue": ("%d ملف للطابور.", "%d file(s) to the queue."),
+    "route_queue_one": ("%s للطابور.", "%s to the queue."),
+    "route_queue_duplicate": ("%s في الطابور أصلاً.", "%s is already in the queue."),
     "route_document": ("مستند: فتحته في الترجمة، والناتج ملف نصي مترجم (%s).",
                        "Document: opened it in Translate, and the result is a translated "
                        "text file (%s)."),
+    "route_document_first": ("سحب فيه أكتر من مستند: فتحت %s، و%s مستني (الصفحة بتاخد ملف واحد في المرة).",
+                             "More than one document: opened %s, and %s is waiting "
+                             "(the page takes one file at a time)."),
     "doc_encrypted": ("الملف محمي بكلمة سر، فمش ممكن نقراه: شيل الحماية وجرّب تاني (%s).",
                       "This file is password protected, so it cannot be read: remove the "
                       "protection and try again (%s)."),
@@ -177,15 +188,9 @@ _TABLE = {
                   "Pages/Numbers/Key files are not supported: export as .docx or .xlsx (%s)."),
     "doc_pdf": ("PDF مش مدعوم في الترجمة لسه (%s).",
                 "PDF is not supported for translation yet (%s)."),
-    "route_text": ("ملف نصي من غير توقيتات: فتحته في الترجمة، والناتج ملف نصي مترجم.",
-                   "A text file has no timings: opened it in Translate, and the result "
-                   "will be a translated text file."),
-    "route_text_unsupported": ("ملف نصي من غير توقيتات: الشاشة دي بتشتغل على ترجمة بتوقيتات، فمش هيتفتح (%s). هيبقى له وضع نص في تحديث جاي.",
-                               "A text file with no timings: this screen works on timed subtitles, so it is not opened (%s). A text mode is coming in a follow-up."),
-    "route_document_unsupported": ("مستند Word مش هيتفتح هنا: الشاشة دي بتشتغل على ترجمة بتوقيتات (%s). استخراج النص من المستندات تحديث جاي.",
-                                   "A Word document is not opened here: this screen works on timed subtitles (%s). Document text extraction is a follow-up."),
-    "route_pairs_unsupported": ("ده قاموس ترجمة (%s)، مش فيديو: الاستيراد من نافذة الإعدادات، ومكانه هناك.",
-                                "This is a translation glossary (%s), not a video: import it from the settings window, which is where it belongs."),
+    "route_text": ("ملف نصي من غير توقيتات: فتحته في الترجمة في وضع النص، والناتج ملف نصي مترجم (%s).",
+                   "A text file has no timings: opened it in Translate in text mode, and the "
+                   "result is a translated text file (%s)."),
     "start_no_files": ("مفيش ملفات في الطابور: ضيف ملف أو اسحبه على الشاشة.",
                        "No files in the queue: add one, or drop it on the window."),
     "queue_clear_confirm": ("نشيل كل الملفات من الطابور؟ الملفات على الجهاز ما بتتمسحش.",
