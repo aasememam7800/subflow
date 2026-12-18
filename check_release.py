@@ -508,6 +508,32 @@ def unreachable_problems():
     return problems
 
 
+def rule_version_readback():
+    """الرقم اللي جوّه الـexe لازم يتقرا من الملف المبني نفسه.
+
+    tools/version_stamp.py بيكتب المورد، لكن «المورد مكتوب» و«ويندوز بيقراه من
+    الملف اللي بنشحنه» ادعاءين مختلفين. القاعدة دي بتتأكد إن خط CI بيفتح الـexe
+    المبني ويقرا منه VersionInfo، مش إنه بيقرا الرقم من المصدر.
+    """
+    workflow = os.path.join(HERE, ".github", "workflows", "build-windows.yml")
+    if not os.path.exists(workflow):
+        ok("18 version read back from the exe", "no workflow (packaged tree)")
+        return
+    sys.path.insert(0, os.path.join(HERE, "tools"))
+    try:
+        import version_stamp
+    except Exception as error:
+        bad("18 version read back from the exe",
+            "tools/version_stamp.py cannot be imported: %s" % error)
+        return
+    with open(workflow, encoding="utf-8") as handle:
+        problems = version_stamp.readback_problems(handle.read())
+    if problems:
+        bad("18 version read back from the exe", "; ".join(problems))
+    else:
+        ok("18 version read back from the exe", "build-windows.yml reads VersionInfo")
+
+
 def rule_unreachable():
     problems = unreachable_problems()
     if problems:
@@ -617,6 +643,7 @@ def main():
     rule_ci_honesty()
     rule_setup_lists()
     rule_stamp()
+    rule_version_readback()
     rule_unreachable()
     if "--selftest" in sys.argv:
         rule_selftest()

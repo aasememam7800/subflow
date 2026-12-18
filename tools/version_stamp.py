@@ -153,6 +153,51 @@ def build(path, exe_name, product_name, description="", root=None, ref=None, tag
     return path
 
 
+READBACK_STEP = "Read the version back out of the built exe"
+
+
+def step_block(workflow, name):
+    """One `- name:` step out of a workflow file, or "" when it is not there."""
+    lines = str(workflow or "").splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip() == "- name: " + name:
+            start = index
+            break
+    if start is None:
+        return ""
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if lines[index].startswith("      - name:"):
+            end = index
+            break
+    return "\n".join(lines[start:end])
+
+
+def readback_problems(workflow):
+    """What is missing from CI's read-back of the built exe, as sentences.
+
+    Writing the resource and Windows being able to read it out of the shipped
+    file are two different claims. Only a step that opens the built exe can
+    check the second one, so this refuses a workflow that stops at the first.
+    """
+    block = step_block(workflow, READBACK_STEP)
+    if not block:
+        return ["build-windows.yml has no step named %r" % READBACK_STEP]
+    problems = []
+    if "VersionInfo" not in block:
+        problems.append("the read-back step does not open the built file's VersionInfo")
+    for field in ("FileVersion", "ProductVersion"):
+        if field not in block:
+            problems.append("the read-back step does not check %s" % field)
+    if "APP_VERSION" not in block:
+        problems.append("the read-back step does not compare the file against "
+                        "APP_VERSION, so a wrong stamp would pass")
+    if "exit 1" not in block:
+        problems.append("the read-back step cannot fail the build")
+    return problems
+
+
 def spec_problems(text, name="spec"):
     """What is wrong with one spec's stamp, as sentences. Empty means nothing."""
     problems = []
