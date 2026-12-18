@@ -725,7 +725,8 @@ class QtUi(unittest.TestCase):
         folder = tempfile.mkdtemp()
         made = {}
         for name, body in (("movie.mp4", "x"), ("subs.srt", "1\n00:00:00,000 --> 00:00:01,000\nhi\n"),
-                           ("styled.ass", "[Script Info]\n"), ("glossary.txt", "name\tالاسم\nterm\tالمصطلح\n"),
+                           ("styled.ass", "[Script Info]\n"), ("captions.vtt", "WEBVTT\n"),
+                           ("captions.ssa", "[Script Info]\n"), ("glossary.txt", "name\tالاسم\nterm\tالمصطلح\n"),
                            ("transcript.txt", "just some words with no timings at all\n"),
                            ("sheet.docx", "x")):
             path = os.path.join(folder, name)
@@ -735,6 +736,8 @@ class QtUi(unittest.TestCase):
         self.assertEqual(routing.classify(made["movie.mp4"], exts), routing.MEDIA)
         self.assertEqual(routing.classify(made["subs.srt"], exts), routing.SUBTITLE)
         self.assertEqual(routing.classify(made["styled.ass"], exts), routing.SUBTITLE)
+        self.assertEqual(routing.classify(made["captions.vtt"], exts), routing.SUBTITLE)
+        self.assertEqual(routing.classify(made["captions.ssa"], exts), routing.SUBTITLE)
         self.assertEqual(routing.classify(made["glossary.txt"], exts), routing.PAIRS)
         self.assertEqual(routing.classify(made["transcript.txt"], exts), routing.TEXT)
         # المستندات بقت مدعومة: docx بيتبعت لوضع النص، والنوع المجهول لسه مجهول
@@ -748,15 +751,28 @@ class QtUi(unittest.TestCase):
         self.assertEqual(routing.classify(mixed, exts), routing.TEXT)
 
     def test_a_dropped_subtitle_opens_in_the_editor(self):
+        from subflow_qt.strings import tr
         window, _ = self.make()
         folder = tempfile.mkdtemp()
-        srt = os.path.join(folder, "subs.srt")
-        open(srt, "w", encoding="utf-8").write(
-            "1\n00:00:00,000 --> 00:00:01,000\nhello\n\n2\n00:00:02,000 --> 00:00:03,000\nworld\n")
-        window.transcribe.add_paths([srt])
-        self.assertIs(window.stack.currentWidget(), window.editor)
-        self.assertEqual(len(window.editor.rows), 2)
-        # ومش اتضاف للقائمة كأنه فيديو
+        samples = (
+            ("subs.srt", "1\n00:00:00,000 --> 00:00:01,000\nhello\n\n2\n00:00:02,000 --> 00:00:03,000\nworld\n"),
+            ("captions.vtt", "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello\n"),
+            ("captions.ssa", "[Script Info]\n"),
+        )
+        for name, body in samples:
+            path = os.path.join(folder, name)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(body)
+            window.transcribe.add_paths([path])
+            self.assertIs(window.stack.currentWidget(), window.editor)
+            self.assertEqual(window.editor.picker.path(), path)
+            if name == "subs.srt":
+                self.assertEqual(len(window.editor.rows), 2)
+        unknown = os.path.join(folder, "thing.xyz")
+        with open(unknown, "w", encoding="utf-8") as handle:
+            handle.write("x")
+        self.assertEqual(window.route_paths([unknown]),
+                         tr("route_unknown") % os.path.basename(unknown))
         self.assertEqual(window.transcribe.queue, [])
 
     def test_a_dropped_text_file_says_it_has_no_timings(self):
