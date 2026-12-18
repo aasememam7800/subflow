@@ -751,7 +751,7 @@ class WorkspaceTest(unittest.TestCase):
             motion.forget()
 
     def test_the_status_colour_follows_the_outcome(self):
-        window, engine = self.make()
+        engine, window = self.make()
         page = window.workspace.lines
         folder, (a, b) = self.files("a.mp4", "b.mp4")
         page.add_paths([a, b])
@@ -762,7 +762,7 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_the_status_line_names_the_first_failure_and_its_reason(self):
         # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق
-        window, _ = self.make()
+        _engine, window = self.make()
         page = window.workspace.lines
         folder, (a, b) = self.files("a.mp4", "b.mp4")
         page.add_paths([a, b])
@@ -778,7 +778,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(body.count("ffmpeg said the audio stream is missing"), 1)
 
     def test_a_disabled_start_button_says_why(self):
-        window, _ = self.make()
+        _engine, window = self.make()
         page = window.workspace.lines
         self.assertFalse(page.start_btn.isEnabled())
         self.assertTrue(page.start_btn.toolTip().strip())
@@ -794,7 +794,7 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_a_dropped_docx_goes_to_translate_in_text_mode(self):
         import zipfile
-        window, _ = self.make()
+        _engine, window = self.make()
         folder = tempfile.mkdtemp()
         path = os.path.join(folder, "report.docx")
         with zipfile.ZipFile(path, "w") as archive:
@@ -809,7 +809,7 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_an_encrypted_document_says_password_not_unsupported(self):
         # «محمي بكلمة سر» و«صيغة مش مدعومة» مشكلة مختلفة وحل مختلف
-        window, _ = self.make()
+        _engine, window = self.make()
         folder = tempfile.mkdtemp()
         path = os.path.join(folder, "locked.docx")
         with open(path, "wb") as handle:
@@ -820,7 +820,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertNotIn("مش مدعوم", message)
 
     def test_an_old_doc_says_which_format_and_what_to_do(self):
-        window, _ = self.make()
+        _engine, window = self.make()
         folder = tempfile.mkdtemp()
         path = os.path.join(folder, "old.doc")
         open(path, "wb").write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
@@ -856,7 +856,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(routing.classify(mixed, exts), routing.TEXT)
 
     def test_a_dropped_subtitle_opens_in_the_editor(self):
-        window, _ = self.make()
+        _engine, window = self.make()
         folder = tempfile.mkdtemp()
         srt = os.path.join(folder, "subs.srt")
         open(srt, "w", encoding="utf-8").write(
@@ -868,7 +868,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(window.transcribe.queue, [])
 
     def test_a_dropped_text_file_says_it_has_no_timings(self):
-        window, _ = self.make()
+        _engine, window = self.make()
         folder = tempfile.mkdtemp()
         txt = os.path.join(folder, "transcript.txt")
         open(txt, "w", encoding="utf-8").write("words without any timing information\n")
@@ -881,7 +881,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(window.transcribe.queue, [])
 
     def test_a_dropped_glossary_goes_to_settings_ready_to_import(self):
-        window, _ = self.make()
+        _engine, window = self.make()
         folder = tempfile.mkdtemp()
         txt = os.path.join(folder, "glossary.txt")
         open(txt, "w", encoding="utf-8").write("name\tالاسم\nterm\tالمصطلح\n")
@@ -2586,14 +2586,14 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
 
     def test_a_handed_over_text_file_goes_where_it_belongs(self):
-        window, engine = self.make()
+        engine, window = self.make()
         _, (path,) = self.files("notes.txt")
         window.open_paths([path])
         self.assertIs(window.stack.currentWidget(), window.translate)
         self.assertEqual(engine.calls, [], "a text file must not start a transcription")
 
     def test_a_type_the_app_cannot_use_is_said_in_a_message(self):
-        window, engine = self.make()
+        engine, window = self.make()
         _, (path,) = self.files("archive.zip")
         seen = []
         real = QtWidgets.QMessageBox.information
@@ -2606,7 +2606,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(engine.calls, [])
 
     def test_the_window_comes_up_when_the_app_is_in_the_tray(self):
-        window, _ = self.make()
+        _engine, window = self.make()
         window.hide()
         self.assertFalse(window.isVisible())
         _, (path,) = self.files("notes.txt")

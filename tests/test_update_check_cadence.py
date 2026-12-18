@@ -195,6 +195,11 @@ class SettingsToggleTests(unittest.TestCase):
                     patch.object(QtWidgets.QMessageBox, "warning") as warning:
                 settings = {}
                 window = MainWindow(engine, settings)
+                # في الشاشة الواحدة مفيش نسخة مصغّرة من صفحة الإعدادات:
+                # الـcheckbox الحقيقي هو اللي بيحفظ، وبيعرض التحذير لما
+                # الحفظ نفسه يفشل.
+                from subflow_qt.pages import SettingsPage
+                window.prefs = SettingsPage(engine, settings)
                 self.addCleanup(window.deleteLater)
                 notice = window.update_notice = updater.UpdateNotice(
                     window, "3.4.36", Path(folder), lambda _: None, settings)
