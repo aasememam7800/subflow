@@ -108,6 +108,7 @@ class ExportBar(QtWidgets.QWidget):
         # الزرار بيفتحها: كانوا بيدفعوا الشريط لـ١٢٤٠ بكسل ويخلّوا الزرار
         # والكلام يتزنقوا فوق بعض.
         self.options = ExportOptions(self)
+        self.options.accepted.connect(self._export_accepted)
         for box in self.checks.values():
             box.toggled.connect(self._refresh_label)
         layout.addWidget(self.export_btn)
@@ -189,8 +190,16 @@ class ExportBar(QtWidgets.QWidget):
         self.export_btn.setToolTip(text)
 
     def _export(self):
-        if self.options.exec() == QtWidgets.QDialog.Accepted:
-            self.exportRequested.emit(self.chosen())
+        # Non-blocking on purpose. exec() cannot return without a human or an
+        # event loop driving the dialog, so anything that reaches this button on
+        # a headless runner waits forever, and a modal that freezes the window
+        # while the user picks a format is worse than one that does not. open()
+        # returns at once and the accepted signal carries the choice; the
+        # connection is made once, next to the dialog it belongs to.
+        self.options.open()
+
+    def _export_accepted(self):
+        self.exportRequested.emit(self.chosen())
 
 
 class ExportOptions(QtWidgets.QDialog):

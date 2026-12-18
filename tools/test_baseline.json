@@ -148,7 +148,7 @@
   "plain": 0
  },
  "tests/test_layout_fit.py": {
-  "methods": 10,
+  "methods": 11,
   "plain": 0
  },
  "tests/test_lock.py": {

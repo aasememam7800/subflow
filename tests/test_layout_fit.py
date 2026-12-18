@@ -253,6 +253,25 @@ class LayoutFitTest(unittest.TestCase):
                                     "%s: the list is %d px tall with the burn bar open"
                                     % (lang, view.height()))
 
+    def test_the_export_button_opens_the_dialog_instead_of_waiting_on_it(self):
+        """زرار التصدير بيفتح النافذة ويرجع فوراً، والاختيار بيطلع بالإشارة.
+
+        exec() مش بترجع من غير حد أو event loop بيحرّك النافذة، فأي حاجة
+        بتوصل الزرار ده على runner من غير شاشة بتستنى للأبد: ده اللي وقّف
+        shard 1. الاختبار ده بيفشل بالتعليق على الكود القديم (بيتقطع بـ
+        timeout) وبينجح على open().
+        """
+        window = self.make("en")
+        bar = window.workspace.export_bar
+        asked = []
+        bar.exportRequested.connect(asked.append)
+        bar.export_btn.click()          # must return
+        self.assertTrue(bar.options.isVisible(), "the dialog did not open")
+        self.assertEqual(asked, [], "the export was emitted before the user chose")
+        bar.options.accept()
+        self.assertEqual(len(asked), 1, "accepting the dialog emitted nothing")
+        self.assertEqual(asked[0], bar.chosen())
+
     # ---------- الشاشة كلها ----------
     def test_no_two_visible_widgets_overlap_anywhere(self):
         for lang in ("en", "ar"):
