@@ -101,3 +101,36 @@ gate sees a control that exists; the merge-symbol gate sees a name that survived
 the tests see the behaviour someone thought to call. Only two things found them:
 reading the call sites, and a question asked in the right words - "is the thing
 that was supposed to call this actually calling it?".
+
+### The fifth, and where it was caught
+
+`MainWindow.open_paths` - the Explorer right-click entry point - was resolved
+wrong when the shell was merged. The one-workspace version queued every path it
+was handed as media and then read two names, `folders` and `files`, that were
+never bound in that function. A right-click open on a subtitle therefore queued
+the subtitle and started a batch on it, which is what hung two CI shards for
+thirteen minutes with no output, and a right-click open on anything else raised
+`NameError` on its way to its place.
+
+It never reached users. On main, `TranscribePage.add_paths` filters the paths
+against `engine.INPUT_EXTS` and hands the rest to `route_paths`; the branch's
+`open_paths` did the queuing itself and lost that filter. Checked against main
+(`d285ed1`), not inferred from where the change was made. The sentence for the
+release note is "caught before merge", and the bug is in this branch's merge
+resolution, not in a shipped build.
+
+How it was found, precisely, because the difference matters for the gate that
+should catch the next one. The hang named the file: shard 2 stopped after five
+tests of `tests/test_subtitle_format_reimport`, and the sixth calls
+`open_paths`. Reading that call is what found the bug. The merge-symbol gate
+played a different and also real part: it flagged the deleted
+`tests/test_window_drop.py:WindowDropTests` as a loss with nothing said about
+it, and writing that reason meant naming the tests that now carry each drop
+behaviour - which is the claim the fixed `open_paths` had to be checked against.
+It is a gate that produced a lead rather than a verdict, and the first time one
+of ours did.
+
+The habit this earns: every file and symbol named in an allowlist reason gets
+opened before the reason is written. The first version of that reason named
+`tests/test_qt_drop.py`, which does not exist. A reason that reads specific and
+is wrong is worse than no reason, because it stops the next person looking.
