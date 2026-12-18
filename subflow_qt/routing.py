@@ -2,16 +2,22 @@
 """نوع الملف اللي اتسحب، عشان يروح للصفحة اللي بتشتغل عليه فعلاً.
 
 صفحة التفريغ كانت بتستقبل أي حاجة، وبعدين تفلتر الفيديو والصوت وتسيب الباقي
-من غير رد. الملف الترجمة (srt/ass) والملف النصي (txt) ليهم وجهة حقيقية في
-التطبيق، والفرق بينهم هو اللي الموديول ده بيحدده:
+من غير رد. لكل نوع وجهة حقيقية في التطبيق، والفرق بينهم هو اللي الموديول ده
+بيحدده:
 
-- srt/ass: توقيتات جاهزة، فمكانهم المحرر.
+- srt/ass/vtt/ssa: توقيتات جاهزة، فمكانهم المحرر.
 - txt: مالوش توقيتات خالص، فمستحيل يبقى ترجمة. لو شكله أزواج (أصل، ترجمة)
-  فهو قاموس، ومكانه استيراد القاموس في الإعدادات. غير كده هو نص عادي،
-  والتطبيق ما عندوش طريق بياخد نص من غير توقيتات، فبيقولها للمستخدم بدل ما
-  يخترع توقيتات أو يعتبره سطر واحد.
+  فهو قاموس، ومكانه استيراد القاموس في الإعدادات. غير كده هو نص عادي، ومكانه
+  صفحة الترجمة في وضع النص (نص مترجم، مش ترجمة بتوقيتات) - ومستحيل يتعامل
+  كسطر واحد، لأن ده اختراع توقيتات.
+- csv/tsv: ممكن يكون قاموس أزواج وممكن يكون جدول: الشكل هو اللي بيقرر.
+- tmx: ذاكرة ترجمة، ومكانها استيراد الذاكرة في الإعدادات.
 """
+import csv
+import io
 import os
+
+from subtitles import SUBTITLE_FORMATS as SUBTITLE_EXTS
 
 MEDIA = "media"
 SUBTITLE = "subtitle"
@@ -19,10 +25,13 @@ DOCUMENT = "document"
 PDF = "pdf"
 PAIRS = "pairs"
 TEXT = "text"
+MEMORY = "memory"
 UNKNOWN = "unknown"
 
-SUBTITLE_EXTS = (".srt", ".ass")
 TEXT_EXTS = (".txt",)
+# جدول ممكن يكون قاموس وممكن يكون مستند، فبنتفرّق بالشكل مش بالامتداد
+TABLE_EXTS = (".csv", ".tsv")
+MEMORY_EXTS = (".tmx",)
 # الملف الأكبر من كده مش قاموس بيدوي: بنقرا أول جزء بس ونحكم عليه
 PAIRS_SAMPLE_BYTES = 512 * 1024
 PAIRS_SAMPLE_LINES = 200
@@ -43,6 +52,45 @@ def _sample(path):
         except (UnicodeDecodeError, LookupError):
             continue
     return raw.decode("utf-8", "replace")
+
+
+def _table_delimiter(path, text):
+    """فاصل الجدول: نفس حكم memory_io، عشان الملف اللي بيتقرا هو اللي اتحكم عليه."""
+    if _extension(path) == ".tsv":
+        return "\t"
+    first = ""
+    for line in str(text or "").splitlines():
+        if line.strip():
+            first = line
+            break
+    counts = {",": first.count(","), ";": first.count(";"), "\t": first.count("\t")}
+    best = max(counts, key=lambda key: counts[key])
+    return best if counts[best] else ","
+
+
+def looks_like_table_pairs(path):
+    """جدول أزواج: كل صف فيه خليتين بالظبط.
+
+    صف بثلاث خلايا جدول عادي، مش قاموس: استيراده كقاموس هيضيّع العمود التالت
+    من غير ما حد ياخد باله.
+    """
+    try:
+        text = _sample(path)
+    except OSError:
+        return False
+    seen = 0
+    try:
+        rows = list(csv.reader(io.StringIO(text), delimiter=_table_delimiter(path, text)))
+    except csv.Error:
+        return False
+    for row in rows[:PAIRS_SAMPLE_LINES]:
+        cells = [cell for cell in row if str(cell).strip()]
+        if not cells:
+            continue
+        if len(cells) != 2:
+            return False
+        seen += 1
+    return seen > 0
 
 
 def looks_like_pairs(path):
@@ -84,8 +132,13 @@ def classify(path, media_exts=()):
         return MEDIA
     if extension in SUBTITLE_EXTS:
         return SUBTITLE
+    if extension in MEMORY_EXTS:
+        return MEMORY
     if extension in TEXT_EXTS:
         return PAIRS if looks_like_pairs(path) else TEXT
+    if extension in TABLE_EXTS:
+        # قاموس CSV/TSV بيروح للاستيراد؛ الجدول العادي مستند بيتترجم كنص
+        return PAIRS if looks_like_table_pairs(path) else DOCUMENT
     if extension == ".pdf":
         # PDF مالوش قرار بعد: بنقوله إنه مش مدعوم بدل ما نجرّب ونطلع نص مقلوب
         return PDF

@@ -219,6 +219,27 @@ class CuePreviewFrames(unittest.TestCase):
         subtitles.write_srt(path, rows)
         return path
 
+    def test_the_preview_changes_when_the_style_or_the_position_changes(self):
+        """تغيير الموضع أو الحجم لازم يغيّر الكادر، مش يفضل صورة قديمة."""
+        rows = [[0.5, 1.5, "hello there"]]
+        bottom = cue_preview.render(self.video, rows, 0, self.style, top=False)
+        self.addCleanup(cue_preview.cleanup, bottom["workdir"])
+        top = cue_preview.render(self.video, rows, 0, self.style, top=True)
+        self.addCleanup(cue_preview.cleanup, top["workdir"])
+        bottom_px = gray_pixels(bottom["start"])
+        top_px = gray_pixels(top["start"])
+        self.assertGreater(mean_abs_diff(bottom_px, top_px), 0.0)
+        bottom_box, top_box = text_bbox(bottom_px), text_bbox(top_px)
+        self.assertIsNotNone(bottom_box)
+        self.assertIsNotNone(top_box)
+        self.assertNotEqual(bottom_box, top_box)
+        # ونفس الشيء مع حجم خط مختلف
+        bigger = cue_preview.render(
+            self.video, rows, 0,
+            video_clean.burn_style(34, "#FFFFFF", "Bottom", 2, "Arial"), top=False)
+        self.addCleanup(cue_preview.cleanup, bigger["workdir"])
+        self.assertGreater(mean_abs_diff(bottom_px, gray_pixels(bigger["start"])), 0.0)
+
     def test_both_frames_are_written_at_the_cue_times(self):
         rows = [[0.5, 1.5, "hello there"]]
         result = cue_preview.render(self.video, rows, 0, self.style)
@@ -313,243 +334,6 @@ class CuePreviewFrames(unittest.TestCase):
         with self.assertRaises(cue_preview.PreviewError) as caught:
             cue_preview.render(self.video, rows, 0, self.style, cancel=cancel)
         self.assertEqual(caught.exception.key, "cue_preview_cancelled")
-
-
-class CuePreviewPage(unittest.TestCase):
-    """الواجهة: الكادرين بيتعرضوا للكارت الحالي، والفشل بيتقال سببه."""
-
-    @classmethod
-    def setUpClass(cls):
-        from PySide6 import QtWidgets
-        import i18n
-        from subflow_qt import theme
-        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        i18n.load()
-        i18n.set_language("en")
-        theme.apply(cls.app, False)
-
-    def make(self):
-        from subflow_qt.window import MainWindow
-        from test_qt import FakeEngine
-        engine = FakeEngine({})
-        window = MainWindow(engine, engine.load_settings())
-        window.show()
-        window.show_page(window.editor)
-        self.app.processEvents()
-        return engine, window
-
-    def clip(self):
-        path = os.path.join(tempfile.mkdtemp(), "clip.mp4")
-        with open(path, "wb") as handle:
-            handle.write(b"placeholder")
-        return path
-
-    def load(self, page, rows=None):
-        from PySide6 import QtWidgets  # noqa: F401
-        path = os.path.join(tempfile.mkdtemp(), "edit.srt")
-        subtitles.write_srt(path, rows or [[1.0, 2.5, "first line"], [3.0, 4.5, "second line"]])
-        page.picker.set_path(path)
-        self.app.processEvents()
-        return path
-
-    def stub(self, error=None, delay=0.0):
-        """بديل للرسم: بيكتب صورتين صغيرتين من غير ffmpeg."""
-        from PySide6 import QtGui
-        from subflow_qt import pages_editor
-        calls = []
-        original = pages_editor.cue_preview.render
-
-        def fake(video, rows, index, style, top=False, cancel=None):
-            calls.append({"video": video, "rows": [list(row) for row in rows],
-                          "index": index, "style": style, "top": top})
-            if delay:
-                time.sleep(delay)
-            if cancel is not None and cancel.is_set():
-                raise cue_preview.PreviewError("cue_preview_cancelled")
-            if error is not None:
-                raise error
-            workdir = tempfile.mkdtemp(prefix="stub-preview-")
-            paths = {}
-            for key, colour in (("start", "#ff0000"), ("end", "#00ff00")):
-                path = os.path.join(workdir, key + ".png")
-                image = QtGui.QImage(8, 8, QtGui.QImage.Format_RGB32)
-                image.fill(QtGui.QColor(colour))
-                image.save(path)
-                paths[key] = path
-            row = rows[index]
-            return {"start": paths["start"], "end": paths["end"],
-                    "times": [float(row[0]), float(row[1])], "workdir": workdir}
-
-        pages_editor.cue_preview.render = fake
-        self.addCleanup(lambda: setattr(pages_editor.cue_preview, "render", original))
-        return calls
-
-    def select(self, page, row):
-        """بيختار سطر زي ما المستخدم بيعمل.
-
-        الويدجت بيسيب الاختيار فاضي في بعض البيئات بلا شاشة، والصفحة نفسها
-        بترجع لـself.current في الحالة دي، فبنمشي على نفس المسار بدل ما
-        الاختبار يعتمد على سلوك الويدجت.
-        """
-        # الصف لازم يكون موجود قبل ما نختاره: الجدول بيتملي من التحميل، وعلى
-        # مشغّل بطيء الاختيار بييجي قبل الصف فيفضل على 0.
-        from test_qt import wait_until
-        self.assertTrue(wait_until(self.app, lambda: page.table.rowCount() > row, 8),
-                        "the table only has %d row(s); row %d was never there to select"
-                        % (page.table.rowCount(), row))
-        page.table.selectRow(row)
-        self.app.processEvents()
-        if page._current_row() != row:
-            # The table can keep a stale selection when a lot of tests have run
-            # in one process, and _update_preview reads that selection back over
-            # self.current. Clear it first, so the fallback below is what the
-            # page actually sees.
-            page.table.clearSelection()
-            self.app.processEvents()
-            page.current = row
-            page._update_preview()
-            self.app.processEvents()
-        self.assertTrue(wait_until(self.app, lambda: page._current_row() == row, 8),
-                        "selecting row %d left the page on row %d"
-                        % (row, page._current_row()))
-
-    def wait(self, page, timeout=8.0):
-        from test_qt import wait_until
-        return wait_until(self.app, lambda: not page.preview_runner.is_running(), timeout)
-
-    def test_the_current_cue_is_rendered_into_two_frames(self):
-        engine, window = self.make()
-        page = window.editor
-        self.load(page)
-        page.video_picker.set_path(self.clip())
-        calls = self.stub()
-        self.select(page, 1)
-        page.render_frames()
-        self.assertTrue(self.wait(page))
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["index"], 1)
-        self.assertEqual([row[2] for row in calls[0]["rows"]], ["first line", "second line"])
-        for key in ("start", "end"):
-            self.assertFalse(page.frame_labels[key].pixmap().isNull(), key)
-        self.assertIn("00:00:03,000", page.frame_captions["start"].text())
-        self.assertIn("00:00:04,500", page.frame_captions["end"].text())
-        self.assertIn("Cue 2", page.preview_status.text())
-        self.assertIn("burn's own path", page.preview_status.text())
-
-    def test_the_style_comes_from_the_burn_page(self):
-        engine, window = self.make()
-        page = window.editor
-        self.load(page)
-        page.video_picker.set_path(self.clip())
-        burn = window.burn.current_burn()
-        self.assertEqual(page._style_for_preview()["style"], burn["style"])
-        self.assertEqual(page._style_for_preview()["top"], burn["top"])
-        window.burn.pos_box.setCurrentIndex(window.burn.pos_box.findData("Top"))
-        self.assertTrue(page._style_for_preview()["top"])
-
-    def test_the_frames_are_cleared_when_the_cue_changes(self):
-        engine, window = self.make()
-        page = window.editor
-        self.load(page)
-        page.video_picker.set_path(self.clip())
-        self.stub()
-        self.select(page, 0)
-        page.render_frames()
-        self.assertTrue(self.wait(page))
-        self.assertFalse(page.frame_labels["start"].pixmap().isNull())
-        self.select(page, 1)
-        self.assertTrue(page.frame_labels["start"].pixmap().isNull())
-        self.assertEqual(page.frame_captions["start"].text(), "")
-        self.assertIn("cleared", page.preview_status.text())
-
-    def test_a_render_that_finishes_for_another_cue_is_dropped(self):
-        engine, window = self.make()
-        page = window.editor
-        self.load(page)
-        page.video_picker.set_path(self.clip())
-        self.stub(delay=0.3)
-        self.select(page, 0)
-        page.render_frames()
-        self.select(page, 1)
-        self.assertTrue(self.wait(page))
-        self.assertTrue(page.frame_labels["start"].pixmap().isNull())
-
-    def test_a_missing_ffmpeg_is_said_in_the_user_s_words(self):
-        engine, window = self.make()
-        page = window.editor
-        self.load(page)
-        page.video_picker.set_path(self.clip())
-        self.stub(error=cue_preview.PreviewError("cue_preview_no_ffmpeg"))
-        page.render_frames()
-        self.assertTrue(self.wait(page))
-        self.assertIn("ffmpeg is not available", page.preview_status.text())
-        self.assertTrue(page.frame_labels["start"].pixmap().isNull())
-
-    def test_an_ffmpeg_failure_keeps_the_reason(self):
-        engine, window = self.make()
-        page = window.editor
-        self.load(page)
-        page.video_picker.set_path(self.clip())
-        self.stub(error=cue_preview.PreviewError("cue_preview_failed", "Invalid data found"))
-        page.render_frames()
-        self.assertTrue(self.wait(page))
-        self.assertIn("Could not render the frame", page.preview_status.text())
-        self.assertIn("Invalid data found", page.preview_status.text())
-
-    def test_no_video_is_refused_before_any_thread_starts(self):
-        engine, window = self.make()
-        page = window.editor
-        self.load(page)
-        calls = self.stub()
-        page.render_frames()
-        self.assertFalse(page.preview_runner.is_running())
-        self.assertEqual(calls, [])
-        self.assertIn("Choose a video file first", page.preview_status.text())
-
-    def test_no_cue_is_refused(self):
-        engine, window = self.make()
-        page = window.editor
-        page.video_picker.set_path(self.clip())
-        calls = self.stub()
-        page.render_frames()
-        self.assertEqual(calls, [])
-        self.assertIn("no cue", page.preview_status.text())
-
-    def test_rendering_does_not_block_the_window(self):
-        engine, window = self.make()
-        page = window.editor
-        self.load(page)
-        page.video_picker.set_path(self.clip())
-        self.stub(delay=0.4)
-        started = time.time()
-        page.render_frames()
-        self.assertLess(time.time() - started, 0.3)
-        self.assertTrue(page.is_busy())
-        self.assertFalse(page.preview_btn.isEnabled())
-        # النافذة لسه بتستجيب والأزرار التانية بتشتغل
-        window.show_page(window.logs)
-        self.app.processEvents()
-        self.assertTrue(self.wait(page))
-        self.assertFalse(page.is_busy())
-        self.assertTrue(page.preview_btn.isEnabled())
-
-    def test_the_cancel_button_stops_the_preview(self):
-        engine, window = self.make()
-        page = window.editor
-        self.load(page)
-        page.video_picker.set_path(self.clip())
-        self.stub(delay=0.4)
-        page.render_frames()
-        page.cancel()
-        self.assertTrue(self.wait(page))
-        self.assertIn("cancelled", page.preview_status.text().lower())
-
-    def test_the_button_is_disabled_without_rows(self):
-        engine, window = self.make()
-        page = window.editor
-        self.assertFalse(page.preview_btn.isEnabled())
-        self.load(page)
-        self.assertTrue(page.preview_btn.isEnabled())
 
 
 if __name__ == "__main__":

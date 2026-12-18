@@ -114,6 +114,11 @@ def t(text):
     return text
 
 
+def t_raw(text):
+    """زي t() بالظبط: واجهة Qt بتشكّل العربي بنفسها، فمفيش علامات اتجاه نضيفها."""
+    return t(text)
+
+
 def missing():
     return list(_missing)
 

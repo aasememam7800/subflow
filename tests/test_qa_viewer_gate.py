@@ -3,7 +3,8 @@ import sys
 import types
 import unittest
 
-sys.modules.setdefault("diag", types.ModuleType("diag"))
+import diagstub  # noqa: E402
+diagstub.install()
 
 import translation_qa
 import translate

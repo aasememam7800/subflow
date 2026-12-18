@@ -1,9 +1,9 @@
-# Merge and test audit
+# Test harness notes
 
-Per-file reasoning that a count cannot carry. Rule 31: a test that is removed,
-skipped or changed names the capability it protected and what covers it now.
-This file is where the reasons live, so the next reader does not have to
-reconstruct them from a commit message.
+Properties of the harness itself: how a test can pass for the wrong reason, and
+what that looks like in a run. This file is not the per-file audit - rule 31's
+per-test reasons live in `docs/merge-symbol-audit.md`. The two point at each
+other and neither repeats the other's list.
 
 ## Tests that carry state between files
 
@@ -34,8 +34,55 @@ went from 267 pass 2 fail to 269 pass 0 fail. The same shape appeared three
 times earlier in `tests/test_qt.py`'s timing helpers, which is why this is
 written as a property of the harness rather than as a patch note.
 
-The four instances, with the behaviour each test was protecting, are catalogued in
-`docs/merge-symbol-audit.md` on the #58 branch, which is not merged at the time of
-writing. When it lands, the two documents point at each other: the audit records
-what reached the user and what did not, and these notes record why the checks can
-lie about it.
+These four instances are the state-carrying ones and they are listed here, not
+in the audit: `tests/test_qt_cue_preview.py` (the selection read back over the
+fallback) and the three earlier ones in `tests/test_qt.py`'s timing helpers. The
+audit has a different four - `set_key_state`, `_ensure_keys`, the watch panel and
+tray entries, the burn panel's preset row - which are code written and never
+reached. Two lists of four, two different failures; the audit records what
+reached the user and what did not, and these notes record why a check can lie
+about it.
+
+Constraints the harness lives with, written down so they are not rediscovered as
+surprises.
+
+## Qt tests cannot run in the development sandbox
+
+PySide6 is not installed there, and installing it is not part of the setup. The
+Qt test files (`tests/test_qt*.py`, and anything importing `subflow_qt.window`)
+therefore run in CI only.
+
+What that costs, so it is planned for and not complained about later:
+
+- A local green run of a non-Qt file says nothing about the Qt files. The only
+  full answer for a Qt change is CI on the pushed head.
+- Every Qt fix costs one CI round-trip, and a shard takes 10 to 12 minutes when
+  it is slow rather than broken. Fixes are batched for that reason.
+- The shard plan matters more than it looks: a Qt file that lands in a slow shard
+  costs the whole shard's wall time before anyone reads a result.
+- A Qt failure arrives as a test name and a traceback in the job log, never as a
+  local reproduction. Reading the log is the debugging step, and a shard that
+  stops printing is not the same as a shard that is slow: check the timestamps
+  between dots before calling it a hang.
+
+## Shard 3 is the slow one
+
+`tests/test_qt.py` carries 136 tests that open a window and probe media through
+ffmpeg, and it lands in shard 3. Ten to twelve minutes is normal for that shard;
+silence for that long in the middle of the file is not. The rule of thumb: dots
+with gaps of ten or twelve seconds are progress, and no new dot for several
+minutes is a hang worth reading the log for.
+
+## A count assertion is a coincidence of the current implementation
+
+Four times in one night a test asserted a number - how many saves, how many
+methods, how many writes - and went red while nothing was wrong: something
+upstream moved and the number moved with it. The number was never the contract;
+the behaviour was. Assert what must be true (every toggle reaches a save, the
+file carries the new value, the first failure is named with its reason) and let
+the count be a consequence.
+
+This is the same error as the shared-state finding above, from the other side: a
+test that asserts a coincidence of the current implementation breaks the moment
+anything upstream moves, and it teaches the next reader that the count was the
+point.

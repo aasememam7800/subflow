@@ -15,8 +15,30 @@
 
 import csv
 import math
+import os
+import shutil
+import subprocess
+import tempfile
 
 import subtitles
+
+
+def find_tool(name):
+    """مسار أداة (ffmpeg/ffprobe) زي ما في video_clean، من غير استيراد الواجهة."""
+    try:
+        import video_clean
+        return video_clean.tool_path(name)
+    except Exception:
+        return None
+
+
+def log_exception(note):
+    try:
+        import video_clean
+        video_clean.log_exception(note)
+    except Exception:
+        pass
+
 
 # التلاتة اللي التخطيط بيفرضها (عدد السطور، عرض السطر، سرعة القراءة) مالهاش
 # قيمة افتراضية هنا: بتتيجي من subtitles.CaptionLayout عشان التقرير ده والفحص
@@ -467,15 +489,131 @@ def confidence_report(rows, signals):
     }
 
 
-def transcription_completeness(rows, duration):
+def speech_seconds(path, start=0.0, end=None, noise="-30dB", min_silence=0.4, ffmpeg=None):
+    """ثواني الكلام في نطاق زمني: بنقيس اللي مش صامت بـffmpeg silencedetect.
+
+    ده كشف طاقة زي باقي الفحوص، مش VAD بموديل: الموسيقى والتصفيق بيتحسبوا
+    صوت. عشان كده العتبة 3 ثواني كلام في الفراغ، والغرض إننا نمسك «سايب
+    نص الملف من غير تفريغ» مش نرفض ذيل فيه موسيقى.
+    """
+    exe = ffmpeg or find_tool("ffmpeg")
+    if not exe or not path:
+        return None
+    try:
+        total = float(end) - float(start)
+    except (TypeError, ValueError):
+        return None
+    if total <= 0:
+        return 0.0
+    command = [exe, "-hide_banner", "-nostats", "-ss", "%.3f" % float(start),
+               "-t", "%.3f" % total, "-i", str(path),
+               "-af", "silencedetect=noise=%s:d=%s" % (noise, min_silence),
+               "-f", "null", "-"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    except Exception:
+        log_exception("measuring the speech in a gap failed")
+        return None
+    silent = 0.0
+    open_at = None
+    for line in (result.stderr or "").splitlines():
+        if "silence_start:" in line:
+            try:
+                open_at = float(line.split("silence_start:")[1].strip().split()[0])
+            except (IndexError, ValueError):
+                open_at = None
+        elif "silence_end:" in line:
+            try:
+                closed = float(line.split("silence_end:")[1].strip().split()[0])
+            except (IndexError, ValueError):
+                continue
+            if open_at is not None:
+                silent += max(0.0, closed - open_at)
+                open_at = None
+    if open_at is not None:
+        silent += max(0.0, total - open_at)
+    return max(0.0, total - silent)
+
+
+def slice_audio(path, start, end, ffmpeg=None):
+    """قص مقطع من الملف لملف مؤقت، عشان نشغّل الموديل على الجزء بس."""
+    exe = ffmpeg or find_tool("ffmpeg")
+    if not exe:
+        return None
+    folder = tempfile.mkdtemp(prefix="subflow-slice-")
+    clip = os.path.join(folder, "slice.wav")
+    command = [exe, "-y", "-loglevel", "error", "-ss", "%.3f" % start,
+               "-t", "%.3f" % max(0.0, end - start), "-i", path,
+               "-vn", "-ac", "1", "-ar", "16000", clip]
+    try:
+        done = subprocess.run(command, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=120)
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        return None
+    if done.returncode != 0 or not os.path.exists(clip):
+        shutil.rmtree(folder, ignore_errors=True)
+        return None
+    return clip
+
+
+def model_speech_seconds(model, path, start, end, ffmpeg=None):
+    """ثواني الكلام في نطاق زمني بحكم VAD الموديل نفسه، مش بكشف طاقة.
+
+    كشف الطاقة بيحسب الموسيقى والتصفيق كلام، عشان كده مش بنعتمد عليه في
+    process_one: بنقص الجزء ونشغّل عليه نفس الموديل بـvad_filter=True.
+    None معناها «مش عارف» (مفيش ffmpeg أو الموديل فشل)، مش صفر.
+    """
+    if model is None or not path:
+        return None
+    clip = slice_audio(path, start, end, ffmpeg=ffmpeg)
+    if not clip:
+        return None
+    try:
+        segments, _info = model.transcribe(
+            clip, vad_filter=True, without_timestamps=True,
+            condition_on_previous_text=False)
+        total = 0.0
+        for segment in segments or []:
+            try:
+                total += max(0.0, float(segment.end) - float(segment.start))
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return total
+    except Exception:
+        return None
+    finally:
+        shutil.rmtree(os.path.dirname(clip), ignore_errors=True)
+
+
+def _gaps(rows, total):
+    """الفراغات: بين كل سطر واللي بعده، وبعد آخر سطر لحد آخر الملف."""
+    spans = []
+    ordered = sorted([[float(r[0]), float(r[1])] for r in rows])
+    for index in range(len(ordered) - 1):
+        gap = ordered[index + 1][0] - ordered[index][1]
+        if gap > 0:
+            spans.append((ordered[index][1], ordered[index + 1][0]))
+    tail = total - ordered[-1][1]
+    if tail > 0:
+        spans.append((ordered[-1][1], total))
+    return spans
+
+
+def transcription_completeness(rows, duration, audio="", min_speech=3.0,
+                               model=None):
     """هل التفريغ غطّى الملف، أم توقف المولّد مبكرًا دون خطأ؟
 
     مقارنة آخر cue بمدة الوسائط وحدها لا تكفي للحكم القاطع: ذيل صامت أو
-    موسيقى أو credits شرعي. لذلك ثلاث درجات محافظة:
-    - truncated: مدة >= 120ث، وذيل >= 60ث، وتغطية آخر cue < 50% من المدة.
-      لا تفسير شرعي معقول لنصف ملف طويل بلا أي كلام بعد منتصفه.
-    - suspect: ذيل أطول من max(45ث، 15% من المدة): يُحذَّر ولا يُفشَل.
+    موسيقى أو credits شرعي. لذلك ثلاث درجات محافظة، وكلها نسب من المدة:
+    - truncated: مدة >= 10ث، وتغطية آخر cue < 50%، وذيل أطول من
+      max(5ث، 50% من المدة).
+    - suspect: ذيل أطول من max(5ث، 15% من المدة): يُحذَّر ولا يُفشَل.
     - unknown: لا مدة معروفة أو لا سطور؛ لا حكم مخترع.
+
+    العتبات كانت أرقامًا مطلقة (120ث و60ث و45ث)، وعلى ملف 40 ثانية ما كانتش
+    تتحقق أبدًا: كليب 39.5 ثانية اتفرّغ منه سطر واحد عند 2.19 ثانية وطلع
+    «سليم». الأرضية 5 ثواني هي اللي بتمنع ذيل صامت أو موسيقى من الإنذار.
     """
     try:
         total = float(duration or 0)
@@ -490,17 +628,41 @@ def transcription_completeness(rows, duration):
     last_end = max(float(row[1]) for row in rows)
     tail_gap = max(0.0, total - last_end)
     coverage = min(1.0, last_end / total) if total else 0.0
-    if total >= 120.0 and tail_gap >= 60.0 and coverage < 0.5:
+    if total >= 10.0 and coverage < 0.5 and tail_gap > max(5.0, 0.5 * total):
         verdict = "truncated"
-    elif tail_gap > max(45.0, 0.15 * total):
+    elif tail_gap > max(5.0, 0.15 * total):
         verdict = "suspect"
     else:
         verdict = "ok"
-    return {"verdict": verdict, "duration": round(total, 3),
-            "first_start": round(first_start, 3),
-            "last_end": round(last_end, 3),
-            "tail_gap": round(tail_gap, 3),
-            "coverage": round(coverage, 4)}
+    # أكبر فراغ فيه كلام مسموع: الحكم بيتغيّر مهما كانت النسبة، وبيمسك كمان
+    # الحالة اللي سطر مهلوس في الآخر بيخلي التغطية تبان كاملة
+    loudest = None
+    if audio:
+        # أكبر فراغ غير مغطى بس: واحد كفاية، ومش بنعمل فحص لكل فراغ
+        spans = [span for span in _gaps(rows, total)
+                 if span[1] - span[0] >= min_speech]
+        if spans:
+            start, end = max(spans, key=lambda span: span[1] - span[0])
+            if model is not None:
+                # VAD الموديل وحده: كشف الطاقة بيحسب الموسيقى والنغمة كلام،
+                # فلو الموديل مش قادر يشتغل بنسيب حكم النسبة زي ما هو بدل
+                # ما نلفّق إنذار من الطاقة.
+                spoken = model_speech_seconds(model, audio, start, end)
+            else:
+                spoken = speech_seconds(audio, start, end)
+            if spoken is not None and spoken >= min_speech:
+                loudest = (start, end, spoken)
+        if loudest is not None:
+            verdict = "truncated"
+    result = {"verdict": verdict, "duration": round(total, 3),
+              "first_start": round(first_start, 3),
+              "last_end": round(last_end, 3),
+              "tail_gap": round(tail_gap, 3),
+              "coverage": round(coverage, 4)}
+    if loudest is not None:
+        result["speech_gap"] = {"start": round(loudest[0], 3), "end": round(loudest[1], 3),
+                                "seconds": round(loudest[2], 3)}
+    return result
 
 
 def apply_confidence(project_segments, signals):

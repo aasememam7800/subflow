@@ -9,6 +9,7 @@ import io
 import os
 import re
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -30,6 +31,23 @@ class TestCiFixes(unittest.TestCase):
         # الخطأ الحقيقي لازم يفضل بيفشل، مش بيتخطى
         self.assertIn('if seen.get("error")', source)
         self.assertIn('self.fail(', source)
+
+    def test_a_stubbed_diag_cannot_turn_a_broken_file_into_an_attribute_error(self):
+        """الستاب الفاضي في sys.modules كان بيخلّي قراءة ملف تالف ترمي AttributeError."""
+        import diagstub
+        import subtitles
+        import sys
+        saved = sys.modules.get("diag")
+        self.addCleanup(lambda: sys.modules.__setitem__("diag", saved) if saved else None)
+        import types
+        sys.modules["diag"] = types.ModuleType("diag")     # ستاب فاضي زي اللي كان
+        module = diagstub.install()
+        self.assertTrue(callable(getattr(module, "swallowed", None)))
+        empty = os.path.join(tempfile.mkdtemp(), "empty.srt")
+        with open(empty, "w", encoding="utf-8"):
+            pass
+        # كان بيرمي AttributeError من جوه except، وده اللي وقّع الشارد في CI
+        self.assertEqual(subtitles.read_subs(empty), [])
 
     def test_check_status_accepts_a_missing_ffmpeg(self):
         source = read("tests", "test_qt_real_engine.py")

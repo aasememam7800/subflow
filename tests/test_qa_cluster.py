@@ -58,6 +58,11 @@ class EngineChoicesTest(unittest.TestCase):
             self.assertIn(name, codes)
             self.assertEqual(translate.engine_blocker(name, {}), "online_off")
         self.assertIn("argos", codes)
+        for name in translate.ONLINE_ENGINES:
+            self.assertIn(name, codes, "engine %r is hidden from the list" % name)
+            self.assertTrue(translate.engine_note(name, {}),
+                            "engine %r is listed with no reason beside it" % name)
+        self.assertEqual(translate.engine_note("argos", {}), "")   # المحلي مالوش سبب
 
     def test_the_switch_does_not_change_the_list(self):
         codes = self.codes({"online_engines": True})
@@ -74,6 +79,7 @@ class EngineChoicesTest(unittest.TestCase):
                 "google_cloud_key": "secret"}
         self.assertIn("deepl", self.codes(both))
         self.assertIn("google_cloud", self.codes(both))
+        self.assertEqual(translate.engine_note("deepl", both), "keyed")
         self.assertEqual(translate.engine_blocker("deepl", both), "")
         self.assertEqual(translate.engine_blocker("google_cloud", both), "")
 

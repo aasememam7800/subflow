@@ -37,11 +37,17 @@ def button(text, name="Ghost"):
 
 
 class ElidedLabel(QtWidgets.QLabel):
-    """لابل بيقصّ النص من النص (…) بدل ما يكبّر النافذة لو المسار طويل."""
+    """لابل بيقصّ النص بـ(…) بدل ما يكبّر النافذة لو المسار طويل.
 
-    def __init__(self, text=""):
+    القص من النص (ElideMiddle) صح للمسارات: البداية والنهاية هما اللي بيفرقوا.
+    لأي نص تاني (زي سطر حالة) استخدم `mode=QtCore.Qt.ElideRight`، وإلا النص
+    بيطلع «Not ren…frames.» ومش مفهوم.
+    """
+
+    def __init__(self, text="", mode=QtCore.Qt.ElideMiddle):
         super().__init__(text)
         self._full = text
+        self._mode = mode
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self.setMinimumWidth(40)
 
@@ -51,10 +57,18 @@ class ElidedLabel(QtWidgets.QLabel):
         super().setText("")
         self.update()
 
+    def fullText(self):
+        """النص كامل، اللي بيترسم مقصوص.
+
+        QLabel.text() هنا فاضي بالتصميم (الرسم في paintEvent)، فأي قارئ -
+        اختبار، أو قارئ شاشة، أو كود بيقارن - محتاج الطريق ده عشان يشوف النص.
+        """
+        return self._full
+
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
-        shown = self.fontMetrics().elidedText(self._full, QtCore.Qt.ElideMiddle, max(10, self.width()))
+        shown = self.fontMetrics().elidedText(self._full, self._mode, max(10, self.width()))
         painter.drawText(self.rect(), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeading, shown)
 
 

@@ -1112,7 +1112,11 @@ class SettingsPage(QtWidgets.QWidget):
         self.lang_box.currentIndexChanged.connect(
             lambda _i: self.languageChanged.emit(self.lang_box.currentData()))
         row.addWidget(self.lang_label)
-        row.addWidget(self.lang_box, 1)
+        # الكومبو بياخد عرضه الطبيعي والقيمة جنب السهم: كان بيتمدّد على
+        # عرض الصف فيسيب السهم بعيد عن القيمة.
+        self.lang_box.setMaximumWidth(200)
+        row.addWidget(self.lang_box, 0)
+        row.addStretch(1)
         ll.addLayout(row)
         frow = QtWidgets.QHBoxLayout()
         self.font_label = label()
@@ -1127,7 +1131,9 @@ class SettingsPage(QtWidgets.QWidget):
         self.font_box.setCurrentIndex(index if index >= 0 else 1)
         self.font_box.currentIndexChanged.connect(self._save_font_scale)
         frow.addWidget(self.font_label)
-        frow.addWidget(self.font_box, 1)
+        self.font_box.setMaximumWidth(200)
+        frow.addWidget(self.font_box, 0)
+        frow.addStretch(1)
         ll.addLayout(frow)
         layout.addWidget(self.look_card)
 
@@ -1157,6 +1163,17 @@ class SettingsPage(QtWidgets.QWidget):
         kl.addWidget(self.gcloud_label)
         kl.addWidget(self.gcloud_edit)
         layout.addWidget(self.keys_card)
+
+        # الإعداد اللي بيتحكم في اللي بيحصل بعد التشغيل. كان على صفحة التفريغ
+        # القديمة، فالشاشة الجديدة ما كانش فيها مكان بيوصله.
+        self.run_card, rl = card()
+        self.run_title = label("", "H2")
+        self.open_after_cb = QtWidgets.QCheckBox()
+        self.open_after_cb.setChecked(bool(settings.get("open_output_after")))
+        self.open_after_cb.toggled.connect(self._save_open_after)
+        rl.addWidget(self.run_title)
+        rl.addWidget(self.open_after_cb)
+        layout.addWidget(self.run_card)
 
         self.glossary_card, gl = card()
         self.glossary_title = label("", "H2")
@@ -1213,6 +1230,43 @@ class SettingsPage(QtWidgets.QWidget):
         gl.addLayout(tm_row)
         layout.addWidget(self.glossary_card)
 
+        # إعدادات التفريغ: كانت كلها على صفحة التفريغ القديمة، فالشاشة الواحدة
+        # ما كانش فيها مكان تتغيّر منه الجودة ولا الموديل ولا التنضيف.
+        self.trans_card, tl = card()
+        self.trans_title = label("", "H2")
+        self.trans_hint = label("", "Muted", wrap=True)
+        tl.addWidget(self.trans_title)
+        tl.addWidget(self.trans_hint)
+        qrow = QtWidgets.QHBoxLayout()
+        self.quality_label = label()
+        self.quality_box = QtWidgets.QComboBox()
+        for label_text, value in list(getattr(self.engine, "QUALITIES", []) or []):
+            self.quality_box.addItem(str(label_text), value)
+        current = str(settings.get("quality", "small"))
+        index = self.quality_box.findData(current)
+        self.quality_box.setCurrentIndex(index if index >= 0 else 0)
+        self.quality_box.currentIndexChanged.connect(self._save_quality)
+        qrow.addWidget(self.quality_label)
+        qrow.addWidget(self.quality_box, 1)
+        tl.addLayout(qrow)
+        self.words_cb = QtWidgets.QCheckBox()
+        self.precise_cb = QtWidgets.QCheckBox()
+        self.denoise_cb = QtWidgets.QCheckBox()
+        self.clean_cb = QtWidgets.QCheckBox()
+        self.audio_cb = QtWidgets.QCheckBox()
+        for box, key in ((self.words_cb, "word_times"),
+                         (self.denoise_cb, "denoise"),
+                         (self.clean_cb, "clean_video"),
+                         (self.audio_cb, "audio_only")):
+            box.setChecked(bool(settings.get(key, key == "word_times")))
+            box.toggled.connect(lambda checked, name=key: self._save_flag(name, checked))
+            tl.addWidget(box)
+        # «دقيق» مقابل «سريع»: مفتاح واحد في الإعدادات (timing)
+        self.precise_cb.setChecked(str(settings.get("timing", "fast")) == "precise")
+        self.precise_cb.toggled.connect(self._save_timing)
+        tl.addWidget(self.precise_cb)
+        layout.addWidget(self.trans_card)
+
         self.lab_card, lab = card()
         self.lab_title = label("", "H2")
         self.lab_hint = label("", "Muted", wrap=True)
@@ -1243,10 +1297,37 @@ class SettingsPage(QtWidgets.QWidget):
         outer.addWidget(_scroll(inner))
         self.retranslate()
 
+    def _save_quality(self, _index=None):
+        value = self.quality_box.currentData()
+        if not value or str(self.settings.get("quality")) == str(value):
+            return
+        self.settings["quality"] = str(value)
+        self._persist_settings()
+
+    def _save_timing(self, precise):
+        value = "precise" if precise else "fast"
+        if str(self.settings.get("timing", "fast")) == value:
+            return
+        self.settings["timing"] = value
+        self._persist_settings()
+
     def _save_flag(self, key, checked):
-        if bool(self.settings.get(key)) == bool(checked):
+        # مفتاح مش موجود معناه «لسه ما اتقررش»، مش False: بنكتبه أول مرة
+        # حتى لو القيمة زي الافتراضي، عشان الاختيار يفضل بعد إعادة التشغيل
+        if key in self.settings and bool(self.settings.get(key)) == bool(checked):
             return
         self.settings[key] = bool(checked)
+        self._persist_settings()
+
+    def _save_open_after(self, checked):
+        """«افتح مجلد الإخراج لما يخلص»: بيتحفظ فورًا زي باقي إعدادات النافذة."""
+        checked = bool(checked)
+        if bool(self.settings.get("open_output_after")) == checked:
+            return
+        self.settings["open_output_after"] = checked
+        if checked:
+            # علامة إن ده اختياره هو مش القيمة الافتراضية القديمة (نفس Tk)
+            self.settings["open_output_after_user"] = True
         self._persist_settings()
 
     def _persist_settings(self, settings=None):
@@ -1436,6 +1517,7 @@ class SettingsPage(QtWidgets.QWidget):
         self.glossary_edit.blockSignals(True)
         self.glossary_edit.setPlainText(str(glossary or ""))
         self.glossary_edit.blockSignals(False)
+        self._persist_settings()
         self.glossary_hint.setText(
             tr("glossary_imported") % (int(result.get("added", 0)),
                                        int(result.get("total", 0))))
@@ -1538,6 +1620,14 @@ class SettingsPage(QtWidgets.QWidget):
         self.glossary_hint.setText(tr("glossary_hint"))
         self.lab_title.setText(tr("lab_title"))
         self.lab_hint.setText(tr("lab_hint"))
+        self.trans_title.setText(tr("transcribe_options"))
+        self.trans_hint.setText(tr("transcribe_options_hint"))
+        self.quality_label.setText(tr("quality"))
+        self.words_cb.setText(tr("word_times"))
+        self.precise_cb.setText(tr("precise"))
+        self.denoise_cb.setText(tr("denoise"))
+        self.clean_cb.setText(tr("clean_video"))
+        self.audio_cb.setText(tr("audio_only"))
         self.reading_pass_cb.setText(tr("reading_pass"))
         self.skip_silence_cb.setText(tr("skip_silence"))
         self.model_by_language_cb.setText(tr("model_by_language"))
@@ -1549,6 +1639,8 @@ class SettingsPage(QtWidgets.QWidget):
         self.tm_export_btn.setText(tr("tm_export"))
         self.tm_clear_btn.setText(tr("tm_clear"))
         self._refresh_memory_label()
+        self.run_title.setText(tr("run_after_title"))
+        self.open_after_cb.setText(tr("open_after"))
         self.keys_title.setText(tr("keys"))
         self.keys_note.setText(tr("keys_note"))
         self.online_cb.setText(tr("online_engines"))

@@ -52,7 +52,15 @@ class UpdateNotice(QtCore.QObject):
         window.statusBar().addWidget(self.notice, 1)
         window.statusBar().addPermanentWidget(self.button)
         window.statusBar().hide()
-        window.prefs.languageChanged.connect(self._render)
+        # صفحة الإعدادات القديمة كانت بتقول له لما اللغة تتغيّر. الشاشة
+        # الواحدة مافيهاش الصفحة دي، فبتقولها من النافذة نفسها.
+        prefs = getattr(window, "prefs", None)
+        if prefs is not None:
+            prefs.languageChanged.connect(self._render)
+        else:
+            changed = getattr(window, "languageChanged", None)
+            if changed is not None:
+                changed.connect(lambda _code: self._render())
         QtWidgets.QApplication.instance().aboutToQuit.connect(self.stop)
         window.installEventFilter(self)
         QtCore.QTimer.singleShot(0, self, self.check)

@@ -164,7 +164,10 @@ def tool_path(name):
         if os.path.exists(candidate):
             return candidate
     return shutil.which(name)
-APP_VERSION = "3.4.36"
+APP_VERSION = "4.0.0"
+# رقم المحرك (فوق-الصوت/الترجمة) بيتابع لوحده: 3.4.36 لسه هو، ومش جزء من
+# ترقية نسخة البرنامج. أي مكان بيعرض «المحرك» لازم يقرا من هنا.
+ENGINE_VERSION = "3.4.36"
 VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".m4v", ".avi", ".webm")
 # ملفات صوت لوحدها: التفريغ والترجمة بيشتغلوا عليها، والحرق بيتخطى
 AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma")
@@ -463,10 +466,11 @@ def fill_choices(box, pairs, code):
 
 
 def load_settings():
-    defaults = {"quality": "small", "device": "cpu", "language": "auto", "demucs": False,
+    defaults = {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
                 "timing": "fast", "word_times": True,
                 "clean_video": False, "audio_only": False, "denoise": False,
-                "ui_language": "ar", "position": "Bottom", "font_color": "White",
+                # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
+                "ui_language": "en", "position": "Bottom", "font_color": "White",
                 "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
                 "open_output_after": False, "open_output_after_user": False,
                 # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
@@ -498,9 +502,17 @@ def load_settings():
         saved["quality"] = defaults["quality"]
     if saved.get("device") not in [code for _, code in DEVICES]:
         saved["device"] = defaults["device"]
+    # إعدادات قديمة اتحفظت قبل ما «تلقائي» يبقى الافتراضي: بنسيب اختيار
+    # المستخدم لو اختار بنفسه، والافتراضي الجديد بيطبّق على أي إعداد جديد
     if saved.get("language") not in [code for _, code in LANGUAGES]:
         saved["language"] = defaults["language"]
-    saved["ui_language"] = "en" if str(saved.get("ui_language", "ar")).lower().startswith("en") else "ar"
+    _lang = str(saved.get("ui_language", "en")).lower()
+    if _lang.startswith("en"):
+        saved["ui_language"] = "en"
+    elif _lang.startswith("ar"):
+        saved["ui_language"] = "ar"
+    else:
+        saved["ui_language"] = "en"
     saved["position"] = i18n.migrate_label(saved.get("position"), "Bottom")
     saved["font_color"] = i18n.migrate_label(saved.get("font_color") or saved.get("font_color_label"), "White")
     if saved["font_color"] not in [label for label, _ in COLORS]:
@@ -738,6 +750,17 @@ def console_python():
     if not exe:
         return "python"
     return exe
+
+
+def demucs_device(settings):
+    """Demucs ياخد نفس اختيار التشغيل: كارت لو مختار ومتاح، ومعالج لو مختار،
+    وتلقائي بيسيبه يختار بنفسه (torch بيستخدم الكارت لو شايفه)."""
+    choice = str((settings or {}).get("device", "auto"))
+    if choice == "cpu":
+        return ["-d", "cpu"]
+    if choice == "cuda":
+        return ["-d", "cuda"] if cuda_available() else ["-d", "cpu"]
+    return []
 
 
 # Demucs 4.0.1 uses Python random.randint for its default time shift.
@@ -1227,10 +1250,14 @@ def process_one(video, settings, job, on_status, on_progress):
         log("This file has an audio extension but contains a video track - treating it as video")
 
     speech = wav
-    if settings["demucs"] and not demucs_available():
+    # طلب المستخدم ما يتغيّرش: لو الأداة مش موجودة بنشرحها للرن ده بس،
+    # وما نكتبش False في الإعدادات (كان بيتمسح اختياره مع أول حفظ)
+    want_demucs = bool(settings.get("demucs"))
+    if want_demucs and not demucs_available():
         log("Music separation is not installed - using the original audio")
-        settings["demucs"] = False
-    if settings["demucs"]:
+        on_status(msg("Music separation is not installed, so this file is transcribed without it"))
+        want_demucs = False
+    if want_demucs:
         note = msg("Separating music from speech (the slowest step)")
         on_status(note)
         try:
@@ -1245,7 +1272,9 @@ def process_one(video, settings, job, on_status, on_progress):
                 # يكتب vocals.wav، فبناخد ملف التشغيل القديم بالغلط وبنفرّغه
                 shutil.rmtree(sep_dir, ignore_errors=True)
                 with Ticker(working, 10, note):
-                    run_cmd(demucs_command(["--two-stems=vocals", "-o", sep_dir, wav]),
+                    run_cmd(demucs_command(["--two-stems=vocals"]
+                                           + demucs_device(settings)
+                                           + ["-o", sep_dir, wav]),
                             job, env=demucs_env())
                 if os.path.exists(vocals):
                     speech = vocals
@@ -1432,6 +1461,7 @@ def process_one(video, settings, job, on_status, on_progress):
         return index == len(starts) or starts[index] > segment.end
 
     rows = []
+    decoded_rows = []
     signals = []
     first_decoded = last_decoded = None
     dropped_no_speech = 0
@@ -1440,6 +1470,8 @@ def process_one(video, settings, job, on_status, on_progress):
         if job["cancel"].is_set():
             raise Cancelled()
         row = (segment.start, segment.end, segment.text)
+        # كل صف المولّد فرّغه، قبل أي فلتر: ده مدى التفريغ اللي الحكم بيتقاس عليه
+        decoded_rows.append(row)
         if first_decoded is None or row[0] < first_decoded[0]:
             first_decoded = row
         if last_decoded is None or row[1] > last_decoded[1]:
@@ -1470,10 +1502,16 @@ def process_one(video, settings, job, on_status, on_progress):
     if job["cancel"].is_set():
         raise Cancelled()
 
-    # Completeness is about how far the decoder ran, not where the last
-    # retained speech ended. Do not flag a tail just because we filtered it.
-    coverage_rows = [first_decoded, last_decoded] if last_decoded is not None else []
-    completeness = qc.transcription_completeness(coverage_rows, duration or total_seconds)
+    # اكتمال التفريغ: مولّد segments ممكن ينتهي مبكرًا دون استثناء،
+    # فمن غير المقارنة دي بيُكتب SRT مبتور ويُعامل كأنه كامل.
+    # الحكم على كل صف المولّد فرّغه قبل الفلترة، مش على آخر سطر اتساب:
+    # ذيل اتشال لأنه صامت مش دليل على قطع (main). وبنمرّر الملف والموديل
+    # عشان الفراغ اللي فيه كلام مسموع (بـVAD الموديل، مش بكشف طاقة)
+    # يقلب الحكم لـtruncated. لازم كل الصفوف مش أول وآخر واحد بس: الصفين
+    # لوحدهم بيعملوا فراغ وهمي بينهم، والـVAD بيلاقي كلام فيه فيتحسب
+    # الملف مبتور وهو مغطّى بالكامل.
+    completeness = qc.transcription_completeness(
+        decoded_rows, duration or total_seconds, audio=speech, model=model)
 
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
@@ -2279,7 +2317,7 @@ class App:
 
         self.music_pack = musicpack.MusicPack(
             APP_DATA, console_python(), frozen=FROZEN,
-            demucs_cmd=demucs_command, log=log,
+            demucs_cmd=lambda args, _s=None: demucs_command(demucs_device(settings) + list(args)), log=log,
             on_change=self._pack_changed, available=demucs_available)
         self.demucs_var = tk.BooleanVar(value=self.settings["demucs"])
         self.demucs_check = tk.Checkbutton(
@@ -3302,8 +3340,9 @@ class App:
                 self.pack_btn.pack_forget()
                 self.pack_state.configure(text="")
                 return
+            # الشيك بوكس بيتقفل، لكن اختيار المستخدم في الإعدادات ما يتمسحش:
+            # لو الحزمة اتسطّبت بعد كده لازم يلاقي اختياره زي ما هو
             self.demucs_var.set(False)
-            self.settings["demucs"] = False
             self.demucs_check.configure(
                 state="disabled",
                 text=t("Separate the music first (demucs) - not available in this version"))

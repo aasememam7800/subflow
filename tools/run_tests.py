@@ -71,6 +71,16 @@ EXPLICIT_SKIPS = {
     "tests/test_explorer_menu.py::RegisterAndRemove."
     "test_off_windows_nothing_is_written_and_nothing_raises":
         "checks the non-Windows answer; on Windows the refusal cannot happen",
+    # The gate needs a main ref to compare against, and it needs that ref to be
+    # a different surface: on a push to main origin/main is the commit under
+    # test, so the gate compares a tree with itself, nothing can be lost, and no
+    # row can be missing from a surface that does not exist. The missing-row rule
+    # itself is covered by the unit tests in the same file, which build a
+    # synthetic surface and run everywhere.
+    "tests/test_capability_mapping.py::TheRealGate."
+    "test_the_gate_fails_and_names_the_capability_with_no_row":
+        "needs an origin/main that is a different surface; on a push to main it "
+        "is the same commit, so the gate compares a tree with itself",
     # The reference-set tests compare run_main's build_srt against the app's own
     # byte for byte, so the test can only run where the app imports. The app
     # needs the Qt stack, so on a platform without it the comparison is not

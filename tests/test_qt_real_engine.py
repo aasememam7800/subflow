@@ -9,6 +9,12 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+# على لينكس tkinter مش مسطّب وvideo_clean بيسحبه: البديل بيمرّر الاستيراد بس
+import tkstub  # noqa: E402
+
+tkstub.install()
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
@@ -44,6 +50,11 @@ def media():
 
 @unittest.skipUnless(HAVE, "needs PySide6 + the real engine: %s" % WHY)
 class RealEngine(unittest.TestCase):
+    def setUp(self):
+        # حالة القبو عالمية؛ اختبار بيقول «مفيش مفتاح» لازم يبدأ من غير حالة
+        import translate
+        translate.set_key_state({})
+
     @classmethod
     def setUpClass(cls):
         import i18n
@@ -78,6 +89,7 @@ class RealEngine(unittest.TestCase):
         import video_clean
         from subflow_qt import theme
         from subflow_qt.window import MainWindow
+        from subflow_qt.state import FAILED
         from test_qt import wait_until
         home = tempfile.mkdtemp()
         old = (video_clean.APP_DATA, video_clean.OUT_DIR, video_clean.WORK_DIR, video_clean.LOGS_DIR,
@@ -102,13 +114,17 @@ class RealEngine(unittest.TestCase):
         clip = os.path.join(home, "clip.mp4")
         with open(clip, "wb") as handle:
             handle.write(b"not really a video")
-        window.transcribe.add_paths([clip])
-        window.transcribe.start()
-        self.assertTrue(wait_until(self.app, lambda: window.transcribe.thread is None
-                                   and not window.transcribe.is_busy(), timeout=15))
-        self.assertTrue(window.transcribe.start_btn.isEnabled())
-        self.assertTrue(window.transcribe.result_card.isVisible())
-        self.assertFalse(window.transcribe.open_file_btn.isVisible())
+        # الشاشة الواحدة مالهاش صفحة تفريغ: الدخول بقى من النافذة نفسها
+        window.ask_quit = lambda: True
+        window.add_paths([clip])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        entry = window.batch.files[0]
+        self.assertEqual(entry.state, FAILED)
+        self.assertIn("ffmpeg", str(entry.error or "").lower())
+        # والنافذة رجعت تشتغل تاني: مفيش قفل سايب، والزرار رجع يتفعّل
+        self.assertFalse(window.is_busy())
+        self.assertTrue(window.workspace.lines.tool_buttons["add"][0].isEnabled())
         with open(engine.run_log_path(), encoding="utf-8", errors="replace") as handle:
             log_text = handle.read()
         self.assertIn("Failed:", log_text)
@@ -126,6 +142,7 @@ class RealEngine(unittest.TestCase):
         self.assertEqual(engine.default_engine(), "auto")
         self.assertEqual(engine.engine_blocker("google", {}), "online_off")
         self.assertIn("deepl", [name for _l, name in engine.translate_engines({"deepl_key": "k"})])
+        self.assertEqual(engine.engine_note("deepl", {"deepl_key": "k"}), "online_off")
         online = {"online_engines": True, "deepl_key": "k", "google_cloud_key": "k"}
         with_keys = [name for _l, name in engine.translate_engines(online)]
         self.assertIn("google", with_keys)
@@ -179,16 +196,17 @@ class RealEngine(unittest.TestCase):
         window = MainWindow(engine, settings)
         window.show()
         self.addCleanup(window.close)
-        page = window.burn
-        page.set_inputs(video, srt)
-        self.assertTrue(page.start_btn.isEnabled())
-        page.start()
-        self.assertTrue(wait_until(self.app, lambda: not page.is_busy() and not page.runner.is_running(),
-                                   timeout=90))
-        self.assertFalse(page.result_card.isHidden())
-        outputs = [n for n in os.listdir(engine.output_dir()) if n.endswith("_subtitled.mp4")]
-        self.assertEqual(len(outputs), 1, page.result_text.text())
-        burned = os.path.join(engine.output_dir(), outputs[0])
+        # نفس الطريق في الشاشة الواحدة: الملف في القايمة، الترجمة في المحرر، والحرف من burn_mp4
+        window.ask_quit = lambda: True
+        window.add_paths([video])
+        window.show_file(0)
+        window.lineset.load(srt)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        window.burn_mp4(entry)
+        self.assertTrue(wait_until(self.app, lambda: bool(entry.burned), timeout=90))
+        burned = entry.burned
+        self.assertTrue(os.path.exists(burned), burned)
         probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", burned],
                                capture_output=True, text=True).stdout.split()
         self.assertIn("video", probe)

@@ -15,7 +15,7 @@ import sys
 
 DEST = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(DEST, "setup-log.txt")
-APP_VERSION = "3.4.36"
+APP_VERSION = "4.0.0"
 
 PACKAGES = [
     ("faster_whisper", "faster-whisper"),
@@ -148,10 +148,11 @@ def install_ffmpeg():
 
 
 def install_packages():
-    missing = [(module, package) for module, package in PACKAGES if not have_module(module)]
+    missing = [(module, package) for module, package in PACKAGES
+               if module not in OPTIONAL_PACKAGES and not have_module(module)]
     if not missing:
         out("  OK   كل حزم بايثون موجودة")
-        return True
+        return core_packages_available()
     for module, package in missing:
         out("  بنثبت %s ..." % package)
         code, text = run([sys.executable, "-m", "pip", "install", "--upgrade", package])
@@ -165,7 +166,9 @@ def install_packages():
 
 
 def core_packages_available():
-    return all(have_module(module) for module, _ in PACKAGES if module not in OPTIONAL_PACKAGES)
+    """الحزم الأساسية بس: حزمة اختيارية ناقصة مش فشل في الإعداد."""
+    return all(have_module(module) for module, _ in PACKAGES
+               if module not in OPTIONAL_PACKAGES)
 
 
 def package_status(module):
@@ -215,7 +218,7 @@ def main():
         out("=" * 46)
         out("packages report - SubFlow v%s" % APP_VERSION)
         for module, package in PACKAGES:
-            out("  %s  %s" % (package_status(module), package))
+            out("  %s  %s" % ("OK  " if have_module(module) else "FAILED", package))
         out("")
         return 0 if results["packages"] else 1
     out("[1/3] Python")
@@ -234,9 +237,9 @@ def main():
     out("")
     out("[3/3] حزم بايثون")
     if check_only:
-        results["packages"] = core_packages_available()
+        results["packages"] = all(have_module(module) for module, _ in PACKAGES)
         for module, package in PACKAGES:
-            out("  %s  %s" % (package_status(module), package))
+            out("  %s  %s" % ("OK  " if have_module(module) else "FAILED", package))
     else:
         results["packages"] = install_packages()
 
