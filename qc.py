@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 
 import subtitles
 
@@ -535,12 +536,63 @@ def speech_seconds(path, start=0.0, end=None, noise="-30dB", min_silence=0.4, ff
     return max(0.0, total - silent)
 
 
+class SliceOwnershipError(RuntimeError):
+    """طلب مسح مجلد مش من صنع slice_audio. بنرفض بصوت عالي مش بنسكت.
+
+    تمرير المجلد في tuple بيخلّي غلطة النداء واضحة للقارئ؛ السجل هنا بيرفضها
+    فعليًا: أي مجلد مش مسجّل عند slice_audio بيترفض بخطأ، والملفات اللي جوّه
+    بتفضل زي ما هي.
+    """
+
+
+_OWNED_SLICES = set()
+_OWNED_LOCK = threading.Lock()
+
+
+def _ownership_key(folder):
+    """مفتاح المقارنة: المسار الحقيقي، عشان symlink أو مسار نسبي ما يخدعش."""
+    return os.path.normcase(os.path.realpath(os.path.abspath(str(folder))))
+
+
+def register_slice_folder(folder):
+    """تسجيل مجلد كمملوك لـslice_audio. بترجّع المفتاح المسجّل."""
+    key = _ownership_key(folder)
+    with _OWNED_LOCK:
+        _OWNED_SLICES.add(key)
+    return key
+
+
+def remove_slice_folder(folder):
+    """مسح مجلد عمله slice_audio. أي مجلد تاني بيترفض بخطأ.
+
+    الشرط هنا مش على النداء، على الدالة نفسها: حتى لو النداء غلط، المسح
+    بيحصل بعد ما السجل يصرّح، مش قبل.
+    """
+    key = _ownership_key(folder)
+    with _OWNED_LOCK:
+        owned = key in _OWNED_SLICES
+    if not owned:
+        raise SliceOwnershipError(
+            "refusing to remove %r: slice_audio did not create it" % (folder,))
+    shutil.rmtree(folder, ignore_errors=True)
+    with _OWNED_LOCK:
+        _OWNED_SLICES.discard(key)
+
+
 def slice_audio(path, start, end, ffmpeg=None):
-    """قص مقطع من الملف لملف مؤقت، عشان نشغّل الموديل على الجزء بس."""
+    """قص مقطع من الملف لملف مؤقت، عشان نشغّل الموديل على الجزء بس.
+
+    بيرجّع (المجلد اللي عمله، الملف جوّاه) - الملكية جزء من النتيجة، مش
+    اتفاق: اللي بياخد النتيجة بيمسح المجلد اللي رجع، مش أبو الملف اللي
+    شافه في المسار. النسخة القديمة كانت بتمسح `os.path.dirname(clip)`،
+    فأي حد بيرجّع مسار تاني (stub في اختبار، أو نداء تاني بكرة) كان بيخلي
+    الدالة تمسح مجلد مش بتاعها.
+    """
     exe = ffmpeg or find_tool("ffmpeg")
     if not exe:
         return None
     folder = tempfile.mkdtemp(prefix="subflow-slice-")
+    register_slice_folder(folder)
     clip = os.path.join(folder, "slice.wav")
     command = [exe, "-y", "-loglevel", "error", "-ss", "%.3f" % start,
                "-t", "%.3f" % max(0.0, end - start), "-i", path,
@@ -549,12 +601,12 @@ def slice_audio(path, start, end, ffmpeg=None):
         done = subprocess.run(command, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=120)
     except Exception:
-        shutil.rmtree(folder, ignore_errors=True)
+        remove_slice_folder(folder)
         return None
     if done.returncode != 0 or not os.path.exists(clip):
-        shutil.rmtree(folder, ignore_errors=True)
+        remove_slice_folder(folder)
         return None
-    return clip
+    return folder, clip
 
 
 def model_speech_seconds(model, path, start, end, ffmpeg=None):
@@ -566,9 +618,10 @@ def model_speech_seconds(model, path, start, end, ffmpeg=None):
     """
     if model is None or not path:
         return None
-    clip = slice_audio(path, start, end, ffmpeg=ffmpeg)
-    if not clip:
+    made = slice_audio(path, start, end, ffmpeg=ffmpeg)
+    if not made:
         return None
+    folder, clip = made
     try:
         segments, _info = model.transcribe(
             clip, vad_filter=True, without_timestamps=True,
@@ -583,7 +636,9 @@ def model_speech_seconds(model, path, start, end, ffmpeg=None):
     except Exception:
         return None
     finally:
-        shutil.rmtree(os.path.dirname(clip), ignore_errors=True)
+        # المجلد اللي slice_audio رجّعه، مش أبو clip - والسجل هو اللي بيقرر:
+        # أي مسار مش من صنع slice_audio بيترفض بخطأ بدل ما يتمسح في صمت.
+        remove_slice_folder(folder)
 
 
 def _gaps(rows, total):
