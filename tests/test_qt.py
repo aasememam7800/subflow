@@ -761,6 +761,37 @@ class WorkspaceTest(unittest.TestCase):
                 os.environ["SUBFLOW_REDUCED_MOTION"] = old
             motion.forget()
 
+    def test_the_delivery_check_measures_with_the_files_family(self):
+        # العائلة بتغيّر رقمًا واحدًا في الفحص: أقصر مدة مسموحة للكارت.
+        # العربي 0.9 واللاتيني 0.8. الاختبار بيقيس الرقم ده بالتحديد لأن
+        # cps وعدد الحروف متطابقين بين العائلتين - اختبار عليهم كان هيعدّي
+        # على النسخة المكسورة كمان.
+        import delivery_qa
+        engine, window = self.make()
+        seen = []
+
+        def fake_check(burned, subtitle="", profile=None, layout=None, **rest):
+            seen.append(profile or {})
+            return {"verdict": "ok", "summary": {}}
+
+        real_check, real_ready = delivery_qa.check_delivery, delivery_qa.ready
+        delivery_qa.check_delivery = fake_check
+        delivery_qa.ready = lambda report: True
+        self.addCleanup(lambda: (setattr(delivery_qa, "check_delivery", real_check),
+                                 setattr(delivery_qa, "ready", real_ready)))
+        folder, (video,) = self.files("clip.mp4")
+        window.add_paths([video])
+        entry = window.batch.files[0]
+        real_family = engine.current_family
+        for family, expected in (("latin", 0.8), ("arabic", 0.9)):
+            engine.current_family = lambda settings, srt="", _f=family: _f
+            seen.clear()
+            window._delivery_check(entry, video)
+            self.assertTrue(seen, "the delivery check was never called")
+            self.assertEqual(seen[0].get("min_duration"), expected,
+                             "%s file measured with %r" % (family, seen[0].get("min_duration")))
+        engine.current_family = real_family
+
     def test_the_status_line_names_the_first_failure_and_its_reason(self):
         # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق. في الشاشة
         # الواحدة الشريط تحت السطور هو اللي بيحكي نهاية الدفعة، والرسالة

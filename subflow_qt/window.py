@@ -1674,12 +1674,24 @@ class MainWindow(QtWidgets.QMainWindow):
                 family = str(ask_family(self.settings, entry.srt or "") or "")
             except Exception:
                 family = ""
+        # الملف بيتراجع بحدود عائلته، زي ما main بيعمل: البروفايل والتخطيط
+        # الاتنين من نفس المصدر اللي التنسيق بياخد منه، مش قاموس فيه اسم
+        # العائلة بس - الاسم لوحده ما بيغيّرش ولا رقم.
+        profile = layout = None
+        if family:
+            try:
+                import langs
+                profile = langs.delivery_profile(family)
+                layout = langs.caption_layout(family)
+            except Exception:
+                profile = layout = None
         try:
             report = delivery_qa.check_delivery(str(burned or ""),
                                                 subtitle=entry.srt or "",
                                                 source=entry.path,
                                                 burned_srt=entry.srt or "",
-                                                profile={"family": family} if family else None)
+                                                profile=profile,
+                                                layout=layout)
         except Exception:
             self.engine.log_exception("the delivery check failed")
             return None
