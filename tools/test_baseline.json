@@ -43,6 +43,10 @@
   "methods": 13,
   "plain": 0
  },
+  "tests/test_contrast.py": {
+    "methods": 6,
+    "plain": 0
+  },
  "tests/test_core.py": {
   "methods": 18,
   "plain": 0
@@ -141,6 +145,10 @@
  },
  "tests/test_key_sources.py": {
   "methods": 10,
+  "plain": 0
+ },
+ "tests/test_layout_fit.py": {
+  "methods": 11,
   "plain": 0
  },
  "tests/test_lock.py": {

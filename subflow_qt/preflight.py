@@ -544,7 +544,9 @@ class PreflightDialog(QtWidgets.QDialog):
         self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         # أعمدة ثابتة: ResizeToContents مش بيحسب ويدجت الخلية (قايمة اللغة)،
         # فكانت بتطلع بره عمودها وتغطي الوقت المتوقع
-        for column, width in ((1, 96), (2, 118), (3, 122)):
+        # عمود اللغة: ١١٨ كانت أقل من العنوان الإنجليزي، فالعنوان كان
+        # بيتقص من الطرفين. العرض دلوقتي بياخد أوسع عنوان + هامش.
+        for column, width in ((1, 96), (2, 152), (3, 122)):
             self.table.horizontalHeader().setSectionResizeMode(column, QtWidgets.QHeaderView.Fixed)
             self.table.setColumnWidth(column, width)
         self.table.verticalHeader().setDefaultSectionSize(30)

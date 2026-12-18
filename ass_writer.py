@@ -199,12 +199,20 @@ def ssa_alignment(position):
 
 
 def ass_style_line(font="Arial", size=22, color="#FFFFFF", outline=2,
-                   position="Bottom", encoding=DEFAULT_ENCODING):
-    """سطر Style بترتيب خانات ass (v4.00+)."""
-    return ("Style: Default,%s,%d,%s,&H00FFFFFF,&H00000000,&H00000000,"
-            "0,0,0,0,100,100,0,0,1,%d,0,%d,30,30,30,%d"
-            % (font or "Arial", int(size), ass_colour(color), int(outline),
-               ass_alignment(position), int(encoding)))
+                   position="Bottom", encoding=DEFAULT_ENCODING, box=False):
+    """سطر Style بترتيب خانات ass (v4.00+).
+
+    BorderStyle=3 مع BackColour شبه شفاف: الصندوق هو اللي بيضمن القراءة على
+    مشهد فاتح. الحدود لوحدها مش كفاية — نص أبيض على خلفية فاتحة بيقف على
+    ١.٣:١ حتى لو الحدود ٣ بكسل، لأن جوه الحرف نفسه أبيض على أبيض. الصندوق
+    بيخلي النص على أسود ٥٠٪ مهما كان اللي تحته.
+    """
+    border = 3 if box else 1
+    back = "&H4D000000" if box else "&H00000000"
+    return ("Style: Default,%s,%d,%s,&H00FFFFFF,%s,%s,"
+            "0,0,0,0,100,100,0,0,%d,%d,0,%d,30,30,30,%d"
+            % (font or "Arial", int(size), ass_colour(color), ass_colour("#000000"),
+               back, border, int(outline), ass_alignment(position), int(encoding)))
 
 
 def ssa_style_line(font="Arial", size=22, color="#FFFFFF", outline=2,

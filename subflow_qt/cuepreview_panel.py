@@ -10,7 +10,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import cue_preview
 from .strings import tr
-from .widgets import button, label
+from .widgets import ElidedLabel, button, label
 from .worker import TaskRunner
 
 
@@ -87,7 +87,10 @@ class CuePreviewPanel(QtWidgets.QFrame):
         self.header_btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.header_btn.setArrowType(QtCore.Qt.RightArrow)
         self.header_btn.toggled.connect(self.set_open)
-        self.summary = label("", "Muted")
+        # الحالة بتتقصّ بـ(…) ومعاها التلميح: على عمود السطور (360) كانت
+        # بتفرض 417 بكسل، فالكارت كان بيبقى أوسع من عموده والنص بيتقطع
+        # في نص الكلمة. اللفّ كان هيطول الكارت ٥٨ بكسل، والعمود مش فاضي.
+        self.summary = ElidedLabel("", QtCore.Qt.ElideRight)
         head.addWidget(self.header_btn, 0)
         head.addWidget(self.summary, 1)
         outer.addLayout(head)
