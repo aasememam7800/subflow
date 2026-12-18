@@ -18,12 +18,15 @@ import math
 
 import subtitles
 
+# التلاتة اللي التخطيط بيفرضها (عدد السطور، عرض السطر، سرعة القراءة) مالهاش
+# قيمة افتراضية هنا: بتتيجي من subtitles.CaptionLayout عشان التقرير ده والفحص
+# والتنسيق ما يبقاش عندهم رقمين لنفس الحاجة.
 DEFAULTS = {
     "max_seconds": 7.0,
-    "max_lines": 2,
+    "max_lines": None,     # من CaptionLayout
     "min_seconds": None,   # من subtitles.limits_for
-    "max_chars": None,     # من subtitles.limits_for
-    "cps": None,           # من subtitles.limits_for
+    "max_chars": None,     # من CaptionLayout
+    "cps": None,           # من CaptionLayout
 }
 
 # الترقيم اللي ينفع بعده قطع، والترقيم اللي مينفعش يبدأ بيه سطر
@@ -65,12 +68,13 @@ def model_for_language(language, current="small", cached=None):
 def limits(family, overrides=None):
     """حدود القراءة للعائلة اللغوية، مع إمكانية تغييرها من الإعدادات."""
     info = subtitles.limits_for(family)
+    layout = subtitles.layout_for(family)
     out = {
         "max_seconds": float(DEFAULTS["max_seconds"]),
-        "max_lines": int(DEFAULTS["max_lines"]),
+        "max_lines": int(layout.max_lines),
         "min_seconds": float(info.get("min_seconds") or 0.8),
-        "max_chars": int(info.get("max_chars") or 42),
-        "cps": float(info.get("cps") or 18.0),
+        "max_chars": int(layout.max_chars),
+        "cps": float(layout.cps),
     }
     for key, value in (overrides or {}).items():
         if key in out and value not in (None, ""):

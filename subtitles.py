@@ -13,6 +13,7 @@ import codecs
 import hashlib
 import math
 from collections import OrderedDict
+from dataclasses import dataclass
 from threading import Lock
 import unicodedata
 import diag  # noqa: E402
@@ -39,12 +40,77 @@ FAMILY_OF_LANG = {
 MAX_CUE_SECONDS = 7.0
 MIN_SPLIT_SECONDS = 0.6
 
-LIMITS = {
-    "arabic": {"max_chars": 42, "max_lines": 2, "cps": 18.0, "min_seconds": 0.9},
-    "latin": {"max_chars": 42, "max_lines": 2, "cps": 20.0, "min_seconds": 0.8},
-    "japanese": {"max_chars": 20, "max_lines": 2, "cps": 9.0, "min_seconds": 1.0},
-    "korean": {"max_chars": 18, "max_lines": 2, "cps": 12.0, "min_seconds": 1.0},
+@dataclass(frozen=True)
+class CaptionLayout:
+    """حدود الكارت في مكان واحد: عدد السطور، عرض السطر، وسرعة القراءة.
+
+    السبب في وجود الكلاس: الرقم الواحد كان مكتوب في أكتر من ملف (التنسيق
+    والفحص والتقرير)، فملف بيعدّي مكان ويفشل في مكان تاني لنفس السبب. كل
+    اللي بيفرض حدًّا على المستخدم بيقرا من الكائن ده: كاتب الملف، والفحص،
+    والتقرير اللي المستخدم بيقراه.
+
+    max_chars = 0 معناها إن عرض السطر بيتقاس بالبكسل (خطوط السوشيال الرأسية
+    بتقيس الحبر الفعلي بين الرَّيلين)، مش بعدد حروف. الباقي هندسة الفريم،
+    وبيتستخدم في التصدير الرأسي بس.
+    """
+
+    max_lines: int
+    cps: float
+    max_chars: int = 0
+    left: int = 0
+    right: int = 0
+    band_top: int = 0
+    band_bottom: int = 0
+    top_aligned: bool = False
+    size: int = 0
+    outline: int = 0
+    line_length: int = 0
+    frame_height: int = 1920
+
+    @property
+    def measured_width(self):
+        """عرض السطر بيتقاس بالحبر المرسوم، مش بعدد الحروف."""
+        return int(self.max_chars) <= 0
+
+    @property
+    def ass_margins(self):
+        vertical = self.band_top if self.top_aligned else self.frame_height - self.band_bottom
+        return self.left, self.right, vertical
+
+    def limits(self):
+        """التلاتة اللي التقرير والفحص بيعرضوا رقمها."""
+        return {"max_chars": int(self.max_chars), "max_lines": int(self.max_lines),
+                "cps": float(self.cps)}
+
+    @classmethod
+    def for_band(cls, band_top, band_bottom, size, outline, **fields):
+        """عدد السطور اللي بتدخل الشريط، من ارتفاعه بالبكسل.
+
+        بنقدّر ارتفاع السطر بزيادة محسوبة (خط بديل، تشكيل، وإطار) بدل ما
+        نفترض إن السطر = em واحد.
+        """
+        advance = math.ceil(size * 1.18)
+        lines = (band_bottom - band_top - 2 * outline) // advance
+        return cls(max_lines=lines, size=size, outline=outline,
+                   band_top=band_top, band_bottom=band_bottom, **fields)
+
+
+# التلاتة اللي كل حاجة بتقرا منها: عدد السطور، عرض السطر، وسرعة القراءة.
+# مفيش رقم منهم مكتوب في أي ملف تاني — الباقي بياخده من الكائن ده.
+_FAMILY_LAYOUTS = {
+    "arabic": CaptionLayout(max_chars=42, max_lines=2, cps=18.0),
+    "latin": CaptionLayout(max_chars=42, max_lines=2, cps=20.0),
+    "japanese": CaptionLayout(max_chars=20, max_lines=2, cps=9.0),
+    "korean": CaptionLayout(max_chars=18, max_lines=2, cps=12.0),
 }
+
+# أقصر مدة كارت مسموحة لكل عائلة: حد توقيت، مش من التلاتة اللي فوق.
+MIN_SECONDS = {"arabic": 0.9, "latin": 0.8, "japanese": 1.0, "korean": 1.0}
+
+# شكل القاموس القديم، مشتق من الـlayouts عشان أي مستدعي قديم يفضل شغال
+# من غير ما يبقى عنده رقم تاني.
+LIMITS = {family: dict(layout.limits(), min_seconds=MIN_SECONDS[family])
+          for family, layout in _FAMILY_LAYOUTS.items()}
 
 FONT_OF_FAMILY = {
     "arabic": "Arial",
@@ -76,6 +142,11 @@ def family_from_text(text):
 
 def family_for(lang):
     return FAMILY_OF_LANG.get(str(lang or "").lower(), "latin")
+
+
+def layout_for(family):
+    """حدود الكارت لعائلة اللغة، ككائن CaptionLayout واحد."""
+    return _FAMILY_LAYOUTS.get(family, _FAMILY_LAYOUTS["latin"])
 
 
 def limits_for(family):

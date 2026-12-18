@@ -1,5 +1,8 @@
 import sys, types, unittest
-sys.modules.setdefault("diag", types.ModuleType("diag"))
+# The real module, not an empty stub: a stub left in sys.modules becomes the
+# diag every later module in the same run imports, and subtitles.read_subs
+# calls diag.swallowed().
+import diag  # noqa: F401
 import glossary_tm as g
 
 class GlossaryTmTests(unittest.TestCase):
