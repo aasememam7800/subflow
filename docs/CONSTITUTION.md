@@ -54,6 +54,11 @@ Where a line does not say which it is, treat it as proposed rather than confirme
 
 ### Merged and frozen
 Merging is an event, not an upgrade. A thing that is merged and frozen is decided: it ships as it is, and changing it is a new decision rather than a continuation.
+
+How a frozen thing ships: **hidden and locked**. No announcement, no support, and no entry point the user can reach until it is unfrozen. The reason is not secrecy, it is arithmetic. Merging early stops the old branch from ageing into a permanent conflict, which is the same problem #67 had, and leaving the code on a side branch instead means it drifts against main forever. A lock means the user never meets it, so there is nothing to complain about and nothing to support.
+
+Unfreezing is one written decision: which golden item closes it, and who signs that off. Nothing unfreezes because it has been sitting there a while.
+
 - Vertical output for TikTok, Reels and Shorts, including the platform presets.
 - Folder watch.
 
