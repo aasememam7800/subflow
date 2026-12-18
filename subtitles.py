@@ -34,6 +34,11 @@ FAMILY_OF_LANG = {
     "ja": "japanese",
 }
 
+# سقف مدة الكارت في المسار الافتراضي: reflow بيقسّم أي كارت أطول من كده عند
+# حد كلمة، ومش بيقطع جوه كلمة، ومش بينتج جزء أقصر من MIN_SPLIT_SECONDS.
+MAX_CUE_SECONDS = 7.0
+MIN_SPLIT_SECONDS = 0.6
+
 LIMITS = {
     "arabic": {"max_chars": 42, "max_lines": 2, "cps": 18.0, "min_seconds": 0.9},
     "latin": {"max_chars": 42, "max_lines": 2, "cps": 20.0, "min_seconds": 0.8},
@@ -200,24 +205,152 @@ def wrap_forced(text, family, limit=None, max_lines=None):
     return join_lines(head)
 
 
-def reflow(rows, family, max_chars=None, extend=True):
+
+NON_FINAL_AR = set("""من في على إلى عن مع بين بعد قبل حيث حتى أو ثم لكن بل قد ما لا لم لن
+أن إن كان كانت كما هذا هذه ذلك تلك هو هي هم نحن أنت أنا التي الذي الذين عند لدى نحو
+خلال دون سوف ليس ليست كل بعض أي إذا كي لكي بسبب رغم غير مثل ضد""".split())
+NON_FINAL_EN = set("""the a an of to in on at for with by from as and or but if than that
+this these those is are was were be been being not no nor so such into onto about""".split())
+CUT_PUNCT = ("،", ",", ".", "؟", "!", ":", "؛", ";", "?", "…")
+
+
+def _non_final(family):
+    if family == "arabic":
+        return NON_FINAL_AR
+    if family == "latin":
+        return NON_FINAL_EN
+    return set()
+
+
+def _halve_text(text, family):
+    """نصّين عند حد كلمة، وبيفضّل نهاية جملة على كلمة معلّقة.
+
+    بيرجّع None لو مفيش مكان للتقسيم. الترتيب: أقرب نقطة ترقيم للنص، وإلا أقرب
+    حد كلمة مش معلّق، وإلا أقرب حد كلمة.
+    """
+    text = clean_text(text)
+    if not text:
+        return None
+    if is_cjk(family):
+        if len(text) < 2:
+            return None
+        cut = len(text) // 2
+        while cut > 1 and (text[cut] in NO_START or text[cut - 1] in NO_END):
+            cut -= 1
+        if cut <= 0 or cut >= len(text):
+            return None
+        return text[:cut], text[cut:]
+    words = text.split()
+    if len(words) < 2:
+        return None
+    total = sum(len(word) for word in words) + len(words) - 1
+    target = total / 2.0
+    blocked = _non_final(family)
+    punct_cut = punct_diff = None
+    free_cut = free_diff = None
+    acc = 0
+    for index in range(1, len(words)):
+        acc += len(words[index - 1]) + 1
+        diff = abs(acc - target)
+        left_word = words[index - 1]
+        if left_word.endswith(CUT_PUNCT) and 0.3 * total <= acc <= 0.7 * total:
+            if punct_diff is None or diff < punct_diff:
+                punct_cut, punct_diff = index, diff
+        if left_word not in blocked:
+            right_word = words[index] if index < len(words) else ""
+            breaks_phrase = family == "arabic" and right_word.startswith("ال")
+            if not breaks_phrase and (free_diff is None or diff < free_diff):
+                free_cut, free_diff = index, diff
+    best_cut = punct_cut if punct_cut is not None else free_cut
+    if best_cut is None:
+        best_diff = None
+        acc = 0
+        for index in range(1, len(words)):
+            acc += len(words[index - 1]) + 1
+            diff = abs(acc - target)
+            if best_diff is None or diff < best_diff:
+                best_cut, best_diff = index, diff
+    if best_cut is None or best_cut <= 0 or best_cut >= len(words):
+        return None
+    return " ".join(words[:best_cut]), " ".join(words[best_cut:])
+
+
+def _fit_duration(start, end, text, family, cap, floor):
+    """يقسّم كارت واحد لحد ما كل جزء يبقى <= cap، عند حدود الكلمات."""
+    span = float(end) - float(start)
+    if span <= cap + 1e-6 or span < 2 * floor:
+        return [[float(start), float(end), text]]
+    halves = _halve_text(text, family)
+    if not halves:
+        # كلمة واحدة أطول من السقف: بنسيبها كاملة بدل ما نقطعها، وlong_cues بيعلّمها
+        return [[float(start), float(end), text]]
+    left, right = halves
+    weight = max(1, text_length(left)) + max(1, text_length(right))
+    mid = float(start) + span * (max(1, text_length(left)) / float(weight))
+    mid = min(max(mid, float(start) + floor), float(end) - floor)
+    if mid <= float(start) + 1e-6 or mid >= float(end) - 1e-6:
+        return [[float(start), float(end), text]]
+    return (_fit_duration(start, mid, left, family, cap, floor)
+            + _fit_duration(mid, end, right, family, cap, floor))
+
+
+def _enforce_duration(rows, family, max_seconds=None, sources=None):
+    cap = float(MAX_CUE_SECONDS if max_seconds is None else max_seconds)
+    floor = max(0.4, float(limits_for(family)["min_seconds"]))
+    out = []
+    out_sources = []
+    for position, (start, end, text) in enumerate(rows):
+        source = sources[position] if sources is not None and position < len(sources) else position
+        for piece_start, piece_end, piece_text in _fit_duration(
+                float(start), float(end), str(text), family, cap, floor):
+            out.append([round(piece_start, 3), round(piece_end, 3),
+                        wrap_forced(piece_text, family)])
+            out_sources.append(source)
+    return out, out_sources
+
+
+def long_cues(rows, max_seconds=None):
+    """الكروت اللي لسه أطول من السقف بعد التقسيم (كلمة واحدة طويلة مثلًا)."""
+    cap = float(MAX_CUE_SECONDS if max_seconds is None else max_seconds)
+    return [{"start": float(start), "end": float(end),
+             "seconds": round(float(end) - float(start), 3), "text": text}
+            for start, end, text in rows if float(end) - float(start) > cap + 1e-6]
+
+
+def reflow(rows, family, max_chars=None, extend=True, max_seconds=None):
     """بيقسّم الكروت الطويلة لكروت أكتر، بس لو فيه وقت كفاية للقراءة."""
+    return _reflow(rows, family, max_chars, extend, max_seconds)[0]
+
+
+def reflow_with_source(rows, family, max_chars=None, extend=True, max_seconds=None):
+    """زي reflow، وبيرجّع كمان فهرس الصف الأصلي لكل كارت ناتج.
+
+    محتاجينها عشان تقرير الثقة يتكتب على نفس كروت الـSRT النهائي: كل كارت
+    جديد بياخد إشارات الصف اللي اتقسم منه.
+    """
+    return _reflow(rows, family, max_chars, extend, max_seconds)
+
+
+def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None):
     info = limits_for(family)
     limit = int(max_chars or info["max_chars"])
     per_card = limit * info["max_lines"]
     result = []
-    for start, end, text in rows:
+    sources = []
+    for position, (start, end, text) in enumerate(rows):
         text = clean_text(text)
         if not text:
             continue
         if text_length(text) <= per_card:
             result.append([float(start), float(end), wrap_forced(text, family, limit)])
+            sources.append(position)
             continue
         pieces = _chunk_text(text, family, per_card)
         needed = sum(max(1, text_length(piece)) for piece in pieces) / info["cps"]
         available = max(0.1, float(end) - float(start))
         if len(pieces) < 2 or available < needed * 0.95:
             result.append([float(start), float(end), wrap_forced(text, family, limit)])
+            sources.append(position)
             continue
         total = sum(max(1, text_length(piece)) for piece in pieces) or 1
         cursor = float(start)
@@ -232,17 +365,22 @@ def reflow(rows, family, max_chars=None, extend=True):
                 piece_end = cursor + 0.2
             result.append([round(cursor, 3), round(min(piece_end, float(end)), 3),
                            wrap_forced(piece, family, limit)])
+            sources.append(position)
             cursor = piece_end
     if extend:
-        result = balance(result, family)
-    return result
+        result, sources = balance(result, family, sources)
+    return _enforce_duration(result, family, max_seconds, sources)
 
 
-def balance(rows, family):
-    """يوسّع الكروت القصيرة في حدود المساحة الفاضية، ويلم الكروت المتقطعة."""
+def balance(rows, family, sources=None):
+    """يوسّع الكروت القصيرة في حدود المساحة الفاضية، ويلم الكروت المتقطعة.
+
+    sources اختياري: فهرس الصف الأصلي لكل كارت، بيتلم مع الكروت المدمجة.
+    """
     info = limits_for(family)
     per_card = info["max_chars"] * info["max_lines"]
     rows = [list(row) for row in rows]
+    kept_sources = list(sources) if sources is not None else None
     for index in range(len(rows)):
         start, end, text = rows[index]
         needed = max(info["min_seconds"], text_length(text) / info["cps"])
@@ -250,7 +388,8 @@ def balance(rows, family):
         if end - start < needed and limit > end:
             rows[index][1] = round(min(start + needed, limit), 3)
     merged = []
-    for row in rows:
+    merged_sources = []
+    for position, row in enumerate(rows):
         if merged:
             previous = merged[-1]
             combined = clean_text(previous[2] + " " + row[2])
@@ -267,6 +406,10 @@ def balance(rows, family):
                 previous[2] = wrap_forced(combined, family)
                 continue
         merged.append(list(row))
+        if kept_sources is not None:
+            merged_sources.append(kept_sources[position] if position < len(kept_sources) else position)
+    if kept_sources is not None:
+        return merged, merged_sources
     return merged
 
 

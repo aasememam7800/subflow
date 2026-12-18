@@ -60,7 +60,7 @@
   "plain": 0
  },
  "tests/test_editor_document.py": {
-  "methods": 23,
+  "methods": 24,
   "plain": 0
  },
  "tests/test_editor_keys.py": {
@@ -249,6 +249,10 @@
  },
  "tests/test_qt_vertical_output.py": {
   "methods": 4,
+  "plain": 0
+ },
+ "tests/test_reflow_duration.py": {
+  "methods": 8,
   "plain": 0
  },
  "tests/test_regressions.py": {
