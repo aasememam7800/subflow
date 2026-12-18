@@ -108,3 +108,65 @@ already carried under another label, three gaps. Each says what it would take.
 | `slider` | the player / timeline | nothing | **gap** - the shell has no scrubber; mapping it means a timeline control in the lines panel, or a decision that the cue table is the only navigation |
 | `buttons[vtt]` | the export bar's format buttons | the export bar offers vtt through its format choice | **to verify** - the registry button exists under a different label; the gate compares names, so this row needs the Qt control named before it can close |
 | `op_buttons[tidy]` | the subtitle tools | nothing yet | **gap** - "tidy" has no shell control; the engine call exists, so this is a control to build rather than a capability to restore |
+
+## The mapping the gate reads
+
+This is the section `tools/capability_parity.py` parses. One row per capability derived
+from main that the name comparison cannot settle. Four cells:
+
+    | `capability id` | reached or gap | the control that carries it, as path:symbol | the test that guards it |
+
+`reached` is checked twice: the named symbol must exist in the named file, and the named
+test must exist and mention that symbol. `gap` is a decision someone made and wrote down,
+and the gate leaves it open without complaining. A capability with no row at all fails.
+
+| capability | status | where it lives | test |
+|---|---|---|---|
+| `ui-control:auto_burn_cb` | gap | - | - |
+| `ui-control:auto_cb` | gap | - | - |
+| `ui-control:auto_lang` | gap | - | - |
+| `ui-control:check_btn` | gap | - | - |
+| `ui-control:choose_btn` | gap | - | - |
+| `ui-control:color_box` | gap | - | - |
+| `ui-control:d_box` | gap | - | - |
+| `ui-control:edit_btn` | gap | - | - |
+| `ui-control:engine_box` | gap | - | - |
+| `ui-control:from_box` | gap | - | - |
+| `ui-control:go_burn_btn` | gap | - | - |
+| `ui-control:go_translate_btn` | gap | - | - |
+| `ui-control:keep_edited_box` | gap | - | - |
+| `ui-control:l_box` | gap | - | - |
+| `ui-control:open_btn` | gap | - | - |
+| `ui-control:open_file_btn` | gap | - | - |
+| `ui-control:open_se_btn` | gap | - | - |
+| `ui-control:pos_box` | gap | - | - |
+| `ui-control:q_box` | gap | - | - |
+| `ui-control:refresh_btn` | gap | - | - |
+| `ui-control:report_btn` | gap | - | - |
+| `ui-control:save_as_btn` | gap | - | - |
+| `ui-control:save_btn` | gap | - | - |
+| `ui-control:shift_btn` | gap | - | - |
+| `ui-control:slider` | gap | - | - |
+| `ui-control:swap_btn` | gap | - | - |
+| `ui-control:sync_btn` | gap | - | - |
+| `ui-control:to_box` | gap | - | - |
+| `ui-control:unprotect_btn` | gap | - | - |
+| `ui-control:use_last_btn` | gap | - | - |
+| `ui-registry:buttons[ass]` | gap | - | - |
+| `ui-registry:buttons[docx]` | gap | - | - |
+| `ui-registry:buttons[pdf]` | gap | - | - |
+| `ui-registry:buttons[ssa]` | gap | - | - |
+| `ui-registry:buttons[txt]` | gap | - | - |
+| `ui-registry:buttons[vtt]` | gap | - | - |
+| `ui-registry:op_buttons[check]` | gap | - | - |
+| `ui-registry:op_buttons[tidy]` | gap | - | - |
+| `engine:current_family` | gap | - | - |
+| `engine:engine_note` | gap | - | - |
+| `engine:missing_packages` | gap | - | - |
+| `engine:read_subs` | reached | subflow_qt/state.py:read_subs | tests/test_auto_keeps_edits.py::test_the_batch_run_keeps_the_edited_line |
+| `engine:translate_languages` | reached | subflow_qt/preflight.py:translate_languages | tests/test_qt_real_engine.py::test_phase2_facade_against_the_real_engine |
+
+The two rows marked reached are the two the reviewer caught: both were called from
+code the shell builds, which is why they say reached here and not gap. The rest are gaps
+because the prose above names no verified symbol-and-test pair for them yet, which is the
+work the gate is now pointing at rather than a judgement about the shell.

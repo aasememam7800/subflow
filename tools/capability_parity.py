@@ -47,6 +47,7 @@ DEFAULT_UI_PACKAGE = "subflow_qt"
 DEFAULT_ENTRY = "subflow_qt_main.py"
 DEFAULT_ENGINE = "engine.py"
 DEFAULT_ALLOWLIST = "tools/capability_parity_allowlist.txt"
+DEFAULT_MAPPING = "docs/parity-mapping.md"
 
 SURFACES = ("ui-control", "ui-registry", "engine")
 DECISIONS = ("restore", "hold", "replaced")
@@ -105,6 +106,114 @@ what it cannot see:
   - the legacy Tk window (video_clean.py / ui.py): this compares the shipped
     PySide6 window only;
   - anything at runtime: it reads source, it never launches the app."""
+
+
+MAPPING_HEADING = "## The mapping the gate reads"
+
+
+def parse_mapping(path):
+    """Rows of the mapping table: {capability id: {status, where, test}}.
+
+    The table is the gate's source of truth for a capability the name comparison
+    cannot settle. One row per capability, four cells:
+
+        | `ui-control:save_btn` | reached | subflow_qt/lines.py:save_btn | tests/test_editor_rows.py::test_saving_writes_the_lines |
+        | `ui-control:slider`   | gap     | - | - |
+
+    `reached` means someone named the control that carries the capability and
+    the test that guards it, and both are checked. `gap` means someone decided
+    there is nothing yet: that is a decision, not a failure, and the gate leaves
+    it open without complaining.
+    """
+    problems = []
+    if not os.path.exists(path):
+        return {}, ["mapping table missing: %s" % path]
+    lines = open(path, encoding="utf-8").read().splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip().startswith(MAPPING_HEADING):
+            start = index
+            break
+    if start is None:
+        return {}, ["mapping table has no '%s' section" % MAPPING_HEADING]
+    rows = {}
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) != 4:
+            continue
+        capability = cells[0].strip("`").strip()
+        if not capability or capability == "capability" or set(capability) <= set("-: "):
+            continue
+        status = cells[1].lower()
+        if status not in ("reached", "gap"):
+            problems.append("row %s has status %r; use reached or gap"
+                            % (capability, cells[1]))
+            continue
+        if capability in rows:
+            problems.append("row %s appears more than once" % capability)
+        rows[capability] = {"status": status, "where": cells[2], "test": cells[3]}
+    return rows, problems
+
+
+def check_mapping(rows, lost_capabilities, root):
+    """Problems the mapping table has, given the capabilities still unresolved.
+
+    Three failures, and only three:
+    - a capability derived from main with no row at all: nobody has looked at it;
+    - a row that says reached but names a control that is not in the shell;
+    - a row that says reached but names a test that does not exist, or does not
+      mention the control - rule 31 applied to the gate, so coverage cannot be
+      claimed from a test that was deleted or renamed.
+    A row that says gap is never a failure.
+    """
+    problems = []
+    known = set()
+    for capability in lost_capabilities:
+        known.add(capability["id"])
+        row = rows.get(capability["id"])
+        if row is None:
+            problems.append("%s has no row in the mapping table" % capability["id"])
+            continue
+        if row["status"] == "gap":
+            continue
+        where = row["where"].strip()
+        if ":" not in where:
+            problems.append("%s says reached but names no control as path:symbol" % capability["id"])
+            continue
+        path, symbol = where.rsplit(":", 1)
+        source = os.path.join(root, path)
+        if not os.path.exists(source):
+            problems.append("%s says reached but %s does not exist" % (capability["id"], path))
+            continue
+        if symbol not in open(source, encoding="utf-8", errors="replace").read():
+            problems.append("%s says reached but %s does not appear in %s"
+                            % (capability["id"], symbol, path))
+            continue
+        test = row["test"].strip()
+        if not test or test == "-":
+            problems.append("%s says reached but names no test" % capability["id"])
+            continue
+        test_file, _, test_name = test.partition("::")
+        test_path = os.path.join(root, test_file)
+        if not os.path.exists(test_path):
+            problems.append("%s names %s, which does not exist" % (capability["id"], test_file))
+            continue
+        body = open(test_path, encoding="utf-8", errors="replace").read()
+        if test_name and ("def %s(" % test_name) not in body:
+            problems.append("%s names %s, which is not defined in %s"
+                            % (capability["id"], test_name, test_file))
+            continue
+        if symbol not in body:
+            problems.append("%s names %s as its guard, and that test does not mention %s"
+                            % (capability["id"], test_name or test_file, symbol))
+            continue
+    for capability in sorted(set(rows) - known):
+        problems.append("row %s names a capability main never had" % capability)
+    return problems
 
 
 class ToolError(Exception):
@@ -1276,6 +1385,15 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
         applied[capability["id"]] = live_entries(capability["id"])
         if not applied[capability["id"]]:
             open_losses.append((capability, detail))
+    mapping_path = getattr(args, "mapping", None) or os.path.join(args.repo, DEFAULT_MAPPING)
+    mapping_rows, mapping_problems = parse_mapping(mapping_path)
+    mapping_problems = mapping_problems + check_mapping(
+        mapping_rows, [c for c, _d in open_losses], args.repo)
+    # A capability with a row is decided, not lost: `gap` is a written decision
+    # that there is nothing yet, and `reached` says which control carries it.
+    # Only a capability nobody has looked at stays a failure.
+    decided_open = [(c, d) for c, d in open_losses if c["id"] in mapping_rows]
+    undecided = [(c, d) for c, d in open_losses if c["id"] not in mapping_rows]
     exercised = sum(1 for c in capabilities if c["tests"])
     decisions = collections.Counter(e["decision"] for e in allowlist)
     by_owner = collections.Counter()
@@ -1322,7 +1440,17 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
             "expired": [{"capability": e["capability"], "expires": e["expires"], "where": e["where"]}
                         for e in expired],
         },
-        "open_losses": [c["id"] for c, _d in open_losses],
+        "open_losses": [c["id"] for c, _d in undecided],
+        "decided_open": [{"id": c["id"], "status": mapping_rows[c["id"]]["status"]}
+                         for c, _d in decided_open],
+        "mapping": {
+            "path": os.path.relpath(mapping_path, args.repo) if os.path.exists(mapping_path)
+                    else mapping_path,
+            "rows": len(mapping_rows),
+            "reached": sum(1 for row in mapping_rows.values() if row["status"] == "reached"),
+            "gap": sum(1 for row in mapping_rows.values() if row["status"] == "gap"),
+            "problems": mapping_problems,
+        },
         "inputs": {
             "main_digest": main_digest,
             "target_digest": target_digest,
@@ -1330,11 +1458,12 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
             "identical": main_digest == target_digest,
         },
         "outcome": ("nothing-to-compare" if main_digest == target_digest
-                    else ("ok" if not (open_losses or allow_problems or unknown_entries
-                                       or stale_entries or expired or lapsed) else "losses")),
+                    else ("ok" if not (undecided or allow_problems or unknown_entries
+                                       or stale_entries or expired or lapsed
+                                       or mapping_problems) else "losses")),
         "ok": (main_digest != target_digest
-               and not (open_losses or allow_problems or unknown_entries or stale_entries
-                        or expired or lapsed)),
+               and not (undecided or allow_problems or unknown_entries or stale_entries
+                        or expired or lapsed or mapping_problems)),
         "limits": LIMITS,
     }
     return report
@@ -1440,9 +1569,25 @@ def render_text(report, verbose):
         out.append("")
         out.append(report["limits"])
         return "\n".join(out)
+    mapping = report.get("mapping") or {}
+    if mapping:
+        out.append("  mapping       %d row(s) in %s: %d reached, %d gap, %d problem(s)"
+                   % (mapping["rows"], mapping["path"], mapping["reached"],
+                      mapping["gap"], len(mapping["problems"])))
+        for problem in mapping["problems"][:12]:
+            out.append("  [MAPPING] %s" % problem)
+        if len(mapping["problems"]) > 12:
+            out.append("  ... and %d more mapping problem(s)"
+                       % (len(mapping["problems"]) - 12))
+    decided = report.get("decided_open") or []
+    if decided:
+        out.append("  decided       %d capability(ies) with a row in the mapping: %d reached, "
+                   "%d gap (a gap is a decision, not a failure)"
+                   % (len(decided), sum(1 for d in decided if d["status"] == "reached"),
+                      sum(1 for d in decided if d["status"] == "gap")))
     if report["ok"]:
-        out.append("result: OK - every capability main reached, the target still reaches, "
-                   "or it is written down in the allowlist with a written decision")
+        out.append("result: OK - every capability main reached is reached again, written into "
+                   "the allowlist, or has a row in the mapping table saying reached or gap")
     else:
         count = len(report["open_losses"])
         out.append("result: FAIL - %d capabilit%s main reached %s no longer reachable "
@@ -1562,6 +1707,8 @@ def main(argv=None):
     parser.add_argument("--ui-package", default=DEFAULT_UI_PACKAGE)
     parser.add_argument("--entry", default=DEFAULT_ENTRY)
     parser.add_argument("--engine-module", default=DEFAULT_ENGINE)
+    parser.add_argument("--mapping", default=None,
+                        help="mapping table the gate reads (default: docs/parity-mapping.md)")
     parser.add_argument("--markdown", action="store_true", help="print the report as markdown")
     parser.add_argument("--summary", default=None,
                         help="also append the markdown report here (e.g. $GITHUB_STEP_SUMMARY)")

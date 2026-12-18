@@ -19,6 +19,10 @@
   "methods": 8,
   "plain": 0
  },
+ "tests/test_capability_mapping.py": {
+  "methods": 10,
+  "plain": 0
+ },
  "tests/test_capability_parity.py": {
   "methods": 16,
   "plain": 0
