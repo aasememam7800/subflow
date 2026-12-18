@@ -407,6 +407,20 @@ class PanelsTest(unittest.TestCase):
         self.assertIn("الليل ميديا", window.workspace.preset_chip.text())
 
     # ---------- أسلوب الحرق ----------
+    def test_a_disabled_start_button_says_why_in_its_tooltip(self):
+        """زرار البدء المقفول بيفسّر نفسه بدل ما يبقى ميت من غير سبب."""
+        from subflow_qt.strings import tr
+        engine, window = self.make()
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertFalse(dialog.start_btn.isEnabled())          # مفيش ملفات
+        self.assertEqual(dialog.start_btn.toolTip(), tr("start_no_files"))
+        self.with_files(window, 1)
+        dialog.refresh()
+        self.app.processEvents()
+        self.assertTrue(dialog.start_btn.isEnabled())
+        self.assertEqual(dialog.start_btn.toolTip(), "")
+
     def test_the_quality_choice_is_offered_with_its_explanation_and_reaches_the_engine(self):
         """الجودة: التحكم اللي كان في الصفحة القديمة وضاع في الشل، وشرحه معاه."""
         engine, window = self.make()

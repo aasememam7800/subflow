@@ -180,6 +180,8 @@ _TABLE = {
                                    "A Word document is not opened here: this screen works on timed subtitles (%s). Document text extraction is a follow-up."),
     "route_pairs_unsupported": ("ده قاموس ترجمة (%s)، مش فيديو: الاستيراد من نافذة الإعدادات، ومكانه هناك.",
                                 "This is a translation glossary (%s), not a video: import it from the settings window, which is where it belongs."),
+    "start_no_files": ("مفيش ملفات في الطابور: ضيف ملف أو اسحبه على الشاشة.",
+                       "No files in the queue: add one, or drop it on the window."),
     "route_unknown": ("التطبيق مش بيعرف النوع ده: %s", "The app does not handle this file type: %s"),
     "glossary_ready": ("ملف جاهز للاستيراد: %s", "Ready to import: %s"),
     "done_incomplete": ("خلصنا، بس فيه ملفات ناقصة.", "Finished, but some files are incomplete."),

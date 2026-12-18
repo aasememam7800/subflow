@@ -600,9 +600,11 @@ class PreflightDialog(QtWidgets.QDialog):
         self.modes.retranslate()
         self.preset_card.retranslate()
         self.refresh()
+        self._sync_start_state()
 
     # ---------- بيانات ----------
     def refresh(self):
+        self._sync_start_state()
         files = self.batch.files
         self.table.setRowCount(len(files))
         try:
@@ -719,6 +721,20 @@ class PreflightDialog(QtWidgets.QDialog):
             return
         self.kept_note.setText(tr("translate_keep_edits") % (name or tr("this_file"), count))
         self.kept_note.show()
+
+    def _sync_start_state(self):
+        """زرار البدء المقفول بيقول ليه: تلميحه هو السبب، مش صمت."""
+        reason = ""
+        if not self.batch.files:
+            reason = tr("start_no_files")
+        else:
+            try:
+                reason = self.preset_card._reason_text("blocker") or ""
+            except Exception:
+                reason = ""
+        self.start_btn.setEnabled(not reason)
+        self.start_btn.setToolTip(reason)
+        return not reason
 
     def _start(self):
         blocker = self.preset_card._reason_text("blocker")
