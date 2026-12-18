@@ -449,6 +449,7 @@ def _pdf_native_shaping():
 
 
 def _pdf_cue_lines(pdf, text, native_shaping):
+    """(logical, drawn) pairs: the line as written, and the line as drawn."""
     from bidi.algorithm import get_base_level
 
     width = pdf.epw - 2 * pdf.c_margin
@@ -470,7 +471,46 @@ def _pdf_cue_lines(pdf, text, native_shaping):
             return logical if shape_natively else _shape(logical, base_dir)
 
         for logical in _pdf_wrap_line(line, lambda value: pdf.get_string_width(render(value)) <= width):
-            yield render(logical)
+            yield logical, render(logical)
+
+
+def _pdf_actual_text(logical):
+    """The /ActualText value for one drawn line: the line as the author wrote it.
+
+    A PDF does not record that two letters were drawn as one ligature, or that
+    a run was placed right to left; a reader that only sees the glyphs returns
+    the shaped presentation string, so copying or searching the file gives
+    "اإلسكندرية" for "الإسكندرية". /ActualText on the marked-content span around
+    the drawn line tells the reader what the line actually says, so extraction
+    returns the logical text while the page is drawn exactly as before.
+
+    The spec asks for a UTF-16BE string with a BOM when the text is not plain
+    PDFDocEncoding, written here as a hex string so the bytes never pass
+    through the content stream's own escaping.
+    """
+    return "<FEFF%s>" % str(logical).encode("utf-16-be").hex().upper()
+
+
+def _pdf_marked_line(pdf, height, drawn, logical, align="R"):
+    """Draw one line inside a span that carries its logical text.
+
+    The drawn text, the font and the position are exactly what a bare cell()
+    call writes; the span only adds the text layer a reader extracts.
+    """
+    # A page break inside the span would open it on one page and close it on
+    # the next, so the break happens first, exactly where cell() would make it.
+    if pdf.will_page_break(height):
+        pdf._perform_page_break()
+    marker = _pdf_actual_text(logical) if callable(getattr(pdf, "_out", None)) else None
+    if marker is None:
+        # A writer that cannot carry marked content still draws the page.
+        pdf.cell(0, height, drawn, align=align, new_x="LMARGIN", new_y="NEXT")
+        return
+    pdf._out("/Span <</ActualText %s>> BDC" % marker)
+    try:
+        pdf.cell(0, height, drawn, align=align, new_x="LMARGIN", new_y="NEXT")
+    finally:
+        pdf._out("EMC")
 
 
 def write_pdf(path, rows, title=""):
@@ -495,10 +535,10 @@ def write_pdf(path, rows, title=""):
         # File names are also Unicode and may have Arabic vowel marks.
         if native_shaping and _pdf_has_rtl(title):
             pdf.set_text_shaping()
-            pdf.cell(0, 10, title, align="R", new_x="LMARGIN", new_y="NEXT")
+            _pdf_marked_line(pdf, 10, title, title)
             pdf.set_text_shaping(False)
         else:
-            pdf.cell(0, 10, _shape(title), align="R", new_x="LMARGIN", new_y="NEXT")
+            _pdf_marked_line(pdf, 10, _shape(title), title)
         pdf.ln(2)
     pdf.set_font(font_name, size=10)
     for index, row in enumerate(rows, 1):
@@ -507,10 +547,10 @@ def write_pdf(path, rows, title=""):
         # الرقم والقوس بيتقلبوا في سياق RTL، فبنحط علامة LTR حواليهم
         stamp = "\u202a%d)\u202c %s - %s" % (index, start, end)
         pdf.set_text_color(90, 90, 90)
-        pdf.cell(0, 5, _shape(stamp), align="R", new_x="LMARGIN", new_y="NEXT")
+        _pdf_marked_line(pdf, 5, _shape(stamp), stamp)
         pdf.set_text_color(20, 20, 20)
-        for line in _pdf_cue_lines(pdf, row[2], native_shaping):
-            pdf.cell(0, 6, line, align="R", new_x="LMARGIN", new_y="NEXT")
+        for logical, drawn in _pdf_cue_lines(pdf, row[2], native_shaping):
+            _pdf_marked_line(pdf, 6, drawn, logical)
         pdf.set_text_shaping(False)
         pdf.ln(1.5)
     pdf.output(path)
