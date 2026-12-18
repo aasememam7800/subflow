@@ -612,9 +612,10 @@ class QtUi(unittest.TestCase):
             self.assertIsNotNone(animation)
             self.assertEqual(animation.duration(), motion.BASE)
             self.assertIsNotNone(label.graphicsEffect())
-            QtTest.QTest.qWait(motion.BASE + 150)
-            # التأثير بيتشال في الآخر: مفيش طبقة رسم زيادة بعد الحركة
-            self.assertIsNone(label.graphicsEffect())
+            # بنستنى الحركة تخلص، مش بنستنى الساعة: الودجت على مشغّل بطيء
+            # بتاخد وقت أطول، والاختبار اللي بيقيس الوقت بيفشل عشوائيًا.
+            self.assertTrue(wait_until(self.app, lambda: label.graphicsEffect() is None, 8),
+                            "the fade finished but left its opacity effect on the widget")
         finally:
             if old is None:
                 os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
@@ -632,8 +633,8 @@ class QtUi(unittest.TestCase):
             page = window.transcribe
             page._on_progress(60, "", "", False)
             self.assertLess(page.bar.value(), 60)
-            QtTest.QTest.qWait(motion.FAST + 120)
-            self.assertEqual(page.bar.value(), 60)
+            self.assertTrue(wait_until(self.app, lambda: page.bar.value() == 60, 8),
+                            "the progress bar never reached 60 after its animation")
         finally:
             if old is None:
                 os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
