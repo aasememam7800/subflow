@@ -4,7 +4,7 @@
     "plain": 0
   },
   "tests/test_auto_keeps_edits.py": {
-    "methods": 9,
+    "methods": 10,
     "plain": 0
   },
   "tests/test_bidi.py": {
@@ -228,7 +228,7 @@
     "plain": 0
   },
   "tests/test_qt.py": {
-    "methods": 136,
+    "methods": 139,
     "plain": 0
   },
   "tests/test_qt_cue_preview.py": {
