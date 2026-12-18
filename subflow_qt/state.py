@@ -8,6 +8,8 @@ import os
 
 from PySide6 import QtCore
 
+import langs
+
 from . import bidi, stages
 
 WAITING = "waiting"
@@ -752,13 +754,15 @@ class Batch(QtCore.QObject):
 
     # ---------- القالب ----------
     def _load_preset(self):
+        # الاتجاه مكان واحد: القالب. المفاتيح القديمة بتتشال عند التحميل كمان
+        # مش عند الحفظ بس، فأول حفظ بعد الترقية بيمسحها من الملف.
+        langs.forget_stale_pair(self.settings)
         saved = self.settings.get("client_preset")
         if isinstance(saved, dict) and saved:
             return Preset.from_dict(saved)
         preset = Preset(name=self.settings.get("client_name", "") or "",
                         out_dir=self.settings.get("out_dir") or self._default_out())
-        preset.src = self.settings.get("preset_src", "ar")
-        preset.dst = self.settings.get("preset_dst", "en")
+        preset.src, preset.dst = langs.preset_pair(self.settings)
         preset.engine_name = self.settings.get("preset_engine") or self.default_engine()
         preset.naming = self.settings.get("preset_naming") or "{name}_{lang}"
         return preset
@@ -783,6 +787,7 @@ class Batch(QtCore.QObject):
         self.settings["preset_engine"] = self.preset.engine_name
         self.settings["preset_naming"] = self.preset.naming
         self.settings["client_name"] = self.preset.name
+        langs.forget_stale_pair(self.settings)
         try:
             self.engine.save_settings(self.settings)
         except Exception:
