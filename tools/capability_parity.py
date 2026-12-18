@@ -173,6 +173,13 @@ def check_mapping(rows, lost_capabilities, root):
       mention the control - rule 31 applied to the gate, so coverage cannot be
       claimed from a test that was deleted or renamed.
     A row that says gap is never a failure.
+
+    A row for a capability the current main never had is not one of the three.
+    That row describes a surface main no longer has - the table was written
+    against an older main - and it is reported as stale by stale_mapping_rows
+    rather than failing the build. Failing it would mean a table written for the
+    old surface blocks every pull request the moment the surface changes, which
+    is not a defect in the branch under test.
     """
     problems = []
     known = set()
@@ -215,8 +222,6 @@ def check_mapping(rows, lost_capabilities, root):
             problems.append("%s names %s as its guard, and that test does not mention %s"
                             % (capability["id"], test_name or test_file, symbol))
             continue
-    for capability in sorted(set(rows) - known):
-        problems.append("row %s names a capability main never had" % capability)
     return problems
 
 
@@ -1242,6 +1247,17 @@ def evaluate(capability, target):
 # ---------------------------------------------------------------- allowlist
 
 
+def stale_mapping_rows(rows, main_ids):
+    """Rows that name a capability the current main never had.
+
+    Not a failure: the table is keyed to the surface it was written against, and
+    when main's surface changes those rows describe a main that no longer exists.
+    Reported so the table's decay is visible in the log instead of being silently
+    tolerated, and so nobody mistakes a green run for a table that still matches.
+    """
+    return sorted(set(rows) - set(main_ids))
+
+
 def parse_allowlist(path):
     """Blocks of `key: value`. One written decision can cover several capabilities."""
     entries = []
@@ -1392,9 +1408,11 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
     mapping_path = getattr(args, "mapping", None) or os.path.join(args.repo, DEFAULT_MAPPING)
     mapping_present = os.path.exists(mapping_path)
     mapping_rows, mapping_problems = parse_mapping(mapping_path)
+    mapping_stale = []
     if mapping_present:
         mapping_problems = mapping_problems + check_mapping(
             mapping_rows, [c for c, _d in open_losses], args.repo)
+        mapping_stale = stale_mapping_rows(mapping_rows, [c["id"] for c in capabilities])
     # A capability with a row is decided, not lost: `gap` is a written decision
     # that there is nothing yet, and `reached` says which control carries it.
     # Only a capability nobody has looked at stays a failure.
@@ -1457,6 +1475,7 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
             "reached": sum(1 for row in mapping_rows.values() if row["status"] == "reached"),
             "gap": sum(1 for row in mapping_rows.values() if row["status"] == "gap"),
             "problems": mapping_problems,
+            "stale": mapping_stale,
         },
         "inputs": {
             "main_digest": main_digest,
@@ -1465,11 +1484,16 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
             "identical": main_digest == target_digest,
         },
         "outcome": ("nothing-to-compare" if main_digest == target_digest
-                    else ("ok" if not (undecided or allow_problems or unknown_entries
+                    else ("ok" if not (undecided or allow_problems
                                        or stale_entries or expired or lapsed
                                        or mapping_problems) else "losses")),
+        # unknown_entries is deliberately not in this list. An allowlist entry
+        # for a capability the current main never had describes a surface main no
+        # longer has, exactly like a stale mapping row, so it is reported and
+        # does not fail. The teeth are untouched: a capability that is lost and
+        # has no valid entry is `undecided`, and that still fails.
         "ok": (main_digest != target_digest
-               and not (undecided or allow_problems or unknown_entries or stale_entries
+               and not (undecided or allow_problems or stale_entries
                         or expired or lapsed or mapping_problems)),
         "limits": LIMITS,
     }
@@ -1537,7 +1561,8 @@ def render_text(report, verbose):
             if verbose and item["tests"]:
                 out.append("        exercised by: %s" % ", ".join(item["tests"]))
     for title, key in (("allowlist problems", "problems"),
-                       ("allowlist names capabilities main never derived", "unknown"),
+                       ("allowlist entries for capabilities this main never had "
+                        "(stale, not a failure)", "unknown"),
                        ("allowlist entries that are reached again (delete them)", "stale")):
         if allow[key]:
             out.append("")
@@ -1586,6 +1611,12 @@ def render_text(report, verbose):
         if len(mapping["problems"]) > 12:
             out.append("  ... and %d more mapping problem(s)"
                        % (len(mapping["problems"]) - 12))
+        stale = mapping.get("stale") or []
+        if stale:
+            out.append("  stale rows    %d, for capabilities this main never had "
+                       "(the table was written against an older surface): %s"
+                       % (len(stale), ", ".join(stale[:8])
+                          + (" ..." if len(stale) > 8 else "")))
     decided = report.get("decided_open") or []
     if decided:
         out.append("  decided       %d capability(ies) with a row in the mapping: %d reached, "
@@ -1662,7 +1693,8 @@ def render_markdown(report):
                        % (item["id"], ", ".join(item["main_owners"]) or "—",
                           "allowlisted" if item["allowlisted"] else "**OPEN**"))
     for title, key in (("Allowlist problems", "problems"),
-                       ("Allowlist names capabilities main never derived", "unknown"),
+                       ("Allowlist entries for capabilities this main never had "
+                        "(stale, not a failure)", "unknown"),
                        ("Allowlist entries reached again", "stale")):
         if allow[key]:
             out.append("")
@@ -1812,7 +1844,25 @@ def remove_tree(path):
         pass
 
 
+def use_utf8_output():
+    """Make the report printable whatever the console or pipe encoding is.
+
+    The report quotes labels from the UI source, and a Windows console or a
+    captured pipe is often cp1252, which cannot encode an Arabic label or an
+    arrow. Printing then raised UnicodeEncodeError, so the gate died with exit
+    code 1 and no output at all - and a check that dies looks, from the outside,
+    exactly like a check that failed for a reason. utf-8 with replacement prints
+    the report on every platform and never raises.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 if __name__ == "__main__":
+    use_utf8_output()
     try:
         sys.exit(main())
     except ToolError as exc:
