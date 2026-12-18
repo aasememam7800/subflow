@@ -14,7 +14,13 @@ from .strings import tr
 from .widgets import button, label
 
 ROW_HEIGHT = 46
-SELECTED_HEIGHT = 82
+# الصف المختار بيكبر لو السطر لفّ: الرقم ده حد أدنى، مش ارتفاع ثابت.
+SELECTED_HEIGHT = 58
+SELECTED_PAD_TOP = 8
+SELECTED_PAD_BOTTOM = 10
+# مساحة فاضية تحت آخر صف: الصفوف ما تلزقش في آخر الإطار، عشان ما تبانش مقطوعة.
+ROW_GAP = 12
+ROW_INSET = 4
 CHIP_WIDTH = 44
 CONFIDENCE_DOT = 14
 TIME_WIDTH = 112
@@ -99,9 +105,38 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         super().__init__(panel)
         self.panel = panel
 
+    # ---------- قياس ----------
+    def _text_width(self, option):
+        """عرض خانة النص، بنفس حساب paint."""
+        view = getattr(self.panel, "view", None)
+        width = option.rect.width()
+        if view is not None and view.viewport().width() > 0:
+            width = view.viewport().width()
+        return max(80, width - 4 - 12 - INDEX_WIDTH - TIME_WIDTH - 16)
+
+    @staticmethod
+    def _wrap_flags(rtl):
+        return (int(QtCore.Qt.AlignRight if rtl else QtCore.Qt.AlignLeft)
+                | int(QtCore.Qt.AlignTop) | int(QtCore.Qt.TextWordWrap))
+
+    def wrapped_height(self, text, width, rtl):
+        metrics = QtGui.QFontMetrics(bidi.ui_font(14))
+        box = metrics.boundingRect(QtCore.QRect(0, 0, int(width), 10000),
+                                   self._wrap_flags(rtl), str(text or ""))
+        return box.height()
+
+    def selected_height(self, option, index):
+        """ارتفاع الصف المختار: السطر كامل ملفوف، من غير قصّ."""
+        line = self.panel.model.line(index.row())
+        text = str(getattr(line, "text", "") or "")
+        height = self.wrapped_height(text, self._text_width(option),
+                                     option.direction == QtCore.Qt.RightToLeft)
+        return max(SELECTED_HEIGHT, SELECTED_PAD_TOP + height + SELECTED_PAD_BOTTOM)
+
     def sizeHint(self, option, index):
-        height = SELECTED_HEIGHT if index.row() == self.panel.selected_row() else ROW_HEIGHT
-        return QtCore.QSize(200, height)
+        if index.row() == self.panel.selected_row():
+            return QtCore.QSize(200, self.selected_height(option, index))
+        return QtCore.QSize(200, ROW_HEIGHT)
 
     def paint(self, painter, option, index):
         line = self.panel.model.line(index.row())
@@ -181,23 +216,19 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
             painter.setBrush(QtGui.QColor("#d9a13b"))
             painter.drawEllipse(flag_rect)
 
-        # النص
+        # النص: الصف المختار بيلفّ ويوري السطر كامل، والباقي سطر واحد بيتقصّ.
+        # السطر اللي بتختاره هو السطر اللي لازم تقدر تقراه من غير أداة تانية.
         painter.setFont(bidi.ui_font(14))
         painter.setPen(QtGui.QColor(colors["text"]))
         metrics = painter.fontMetrics()
-        text = metrics.elidedText(line.text, QtCore.Qt.ElideRight, text_rect.width())
-        painter.drawText(text_rect, align, text)
-
-        # شريط التلميح جوه الصف المختار
         if selected:
-            hint_rect = QtCore.QRect(inner.left(), rect.bottom() - 26, inner.width(), 22)
-            painter.setPen(QtGui.QColor(colors["muted"]))
-            painter.setFont(bidi.ui_font(13))
-            painter.drawText(hint_rect, QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter,
-                             tr("inline_hint"))
-            painter.setPen(QtGui.QPen(QtGui.QColor("#2a3a4d"), 1))
-            painter.drawLine(hint_rect.left(), hint_rect.top() - 2,
-                             hint_rect.right(), hint_rect.top() - 2)
+            body = QtCore.QRect(text_rect.left(), inner.top() + SELECTED_PAD_TOP,
+                                text_rect.width(),
+                                max(20, rect.height() - SELECTED_PAD_TOP - SELECTED_PAD_BOTTOM))
+            painter.drawText(body, self._wrap_flags(rtl), str(line.text or ""))
+        else:
+            text = metrics.elidedText(line.text, QtCore.Qt.ElideRight, text_rect.width())
+            painter.drawText(text_rect, align, text)
         painter.restore()
 
     def helpEvent(self, event, view, option, index):
@@ -209,7 +240,12 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         if event.type() == QtCore.QEvent.ToolTip and index is not None and index.isValid():
             line = self.panel.model.line(index.row())
             if line is not None and str(getattr(line, "text", "") or "").strip():
-                QtWidgets.QToolTip.showText(event.globalPos(), line.text, view)
+                text = line.text
+                # التلميح بيحمل نص الاختصار بدل شريط ثابت جوه الصف: الشريط كان
+                # بياكل تلت الصف المختار عشان يقول حاجة بتتقال مرة واحدة.
+                if index.row() == self.panel.selected_row():
+                    text = "%s\n\n%s" % (text, tr("inline_hint"))
+                QtWidgets.QToolTip.showText(event.globalPos(), text, view)
                 return True
         return super().helpEvent(event, view, option, index)
 
@@ -257,6 +293,17 @@ class LinesView(QtWidgets.QListView):
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         self.setMouseTracking(True)
+
+    def flush_layout(self):
+        """أحجام الصفوف تتحدّث فورًا بدل ما تستنى مؤقت التخطيط.
+
+        الصف المختار بارتفاع مختلف عن الباقي، والـview بيكاش الارتفاعات؛ من غير
+        الفلاش ده، الصفوف بتترسم فوق بعضها في أول دورة بعد أي تغيير في الاختيار.
+        """
+        try:
+            self.executeDelayedItemsLayout()
+        except AttributeError:                        # pragma: no cover
+            self.doItemsLayout()
 
     def keyPressEvent(self, event):
         if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
@@ -496,70 +543,140 @@ class LinesPanel(QtWidgets.QWidget):
         # والكتل الأقل قيمة هي اللي بتختفي بالترتيب ده.
         if hasattr(self, "strip"):
             self.strip.setVisible(height >= 500)
-        if hasattr(self, "pipeline_strip"):
-            self.pipeline_strip.setVisible(height >= 450)
+        # شريط المراحل (header_widget) نسخة من اللي في كارت القايمة على اليمين،
+        # وقيمته أقل من القايمة نفسها: مع شريط الحرق مفتوح على ١٠٦٠ كان بياكل
+        # ٧٨ بكسل، والقايمة كانت بتشيل صف واحد بس. الأول كان بيتنده على
+        # self.pipeline_strip، وهو مش موجود على البانل أصلًا (على الـworkspace).
+        header = getattr(self, "header_widget", None)
+        if header is not None:
+            header.setVisible(height >= 520)
         # آخر صف ما يتقطعش نصّه. القايمة بتاخد ارتفاعها من التخطيط الأول،
-        # وبعدها بنقفله على مضاعف الصف: القطع النص كان بيبان كأنه عيب رسم.
-        view = getattr(self, "view", None)
-        if view is not None:
-            view.setMinimumHeight(0)
-            view.setMaximumHeight(16777215)
-            QtCore.QTimer.singleShot(0, self._snap_rows)
+        # وبعدها بنقفله على مجموع ارتفاعات الصفوف الحقيقية.
+        if getattr(self, "view", None) is not None:
+            self._schedule_snap()
 
-    def _allotted_height(self, view):
-        """المساحة اللي التخطيط بيدّيها للقايمة: البانل ناقص الكتل التانية."""
+    def _schedule_snap(self):
+        """سناب على أول دورة أحداث: الارتفاع النهائي مش معروف قبل التخطيط."""
+        if getattr(self, "_snap_pending", False):
+            return
+        self._snap_pending = True
+        QtCore.QTimer.singleShot(0, self._run_snap)
+
+    def _run_snap(self):
+        self._snap_pending = False
+        self._snap_rows()
+
+    def _used_by_siblings(self, view):
+        """تقدير احتياطي: البانل ناقص الكتل الظاهرة التانية."""
         inner = self.layout()
         if inner is None:
-            return view.height()
+            return 0
         margins = inner.contentsMargins()
         used = margins.top() + margins.bottom()
-        count = inner.count()
-        if count > 1:
-            used += inner.spacing() * (count - 1)
-        for index in range(count):
+        for index in range(inner.count()):
             item = inner.itemAt(index)
             if item is None:
                 continue
             widget = item.widget()
             if widget is not None and widget is not view and widget.isVisible():
-                used += widget.height()
+                used += widget.height() + inner.spacing()
             elif widget is None and item.layout() is not None:
-                used += item.layout().sizeHint().height()
-        return max(ROW_HEIGHT * 2, self.height() - used)
+                used += item.layout().sizeHint().height() + inner.spacing()
+        return used
+
+    def _allotted_height(self, view):
+        """المساحة الحقيقية اللي التخطيط بيدّيها للقايمة.
+
+        الحساب القديم كان بيجمع ارتفاعات الإخوة من الـsizeHint، وطلع أكبر من
+        المساحة الفعلية بـ٢٣ بكسل على ١٠٦٠x٧٦٠ مع شريط الحرق مفتوح: القايمة
+        اتثبتت أطول من البانل، والبانل قصّ آخر ٢٣ بكسل منها. الصف اللي الحارس
+        كان بيقول عليه «كامل» (visualRect جوه الـviewport) كان بيتقطع في الرسم،
+        لأن الـviewport نفسه أطول من المكان المتاح.
+
+        الحل: نسيب القايمة ترجع لحجمها الطبيعي ونسأل التخطيط نفسه، مش الـsizeHint.
+        """
+        layout = self.layout()
+        if layout is None:
+            return view.height()
+        view.setMinimumHeight(0)
+        view.setMaximumHeight(16777215)
+        layout.invalidate()
+        layout.activate()
+        height = view.height()
+        if height < ROW_HEIGHT:
+            height = self.height() - self._used_by_siblings(view)
+        return max(ROW_HEIGHT * 2, height)
+
+    def _row_height(self, row):
+        """ارتفاع الصف من نفس الديليجيت اللي بيرسمه، مش من كاش الـview."""
+        view = self.view
+        if row != self.selected_row():
+            return ROW_HEIGHT
+        option = QtWidgets.QStyleOptionViewItem()
+        try:
+            view.initViewItemOption(option)
+        except AttributeError:                        # Qt5 fallback
+            option.initFrom(view)
+        option.direction = view.layoutDirection()
+        option.rect = QtCore.QRect(0, 0, max(1, view.viewport().width()), ROW_HEIGHT)
+        hint = view.itemDelegate().sizeHint(option, view.model().index(row, 0))
+        return max(ROW_HEIGHT, hint.height())
 
     def _snap_rows(self):
-        """الصف المختار كامل من فوق، وبعده صفوف كاملة، ومفيش صف مقطوع.
+        """الصف المختار كامل من فوق، وبعده صفوف كاملة، ومسافة تحت آخر صف.
 
-        الارتفاع لوحده مش كفاية — الصفوف مش بارتفاع واحد (المختار ٨٢ والباقي
-        ٤٦)، والسكرول لو وقف في نص صف بيبان جزء صف فوق وآخر صف مقطوع.
+        ثلاث حقائق لازم تتظبط مع بعض:
+        - الصفوف مش بارتفاع واحد: المختار بيكبر لما السطر يلفّ.
+        - الـview بيكاش ارتفاع كل صف، فلازم نبطّل الكاش (dataChanged) قبل القياس.
+        - السكرول لازم يقف على أول الصف المختار بالظبط، وإلا يبان جزء صف فوق.
         """
         view = getattr(self, "view", None)
         if view is None or view.model() is None or view.model().rowCount() == 0:
             return
-        model = view.model()
-        allotted = self._allotted_height(view)
+        if getattr(self, "_snapping", False):
+            return
+        self._snapping = True
+        try:
+            model = view.model()
+            selected = self.selected_row()
+            # الصف اللي كان مختار بقى قصير، والجديد أطول: الاتنين كاشهم بايت.
+            for row in {selected, getattr(self, "_snap_selected", -1)}:
+                if 0 <= row < model.rowCount():
+                    index = model.index(row, 0)
+                    model.dataChanged.emit(index, index)
+            self._snap_selected = selected
 
-        def row_height(index):
-            height = view.sizeHintForRow(index)
-            return height if height > 0 else ROW_HEIGHT
+            view.setViewportMargins(0, 0, 0, ROW_GAP)
+            allotted = self._allotted_height(view)
+            if view.minimumHeight() != allotted or view.maximumHeight() != allotted:
+                view.setFixedHeight(allotted)
+            view.flush_layout()
+            if selected >= 0:
+                view.scrollTo(model.index(selected),
+                              QtWidgets.QAbstractItemView.PositionAtTop)
 
-        selected = view.currentIndex().row() if view.currentIndex().isValid() else -1
-        if selected >= 0:
-            view.scrollTo(model.index(selected),
-                          QtWidgets.QAbstractItemView.PositionAtTop)
-        top = view.indexAt(QtCore.QPoint(2, 2))
-        first = top.row() if top.isValid() else 0
-        total, index = 0, first
-        while index < model.rowCount():
-            height = row_height(index)
-            if total + height > allotted:
-                break
-            total += height
-            index += 1
-        if total <= 0:
-            total = row_height(first)
-        if view.minimumHeight() != total or view.maximumHeight() != total:
-            view.setFixedHeight(total)
+            top = view.indexAt(QtCore.QPoint(2, 2))
+            first = top.row() if top.isValid() else 0
+            room = max(ROW_HEIGHT, view.viewport().height() - ROW_INSET)
+            total, index = 0, first
+            while index < model.rowCount():
+                height = self._row_height(index)
+                if total + height > room:
+                    break
+                total += height
+                index += 1
+            if total <= 0:
+                total = self._row_height(first)
+            # الـviewport بيقف عند آخر صف كامل: الباقي مساحة فاضية جوه الإطار.
+            margin = max(ROW_GAP, allotted - total)
+            if view.viewportMargins().bottom() != margin:
+                view.setViewportMargins(0, 0, 0, margin)
+                view.flush_layout()
+                if selected >= 0:
+                    view.scrollTo(model.index(selected),
+                                  QtWidgets.QAbstractItemView.PositionAtTop)
+        finally:
+            self._snapping = False
 
     def add_header_widget(self, widget):
         """شريط المراحل بيدخل جوه نفس البانل، فوق الفلتر (مش تاب جديد)."""
@@ -955,6 +1072,8 @@ class LinesPanel(QtWidgets.QWidget):
     def _on_current(self, current, _previous):
         if not current.isValid():
             return
+        # الصف المختار بقى أطول من غيره: الارتفاع بيتغير مع كل اختيار.
+        self._schedule_snap()
         source = self.model.source_index(current.row())
         if source == self.lineset.selected:
             self.view.viewport().update()

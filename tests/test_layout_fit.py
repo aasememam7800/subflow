@@ -241,48 +241,110 @@ class LayoutFitTest(unittest.TestCase):
                         "%s: chip %s ends at %d, the row is %d tall"
                         % (lang, key, rect.bottom(), chips.height()))
 
+    def _loaded_lines(self, lang, count=12, text="سطر طويل للاختبار رقم %d"):
+        window = self.make(lang, queued=True)
+        folder = tempfile.mkdtemp()
+        srt = os.path.join(folder, "lines.srt")
+        with open(srt, "w", encoding="utf-8") as handle:
+            for number in range(1, count + 1):
+                handle.write("%d\n00:00:%02d,000 --> 00:00:%02d,500\n%s\n\n"
+                             % (number, number, number, text % number))
+        window.workspace.lineset.load(srt)
+        return window
+
+    def _burn_open(self, window):
+        window.workspace.lines.select_source(0)
+        for _ in range(3):
+            self.app.processEvents()
+        window.workspace._toggle_burn_panel(True)
+        for _ in range(6):
+            self.app.processEvents()
+        return window.workspace.lines
+
     def test_the_burn_open_state_keeps_the_line_list_usable(self):
         """والشريط مفتوح على ١٠٦٠: الصف المختار كامل، ومفيش صف مقطوع.
 
-        الارتفاع لوحده مش مقياس: الصفوف مش بارتفاع واحد (المختار أطول)،
-        فبنقيس اللي بيترسم فعلًا.
+        الارتفاع لوحده مش مقياس: الصفوف مش بارتفاع واحد (المختار بيكبر لما
+        السطر يلفّ)، والقايمة نفسها لازم تكون جوه البانل — كانت بتطلع منه
+        ٢٣ بكسل والبانل بيقصّها، والصف اللي الحارس القديم كان بيقول عليه
+        «كامل» كان بيتقطع في الرسم.
         """
+        from subflow_qt.lines import ROW_GAP
         for lang in ("en", "ar"):
-            window = self.make(lang, queued=True)
-            folder = tempfile.mkdtemp()
-            srt = os.path.join(folder, "lines.srt")
-            with open(srt, "w", encoding="utf-8") as handle:
-                for number in range(1, 13):
-                    handle.write("%d\n00:00:%02d,000 --> 00:00:%02d,500\n"
-                                 "%s\n\n" % (number, number, number,
-                                              "سطر طويل للاختبار رقم %d" % number))
-            window.workspace.lineset.load(srt)
-            window.workspace.lines.select_source(0)
-            for _ in range(3):
-                self.app.processEvents()
-            window.workspace._toggle_burn_panel(True)
-            for _ in range(6):
-                self.app.processEvents()
-            view = window.workspace.lines.view
-            model = view.model()
-            self.assertGreater(model.rowCount(), 0)
+            window = self._loaded_lines(lang)
+            panel = self._burn_open(window)
+            view = panel.view
             port = view.viewport().rect()
+            # ١) القايمة جوه البانل: ده اللي كان بيوقع
+            top = view.mapTo(panel, QtCore.QPoint(0, 0)).y()
+            bottom = top + view.height()
+            margin = panel.layout().contentsMargins().bottom()
+            self.assertLessEqual(
+                bottom, panel.height() - margin + 1,
+                "%s: the list ends at %d inside a %d panel and gets clipped"
+                % (lang, bottom, panel.height()))
+            # ٢) الصف المختار كامل من فوق
             current = view.currentIndex()
             self.assertTrue(current.isValid(), "%s: nothing selected" % lang)
             rect = view.visualRect(current)
             self.assertGreaterEqual(rect.top(), 0,
                                     "%s: the selected row starts above the list" % lang)
             self.assertLessEqual(rect.bottom(), port.height(),
-                                 "%s: the selected row is cut at the bottom (%d > %d)"
+                                 "%s: the selected row is cut (%d > %d)"
                                  % (lang, rect.bottom(), port.height()))
-            top = view.indexAt(QtCore.QPoint(2, 2))
-            self.assertTrue(top.isValid(), "%s: no row at the top of the list" % lang)
-            self.assertLessEqual(view.visualRect(top).top(), 1,
+            first = view.indexAt(QtCore.QPoint(2, 2))
+            self.assertTrue(first.isValid(), "%s: no row at the top of the list" % lang)
+            self.assertLessEqual(view.visualRect(first).top(), 1,
                                  "%s: a fragment of a row sits above the first row" % lang)
-            last = view.indexAt(QtCore.QPoint(2, port.height() - 3))
-            if last.isValid():
-                self.assertLessEqual(view.visualRect(last).bottom(), port.height() + 1,
-                                     "%s: the last visible row is cut" % lang)
+            # ٣) آخر صف كامل، وبعده مساحة باينة جوه إطار القايمة (مش ملزوق في الحد)
+            last = view.indexAt(QtCore.QPoint(2, port.height() - 1))
+            self.assertTrue(last.isValid(), "%s: the list is empty" % lang)
+            self.assertLessEqual(
+                view.visualRect(last).bottom(), port.height() - 1,
+                "%s: the last row is cut at %d of %d"
+                % (lang, view.visualRect(last).bottom(), port.height()))
+            vp_top = view.viewport().mapTo(view, QtCore.QPoint(0, 0)).y()
+            blank = view.height() - (vp_top + view.visualRect(last).bottom() + 1)
+            self.assertGreaterEqual(
+                blank, ROW_GAP - 1,
+                "%s: only %d px of empty space under the last row" % (lang, blank))
+
+    def test_the_selected_cue_is_readable_in_full(self):
+        """السطر المختار بيتقري كامل: بيلفّ ويكبر، مش بيتقصّ بـ(…).
+
+        القصّ كان بيسيب التلميح هو المسار الوحيد للنص الكامل، والتلميح مش
+        مسار مرئي. اللي بيتقاس هنا: ارتفاع الصف المختار كافي للنص كله،
+        وشريط التلميح مش واخد تلت الصف.
+        """
+        long_text = "السطر ده طويل قوي عشان نتأكد إنه بيلفّ كذا سطر من غير قص %d"
+        for lang in ("en", "ar"):
+            window = self._loaded_lines(lang, count=8, text=long_text)
+            panel = self._burn_open(window)
+            view = panel.view
+            delegate = view.itemDelegate()
+            index = view.currentIndex()
+            line = panel.model.line(index.row())
+            option = QtWidgets.QStyleOptionViewItem()
+            view.initViewItemOption(option)
+            option.direction = view.layoutDirection()
+            option.rect = QtCore.QRect(0, 0, view.viewport().width(), 46)
+            wrapped = delegate.wrapped_height(line.text, delegate._text_width(option),
+                                              option.direction == QtCore.Qt.RightToLeft)
+            rect = view.visualRect(index)
+            self.assertGreaterEqual(
+                rect.height(), wrapped,
+                "%s: the selected row is %d px for a %d px cue, so it gets clipped"
+                % (lang, rect.height(), wrapped))
+            # مفيش شريط تلميح جوه الصف: الارتفاع الزيادة على النص صغير
+            self.assertLessEqual(
+                rect.height(), wrapped + 24,
+                "%s: the selected row is %d px for a %d px cue — something else is in it"
+                % (lang, rect.height(), wrapped))
+            # والنص كله داخل المساحة اللي بتترسم فعلًا جوه الصف
+            self.assertLessEqual(
+                wrapped, rect.height() - 18,
+                "%s: %d px of cue in a %d px row leaves no room to paint it"
+                % (lang, wrapped, rect.height()))
 
     # ---------- الشاشة كلها ----------
     def test_no_two_visible_widgets_overlap_anywhere(self):
