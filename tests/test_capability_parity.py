@@ -165,6 +165,67 @@ def run_tool(repo, *args):
     return out
 
 
+QUEUE_MODULE = (
+    "from PySide6 import QtWidgets, QtCore\n"
+    "\n"
+    "\n"
+    "class QueueRow(QtWidgets.QWidget):\n"
+    "    def __init__(self, entry):\n"
+    "        super().__init__()\n"
+    "        self.name = QtWidgets.QLabel(entry)\n"
+    "\n"
+    "\n"
+    "class QueuePanel(QtWidgets.QWidget):\n"
+    "    def __init__(self, batch):\n"
+    "        super().__init__()\n"
+    "        self.title = QtWidgets.QLabel('Queue')\n"
+    "        self.area = QtWidgets.QScrollArea()\n"
+    "        self.holder = QtWidgets.QWidget()\n"
+    "        self.rows_layout = QtWidgets.QVBoxLayout(self.holder)\n"
+    "        self.area.setWidget(self.holder)\n"
+    "        self.rows = []\n"
+    "        self.fill(batch)\n"
+    "\n"
+    "    def fill(self, batch):\n"
+    "        for entry in batch.files:\n"
+    "            row = QueueRow(entry.path)\n"
+    "            self.rows.append(row)\n"
+    "            self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)\n"
+)
+
+
+class RowListTest(unittest.TestCase):
+    """صندوق بيتكرر جواه صف = قايمة، مش حاوية مخفية."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="parity-rows-")
+        self.addCleanup(capability_parity.remove_tree, self.tmp)
+
+    def analyse(self, source):
+        path = os.path.join(self.tmp, "queue.py")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(source)
+        factories, widget_classes = {"button": "button", "label": "text"}, {"QueueRow", "QueuePanel"}
+        return capability_parity.analyse_module(path, "subflow_qt.queue", factories, widget_classes)
+
+    def test_a_scroll_area_of_repeated_rows_is_a_list(self):
+        module = self.analyse(QUEUE_MODULE)
+        panel = [item for item in module.classes if item.name == "QueuePanel"][0]
+        self.assertEqual(panel.controls["area"]["kind"], "list",
+                         "a scroll area filled with a row widget per item is a list control")
+
+    def test_a_scroll_area_with_no_repeated_row_stays_a_container(self):
+        module = self.analyse(QUEUE_MODULE.replace(
+            "        for entry in batch.files:\n"
+            "            row = QueueRow(entry.path)\n"
+            "            self.rows.append(row)\n"
+            "            self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)\n",
+            "        self.rows_layout.addWidget(QtWidgets.QLabel('empty'))\n"))
+        panel = [item for item in module.classes if item.name == "QueuePanel"][0]
+        self.assertNotEqual(panel.controls["area"]["kind"], "list",
+                            "one label is not a list; the area stays a container")
+
+
 class CapabilityParityTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="parity-test-")
