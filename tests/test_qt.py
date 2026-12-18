@@ -1451,6 +1451,19 @@ class WorkspaceTest(unittest.TestCase):
         dialog.preset_card.music_btn.click()
         self.assertEqual(opened, [1])
         dialog.close()
+    def test_the_log_shows_the_tail_of_the_run_log_through_the_window(self):
+        """السجل من النافذة بيعرض آخر اللي اتكتب، مش أول الملف."""
+        engine, window = self.make()
+        path = engine.run_log_path()
+        with open(path, "w", encoding="utf-8") as handle:
+            for index in range(400):
+                handle.write("line %03d\n" % index)
+        dialog = window.build_log_dialog()
+        self.addCleanup(dialog.deleteLater)
+        text = dialog.view.toPlainText()
+        self.assertIn("line 399", text)          # الآخر موجود
+        self.assertTrue(text.strip())
+
     def test_the_log_has_a_control_that_is_always_there(self):
         engine, window = self.make(behavior={}, lang="en")
         bar = window.workspace.export_bar

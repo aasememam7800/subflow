@@ -1671,15 +1671,17 @@ class MainWindow(QtWidgets.QMainWindow):
             self.batch.save_preset()
             self.workspace.refresh()
 
-    def open_log(self, index=0):
-        entry = self.batch.files[index] if 0 <= index < len(self.batch.files) else None
+    def build_log_dialog(self, index=0):
+        """بيبني نافذة السجل ويرجّعها من غير ما يفتحها، عشان الاختبار يفتح نفس اللي المستخدم بيشوفه."""
         path = ""
         try:
             path = self.engine.run_log_path()
         except Exception:
             path = ""
-        dialog = LogDialog(self.engine, path, self)
-        dialog.exec()
+        return LogDialog(self.engine, path, self)
+
+    def open_log(self, index=0):
+        self.build_log_dialog(index).exec()
 
     def build_settings_dialog(self):
         """بتبني نافذة الإعدادات وترجّعها من غير ما تفتحها.
