@@ -193,6 +193,31 @@ class AutoAfterTest(unittest.TestCase):
         rows = engine._subtitles.read_subs(self.target)
         self.assertEqual([row[2] for row in rows], ["new one", "اتنين بإيدي", "new three"])
 
+    def test_the_target_that_matches_the_transcript_is_recorded_not_silent(self):
+        """اللغة المطلوبة = لغة الملف: مفيش ترجمة، والسبب مكتوب في notes والسجل.
+
+        الفرع ده كان ساكت خالص: لا ملاحظة ولا سطر في السجل، والصف يطلع «–» من
+        غير كلمة، والملف «تم» مع إن حد قال له يترجم.
+        """
+        import filestate
+        lines = []
+        real_log = engine._vc.log
+        engine._vc.log = lambda message: lines.append(str(message))
+        self.addCleanup(setattr, engine._vc, "log", real_log)
+        calls = []
+        engine.translate_file = lambda *args, **kwargs: calls.append(args) or (args[0], 0, 0)
+        settings = {"auto_flow": True, "auto_translate_to": "en",
+                    "translate_engine": "argos", "auto_burn": False, "language": "auto"}
+        result = engine.auto_after(os.path.join(self.folder, "movie.mp4"), self.source,
+                                   settings, lambda text: None)
+        self.assertEqual(calls, [])                          # مفيش ترجمة اتعملت
+        self.assertEqual(result["translated"], "")
+        self.assertEqual(result["state"], filestate.DONE)     # المخرج فعلًا بالإنجليزي
+        self.assertTrue(any("already en" in line for line in lines), lines)
+        self.assertIn("already", result["notes"])             # السبب مكتوب مع الملف
+        self.assertIn(filestate.NOTE_ALREADY, result["notes"])
+        self.assertEqual(result["already_in"], "en")
+
 
 if __name__ == "__main__":
     unittest.main()
