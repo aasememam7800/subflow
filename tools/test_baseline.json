@@ -75,6 +75,10 @@
   "methods": 8,
   "plain": 0
  },
+ "tests/test_engines_listed.py": {
+  "methods": 12,
+  "plain": 0
+ },
  "tests/test_filestate.py": {
   "methods": 10,
   "plain": 0
@@ -106,6 +110,10 @@
  "tests/test_job_queue.py": {
   "methods": 0,
   "plain": 9
+ },
+ "tests/test_key_sources.py": {
+  "methods": 10,
+  "plain": 0
  },
  "tests/test_lock.py": {
   "methods": 23,
