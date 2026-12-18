@@ -190,7 +190,7 @@ QUEUE_MODULE = (
     "        for entry in batch.files:\n"
     "            row = QueueRow(entry.path)\n"
     "            self.rows.append(row)\n"
-    "            self.rows_layout.addWidget(row)\n"
+    "            self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)\n"
 )
 
 
@@ -219,7 +219,7 @@ class RowListTest(unittest.TestCase):
             "        for entry in batch.files:\n"
             "            row = QueueRow(entry.path)\n"
             "            self.rows.append(row)\n"
-            "            self.rows_layout.addWidget(row)\n",
+            "            self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)\n",
             "        self.rows_layout.addWidget(QtWidgets.QLabel('empty'))\n"))
         panel = [item for item in module.classes if item.name == "QueuePanel"][0]
         self.assertNotEqual(panel.controls["area"]["kind"], "list",

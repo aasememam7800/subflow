@@ -485,14 +485,16 @@ def _row_list_controls(node, info, factories, widget_classes):
         for sub in ast.walk(loop):
             if isinstance(sub, ast.Assign) and len(sub.targets) == 1 \
                     and isinstance(sub.targets[0], ast.Name) \
-                    and widget_kind(sub.value, factories, widget_classes, {}) is not None:
+                    and isinstance(sub.value, ast.Call):
+                # الصف بيتعمل في الحلقة كمتغير، والصنف بتاعه مش لازم يكون
+                # معروف للبوّابة: الشكل هو اللي بيهم، مش اسم الصنف
                 row_names.add(sub.targets[0].id)
         for sub in ast.walk(loop):
             if not isinstance(sub, ast.Call) or not isinstance(sub.func, ast.Attribute):
                 continue
             if sub.func.attr not in ("addWidget", "insertWidget") or not sub.args:
                 continue
-            added = sub.args[0]
+            added = sub.args[-1] if sub.func.attr == "insertWidget" else sub.args[0]
             if widget_kind(added, factories, widget_classes, {}) is not None \
                     or (isinstance(added, ast.Name) and added.id in row_names):
                 repeated = True
