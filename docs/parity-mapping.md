@@ -170,3 +170,58 @@ The two rows marked reached are the two the reviewer caught: both were called fr
 code the shell builds, which is why they say reached here and not gap. The rest are gaps
 because the prose above names no verified symbol-and-test pair for them yet, which is the
 work the gate is now pointing at rather than a judgement about the shell.
+
+## Triage of the 41 gap rows
+
+Classified on 18 December, verdicts unchanged. Bucket 1: gone by design. Bucket 2:
+wired in the shell, no test names the symbol the gate looks for. Bucket 3: genuinely
+missing. Counts: **7 by design, 29 wired but unnamed, 5 genuinely missing**.
+
+| capability | bucket | evidence |
+|---|---|---|
+| `engine_box` | 1 | the translate page's engine picker: the shell has no translate page (section B, declined by decision). The engine is chosen in the pre-flight. |
+| `from_box` | 1 | translate page source-language picker: no translate page. The pre-flight's language combo does the same job for a run. |
+| `to_box` | 1 | translate page target-language picker: no translate page. The run's target comes from the pre-flight preset. |
+| `keep_edited_box` | 1 | translate page switch for translating edited lines: no translate page; the shell keeps edits through the batch run (test_auto_keeps_edits). |
+| `use_last_btn` | 1 | translate page reuse-last-settings: no translate page. The pre-flight preset row carries the same settings. |
+| `swap_btn` | 1 | translate page swap source/target: no translate page. |
+| `open_btn` | 1 | translate page open-subtitle: no translate page. The lines panel opens subtitles directly. |
+| `auto_cb` | 2 | mode chips: subflow_qt/workspace.py MODE_KEYS drives four chips (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE, ...). No test names the chip. |
+| `auto_burn_cb` | 2 | same mode chips: the fourth state is the burn-after mode in workspace.MODE_KEYS. |
+| `auto_lang` | 2 | pre-flight language combo: subflow_qt/preflight.py PresetCard; guarded by test_qt_panels.test_the_language_combo_stays_inside_its_column_across_refreshes, which does not mention auto_lang. |
+| `l_box` | 2 | pre-flight language combo (preflight.PresetCard); the guard exists under the combo's own name. |
+| `q_box` | 2 | pre-flight quality control (preflight.PresetCard); guarded by test_qt_panels.test_the_quality_choice_is_offered_with_its_explanation_and_reaches_the_engine. |
+| `d_box` | 2 | pre-flight device control; guarded by test_the_device_control_offers_three_states_and_names_what_was_detected. |
+| `choose_btn` | 2 | queue add-files button: subflow_qt/queue.py add_btn; guarded by test_dropping_files_on_the_window_fills_the_queue. |
+| `go_translate_btn` | 2 | mode chip plus start: workspace MODE_KEYS and preflight.start_btn. No test names the chip. |
+| `go_burn_btn` | 2 | burn mode chip plus export: workspace MODE_KEYS, burnpanel.burn_btn. |
+| `open_file_btn` | 2 | workspace.last_run_btn; guarded by test_the_last_run_control_opens_the_burned_video. |
+| `save_btn` | 2 | lines panel save: lines.py action table ('saveas', 'sync', ...) and the editor's save path; guarded by test_editor_rows. |
+| `save_as_btn` | 2 | lines.py action 'saveas' (editor_save_as); guarded by test_editor_rows. |
+| `shift_btn` | 2 | lines.shift_box and the shift action; guarded by test_the_shift_control_moves_every_cue_and_refuses_to_go_below_zero. |
+| `sync_btn` | 2 | lines.syncRequested and set_sync_available; guarded by test_sync_runs_and_opens_the_synced_file. |
+| `unprotect_btn` | 2 | the lines panel's protection actions; guarded by test_the_protection_summary_says_how_many_lines_are_locked. |
+| `open_se_btn` | 2 | burnpanel.subtitle_edit_btn; guarded by test_open_in_subtitle_edit_uses_the_entry_subtitles. |
+| `edit_btn` | 2 | burnpanel.subtitle_edit_btn carries it (the export page's edit button opened Subtitle Edit). |
+| `report_btn` | 3 | nothing in the shell produces the delivery report as a button; burnpanel.recheck_btn re-runs the check, which is not the same thing. |
+| `color_box` | 2 | burnpanel style controls; guarded by test_the_burn_panel_changes_the_style_and_the_preview_follows. |
+| `pos_box` | 2 | burnpanel position control; same test. |
+| `check_btn` | 2 | burnpanel.recheck_btn; guarded by test_recheck_runs_the_delivery_check_on_the_last_burn. |
+| `refresh_btn` | 3 | no refresh control anywhere in the shell: the pre-flight reads the device list when it opens. |
+| `slider` | 3 | subflow_qt/widgets.py defines a slider inside a row widget, and nothing in the built shell instantiates that widget. |
+| `buttons[ass]` | 2 | workspace.FORMATS includes ass, and the export bar offers it; guarded by the export tests. |
+| `buttons[docx]` | 2 | workspace.FORMATS includes docx. |
+| `buttons[pdf]` | 2 | workspace.FORMATS includes pdf. |
+| `buttons[ssa]` | 2 | workspace.FORMATS includes ssa. |
+| `buttons[txt]` | 2 | workspace.FORMATS includes txt. |
+| `buttons[vtt]` | 2 | workspace.FORMATS includes vtt. |
+| `op_buttons[check]` | 2 | lines.py operation table ('editor_check', 'check') raises the check action. |
+| `op_buttons[tidy]` | 2 | lines.py operation table ('editor_tidy', 'tidy'). |
+| `engine:missing_packages` | 2 | setup_panel rows include 'packages' with a fix action, so the shell asks the engine what is missing; no test names the call. |
+| `engine:current_family` | 3 | only subflow_qt/pages_tools.py calls it, and nothing imports pages_tools; the shell has no equivalent. |
+| `engine:engine_note` | 3 | only pages_tools.py calls it; preflight.py mentions engine_note as a translation key, not as a call. |
+
+Bucket 3 is the decision list for Aasem: `refresh_btn`, `slider`, `report_btn`,
+`engine:current_family` and `engine:engine_note`. Five, not thirty - the shell is in
+better shape than the raw count suggested, and bucket 2 is the reviewer's finding
+generalised: the wiring is there and the naming is what is missing.
