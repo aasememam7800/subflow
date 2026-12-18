@@ -815,9 +815,12 @@ class Batch(QtCore.QObject):
             self.changed.emit()
 
     def clear(self):
+        """يفضّي الطابور. بيرجّع عدد الملفات اللي اتشالت (صفر = مفيش حاجة)."""
+        count = len(self.files)
         self.files = []
         self.index = 0
         self.changed.emit()
+        return count
 
     def current(self):
         if 0 <= self.index < len(self.files):

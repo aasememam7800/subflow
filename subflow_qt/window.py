@@ -151,6 +151,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         ws = self.workspace
         ws.addFilesRequested.connect(self.choose_files)
+        ws.clearQueueRequested.connect(self.clear_queue)
         ws.startRequested.connect(self.start_batch)
         ws.cancelRequested.connect(self.cancel)
         ws.fileSelected.connect(self.show_file)
@@ -385,6 +386,22 @@ class MainWindow(QtWidgets.QMainWindow):
             frame.setGeometry(self.rect())
             frame.raise_()
         frame.setVisible(bool(on))
+
+    def clear_queue(self):
+        """تفضي الطابور بسؤال: الملفات نفسها على الجهاز ما بتتمسحش."""
+        if not self.batch.files:
+            return False
+        if self.busy:
+            self.workspace.lines.status_message(tr("locked_hint"))
+            return False
+        answer = QtWidgets.QMessageBox.question(self, UI_NAME, tr("queue_clear_confirm"))
+        if answer != QtWidgets.QMessageBox.Yes:
+            return False
+        removed = self.batch.clear()
+        self.lineset.clear()
+        self.workspace.lines.status_message(tr("queue_cleared") % removed)
+        self.workspace.refresh()
+        return True
 
     def choose_files(self):
         pattern = " ".join("*" + ext for ext in getattr(self.engine, "INPUT_EXTS", (".mp4",)))

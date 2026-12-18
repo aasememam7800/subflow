@@ -161,6 +161,7 @@ class Workspace(QtWidgets.QWidget):
     """النافذة كلها من جوه. MainWindow بيلفّها وبيوصلها بالمحرك."""
 
     addFilesRequested = QtCore.Signal()
+    clearQueueRequested = QtCore.Signal()
     startRequested = QtCore.Signal()
     cancelRequested = QtCore.Signal()
     fileSelected = QtCore.Signal(int)
@@ -206,6 +207,7 @@ class Workspace(QtWidgets.QWidget):
         body_layout.setSpacing(10)
         self.queue = QueuePanel(batch)
         self.queue.addRequested.connect(self.addFilesRequested.emit)
+        self.queue.clearRequested.connect(self.clearQueueRequested.emit)
         self.queue.fileSelected.connect(self.fileSelected.emit)
         self.queue.logRequested.connect(self.logRequested.emit)
         self.queue.openFileRequested.connect(self.openFileRequested.emit)

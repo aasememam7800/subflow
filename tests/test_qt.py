@@ -805,6 +805,23 @@ class WorkspaceTest(unittest.TestCase):
         window.cancel()
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
 
+    def test_clearing_the_queue_asks_first_and_keeps_the_files_on_disk(self):
+        """الطابور بيتفضّى بسؤال، والملفات نفسها ما بتتمسحش."""
+        engine, window = self.make()
+        clip = make_video(None, "kept.mp4")
+        window.add_paths([clip])
+        self.assertEqual(len(window.batch.files), 1)
+        # رفض السؤال: الطابور زي ما هو
+        with mock.patch.object(QtWidgets.QMessageBox, "question",
+                               return_value=QtWidgets.QMessageBox.No):
+            self.assertFalse(window.clear_queue())
+        self.assertEqual(len(window.batch.files), 1)
+        with mock.patch.object(QtWidgets.QMessageBox, "question",
+                               return_value=QtWidgets.QMessageBox.Yes):
+            self.assertTrue(window.clear_queue())
+        self.assertEqual(len(window.batch.files), 0)
+        self.assertTrue(os.path.isfile(clip))        # الملف على الجهاز ما اتلمسش
+
     def test_rows_show_the_real_state_with_the_reason_and_the_log(self):
         engine, window = self.make()
         window.add_paths([make_video(None, "one.mp4"), make_video(None, "two.mp4")])

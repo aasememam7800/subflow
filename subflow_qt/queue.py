@@ -401,6 +401,7 @@ class QueuePanel(QtWidgets.QWidget):
     """العمود كله: العنوان، ملخص الدفعة، والملفات."""
 
     addRequested = QtCore.Signal()
+    clearRequested = QtCore.Signal()
     fileSelected = QtCore.Signal(int)
     openFileRequested = QtCore.Signal(str)
     logRequested = QtCore.Signal(int)
@@ -424,9 +425,12 @@ class QueuePanel(QtWidgets.QWidget):
         self.count = label("", "PanelCount")
         self.add_btn = button("", "Mini")
         self.add_btn.clicked.connect(self.addRequested.emit)
+        self.clear_btn = button("", "Mini")
+        self.clear_btn.clicked.connect(self.clearRequested.emit)
         head.addWidget(self.title)
         head.addWidget(self.count)
         head.addStretch(1)
+        head.addWidget(self.clear_btn)
         head.addWidget(self.add_btn)
         root.addLayout(head)
 
@@ -479,6 +483,8 @@ class QueuePanel(QtWidgets.QWidget):
     def retranslate(self):
         self.title.setText(tr("queue_title"))
         self.add_btn.setText("+ " + tr("add_files"))
+        self.clear_btn.setText(tr("queue_clear"))
+        self.clear_btn.setToolTip(tr("queue_clear_tip"))
         self.empty.setText(tr("queue_empty"))
         self.rebuild()
 
