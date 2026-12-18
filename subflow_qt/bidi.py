@@ -14,6 +14,7 @@
 دي بنرجع لخط ثابت العرض للتايم كود — الرقم ما بيرقصش وانت بتعدّي على السطور.
 """
 import os
+import unicodedata
 
 LRI = "\u2066"          # LEFT-TO-RIGHT ISOLATE
 PDI = "\u2069"          # POP DIRECTIONAL ISOLATE
@@ -23,6 +24,27 @@ RLM = "\u200f"
 # وتبان كأنها مسافة. بنستخدم خط عادي بأرقام جدولية (tnum)، فالأرقام بتفضل
 # متراصة تحت بعض والفواصل تبقى طبيعية.
 NUMBER_FAMILIES = ["Noto Sans", "DejaVu Sans", "Segoe UI", "Tahoma", "Arial"]
+
+
+def is_rtl(text):
+    """اتجاه النص نفسه، مش اتجاه الواجهة.
+
+    أول حرف قوي هو اللي بيحدد: عربي/عبري → RTL، لاتيني → LTR. نص مافيهوش حرف
+    قوي (أرقام أو رموز) بيرجّع None، وصاحب النداء بياخد اتجاه الواجهة وقتها.
+    """
+    for char in str(text or ""):
+        direction = unicodedata.bidirectional(char)
+        if direction in ("R", "AL"):
+            return True
+        if direction == "L":
+            return False
+    return None
+
+
+def text_direction(text, fallback_rtl=False):
+    """اتجاه النص مع بديل: نص محايد بياخد اتجاه الواجهة."""
+    own = is_rtl(text)
+    return bool(fallback_rtl) if own is None else own
 
 
 def isolate(text):

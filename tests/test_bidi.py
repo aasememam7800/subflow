@@ -57,5 +57,25 @@ class TestMarkRows(unittest.TestCase):
         self.assertEqual(source.count("subtitles.mark_rtl("), 1)
 
 
+class TestTextDirection(unittest.TestCase):
+    """اتجاه النص بيتحدد من النص، مش من لغة الواجهة."""
+
+    def test_arabic_text_is_rtl_whatever_the_interface_is(self):
+        from subflow_qt import bidi
+        self.assertTrue(bidi.is_rtl("الملف اللي إحنا بنتكلم عنه"))
+        self.assertTrue(bidi.text_direction("الملف اللي إحنا بنتكلم عنه", False))
+
+    def test_latin_text_is_ltr_inside_an_arabic_interface(self):
+        from subflow_qt import bidi
+        self.assertFalse(bidi.is_rtl("The file we are talking about"))
+        self.assertFalse(bidi.text_direction("The file we are talking about", True))
+
+    def test_a_text_with_no_letters_falls_back_to_the_interface(self):
+        from subflow_qt import bidi
+        self.assertIsNone(bidi.is_rtl("00:00:01,000"))
+        self.assertTrue(bidi.text_direction("00:00:01,000", True))
+        self.assertFalse(bidi.text_direction("", False))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
