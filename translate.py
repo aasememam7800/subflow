@@ -58,7 +58,44 @@ PACKAGES = {
 SIZES_MB = {"ar_en": 78, "en_ar": 84, "en_ko": 115, "ko_en": 115,
             "en_ja": 115, "ja_en": 115}
 
-LANG_NAMES = {"ar": "Arabic", "en": "English", "ko": "Korean", "ja": "Japanese"}
+# اسم اللغة الكامل لكل لغة بيقدمها التطبيق (FAMILY_OF_LANG في subtitles.py).
+# المحركات اللي بتتخاطب باسم لغة (Hy-MT3) لازم تاخد الاسم ده مش الكود: كارت
+# الموديل بيقول صريح «both source_lang and target_lang should use the full
+# language names». الجدول ده هو المصدر الوحيد، وtest_hymt3_language بيتأكد
+# إنه مغطي كل لغة معروضة.
+LANG_NAMES = {
+    "ar": "Arabic",
+    "en": "English",
+    "fr": "French",
+    "de": "German",
+    "tr": "Turkish",
+    "ko": "Korean",
+    "ja": "Japanese",
+}
+
+
+class UnknownLanguage(ValueError):
+    """كود لغة مالوش اسم كامل في الجدول.
+
+    مفيش رجوع صامت للكود: المحرك اللي بياخد الاسم كان بيرد بلغة غلط لما
+    وصله الكود الخام، فالفشل هنا لازم يبان وقت الترجمة مش يعدي بهدوء.
+    """
+
+    def __init__(self, code):
+        ValueError.__init__(self, "no full language name for %r" % (code,))
+        self.code = code
+
+
+def language_name(code):
+    """اسم اللغة الكامل للمحركات اللي بتتخاطب بالاسم.
+
+    الكود المش معروف بيرمي UnknownLanguage. النداء اللي عايز يعدّي بكود
+    خام لازم يقول كده بنفسه، مش يستخبى في افتراضي هنا.
+    """
+    value = str(code or "").strip().lower()
+    if value not in LANG_NAMES:
+        raise UnknownLanguage(code)
+    return LANG_NAMES[value]
 
 _TRANSLATORS = {}
 
@@ -394,8 +431,12 @@ def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
         except Exception:
             verdict = {"reject_engine": False, "reasons": []}
         if verdict["reject_engine"]:
-            return False, ("copy/deletion gate: " +
-                           "; ".join(verdict["reasons"]))
+            reason = "; ".join(verdict["reasons"])
+            if reason.startswith("wrong_script"):
+                return False, t("Target script does not match the translation language") + ": " + reason
+            return False, "copy/deletion gate: " + reason
+        if verdict.get("requires_script_review"):
+            return False, t("Han-only output under a Japanese target needs review: Japanese and Chinese share Han")
     return True, ""
 
 
@@ -570,8 +611,7 @@ def _repair_blocked_lines(models_dir, src, dst, rows, result, used_engine,
         for index, fixed_row in zip(remaining, fixed):
             issues = translation_qa.check_line(
                 rows[index][2], fixed_row[2], src=src, dst=dst)
-            if any(item["code"] in ("untranslated_copy", "too_short", "empty")
-                   for item in issues):
+            if any(item["code"] in translation_qa.VIEWER_BLOCKING_CODES for item in issues):
                 still.append(index)
             else:
                 repaired[index][2] = fixed_row[2]
@@ -707,6 +747,8 @@ ENGINE_LABEL = {"auto": "Auto (Hy-MT3, Argos fallback)",
                 "deepl": "DeepL (API key)",
                 "google_cloud": "Google Cloud (API key)"}
 API_KEYS = {}
+# منين المفتاح جه لكل محرك: stored / file / missing / vault_failed
+KEY_STATE = {}
 
 
 def is_online_engine(name):
@@ -725,21 +767,64 @@ def online_allowed():
     return bool(ONLINE_ALLOWED)
 
 
-def engine_choices(settings=None):
-    """المحركات اللي تتعرض في الواجهة: (الاسم, الكود) من غير أي تكرار.
+CLOUD_KEY_FIELDS = {"deepl": "deepl_key", "google_cloud": "google_cloud_key"}
 
-    «تلقائي» بيظهر مرة واحدة بس، والأونلاين مش بيظهر خالص لحد ما المستخدم
-    يفعّله من الإعدادات؛ ومحركات المفاتيح محتاجة المفتاح كمان.
+
+def engine_needs_key(name):
+    """المحرك ده بيشتغل بمفتاح API؟ (المفتاح بيتحفظ في Credential Manager)"""
+    return str(name or "").strip().lower() in CLOUD_KEY_FIELDS
+
+
+def engine_blocker(name, settings=None):
+    """سبب إن المحرك ده مش قادر يشتغل دلوقتي، أو "" لو مفيش مانع.
+
+    بيرجّع كود ثابت مش نص، عشان الواجهة تقول السبب بلغتها والاختبارات تتحقق
+    من القاعدة نفسها: "online_off" لما المستخدم مقفّل الأونلاين، و"key_missing"
+    لما المحرك بيشتغل بمفتاح ومفيش مفتاح متسجل. المحرك نفسه بيفشل بصوت عالي في
+    الحالتين؛ الدالة دي بتخلّي السبب يبان جنب الاختيار قبل ما المستخدم يشغّل.
     """
+    name = str(name or "").strip().lower()
+    if not is_online_engine(name):
+        return ""
     settings = settings or {}
-    enabled = bool(settings.get("online_engines")) or ONLINE_ALLOWED
-    names = ["auto"] + list(OFFLINE_ENGINES)
-    if enabled:
-        names += list(ONLINE_ENGINES)
-        if str(settings.get("deepl_key") or "").strip():
-            names.append("deepl")
-        if str(settings.get("google_cloud_key") or "").strip():
-            names.append("google_cloud")
+    if not (bool(settings.get("online_engines")) or ONLINE_ALLOWED):
+        return "online_off"
+    field = CLOUD_KEY_FIELDS.get(name)
+    if field:
+        state = KEY_STATE.get(name, "")
+        if state == "vault_failed":
+            # القبو مش مقروء: مش معنى إن مفيش مفتاح، ومعنى إننا ما قدرناش نتأكد.
+            # ما بنرجعش لقيمة الملف هنا، لأنها ممكن تكون أقدم من المفتاح المخزّن.
+            return "key_vault_failed"
+        if not (str(API_KEYS.get(name) or "").strip()
+                or str(settings.get(field) or "").strip()):
+            return "key_missing"
+    return ""
+
+
+def engine_note(name, settings=None):
+    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي.
+
+    "online_off" و"key_missing" من engine_blocker (يعني المحرك مش قادر يشتغل)،
+    و"keyed" و"online" إفصاح عن اللي بيطلع من الجهاز لما المحرك شغال.
+    """
+    if not is_online_engine(name):
+        return ""
+    blocker = engine_blocker(name, settings)
+    if blocker:
+        return blocker
+    return "keyed" if engine_needs_key(name) else "online"
+
+
+def engine_choices(settings=None):
+    """كل محركات النسخة دي: (الاسم, الكود) من غير أي تكرار.
+
+    المحلي والأونلاين في قايمة واحدة دايماً. اللي بيتغيّر مع الإعدادات هو إن
+    المحرك يشتغل ولا لأ، مش وجوده: الإخفاء كان بيوهم المستخدم إن النسخة مفيهاش
+    أونلاين، وبيخفي DeepL عن اللي مفتاحه محفوظ في Credential Manager (الإعداد
+    بيفضل فاضي في الحالة دي). السبب بيظهر جنب الاختيار من engine_blocker.
+    """
+    names = ["auto"] + list(OFFLINE_ENGINES) + list(ONLINE_ENGINES) + list(CLOUD_ENGINES)
     choices, seen = [], set()
     for name in names:
         if name in seen or name not in ENGINE_LABEL:
@@ -917,13 +1002,22 @@ def mymemory_translate(texts, src, dst, progress=None, cancel=None, log=None):
 
 # ---------- محركات رسمية (مفتاح API من المستخدم) ----------
 
-def configure(keys=None):
-    """بيحدّث مفاتيح الـAPI من الإعدادات: {"deepl": "...", "google_cloud": "..."}."""
+def configure(keys=None, key_state=None):
+    """بيحدّث مفاتيح الـAPI من الإعدادات: {"deepl": "...", "google_cloud": "..."}.
+
+    `key_state` بيقول المفتاح جه منين: "stored" في القبو، "file" في الإعدادات،
+    "missing" مفيش، أو "vault_failed" القبو نفسه مش مقروء. التفرقة دي مهمة لأن
+    «القبو فشل» و«مفيش مفتاح» حقيقتين مختلفتين، والواجهة لازم تقول واحدة منهم.
+    """
     API_KEYS.clear()
     for name, value in (keys or {}).items():
         value = str(value or "").strip()
         if value:
             API_KEYS[name] = value
+    KEY_STATE.clear()
+    for name, value in (key_state or {}).items():
+        if value:
+            KEY_STATE[name] = str(value)
 
 
 def _post_json(url, payload, headers, name, timeout=30):

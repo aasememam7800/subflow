@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 try:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtTest, QtWidgets
     HAVE_QT = True
 except Exception:  # pragma: no cover
     HAVE_QT = False
@@ -97,11 +97,24 @@ class FakeEngine:
         return [("Arabic", "ar"), ("English", "en"), ("Korean", "ko")]
 
     def translate_engines(self, settings=None):
-        out = [("Auto (offline)", "auto"), ("Argos (offline)", "argos"),
-               ("Google (online)", "google")]
-        if (settings or {}).get("deepl_key"):
-            out.append(("DeepL (API key)", "deepl"))
-        return out
+        # كل المحركات دايماً، زي النسخة الحقيقية: الإعدادات بتغيّر إن المحرك
+        # يشتغل ولا لأ، مش وجوده في القايمة.
+        return [("Auto (offline)", "auto"), ("Argos (offline)", "argos"),
+                ("Google (online)", "google"), ("MyMemory (online)", "mymemory"),
+                ("DeepL (API key)", "deepl"), ("Google Cloud (API key)", "google_cloud")]
+
+    def engine_needs_key(self, name):
+        return str(name or "").lower() in ("deepl", "google_cloud")
+
+    def engine_note(self, name, settings=None):
+        settings = settings if settings is not None else getattr(self, "settings", {})
+        if not self.online_engine(name):
+            return ""
+        if not (bool(settings.get("online_engines")) or self.behavior.get("online", False)):
+            return "online_off"
+        if self.engine_needs_key(name) and not str(settings.get("deepl_key") or "").strip():
+            return "key_missing"
+        return "keyed" if self.engine_needs_key(name) else "online"
 
     def default_engine(self):
         return "argos"
@@ -164,7 +177,13 @@ class FakeEngine:
             time.sleep(0.01)
         if mode == "fail":
             raise RuntimeError("engine down")
-        return os.path.join(self.tmp, "out_%s.srt" % dst), 12
+        return os.path.join(self.tmp, "out_%s.srt" % dst), 12, 0
+
+    def translate_has_route(self, src, dst):
+        """الطريق موجود ولا لأ: الاختبار بيحدده بـno_route، والافتراضي موجود."""
+        if self.behavior.get("no_route"):
+            return False
+        return bool(src) and bool(dst) and src != dst
 
     def friendly_engine_error(self, engine, error):
         return "[%s] %s" % (engine, error)
@@ -263,9 +282,20 @@ class FakeEngine:
                 "state": filestate.state_for(notes)}
 
 
-    def import_glossary(self, path, settings):
+    def remembered_encoding(self, settings, path):
+        table = (settings or {}).get("file_encodings") or {}
+        return str(table.get(path) or "")
+
+    def remember_encoding(self, settings, path, encoding):
+        if not encoding:
+            return
+        table = dict((settings or {}).get("file_encodings") or {})
+        table[path] = str(encoding)
+        settings["file_encodings"] = table
+
+    def import_glossary(self, path, settings, encoding=""):
         import memory_io
-        pairs = memory_io.read_glossary(path)
+        pairs = memory_io.read_glossary(path, encoding or None)
         text, added = memory_io.merge_glossary_text(
             settings.get("glossary_text") or "", pairs)
         settings["glossary_text"] = text
@@ -282,9 +312,9 @@ class FakeEngine:
         self.memory_calls = getattr(self, "memory_calls", []) + [("export_glossary", path)]
         return memory_io.write_glossary(path, pairs)
 
-    def import_tm(self, path):
+    def import_tm(self, path, encoding=""):
         import memory_io
-        pairs = memory_io.read_tm(path)
+        pairs = memory_io.read_tm(path, encoding or None)
         self.memory_calls = getattr(self, "memory_calls", []) + [("import_tm", path)]
         return {"read": len(pairs), "added": len(pairs), "total": len(pairs)}
 
@@ -466,6 +496,7 @@ class FakeEngine:
 
     def save_settings(self, settings):
         self.saved.append(dict(settings))
+        return True
 
     def open_folder(self, path):
         self.opened.append(path)
@@ -537,6 +568,219 @@ class QtUi(unittest.TestCase):
                         window2.stack.geometry().x())
         self.make(lang="ar")  # يرجّع الاتجاه للعربي للاختبارات اللي بعده
 
+
+
+    def test_the_motion_scale_lives_in_one_place(self):
+        from subflow_qt import motion
+        self.assertLess(motion.FAST, motion.BASE)
+        self.assertLess(motion.BASE, motion.SLOW)
+        self.assertEqual(motion.CURVE, QtCore.QEasingCurve.Type.OutCubic)
+        # كل مساعدة بتاخد مدة من نفس المقياس، مفيش رقم مخترع في مكان تاني
+        allowed = {motion.FAST, motion.BASE, motion.SLOW}
+        for helper in (motion.fade_in, motion.settle, motion.progress):
+            self.assertIn(helper.__defaults__[-1], allowed, helper.__name__)
+
+    def test_reduced_motion_sets_the_final_state_at_once(self):
+        from subflow_qt import motion
+        old = os.environ.get("SUBFLOW_REDUCED_MOTION")
+        os.environ["SUBFLOW_REDUCED_MOTION"] = "1"
+        motion.forget()
+        try:
+            window, _ = self.make()
+            page = window.transcribe
+            self.assertIsNone(motion.fade_in(page.status))
+            self.assertIsNone(motion.settle(page.queue_card))
+            self.assertIsNone(motion.progress(page.bar, 42))
+            self.assertEqual(page.bar.value(), 42)
+            self.assertIsNone(page.status.graphicsEffect())
+        finally:
+            if old is None:
+                os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
+            else:
+                os.environ["SUBFLOW_REDUCED_MOTION"] = old
+            motion.forget()
+
+    def test_a_fade_runs_and_then_leaves_nothing_behind(self):
+        from subflow_qt import motion
+        old = os.environ.get("SUBFLOW_REDUCED_MOTION")
+        os.environ["SUBFLOW_REDUCED_MOTION"] = "0"
+        motion.forget()
+        try:
+            window, _ = self.make()
+            label = window.transcribe.status
+            animation = motion.fade_in(label)
+            self.assertIsNotNone(animation)
+            self.assertEqual(animation.duration(), motion.BASE)
+            self.assertIsNotNone(label.graphicsEffect())
+            QtTest.QTest.qWait(motion.BASE + 150)
+            # التأثير بيتشال في الآخر: مفيش طبقة رسم زيادة بعد الحركة
+            self.assertIsNone(label.graphicsEffect())
+        finally:
+            if old is None:
+                os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
+            else:
+                os.environ["SUBFLOW_REDUCED_MOTION"] = old
+            motion.forget()
+
+    def test_progress_moves_instead_of_jumping(self):
+        from subflow_qt import motion
+        old = os.environ.get("SUBFLOW_REDUCED_MOTION")
+        os.environ["SUBFLOW_REDUCED_MOTION"] = "0"
+        motion.forget()
+        try:
+            window, _ = self.make()
+            page = window.transcribe
+            page._on_progress(60, "", "", False)
+            self.assertLess(page.bar.value(), 60)
+            QtTest.QTest.qWait(motion.FAST + 120)
+            self.assertEqual(page.bar.value(), 60)
+        finally:
+            if old is None:
+                os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
+            else:
+                os.environ["SUBFLOW_REDUCED_MOTION"] = old
+            motion.forget()
+
+    def test_the_status_colour_follows_the_outcome(self):
+        window, engine = self.make()
+        page = window.transcribe
+        folder, (a, b) = self.files("a.mp4", "b.mp4")
+        page.add_paths([a, b])
+        self.assertEqual(page.status.property("tone"), "ok")
+        page._on_file_failed(a, "the audio stream is missing")
+        self.assertEqual(page.status.property("tone"), "warn")
+        self.assertIn("a.mp4", page.status.text())
+
+    def test_the_status_line_names_the_first_failure_and_its_reason(self):
+        # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق
+        window, _ = self.make()
+        page = window.transcribe
+        folder, (a, b) = self.files("a.mp4", "b.mp4")
+        page.add_paths([a, b])
+        page._on_file_failed(a, "ffmpeg said the audio stream is missing")
+        page._set_state(b, "done")
+        page._on_all_done(False, 1, 1)
+        status = page.status.text()
+        self.assertIn("a.mp4", status)
+        self.assertIn("ffmpeg said the audio stream is missing", status)
+        # ومش مكرر في كارت النتيجة: الكارت بيعرض كل ملف بسطر، والملخص أعداد
+        body = page.result_text.text()
+        self.assertEqual(body.count("a.mp4"), 1)
+        self.assertEqual(body.count("ffmpeg said the audio stream is missing"), 1)
+
+    def test_a_disabled_start_button_says_why(self):
+        window, _ = self.make()
+        page = window.transcribe
+        self.assertFalse(page.start_btn.isEnabled())
+        self.assertTrue(page.start_btn.toolTip().strip())
+        folder, (movie,) = self.files("movie.mp4")
+        page.add_paths([movie])
+        self.assertTrue(page.start_btn.isEnabled())
+        self.assertEqual(page.start_btn.toolTip(), "")
+
+    def test_every_button_style_answers_a_press(self):
+        css = self.theme.stylesheet(False, 100)
+        for name in ("Primary", "Ghost", "Danger", "Nav"):
+            self.assertIn("QPushButton#%s:pressed" % name, css)
+
+    def test_a_dropped_docx_goes_to_translate_in_text_mode(self):
+        import zipfile
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "report.docx")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("word/document.xml",
+                             '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                             'wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>نص</w:t>'
+                             '</w:r></w:p></w:body></w:document>')
+        window.transcribe.add_paths([path])
+        self.assertIs(window.stack.currentWidget(), window.translate)
+        self.assertTrue(window.translate.text_mode())
+        self.assertTrue(window.translate.document_mode())
+
+    def test_an_encrypted_document_says_password_not_unsupported(self):
+        # «محمي بكلمة سر» و«صيغة مش مدعومة» مشكلة مختلفة وحل مختلف
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "locked.docx")
+        with open(path, "wb") as handle:
+            handle.write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 32)
+        window.transcribe.add_paths([path])
+        message = window.transcribe.status.text()
+        self.assertIn("كلمة سر", message)
+        self.assertNotIn("مش مدعوم", message)
+
+    def test_an_old_doc_says_which_format_and_what_to_do(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "old.doc")
+        open(path, "wb").write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        window.transcribe.add_paths([path])
+        message = window.transcribe.status.text()
+        self.assertIn(".docx", message)
+
+    def test_a_dropped_file_is_classified_by_what_it_is(self):
+        from subflow_qt import routing
+        folder = tempfile.mkdtemp()
+        made = {}
+        for name, body in (("movie.mp4", "x"), ("subs.srt", "1\n00:00:00,000 --> 00:00:01,000\nhi\n"),
+                           ("styled.ass", "[Script Info]\n"), ("glossary.txt", "name\tالاسم\nterm\tالمصطلح\n"),
+                           ("transcript.txt", "just some words with no timings at all\n"),
+                           ("sheet.docx", "x")):
+            path = os.path.join(folder, name)
+            open(path, "w", encoding="utf-8").write(body)
+            made[name] = path
+        exts = (".mp4", ".mp3", ".wav")
+        self.assertEqual(routing.classify(made["movie.mp4"], exts), routing.MEDIA)
+        self.assertEqual(routing.classify(made["subs.srt"], exts), routing.SUBTITLE)
+        self.assertEqual(routing.classify(made["styled.ass"], exts), routing.SUBTITLE)
+        self.assertEqual(routing.classify(made["glossary.txt"], exts), routing.PAIRS)
+        self.assertEqual(routing.classify(made["transcript.txt"], exts), routing.TEXT)
+        # المستندات بقت مدعومة: docx بيتبعت لوضع النص، والنوع المجهول لسه مجهول
+        self.assertEqual(routing.classify(made["sheet.docx"], exts), routing.DOCUMENT)
+        unknown = os.path.join(folder, "thing.xyz")
+        open(unknown, "w").write("x")
+        self.assertEqual(routing.classify(unknown, exts), routing.UNKNOWN)
+        # نص عادي فيه فاصل في سطر واحد بس مش قاموس
+        mixed = os.path.join(folder, "mixed.txt")
+        open(mixed, "w", encoding="utf-8").write("name\tالاسم\nand then a normal sentence\n")
+        self.assertEqual(routing.classify(mixed, exts), routing.TEXT)
+
+    def test_a_dropped_subtitle_opens_in_the_editor(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        srt = os.path.join(folder, "subs.srt")
+        open(srt, "w", encoding="utf-8").write(
+            "1\n00:00:00,000 --> 00:00:01,000\nhello\n\n2\n00:00:02,000 --> 00:00:03,000\nworld\n")
+        window.transcribe.add_paths([srt])
+        self.assertIs(window.stack.currentWidget(), window.editor)
+        self.assertEqual(len(window.editor.rows), 2)
+        # ومش اتضاف للقائمة كأنه فيديو
+        self.assertEqual(window.transcribe.queue, [])
+
+    def test_a_dropped_text_file_says_it_has_no_timings(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        txt = os.path.join(folder, "transcript.txt")
+        open(txt, "w", encoding="utf-8").write("words without any timing information\n")
+        window.transcribe.add_paths([txt])
+        # النص مالوش توقيتات، فمكانه صفحة الترجمة في وضع النص
+        self.assertIs(window.stack.currentWidget(), window.translate)
+        self.assertEqual(window.translate.picker.path(), txt)
+        self.assertTrue(window.translate.text_mode())
+        self.assertIn("توقيتات", window.translate.text_note.text())
+        self.assertEqual(window.transcribe.queue, [])
+
+    def test_a_dropped_glossary_goes_to_settings_ready_to_import(self):
+        window, _ = self.make()
+        folder = tempfile.mkdtemp()
+        txt = os.path.join(folder, "glossary.txt")
+        open(txt, "w", encoding="utf-8").write("name\tالاسم\nterm\tالمصطلح\n")
+        window.transcribe.add_paths([txt])
+        self.assertIs(window.stack.currentWidget(), window.prefs)
+        self.assertEqual(window.prefs._pending_glossary, txt)
+        self.assertIn("glossary.txt", window.prefs.glossary_hint.text())
+
     def test_add_paths_filters_dedupes_and_expands_folders(self):
         window, _ = self.make()
         page = window.transcribe
@@ -573,6 +817,45 @@ class QtUi(unittest.TestCase):
         self.assertEqual(page.bar.value(), 100)
         self.assertTrue(page.start_btn.isEnabled())
         self.assertTrue(engine.saved)                           # الإعدادات اتحفظت
+
+    def test_deferred_result_fit_after_its_label_is_deleted(self):
+        from unittest.mock import patch
+        from shiboken6 import isValid
+
+        window, _engine = self.make(lang="en")
+        page = window.transcribe
+        page._burned = []
+        page._on_all_done(False, 0, 1)  # Schedules the next event-loop fit.
+        page.result_text.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(page.result_text, QtCore.QEvent.DeferredDelete)
+        self.assertFalse(isValid(page.result_text))
+        errors = []
+        with patch.object(sys, "excepthook", side_effect=lambda _type, error, _tb: errors.append(error)):
+            self.app.processEvents()
+        self.assertEqual(errors, [])
+
+    def test_transcribe_completion_shows_save_refusal_without_losing_result(self):
+        from subflow_qt.strings import tr
+        window, engine = self.make(lang="en")
+        page = window.transcribe
+        saves = []
+
+        def save(settings):
+            saves.append(dict(settings))
+            return len(saves) > 1
+
+        engine.save_settings = save
+        page._burned = []
+        page._on_all_done(False, 0, 1)
+        self.app.processEvents()
+        self.assertEqual(len(saves), 1)
+        self.assertTrue(page.result_card.isVisible())
+        self.assertTrue(page.save_status.isVisible())
+        self.assertEqual(page.save_status.text(), tr("settings_not_saved"))
+        page._on_all_done(False, 0, 1)
+        self.app.processEvents()
+        self.assertEqual(len(saves), 2)
+        self.assertTrue(page.save_status.isHidden())
 
     def test_settings_from_ui_reach_the_engine(self):
         window, engine = self.make()

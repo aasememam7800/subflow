@@ -4,7 +4,7 @@
 # Why onedir and not onefile: onefile unpacks ~hundreds of MB to %TEMP% on every start
 # (slow launch, more antivirus false positives). The NSIS installer packs the onedir folder.
 import os
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 HERE = os.path.abspath(SPECPATH)
 TOOLS = os.path.join(HERE, "build", "tools")
@@ -29,6 +29,7 @@ datas = [
     (os.path.join(HERE, "licenses", "GPL-3.0.txt"), "licenses"),
     (os.path.join(HERE, "licenses", "LGPL-3.0.txt"), "licenses"),
     (os.path.join(HERE, "licenses", "Apache-2.0.txt"), "licenses"),
+    (os.path.join(HERE, "licenses", "HarfBuzz.txt"), "licenses"),
 ]
 binaries = []
 hiddenimports = ["ui", "i18n", "exports", "subtitles", "translate", "firstrun",
@@ -43,7 +44,7 @@ hiddenimports = ["ui", "i18n", "exports", "subtitles", "translate", "firstrun",
 # "pip" is bundled so SubFlow.exe --pip can install the optional add-ons (run_cli_mode).
 for package in ("faster_whisper", "ctranslate2", "tokenizers", "onnxruntime", "av",
                 "tkinterdnd2", "sentencepiece", "pysubs2", "fpdf", "arabic_reshaper",
-                "bidi", "huggingface_hub", "certifi", "pip"):
+                "bidi", "uharfbuzz", "huggingface_hub", "certifi", "pip"):
     try:
         pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
     except Exception as error:
@@ -52,6 +53,8 @@ for package in ("faster_whisper", "ctranslate2", "tokenizers", "onnxruntime", "a
     datas += pkg_datas
     binaries += pkg_binaries
     hiddenimports += pkg_hidden
+    if package == "uharfbuzz":
+        datas += copy_metadata(package)  # preserves the wheel's Apache-2.0 notice
 
 # Optional add-ons are installed later into %LOCALAPPDATA%\SubFlow\packages, not bundled
 # (torch + demucs alone are ~2.5 GB).

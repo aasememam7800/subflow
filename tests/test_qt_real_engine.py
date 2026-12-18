@@ -120,14 +120,18 @@ class RealEngine(unittest.TestCase):
         self.assertIn("ar", langs)
         names = [name for _label, name in engine.translate_engines({})]
         self.assertIn("argos", names)
-        # الأونلاين مش بيظهر لوحده: لازم تفعيل صريح (مفيش تحويل صامت)
-        self.assertNotIn("google", names)
+        # كل المحركات في القايمة، والأونلاين مش بيشتغل غير بتفعيل صريح
+        # (مفيش تحويل صامت): السبب بيتقال من engine_blocker.
+        self.assertIn("google", names)
         self.assertEqual(engine.default_engine(), "auto")
-        self.assertNotIn("deepl", [name for _l, name in engine.translate_engines({"deepl_key": "k"})])
+        self.assertEqual(engine.engine_blocker("google", {}), "online_off")
+        self.assertIn("deepl", [name for _l, name in engine.translate_engines({"deepl_key": "k"})])
         online = {"online_engines": True, "deepl_key": "k", "google_cloud_key": "k"}
         with_keys = [name for _l, name in engine.translate_engines(online)]
         self.assertIn("google", with_keys)
         self.assertTrue({"deepl", "google_cloud"} <= set(with_keys))
+        self.assertEqual(engine.engine_blocker("google", online), "")
+        self.assertEqual(engine.engine_blocker("deepl", {"online_engines": True}), "key_missing")
         self.assertIsInstance(engine.translate_missing("en", "ar"), list)
         # المكان بيتعمل بـ{\an8} جوه كل سطر، والستايل دايمًا Alignment=2 (إصلاح 3.4.36)
         style = engine.burn_style(22, "Yellow", "Top", 2, "Arial")
@@ -349,7 +353,8 @@ class RealEngine(unittest.TestCase):
 
         def fake_translate(srt, src, dst, name, progress, cancel, **kwargs):
             seen["translate"] = (srt, src, dst, name)
-            return translated, 1
+            # زي المحرك الحقيقي: المسار، عدد السطور، عدد المحجوب
+            return translated, 1, 0
 
         # اللغة المكتشفة لازم تكون معروفة: لو رجعت "en" (= لغة الهدف) الترجمة
         # بتتخطى والاختبار بيفشل من غير ما يبان السبب

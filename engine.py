@@ -23,6 +23,7 @@ import filestate as _filestate
 import qc as _qc
 import tm as _tm
 import translation_qa as _qa
+import text_translate as _text_translate
 import translate as _translate
 import editor_document as _edoc
 
@@ -99,6 +100,10 @@ def output_dir():
     return _vc.OUT_DIR
 
 
+def work_dir():
+    return _vc.WORK_DIR
+
+
 def load_settings():
     settings = _vc.load_settings()
     try:
@@ -124,6 +129,12 @@ def save_settings(settings):
     من غير الحجب ده، القيم المحقونة في الذاكرة كانت هتتكتب plaintext في الملف
     وتلغي فايدة keyring من غير ما حد ياخد باله.
     """
+    # الحجب هنا مش عند اللي بينادي: صفحة الإعدادات بتبعت قاموس جاهز، فأي
+    # حماية في مكان النداء بتتخطى. لو القراءة فشلت والملف موجود، اللي في الإيد
+    # افتراضات - وكتابتها بتمسح إعدادات المستخدم الحقيقية.
+    if not settings_read_ok():
+        log_exception("settings not saved: the file exists but could not be read")
+        return False
     data = dict(settings)
     store = _keyring()
     if store is not None:
@@ -138,6 +149,23 @@ def save_settings(settings):
             if stored == value:
                 data[field] = ""
     return _vc.save_settings(data)
+
+
+def settings_read_ok():
+    """هل آخر قراءة للإعدادات جابت الملف فعلًا؟
+
+    video_clean بترجّع الافتراضيات لو القراءة فشلت، وعلامة القراءة الناجحة
+    عندها في _LAST_LOAD. من غير السؤال ده، أي فشل قراءة يتحوّل لحفظ فوق ملف
+    المستخدم - وده كان بيضيّع الإعدادات كلها.
+    """
+    try:
+        if str(_vc._LAST_LOAD[0] or "") == str(_vc.SETTINGS_PATH):
+            return True
+        # ملف مش موجود خالص حاجة تانية: أول تشغيل مفيش إعدادات تتكتب فوقها،
+        # فالحفظ بيعمل الملف - والهجرة لازم تشتغل عشان الصفوف القديمة تتراجع.
+        return not os.path.exists(_vc.SETTINGS_PATH)
+    except Exception:
+        return False
 
 
 def claim_session():
@@ -204,12 +232,47 @@ def translate_languages():
 
 
 def translate_engines(settings=None):
-    """المحركات المتاحة دلوقتي: تلقائي + المحلي، والأونلاين بعد تفعيل صريح.
+    """كل محركات النسخة: تلقائي والمحلي والأونلاين، في قايمة واحدة.
 
-    القايمة نفسها جاية من translate.engine_choices، عشان مفيش خيار يتكرر
-    ومفيش محرك أونلاين يظهر من غير ما المستخدم يفعّله في الإعدادات.
+    القايمة نفسها جاية من translate.engine_choices: مفيش خيار يتكرر، ومفيش
+    محرك بيتشال منها عشان إعداد مقفول أو مفتاح ناقص. اللي بيقول السبب هو
+    engine_blocker، والواجهة بتعرضه جنب الاختيار.
     """
     return _translate.engine_choices(settings or {})
+
+
+_KEYS_LOADED = [False]
+
+
+def _ensure_keys(settings):
+    """المفاتيح بتتقرا مرة عند بدء التشغيل. لو الواجهة سألت قبل كده، بنقراها
+    هنا: سؤال «فيه مفتاح؟» ما ينفعش يترد عليه «لأ» من غير ما نسأل القبو أصلاً.
+
+    مرة واحدة بس: لو القبو بيرمي، كل سؤال كان هيعيد المحاولة الفاشلة.
+    """
+    if _KEYS_LOADED[0] or not settings:
+        return
+    try:
+        configure_keys(settings)
+    except Exception:
+        log_exception("configure_keys failed while answering an engine question")
+
+
+def engine_blocker(name, settings=None):
+    """ليه المحرك ده مش قادر يشتغل دلوقتي: كود ثابت أو "" لو مفيش مانع."""
+    _ensure_keys(settings)
+    return _translate.engine_blocker(name, settings or {})
+
+
+def engine_needs_key(name):
+    """المحرك ده بيشتغل بمفتاح API؟"""
+    return _translate.engine_needs_key(name)
+
+
+def engine_note(name, settings=None):
+    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي."""
+    _ensure_keys(settings)
+    return _translate.engine_note(name, settings or {})
 
 
 def online_engines_enabled(settings=None):
@@ -250,33 +313,58 @@ def _keyring():
         return None
 
 
-def load_keys(settings):
-    """مفاتيح الـAPI: من Windows Credential Manager الأول، وبعدها من ملف الإعدادات.
+def load_keys(settings, state=None):
+    """مفاتيح الـAPI: المخزّن في Credential Manager هو المرجع.
 
-    الترتيب ده بيخلّي النسخ القديمة اللي فيها مفاتيح في الملف شغالة، وفي نفس الوقت
-    أي مفتاح جديد مابيتكتبش في الملف.
+    المفتاح المخزّن بيكسب لو موجود. قيمة في ملف الإعدادات بتُستخدم بس لما مفيش
+    مفتاح مخزّن، وبتتنقل للـCredential Manager بعدها. الترتيب قبل كده كان
+    بالعكس: أي قيمة في الملف كانت بتكتب فوق المفتاح المخزّن، فقيمة قديمة في
+    الملف كانت بتمسح مفتاح أحدث اتحفظ بعدها - نفس العيب اللي الفرع ده موجود
+    عشان يمنعه، في الاتجاه التاني.
+
+    القبو اللي بيرمي استثناء حاجة تانية خالص من «مفيش مفتاح»: بنرجّع "" ونسجّل
+    الحالة `vault_failed` في `state`، وما بننقلش وما بنكتبش حاجة. الرجوع لقيمة
+    الملف في الحالة دي معناه إن قبو مش مقروء بيخفّض المستخدم لمفتاح قديم بصمت،
+    وممكن يكتبه فوق المفتاح السليم.
+
+    ولما المفتاح المخزّن يتأكد، نسخة الملف القديمة بتتشال من الإعدادات في
+    الذاكرة (الكتابة على القرص بتحصل في أول حفظ عادي - ما بنكتبش إعدادات من
+    هنا). لو سيبناها، أول قراءة فاشلة بعد كده هتلاقيها هي المرجع.
     """
     store = _keyring()
     values = {}
+    state = state if state is not None else {}
     for field in KEY_FIELDS:
         file_value = str(settings.get(field) or "")
         stored = ""
+        unreadable = False
         if store is not None:
             try:
                 stored = store.get_password(KEYRING_SERVICE, field) or ""
             except Exception:
-                stored = ""
-        if file_value:
-            # قيمة في الملف معناها آخر حفظ مقدرش يوصل للـkeyring، فهي الأحدث
-            values[field] = file_value
-            if store is not None and stored != file_value:
-                try:
-                    store.set_password(KEYRING_SERVICE, field, file_value)
-                    log("Moved %s from the settings file into Credential Manager" % field)
-                except Exception:
-                    log_exception("could not move %s into Credential Manager" % field)
+                unreadable = True
+                log_exception("could not read %s from Credential Manager" % field)
+        if unreadable:
+            values[field] = ""
+            state[field] = "vault_failed"
             continue
-        values[field] = stored
+        if stored:
+            values[field] = stored
+            state[field] = "stored"
+            if file_value:
+                settings[field] = ""
+                log("Cleared the settings-file copy of %s: the stored key is the reference"
+                    % field)
+            continue
+        values[field] = file_value
+        state[field] = "file" if file_value else "missing"
+        if store is not None and file_value:
+            # النسخة القديمة اللي المفتاح فيها في الملف بس: بننقله مرة واحدة
+            try:
+                store.set_password(KEYRING_SERVICE, field, file_value)
+                log("Moved %s from the settings file into Credential Manager" % field)
+            except Exception:
+                log_exception("could not move %s into Credential Manager" % field)
     return values
 
 
@@ -304,9 +392,13 @@ def keys_in_keyring():
 
 
 def configure_keys(settings):
-    keys = load_keys(settings)
+    state = {}
+    keys = load_keys(settings, state)
     _translate.configure({"deepl": keys.get("deepl_key"),
-                          "google_cloud": keys.get("google_cloud_key")})
+                          "google_cloud": keys.get("google_cloud_key")},
+                         key_state={"deepl": state.get("deepl_key", ""),
+                                    "google_cloud": state.get("google_cloud_key", "")})
+    _KEYS_LOADED[0] = True
     # نفس القرار بيوصل للمحرك: الأونلاين مقفول إلا لو المستخدم فعّله
     _translate.set_online_allowed(bool((settings or {}).get("online_engines")))
 
@@ -380,13 +472,42 @@ def export_glossary(path, settings):
     return _memory_io.write_glossary(path, pairs)
 
 
-def import_glossary(path, settings):
+def encoding_key(path):
+    """مفتاح الذاكرة: المسار + الحجم + وقت التعديل.
+
+    المسار لوحده ما يكفيش: ملف بنفس الاسم اتغيّر بعد كده لازم يتسأل عنه تاني.
+    """
+    try:
+        stat = os.stat(path)
+        return "%s|%d|%d" % (os.path.abspath(path), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        return os.path.abspath(str(path or ""))
+
+
+def remembered_encoding(settings, path):
+    """الترميز اللي المستخدم اختاره للملف ده قبل كده، أو ""."""
+    table = (settings or {}).get("file_encodings") or {}
+    if not isinstance(table, dict):
+        return ""
+    return str(table.get(encoding_key(path)) or "")
+
+
+def remember_encoding(settings, path, encoding):
+    """بيحفظ اختيار المستخدم للملف ده، عشان ما يتسألش عنه تاني."""
+    if not encoding:
+        return
+    table = dict((settings or {}).get("file_encodings") or {})
+    table[encoding_key(path)] = str(encoding)
+    settings["file_encodings"] = table
+
+
+def import_glossary(path, settings, encoding=""):
     """بيدمج قاموس من ملف في نص القاموس اللي المستخدم شايفه.
 
     بيرجّع {"read": اللي في الملف، "added": اللي اتضاف فعلًا، "total": إجمالي القاموس}.
     الأصل الموجود ما بيتغيّرش، فاستيراد ملف تاني ما بيدمّرش شغل المستخدم.
     """
-    pairs = _memory_io.read_glossary(path)
+    pairs = _memory_io.read_glossary(path, encoding or None)
     if not pairs:
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
     text, added = _memory_io.merge_glossary_text(
@@ -407,7 +528,7 @@ def export_tm(path, source_lang="", target_lang=""):
     return _memory_io.write_tm(path, rows, source_lang or "", target_lang or "")
 
 
-def import_tm(path):
+def import_tm(path, encoding=""):
     """بيدمج ذاكرة من ملف في ذاكرة الترجمة.
 
     الأسطر المستوردة بتتخزن بمحرك فاضي، والقراءة بقت بتقبلها زي أي سطر معتمد،
@@ -416,7 +537,7 @@ def import_tm(path):
     memory = tm_memory()
     if memory is None:
         raise _memory_io.MemoryIOError("ذاكرة الترجمة مش مفتوحة")
-    pairs = _memory_io.read_tm(path)
+    pairs = _memory_io.read_tm(path, encoding or None)
     if not pairs:
         raise _memory_io.MemoryIOError("الملف مفيهوش أزواج (أصل، ترجمة)")
     # الصفوف الموجودة بتتخطى (ما بنستبدلش ترجمة موجودة)، والباقي بيتكتب في
@@ -455,6 +576,51 @@ def quality_pass(rows, family, settings=None, target=""):
             % (summary["cards"], summary["changed"], summary["split"],
                summary["fixed"], summary["dropped"], summary.get("fast", 0)))
     return fixed, path
+
+
+def _translate_texts(engine_name, src, dst, texts):
+    """نصوص من مسار المستندات والنصوص، بنفس المحرك اللي المستخدم اختاره.
+
+    المسار ده كان بينده `translate_texts` مباشرة، ودي طريق Argos بس: الاختيار
+    كان بيتجاهَل، فالمستخدم اللي مختار Hy-MT3 أو DeepL كان بياخد Argos أو رسالة
+    «مفيش حزمة». الصفوف هنا وعاء للنص بس (مفيش توقيتات)، والترجمة بتعدي على نفس
+    التوجيه اللي بيستخدمه تاب الترجمة، فكل محرك بيتصرف زي ما هو معرّف.
+    """
+    rows = [[float(index), float(index + 1), str(text)]
+            for index, text in enumerate(texts)]
+    translated = _translate.translate_rows(
+        _vc.MODELS_DIR, src, dst, rows, engine=str(engine_name or "auto"),
+        log=_vc.log)
+    return [row[2] for row in translated]
+
+
+def translate_document(path, src, dst, engine_name, progress, cancel):
+    """مستند (docx/xlsx/odt/epub/csv): نصه بيتستخرج ويترجم، والناتج .txt."""
+    def translate(texts):
+        return _translate_texts(engine_name, src, dst, texts)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_document(path, src, dst, translate,
+                                               progress=report, cancel=cancel)
+
+
+def translate_text_file(path, src, dst, engine_name, progress, cancel):
+    """ترجمة ملف نصي: سطر بسطر، والناتج نص مش ترجمة لأن مفيش توقيتات.
+
+    المحرك هو نفسه المستخدم في الترجمة العادية، فالفرق في الشكل مش في الجودة.
+    """
+    def translate(texts):
+        return _translate_texts(engine_name, src, dst, texts)
+
+    def report(done, total):
+        if progress:
+            progress(done, total)
+
+    return _text_translate.translate_text_file(path, src, dst, translate,
+                                                progress=report, cancel=cancel)
 
 
 def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glossary=None,
@@ -541,27 +707,60 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if hits:
         result = _tm.merge_rows(rows, pending, engine_result, hits)
 
+    if not auto:
+        # Explicit selection chooses an engine, not permission to publish its
+        # invalid full output. Validate the complete result, including cache
+        # hits, before writing any new memory rows or the subtitle file.
+        valid, reason = _translate.validate_output(rows, [row[2] for row in result], src, dst)
+        if not valid:
+            raise _translate.EngineError(reason)
+
+    # الحكم على السطر بيتاخد قبل أي كتابة في الذاكرة: السطر اللي الترجمة بترفضه
+    # مايتخزنش، لأنه لو اتخزن هيرجع من الذاكرة في التشغيل الجاي كأنه ترجمة
+    # معتمدة. الفحص هنا مش زينة، فهو شرط للكتابة.
+    blocked = []
+    blocked_known = True
+    try:
+        _report = _qa.check_rows(rows, result, src=src, dst=dst)
+        blocked = list(_qa.viewer_blocked_lines(_report))
+    except Exception:
+        blocked_known = False
+        log_exception("could not check the translated rows for blocked lines")
+
     if memory is not None and engine_result:
-        try:
-            stored = 0
-            skipped = 0
-            for index, translated in zip(pending, engine_result):
-                if index >= len(rows):
-                    continue
-                if _qa.is_untranslated_cue(rows[index][2], translated[2], src, dst):
-                    # سطر رجع زي ما هو: مش ترجمة، وما بيتخزنش. تخزينه بيعني
-                    # إن التشغيل الجاي بيرجّعه من الذاكرة، فالعيب بيكرر نفسه
-                    # حتى بعد ما المستخدم يصلّحه بإيده.
-                    skipped += 1
-                    continue
-                if memory.put(rows[index][2], translated[2], used):
-                    stored += 1
-            if skipped:
-                _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)
-            if stored:
-                _vc.log("Translation memory: stored %d new line(s)" % stored)
-        except Exception:
-            log_exception("translation memory store failed")
+        if not blocked_known:
+            # «الفحص مش متاح» مش «صفر سطر محجوب»: من غير حكم موثوق ما بنكتبش
+            # صفوف جديدة خالص، بدل ما نخزّن سطر مرجوع ومش عارفين.
+            _vc.log("Translation memory: not updated because the line check did not run")
+        else:
+            blocked_set = set(blocked)
+            try:
+                stored = 0
+                skipped = 0
+                held = 0
+                for index, translated in zip(pending, engine_result):
+                    if index >= len(rows):
+                        continue
+                    if index in blocked_set:
+                        # سطر محجوب: بيتعرض بنصه الأصلي، ومايتخزنش
+                        held += 1
+                        continue
+                    if _qa.is_untranslated_cue(rows[index][2], translated[2], src, dst):
+                        # سطر رجع زي ما هو: مش ترجمة، وما بيتخزنش. تخزينه بيعني
+                        # إن التشغيل الجاي بيرجّعه من الذاكرة، فالعيب بيكرر نفسه
+                        # حتى بعد ما المستخدم يصلّحه بإيده.
+                        skipped += 1
+                        continue
+                    if memory.put(rows[index][2], translated[2], used):
+                        stored += 1
+                if skipped:
+                    _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)
+                if held:
+                    _vc.log("Translation memory: %d blocked line(s) were not stored" % held)
+                if stored:
+                    _vc.log("Translation memory: stored %d new line(s)" % stored)
+            except Exception:
+                log_exception("translation memory store failed")
 
     if protected:
         missing = 0
@@ -581,12 +780,6 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
             _vc.log("Corrections: %d replacement(s) after translating" % applied)
     # سطر محجوب: بيتعلّم بنصه الأصلي وبيتعدّ، والملف بيتكتب كامل. المستخدم
     # بيشوف سطر محتاج تصليح، مش ملف فشل - وده الفرق بين عيب في سطر وعيب في شغل.
-    blocked = []
-    try:
-        report = _qa.check_rows(rows, result, src=src, dst=dst)
-        blocked = list(_qa.viewer_blocked_lines(report))
-    except Exception:
-        log_exception("could not check the translated rows for blocked lines")
     for index in blocked:
         if 0 <= index < len(result):
             result[index][2] = rows[index][2]
@@ -634,6 +827,10 @@ def burn_style(font_size, color_label, position, outline, font=""):
 def burn(video, srt, job, on_status, style, top=False):
     """top=True بتحط الترجمة فوق: المحرك بيعملها بعلامة {\an8} جوه كل سطر."""
     return _vc.burn_subs(video, srt, job, on_status, style, top=bool(top))
+
+def burn_vertical(video, srt, job, on_status, style):
+    return _vc.burn_vertical(video, srt, job, on_status, style)
+
 
 def has_video_stream(video):
     """فيه مسار فيديو فعلي؟ (نفس سؤال المحرك، عشان الخطوة التلقائية تعرف تتخطى الحرق لملف صوت)."""
@@ -840,7 +1037,7 @@ _REQUIRED_KEYS = {"faster_whisper": "whisper", "pysubs2": "subs", "tkinterdnd2":
                   "fpdf": "pdf", "arabic_reshaper": "arabic", "bidi": "bidi"}
 
 CHECK_ROWS = ("python", "ffmpeg", "whisper", "dnd", "subs", "ctranslate2", "sentencepiece",
-              "pdf", "arabic", "bidi", "demucs", "ffsubsync", "subtitle", "models",
+              "pdf", "arabic", "bidi", "uharfbuzz", "demucs", "ffsubsync", "subtitle", "models",
               "translation")
 
 
@@ -880,7 +1077,7 @@ def check_status():
         ok = _module_ok(module)
         add(required_key(module), package,
             _i18n.t("installed") if ok else _i18n.t("not installed"),
-            "ok" if ok else "missing")
+            "ok" if ok else ("optional" if module == "uharfbuzz" else "missing"))
 
     demucs = demucs_available()
     add("demucs", "demucs", _i18n.t("installed") if demucs else _i18n.t("not installed"),
@@ -1005,25 +1202,37 @@ def read_subs(path):
 
 
 def save_subs(path, rows):
-    """بيكتب الملف مع نسخة .bak، ويرجّع المسار اللي اتكتب فعلاً.
-
-    ملف .ass مش بيتكتب فوقه نص SRT: زي محرر Tk، بنحفظ نسخة .srt جانبه ونرجّع
-    مسارها، فالملف الأصلي ما بيتغيّرش. وقايمة فاضية بترفض الكتابة خالص، عشان
-    «اختار الكل ثم امسح ثم احفظ» ما يكتبش ملف صفر فوق ترجمة المستخدم.
-    """
+    """Save the real subtitle format, with a backup before atomic replacement."""
     import shutil
+    import tempfile
     rows = [[float(row[0]), float(row[1]), str(row[2])] for row in rows]
     if not rows:
         raise RuntimeError(_i18n.t("There are no lines in this file."))
     target = str(path)
-    if os.path.splitext(target)[1].lower() not in (".srt", ".vtt"):
+    extension = os.path.splitext(target)[1].lower()
+    if extension == ".ass":
+        # Preserve the existing ASS-to-SRT copy behavior and the original ASS.
         target = os.path.splitext(target)[0] + ".srt"
-    if os.path.exists(target):
-        try:
-            shutil.copyfile(target, target + ".bak")
-        except Exception:
-            log_exception("Could not make a backup copy")
-    _vc.write_srt_rows(target, rows)
+        extension = ".srt"
+    if extension not in (".srt", ".vtt", ".ssa"):
+        raise RuntimeError(_i18n.t("This subtitle format cannot be saved here. Use Save As."))
+    if extension == ".vtt":
+        writer = lambda temporary: _subtitles.write_edited_vtt(temporary, target, rows)
+    elif extension == ".ssa":
+        writer = lambda temporary: _subtitles.write_edited_ssa(temporary, target, rows)
+    else:
+        writer = lambda temporary: _vc.write_srt_rows(temporary, rows)
+    fd, temporary = tempfile.mkstemp(prefix=".subflow-save-", suffix=extension,
+                                     dir=os.path.dirname(os.path.abspath(target)))
+    os.close(fd)
+    try:
+        writer(temporary)
+        if os.path.exists(target):
+            shutil.copy2(target, target + ".bak")
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
     _vc.log("Saved: " + target)
     return target
 
