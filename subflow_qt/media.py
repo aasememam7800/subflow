@@ -236,7 +236,9 @@ class VideoSurface(QtWidgets.QGraphicsView):
                 break
             font.setPixelSize(max(11, int(font.pixelSize() * max(0.6, room / width))))
             metrics = QtGui.QFontMetricsF(font)
-        # القصّ الأخير: مهما كان اتجاه النص، العرض المرسوم ما بيعديش المساحة
+        # القصّ الأخير: مهما كان اتجاه النص، العرض المرسوم ما بيعديش المساحة.
+        # ElideRight بيسيب بداية النص المنطقية ظاهرة في العربي والإنجليزي (اتأكدت
+        # من الرسم: ElideLeft في العربي كان بياكل أول الجملة).
         shown = metrics.elidedText(self.text, QtCore.Qt.ElideRight, room)
         width = metrics.horizontalAdvance(shown)
         x = rect.center().x() - width / 2.0

@@ -346,6 +346,21 @@ class LayoutFitTest(unittest.TestCase):
                 "%s: %d px of cue in a %d px row leaves no room to paint it"
                 % (lang, wrapped, rect.height()))
 
+    def test_a_cue_is_drawn_in_its_own_direction_inside_the_other_interface(self):
+        """سطر عربي جوه واجهة إنجليزي بيتعزل، وسطر إنجليزي جوه واجهة عربي كمان.
+
+        العزل هو اللي بيخلي السطر التاني من النص الملفوف على نفس جهة لغته،
+        وعلامة القصّ (…) على آخر النص المنطقي مش على أوله.
+        """
+        from subflow_qt.lines import LineDelegate
+        from subflow_qt import bidi
+        arabic = "الملف اللي إحنا بنتكلم عنه"
+        latin = "the file we are talking about"
+        self.assertTrue(LineDelegate._drawn(arabic, False).startswith(bidi.LRI))
+        self.assertTrue(LineDelegate._drawn(latin, True).startswith(bidi.LRI))
+        self.assertEqual(LineDelegate._drawn(arabic, True), arabic)
+        self.assertEqual(LineDelegate._drawn(latin, False), latin)
+
     # ---------- الشاشة كلها ----------
     def test_no_two_visible_widgets_overlap_anywhere(self):
         for lang in ("en", "ar"):

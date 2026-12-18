@@ -119,6 +119,20 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         return (int(QtCore.Qt.AlignRight if rtl else QtCore.Qt.AlignLeft)
                 | int(QtCore.Qt.AlignTop) | int(QtCore.Qt.TextWordWrap))
 
+    @staticmethod
+    def _drawn(text, row_rtl):
+        """النص جاهز للرسم: معزول لو اتجاهه مختلف عن اتجاه الصف.
+
+        من غير العزل ده، علامة القصّ (…) في سطر إنجليزي جوه واجهة عربي بتطلع
+        على الشمال، لأن القوس البصري للفقرة عربي — فبتقرا كأن الكلام اتقطع من
+        أوله وهو مقطوع من آخره.
+        """
+        text = str(text or "")
+        own = bidi.is_rtl(text)
+        if own is not None and bool(own) != bool(row_rtl):
+            return bidi.isolate(text)
+        return text
+
     def wrapped_height(self, text, width, rtl):
         metrics = QtGui.QFontMetrics(bidi.ui_font(14))
         box = metrics.boundingRect(QtCore.QRect(0, 0, int(width), 10000),
@@ -129,8 +143,10 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         """ارتفاع الصف المختار: السطر كامل ملفوف، من غير قصّ."""
         line = self.panel.model.line(index.row())
         text = str(getattr(line, "text", "") or "")
-        height = self.wrapped_height(text, self._text_width(option),
-                                     option.direction == QtCore.Qt.RightToLeft)
+        row_rtl = option.direction == QtCore.Qt.RightToLeft
+        height = self.wrapped_height(
+            self._drawn(text, row_rtl), self._text_width(option),
+            bidi.text_direction(text, row_rtl))
         return max(SELECTED_HEIGHT, SELECTED_PAD_TOP + height + SELECTED_PAD_BOTTOM)
 
     def sizeHint(self, option, index):
@@ -143,7 +159,12 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         if line is None:
             return
         colors = _colors()
+        # اتجاهين مش واحد: ترتيب الصف (الرقم والتايم كود) بيمشي مع الواجهة،
+        # والنص نفسه بيمشي مع لغته. سطر عربي في واجهة إنجليزي بيتقري من اليمين،
+        # وسطر إنجليزي في واجهة عربي بيتقري من الشمال — وإلا السطر التاني من
+        # نص ملفوف بيطلع على الجهة الغلط ويبان كأن كلمة اتقطعت.
         rtl = option.direction == QtCore.Qt.RightToLeft
+        text_rtl = bidi.text_direction(line.text, rtl)
         rect = option.rect.adjusted(2, 1, -2, -1)
         selected = index.row() == self.panel.selected_row()
         painter.save()
@@ -221,14 +242,17 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         painter.setFont(bidi.ui_font(14))
         painter.setPen(QtGui.QColor(colors["text"]))
         metrics = painter.fontMetrics()
+        text_align = QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter if text_rtl else \
+            QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter
         if selected:
             body = QtCore.QRect(text_rect.left(), inner.top() + SELECTED_PAD_TOP,
                                 text_rect.width(),
                                 max(20, rect.height() - SELECTED_PAD_TOP - SELECTED_PAD_BOTTOM))
-            painter.drawText(body, self._wrap_flags(rtl), str(line.text or ""))
+            painter.drawText(body, self._wrap_flags(text_rtl), self._drawn(line.text, rtl))
         else:
+            # ElideRight بيسيب بداية السطر المنطقية ظاهرة في اللغتين
             text = metrics.elidedText(line.text, QtCore.Qt.ElideRight, text_rect.width())
-            painter.drawText(text_rect, align, text)
+            painter.drawText(text_rect, text_align, self._drawn(text, rtl))
         painter.restore()
 
     def helpEvent(self, event, view, option, index):
@@ -253,8 +277,10 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
     def createEditor(self, parent, option, index):
         editor = QtWidgets.QLineEdit(parent)
         editor.setObjectName("InlineEdit")
-        editor.setAlignment(QtCore.Qt.AlignRight if option.direction == QtCore.Qt.RightToLeft
-                            else QtCore.Qt.AlignLeft)
+        line = self.panel.model.line(index.row())
+        text_rtl = bidi.text_direction(getattr(line, "text", ""),
+                                      option.direction == QtCore.Qt.RightToLeft)
+        editor.setAlignment(QtCore.Qt.AlignRight if text_rtl else QtCore.Qt.AlignLeft)
         editor.setFont(bidi.ui_font(14))
         return editor
 
