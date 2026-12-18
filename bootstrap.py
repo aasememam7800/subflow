@@ -49,7 +49,8 @@ def out(text=""):
 def run(command, timeout=1800):
     try:
         result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, encoding="utf-8", errors="replace", timeout=timeout)
+                                text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return result.returncode, result.stdout or ""
     except Exception as error:
         return 1, str(error)

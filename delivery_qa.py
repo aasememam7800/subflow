@@ -498,7 +498,8 @@ def probe_burned(path, ffprobe=""):
         result = subprocess.run(
             [tool, "-v", "error", "-print_format", "json",
              "-show_format", "-show_streams", str(path)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception:
         return {"error": "ffprobe_failed"}
     if result.returncode != 0:
@@ -600,7 +601,8 @@ class FfmpegProbe:
         try:
             result = subprocess.run(command, cwd=self.workdir,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    timeout=180)
+                                    timeout=180,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except Exception:
             return None
         if result.returncode != 0:
