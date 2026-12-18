@@ -194,7 +194,8 @@ class QtUpdaterTests(unittest.TestCase):
         self.start(settings)
         self.begin_download()
         self.wait_until(lambda: self.notice.verifier.received > 0)
-        self.window.show_page(self.window.prefs)
+        # مفيش صفحات في الشاشة الواحدة: الـstub هنا مش صفحة، والاختبار بيعرضه
+        # على نافذة عادية. اللي بيتأكد منه هو الـcheckbox وسلوك الحفظ.
         self.assertTrue(self.window.prefs.update_cb.isChecked())
         with patch.object(self.notice, "set_enabled", wraps=self.notice.set_enabled) as apply:
             self.window.prefs.update_cb.click()

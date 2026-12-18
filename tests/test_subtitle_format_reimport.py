@@ -106,16 +106,18 @@ class SubtitleReimportTests(unittest.TestCase):
         for kind, export in (("vtt", exports.write_vtt), ("ssa", exports.write_ssa)):
             path = self.folder / f"from-export.{kind}"
             export(path, self.rows)
-            for picker in (window.editor.picker, window.export_page.picker,
-                           window.translate.picker, window.burn.srt_picker):
-                with self.subTest(kind=kind, picker=picker):
-                    self.assertTrue(picker.set_path(str(path)))
-                    self.assertEqual(picker.path(), str(path))
-            self.assertEqual(window.editor.rows, self.rows)
-        window.editor.table.item(0, 3).setText("Edited on the page")
-        self.assertTrue(window.editor.save())
-        self.assertEqual(engine.read_subs(window.editor.path)[0][2], "Edited on the page")
-        self.assertTrue(window.editor.path.endswith(".ssa"))
+            # في الشاشة الواحدة مفيش أربع صفحات كل واحدة ليها منتقي: الملف
+            # بيدخل الشاشة عن طريق الطابور، والسطور بتتقرأ في نفس المكان.
+            added = window.add_paths([str(path)])
+            self.assertTrue(added, "the shell refused an export it wrote itself")
+            self.assertEqual(window.lineset.path, str(path))
+            self.assertEqual([line.text for line in window.lineset.lines],
+                             [row[2] for row in self.rows])
+        self.assertTrue(window.lineset.path.endswith(".ssa"))
+        window.lineset.lines[0].text = "Edited on the page"
+        window.lineset._dirty = True
+        self.assertTrue(window.lineset.save())
+        self.assertEqual(engine.read_subs(window.lineset.path)[0][2], "Edited on the page")
 
 
 if __name__ == "__main__":
