@@ -199,6 +199,30 @@ class FakeEngine(object):
     def translate_engine_paid(self, name):
         return name in ("deepl", "google_cloud", "google")
 
+    def online_engine(self, name):
+        return str(name or "").lower() in ("google", "mymemory", "deepl", "google_cloud")
+
+    def engine_blocker(self, name, settings=None, src="", dst=""):
+        # صفحة الترجمة بتسأل قبل ما تشتغل، والرد "" معناه المحرك قادر
+        return ""
+
+    def friendly_engine_error(self, name, error):
+        return "Problem: %s" % error
+
+    def translate_text_file(self, path, src, dst, engine, progress=None, cancel=None):
+        # وضع النص: مفيش توقيتات، فالناتج ملف نصي مترجم جنب الأصل
+        self.text_translated = getattr(self, "text_translated", []) + [(path, src, dst, engine)]
+        if progress:
+            progress(1, 1)
+        target = os.path.splitext(path)[0] + "." + str(dst) + ".txt"
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("translated\n")
+        return target, 1
+
+    def translate_document(self, path, src, dst, engine, progress=None, cancel=None):
+        self.documents_translated = getattr(self, "documents_translated", []) + [path]
+        return self.translate_text_file(path, src, dst, engine, progress, cancel)
+
     def default_engine(self):
         return "argos"
 
@@ -837,14 +861,17 @@ class WorkspaceTest(unittest.TestCase):
                              '<w:document xmlns:w="http://schemas.openxmlformats.org/'
                              'wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>نص</w:t>'
                              '</w:r></w:p></w:body></w:document>')
-        # main كان بيبعت المستند لصفحة الترجمة في وضع النص. الشاشة الواحدة
-        # ملهاش صفحة ترجمة لسه، فالمستند بيترفض بصوت عالي بسبب نوعه - واللي
-        # بيتأكد منه هنا إنه مش بيتبلع ومش بيتحط في الطابور. القدرة نفسها
-        # (مستند في وضع النص) بقت صف في جدول التكافؤ.
+        # المستند مالوش توقيتات، فمكانه صفحة الترجمة في وضع النص: الملف بيتحط
+        # فيها على طول، ومش بيتضاف للطابور كأنه فيديو.
         said = window._route_dropped([path])
         self.assertEqual(len(window.batch.files), 0)
         self.assertTrue(any("report.docx" in line for line in said),
-                        "a document was refused without naming it: %r" % (said,))
+                        "a document was routed without naming it: %r" % (said,))
+        self.assertIsNotNone(window._translate_dialog, "no translate page was opened")
+        page = window._translate_dialog.page
+        self.assertEqual(os.path.abspath(page.picker.path()), os.path.abspath(path))
+        self.assertTrue(page.text_mode(), "a document must open in text mode")
+        self.assertTrue(page.document_mode())
 
     def test_an_encrypted_document_says_password_not_unsupported(self):
         # «محمي بكلمة سر» و«صيغة مش مدعومة» مشكلة مختلفة وحل مختلف
@@ -912,10 +939,14 @@ class WorkspaceTest(unittest.TestCase):
         txt = os.path.join(folder, "transcript.txt")
         open(txt, "w", encoding="utf-8").write("words without any timing information\n")
         said = window._route_dropped([txt])
-        # النص مالوش توقيتات: main كان بيبعته لصفحة الترجمة في وضع النص،
-        # والشاشة الواحدة بتقول السبب بدل ما تبلعه. القدرة صف تكافؤ.
+        # النص مالوش توقيتات: بيتبعت لصفحة الترجمة في وضع النص، ومستحيل يتعامل
+        # كسطر واحد بتوقيت مخترع: المحرر بيفضل فاضي والطابور كمان.
         self.assertIn("transcript.txt", " ".join(said))
+        self.assertEqual(window.lineset.path, "")
         self.assertEqual(len(window.batch.files), 0)
+        page = window._translate_dialog.page
+        self.assertEqual(os.path.abspath(page.picker.path()), os.path.abspath(txt))
+        self.assertTrue(page.text_mode())
 
     def test_a_dropped_glossary_goes_to_settings_ready_to_import(self):
         _engine, window = self.make()
@@ -923,9 +954,13 @@ class WorkspaceTest(unittest.TestCase):
         txt = os.path.join(folder, "glossary.txt")
         open(txt, "w", encoding="utf-8").write("name\tالاسم\nterm\tالمصطلح\n")
         said = window._route_dropped([txt])
-        # القاموس مالوش مكان في الشاشة الواحدة لسه: بيترفض بصوته.
+        # القاموس بيتجهّز في خانة الاستيراد اللي في الإعدادات، والصفحة بتتفتح
         self.assertIn("glossary.txt", " ".join(said))
         self.assertEqual(len(window.batch.files), 0)
+        self.assertIsNotNone(window._drop_settings, "the settings page did not open")
+        from subflow_qt.strings import tr
+        self.assertEqual(window._drop_settings.page.glossary_hint.text(),
+                         tr("glossary_ready") % "glossary.txt")
 
     # ---------- الطابور ----------
     def test_add_paths_filters_dedupes_and_expands_folders(self):

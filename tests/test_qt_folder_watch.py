@@ -32,6 +32,39 @@ class FolderWatchPolicyTest(unittest.TestCase):
     def observe(self, sample, now):
         self.inbox.observe(sample, now, 5)
 
+    def test_across_scans_arrival_decides_and_within_one_scan_the_name_does(self):
+        """جوه الـscan الواحد الترتيب اسمي؛ بين scans الترتيب هو ترتيب الوصول.
+
+        observe() بيرتّب الإضافات بالاسم قبل ما يحطها في pending، فالترتيب جوه
+        الـscan محسوم من غير scan_directory. اللي بيحدد الترتيب بين ملفين
+        وصلوا في scans مختلفة هو اللي وصل الأول - وده اللي بيخلي اختبار
+        بيقارن طابور حقيقي يعتمد على عدد الـscans، مش على سلوك.
+        """
+        seed = Fingerprint(1, 9, 400, 0)
+        zzz = Fingerprint(1, 10, 500, 1)
+        aaa = Fingerprint(1, 20, 600, 2)
+        self.observe({"seed.mp4": seed}, 0)                      # baseline
+        for at in (5, 10, 15, 20):
+            self.observe({"seed.mp4": seed, "zzz.mp4": zzz}, at)  # zzz arrives first
+        for at in (25, 30, 35, 40, 45, 50):
+            self.observe({"seed.mp4": seed, "zzz.mp4": zzz, "aaa.mp4": aaa}, at)
+        ready = self.inbox.next_ready()
+        self.assertIsNotNone(ready, "nothing became ready to dispatch")
+        # zzz وصل الأول، فبيخرج الأول - رغم إن aaa قبله أبجديًا.
+        self.assertEqual(ready[0], "zzz.mp4")
+
+    def test_two_files_arriving_in_one_scan_are_ordered_by_name(self):
+        """نفس الـscan: الترتيب اسمي، والأبجدي الأول بيخرج الأول."""
+        seed = Fingerprint(1, 9, 400, 0)
+        zzz = Fingerprint(1, 10, 500, 1)
+        aaa = Fingerprint(1, 20, 600, 2)
+        self.observe({"seed.mp4": seed}, 0)
+        for at in (5, 10, 15, 20):
+            self.observe({"seed.mp4": seed, "zzz.mp4": zzz, "aaa.mp4": aaa}, at)
+        ready = self.inbox.next_ready()
+        self.assertIsNotNone(ready, "nothing became ready to dispatch")
+        self.assertEqual(ready[0], "aaa.mp4")
+
     def test_baseline_and_growth_reset_size_and_mtime(self):
         existing = Fingerprint(1, 10, 500, 1)
         def sample(size, modified):
@@ -169,6 +202,50 @@ class FolderWatchQtTest(unittest.TestCase):
         settings.start()
         self.addCleanup(settings.stop)
 
+    def test_a_scan_returns_the_folder_in_name_order(self):
+        """الـscan بيرجّع الأسماء بترتيب أبجدي، مش بترتيب الدليل.
+
+        الترتيب ده هو اللي طابور المتابعة بيمشي عليه، والمستخدم بيشوفه: أنهي
+        ملف بيتعالج الأول. من غير الترتيب ده كان بييجي من فهرسة الـNTFS،
+        فالاختبار اللي بيقارن الطابور كان بيعتمد على حظّ التشغيل.
+        """
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        # بالعكس: الأبجدي الأخير بيتعمل الأول
+        for name in ("zulu.mp4", "mike.mp4", "Alpha.mp4"):
+            (folder / name).write_bytes(b"v")
+        found = scan_directory(str(folder), (".mp4",), ())
+        self.assertEqual([os.path.basename(path) for path in found],
+                         ["Alpha.mp4", "mike.mp4", "zulu.mp4"])
+
+    def test_the_watch_panel_is_built_after_the_state_its_slots_read(self):
+        """اللوحة بتتبني بعد الحالة اللي الـslot بتقراها.
+
+        scan بينزل بين بناء اللوحة وتهيئة busy بيرمي AttributeError من جوّه
+        الـslot؛ Qt بيطبع التريس ويكمّل، فالـscan بيتشال بصمت - وملف المستخدم
+        اللي المفروض يتلقّط ممكن ما يتلقّطش خالص، بشكل متقطّع ومستحيل يتكرر
+        من تقرير عطل.
+        """
+        import subflow_qt.window as window_module
+        seen = {}
+        original = window_module.WatchPanel
+
+        class Probe(original):
+            def __init__(self, host):
+                seen["busy"] = hasattr(host.window, "busy")
+                seen["thread"] = hasattr(host.window, "thread")
+                super().__init__(host)
+
+        with patch.object(window_module, "WatchPanel", Probe):
+            window = MainWindow(self.engine, self.engine.load_settings())
+            self.addCleanup(window.close)
+        self.assertTrue(seen.get("busy"),
+                        "the watch panel is built before window.busy exists: a "
+                        "scan landing in that window raises AttributeError out of "
+                        "the slot and is dropped")
+        self.assertTrue(seen.get("thread"),
+                        "the watch panel is built before window.thread exists")
+
     def start_watch(self, folder=None):
         self.watch.set_folder(str(folder or self.folder))
         self.watch.timer.setInterval(30)
@@ -233,9 +310,14 @@ class FolderWatchQtTest(unittest.TestCase):
             self.assertEqual({call[0] for call in self.engine.calls}, {str(good), str(bad)})
             self.assertTrue(all(not call[1]["open_output_after"] for call in self.engine.calls))
             self.assertEqual(self.engine.opened, [])
-            # الشاشة الواحدة: الملف اليدوي الأول، واللي المتابعة جابته بعده
-            self.assertEqual([entry.path for entry in self.window.batch.files],
-                             [str(manual), str(bad), str(good)])
+            # الشاشة الواحدة: الملف اليدوي وملفّين جابتهم المتابعة، كلهم في
+            # نفس الطابور. الترتيب بين bad وgood مش موضوع الاختبار: الملفين
+            # بيتعملوا في لحظتين مختلفتين، فترتيبهم بييجي من عدد الـscans اللي
+            # شافت كل واحد - توقيت مش سلوك. الترتيب نفسه متغطي في
+            # test_a_scan_returns_the_folder_in_name_order (scan واحد) وفي
+            # test_a_file_seen_in_an_earlier_scan_comes_first (أكتر من scan).
+            self.assertEqual({entry.path for entry in self.window.batch.files},
+                             {str(manual), str(bad), str(good)})
             self.assertIn("boom", self.state(bad)["detail"])
             self.assertTrue(os.path.isfile(self.state(good)["output"]))
             self.window.open_action.trigger()
