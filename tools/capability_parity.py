@@ -238,6 +238,20 @@ class ToolError(Exception):
     pass
 
 
+def display_path(path, root):
+    """A path to print in the report: relative when it can be, absolute when not.
+
+    Windows gives a drive its own mount, and `os.path.relpath` raises ValueError
+    for a path on another drive rather than returning something useless. A gate
+    that dies building its own report is the failure this tool exists to catch,
+    so the absolute path is printed instead.
+    """
+    try:
+        return os.path.relpath(path, root)
+    except ValueError:
+        return path
+
+
 # ---------------------------------------------------------------- git side
 
 
@@ -1465,7 +1479,7 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
                             for e in applied.get(c["id"], [])]} for c, d in lost],
         "lost_by_owner": dict(by_owner),
         "allowlist": {
-            "path": os.path.relpath(args.allowlist, args.repo) if os.path.exists(args.allowlist)
+            "path": display_path(args.allowlist, args.repo) if os.path.exists(args.allowlist)
                     else args.allowlist,
             "entries": len(allowlist),
             "by_decision": dict(decisions),
@@ -1485,7 +1499,7 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
                          for c, _d in decided_open],
         "mapping": {
             "present": mapping_present,
-            "path": os.path.relpath(mapping_path, args.repo) if mapping_present
+            "path": display_path(mapping_path, args.repo) if mapping_present
                     else mapping_path,
             "rows": len(mapping_rows),
             "reached": sum(1 for row in mapping_rows.values() if row["status"] == "reached"),

@@ -301,6 +301,29 @@ class TheGateWithNoDiff(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
 
 
+    def test_a_path_on_another_drive_is_printed_not_fatal(self):
+        # Windows: the test's temp folder is on C: and the checkout on D:, and
+        # os.path.relpath raises ValueError for a path on another drive. The gate
+        # died building its own report - exit 1, nothing on stdout - which from
+        # the outside is a check that failed for no stated reason.
+        real = os.path.relpath
+
+        def refuse(path, start=None):
+            raise ValueError("path is on mount 'C:', start on mount 'D:'")
+
+        os.path.relpath = refuse
+        try:
+            shown = parity.display_path("C:\\temp\\parity-mapping.md", "D:\\a\\subflow")
+        finally:
+            os.path.relpath = real
+        self.assertEqual(shown, "C:\\temp\\parity-mapping.md")
+
+    def test_a_relative_path_stays_relative(self):
+        here = os.path.join(ROOT, "docs", "parity-mapping.md")
+        self.assertEqual(parity.display_path(here, ROOT),
+                         os.path.join("docs", "parity-mapping.md"))
+
+
 class TheGateOnAChangedSurface(unittest.TestCase):
     """The gate on a main whose surface moved: stale decisions do not block."""
 
