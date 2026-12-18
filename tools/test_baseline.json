@@ -151,6 +151,10 @@
   "methods": 10,
   "plain": 0
  },
+ "tests/test_pdf_actual_text.py": {
+  "methods": 5,
+  "plain": 0
+ },
  "tests/test_pdf_export.py": {
   "methods": 4,
   "plain": 0
