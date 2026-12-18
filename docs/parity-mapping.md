@@ -175,9 +175,17 @@ work the gate is now pointing at rather than a judgement about the shell.
 
 ## The triage of 18 December, and what came of it
 
-Classified on 18 December, before the rows were resolved. The counts below are the state on that day, kept as the record of the triage; the rows themselves have moved since. Bucket 1: gone by design. Bucket 2:
-wired in the shell, no test names the symbol the gate looks for. Bucket 3: genuinely
-missing. Counts: **7 by design, 29 wired but unnamed, 5 genuinely missing**.
+The triage split the rows the gate had left open into three kinds. Those the shell
+deliberately does not have: they stayed gaps, with the reason and what the user
+does instead. Those that were wired in the shell with no test naming the symbol
+the gate looks for: each got a test that names it, and the row now says reached
+with the control and the test. Those genuinely missing: they are gaps with the
+reason, and the ones that matter are decisions for the next release rather than
+work in this one.
+
+What each row was classified on is in the table below. It is a record of how the
+decisions were reached, not a live count: the rows themselves carry the state,
+and the gate is where a number comes from.
 
 | capability | bucket | evidence |
 |---|---|---|
