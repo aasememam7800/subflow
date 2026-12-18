@@ -108,8 +108,11 @@ class SubtitleReimportTests(unittest.TestCase):
             export(path, self.rows)
             # في الشاشة الواحدة مفيش أربع صفحات كل واحدة ليها منتقي: الملف
             # بيدخل الشاشة عن طريق الطابور، والسطور بتتقرأ في نفس المكان.
-            added = window.add_paths([str(path)])
-            self.assertTrue(added, "the shell refused an export it wrote itself")
+            # المسار بيدخل الشاشة من نفس مكان أي ملف بيدخلها: التوجيه
+            # بيسأل نوعه ويحطه في السطور.
+            window.open_paths([str(path)])
+            self.assertEqual(window.lineset.path, str(path),
+                             "the shell refused an export it wrote itself")
             self.assertEqual(window.lineset.path, str(path))
             self.assertEqual([line.text for line in window.lineset.lines],
                              [row[2] for row in self.rows])

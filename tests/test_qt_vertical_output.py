@@ -10,6 +10,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6 import QtWidgets
 
+from subflow_qt import frozen
+
+# الخرج الرأسي مقفول للمستخدم دلوقتي (subflow_qt/frozen.py). الاختبارات دي
+# بتختبر السلوك اللي ورا القفل، فبتفتحه لنفسها؛ الغياب نفسه بيتأكد في
+# tests/test_frozen_features.py.
+frozen.UNLOCKED.add("vertical_output")
+
 import delivery_qa
 import engine as real_engine
 import i18n

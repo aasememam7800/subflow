@@ -342,9 +342,5 @@
  "tests/test_vertical_output.py": {
   "methods": 11,
   "plain": 0
- },
- "tests/test_window_drop.py": {
-  "methods": 10,
-  "plain": 0
  }
 }

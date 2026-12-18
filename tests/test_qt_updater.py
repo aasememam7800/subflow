@@ -186,6 +186,8 @@ class QtUpdaterTests(unittest.TestCase):
         save = self.enterContext(patch.object(engine, "save_settings", return_value=True))
         settings = {}
         self.window = MainWindow(engine, settings)
+        # الاختبار بيبني نافذته بنفسه، فالـstub اللي في setUp مش عليها
+        self.window.prefs = Preferences(self.window)
         self.window.show()
         self.addCleanup(self.window.deleteLater)
         self.server.asset_part_sent = threading.Event()
