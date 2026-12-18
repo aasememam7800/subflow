@@ -26,6 +26,7 @@ musicpack.py
 lastrun.py
 diag.py
 engine.py
+explorer_menu.py
 engine_resilience.py
 hymt3.py
 qc.py

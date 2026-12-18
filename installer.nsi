@@ -53,6 +53,10 @@ Section "Install"
   Push "$LOCALAPPDATA\SubFlow"
   Call CleanOldSourceInstall
 
+  ; The right-click entry writes itself through the program, so the registry
+  ; values live in one file (explorer_menu.py) and not in a second copy here.
+  ExecWait '"$INSTDIR\SubFlow.exe" --register-shell'
+
   CreateShortcut "$DESKTOP\SubFlow.lnk" "$INSTDIR\SubFlow.exe" "" "$INSTDIR\SubFlow.exe" 0
   CreateShortcut "$SMPROGRAMS\SubFlow.lnk" "$INSTDIR\SubFlow.exe" "" "$INSTDIR\SubFlow.exe" 0
 
@@ -107,6 +111,7 @@ Function CleanOldSourceInstall
 FunctionEnd
 
 Section "Uninstall"
+  ExecWait '"$INSTDIR\SubFlow.exe" --unregister-shell'
   Delete "$DESKTOP\SubFlow.lnk"
   Delete "$SMPROGRAMS\SubFlow.lnk"
   DeleteRegKey HKCU "${UNINSTKEY}"
