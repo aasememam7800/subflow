@@ -106,11 +106,12 @@ class SubtitleReimportTests(unittest.TestCase):
         for kind, export in (("vtt", exports.write_vtt), ("ssa", exports.write_ssa)):
             path = self.folder / f"from-export.{kind}"
             export(path, self.rows)
-            # في الشاشة الواحدة مفيش أربع صفحات كل واحدة ليها منتقي: الملف
-            # بيدخل الشاشة عن طريق الطابور، والسطور بتتقرأ في نفس المكان.
-            # المسار بيدخل الشاشة من نفس مكان أي ملف بيدخلها: التوجيه
-            # بيسأل نوعه ويحطه في السطور.
-            window.open_paths([str(path)])
+            # في الشاشة الواحدة مفيش أربع صفحات كل واحدة ليها منتقي، فالمدخل
+            # اللي كان المنتقي بيمثله هو لوحة السطور نفسها: هي المكان الوحيد
+            # اللي بيقرأ ملف ترجمة ويعرضه. التوجيه مش مدخل هنا لأنه بيصنّف
+            # حسب الامتداد (srt/ass)، واللي بيخصنا إن المحرر يفتح ملفًا هو
+            # نفسه اللي كتبه.
+            window.lineset.load(str(path))
             self.assertEqual(window.lineset.path, str(path),
                              "the shell refused an export it wrote itself")
             self.assertEqual(window.lineset.path, str(path))
