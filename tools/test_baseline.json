@@ -132,7 +132,7 @@
   "plain": 0
  },
  "tests/test_measure.py": {
-  "methods": 14,
+  "methods": 16,
   "plain": 0
  },
  "tests/test_memory_engine.py": {
