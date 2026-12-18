@@ -49,18 +49,18 @@ All seven are the lines panel's own buttons: saving is implicit plus the explici
 
 The export bar offers every format main had, as checkboxes: `test_the_export_row_offers_every_format_main_had`, `test_pdf_is_disabled_with_its_reason_when_the_library_is_missing`, `test_each_checked_format_reaches_the_engine`.
 
-## F. Engine entry points (6 rows) - checked one by one, three reached and three gaps
+## F. Engine entry points (6 rows) - checked one by one: three reached, three gaps
 
 The rule applied: a capability is reached through an equivalent only when the call that reaches it can be named and the user-visible behaviour is the same. Otherwise it is a gap.
 
 | capability | verdict | the call that reaches it, or the gap |
 |---|---|---|
-| `current_family` | **open** | My earlier row said reached. The gate says not reached: the only calls to it sit in page classes the one-window shell does not build (`subflow_qt/pages_tools.py`, `pages.py`, `pages_check.py`, `pages_editor.py`), and the gate counts a call only from a class the app builds. Corrected here rather than quietly edited: it is an open finding until a built shell class calls it, or an allowlist entry names what does the job now. |
-| `engine_note` | **open** | My earlier row said reached. The gate says not reached: the only calls to it sit in page classes the one-window shell does not build (`subflow_qt/pages_tools.py`, `pages.py`, `pages_check.py`, `pages_editor.py`), and the gate counts a call only from a class the app builds. Corrected here rather than quietly edited: it is an open finding until a built shell class calls it, or an allowlist entry names what does the job now. |
-| `missing_packages` | **open** | My earlier row said reached. The gate says not reached: the only calls to it sit in page classes the one-window shell does not build (`subflow_qt/pages_tools.py`, `pages.py`, `pages_check.py`, `pages_editor.py`), and the gate counts a call only from a class the app builds. Corrected here rather than quietly edited: it is an open finding until a built shell class calls it, or an allowlist entry names what does the job now. |
-| `read_subs` | **open** | My earlier row said reached. The gate says not reached: the only calls to it sit in page classes the one-window shell does not build (`subflow_qt/pages_tools.py`, `pages.py`, `pages_check.py`, `pages_editor.py`), and the gate counts a call only from a class the app builds. Corrected here rather than quietly edited: it is an open finding until a built shell class calls it, or an allowlist entry names what does the job now. |
+| `current_family` | **open** | Called at `subflow_qt/pages_tools.py:1192`, and nothing in `subflow_qt` imports either module: checked by grepping every import in the package, not by reading where the call was written. Open until a built shell class calls it, or an allowlist entry names what does the job now. |
+| `engine_note` | **open** | Called at `subflow_qt/pages_tools.py:372` and `:463`, and nothing in `subflow_qt` imports either module: checked by grepping every import in the package, not by reading where the call was written. Open until a built shell class calls it, or an allowlist entry names what does the job now. |
+| `missing_packages` | **open** | Called at `subflow_qt/pages.py:519` and `subflow_qt/pages_check.py:156`, and nothing in `subflow_qt` imports either module: checked by grepping every import in the package, not by reading where the call was written. Open until a built shell class calls it, or an allowlist entry names what does the job now. |
+| `read_subs` | reached | `subflow_qt/state.py:100` calls `engine.read_subs`, inside `load_lines`, and `LineSet.load` calls that (state.py:146) every time a subtitle is opened. Checked by following the call into the built shell, not by where it was written. The gate still lists it open because it compares names, which is the gate's job to fix, not the row's. |
 | `quality_note` | reached | `subflow_qt/pages.py` (pre-flight quality control) calls the engine's quality note and shows it beside the choice; `tests/test_qt_panels.py::test_the_quality_choice_is_offered_with_its_explanation_and_reaches_the_engine`. Ported tonight; mutation proof: deleting the note label turns that test red. |
-| `translate_languages` | **open** | My earlier row said reached. The gate says not reached: the only calls to it sit in page classes the one-window shell does not build (`subflow_qt/pages_tools.py`, `pages.py`, `pages_check.py`, `pages_editor.py`), and the gate counts a call only from a class the app builds. Corrected here rather than quietly edited: it is an open finding until a built shell class calls it, or an allowlist entry names what does the job now. |
+| `translate_languages` | reached | `subflow_qt/preflight.py:434`, inside `PresetCard`, and `PresetCard` is built by `PreflightDialog` (preflight.py:572), which `window.open_preflight` builds (window.py:537) whenever the pre-flight is opened. Reached. |
 
 ## What this table says about gaps, plainly
 
@@ -97,10 +97,10 @@ Every claim above was mutation-proved tonight: deleting the behaviour turns the 
 | start button disabled tooltip | the shell has no start button | main explained on the button why it could not start (empty, busy, locked); the shell starts from the queue and an empty queue returns False silently. tests/test_qt.py keeps the two behaviours that exist. |
 | status line colour | the shell's status strip has no tone states | main coloured the status line by outcome (ok/warn); the shell shows each file's state on its queue row and the strip carries only text. The test was removed with this row. |
 
-## F. Rows the gate reports open and this table had not yet named
+## G. Rows the gate reports open and this table had not yet named
 
-Four capabilities the gate lists as open that the sections above do not cover.
-They are gaps until someone maps them, and each says what it would take.
+Four capabilities the gate lists as open that sections A to F do not cover: one
+already carried under another label, three gaps. Each says what it would take.
 
 | capability | main had it in | in this shell | status |
 |---|---|---|---|
