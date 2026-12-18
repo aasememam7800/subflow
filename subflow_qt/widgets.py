@@ -57,6 +57,14 @@ class ElidedLabel(QtWidgets.QLabel):
         super().setText("")
         self.update()
 
+    def fullText(self):
+        """النص كامل، اللي بيترسم مقصوص.
+
+        QLabel.text() هنا فاضي بالتصميم (الرسم في paintEvent)، فأي قارئ -
+        اختبار، أو قارئ شاشة، أو كود بيقارن - محتاج الطريق ده عشان يشوف النص.
+        """
+        return self._full
+
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
