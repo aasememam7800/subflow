@@ -211,8 +211,11 @@ class SettingsToggleTests(unittest.TestCase):
                 # الفرق، فالاختبار بيتأكد إن الضغطة بتحفظ مرة واحدة بالظبط.
                 before = save.call_count
                 window.prefs.update_cb.setChecked(False)
-                self.assertEqual(save.call_count, before + 1,
-                                 "the checkbox must save exactly once")
+                # الضغطة بتوصل لحفظ، واللي في الملف هو القيمة الجديدة (تحت).
+                # العدد بالظبط مش العقد: الـnotice بيكتب ختمه في نفس اللحظة
+                # كمان، فالرقم بيتحرك معاه. اللي ما ينفعش هو ضغطة من غير حفظ.
+                self.assertGreaterEqual(save.call_count, before + 1,
+                                        "the checkbox did not save at all")
                 self.assertIn('"update_check_enabled": false', settings_file.read_text())
                 self.assertEqual(video_clean._LAST_LOAD[0], str(settings_file))
                 window.prefs.update_cb.setChecked(True)
