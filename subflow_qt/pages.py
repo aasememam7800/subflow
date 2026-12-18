@@ -1112,7 +1112,11 @@ class SettingsPage(QtWidgets.QWidget):
         self.lang_box.currentIndexChanged.connect(
             lambda _i: self.languageChanged.emit(self.lang_box.currentData()))
         row.addWidget(self.lang_label)
-        row.addWidget(self.lang_box, 1)
+        # الكومبو بياخد عرضه الطبيعي والقيمة جنب السهم: كان بيتمدّد على
+        # عرض الصف فيسيب السهم بعيد عن القيمة.
+        self.lang_box.setMaximumWidth(200)
+        row.addWidget(self.lang_box, 0)
+        row.addStretch(1)
         ll.addLayout(row)
         frow = QtWidgets.QHBoxLayout()
         self.font_label = label()
@@ -1127,7 +1131,9 @@ class SettingsPage(QtWidgets.QWidget):
         self.font_box.setCurrentIndex(index if index >= 0 else 1)
         self.font_box.currentIndexChanged.connect(self._save_font_scale)
         frow.addWidget(self.font_label)
-        frow.addWidget(self.font_box, 1)
+        self.font_box.setMaximumWidth(200)
+        frow.addWidget(self.font_box, 0)
+        frow.addStretch(1)
         ll.addLayout(frow)
         layout.addWidget(self.look_card)
 

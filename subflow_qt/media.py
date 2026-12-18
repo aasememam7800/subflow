@@ -385,7 +385,9 @@ class Waveform(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("Waveform")
-        self.setMinimumHeight(88)
+        # 88 هو الارتفاع المفضّل، بس على نافذة 760 يقدر يقلّ لـ56 بدل ما
+        # يزقّ كارت التفاصيل بره الشاشة
+        self.setMinimumHeight(56)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
         self.peaks = []
         self.rows = []
@@ -393,6 +395,12 @@ class Waveform(QtWidgets.QWidget):
         self.position = 0.0
         self.selected = 0
         self.setCursor(QtCore.Qt.PointingHandCursor)
+
+    def sizeHint(self):
+        """المفضّل 88 زي الأول، والحد الأدنى 56 هو اللي بيسمح بالتصغير."""
+        hint = super().sizeHint()
+        width = hint.width() if hint.width() > 0 else 240
+        return QtCore.QSize(width, max(88, hint.height()))
 
     def set_data(self, rows, duration, peaks=None, selected=0):
         self.rows = list(rows or [])
@@ -578,6 +586,21 @@ class LineDetail(QtWidgets.QWidget):
         root.addWidget(self.preview, 1)
         self.retranslate()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # لما العمود يبقى قصير (شريط الحرق مفتوح) الكارت بيتزنق وصناديق
+        # التايم كود بتتقص. معاينة الأسلوب أول حاجة تتنازل، وهي أصغر جزء.
+        # الترتيب: معاينة الأسلوب الأول، وبعدها سطر سرعة القراءة. «من» و«إلى»
+        # ما بيصغروش ولا بيتقصّوا في أي حال.
+        short = self.height() < 260
+        if hasattr(self, "preview"):
+            self.preview.setVisible(not short)
+            self.preview_title.setVisible(not short)
+        tight = self.height() < 220
+        if hasattr(self, "speed"):
+            self.speed.setVisible(not tight)
+            self.speed_bar.setVisible(not tight)
+
     def retranslate(self):
         self.from_label.setText(tr("from_word"))
         self.to_label.setText(tr("to_word"))
@@ -629,7 +652,7 @@ class LineDetail(QtWidgets.QWidget):
             return
         family = self.style.get("family") or tr("lang_auto")
         bits = ["%s %s" % (family, bidi.number(self.style.get("font_size", 28))),
-                tr("outline_line") % bidi.percent(self.style.get("outline_pct", 6))]
+                tr("outline_line") % bidi.percent(self.style.get("outline", 3))]
         self.style_line.setText("  ·  ".join(str(bit) for bit in bits if str(bit).strip()))
 
     def _commit(self, field):
@@ -648,7 +671,9 @@ class _StylePreview(QtWidgets.QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(64)
+        # 64 هو المفضّل؛ على نافذة 760 بيقدر يقلّ لـ48 بدل ما يمنع
+        # العمود كله إنه يقصر
+        self.setMinimumHeight(48)
         self.text = ""
         self.style = {}
 

@@ -267,9 +267,8 @@ class FilterChips(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
         self.mode = "all"
-        layout = QtWidgets.QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        # صف بيلف: الشيبس كانت بتفرض ٤٩٥ بكسل على عمود السطور
+        layout = FlowLayout(self, spacing=6)
         self.buttons = {}
         for key in ("all", "low", "flagged"):
             chip = QtWidgets.QPushButton()
@@ -280,6 +279,15 @@ class FilterChips(QtWidgets.QWidget):
             layout.addWidget(chip)
             self.buttons[key] = chip
         self.buttons["all"].setChecked(True)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
+                           QtWidgets.QSizePolicy.Minimum)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        layout = self.layout()
+        return layout.heightForWidth(width) if layout is not None else -1
 
     def select(self, mode):
         self.mode = mode
@@ -332,7 +340,21 @@ class FlowLayout(QtWidgets.QLayout):
         self._layout(rect, apply=True)
 
     def sizeHint(self):
-        return self.minimumSize()
+        """صف واحد: مجموع عرض العناصر. الحد الأدنى هو أوسع عنصر لوحده.
+
+        لما كان sizeHint بيرجّع أوسع عنصر، الودجت كان بياخد عرض شيب واحد
+        والباقي بيتحط بره حدوده — الشيبس اختفت.
+        """
+        margins = self.contentsMargins()
+        width, height = 0, 0
+        for item in self._items:
+            hint = item.sizeHint()
+            width += hint.width() + self._spacing
+            height = max(height, hint.height())
+        if self._items:
+            width -= self._spacing
+        return QtCore.QSize(width + margins.left() + margins.right(),
+                            height + margins.top() + margins.bottom())
 
     def minimumSize(self):
         size = QtCore.QSize()
@@ -385,9 +407,9 @@ class LinesPanel(QtWidgets.QWidget):
         self.counts = label("", "PanelCount")
         # سطر الحماية: كام سطر مقفول، وكام سطر أصله اتغيّر بعد القفل
         self.protection = label("", "Hint")
+        self.protection.setWordWrap(True)
         head.addWidget(self.title)
         head.addWidget(self.counts)
-        head.addWidget(self.protection)
         head.addStretch(1)
         self.undo_btn = button("", "Mini")
         self.redo_btn = button("", "Mini")
@@ -396,6 +418,9 @@ class LinesPanel(QtWidgets.QWidget):
         head.addWidget(self.undo_btn)
         head.addWidget(self.redo_btn)
         root.addLayout(head)
+        # سطر الحماية تحت العنوان: في نفس الصف كان بيزحم العدّادين
+        # ويغطي عليهم في العرض الضيق.
+        root.addWidget(self.protection)
 
         self.header_slot = QtWidgets.QVBoxLayout()
         self.header_slot.setContentsMargins(0, 0, 0, 0)
@@ -445,6 +470,21 @@ class LinesPanel(QtWidgets.QWidget):
         self.lineset.protectionChanged.connect(self._refresh_protection_text)
         self.lineset.selectionChanged.connect(self._on_selection)
         self.retranslate()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # لما الشريط السفلي بيتفتح (أسلوب الحرق) الارتفاع بيفضل قليل، والقايمة
+        # كانت بتتزنق لصفر والصفوف تبان تحت صف الأدوات. المعاينة هي أول حاجة
+        # تتنازل: هي معاينة مش المحرر نفسه، وبترجع أول ما المكان يكفي.
+        height = self.height()
+        if hasattr(self, "preview"):
+            self.preview.setVisible(height >= 560)
+        # الشريط السفلي (أسلوب الحرق) بياكل الارتفاع: القايمة مش بتتنازل،
+        # والكتل الأقل قيمة هي اللي بتختفي بالترتيب ده.
+        if hasattr(self, "strip"):
+            self.strip.setVisible(height >= 500)
+        if hasattr(self, "pipeline_strip"):
+            self.pipeline_strip.setVisible(height >= 450)
 
     def add_header_widget(self, widget):
         """شريط المراحل بيدخل جوه نفس البانل، فوق الفلتر (مش تاب جديد)."""

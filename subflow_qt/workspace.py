@@ -47,9 +47,13 @@ class ExportBar(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("ExportBar")
+        # سطر واحد، والصيغ التمانية في قايمة: الشريط ده كان بيطلب 1367 بكسل
+        # على شاشة 1060، والتشيك بوكس لوحده كان 446 منها. القايمة بتحل العرض
+        # من غير ما تزوّد سطر (الطول في العمود اللي جنبه محسوب بالملّي)،
+        # وكل صيغة لسه بتتظبط من نفس الـcheckbox اللي كانت في السطر.
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         self.export_btn = button("", "PrimaryBlue")
         self.export_btn.setMinimumHeight(38)
@@ -61,12 +65,22 @@ class ExportBar(QtWidgets.QWidget):
         self.count = label("", "ExportCount")
         self.title = label("", "DetailMeta")
         self.checks = {}
+        self.formats_btn = QtWidgets.QToolButton()
+        self.formats_btn.setObjectName("Mini")
+        self.formats_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.formats_btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
+        self.formats_menu = QtWidgets.QMenu(self.formats_btn)
         for key, text_key in FORMATS:
             box = QtWidgets.QCheckBox()
             box.setObjectName("ExportCheck")
             box.setProperty("text_key", text_key)
             box.setChecked(key in ("mp4", "srt"))
+            box.toggled.connect(lambda _on: self._say_formats())
+            action = QtWidgets.QWidgetAction(self.formats_menu)
+            action.setDefaultWidget(box)
+            self.formats_menu.addAction(action)
             self.checks[key] = box
+        self.formats_btn.setMenu(self.formats_menu)
         self.last_run_btn = button("", "Mini")
         self.last_run_btn.clicked.connect(self.lastRunRequested.emit)
         self.last_run_btn.setEnabled(False)
@@ -90,18 +104,21 @@ class ExportBar(QtWidgets.QWidget):
         self.setup_btn.setText(tr("setup_open"))
         self.style_btn.toggled.connect(self.burnStyleToggled.emit)
 
+        # الشريط زرار واحد بس. الصيغ وفولدر الحفظ انتقلوا للنافذة اللي
+        # الزرار بيفتحها: كانوا بيدفعوا الشريط لـ١٢٤٠ بكسل ويخلّوا الزرار
+        # والكلام يتزنقوا فوق بعض.
+        self.options = ExportOptions(self)
+        self.options.accepted.connect(self._export_accepted)
+        for box in self.checks.values():
+            box.toggled.connect(self._refresh_label)
         layout.addWidget(self.export_btn)
         layout.addWidget(self.stop_btn)
-        layout.addWidget(self.path, 1)
         layout.addStretch(0)
         layout.addWidget(self.count)
-        for key, _text in reversed(FORMATS):
-            layout.addWidget(self.checks[key])
         layout.addWidget(self.last_run_btn)
         layout.addWidget(self.setup_btn)
         layout.addWidget(self.log_btn)
         layout.addWidget(self.style_btn)
-        layout.addWidget(self.title)
         self.retranslate()
 
     def set_running(self, running):
@@ -118,9 +135,12 @@ class ExportBar(QtWidgets.QWidget):
         self.setup_btn.setText(tr("setup_open"))
         for key, text_key in FORMATS:
             self.checks[key].setText(tr(text_key))
+        self._say_formats()
         self.style_btn.setToolTip(tr("burn_style"))
         self.last_run_btn.setText(tr("last_run_folder") if self._last_run_kind == "folder"
                                   else tr("last_run_open"))
+        self.options.retranslate()
+        self._refresh_label()
 
     def set_last_run(self, kind, enabled):
         """آخر حرق: الزرار بيقول «فيديو» أو «فولدر»، ومقفول لما مفيش حاجة."""
@@ -133,6 +153,13 @@ class ExportBar(QtWidgets.QWidget):
         self._full = str(path or "")
         self.path.setText(tr("to_path") % bidi.path_segments(self._full))
         self.path.setToolTip(self._full)
+
+    def _say_formats(self):
+        """الزرار بيقول كام صيغة مختارة، والقايمة نفسها فيها الأسماء."""
+        chosen = [tr(self.checks[key].property("text_key"))
+                  for key, _text in FORMATS if self.checks[key].isChecked()]
+        self.formats_btn.setText(tr("formats_picked") % bidi.isolate(str(len(chosen))))
+        self.formats_btn.setToolTip("\n".join(chosen) if chosen else tr("formats_none"))
 
     def set_counts(self, low, total):
         if low:
@@ -153,8 +180,79 @@ class ExportBar(QtWidgets.QWidget):
     def chosen(self):
         return [key for key, _text in FORMATS if self.checks[key].isChecked()]
 
+    def _refresh_label(self):
+        """الزرار بيقول هيتعمل إيه: الصيغ المختارة جنبه."""
+        keys = [key.upper() for key in self.chosen()]
+        text = tr("export_go")
+        if keys:
+            text = "%s  \u00b7  %s" % (text, " + ".join(keys))
+        self.export_btn.setText(text)
+        self.export_btn.setToolTip(text)
+
     def _export(self):
+        # Non-blocking on purpose. exec() cannot return without a human or an
+        # event loop driving the dialog, so anything that reaches this button on
+        # a headless runner waits forever, and a modal that freezes the window
+        # while the user picks a format is worse than one that does not. open()
+        # returns at once and the accepted signal carries the choice; the
+        # connection is made once, next to the dialog it belongs to.
+        self.options.open()
+
+    def _export_accepted(self):
         self.exportRequested.emit(self.chosen())
+
+
+class ExportOptions(QtWidgets.QDialog):
+    """نافذة التصدير: الصيغ وفولدر الحفظ.
+
+    الشريط السفلي بقى زرار واحد؛ اللي كان متكدّس جنبه (٨ صناديق صيغة
+    والمسار) مكانه هنا، مرة واحدة، والاختيار بيفضل محفوظ في الصناديق.
+    """
+
+    def __init__(self, bar):
+        super().__init__(bar)
+        self.bar = bar
+        self.setObjectName("ExportOptions")
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(10)
+        self.title = label("", "H2")
+        self.hint = label("", "Muted", wrap=True)
+        root.addWidget(self.title)
+        root.addWidget(self.hint)
+
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(8)
+        for index, (key, _text) in enumerate(FORMATS):
+            grid.addWidget(bar.checks[key], index // 4, index % 4)
+        root.addLayout(grid)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(8)
+        self.folder_caption = label("", "Muted")
+        row.addWidget(self.folder_caption)
+        row.addWidget(bar.path, 1)
+        self.change_btn = button("", "Mini")
+        self.change_btn.clicked.connect(bar.pathRequested.emit)
+        row.addWidget(self.change_btn)
+        root.addLayout(row)
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        self.go_btn = buttons.button(QtWidgets.QDialogButtonBox.Ok)
+        self.go_btn.setObjectName("PrimaryBlue")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+        self.retranslate()
+
+    def retranslate(self):
+        self.setWindowTitle(tr("export_options_title"))
+        self.title.setText(tr("export_options_title"))
+        self.hint.setText(tr("export_options_hint"))
+        self.folder_caption.setText(tr("to_path_short"))
+        self.change_btn.setText(tr("export_change_folder"))
+        self.go_btn.setText(tr("export_go"))
 
 
 class Workspace(QtWidgets.QWidget):
@@ -351,7 +449,6 @@ class Workspace(QtWidgets.QWidget):
     def _style(self):
         style = self.burn_panel.style()
         style["color"] = dict(self._colors()).get(style.get("color_label"), "#FFFFFF")
-        style["outline_pct"] = int(style.get("outline", 3) or 0) * 2
         style["label"] = self.burn_panel.preset.currentText() or tr("style_word")
         return style
 
@@ -441,8 +538,14 @@ class Workspace(QtWidgets.QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         width = self.width()
-        queue = max(300, min(380, int(width * 0.26)))
-        media = max(340, min(480, int(width * 0.33)))
+        # الطابور محتاج ٣٠٠ عشان زراير راسه والشيب تبان كاملة، والفيديو
+        # ٣٢٠. الباقي للسطور، وعند ١٠٦٠ بيفضل للسطور ٤٠٠ — أكتر من الحد
+        # الأدنى اللي بقى ٣٧٠.
+        queue = max(312, min(380, int(width * 0.28)))
+        media = max(320, min(480, int(width * 0.32)))
         self.queue.setFixedWidth(queue)
         self.media.setFixedWidth(media)
-        self.player.surface.setFixedHeight(int(max(150, (media - 20) * 9 / 16.0)))
+        # سطح الفيديو بياخد نسبته، وبينزل مع نافذة قصيرة بدل ما يزق اللي تحته
+        height = int(max(120, min(180, (media - 20) * 9 / 16.0)))
+        self.player.surface.setMinimumHeight(120)
+        self.player.surface.setMaximumHeight(height)

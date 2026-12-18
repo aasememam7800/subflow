@@ -161,8 +161,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self._drop_settings = None
         self._translate_dialog = None
         self.setWindowTitle("SubFlow %s" % UI_VERSION)
-        self.setMinimumSize(SETTINGS_MIN_W, SETTINGS_MIN_H)
         width, height = self._start_size()
+        self.resize(width, height)
+        # المقاس الأدنى بقى من المحتوى نفسه. ١٠٠٠×٦٤٠ القديم كان أصغر من
+        # اللي التخطيط بيستحمله، فQt كان بيعصر الأعمدة تحت حدودها بدل ما
+        # النافذة تفتح على مقاس يكفي. بنقيس على أضيق مقاس لازم يشتغل
+        # (١٠٦٠×٧٦٠) وبعدها نرجّع مقاس الفتح.
+        self.resize(1060, 760)
+        closed = self.workspace.minimumSizeHint()
+        # والمقاس لازم يحسب الشريط السفلي وهو مفتوح كمان: من غيره النافذة
+        # بتفتح على مقاس يكفي الشاشة والشريط مقفول، وأول ما يتفتح تتزنق.
+        self.workspace.burn_panel.show()
+        for _ in range(3):
+            QtWidgets.QApplication.processEvents()
+        opened = self.workspace.minimumSizeHint()
+        self.workspace.burn_panel.hide()
+        probe = closed.expandedTo(opened)
+        self.setMinimumSize(max(SETTINGS_MIN_W, min(probe.width(), 1060)),
+                            max(SETTINGS_MIN_H, min(probe.height(), 760)))
         self.resize(width, height)
 
         self.thread = None

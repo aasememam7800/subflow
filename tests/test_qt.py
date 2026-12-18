@@ -752,7 +752,12 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(ws.export_bar.log_btn.text(), tr("nav_log"))
         self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
         self.assertEqual(ws.lines.preview.status.text(), tr("cue_preview_idle"))
-        self.assertEqual(ws.lines.preview.summary.text(), tr("cue_preview_idle"))
+        # سطر الملخّص بقى ElidedLabel في الشاشة الواحدة: بيرسم النص المقصوص في
+        # paintEvent و QLabel.text() بيفضل فاضي بالتصميم. الاختبار كان بيقرا
+        # .text()، فالقراءة بقت من fullText() - نفس المعنى: السطر شايل نص
+        # الحالة باللغة الجديدة، مش فاضي.
+        self.assertEqual(ws.lines.preview.summary.fullText(), tr("cue_preview_idle"))
+        self.assertEqual(ws.lines.preview.summary.toolTip(), tr("cue_preview_idle"))
 
         window.set_language("ar")
         self.app.processEvents()
