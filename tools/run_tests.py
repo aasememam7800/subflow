@@ -71,6 +71,18 @@ EXPLICIT_SKIPS = {
     "tests/test_explorer_menu.py::RegisterAndRemove."
     "test_off_windows_nothing_is_written_and_nothing_raises":
         "checks the non-Windows answer; on Windows the refusal cannot happen",
+    # The reference-set tests compare run_main's build_srt against the app's own
+    # byte for byte, so the test can only run where the app imports. The app
+    # needs the Qt stack, so on a platform without it the comparison is not
+    # available rather than not needed: the behaviour it protects is the copy
+    # drifting from video_clean.build_srt, and that is checked on Windows CI,
+    # which is where the copy is used.
+    "tests/test_asr_eval_set.py::CopiedFunctionTests."
+    "test_build_srt_matches_the_app":
+        "compares the copied build_srt against video_clean's own; the app only "
+        "imports where Qt is installed, so the behaviour it protects (the copy "
+        "drifting from the original) is checked on Windows CI and cannot be "
+        "checked where video_clean does not import",
 }
 
 
