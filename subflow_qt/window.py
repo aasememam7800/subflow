@@ -622,6 +622,10 @@ class MainWindow(QtWidgets.QMainWindow):
         entry = self.batch.files[index]
         self.workspace.queue.select(index)
         self.workspace.load_file(entry)
+        # ملف لسه بيتفرّغ: سطوره الحيّة هي اللي بتتعرض، مش ملف فارغ
+        live = getattr(entry, "live", None)
+        if live and not entry.srt:
+            self.lineset.show_live(live)
         # معاينة الكارت بتعرف الفيديو اللي هيقص منه
         try:
             self.workspace.lines.preview.set_video(entry.path)
@@ -784,6 +788,7 @@ class MainWindow(QtWidgets.QMainWindow):
         worker_.status.connect(self._on_status)
         worker_.progress.connect(self._on_progress)
         worker_.file_started.connect(self._on_file_started)
+        worker_.partial.connect(self._on_partial)
         worker_.file_done.connect(self._on_file_done)
         worker_.file_failed.connect(self._on_file_failed)
         worker_.message.connect(self._on_stage_message)
@@ -1020,6 +1025,23 @@ class MainWindow(QtWidgets.QMainWindow):
             return None, -1
         return self.batch.files[index], index
 
+    def _on_partial(self, video, cues):
+        """دفعة سطور من التفريغ: بتظهر في المحرر وهي لسه بتتكتب.
+
+        التخزين في الطابور نفسه (entry.live) مش في الويدجت: الملف اللي مش
+        معروض دلوقتي بيكمّل تجميع سطوره، ولما المستخدم يختاره بيلاقيها.
+        """
+        entry, _index = self._entry_for(video)
+        if entry is None:
+            return
+        live = getattr(entry, "live", None)
+        if live is None:
+            live = entry.live = []
+        for cue in list(cues or []):
+            live.append(tuple(cue))
+        if self.batch.current() is entry:
+            self.lineset.show_live(live)
+
     def _on_status(self, text):
         entry = self._running_entry()
         if entry is not None:
@@ -1062,9 +1084,13 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         entry.state = RUNNING
         entry.progress = 0
+        entry.live = []
         self.batch.fileChanged.emit(position)
         self.batch.changed.emit()
         self.show_file(position)
+        # المحرر بيفضى مع بداية الملف: سطور الملف اللي قبله مش سطوره
+        if self.batch.current() is entry:
+            self.lineset.show_live([])
 
 
     # ---------- مفاتيح المشغّل: J/K/L/I/O ----------
@@ -1147,6 +1173,7 @@ class MainWindow(QtWidgets.QMainWindow):
         entry.srt = srt
         entry.txt = txt
         entry.rows = int(rows or 0)
+        entry.live = []
         entry.progress = 100
         entry.eta = 0.0
         info = dict(info or {})

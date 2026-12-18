@@ -187,7 +187,9 @@ class PipelineStrip(QtWidgets.QWidget):
         layout.addWidget(self.title)
         layout.addWidget(self.line)
         layout.addWidget(self.outputs)
-        self.setMinimumHeight(78)
+        # الارتفاع من محتواه: ٧٨ الثابت كانت بتسيب فراغ فوق وتحت، ولو المراحل
+        # لفّت سطر زيادة السطر الأخير بيتقص.
+        self.setMinimumHeight(self.sizeHint().height())
         self.setMinimumWidth(0)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self.retranslate()
@@ -206,3 +208,6 @@ class PipelineStrip(QtWidgets.QWidget):
         self.outputs.setText(outputs_html(outputs))
         self.outputs.setToolTip(tr("open_word"))
         self.outputs.setVisible(bool(outputs))
+        # الارتفاع بيتحسب كل ما المراحل تتغيّر: الشريط بيتبني مرة، والمراحل
+        # بتزيد وتقل بعد كده (حرق يدوي، ترجمة، مرحلة بتتخطى).
+        self.setMinimumHeight(self.layout().sizeHint().height())

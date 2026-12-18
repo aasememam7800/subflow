@@ -134,6 +134,9 @@ class LineSet(QtCore.QObject):
         self._dirty = False
         self._doc = None
         self.protected_indexes = set()
+        # سطور التفريغ الجاري: للقراءة بس. مفيش مسار يتكتب فيه، فأي تعديل هنا
+        # كان بيتوه أول ما الملف الحقيقي يوصل.
+        self.live = False
         self._timer = QtCore.QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(self.AUTOSAVE_MS)
@@ -141,6 +144,7 @@ class LineSet(QtCore.QObject):
 
     # ---------- تحميل ----------
     def load(self, path):
+        self.live = False
         self.path = str(path or "")
         try:
             self.lines = load_lines(self.path) if self.path else []
@@ -168,6 +172,26 @@ class LineSet(QtCore.QObject):
 
     def clear(self):
         self.load("")
+
+    def show_live(self, cues):
+        """سطور التفريغ الجاري: للعرض بس، مفيش مسار ومفيش حفظ تلقائي.
+
+        التعديل والتراجع بيتقفلوا هنا: السطر لسه بيتولّد، والكتابة فيه هتتوه
+        أول ما الملف الحقيقي يوصل. لما التفريغ يخلص، load(path) بياخد مكانها.
+        """
+        self.path = ""
+        self.live = True
+        self.lines = [Line(start, end, text) for start, end, text in list(cues or [])]
+        self.selected = 0
+        self.edits = 0
+        self.last_edit = 0
+        self._undo = []
+        self._redo = []
+        self._dirty = False
+        self._doc = None
+        self.protected_indexes = set()
+        self._timer.stop()
+        self.changed.emit()
 
     # ---------- قراءة ----------
     def __len__(self):
@@ -201,6 +225,8 @@ class LineSet(QtCore.QObject):
         self.selectionChanged.emit(index)
 
     def set_text(self, index, text, commit=True):
+        if self.live:
+            return False
         line = self.at(index)
         if line is None:
             return False
@@ -216,6 +242,8 @@ class LineSet(QtCore.QObject):
         return True
 
     def set_time(self, index, field, seconds):
+        if self.live:
+            return False
         line = self.at(index)
         if line is None or field not in ("start", "end"):
             return False
@@ -351,10 +379,14 @@ class LineSet(QtCore.QObject):
         return True
 
     def add_row(self, index):
+        if self.live:
+            return False
         import subtitles
         return self._apply_rows(subtitles.add_row(self._rows(), index), index)
 
     def delete_rows(self, indexes):
+        if self.live:
+            return False
         import subtitles
         rows, removed = subtitles.delete_rows(self._rows(), indexes)
         if not removed:
@@ -362,11 +394,15 @@ class LineSet(QtCore.QObject):
         return self._apply_rows(rows, min(indexes) if indexes else 0)
 
     def merge_with_next(self, index):
+        if self.live:
+            return False
         import subtitles
         rows, ok = subtitles.merge_with_next(self._rows(), index)
         return self._apply_rows(rows, index, keep_index=index) if ok else False
 
     def split_row(self, index):
+        if self.live:
+            return False
         import subtitles
         rows, ok = subtitles.split_row(self._rows(), index)
         return self._apply_rows(rows, index, keep_index=index) if ok else False
@@ -378,6 +414,8 @@ class LineSet(QtCore.QObject):
         return self._apply_rows(rows, index, keep_index=index) if ok else False
 
     def shift_all(self, delta):
+        if self.live:
+            return False
         """إزاحة كل السطور: بترفض الكل لو سطر واحد هيعدّي الصفر."""
         import subtitles
         rows, blocked, largest = subtitles.shift_rows(self._rows(), delta)
@@ -387,6 +425,8 @@ class LineSet(QtCore.QObject):
         return 0, largest
 
     def nudge(self, seconds):
+        if self.live:
+            return False
         """تحريك السطر المختار ٠.١ ثانية قبل أو بعد، والبداية مش بتنزل تحت الصفر."""
         index = self.selected
         if index is None or index < 0 or index >= len(self.lines):
@@ -423,6 +463,8 @@ class LineSet(QtCore.QObject):
         return subtitles.find_row(self._rows(), needle, start, match_case)
 
     def replace_all(self, before, after):
+        if self.live:
+            return False
         """استبدال نص في كل السطور كخطوة واحدة قابلة للتراجع."""
         changed = []
         for index, line in enumerate(self.lines):
@@ -440,6 +482,8 @@ class LineSet(QtCore.QObject):
         return len(changed)
 
     def tidy(self, family=None):
+        if self.live:
+            return False
         """ترتيب السطور من المحرك (نفس نداء المحرر القديم، مش إعادة كتابة)."""
         rows = [[line.start, line.end, line.text] for line in self.lines]
         if not rows:
@@ -468,9 +512,13 @@ class LineSet(QtCore.QObject):
 
     # ---------- تراجع ----------
     def can_undo(self):
+        if self.live:
+            return False
         return bool(self._undo)
 
     def can_redo(self):
+        if self.live:
+            return False
         return bool(self._redo)
 
     def undo(self):

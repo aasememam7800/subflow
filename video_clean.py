@@ -1155,8 +1155,12 @@ def cache_reusable(cache, signature, offset):
     return bool(signature) and stored == signature and same_offset
 
 
-def process_one(video, settings, job, on_status, on_progress):
-    """Process one file. No speech is a normal result with empty subtitle paths."""
+def process_one(video, settings, job, on_status, on_progress, on_cue=None):
+    """Process one file. No speech is a normal result with empty subtitle paths.
+
+    on_cue(start, end, text) بيتنادى لكل سطر مقبول وهو لسه بيتولّد، عشان
+    الواجهة تعرض السطور وهي بتتكتب بدل ما تستنى الملف كله.
+    """
     ffmpeg = tool_path("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(t("ffmpeg is not in PATH"))
@@ -1490,6 +1494,12 @@ def process_one(video, settings, job, on_status, on_progress):
         else:
             rows.append(row)
             signals.append(signal)
+            if on_cue is not None:
+                # العرض الحي مش جزء من النتيجة: فشله ما يوقفش التفريغ
+                try:
+                    on_cue(row[0], row[1], row[2])
+                except Exception:
+                    diag.swallowed()
         if duration:
             share = min(segment.end / duration, 1.0)
             elapsed = max(0.001, time.time() - transcribe_started)

@@ -255,6 +255,10 @@
     "methods": 10,
     "plain": 0
   },
+  "tests/test_qt_live_lines.py": {
+    "methods": 8,
+    "plain": 0
+  },
   "tests/test_qt_modules_smoke.py": {
     "methods": 5,
     "plain": 0
