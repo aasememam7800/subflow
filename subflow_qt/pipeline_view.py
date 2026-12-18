@@ -44,7 +44,8 @@ def stage_line(stage, now=None):
     color = STATE_COLORS.get(stage["state"], STATE_COLORS[COMING])
     mark = STATE_MARKS.get(stage["state"], "\u00b7")
     bits = ['<span style="color:%s;">%s</span>' % (color, mark),
-            '<span style="color:%s;">%s</span>' % (_colors()["text"], _escape(stage["title"]))]
+            '<span style="color:%s;">%s</span>'
+            % (_colors()["text"], _escape(stage["title"]).replace(" ", "&nbsp;"))]
     if stage["state"] == RUNNING:
         bits.append('<span style="color:%s;">%s</span>'
                     % (color, bidi.duration(stage["elapsed"])))
@@ -63,7 +64,8 @@ def strip_html(snapshot, now=None):
     for stage in snapshot:
         color = STATE_COLORS.get(stage["state"], STATE_COLORS[COMING])
         mark = STATE_MARKS.get(stage["state"], "\u00b7")
-        text = _escape(stage["title"])
+        # اسم المرحلة ما يتقسمش على سطرين: «Burn in» كان بيسيب «in» لوحدها
+        text = _escape(stage["title"]).replace(" ", "&nbsp;")
         if stage["state"] == RUNNING:
             text = "%s %s" % (text, bidi.duration(stage["elapsed"]))
         parts.append('<span style="color:%s;">%s</span> <span style="color:%s;">%s</span>'

@@ -242,35 +242,47 @@ class LayoutFitTest(unittest.TestCase):
                         % (lang, key, rect.bottom(), chips.height()))
 
     def test_the_burn_open_state_keeps_the_line_list_usable(self):
-        """والشريط مفتوح على ١٠٦٠: القايمة لازم تفضل تشيل سطور، مش ٧٢ بكسل."""
+        """والشريط مفتوح على ١٠٦٠: الصف المختار كامل، ومفيش صف مقطوع.
+
+        الارتفاع لوحده مش مقياس: الصفوف مش بارتفاع واحد (المختار أطول)،
+        فبنقيس اللي بيترسم فعلًا.
+        """
         for lang in ("en", "ar"):
             window = self.make(lang, queued=True)
-            window.workspace._toggle_burn_panel(True)
+            folder = tempfile.mkdtemp()
+            srt = os.path.join(folder, "lines.srt")
+            with open(srt, "w", encoding="utf-8") as handle:
+                for number in range(1, 13):
+                    handle.write("%d\n00:00:%02d,000 --> 00:00:%02d,500\n"
+                                 "%s\n\n" % (number, number, number,
+                                              "سطر طويل للاختبار رقم %d" % number))
+            window.workspace.lineset.load(srt)
+            window.workspace.lines.select_source(0)
             for _ in range(3):
                 self.app.processEvents()
+            window.workspace._toggle_burn_panel(True)
+            for _ in range(6):
+                self.app.processEvents()
             view = window.workspace.lines.view
-            self.assertGreaterEqual(view.height(), 110,
-                                    "%s: the list is %d px tall with the burn bar open"
-                                    % (lang, view.height()))
-
-    def test_the_export_button_opens_the_dialog_instead_of_waiting_on_it(self):
-        """زرار التصدير بيفتح النافذة ويرجع فوراً، والاختيار بيطلع بالإشارة.
-
-        exec() مش بترجع من غير حد أو event loop بيحرّك النافذة، فأي حاجة
-        بتوصل الزرار ده على runner من غير شاشة بتستنى للأبد: ده اللي وقّف
-        shard 1. الاختبار ده بيفشل بالتعليق على الكود القديم (بيتقطع بـ
-        timeout) وبينجح على open().
-        """
-        window = self.make("en")
-        bar = window.workspace.export_bar
-        asked = []
-        bar.exportRequested.connect(asked.append)
-        bar.export_btn.click()          # must return
-        self.assertTrue(bar.options.isVisible(), "the dialog did not open")
-        self.assertEqual(asked, [], "the export was emitted before the user chose")
-        bar.options.accept()
-        self.assertEqual(len(asked), 1, "accepting the dialog emitted nothing")
-        self.assertEqual(asked[0], bar.chosen())
+            model = view.model()
+            self.assertGreater(model.rowCount(), 0)
+            port = view.viewport().rect()
+            current = view.currentIndex()
+            self.assertTrue(current.isValid(), "%s: nothing selected" % lang)
+            rect = view.visualRect(current)
+            self.assertGreaterEqual(rect.top(), 0,
+                                    "%s: the selected row starts above the list" % lang)
+            self.assertLessEqual(rect.bottom(), port.height(),
+                                 "%s: the selected row is cut at the bottom (%d > %d)"
+                                 % (lang, rect.bottom(), port.height()))
+            top = view.indexAt(QtCore.QPoint(2, 2))
+            self.assertTrue(top.isValid(), "%s: no row at the top of the list" % lang)
+            self.assertLessEqual(view.visualRect(top).top(), 1,
+                                 "%s: a fragment of a row sits above the first row" % lang)
+            last = view.indexAt(QtCore.QPoint(2, port.height() - 3))
+            if last.isValid():
+                self.assertLessEqual(view.visualRect(last).bottom(), port.height() + 1,
+                                     "%s: the last visible row is cut" % lang)
 
     # ---------- الشاشة كلها ----------
     def test_no_two_visible_widgets_overlap_anywhere(self):

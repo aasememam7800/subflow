@@ -209,6 +209,14 @@ class VideoSurface(QtWidgets.QGraphicsView):
     def drawForeground(self, painter, rect):
         if not self.text:
             return
+        # المستطيل اللي بيتحسب عليه النص هو اللي بيتشاف فعلًا، مش مستطيل
+        # المشهد: المشهد أوسع من النافذة، فالنص كان بيرسم بره الحافة ويتقطع.
+        try:
+            visible = self.mapToScene(self.viewport().rect()).boundingRect()
+            if visible.width() > 0:
+                rect = rect.intersected(visible)
+        except Exception:
+            pass
         painter.save()
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         size = int(self.style.get("font_size", 28) or 28)
@@ -218,15 +226,26 @@ class VideoSurface(QtWidgets.QGraphicsView):
         scale = max(0.35, rect.height() / 288.0)
         font.setPixelSize(max(11, int(size * scale)))
         font.setWeight(QtGui.QFont.DemiBold)
+        # السطر الطويل بيتصغّر لحد ما يدخل الإطار بدل ما يتقطع من الجناب:
+        # المعاينة دي المكان اللي بيتأكد فيه إن الصياغة صح.
+        room = max(40.0, rect.width() - 16.0)
         metrics = QtGui.QFontMetricsF(font)
-        width = metrics.horizontalAdvance(self.text)
+        for _ in range(24):
+            width = metrics.horizontalAdvance(self.text)
+            if width <= room or font.pixelSize() <= 11:
+                break
+            font.setPixelSize(max(11, int(font.pixelSize() * max(0.6, room / width))))
+            metrics = QtGui.QFontMetricsF(font)
+        # القصّ الأخير: مهما كان اتجاه النص، العرض المرسوم ما بيعديش المساحة
+        shown = metrics.elidedText(self.text, QtCore.Qt.ElideRight, room)
+        width = metrics.horizontalAdvance(shown)
         x = rect.center().x() - width / 2.0
         if str(self.style.get("position", "Bottom")).lower() == "top":
             y = rect.top() + rect.height() * 0.14
         else:
             y = rect.bottom() - rect.height() * 0.08
         path = QtGui.QPainterPath()
-        path.addText(x, y, font, self.text)
+        path.addText(x, y, font, shown)
         outline = int(self.style.get("outline", 3) or 0)
         if outline:
             pen = QtGui.QPen(QtGui.QColor("#000000"), outline, QtCore.Qt.SolidLine,

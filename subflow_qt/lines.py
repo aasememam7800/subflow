@@ -200,6 +200,19 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
                              hint_rect.right(), hint_rect.top() - 2)
         painter.restore()
 
+    def helpEvent(self, event, view, option, index):
+        """التلميح بيوري السطر كامل.
+
+        القايمة بتقصّ النص بـ(…)، ومفيش مكان تاني على الشاشة تشوف فيه
+        السطر كامل من غير ما تفتح محرر — فالتلميح هو المكان ده.
+        """
+        if event.type() == QtCore.QEvent.ToolTip and index is not None and index.isValid():
+            line = self.panel.model.line(index.row())
+            if line is not None and str(getattr(line, "text", "") or "").strip():
+                QtWidgets.QToolTip.showText(event.globalPos(), line.text, view)
+                return True
+        return super().helpEvent(event, view, option, index)
+
     # ---------- التعديل في مكانه ----------
     def createEditor(self, parent, option, index):
         editor = QtWidgets.QLineEdit(parent)
@@ -485,6 +498,68 @@ class LinesPanel(QtWidgets.QWidget):
             self.strip.setVisible(height >= 500)
         if hasattr(self, "pipeline_strip"):
             self.pipeline_strip.setVisible(height >= 450)
+        # آخر صف ما يتقطعش نصّه. القايمة بتاخد ارتفاعها من التخطيط الأول،
+        # وبعدها بنقفله على مضاعف الصف: القطع النص كان بيبان كأنه عيب رسم.
+        view = getattr(self, "view", None)
+        if view is not None:
+            view.setMinimumHeight(0)
+            view.setMaximumHeight(16777215)
+            QtCore.QTimer.singleShot(0, self._snap_rows)
+
+    def _allotted_height(self, view):
+        """المساحة اللي التخطيط بيدّيها للقايمة: البانل ناقص الكتل التانية."""
+        inner = self.layout()
+        if inner is None:
+            return view.height()
+        margins = inner.contentsMargins()
+        used = margins.top() + margins.bottom()
+        count = inner.count()
+        if count > 1:
+            used += inner.spacing() * (count - 1)
+        for index in range(count):
+            item = inner.itemAt(index)
+            if item is None:
+                continue
+            widget = item.widget()
+            if widget is not None and widget is not view and widget.isVisible():
+                used += widget.height()
+            elif widget is None and item.layout() is not None:
+                used += item.layout().sizeHint().height()
+        return max(ROW_HEIGHT * 2, self.height() - used)
+
+    def _snap_rows(self):
+        """الصف المختار كامل من فوق، وبعده صفوف كاملة، ومفيش صف مقطوع.
+
+        الارتفاع لوحده مش كفاية — الصفوف مش بارتفاع واحد (المختار ٨٢ والباقي
+        ٤٦)، والسكرول لو وقف في نص صف بيبان جزء صف فوق وآخر صف مقطوع.
+        """
+        view = getattr(self, "view", None)
+        if view is None or view.model() is None or view.model().rowCount() == 0:
+            return
+        model = view.model()
+        allotted = self._allotted_height(view)
+
+        def row_height(index):
+            height = view.sizeHintForRow(index)
+            return height if height > 0 else ROW_HEIGHT
+
+        selected = view.currentIndex().row() if view.currentIndex().isValid() else -1
+        if selected >= 0:
+            view.scrollTo(model.index(selected),
+                          QtWidgets.QAbstractItemView.PositionAtTop)
+        top = view.indexAt(QtCore.QPoint(2, 2))
+        first = top.row() if top.isValid() else 0
+        total, index = 0, first
+        while index < model.rowCount():
+            height = row_height(index)
+            if total + height > allotted:
+                break
+            total += height
+            index += 1
+        if total <= 0:
+            total = row_height(first)
+        if view.minimumHeight() != total or view.maximumHeight() != total:
+            view.setFixedHeight(total)
 
     def add_header_widget(self, widget):
         """شريط المراحل بيدخل جوه نفس البانل، فوق الفلتر (مش تاب جديد)."""
