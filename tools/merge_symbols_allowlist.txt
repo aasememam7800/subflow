@@ -95,3 +95,7 @@ reason: the pre-flight panel is tested in tests/test_qt_panels.py, which drives 
 module: tests/test_window_drop.py
 decision: deleted
 reason: the drop tests were written against the old shell's four pages; the behaviours they protected are driven in the one-workspace shell by tests/test_qt.py - test_dropping_files_on_the_window_fills_the_queue, test_a_dropped_subtitle_opens_in_the_lines_panel_and_other_kinds_say_why, test_dropping_while_busy_adds_nothing_and_says_so, and the five test_a_dropped_* classifiers - and docs/merge-symbol-audit.md carries the row-per-behaviour table naming what replaced each one.
+
+module: tests/test_qt_cue_preview.py
+decision: deleted
+reason: main's CuePreviewPage drove the old editor page (its picker, its table, its preview button); the one-workspace shell has no such page, so the class cannot run there. The rendering it covered is still covered in this file by CuePreviewRules and CuePreviewFrames, which were kept unchanged, and the panel's wiring - the status lines, the cancelled render, the missing video - is driven in tests/test_editor_rows.py.

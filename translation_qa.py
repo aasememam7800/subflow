@@ -13,6 +13,8 @@ import re
 import unicodedata
 from collections import Counter
 
+import subtitles
+
 # حدود نسبة طول الهدف/المصدر بالحروف، لكل لغة هدف. نقاط بداية محافظة
 # للتعليم لا للحذف، وتتظبط من مجموعة القياس الذهبية لاحقًا.
 LENGTH_RATIO = {
@@ -24,8 +26,13 @@ LENGTH_RATIO = {
 }
 DEFAULT_RATIO = (0.3, 3.2)
 
-# حدود عرض عربية (تحذير فقط): 42 حرفًا، سطران، 20 CPS للبالغين.
-DISPLAY = {"ar": {"max_chars": 42, "max_lines": 2, "cps": 20.0}}
+# حدود عرض عربية (تحذير فقط). عدد الحروف والسطور بييجي من CaptionLayout،
+# نفس المصدر اللي التنسيق والفحص بيقراوا منه، فمفيش رقم تاني ليهم هنا.
+#
+# سرعة القراءة بقت نفس رقم بوابة التسليم (20.0 للعربي، قرار Aasem في
+# 2026-12-18)، فالتحذير مش ممكن يبقى فوق البوابة أو تحتها: رقم واحد للاتنين.
+_ARABIC_DISPLAY = subtitles.layout_for("arabic")
+DISPLAY = {"ar": _ARABIC_DISPLAY.limits()}
 
 _ARABIC_DIGITS = {ord(a): str(i) for i, a in enumerate("٠١٢٣٤٥٦٧٨٩")}
 _ARABIC_DIGITS.update({ord(a): str(i) for i, a in enumerate("۰۱۲۳۴۵۶۷۸۹")})

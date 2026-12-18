@@ -16,6 +16,8 @@
    (argos) بيترجم للعربية الفصحى بس، فالطبقة دي بتقول ده صريح في الخطة بدل ما
    تسيب المستخدم يفتكر إنه طلب مصري واتنفّذ.
 """
+from dataclasses import replace as _replace
+
 import subtitles as _subtitles
 import translate as _translate
 
@@ -101,14 +103,30 @@ def text_direction(text):
     return "rtl" if is_rtl(_subtitles.family_from_text(text)) else "ltr"
 
 
+def shaped(layout, content=DEFAULT_CONTENT):
+    """نفس التخطيط، متظبط على نوع المحتوى: الشرح سطر أطول وسرعة أهدى."""
+    shape = CONTENT_SHAPE.get(str(content or ""), CONTENT_SHAPE[DEFAULT_CONTENT])
+    return _replace(layout,
+                    max_chars=int(layout.max_chars) + int(shape["chars_delta"]),
+                    cps=round(float(layout.cps) * float(shape["cps_factor"]), 2))
+
+
+def caption_layout(lang="ar", content=DEFAULT_CONTENT):
+    """حدود الكارت للغة ولنوع المحتوى، ككائن CaptionLayout واحد.
+
+    ده اللي الفحص والتقرير بيتحاسبوا بيه؛ مفيش رقم بيتحسب هنا من دمه.
+    """
+    code = base_language(lang) or str(lang or "")
+    family = code if code in _subtitles.LIMITS else _subtitles.family_for(code)
+    return shaped(_subtitles.layout_for(family), content)
+
+
 def limits(family, content=DEFAULT_CONTENT):
     """حدود السطر للعائلة، متظبطة على نوع المحتوى."""
-    base = _subtitles.limits_for(family)
-    shape = CONTENT_SHAPE.get(str(content or ""), CONTENT_SHAPE[DEFAULT_CONTENT])
-    base["max_chars"] = int(base["max_chars"]) + int(shape["chars_delta"])
-    base["cps"] = round(float(base["cps"]) * float(shape["cps_factor"]), 2)
-    base["content"] = str(content or DEFAULT_CONTENT)
-    return base
+    info = _subtitles.limits_for(family)
+    info.update(shaped(_subtitles.layout_for(family), content).limits())
+    info["content"] = str(content or DEFAULT_CONTENT)
+    return info
 
 
 def delivery_profile(lang="ar", content=DEFAULT_CONTENT, overrides=None):
@@ -128,13 +146,13 @@ def delivery_profile(lang="ar", content=DEFAULT_CONTENT, overrides=None):
 
     code = base_language(lang) or str(lang or "")
     family = code if code in _subtitles.LIMITS else _subtitles.family_for(code)
-    info = limits(family, content)
+    layout = shaped(_subtitles.layout_for(family), content)
     profile = _delivery.profile_for(overrides)
     profile.update({"lang": code, "family": family,
-                    "content": info.get("content", DEFAULT_CONTENT),
-                    "cps_max": info["cps"], "cpl_max": int(info["max_chars"]),
-                    "lines_max": int(info["max_lines"]),
-                    "min_duration": info["min_seconds"]})
+                    "content": str(content or DEFAULT_CONTENT),
+                    "cps_max": layout.cps, "cpl_max": int(layout.max_chars),
+                    "lines_max": int(layout.max_lines),
+                    "min_duration": _subtitles.MIN_SECONDS.get(family, 0.8)})
     return profile
 
 

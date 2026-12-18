@@ -37,23 +37,20 @@ import translation_qa
 
 # ---------- ملف القراءة الافتراضي للعربي ----------
 #
-# كل رقم هنا مكتوب مصدره، ومبدأ الاختيار واحد: الأرقام اللي التطبيق نفسه
-# بيفرضها في تنسيق السطور (subtitles.LIMITS) هي الأرضية. فحص أقسى من
-# التنسيق معناه إن الملف اللي التطبيق نفسه كتبه هيفشل الفحص، وساعتها الفحص
-# بيبقى ضوضاء مش بوابة.
+# عدد السطور وعرض السطر وسرعة القراءة مش أرقام مكتوبة هنا: بتتيجي من
+# subtitles.CaptionLayout، وهو المكان الوحيد اللي بيفرضها على الملف. الفحص
+# اللي بياخد رقمه من مكان تاني بيبقى أقسى أو أوسع من التنسيق، والملف اللي
+# التطبيق نفسه كتبه بيرجع مرفوض.
+_ARABIC_LAYOUT = subtitles.layout_for("arabic")
+
 DEFAULT_PROFILE = {
     "lang": "ar",
-    # 18 حرف/ثانية = subtitles.LIMITS["arabic"]["cps"] بالظبط، وهو نفس الرقم
-    # اللي subtitles.issues بيعتبره «too_fast». دليل نيتفليكس للنص العربي
-    # بيسمح بـ20 للمحتوى للكبار و17 للأطفال؛ 18 جوه الاتنين ومطابق للتطبيق.
-    "cps_max": 18.0,
-    # 42 حرف للسطر = subtitles.LIMITS["arabic"]["max_chars"]، ونفس رقم دليل
-    # نيتفليكس (42 حرف أقصى للسطر، سطرين أقصى للكارت).
-    "cpl_max": 42,
-    "lines_max": 2,
-    # 0.9 ثانية = subtitles.LIMITS["arabic"]["min_seconds"]. دليل نيتفليكس
-    # بيقول 5/6 ثانية (0.833) كحد أدنى؛ التطبيق أوسع شوية فبنمشي عليه.
-    "min_duration": 0.9,
+    "cps_max": _ARABIC_LAYOUT.cps,
+    "cpl_max": _ARABIC_LAYOUT.max_chars,
+    "lines_max": _ARABIC_LAYOUT.max_lines,
+    # 0.9 ثانية = subtitles.MIN_SECONDS["arabic"]. دليل نيتفليكس بيقول
+    # 5/6 ثانية (0.833) كحد أدنى؛ التطبيق أوسع شوية فبنمشي عليه.
+    "min_duration": subtitles.MIN_SECONDS["arabic"],
     # 7 ثواني = حد نيتفليكس الأقصى، وهو نفس السقف اللي subtitles.balance
     # بيدمج تحته (span <= 7.0).
     "max_duration": 7.0,
@@ -76,10 +73,10 @@ DEFAULT_PROFILE = {
 
 # شرح المصادر في مكان واحد، عشان أي حد يعدّل رقم يعرف هو بيعدّل إيه.
 PROVENANCE = {
-    "cps_max": "subtitles.LIMITS['arabic']['cps'] (18.0); Netflix Arabic TTSG 20 CPS adult / 17 CPS children",
-    "cpl_max": "subtitles.LIMITS['arabic']['max_chars'] (42); Netflix Arabic TTSG 42 characters per line",
-    "lines_max": "subtitles.LIMITS['arabic']['max_lines'] (2); Netflix Arabic TTSG 2 lines",
-    "min_duration": "subtitles.LIMITS['arabic']['min_seconds'] (0.9); Netflix Arabic TTSG minimum 5/6 s",
+    "cps_max": "subtitles.CaptionLayout for the language family; Netflix Arabic TTSG 20 CPS adult / 17 CPS children",
+    "cpl_max": "subtitles.CaptionLayout for the language family; Netflix Arabic TTSG 42 characters per line",
+    "lines_max": "subtitles.CaptionLayout: the family's max_lines, or the vertical preset's own band; Netflix Arabic TTSG 2 lines",
+    "min_duration": "subtitles.MIN_SECONDS['arabic'] (0.9); Netflix Arabic TTSG minimum 5/6 s",
     "max_duration": "Netflix Arabic TTSG maximum 7 s; the cap subtitles.balance merges under",
     "min_gap": "Netflix Arabic TTSG 2 frames between subtitles (0.08 s at 25 fps), advisory here",
     "overlap_tolerance": "one frame at 25 fps; ASS times are centiseconds",
@@ -620,9 +617,25 @@ class FfmpegProbe:
 
 # ---------- الفحص كله ----------
 
+def from_layout(profile, layout):
+    """نفس ملف الفحص، بس التلاتة اللي التخطيط بيفرضها بتاخد رقمه منه.
+
+    الفحص والتقرير بيقروا من الكائن اللي التصدير اتحرق بيه، فمستحيل التقرير
+    يقول ٢ والتخطيط يسمح بـ٣ لنفس الملف. عرض السطر بيتساب لملف الفحص لو
+    التخطيط بيقيس بالبكسل (max_chars=0)، لأن الفحص ساعتها بيقيس الحبر مش الحروف.
+    """
+    data = dict(profile)
+    data["lines_max"] = int(layout.max_lines)
+    data["cps_max"] = float(layout.cps)
+    if not layout.measured_width:
+        data["cpl_max"] = int(layout.max_chars)
+    return data
+
+
 def check_delivery(burned, subtitle="", profile=None, source="",
                    translation_expected=None, top=False, style="", burned_srt="",
-                   probe=None, ffmpeg="", ffprobe="", rendered_rows=None, rendered_rails=None):
+                   probe=None, ffmpeg="", ffprobe="", rendered_rows=None, rendered_rails=None,
+                   layout=None):
     """الفحص الكامل: بيرجع تقريرًا قابلًا للتسلسل JSON.
 
     burned: ملف الفيديو المحروق اللي بيتسلّم.
@@ -630,8 +643,13 @@ def check_delivery(burned, subtitle="", profile=None, source="",
     source: ترجمة اللغة الأصلية (لفحص السطور اللي ما اترجمتش).
     burned_srt: النسخة اللي اتحرقت فعلًا لو المستدعي لسه معاه (أدق من إعادة
     التوليد، وبيكشف لو الحرق اشتغل من غير علامات الاتجاه).
+    layout: التخطيط اللي الملف اتحرق بيه (subtitles.CaptionLayout). لما يتبعت،
+    عدد السطور وعرض السطر وسرعة القراءة بتيجي منه هو، والتقرير بيعرض نفس
+    الأرقام اللي الفحص بيقيس بيها.
     """
     settings = profile_for(profile)
+    if layout is not None:
+        settings = from_layout(settings, layout)
     if rendered_rows is not None:
         burned_rows = rendered_rows  # Vertical ASS cues, after rewrapping and RTL marks.
     else:

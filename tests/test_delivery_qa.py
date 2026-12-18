@@ -56,18 +56,21 @@ def test_narration_content_is_stricter_than_subtitles():
 # ---------- سرعة القراءة ----------
 
 def test_speed_passes_exactly_at_the_limit():
-    check = delivery_qa.check_speed(rows((0, 1, "abcdefghijklmnopqr")),
+    # 20 حرف في ثانية = 20 CPS بالظبط، وده حد العربي بعد قرار 2026-12-18
+    # (كان 18، والاختبار ده كان بيقف على 18).
+    check = delivery_qa.check_speed(rows((0, 1, "abcdefghijklmnopqrst")),
                                     delivery_qa.profile_for())
     assert check["status"] == delivery_qa.PASS, check
 
 
 def test_speed_fails_one_character_over():
-    check = delivery_qa.check_speed(rows((0, 1, "abcdefghijklmnopqrs")),
+    check = delivery_qa.check_speed(rows((0, 1, "abcdefghijklmnopqrstu")),
                                     delivery_qa.profile_for())
     assert check["status"] == delivery_qa.FAIL
     assert check["count"] == 1
     assert check["cues"] == [1]
-    assert check["limit"] == 18.0
+    # الرقم اللي الفحص بيقيس بيه، من CaptionLayout، بعد ما بقى 20.0 للعربي.
+    assert check["limit"] == 20.0
 
 
 def test_speed_counts_every_cue_that_fails():

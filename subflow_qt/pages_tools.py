@@ -1144,7 +1144,7 @@ class BurnPage(_ToolPage):
         # The glyph probe uses a compact test canvas, not the 1920px ASS style.
         glyph_style = self.engine.burn_style(22, "White", "Bottom", 2, style["font_name"])
         return self._delivery(target, srt, glyph_style, False, rendered_rows=rows,
-                              layout=vertical_output.caption_layout(style), measured=measured)
+                              preset=style, measured=measured)
 
     def _on_result(self, value):
         if self._mode == "check":
@@ -1182,7 +1182,7 @@ class BurnPage(_ToolPage):
 
         self.runner.start(work, on_error=lambda error: str(error)[:200])
 
-    def _delivery(self, burned, srt, style, top, *, rendered_rows=None, layout=None, measured=None):
+    def _delivery(self, burned, srt, style, top, *, rendered_rows=None, preset=None, measured=None):
         """الفحص نفسه. بيشتغل في خيط الشغل، وما بيرفعش استثناء للواجهة.
 
         أي عطل في الفحص نفسه بيطلع «ما اتأكدش» مش «عدّى»: الفحص اللي مش قادر
@@ -1194,12 +1194,15 @@ class BurnPage(_ToolPage):
             family = "arabic"
         try:
             profile = langs.delivery_profile(family)
+            # التخطيط اللي الملف اتحرق بيه هو نفسه اللي بيتفحص بيه: عدد السطور
+            # وعرض السطر وسرعة القراءة بتيجي منه، مش من نسخة تانية هنا.
+            layout = (vertical_output.caption_layout(preset, family) if preset
+                      else langs.caption_layout(family))
             options = {}
             if rendered_rows is not None:
-                profile["lines_max"] = layout.max_lines
                 options["rendered_rows"] = rendered_rows
                 options["rendered_rails"] = (layout.left, vertical_output.WIDTH - layout.right, measured)
-            return delivery_qa.check_delivery(burned, srt, profile=profile,
+            return delivery_qa.check_delivery(burned, srt, profile=profile, layout=layout,
                                               top=top, style=style, **options)
         except Exception as error:
             try:
