@@ -24,7 +24,7 @@
   "plain": 0
  },
  "tests/test_capability_mapping.py": {
-  "methods": 11,
+  "methods": 12,
   "plain": 0
  },
  "tests/test_capability_parity.py": {

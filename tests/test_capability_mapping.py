@@ -5,6 +5,7 @@
 صف gap قرار مكتوب ومش فشل. صف reached لازم يسمّي تحكّم موجود في الشل واختبار
 موجود بيذكر التحكم ده - وإلا التغطية بتبقى مكتوبة من اختبار اتشال أو اتغيّر اسمه.
 """
+import io
 import os
 import subprocess
 import sys
@@ -140,6 +141,20 @@ class TheRealGate(unittest.TestCase):
             # this one runs wherever a main ref exists.
             self.skipTest("no origin/main in this checkout (CI checks out the "
                           "merge ref only); the unit tests cover the missing-row rule")
+        head = subprocess.run(["git", "rev-parse", "HEAD"],
+                              cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        if head and probe.stdout.strip() == head:
+            # On a push to main the gate compares this commit with itself. There
+            # is no older surface there, so nothing can be lost and no row can be
+            # missing from a surface that does not exist: the gate says so and
+            # passes. This test's setup - remove a row, expect the gate to name
+            # it - only means something against a main that is a different
+            # surface. The missing-row rule itself is covered by the unit tests
+            # above, which build a synthetic surface and need no ref.
+            self.skipTest("origin/main is the commit under test (%s): the gate "
+                          "compares a tree with itself, so no capability is lost "
+                          "and no row can be missing; the unit tests cover the "
+                          "missing-row rule" % head[:12])
         folder = tempfile.mkdtemp()
         broken = os.path.join(folder, "parity-mapping.md")
         with open(broken, "w", encoding="utf-8") as handle:
@@ -151,6 +166,32 @@ class TheRealGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("ui-control:slider", result.stdout)
         self.assertIn("no row", result.stdout)
+
+
+class TheGateOutput(unittest.TestCase):
+    """The gate must print its report even where the console cannot encode it."""
+
+    def test_a_label_the_console_cannot_encode_does_not_kill_the_report(self):
+        # The report quotes labels from the UI source, and one of them is an
+        # arrow that cp1252 cannot encode. Printing raised, so the process exited
+        # 1 with no output at all: from the outside a check that died looked
+        # exactly like a check that failed for a reason, and a test asserting on
+        # the message saw only ''. The gate now writes utf-8, which never raises.
+        original = sys.stdout
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+        sys.stdout = stream
+        try:
+            parity.use_utf8_output()
+            print("label(s): \u21c4")
+            stream.flush()
+            written = raw.getvalue()
+        finally:
+            sys.stdout = original
+            stream.detach()
+        self.assertIn("label(s):", written.decode("utf-8"),
+                      "the report did not survive a console that cannot encode "
+                      "its labels")
 
 
 if __name__ == "__main__":

@@ -1812,7 +1812,25 @@ def remove_tree(path):
         pass
 
 
+def use_utf8_output():
+    """Make the report printable whatever the console or pipe encoding is.
+
+    The report quotes labels from the UI source, and a Windows console or a
+    captured pipe is often cp1252, which cannot encode an Arabic label or an
+    arrow. Printing then raised UnicodeEncodeError, so the gate died with exit
+    code 1 and no output at all - and a check that dies looks, from the outside,
+    exactly like a check that failed for a reason. utf-8 with replacement prints
+    the report on every platform and never raises.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 if __name__ == "__main__":
+    use_utf8_output()
     try:
         sys.exit(main())
     except ToolError as exc:
