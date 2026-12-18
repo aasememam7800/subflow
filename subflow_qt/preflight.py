@@ -7,6 +7,8 @@
 """
 import os
 
+import i18n
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import bidi
@@ -138,6 +140,13 @@ class PresetCard(QtWidgets.QFrame):
         self.download_btn = button("", "Mini")
         self.download_btn.hide()
         self.download_btn.clicked.connect(self._ask_download)
+        # جودة التفريغ: كانت في الصفحة القديمة وضاعت في الشل، والشرح اللي
+        # جنبها (quality_note) كذلك. الاتنين راجعين هنا.
+        self.quality_label = label("", "BurnLabel")
+        self.quality = QtWidgets.QComboBox()
+        self.quality.setObjectName("Small")
+        self.quality.currentIndexChanged.connect(lambda _i: self._quality_changed())
+        self.quality_note = label("", "Hint", wrap=True)
         self.device_hint = label("", "Hint")
         self.device.currentIndexChanged.connect(lambda _i: self._device_changed())
         for box in (self.src, self.dst, self.engine):
@@ -191,9 +200,13 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(self.music_btn, 2, 3)
         grid.addWidget(self.download_btn, 2, 5)
         grid.addWidget(self.device_hint, 2, 4, 1, 2)
+        grid.addWidget(self.quality_label, 3, 0)
+        grid.addWidget(self.quality, 3, 1, 1, 2)
+        grid.addWidget(self.quality_note, 4, 0, 1, 6)
         for column in (1, 3, 5):
             grid.setColumnStretch(column, 1)
         root.addLayout(grid)
+        self._fill_quality()
 
         self.note = label("", "Hint")
         self.note.setWordWrap(True)
@@ -222,6 +235,7 @@ class PresetCard(QtWidgets.QFrame):
         self.cloud_chip.setText(tr("engine_cloud"))
         self.note.setText(tr("engine_note"))
         self.device_label.setText(tr("device"))
+        self.quality_label.setText(tr("quality"))
         self.music_btn.setText(tr("nav_music"))
         self.download_btn.setText(tr("download_model"))
         self._fill_device()
@@ -232,7 +246,9 @@ class PresetCard(QtWidgets.QFrame):
         preset = self.batch.preset
         self.name.setText(preset.name)
         _fill_languages(self.src, preset.src)
-        _fill_languages(self.dst, preset.dst)
+        # لغة الهدف: الأربعة اللي main كان بيعرضها (ar, en, ko, ja). القايمة
+        # الأوسع ادعاء لسه مش مقاس، فمش بنوسّعها في دمج.
+        _fill_target_languages(self.dst, preset.dst)
         _fill_engines(self.engine, self.batch, preset.engine_name)
         self.out.setText(preset.out_dir)
         self.naming.setText(preset.naming)
@@ -366,6 +382,31 @@ class PresetCard(QtWidgets.QFrame):
         self._collect()
 
     # ---------- قراءة ----------
+    def _fill_quality(self):
+        box = self.quality
+        box.blockSignals(True)
+        box.clear()
+        current = str(self.batch.settings.get("quality", "small"))
+        for name, code in (("tiny", "tiny"), ("base", "base"), ("small", "small"),
+                           ("medium", "medium"), ("large", "large")):
+            box.addItem(name, code)
+        index = box.findData(current)
+        box.setCurrentIndex(index if index >= 0 else box.findData("small"))
+        box.blockSignals(False)
+        self._quality_changed()
+
+    def _quality_changed(self):
+        value = self.quality.currentData() or "small"
+        self.batch.settings["quality"] = value
+        note = ""
+        try:
+            note = str(self.batch.engine.quality_note(value) or "")
+        except Exception:
+            self.batch.engine.log_exception("quality note failed")
+        self.quality_note.setText(note)
+        self.quality_note.setVisible(bool(note))
+        self.changed.emit()   # البطاقة بتقول للنافذة تحسب الإجمالي من جديد
+
     def _collect(self):
         preset = self.batch.preset
         preset.name = self.name.text().strip()
@@ -381,6 +422,23 @@ class PresetCard(QtWidgets.QFrame):
     def apply_to_batch(self):
         self._collect()
         return self.batch.preset
+
+
+def _fill_target_languages(box, code):
+    """لغة الترجمة: نفس الأربعة اللي في translate_languages، مش كل لغات المحرك."""
+    box.blockSignals(True)
+    box.clear()
+    pairs = []
+    try:
+        import engine as _engine
+        pairs = [(i18n.t_raw(name), value) for name, value in _engine.translate_languages()]
+    except Exception:
+        pairs = [("Arabic", "ar"), ("English", "en")]
+    for name, value in pairs:
+        box.addItem(name, value)
+    index = box.findData(code)
+    box.setCurrentIndex(index if index >= 0 else 0)
+    box.blockSignals(False)
 
 
 def _fill_languages(box, code):

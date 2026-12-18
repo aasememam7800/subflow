@@ -916,6 +916,28 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual((used["quality"], used["language"], used["timing"], used["word_times"]),
                          ("medium", "en", "precise", False))
 
+    def test_a_batch_where_every_file_failed_says_so_and_names_the_first_reason(self):
+        """كل الملفات فشلت ≠ «خلص»: الرسالة بتقول الفشل وتسمّي أوله وسببه."""
+        engine, window = self.make(behavior={"a.mp4": "fail", "b.mp4": "fail"})
+        window.add_paths([make_video(None, "a.mp4"), make_video(None, "b.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        said = window.workspace.lines.strip_text.text()
+        from subflow_qt.strings import tr
+        self.assertIn(tr("all_failed"), said)
+        self.assertIn("a.mp4", said)          # أول فشل، مش آخر واحد
+        self.assertIn("boom", said)           # وسببه، مش الاسم بس
+
+    def test_one_success_with_a_failure_names_the_failure_without_saying_all_failed(self):
+        engine, window = self.make(behavior={"a.mp4": "fail"})
+        window.add_paths([make_video(None, "a.mp4"), make_video(None, "b.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        said = window.workspace.lines.strip_text.text()
+        from subflow_qt.strings import tr
+        self.assertNotIn(tr("all_failed"), said)
+        self.assertIn("a.mp4", said)
+
     def test_low_confidence_lines_put_the_file_in_review(self):
         engine, window = self.make(behavior={"a.mp4": "low"})
         window.add_paths([make_video(None, "a.mp4")])

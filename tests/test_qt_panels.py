@@ -407,6 +407,19 @@ class PanelsTest(unittest.TestCase):
         self.assertIn("الليل ميديا", window.workspace.preset_chip.text())
 
     # ---------- أسلوب الحرق ----------
+    def test_the_quality_choice_is_offered_with_its_explanation_and_reaches_the_engine(self):
+        """الجودة: التحكم اللي كان في الصفحة القديمة وضاع في الشل، وشرحه معاه."""
+        engine, window = self.make()
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        card = dialog.preset_card
+        self.assertGreaterEqual(card.quality.count(), 2)
+        card.quality.setCurrentIndex(card.quality.findData("medium"))
+        self.app.processEvents()
+        self.assertEqual(window.batch.settings.get("quality"), "medium")
+        # الشرح بييجي من المحرك نفسه (quality_note)، ومش سايب مكان فاضي
+        self.assertTrue(card.quality_note.text().strip())
+
     def test_the_burn_panel_changes_the_style_and_the_preview_follows(self):
         engine, window = self.make()
         panel = window.workspace.burn_panel

@@ -1031,6 +1031,26 @@ class MainWindow(QtWidgets.QMainWindow):
                 entry.state = WAITING if cancelled else DONE
         self.batch.changed.emit()
         self.workspace.refresh_counts()
+        # نهاية الدفعة بتتحكي: كلها فشلت، ولا فيه فشل مع نجاح. الرسالة
+        # بتسمّي أول فشل وسببه، لأن «خلص» لوحدها بتوهم إن الملفات طلعت.
+        self._say_batch_outcome(cancelled, failures, successes)
+
+    def _say_batch_outcome(self, cancelled, failures, successes):
+        if cancelled:
+            return
+        failed = [entry for entry in self.batch.files if entry.state == FAILED]
+        if not failed:
+            return
+        first = failed[0]
+        name = os.path.basename(first.path)
+        reason = str(first.error or "").strip().splitlines()[0] if first.error else ""
+        if reason:
+            said = tr("counts_first_failure") % (name, reason)
+        else:
+            said = tr("counts_first_failure_bare") % name
+        if not successes and len(failed) == len(self.batch.files):
+            said = tr("all_failed") + "\n" + said
+        self.workspace.lines.status_message(said)
 
     def _cleanup_thread(self, thread, worker_):
         try:
