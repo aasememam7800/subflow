@@ -1,12 +1,14 @@
 # Final table: every capability main has, and where it stands
 
-Source: `tools/capability_parity.py` on this tree. Capabilities derived from main: **142**. Reached by name: **81**. Rebuilt under a new name: **11**. Allowlisted with a written decision: **7**. Left open by the name comparison: **43** - and every one of those 43 has a row in the table the gate reads: **33 reached** (a control and a test that names it) and **10 gap** (a decision, with its reason in the row).
+Source of the numbers: `tools/capability_parity.py` on this tree. This file carries no counts of its own on purpose - a hand-written summary drifted from the rows three times in one day, and a check cannot audit the prose above it. Run the gate for the totals.
 
 This file is the parity gate's mapping: one row per old Tk control, and the shell control that carries the same capability now. It lives in the tree because an artifact on one machine is a note to self, not a plan.
 
-The sections below are the per-control reasoning, in the order the gate lists them. Nothing here is silently dropped: a row is either guarded by a named test, or a gap with the reason and what it would take. Section G carries the rows the gate reports open, section F the engine entry points, and the last section is the table the gate parses.
+Two words carry the decisions. **reached** means someone named the control that carries the capability and the test that guards it, and the gate checks both: the symbol must exist in the named file, and the named test must exist and mention it. **gap** is a decision, not an omission - someone looked, decided the shell does not have it yet or does not need it, and wrote the reason in the row. A capability with no row at all is the only thing the gate refuses.
 
-## A. Transcription options (12 rows) - shell equivalent: the pre-flight dialog and the queue
+The sections below are the per-control reasoning, in the order the gate lists them. Section G carries the rows the gate reports open, section F the engine entry points, and the last section is the table the gate parses.
+
+## A. Transcription options - shell equivalent: the pre-flight dialog and the queue
 
 | capability | main had it in | in this shell | guard |
 |---|---|---|---|
@@ -23,13 +25,13 @@ The sections below are the per-control reasoning, in the order the gate lists th
 | `go_burn_btn` | TranscribePage, TranslatePage | burn mode chip + export | `test_a_failed_burn_reports_and_clears_the_running_state` |
 | `open_file_btn` | TranscribePage, ExportPage | queue row open / last-run control | `test_the_last_run_control_opens_the_burned_video` |
 
-## B. Translate page (7 rows) - declined for this PR, by decision
+## B. Translate page - declined for this PR, by decision
 
 `engine_box`, `from_box`, `to_box`, `keep_edited_box`, `use_last_btn`, `swap_btn`, `open_btn`.
 
 The shell has no translation page: translation runs as a mode of the same window, and the engine is chosen in the pre-flight. A text-translation screen, a source/target pair picker and a "translate edited lines too" switch belong to the follow-up PR that decision 2 named. **Blocked on that PR, not lost**: the strings and the engine calls all still exist.
 
-## C. Burn settings (3 rows) - shell equivalent: the burn panel
+## C. Burn settings - shell equivalent: the burn panel
 
 | capability | in this shell | guard |
 |---|---|---|
@@ -37,19 +39,19 @@ The shell has no translation page: translation runs as a mode of the same window
 | `pos_box` | burn panel position control | same test |
 | `check_btn` | recheck control in the burn panel | `test_recheck_runs_the_delivery_check_on_the_last_burn`, `test_recheck_without_a_burn_says_there_is_nothing_to_recheck` |
 
-## D. Editor (7 rows) - shell equivalent: the lines panel
+## D. Editor - shell equivalent: the lines panel
 
 `save_btn`, `save_as_btn`, `shift_btn`, `sync_btn`, `unprotect_btn`, `open_se_btn`, `report_btn`.
 
 All seven are the lines panel's own buttons: saving is implicit plus the explicit save path (`test_editor_rows`, 48 tests), shift is the shift control (`test_the_shift_control_moves_every_cue_and_refuses_to_go_below_zero`), sync is `test_sync_runs_and_opens_the_synced_file` and its four neighbours, protection is `test_the_protection_summary_says_how_many_lines_are_locked`, Subtitle Edit is `test_open_in_subtitle_edit_uses_the_entry_subtitles`.
 
-## E. Export (6 rows) - shell equivalent: the export bar
+## E. Export - shell equivalent: the export bar
 
 `ass`, `docx`, `pdf`, `ssa` (registry buttons), `edit_btn`, `open_file_btn`.
 
 The export bar offers every format main had, as checkboxes: `test_the_export_row_offers_every_format_main_had`, `test_pdf_is_disabled_with_its_reason_when_the_library_is_missing`, `test_each_checked_format_reaches_the_engine`.
 
-## F. Engine entry points (6 rows) - checked one by one: three reached, three gaps
+## F. Engine entry points - checked one by one
 
 The rule applied: a capability is reached through an equivalent only when the call that reaches it can be named and the user-visible behaviour is the same. Otherwise it is a gap.
 
@@ -171,9 +173,9 @@ code the shell builds, which is why they say reached here and not gap. The rest 
 because the prose above names no verified symbol-and-test pair for them yet, which is the
 work the gate is now pointing at rather than a judgement about the shell.
 
-## Triage of the 41 gap rows
+## The triage of 18 December, and what came of it
 
-Classified on 18 December, verdicts unchanged. Bucket 1: gone by design. Bucket 2:
+Classified on 18 December, before the rows were resolved. The counts below are the state on that day, kept as the record of the triage; the rows themselves have moved since. Bucket 1: gone by design. Bucket 2:
 wired in the shell, no test names the symbol the gate looks for. Bucket 3: genuinely
 missing. Counts: **7 by design, 29 wired but unnamed, 5 genuinely missing**.
 
