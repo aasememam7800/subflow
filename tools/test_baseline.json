@@ -407,6 +407,10 @@
     "methods": 16,
     "plain": 0
   },
+  "tests/test_version_stamp.py": {
+    "plain": 0,
+    "methods": 13
+  },
   "tests/test_vertical_output.py": {
     "methods": 11,
     "plain": 0
