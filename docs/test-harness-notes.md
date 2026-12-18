@@ -69,3 +69,17 @@ ffmpeg, and it lands in shard 3. Ten to twelve minutes is normal for that shard;
 silence for that long in the middle of the file is not. The rule of thumb: dots
 with gaps of ten or twelve seconds are progress, and no new dot for several
 minutes is a hang worth reading the log for.
+
+## A count assertion is a coincidence of the current implementation
+
+Four times in one night a test asserted a number - how many saves, how many
+methods, how many writes - and went red while nothing was wrong: something
+upstream moved and the number moved with it. The number was never the contract;
+the behaviour was. Assert what must be true (every toggle reaches a save, the
+file carries the new value, the first failure is named with its reason) and let
+the count be a consequence.
+
+This is the same error as the shared-state finding above, from the other side: a
+test that asserts a coincidence of the current implementation breaks the moment
+anything upstream moves, and it teaches the next reader that the count was the
+point.

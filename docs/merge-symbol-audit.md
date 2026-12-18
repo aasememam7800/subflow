@@ -181,3 +181,24 @@ matters: the line names the first failure and its reason.
 
 The baseline drops from 136 to 135 methods in `tests/test_qt.py` for that one
 removal, and nothing else in the file changed count.
+
+## Why the parity count grows as the port proceeds
+
+The count went 43, 46, 47 in one night, and that is the honest direction. Every
+new row is a destination the shell does not have, found by porting a test that
+used to exercise it: the translate page in text mode, the glossary destination,
+the start-button reason, the status line's colour. None of them was discovered
+by reading the code; each was discovered by a test that had somewhere to go and
+now has nowhere.
+
+The distinction that has to stay explicit in every row, because it is the
+difference between a debt and a lie: **a capability the shell genuinely lacks is
+a row; a test rewritten to match whatever the code now does is a silent loss
+wearing a row's clothes.** The rows added tonight are the first kind. A reviewer
+seeing 47 should read it as the port finding the shell's missing destinations,
+not as scope creep and not as the port failing.
+
+The closure plan, so it is not decided row by row: each row is either built,
+or written into the merge-symbol allowlist with the behaviour it named and where
+that behaviour lives now, or escalated to Aasem as a scope decision. No blanket
+allowlist, and no row closed by editing its test.
