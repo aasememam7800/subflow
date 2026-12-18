@@ -66,3 +66,38 @@ not carried over: it drives the transcribe page's progress bar, and the shell ha
 no such bar - a run's progress lives on its queue row. The fade test was kept and
 pointed at the shell's own widget (the lines header title), because the shell does
 animate, and leaving motion untested would be the loss this audit exists to stop.
+
+## A user-facing bug the gate could not see, and how it was found
+
+A user with a stored API key was being told there was no key. Two causes, both
+the same shape:
+
+- `engine.engine_blocker` answered "is there a key?" without asking the vault.
+  `_ensure_keys` existed, with a docstring saying a "is there a key?" question
+  must never be answered "no" without asking the vault first - and nothing
+  called it.
+- `translate.configure(keys)` cleared the vault state even when it was not given
+  one, so the first key load turned "the vault could not be read" into "there is
+  no key".
+
+Both are fixed, and `tests/test_key_sources.py` and
+`tests/test_engine_reason.py` name them. This belongs in a release note: it is
+not a test that went red, it is a wrong answer a user would have acted on.
+
+## The family these belong to
+
+Four times tonight, the same thing: a helper was written, reviewed and merged,
+with a docstring that said it must be called, and nothing called it.
+
+- `set_key_state` - the writer for the vault state, dropped in a merge.
+- `_ensure_keys` - the loader that answers "is there a key?" honestly, never called.
+- the watch panel and its tray entries - built, never placed.
+- the burn panel's preset row - built, never placed.
+
+They are one family, not four accidents: **code that was written, reviewed and
+merged without anything reaching it**. Every gate we have is blind to it,
+because a gate checks what runs, not what was supposed to run. The capability
+gate sees a control that exists; the merge-symbol gate sees a name that survived;
+the tests see the behaviour someone thought to call. Only two things found them:
+reading the call sites, and a question asked in the right words - "is the thing
+that was supposed to call this actually calling it?".
