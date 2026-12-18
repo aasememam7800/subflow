@@ -988,6 +988,20 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(window.close())
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
 
+    def test_every_button_style_the_shell_uses_answers_a_press(self):
+        """كل ستايل زرار في الشل عنده حالة مضغوط، وإلا الزرار بيبان ميت تحت الإيد."""
+        from subflow_qt import theme
+        sheet = theme.stylesheet(True, 100) if hasattr(theme, "stylesheet") else ""
+        if not sheet:
+            app = QtWidgets.QApplication.instance()
+            sheet = app.styleSheet()
+        self.assertTrue(sheet)
+        # الستايلات اللي الشل بيستخدمها فعلًا على أزرار
+        for name in ("Primary", "Danger", "Ghost", "Mini", "PrimaryBlue", "ModeChip",
+                     "Toggle", "FilterChip", "HeaderChip", "PlayButton"):
+            self.assertIn("QPushButton#%s:pressed" % name, sheet,
+                          "button style %s has no pressed state" % name)
+
     def test_the_window_renders_something_at_both_sizes(self):
         """الشاشة بترسم فعلًا: لقطة مش فاضية، بالمقاسين اللي التصميم اتسلّم بيهم."""
         out = os.environ.get("SUBFLOW_SHOT_DIR")

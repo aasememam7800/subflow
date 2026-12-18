@@ -145,6 +145,7 @@ QWidget#Header { background: $deep; border-bottom: 1px solid $border_soft; }
 QPushButton#HeaderChip { background: $panel; border: 1px solid $border_soft; border-radius: 8px;
                          padding: 4px 10px; font-size: 13px; color: $text; text-align: center; }
 QPushButton#HeaderChip:hover { background: $row_hover; }
+QPushButton#HeaderChip:pressed { background: $selection; }
 QPushButton#HeaderChip[mode="true"] { color: $green; }
 QWidget#QueuePanel, QWidget#LinesPanel, QWidget#MediaPanel { background: $panel;
     border: 1px solid $border_soft; border-radius: 12px; }
@@ -165,6 +166,7 @@ QLabel#QueueReason { color: #f08a83; font-size: 13px; }
 QPushButton#Mini { background: transparent; border: 1px solid $border_soft; border-radius: 7px;
                    padding: 3px 9px; font-size: 13px; color: $text; }
 QPushButton#Mini:hover { background: $row_hover; }
+QPushButton#Mini:pressed { background: $selection; padding-top: 4px; padding-bottom: 2px; }
 QPushButton#Mini:disabled { color: $chip_text; border-color: $border_soft; }
 QProgressBar#RowProgress { background: #0f1418; border: none; border-radius: 2px;
                            height: 4px; font-size: 1px; color: transparent; }
@@ -173,6 +175,7 @@ QListView#LinesView { background: transparent; border: none; outline: 0; }
 QPushButton#FilterChip { background: transparent; border: 1px solid $border_soft; border-radius: 8px;
                          padding: 4px 10px; font-size: 13px; color: $chip_text; }
 QPushButton#FilterChip:hover { background: $row_hover; }
+QPushButton#FilterChip:pressed { background: $selection; }
 QPushButton#FilterChip:checked { background: $row_hover; color: $text; border-color: #3d464f; }
 QFrame#UndoStrip { background: $row; border: 1px solid $border_soft; border-radius: 8px; }
 QLabel#UndoText { color: $chip_text; font-size: 13px; }
@@ -181,6 +184,7 @@ QLineEdit#InlineEdit { background: #0f1418; border: 1px solid $blue; border-radi
 QPushButton#PrimaryBlue { background: $blue; color: #ffffff; border: none; border-radius: 10px;
                           padding: 9px 20px; font-size: 14px; font-weight: 600; }
 QPushButton#PrimaryBlue:hover { background: $blue_hover; }
+QPushButton#PrimaryBlue:pressed { background: $blue_hover; padding-top: 10px; padding-bottom: 8px; }
 QPushButton#PrimaryBlue:disabled { background: $row; color: $chip_text; }
 QFrame#Player { background: #0a0c0e; border: 1px solid $border_soft; border-radius: 10px; }
 QLabel#PlayerBadge { background: #1a2027; color: #9fb3c8; border-radius: 6px;
@@ -189,6 +193,7 @@ QLabel#PlayerTime { font-size: 13px; color: $text; }
 QPushButton#PlayButton { background: #1a2027; border: none; border-radius: 15px; color: $text;
                          font-size: 14px; }
 QPushButton#PlayButton:hover { background: #232b34; }
+QPushButton#PlayButton:pressed { background: #2b3540; }
 QCheckBox#ExportCheck { font-size: 13px; spacing: 6px; }
 QCheckBox#ExportCheck::indicator { width: 14px; height: 14px; border-radius: 4px;
                                    border: 1px solid #3d464f; background: #0f1418; }
@@ -218,6 +223,7 @@ QHeaderView::section { background: transparent; color: $chip_text; border: none;
 QPushButton#ModeChip { background: transparent; border: 1px solid $border_soft; border-radius: 8px;
                        padding: 5px 12px; font-size: 13px; color: $chip_text; }
 QPushButton#ModeChip:checked { background: #16302a; color: #4ade9b; border-color: #1e6b4c; }
+QPushButton#ModeChip:pressed { background: $selection; }
 QLabel#Hint { color: $chip_text; font-size: 13px; }
 QComboBox#Small { font-size: 13px; padding: 1px 6px; min-height: 0px; border-radius: 6px; }
 QComboBox#Small::drop-down { width: 18px; }
@@ -228,6 +234,7 @@ QLabel#BurnLabel { color: $chip_text; font-size: 13px; }
 QPushButton#Toggle { background: transparent; border: 1px solid $border_soft; border-radius: 7px;
                      padding: 3px 8px; font-size: 13px; color: $chip_text; }
 QPushButton#Toggle:checked { background: #16302a; color: #4ade9b; border-color: #1e6b4c; }
+QPushButton#Toggle:pressed { background: $selection; }
 """)
 
 def palette(dark):
