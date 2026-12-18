@@ -93,6 +93,13 @@ EXPLICIT_SKIPS = {
         "imports where Qt is installed, so the behaviour it protects (the copy "
         "drifting from the original) is checked on Windows CI and cannot be "
         "checked where video_clean does not import",
+    # The PDF text layer is checked by tests/test_pdf_actual_text.py on every
+    # platform. This one entry cross-checks it against poppler's pdftotext,
+    # which the Windows runner does not have; where poppler is installed the
+    # test runs.
+    "tests/test_pdf_actual_text.py::PopplerTests."
+    "test_poppler_reads_the_authors_characters":
+        "pdftotext (poppler) is not installed on the Windows runner",
 }
 
 

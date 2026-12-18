@@ -370,5 +370,9 @@
   "tests/test_vertical_output.py": {
     "methods": 11,
     "plain": 0
+  },
+  "tests/test_pdf_actual_text.py": {
+    "methods": 5,
+    "plain": 0
   }
 }
