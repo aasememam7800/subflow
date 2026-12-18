@@ -482,9 +482,9 @@ def unreachable_problems():
 def rule_unreachable():
     problems = unreachable_problems()
     if problems:
-        bad("15 nothing after a return", "; ".join(problems[:5]))
+        bad("16 nothing after a return", "; ".join(problems[:5]))
     else:
-        ok("15 nothing after a return")
+        ok("16 nothing after a return")
 
 def rule_ci_honesty():
     problems = ci_honesty_problems()
