@@ -4,10 +4,20 @@
 # Why onedir and not onefile: onefile unpacks ~hundreds of MB to %TEMP% on every start
 # (slow launch, more antivirus false positives). The NSIS installer packs the onedir folder.
 import os
+import sys
 from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 HERE = os.path.abspath(SPECPATH)
 TOOLS = os.path.join(HERE, "build", "tools")
+
+# The version resource. An installed exe has to say which build it is, and the
+# number comes from APP_VERSION in video_clean.py so it cannot drift from the
+# release tag (tools/version_stamp.py refuses a tag that disagrees).
+sys.path.insert(0, os.path.join(HERE, "tools"))
+import version_stamp
+VERSION_FILE = version_stamp.build(os.path.join(HERE, "build", "version_info_tk.txt"),
+                                   exe_name="SubFlow", product_name="SubFlow",
+                                   description="SubFlow", root=HERE)
 
 # ffmpeg / ffprobe must ship inside the app (video_clean.tool_path looks in tools/).
 for needed in ("ffmpeg.exe", "ffprobe.exe", "LICENSE", "README.txt"):
@@ -77,6 +87,7 @@ exe = EXE(
     name="SubFlow",
     console=False,            # no black window
     icon=os.path.join(HERE, "app.ico"),
+    version=VERSION_FILE,    # FileVersion/ProductVersion inside the exe
     upx=False,                # UPX-packed exes are flagged by antivirus far more often
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="SubFlow", upx=False)
