@@ -60,7 +60,7 @@
   "plain": 0
  },
  "tests/test_editor_document.py": {
-  "methods": 23,
+  "methods": 24,
   "plain": 0
  },
  "tests/test_editor_keys.py": {
