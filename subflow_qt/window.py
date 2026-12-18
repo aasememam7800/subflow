@@ -29,12 +29,12 @@ SETTINGS_MIN_W = 1000
 SETTINGS_MIN_H = 640
 
 
-class SettingsDialog(QtWidgets.QDialog):
-    """نافذة الإعدادات. القفل هنا بيستنى استيراد القاموس أو الذاكرة يخلص.
+class _BusyPageDialog(QtWidgets.QDialog):
+    """نافذة بتحضن صفحة ليها شغل في خيط: القفل بيستنى الشغل قبل ما تقفل.
 
-    الصفحة القديمة كانت جوه النافذة الرئيسية، والقفل كان بيستنى الخيط. في
-    الشل الصفحة بقت في نافذة لوحدها، فلازم القفل يستنى بنفسه، وإلا الخيط
-    بيتفلت والنافذة بتقفل وهو شغال.
+    الصفحة كانت جوه النافذة الرئيسية والقفل كان بيستنى الخيط. في الشل الصفحة
+    بقت في نافذة لوحدها، فلازم القفل يستنى بنفسه، وإلا الخيط بيتفلت والنافذة
+    بتقفل وهو شغال.
     """
 
     def __init__(self, page, parent=None):
@@ -45,6 +45,10 @@ class SettingsDialog(QtWidgets.QDialog):
         if self.page.is_busy():
             self.page.wait_for_thread(8000)
         super().closeEvent(event)
+
+
+class SettingsDialog(_BusyPageDialog):
+    """نافذة الإعدادات: نفس القفل، والاسم لسه بيفرق عند اللي بيقرا الكود."""
 
 
 def _delivery_ready(report):
@@ -166,6 +170,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._drop_frame.setObjectName("WindowDropFrame")
         self._drop_frame.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         self._drop_frame.hide()
+        # السحب بيوصل للتحويل حتى لو نزل على خانة كتابة بتقبل سحب نص بنفسها
+        # (خانة البحث، خانة تعديل سطر): الفلتر بياخد سحب الملفات بس
+        QtWidgets.QApplication.instance().installEventFilter(self)
+        # النافذتين اللي السحب بيفتحهم: بيفضلوا مرجعين هنا عشان ما يتقفلوش
+        self._drop_settings = None
+        self._translate_dialog = None
         self.setWindowTitle("SubFlow %s" % UI_VERSION)
         width, height = self._start_size()
         self.resize(width, height)
@@ -353,6 +363,32 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             event.ignore()
 
+    def eventFilter(self, obj, event):
+        """سحب ملف على أي حاجة جوه النافذة بيوصل للتحويل، مش لخانة كتابة.
+
+        بعض الودجات بتقبل سحب نص بنفسها (QLineEdit في خانة البحث وفي محرر
+        السطر): من غير الفلتر ده المسار بيتكتب جوه السطر والملف يضيع. الفلتر
+        بياخد سحب الملفات بس، وسحب النص جوه التطبيق بيفضل زي ما هو.
+        """
+        kind = event.type()
+        if kind in (QtCore.QEvent.DragEnter, QtCore.QEvent.DragMove,
+                    QtCore.QEvent.Drop, QtCore.QEvent.DragLeave):
+            widget = obj if isinstance(obj, QtWidgets.QWidget) else None
+            if widget is not None and widget.window() is self:
+                if kind == QtCore.QEvent.DragLeave:
+                    self._set_drop_hover(False)
+                else:
+                    mime = event.mimeData()
+                    if mime is not None and mime.hasUrls() and any(
+                            url.isLocalFile() for url in mime.urls()):
+                        if kind == QtCore.QEvent.Drop:
+                            self.dropEvent(event)
+                        else:
+                            event.acceptProposedAction()
+                            self._set_drop_hover(True)
+                        return True
+        return super().eventFilter(obj, event)
+
     def dragLeaveEvent(self, event):
         self._set_drop_hover(False)
 
@@ -420,20 +456,32 @@ class MainWindow(QtWidgets.QMainWindow):
             self._drop_notice("  \u00b7  ".join(said))
 
     def _route_dropped(self, files):
-        """كل نوع بيتقال له مكانه أو سببه: الترجمة للمحرر، والباقي لسه مالوش مكان.
+        """كل ملف بيروح لوجهته من نفس السحبة، ورسالة واحدة بتقول راح فين.
 
-        قرار المنتج: الترجمة بتتفتح في المحرر دلوقتي؛ النص والمستند والقاموس
-        بيترفضوا بصوت عالي بسببهم، لحد ما يبقى لهم شاشة. السكوت عنهم كان
-        هيخلي المستخدم يسحب الملف ويستنى حاجة مش جاية.
+        النوع من routing (امتداد + محتوى)، والنافذة بس بتوصّل النوع بمكانه:
+        الفيديو والصوت للطابور، الترجمة للمحرر، القاموس للاستيراد، الذاكرة
+        للاستيراد، والمستند والنص لصفحة الترجمة في وضع النص. اللي مش مدعوم
+        بيقول سببه بالظبط - مفيش ملف بيتقبل وبعدين يتشال من غير كلمة.
         """
         from . import routing
         groups = routing.split(files, getattr(self.engine, "INPUT_EXTS", ()))
         said = []
         media = groups.get(routing.MEDIA) or []
         if media:
+            before = len(self.batch.files)
             added = self.add_paths(media)
-            said.append(self.workspace.queue.count.text() if added else
-                        tr("route_unknown") % os.path.basename(media[0]))
+            fresh = [entry.path for entry in self.batch.files[before:]]
+            if added == 1:
+                said.append(tr("route_queue_one") % os.path.basename(fresh[0]))
+            elif added:
+                said.append(tr("route_queue") % added)
+            if added < len(media):
+                # الملف اللي كان في الطابور أصلاً بيتقال بالاسم، مش بيتسكت عنه
+                known = {os.path.abspath(path) for path in fresh}
+                skipped = [path for path in media
+                           if os.path.abspath(path) not in known]
+                said.append(tr("route_queue_duplicate")
+                            % os.path.basename(skipped[0] if skipped else media[0]))
         subtitles = groups.get(routing.SUBTITLE) or []
         if subtitles:
             if bool(getattr(self.lineset, "dirty", False)):
@@ -444,27 +492,91 @@ class MainWindow(QtWidgets.QMainWindow):
                 said.append(tr(key) % os.path.basename(subtitles[0]))
         pairs = groups.get(routing.PAIRS) or []
         if pairs:
-            said.append(tr("route_pairs_unsupported") % os.path.basename(pairs[0]))
+            # الملف بيتجهّز في نفس خانة الاستيراد اللي في الإعدادات، والصفحة بتتفتح
+            self.open_glossary(pairs[0])
+            said.append(tr("route_pairs") % os.path.basename(pairs[0]))
+            if len(pairs) > 1:
+                said.append(tr("route_pairs_first") % (os.path.basename(pairs[0]),
+                                                       os.path.basename(pairs[1])))
+        memory = groups.get(routing.MEMORY) or []
+        if memory:
+            # الذاكرة مالهاش تجهيز مسبق: الرسالة بتسمّي الزرار بالاسم وبتفتح
+            # الصفحة اللي هو فيها، فالملف مش بيتشال من غير طريق
+            self.open_memory()
+            said.append(tr("route_memory") % os.path.basename(memory[0]))
+        documents = groups.get(routing.DOCUMENT) or []
+        if documents:
+            self.open_translate(documents[0])
+            said.append(tr("route_document") % os.path.basename(documents[0]))
+            if len(documents) > 1:
+                said.append(tr("route_document_first") % (os.path.basename(documents[0]),
+                                                          os.path.basename(documents[1])))
         texts = groups.get(routing.TEXT) or []
         if texts:
-            said.append(tr("route_text_unsupported") % os.path.basename(texts[0]))
-        for kind, key in ((routing.DOCUMENT, "route_document_unsupported"),
-                          (routing.PDF, "doc_pdf")):
-            found = groups.get(kind) or []
-            if found:
-                said.append(tr(key) % os.path.basename(found[0]))
-        for kind, key in (("encrypted", "doc_encrypted"), ("broken", "doc_broken"),
+            # نص من غير توقيتات: مستحيل يبقى ترجمة بتوقيتات، وبيتعامل كنص في
+            # صفحة الترجمة - مش سطر واحد بتوقيت مخترع
+            self.open_translate(texts[0])
+            said.append(tr("route_text") % os.path.basename(texts[0]))
+            if len(texts) > 1:
+                said.append(tr("route_document_first") % (os.path.basename(texts[0]),
+                                                          os.path.basename(texts[1])))
+        for kind, key in ((routing.PDF, "doc_pdf"),
+                          ("encrypted", "doc_encrypted"), ("broken", "doc_broken"),
                           ("no_text", "doc_no_text"), ("legacy_word", "doc_legacy_word"),
                           ("legacy_excel", "doc_legacy_excel"),
                           ("legacy_powerpoint", "doc_legacy_powerpoint"),
-                          ("presentation", "doc_presentation"), ("apple_document", "doc_apple")):
+                          ("presentation", "doc_presentation"),
+                          ("apple_document", "doc_apple"),
+                          ("unreadable", "doc_broken"),
+                          (routing.UNKNOWN, "route_unknown")):
             found = groups.get(kind) or []
             if found:
                 said.append(tr(key) % os.path.basename(found[0]))
-        unknown = groups.get(routing.UNKNOWN) or []
-        if unknown:
-            said.append(tr("route_unknown") % os.path.basename(unknown[0]))
         return said
+
+    # ---------- وجهات السحب: كل وجهة بتتفتح مرة واحدة ----------
+    def open_glossary(self, path):
+        """القاموس بيتجهّز في صفحة الاستيراد، والصفحة بتتفتح على طول."""
+        page = self._drop_settings_page()
+        page.offer_glossary(path)
+        page.glossary_import_btn.setFocus()
+        return page
+
+    def open_memory(self):
+        """الذاكرة: الصفحة اللي فيها «استورد الذاكرة»، والزرار هو اللي بياخد التركيز."""
+        page = self._drop_settings_page()
+        page.tm_import_btn.setFocus()
+        return page
+
+    def _drop_settings_page(self):
+        dialog = self._drop_settings
+        if dialog is None:
+            dialog = self.build_settings_dialog()
+            self._drop_settings = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog.page
+
+    def open_translate(self, path):
+        """صفحة الترجمة: بيفتحها السحب ومبيحطهاش في الطابور.
+
+        الملف اللي اتسحب بيتحط في الصفحة على طول، فالمستخدم مش بيدور عليه تاني.
+        """
+        dialog = self._translate_dialog
+        if dialog is None:
+            from .pages_tools import TranslatePage
+            page = TranslatePage(self.engine, self.settings)
+            dialog = _BusyPageDialog(page, self)
+            dialog.setWindowTitle(tr("nav_translate"))
+            dialog.setMinimumSize(760, 620)
+            QtWidgets.QVBoxLayout(dialog).addWidget(page)
+            self._translate_dialog = dialog
+        dialog.page.picker.set_path(path)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog.page
 
     def _drop_notice(self, message):
         bar = self.statusBar()
@@ -2105,4 +2217,7 @@ class MainWindow(QtWidgets.QMainWindow):
             app.setQuitOnLastWindowClosed(self._previous_quit_policy)
         self.lineset.flush()
         self.engine.save_settings(self.settings)
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         event.accept()
