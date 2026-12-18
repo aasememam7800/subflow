@@ -174,6 +174,12 @@ _TABLE = {
     "route_text": ("ملف نصي من غير توقيتات: فتحته في الترجمة، والناتج ملف نصي مترجم.",
                    "A text file has no timings: opened it in Translate, and the result "
                    "will be a translated text file."),
+    "route_text_unsupported": ("ملف نصي من غير توقيتات: الشاشة دي بتشتغل على ترجمة بتوقيتات، فمش هيتفتح (%s). هيبقى له وضع نص في تحديث جاي.",
+                               "A text file with no timings: this screen works on timed subtitles, so it is not opened (%s). A text mode is coming in a follow-up."),
+    "route_document_unsupported": ("مستند Word مش هيتفتح هنا: الشاشة دي بتشتغل على ترجمة بتوقيتات (%s). استخراج النص من المستندات تحديث جاي.",
+                                   "A Word document is not opened here: this screen works on timed subtitles (%s). Document text extraction is a follow-up."),
+    "route_pairs_unsupported": ("ده قاموس ترجمة (%s)، مش فيديو: الاستيراد من نافذة الإعدادات، ومكانه هناك.",
+                                "This is a translation glossary (%s), not a video: import it from the settings window, which is where it belongs."),
     "route_unknown": ("التطبيق مش بيعرف النوع ده: %s", "The app does not handle this file type: %s"),
     "glossary_ready": ("ملف جاهز للاستيراد: %s", "Ready to import: %s"),
     "done_incomplete": ("خلصنا، بس فيه ملفات ناقصة.", "Finished, but some files are incomplete."),

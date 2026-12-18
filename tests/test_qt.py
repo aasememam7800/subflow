@@ -770,6 +770,25 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(len(window.batch.files), 1)
         self.assertIn(os.path.basename(folder), window.statusBar().currentMessage())
 
+    def test_a_dropped_subtitle_opens_in_the_lines_panel_and_other_kinds_say_why(self):
+        """قرار المنتج: الترجمة بتتفتح، والنص والمستند والقاموس بيترفضوا بسببهم."""
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        subtitle = make_srt(folder, "dropped.srt", lines=3)
+        self._drop(window, [subtitle])
+        self.app.processEvents()
+        self.assertEqual(os.path.abspath(window.lineset.path), os.path.abspath(subtitle))
+        self.assertIn(os.path.basename(subtitle), window.statusBar().currentMessage())
+        # نص من غير توقيتات: يترفض بصوت عالي، ومش يتضاف للطابور
+        text = os.path.join(folder, "notes.txt")
+        with open(text, "w", encoding="utf-8") as handle:
+            handle.write("just words\n")
+        before = len(window.batch.files)
+        self._drop(window, [text])
+        self.app.processEvents()
+        self.assertEqual(len(window.batch.files), before)
+        self.assertIn(os.path.basename(text), window.statusBar().currentMessage())
+
     def test_dropping_while_busy_adds_nothing_and_says_so(self):
         engine, window = self.make(behavior={"a.mp4": "slow"})
         window.add_paths([make_video(None, "a.mp4")])

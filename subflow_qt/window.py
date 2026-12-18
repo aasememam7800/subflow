@@ -321,11 +321,56 @@ class MainWindow(QtWidgets.QMainWindow):
         if folders:
             said.append(tr("drop_folder_unconnected") % os.path.basename(folders[0]))
         if files:
-            added = self.add_paths(files)
-            said.append(self.workspace.queue.count.text() if added else
-                        tr("route_unknown") % os.path.basename(files[0]))
+            said.extend(self._route_dropped(files))
         if said:
             self._drop_notice("  \u00b7  ".join(said))
+
+    def _route_dropped(self, files):
+        """كل نوع بيتقال له مكانه أو سببه: الترجمة للمحرر، والباقي لسه مالوش مكان.
+
+        قرار المنتج: الترجمة بتتفتح في المحرر دلوقتي؛ النص والمستند والقاموس
+        بيترفضوا بصوت عالي بسببهم، لحد ما يبقى لهم شاشة. السكوت عنهم كان
+        هيخلي المستخدم يسحب الملف ويستنى حاجة مش جاية.
+        """
+        from . import routing
+        groups = routing.split(files, getattr(self.engine, "INPUT_EXTS", ()))
+        said = []
+        media = groups.get(routing.MEDIA) or []
+        if media:
+            added = self.add_paths(media)
+            said.append(self.workspace.queue.count.text() if added else
+                        tr("route_unknown") % os.path.basename(media[0]))
+        subtitles = groups.get(routing.SUBTITLE) or []
+        if subtitles:
+            if bool(getattr(self.lineset, "dirty", False)):
+                said.append(tr("route_subtitle_unsaved") % os.path.basename(subtitles[0]))
+            else:
+                self.lineset.load(subtitles[0])
+                key = "route_subtitle_first" if len(subtitles) > 1 else "route_subtitle"
+                said.append(tr(key) % os.path.basename(subtitles[0]))
+        pairs = groups.get(routing.PAIRS) or []
+        if pairs:
+            said.append(tr("route_pairs_unsupported") % os.path.basename(pairs[0]))
+        texts = groups.get(routing.TEXT) or []
+        if texts:
+            said.append(tr("route_text_unsupported") % os.path.basename(texts[0]))
+        for kind, key in ((routing.DOCUMENT, "route_document_unsupported"),
+                          (routing.PDF, "doc_pdf")):
+            found = groups.get(kind) or []
+            if found:
+                said.append(tr(key) % os.path.basename(found[0]))
+        for kind, key in (("encrypted", "doc_encrypted"), ("broken", "doc_broken"),
+                          ("no_text", "doc_no_text"), ("legacy_word", "doc_legacy_word"),
+                          ("legacy_excel", "doc_legacy_excel"),
+                          ("legacy_powerpoint", "doc_legacy_powerpoint"),
+                          ("presentation", "doc_presentation"), ("apple_document", "doc_apple")):
+            found = groups.get(kind) or []
+            if found:
+                said.append(tr(key) % os.path.basename(found[0]))
+        unknown = groups.get(routing.UNKNOWN) or []
+        if unknown:
+            said.append(tr("route_unknown") % os.path.basename(unknown[0]))
+        return said
 
     def _drop_notice(self, message):
         bar = self.statusBar()
