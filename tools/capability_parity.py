@@ -163,7 +163,42 @@ def parse_mapping(path):
     return rows, problems
 
 
-def check_mapping(rows, lost_capabilities, root):
+def reached_row_problems(capability, row, root):
+    """Problems with a row that says reached, checked against the tree.
+
+    Split out so the same claims are checked twice: once for a capability the
+    branch lost, and once for every row the table carries, whether or not
+    anything was lost. The second pass is what keeps the table honest on a run
+    that compares nothing.
+    """
+    if row["status"] == "gap":
+        return []
+    where = row["where"].strip()
+    if ":" not in where:
+        return ["%s says reached but names no control as path:symbol" % capability]
+    path, symbol = where.rsplit(":", 1)
+    source = os.path.join(root, path)
+    if not os.path.exists(source):
+        return ["%s says reached but %s does not exist" % (capability, path)]
+    if symbol not in open(source, encoding="utf-8", errors="replace").read():
+        return ["%s says reached but %s does not appear in %s" % (capability, symbol, path)]
+    test = row["test"].strip()
+    if not test or test == "-":
+        return ["%s says reached but names no test" % capability]
+    test_file, _, test_name = test.partition("::")
+    test_path = os.path.join(root, test_file)
+    if not os.path.exists(test_path):
+        return ["%s names %s, which does not exist" % (capability, test_file)]
+    body = open(test_path, encoding="utf-8", errors="replace").read()
+    if test_name and ("def %s(" % test_name) not in body:
+        return ["%s names %s, which is not defined in %s" % (capability, test_name, test_file)]
+    if symbol not in body:
+        return ["%s names %s as its guard, and that test does not mention %s"
+                % (capability, test_name or test_file, symbol)]
+    return []
+
+
+def check_mapping(rows, lost_capabilities, root, main_ids=None):
     """Problems the mapping table has, given the capabilities still unresolved.
 
     Three failures, and only three:
@@ -189,39 +224,13 @@ def check_mapping(rows, lost_capabilities, root):
         if row is None:
             problems.append("%s has no row in the mapping table" % capability["id"])
             continue
-        if row["status"] == "gap":
-            continue
-        where = row["where"].strip()
-        if ":" not in where:
-            problems.append("%s says reached but names no control as path:symbol" % capability["id"])
-            continue
-        path, symbol = where.rsplit(":", 1)
-        source = os.path.join(root, path)
-        if not os.path.exists(source):
-            problems.append("%s says reached but %s does not exist" % (capability["id"], path))
-            continue
-        if symbol not in open(source, encoding="utf-8", errors="replace").read():
-            problems.append("%s says reached but %s does not appear in %s"
-                            % (capability["id"], symbol, path))
-            continue
-        test = row["test"].strip()
-        if not test or test == "-":
-            problems.append("%s says reached but names no test" % capability["id"])
-            continue
-        test_file, _, test_name = test.partition("::")
-        test_path = os.path.join(root, test_file)
-        if not os.path.exists(test_path):
-            problems.append("%s names %s, which does not exist" % (capability["id"], test_file))
-            continue
-        body = open(test_path, encoding="utf-8", errors="replace").read()
-        if test_name and ("def %s(" % test_name) not in body:
-            problems.append("%s names %s, which is not defined in %s"
-                            % (capability["id"], test_name, test_file))
-            continue
-        if symbol not in body:
-            problems.append("%s names %s as its guard, and that test does not mention %s"
-                            % (capability["id"], test_name or test_file, symbol))
-            continue
+        problems.extend(reached_row_problems(capability["id"], row, root))
+    if main_ids is not None:
+        # Every row the table carries, checked whether or not anything was lost.
+        # Without this pass a row's claim is only examined when its capability is
+        # lost, so a table full of dead test names passes on a quiet run.
+        for capability in sorted(set(rows) & set(main_ids) - known):
+            problems.extend(reached_row_problems(capability, rows[capability], root))
     return problems
 
 
@@ -1411,7 +1420,8 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
     mapping_stale = []
     if mapping_present:
         mapping_problems = mapping_problems + check_mapping(
-            mapping_rows, [c for c, _d in open_losses], args.repo)
+            mapping_rows, [c for c, _d in open_losses], args.repo,
+            [c["id"] for c in capabilities])
         mapping_stale = stale_mapping_rows(mapping_rows, [c["id"] for c in capabilities])
     # A capability with a row is decided, not lost: `gap` is a written decision
     # that there is nothing yet, and `reached` says which control carries it.
@@ -1591,7 +1601,8 @@ def render_text(report, verbose):
                   (inputs.get("target_digest") or "")[:16]))
     if inputs.get("identical"):
         out.append("")
-        out.append("result: PASS - NOTHING WAS COMPARED. Both sides hand the analysis the same "
+        out.append("result: NOTHING WAS COMPARED - no verdict on parity. "
+                   "Both sides hand the analysis the same "
                    "bytes, so there was no difference to look at: main sha256 %s, target "
                    "sha256 %s, %d file(s) on each side. The commits may differ, but the files "
                    "this check reads do not, so this run cannot demonstrate that any "
@@ -1709,7 +1720,8 @@ def render_markdown(report):
     out.append("")
     inputs = report.get("inputs") or {}
     if inputs.get("identical"):
-        out.append("**Result:** PASS — NOTHING WAS COMPARED. Both sides hand the analysis the "
+        out.append("**Result:** NOTHING WAS COMPARED — no verdict on parity. "
+                   "Both sides hand the analysis the "
                    "same bytes: main `%s`, target `%s`, %d file(s) on each side. There was no "
                    "difference to look at, so this run cannot demonstrate that any capability "
                    "survived."
