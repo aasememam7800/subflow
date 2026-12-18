@@ -2,10 +2,11 @@
 """تصدير الترجمة لصيغ زيادة: vtt و txt و ssa و docx و pdf.
 
 الـsrt بيتكتب في التطبيق نفسه، والـass في subtitles.write_ass. هنا الباقي.
-مفيش مكتبات مطلوبة غير fpdf2 للـpdf (لو مش موجودة بنقول للمستخدم).
+الـPDF بيستخدم fpdf2 ومكتبات تشكيل العربي؛ HarfBuzz اختياري للضبط الأدق.
 """
 
 import os
+import re
 import unicodedata
 import zipfile
 from functools import lru_cache
@@ -380,20 +381,96 @@ def pdf_available():
     return _find_font()[0] is not None
 
 
-def _shape(text):
-    """يظبط شكل الحروف العربية (وصل الحروف) واتجاه السطر."""
-    text = str(text)
-    if not text:
-        return ""
+@lru_cache(maxsize=1)
+def _pdf_reshaper():
+    from arabic_reshaper import ArabicReshaper
+
+    # python-bidi reverses the marks along with the letters. Shift them first
+    # so they follow their own glyph again after that reversal. The Allah
+    # ligature would collapse several independently marked letters to one.
+    return ArabicReshaper(configuration={
+        "delete_harakat": False,
+        "shift_harakat_position": True,
+        "ARABIC LIGATURE ALLAH": False,
+    })
+
+
+def _shape(text, base_dir=None):
+    """Return one display line in the order FPDF draws it."""
     try:
-        import arabic_reshaper
         from bidi.algorithm import get_display
+
+        return get_display(_pdf_reshaper().reshape(str(text)), base_dir=base_dir)
     except Exception:
-        return text
+        return str(text)
+
+
+def _pdf_wrap_line(line, fits):
+    """Wrap in logical order; fits() measures the glyphs that will be drawn."""
+    current = ""
+    for token in re.findall(r"\s*\S+", line.rstrip()):
+        candidate = current + token if current else token.lstrip()
+        if fits(candidate):
+            current = candidate
+            continue
+        if current:
+            yield current
+        current = token.lstrip()
+        if fits(current):
+            continue
+
+        # A long unbroken word (for example a URL) still has to fit. Keep
+        # combining marks with their base text when breaking such a word.
+        clusters = []
+        for char in current:
+            if clusters and unicodedata.category(char).startswith("M"):
+                clusters[-1] += char
+            else:
+                clusters.append(char)
+        current = ""
+        for cluster in clusters:
+            if current and not fits(current + cluster):
+                yield current
+                current = ""
+            current += cluster
+    yield current
+
+
+def _pdf_has_rtl(text):
+    return any(unicodedata.bidirectional(char) in ("R", "AL", "AN") for char in text)
+
+
+def _pdf_native_shaping():
     try:
-        return get_display(arabic_reshaper.reshape(text))
-    except Exception:
-        return text
+        import uharfbuzz  # noqa: F401
+    except (ImportError, OSError):
+        return False
+    return True
+
+
+def _pdf_cue_lines(pdf, text, native_shaping):
+    from bidi.algorithm import get_base_level
+
+    width = pdf.epw - 2 * pdf.c_margin
+    for line in str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        # A continuation inherits its source line's paragraph direction. An
+        # explicit new line can start a new paragraph in the other direction.
+        base_dir = "R" if get_base_level(line) else "L"
+
+        # Pass logical Arabic to FPDF/HarfBuzz so that the font's mark
+        # anchors can be applied, rather than drawing presentation forms.
+        # Leave plain LTR lines on the previous rendering path.
+        shape_natively = native_shaping and _pdf_has_rtl(line)
+        if shape_natively:
+            pdf.set_text_shaping(direction="rtl" if base_dir == "R" else "ltr")
+        else:
+            pdf.set_text_shaping(False)
+
+        def render(logical):
+            return logical if shape_natively else _shape(logical, base_dir)
+
+        for logical in _pdf_wrap_line(line, lambda value: pdf.get_string_width(render(value)) <= width):
+            yield render(logical)
 
 
 def write_pdf(path, rows, title=""):
@@ -413,8 +490,15 @@ def write_pdf(path, rows, title=""):
         pdf.add_font(font_name, "", font_path, uni=True)
     pdf.set_font(font_name, size=15)
     pdf.add_page()
+    native_shaping = _pdf_native_shaping()
     if title:
-        pdf.cell(0, 10, _shape(title), align="R", new_x="LMARGIN", new_y="NEXT")
+        # File names are also Unicode and may have Arabic vowel marks.
+        if native_shaping and _pdf_has_rtl(title):
+            pdf.set_text_shaping()
+            pdf.cell(0, 10, title, align="R", new_x="LMARGIN", new_y="NEXT")
+            pdf.set_text_shaping(False)
+        else:
+            pdf.cell(0, 10, _shape(title), align="R", new_x="LMARGIN", new_y="NEXT")
         pdf.ln(2)
     pdf.set_font(font_name, size=10)
     for index, row in enumerate(rows, 1):
@@ -425,7 +509,8 @@ def write_pdf(path, rows, title=""):
         pdf.set_text_color(90, 90, 90)
         pdf.cell(0, 5, _shape(stamp), align="R", new_x="LMARGIN", new_y="NEXT")
         pdf.set_text_color(20, 20, 20)
-        text = " ".join(str(row[2]).replace("\r\n", "\n").replace("\r", "\n").split("\n"))
-        pdf.multi_cell(0, 6, _shape(text), align="R", new_x="LMARGIN", new_y="NEXT")
+        for line in _pdf_cue_lines(pdf, row[2], native_shaping):
+            pdf.cell(0, 6, line, align="R", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_text_shaping(False)
         pdf.ln(1.5)
     pdf.output(path)
