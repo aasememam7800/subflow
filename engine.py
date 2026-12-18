@@ -106,6 +106,11 @@ def logs_dir():
     return _vc.LOGS_DIR
 
 
+def data_dir():
+    """مجلد بيانات البرنامج (فيه settings.json والسجلات والجلسة)."""
+    return _vc.APP_DATA
+
+
 def output_dir():
     return _vc.OUT_DIR
 

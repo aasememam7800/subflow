@@ -657,6 +657,15 @@ class LinesPanel(QtWidgets.QWidget):
         - الـview بيكاش ارتفاع كل صف، فلازم نبطّل الكاش (dataChanged) قبل القياس.
         - السكرول لازم يقف على أول الصف المختار بالظبط، وإلا يبان جزء صف فوق.
         """
+        try:
+            self._snap_rows_now()
+        except RuntimeError:
+            # النافذة اتقفلت والمؤقّت لسه في الطابور، أو الـview اتمسح قبل
+            # القياس: كائن Qt خلص عمره، ومفيش حاجة تتقاس. من غير الحارس ده
+            # كان RuntimeError بيطلع من حلقة الأحداث عند القفل السريع.
+            return
+
+    def _snap_rows_now(self):
         view = getattr(self, "view", None)
         if view is None or view.model() is None or view.model().rowCount() == 0:
             return
