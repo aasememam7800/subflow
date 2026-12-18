@@ -19,6 +19,11 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
+; Protect current builds via the mutex and older builds via Restart Manager.
+; Never force-close an app or restart apps at the end of Setup.
+AppMutex=SubFlow4_Running_9C1B4A2E
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -38,7 +43,7 @@ Name: "{autodesktop}\SubFlow 4"; Filename: "{app}\SubFlow4.exe"; Tasks: desktopi
 ; The right-click entry writes itself through the program, so the registry values
 ; live in one file (explorer_menu.py) and not in a second copy here.
 Filename: "{app}\SubFlow4.exe"; Parameters: "--register-shell"; Flags: runhidden
-Filename: "{app}\SubFlow4.exe"; Description: "{cm:LaunchProgram,SubFlow 4}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\SubFlow4.exe"; Description: "{cm:LaunchProgram,SubFlow 4}"; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
 Filename: "{app}\SubFlow4.exe"; Parameters: "--unregister-shell"; Flags: runhidden
