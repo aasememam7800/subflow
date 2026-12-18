@@ -121,9 +121,19 @@ class GlossaryIoTest(unittest.TestCase):
         self.assertTrue(worker_started.wait(5), "the import worker never started")
         self.app.processEvents()
         self.assertTrue(page.is_busy())
-        started = time.time()
-        dialog.close()
-        self.assertGreaterEqual(time.time() - started, 0.2)
+        # الإغلاق لازم يوصل للانتظار والعامل لسه شغال، وبعدين يستنى فعلًا.
+        # نسخة main بتعمل ده بخطّاف على wait_for_thread؛ الطريقة القديمة كانت
+        # بتقيس الزمن وتفترض إن العامل هيخلص لوحده، وده كان بيعدّي بالحظ.
+        original_wait = page.wait_for_thread
+
+        def release_and_wait(timeout_ms):
+            self.assertEqual(finished, [], "close must reach the wait while the worker is active")
+            release_worker.set()
+            return original_wait(timeout_ms)
+
+        with mock.patch.object(page, "wait_for_thread", side_effect=release_and_wait) as wait:
+            self.assertTrue(dialog.close())
+        wait.assert_called_once()
         self.assertEqual(len(finished), 1)
         self.assertFalse(page.is_busy())
 
