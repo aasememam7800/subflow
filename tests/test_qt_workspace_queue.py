@@ -324,3 +324,24 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_a_file_with_no_speech_keeps_the_state_the_engine_gave_it(self):
+        """ملف من غير كلام: المحرك بيقول no_speech، والصف مايقولش «تم».
+
+        الشل التاني (pages.py) كان بيحترم الحالة دي، وشل النافذة كان بيحسب
+        «تم» من عدّاد سطور فضل صفر بعد ما قراية الترجمة الفاضية ترمي.
+        """
+        engine, window = self.make(behavior={}, lang="en")
+        video = make_video(None, "silent.mp4")
+        window.add_paths([video])
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        entry.plan(window.settings, "transcribe", True)
+        # نفس الحمولة اللي worker.py بيبعتها لما التفريغ مايلاقيش كلام
+        window._on_file_done(video, "", "", 0, {"extras": [], "state": "no_speech"})
+        self.app.processEvents()
+        self.assertEqual(entry.state, "no_speech")
+        # الشيب بياخد الكلمة القصيرة، والجملة الكاملة سطر الأعداد
+        # (test_a_no_speech_file_is_counted_and_painted_as_its_own_state).
+        self.assertEqual(entry.state_key(), "state_no_speech_short")
+        self.assertNotIn("counting low confidence lines failed", engine.logs)

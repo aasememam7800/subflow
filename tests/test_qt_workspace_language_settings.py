@@ -234,3 +234,35 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_the_pair_card_shows_the_source_the_run_will_use(self):
+        """البطاقة بتعرض الزوج اللي هيتنفّذ، مش مصدر القالب.
+
+        الملفات بتتضاف بـAutomatic، والقالب افتراضيًا عربي/إنجليزي، فالبطاقة
+        كانت بتقول عربي/إنجليزي والتشغيل بيمشي إنجليزي/إنجليزي.
+        """
+        from subflow_qt.preflight import PreflightDialog
+        engine, window = self.make(behavior={}, lang="en")
+        window.add_paths([make_video(None, "english.mp4")])
+        self.app.processEvents()
+        self.assertEqual(window.batch.files[0].language, "auto")
+        self.assertEqual(window.batch.preset.src, "ar")      # القالب زي ما هو
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        self.assertEqual(card.src.currentData(), "auto")
+        # والاختيار من البطاقة هو اللي بيمشي على الملفات
+        card.src.setCurrentIndex(card.src.findData("ar"))
+        self.app.processEvents()
+        self.assertEqual(window.batch.files[0].language, "ar")
+        self.assertEqual(card.src.currentData(), "ar")
+        # وملف تاني بلغة تانية بيخلّي البطاقة تقول «مختلف» بدل ما تدّعي لغة واحدة
+        window.add_paths([make_video(None, "second.mp4")])
+        self.app.processEvents()
+        window.batch.files[1].language = "en"
+        card.refresh_source()
+        self.assertEqual(card.src.itemText(card.src.currentIndex()), "Mixed")
+        item = card.src.model().item(card.src.currentIndex())
+        self.assertFalse(item.isEnabled())             # عرض مش اختيار
+        dialog.close()
