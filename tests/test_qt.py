@@ -764,7 +764,8 @@ class WorkspaceTest(unittest.TestCase):
         # paintEvent و QLabel.text() بيفضل فاضي بالتصميم. الاختبار كان بيقرا
         # .text()، فالقراءة بقت من fullText() - نفس المعنى: السطر شايل نص
         # الحالة باللغة الجديدة، مش فاضي.
-        self.assertEqual(ws.lines.preview.summary.fullText(), tr("cue_preview_idle"))
+        # الرأس بيعرض الحالة بس، والشرح الكامل في التلميح
+        self.assertEqual(ws.lines.preview.summary.fullText(), tr("cue_preview_state_idle"))
         self.assertEqual(ws.lines.preview.summary.toolTip(), tr("cue_preview_idle"))
 
         window.set_language("ar")
