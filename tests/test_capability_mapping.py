@@ -6,6 +6,7 @@
 موجود بيذكر التحكم ده - وإلا التغطية بتبقى مكتوبة من اختبار اتشال أو اتغيّر اسمه.
 """
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -166,13 +167,6 @@ class TheRealGate(unittest.TestCase):
                         "the parity mapping table is gone from the tree")
 
     def test_the_gate_fails_and_names_the_capability_with_no_row(self):
-        source = os.path.join(ROOT, "docs", "parity-mapping.md")
-        with open(source, encoding="utf-8") as handle:
-            body = handle.read()
-        lines = [line for line in body.splitlines()
-                 if not line.startswith("| `ui-control:slider` |")]
-        self.assertNotEqual(len(lines), len(body.splitlines()),
-                            "the table no longer has the row this test removes")
         # The base to compare against. CI resolves it and exports it, because a
         # push to main has no origin/main that is a different surface: on a push
         # origin/main IS the commit under test, so the gate would compare a tree
@@ -205,16 +199,42 @@ class TheRealGate(unittest.TestCase):
                               "compares a tree with itself, so no capability is "
                               "lost and no row can be missing; the unit tests cover "
                               "the missing-row rule" % head[:12])
+        gate = os.path.join(ROOT, "tools", "capability_parity.py")
+        clean = subprocess.run([sys.executable, gate, "--repo", ROOT,
+                                "--main-ref", main_ref, "--json"],
+                               capture_output=True, text=True, cwd=ROOT)
+        report = json.loads(clean.stdout) if clean.stdout.strip() else {}
+        # Which row to remove: one the gate reports as an open decision, meaning a
+        # capability main has that this tree does not reach, kept out of the
+        # failure column by its row alone. This used to hard-code
+        # `ui-control:slider`, which stopped meaning anything once the shell grew
+        # a slider: the capability is reached now, so deleting its row removed
+        # nothing the gate was relying on, and the test failed on a premise the
+        # tree had outgrown rather than on a defect.
+        candidates = [item["id"] for item in report.get("decided_open") or []]
+        if not candidates:
+            self.skipTest("this tree loses no capability against %s, so no row is "
+                          "holding a loss open and a missing row cannot fail; the "
+                          "rule is covered by "
+                          "test_a_capability_with_no_row_fails_and_is_named"
+                          % str(main_ref)[:12])
+        capability = candidates[0]
+        source = os.path.join(ROOT, "docs", "parity-mapping.md")
+        with open(source, encoding="utf-8") as handle:
+            body = handle.read()
+        lines = [line for line in body.splitlines()
+                 if not line.startswith("| `%s` |" % capability)]
+        self.assertNotEqual(len(lines), len(body.splitlines()),
+                            "the table no longer has the row for %s" % capability)
         folder = tempfile.mkdtemp()
         broken = os.path.join(folder, "parity-mapping.md")
         with open(broken, "w", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
-        result = subprocess.run(
-            [sys.executable, os.path.join(ROOT, "tools", "capability_parity.py"),
-             "--repo", ROOT, "--mapping", broken, "--main-ref", main_ref],
-            capture_output=True, text=True, cwd=ROOT)
+        result = subprocess.run([sys.executable, gate, "--repo", ROOT,
+                                 "--mapping", broken, "--main-ref", main_ref],
+                                capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("ui-control:slider", result.stdout)
+        self.assertIn(capability, result.stdout)
         self.assertIn("no row", result.stdout)
 
 
@@ -235,6 +255,40 @@ class TheGateWithNoDiff(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("NOTHING WAS COMPARED", result.stdout)
         self.assertNotIn("result: PASS", result.stdout)
+
+
+    def test_identical_inputs_do_not_swallow_a_broken_table(self):
+        # The short-circuit on identical inputs returned before the mapping was
+        # checked, so a branch that changed only tests got NOTHING WAS COMPARED
+        # and exit 0 without the table being looked at once. The table is a
+        # record of decisions, not a subject of the diff: a table the gate cannot
+        # read has to fail even when both sides hand it the same bytes.
+        source = os.path.join(ROOT, "docs", "parity-mapping.md")
+        with open(source, encoding="utf-8") as handle:
+            body = handle.read()
+        # Inside the table, not appended: the parser reads the rows under the
+        # gate's heading and stops at the next section, so a row added after the
+        # closing prose is not part of the table at all.
+        lines = body.splitlines()
+        heading = next(i for i, line in enumerate(lines)
+                       if line.strip().startswith("## The mapping the gate reads"))
+        separator = next(i for i, line in enumerate(lines[heading:], heading)
+                         if line.startswith("|---"))
+        lines.insert(separator + 1,
+                     "| `engine:a_row_with_no_decision` | probably | - | - |")
+        broken_body = "\n".join(lines) + "\n"
+        folder = tempfile.mkdtemp()
+        broken = os.path.join(folder, "parity-mapping.md")
+        with open(broken, "w", encoding="utf-8") as handle:
+            handle.write(broken_body)
+        result = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tools", "capability_parity.py"),
+             "--repo", ROOT, "--main-ref", "HEAD", "--target-ref", "HEAD",
+             "--mapping", broken],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("engine:a_row_with_no_decision", result.stdout)
+        self.assertIn("NOTHING WAS COMPARED", result.stdout)
 
 
 class TheGateOnAChangedSurface(unittest.TestCase):
