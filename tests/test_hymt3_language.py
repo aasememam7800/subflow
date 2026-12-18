@@ -19,7 +19,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import hymt3  # noqa: E402
-import subtitles  # noqa: E402
+import langs  # noqa: E402
 import translate  # noqa: E402
 
 TEMPLATE = ("Translate the following text into %s. Note that you should only "
@@ -62,19 +62,51 @@ class Capture(object):
 class LanguageTableTests(unittest.TestCase):
     def test_every_offered_language_has_a_full_name(self):
         """أي لغة في الواجهة لازم يكون لها اسم كامل، وإلا المحرك بياخد كود."""
-        offered = set(subtitles.FAMILY_OF_LANG)
+        offered = set(langs.KNOWN_LANGUAGES)
+        self.assertTrue(offered, "the UI offers no languages at all")
         missing = sorted(code for code in offered if code not in translate.LANG_NAMES)
         self.assertEqual(missing, [], "languages offered but not named: %s" % missing)
+
+    def test_the_ui_list_and_the_name_table_are_walked_together(self):
+        """الربط بالقايمة اللي الواجهة بتقراها، مش بقايمة تانية جنبها."""
+        for code in langs.KNOWN_LANGUAGES:
+            self.assertTrue(translate.language_name(code))
 
     def test_names_are_names_not_codes(self):
         for code, name in translate.LANG_NAMES.items():
             self.assertNotEqual(name, code)
             self.assertTrue(name[:1].isupper(), name)
 
-    def test_unknown_code_is_passed_through_not_guessed(self):
-        self.assertEqual(translate.language_name("xx"), "xx")
-        self.assertEqual(translate.language_name(""), "")
+    def test_unknown_code_fails_loudly_instead_of_being_sent(self):
+        """الكود المش معروف مايتحولش لكود خام: ده نفس العيب الأصلي."""
+        for code in ("xx", "zh", "", None):
+            with self.assertRaises(translate.UnknownLanguage):
+                translate.language_name(code)
         self.assertEqual(translate.language_name("AR"), "Arabic")
+
+
+class LoudFailureTests(unittest.TestCase):
+    def test_unknown_target_raises_config_error_and_sends_nothing(self):
+        capture = Capture()
+        client = hymt3.HyMT3Client(FakeServer(), opener=capture)
+        with self.assertRaises(hymt3.HyMT3Error) as ctx:
+            client.translate_one("hello", "en", "zh")
+        self.assertEqual(ctx.exception.kind, "config")
+        self.assertIsNone(capture.body, "a request went out for an unknown target")
+
+    def test_missing_name_table_is_loud_not_a_silent_code(self):
+        """لو translate مش موجود، مفيش رجوع للكود الخام."""
+        import sys
+        saved = sys.modules.get("translate")
+        sys.modules["translate"] = None      # import translate -> ImportError
+        try:
+            with self.assertRaises(Exception):
+                hymt3._language_name("ar")
+        finally:
+            if saved is None:
+                sys.modules.pop("translate", None)
+            else:
+                sys.modules["translate"] = saved
 
 
 class PromptTests(unittest.TestCase):
