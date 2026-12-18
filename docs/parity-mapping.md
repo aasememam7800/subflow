@@ -122,47 +122,47 @@ and the gate leaves it open without complaining. A capability with no row at all
 
 | capability | status | where it lives | test |
 |---|---|---|---|
-| `ui-control:auto_burn_cb` | gap | - | - |
-| `ui-control:auto_cb` | gap | - | - |
-| `ui-control:auto_lang` | gap | - | - |
-| `ui-control:check_btn` | gap | - | - |
-| `ui-control:choose_btn` | gap | - | - |
-| `ui-control:color_box` | gap | - | - |
-| `ui-control:d_box` | gap | - | - |
-| `ui-control:edit_btn` | gap | - | - |
+| `ui-control:auto_burn_cb` | reached | subflow_qt/workspace.py:mode_chip | tests/test_parity_controls.py::test_auto_burn_cb_is_wired |
+| `ui-control:auto_cb` | reached | subflow_qt/workspace.py:mode_chip | tests/test_parity_controls.py::test_auto_cb_is_wired |
+| `ui-control:auto_lang` | reached | subflow_qt/preflight.py:src | tests/test_parity_controls.py::test_auto_lang_is_wired |
+| `ui-control:check_btn` | reached | subflow_qt/burnpanel.py:recheck_btn | tests/test_parity_controls.py::test_check_btn_is_wired |
+| `ui-control:choose_btn` | reached | subflow_qt/queue.py:add_btn | tests/test_parity_controls.py::test_choose_btn_is_wired |
+| `ui-control:color_box` | reached | subflow_qt/burnpanel.py:style | tests/test_parity_controls.py::test_color_box_is_wired |
+| `ui-control:d_box` | reached | subflow_qt/preflight.py:device | tests/test_parity_controls.py::test_d_box_is_wired |
+| `ui-control:edit_btn` | reached | subflow_qt/burnpanel.py:subtitle_edit_btn | tests/test_parity_controls.py::test_edit_btn_is_wired |
 | `ui-control:engine_box` | gap | - | - |
 | `ui-control:from_box` | gap | - | - |
-| `ui-control:go_burn_btn` | gap | - | - |
-| `ui-control:go_translate_btn` | gap | - | - |
+| `ui-control:go_burn_btn` | reached | subflow_qt/workspace.py:mode_chip | tests/test_parity_controls.py::test_go_burn_btn_is_wired |
+| `ui-control:go_translate_btn` | reached | subflow_qt/workspace.py:mode_chip | tests/test_parity_controls.py::test_go_translate_btn_is_wired |
 | `ui-control:keep_edited_box` | gap | - | - |
-| `ui-control:l_box` | gap | - | - |
+| `ui-control:l_box` | reached | subflow_qt/preflight.py:dst | tests/test_parity_controls.py::test_l_box_is_wired |
 | `ui-control:open_btn` | gap | - | - |
-| `ui-control:open_file_btn` | gap | - | - |
-| `ui-control:open_se_btn` | gap | - | - |
-| `ui-control:pos_box` | gap | - | - |
-| `ui-control:q_box` | gap | - | - |
-| `ui-control:refresh_btn` | gap | - | - |
-| `ui-control:report_btn` | gap | - | - |
-| `ui-control:save_as_btn` | gap | - | - |
-| `ui-control:save_btn` | gap | - | - |
-| `ui-control:shift_btn` | gap | - | - |
-| `ui-control:slider` | gap | - | - |
+| `ui-control:open_file_btn` | reached | subflow_qt/workspace.py:last_run_btn | tests/test_parity_controls.py::test_open_file_btn_is_wired |
+| `ui-control:open_se_btn` | reached | subflow_qt/burnpanel.py:subtitle_edit_btn | tests/test_parity_controls.py::test_open_se_btn_is_wired |
+| `ui-control:pos_box` | reached | subflow_qt/burnpanel.py:style | tests/test_parity_controls.py::test_pos_box_is_wired |
+| `ui-control:q_box` | reached | subflow_qt/preflight.py:quality | tests/test_parity_controls.py::test_q_box_is_wired |
+| `ui-control:refresh_btn` | gap | nothing to refresh | removed by decision 18 Dec: the pre-flight reads the device list every time it opens, so a stale list is not a state the shell can be in |
+| `ui-control:report_btn` | gap | nothing in the shell | not reached, deferred to 1.1: the delivery report has no control in the shell, and burnpanel.recheck_btn re-runs the check rather than producing the report |
+| `ui-control:save_as_btn` | reached | subflow_qt/lines.py:saveAsRequested | tests/test_parity_controls.py::test_save_as_btn_is_wired |
+| `ui-control:save_btn` | reached | subflow_qt/lines.py:saveAsRequested | tests/test_parity_controls.py::test_save_btn_is_wired |
+| `ui-control:shift_btn` | reached | subflow_qt/lines.py:shift_box | tests/test_parity_controls.py::test_shift_btn_is_wired |
+| `ui-control:slider` | gap | only in pages_tools | removed by decision 18 Dec: widgets.SliderField is used only by pages_tools.py, which the shell does not build; the widget stays because that module imports it, the capability goes because no built screen has a slider |
 | `ui-control:swap_btn` | gap | - | - |
-| `ui-control:sync_btn` | gap | - | - |
+| `ui-control:sync_btn` | reached | subflow_qt/lines.py:syncRequested | tests/test_parity_controls.py::test_sync_btn_is_wired |
 | `ui-control:to_box` | gap | - | - |
-| `ui-control:unprotect_btn` | gap | - | - |
+| `ui-control:unprotect_btn` | reached | subflow_qt/lines.py:syncRequested | tests/test_parity_controls.py::test_unprotect_btn_is_wired |
 | `ui-control:use_last_btn` | gap | - | - |
-| `ui-registry:buttons[ass]` | gap | - | - |
-| `ui-registry:buttons[docx]` | gap | - | - |
-| `ui-registry:buttons[pdf]` | gap | - | - |
-| `ui-registry:buttons[ssa]` | gap | - | - |
-| `ui-registry:buttons[txt]` | gap | - | - |
-| `ui-registry:buttons[vtt]` | gap | - | - |
-| `ui-registry:op_buttons[check]` | gap | - | - |
-| `ui-registry:op_buttons[tidy]` | gap | - | - |
-| `engine:current_family` | gap | - | - |
-| `engine:engine_note` | gap | - | - |
-| `engine:missing_packages` | gap | - | - |
+| `ui-registry:buttons[ass]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_ass_is_wired |
+| `ui-registry:buttons[docx]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_docx_is_wired |
+| `ui-registry:buttons[pdf]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_pdf_is_wired |
+| `ui-registry:buttons[ssa]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_ssa_is_wired |
+| `ui-registry:buttons[txt]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_txt_is_wired |
+| `ui-registry:buttons[vtt]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_vtt_is_wired |
+| `ui-registry:op_buttons[check]` | reached | subflow_qt/lines.py:tidyRequested | tests/test_parity_controls.py::test_op_buttons_check_is_wired |
+| `ui-registry:op_buttons[tidy]` | reached | subflow_qt/lines.py:tidyRequested | tests/test_parity_controls.py::test_op_buttons_tidy_is_wired |
+| `engine:current_family` | reached | subflow_qt/window.py:current_family | tests/test_parity_controls.py::test_current_family_is_wired |
+| `engine:engine_note` | reached | subflow_qt/preflight.py:engine_note | tests/test_parity_controls.py::test_engine_note_is_wired |
+| `engine:missing_packages` | reached | subflow_qt/setup_panel.py:packages | tests/test_parity_controls.py::test_missing_packages_is_wired |
 | `engine:read_subs` | reached | subflow_qt/state.py:read_subs | tests/test_auto_keeps_edits.py::test_the_batch_run_keeps_the_edited_line |
 | `engine:translate_languages` | reached | subflow_qt/preflight.py:translate_languages | tests/test_qt_real_engine.py::test_phase2_facade_against_the_real_engine |
 

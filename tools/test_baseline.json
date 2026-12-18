@@ -163,6 +163,10 @@
   "methods": 10,
   "plain": 0
  },
+ "tests/test_parity_controls.py": {
+  "methods": 31,
+  "plain": 0
+ },
  "tests/test_pdf_export.py": {
   "methods": 4,
   "plain": 0

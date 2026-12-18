@@ -1664,11 +1664,22 @@ class MainWindow(QtWidgets.QMainWindow):
             import delivery_qa
         except Exception:
             return None
+        # العائلة (عربي/لاتيني) هي اللي بتحدد حدود الفحص: من غيرها الفحص بيقيس
+        # بحدود العربي على ملف لاتيني، والتقرير بيقول عدّى أو فشل على أرقام
+        # مش أرقام الملف. المحرك هو اللي بيعرفها من الإعدادات والترجمة.
+        family = ""
+        ask_family = getattr(self.engine, "current_family", None)
+        if callable(ask_family):
+            try:
+                family = str(ask_family(self.settings, entry.srt or "") or "")
+            except Exception:
+                family = ""
         try:
             report = delivery_qa.check_delivery(str(burned or ""),
                                                 subtitle=entry.srt or "",
                                                 source=entry.path,
-                                                burned_srt=entry.srt or "")
+                                                burned_srt=entry.srt or "",
+                                                profile={"family": family} if family else None)
         except Exception:
             self.engine.log_exception("the delivery check failed")
             return None
