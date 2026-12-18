@@ -75,6 +75,7 @@ These outrank any single feature.
 3. **Arabic-first is a claim to be earned.** It comes out of the marketing if the accuracy gap is never closed.
 4. **A silent installer does not pop a window.** No change that landed for a reason is reversed by a merge.
 5. **Nothing is decided by being written down.** Writing it here makes it checkable, not true.
+6. **The interface opens in English, and the language is a setting.** English is the default on a fresh install. The interface language is chosen from settings, and every other language is optional and off until the user picks it. This sits beside constraint 3 rather than against it: Arabic-first is a claim about quality, not a claim about what the app assumes on first open.
 
 ---
 
@@ -128,12 +129,14 @@ Verified against the repository at the time of writing, and re-verified before t
 | The updater | merged | `c25ff04904f705af50bf246c9dd59153df991917`, a direct commit on main, not a merge |
 | Per-project memory, storage half | merged, consumer still being wired | `57851a4bb634e2283e1af079b6b6e95aa1c02fa6`, merge of #77 |
 | Export and delivery: SRT, VTT, ASS, SSA, TXT, Word, PDF, the QC check, the translation memory | merged | `cf10752143c3e18380af76bd3b11f75fef76fa19` for the formats in the base import; `60d4afe5bcb22330d0f312694d94beeff72654fd` for the delivery QC check; `b3bafd845232ef12a0192caac2eb2a69abf717c4` for the translation memory, carried further by `5c357d659cb818f3f03bdf3939d978316fbd36b9`, the merge of #69. The first three are direct commits on main |
-| Languages: the interface in Arabic and English only; translation targets Arabic, English, Korean and Japanese; French and Turkish are source languages for transcription; Spanish and Russian are not in the build | merged | `cf10752143c3e18380af76bd3b11f75fef76fa19`, the base import: `lang.json` carries the `ar` and `en` interface only, and `translate.py` lists `fr`, `tr`, `ko` and `ja` with no `es` or `ru`. No later commit changes that set, so it arrived with the base tree rather than through a pull request |
+| Languages: the interface in Arabic and English, English by default and switchable in settings; translation targets Arabic, English, Korean and Japanese; French and Turkish are source languages for transcription; Spanish and Russian are not in the build | merged, except the fresh-install default: the build opens in Arabic, not English, and the interface language is a setting in both shells | `cf10752143c3e18380af76bd3b11f75fef76fa19` for the language set, the base import: `lang.json` carries the `ar` and `en` interface only, and `translate.py` lists `fr`, `tr`, `ko` and `ja` with no `es` or `ru`. The default is read from the tree at the same commit: `subflow_qt_main.py` calls `i18n.set_language(settings.get("ui_language", "ar"))`, `video_clean.py` defaults `ui_language` to `"ar"` in its settings, and both shells expose the choice (`subflow_qt/pages.py` language box, `video_clean.py` settings). So constraint 6 describes where the build is going, not where it is |
 | The gates: release checks, capability parity, merge-symbols, Windows end-to-end, the merge queue | merged, except the merge-symbols gate, which is in open PR #100 and not on main | `cf10752143c3e18380af76bd3b11f75fef76fa19` for the release checks and for the merge queue in the Windows workflow; `03cab9569b46478bc271f0fbeabe9acc88daf543`, merge of #61, for capability parity; `b821072c550b74b5633e7d5cd6641d2492e213f5`, merge of #62, for the Windows end-to-end job |
 
 Nothing in this table is in a published release. The shipped build remains 4.0.0. Pull request numbers and history live in the repository, not here.
 
-**A row whose SHA is older than the current head of main is automatically *needs re-verification* until someone re-checks it.** A SHA dates a claim, it does not keep it true. Without this the table quietly becomes a set of certificates against older commits, which is exactly what happened to its first version: the states were recorded against `c7c21d9` and then read as if they described whatever main had become.
+**A row is *needs re-verification* when main has moved in the files that row describes.** The state it records was true at its commit and is not a promise about later ones. So a row whose area has not been touched stays current however far main has moved, and a row whose area has been touched is not current however recently it was checked.
+
+The trigger is deliberately the files and not the head. "Older than the head" would fire on every row the moment anything merged, and a flag that is always on says nothing, which is the same defect as a check that cannot fail. Without any trigger at all, the table quietly becomes a set of certificates against older commits, which is exactly what happened to its first version: the states were recorded against `c7c21d9` and then read as if they described whatever main had become.
 
 ## Article 6: the contradictions, and how they were closed
 
