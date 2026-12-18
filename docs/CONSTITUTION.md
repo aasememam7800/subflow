@@ -180,3 +180,5 @@ These rules came out of one long night and they outlast any feature. They are th
 27. **A decision is recorded before it is executed anywhere.** Private and commercial decisions are recorded by their outcome only, the approval itself is never published, and a decision that needs Aasem is asked in his own chat rather than inferred from silence.
 28. **The freeze ends when the queue is triaged, not when it is empty.** Fixing a broken main or a data-loss path is exempt from the cap and says so in its own name.
 29. **A green local run on a different interpreter is evidence, not proof.** CI on 3.11 is the judge, and a local pass on anything else is reported as evidence.
+30. **Unfreezing is one written decision naming the feature, the SHA and the evidence required.** A merge is not a release, and a green local run is not a release.
+31. **When a test is removed or skipped, the record says what behaviour it protected and what replaced it, or why it went.** Matching test counts prove nothing about coverage: a count that stays the same while the tests underneath it change is the most comfortable way to lose a behaviour.
