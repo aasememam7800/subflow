@@ -1,4 +1,8 @@
 {
+ "tests/test_asr_eval_set.py": {
+  "methods": 17,
+  "plain": 0
+ },
  "tests/test_auto_keeps_edits.py": {
   "methods": 8,
   "plain": 0
@@ -128,7 +132,7 @@
   "plain": 0
  },
  "tests/test_measure.py": {
-  "methods": 14,
+  "methods": 16,
   "plain": 0
  },
  "tests/test_memory_engine.py": {

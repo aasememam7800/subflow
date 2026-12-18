@@ -37,12 +37,11 @@ class TestNormalize(unittest.TestCase):
 
 class TestAlignment(unittest.TestCase):
     def test_identical_text_has_no_errors(self):
-        ops, mapping = measure.align(["a", "b"], ["a", "b"])
+        ops = measure.align(["a", "b"], ["a", "b"])
         self.assertEqual([op for op, _i, _j in ops], ["=", "="])
-        self.assertEqual(mapping, [0, 1])
 
     def test_substitution_delete_insert(self):
-        ops, _mapping = measure.align(["a", "b", "c"], ["a", "x", "c", "d"])
+        ops = measure.align(["a", "b", "c"], ["a", "x", "c", "d"])
         kinds = [op for op, _i, _j in ops]
         self.assertEqual(kinds.count("="), 2)
         self.assertEqual(kinds.count("S"), 1)
@@ -96,6 +95,23 @@ class TestSrtAndReferences(unittest.TestCase):
         rows = measure.parse_srt(text)
         self.assertEqual(len(rows), 2)
         self.assertAlmostEqual(rows[1][0], 2.6)
+        # The next cue's number must not be swallowed as this cue's text.
+        self.assertEqual(rows[0][2], "السلام عليكم")
+        self.assertEqual(rows[1][2], "ازيك")
+
+    def test_parser_keeps_numbered_cues_with_blank_lines_intact(self):
+        text = ("1\n00:00:01,000 --> 00:00:02,000\nHello\n\n"
+                "2\n00:00:03,000 --> 00:00:04,000\nWorld\n\n"
+                "3\n00:00:05,000 --> 00:00:06,500\nThird cue\n")
+        rows = measure.parse_srt(text)
+        self.assertEqual([row[2] for row in rows], ["Hello", "World", "Third cue"])
+        self.assertEqual([row[0] for row in rows], [1.0, 3.0, 5.0])
+
+    def test_parser_keeps_a_numeric_cue_text(self):
+        text = ("1\n00:00:01,000 --> 00:00:02,000\n42\n\n"
+                "2\n00:00:03,000 --> 00:00:04,000\nNext\n")
+        rows = measure.parse_srt(text)
+        self.assertEqual([row[2] for row in rows], ["42", "Next"])
 
     def test_reference_file_round_trip(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -8,7 +8,25 @@ about this one set. The reason,
 and the in-house alternative if a shipped set is ever needed, is in `NOTICE.md`. The
 scoring script and the procedure are ours and carry no such limit.
 
-This folder holds the procedure that turns one SubFlow transcription run into numbers,
+**Set v1 is the closed set every quality claim is measured on**, and it is wider
+than the Egyptian clips described below: modern standard Arabic, English,
+background noise and one long file, as well as the Egyptian slot. Its definition,
+its sources, its freeze rule and what it does not cover are in `SET.md`. The
+numbers measured on main at `9beae26` are in `RESULTS-v1.md`.
+
+Three numbers per run, and only three: **word error rate**, **start-timing
+error** (bias and MAE) and **speech coverage** - the share of the reference
+speech, in seconds, that produced at least one cue. Coverage is what catches a
+pipeline quietly dropping audio; the rest of the table explains those three.
+
+    py -3.11 tests/asr-eval/build_set.py --out SET_DIR --egyptian ARZEN_OUT
+    py -3.11 tests/asr-eval/run_main.py --set SET_DIR --out OUT
+    py -3.11 tools/measure.py --set SET_DIR --srt OUT --json results.json
+
+`measure.py --set` checks the set against `set-v1.lock.json` before it scores
+anything, and refuses to report numbers from a set that moved.
+
+This folder also holds the procedure that turns one SubFlow transcription run into numbers,
 for a small reference set of real Egyptian Arabic speech with verbatim transcripts. The
 clips, the reference transcripts and `manifest.json` are held in a private folder
 outside this repository and are not committed here.
@@ -27,7 +45,7 @@ uses the Python that comes with the build.
 | clip length | 13.3 s to 37.6 s |
 | speakers | 13, one interview each |
 | reference segments | 133 (the cues a correct transcription should produce) |
-| reference words | 2,298 |
+| reference words | 2,293 |
 | clips with no English | 13 |
 | clips with some English | 17 (1 to 27 English words each) |
 
