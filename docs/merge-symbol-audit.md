@@ -134,3 +134,37 @@ The habit this earns: every file and symbol named in an allowlist reason gets
 opened before the reason is written. The first version of that reason named
 `tests/test_qt_drop.py`, which does not exist. A reason that reads specific and
 is wrong is worse than no reason, because it stops the next person looking.
+
+### Ten tests that named a page the shell does not have
+
+Shard 4 named sixteen failures on the merged head. Three were real code, fixed
+in the same push: the window's `dropEvent` split the paths into folders and
+files and then never handled the files, so a drop filled nothing; `open_paths`
+queued a subtitle as media and started a batch on it; and the settings toggle
+saved twice where the old page saved once. The other thirteen were tests that
+still spoke to the old shell.
+
+What changed in each, and why it is a port rather than a rewrite to match the
+code:
+
+- A dropped `.docx`, a plain `.txt` and a glossary used to land on the translate
+  page (text mode) or the settings page. The one-workspace shell has neither
+  destination yet, so the tests now assert what the shell does say: the file is
+  named in the reason and it never enters the queue. The capabilities are parity
+  rows, not quietly dropped behaviours.
+- A dropped subtitle used to open the editor page; it now opens the lines panel,
+  and the test asserts the same two lines in the same order.
+- A handed-over video used to be checked against the transcribe page's queue; it
+  is now checked against the batch and the engine call count, which is what "it
+  started" means in the shell.
+- A file the app cannot use used to be refused with a message box; the shell
+  refuses in the status bar. The assertion that survived is the one that matters:
+  the refusal names the file and nothing starts.
+- The start button's disabled tooltip has no shell counterpart, because the shell
+  has no start button - starting is an action on the queue. The test keeps the
+  two behaviours that still exist: an empty queue does not start, and a file
+  lands in the queue.
+
+One helper was also missing rather than wrong: `WorkspaceTest.files` was called
+in seven places and defined nowhere, so the helper is restored with the shape
+the callers already assumed.

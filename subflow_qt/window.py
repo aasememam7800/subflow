@@ -348,9 +348,17 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         folders = [path for path in paths if os.path.isdir(path)]
         files = [path for path in paths if path not in folders]
+        messages = []
         if folders:
             # لوحة المتابعة هي اللي بتفعّل أو تغيّر مجلد المتابعة
             self.folderDropped.emit(folders[0])
+            messages.append(tr("drop_folder_unconnected") % os.path.basename(folders[0]))
+        if files:
+            # التوجيه هو اللي بيقرر المكان، ومش بنفرضه بعدين: الفيديو للطابور،
+            # والترجمة للسطور، والباقي بيقول سببه.
+            messages.extend(self._route_dropped(files))
+        if messages:
+            self._drop_notice("  \u00b7  ".join(messages))
 
     # ---------- ملفات من كليك يمين في المستكشف ----------
     def _take_open_paths(self):

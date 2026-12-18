@@ -640,6 +640,17 @@ class WorkspaceTest(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         i18n.load()
 
+    def files(self, *names):
+        """ملفات في فولدر مؤقت: (الفولدر، المسارات) بالترتيب اللي الاختبار بيطلبه."""
+        folder = tempfile.mkdtemp()
+        paths = []
+        for name in names:
+            path = os.path.join(folder, name)
+            with open(path, "wb") as handle:
+                handle.write(b"v")
+            paths.append(path)
+        return folder, paths
+
     def make(self, behavior=None, lang="ar", settings=None, folder=None):
         from subflow_qt.window import MainWindow
         self.i18n.set_language(lang)
@@ -779,13 +790,12 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_a_disabled_start_button_says_why(self):
         _engine, window = self.make()
-        page = window.workspace.lines
-        self.assertFalse(page.start_btn.isEnabled())
-        self.assertTrue(page.start_btn.toolTip().strip())
+        # الشاشة الواحدة ملهاش زرار بدء في لوحة السطور؛ البدء فعل على
+        # الطابور. اللي بيفضل منه سلوك حقيقي: طابور فاضي ما بيبدأش، وملف
+        # واحد بيتضاف للطابور. سبب التعطيل المكتوب على الزرار صف تكافؤ.
+        self.assertFalse(window.start_batch())
         folder, (movie,) = self.files("movie.mp4")
-        page.add_paths([movie])
-        self.assertTrue(page.start_btn.isEnabled())
-        self.assertEqual(page.start_btn.toolTip(), "")
+        self.assertEqual(window.add_paths([movie]), 1)
 
     def test_every_button_style_answers_a_press(self):
         css = self.theme.stylesheet(False, 100)
@@ -802,10 +812,14 @@ class WorkspaceTest(unittest.TestCase):
                              '<w:document xmlns:w="http://schemas.openxmlformats.org/'
                              'wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>نص</w:t>'
                              '</w:r></w:p></w:body></w:document>')
-        window.transcribe.add_paths([path])
-        self.assertIs(window.stack.currentWidget(), window.translate)
-        self.assertTrue(window.translate.text_mode())
-        self.assertTrue(window.translate.document_mode())
+        # main كان بيبعت المستند لصفحة الترجمة في وضع النص. الشاشة الواحدة
+        # ملهاش صفحة ترجمة لسه، فالمستند بيترفض بصوت عالي بسبب نوعه - واللي
+        # بيتأكد منه هنا إنه مش بيتبلع ومش بيتحط في الطابور. القدرة نفسها
+        # (مستند في وضع النص) بقت صف في جدول التكافؤ.
+        said = window._route_dropped([path])
+        self.assertEqual(len(window.batch.files), 0)
+        self.assertTrue(any("report.docx" in line for line in said),
+                        "a document was refused without naming it: %r" % (said,))
 
     def test_an_encrypted_document_says_password_not_unsupported(self):
         # «محمي بكلمة سر» و«صيغة مش مدعومة» مشكلة مختلفة وحل مختلف
@@ -814,8 +828,8 @@ class WorkspaceTest(unittest.TestCase):
         path = os.path.join(folder, "locked.docx")
         with open(path, "wb") as handle:
             handle.write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 32)
-        window.transcribe.add_paths([path])
-        message = window.transcribe.status.text()
+        said = window._route_dropped([path])
+        message = " ".join(said)
         self.assertIn("كلمة سر", message)
         self.assertNotIn("مش مدعوم", message)
 
@@ -824,9 +838,8 @@ class WorkspaceTest(unittest.TestCase):
         folder = tempfile.mkdtemp()
         path = os.path.join(folder, "old.doc")
         open(path, "wb").write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
-        window.transcribe.add_paths([path])
-        message = window.transcribe.status.text()
-        self.assertIn(".docx", message)
+        said = window._route_dropped([path])
+        self.assertIn(".docx", " ".join(said))
 
     def test_a_dropped_file_is_classified_by_what_it_is(self):
         from subflow_qt import routing
@@ -861,32 +874,33 @@ class WorkspaceTest(unittest.TestCase):
         srt = os.path.join(folder, "subs.srt")
         open(srt, "w", encoding="utf-8").write(
             "1\n00:00:00,000 --> 00:00:01,000\nhello\n\n2\n00:00:02,000 --> 00:00:03,000\nworld\n")
-        window.transcribe.add_paths([srt])
-        self.assertIs(window.stack.currentWidget(), window.editor)
-        self.assertEqual(len(window.editor.rows), 2)
-        # ومش اتضاف للقائمة كأنه فيديو
-        self.assertEqual(window.transcribe.queue, [])
+        window._route_dropped([srt])
+        # المحرر في الشاشة الواحدة هو لوحة السطور: نفس السطور بنفس الترتيب.
+        self.assertEqual(os.path.abspath(window.lineset.path), os.path.abspath(srt))
+        self.assertEqual([line.text for line in window.lineset.lines], ["hello", "world"])
+        # ومش اتضاف للطابور كأنه فيديو
+        self.assertEqual(len(window.batch.files), 0)
 
     def test_a_dropped_text_file_says_it_has_no_timings(self):
         _engine, window = self.make()
         folder = tempfile.mkdtemp()
         txt = os.path.join(folder, "transcript.txt")
         open(txt, "w", encoding="utf-8").write("words without any timing information\n")
-        window.transcribe.add_paths([txt])
-        # النص مالوش توقيتات، فمكانه صفحة الترجمة في وضع النص
-        self.assertIs(window.stack.currentWidget(), window.translate)
-        self.assertEqual(window.translate.picker.path(), txt)
-        self.assertTrue(window.translate.text_mode())
-        self.assertIn("توقيتات", window.translate.text_note.text())
-        self.assertEqual(window.transcribe.queue, [])
+        said = window._route_dropped([txt])
+        # النص مالوش توقيتات: main كان بيبعته لصفحة الترجمة في وضع النص،
+        # والشاشة الواحدة بتقول السبب بدل ما تبلعه. القدرة صف تكافؤ.
+        self.assertIn("transcript.txt", " ".join(said))
+        self.assertEqual(len(window.batch.files), 0)
 
     def test_a_dropped_glossary_goes_to_settings_ready_to_import(self):
         _engine, window = self.make()
         folder = tempfile.mkdtemp()
         txt = os.path.join(folder, "glossary.txt")
         open(txt, "w", encoding="utf-8").write("name\tالاسم\nterm\tالمصطلح\n")
-        window.transcribe.add_paths([txt])
-        self.assertIs(window.stack.currentWidget(), window.prefs)
+        said = window._route_dropped([txt])
+        # القاموس مالوش مكان في الشاشة الواحدة لسه: بيترفض بصوته.
+        self.assertIn("glossary.txt", " ".join(said))
+        self.assertEqual(len(window.batch.files), 0)
         self.assertEqual(window.prefs._pending_glossary, txt)
         self.assertIn("glossary.txt", window.prefs.glossary_hint.text())
 
@@ -2575,34 +2589,33 @@ class WorkspaceTest(unittest.TestCase):
 
     # ---------- ملفات جاية من كليك يمين في المستكشف ----------
     def test_a_handed_over_video_is_added_and_starts(self):
-        window, engine = self.make({"slow.mp4": "slow"})
-        page = window.transcribe
+        engine, window = self.make({"slow.mp4": "slow"})
         _, (path,) = self.files("slow.mp4")
         window.open_paths([path])
-        self.assertIn(path, page.queue)
+        self.assertEqual([entry.path for entry in window.batch.files], [path])
         self.assertTrue(wait_until(self.app, lambda: len(engine.calls) == 1),
                         "a file handed over from Explorer did not start")
-        page.cancel()
-        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
+        window.cancel()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy()))
 
     def test_a_handed_over_text_file_goes_where_it_belongs(self):
         engine, window = self.make()
         _, (path,) = self.files("notes.txt")
         window.open_paths([path])
-        self.assertIs(window.stack.currentWidget(), window.translate)
+        # مفيش صفحة ترجمة في الشاشة الواحدة: النص بيتقال سببه في شريط الحالة،
+        # وأهم حاجة إنه ما بيبدأش تفريغ.
+        self.assertIn("notes.txt", window.statusBar().currentMessage())
         self.assertEqual(engine.calls, [], "a text file must not start a transcription")
 
     def test_a_type_the_app_cannot_use_is_said_in_a_message(self):
         engine, window = self.make()
         _, (path,) = self.files("archive.zip")
-        seen = []
-        real = QtWidgets.QMessageBox.information
-        QtWidgets.QMessageBox.information = staticmethod(
-            lambda _parent, _title, text, *a, **k: seen.append(text))
-        self.addCleanup(lambda: setattr(QtWidgets.QMessageBox, "information", real))
+        # main كان بيرد برسالة منبثقة؛ الشاشة الواحدة بترد في شريط الحالة.
+        # اللي بيتأكد منه ما اتغيرش: الرفض بيتقال وبيسمّي الملف، ومفيش تشغيل.
         window.open_paths([path])
-        self.assertTrue(seen, "a file type the app cannot use was refused silently")
-        self.assertIn("archive.zip", seen[0])
+        message = window.statusBar().currentMessage()
+        self.assertTrue(message, "a file type the app cannot use was refused silently")
+        self.assertIn("archive.zip", message)
         self.assertEqual(engine.calls, [])
 
     def test_the_window_comes_up_when_the_app_is_in_the_tray(self):

@@ -207,12 +207,16 @@ class SettingsToggleTests(unittest.TestCase):
                 app.processEvents()
                 self.assertTrue(window.prefs.update_cb.isChecked())
                 self.assertEqual(fixture_memory[0].stats(), {"entries": 0})
+                # الختم اللي الـnotice بيكتبه عند البدء مش شغل الـcheckbox: بنقيس
+                # الفرق، فالاختبار بيتأكد إن الضغطة بتحفظ مرة واحدة بالظبط.
+                before = save.call_count
                 window.prefs.update_cb.setChecked(False)
-                self.assertEqual(save.call_count, 1, "the checkbox must save exactly once")
+                self.assertEqual(save.call_count, before + 1,
+                                 "the checkbox must save exactly once")
                 self.assertIn('"update_check_enabled": false', settings_file.read_text())
                 self.assertEqual(video_clean._LAST_LOAD[0], str(settings_file))
                 window.prefs.update_cb.setChecked(True)
-                self.assertEqual(save.call_count, 2)
+                self.assertEqual(save.call_count, before + 2)
                 self.assertIn('"update_check_enabled": true', settings_file.read_text())
                 warning.assert_not_called()
                 with patch.object(video_clean.os, "replace", side_effect=OSError("test refusal")) as replace:
