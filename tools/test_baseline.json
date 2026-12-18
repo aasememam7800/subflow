@@ -36,7 +36,7 @@
     "plain": 6
   },
   "tests/test_completeness.py": {
-    "methods": 19,
+    "methods": 22,
     "plain": 0
   },
   "tests/test_confidence.py": {

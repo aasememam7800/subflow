@@ -7,6 +7,7 @@ conservative so a legitimate silent/music/credits tail only warns.
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -104,6 +105,78 @@ class CompletenessVerdictTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "truncated")
         self.assertIn("speech_gap", result)
 
+    def slice(self):
+        """بديل slice_audio: مجلد الاختبار بيعمله ويمسحه، مش /tmp.
+
+        النسخة القديمة كانت بترجّع "/tmp/clip.wav"، والدالة كانت بتمسح
+        `os.path.dirname(clip)` - يعني /tmp نفسه. أي تشغيل للاختبارات دي
+        كان بيمسح مجلد temp بتاع الجهاز اللي بيشغّلها.
+        """
+        folder = tempfile.mkdtemp(prefix="qc-slice-test-")
+        # المجلد بقى مسجّل عند qc: الدالة بترفض تمسح أي مجلد مش في السجل،
+        # فالـstub لازم يعمل اللي slice_audio بتعمله بالظبط.
+        qc.register_slice_folder(folder)
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.addCleanup(qc._OWNED_SLICES.discard, qc._ownership_key(folder))
+        clip = os.path.join(folder, "slice.wav")
+        open(clip, "wb").write(b"RIFF")
+        return mock.patch.object(qc, "slice_audio", lambda *a, **k: (folder, clip))
+
+    def test_the_owned_folder_is_removed_and_an_unowned_one_is_refused(self):
+        """مجلدين: واحد مسجّل عند slice_audio وواحد برّه السجل.
+
+        المسجّل بيتمسح. اللي برّه السجل بيترفض بخطأ - مش بيتخطى في صمت -
+        والملفات اللي جوّه بتفضل زي ما هي. ده الاختبار اللي بيدي التغيير
+        قيمته: الملكية بتتنفّذ جوه دالة المسح، مش بس عند النداء.
+        """
+        owned = tempfile.mkdtemp(prefix="qc-owned-")
+        outside = tempfile.mkdtemp(prefix="qc-outside-")
+        qc.register_slice_folder(owned)
+        self.addCleanup(shutil.rmtree, owned, True)
+        self.addCleanup(shutil.rmtree, outside, True)
+        self.addCleanup(qc._OWNED_SLICES.discard, qc._ownership_key(owned))
+        keep = os.path.join(outside, "user-videos.mkv")
+        open(keep, "wb").write(b"precious")
+        outside_clip = os.path.join(outside, "slice.wav")
+        open(outside_clip, "wb").write(b"RIFF")
+        model = _fake_model(20.0)
+        # الـstub بيرجّع المجلد اللي برّه السجل، زي نداء غلط بيرجّع مسار تاني.
+        with mock.patch.object(qc, "slice_audio",
+                               lambda *a, **k: (outside, outside_clip)):
+            with self.assertRaises(qc.SliceOwnershipError):
+                qc.transcription_completeness([[0.0, 4.0, "a"], [5.0, 9.0, "b"]],
+                                              60.0, audio="a.wav", model=model)
+        self.assertTrue(os.path.isfile(keep),
+                        "a folder outside the registry was touched")
+        self.assertTrue(os.path.isfile(outside_clip),
+                        "the outside folder's contents were not left alone")
+        self.assertTrue(os.path.isdir(owned),
+                        "the registered folder was removed by a refused call")
+
+    def test_the_owned_folder_is_removed_on_the_normal_path(self):
+        """نفس الحالة بس بالمسار الصح: المجلد المسجّل بيتشال بعد الشغل."""
+        owned = tempfile.mkdtemp(prefix="qc-owned-ok-")
+        qc.register_slice_folder(owned)
+        self.addCleanup(shutil.rmtree, owned, True)
+        self.addCleanup(qc._OWNED_SLICES.discard, qc._ownership_key(owned))
+        clip = os.path.join(owned, "slice.wav")
+        open(clip, "wb").write(b"RIFF")
+        model = _fake_model(20.0)
+        with mock.patch.object(qc, "slice_audio", lambda *a, **k: (owned, clip)):
+            qc.transcription_completeness([[0.0, 4.0, "a"], [5.0, 9.0, "b"]],
+                                          60.0, audio="a.wav", model=model)
+        self.assertFalse(os.path.isdir(owned),
+                         "the folder slice_audio made was not removed")
+
+    def test_remove_slice_folder_refuses_a_folder_it_did_not_make(self):
+        """المسح بيرفض أي مجلد مش في السجل، حتى لو النداء مباشر."""
+        outside = tempfile.mkdtemp(prefix="qc-direct-")
+        self.addCleanup(shutil.rmtree, outside, True)
+        with self.assertRaises(qc.SliceOwnershipError):
+            qc.remove_slice_folder(outside)
+        self.assertTrue(os.path.isdir(outside),
+                        "the refused folder was removed anyway")
+
     def test_a_silent_gap_stays_ok(self):
         audio = self._wav(12, tone=False)
         rows = [[0.0, 1.0, "a"], [11.0, 12.0, "b"]]
@@ -115,7 +188,7 @@ class CompletenessVerdictTests(unittest.TestCase):
         """ذيل طويل: النسبة تقول suspect، والـVAD اللي فيه كلام يقلبها مبتور."""
         rows = [[0.0, 4.0, "a"], [5.0, 9.0, "b"]]
         model = _fake_model(20.0)
-        with mock.patch.object(qc, "slice_audio", lambda *a, **k: "/tmp/clip.wav"):
+        with self.slice():
             result = qc.transcription_completeness(rows, 60.0, audio="a.wav",
                                                    model=model)
         self.assertEqual(result["verdict"], "truncated")
@@ -125,7 +198,7 @@ class CompletenessVerdictTests(unittest.TestCase):
     def test_the_model_vad_hearing_nothing_in_a_music_tail_stays_suspect(self):
         rows = [[0.0, 4.0, "a"], [36.0, 40.0, "b"]]
         model = _fake_model(0.0)
-        with mock.patch.object(qc, "slice_audio", lambda *a, **k: "/tmp/clip.wav"):
+        with self.slice():
             result = qc.transcription_completeness(rows, 60.0, audio="a.wav",
                                                    model=model)
         self.assertEqual(result["verdict"], "suspect")
@@ -135,7 +208,7 @@ class CompletenessVerdictTests(unittest.TestCase):
         """سطر مهلوس في آخر الملف: التغطية 100% والكلام اللي في النص ضايع."""
         rows = [[0.0, 3.0, "a"], [57.0, 60.0, "b"]]
         model = _fake_model(40.0)
-        with mock.patch.object(qc, "slice_audio", lambda *a, **k: "/tmp/clip.wav"):
+        with self.slice():
             result = qc.transcription_completeness(rows, 60.0, audio="a.wav",
                                                    model=model)
         self.assertEqual(result["verdict"], "truncated")
@@ -145,7 +218,7 @@ class CompletenessVerdictTests(unittest.TestCase):
     def test_a_gap_shorter_than_the_threshold_is_never_probed(self):
         rows = [[0.0, 4.0, "a"], [5.0, 9.0, "b"]]
         model = _fake_model(9.0)
-        with mock.patch.object(qc, "slice_audio", lambda *a, **k: "/tmp/clip.wav"):
+        with self.slice():
             result = qc.transcription_completeness(rows, 11.0, audio="a.wav",
                                                    model=model)
         self.assertEqual(model.calls, [])
