@@ -40,8 +40,9 @@ download.
 
 MIT/Apache-2.0/BSD/MPL-2.0 components (faster-whisper, CTranslate2,
 tokenizers, onnxruntime, PyAV, huggingface_hub, certifi, pip, sentencepiece,
-pysubs2, tkinterdnd2, arabic-reshaper, keyring) and LGPL components
+pysubs2, tkinterdnd2, arabic-reshaper, uharfbuzz, keyring) and LGPL components
 (fpdf2, python-bidi) are listed with versions, licenses and official
 sources in `THIRD_PARTY_LICENSES.md`; their copyright and license notices
-inside the shipped packages must be retained. Hy-MT3 (downloaded only with
+inside the shipped packages must be retained. The uharfbuzz wheel embeds
+HarfBuzz; its Old MIT notice is in `HarfBuzz.txt`. Hy-MT3 (downloaded only with
 explicit consent, not bundled) is Apache-2.0; see `Apache-2.0.txt`.

@@ -1,0 +1,54 @@
+{
+  "korean_tiktok": {
+    "cue": "이 영상은 자막 앱을 소개합니다 정말 편리하죠",
+    "reviewer_lines": [
+      "이 영상은 자막",
+      "앱을 소개합니다",
+      "정말 편리하죠"
+    ],
+    "reviewer_widths": [
+      235,
+      258,
+      222
+    ],
+    "reviewer_rendered_font": "Droid Sans Fallback",
+    "style": {
+      "PlayRes": [
+        1080,
+        1920
+      ],
+      "BorderStyle": 1,
+      "Outline": 3,
+      "Shadow": 0,
+      "Alignment": 2,
+      "WrapStyle": 2,
+      "FontSize": 54,
+      "MarginL": 320,
+      "MarginR": 320,
+      "MarginV": 720
+    }
+  },
+  "english_shorts": {
+    "cue": "Antidisestablishmentarianism today.",
+    "word": "Antidisestablishmentarianism",
+    "reviewer_width": 576,
+    "reviewer_rendered_font": "DejaVu Sans",
+    "style": {
+      "PlayRes": [
+        1080,
+        1920
+      ],
+      "BorderStyle": 1,
+      "Outline": 3,
+      "Shadow": 0,
+      "Alignment": 2,
+      "WrapStyle": 2,
+      "FontName": "Arial",
+      "FontSize": 50,
+      "MarginL": 96,
+      "MarginR": 230,
+      "MarginV": 720
+    }
+  },
+  "positioning_only": "{\\an8\\pos(0,0)\\fs200}"
+}

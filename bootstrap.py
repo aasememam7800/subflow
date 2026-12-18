@@ -22,11 +22,14 @@ PACKAGES = [
     ("fpdf", "fpdf2"),
     ("arabic_reshaper", "arabic-reshaper"),
     ("bidi", "python-bidi"),
+    ("uharfbuzz", "uharfbuzz"),
     ("tkinterdnd2", "tkinterdnd2"),
     ("pysubs2", "pysubs2"),
     ("ctranslate2", "ctranslate2"),
     ("sentencepiece", "sentencepiece"),
 ]
+
+OPTIONAL_PACKAGES = {"uharfbuzz"}
 
 SUBTITLE_PATHS = [
     r"C:\Program Files\Subtitle Edit\SubtitleEdit.exe",
@@ -155,10 +158,20 @@ def install_packages():
         if code == 0 and have_module(module):
             out("  OK   %s" % package)
         else:
-            out("  FAILED  %s" % package)
+            out("  %s  %s" % (package_status(module), package))
             for line in (text or "").strip().splitlines()[-3:]:
                 out("    " + line)
-    return all(have_module(module) for module, _ in PACKAGES)
+    return core_packages_available()
+
+
+def core_packages_available():
+    return all(have_module(module) for module, _ in PACKAGES if module not in OPTIONAL_PACKAGES)
+
+
+def package_status(module):
+    if have_module(module):
+        return "OK  "
+    return "OPTIONAL" if module in OPTIONAL_PACKAGES else "FAILED"
 
 
 def model_state():
@@ -202,7 +215,7 @@ def main():
         out("=" * 46)
         out("packages report - SubFlow v%s" % APP_VERSION)
         for module, package in PACKAGES:
-            out("  %s  %s" % ("OK  " if have_module(module) else "FAILED", package))
+            out("  %s  %s" % (package_status(module), package))
         out("")
         return 0 if results["packages"] else 1
     out("[1/3] Python")
@@ -221,9 +234,9 @@ def main():
     out("")
     out("[3/3] حزم بايثون")
     if check_only:
-        results["packages"] = all(have_module(module) for module, _ in PACKAGES)
+        results["packages"] = core_packages_available()
         for module, package in PACKAGES:
-            out("  %s  %s" % ("OK  " if have_module(module) else "FAILED", package))
+            out("  %s  %s" % (package_status(module), package))
     else:
         results["packages"] = install_packages()
 

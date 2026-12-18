@@ -43,6 +43,7 @@ advice. Verified against official project sources on 2026-12-16.
 | fpdf2 | 2.9.0 | LGPL-3.0 | https://github.com/py-pdf/fpdf2 | LGPL notice + full text (`licenses/LGPL-3.0.txt`); replaceable pure-Python module |
 | arabic-reshaper | 3.1.0 | MIT | https://github.com/mpcabd/python-arabic-reshaper | Copyright + MIT notice in package |
 | python-bidi | 0.6.12 | LGPL-2.1-or-later | https://github.com/MeirKriheli/python-bidi | LGPL notice; replaceable pure-Python module |
+| uharfbuzz (bundles HarfBuzz) | 0.57.0 (HarfBuzz 15.0.0) | Apache-2.0 bindings; Old MIT for HarfBuzz | https://github.com/trufont/uharfbuzz · https://github.com/harfbuzz/harfbuzz/blob/15.0.0/COPYING | Retain wheel license metadata + HarfBuzz notice (`licenses/HarfBuzz.txt`) |
 | tokenizers (via faster-whisper) | transitive, resolved at build | Apache-2.0 | https://github.com/huggingface/tokenizers | Apache notice + license copy |
 | onnxruntime (via faster-whisper) | transitive, resolved at build | MIT | https://github.com/microsoft/onnxruntime | Copyright + MIT notice in package |
 | PyAV `av` (via faster-whisper; wheels embed FFmpeg libraries) | transitive, resolved at build | BSD-3-Clause (PyAV); embedded FFmpeg libraries LGPL-2.1-or-later/GPL per wheel build | https://github.com/PyAV-Org/PyAV | Retain BSD notice and wheel license files; verify exact wheel FFmpeg config before public release — open item |
