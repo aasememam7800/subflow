@@ -336,6 +336,10 @@ class EditorPage(QtWidgets.QWidget):
                   "later": tr("editor_later"), "tidy": tr("editor_tidy"), "check": tr("editor_check")}
         for key, text in labels.items():
             self.op_buttons[key].setText(text)
+        # المفتاح لازم يبان من غير ما حد يقرا ورقة: الزرارين اللي بيزحزحوا
+        # 0.1 ثانية بيقولوا مفتاحهم في التلميح، والمعاينة بتقول المسافة.
+        self.op_buttons["earlier"].setToolTip(tr("editor_earlier_tip"))
+        self.op_buttons["later"].setToolTip(tr("editor_later_tip"))
         self.undo_btn.setText(tr("editor_undo"))
         self.redo_btn.setText(tr("editor_redo"))
         self.find_edit.setPlaceholderText(tr("editor_find"))
@@ -349,6 +353,7 @@ class EditorPage(QtWidgets.QWidget):
         self.preview_title.setText(tr("cue_preview"))
         self.preview_hint.setText(tr("cue_preview_hint"))
         self.preview_btn.setText(tr("cue_preview_render"))
+        self.preview_btn.setToolTip(tr("cue_preview_key_tip"))
         self.video_picker.set_texts(tr("video_drop"), tr("choose"), tr("pick_video"))
         if self._frames is None and not self.preview_runner.is_running():
             for key in ("start", "end"):
@@ -1048,12 +1053,78 @@ class EditorPage(QtWidgets.QWidget):
 
     # ---------- اختصارات ----------
     def install_shortcuts(self):
+        # مرة واحدة: استدعاء تاني بيعمل اختصارين بنفس المفتاح، وQt بيعتبرهم
+        # غامضين وما بينفّذش ولا واحد فيهم.
+        if getattr(self, "_shortcuts_installed", False):
+            return
+        self._shortcuts_installed = True
         for keys, slot in ((QtGui.QKeySequence.Save, self.save),
                            (QtGui.QKeySequence.Undo, self.undo),
                            (QtGui.QKeySequence.Redo, self.redo),
-                           (QtGui.QKeySequence.Find, self._focus_find)):
+                           (QtGui.QKeySequence.Find, self._focus_find),
+                           # الأقواس: نفس زرّي 0.1 ثانية. «[» قبل و«]» بعد،
+                           # زي ما القوس بيتقفل على اليمين في الكتابة اللاتينية.
+                           (QtGui.QKeySequence("["), lambda: self.nudge_key(-0.1)),
+                           (QtGui.QKeySequence("]"), lambda: self.nudge_key(0.1)),
+                           (QtGui.QKeySequence("Space"), self.space_key)):
             shortcut = QtGui.QShortcut(QtGui.QKeySequence(keys), self)
             shortcut.activated.connect(slot)
+        # نفس المفاتيح على الجدول عن طريق فلتر، لأن الجدول بياخد الحروف
+        # المطبوعة لنفسه (شوف eventFilter).
+        self._key_actions = {QtCore.Qt.Key_BracketLeft: lambda: self.nudge_key(-0.1),
+                             QtCore.Qt.Key_BracketRight: lambda: self.nudge_key(0.1),
+                             QtCore.Qt.Key_Space: self.space_key}
+        for widget in (self.table, self.table.viewport()):
+            widget.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        """الأقواس والمسافة على الجدول نفسه.
+
+        الجدول بياكل أي حرف مطبوع وبيبدأ تعديل الخلية بيه، فاختصار عادي عمره ما
+        بيشوف «[» ولا «]» ولا المسافة وهو اللي واخد الفوكس. الفلتر هنا بيلقطهم
+        قبل الجدول، وبيرجّع True عشان ما يتعملش الاتنين. الكتابة جوه خلية
+        (المحرر ابن الجدول) ما بتمرّش من هنا، فالحرف بيتكتب عادي.
+        """
+        if watched in (self.table, self.table.viewport()):
+            if event.type() == QtCore.QEvent.KeyPress and not event.modifiers():
+                key = event.key()
+                if key in self._key_actions:
+                    self._key_actions[key]()
+                    return True
+        return super().eventFilter(watched, event)
+
+    @staticmethod
+    def _focus_owns_key():
+        """الفوكس في مكان بيتعامل مع المفتاح بنفسه؟
+
+        مربع نص: المسافة والأقواس حروف بتتكتب، فتحويلها لاختصار بيمنع الكتابة.
+        زر أو مربع اختيار: Qt بيدوّس عليه بالمسافة أصلًا، فلو الاختصار اشتغل
+        كمان هيحصل الاتنين مع بعض. في الحالتين بنسيب المكان اللي فيه الفوكس
+        يتصرف، والاختصار بيشتغل لما الفوكس يبقى على الجدول أو على الصفحة.
+        """
+        focus = QtWidgets.QApplication.focusWidget()
+        if focus is None:
+            return False
+        return isinstance(focus, (QtWidgets.QLineEdit, QtWidgets.QPlainTextEdit,
+                                 QtWidgets.QTextEdit, QtWidgets.QAbstractSpinBox,
+                                 QtWidgets.QComboBox, QtWidgets.QAbstractButton))
+
+    def nudge_key(self, seconds):
+        """القوس: بيزحزح السطر أو السطور المختارة 0.1 ثانية، زي الزرار بالظبط."""
+        if self._focus_owns_key() or self.is_busy():
+            return
+        self.nudge(seconds)
+
+    def space_key(self):
+        """المسافة: كادرا بداية السطر المختار ونهايته.
+
+        النسخة دي مفيهاش مشغّل فيديو، فالمسافة بتعمل اللي الصفحة بتعمله فعلًا
+        بدل ما تبقى مفتاح من غير وظيفة. لو المشغّل اتبنى بعدين، ده المكان اللي
+        بيتغيّر فيه.
+        """
+        if self._focus_owns_key() or self.is_busy():
+            return
+        self.render_frames()
 
     def _focus_find(self):
         self.find_edit.setFocus()
