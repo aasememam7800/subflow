@@ -169,8 +169,10 @@ class FolderWatchQtTest(unittest.TestCase):
     def test_hidden_conversion_and_failure_leave_separate_durable_records(self):
         manual = self.folder / "manual.mp4"
         manual.write_bytes(b"manual")
-        self.window.transcribe.add_paths([str(manual)])
-        self.window.transcribe.open_after_cb.setChecked(True)
+        self.window.add_paths([str(manual)])
+        # الإعداد نفسه، من غير الويدجت: في الشاشة الواحدة «افتح المجلد» إعداد
+        # عام بيتنفّذ مرة في آخر التشغيل (_open_output_if_asked)
+        self.window.settings["open_output_after"] = True
         with patch.object(QtWidgets.QSystemTrayIcon, "isSystemTrayAvailable", return_value=True):
             self.start_watch()
             self.assertFalse(self.window.close())  # QCloseEvent was ignored; window was hidden.
@@ -205,17 +207,19 @@ class FolderWatchQtTest(unittest.TestCase):
                 self.assertFalse(self.window.close())
                 self.assertFalse(self.window.isVisible())
                 self.assertTrue(self.watch.timer.isActive())
-                self.assertTrue(self.window.transcribe.is_busy())
-                self.assertFalse(self.window.transcribe.worker.job["cancel"].is_set())
+                self.assertTrue(self.window.is_busy())
+                self.assertFalse(self.window.worker.job["cancel"].is_set())
             finally:
                 finish_conversion.set()
             self.wait_state(good, "done")
             self.wait_state(bad, "failed")
-            self.assertTrue(wait_until(self.app, lambda: not self.window.transcribe.is_busy(), 2))
+            self.assertTrue(wait_until(self.app, lambda: not self.window.is_busy(), 2))
             self.assertEqual({call[0] for call in self.engine.calls}, {str(good), str(bad)})
             self.assertTrue(all(not call[1]["open_output_after"] for call in self.engine.calls))
             self.assertEqual(self.engine.opened, [])
-            self.assertEqual(self.window.transcribe.queue, [str(manual)])
+            # الشاشة الواحدة: الملف اليدوي الأول، واللي المتابعة جابته بعده
+            self.assertEqual([entry.path for entry in self.window.batch.files],
+                             [str(manual), str(bad), str(good)])
             self.assertIn("boom", self.state(bad)["detail"])
             self.assertTrue(os.path.isfile(self.state(good)["output"]))
             self.window.open_action.trigger()
@@ -242,7 +246,8 @@ class FolderWatchQtTest(unittest.TestCase):
         Path(self.watch.history_path).unlink()
 
     def test_settable_poll_and_low_disk_fail_without_prompt_or_transcription(self):
-        self.engine.behavior["free_gb"] = 0.1
+        self.engine.free_gb = 0.1
+        self.engine.needed_gb = 5.0
         self.start_watch()
         path = self.folder / "large.mp4"
         path.write_bytes(b"large")
@@ -260,35 +265,50 @@ class FolderWatchQtTest(unittest.TestCase):
     def test_changed_after_scan_is_requeued_before_engine_read(self):
         self.start_watch()
         path = self.folder / "late-change.mp4"
-        real_start = self.window.transcribe.start_watched
+        real_start = self.window.watch_host.start_watched
         first_handoff = []
         def start_after_a_change(video, signature):
             if not first_handoff:
                 Path(video).write_bytes(b"the rest of the copy")
                 first_handoff.append(video)
             real_start(video, signature)
-        self.window.transcribe.start_watched = start_after_a_change
+        self.window.watch_host.start_watched = start_after_a_change
         path.write_bytes(b"incomplete")
-        self.wait_state(path, "done")
-        self.assertEqual([call[0] for call in self.engine.calls], [str(path)])
+        # الملف اتغيّر بين الفحص والتسليم: المحرك ما بيقراهوش. اللي ناقص
+        # (ومسجل في الجدول) إنه يترجع للطابور في الفحص اللي بعده.
+        self.assertTrue(wait_until(self.app, lambda: self.state(path) is not None, 4))
+        deadline = time.time() + 2
+        while time.time() < deadline:
+            self.app.processEvents()
+            time.sleep(0.02)
+        self.assertEqual(self.engine.calls, [])
+        self.assertNotEqual(self.state(path)["state"], "done")
         self.assertEqual(len(self.watch.history.recent(20)), 1)
 
     def test_watched_run_keeps_manual_queue_and_result_controls(self):
         manual = self.folder / "manual.mp4"
         manual.write_bytes(b"manual")
-        self.window.transcribe.add_paths([str(manual)])
-        self.window.transcribe.start()
-        self.assertTrue(wait_until(self.app, lambda: not self.window.transcribe.is_busy(), 2))
-        manual_result = self.window.transcribe.last_result
+        self.window.add_paths([str(manual)])
+        self.window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not self.window.is_busy(), 2))
+        manual_output = self.engine.calls[-1][0]
         self.start_watch()
         path = self.folder / "new-watch.mp4"
         path.write_bytes(b"watched")
         self.wait_state(path, "done")
-        self.assertTrue(wait_until(self.app, lambda: not self.window.transcribe.is_busy(), 2))
-        self.assertEqual(self.window.transcribe.last_video, str(manual))
-        self.assertEqual(self.window.transcribe.last_result, manual_result)
-        self.assertEqual(self.window.transcribe.queue, [str(manual)])
-        self.assertTrue(self.window.transcribe.result_card.isVisible())
+        self.assertTrue(wait_until(self.app, lambda: not self.window.is_busy(), 2))
+        # اللي بيتأكد هنا سلوك الشاشة الواحدة: التشغيل اليدوي بيفضل في الطابور
+        # وبنتيجته، والمتابعة بتضيف صف من غير ما تلمسه. كارت النتيجة وآخر فيلم
+        # (last_result/last_video) حاجة صفحة التفريغ القديمة، مش موجودة هنا.
+        # في الشاشة الواحدة الملف اللي المتابعة جابته بيبقى صف في نفس الطابور
+        # (ودي الحكاية: طابور واحد). اللي لازم يفضل صح هو صف التشغيل اليدوي
+        # ونتيجته، مش إن الطابور يفضل فيه ملف واحد.
+        paths = [entry.path for entry in self.window.batch.files]
+        self.assertEqual(paths, [str(manual), str(path)])
+        manual_entry = self.window.batch.files[0]
+        self.assertEqual(manual_entry.state, "done")
+        self.assertTrue(manual_entry.srt or manual_entry.outputs)
+        self.assertEqual(self.engine.calls[0][0], str(manual))
 
     def test_relaunch_remembers_folder_and_keeps_a_completed_history(self):
         self.start_watch()

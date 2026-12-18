@@ -83,10 +83,27 @@ class _WatchHost(QtWidgets.QWidget):
     def start_watched(self, path, signature):
         if self.window.is_busy():
             raise RuntimeError("The conversion engine is busy")
+        # المتابعة مش بتفتح سؤال: مفيش حد قاعد قدامها. مساحة مش كفاية =
+        # نتيجة مسجلة في السجل، مش نافذة مستنية.
+        try:
+            space = self.engine.preflight([path], dict(self.settings))
+        except Exception:
+            self.engine.log_exception("watch preflight failed")
+            space = {"enough": True}
+        if not space.get("enough", True):
+            self.watchedOutcome.emit(path, "failed", "watch_low_space",
+                                     tr("watch_low_space") % (space.get("needed_gb", 0),
+                                                              space.get("free_gb", 0)),
+                                     "")
+            return False
         if not self.window.add_paths([path]):
             return False
         index = len(self.window.batch.files) - 1
-        return self.window.start_batch(only=[index], watch_signature=signature)
+        started = self.window.start_batch(only=[index], watch_signature=signature)
+        if started:
+            # الملف ده جاي من المتابعة: نتيجته لازم ترجع للسجل، مش تفضل «شغال»
+            self.window._watched_path = path
+        return started
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -111,7 +128,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._bind_player_keys()
         self.setCentralWidget(self.workspace)
         # المتابعة: بانل تحت الطابور، لأن ناتجه ملف بيدخل الطابور
-        self.watch = WatchPanel(_WatchHost(self))
+        self.watch_host = _WatchHost(self)
+        self.watch = WatchPanel(self.watch_host)
         self.workspace.add_watch_panel(self.watch)
         self.watch.notice.connect(self._watch_notice)
         self.watch.configured.connect(self._sync_tray)
@@ -528,6 +546,9 @@ class MainWindow(QtWidgets.QMainWindow):
         # الحرق في نفس التشغيل: وضع رابع صريح. Tk كان بيعمل كده ب«اعمل الخطوات
         # الجاية» + «احرق» مع بعض، وافتراضيها كان مقفول (auto_flow=False).
         settings["auto_burn"] = self.batch.mode == MODE_TRANSCRIBE_TRANSLATE_BURN
+        if watch_signature is not None:
+            # تشغيل جاي من المتابعة: مفيش حد قدام الشاشة يفتحله مجلد الإخراج
+            settings["open_output_after"] = False
         if preset.src:
             settings["language"] = preset.src
         if not self._space_is_enough(queue_paths=[entry.path for entry in files], settings=settings):
@@ -579,6 +600,7 @@ class MainWindow(QtWidgets.QMainWindow):
         worker_.file_done.connect(self._on_file_done)
         worker_.file_failed.connect(self._on_file_failed)
         worker_.message.connect(self._on_stage_message)
+        worker_.watch_deferred.connect(self.watch_host.watchedDeferred)
         worker_.all_done.connect(self._on_all_done)
         worker_.all_done.connect(thread.quit, QtCore.Qt.DirectConnection)
         thread.finished.connect(lambda t=thread, w=worker_: self._cleanup_thread(t, w))
@@ -980,8 +1002,22 @@ class MainWindow(QtWidgets.QMainWindow):
                 entry.state = REVIEW
         self.batch.fileChanged.emit(index)
         self.batch.changed.emit()
+        watched_state = entry.state
+        if watched_state == DONE and not (srt or entry.srt) and not int(rows or 0):
+            # مفيش كلام في الملف: ده مش فشل ومش «تم»، وده اللي السجل بيقوله
+            watched_state = "no_speech"
+        self._record_watched(entry, watched_state, "", entry.error or "", srt or entry.srt)
         if self.batch.current() is entry:
             self.show_file(index)
+
+    def _record_watched(self, entry, state, reason, detail, output):
+        """نتيجة الملف اللي جاي من المتابعة ترجع لسجلها هي، مش لأي ملف تاني."""
+        if getattr(self, "_watched_path", None) != entry.path:
+            return
+        self._watched_path = None
+        host = getattr(self, "watch_host", None)
+        if host is not None:
+            host.watchedOutcome.emit(entry.path, state, reason, detail, output or "")
 
     def _remember_last_run(self):
         """ذاكرة آخر تشغيل: نفس اللي الحرق اليدوي بيعمله، عشان الزر يفضل صح."""
@@ -1040,6 +1076,7 @@ class MainWindow(QtWidgets.QMainWindow):
         entry.progress = 0
         self.batch.fileChanged.emit(index)
         self.batch.changed.emit()
+        self._record_watched(entry, FAILED, "", str(message)[:160], entry.srt or "")
 
     def _on_all_done(self, cancelled, failures, successes):
         self.busy = False
@@ -1911,6 +1948,25 @@ class MainWindow(QtWidgets.QMainWindow):
         self.close()
 
     def closeEvent(self, event):
+        app = QtWidgets.QApplication.instance()
+        # المتابعة شغالة؟ النافذة بتختفي في شريط النظام بدل ما الشغل يقف:
+        # المستخدم قفل النافذة، مش قفل البرنامج.
+        if not self._quitting and not self._standing_down and not app.isSavingSession():
+            self._sync_tray()
+            if getattr(self, "tray", None) is not None and self.tray.isVisible():
+                event.ignore()
+                if not self._tray_hidden:
+                    self._previous_quit_policy = app.quitOnLastWindowClosed()
+                self._tray_hidden = True
+                app.setQuitOnLastWindowClosed(False)
+                self.hide()
+                if not getattr(self, "_tray_close_shown", False):
+                    self._tray_close_shown = True
+                    self.tray.showMessage("SubFlow", tr("watch_tray_hint"))
+                return
+        self._close_app(event)
+
+    def _close_app(self, event):
         if self.busy:
             if not self._standing_down and not self.ask_quit():
                 event.ignore()
@@ -1920,6 +1976,27 @@ class MainWindow(QtWidgets.QMainWindow):
                 QtWidgets.QMessageBox.information(self, UI_NAME, tr("close_wait"))
                 event.ignore()
                 return
+        # نتايج الخيوط اللي خلصت والواجهة مشغولة لازم تتسجل قبل ما نعلّم
+        # أي حاجة إنها اتقطعت
+        watch = getattr(self, "watch", None)
+        if getattr(self, "_watched_path", None):
+            entry, _index = self._entry_for(self._watched_path)
+            if entry is not None:
+                self._record_watched(entry, "cancelled", "watch_quit_active", "",
+                                     entry.srt or "")
+        if watch is not None:
+            if getattr(watch, "active", None):
+                QtCore.QCoreApplication.sendPostedEvents(self.workspace,
+                                                          QtCore.QEvent.MetaCall)
+            watch.closing = True
+            watch.shutdown()
+        tray = getattr(self, "tray", None)
+        if tray is not None:
+            tray.hide()
+        if self._tray_hidden:
+            self._tray_hidden = False
+            app = QtWidgets.QApplication.instance()
+            app.setQuitOnLastWindowClosed(self._previous_quit_policy)
         self.lineset.flush()
         self.engine.save_settings(self.settings)
         event.accept()
