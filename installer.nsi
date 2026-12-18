@@ -73,6 +73,7 @@ Function CleanOldSourceInstall
   Delete "$1\i18n.py"
   Delete "$1\exports.py"
   Delete "$1\subtitles.py"
+  Delete "$1\vertical_output.py"
   Delete "$1\translate.py"
   Delete "$1\firstrun.py"
   Delete "$1\bootstrap.py"

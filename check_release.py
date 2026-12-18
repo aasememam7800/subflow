@@ -34,7 +34,7 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
             "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py",
             "lastrun.py", "lang.json", "run.bat", "setup.bat", "uninstall.bat",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
-            "engine.py", "diag.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "delivery_qa.py", "glossary_tm.py", "memory_io.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "filestate.py", "THIRD_PARTY_LICENSES.md", "ffmpeg.json",
+            "engine.py", "diag.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "delivery_qa.py", "vertical_output.py", "glossary_tm.py", "memory_io.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "filestate.py", "THIRD_PARTY_LICENSES.md", "ffmpeg.json",
             "licenses/README.md", "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt",
             "licenses/Apache-2.0.txt", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md"]
 
@@ -304,7 +304,7 @@ LICENSE_MARKERS = {
 }
 COLLECT_ALL_ROWS = ["faster-whisper", "ctranslate2", "tokenizers", "onnxruntime",
                     "PyAV", "tkinterdnd2", "sentencepiece", "pysubs2", "fpdf2",
-                    "arabic-reshaper", "python-bidi", "huggingface_hub",
+                    "arabic-reshaper", "python-bidi", "uharfbuzz", "huggingface_hub",
                     "certifi", "pip", "keyring"]
 
 
@@ -421,6 +421,45 @@ def rule_ci_honesty():
         ok("14 CI runs every discovered test", "tools/run_tests.py + baseline")
 
 
+def setup_list_problems(root=HERE):
+    """setup.bat lists that drifted from tools/setup_files.txt.
+
+    Five loops in setup.bat carry the same file list: copy, verify, the
+    empty-file check, the byte-size comparison, and the delete loop. Kept by
+    hand they drift, and a drifted list still passes its own test because the
+    test compares the lists to each other. So one list is the source and
+    tools/gen_setup_lists.py writes it into all five.
+    """
+    problems = []
+    source = os.path.join(root, "tools", "setup_files.txt")
+    target = os.path.join(root, "setup.bat")
+    if not os.path.exists(source):
+        return ["tools/setup_files.txt missing"]
+    if not os.path.exists(target):
+        return ["setup.bat missing"]
+    try:
+        sys.path.insert(0, os.path.join(root, "tools"))
+        import gen_setup_lists
+    except Exception as error:
+        return ["tools/gen_setup_lists.py cannot be imported: %s" % error]
+    try:
+        names = gen_setup_lists.read_source(source)
+        with open(target, encoding="utf-8") as handle:
+            text = handle.read()
+        problems.extend(gen_setup_lists.problems(text, names))
+    except Exception as error:
+        problems.append("setup.bat lists cannot be read: %s" % error)
+    return problems
+
+
+def rule_setup_lists():
+    problems = setup_list_problems()
+    if problems:
+        bad("15 setup.bat lists come from one list", "; ".join(problems))
+    else:
+        ok("15 setup.bat lists come from one list", "tools/setup_files.txt")
+
+
 def main():
     print("SubFlow release check - %s" % HERE)
     print("=" * 62)
@@ -436,6 +475,7 @@ def main():
     rule_no_stray_files()
     rule_licenses()
     rule_ci_honesty()
+    rule_setup_lists()
     if "--selftest" in sys.argv:
         rule_selftest()
     print("=" * 62)

@@ -25,14 +25,30 @@ def _read(name):
         return handle.read()
 
 
-def _setup_bat_lists():
-    """قوايم setup.bat: (النسخ، التحقق)."""
-    text = _read("setup.bat")
+def _setup_bat_lists_from(text):
+    """قوايم setup.bat من نص معيّن: (النسخ، التحقق)."""
     found = re.findall(r"for %%F in \(([^)]*)\) do \(", text)
     lists = []
     for item in found:
         lists.append([name.strip() for name in item.split() if name.strip()])
     return lists
+
+
+def _setup_bat_lists():
+    """قوايم setup.bat: (النسخ، التحقق)."""
+    return _setup_bat_lists_from(_read("setup.bat"))
+
+
+def _list_parity_problems(copied, verified):
+    """اختلاف قايمة النسخ وقايمة التحقق، في الاتجاهين."""
+    problems = []
+    only_copied = sorted(set(copied) - set(verified))
+    only_verified = sorted(set(verified) - set(copied))
+    if only_copied:
+        problems.append("copied but not verified: " + ", ".join(only_copied))
+    if only_verified:
+        problems.append("verified but not copied: " + ", ".join(only_verified))
+    return problems
 
 
 def _launcher_files():
@@ -48,6 +64,21 @@ class InstallTest(unittest.TestCase):
         for files in lists:
             for name in _launcher_files():
                 self.assertIn(name, files, "setup.bat does not carry " + name)
+
+    def test_the_copy_list_and_the_verification_list_are_the_same(self):
+        """الملف اللي بيتنسخ لازم يكون في التحقق كمان، وإلا التركيب بيكدب.
+
+        الحالة اللي وقعت: documents.py وtext_translate.py اتضافوا لقايمة النسخ
+        وسابوا قايمة التحقق، فنسخة ناقصة بتقول «تم» وتقف على أول استيراد من غير
+        أي رسالة. الاختبار القديم كان بيقارن النسخ بأونinstall بس.
+        """
+        lists = _setup_bat_lists()
+        self.assertGreaterEqual(len(lists), 2)
+        copied, verified = sorted(lists[0]), sorted(lists[1])
+        self.assertEqual(copied, verified,
+                         "copied but not verified: %s; verified but not copied: %s"
+                         % (sorted(set(copied) - set(verified)),
+                            sorted(set(verified) - set(copied))))
 
     def test_uninstall_deletes_what_setup_installs(self):
         """setup بينسخ ملف، uninstall لازم يشيله — وإلا التركيب القديم يفضل نصّه."""
@@ -73,9 +104,13 @@ class InstallTest(unittest.TestCase):
         modules = sorted(name for name in os.listdir(ROOT)
                          if name.endswith(".py") and os.path.isfile(os.path.join(ROOT, name)))
         self.assertIn("qc.py", modules)
-        copied = set(_setup_bat_lists()[0])
-        missing = [name for name in modules if name not in copied]
-        self.assertEqual(missing, [], "setup.bat does not copy: " + ", ".join(missing))
+        # القايمتين: اللي بيتنسخ واللي بيتحقق منه. الملف اللي بيتنسخ وما بيتحققش
+        # منه ممكن يغيب في نسخة ناقصة والتطبيق يقول «تم» وبعدها يقف على استيراد.
+        for position, files in enumerate(_setup_bat_lists()):
+            missing = [name for name in modules if name not in set(files)]
+            self.assertEqual(missing, [],
+                             "setup.bat list %d does not carry: %s"
+                             % (position, ", ".join(missing)))
 
         text = _read("uninstall.bat")
         match = re.search(r"for %%F in \(([^)]*)\) do \(", text)
@@ -83,6 +118,75 @@ class InstallTest(unittest.TestCase):
         deleted = {name.strip() for name in match.group(1).split() if name.strip()}
         not_deleted = [name for name in modules if name not in deleted]
         self.assertEqual(not_deleted, [], "uninstall.bat does not delete: " + ", ".join(not_deleted))
+
+    def test_the_copy_list_and_the_verify_list_carry_the_same_files(self):
+        """قايمة النسخ وقايمة التحقق لازم يكونوا نفس الملفات بالظبط.
+
+        الثغرة اللي كانت مفتوحة: الاختبارات بتقارن قايمة النسخ بالشجرة، وبتقارن
+        ملفات المشغّل في القايمتين - لكن موديول جذري كان ممكن يتشال من قايمة
+        التحقق لوحده ويفضل في النسخ، فالتركيب الناقص يعدّي التحقق بدل ما يقول
+        MISSING، والـCI يفضل أخضر.
+        """
+        lists = _setup_bat_lists()
+        self.assertGreaterEqual(len(lists), 2, "setup.bat should copy and then verify")
+        first = lists[0]
+        self.assertGreaterEqual(len(first), 40, "the copy list looks truncated")
+        for index, block in enumerate(lists):
+            self.assertGreaterEqual(len(block), 40, "list %d looks truncated" % index)
+            self.assertEqual(_list_parity_problems(first, block), [],
+                             "setup.bat block %d carries a different set of files" % index)
+
+    def test_the_parity_check_catches_a_module_dropped_from_one_list_only(self):
+        """التحقق من التحقق: لو موديول اتشال من قايمة واحدة بس، الفحص يمسكه.
+
+        من غير ده، الاختبار اللي فوق ممكن يبقى أخضر على أي حال لأنه بيقارن
+        القايمتين بنفس الكود اللي بيفشل.
+        """
+        lists = _setup_bat_lists()
+        module = "project_translation_memory.py"
+        self.assertIn(module, lists[0])
+        self.assertIn(module, lists[1])
+        copied = lists[0]
+        verified = [name for name in lists[1] if name != module]
+        self.assertEqual(_list_parity_problems(copied, verified),
+                         ["copied but not verified: " + module])
+        copied = [name for name in lists[0] if name != module]
+        verified = lists[1]
+        self.assertEqual(_list_parity_problems(copied, verified),
+                         ["verified but not copied: " + module])
+        self.assertEqual(_list_parity_problems(lists[0], lists[1]), [])
+
+    def test_the_verify_step_compares_the_bytes_not_only_the_names(self):
+        """الوجود مش كفاية: ملف صفر بايت أو نسخة قديمة بنفس الاسم بتعدّي الفحص.
+
+        الفحص القديم كان `if exist` بس، فالملف اللي اتحطّ ناقص أو نسخة قديمة
+        بنفس الاسم بيعدّي، والتطبيق بيفضل عطل من غير ما حد يقول حاجة.
+        """
+        text = _read("setup.bat")
+        self.assertIn("EMPTY", text)
+        self.assertIn("DIFFERENT", text)
+        self.assertIn('"%%~zD"=="0"', text, "no zero-byte check on the installed file")
+        self.assertIn('if not "%%~zS"=="%%~zD"', text,
+                      "no size comparison against the package")
+        # والمقارنة لازم توقف التركيب، مش تسجّل وتكمّل
+        self.assertRegex(text, r"if defined BADCOPY[\s\S]{0,400}exit /b 1")
+
+    def test_a_leftover_module_is_reported_and_never_deleted(self):
+        """موديول زيادة بيتقال عليه بالاسم، ومش بيتشال من مجلد التركيب.
+
+        المجلد ده هو نفسه مجلد بيانات التطبيق، فأي ملف جواه ممكن يكون بتاع
+        المستخدم. التركيب مالوش حق يقرر إن ملف مش بتاعه ويحذفه.
+        """
+        text = _read("setup.bat")
+        self.assertIn("LEFTOVER", text)
+        start = text.index('for %%F in ("%DEST%\\*.py")')
+        end = text.index("if defined LEFTOVER", start)
+        block = text[start:end]
+        self.assertIn('>> "%INSTLOG%"', block,
+                      "a leftover is not written to the install log")
+        for danger in ("del ", "erase ", "rmdir", " rd /", "move "):
+            self.assertNotIn(danger, block.lower(),
+                             "the leftover pass must not touch the file: " + danger)
 
     def test_check_release_requires_what_the_launcher_runs(self):
         for name in _launcher_files():
