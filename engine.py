@@ -50,8 +50,8 @@ def new_job():
     return {"cancel": threading.Event(), "proc": None}
 
 
-def process_one(video, settings, job, on_status, on_progress):
-    return _vc.process_one(video, settings, job, on_status, on_progress)
+def process_one(video, settings, job, on_status, on_progress, on_cue=None):
+    return _vc.process_one(video, settings, job, on_status, on_progress, on_cue=on_cue)
 
 
 def completeness_for(srt_path):

@@ -280,14 +280,15 @@ class FolderWatchQtTest(unittest.TestCase):
             finish_conversion = threading.Event()
             original = self.engine.process_one
 
-            def hold_running_job(video, settings, job, on_status, on_progress):
+            def hold_running_job(video, settings, job, on_status, on_progress, on_cue=None):
                 if video == str(good):
                     job_started.set()
                     if not finish_conversion.wait(8):
                         raise RuntimeError("test never released the running conversion")
                     if job["cancel"].is_set():
                         raise self.engine.Cancelled()
-                return original(video, settings, job, on_status, on_progress)
+                return original(video, settings, job, on_status, on_progress,
+                                on_cue=on_cue)
 
             self.engine.process_one = hold_running_job
             bad.write_bytes(b"bad audio")
@@ -427,7 +428,8 @@ class FolderWatchQtTest(unittest.TestCase):
         self.assertEqual(self.state(path)["state"], "done")
 
     def test_watched_no_speech_is_not_reported_as_a_missing_output_failure(self):
-        self.engine.process_one = lambda *_: ("", "", [], 0)
+        # **__ مقصود: العامل بينادي on_cue= كوسيط مسمّى، و*_ لوحدها بترفضه
+        self.engine.process_one = lambda *_, **__: ("", "", [], 0)
         self.start_watch()
         path = self.folder / "silent.mp4"
         path.write_bytes(b"silent")

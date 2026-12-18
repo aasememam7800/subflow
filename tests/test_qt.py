@@ -90,7 +90,7 @@ class FakeEngine(object):
     def new_job(self):
         return {"cancel": threading.Event(), "proc": None}
 
-    def process_one(self, video, settings, job, on_status, on_progress):
+    def process_one(self, video, settings, job, on_status, on_progress, on_cue=None):
         self.calls.append((video, dict(settings)))
         mode = self.behavior.get(os.path.basename(video), "ok")
         on_status("Working on " + os.path.basename(video))

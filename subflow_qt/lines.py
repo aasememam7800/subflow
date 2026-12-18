@@ -552,6 +552,7 @@ class LinesPanel(QtWidgets.QWidget):
         root.addWidget(self.strip)
 
         self.lineset.changed.connect(self.refresh)
+        self.lineset.changed.connect(self._sync_live)
         self.lineset.protectionChanged.connect(self.view.viewport().update)
         self.lineset.protectionChanged.connect(self._refresh_protection_text)
         self.lineset.selectionChanged.connect(self._on_selection)
@@ -1060,6 +1061,21 @@ class LinesPanel(QtWidgets.QWidget):
         if hasattr(self, "strip_text"):
             self.strip_text.setText(str(text))
             self.strip.show()
+
+    def _sync_live(self):
+        """السطور الحية: قراءة بس، والسبب مكتوب مش مخفي.
+
+        من غير القفل ده كان المستخدم يقدر يكتب في سطر ملوش ملف، والحفظ يرفض،
+        وبعدين الترجمة النهائية تمسح اللي كتبه من غير تحذير.
+        """
+        live = bool(getattr(self.lineset, "live", False))
+        triggers = (QtWidgets.QAbstractItemView.NoEditTriggers if live
+                    else QtWidgets.QAbstractItemView.SelectedClicked
+                    | QtWidgets.QAbstractItemView.EditKeyPressed)
+        if self.view.editTriggers() != triggers:
+            self.view.setEditTriggers(triggers)
+        if live:
+            self.status_message(tr("editor_live_readonly"))
 
     def build_menu(self):
         """قايمة الأدوات: نفس الأزرار، والاختصار مكتوب جنب كل واحدة."""

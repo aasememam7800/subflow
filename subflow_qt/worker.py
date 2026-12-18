@@ -2,6 +2,7 @@
 """شغل التفريغ في خيط لوحده. كل التواصل مع الواجهة بإشارات (thread-safe)."""
 import os
 import threading
+import time
 
 from PySide6 import QtCore
 
@@ -115,6 +116,10 @@ class TranscribeWorker(QtCore.QObject):
     file_done = QtCore.Signal(str, str, str, int, object)   # فيديو، srt، txt، عدد السطور، تفاصيل
     file_failed = QtCore.Signal(str, str, object)   # فيديو، رسالة، تفاصيل
     # رسالة المحرك الخام + نصها المترجم: منها بتتحرك مراحل الملف في الشاشة الواحدة
+    # دفعة سطور من التفريغ الجاري: (الفيديو، [(البداية، النهاية، النص), ...]).
+    # ملف ساعتين بيطلّع آلاف السطور؛ إشارة لكل سطر = آلاف العبورات بين الخيوط،
+    # فبنجمّعهم: 25 سطر أو 0.1 ثانية، أيهما أسبق، والباقي قبل file_done.
+    partial = QtCore.Signal(str, object)
     message = QtCore.Signal(str, object, str)
     watch_deferred = QtCore.Signal(str, str)
     all_done = QtCore.Signal(bool, int, int)           # اتلغى؟، عدد الفاشل، عدد الناجح
@@ -129,6 +134,25 @@ class TranscribeWorker(QtCore.QObject):
         self.per_file = {}
         self.job = engine.new_job()
         self.watch_signature = watch_signature
+        self._pending = {}
+        self._pending_at = {}
+
+    PARTIAL_CUES = 25
+    PARTIAL_SECONDS = 0.1
+
+    def _cue(self, path, start, end, text):
+        """تجميع السطور الحية وإرسالها دفعة واحدة."""
+        self._pending.setdefault(path, []).append((start, end, text))
+        last = self._pending_at.get(path, 0.0)
+        if (len(self._pending[path]) >= self.PARTIAL_CUES
+                or time.time() - last >= self.PARTIAL_SECONDS):
+            self._flush_cues(path)
+
+    def _flush_cues(self, path):
+        cues = self._pending.pop(path, [])
+        self._pending_at[path] = time.time()
+        if cues:
+            self.partial.emit(path, cues)
 
     def cancel(self):
         self.job["cancel"].set()
@@ -183,7 +207,8 @@ class TranscribeWorker(QtCore.QObject):
                     srt, txt, extras, rows = engine.process_one(
                         video, settings, self.job, on_status,
                         lambda percent, eta, note, busy=False: self.progress.emit(
-                            int(percent or 0), eta, _text(note), bool(busy)))
+                            int(percent or 0), eta, _text(note), bool(busy)),
+                        on_cue=lambda start, end, text, path=video: self._cue(path, start, end, text))
                     if (self.watch_signature is not None and (rows or srt)
                             and (not srt or not os.path.isfile(srt))):
                         raise RuntimeError(tr("watch_missing_output"))
@@ -205,6 +230,7 @@ class TranscribeWorker(QtCore.QObject):
                             _output_dir(engine), fresh[-1])
                     self.file_failed.emit(video, str(message)[:300], info)
                 else:
+                    self._flush_cues(video)
                     if not rows and not srt:
                         self.file_done.emit(video, "", "", 0,
                                             {"extras": list(extras or []), "state": filestate.NO_SPEECH})
