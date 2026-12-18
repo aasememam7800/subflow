@@ -20,7 +20,7 @@
   "plain": 0
  },
  "tests/test_capability_parity.py": {
-  "methods": 14,
+  "methods": 16,
   "plain": 0
  },
  "tests/test_clean_rows.py": {
