@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 try:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtTest, QtWidgets
     HAVE_QT = True
 except Exception:  # pragma: no cover
     HAVE_QT = False
@@ -556,6 +556,119 @@ class QtUi(unittest.TestCase):
         self.make(lang="ar")  # يرجّع الاتجاه للعربي للاختبارات اللي بعده
 
 
+
+    def test_the_motion_scale_lives_in_one_place(self):
+        from subflow_qt import motion
+        self.assertLess(motion.FAST, motion.BASE)
+        self.assertLess(motion.BASE, motion.SLOW)
+        self.assertEqual(motion.CURVE, QtCore.QEasingCurve.Type.OutCubic)
+        # كل مساعدة بتاخد مدة من نفس المقياس، مفيش رقم مخترع في مكان تاني
+        allowed = {motion.FAST, motion.BASE, motion.SLOW}
+        for helper in (motion.fade_in, motion.settle, motion.progress):
+            self.assertIn(helper.__defaults__[-1], allowed, helper.__name__)
+
+    def test_reduced_motion_sets_the_final_state_at_once(self):
+        from subflow_qt import motion
+        old = os.environ.get("SUBFLOW_REDUCED_MOTION")
+        os.environ["SUBFLOW_REDUCED_MOTION"] = "1"
+        motion.forget()
+        try:
+            window, _ = self.make()
+            page = window.transcribe
+            self.assertIsNone(motion.fade_in(page.status))
+            self.assertIsNone(motion.settle(page.queue_card))
+            self.assertIsNone(motion.progress(page.bar, 42))
+            self.assertEqual(page.bar.value(), 42)
+            self.assertIsNone(page.status.graphicsEffect())
+        finally:
+            if old is None:
+                os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
+            else:
+                os.environ["SUBFLOW_REDUCED_MOTION"] = old
+            motion.forget()
+
+    def test_a_fade_runs_and_then_leaves_nothing_behind(self):
+        from subflow_qt import motion
+        old = os.environ.get("SUBFLOW_REDUCED_MOTION")
+        os.environ["SUBFLOW_REDUCED_MOTION"] = "0"
+        motion.forget()
+        try:
+            window, _ = self.make()
+            label = window.transcribe.status
+            animation = motion.fade_in(label)
+            self.assertIsNotNone(animation)
+            self.assertEqual(animation.duration(), motion.BASE)
+            self.assertIsNotNone(label.graphicsEffect())
+            QtTest.QTest.qWait(motion.BASE + 150)
+            # التأثير بيتشال في الآخر: مفيش طبقة رسم زيادة بعد الحركة
+            self.assertIsNone(label.graphicsEffect())
+        finally:
+            if old is None:
+                os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
+            else:
+                os.environ["SUBFLOW_REDUCED_MOTION"] = old
+            motion.forget()
+
+    def test_progress_moves_instead_of_jumping(self):
+        from subflow_qt import motion
+        old = os.environ.get("SUBFLOW_REDUCED_MOTION")
+        os.environ["SUBFLOW_REDUCED_MOTION"] = "0"
+        motion.forget()
+        try:
+            window, _ = self.make()
+            page = window.transcribe
+            page._on_progress(60, "", "", False)
+            self.assertLess(page.bar.value(), 60)
+            QtTest.QTest.qWait(motion.FAST + 120)
+            self.assertEqual(page.bar.value(), 60)
+        finally:
+            if old is None:
+                os.environ.pop("SUBFLOW_REDUCED_MOTION", None)
+            else:
+                os.environ["SUBFLOW_REDUCED_MOTION"] = old
+            motion.forget()
+
+    def test_the_status_colour_follows_the_outcome(self):
+        window, engine = self.make()
+        page = window.transcribe
+        folder, (a, b) = self.files("a.mp4", "b.mp4")
+        page.add_paths([a, b])
+        self.assertEqual(page.status.property("tone"), "ok")
+        page._on_file_failed(a, "the audio stream is missing")
+        self.assertEqual(page.status.property("tone"), "warn")
+        self.assertIn("a.mp4", page.status.text())
+
+    def test_the_status_line_names_the_first_failure_and_its_reason(self):
+        # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق
+        window, _ = self.make()
+        page = window.transcribe
+        folder, (a, b) = self.files("a.mp4", "b.mp4")
+        page.add_paths([a, b])
+        page._on_file_failed(a, "ffmpeg said the audio stream is missing")
+        page._set_state(b, "done")
+        page._on_all_done(False, 1, 1)
+        status = page.status.text()
+        self.assertIn("a.mp4", status)
+        self.assertIn("ffmpeg said the audio stream is missing", status)
+        # ومش مكرر في كارت النتيجة: الكارت بيعرض كل ملف بسطر، والملخص أعداد
+        body = page.result_text.text()
+        self.assertEqual(body.count("a.mp4"), 1)
+        self.assertEqual(body.count("ffmpeg said the audio stream is missing"), 1)
+
+    def test_a_disabled_start_button_says_why(self):
+        window, _ = self.make()
+        page = window.transcribe
+        self.assertFalse(page.start_btn.isEnabled())
+        self.assertTrue(page.start_btn.toolTip().strip())
+        folder, (movie,) = self.files("movie.mp4")
+        page.add_paths([movie])
+        self.assertTrue(page.start_btn.isEnabled())
+        self.assertEqual(page.start_btn.toolTip(), "")
+
+    def test_every_button_style_answers_a_press(self):
+        css = self.theme.stylesheet(False, 100)
+        for name in ("Primary", "Ghost", "Danger", "Nav"):
+            self.assertIn("QPushButton#%s:pressed" % name, css)
 
     def test_a_dropped_docx_goes_to_translate_in_text_mode(self):
         import zipfile
