@@ -125,12 +125,21 @@ def read_text(path):
         return handle.read()
 
 
+def starts_a_cue_number(lines, index):
+    """A bare integer is a cue number only when a timestamp line follows it."""
+    for line in lines[index + 1:]:
+        if line.strip():
+            return "-->" in line
+    return False
+
+
 def parse_srt(text):
     """Parse SRT cues, including consecutive cues without blank separators."""
     rows = []
     cue = None
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    for line in normalized.split("\n"):
+    lines = normalized.split("\n")
+    for index, line in enumerate(lines):
         if "-->" in line:
             if cue is not None:
                 rows.append((cue[0], cue[1], " ".join(cue[2])))
@@ -140,6 +149,10 @@ def parse_srt(text):
                 continue
             cue = [srt_seconds(times[0]), srt_seconds(times[1]), []]
         elif cue is not None and line.strip():
+            if line.strip().isdigit() and starts_a_cue_number(lines, index):
+                rows.append((cue[0], cue[1], " ".join(cue[2])))
+                cue = None
+                continue
             cue[2].append(line)
     if cue is not None:
         rows.append((cue[0], cue[1], " ".join(cue[2])))
