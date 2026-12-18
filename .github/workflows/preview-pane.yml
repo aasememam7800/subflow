@@ -1,0 +1,107 @@
+# -*- mode: yaml ; coding: utf-8 -*-
+# إثبات شاشة المعاينة على ويندوز: الباكند، والتشغيل، والتسجيل.
+#
+# اللي بيتأكد عليه هو حالة المشغّل (tools/preview_e2e.py)، والتسجيل أثر بيتشاف.
+# لو الباكند مش ffmpeg، الشغل بيفشل - باكند تاني بيخلي التسجيل ما يثبتش حاجة.
+name: Preview pane (Windows)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'subflow_qt/media.py'
+      - 'subflow_qt/workspace.py'
+      - 'tools/preview_e2e.py'
+      - '.github/workflows/preview-pane.yml'
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PySide6 with the multimedia module
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "PySide6-Essentials==6.12.1" "PySide6-Addons==6.12.1"
+
+      - name: Fetch ffmpeg for the fixtures
+        shell: pwsh
+        env:
+          # نفس المصدرين المثبّتين اللي build-windows.yml بيستخدمهم، بنفس الهاش،
+          # وبنفس الترتيب: الأساسي وبعده الاحتياطي. الرابط الأساسي (gyan.dev)
+          # بيرجّع 503 تحت الحمل، ومهمة بتفشل عشان موقع تالت مزاجه وحش مش
+          # مهمة بتدي حكم يتعتمد عليه.
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+          FFMPEG_FALLBACK_URL: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-16-13-58/ffmpeg-n9.1-53-gc00b149001-win64-gpl-9.1.zip'
+          FFMPEG_FALLBACK_SHA256: 'c678a19b29bf283f296604f8c0c2a03e948385fa0e1ebfcf7fb1b9d0b458f16f'
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # تحميل مصدر واحد والتحقق من الهاش. أي فشل (503، مهلة، هاش غلط)
+          # بيرجّع false عشان نجرب اللي بعده؛ والهاش الغلط ما بيتعادش بنفس البايتات.
+          function Get-Pinned([string]$Url, [string]$Sha, [string]$Zip) {
+            try {
+              Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing -TimeoutSec 300
+            } catch {
+              Write-Host "ffmpeg download failed: $Url"
+              Write-Host $_.Exception.Message
+              return $false
+            }
+            $actual = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $Sha.ToLower()) {
+              Write-Host "sha256 mismatch for $Url : expected $($Sha.ToLower()), got $actual"
+              Remove-Item $Zip -Force
+              return $false
+            }
+            return $true
+          }
+
+          $sources = @(
+            @{ Name = 'primary'; Url = $env:FFMPEG_URL; Sha = $env:FFMPEG_SHA256 },
+            @{ Name = 'fallback'; Url = $env:FFMPEG_FALLBACK_URL; Sha = $env:FFMPEG_FALLBACK_SHA256 }
+          )
+          $zipPath = ''
+          foreach ($source in $sources) {
+            $zip = "ffmpeg-$($source.Name).zip"
+            Write-Host "trying the $($source.Name) ffmpeg source"
+            if (Get-Pinned $source.Url $source.Sha $zip) {
+              $zipPath = $zip
+              break
+            }
+          }
+          if (-not $zipPath) {
+            Write-Error 'no ffmpeg source could be downloaded and verified; refusing to record without a verified binary'
+            exit 1
+          }
+
+          Expand-Archive -Path $zipPath -DestinationPath ffmpeg-tmp -Force
+          $exe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $exe) { Write-Error 'ffmpeg.exe not found in the archive' }
+          $env:PATH = "$($exe.Directory.FullName);$env:PATH"
+          "PATH=$($exe.Directory.FullName);$env:PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
+          & $exe.FullName -version | Select-Object -First 1
+
+      - name: Run the pane and record it
+        shell: pwsh
+        env:
+          PREVIEW_E2E_RECORD: '1'
+          QT_QPA_PLATFORM: 'windows'
+        run: |
+          New-Item -ItemType Directory -Force -Path preview-e2e | Out-Null
+          python tools/preview_e2e.py
+          if ($LASTEXITCODE -ne 0) { Write-Error "preview_e2e failed with $LASTEXITCODE" }
+
+      - name: Upload the recording
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-pane-recording
+          path: preview-e2e/preview-pane.mp4
+          if-no-files-found: warn

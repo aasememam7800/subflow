@@ -38,6 +38,13 @@ try:
 except Exception:      # بيشتغل من غير واجهة (اختبارات أو سكربتات)
     def t(text):
         return text
+LAST_QA = {}
+
+
+def last_qa():
+    """آخر فحص نسخ/حذف: {} لو اشتغل، أو {"failed": السبب} لو ما اشتغلش."""
+    return dict(LAST_QA)
+
 import urllib.request
 import zipfile
 
@@ -423,12 +430,15 @@ def validate_output(rows, translated, src, dst, min_same_ratio=0.6):
     # بوابتا نسخ وحذف على مستوى مشروع: نمط فشل يرفض المحرك كله،
     # وسطر عابر يصلح بمحرك تالٍ في translate_rows_with_fallback.
     if translation_qa is not None and src and dst and src != dst:
+        LAST_QA.clear()
         try:
             report = translation_qa.check_rows(
                 rows, [[row[0], row[1], text] for row, text in zip(rows, translated)],
                 src=src, dst=dst)
             verdict = translation_qa.assess_project(report)
-        except Exception:
+        except Exception as error:
+            # البوابة ما اشتغلتش: الترجمة بتعدي، بس ده مش «عدّت الفحص»
+            LAST_QA["failed"] = str(error)[:200]
             verdict = {"reject_engine": False, "reasons": []}
         if verdict["reject_engine"]:
             reason = "; ".join(verdict["reasons"])
@@ -748,7 +758,13 @@ ENGINE_LABEL = {"auto": "Auto (Hy-MT3, Argos fallback)",
                 "google_cloud": "Google Cloud (API key)"}
 API_KEYS = {}
 # منين المفتاح جه لكل محرك: stored / file / missing / vault_failed
-KEY_STATE = {}
+KEY_STATE = {}          # محرك -> "vault_failed" لما قراءة المفتاح المخزّن تفشل
+
+
+def set_key_state(states):
+    """حالة قراءة المفاتيح المخزّنة: "vault_failed" لكل محرك قبو مخزنه ما اتقراش."""
+    KEY_STATE.clear()
+    KEY_STATE.update(dict(states or {}))
 
 
 def is_online_engine(name):
@@ -775,15 +791,19 @@ def engine_needs_key(name):
     return str(name or "").strip().lower() in CLOUD_KEY_FIELDS
 
 
-def engine_blocker(name, settings=None):
+def engine_blocker(name, settings=None, src="", dst=""):
     """سبب إن المحرك ده مش قادر يشتغل دلوقتي، أو "" لو مفيش مانع.
 
     بيرجّع كود ثابت مش نص، عشان الواجهة تقول السبب بلغتها والاختبارات تتحقق
-    من القاعدة نفسها: "online_off" لما المستخدم مقفّل الأونلاين، و"key_missing"
-    لما المحرك بيشتغل بمفتاح ومفيش مفتاح متسجل. المحرك نفسه بيفشل بصوت عالي في
-    الحالتين؛ الدالة دي بتخلّي السبب يبان جنب الاختيار قبل ما المستخدم يشغّل.
+    من القاعدة نفسها: "no_route" مفيش مسار محلي للزوج ده، و"online_off" لما
+    المستخدم مقفّل الأونلاين، و"key_missing" لما المحرك بيشتغل بمفتاح ومفيش
+    مفتاح متسجل، و"key_vault_failed" لما فيه مفتاح بس مش قادرين نقراه — وده
+    مش "key_missing". المحرك نفسه بيفشل بصوت عالي في الحالات دي؛ الدالة دي
+    بتخلّي السبب يبان جنب الاختيار قبل ما المستخدم يشغّل.
     """
     name = str(name or "").strip().lower()
+    if name == "argos" and src and dst and src != dst and not route(src, dst):
+        return "no_route"
     if not is_online_engine(name):
         return ""
     settings = settings or {}
@@ -802,17 +822,14 @@ def engine_blocker(name, settings=None):
     return ""
 
 
-def engine_note(name, settings=None):
-    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي.
-
-    "online_off" و"key_missing" من engine_blocker (يعني المحرك مش قادر يشتغل)،
-    و"keyed" و"online" إفصاح عن اللي بيطلع من الجهاز لما المحرك شغال.
-    """
-    if not is_online_engine(name):
-        return ""
-    blocker = engine_blocker(name, settings)
+def engine_note(name, settings=None, src="", dst=""):
+    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي جاهز."""
+    name = str(name or "").strip().lower()
+    blocker = engine_blocker(name, settings, src, dst)
     if blocker:
         return blocker
+    if not is_online_engine(name):
+        return ""
     return "keyed" if engine_needs_key(name) else "online"
 
 
@@ -1014,10 +1031,17 @@ def configure(keys=None, key_state=None):
         value = str(value or "").strip()
         if value:
             API_KEYS[name] = value
-    KEY_STATE.clear()
-    for name, value in (key_state or {}).items():
-        if value:
-            KEY_STATE[name] = str(value)
+    # الحالة بتتمسح بس لما حد يبعتها: `configure(keys)` معناه «المفاتيح دي
+    # هي المتاحة»، مش «القبو بقى مقروء». مسحها هنا كان بيحوّل «مش قادرين
+    # نقرا المفتاح» لـ«مفيش مفتاح» عند أول تحميل مفاتيح.
+    if key_state is not None:
+        KEY_STATE.clear()
+        for name, value in key_state.items():
+            if value:
+                KEY_STATE[name] = str(value)
+    elif keys is None:
+        # نداء من غير أي وسيط = إعادة ضبط كاملة، وده اللي الاختبارات بتستخدمه
+        KEY_STATE.clear()
 
 
 def _post_json(url, payload, headers, name, timeout=30):

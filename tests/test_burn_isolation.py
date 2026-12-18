@@ -14,6 +14,13 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+# على صندوق لينكس tkinter مش مسطّب، وvideo_clean بيسحبه: البديل ده بيخلي
+# الاستيراد يعدّي، وعلى ويندوز (tkinter موجود) مش بيعمل حاجة
+import tkstub  # noqa: E402
+
+tkstub.install()
 
 import video_clean
 
@@ -324,6 +331,52 @@ class BurnIsolation(unittest.TestCase):
             self.assertTrue(cache.get("demucs_done"),
                             "a finished separation did not mark the cache")
             self.assertEqual(cache.get("demucs_shift_seed"), video_clean.DEMUCS_SHIFT_SEED)
+
+    def test_a_missing_demucs_does_not_rewrite_the_users_preference(self):
+        """الأداة مش موجودة: الرن ده يمشي من غير فصل، واختيار المستخدم يفضل زي ما هو.
+
+        process_one كان بيكتب settings["demucs"] = False في القاموس اللي جاله،
+        فأول حفظ بعد كده كان بيمسح اختيار المستخدم من غير ما حد يطلب.
+        """
+        import types
+
+        class FakeSegment:
+            start = 0.0
+            end = 1.0
+            text = "hello"
+
+        class FakeModel:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def transcribe(self, path, **kwargs):
+                info = types.SimpleNamespace(duration=2.0, language="en",
+                                             language_probability=0.9)
+                return [FakeSegment()], info
+
+        real_module = sys.modules.get("faster_whisper")
+        sys.modules["faster_whisper"] = types.SimpleNamespace(WhisperModel=FakeModel)
+        self.addCleanup(lambda: sys.modules.__setitem__("faster_whisper", real_module)
+                        if real_module is not None else sys.modules.pop("faster_whisper", None))
+        real_available = video_clean.demucs_available
+        video_clean.demucs_available = lambda: False
+        self.addCleanup(lambda: setattr(video_clean, "demucs_available", real_available))
+
+        settings = {"quality": "small", "device": "cpu", "language": "auto", "demucs": True,
+                    "clean_video": False, "audio_only": False, "denoise": False,
+                    "word_times": False}
+        statuses = []
+        try:
+            video_clean.process_one(self._video(), settings,
+                                    {"cancel": threading.Event(), "proc": None},
+                                    statuses.append, lambda *args: None)
+        except Exception:
+            pass
+        self.assertTrue(settings["demucs"],
+                        "a run without the tool turned the user's preference off")
+        said = " ".join(str(item) for item in statuses)
+        self.assertTrue("without it" in said or "\u0645\u0634 \u0645\u062a\u0633\u0637\u0651\u0628" in said,
+                        "the fallback was not visible to the user: %r" % statuses)
 
 
 if __name__ == "__main__":

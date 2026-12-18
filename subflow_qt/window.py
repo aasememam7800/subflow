@@ -1,4 +1,9 @@
 # -*- coding: utf-8 -*-
+"""النافذة: بتحضن الشاشة الواحدة وبتوصلها بالمحرك.
+
+الشاشة نفسها في workspace.py. هنا بس: تشغيل الدفعة، التصدير، النوافذ المساعدة
+(الإعدادات، السجل، الموسيقى)، وقفل الجلسة — يعني كل حاجة بتلمس المحرك.
+"""
 import os
 import sys
 import time
@@ -6,140 +11,209 @@ import time
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import i18n
-import memory_io
-from . import icons, routing, theme, worker
-from . import UI_NAME, UI_VERSION
-from .pages import LogPage, SettingsPage, TranscribePage
-from .pages_editor import EditorPage
-from .pages_check import CheckPage
-from .pages_music import MusicPage
-from .pages_export import ExportPage
-from .pages_tools import BurnPage, TranslatePage
+from . import UI_NAME, UI_VERSION, routing, theme, worker
+from .lines import LinesPanel
+from .logview import LogDialog
+from .preflight import PreflightDialog
+from . import stages as stage_defs
+from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, LineSet,
+                   MODE_TRANSCRIBE_TRANSLATE_BURN,
+                    MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE, load_lines)
 from .strings import tr
+from .workspace import Workspace
 from .watch_panel import WatchPanel
-from .widgets import label
-from .widgets import PathPicker, label
+from . import frozen
+from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
+
+SETTINGS_MIN_W = 1000
+SETTINGS_MIN_H = 640
+
+
+class SettingsDialog(QtWidgets.QDialog):
+    """نافذة الإعدادات. القفل هنا بيستنى استيراد القاموس أو الذاكرة يخلص.
+
+    الصفحة القديمة كانت جوه النافذة الرئيسية، والقفل كان بيستنى الخيط. في
+    الشل الصفحة بقت في نافذة لوحدها، فلازم القفل يستنى بنفسه، وإلا الخيط
+    بيتفلت والنافذة بتقفل وهو شغال.
+    """
+
+    def __init__(self, page, parent=None):
+        super().__init__(parent)
+        self.page = page
+
+    def closeEvent(self, event):
+        if self.page.is_busy():
+            self.page.wait_for_thread(8000)
+        super().closeEvent(event)
+
+
+def _delivery_ready(report):
+    """فحص التسليم عدّى؟ (نفس delivery_qa.ready، من غير استيراد على مستوى الملف)"""
+    try:
+        import delivery_qa
+        return bool(delivery_qa.ready(report))
+    except Exception:
+        return True
+
+
+class _WatchHost(QtWidgets.QWidget):
+    """اللي بانل المتابعة بيطلبه من «الصفحة» اللي اتكتب عليها.
+
+    البانل اتعمل لصفحة التفريغ القديمة؛ في الشاشة الواحدة نفس الأربع حاجات
+    موجودة في النافذة والدفعة، فالوصلة هنا بدل ما البانل يتغيّر.
+    """
+
+    watchedOutcome = QtCore.Signal(str, str, str, str, str)
+    watchedDeferred = QtCore.Signal(str, str)
+
+    def __init__(self, window):
+        # بانل المتابعة بياخد الأب كـQWidget، فالوصلة نفسها widget مخفي
+        super(_WatchHost, self).__init__(window)
+        self.hide()
+        self.window = window
+        self.engine = window.engine
+        self.settings = window.settings
+        self.locked = False
+
+    def _collect(self):
+        return dict(self.settings)
+
+    def is_busy(self):
+        return self.window.is_busy()
+
+    def start_watched(self, path, signature):
+        if self.window.is_busy():
+            raise RuntimeError("The conversion engine is busy")
+        # المتابعة مش بتفتح سؤال: مفيش حد قاعد قدامها. مساحة مش كفاية =
+        # نتيجة مسجلة في السجل، مش نافذة مستنية.
+        try:
+            space = self.engine.preflight([path], dict(self.settings))
+        except Exception:
+            self.engine.log_exception("watch preflight failed")
+            space = {"enough": True}
+        if not space.get("enough", True):
+            self.watchedOutcome.emit(path, "failed", "watch_low_space",
+                                     tr("watch_low_space") % (space.get("needed_gb", 0),
+                                                              space.get("free_gb", 0)),
+                                     "")
+            return False
+        if not self.window.add_paths([path]):
+            return False
+        index = len(self.window.batch.files) - 1
+        started = self.window.start_batch(only=[index], watch_signature=signature)
+        if started:
+            # الملف ده جاي من المتابعة: نتيجته لازم ترجع للسجل، مش تفضل «شغال»
+            self.window._watched_path = path
+        return started
 
 
 class MainWindow(QtWidgets.QMainWindow):
+    languageChanged = QtCore.Signal(str)
     folderDropped = QtCore.Signal(str)
 
-    NAV = (("nav_transcribe", "transcribe"), ("nav_translate", "translate"), ("nav_burn", "burn"),
-           ("nav_export", "export"), ("nav_editor", "editor"), ("nav_music", "music"),
-           ("nav_check", "check"), ("nav_log", "log"), ("nav_settings", "settings"))
+    """الشاشة الواحدة. مفيش ويزارد ومفيش تاب لكل خطوة."""
 
     def __init__(self, engine, settings):
         super().__init__()
         self.engine = engine
         self.settings = settings
-        # عرض رسائل المحرك بيتسجّل هنا (الخيط الرئيسي) بدل استيراد engine جوّه الخيط
         render = getattr(engine, "render", None)
         if callable(render):
             worker.set_renderer(render)
         self.setObjectName("Root")
-        # على شاشة 1080p بتكبير 200% المساحة المنطقية بتبقى 960x540 تقريبًا،
-        # فحجم أدنى ثابت 900x640 كان هيطلع بره الشاشة. بنحسب من المتاح فعلاً.
-        width, height, min_w, min_h = self._start_size()
-        # الحد الأدنى لازم يكون أصغر من أو يساوي حجم البداية، وإلا Qt بيكبّر النافذة
-        # عن الشاشة على 150% في شاشة 1366x768.
-        self.setMinimumSize(min(min_w, width), min(min_h, height))
-        self.resize(width, height)
         self.ask_quit = self._ask_quit
+        self.batch = Batch(engine, settings)
+        self.lineset = LineSet(engine)
+        self.workspace = Workspace(engine, settings, self.batch, self.lineset)
+        self._rate_index = 0
+        self._back_index = 0
+        self._bind_player_keys()
+        self.setCentralWidget(self.workspace)
+        # المتابعة: بانل تحت الطابور، لأن ناتجه ملف بيدخل الطابور.
+        # مقفولة لحد قرار الفتح: البانل نفسه مش بيتبني، فمفيش مدخل يوصله
+        # المستخدم - لا بالماوس ولا بالكيبورد ولا بتخطيط محفوظ.
+        self.watch_host = _WatchHost(self)
+        self.watch = WatchPanel(self.watch_host)
+        if frozen.enabled("folder_watch"):
+            self.workspace.add_watch_panel(self.watch)
+            self.watch.notice.connect(self._watch_notice)
+            self.watch.configured.connect(self._sync_tray)
         self._quitting = False
         self._tray_hidden = False
-        self._tray_close_shown = False
         self._last_watch_notice = float("-inf")
-        self.session = {"video": "", "srt": "", "translated": ""}
-        try:
-            engine.configure_keys(settings)
-        except Exception:
-            engine.log_exception("configure_keys failed")
-
-        central = QtWidgets.QWidget()
-        central.setObjectName("Root")
-        self.setCentralWidget(central)
-        row = QtWidgets.QHBoxLayout(central)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0)
-
-        self.side = QtWidgets.QWidget()
-        side = self.side
-        side.setObjectName("Sidebar")
-        side.setFixedWidth(self._sidebar_width())
-        sl = QtWidgets.QVBoxLayout(side)
-        sl.setContentsMargins(14, 22, 14, 18)
-        sl.setSpacing(6)
-        sl.addWidget(label(UI_NAME, "Brand"))
-        sl.addWidget(label("v%s · engine %s" % (UI_VERSION, engine.APP_VERSION), "Version"))
-        sl.addSpacing(14)
-
-        self.stack = QtWidgets.QStackedWidget()
-        self.transcribe = TranscribePage(engine, settings)
-        self.translate = TranslatePage(engine, settings)
-        self.burn = BurnPage(engine, settings)
-        self.export_page = ExportPage(engine, settings)
-        self.editor = EditorPage(engine, settings)
-        # معاينة الكادر في المحرر بتاخد الستايل من صفحة الحرق نفسها، فاللي
-        # بيتشاف هو اللي هيتحرق لما المستخدم يضغط «ابدأ الحرق» بعد كده.
-        self.editor.burn_style_provider = self.burn.current_burn
-        self.music = MusicPage(engine, settings)
-        self.check_page = CheckPage(engine, settings)
-        self.logs = LogPage(engine)
-        self.prefs = SettingsPage(engine, settings)
-        self.pages = [self.transcribe, self.translate, self.burn, self.export_page,
-                      self.editor, self.music, self.check_page, self.logs, self.prefs]
-        # المحرر كمان: المزامنة مع الصوت بتشغّل خيط، فلازم النافذة تستناه قبل القفل
-        self.workers = [self.transcribe, self.translate, self.burn, self.export_page,
-                        self.check_page, self.editor]
-        for page in self.pages:
-            self.stack.addWidget(page)
-
-        self.nav = []
-        group = QtWidgets.QButtonGroup(self)
-        group.setExclusive(True)
-        for index, (key, icon_name) in enumerate(self.NAV):
-            btn = QtWidgets.QPushButton()
-            btn.setObjectName("Nav")
-            btn.setCheckable(True)
-            btn.setIconSize(QtCore.QSize(20, 20))
-            btn.setCursor(QtCore.Qt.PointingHandCursor)
-            btn.clicked.connect(lambda _c=False, i=index: self.stack.setCurrentIndex(i))
-            group.addButton(btn)
-            sl.addWidget(btn)
-            self.nav.append((btn, key))
-        self.nav[0][0].setChecked(True)
-        sl.addStretch(1)
-
-        row.addWidget(side)      # أول عنصر: يمين في العربي، شمال في الإنجليزي
-        row.addWidget(self.stack, 1)
-
-        # الملف اللي بيتسحب على صفحة التفريغ مش لازم يكون فيديو: النافذة هي
-        # اللي بتعرف الصفحات، فهي اللي بتوّدي كل نوع لمكانه.
-        self.transcribe.router = self.route_paths
-        # النافذة كلها هدف سحب: مش صندوق واحد بيتصوّب عليه
+        self._previous_quit_policy = True
+        self._init_tray()
+        # النافذة كلها بتستقبل السحب: الإطار الشفاف هو اللي بيوضّح إنها
+        # بقت هدف، وبيتشال أول ما السحب يخرج
         self.setAcceptDrops(True)
         self._drop_frame = QtWidgets.QFrame(self)
         self._drop_frame.setObjectName("WindowDropFrame")
         self._drop_frame.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         self._drop_frame.hide()
-        for picker in self.findChildren(PathPicker):
-            picker.folderDropped.connect(self.folderDropped)
-        for page in self.workers:
-            page.busyChanged.connect(self._on_busy)
-        self.transcribe.translateRequested.connect(self._to_translate)
-        self.transcribe.burnRequested.connect(self._to_burn)
-        self.translate.translated.connect(self._on_translated)
-        self.translate.burnRequested.connect(self._burn_after_translate)
-        self.prefs.darkChanged.connect(self.set_dark)
-        self.prefs.fontScaleChanged.connect(self.set_font_scale)
-        self.prefs.languageChanged.connect(self.set_language)
-        self.prefs.keysChanged.connect(self.translate.refresh_engines)
-        self.prefs.updateCheckChanged.connect(self.set_update_check)
-        self.watch = WatchPanel(self.transcribe)
-        self.transcribe.install_watch_panel(self.watch)
-        self._init_tray()
-        self._refresh_icons()
-        self.retranslate()
+        self.setWindowTitle("SubFlow %s" % UI_VERSION)
+        self.setMinimumSize(SETTINGS_MIN_W, SETTINGS_MIN_H)
+        width, height = self._start_size()
+        self.resize(width, height)
+
+        self.thread = None
+        self.worker = None
+        self.busy = False
+        # كل خيوط المهام بتتحفظ هنا: مرجع محلي بيتلم من الذاكرة وQThread بيتدمر
+        # وهو شغال (Qt بيعمل abort). بنشيله بس لما finished توصل.
+        self._runners = []
+        self._burn_runner = None
+        self._syncing = False
+        self._sync_runner = None
+        self._setup_panel = None
+        self._setup_shown = False
+        self._runner = self._spawn_runner()
+        self._runner.status.connect(self._on_task_status)
+        self._runner.result.connect(self._on_task_result)
+        self._runner.failed.connect(self._on_task_failed)
+        self._runner.finished.connect(self._on_task_finished)
+
+        ws = self.workspace
+        ws.addFilesRequested.connect(self.choose_files)
+        ws.clearQueueRequested.connect(self.clear_queue)
+        ws.startRequested.connect(self.start_batch)
+        ws.cancelRequested.connect(self.cancel)
+        ws.fileSelected.connect(self.show_file)
+        ws.logRequested.connect(self.open_log)
+        ws.setupRequested.connect(self.open_setup)
+        ws.retryRequested.connect(self.retry_file)
+        ws.exportRequested.connect(self.export)
+        ws.previewRequested.connect(lambda: self.burn_preview())
+        ws.recheckRequested.connect(self.recheck_last_burn)
+        ws.subtitleEditRequested.connect(self.open_in_subtitle_edit)
+        ws.lastRunRequested.connect(self.open_last_run)
+        ws.seekRequested.connect(self._seek)
+        ws.settingsRequested.connect(self.open_settings)
+        ws.presetRequested.connect(self.open_preflight)
+        ws.pathRequested.connect(self.choose_output)
+        ws.openFileRequested.connect(self.open_output)
+
+        self.workspace.lines.saveAsRequested.connect(self.save_subtitles_as)
+        # معاينة الكارت: الستايل من بانل الحرق، والفيديو من الملف المعروض
+        self.workspace.lines.preview.set_style_provider(self._preview_burn_style)
+        self.workspace.lines.syncRequested.connect(self.sync_with_video)
+        self.workspace.lines.tidyRequested.connect(self.tidy_lines)
+        self.workspace.lines.checkRequested.connect(self.check_quality)
+        self.set_sync_state()
+        self.set_export_formats()
+        self.refresh_last_run()
+        self.lineset.saved.connect(lambda _p: self.workspace.refresh_counts())
+        self.lineset.saveFailed.connect(self._on_save_failed)
+        try:
+            engine.configure_keys(settings)
+        except Exception:
+            engine.log_exception("configure_keys failed")
+
+        # كل ثانية: وقت المرحلة الشغالة في الطابور وفي النص
+        self.stage_timer = QtCore.QTimer(self)
+        self.stage_timer.setInterval(1000)
+        self.stage_timer.timeout.connect(self._tick_stages)
+        self.stage_timer.start()
+
         self._standing_down = False
         # ملفات جاية من قايمة كليك يمين في المستكشف: المحرك بيسيبها في طابور،
         # والنافذة بتسحبه هنا على خيط الواجهة (خيط البورت ما ينفعش يلمس Qt)
@@ -152,31 +226,105 @@ class MainWindow(QtWidgets.QMainWindow):
         self.session_timer.setInterval(5000)
         self.session_timer.timeout.connect(self._watch_session)
         self.session_timer.start()
+        self.retranslate()
+        self.workspace.refresh()
 
-    # ---------- تنقّل ----------
-    def show_page(self, page):
-        index = self.pages.index(page)
-        self.stack.setCurrentIndex(index)
-        self.nav[index][0].setChecked(True)
+    def _spawn_runner(self):
+        runner = TaskRunner(self)
+        self._runners.append(runner)
+        runner.finished.connect(lambda r=runner: self._drop_runner(r))
+        return runner
 
-    def _to_translate(self, srt):
-        self.session.update(video=self.transcribe.last_video, srt=srt)
-        self.translate.set_srt(srt)
-        self.show_page(self.translate)
+    def _drop_runner(self, runner):
+        if runner in self._runners:
+            self._runners.remove(runner)
+        runner.deleteLater()
 
-    def _to_burn(self, video, srt):
-        self.session.update(video=video, srt=srt)
-        self.burn.set_inputs(video, srt)
-        self.show_page(self.burn)
+    # ---------- مقاسات ----------
+    @staticmethod
+    def _available():
+        screen = QtWidgets.QApplication.primaryScreen()
+        if screen is None:
+            return None
+        try:
+            return screen.availableGeometry()
+        except Exception:
+            return None
 
-    def _on_translated(self, path):
-        self.session["translated"] = path
+    def _start_size(self):
+        rect = self._available()
+        if rect is None or rect.width() < 300 or rect.height() < 300:
+            return 1366, 768
+        return min(1440, max(640, rect.width() - 24)), min(900, max(480, rect.height() - 60))
 
-    def _burn_after_translate(self, srt):
-        self.burn.set_inputs(self.session.get("video", ""), srt)
-        self.show_page(self.burn)
+    # ---------- نصوص ومظهر ----------
+    def retranslate(self):
+        self.setWindowTitle("SubFlow %s" % UI_VERSION)
+        self.workspace.retranslate()
+        # بانل المتابعة وقائمة الأيقونة نصوصهم من عندهم: من غير النداء ده
+        # بيفضلوا بلغة البناء بعد ما الواجهة تتغيّر.
+        watch = getattr(self, "watch", None)
+        if watch is not None and hasattr(watch, "retranslate"):
+            watch.retranslate()
+        if hasattr(self, "retranslate_tray"):
+            self.retranslate_tray()
+
+    def apply_direction(self):
+        rtl = i18n.language() == "ar"
+        QtWidgets.QApplication.setLayoutDirection(QtCore.Qt.RightToLeft if rtl
+                                                  else QtCore.Qt.LeftToRight)
+
+    def set_language(self, code):
+        code = "en" if str(code).startswith("en") else "ar"
+        i18n.set_language(code)
+        self.settings["ui_language"] = code
+        self.apply_direction()
+        self.retranslate()
+        self.languageChanged.emit(code)
+        # الرفض بيتقال، والاختيار شغال في الذاكرة لحد ما البرنامج يقفل
+        self._save_settings()
+
+    def _save_settings(self):
+        """حفظ الإعدادات من النافذة: الرفض بيتقال، مش يتبلع.
+
+        False صريحة هي الرفض: محرك مزيّف أو قديم بيرجّع None، وده مش رفض.
+        """
+        if self.engine.save_settings(self.settings) is not False:
+            return True
+        QtWidgets.QMessageBox.warning(self, tr("nav_settings"), tr("settings_not_saved"))
+        return False
+
+    def set_dark(self, dark):
+        self.settings["dark"] = bool(dark)
+        theme.apply(QtWidgets.QApplication.instance(), bool(dark),
+                    self.settings.get("font_scale", 100))
+        self.engine.save_settings(self.settings)
+
+    def set_font_scale(self, scale):
+        self.settings["font_scale"] = int(scale or 100)
+        theme.apply(QtWidgets.QApplication.instance(), bool(self.settings.get("dark")),
+                    self.settings["font_scale"])
+
+    # ---------- الطابور ----------
+    def add_paths(self, paths):
+        added = self.batch.add(paths)
+        for entry in added:
+            try:
+                entry.duration = float(self.engine.video_hours(entry.path) or 0.0) * 3600.0
+            except Exception:
+                entry.duration = 0.0
+            entry.expected = self.batch.estimate(entry.path)
+            if not entry.language:
+                entry.language = "auto"
+        if added:
+            self.batch.changed.emit()
+            if not self.busy and self.batch.index == 0:
+                self.show_file(0)
+        return len(added)
 
     # ---------- السحب على النافذة كلها ----------
+    # النافذة كلها هدف سحب، مش صندوق واحد: المستخدم بيسحب الملف على أي حتة
+    # في الشاشة الواحدة. الفولدر مالوش مكان في الطابور، فبيتقول ليه ليه.
     def dragEnterEvent(self, event):
         if any(url.isLocalFile() for url in event.mimeData().urls()):
             event.acceptProposedAction()
@@ -194,37 +342,23 @@ class MainWindow(QtWidgets.QMainWindow):
             event.ignore()
             return
         event.acceptProposedAction()
-        if self.transcribe.is_busy() or self.transcribe.locked:
-            # Qt can deliver a drop rejected by the disabled panel to this
-            # window. Consuming that event must not sneak it into the queue.
+        if self.is_busy():
+            # سحب على نافذة مشغولة ما يضيفش ولا ملف: الطابور بيتغيّر تحت الشغل
             self._drop_notice(tr("drop_busy"))
             return
         folders = [path for path in paths if os.path.isdir(path)]
         files = [path for path in paths if path not in folders]
         messages = []
         if folders:
-            # The separate watch panel owns enabling or repointing a watch.
+            # لوحة المتابعة هي اللي بتفعّل أو تغيّر مجلد المتابعة
             self.folderDropped.emit(folders[0])
             messages.append(tr("drop_folder_unconnected") % os.path.basename(folders[0]))
         if files:
-            if any(path.lower().endswith(tuple(self.engine.INPUT_EXTS)) for path in files):
-                self.show_page(self.transcribe)
-            # Let routing choose the destination instead of overriding it afterward.
-            self.transcribe.add_paths(files)
-            messages.append(self.transcribe.status.text())
-        if folders or self.stack.currentWidget() is not self.transcribe:
+            # التوجيه هو اللي بيقرر المكان، ومش بنفرضه بعدين: الفيديو للطابور،
+            # والترجمة للسطور، والباقي بيقول سببه.
+            messages.extend(self._route_dropped(files))
+        if messages:
             self._drop_notice("  \u00b7  ".join(messages))
-
-    def _drop_notice(self, message):
-        bar = self.statusBar()
-        bar.setSizeGripEnabled(False)
-        bar.showMessage(message, 8000)
-
-    def _set_drop_hover(self, on):
-        if on:
-            self._drop_frame.setGeometry(self.rect())
-            self._drop_frame.raise_()
-        self._drop_frame.setVisible(on)
 
     # ---------- ملفات من كليك يمين في المستكشف ----------
     def _take_open_paths(self):
@@ -240,258 +374,1596 @@ class MainWindow(QtWidgets.QMainWindow):
             self.open_paths(paths)
 
     def open_paths(self, paths):
-        """ملف من قايمة كليك يمين: النافذة بتظهر، والملف بياخد مساره ويبدأ.
+        """ملف من قايمة كليك يمين: النافذة بترجع، والملف بياخد مساره.
 
-        الفيديو والصوت بيروحوا للتفريغ ويبدأ على طول، لأن ده كل الغرض من اللفة دي.
-        الترجمة والنص والمستند بيروحوا لمكانهم في route_paths. النوع اللي التطبيق
-        ما بيعرفهوش بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش في نافذة لسه ظاهرة.
+        الفيديو والصوت بيروحوا للطابور ويبدأ على طول، لأن ده كل الغرض من
+        اللفة دي. الترجمة والنص والمستند بيروحوا لمكانهم. النوع اللي التطبيق
+        ما بيعرفهوش بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش.
         """
         self._restore_window()
-        self.show_page(self.transcribe)
         groups = routing.split(paths, self.engine.INPUT_EXTS)
-        usable = any(groups.get(kind) for kind in
-                     (routing.MEDIA, routing.SUBTITLE, routing.TEXT, routing.PAIRS,
-                      routing.DOCUMENT))
-        added = self.transcribe.add_paths(paths)
-        if added and not self.transcribe.is_busy() and not self.transcribe.locked:
-            self.transcribe.start()
-        elif not usable:
-            name = os.path.basename(str(paths[0])) if paths else ""
-            QtWidgets.QMessageBox.information(self, "SubFlow",
-                                              tr("route_unknown") % name)
-
-    def route_paths(self, paths):
-        """كل ملف مش فيديو اتسحب على صفحة التفريغ: نوعه، ومكانه، ورد للمستخدم.
-
-        بيرجّع سطر واحد يتحط جنب الملفات لو كان فيه فيديو معاهم، أو يبقى هو
-        رد الصفحة لو السحب كله ملفات مش فيديو.
-        """
-        groups = routing.split(paths, self.engine.INPUT_EXTS)
+        # الفيديو والصوت بس هما اللي بيدخلوا الطابور: الترجمة كان بيدخل الطابور
+        # كأنها فيديو فيتبعت للتفريغ، والنص والمستند مالهمش مكان فيه أصلًا.
+        media = list(groups.get(routing.MEDIA) or [])
+        # الفولدر بيتفتح زي ما main كان بيعمل: الملفات اللي جواه هي اللي بتدخل
+        # الطابور، مش الفولدر نفسه.
+        folders = [p for p in paths if os.path.isdir(p)]
+        added = self.add_paths(media + folders) if (media or folders) else 0
+        if added and not self.is_busy():
+            self.start_batch()
         said = []
+        others = [p for p in paths if p not in media and p not in folders]
+        if others:
+            said.extend(self._route_dropped(others))
+        if said:
+            self._drop_notice("  \u00b7  ".join(said))
+
+    def _route_dropped(self, files):
+        """كل نوع بيتقال له مكانه أو سببه: الترجمة للمحرر، والباقي لسه مالوش مكان.
+
+        قرار المنتج: الترجمة بتتفتح في المحرر دلوقتي؛ النص والمستند والقاموس
+        بيترفضوا بصوت عالي بسببهم، لحد ما يبقى لهم شاشة. السكوت عنهم كان
+        هيخلي المستخدم يسحب الملف ويستنى حاجة مش جاية.
+        """
+        from . import routing
+        groups = routing.split(files, getattr(self.engine, "INPUT_EXTS", ()))
+        said = []
+        media = groups.get(routing.MEDIA) or []
+        if media:
+            added = self.add_paths(media)
+            said.append(self.workspace.queue.count.text() if added else
+                        tr("route_unknown") % os.path.basename(media[0]))
         subtitles = groups.get(routing.SUBTITLE) or []
         if subtitles:
-            name = os.path.basename(subtitles[0])
-            if self.editor.has_unsaved():
-                # Routing can run with the editor hidden. Even reopening the
-                # same path would reload the file and reset its undo history.
-                said.append(tr("route_subtitle_unsaved") % name)
+            if bool(getattr(self.lineset, "dirty", False)):
+                said.append(tr("route_subtitle_unsaved") % os.path.basename(subtitles[0]))
             else:
-                self.show_page(self.editor)
-                self.editor.picker.set_path(subtitles[0])
+                self.lineset.load(subtitles[0])
                 key = "route_subtitle_first" if len(subtitles) > 1 else "route_subtitle"
-                said.append(tr(key) % name)
+                said.append(tr(key) % os.path.basename(subtitles[0]))
         pairs = groups.get(routing.PAIRS) or []
         if pairs:
-            try:
-                count = len(memory_io.read_pairs(pairs[0]))
-            except Exception:
-                count = 0
-            self.prefs.offer_glossary(pairs[0])
-            said.append(tr("route_pairs") % count if count else tr("route_text"))
-            self.stack.setCurrentWidget(self.prefs)
-            self.nav[8][0].setChecked(True)
+            said.append(tr("route_pairs_unsupported") % os.path.basename(pairs[0]))
         texts = groups.get(routing.TEXT) or []
         if texts:
-            # نص من غير توقيتات: مكانه صفحة الترجمة في وضع النص، والناتج ملف
-            # نصي مترجم - مش ترجمة، لأن مفيش توقيتات نخترعها
-            self.stack.setCurrentWidget(self.translate)
-            self.nav[1][0].setChecked(True)
-            self.translate.picker.set_path(texts[0])
-            said.append(tr("route_text"))
-        documents_in = groups.get(routing.DOCUMENT) or []
-        if documents_in:
-            # المستند بيستخرج نصه ويترجم في نفس وضع النص
-            self.stack.setCurrentWidget(self.translate)
-            self.nav[1][0].setChecked(True)
-            self.translate.picker.set_path(documents_in[0])
-            said.append(tr("route_document") % os.path.basename(documents_in[0]))
-        # كل سبب رفض ليه رسالة، لأن لكل سبب حل مختلف عند المستخدم
+            said.append(tr("route_text_unsupported") % os.path.basename(texts[0]))
+        for kind, key in ((routing.DOCUMENT, "route_document_unsupported"),
+                          (routing.PDF, "doc_pdf")):
+            found = groups.get(kind) or []
+            if found:
+                said.append(tr(key) % os.path.basename(found[0]))
         for kind, key in (("encrypted", "doc_encrypted"), ("broken", "doc_broken"),
                           ("no_text", "doc_no_text"), ("legacy_word", "doc_legacy_word"),
                           ("legacy_excel", "doc_legacy_excel"),
                           ("legacy_powerpoint", "doc_legacy_powerpoint"),
-                          ("presentation", "doc_presentation"),
-                          ("apple_document", "doc_apple"), (routing.PDF, "doc_pdf")):
+                          ("presentation", "doc_presentation"), ("apple_document", "doc_apple")):
             found = groups.get(kind) or []
             if found:
                 said.append(tr(key) % os.path.basename(found[0]))
         unknown = groups.get(routing.UNKNOWN) or []
         if unknown:
             said.append(tr("route_unknown") % os.path.basename(unknown[0]))
-        return "  \u00b7  ".join(said)
+        return said
 
-    def _on_busy(self, _busy=None):
-        for page in self.workers:
-            others = any(other.is_busy() for other in self.workers if other is not page)
-            page.set_locked(others)
-        for index, page in enumerate(self.pages):
-            btn = self.nav[index][0]
-            btn.setProperty("busy", "true" if page in self.workers and page.is_busy() else "false")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-        if not self.transcribe.is_busy() and self.transcribe.last_result:
-            self.session.update(video=self.transcribe.last_video, srt=self.transcribe.last_result)
-            self.translate.offer_last(self.transcribe.last_result)
+    def _drop_notice(self, message):
+        bar = self.statusBar()
+        bar.setSizeGripEnabled(False)
+        bar.showMessage(str(message), 8000)
 
-    # ---------- مظهر ولغة ----------
-    def set_update_check(self, enabled):
-        """Settings switch: applied to the live notice, which gates its own call."""
-        notice = getattr(self, "update_notice", None)
-        if notice is not None:
-            notice.set_enabled(bool(enabled))
+    def _set_drop_hover(self, on):
+        frame = getattr(self, "_drop_frame", None)
+        if frame is None:
+            return
+        if on:
+            frame.setGeometry(self.rect())
+            frame.raise_()
+        frame.setVisible(bool(on))
 
-    def _refresh_icons(self):
-        colors = theme.palette(bool(self.settings.get("dark")))
-        for (btn, _key), (_k, icon_name) in zip(self.nav, self.NAV):
-            btn.setIcon(icons.icon(icon_name, colors["muted"], colors["accent"]))
-        self.translate.set_icon_colors(colors)
+    def clear_queue(self):
+        """تفضي الطابور بسؤال: الملفات نفسها على الجهاز ما بتتمسحش."""
+        if not self.batch.files:
+            return False
+        if self.busy:
+            self.workspace.lines.status_message(tr("locked_hint"))
+            return False
+        answer = QtWidgets.QMessageBox.question(self, UI_NAME, tr("queue_clear_confirm"))
+        if answer != QtWidgets.QMessageBox.Yes:
+            return False
+        removed = self.batch.clear()
+        self.lineset.clear()
+        self.workspace.lines.status_message(tr("queue_cleared") % removed)
+        self.workspace.refresh()
+        return True
 
-    def retranslate(self):
-        self.setWindowTitle("%s %s" % (UI_NAME, UI_VERSION))
-        for btn, key in self.nav:
-            btn.setText("  " + tr(key))
-        for page in self.pages:
-            page.retranslate()
-        self.watch.retranslate()
-        self.app_menu.setTitle(tr("watch_app_menu"))
-        self.open_action.setText(tr("watch_open_app"))
-        self.activity_action.setText(tr("watch_activity"))
-        self.app_activity_action.setText(tr("watch_activity"))
-        self.quit_action.setText(tr("watch_quit_app"))
-        self.app_quit_action.setText(tr("watch_quit_app"))
-        self._sync_tray()
+    def choose_files(self):
+        pattern = " ".join("*" + ext for ext in getattr(self.engine, "INPUT_EXTS", (".mp4",)))
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self, tr("dialog_title"), "", "%s (%s)" % (tr("dialog_title"), pattern))
+        if paths:
+            self.add_paths(paths)
 
-    def apply_direction(self):
-        rtl = i18n.language() == "ar"
-        QtWidgets.QApplication.setLayoutDirection(QtCore.Qt.RightToLeft if rtl else QtCore.Qt.LeftToRight)
-
-    def _save_settings(self):
-        """حفظ من النافذة نفسها: الرفض بيتقال، مش يتبلع.
-
-        نفس قاعدة صفحة الإعدادات: القرار في المحرك، والإظهار هنا. اللغة والثيم
-        بيتغيّروا من النافذة كمان، مش من الصفحة بس.
-        """
-        # الرفض هو False صريحة: محرك مزيّف أو قديم بيرجّع None، وده مش رفض
-        if self.engine.save_settings(self.settings) is not False:
-            return True
-        QtWidgets.QMessageBox.warning(self, tr("nav_settings"), tr("settings_not_saved"))
-        return False
-
-    def set_dark(self, dark):
-        self.settings["dark"] = bool(dark)
-        theme.apply(QtWidgets.QApplication.instance(), bool(dark),
-                    self.settings.get("font_scale", 100))
-        self._refresh_icons()
-        self._save_settings()
-
-    def set_font_scale(self, scale):
-        """حجم خط جديد من الإعدادات: بنعيد تطبيق الثيم على طول."""
-        self.settings["font_scale"] = int(scale or 100)
-        theme.apply(QtWidgets.QApplication.instance(), bool(self.settings.get("dark")),
-                    self.settings["font_scale"])
-        self._refresh_icons()
-
-    # ---------- مقاسات الشاشة ----------
-    @staticmethod
-    def _available():
-        screen = QtWidgets.QApplication.primaryScreen()
-        if screen is None:
-            return None
+    def show_file(self, index):
+        if not (0 <= index < len(self.batch.files)):
+            return
+        self.batch.index = int(index)
+        entry = self.batch.files[index]
+        self.workspace.queue.select(index)
+        self.workspace.load_file(entry)
+        # معاينة الكارت بتعرف الفيديو اللي هيقص منه
         try:
-            return screen.availableGeometry()
+            self.workspace.lines.preview.set_video(entry.path)
+        except Exception:
+            self.engine.log_exception("preview video failed")
+        self._load_peaks(entry)
+
+    def _load_peaks(self, entry):
+        if not entry or not entry.path:
+            return
+        peaks = getattr(entry, "_peaks", None)
+        if peaks:
+            self.workspace.set_waveform_peaks(peaks)
+            return
+
+        def work(_ctx):
+            return self.engine.audio_peaks(entry.path, 220)
+
+        runner = self._spawn_runner()
+        runner.result.connect(lambda values: self._peaks_ready(entry, values))
+        runner.failed.connect(lambda _message: None)
+        runner.start(work, on_error=lambda error: str(error))
+
+    def _peaks_ready(self, entry, values):
+        if not values:
+            return
+        entry._peaks = list(values)
+        if self.batch.current() is entry:
+            self.workspace.set_waveform_peaks(values)
+
+    def retry_file(self, index):
+        if self.busy:
+            return
+        if 0 <= index < len(self.batch.files):
+            entry = self.batch.files[index]
+            entry.state = WAITING
+            entry.error = ""
+            entry.progress = 0
+            self.batch.changed.emit()
+            self.start_batch([index])
+
+    # ---------- قبل البدء ----------
+    def open_preflight(self):
+        if self.busy or not self.batch.files:
+            return
+        dialog = PreflightDialog(self.batch, self)
+        self._fill_space_line(dialog)
+        try:
+            count = int(self.lineset.protected_count())
+            name = os.path.basename(self.lineset.path or "")
+            dialog.set_protected_lines(count, name)
+        except Exception:
+            self.engine.log_exception("reading the protected lines failed")
+        dialog.startRequested.connect(lambda: self.start_batch())
+        dialog.musicRequested.connect(self.open_music)
+        dialog.downloadRequested.connect(
+            lambda pairs: self.download_translation_models(pairs, dialog))
+        dialog.exec()
+
+    def _fill_space_line(self, dialog):
+        """سطر المساحة في «قبل البدء»: نفس أرقام فحص المساحة اللي بيسأل قبل التشغيل."""
+        try:
+            info = self.engine.preflight([entry.path for entry in self.batch.files], self.settings)
+        except Exception:
+            self.engine.log_exception("preflight failed")
+            dialog.set_space()
+            return
+        dialog.set_space(info.get("needed_gb"), info.get("free_gb"), info.get("enough", True))
+
+    # ---------- التشغيل ----------
+    def _space_is_enough(self, queue_paths=None, settings=None):
+        """نفس حماية التاب القديم: مساحة أقل من المطلوب بتتسأل قبل ما تبدأ."""
+        try:
+            info = self.engine.preflight(queue_paths or [], settings or self.settings)
+        except Exception:
+            self.engine.log_exception("preflight failed")
+            return True
+        if info.get("enough", True):
+            return True
+        message = tr("space_line") % (info.get("needed_gb", 0), info.get("free_gb", 0))
+        answer = QtWidgets.QMessageBox.question(
+            self, tr("space_title"), message + "\n\n" + tr("space_continue"),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+        return answer == QtWidgets.QMessageBox.Yes
+
+    def is_busy(self):
+        return bool(self.busy)
+
+    def start_batch(self, only=None, watch_signature=None):
+        """بيشغّل الدفعة بالوضع والقالب اللي في «قبل البدء».
+
+        watch_signature بييجي من بانل المتابعة: النسخة دي من الملف اتشغلت
+        خلاص، فالعامل بيقارنها قبل ما يبدأ تاني.
+        """
+        if self.busy:
+            # «فيه شغل تاني شغال» رسالة، مش صمت: الزر بيقول ليه مش بيعمل حاجة
+            self.workspace.lines.status_message(tr("locked_hint"))
+            return False
+        files = self.batch.files if only is None else [self.batch.files[i] for i in only
+                                                       if 0 <= i < len(self.batch.files)]
+        if not files:
+            return False
+        self.lineset.flush()
+        settings = dict(self.settings)
+        preset = self.batch.preset
+        settings["auto_flow"] = self.batch.mode in (MODE_TRANSCRIBE_TRANSLATE,
+                                                    MODE_TRANSCRIBE_TRANSLATE_BURN)
+        settings["auto_translate_to"] = preset.dst if settings["auto_flow"] else "off"
+        # الحرق في نفس التشغيل: وضع رابع صريح. Tk كان بيعمل كده ب«اعمل الخطوات
+        # الجاية» + «احرق» مع بعض، وافتراضيها كان مقفول (auto_flow=False).
+        settings["auto_burn"] = self.batch.mode == MODE_TRANSCRIBE_TRANSLATE_BURN
+        if watch_signature is not None:
+            # تشغيل جاي من المتابعة: مفيش حد قدام الشاشة يفتحله مجلد الإخراج
+            settings["open_output_after"] = False
+        if preset.src:
+            settings["language"] = preset.src
+        if not self._space_is_enough(queue_paths=[entry.path for entry in files], settings=settings):
+            return False
+        self.engine.save_settings(settings)
+        # تشغيل جديد بيمسح ذاكرة آخر تشغيل الأول، وإلا الزر كان بيفضل يفتح
+        # ملفات التشغيل القديم لحد ما أول فيديو يتحرق في الجديد
+        try:
+            self.engine.save_last_run([])
+        except Exception:
+            self.engine.log_exception("clearing the last run failed")
+        self.refresh_last_run()
+
+        if self.batch.mode == MODE_TRANSLATE:
+            return self._start_translate_only(files, settings)
+
+        queue = [entry.path for entry in files]
+        for entry in files:
+            entry.state = RUNNING
+            entry.progress = 0
+            entry.error = ""
+            entry.outputs = []
+            try:
+                has_video = bool(self.engine.has_video_stream(entry.path))
+            except Exception:
+                has_video = True
+            entry.plan(settings, self.batch.mode, has_video)
+        self.batch.changed.emit()
+        self.busy = True
+        self._set_controls_busy()
+        self._queue_paths = queue
+        old_thread, old_worker = self.thread, self.worker
+        if old_thread is not None:
+            release_thread(old_thread)
+            if old_worker is not None:
+                old_worker.deleteLater()
+            self.thread = self.worker = None
+        thread = track_thread(QtCore.QThread())
+        worker_ = TranscribeWorker(self.engine, queue, settings,
+                                   watch_signature=watch_signature)
+        worker_.per_file = {entry.path: {"language": entry.language or settings.get("language", "auto")}
+                            for entry in files}
+        self.thread, self.worker = thread, worker_
+        worker_.moveToThread(thread)
+        thread.started.connect(worker_.run)
+        worker_.status.connect(self._on_status)
+        worker_.progress.connect(self._on_progress)
+        worker_.file_started.connect(self._on_file_started)
+        worker_.file_done.connect(self._on_file_done)
+        worker_.file_failed.connect(self._on_file_failed)
+        worker_.message.connect(self._on_stage_message)
+        worker_.watch_deferred.connect(self.watch_host.watchedDeferred)
+        worker_.all_done.connect(self._on_all_done)
+        worker_.all_done.connect(thread.quit, QtCore.Qt.DirectConnection)
+        thread.finished.connect(lambda t=thread, w=worker_: self._cleanup_thread(t, w))
+        thread.start()
+        return True
+
+    def _start_translate_only(self, files, settings):
+        """وضع «ترجمة فقط»: بيترجم ترجمة موجودة جنب الملف، وبيبلّغ لو مفيش."""
+        preset = self.batch.preset
+        for entry in files:
+            entry.state = RUNNING
+            entry.progress = 0
+        self.batch.changed.emit()
+        self.busy = True
+        self._translate_queue = list(files)
+        self._translate_settings = settings
+        self._translate_next()
+
+    def _translate_next(self):
+        pending = [entry for entry in self._translate_queue if entry.state == RUNNING]
+        if not pending:
+            self.busy = False
+            self.batch.changed.emit()
+            return
+        entry = pending[0]
+        source = self._subtitle_for(entry)
+        if not source:
+            entry.state = FAILED
+            entry.error = tr("no_subtitle_next")
+            self.batch.fileChanged.emit(self.batch.files.index(entry))
+            self._translate_next()
+            return
+        preset = self.batch.preset
+        engine_name = preset.engine_name or self.engine.default_engine()
+
+        def work(ctx):
+            translated = self.engine.translate_file(
+                source, preset.src, preset.dst, engine_name,
+                lambda percent, note="": ctx.progress(percent, note), ctx.cancel,
+                **self._translate_options())
+            return self._merged_translation(translated, source, preset.dst)
+
+        self._runner = self._spawn_runner()
+        self._runner.result.connect(lambda value, e=entry: self._translated(e, value))
+        self._runner.failed.connect(lambda message, e=entry: self._translate_failed(e, message))
+        self._runner.finished.connect(self._on_task_finished)
+        self._runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+
+    def _translate_options(self):
+        """اللي بيتبعت لكل ترجمة: القاموس والتصحيحات وجودة القراءة من الإعدادات.
+
+        الترجمة التفاعلية كانت بتبعتهم والشغل بالجملة لأ، فالملف نفسه بيطلع
+        مختلف حسب مين بدأ الترجمة.
+        """
+        options = {}
+        try:
+            options["glossary"] = self.engine.parse_glossary(self.settings.get("glossary_text"))
+        except Exception:
+            self.engine.log_exception("parsing the glossary failed")
+        try:
+            options["corrections"] = self.engine.parse_corrections(
+                self.settings.get("corrections_text"))
+        except Exception:
+            self.engine.log_exception("parsing the corrections failed")
+        options["quality"] = bool(self.settings.get("reading_pass"))
+        return options
+
+    def _merged_translation(self, translated, source, target):
+        """الدمج بياخد المسار لوحده، والنتيجة بترجع بنفس شكلها.
+
+        translate_file بيرجّع (المسار، عدد السطور)، وفروع تانية بترجّع تلاتة.
+        تمرير النتيجة كلها للدمج كان بيخلي الدمج يفشل في صمت ويرجّع النتيجة
+        زي ما هي، فالسطور المعدّلة كانت بتضيع من غير ما حد يعرف.
+        """
+        path = translated[0] if isinstance(translated, (tuple, list)) else translated
+        merged = path
+        try:
+            merged = self.engine.merge_kept_edits(path, source, target)
+        except Exception:
+            self.engine.log_exception("merging the kept edits after a translation failed")
+        if not isinstance(translated, (tuple, list)):
+            return merged or path
+        head = merged if merged and str(merged) != str(path) else path
+        rest = list(translated[1:])
+        return tuple([head] + rest) if isinstance(translated, tuple) else [head] + rest
+
+    def _subtitle_for(self, entry):
+        if entry.srt and os.path.isfile(entry.srt):
+            return entry.srt
+        base = os.path.splitext(entry.path)[0]
+        for ext in (".srt", ".ass", ".vtt"):
+            if os.path.isfile(base + ext):
+                return base + ext
+        return ""
+
+    def _say_merge_report(self):
+        """بعد الترجمة: إيه اللي حصل للسطور المعدّلة، في سطر واحد.
+
+        «مفيش حاجة تتحمي» و«الدمج فشل» و«الدمج اترفض» تلات حالات مختلفة،
+        وكل واحدة ليها كلمة مختلفة، لأن اللي في إيده الملف لازم يعرف يخاف
+        على إيه. السطر بيضاف للنتيجة، مش بيستبدلها: الملف بيتسلّم زي ما هو.
+        """
+        try:
+            report = self.engine.last_merge_report() or {}
+        except Exception:
+            self.engine.log_exception("reading the merge report failed")
+            return
+        line = ""
+        if report.get("failed"):
+            line = tr("merge_failed_line") % (str(report.get("reason") or "").strip() or "-")
+        elif report.get("refused"):
+            line = tr("merge_refused_line") % (str(report.get("reason") or "").strip() or "-")
+        else:
+            counts = (int(report.get("kept") or 0), int(report.get("refreshed") or 0),
+                      int(report.get("stale") or 0), int(report.get("translated") or 0),
+                      int(report.get("unverified") or 0))
+            if any(counts):
+                line = tr("merge_report_counts") % counts
+        if report.get("sidecar") is False:
+            line = (line + " " if line else "") + tr("merge_sidecar_line")
+        if line:
+            self.workspace.lines.status_message(line)
+
+    def _say_translate_report(self):
+        """حاجات الترجمة اللي كانت بتتكتب في السجل بس: اسم محمي ضاع، أو فحص ما اشتغلش."""
+        getter = getattr(self.engine, "last_translate_report", None)
+        if not callable(getter):
+            return
+        try:
+            report = getter() or {}
+        except Exception:
+            self.engine.log_exception("reading the translation report failed")
+            return
+        lines = []
+        lost = int(report.get("glossary_lost") or 0)
+        if lost:
+            lines.append(tr("glossary_lost_line") % lost)
+        if report.get("qa_failed"):
+            lines.append(tr("qa_gate_line") % str(report.get("qa_failed"))[:120])
+        if lines:
+            self.workspace.lines.status_message(" ".join(lines))
+
+    def _translated(self, entry, value):
+        self._say_merge_report()
+        self._say_translate_report()
+        target = value[0] if isinstance(value, (tuple, list)) else value
+        entry.translated = str(target or "")
+        entry.srt = entry.translated or entry.srt
+        entry.state = DONE
+        self.batch.fileChanged.emit(self.batch.files.index(entry))
+        if self.batch.current() is entry:
+            self.show_file(self.batch.files.index(entry))
+
+    def _translate_engine_label(self):
+        """اسم محرك الترجمة كما يراه المستخدم، من المحرك مش من قايمة مكتوبة هنا."""
+        name = str(self.settings.get("translate_engine") or "")
+        if not name:
+            try:
+                name = str(self.engine.default_engine())
+            except Exception:
+                name = ""
+        try:
+            for label, key in self.engine.translate_engines():
+                if str(key) == name:
+                    return str(label)
+        except Exception:
+            self.engine.log_exception("translate_engines failed")
+        return name
+
+    def _translate_failed(self, entry, message):
+        entry.state = FAILED
+        entry.phase = "failed"
+        # المحرك بالاسم: الخطأ من غير اسم المحرك مش بيقول للمستخدم يجرّب إيه
+        label = self._translate_engine_label()
+        entry.error = (tr("translate_failed_engine") % (label, str(message)[:140])
+                       if label else str(message)[:160])
+        self.batch.fileChanged.emit(self.batch.files.index(entry))
+
+    def _on_task_status(self, text):
+        entry = self._running_entry()
+        if entry is not None and text:
+            entry.eta = entry.eta
+
+    def _on_task_result(self, _value):
+        self._translate_next()
+
+    def _on_task_failed(self, _message):
+        entry = self._running_entry()
+        if entry is not None:
+            entry.state = FAILED
+        self._translate_next()
+
+    def _on_task_finished(self):
+        if self._running_entry() is None and self.busy and self.batch.mode == MODE_TRANSLATE:
+            self.busy = False
+            self._set_controls_busy()
+            self._clear_locked_hint()
+            self.batch.changed.emit()
+
+    def _running_entry(self):
+        for entry in self.batch.files:
+            if entry.state == RUNNING:
+                return entry
+        return None
+
+    def cancel(self):
+        # المزامنة مش بتخلي busy=True، فكان الإلغاء بيرجع من غير ما يعمل حاجة
+        if not (self.busy or self._syncing):
+            return
+        if self._sync_runner is not None and self._sync_runner.is_running():
+            self._sync_runner.cancel()
+            self.workspace.lines.status_message(tr("sync_cancelled"))
+        if self.worker is not None:
+            self.worker.cancel()
+        if self._runner.is_running():
+            self._runner.cancel()
+        if self._burn_runner is not None and self._burn_runner.is_running():
+            self._burn_runner.cancel()
+        for entry in self.batch.files:
+            if entry.state == RUNNING:
+                entry.state = WAITING
+        self.set_sync_state()
+        self.refresh_last_run()
+        self.batch.changed.emit()
+
+    # ---------- إشارات الشغل ----------
+    def _entry_for(self, path):
+        index = self.batch.find(path)
+        if index < 0:
+            return None, -1
+        return self.batch.files[index], index
+
+    def _on_status(self, text):
+        entry = self._running_entry()
+        if entry is not None:
+            entry.eta = entry.eta
+
+    def _on_progress(self, percent, eta, note, indeterminate):
+        entry = self._running_entry()
+        if entry is None:
+            return
+        entry.progress = 0 if indeterminate else max(0, min(100, int(percent)))
+        try:
+            entry.eta = float(eta) if eta else 0.0
+        except (TypeError, ValueError):
+            entry.eta = 0.0
+        index = self.batch.files.index(entry)
+        self.batch.fileChanged.emit(index)
+        if self.batch.current() is entry:
+            self.workspace.waveform.set_position(0)
+
+    def _on_stage_message(self, video, value, rendered):
+        """رسالة المحرك الحقيقية بتحرّك مرحلة الملف — مفيش تقدّم مخترع."""
+        entry, index = self._entry_for(video)
+        if entry is None:
+            return
+        if entry.stage_message(value, rendered):
+            self.batch.fileChanged.emit(index)
+            if self.batch.current() is entry:
+                self.workspace.refresh_pipeline(entry)
+
+    def _on_file_started(self, index, total, name):
+        entry, position = self._entry_for(os.path.join(os.path.dirname(self._queue_paths[index - 1]),
+                                                      name)) if self._queue_paths else (None, -1)
+        if entry is None:
+            for candidate in self.batch.files:
+                if candidate.name == name:
+                    entry = candidate
+                    position = self.batch.files.index(candidate)
+                    break
+        if entry is None:
+            return
+        entry.state = RUNNING
+        entry.progress = 0
+        self.batch.fileChanged.emit(position)
+        self.batch.changed.emit()
+        self.show_file(position)
+
+
+    # ---------- مفاتيح المشغّل: J/K/L/I/O ----------
+    RATES = (1.0, 2.0, 4.0)
+    BACK_STEPS = (1.0, 2.0, 4.0)
+
+    def _bind_player_keys(self):
+        """J/K/L/I/O زي أي برنامج فيديو، ومكتوبة في تلميح الأزرار."""
+        keys = ((QtCore.Qt.Key_L, self._play_forward),
+                (QtCore.Qt.Key_J, self._play_back),
+                (QtCore.Qt.Key_K, self._pause_playback),
+                (QtCore.Qt.Key_I, lambda: self._mark_boundary("start")),
+                (QtCore.Qt.Key_O, lambda: self._mark_boundary("end")))
+        for key, slot in keys:
+            shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), self)
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(slot)
+
+    def _typing(self):
+        """المفاتيح ما تشتغلش وانت بتكتب في خانة نص."""
+        widget = QtWidgets.QApplication.focusWidget()
+        return isinstance(widget, (QtWidgets.QLineEdit, QtWidgets.QTextEdit,
+                                   QtWidgets.QPlainTextEdit, QtWidgets.QAbstractSpinBox,
+                                   QtWidgets.QComboBox))
+
+    def _surface(self):
+        try:
+            return self.workspace.player.surface
         except Exception:
             return None
 
-    def _start_size(self):
-        """حجم البداية والحد الأدنى، مقصوصين على المساحة المتاحة بعد التكبير."""
-        rect = self._available()
-        if rect is None or rect.width() < 200 or rect.height() < 200:
-            return 1060, 760, 900, 560
-        # 24 و60 بيسيبوا مساحة لإطار النافذة وشريط المهام
-        available_w = max(480, rect.width() - 24)
-        available_h = max(360, rect.height() - 60)
-        width = min(1060, available_w)
-        height = min(760, available_h)
-        return width, height, min(900, width), min(560, height)
+    def _play_forward(self):
+        if self._typing():
+            return
+        surface = self._surface()
+        if surface is None:
+            return
+        if not surface.is_playing():
+            self._rate_index = 0
+            surface.set_rate(self.RATES[0])
+            surface.play()
+            return
+        self._rate_index = (self._rate_index + 1) % len(self.RATES)
+        surface.set_rate(self.RATES[self._rate_index])
 
-    def _sidebar_width(self):
-        """عرض القايمة الجانبية من أطول نص فيها، مش رقم ثابت.
+    def _play_back(self):
+        """خطوة لورا بالـseek. المشغّل مابيشغّلش لورا، فده مش تشغيل عكسي."""
+        if self._typing():
+            return
+        surface = self._surface()
+        if surface is None:
+            return
+        surface.pause()
+        step = self.BACK_STEPS[self._back_index]
+        self._back_index = (self._back_index + 1) % len(self.BACK_STEPS)
+        surface.seek(max(0.0, surface.position_ms() / 1000.0 - step))
 
-        على 200% والنص العربي الطويل، 220px كانت بتقطع «الإعدادات» و«التفريغ».
-        """
-        margin = 14 * 2
-        icon = 20 + 10
-        widest = 0
-        metrics = self.fontMetrics()
-        for key, _icon in self.NAV:
+    def _pause_playback(self):
+        if self._typing():
+            return
+        surface = self._surface()
+        if surface is not None:
+            surface.pause()
+
+    def _mark_boundary(self, which):
+        """I بتحط بداية السطر المختار، O نهايته، من مكان المشغّل."""
+        if self._typing():
+            return
+        surface = self._surface()
+        if surface is None:
+            return
+        index = self.lineset.selected
+        if self.lineset.set_boundary(index, which, surface.position_ms() / 1000.0):
+            self.workspace.lines.select_source(index)
+
+    def _on_file_done(self, video, srt, txt, rows, info=None):
+        entry, index = self._entry_for(video)
+        if entry is None:
+            return
+        entry.srt = srt
+        entry.txt = txt
+        entry.rows = int(rows or 0)
+        entry.progress = 100
+        entry.eta = 0.0
+        info = dict(info or {})
+        auto = info.get("auto") or {}
+        if auto.get("translated"):
+            entry.translated = auto["translated"]
+        low = 0
+        try:
+            lines = load_lines(srt)
+            low = sum(1 for line in lines if line.low)
+        except Exception:
+            self.engine.log_exception("counting low confidence lines failed")
+        entry.low = low
+        # حالة المحرك هي الأصل: "تم" بتحصل لو مفيش سبب للمراجعة من المحرك ولا منا
+        entry.phase = str(info.get("state") or "")
+        entry.tail = dict(info.get("tail") or {})
+        needs_eye = bool(low) or entry.phase in ("done_check_tail",)
+        entry.state = REVIEW if needs_eye else DONE
+        self._finish_pipeline(entry, srt=srt, txt=txt, info=info, lines=int(rows or 0))
+        if not entry.duration:
             try:
-                widest = max(widest, metrics.horizontalAdvance(tr(key)))
+                entry.duration = float(self.engine.video_hours(video) or 0.0) * 3600.0
             except Exception:
-                widest = max(widest, 90)
-        wanted = widest + margin + icon + 18
-        rect = self._available()
-        ceiling = int(rect.width() * 0.34) if rect is not None and rect.width() > 400 else 320
-        # السقف بيكسب على الأرضية: في شاشة ضيقة، 190 ثابتة كانت بتكسر نسبة الـ34%
-        return max(170, min(ceiling, max(200, wanted)))
+                pass
+        # الحرق التلقائي كان بيسيب أثر ناقص: مفيش entry.burned، ولا فحص تسليم،
+        # ولا ذاكرة آخر تشغيل — يعني نفس الفتحة اللي شيلناها من الحرق اليدوي.
+        burned = str(auto.get("burned") or "")
+        if burned:
+            entry.burned = burned
+            try:
+                entry.outputs = self.engine.outputs_for(entry.path, srt or entry.srt,
+                                                        txt or entry.txt,
+                                                        info.get("extras") or (), burned)
+            except Exception:
+                self.engine.log_exception("collecting the outputs failed")
+            self._remember_last_run()
+            report = self._delivery_check(entry, burned)
+            if report is not None and not _delivery_ready(report):
+                # فحص التسليم اللي ما عدّاش ما بيسيبش الصف «تم»
+                entry.state = REVIEW
+        self.batch.fileChanged.emit(index)
+        self.batch.changed.emit()
+        watched_state = entry.state
+        if watched_state == DONE and not (srt or entry.srt) and not int(rows or 0):
+            # مفيش كلام في الملف: ده مش فشل ومش «تم»، وده اللي السجل بيقوله
+            watched_state = "no_speech"
+        self._record_watched(entry, watched_state, "", entry.error or "", srt or entry.srt)
+        if self.batch.current() is entry:
+            self.show_file(index)
+
+    def _record_watched(self, entry, state, reason, detail, output):
+        """نتيجة الملف اللي جاي من المتابعة ترجع لسجلها هي، مش لأي ملف تاني."""
+        if getattr(self, "_watched_path", None) != entry.path:
+            return
+        self._watched_path = None
+        host = getattr(self, "watch_host", None)
+        if host is not None:
+            host.watchedOutcome.emit(entry.path, state, reason, detail, output or "")
+
+    def _remember_last_run(self):
+        """ذاكرة آخر تشغيل: نفس اللي الحرق اليدوي بيعمله، عشان الزر يفضل صح."""
+        try:
+            burned = [item.burned for item in self.batch.files if item.burned]
+            self.engine.save_last_run(burned)
+        except Exception:
+            self.engine.log_exception("saving the last run failed")
+        self.refresh_last_run()
+
+    def _finish_pipeline(self, entry, srt="", txt="", info=None, lines=0):
+        """بعد ما الملف يخلص: نصوص المراحل من اللي حصل فعلًا + قايمة المخارج."""
+        pipeline = entry.pipeline
+        info = dict(info or {})
+        auto = info.get("auto") or {}
+        notes = list(auto.get("notes") or [])
+        done = pipeline.get(stage_defs.TRANSCRIBE)
+        if done is not None and lines:
+            done.result = tr("stage_result_lines") % int(lines)
+        translated = pipeline.get(stage_defs.TRANSLATE)
+        if translated is not None:
+            if auto.get("translated"):
+                translated.result = tr("stage_result_ready")
+            elif "model" in notes or "translate" in notes:
+                translated.state = stage_defs.SKIPPED
+                translated.result = tr("stage_result_skipped")
+        burned = pipeline.get(stage_defs.BURN)
+        if burned is not None and auto.get("burned"):
+            burned.result = tr("stage_result_ready")
+        separated = pipeline.get(stage_defs.SEPARATE)
+        if separated is not None:
+            vocals = [item for item in getattr(entry, "outputs", []) if item["kind"] == "vocals"]
+            if vocals:
+                separated.result = tr("stage_result_separated") % ("vocals.wav", "music.wav")
+        pipeline.finish_all()
+        try:
+            entry.outputs = self.engine.outputs_for(entry.path, srt or entry.srt, txt or entry.txt,
+                                                    info.get("extras") or (), auto.get("burned") or "")
+        except Exception:
+            self.engine.log_exception("collecting the outputs failed")
+            entry.outputs = []
+
+    def _on_file_failed(self, video, message, info=None):
+        entry, index = self._entry_for(video)
+        if entry is None:
+            return
+        entry.state = FAILED
+        entry.error = str(message)[:160]
+        # التفريغ ممكن يقع بعد ما يكون كتب ترجمة جزئية: المحرك بيقولها في التفاصيل
+        partial = dict(info or {}).get("partial_srt")
+        if partial:
+            entry.srt = partial
+        running = entry.pipeline.running_id() or stage_defs.TRANSCRIBE
+        entry.pipeline.fail(running, str(message)[:80])
+        entry.pipeline.finish_all(failed=True)
+        entry.progress = 0
+        self.batch.fileChanged.emit(index)
+        self.batch.changed.emit()
+        self._record_watched(entry, FAILED, "", str(message)[:160], entry.srt or "")
+
+    def _on_all_done(self, cancelled, failures, successes):
+        self.busy = False
+        for entry in self.batch.files:
+            if entry.state == RUNNING:
+                entry.state = WAITING if cancelled else DONE
+        self.batch.changed.emit()
+        self.workspace.refresh_counts()
+        # نهاية الدفعة بتتحكي: كلها فشلت، ولا فيه فشل مع نجاح. الرسالة
+        # بتسمّي أول فشل وسببه، لأن «خلص» لوحدها بتوهم إن الملفات طلعت.
+        self._say_batch_outcome(cancelled, failures, successes)
+
+    def _say_batch_outcome(self, cancelled, failures, successes):
+        if cancelled:
+            return
+        failed = [entry for entry in self.batch.files if entry.state == FAILED]
+        if not failed:
+            return
+        first = failed[0]
+        name = os.path.basename(first.path)
+        reason = str(first.error or "").strip().splitlines()[0] if first.error else ""
+        if reason:
+            said = tr("counts_first_failure") % (name, reason)
+        else:
+            said = tr("counts_first_failure_bare") % name
+        if not successes and len(failed) == len(self.batch.files):
+            said = tr("all_failed") + "\n" + said
+        self.workspace.lines.status_message(said)
+
+    def _cleanup_thread(self, thread, worker_):
+        try:
+            worker_.deleteLater()
+        except RuntimeError:
+            pass
+        release_thread(thread)
+        if self.thread is thread:
+            self.worker = None
+            self.thread = None
+
+    def wait_for_thread(self, timeout_ms=8000):
+        thread = self.thread
+        if thread is None:
+            return True
+        finished = thread.wait(timeout_ms)
+        QtCore.QCoreApplication.processEvents()
+        return bool(finished)
+
+    # ---------- التصدير ----------
+    def export(self, kinds):
+        kinds = list(kinds or [])
+        if not kinds:
+            return
+        self.lineset.flush()
+        entry = self.batch.current()
+        if entry is None or not self.lineset.path:
+            # التصدير من غير ملف: نقولها بدل ما الزرار يبان إنه ما عملش حاجة
+            self.workspace.lines.status_message(tr("editor_no_file"))
+            return
+        if "srt" in kinds:
+            self._export_srt(entry)
+        for kind in ("vtt", "txt", "docx", "ass", "ssa", "pdf"):
+            if kind in kinds:
+                self._export_as(kind)
+        if "mp4" in kinds:
+            self.burn_mp4(entry)
+
+    def _export_srt(self, entry):
+        try:
+            target = os.path.join(self.batch.preset.out_dir or self.engine.output_dir(),
+                                  self.batch.preset.output_name(entry.path) + ".srt")
+            rows = [[line.start, line.end, line.text] for line in self.lineset.lines]
+            if not rows:
+                return
+            os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+            self.engine.save_subs(target, rows)
+            entry.srt = target
+        except Exception:
+            self.engine.log_exception("exporting the srt failed")
+
+    def _export_as(self, kind):
+        def work(_ctx):
+            return self.engine.export_subs(self.lineset.path, kind)
+
+        runner = self._spawn_runner()
+        # المستخدم لازم يعرف إن التصدير خلص أو فشل: مش سطر في السجل بس
+        runner.result.connect(lambda _value: self.workspace.lines.status_message(
+            tr("exported") % str(kind).upper()))
+        runner.failed.connect(lambda message: self.workspace.lines.status_message(
+            tr("export_failed") % self.engine.friendly_error(message)))
+        runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+
+    def check_quality(self):
+        """نفس فحص الجودة اللي كان في المحرر القديم: بيعدّ المشاكل ويقولها."""
+        rows = [[line.start, line.end, line.text] for line in self.lineset.lines]
+        if not rows:
+            return False
+        try:
+            counts = self.engine.check_rows(rows)
+        except Exception:
+            self.engine.log_exception("checking the lines failed")
+            return False
+        total = sum(value for key, value in counts.items() if key != "lines")
+        if not total:
+            self.workspace.lines.status_message(tr("editor_check_ok"))
+            return True
+        parts = []
+        for kind, text in (("too_long", tr("editor_issue_long")), ("too_fast", tr("editor_issue_fast")),
+                           ("too_short", tr("editor_issue_short")), ("overlap", tr("editor_issue_overlap")),
+                           ("backwards", tr("editor_issue_backwards"))):
+            if counts.get(kind):
+                parts.append(text % counts[kind])
+        self.workspace.lines.status_message(tr("editor_check_result") % ", ".join(parts))
+        return True
+
+    def recheck_last_burn(self):
+        """بيفحص آخر ملف محروق تاني بنفس فحص التسليم، ويوري النتيجة."""
+        entry = None
+        for item in self.batch.files:
+            if item.burned:
+                entry = item
+        if entry is None:
+            self.workspace.lines.status_message(tr("recheck_none"))
+            return False
+        report = self._delivery_check(entry, entry.burned)
+        self.workspace.refresh_pipeline(entry)
+        index = self.batch.files.index(entry)
+        self.batch.fileChanged.emit(index)
+        return report is not None
+
+    def open_in_subtitle_edit(self):
+        entry = self.batch.current()
+        target = (entry.srt if entry is not None and entry.srt else self.lineset.path)
+        if not target:
+            return False
+        try:
+            return bool(self.engine.open_in_subtitle_edit(target))
+        except Exception:
+            self.engine.log_exception("opening Subtitle Edit failed")
+            return False
+
+    def download_translation_models(self, pairs, dialog=None):
+        """حزم الترجمة الناقصة: بتنزّل بالحجم المعروف، وبعدها الحالة المقفولة تتفتح."""
+        pairs = [str(pair) for pair in (pairs or []) if pair]
+        if not pairs or self.busy:
+            return False
+
+        def work(ctx):
+            for pair in pairs:
+                def progress(read, total, pair=pair):
+                    percent = int(read * 100 / total) if total else 0
+                    if percent:
+                        ctx.progress(percent)
+                        ctx.status(tr("downloading") % (pair, percent))
+                self.engine.install_model(pair, progress, ctx.cancel)
+            return pairs
+
+        self.busy = True
+        self._set_controls_busy()
+        runner = self._spawn_runner()
+        runner.result.connect(lambda _pairs: self._models_ready(dialog))
+        runner.failed.connect(lambda message: self.workspace.lines.status_message(
+            str(self.engine.download_reason(message))))
+        runner.finished.connect(self._download_finished)
+        runner.start(work, on_error=lambda error: self.engine.download_reason(error))
+        return True
+
+    def _models_ready(self, dialog=None):
+        self.workspace.lines.status_message(tr("download_model_done"))
+        if dialog is not None and getattr(dialog, "preset_card", None) is not None:
+            try:
+                dialog.preset_card.refresh_download()
+            except Exception:
+                pass
+
+    def _download_finished(self):
+        self.busy = False
+        self.set_sync_state()
+        self.refresh_last_run()
+
+    def tidy_lines(self):
+        """«رتّب السطور» بيغيّر أكتر من الترتيب، فبيعلن اللي هيتغيّر ويستأذن قبل التنفيذ."""
+        rows = [[line.start, line.end, line.text] for line in self.lineset.lines]
+        if not rows:
+            return False
+        try:
+            plan = self.engine.tidy_plan(rows)
+        except Exception:
+            self.engine.log_exception("planning the tidy failed")
+            return False
+        if not plan.get("changed"):
+            self.workspace.lines.status_message(tr("editor_tidy_none"))
+            return False
+        if not self._confirm_tidy(plan):
+            self.workspace.lines.status_message(tr("editor_tidy_kept"))
+            return False
+        done = self.lineset.tidy()
+        if done:
+            self.workspace.refresh_counts()
+            self.workspace.lines.status_message(tr("editor_tidied") % done)
+        return bool(done)
+
+    def _confirm_tidy(self, plan):
+        """حوار التأكيد: بيقول بالظبط كام سطر هيتحول لكام وكام توقيت هيتغير."""
+        if plan.get("merged") or plan.get("split") or plan.get("retimed"):
+            question = tr("editor_tidy_plan") % (plan.get("before", len(self.lineset)),
+                                                 plan.get("after", len(self.lineset)),
+                                                 plan.get("retimed", 0))
+        else:
+            question = tr("editor_tidy_sort_only") % plan.get("before", len(self.lineset))
+        answer = QtWidgets.QMessageBox.question(self, tr("editor_tidy"), question)
+        return answer == QtWidgets.QMessageBox.Yes
+
+    def _open_output_if_asked(self):
+        """«افتح مجلد الإخراج لما يخلص»: الإعداد اللي المستخدم شايفه في الإعدادات.
+
+        بيتنفّذ مرة واحدة في آخر التشغيل (بعد آخر فيديو)، مش مع كل ملف، وإلا
+        كان فتح نفس المجلد عشر مرات.
+        """
+        if not self.settings.get("open_output_after"):
+            return False
+        if any(entry.state in (RUNNING, WAITING) for entry in self.batch.files):
+            return False
+        try:
+            self.engine.open_folder(self.engine.output_dir())
+            return True
+        except Exception:
+            self.engine.log_exception("opening the output folder failed")
+            return False
+
+    def refresh_last_run(self):
+        """زر آخر تشغيل: بيبان لما يكون فيه فيديو محروق، ومقفول طول ما فيه شغل."""
+        try:
+            kind, _target = self.engine.last_run_action()
+        except Exception:
+            self.engine.log_exception("last_run_action failed")
+            kind = "none"
+        self.workspace.export_bar.set_last_run(kind, kind != "none" and not self.busy)
+
+    def open_last_run(self):
+        try:
+            kind, target = self.engine.last_run_action()
+        except Exception:
+            self.engine.log_exception("last_run_action failed")
+            return
+        if kind == "open":
+            self.engine.reveal(target)
+        elif kind == "folder":
+            self.engine.open_folder(self.engine.output_dir())
+
+    def set_export_formats(self):
+        """PDF محتاج مكتبة زيادة: لو مش مسطّبة الشيب بيتقفل والسبب يبان."""
+        try:
+            available = bool(self.engine.pdf_available())
+        except Exception:
+            available = False
+        self.workspace.export_bar.set_format_available(
+            "pdf", available, "" if available else tr("pdf_missing"))
+
+    def _set_controls_busy(self):
+        """كل الأزرار اللي ما ينفعش تشتغل وسط مهمة: مزامنة، آخر حرق، وصلّح الناقص."""
+        self._show_stop(self.busy or self._syncing)
+        self.set_sync_state()
+        self.refresh_last_run()
+        try:
+            self.workspace.tools.set_job_busy(self.busy)
+        except Exception:
+            pass
+
+    def set_sync_state(self):
+        """زرار المزامنة بيتقفل من غير ffsubsync، وكمان طول ما فيه شغل شغال."""
+        try:
+            available = bool(self.engine.sync_available())
+            reason = "" if available else str(self.engine.sync_reason())
+        except Exception:
+            available, reason = False, ""
+        # أثناء أي مهمة أو إلغاء: مفيش مزامنة، عشان ما نغيّرش الملف تحت شغل شغال
+        if available and (self.busy or self._syncing):
+            available, reason = False, tr("editor_sync_busy")
+        self.workspace.lines.set_sync_available(available, reason)
+
+    def save_subtitles_as(self):
+        """حفظ باسم: مسار جديد للمستخدم، والملف اللي اتفتح منه ما بيتغيّرش."""
+        if not self.lineset.lines:
+            self.workspace.lines.status_message(tr("editor_select_first"))
+            return False
+        current = self.lineset.path or ""
+        target, _filter = QtWidgets.QFileDialog.getSaveFileName(
+            self, tr("editor_save_as"), current, "SubRip (*.srt);;All files (*)")
+        if not target:
+            return False
+        if not target.lower().endswith(".srt"):
+            target += ".srt"
+        done = self.lineset.save_as(target)
+        if done:
+            self.workspace.lines.status_message(tr("editor_saved_as_srt") % os.path.basename(target))
+            self.workspace.refresh_counts()
+        return done
+
+    def sync_with_video(self):
+        """زامن الترجمة المعروضة مع صوت الفيديو، وافتح الناتج في المحرر."""
+        entry = self.batch.current()
+        if entry is None or not self.lineset.path:
+            return False
+        reason = ""
+        try:
+            reason = "" if self.engine.sync_available() else str(self.engine.sync_reason())
+        except Exception:
+            reason = ""
+        if reason:
+            self.workspace.lines.status_message(reason)
+            return False
+        if self.busy or self._syncing:
+            self.workspace.lines.status_message(tr("editor_sync_busy"))
+            return False
+        video, srt = self._entry_video(entry), self.lineset.path
+        if not video:
+            video = self.attach_video(entry)
+            if not video:
+                return False
+        # التعديلات اللي لسه في المهلة تتحفظ الأول: ffsubsync بيقرا الملف من
+        # القرص، فلو سبناها كان هيزامن نسخة قديمة
+        try:
+            self.lineset.flush()
+        except Exception:
+            self.engine.log_exception("saving the edits before the sync failed")
+        protected = sorted(self.lineset.protected_indexes)
+        self.workspace.lines.status_message(tr("editor_syncing"))
+        self._syncing = True
+        self.set_sync_state()
+
+        def work(ctx):
+            return self.engine.sync_with_video(srt, video, on_status=ctx.status,
+                                               cancel=ctx.cancel)
+
+        runner = self._spawn_runner()
+        self._sync_runner = runner
+        self._show_stop(True)
+        runner.result.connect(lambda target: self._synced(target, protected))
+        runner.failed.connect(lambda message: self.workspace.lines.status_message(
+            tr("editor_sync_failed") % self.engine.friendly_error(message)))
+        runner.finished.connect(self._sync_finished)
+        runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+        return True
+
+    def _sync_finished(self):
+        self._syncing = False
+        self._sync_runner = None
+        self._show_stop(False)
+        self.set_sync_state()
+
+    def _show_stop(self, running):
+        """زرار الإيقاف بيبان طول ما فيه شغل، أكان دفعة ولا حرق ولا مزامنة."""
+        try:
+            self.workspace.export_bar.set_running(bool(running) or self.busy)
+        except Exception:
+            pass
+
+    def _synced(self, target, protected=()):
+        if not target:
+            return
+        self.lineset.load(target)
+        # الحرق والتصدير بياخدوا مسار الـ entry، فلازم يتحوّل هو كمان للملف
+        # المتزامن، وإلا هما قعدوا على الملف القديم
+        entry = self.batch.current()
+        if entry is not None:
+            entry.srt = str(target)
+        # الأقفال بتاعة الملف القديم: الملف المتزامن مالوش sidecar، فبنشيل
+        # الأقفال معانا ونكتبها للمسار الجديد
+        missing = [index for index in protected if not self.lineset.is_protected(index)]
+        if missing:
+            try:
+                self.lineset.toggle_protection(missing)
+            except Exception:
+                self.engine.log_exception("carrying the locks to the synced file failed")
+        self.workspace.refresh_counts()
+        self.workspace.lines.status_message(tr("editor_synced") % os.path.basename(str(target)))
+
+    def _preview_burn_style(self):
+        """نفس الستايل اللي الحرق هيستخدمه، من بانل الحرق اللي على الشاشة."""
+        style = self.workspace.burn_panel.style()
+        family = style["family"] or self.engine.font_for_srt(self.lineset.path or "")
+        return {"style": self.engine.burn_style(style["font_size"], style["color_label"],
+                                                style["position"], style["outline"], family),
+                "top": str(style["position"]).lower() == "top"}
+
+    def _entry_video(self, entry):
+        """فيديو الملف: من الطابور، أو اللي المستخدم ربطه بترجمة لوحدها."""
+        if entry is None:
+            return ""
+        return str(entry.path or getattr(entry, "video", "") or "")
+
+    def attach_video(self, entry):
+        """ترجمة لوحدها محتاجة فيديو للحرق أو المزامنة: المستخدم بيختاره هنا."""
+        if entry is None:
+            return ""
+        current = str(getattr(entry, "video", "") or "")
+        patterns = " ".join("*%s" % ext for ext in self.engine.INPUT_EXTS)
+        target, _filter = QtWidgets.QFileDialog.getOpenFileName(
+            self, tr("editor_sync_pick"), current,
+            "%s (%s)" % (tr("editor_sync_video"), patterns))
+        if not target:
+            return ""
+        entry.video = target
+        self.batch.changed.emit()
+        return target
+
+    def burn_mp4(self, entry, preview=False):
+        if entry is None:
+            return False
+        if not self._entry_video(entry):
+            # ترجمة من غير فيديو: بنسأل عن الفيديو بدل ما نرفض بصمت
+            if not self.attach_video(entry):
+                return False
+        if not self.lineset.path:
+            # مفيش ترجمة مفتوحة: نقولها بدل ما الزرار يبان إنه ما عملش حاجة
+            self.workspace.lines.status_message(tr("burn_no_srt"))
+            return False
+        style = self.workspace.burn_panel.style()
+        burn_style = self.engine.burn_style(style["font_size"], style["color_label"],
+                                            style["position"], style["outline"],
+                                            style["family"] or self.engine.font_for_srt(self.lineset.path))
+        top = str(style["position"]).lower() == "top"
+        video, srt = self._entry_video(entry), self.lineset.path
+
+        def work(ctx):
+            job = self.engine.new_job()
+            job["cancel"] = ctx.cancel
+            if preview:
+                return self.engine.preview_burn(video, srt, job, ctx.status, burn_style, top)
+            return self.engine.burn(video, srt, job, ctx.status, burn_style, top)
+
+        # الشغل الواحد بس: مفيش حرق تاني ولا دفعة جديدة وهو شغال،
+        # وإلا cancel() كانت بترجع فورًا لأن busy ما اتظبطش
+        if self.busy or (self._burn_runner is not None and self._burn_runner.is_running()):
+            return
+        if not preview:
+            entry.pipeline.add(stage_defs.BURN)
+            entry.pipeline.start(stage_defs.BURN)
+            self.workspace.refresh_pipeline(entry)
+        runner = self._spawn_runner()
+        self._burn_runner = runner
+        self.busy = True
+        runner.result.connect(lambda target: self._burned(entry, target, preview))
+        runner.failed.connect(lambda message: self._burn_failed(entry, message, preview))
+        runner.cancelled.connect(lambda: self._burn_cancelled(entry, preview))
+        runner.finished.connect(self._burn_finished)
+        runner.start(work, on_error=lambda error: self.engine.friendly_error(error))
+
+    def _burn_failed(self, entry, message, preview):
+        """فشل الحرق: المرحلة تتقفل فاشلة والسبب يوصل للمستخدم، مش للسجل بس."""
+        text = str(message or "").strip()
+        if text:
+            try:
+                self.engine.log(text)
+            except Exception:
+                self.engine.log_exception("logging the burn failure failed")
+        if preview:
+            return
+        stage = entry.pipeline.get(stage_defs.BURN)
+        if stage is not None:
+            entry.pipeline.finish(stage_defs.BURN, stage_defs.FAILED,
+                                  text or i18n.t("The subtitles are in the output folder; the burn did not finish. The log has the reason."))
+        entry.state = FAILED
+        self.workspace.refresh_pipeline(entry)
+        self.batch.changed.emit()
+
+    def _burn_cancelled(self, entry, preview):
+        if preview:
+            return
+        stage = entry.pipeline.get(stage_defs.BURN)
+        if stage is not None:
+            entry.pipeline.finish(stage_defs.BURN, stage_defs.FAILED,
+                                  i18n.t("Burning the subtitles was cancelled"))
+        entry.state = WAITING
+        self.workspace.refresh_pipeline(entry)
+        self.batch.changed.emit()
+
+    def _burn_finished(self):
+        self._burn_runner = None
+        self.busy = False
+        self._set_controls_busy()
+        self._clear_locked_hint()
+        self.batch.changed.emit()
+
+    def _clear_locked_hint(self):
+        """رسالة «فيه شغل تاني» بتتشال أول ما الشغل يخلص."""
+        lines = self.workspace.lines
+        if lines.strip_text.text() == tr("locked_hint"):
+            lines.status_message("")
+
+    def burn_preview(self):
+        entry = self.batch.current()
+        if entry is not None:
+            self.burn_mp4(entry, preview=True)
+
+    def _burned(self, entry, target, preview):
+        if not preview:
+            stage = entry.pipeline.get(stage_defs.BURN)
+            if stage is not None:
+                entry.pipeline.finish(stage_defs.BURN, stage_defs.DONE, tr("stage_result_ready"))
+            try:
+                entry.outputs = self.engine.outputs_for(entry.path, entry.srt, entry.txt, (), target)
+            except Exception:
+                self.engine.log_exception("collecting the outputs failed")
+            self.workspace.refresh_pipeline(entry)
+        if preview:
+            try:
+                self.engine.reveal(target)
+            except Exception:
+                self.engine.log_exception("opening the preview failed")
+            return
+        entry.burned = str(target or "")
+        entry.state = DONE
+        # ذاكرة آخر تشغيل: بتتكتب على القرص فبتفضل بعد ما البرنامج يتقفل
+        try:
+            burned = [item.burned for item in self.batch.files if item.burned]
+            self.engine.save_last_run(burned)
+        except Exception:
+            self.engine.log_exception("saving the last run failed")
+        self.refresh_last_run()
+        self._open_output_if_asked()
+        # فحص التسليم على الملف المحروق نفسه: نفس delivery_qa اللي كانت صفحة
+        # المحرر بتنادي عليها، بدل ما الملف يتسلّم من غير ما حد يبص عليه
+        self._delivery_check(entry, target)
+        index = self.batch.files.index(entry)
+        self.batch.fileChanged.emit(index)
+
+    def _delivery_check(self, entry, burned):
+        """بيرجّع التقرير أو None. الفشل ما بيوقفش التسليم، بس بيتقال."""
+        try:
+            import delivery_qa
+        except Exception:
+            return None
+        # العائلة (عربي/لاتيني) هي اللي بتحدد حدود الفحص: من غيرها الفحص بيقيس
+        # بحدود العربي على ملف لاتيني، والتقرير بيقول عدّى أو فشل على أرقام
+        # مش أرقام الملف. المحرك هو اللي بيعرفها من الإعدادات والترجمة.
+        family = ""
+        ask_family = getattr(self.engine, "current_family", None)
+        if callable(ask_family):
+            try:
+                family = str(ask_family(self.settings, entry.srt or "") or "")
+            except Exception:
+                family = ""
+        # الملف بيتراجع بحدود عائلته، زي ما main بيعمل: البروفايل والتخطيط
+        # الاتنين من نفس المصدر اللي التنسيق بياخد منه، مش قاموس فيه اسم
+        # العائلة بس - الاسم لوحده ما بيغيّرش ولا رقم.
+        profile = layout = None
+        if family:
+            try:
+                import langs
+                profile = langs.delivery_profile(family)
+                layout = langs.caption_layout(family)
+            except Exception:
+                profile = layout = None
+        try:
+            report = delivery_qa.check_delivery(str(burned or ""),
+                                                subtitle=entry.srt or "",
+                                                source=entry.path,
+                                                burned_srt=entry.srt or "",
+                                                profile=profile,
+                                                layout=layout)
+        except Exception:
+            self.engine.log_exception("the delivery check failed")
+            return None
+        entry.delivery = report
+        summary = report.get("summary") or {}
+        try:
+            self.engine.log("Delivery check: %s" % report.get("verdict"))
+        except Exception:
+            pass
+        if delivery_qa.ready(report):
+            entry.phase = "done"
+            # فاصل قصير من ترتيب التطبيق نفسه: مفيش حاجة تتصلّح، بس بيُقال
+            # بدل ما يختفي — ده اللي كان المحرر القديم بيعمله
+            note = self._tidied_gap_note(report)
+            if note:
+                self.workspace.lines.status_message(note)
+            return report
+        unverified = int(summary.get("unverified") or 0)
+        failed = int(summary.get("failed") or 0)
+        entry.phase = "delivery_unverified" if unverified and not failed else "delivery_failed"
+        entry.state = REVIEW
+        # نفس اللي كان في المحرر القديم: الحكم ومعاه أرقام السطور اللي عدّت الحد،
+        # مش جملة عامة من غير أرقام
+        line = self.verdict_line(report, failed=bool(failed))
+        entry.error = line or (tr("state_delivery_failed") if failed
+                               else tr("state_delivery_unverified"))
+        # التفصيل الكامل (الأسوأ والحد) في التلميح، والسطر القصير في الكارت
+        entry.delivery_detail = str(getattr(self, "_last_verdict_detail", "") or "")
+        entry.delivery_cues = str(getattr(self, "_last_verdict_cues", "") or "")
+        return report
+
+    DC_LABELS = {"speed": "dc_speed", "chars_per_line": "dc_chars_per_line",
+                 "lines": "dc_lines", "min_duration": "dc_min_duration",
+                 "max_duration": "dc_max_duration", "gap": "dc_gap",
+                 "overlap": "dc_overlap", "empty": "dc_empty",
+                 "untranslated": "dc_untranslated", "shaping": "dc_shaping",
+                 "bidi": "dc_bidi", "glyphs": "dc_glyphs", "burned": "dc_burned"}
+
+    def _tidied_gap_note(self, report):
+        """الفواصل القصيرة اللي الترتيب نفسه سابها: بنقولها من غير ما نطلب تصليح."""
+        for check in (report or {}).get("checks") or []:
+            if str(check.get("id")) != "gap" or check.get("note") != "tidied":
+                continue
+            cues = ", ".join(str(number) for number in (check.get("cues") or [])[:8])
+            return tr("dc_gap_by_design") % (int(check.get("count") or 0), cues)
+        return ""
+
+    def verdict_line(self, report, failed=True):
+        """جملة الفحص: الحكم، والفحص اللي وقع، وأرقام السطور بتاعته."""
+        checks = list((report or {}).get("checks") or [])
+        statuses = ("fail",) if failed else ("unverified", "fail")
+        worst = None
+        for status in statuses:
+            for check in checks:
+                if str(check.get("status")) == status and check.get("severity") == "hard":
+                    worst = check
+                    break
+            if worst is not None:
+                break
+        if worst is None:
+            return ""
+        label = tr(self.DC_LABELS.get(str(worst.get("id")), "dc_verdict_fail"))
+        # أرقام السطور قايمة لاتينية وسط نص عربي: لازم تتحاصر عشان ترتيبها
+        # ما يتقلبش (LRI ... PDI)
+        raw = ", ".join(str(number) for number in (worst.get("cues") or [])[:8])
+        cues = ("\u2066%s\u2069" % raw) if raw else ""
+        count = int(worst.get("count") or 0)
+        if worst.get("limit") is not None and worst.get("value") is not None and cues:
+            detail = tr("dc_fail_over") % (count, worst.get("value"), worst.get("limit"), cues)
+        elif cues:
+            detail = tr("dc_fail_cues") % (count, cues)
+        else:
+            detail = str(worst.get("note") or "")
+        self._last_verdict_detail = ("%s %s — %s" % (label, count, detail)).strip()
+        # السطر في الكارت سطر واحد: أرقام السطور بتيجي الأول عشان ما تتقطعش،
+        # ولو مفيش أرقام بنقول السبب نفسه
+        self._last_verdict_cues = cues
+        if cues:
+            # الحكم والفحص في سطر، والأرقام في سطر تحته (entry.delivery_cues)
+            head = tr("dc_short_fail") % label if failed else tr("dc_short_unverified") % label
+            return head.strip()
+        self._last_verdict_cues = ""
+        return ("%s: %s" % (label, str(worst.get("note") or ""))).strip()
+
+    # ---------- نوافذ مساعدة ----------
+    def choose_output(self):
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self, tr("out_dir"),
+                                                            self.batch.preset.out_dir or "")
+        if folder:
+            self.batch.preset.out_dir = folder
+            self.batch.save_preset()
+            self.workspace.refresh()
+
+    def build_log_dialog(self, index=0):
+        """بيبني نافذة السجل ويرجّعها من غير ما يفتحها، عشان الاختبار يفتح نفس اللي المستخدم بيشوفه."""
+        path = ""
+        try:
+            path = self.engine.run_log_path()
+        except Exception:
+            path = ""
+        return LogDialog(self.engine, path, self)
+
+    def open_log(self, index=0):
+        self.build_log_dialog(index).exec()
+
+    def build_settings_dialog(self):
+        """بتبني نافذة الإعدادات وترجّعها من غير ما تفتحها.
+
+        البناء في دالة لوحده عشان الاختبارات تفتح نفس النافذة اللي المستخدم
+        بيشوفها، مش نسخة تانية بتحاكيها.
+        """
+        from .pages import SettingsPage
+        page = SettingsPage(self.engine, self.settings)
+        page.darkChanged.connect(self.set_dark)
+        page.fontScaleChanged.connect(self.set_font_scale)
+        page.languageChanged.connect(self.set_language)
+        page.keysChanged.connect(lambda: self.workspace.refresh())
+        dialog = SettingsDialog(page, self)
+        dialog.setWindowTitle(tr("nav_settings"))
+        dialog.setMinimumSize(620, 520)
+        QtWidgets.QVBoxLayout(dialog).addWidget(page)
+        return dialog
+
+    def open_settings(self):
+        self.build_settings_dialog().exec()
 
     def showEvent(self, event):
-        """لو النافذة طلعت أكبر من الشاشة (شاشة تانية بتكبير مختلف)، بنصغّرها مرة واحدة."""
         super().showEvent(event)
-        if getattr(self, "_fitted", False):
-            return
-        self._fitted = True
-        try:
-            rect = self._available()
-            if rect is None:
-                return
-            limit_w = max(480, rect.width() - 24)
-            limit_h = max(360, rect.height() - 60)
-            if self.width() > limit_w or self.height() > limit_h:
-                self.resize(min(self.width(), limit_w), min(self.height(), limit_h))
-        except Exception:
-            self.engine.log_exception("showEvent fit failed")
+        # أول مرة: لو فيه حاجة بتمنع أول نتيجة (أدوات أو مكتبات) بنفتح التجهيز
+        # مرة واحدة، والنافذة مش مودال فالمستخدم يقفلها ويكمّل
+        if not self._setup_shown:
+            self._setup_shown = True
+            try:
+                rows = list(self.engine.check_status())
+            except Exception:
+                rows = []
+            if any(row.get("state") == "missing" for row in rows):
+                self.open_setup()
 
-    def set_language(self, code):
-        code = "en" if str(code).startswith("en") else "ar"
-        i18n.set_language(code)
-        self.settings["ui_language"] = code
-        self.apply_direction()
-        self.retranslate()
-        try:
-            self.side.setFixedWidth(self._sidebar_width())
-        except Exception:
-            self.engine.log_exception("sidebar width after language change failed")
-        # الرفض بيتقال، والاختيار شغال في الذاكرة لحد ما البرنامج يقفل
-        self._save_settings()
+    def open_setup(self):
+        """نافذة التجهيز: مش بتمنع الشغل، وبتفتح تاني من زرار «التجهيز»."""
+        from .setup_panel import SetupPanel
+        if self._setup_panel is None:
+            panel = SetupPanel(self.engine, self.settings, self)
+            panel.fixRequested.connect(lambda: self.fix_missing_tools(panel))
+            panel.musicRequested.connect(self.open_music)
+            self._setup_panel = panel
+        else:
+            panel = self._setup_panel
+        panel.retranslate()
+        panel.refresh()
+        panel.show()
+        panel.raise_()
+        return panel
 
+    def fix_missing_tools(self, panel=None):
+        """صلّح الناقص من جوه نافذة التجهيز، وبعدها الحالة تتحدّث لوحدها."""
+        if self.busy:
+            return False
+        if panel is not None:
+            panel.set_fixing(tr("check_installing") % "")
+
+        def work(ctx):
+            return self.engine.fix_missing(progress=ctx.status, cancel=ctx.cancel)
+
+        self.busy = True
+        self._set_controls_busy()
+        runner = self._spawn_runner()
+        runner.result.connect(lambda _value: self._tools_fixed(panel))
+        runner.failed.connect(lambda message: self.workspace.lines.status_message(
+            tr("check_install_failed") % str(message)))
+        runner.finished.connect(self._download_finished)
+        runner.start(work, on_error=lambda error: str(error))
+        return True
+
+    def _tools_fixed(self, panel=None):
+        self.workspace.lines.status_message(tr("setup_fixed"))
+        if panel is not None:
+            panel.refresh()
+        try:
+            self.workspace.tools.refresh()
+        except Exception:
+            pass
+
+    def open_music(self):
+        from .pages_music import MusicPage
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(tr("nav_music"))
+        dialog.setMinimumSize(560, 320)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        layout.addWidget(MusicPage(self.engine, self.settings))
+        dialog.exec()
+
+    def open_output(self, path):
+        """زرار «فتح» جنب أي مخرج: بيفتح الملف نفسه."""
+        try:
+            self.engine.reveal(path)
+        except Exception:
+            self.engine.log_exception("opening an output failed")
+
+    def _tick_stages(self):
+        """بيحرّك الوقت الظاهر للمرحلة الشغالة بس — من غير أي نسبة مخترعة."""
+        changed = False
+        for entry in self.batch.files:
+            if entry.pipeline.running_id():
+                self.workspace.queue.refresh_stages(entry)
+                if self.batch.current() is entry:
+                    self.workspace.pipeline_strip.refresh(entry)
+                changed = True
+        return changed
+
+    def _seek(self, seconds):
+        self.workspace.player.seek(seconds)
+
+    def _on_save_failed(self, message):
+        """فشل الحفظ لازم يبان للمستخدم، مش سطر في السجل بس."""
+        self.engine.log("Autosave failed: " + str(message))
+        try:
+            self.workspace.lines.status_message(tr("save_failed") % str(message))
+        except Exception:
+            pass
+
+    # ---------- قفل ----------
+    # ---------- الأيقونة في شريط النظام ----------
+    # ويندوز ١١ بيخفي أيقونات الشريط افتراضيًا، فالأيقونة مش المكان الوحيد
+    # للمتابعة: البانل تحت الطابور، والأيقونة للرجوع وللخروج.
     def _init_tray(self):
-        assets = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(__file__)))
-        icon = QtGui.QIcon(os.path.join(assets, "app.ico"))
+        icon = QtGui.QIcon(os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.ico"))
         if icon.isNull():
-            icon = icons.icon("transcribe", "#1f7a64")
+            icon = self.style().standardIcon(QtWidgets.QStyle.SP_MediaPlay)
         self.setWindowIcon(icon)
         self.tray = QtWidgets.QSystemTrayIcon(icon, self)
         self.tray_menu = QtWidgets.QMenu(self)
         self.open_action = self.tray_menu.addAction("", self._restore_window)
-        self.activity_action = self.tray_menu.addAction("", self._open_watch_activity)
+        # مدخل المتابعة في الشريط والقايمة بيتبني بس لما الميزة مفتوحة؛
+        # مقفولة يعني المدخل مش موجود، مش رمادي.
+        self.activity_action = None
+        self.app_activity_action = None
+        if frozen.enabled("folder_watch"):
+            self.activity_action = self.tray_menu.addAction("", self._open_watch_activity)
         self.tray_menu.addSeparator()
         self.quit_action = self.tray_menu.addAction("", self._request_quit)
         self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self._tray_activated)
         self.tray.messageClicked.connect(self._open_watch_activity)
         self.app_menu = self.menuBar().addMenu("")
-        self.app_activity_action = self.app_menu.addAction("", self._open_watch_activity)
+        if frozen.enabled("folder_watch"):
+            self.app_activity_action = self.app_menu.addAction("", self._open_watch_activity)
         self.app_menu.addSeparator()
         self.app_quit_action = self.app_menu.addAction("", self._request_quit)
         self.app_quit_action.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
-        self.watch.configured.connect(self._sync_tray)
-        self.watch.notice.connect(self._watch_notice)
+        self.retranslate_tray()
+
+    def retranslate_tray(self):
+        self.open_action.setText(tr("tray_open"))
+        if self.activity_action is not None:
+            self.activity_action.setText(tr("watch_activity"))
+        self.quit_action.setText(tr("tray_quit"))
+        self.app_menu.setTitle(tr("watch_app_menu"))
+        if self.app_activity_action is not None:
+            self.app_activity_action.setText(tr("watch_activity"))
+        self.app_quit_action.setText(tr("tray_quit"))
+        self.tray.setToolTip("SubFlow: " + tr("watch_title"))
 
     def _sync_tray(self):
-        active = bool(self.watch.folder) and QtWidgets.QSystemTrayIcon.isSystemTrayAvailable()
+        active = bool(getattr(self.watch, "folder", "")) and \
+            QtWidgets.QSystemTrayIcon.isSystemTrayAvailable()
         self.watch.has_tray = active
-        self.watch._refresh_status()
-        self.tray.setToolTip("SubFlow: " + tr("watch_title"))
+        try:
+            self.watch._refresh_status()
+        except Exception:
+            self.engine.log_exception("watch status refresh failed")
         self.tray.setVisible(active)
 
     def _tray_activated(self, reason):
@@ -504,17 +1976,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.activateWindow()
         if self._tray_hidden:
             self._tray_hidden = False
-            QtWidgets.QApplication.instance().setQuitOnLastWindowClosed(self._previous_quit_policy)
+            QtWidgets.QApplication.instance().setQuitOnLastWindowClosed(
+                self._previous_quit_policy)
 
     def _open_watch_activity(self):
         self._restore_window()
-        self.show_page(self.transcribe)
         self.watch.show_activity()
 
     def _watch_notice(self, text):
         if self._tray_hidden and time.monotonic() - self._last_watch_notice >= 30:
             self._last_watch_notice = time.monotonic()
-            self.tray.showMessage(tr("watch_activity"), text, QtWidgets.QSystemTrayIcon.Warning)
+            self.tray.showMessage(tr("watch_activity"), str(text),
+                                  QtWidgets.QSystemTrayIcon.Warning)
 
     def _request_quit(self):
         if self._quitting:
@@ -527,15 +2000,19 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             self._quitting = False
 
-    # ---------- قفل ----------
+    def set_update_check(self, enabled):
+        """مفتاح الإعدادات بيتطبّق على سطر التحديث اللي في شريط الحالة."""
+        notice = getattr(self, "update_notice", None)
+        if notice is not None:
+            notice.set_enabled(bool(enabled))
+
     def _ask_quit(self):
-        answer = QtWidgets.QMessageBox.question(self, "SubFlow", tr("confirm_quit"))
+        answer = QtWidgets.QMessageBox.question(self, UI_NAME, tr("confirm_quit"))
         return answer == QtWidgets.QMessageBox.Yes
 
     def _watch_session(self):
-        """لو نسخة تانية خدت الجلسة: بنوقف الشغل زي زرار الإلغاء، وبعدين نقفل بهدوء."""
         if self._standing_down:
-            return                       # الرسالة بتظهر مرة واحدة بس
+            return
         try:
             lost = self.engine.session_lost()
         except Exception:
@@ -544,88 +2021,67 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.session_timer.stop()
         self._standing_down = True
-        self.watch.closing = True
-        if self._tray_hidden:
-            self._restore_window()
-        for page in self.workers:
-            try:
-                if page.is_busy():
-                    page.cancel()          # نفس مسار زرار «إلغاء»، والخيط بيفك لوحده
-            except Exception:
-                self.engine.log_exception("session stand-down cancel failed")
-        message = tr("session_lost")
-        try:
-            editor = getattr(self, "editor", None)
-            if editor is not None and editor.has_unsaved():
-                message += "\n" + tr("session_lost_unsaved")
-            else:
-                message += "\n" + tr("session_lost_kept")
-        except Exception:
-            self.engine.log_exception("session stand-down message failed")
-        QtWidgets.QMessageBox.information(self, "SubFlow", message)
+        if self.busy:
+            self.cancel()
+        # الرسالة بتقول للمستخدم إيه اللي حصل في ملفاته: لو فيه تعديل مش محفوظ
+        # بيضيع، لو مفيش بنطمنه إن اللي على الجهاز زي ما هو. الجملة التانية
+        # كانت في النسخة القديمة وضاعت في النقل
+        lost_edits = bool(getattr(self.lineset, "dirty", False))
+        message = tr("session_lost") + "\n\n" + tr(
+            "session_lost_unsaved" if lost_edits else "session_lost_kept")
+        QtWidgets.QMessageBox.information(self, UI_NAME, message)
         self.close()
 
     def closeEvent(self, event):
         app = QtWidgets.QApplication.instance()
+        # المتابعة شغالة؟ النافذة بتختفي في شريط النظام بدل ما الشغل يقف:
+        # المستخدم قفل النافذة، مش قفل البرنامج.
         if not self._quitting and not self._standing_down and not app.isSavingSession():
             self._sync_tray()
-            if self.tray.isVisible():
+            if getattr(self, "tray", None) is not None and self.tray.isVisible():
                 event.ignore()
                 if not self._tray_hidden:
                     self._previous_quit_policy = app.quitOnLastWindowClosed()
                 self._tray_hidden = True
                 app.setQuitOnLastWindowClosed(False)
-                if self.watch.activity_dialog:
-                    self.watch.activity_dialog.close()
                 self.hide()
-                if not self._tray_close_shown:
+                if not getattr(self, "_tray_close_shown", False):
                     self._tray_close_shown = True
                     self.tray.showMessage("SubFlow", tr("watch_tray_hint"))
                 return
-        self.watch.closing = True
-        try:
-            self._close_app(event)
-        finally:
-            self.watch.closing = self._standing_down
+        self._close_app(event)
 
     def _close_app(self, event):
-        busy = [page for page in self.workers if page.is_busy()]
-        if busy:
-            # وقت الوقوف بسبب نسخة تانية مفيش سؤال: الشغل بيتلغي زي زرار الإلغاء
+        if self.busy:
             if not self._standing_down and not self.ask_quit():
                 event.ignore()
                 return
-            for page in busy:
-                page.cancel()
-            if not all(page.wait_for_thread(8000) for page in busy):
-                # لسه بيوقّف ffmpeg/الموديل: بنسيب النافذة مفتوحة وبنقول للمستخدم،
-                # بدل ما ضغطته على القفل تتجاهل من غير كلمة
-                QtWidgets.QMessageBox.information(self, "SubFlow", tr("close_wait"))
+            self.cancel()
+            if not self.wait_for_thread(8000):
+                QtWidgets.QMessageBox.information(self, UI_NAME, tr("close_wait"))
                 event.ignore()
                 return
-        # استيراد/تصدير الذاكرة بيمشي في خيط برضه: القفل وقت شغل بيسيب
-        # QThread شغال، وQt بيعمل abort للتطبيق كله.
-        prefs = getattr(self, "prefs", None)
-        if prefs is not None and prefs.is_busy() and not prefs.wait_for_thread(8000):
-            QtWidgets.QMessageBox.information(self, "SubFlow", tr("close_wait"))
-            event.ignore()
-            return
-        editor = getattr(self, "editor", None)
-        if editor is not None and editor.has_unsaved():
-            answer = QtWidgets.QMessageBox.question(
-                self, "SubFlow", tr("editor_unsaved_quit"))
-            if answer != QtWidgets.QMessageBox.Yes:
-                event.ignore()
-                return
-        # A QThread may have finished during wait_for_thread while the GUI was
-        # blocked. Record its queued results before marking anything interrupted.
-        if self.watch.active:
-            QtCore.QCoreApplication.sendPostedEvents(self.transcribe, QtCore.QEvent.MetaCall)
-        self.watch.shutdown()
-        self.tray.hide()
-        app = QtWidgets.QApplication.instance()
+        # نتايج الخيوط اللي خلصت والواجهة مشغولة لازم تتسجل قبل ما نعلّم
+        # أي حاجة إنها اتقطعت
+        watch = getattr(self, "watch", None)
+        if getattr(self, "_watched_path", None):
+            entry, _index = self._entry_for(self._watched_path)
+            if entry is not None:
+                self._record_watched(entry, "cancelled", "watch_quit_active", "",
+                                     entry.srt or "")
+        if watch is not None:
+            if getattr(watch, "active", None):
+                QtCore.QCoreApplication.sendPostedEvents(self.workspace,
+                                                          QtCore.QEvent.MetaCall)
+            watch.closing = True
+            watch.shutdown()
+        tray = getattr(self, "tray", None)
+        if tray is not None:
+            tray.hide()
         if self._tray_hidden:
             self._tray_hidden = False
+            app = QtWidgets.QApplication.instance()
             app.setQuitOnLastWindowClosed(self._previous_quit_policy)
+        self.lineset.flush()
         self.engine.save_settings(self.settings)
         event.accept()

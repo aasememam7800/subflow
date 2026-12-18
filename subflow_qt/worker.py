@@ -114,6 +114,8 @@ class TranscribeWorker(QtCore.QObject):
     file_started = QtCore.Signal(int, int, str)
     file_done = QtCore.Signal(str, str, str, int, object)   # فيديو، srt، txt، عدد السطور، تفاصيل
     file_failed = QtCore.Signal(str, str, object)   # فيديو، رسالة، تفاصيل
+    # رسالة المحرك الخام + نصها المترجم: منها بتتحرك مراحل الملف في الشاشة الواحدة
+    message = QtCore.Signal(str, object, str)
     watch_deferred = QtCore.Signal(str, str)
     all_done = QtCore.Signal(bool, int, int)           # اتلغى؟، عدد الفاشل، عدد الناجح
 
@@ -122,6 +124,9 @@ class TranscribeWorker(QtCore.QObject):
         self.engine = engine
         self.queue = list(queue)
         self.settings = dict(settings)
+        # إعدادات لكل ملف على حدة (لغة الملف من «قبل البدء») — من غير ما نلمس
+        # منطق التفريغ نفسه: بنبعت قاموس إعدادات مكمّل لـprocess_one.
+        self.per_file = {}
         self.job = engine.new_job()
         self.watch_signature = watch_signature
 
@@ -153,6 +158,16 @@ class TranscribeWorker(QtCore.QObject):
                 # بنصوّر مجلد الخرج قبل الملف: لو التفريغ وقع بعد ما كتب
                 # ترجمة جزئية، الفرق ده هو الدليل إن فيه ملف اتحفظ فعلاً.
                 before = _srt_names(_output_dir(engine))
+                settings = dict(self.settings)
+                override = (self.per_file or {}).get(video)
+                if override:
+                    settings.update(override)
+
+                def on_status(value, _video=video):
+                    rendered = _text(value)
+                    self.message.emit(_video, value, rendered)
+                    self.status.emit(rendered)
+
                 try:
                     if self.watch_signature is not None:
                         if not self._still_ready(video):
@@ -166,8 +181,7 @@ class TranscribeWorker(QtCore.QObject):
                         if not self._still_ready(video):
                             break  # Preflight may have taken time; don't read a changed copy.
                     srt, txt, extras, rows = engine.process_one(
-                        video, self.settings, self.job,
-                        lambda text: self.status.emit(_text(text)),
+                        video, settings, self.job, on_status,
                         lambda percent, eta, note, busy=False: self.progress.emit(
                             int(percent or 0), eta, _text(note), bool(busy)))
                     if (self.watch_signature is not None and (rows or srt)
@@ -206,12 +220,11 @@ class TranscribeWorker(QtCore.QObject):
                         info["tail"] = {"last_end": tail.get("last_end"),
                                         "duration": tail.get("duration"),
                                         "tail_gap": tail.get("tail_gap")}
-                    if self.settings.get("auto_flow"):
+                    if settings.get("auto_flow"):
                         # نفس ترتيب تاب التفريغ في Tk: ترتيب السطور، وبعدين ترجمة، وبعدين حرق
                         try:
                             info["auto"] = engine.auto_after(
-                                video, srt, self.settings,
-                                lambda text: self.status.emit(_text(text)), self.job)
+                                video, srt, settings, on_status, self.job)
                         except engine.Cancelled:
                             cancelled = True
                             engine.log("Cancelled: " + video)

@@ -7,6 +7,7 @@
 """
 import json
 import os
+import subprocess as _subprocess
 import threading
 import traceback
 
@@ -28,9 +29,18 @@ import translate as _translate
 import editor_document as _edoc
 
 APP_VERSION = _vc.APP_VERSION
+ENGINE_VERSION = _vc.ENGINE_VERSION
 Cancelled = _vc.Cancelled
 QUALITIES = list(_vc.QUALITIES)
 DEVICES = list(_vc.DEVICES)
+
+
+def cuda_available():
+    """فيه كارت NVIDIA شغال؟ الفحص كله في video_clean، وهنا بنلفّه للواجهة."""
+    try:
+        return bool(_vc.cuda_available())
+    except Exception:
+        return False
 LANGUAGES = list(_vc.LANGUAGES)
 INPUT_EXTS = tuple(_vc.INPUT_EXTS)
 
@@ -276,23 +286,6 @@ def _ensure_keys(settings):
         configure_keys(settings)
     except Exception:
         log_exception("configure_keys failed while answering an engine question")
-
-
-def engine_blocker(name, settings=None):
-    """ليه المحرك ده مش قادر يشتغل دلوقتي: كود ثابت أو "" لو مفيش مانع."""
-    _ensure_keys(settings)
-    return _translate.engine_blocker(name, settings or {})
-
-
-def engine_needs_key(name):
-    """المحرك ده بيشتغل بمفتاح API؟"""
-    return _translate.engine_needs_key(name)
-
-
-def engine_note(name, settings=None):
-    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي."""
-    _ensure_keys(settings)
-    return _translate.engine_note(name, settings or {})
 
 
 def online_engines_enabled(settings=None):
@@ -649,6 +642,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
 
     لو المحرك "auto" بيجرّب المحركات بالترتيب، وبيبلّغ اللي نجح عن طريق on_engine.
     """
+    _LAST_TRANSLATE.clear()
     rows = _subtitles.read_subs(path)
     if not rows:
         raise RuntimeError(_i18n.t("No subtitle lines in this file."))
@@ -789,6 +783,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                 value, lost = _translate.restore_names(result[index][2], mapping)
                 result[index][2] = value
                 missing += lost
+        _LAST_TRANSLATE["glossary_lost"] = int(missing)
         if missing:
             _vc.log("Glossary: %d placeholder(s) did not come back from the engine" % missing)
     if corrections:
@@ -815,11 +810,42 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if quality:
         result, _report = quality_pass(result, family, {"reading_pass": True}, target)
     _subtitles.write_srt(target, result)
+    try:
+        gate = _translate.last_qa()
+    except Exception:
+        gate = {}
+    if gate.get("failed"):
+        _LAST_TRANSLATE["qa_failed"] = str(gate.get("failed"))
     return target, len(result), len(blocked)
 
 
 def friendly_engine_error(engine, error):
     return _vc.friendly_engine_error(engine, error)
+
+
+def engine_choices(settings=None):
+    return _translate.engine_choices(settings)
+
+
+def engine_needs_key(name):
+    return _translate.engine_needs_key(name)
+
+
+def engine_blocker(name, settings=None, src="", dst=""):
+    """ليه المحرك ده مش قادر يشتغل دلوقتي (كود)، أو "" لو شغال.
+
+    بنقرا المفاتيح قبل ما نجاوب: «فيه مفتاح؟» ما ينفعش يترد عليها «لأ» من
+    غير ما نسأل القبو أصلاً. الدالة كانت بتسأل من غير القراءة دي، فمفتاح
+    مخزّن كان بيتقال عليه «مفيش مفتاح».
+    """
+    _ensure_keys(settings)
+    return _translate.engine_blocker(name, settings, src, dst)
+
+
+def engine_note(name, settings=None, src="", dst=""):
+    """النص اللي بيتكتب جنب المحرك: السبب، أو إفصاح عن اللي بيطلع من الجهاز."""
+    _ensure_keys(settings)
+    return _translate.engine_note(name, settings, src, dst)
 
 
 def download_reason(error):
@@ -899,6 +925,22 @@ AUTO_NOTE_NO_VIDEO = "no_video"
 AUTO_NOTE_BURN = _filestate.NOTE_BURN
 
 
+_LAST_MERGE = {}
+
+
+def last_merge_report():
+    """آخر دمج: كام سطر اتساب وكام اتحدّث وكام أصله اتغيّر (أو {} لو مفيش)."""
+    return dict(_LAST_MERGE)
+
+
+_LAST_TRANSLATE = {}
+
+
+def last_translate_report():
+    """آخر ترجمة: كام اسم محمي رجع ناقص، وهل فحص النسخ/الحذف اشتغل (أو {})."""
+    return dict(_LAST_TRANSLATE)
+
+
 def merge_kept_edits(machine, source, target_lang):
     """ترجمة المحرك الجديدة بتندمج مع السطور اللي المستخدم عدّلها بإيده.
 
@@ -917,6 +959,7 @@ def merge_kept_edits(machine, source, target_lang):
     الموديول اللي فيه القرار (editor_document) مابيستوردش أي حاجة من البرنامج
     (المكتبة القياسية بس)، فمفيش استيراد دائري بينه وبين المحرك.
     """
+    _LAST_MERGE.clear()
     try:
         target = _edoc.find_document(_vc.OUT_DIR, source, target_lang)
         if not target:
@@ -929,11 +972,20 @@ def merge_kept_edits(machine, source, target_lang):
             write=lambda rows: save_subs(document.target_file, rows),
             source_file=source, target_lang=target_lang)
         if not report.aligned:
+            _LAST_MERGE.update({"refused": True,
+                                "reason": str(getattr(report, "reason", "") or ""),
+                                "edited": str(target), "machine": str(machine)})
             _vc.log("Re-translation: kept the edited file %s as it is (%d line(s) there, "
                     "%d in the new translation), the new translation is in %s"
                     % (os.path.basename(target), len(document), len(_subtitles.read_subs(machine)),
                        os.path.basename(machine)))
             return machine
+        _LAST_MERGE.update({"kept": int(report.kept), "refreshed": int(report.refreshed),
+                            "stale": int(report.stale), "aligned": bool(report.aligned),
+                            "translated": int(getattr(report, "translated", 0)),
+                            "unverified": int(getattr(report, "unverified", 0)),
+                            "edited": str(document.target_file),
+                            "sidecar": bool(getattr(report, "sidecar_saved", True))})
         merged = document.target_file
         if os.path.abspath(str(merged)) != os.path.abspath(str(machine)):
             try:
@@ -943,7 +995,12 @@ def merge_kept_edits(machine, source, target_lang):
         _vc.log("Re-translation: kept %d edited line(s), refreshed %d, %d out of date (%s)"
                 % (report.kept, report.refreshed, report.stale, os.path.basename(merged)))
         return merged
-    except Exception:
+    except Exception as error:
+        # الدمج فشل: الترجمة الجديدة هي اللي هتتسلّم، وتعديلات المستخدم لسه في
+        # ملفه. ده بيتسجل في التقرير كمان، مش في السجل بس، عشان الشاشة تقوله.
+        _LAST_MERGE.update({"failed": True, "reason": str(error)[:200],
+                            "edited": str(locals().get("target", "") or ""),
+                            "machine": str(machine)})
         log_exception("Could not merge the kept edits, keeping the new translation")
         return machine
 
@@ -1016,9 +1073,14 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
         else:
             on_status(_i18n.t("Translating..."))
             try:
-                translated, _count, _blocked = translate_file(srt, source, target, engine_name,
-                                                    progress, cancel,
-                                                    quality=bool(settings.get("reading_pass")))
+                # نفس اللي الترجمة التفاعلية بتبعته: القاموس والتصحيحات من
+                # الإعدادات. الشغل التلقائي كان بيترجم من غيرهم، فالملف نفسه
+                # بيطلع مختلف حسب مين اللي بدأ الترجمة.
+                translated, _count, _blocked = translate_file(
+                    srt, source, target, engine_name, progress, cancel,
+                    glossary=parse_glossary(settings.get("glossary_text")),
+                    corrections=parse_corrections(settings.get("corrections_text")),
+                    quality=bool(settings.get("reading_pass")))
                 # إعادة الترجمة بتحمي السطور اللي المستخدم عدّلها بإيده
                 translated = merge_kept_edits(translated, srt, target)
                 srt = translated
@@ -1078,6 +1140,52 @@ def _module_ok(name):
         return False
 
 
+# ---------- الأداة بتشتغل فعلًا، ولا المسار بس موجود؟ ----------
+_VERSION_CACHE = {}
+
+
+def forget_tool_versions():
+    """بعد تسطيب أو إصلاح: الإجابة القديمة مش صالحة."""
+    _VERSION_CACHE.clear()
+
+
+def tool_version(name, timeout=6, refresh=False):
+    """بيسأل الأداة إصدارها فعليًا ويرجّع (شغالة؟، أول سطر من ردّها).
+
+    وجود المسار مش دليل إن الأداة بتشتغل: ملف ناقص أو مكتبة ناقصة بيسيبوا
+    المسار موجود والتشغيل بيفشل بعدها. السؤال بيتنفّذ مرة واحدة وبيتخزّن،
+    لأن الإجابة مش بتتغيّر غير بعد تسطيب.
+    """
+    if not refresh and name in _VERSION_CACHE:
+        return _VERSION_CACHE[name]
+    result = (False, "")
+    try:
+        if name == "ffsubsync":
+            command = [_vc.console_python(), "-m", "ffsubsync", "--version"]
+        else:
+            command = [_vc.tool_path(name) or name, "-version"]
+        done = _subprocess.run(command, stdout=_subprocess.PIPE,
+                               stderr=_subprocess.STDOUT, timeout=timeout,
+                               creationflags=getattr(_vc, "NO_WINDOW", 0))
+        lines = (done.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+        first = lines[0].strip() if lines else ""
+        if done.returncode == 0:
+            result = (True, first)
+        elif name == "ffsubsync":
+            # مش مضمون إن ffsubsync بيعرف --version: بنجرّب -h قبل ما نقول مش شغال
+            done = _subprocess.run(command[:-1] + ["-h"], stdout=_subprocess.PIPE,
+                                   stderr=_subprocess.STDOUT, timeout=timeout,
+                                   creationflags=getattr(_vc, "NO_WINDOW", 0))
+            lines = (done.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+            if done.returncode == 0 and lines:
+                result = (True, lines[0].strip())
+    except Exception:
+        log_exception("asking %s for its version failed" % name)
+        result = (False, "")
+    _VERSION_CACHE[name] = result
+    return result
+
+
 def check_status():
     """حالة كل أداة: [{key, label, value, state}] وstate: ok / missing / optional."""
     rows = []
@@ -1089,8 +1197,15 @@ def check_status():
     python_ok = _vc.FROZEN or _sys.version_info[:2] == (3, 11)
     add("python", "Python 3.11", version, "ok" if python_ok else "warn")
 
-    ffmpeg = _vc.tool_path("ffmpeg")
-    add("ffmpeg", "ffmpeg", ffmpeg or _i18n.t("not in PATH"), "ok" if ffmpeg else "missing")
+    # بنشغّل الأداتين ونسألهم إصدارهم: وجود المسار لوحده مش دليل
+    ffmpeg_ok, ffmpeg_line = tool_version("ffmpeg")
+    probe_ok, probe_line = tool_version("ffprobe")
+    if ffmpeg_ok and probe_ok:
+        add("ffmpeg", "ffmpeg", "%s | %s" % (ffmpeg_line, probe_line), "ok")
+    else:
+        add("ffmpeg", "ffmpeg",
+            ", ".join(name for name, ok in (("ffmpeg", ffmpeg_ok), ("ffprobe", probe_ok)) if not ok),
+            "missing")
 
     # كل حزمة من firstrun، بنفس القايمة اللي التسطيب بيستخدمها
     for module, package in required_packages():
@@ -1103,12 +1218,17 @@ def check_status():
     add("demucs", "demucs", _i18n.t("installed") if demucs else _i18n.t("not installed"),
         "ok" if demucs else "optional")
 
-    try:
-        sync_ok = bool(_vc.ffsubsync_available())
-    except Exception:
-        sync_ok = False
-    add("ffsubsync", "ffsubsync", _i18n.t("installed") if sync_ok else _i18n.t("not installed"),
-        "ok" if sync_ok else "optional")
+    # ffsubsync بيتشغّل فعلًا ويسأل عن إصداره: الاستيراد لوحده مش دليل
+    sync_ok, sync_line = tool_version("ffsubsync")
+    if sync_ok:
+        add("ffsubsync", "ffsubsync", sync_line, "ok")
+    else:
+        try:
+            sync_found = bool(_vc.ffsubsync_available())
+        except Exception:
+            sync_found = False
+        add("ffsubsync", "ffsubsync",
+            _i18n.t("installed") if sync_found else _i18n.t("not installed"), "optional")
 
     try:
         editor = _vc.find_subtitle_edit()
@@ -1153,6 +1273,7 @@ def fix_missing(progress=None, cancel=None):
     job = {"cancel": cancel or threading.Event(), "proc": None}
     output = _vc.run_cmd(command, job, on_line=(lambda line: progress(str(line).strip()) if progress else None))
     tail = [line for line in str(output or "").strip().splitlines() if line.strip()][-2:]
+    forget_tool_versions()
     return " | ".join(tail)
 
 
@@ -1476,3 +1597,108 @@ def font_for_srt(path):
         return _subtitles.font_for(_subtitles.family_from_text(text))
     except Exception:
         return "Arial"
+
+
+def preview_burn(video, srt, job, on_status, style, top=False, seconds=30):
+    """بيحرق أول 30 ثانية بس. نفس أسلوب burn_subs بالظبط، بس بـ-t.
+
+    الحرق الكامل في video_clean.burn_subs ومش بيتغيّر؛ ده مدخل زيادة للواجهة
+    عشان المستخدم يشوف الشكل قبل ما يستنى حرق الملف كله.
+    """
+    import shutil
+    ffmpeg = _vc.tool_path("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError(_i18n.t("ffmpeg is not in PATH"))
+    if not _vc.has_video_stream(video):
+        raise RuntimeError(_i18n.t("Burning needs a file with a video track, and this file has none"))
+    os.makedirs(_vc.OUT_DIR, exist_ok=True)
+    burn_dir = os.path.join(_vc.WORK_DIR, "burn")
+    shutil.rmtree(burn_dir, ignore_errors=True)
+    os.makedirs(burn_dir, exist_ok=True)
+    _vc.write_burnable_srt(srt, os.path.join(burn_dir, "subs.srt"), top=bool(top))
+    name = _vc.fit_name(os.path.splitext(os.path.basename(video))[0])
+    target = _vc.unique_path(os.path.join(_vc.OUT_DIR, name + "_preview.mp4"))
+    if on_status:
+        on_status(_i18n.t("Burning the subtitles into the video (re-encode, takes time)"))
+    command = [ffmpeg, "-y", "-t", str(int(seconds)), "-i", video,
+               "-vf", "subtitles=subs.srt:force_style='%s'" % (style or "FontName=Arial,FontSize=18"),
+               "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
+               "-c:a", "aac", "-b:a", "160k", target]
+    try:
+        _vc.run_cmd(command, job, cwd=burn_dir)
+    except BaseException:
+        _vc._remove_quietly(target)
+        raise
+    shutil.rmtree(burn_dir, ignore_errors=True)
+    _vc.log("Preview burned: " + target)
+    return target
+
+
+def audio_peaks(path, buckets=220):
+    """أعمدة الموجة من الصوت نفسه (ffmpeg → pcm)، مرجّعة 0..1.
+
+    لو ffmpeg مش موجود أو الملف مش مقروء بترجع قايمة فاضية، والواجهة بترسم
+    شكل من السطور بدل ما الشاشة تبقى فاضية.
+    """
+    import struct
+    import subprocess
+    ffmpeg = _vc.tool_path("ffmpeg")
+    if not ffmpeg or not path:
+        return []
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-v", "quiet", "-i", path, "-ac", "1", "-ar", "4000",
+             "-f", "s16le", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+    except Exception:
+        log_exception("audio_peaks failed")
+        return []
+    data = proc.stdout or b""
+    count = len(data) // 2
+    if count < buckets:
+        return []
+    step = max(1, count // buckets)
+    peaks = []
+    for index in range(buckets):
+        start = index * step
+        chunk = data[start * 2:(start + step) * 2]
+        total = 0
+        values = struct.unpack("<%dh" % (len(chunk) // 2), chunk[:len(chunk) // 2 * 2]) if chunk else ()
+        for value in values:
+            total += abs(value)
+        peaks.append(total / float(max(1, len(values))) / 32768.0)
+    top = max(peaks) or 1.0
+    return [min(1.0, value / top) for value in peaks]
+
+
+def outputs_for(video, srt="", txt="", extras=(), burned=""):
+    """اللي الملف ده طلّعه فعلًا، بمسارات موجودة على الجهاز بس.
+
+    المصادر هي نفس مخارج المحرك: الصوت المستخرج، نسخة الصوت المنزوع الضوضاء،
+    فصل demucs (vocals / music)، نسخة الصوت النضيف، الترجمة، النص، والفيديو
+    المحروق. أي ملف مش موجود مش بيتحط في القايمة.
+    """
+    out = []
+
+    def add(kind, path):
+        path = str(path or "")
+        if path and os.path.isfile(path):
+            out.append({"kind": kind, "path": path})
+
+    add("audio", os.path.join(_vc.WORK_DIR, "audio.wav"))
+    add("denoised", os.path.join(_vc.WORK_DIR, "speech_clean.wav"))
+    separated = os.path.join(_vc.WORK_DIR, "sep", "htdemucs", "audio")
+    add("vocals", os.path.join(separated, "vocals.wav"))
+    add("music", os.path.join(separated, "no_vocals.wav"))
+    for path in list(extras or []):
+        name = str(path).lower()
+        if name.endswith("_clean.mp4"):
+            add("clean_video", path)
+        elif name.endswith(".wav"):
+            add("audio_copy", path)
+        elif name.endswith("_subtitled.mp4"):
+            add("burned", path)
+    add("srt", srt)
+    add("txt", txt)
+    add("burned", burned)
+    return out

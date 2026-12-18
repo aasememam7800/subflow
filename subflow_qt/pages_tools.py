@@ -12,6 +12,8 @@ import editor_document
 import delivery_qa
 import langs
 import vertical_output
+
+from . import frozen
 from .icons import icon
 from .pages import _scroll
 from .strings import tr
@@ -351,11 +353,82 @@ class TranslatePage(_ToolPage):
     def can_start(self):
         return bool(self.picker.path())
 
+    _REASON_KEYS = {"no_route": "engine_no_route",
+                    "online_off": "engine_online_off",
+                    "key_missing": "engine_key_missing",
+                    "key_vault_failed": "engine_key_vault_failed",
+                    "keyed": "engine_keyed",
+                    "online": "engine_online"}
+
+    def _engine_reason(self, src="", dst="", name=""):
+        """السبب أو الإفصاح اللي بيتكتب جنب المحرك المختار، أو "" لو مفيش.
+
+        الكود بييجي من المحرك (engine_note) والنص من هنا، عشان السبب يبقى
+        واحد في المكانين: جنب الاختيار وقبل التشغيل.
+        """
+        src = src or self.from_box.currentData()
+        dst = dst or self.to_box.currentData()
+        name = name or self.engine_box.currentData()
+        ask = getattr(self.engine, "engine_note", None)
+        if not callable(ask):
+            return ""
+        try:
+            code = ask(name, self.settings, src, dst)
+        except Exception:
+            self.engine.log_exception("engine_note failed")
+            return ""
+        key = self._REASON_KEYS.get(str(code or ""))
+        if not key:
+            return ""
+        text = tr(key)
+        if "%s" in text:
+            # الرسالة بتسمّي الزوج بدل ما تقول «فيه مشكلة» (قرار: رسالة واحدة
+            # لكل حالة، وجواها اللي main كان بيقوله في رسالة تانية)
+            text = text % (src, dst)
+        return text
+
+    def _engine_blocker_text(self, src="", dst="", name=""):
+        """نص الرفض بس (مش إفصاح)، أو "" لو المحرك قادر يشتغل."""
+        ask = getattr(self.engine, "engine_blocker", None)
+        if not callable(ask):
+            return ""
+        try:
+            code = ask(name or self.engine_box.currentData(), self.settings,
+                       src or self.from_box.currentData(), dst or self.to_box.currentData())
+        except Exception:
+            self.engine.log_exception("engine_blocker failed")
+            return ""
+        key = self._REASON_KEYS.get(str(code or ""))
+        if not key:
+            return ""
+        text = tr(key)
+        if "%s" in text:
+            # الرسالة بتسمّي الزوج بدل ما تقول «فيه مشكلة» (قرار: رسالة واحدة
+            # لكل حالة، وجواها اللي main كان بيقوله في رسالة تانية)
+            text = text % (src, dst)
+        return text
+
     def _after_change(self):
         self.use_last_btn.setVisible(bool(getattr(self, "_last_offer", "")) and not self.picker.path())
         src, dst, name = self.from_box.currentData(), self.to_box.currentData(), self.engine_box.currentData()
         self.missing = []
         self.download_btn.hide()
+        reason = self._engine_reason(src, dst, name)
+        if reason:
+            # السبب الأول والأهم: المحرك ده مش قادر يشتغل، أو بيطلع حاجة برة
+            self.note.setText(reason)
+            if name == "argos" and src and dst and src != dst:
+                try:
+                    self.missing = self.engine.translate_missing(src, dst)
+                except Exception:
+                    self.engine.log_exception("translate_missing failed")
+                    self.missing = []
+                if self.missing:
+                    self.download_btn.show()
+            self._show_edits()
+            if not self.busy:
+                self._sync()
+            return
         if name == "argos":
             if src and dst and src != dst:
                 try:
@@ -459,9 +532,11 @@ class TranslatePage(_ToolPage):
         if src == dst:
             self.status.setText(tr("same_lang"))
             return
-        if name == "argos" and src and dst and src != dst and not self.engine.translate_has_route(src, dst):
-            # الرسالة بتسمّي الزوج واللي يتعمل، بدل «الموديل مش منزّل»
-            self.status.setText(tr("no_route_run") % (src, dst))
+        blocker = self._engine_blocker_text(src, dst, name)
+        if blocker:
+            # نفس الجملة اللي جنب الاختيار: مفيش سببين لحالة واحدة
+            self.status.setText(blocker)
+            self.note.setText(blocker)
             return
         if name == "argos" and self.missing:
             self.status.setText(tr("need_model"))
@@ -702,7 +777,12 @@ class BurnPage(_ToolPage):
         self.preset_row.addWidget(self.preset_save_btn)
         self.preset_row.addWidget(self.preset_delete_btn)
         self.preset_row.addStretch(1)
-        sl.addLayout(self.preset_row)
+        # الخرج الرأسي وقوالبه مقفولين لحد قرار الفتح: الصف نفسه مش بيتحط
+        # في الصفحة، فمفيش قايمة قوالب يوصلهاش المستخدم من الكيبورد ولا
+        # من تخطيط محفوظ. الودجت موجود في الشجرة، والمكان اللي بيتعرض فيه لأ.
+        self.presets_offered = frozen.enabled("vertical_output")
+        if self.presets_offered:
+            sl.addLayout(self.preset_row)
         self.crop_warning = label("", "Muted", wrap=True)
         self.crop_warning.hide()
         self.run_card.layout().insertWidget(0, self.crop_warning)
@@ -882,10 +962,11 @@ class BurnPage(_ToolPage):
         for name in names:
             self.preset_box.addItem(name, name)
         self.preset_box.insertSeparator(self.preset_box.count())
-        for key, platform in vertical_output.PLATFORMS.items():
-            self.preset_box.addItem(tr("vertical_preset") % platform.name, ("vertical", key))
-        for key in sorted(custom):
-            self.preset_box.addItem(tr("vertical_preset") % key[1], key)
+        if frozen.enabled("vertical_output"):
+            for key, platform in vertical_output.PLATFORMS.items():
+                self.preset_box.addItem(tr("vertical_preset") % platform.name, ("vertical", key))
+            for key in sorted(custom):
+                self.preset_box.addItem(tr("vertical_preset") % key[1], key)
         index = self._preset_index(select) if select else 0
         self.preset_box.setCurrentIndex(max(0, index))
         self.preset_box.blockSignals(False)

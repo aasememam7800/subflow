@@ -103,6 +103,28 @@ class NoSpeechWiringTests(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [])
         self.decode_audio.assert_called_once_with(self.raw)
 
+    def test_a_dropped_middle_cue_does_not_make_a_complete_file_look_truncated(self):
+        """الحكم على اكتمال التفريغ بيتقاس على كل صف المولّد فرّغه، مش طرفيه.
+
+        المولّد فرّغ الملف كله ثانية ورا ثانية، والفلتر رمى كارت واحد في النص.
+        لو الحكم اتقاس على أول وآخر كارت بس، الفراغ بينهم بيبان فراغ حقيقي
+        والكشف بيلاقي كلام فيه، فملف متفرّغ من أوله لآخره يتحسب مبتور
+        ويرمي RuntimeError. ده اللي حصل في اختبار الحرق الشامل بعد دمج main.
+        """
+        rows = [segment(index, index + 1, "line %d" % index) for index in range(8)]
+        rows[3].no_speech_prob, rows[3].avg_logprob = 0.95, -1.60    # بيتمسح
+        self.outputs[self.processed] = (8, rows)
+        self.vad.return_value = [{"start": 0, "end": 8 * 16000}]
+        # الكشف بيلاقي كلام في أي فراغ يعرض عليه: أسوأ حالة للفلتر
+        with mock.patch.object(vc.qc, "model_speech_seconds", return_value=6.0):
+            srt, _, _, count = engine.process_one(
+                str(self.video), self.settings, engine.new_job(),
+                lambda *args: None, lambda *args: None)
+        self.assertEqual(count, 7)
+        saved = Path(srt).read_text(encoding="utf-8")
+        self.assertNotIn("line 3", saved)
+        self.assertIn("line 7", saved)
+
     def test_unavailable_raw_voice_evidence_does_not_drop_the_cue(self):
         self.outputs[self.processed] = (2, [segment(1, 2, "Unverified speech")])
         self.decode_audio.side_effect = OSError("cannot read original")

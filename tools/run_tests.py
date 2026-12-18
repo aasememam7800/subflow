@@ -71,6 +71,13 @@ EXPLICIT_SKIPS = {
     "tests/test_explorer_menu.py::RegisterAndRemove."
     "test_off_windows_nothing_is_written_and_nothing_raises":
         "checks the non-Windows answer; on Windows the refusal cannot happen",
+    # The gate needs a main ref to compare against. CI checks out the pull
+    # request's merge ref shallowly, so there is no origin/main there; the
+    # missing-row rule itself is covered by the unit tests in the same file,
+    # which run everywhere.
+    "tests/test_capability_mapping.py::TheRealGate."
+    "test_the_gate_fails_and_names_the_capability_with_no_row":
+        "needs origin/main, which the CI checkout does not have",
     # The reference-set tests compare run_main's build_srt against the app's own
     # byte for byte, so the test can only run where the app imports. The app
     # needs the Qt stack, so on a platform without it the comparison is not

@@ -17,6 +17,8 @@ for needed in ("ffmpeg.exe", "ffprobe.exe", "LICENSE", "README.txt"):
 
 datas = [
     (os.path.join(HERE, "lang.json"), "."),
+    # خط الواجهة المرفق (Noto Sans Arabic) مع نص رخصته
+    (os.path.join(HERE, "fonts"), "fonts"),
     (os.path.join(HERE, "app.ico"), "."),
     (os.path.join(HERE, "README.txt"), "."),
     (os.path.join(HERE, "THIRD_PARTY_LICENSES.md"), "."),

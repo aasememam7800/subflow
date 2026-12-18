@@ -4,7 +4,7 @@
   "plain": 0
  },
  "tests/test_auto_keeps_edits.py": {
-  "methods": 8,
+  "methods": 9,
   "plain": 0
  },
  "tests/test_bidi.py": {
@@ -20,7 +20,11 @@
   "plain": 0
  },
  "tests/test_burn_isolation.py": {
-  "methods": 7,
+  "methods": 8,
+  "plain": 0
+ },
+ "tests/test_capability_mapping.py": {
+  "methods": 11,
   "plain": 0
  },
  "tests/test_capability_parity.py": {
@@ -32,7 +36,7 @@
   "plain": 6
  },
  "tests/test_completeness.py": {
-  "methods": 11,
+  "methods": 19,
   "plain": 0
  },
  "tests/test_confidence.py": {
@@ -71,12 +75,20 @@
   "methods": 12,
   "plain": 0
  },
+ "tests/test_editor_rows.py": {
+  "methods": 48,
+  "plain": 0
+ },
  "tests/test_empty_means_nothing_checked.py": {
   "methods": 0,
   "plain": 5
  },
  "tests/test_encoding_memory.py": {
   "methods": 2,
+  "plain": 0
+ },
+ "tests/test_engine_reason.py": {
+  "methods": 4,
   "plain": 0
  },
  "tests/test_engine_resilience.py": {
@@ -93,6 +105,10 @@
  },
  "tests/test_filestate.py": {
   "methods": 10,
+  "plain": 0
+ },
+ "tests/test_frozen_features.py": {
+  "methods": 5,
   "plain": 0
  },
  "tests/test_glossary.py": {
@@ -144,11 +160,15 @@
   "plain": 0
  },
  "tests/test_no_speech_pipeline_wiring.py": {
-  "methods": 6,
+  "methods": 7,
   "plain": 0
  },
  "tests/test_no_speech_rule.py": {
   "methods": 10,
+  "plain": 0
+ },
+ "tests/test_parity_controls.py": {
+  "methods": 31,
   "plain": 0
  },
  "tests/test_pdf_export.py": {
@@ -196,39 +216,19 @@
   "plain": 0
  },
  "tests/test_qt.py": {
-  "methods": 32,
-  "plain": 0
- },
- "tests/test_qt_auto.py": {
-  "methods": 14,
-  "plain": 0
- },
- "tests/test_qt_burn_check.py": {
-  "methods": 6,
-  "plain": 0
- },
- "tests/test_qt_check.py": {
-  "methods": 6,
+  "methods": 136,
   "plain": 0
  },
  "tests/test_qt_cue_preview.py": {
-  "methods": 27,
-  "plain": 0
- },
- "tests/test_qt_editor.py": {
-  "methods": 32,
-  "plain": 0
- },
- "tests/test_qt_editor_protection.py": {
-  "methods": 12,
+  "methods": 17,
   "plain": 0
  },
  "tests/test_qt_encoding_dialog.py": {
   "methods": 2,
   "plain": 0
  },
- "tests/test_qt_export.py": {
-  "methods": 7,
+ "tests/test_qt_filestate.py": {
+  "methods": 6,
   "plain": 0
  },
  "tests/test_qt_folder_watch.py": {
@@ -239,20 +239,16 @@
   "methods": 13,
   "plain": 0
  },
- "tests/test_qt_lastrun.py": {
-  "methods": 8,
+ "tests/test_qt_media_smoke.py": {
+  "methods": 10,
   "plain": 0
  },
- "tests/test_qt_music.py": {
-  "methods": 7,
+ "tests/test_qt_modules_smoke.py": {
+  "methods": 5,
   "plain": 0
  },
- "tests/test_qt_phase2.py": {
-  "methods": 22,
-  "plain": 0
- },
- "tests/test_qt_precheck.py": {
-  "methods": 9,
+ "tests/test_qt_panels.py": {
+  "methods": 31,
   "plain": 0
  },
  "tests/test_qt_real_engine.py": {
@@ -261,6 +257,10 @@
  },
  "tests/test_qt_session.py": {
   "methods": 4,
+  "plain": 0
+ },
+ "tests/test_qt_stages.py": {
+  "methods": 18,
   "plain": 0
  },
  "tests/test_qt_updater.py": {
@@ -276,7 +276,7 @@
   "plain": 0
  },
  "tests/test_regressions.py": {
-  "methods": 20,
+  "methods": 21,
   "plain": 0
  },
  "tests/test_release_licenses.py": {
@@ -357,10 +357,6 @@
  },
  "tests/test_vertical_output.py": {
   "methods": 11,
-  "plain": 0
- },
- "tests/test_window_drop.py": {
-  "methods": 10,
   "plain": 0
  }
 }

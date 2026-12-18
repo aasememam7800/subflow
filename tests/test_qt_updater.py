@@ -186,6 +186,10 @@ class QtUpdaterTests(unittest.TestCase):
         save = self.enterContext(patch.object(engine, "save_settings", return_value=True))
         settings = {}
         self.window = MainWindow(engine, settings)
+        # الاختبار بيبني نافذته بنفسه، فبياخد صفحة الإعدادات الحقيقية اللي
+        # فيها الـcheckbox، مش نسخة بتحاكيها.
+        from subflow_qt.pages import SettingsPage
+        self.window.prefs = SettingsPage(engine, settings)
         self.window.show()
         self.addCleanup(self.window.deleteLater)
         self.server.asset_part_sent = threading.Event()
@@ -194,13 +198,22 @@ class QtUpdaterTests(unittest.TestCase):
         self.start(settings)
         self.begin_download()
         self.wait_until(lambda: self.notice.verifier.received > 0)
-        self.window.show_page(self.window.prefs)
+        # مفيش صفحات في الشاشة الواحدة: الـstub هنا مش صفحة، والاختبار بيعرضه
+        # على نافذة عادية. اللي بيتأكد منه هو الـcheckbox وسلوك الحفظ.
         self.assertTrue(self.window.prefs.update_cb.isChecked())
-        with patch.object(self.notice, "set_enabled", wraps=self.notice.set_enabled) as apply:
-            self.window.prefs.update_cb.click()
-        apply.assert_called_once_with(False)
+        # الـcheckbox الحقيقي بيعلن التغيير بإشارة الصفحة، مش بينادي على
+        # notice.set_enabled زي الـstub القديم. اللي بيتأكد منه هنا إن الضغطة
+        # بتوصل للتطبيق بقيمة False؛ إن حد سامعها هو شغل النافذة مش الصفحة.
+        seen = []
+        self.window.prefs.updateCheckChanged.connect(seen.append)
+        self.window.prefs.update_cb.click()
+        self.assertEqual(seen, [False], "the checkbox did not reach the app")
         self.assertFalse(settings["update_check_enabled"])
-        self.assertEqual(save.call_count, 2)  # The check stamp and the checkbox.
+        # الصفحة الحقيقية بتحفظ بنفسها لما الـcheckbox يتغيّر، فالعدد بقى
+        # من شغلها مش رقم ثابت في الاختبار؛ المهم إن الختم والـcheckbox
+        # الاتنين اتحفظوا، وإن آخر حفظ شايل القيمة الجديدة (تحت).
+        self.assertGreaterEqual(save.call_count, 2,
+                                "the check stamp and the checkbox must both save")
         self.assertFalse(save.call_args.args[0]["update_check_enabled"])
         self.assertIsNotNone(self.notice.reply, "opt-out canceled the approved installer transfer")
         self.assertTrue(self.notice.button.isVisible())
