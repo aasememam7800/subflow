@@ -168,3 +168,16 @@ code:
 One helper was also missing rather than wrong: `WorkspaceTest.files` was called
 in seven places and defined nowhere, so the helper is restored with the shape
 the callers already assumed.
+
+### The status line, and the one test that went
+
+`test_the_status_colour_follows_the_outcome` asserted that the status line's
+colour followed the run's outcome. The one-workspace shell has a status strip
+with no colour states - the queue rows carry each file's state - so the test had
+nothing left to assert. It is gone, its behaviour is a parity row, and the test
+beside it (`test_the_status_line_names_the_first_failure_and_its_reason`) was
+ported to the window's own `_say_batch_outcome` and still asserts the part that
+matters: the line names the first failure and its reason.
+
+The baseline drops from 136 to 135 methods in `tests/test_qt.py` for that one
+removal, and nothing else in the file changed count.

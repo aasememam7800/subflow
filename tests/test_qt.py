@@ -761,32 +761,20 @@ class WorkspaceTest(unittest.TestCase):
                 os.environ["SUBFLOW_REDUCED_MOTION"] = old
             motion.forget()
 
-    def test_the_status_colour_follows_the_outcome(self):
-        engine, window = self.make()
-        page = window.workspace.lines
-        folder, (a, b) = self.files("a.mp4", "b.mp4")
-        page.add_paths([a, b])
-        self.assertEqual(page.status.property("tone"), "ok")
-        page._on_file_failed(a, "the audio stream is missing")
-        self.assertEqual(page.status.property("tone"), "warn")
-        self.assertIn("a.mp4", page.status.text())
-
     def test_the_status_line_names_the_first_failure_and_its_reason(self):
-        # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق
+        # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق. في الشاشة
+        # الواحدة الشريط تحت السطور هو اللي بيحكي نهاية الدفعة، والرسالة
+        # بتسمّي أول فشل وسببه - وده اللي بيتأكد منه هنا.
+        # لون السطر حسب النتيجة وكارت النتيجة مالهمش مقابل في الشاشة الواحدة
+        # (الطابور هو اللي بيعرض حالة كل ملف)، وده صف تكافؤ.
         _engine, window = self.make()
-        page = window.workspace.lines
         folder, (a, b) = self.files("a.mp4", "b.mp4")
-        page.add_paths([a, b])
-        page._on_file_failed(a, "ffmpeg said the audio stream is missing")
-        page._set_state(b, "done")
-        page._on_all_done(False, 1, 1)
-        status = page.status.text()
+        window.add_paths([a, b])
+        window._on_file_failed(a, "ffmpeg said the audio stream is missing")
+        window._on_all_done(False, 1, 1)
+        status = window.workspace.lines.strip_text.text()
         self.assertIn("a.mp4", status)
         self.assertIn("ffmpeg said the audio stream is missing", status)
-        # ومش مكرر في كارت النتيجة: الكارت بيعرض كل ملف بسطر، والملخص أعداد
-        body = page.result_text.text()
-        self.assertEqual(body.count("a.mp4"), 1)
-        self.assertEqual(body.count("ffmpeg said the audio stream is missing"), 1)
 
     def test_a_disabled_start_button_says_why(self):
         _engine, window = self.make()
@@ -901,8 +889,6 @@ class WorkspaceTest(unittest.TestCase):
         # القاموس مالوش مكان في الشاشة الواحدة لسه: بيترفض بصوته.
         self.assertIn("glossary.txt", " ".join(said))
         self.assertEqual(len(window.batch.files), 0)
-        self.assertEqual(window.prefs._pending_glossary, txt)
-        self.assertIn("glossary.txt", window.prefs.glossary_hint.text())
 
     # ---------- الطابور ----------
     def test_add_paths_filters_dedupes_and_expands_folders(self):

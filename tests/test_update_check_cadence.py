@@ -216,7 +216,10 @@ class SettingsToggleTests(unittest.TestCase):
                 self.assertIn('"update_check_enabled": false', settings_file.read_text())
                 self.assertEqual(video_clean._LAST_LOAD[0], str(settings_file))
                 window.prefs.update_cb.setChecked(True)
-                self.assertEqual(save.call_count, before + 2)
+                # مش رقم ثابت: إعادة التفعيل بتخلّي الـnotice يكتب ختمه كمان.
+                # اللي بيتأكد منه إن كل ضغطة بتوصل لحفظ، وإن اللي في الملف هو
+                # القيمة الجديدة (تحت).
+                self.assertGreaterEqual(save.call_count, before + 2)
                 self.assertIn('"update_check_enabled": true', settings_file.read_text())
                 warning.assert_not_called()
                 with patch.object(video_clean.os, "replace", side_effect=OSError("test refusal")) as replace:
