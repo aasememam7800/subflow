@@ -117,7 +117,7 @@ Sequencing: after #58, built on #82's tray, no parallel work.
 
 ## Article 5: what is merged, and what is not yet
 
-Every row separates **status** from **verification freshness**. Status is one of **merged**, **PR open**, or **release published**. The SHA column identifies the merge or open PR head; the verification column says how current the evidence is. An old implementation SHA does not certify current behaviour.
+Every row separates **status** from **verification freshness**. Status is one of **merged**, **PR open**, or **release published**. The Implementation SHA column identifies the merge or open PR head; the verification column says how current the evidence is. An old implementation SHA does not certify current behaviour.
 
 The table was checked against main `7b2d0583e3c1560239c0ba5a14dfcdcb581ceec9`. Rows changed in relevant files are marked stale or not remeasured. Article 3 records the outstanding running-build remeasurement for the Golden five. No item below is recorded as a published release.
 
