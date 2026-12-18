@@ -21,7 +21,7 @@ Where a line does not say which it is, treat it as proposed rather than confirme
 ## Article 1: the feature tree
 
 ### Golden: what the commercial build must have
-1. **Pipeline health and resume.** A run that fails or is interrupted can be understood and continued, not restarted from zero.
+1. **Pipeline health, coverage and resume.** A long file produces cues across all of its speech, split at word boundaries with a hard duration cap, checked by a gap and coverage checker, and measured before and after on the reference file. A run that fails or is interrupted can be understood and continued, not restarted from zero. Silent coverage loss is a pipeline failure, not a quality margin.
 2. **Re-translate without wiping edits.** Running translation again keeps the user's hand corrections.
 3. **Confidence without a number, plus a review queue.** An uncalibrated score is never shown as a number; weak cues go into a list the user can work through.
 4. **Timing offset with frame preview.** Shift subtitle timing and see the frame it lands on.
@@ -52,8 +52,18 @@ Where a line does not say which it is, treat it as proposed rather than confirme
 - Cloud as an essential requirement
 - Unmeasured languages
 
+### Merged and frozen
+Merging is an event, not an upgrade. A thing that is merged and frozen is decided: it ships as it is, and changing it is a new decision rather than a continuation.
+
+How a frozen thing ships: **hidden and locked**. No announcement, no support, and no entry point the user can reach until it is unfrozen. The reason is not secrecy, it is arithmetic. Merging early stops the old branch from ageing into a permanent conflict, which is the same problem #67 had, and leaving the code on a side branch instead means it drifts against main forever. A lock means the user never meets it, so there is nothing to complain about and nothing to support.
+
+Unfreezing is one written decision: which golden item closes it, and who signs that off. Nothing unfreezes because it has been sitting there a while.
+
+- Vertical output for TikTok, Reels and Shorts, including the platform presets.
+- Folder watch.
+
 ### Unplaced: needs a decision
-- **Platform presets and basic ASS templates.** Muse's first list put these in golden; the agreed five do not mention them. Neither in nor out, and nobody treats either reading as decided.
+- **Basic ASS templates.** Muse's first list put these in golden; the agreed five do not mention them. Neither in nor out, and nobody treats either reading as decided.
 
 ---
 
@@ -106,19 +116,25 @@ Sequencing: after #58, built on #82's tray, no parallel work.
 
 ## Article 5: what is merged, and what is not yet
 
-Recorded so nobody re-proposes it, and so nobody reads a merged pull request as a released feature. Three states, and they are not the same: merged on main, in an open pull request, and published in a release. Nothing in this list is in a published release; the shipped build remains 4.0.0. Pull request numbers and history live in the repository, not here.
+Every line here carries its state and the main SHA it was verified against: **merged**, **open PR**, or **published release**. A line without a state and a SHA is a proposal, however confident it sounds.
 
-- Vertical output for TikTok, Reels and Shorts: 1080x1920 with correct SAR, the caption above the reserved band, line breaking measured from real glyph bounds.
-- Folder watch: a watched folder feeds the queue, with its own panel.
-- Right-click any file in Explorer to send it to SubFlow, including the second-launch handoff. In an open pull request at the time of writing, not yet on main.
-- Cue duration capped at 7 seconds in reflow, with an Arabic-aware cut rule. In an open pull request at the time of writing, not yet on main.
-- The updater: an automatic check the user can switch off, then a download and an install that each need the user's own action. It verifies size and checksum before running anything and never installs silently.
-- Per-project memory: storage in, consumer still being wired.
-- Export and delivery: SRT, VTT, ASS, SSA, TXT, Word, PDF, plus the delivery QC check and the translation memory.
-- Languages: Arabic and English in the interface, with Turkish, French, Spanish and Russian added.
-- The gates: release checks, the capability parity gate, the Windows end-to-end job, and the merge queue.
+Verified against the repository at the time of writing, and re-verified before this document is treated as complete. Anything whose merge commit could not be confirmed is listed as unverified rather than given a guessed SHA. Every SHA below was read from `git log` on main, not from memory, and main was at `c7c21d976b6967ac04ebef1a4f5f598095ab48b6` when the table was filled.
 
----
+| what | state | main SHA |
+|---|---|---|
+| Vertical output for TikTok, Reels and Shorts | merged, frozen | `4d8c4f611726af6140f2845baaa5ddd2cb423456`, merge of #80 |
+| Folder watch | merged, frozen | `806dc7bee7da9149a5af04e4453195a589568fa3`, merge of #82 |
+| Right-click any file in Explorer to send it to SubFlow | merged | `169f82f67582d0cbccfa0b2c9a536f538c10229f`, merge of #95 |
+| Cue duration capped at 7 seconds in reflow | merged | `dfad6b0dbeb95b94eeab5a877844e32a9cb3d910`, merge of #96 |
+| The updater | merged | `c25ff04904f705af50bf246c9dd59153df991917`, a direct commit on main, not a merge |
+| Per-project memory, storage half | merged, consumer still being wired | `57851a4bb634e2283e1af079b6b6e95aa1c02fa6`, merge of #77 |
+| Export and delivery: SRT, VTT, ASS, SSA, TXT, Word, PDF, the QC check, the translation memory | merged | `cf10752143c3e18380af76bd3b11f75fef76fa19` for the formats in the base import; `60d4afe5bcb22330d0f312694d94beeff72654fd` for the delivery QC check; `b3bafd845232ef12a0192caac2eb2a69abf717c4` for the translation memory, carried further by `5c357d659cb818f3f03bdf3939d978316fbd36b9`, the merge of #69. The first three are direct commits on main |
+| Languages: Arabic and English interface, plus Turkish, French, Spanish, Russian | merged | `cf10752143c3e18380af76bd3b11f75fef76fa19`, the base import. No later commit adds those four languages, so they arrived with the base tree rather than through a pull request |
+| The gates: release checks, capability parity, merge-symbols, Windows end-to-end, the merge queue | merged, except the merge-symbols gate, which is in open PR #100 and not on main | `cf10752143c3e18380af76bd3b11f75fef76fa19` for the release checks and for the merge queue in the Windows workflow; `03cab9569b46478bc271f0fbeabe9acc88daf543`, merge of #61, for capability parity; `b821072c550b74b5633e7d5cd6641d2492e213f5`, merge of #62, for the Windows end-to-end job |
+
+Three features landed first as a direct commit and were carried further by a pull request: vertical output at `dcc512d0871c254ffdfc8b1e05b36bfbb0ea16e0`, folder watch at `a03fb35e888780ea81e951e34c4168b0e14adb63`, and the Explorer menu at `243820dd2b5b92fbe245977e573f2bfe132942ba`. The SHA in the row is the merge that carried the behaviour the row describes.
+
+Nothing in this table is in a published release. The shipped build remains 4.0.0. Pull request numbers and history live in the repository, not here.
 
 ## Article 6: the open contradictions
 
@@ -143,3 +159,26 @@ These rules came out of one long night and they outlast any feature. They are th
 6. **Correct yourself out loud.** A claim found wrong is corrected in the record, not quietly replaced.
 7. **One source.** This file. Decisions go in it before they go anywhere else, and a copy that is not this one is not the reference.
 8. **A merge keeps every public name from both sides, or names the one it dropped.** A reader without its writer is the worst kind of merge loss: it compiles, it passes every test that does not call the missing name, and it fails in the user's hands by silently answering a different question. Diffing the public names of both merge parents against the merged result, module by module, is what catches it, and it should be a gate rather than a habit.
+9. **A gate cannot contradict the coordinator.** One test exports a sample with every platform preset and then runs the application's own delivery check on the file that came out; it must pass. A gate stricter than the layout coordinator fails that test on our side, not on the user's file.
+10. **One number per limit.** Line count, line width and CPS come from one place, CaptionLayout, and the report reads from that same place. Two numbers for the same thing in two files is how a file passes one check and fails another.
+11. **New pull requests freeze while the queue is reviewed.** Open pull requests are reviewed in batches of five, ordered by what the user loses: data loss, then wrong output, then cosmetic. Each is judged on its current head only, and any head that moves after its review goes to the back of the queue.
+12. **A release candidate is one build from one commit**, installed on clean Windows, against a checklist that is mandatory and ordered: install, run, import a file, translate, burn, export, close while a job is running and recover, check for updates, uninstall cleanly. Any single failure means no release.
+13. **At most three pull requests are being worked on at once, and no new one opens while more than five are waiting for review.** Five is a full day's work for one reviewer, and a deeper queue is what made the judgements arrive late. The cap does not stop real work, because whatever finishes review opens its place immediately. The repository reached twenty-eight open at once, and that is what slowed everything: a queue that size is a backlog, every merge moves the base under the next one, and that is why each merge was breaking the next one's base.
+14. **A new idea is written down, not opened.** Fronts stay frozen until the queue is clear.
+15. **Every pull request uses the same template**: the problem, the files, the test that proves it, and what was not tested. That last section is the one reviewers leave out and the one that saves the round trip.
+16. **A change to transcription or translation reports its numbers on a fixed reference set**: modern standard Arabic, Egyptian colloquial, English, noise, and a long file, with WER, start-timing error and speech coverage. Without numbers, "improvement" is an opinion.
+17. **Reference translation samples are reviewed by a human**, and numbers, names and terms must survive. Text that is unintelligible does not pass because it happens to contain Latin letters.
+18. **Confidence is calibrated on the reference set before it is shown to anyone.** A marker that fires on one line out of seventy-nine despite visible gaps, and one that fires on everything, are equally useless.
+19. **A change can be run locally before it is pushed.** Where the local interpreter differs from CI's, the runner allows an explicit and loudly named opt-in for local use, and CI never passes it. The alternative is CI as the first reader of every change, which costs a round trip per defect: half of one night went that way.
+20. **One merge at a time, with automatic restack.** Main moved four times during running CI in a single night and turned four green runs stale before they could merge. That cost more than any other single thing.
+21. **The Windows build runs on merge, on any change that touches packaging** (the installer, setup and uninstall, the spec files, the workflow, the ffmpeg pin), and on a manual or nightly basis. A packaging defect then blocks its own pull request instead of stopping the queue, and a change that cannot affect packaging does not pay for the build.
+22. **An end-to-end smoke run in CI**: a five-second clip through transcribe, translate, burn and export with a stub engine, including an Arabic RTL burn and a save-and-reopen. It catches the one class nothing else catches, a change that compiles, passes every gate, and fails in the user's hands.
+23. **A flaky test is fixed, not rerun.** A test that fails on a slow runner costs a full rerun each time until somebody decides it does not matter, and that decision is how a team learns to ignore CI.
+24. **One active editor per file at a time.** Reading and reviewing are never reserved. If a change depends on a file another branch is editing, wait for it or build on it as an explicitly agreed stacked branch, and name the shared files early in the pull request. Most of one night's conflicts were in the same four files, and none of them needed to be concurrent.
+25. **Start from current main, and sync again before landing if main moved.** CI and review then run on the final SHA. An earlier review does not carry over to a new head by itself. Four green runs went stale in a single night because main moved while they ran.
+26. **Four hundred lines is a signal to review and to split, not a blind limit.** A generated change or a file move can exceed it without growing the behaviour, and where splitting one change would stop the test proving the behaviour or leave a broken intermediate state, the exception is explained in the pull request. The fifteen-thousand-line changes are the ones that conflict and the ones nobody can review.
+27. **A decision is recorded before it is executed anywhere.** Private and commercial decisions are recorded by their outcome only, the approval itself is never published, and a decision that needs Aasem is asked in his own chat rather than inferred from silence.
+28. **The freeze ends when the queue is triaged, not when it is empty.** Fixing a broken main or a data-loss path is exempt from the cap and says so in its own name.
+29. **A green local run on a different interpreter is evidence, not proof.** CI on 3.11 is the judge, and a local pass on anything else is reported as evidence.
+30. **Unfreezing is one written decision naming the feature, the SHA and the evidence required.** A merge is not a release, and a green local run is not a release.
+31. **When a test is removed or skipped, the record says what behaviour it protected and what replaced it, or why it went.** Matching test counts prove nothing about coverage: a count that stays the same while the tests underneath it change is the most comfortable way to lose a behaviour.
