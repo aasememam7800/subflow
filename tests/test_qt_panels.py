@@ -224,8 +224,10 @@ class PanelsTest(unittest.TestCase):
 
         def fake_rows(models_dir, src_lang, dst, rows, engine="", progress=None,
                       cancel=None, log=None):
-            # المحرك بيعيد النص متغيّر الشكل، والاسم المعتمد لازم يرجع من الحماية
-            return [[row[0], row[1], "MACHINE: " + row[2]] for row in rows]
+            # المحرك بيعيد النص متغيّر الشكل، والاسم المعتمد لازم يرجع من الحماية.
+            # العلامة عربي عشان بوابة الحروف الجديدة (main) ما ترفضش الناتج:
+            # هدف عربي وناتج لاتيني = wrong_script، وده مش اللي بنختبره هنا.
+            return [[row[0], row[1], "آلة: " + row[2]] for row in rows]
 
         original_rows = translate.translate_rows
         translate.translate_rows = fake_rows
@@ -549,7 +551,14 @@ class PanelsTest(unittest.TestCase):
         self.addCleanup(dialog.deleteLater)
         names = [dialog.preset_card.engine.itemData(index)
                  for index in range(dialog.preset_card.engine.count())]
-        self.assertEqual(names, ["argos"])
+        # عقد #74: كل المحركات ظاهرة دايمًا، والسبب جنبها. الاختبار ده كان
+        # بيتأكد إن الأونلاين مخفي لحد ما المفتاح يتخزن؛ الإخفاء اتشال لأنه
+        # كان بيوهم المستخدم إن النسخة مفيهاش أونلاين.
+        self.assertIn("argos", names)
+        self.assertIn("deepl", names)
+        labels = [dialog.preset_card.engine.itemText(index)
+                  for index in range(dialog.preset_card.engine.count())]
+        self.assertTrue(all(label.strip() for label in labels))
         engine.settings_saved["deepl_key"] = "k"
         window.settings["deepl_key"] = "k"
         dialog.preset_card.refresh()
