@@ -1,9 +1,13 @@
 # Model sizes on set v1: what was measured, and what this box could not measure
 
-The decision this feeds: Arabic gets a larger default model. That trade is
-quality against memory and time, and only one of the three settings could be
-measured here. What follows is what was run, what was killed, and what that does
-and does not tell us.
+**The decision: the Arabic default stays small.** It had been recorded as
+"moves to a larger model pending measurement". The measurement has now happened,
+and it says the quality gain is unmeasured while the memory cost is measured, so
+the condition attached to the change was not met. This file records that, the
+evidence behind it, and the evidence that would reopen it.
+
+What follows is what was run, what was killed, and what that does and does not
+tell us.
 
 Everything below is the app's default decode path (`compare_models.py` ->
 `run_main.py`): int8 on the CPU, beam 5, VAD on, word timestamps on, no denoise,
@@ -95,17 +99,28 @@ wall clock, peak RSS - the same five columns as the table above - plus whether
 the `long` slot survives. Until those exist, the honest state of the decision is
 "quality gain unmeasured, memory cost measured and already above this box".
 
-## What this does not decide
+## The decision this measurement settled, and what would reopen it
 
-It does not decide the default, and it should not be read as "large-v3 is fine on
-a real machine". What it establishes is narrower and firmer:
+The default stays small. Not because the question was unanswerable, but because
+the evidence that was asked for did not arrive: the larger models produced no
+words on our own audio, so there is no gain to weigh, and what was weighed is a
+cost that already exceeds the machine.
 
-- the current default runs at 62.8% WER, 100% coverage, RTF 0.60 on one core,
-  and peaks at 1.35 GB;
-- medium and large-v3 need more than 1.8 GB before they can decode anything;
-- the quality gain of either is unknown on our own set.
+What would reopen it, concretely:
 
-If the gain turns out to be real, the shape that matches the evidence is a
-default that fits the machine the user has - medium on a machine with headroom,
-large-v3 offered with an explicit memory and time warning - and a warning that is
-grounded in a measured peak, not a guess.
+1. **A WER on set v1 for medium and for large-v3**, from a machine that can load
+   them - the workflow in `.github/workflows/asr-eval-models.yml` produces
+   exactly that, on `windows-latest`, for all three sizes.
+2. **A gain that clears the run-to-run spread.** Two identical runs of the
+   current default differ by 0.8 points of WER (63.6% against 62.8%) and 16 ms of
+   start MAE. A larger model has to beat that by a margin worth the memory, not
+   tie with it.
+3. **A measured peak that fits the machine the user has.** The current default
+   already peaks at 1,350 MB (see `MEMORY.md`), so "it fits" is a claim that needs
+   a number from the same run as the WER, not a vendor figure.
+4. **The long file surviving at the candidate size**, because the one piece of
+   field evidence points at file length and memory interacting: 40 minutes needed
+   about 2.4 GB and 21 minutes was OOM-killed at 1.5 GB.
+
+Until those four exist, the honest state is "no change, and here is the test that
+would justify one", which is a decision, not an open question.

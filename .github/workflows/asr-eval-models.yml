@@ -1,0 +1,184 @@
+name: ASR model size on set v1
+
+# Model-size measurement for the Arabic transcription default.
+#
+# Runs set v1 (tests/asr-eval/SET.md) through the app's default decode path at
+# small, medium and large-v3, and scores each run with tools/measure.py. It
+# exists because the first measurement was taken on a 2 GB, 1-core container
+# where the two larger models cannot even load, so the quality side of the
+# trade-off has no numbers yet. The runner here has the memory that box did not.
+#
+# Two rules this workflow keeps:
+#
+#  * Manual only. It takes tens of minutes per model, downloads two public
+#    corpora and about 5 GB of weights, so it is not a per-pull check.
+#
+#  * Metrics out, transcript text never. The reference set is derived from ArzEn
+#    (see tests/asr-eval/NOTICE.md) and must not be published; the srt files this
+#    job produces are transcriptions of that audio. Only results.json (numbers)
+#    and timing.jsonl (seconds and megabytes) are uploaded, and only for 7 days.
+#    Do not add the output directories themselves to the artifact.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.model }} on the Egyptian slot
+    runs-on: windows-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model: small
+            revision: 536b0662742c02347bc0e980a01041f333bce120
+          - model: medium
+            revision: 08e178d48790749d25932bbc082711ddcfdfbc4f
+          - model: large-v3
+            revision: edaa852ec7e145841d8ffdb056a99866b5f0a478
+    env:
+      PYTHONUTF8: '1'
+      HF_HUB_DISABLE_XET: '1'
+      OMP_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install ffmpeg
+        shell: bash
+        run: choco install ffmpeg --yes --no-progress
+
+      - name: Install the engine packages the app pins
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "faster-whisper==1.2.1" "ctranslate2==4.9.3" pyarrow huggingface_hub
+
+      - name: Fetch pinned ${{ matrix.model }} weights
+        shell: bash
+        env:
+          MODEL: ${{ matrix.model }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download("Systran/faster-whisper-" + os.environ["MODEL"],
+                            revision=os.environ["REVISION"],
+                            allow_patterns=["config.json", "tokenizer.json",
+                                            "vocabulary.txt", "model.bin"],
+                            local_dir=os.environ["RUNNER_TEMP"] + "/whisper-" + os.environ["MODEL"])
+          PY
+
+      - name: Build the private set from its public sources
+        shell: bash
+        # make_set.py writes audio/, refs/ and manifest.json into out/ next to
+        # itself, so it runs from a copy outside the tree. Nothing it produces is
+        # ever committed or uploaded.
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          cp tests/asr-eval/make_set.py build/make_set.py
+          cd build
+          python make_set.py
+          cd ..
+          python tests/asr-eval/build_set.py --out set-v1 --egyptian build/out --cache cache
+
+      - name: Check the set against its lock
+        shell: bash
+        # The reference text must match set-v1.lock.json exactly: that is what
+        # makes a number comparable with earlier runs. Audio bytes can differ
+        # between ffmpeg builds, so this step reports rather than gates, and
+        # tools/measure.py enforces the text lock on its own below.
+        continue-on-error: true
+        run: python tests/asr-eval/build_set.py --verify set-v1
+
+      - name: Transcribe the Egyptian slot at ${{ matrix.model }}
+        shell: bash
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          python tests/asr-eval/compare_models.py --set set-v1 --slot egyptian \
+            --model "$RUNNER_TEMP/whisper-$MODEL" --model-label "$MODEL" \
+            --out "out-$MODEL"
+
+      - name: Score it
+        shell: bash
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          python tools/measure.py --set set-v1 --srt "out-$MODEL" \
+            --json "out-$MODEL/results.json"
+
+      - name: Keep the metrics, drop the transcripts
+        shell: bash
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          set -euo pipefail
+          mkdir -p "metrics-$MODEL"
+          cp "out-$MODEL/results.json" "metrics-$MODEL/results.json"
+          cp "out-$MODEL/timing.jsonl" "metrics-$MODEL/timing.jsonl"
+          python - "$MODEL" <<'PY'
+          import json, os, platform, sys
+          model = sys.argv[1]
+          rows = [json.loads(line) for line in
+                  open("out-%s/timing.jsonl" % model, encoding="utf-8") if line.strip()]
+          audio = sum(row["audio_s"] for row in rows)
+          wall = sum(row["wall_s"] for row in rows)
+          summary = {"model": model, "clips": len(rows), "audio_s": round(audio, 1),
+                     "wall_s": round(wall, 1), "rtf": round(wall / audio, 3) if audio else None,
+                     "peak_mb": max([row.get("peak_mb") or 0 for row in rows] or [0]),
+                     "platform": platform.platform(), "python": platform.python_version(),
+                     "cpu_count": os.cpu_count()}
+          with open("metrics-%s/run.json" % model, "w", encoding="utf-8") as handle:
+              json.dump(summary, handle, indent=1)
+          print(json.dumps(summary))
+          PY
+
+      - name: Write the summary
+        shell: bash
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          python - "$MODEL" <<'PY'
+          import json, os, sys
+          model = sys.argv[1]
+          results = json.load(open("out-%s/results.json" % model, encoding="utf-8"))
+          run = json.load(open("metrics-%s/run.json" % model, encoding="utf-8"))
+          summary = results["summary"]
+          lines = [
+              "### %s on the Egyptian slot" % model,
+              "",
+              "| number | value |",
+              "| --- | --- |",
+              "| clips | %d |" % summary["clips"],
+              "| word error rate | %.1f%% |" % (summary["wer"] * 100),
+              "| CER | %.1f%% |" % (summary["cer"] * 100),
+              "| start bias / MAE | %+.0f / %.0f ms |" % (summary["start_bias"] * 1000,
+                                                          summary["start_mae"] * 1000),
+              "| speech coverage | %.1f%% |" % (summary["coverage"] * 100),
+              "| wall clock | %.0f s for %.0f s of audio (RTF %.2f) |" % (
+                  run["wall_s"], run["audio_s"], run["rtf"]),
+              "| peak RSS | %d MB |" % run["peak_mb"],
+              "| runner | %s, %s cores |" % (run["platform"], run["cpu_count"]),
+              "",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asr-eval-metrics-${{ matrix.model }}
+          path: metrics-${{ matrix.model }}
+          retention-days: 7

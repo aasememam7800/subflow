@@ -69,7 +69,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="One model size over one slot")
     parser.add_argument("--set", required=True)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--model", default="small", help="model size (default: the app's)")
+    parser.add_argument("--model", default="small",
+                        help="model size, or a local folder holding the weights")
+    parser.add_argument("--model-label", default="",
+                        help="name to record in timing.jsonl when --model is a local folder")
     parser.add_argument("--slot", default="egyptian",
                         help="manifest group to run, or 'all'")
     parser.add_argument("--only", default="", help="comma-separated clip ids")
@@ -78,6 +81,7 @@ def main(argv=None):
     parser.add_argument("--language", default="",
                         help="force one language; default: per clip from the manifest")
     args = parser.parse_args(argv)
+    label = args.model_label or args.model
 
     with open(os.path.join(args.set, "manifest.json"), encoding="utf-8") as handle:
         clips = json.load(handle)["clips"]
@@ -132,7 +136,7 @@ def main(argv=None):
             with open(os.path.join(args.out, clip["id"] + ".confidence.json"), "w",
                       encoding="utf-8") as handle:
                 json.dump(report, handle, ensure_ascii=False, indent=1)
-        row = {"clip": clip["id"], "model": args.model, "audio_s": clip["seconds"],
+        row = {"clip": clip["id"], "model": label, "audio_s": clip["seconds"],
                "wall_s": round(wall, 1), "rtf": round(wall / max(0.1, clip["seconds"]), 3),
                "peak_mb": peak_rss_mb(), "dropped_cues": dropped,
                "cues": len(rows)}
@@ -147,7 +151,7 @@ def main(argv=None):
     wall = sum(row["wall_s"] for row in rows)
     print("")
     print("%s: %d of %d clips, %.1f s audio, %.1f s wall, rtf %.2f, peak %s MB, "
-          "load %.1f s" % (args.model, len(rows), len(clips), audio, wall,
+          "load %.1f s" % (label, len(rows), len(clips), audio, wall,
                            (wall / audio) if audio else 0.0,
                            max([row["peak_mb"] or 0 for row in rows] or [0]), load_seconds))
     return 0
