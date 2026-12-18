@@ -351,6 +351,9 @@ class QueueRow(QtWidgets.QFrame):
         self.stage_line = widget
         self._has_stage_line = True
         self.stage_line_holder.show()
+        # السطر بيتظهر ويتخفي بعد ما بيتحط في الكارت، فالارتفاع بيتحسب تاني
+        # مع كل تغيير في ظهوره - وإلا الكارت بيفضل على طول قديم.
+        widget.installEventFilter(self)
         self._apply_height()
 
     def release_stage_line(self):
@@ -363,6 +366,7 @@ class QueueRow(QtWidgets.QFrame):
         self._has_stage_line = False
         self.stage_line_holder.hide()
         if widget is not None:
+            widget.removeEventFilter(self)
             widget.setParent(None)
         # الكارت بيرجع لطوله في نفس اللحظة: من غير الحساب ده الارتفاع القديم
         # بيفضل (٢٢ بكسل زيادة) لحد أول تحديث حالة بعده.
@@ -407,8 +411,11 @@ class QueueRow(QtWidgets.QFrame):
             if height <= 0:
                 height = self.stage_list.sizeHint().height()
             extra = max(24, height) + 4      # هامش تحت حاوية المراحل
-        if self.stage_line is not None and self._has_stage_line:
-            # السطر ارتفاعه ثابت (سطر واحد)، والحاوية هامشها ٢ تحت
+        if self.stage_line is not None and self._has_stage_line \
+                and not self.stage_line.isHidden():
+            # السطر ارتفاعه ثابت (سطر واحد)، والحاوية هامشها ٢ تحت.
+            # السطر المخفي مش بياخد مساحة: الكارت كان بيطول ٢٢ بكسل عشان
+            # سطر متحطّ في الكارت بس مش معروض (مفيش ملف شغّال).
             extra += self.stage_line.height() + 2
         wanted = base + extra
         if self.height() != wanted:
@@ -436,6 +443,13 @@ class QueueRow(QtWidgets.QFrame):
         if self.failed and not self._in_texts:
             # سطر السبب بيتقص حسب عرضه، فلازم يتعيد حسابه مع كل عرض جديد
             self._texts()
+
+    def eventFilter(self, watched, event):
+        """ظهور سطر التقدّم واختفاؤه بيغيّروا ارتفاع الكارت في نفس اللحظة."""
+        if watched is self.stage_line and event.type() in (QtCore.QEvent.Show,
+                                                           QtCore.QEvent.Hide):
+            self._apply_height()
+        return super(QueueRow, self).eventFilter(watched, event)
 
     def _repolish(self):
         self.style().unpolish(self)
