@@ -150,6 +150,29 @@ class PreflightFitTest(unittest.TestCase):
                 row.height(), one_row,
                 "%s: the chips did not wrap onto a second row at 640 px" % lang)
 
+    def test_the_run_on_box_says_automatic_and_keeps_the_rest_in_its_tooltip(self):
+        """«Automatic» بس في الخانة، والشرح كامل في التلميح: مفيش نص مقطوع."""
+        from subflow_qt.preflight import PresetCard
+        for lang in ("en", "ar"):
+            dialog = self.dialog(lang)
+            dialog.resize(WINDOW_W, 700)
+            for _ in range(4):
+                self.app.processEvents()
+            card = dialog.findChild(PresetCard)
+            self.assertIsNotNone(card, "%s: the preset card is missing" % lang)
+            index = card.device.findData("auto")
+            self.assertGreaterEqual(index, 0, "%s: no Automatic entry" % lang)
+            shown = card.device.itemText(index)
+            self.assertLessEqual(
+                len(shown), 12,
+                "%s: the entry is %r - a long entry is what truncates the box" % (lang, shown))
+            hint = card.device.toolTip()
+            self.assertTrue(hint.strip(), "%s: the tooltip is empty" % lang)
+            word = "CPU" if lang == "en" else "المعالج"
+            self.assertIn(word, hint,
+                          "%s: the tooltip does not carry the full explanation: %r"
+                          % (lang, hint))
+
     def test_the_long_device_notice_wraps_instead_of_being_cut(self):
         """نصيحة كارت الشاشة جملة طويلة: بتلفّ، ما بتتقصّش."""
         dialog = self.dialog("en")

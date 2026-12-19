@@ -350,7 +350,11 @@ class PresetCard(QtWidgets.QFrame):
         self.device.blockSignals(True)
         self.device.clear()
         for text, code in choices:
-            self.device.addItem(_i18n.t(text), code)
+            # «Automatic» بس، والشرح الكامل في التلميح: الجملة الطويلة كانت
+            # بتتحدد في خانتها (أو بتفرض عرض على النافذة كلها)، والسطر اللي
+            # تحت الخانة أصلاً بيقول اللي بيحصل على الجهاز ده.
+            self.device.addItem(_i18n.t(text) if code != "auto" else tr("device_auto"), code)
+        self.device.setToolTip(tr("device_auto_hint"))
         index = self.device.findData(current)
         self.device.setCurrentIndex(max(0, index))
         self.device.blockSignals(False)

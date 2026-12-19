@@ -284,7 +284,7 @@
     "plain": 0
   },
   "tests/test_qt_preflight_fit.py": {
-    "methods": 4,
+    "methods": 5,
     "plain": 0
   },
   "tests/test_qt_real_engine.py": {
