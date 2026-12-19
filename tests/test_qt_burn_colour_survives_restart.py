@@ -30,8 +30,11 @@ class ColourTest(WorkspaceFixture, unittest.TestCase):
 
     def test_every_style_key_has_a_settings_key(self):
         """مفتاح جديد في style() من غير سطر في الخريطة = لون بيضيع في صمت تاني."""
-        from subflow_qt.burnpanel import STYLE_SETTINGS, style_from_settings
-        produced = set(style_from_settings({}))
+        from subflow_qt.burnpanel import STYLE_SETTINGS
+        _engine, window = self.make()
+        # المقارنة على اللي _changed بيستهلكه فعلًا: style() من البانل، مش دالة
+        # مساعدة على dict فاضي
+        produced = set(window.workspace.burn_panel.style())
         self.assertEqual(produced, set(STYLE_SETTINGS),
                          "style() produces %s and the map covers %s"
                          % (sorted(produced), sorted(STYLE_SETTINGS)))
