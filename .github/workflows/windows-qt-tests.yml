@@ -1,0 +1,461 @@
+name: Windowed evidence for #182 (lock, close, queue)
+on:
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      pr:
+        # No default on purpose. A default that names a PR goes stale the day
+        # that PR merges, and the run then dies at checkout on a merge ref that
+        # no longer exists - which reads like a code failure to anyone who does
+        # not open the log. Name the PR you mean, every time.
+        description: 'PR number whose merge ref to test (140, 191, or a newer one) - required'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  pr-required:
+    name: A PR number must be named
+    # Only reachable from a dispatch that somehow carried no number: say so in
+    # one line instead of checking out a merge ref that may not exist.
+    if: github.event_name == 'workflow_dispatch' && (inputs.pr == '' || inputs.pr == null)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse to guess
+        run: |
+          echo "::error::No PR number was named. Dispatch this workflow with pr=<number>; the merge ref to check out is refs/pull/<number>/merge. There is deliberately no default, because a default naming a merged PR dies at checkout and looks like a code failure."
+          exit 1
+
+  poster-on-merge-ref:
+    name: Lock, close and queue tests on the synthetic merge of #182
+    if: inputs.pr == '182'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: windows
+      PYTHONUNBUFFERED: '1'
+    steps:
+      # The workflow lives on this probe branch; the code under test is the
+      # synthetic merge commit GitHub built for #182 (head over current main).
+      # Checkout is that ref, not a branch tip that happens to share its tree,
+      # and the SHA is resolved fresh at run time rather than assumed.
+      - name: Check out the synthetic merge ref
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ inputs.pr }}/merge
+          fetch-depth: 0
+
+      - name: Print the SHA that is checked out and the files it carries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = (git rev-parse HEAD).Trim()
+          Write-Host "checked out SHA: $sha"
+          Write-Host "resolved fresh at run time from refs/pull/182/merge"
+          Write-Host "parents: $((git rev-list --parents -n 1 HEAD).Trim())"
+          Write-Host "close/lock test file: $((Test-Path tests/test_qt_close_lock.py))"
+          Write-Host "right-click test file: $((Test-Path tests/test_qt_right_click.py))"
+          Write-Host "drop routing test file: $((Test-Path tests/test_drop_routing.py))"
+          Write-Host "lock test file: $((Test-Path tests/test_lock.py))"
+          git log --oneline -1
+          if (-not (Test-Path tests/test_qt_close_lock.py)) { Write-Error 'the close/lock test is not in this checkout'; exit 1 }
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+          cache: pip
+          cache-dependency-path: requirements-qt.txt
+
+      - name: Install the Qt requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt
+
+      - name: Put a pinned ffmpeg on PATH
+        shell: pwsh
+        env:
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A transient 503 from the mirror must not be fatal, and must not
+          # become a reason to accept a different artifact: three bounded
+          # attempts, the same pinned URL, the same pinned digest, and a loud
+          # failure if all three miss.
+          $fetched = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip -ErrorAction Stop
+              $fetched = $true
+              Write-Host ("ffmpeg download attempt " + $attempt + ": ok")
+              break
+            } catch {
+              Write-Host ("ffmpeg download attempt " + $attempt + " failed: " + $_.Exception.Message)
+              if ($attempt -lt 3) { Start-Sleep -Seconds 20 }
+            }
+          }
+          if (-not $fetched) {
+            Write-Error "ffmpeg download failed on all 3 attempts: the pinned archive could not be fetched, and the digest check never ran"
+            exit 1
+          }
+          $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host "ffmpeg sha256 computed: $hash"
+          Write-Host "ffmpeg sha256 expected: $($env:FFMPEG_SHA256)"
+          if ($hash -ne $env:FFMPEG_SHA256) { Write-Error "ffmpeg hash mismatch: $hash"; exit 1 }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
+          $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffprobe.exe | Select-Object -First 1
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'ffmpeg-bin'
+          New-Item -ItemType Directory -Path $tools -Force | Out-Null
+          Copy-Item $ffmpeg.FullName (Join-Path $tools 'ffmpeg.exe')
+          Copy-Item $ffprobe.FullName (Join-Path $tools 'ffprobe.exe')
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
+          Remove-Item ffmpeg.zip -Force
+
+      - name: Lock, close, right-click and queue tests on this checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host ("tested SHA: " + (git rev-parse HEAD).Trim())
+          python -c "import PySide6; print('PySide6:', PySide6.__version__)"
+          python -c "from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); print('platformName:', app.platformName()); print('screens:', len(app.screens()))"
+          $files = @(
+            'tests/test_qt_close_lock.py',
+            'tests/test_qt_right_click.py',
+            'tests/test_drop_routing.py',
+            'tests/test_lock.py'
+          )
+          $failed = $false
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { Write-Error "named file does not exist in this checkout: $f"; exit 1 }
+            $out = & python tools/run_tests.py $f 2>&1 | Tee-Object -Variable captured
+            $out | Write-Host
+            if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $f"; $failed = $true }
+            $line = ($out | Select-String -Pattern 'tests discovered=(\d+) executed=(\d+)' | Select-Object -Last 1)
+            if (-not $line) { Write-Host "NO COUNT LINE: $f - a run that reports nothing is not a pass"; $failed = $true }
+            elseif ($line.Matches[0].Groups[1].Value -eq '0') { Write-Host "ZERO DISCOVERED: $f - the file ran nothing"; $failed = $true }
+          }
+          if ($failed) { exit 1 }
+
+  # NOTE ON ATTRIBUTION: a dispatched run is recorded against the head of the
+  # branch it was dispatched from, so a check named after another PR (#140 here)
+  # appears on this branch's PR (#189). The code under test is whatever the job
+  # checks out - refs/pull/<pr>/merge - not this branch's tree. Read the
+  # 'checked out SHA' and 'parents' lines in the log, never the check's home.
+  evidence-140:
+    name: 140 toolbar, list height and one outputs row on the synthetic merge
+    if: inputs.pr == '140'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      QT_QPA_PLATFORM: windows
+      PYTHONUNBUFFERED: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - name: Check out refs/pull/140/merge
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/140/merge
+          fetch-depth: 0
+
+      - name: Fetch the probe scripts from this branch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($f in @('tools/probe_140_evidence.py', 'tools/probe_140_layout_fit.py')) {
+            git show ('origin/probe/poster-windowed-186:' + $f) | Out-File -Encoding utf8 $f
+          }
+          Write-Host 'probe scripts fetched'
+
+      - name: Preflight - every file this job will use must exist now
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host ("checked out SHA: " + (git rev-parse HEAD).Trim())
+          Write-Host ("parents: " + (git rev-list --parents -n 1 HEAD).Trim())
+          $needed = @(
+            'requirements-qt.txt',
+            'tools/run_tests.py',
+            'tools/probe_140_evidence.py',
+            'tools/probe_140_layout_fit.py',
+            'tests/test_layout_fit.py',
+            'tests/test_qt.py',
+            'tests/test_qt_stages.py'
+          )
+          $missing = @()
+          foreach ($f in $needed) {
+            if (Test-Path $f) { Write-Host ("PREFLIGHT ok      " + $f) }
+            else { Write-Host ("PREFLIGHT MISSING " + $f); $missing += $f }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Error ("preflight failed, missing: " + ($missing -join ', '))
+            exit 1
+          }
+          Write-Host ("PREFLIGHT all " + $needed.Count + " files present")
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+          cache: pip
+          cache-dependency-path: requirements-qt.txt
+
+      - name: Install the Qt requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt
+
+      - name: Put a pinned ffmpeg on PATH
+        shell: pwsh
+        env:
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A transient 503 from the mirror must not be fatal, and must not
+          # become a reason to accept a different artifact: three bounded
+          # attempts, the same pinned URL, the same pinned digest, and a loud
+          # failure if all three miss.
+          $fetched = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip -ErrorAction Stop
+              $fetched = $true
+              Write-Host ("ffmpeg download attempt " + $attempt + ": ok")
+              break
+            } catch {
+              Write-Host ("ffmpeg download attempt " + $attempt + " failed: " + $_.Exception.Message)
+              if ($attempt -lt 3) { Start-Sleep -Seconds 20 }
+            }
+          }
+          if (-not $fetched) {
+            Write-Error "ffmpeg download failed on all 3 attempts: the pinned archive could not be fetched, and the digest check never ran"
+            exit 1
+          }
+          $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host "ffmpeg sha256 computed: $hash"
+          if ($hash -ne $env:FFMPEG_SHA256) { Write-Error "ffmpeg hash mismatch: $hash"; exit 1 }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
+          $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffprobe.exe | Select-Object -First 1
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'ffmpeg-bin'
+          New-Item -ItemType Directory -Path $tools -Force | Out-Null
+          Copy-Item $ffmpeg.FullName (Join-Path $tools 'ffmpeg.exe')
+          Copy-Item $ffprobe.FullName (Join-Path $tools 'ffprobe.exe')
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
+          Remove-Item ffmpeg.zip -Force
+
+      - name: Print the platform and the measured numbers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host ("tested SHA: " + (git rev-parse HEAD).Trim())
+          python -c "from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); print('platformName:', app.platformName()); print('screens:', [(s.size().width(), s.size().height()) for s in app.screens()])"
+          $ev = & python tools/probe_140_evidence.py 2>&1
+          $ev | Write-Host
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the evidence script failed'; exit 1 }
+          if (-not ($ev | Select-String -Pattern 'widgets_showing_clip\.srt=\d+')) { Write-Error 'no outputs-row count was printed'; exit 1 }
+          if (-not ($ev | Select-String -Pattern 'line_list_height=\d+')) { Write-Error 'no line-list height was printed'; exit 1 }
+          $sha = (git rev-parse HEAD).Trim()
+          $par = (git rev-list --parents -n 1 HEAD).Trim()
+          $sum = @()
+          $sum += "## #140 windowed evidence"
+          $sum += ""
+          $sum += "- ref checked out: refs/pull/140/merge"
+          $sum += "- merge SHA: $sha"
+          $sum += "- parents: $par"
+          $sum += ""
+          $sum += "### Measured on this display"
+          $sum += ""
+          foreach ($line in ($ev | Select-String -Pattern '^EVIDENCE' | ForEach-Object { $_.Line })) {
+            $sum += "- " + ($line -replace '^EVIDENCE\s*', '')
+          }
+          $sum | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+          # Annotations are the third surface. GitHub keeps at most ten per step and
+          # the cap silently drops whatever comes after the tenth, so this is a fixed
+          # list in code order rather than a mirror of every line the probe prints.
+          # Every pattern must match, and exactly ten notices must be emitted: if a
+          # line is renamed, or the list ever grows past ten, the step fails loudly
+          # instead of letting the cap decide what a reviewer gets to see.
+          $noticeSpec = @(
+            @{ title = '140 en opening';          pattern = '^EVIDENCE en opening:' },
+            @{ title = '140 en burn bar open';    pattern = '^EVIDENCE en burn_bar_open:' },
+            @{ title = '140 ar opening';          pattern = '^EVIDENCE ar opening:' },
+            @{ title = '140 ar burn bar open';    pattern = '^EVIDENCE ar burn_bar_open:' },
+            @{ title = '140 outputs rows in card';pattern = '^EVIDENCE region card:' },
+            @{ title = '140 outputs row hit';     pattern = '^EVIDENCE hit:' },
+            @{ title = '140 outputs title';       pattern = '^EVIDENCE outputs_title=' },
+            @{ title = '140 card height';         pattern = '^EVIDENCE card_height=' }
+          )
+          $emitted = 0
+          Write-Host ("::notice title=140 merge SHA::" + $sha)
+          $emitted++
+          Write-Host ("::notice title=140 parents::" + $par)
+          $emitted++
+          foreach ($spec in $noticeSpec) {
+            $match = $ev | Select-String -Pattern $spec.pattern | Select-Object -First 1
+            if (-not $match) { Write-Error ("notice pattern matched nothing: " + $spec.pattern); exit 1 }
+            $clean = ($match.Line -replace '^EVIDENCE\s*', '')
+            Write-Host ("::notice title=" + $spec.title + "::" + $clean)
+            $emitted++
+          }
+          if ($emitted -ne 10) {
+            Write-Error ("emitted " + $emitted + " notices; the per-step annotation budget is 10")
+            exit 1
+          }
+
+      - name: The two behaviours, by case
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PYTHONPATH = "$env:GITHUB_WORKSPACE;$env:GITHUB_WORKSPACE\tests;$env:GITHUB_WORKSPACE\tools"
+          $failed = $false
+          $caseResults = @()
+          $cases = @(
+            'test_layout_fit.LayoutFitTest.test_the_toolbar_takes_two_rows_and_the_list_keeps_its_height',
+            'test_layout_fit.LayoutFitTest.test_check_is_reachable_through_the_quality_menu',
+            'test_qt_stages.StageUiTest.test_the_queue_row_expands_to_its_stages_and_outputs'
+          )
+          foreach ($c in $cases) {
+            Write-Host "CASE $c"
+            $out = & python -m unittest -v $c 2>&1
+            $out | Write-Host
+            if ($LASTEXITCODE -ne 0) { Write-Host "CASE FAILED: $c"; $failed = $true; $caseResults += "FAILED: $c" }
+            else { $caseResults += "OK: $c" }
+          }
+          $file = & python tools/probe_140_layout_fit.py 2>&1
+          $file | Write-Host
+          if ($LASTEXITCODE -ne 0) { Write-Host 'FAILED: test_layout_fit.py (excluding the screen-size case)'; $failed = $true }
+          if (-not ($file | Select-String -Pattern 'PROBE RESULT pass=')) { Write-Host 'NO RESULT LINE: test_layout_fit.py'; $failed = $true }
+          if (-not ($file | Select-String -Pattern 'PROBE EXCLUDED BY NAME')) { Write-Host 'NO EXCLUSION LINE: the exclusion must be stated, not silent'; $failed = $true }
+          $sum = @()
+          $sum += ""
+          $sum += "### Cases by name"
+          $sum += ""
+          foreach ($r in $caseResults) { $sum += "- $r" }
+          $sum += ""
+          $sum += "### test_layout_fit.py on this display"
+          $sum += ""
+          foreach ($line in ($file | Select-String -Pattern 'PROBE (cases|EXCLUDED|RESULT)')) {
+            $sum += "- " + $line.Line
+          }
+          $sum | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          foreach ($r in $caseResults) { Write-Host ("::notice title=140 case::" + $r) }
+          foreach ($line in ($file | Select-String -Pattern 'PROBE (EXCLUDED BY NAME|RESULT)')) {
+            Write-Host ("::notice title=140 layout fit::" + $line.Line)
+          }
+          if ($failed) { exit 1 }
+
+  # A lane for the updater lifetime fix (#191). Mohamed's signature on that PR
+  # waits on the required checks plus a windowed Windows result on the exact
+  # merge ref, with the named case EXECUTED rather than skipped or excluded.
+  # This job checks out refs/pull/191/merge, so read the 'checked out SHA' and
+  # 'parents' lines below, never the check's home branch.
+  evidence-191:
+    name: 191 update notice filter on the synthetic merge
+    if: inputs.pr == '191'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: windows
+      PYTHONUNBUFFERED: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - name: Check out refs/pull/191/merge
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/191/merge
+          fetch-depth: 0
+
+      - name: Print the SHA that is checked out and its parents
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse HEAD).Trim()
+          $parents = (git rev-list --parents -n 1 HEAD).Trim()
+          Write-Host ("checked out SHA: " + $sha)
+          Write-Host ("parents: " + $parents)
+          Write-Host ("ref requested: refs/pull/191/merge")
+          if (-not (Test-Path 'tests/test_qt_updater.py')) { Write-Error 'tests/test_qt_updater.py is not on this ref'; exit 1 }
+          Write-Host 'PREFLIGHT tests/test_qt_updater.py present'
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+          cache: pip
+          cache-dependency-path: requirements-qt.txt
+
+      - name: Install the Qt requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt
+
+      - name: The named case, by name, executed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host 'CASE test_qt_updater.QtUpdaterTests.test_the_filter_survives_a_wrapper_with_no_state'
+          python -m unittest tests.test_qt_updater.QtUpdaterTests.test_the_filter_survives_a_wrapper_with_no_state -v 2>&1 | Tee-Object -FilePath named-case.log
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the named case did not pass'; exit 1 }
+          $text = Get-Content named-case.log -Raw
+          if ($text -notmatch 'Ran 1 test') { Write-Error 'the named case did not run exactly one test'; exit 1 }
+          Write-Host 'CASE RESULT: executed, 1 test, OK'
+
+      - name: The valid-event path, by name, executed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host 'CASE test_qt_updater.QtUpdaterTests.test_showing_the_window_refreshes_once_only_when_due_and_enabled'
+          python -m unittest tests.test_qt_updater.QtUpdaterTests.test_showing_the_window_refreshes_once_only_when_due_and_enabled -v 2>&1 | Tee-Object -FilePath valid-event.log
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the valid-event case did not pass'; exit 1 }
+          $text = Get-Content valid-event.log -Raw
+          if ($text -notmatch 'Ran 1 test') { Write-Error 'the valid-event case did not run exactly one test'; exit 1 }
+          Write-Host 'VALID EVENT RESULT: executed, 1 test, OK'
+
+      - name: The whole updater file, with counts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/run_tests.py tests/test_qt_updater.py 2>&1 | Tee-Object -FilePath file-run.log
+          $code = $LASTEXITCODE
+          $text = Get-Content file-run.log -Raw
+          $counts = ($text -split "`n" | Where-Object { $_ -match 'discovered=' })
+          foreach ($line in $counts) { Write-Host ("FILE COUNTS " + $line.Trim()) }
+          if (-not $counts) { Write-Error 'the file run printed no discovered/executed counts'; exit 1 }
+          if ($code -ne 0) { Write-Error 'the updater file did not pass'; exit 1 }
+          Write-Host 'FILE RESULT: pass'
+
+      - name: Step summary
+        if: always()
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse HEAD).Trim()
+          $parents = (git rev-list --parents -n 1 HEAD).Trim()
+          $sum = @()
+          $sum += '### 191 update notice filter, on the synthetic merge'
+          $sum += ''
+          $sum += ('- ref checked out: refs/pull/191/merge')
+          $sum += ('- checked out SHA: ' + $sha)
+          $sum += ('- parents: ' + $parents)
+          if (Test-Path named-case.log) {
+            $named = (Get-Content named-case.log -Raw)
+            $sum += ('- named case: ' + $(if ($named -match 'Ran 1 test' -and $named -match 'OK') { 'executed, 1 test, OK' } else { 'see log' }))
+          }
+          if (Test-Path valid-event.log) {
+            $valid = (Get-Content valid-event.log -Raw)
+            $sum += ('- valid-event case: ' + $(if ($valid -match 'Ran 1 test' -and $valid -match 'OK') { 'executed, 1 test, OK' } else { 'see log' }))
+          }
+          if (Test-Path file-run.log) {
+            foreach ($line in (Get-Content file-run.log -Raw) -split "`n") {
+              if ($line -match 'discovered=') { $sum += ('- ' + $line.Trim()) }
+            }
+          }
+          $sum | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          foreach ($line in $sum) { if ($line.Trim()) { Write-Host ("::notice::" + $line) } }
