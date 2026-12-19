@@ -401,12 +401,23 @@ def main(argv):
         except Exception:
             pass
         return 2
+    # --marker ياخد مسار، فالمسار نفسه ما يتحسبش خيار مجهول
+    # --marker ياخد مسار، والمسار ما يتحسبش خيار مجهول
+    marker_path = ""
+    if "--marker" in argv:
+        index = argv.index("--marker")
+        if index + 1 >= len(argv):
+            print("--marker needs a path")
+            return 2
+        marker_path = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
     unknown = [a for a in argv if a.startswith("--")
                and a not in ("--write-baseline", "--timings", "--check-baseline")]
     if unknown:
         print("unknown option(s): %s" % ", ".join(unknown))
         print("usage: python tools/run_tests.py [--write-baseline] "
-              "[--check-baseline] [--timings out.json] [test files...]")
+              "[--check-baseline] [--timings out.json] [--marker out.json] "
+              "[test files...]")
         return 2
     write_baseline = "--write-baseline" in argv
     check_baseline = "--check-baseline" in argv
@@ -703,6 +714,18 @@ def main(argv):
         for p in problems:
             print("-", p)
         return 1
+    # آخر حاجة بيعملها الrunner: علامة إن الجولة دي وصلت لآخرها وعدّت. الملف
+    # بيتكتب بعد كل الفحوصات، فغيابه معناه إن العملية ماتت في النص - وساعتها
+    # كود خروج 0 ما ينفعش يعدّي، لأن الشغل اللي قال إنه عمله ما اتعملش.
+    if marker_path:
+        try:
+            with open(marker_path, "w", encoding="utf-8") as out:
+                json.dump({"scheduled": len(intended),
+                           "finished": len(finished),
+                           "files": intended}, out, ensure_ascii=False, indent=1)
+        except Exception as error:
+            print("could not write the completion marker: %s" % error)
+            return 1
     print("OK: every discovered file and test executed; no unexplained "
           "skip; baseline matches.")
     return 0

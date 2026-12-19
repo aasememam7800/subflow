@@ -228,8 +228,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $files = @(Get-Content shard.txt)
           if (-not $files) { Write-Error 'the shard is empty'; exit 1 }
-          python -X faulthandler tools/run_tests.py --timings timings-shard-${{ matrix.shard }}.json @files
-          exit $LASTEXITCODE
+          # A marker left by an earlier run would green a job that died, so it is
+          # removed first and the runner writes a fresh one only after every check
+          # has passed. No marker, or a marker that is not from this run, fails.
+          $marker = 'run-complete-shard-${{ matrix.shard }}.json'
+          Remove-Item $marker -Force -ErrorAction SilentlyContinue
+          python -X faulthandler tools/run_tests.py --marker $marker --timings timings-shard-${{ matrix.shard }}.json @files
+          $code = $LASTEXITCODE
+          if (-not (Test-Path $marker)) {
+            Write-Error "the runner exited $code without writing $marker: the shard did not finish, whatever the exit code says"
+            exit 1
+          }
+          exit $code
 
       # Per-test seconds, not a guess: this is what says which test is slow and
       # feeds the next balance of tools/test_timings.json.
