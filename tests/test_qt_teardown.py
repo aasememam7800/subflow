@@ -20,17 +20,17 @@ import tkstub  # noqa: E402
 
 tkstub.install()
 
-from PySide6 import QtCore, QtWidgets  # noqa: E402
-
-from qt_teardown import destroy  # noqa: E402
-
 try:
-    from shiboken6 import isValid
+    from PySide6 import QtCore, QtWidgets  # noqa: E402
+    from shiboken6 import isValid  # noqa: E402
+
+    from qt_teardown import destroy  # noqa: E402
+    HAVE_QT = True
 except Exception:                                     # pragma: no cover
-    isValid = None
+    HAVE_QT = False
 
 
-@unittest.skipUnless(isValid is not None, 'shiboken6 is not installed')
+@unittest.skipUnless(HAVE_QT, 'PySide6 is not installed')
 class TeardownTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
