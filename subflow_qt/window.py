@@ -17,7 +17,7 @@ from .lines import LinesPanel
 from .logview import LogDialog
 from .preflight import PreflightDialog
 from . import stages as stage_defs
-from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, LineSet,
+from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, MIXED_SOURCE, LineSet,
                    MODE_TRANSCRIBE_TRANSLATE_BURN,
                     MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE, load_lines)
 from .strings import tr, language_name
@@ -856,7 +856,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if watch_signature is not None:
             # تشغيل جاي من المتابعة: مفيش حد قدام الشاشة يفتحله مجلد الإخراج
             settings["open_output_after"] = False
-        if preset.src:
+        if preset.src == MIXED_SOURCE:
+            # الملفات مش على لغة واحدة: مفيش لغة واحدة تصف التشغيل، وكل ملف
+            # بيمشي بلغته، فالإعداد "auto" بدل نص بيشبه لغة.
+            settings["language"] = "auto"
+        elif preset.src:
             settings["language"] = preset.src
         if not self._space_is_enough(queue_paths=[entry.path for entry in files], settings=settings):
             return False

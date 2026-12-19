@@ -13,7 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import bidi
 from .state import (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE,
-                    MODE_TRANSCRIBE_TRANSLATE_BURN)
+                    MODE_TRANSCRIBE_TRANSLATE_BURN, MIXED_SOURCE)
 from .strings import tr
 from .widgets import button, label
 
@@ -450,7 +450,11 @@ class PresetCard(QtWidgets.QFrame):
     def _collect(self):
         preset = self.batch.preset
         preset.name = self.name.text().strip()
-        preset.src = self.src.currentData() or preset.src
+        # «مختلف» عرض مش اختيار: النص بتاعه حقيقي، فلو اتقرا هنا كان بيتحفظ في
+        # القالب والإعدادات ويوصل للمحرك كلغة مصدر، والترجمة تتخطى للأبد.
+        chosen = self.src.currentData() or ""
+        if chosen and chosen != MIXED_SOURCE:
+            preset.src = chosen
         preset.dst = self.dst.currentData() or preset.dst
         preset.engine_name = self.engine.currentData() or preset.engine_name
         preset.out_dir = self.out.text().strip()
@@ -479,9 +483,6 @@ def _fill_target_languages(box, code):
     index = box.findData(code)
     box.setCurrentIndex(index if index >= 0 else 0)
     box.blockSignals(False)
-
-
-MIXED_SOURCE = "\x00mixed"
 
 
 def _effective_source(files):
