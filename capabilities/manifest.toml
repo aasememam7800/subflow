@@ -365,9 +365,8 @@ expected = """Outline and header choices are what appears on the burned frame
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
-person = "docs/capabilities/families-person.md#burnstyle"
-proven = {}
+check = "auto"
+proven = { "ui-control:outline" = "tests/test_capability_window_burnstyle.py::BurnStyleTest::test_ui_control_outline", "ui-control:header_btn" = "tests/test_capability_window_burnstyle.py::BurnStyleTest::test_ui_control_header_btn" }
 covers = ["ui-control:outline", "ui-control:header_btn"]
 since = "2026-12-19"
 

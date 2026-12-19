@@ -54,7 +54,6 @@ ids: ui-control:preset, ui-control:preset_chip, ui-control:preset_save, ui-contr
 حدّد سطور، زحزح الوقت بقيمة، وشوف التوقيتات. **فشل:** سطر اتزحزح مرتين.
 
 ## burnstyle
-ids: ui-control:outline, ui-control:header_btn
 غيّر الحدود والهيدر، احرق، وشوف الفريم. **فشل:** اللي في الشاشة مش اللي اتحرق.
 
 ## glossaryui
