@@ -46,6 +46,10 @@ class UpdateNotice(QtCore.QObject):
         self.redirects = 0
         self.feed = bytearray()
         self.file_ready = False
+        # A manual check is the person asking, not the daily schedule: it runs
+        # even when today's stamp is already there, and it says what it found.
+        self.manual = False
+        self.checked_note = ""
         self.notice = QtWidgets.QLabel()
         self.button = QtWidgets.QPushButton()
         self.button.clicked.connect(self._clicked)
@@ -74,18 +78,25 @@ class UpdateNotice(QtCore.QObject):
         if self.window.isVisible():
             self.check()
 
-    def check(self):
+    def check(self, force=False):
         # Keep an approved transfer or verified installer handoff intact.
         if self.mode not in ("check", "offer") or self.reply is not None:
-            return
+            return False
         # Read the switch and the stamp here, at the call itself. Hiding the
         # offer is not enough: a person who turned the check off must not have
         # the app talk to GitHub at all.
-        if not check_due(self.settings, time.time()):
-            return
+        #
+        # force is the visible "check now" entry: the person asked, so the
+        # once-a-day stamp does not apply. The switch is about the automatic
+        # check, and it is not touched here.
+        if not force and not check_due(self.settings, time.time()):
+            return False
+        self.manual = bool(force)
+        self.checked_note = ""
         self.mode = "check"
         self._render()
         self._request(FEED_URL)
+        return True
 
     def set_enabled(self, enabled):
         """Apply the saved preference only to automatic release discovery."""
@@ -185,6 +196,10 @@ class UpdateNotice(QtCore.QObject):
             finally:
                 if answered:
                     self._stamp_check()
+                if self.manual and self.update is None:
+                    self.checked_note = tr("update_up_to_date")
+                    QtCore.QTimer.singleShot(15000, self, self._clear_note)
+                self.manual = False
                 self.feed.clear()
                 self.mode = "offer"
                 self._render()
@@ -285,12 +300,37 @@ class UpdateNotice(QtCore.QObject):
         self._render()
         self._request(self.update.url)
 
+    def _clear_note(self):
+        if self.checked_note:
+            self.checked_note = ""
+            self._render()
+
+    def _hide_notice(self):
+        self.notice.hide()
+        self.button.hide()
+        self.window.statusBar().hide()
+
     def _render(self, *_args):
-        if (self.update is None or self.mode == "check"
-                or (self.mode == "offer" and not check_enabled(self.settings))):
-            self.notice.hide()
+        if self.mode == "check":
+            # The automatic check stays silent; a manual one says it is running,
+            # otherwise the entry looks like it did nothing.
+            if self.manual:
+                self.notice.setText(tr("update_checking"))
+                self.notice.show()
+                self.button.hide()
+                self.window.statusBar().show()
+            else:
+                self._hide_notice()
+            return
+        if self.checked_note:
+            self.notice.setText(self.checked_note)
+            self.notice.show()
             self.button.hide()
-            self.window.statusBar().hide()
+            self.window.statusBar().show()
+            return
+        if (self.update is None
+                or (self.mode == "offer" and not check_enabled(self.settings))):
+            self._hide_notice()
             return
         if self.mode == "download":
             percent = self.verifier.received * 100 // self.update.size
