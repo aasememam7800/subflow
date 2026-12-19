@@ -21,6 +21,7 @@ import i18n
 from subflow_qt import theme
 from subflow_qt.window import MainWindow
 from test_qt import FakeEngine
+from qt_teardown import destroy  # noqa: E402
 
 
 class SessionStandDownTest(unittest.TestCase):
@@ -36,7 +37,7 @@ class SessionStandDownTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return engine, window
 
     def _catch_messages(self):

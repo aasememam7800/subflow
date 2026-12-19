@@ -19,6 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+from qt_teardown import destroy  # noqa: E402
 
 import tkstub  # noqa: E402
 
@@ -139,7 +140,7 @@ class LayoutFitTest(unittest.TestCase):
             self.app.processEvents()
         window.resize(WINDOW_W, WINDOW_H)
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return window
 
     def states(self, lang="en"):
