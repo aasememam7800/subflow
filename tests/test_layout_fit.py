@@ -453,6 +453,49 @@ class LayoutFitTest(unittest.TestCase):
                 self.assertEqual(sorted(seen), in_menu,
                                  "%s: menu triggered %s" % (lang, seen))
 
+    def test_check_is_reachable_through_the_quality_menu(self):
+        """«افحص الجودة» بيتنفّذ من قايمة «الجودة»، وده الطريق الوحيد ليه.
+
+        الاسم ده مش زرار على الشريط، فمش داخل في الاثناشر اللي الاختبار التاني
+        بيعدّهم. الاختبار هنا بيمشي الطريق نفسه: بيفتح قايمة «الجودة»، بيدوّر
+        على «افحص الجودة» جواها، بيشغّله، وبيتأكد إن الإشارة طلعت. لو الصف
+        اتشال من القايمة، أو الحالة اتشالت من run_editor_action، ده بيقع.
+        """
+        from subflow_qt.strings import tr
+        real_menu = QtWidgets.QMenu
+        for lang in ("en", "ar"):
+            window = self._loaded_lines(lang)
+            panel = window.workspace.lines
+            opened = []
+
+            class RecordingMenu(real_menu):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    opened.append(self)
+
+                def exec(self, *args, **kwargs):
+                    return None
+
+                exec_ = exec
+
+            fired = []
+            panel.checkRequested.connect(lambda: fired.append(True))
+            QtWidgets.QMenu = RecordingMenu
+            try:
+                self.assertTrue(panel.run_editor_action("quality"),
+                                "%s: quality is not an action" % lang)
+                self.app.processEvents()
+            finally:
+                QtWidgets.QMenu = real_menu
+            labels = [action.text() for action in opened[-1].actions()] if opened else []
+            self.assertIn(tr("editor_check"), labels,
+                          "%s: no check entry in the quality menu (%s)" % (lang, labels))
+            checks = [a for a in opened[-1].actions() if a.text() == tr("editor_check")]
+            checks[0].trigger()
+            self.app.processEvents()
+            self.assertTrue(fired,
+                            "%s: check is in the menu but does not reach checkRequested" % lang)
+
     def test_the_toolbar_takes_two_rows_and_the_list_keeps_its_height(self):
         """الشريط مابيزحفش على قايمة السطور: صفين بالكتير، والقايمة مش أقل من ٢٨٠.
 
