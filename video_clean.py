@@ -5223,6 +5223,11 @@ def open_in_running_copy(paths, timeout=1.5, wait=None):
     while True:
         handed, pid = _try_open_ports(line, timeout)
         if handed:
+            # العملية دي لسه جايّة من ضغطة المستخدم على الملف، فمعاها حق المقدمة
+            # دلوقتي. النسخة اللي خدت الملف محتاجاه عشان تقدر تجيب نافذتها
+            # قدامه: من غير النداء ده SetForegroundWindow عندها بيرجع False
+            # بصمت، والنافذة تفضل ورا باقي النوافذ والملف في الطابور.
+            _allow_foreground(pid)
             log("Explorer: handed %d file(s) to the copy that owns the session (pid %s)"
                 % (len(paths), pid or "?"))
             return True
