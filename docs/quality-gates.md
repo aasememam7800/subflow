@@ -26,7 +26,7 @@ passes. That is a different claim from the one in the name, so the gate now take
 three inputs it did not derive from the commit:
 
 - the two sides, from the event (`github.event.pull_request.base.sha` and
-  `.head.sha`, or the merge group's `base_sha`/`head_sha`);
+  `.head.sha`);
 - the tree the run measured, read from that job's own identity certificate
   (`ci-identity-<job>.json`), not from the commit;
 - the commit that was checked out, whose tree has to be that same measured tree.
@@ -40,7 +40,21 @@ It then rebuilds the merge of the two sides and compares:
   full hashes and the files that differ, and fails.
 
 Two self-test cases cover the difference: a clean merge on a **different base**
-fails, and a checkout that is not the measured tree fails.
+fails, and a checkout that is not the tree the event names fails.
+
+That claim is only available where the event names two sides independent of the
+commit under test, which is the pull request. On `push` and `workflow_dispatch`
+the event names no sides at all, and on `merge_group` its `head_sha` *is* the
+merge being tested, so a comparison against it is the same circularity in a
+different costume. Those runs make the smaller claim and say so out loud: the
+gate prints `CLAIM  : determinism only`, it refuses an `--expected-tree` that
+comes from the run itself, and the job writes the same sentence into the step
+summary. What is proven there is that the landing is the merge of its own two
+parents; what is not proven is that this tree is the tree the checks ran on. A
+merge group is the same shape as a push: its `head_sha` is the assembled group
+head, so this verifies the identity of the group's tree and does not rebuild the
+group from the candidates it was assembled from — those inputs are not in the
+event.
 
 A landing with one parent (squash, rebase) has no merge to rebuild. On a push
 event that is accepted and said out loud (`--allow-single-parent`); on a pull
@@ -100,16 +114,25 @@ them carried references to tests that had been deleted. In the allowlist files
 it checks `reason:` lines only: a `module:` or `name:` key names the thing that
 was deleted, so its absence is the subject, not a dead reference.
 
+The path and the name are also checked as a pair when a document writes them
+together with `::`. Checking each half separately
+lets a wrong attribution through whenever the paragraph happens to name the right
+file somewhere else in the same paragraph, so the written pair is what decides,
+and a name that is not written with any file is attributed to the nearest file
+named above it in the paragraph.
+
 A document that is deliberately about something deleted says so with a marker:
 
 ```text
-<!-- not-in-tree: the ten modules were deleted when the pages became one workspace -->
+<!-- not-in-tree: <each reference it exempts> | <why it is gone> -->
 ```
 
 The marker covers the paragraph it sits in, the gate prints every marked
 paragraph in its output so a marker is never silent, and the marker itself is
-checked: if the thing it marks is in the tree again, the marker is stale and the
-build fails.
+checked: if any reference the marker names is in the tree again, the marker is
+stale and the build fails. A marker that names three references goes stale as
+soon as one of them comes back, because a marker that is half true is a
+paragraph that reads as history while part of it is present again.
 
 ## 4. A recurring error with no test behind it
 
@@ -117,7 +140,15 @@ build fails.
 entry carries at least two dated occurrences with their evidence, the guard that
 stops the next one, and the test that exists today and would fail if it came
 back. `tools/recurring_errors.py` fails the build when an entry has one
-occurrence, no test, or a test name the named file does not define.
+occurrence, no test, a date that is not a real calendar date, a test name the
+named file does not define, or a test in a path the runner never collects
+(`tests/**/test_*.py`): a guard the suite does not run is not a guard.
+
+Each occurrence carries its own `id`, and the evidence reference is separate
+from it. Two references to one happening — the document it was written in and
+the pull request it was fixed in — are one occurrence, and the register refuses
+the same id twice. Without the id, "two occurrences" would only mean "two
+strings", and two descriptions of one incident would count as a repeat.
 
 Adding an error to the register is a decision, not a note: it says this happened
 twice and here is what catches it. An error that happened once belongs in its
@@ -202,3 +233,19 @@ pull request instead of the queue.
 - **Nothing here has been run on Windows.** The gates are stdlib Python and git;
   the CI runs them on ubuntu, and the tests in `tests/test_quality_gates.py` run
   them in the Windows shards as well.
+
+## Follow-up work, deliberately left out of this pull request
+
+This round closes here, so three known edges of the marker rule are written down
+instead of fixed in the same change:
+
+- **A marker covers its whole paragraph.** A paragraph that mixes history with
+  the present needs the marker to name every reference it exempts, and a reader
+  who marks one reference gets the others checked. Making the unit smaller than
+  the paragraph is a design change, not a fix.
+- **A marker that names two references is parsed on commas.** Each name is
+  checked on its own, which is what the rule needs, but a name that itself
+  contains a comma cannot be written.
+- **A marker on a paragraph with no references is not checked at all.** The gate
+  skips a block that has nothing to resolve before it looks at the marker, so a
+  marker with no reason passes there.
