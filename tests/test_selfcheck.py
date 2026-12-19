@@ -171,6 +171,71 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
         self.assertEqual(len(report["measured"]), 2, "one row with two checks must count two")
 
+    def test_a_member_with_no_proven_key_and_no_person_steps_is_a_problem(self):
+        """القدرة اللي صف بيغطيها ومحدش بيسأل عن نتيجتها: مفيش فحص خالص."""
+        body = BASE_ROW.replace('since = "2026-12-19"',
+                                'covers = ["ui-control:start_btn", "ui-control:clear_btn"]\n'
+                                'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work" }\n'
+                                'since = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn", "ui-control:clear_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        self.assertIn("no check at all for ui-control:clear_btn",
+                      json.dumps(report["problems"], ensure_ascii=False))
+        self.assertEqual(report["measured"], ["ui-control:start_btn"])
+
+    def test_person_steps_that_name_their_ids_close_the_gap(self):
+        """نفس الحالة، بس الصف بقى both والمستند بيسمّي اللي خطوات الشخص بتعدّي عليه."""
+        with open(os.path.join(self.root, "docs_steps.md"), "w", encoding="utf-8") as handle:
+            handle.write("# خطوات\n\n## queue\nids: ui-control:clear_btn\n\nافتح الطابور.\n")
+        body = BASE_ROW.replace('check = "auto"', 'check = "both"').replace(
+            'since = "2026-12-19"',
+            'covers = ["ui-control:start_btn", "ui-control:clear_btn"]\n'
+            'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work" }\n'
+            'person = "docs_steps.md#queue"\n'
+            'since = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn", "ui-control:clear_btn"])
+        self.assertEqual(report["problems"], [])
+        self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
+        self.assertEqual(report["measured"], ["ui-control:start_btn"])
+        self.assertEqual(report["walked"], ["ui-control:clear_btn"])
+
+    def test_person_steps_that_name_no_ids_are_a_problem(self):
+        with open(os.path.join(self.root, "docs_steps.md"), "w", encoding="utf-8") as handle:
+            handle.write("# خطوات\n\n## queue\n\nافتح الطابور.\n")
+        body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
+            'since = "2026-12-19"',
+            'covers = ["ui-control:start_btn"]\nperson = "docs_steps.md#queue"\nsince = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        self.assertIn("names no ids", json.dumps(report["problems"], ensure_ascii=False))
+
+    def test_person_steps_that_walk_an_id_the_row_does_not_cover_are_a_problem(self):
+        with open(os.path.join(self.root, "docs_steps.md"), "w", encoding="utf-8") as handle:
+            handle.write("## queue\nids: ui-control:other_btn\n")
+        body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
+            'since = "2026-12-19"',
+            'covers = ["ui-control:start_btn"]\nperson = "docs_steps.md#queue"\nsince = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn", "ui-control:other_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        said = json.dumps(report["problems"], ensure_ascii=False)
+        self.assertIn("which the row does not cover", said)
+
+    def test_person_steps_that_walk_an_id_the_code_lacks_are_a_problem(self):
+        with open(os.path.join(self.root, "docs_steps.md"), "w", encoding="utf-8") as handle:
+            handle.write("## queue\nids: ui-control:gone_btn\n")
+        body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
+            'since = "2026-12-19"',
+            'covers = ["ui-control:gone_btn"]\nperson = "docs_steps.md#queue"\nsince = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        said = json.dumps(report["problems"], ensure_ascii=False)
+        self.assertIn("the code does not have", said)
+
     def test_the_manifest_in_this_tree_has_no_problems(self):
         report = selfcheck.run(root=ROOT, manifest=os.path.join(ROOT, "capabilities", "manifest.toml"))
         self.assertEqual(report["problems"], [])
