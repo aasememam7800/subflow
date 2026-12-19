@@ -45,6 +45,15 @@ def main():
         engine.log_exception("high-DPI rounding policy failed")
 
     app = QtWidgets.QApplication(sys.argv)
+    # النبض: الشاهد بيدوّر على غيابه. الخيط الرئيسي بينبّض كل ثانية، وأول ما
+    # يقف، الشاهد بيكتب اسم الدالة اللي وقف فيها بدل ما نسيبها تخمين.
+    try:
+        from PySide6 import QtCore as _QtCore
+        heartbeat = _QtCore.QTimer(app)
+        heartbeat.timeout.connect(engine.beat)
+        heartbeat.start(1000)
+    except Exception:
+        engine.log_exception("heartbeat timer could not start")
     if not engine.claim_session():
         # نسخة تانية ماسكة الجلسة: بنجيب نافذتها لو نقدر، ونقول للمستخدم بوضوح،
         # وبعدين نقفل من غير ما نلمس النسخة التانية ولا إعداداتها.

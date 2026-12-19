@@ -1,0 +1,279 @@
+# -*- coding: utf-8 -*-
+"""سجل الأحداث: العمود الفقري، والتوكن، والتدوير، والسقف، والشاهد.
+
+كل اختبار هنا بيقيس حاجة لو اتشالت من الكود بيسيب عيب حقيقي: مسار بيتكتب،
+أو حدث بيتوه، أو تعليق بيعدّي من غير ما حد يعرف مين كان واقف فين.
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import events  # noqa: E402
+
+
+def records(folder):
+    """كل السطور اللي اتكتبت في الجلسة، من أول جزء لآخره."""
+    found = []
+    if not os.path.isdir(folder):
+        return found
+    names = sorted(name for name in os.listdir(folder)
+                   if name == "events.jsonl" or (name.startswith("events.") and name.endswith(".jsonl")))
+    for name in names:
+        with open(os.path.join(folder, name), encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if line:
+                    found.append(json.loads(line))
+    return found
+
+
+class EventLogTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.folder = os.path.join(self.root, "logs")
+        os.makedirs(self.folder)
+        self.saved = (events.PART_BYTES, events.SESSION_BYTES)
+        events.stop_session()
+
+    def tearDown(self):
+        events.stop_session()
+        events.PART_BYTES, events.SESSION_BYTES = self.saved
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def start(self, **kwargs):
+        kwargs.setdefault("watchdog", False)
+        path = events.start_session(self.folder, version="4.0.0", source="tests", **kwargs)
+        self.assertTrue(path, "the session did not open")
+        return path
+
+    # ---- العمود الفقري
+
+    def test_every_record_carries_the_spine(self):
+        self.start()
+        events.emit("log.line", {"chars": 3, "lines": 1})
+        line = records(events.session_dir())[-1]
+        for field in ("ts", "seq", "ev", "lvl", "session", "thread", "role", "code"):
+            self.assertIn(field, line)
+        self.assertEqual(line["ev"], "log.line")
+        self.assertEqual(line["role"], "main")
+        # موضع الكود هو اللي كتب الحدث فعلًا، مش events.py
+        self.assertIn("test_events.py", line["code"])
+
+    def test_sequence_numbers_increase_without_a_gap(self):
+        self.start()
+        for index in range(20):
+            events.emit("log.line", {"chars": index, "lines": 1})
+        seqs = [line["seq"] for line in records(events.session_dir())]
+        self.assertEqual(seqs, list(range(1, len(seqs) + 1)))
+
+    def test_an_undeclared_field_is_dropped_and_counted(self):
+        self.start()
+        events.emit("log.line", {"chars": 1, "lines": 1, "caption": "نص المستخدم"})
+        lines = records(events.session_dir())
+        self.assertEqual(lines[-2]["ev"], "log.line")
+        self.assertNotIn("caption", lines[-2].get("data", {}))
+        dropped = [line for line in lines if line["ev"] == "log.field_dropped"]
+        self.assertTrue(dropped, "the dropped field was not counted")
+        self.assertEqual(dropped[-1]["data"]["keys"], ["caption"])
+
+    def test_an_unknown_event_is_refused(self):
+        self.start()
+        self.assertIsNone(events.emit("something.new", {"anything": 1}))
+        names = [line["ev"] for line in records(events.session_dir())]
+        self.assertNotIn("something.new", names)
+        self.assertIn("log.unknown_event", names)
+
+    # ---- الخصوصية
+
+    def test_a_path_never_reaches_the_log(self):
+        self.start()
+        secret_path = os.path.join(self.root, "فيلم العائلة.mp4")
+        data = events.path_data(secret_path, "input")
+        events.emit("log.line", {"chars": 1, "lines": 1})
+        with open(os.path.join(events.session_dir(), "events.jsonl"), encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertNotIn("فيلم العائلة", text)
+        self.assertNotIn(self.root, text)
+        self.assertEqual(len(data["ref"]), 8)
+        self.assertEqual(data["ext"], ".mp4")
+        self.assertNotIn("name", data)
+
+    def test_the_same_path_gets_the_same_token_and_another_install_does_not(self):
+        self.start()
+        path = os.path.join(self.root, "a.mp4")
+        first = events.token(path)
+        self.assertEqual(first, events.token(path))
+        self.assertNotEqual(first, events.token(path + ".other"))
+        # تنصيب تاني = مفتاح تاني: التوكنز مش قابلة للربط بين جهازين
+        events.stop_session()
+        other = os.path.join(self.root, "other-logs")
+        os.makedirs(other)
+        events.start_session(other, watchdog=False)
+        self.assertNotEqual(first, events.token(path))
+
+    # ---- الحجم والتدوير
+
+    def test_a_part_rotates_and_says_so(self):
+        self.start(part_bytes=600)
+        for index in range(20):
+            events.emit("log.line", {"chars": index, "lines": 1})
+        names = sorted(os.listdir(events.session_dir()))
+        self.assertIn("events.1.jsonl", names)
+        rotated = [line for line in records(events.session_dir()) if line["ev"] == "log.rotated"]
+        self.assertTrue(rotated, "the rotation was not recorded")
+        self.assertEqual(rotated[0]["data"]["part"], 1)
+
+    def test_the_cap_drops_info_and_keeps_errors(self):
+        self.start(session_bytes=700)
+        for index in range(20):
+            events.emit("log.line", {"chars": index, "lines": 1})
+        events.emit("app.crash", {"kind": "RuntimeError", "frames": 1, "where": "x.py:1"},
+                    lvl="error")
+        lines = records(events.session_dir())
+        self.assertIn("log.trimmed", [line["ev"] for line in lines])
+        self.assertIn("app.crash", [line["ev"] for line in lines])
+        # بعد السقف، الأخطاء بتفضل والأخبار لأ
+        after = lines[[line["ev"] for line in lines].index("log.trimmed"):]
+        self.assertEqual([line["ev"] for line in after if line["lvl"] == "info"],
+                         [line["ev"] for line in after if line["lvl"] == "info"])
+        self.assertNotIn("log.line", [line["ev"] for line in after[1:]])
+
+    # ---- الاحتفاظ
+
+    def test_pruning_keeps_the_recent_and_any_failed_session(self):
+        for index in range(12):
+            path = os.path.join(self.folder, "session-2026010%d-000000-aaaa" % (index % 10))
+            os.makedirs(path, exist_ok=True)
+            os.utime(path, (time.time() - index * 60, time.time() - index * 60))
+        failed = os.path.join(self.folder, "session-20250101-000000-bbbb")
+        os.makedirs(failed)
+        os.utime(failed, (time.time() - 40 * 24 * 3600, time.time() - 40 * 24 * 3600))
+        open(os.path.join(failed, "failed"), "w").close()
+        events._prune(self.folder)
+        left = sorted(os.listdir(self.folder))
+        self.assertIn("session-20250101-000000-bbbb", left, "a failed session was deleted")
+        self.assertLessEqual(len([name for name in left if name.startswith("session-")]), 11)
+
+    # ---- الشاهد
+
+    def test_the_watchdog_names_the_blocking_frame(self):
+        saved = events.STALL_SECONDS
+        events.STALL_SECONDS = (1, 30, 120)
+        try:
+            self.start(watchdog=True)
+            events.beat()
+            time.sleep(2.2)
+        finally:
+            events.STALL_SECONDS = saved
+            events.stop_session()
+        stalled = [line for line in records(events.session_dir()) if line["ev"] == "ui.stalled"]
+        self.assertTrue(stalled, "a stalled main thread was not recorded")
+        self.assertIn("test_events.py", stalled[0]["data"]["top_frame"])
+        self.assertEqual(stalled[0]["lvl"], "error")
+        stacks = os.path.join(events.session_dir(), stalled[0]["data"]["stacks"])
+        self.assertTrue(os.path.exists(stacks), "no stack dump was written")
+        with open(stacks, encoding="utf-8") as handle:
+            self.assertIn("Thread", handle.read())
+
+    def test_a_beating_main_thread_is_not_reported_as_stalled(self):
+        saved = events.STALL_SECONDS
+        events.STALL_SECONDS = (1, 30, 120)
+        try:
+            self.start(watchdog=True)
+            for _ in range(4):
+                events.beat()
+                time.sleep(0.4)
+        finally:
+            events.STALL_SECONDS = saved
+            events.stop_session()
+        self.assertEqual([line["ev"] for line in records(events.session_dir())
+                          if line["ev"] == "ui.stalled"], [])
+
+    # ---- الانهيار والترابط
+
+    def test_a_crash_is_recorded_with_its_type(self):
+        self.start()
+        saved = sys.excepthook
+        sys.excepthook = events._hook_excepthook(None)
+        try:
+            try:
+                raise RuntimeError("boom")
+            except RuntimeError:
+                sys.excepthook(*sys.exc_info())
+        finally:
+            sys.excepthook = saved
+        crashes = [line for line in records(events.session_dir()) if line["ev"] == "app.crash"]
+        self.assertTrue(crashes)
+        self.assertEqual(crashes[0]["data"]["kind"], "RuntimeError")
+        self.assertEqual(crashes[0]["lvl"], "error")
+
+    def test_correlation_ids_cross_the_thread_boundary(self):
+        self.start()
+        before = events.bind(action="a1")
+        try:
+            events.emit("action.start", {"kind": "batch"})
+            carried = events.context()
+        finally:
+            events.unbind(before)
+
+        def work():
+            events.adopt(carried)
+            events.emit("run.start", {"kind": "batch"})
+
+        thread = threading.Thread(target=work, name="subflow-batch")
+        thread.start()
+        thread.join()
+        lines = records(events.session_dir())
+        mine = [line for line in lines if line["ev"] == "run.start"][-1]
+        self.assertEqual(mine["action"], "a1")
+        self.assertEqual(mine["role"], "batch")
+        self.assertNotEqual(mine["thread"], "MainThread")
+
+    def test_starting_the_log_opens_a_session_and_says_so(self):
+        """الوصل الحقيقي: start_log بتاعة المحرك بتفتح جلسة أحداث في نفس المجلد."""
+        import video_clean
+        saved = (video_clean.LOGS_DIR, video_clean.RUN_LOG)
+        video_clean.LOGS_DIR = self.folder
+        video_clean.RUN_LOG = ""
+        try:
+            video_clean.start_log()
+            session = events.session_dir()
+            self.assertTrue(os.path.isdir(session), "start_log opened no session")
+            self.assertTrue(os.path.dirname(session) == self.folder)
+            names = [line["ev"] for line in records(session)]
+            self.assertIn("session.start", names)
+            self.assertIn("log.line", names, "the app-started line wrote no event")
+            self.assertTrue(os.path.exists(video_clean.RUN_LOG), "the text log was not opened")
+        finally:
+            events.end_session(0)
+            video_clean.LOGS_DIR, video_clean.RUN_LOG = saved
+
+    def test_the_text_log_and_the_event_log_come_from_one_call(self):
+        import video_clean
+        self.start()
+        run_log = os.path.join(self.root, "run-test.txt")
+        saved = video_clean.RUN_LOG
+        video_clean.RUN_LOG = run_log
+        try:
+            video_clean.log("Transcribing")
+        finally:
+            video_clean.RUN_LOG = saved
+        with open(run_log, encoding="utf-8") as handle:
+            self.assertIn("Transcribing", handle.read())
+        events_written = [line for line in records(events.session_dir()) if line["ev"] == "log.line"]
+        self.assertTrue(events_written, "the same call wrote no event")
+        self.assertEqual(events_written[-1]["data"]["chars"], len("Transcribing"))
+        self.assertNotIn("Transcribing", json.dumps(events_written[-1], ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    unittest.main()

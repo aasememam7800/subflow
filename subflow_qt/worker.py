@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """شغل التفريغ في خيط لوحده. كل التواصل مع الواجهة بإشارات (thread-safe)."""
 import os
+import secrets
 import threading
 import time
 
 from PySide6 import QtCore
 
+import events
 import filestate
 
 from .folder_watch import check_input
@@ -310,9 +312,17 @@ class _TaskObject(QtCore.QObject):
     def __init__(self, func, cancel_event, on_error):
         super().__init__()
         self.func, self.cancel_event, self.on_error = func, cancel_event, on_error
+        # السياق بيتاخد هنا (الخيط الرئيسي) ويتحط في الخيط التاني وقت التشغيل:
+        # من غير كده السبب بيتقطع عند حدود الخيط، وسؤال «الصف مش ظهر» يبقى بلا إجابة
+        self.context = events.context()
+        self.kind = getattr(func, "__name__", "task")
 
     @QtCore.Slot()
     def run(self):
+        events.adopt(self.context)
+        started = time.monotonic()
+        events.emit("run.start", {"kind": self.kind})
+        ok = False
         ctx = _TaskContext(self.cancel_event, self.status, self.progress)
         try:
             value = self.func(ctx)
@@ -326,8 +336,11 @@ class _TaskObject(QtCore.QObject):
                     message = str(error)
                 self.failed.emit(str(message)[:300])
         else:
+            ok = True
             self.result.emit(value)
         finally:
+            events.emit("run.end", {"ok": ok,
+                                    "ms": int((time.monotonic() - started) * 1000)})
             self.finished_all.emit()
 
 
@@ -355,7 +368,13 @@ class TaskRunner(QtCore.QObject):
             return False
         self.cancel_event = threading.Event()
         self._thread = track_thread(QtCore.QThread())
-        self._task = _TaskObject(func, self.cancel_event, on_error)
+        # لفتة المستخدم: معرّف واحد بيربط كل حدث بيحصل بسببها، والـrun بيتولد منه
+        before = events.bind(action=secrets.token_hex(4))
+        events.emit("action.start", {"kind": getattr(func, "__name__", "task")})
+        try:
+            self._task = _TaskObject(func, self.cancel_event, on_error)
+        finally:
+            events.unbind(before)
         self._task.moveToThread(self._thread)
         self._thread.started.connect(self._task.run)
         self._task.status.connect(self.status)
