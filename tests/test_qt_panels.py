@@ -24,6 +24,7 @@ from subflow_qt.state import (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE,  # noq
                               MODE_TRANSCRIBE_TRANSLATE_BURN)
 from subflow_qt.window import MainWindow  # noqa: E402
 from test_qt import FakeEngine, make_srt, make_video, wait_until  # noqa: E402
+from qt_teardown import destroy  # noqa: E402
 
 
 class PanelsTest(unittest.TestCase):
@@ -42,7 +43,7 @@ class PanelsTest(unittest.TestCase):
         window.apply_direction()
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return engine, window
 
     def with_files(self, window, count=3):
