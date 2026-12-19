@@ -44,6 +44,14 @@ jobs:
       - name: Static release checks
         run: python check_release.py
 
+      # A reference file that names a test which has moved is a claim nobody can
+      # check. Narrow on purpose: only tokens that look like tests/....py in the
+      # three files listed in the script, and a path that is not on disk fails
+      # with its file and line. Promoting this to its own required check is a
+      # separate decision, not part of this step.
+      - name: Reference paths resolve
+        run: python tools/check_reference_paths.py
+
       # The shards run selected files, and a selected run compares only the
       # files it was given. This checks the whole tree against the committed
       # baseline from the AST alone, so a method deleted from a file that is
