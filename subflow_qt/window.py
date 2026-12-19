@@ -117,6 +117,13 @@ class _WatchHost(QtWidgets.QWidget):
         return started
 
 
+def _run_language(preset):
+    """لغة التشغيل من القالب: و«مختلف» معناها «كل ملف بلغته»، مش نص بيشبه لغة."""
+    if preset.src == MIXED_SOURCE:
+        return "auto"
+    return str(preset.src or "")
+
+
 class MainWindow(QtWidgets.QMainWindow):
     languageChanged = QtCore.Signal(str)
     folderDropped = QtCore.Signal(str)
@@ -856,12 +863,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if watch_signature is not None:
             # تشغيل جاي من المتابعة: مفيش حد قدام الشاشة يفتحله مجلد الإخراج
             settings["open_output_after"] = False
-        if preset.src == MIXED_SOURCE:
-            # الملفات مش على لغة واحدة: مفيش لغة واحدة تصف التشغيل، وكل ملف
-            # بيمشي بلغته، فالإعداد "auto" بدل نص بيشبه لغة.
-            settings["language"] = "auto"
-        elif preset.src:
-            settings["language"] = preset.src
+        language = _run_language(preset)
+        if language:
+            settings["language"] = language
         if not self._space_is_enough(queue_paths=[entry.path for entry in files], settings=settings):
             return False
         self.engine.save_settings(settings)
