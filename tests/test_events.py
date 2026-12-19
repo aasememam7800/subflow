@@ -215,6 +215,8 @@ class EventLogTests(unittest.TestCase):
         saved = (video_clean.LOGS_DIR, video_clean.RUN_LOG)
         video_clean.LOGS_DIR = self.folder
         video_clean.RUN_LOG = ""
+        saved_stall = events.STALL_SECONDS
+        events.STALL_SECONDS = (1, 30, 120)      # أرضية قابلة للوصول: 5 ثواني مش هتوصلها
         try:
             video_clean.start_log()
             time.sleep(2.4)
@@ -222,6 +224,7 @@ class EventLogTests(unittest.TestCase):
             self.assertNotIn("ui.stalled", names, "a session with no beat source accused the app")
             self.assertIn("watchdog.off", names, "the missing beat source was not recorded")
         finally:
+            events.STALL_SECONDS = saved_stall
             events.end_session(0)
             video_clean.LOGS_DIR, video_clean.RUN_LOG = saved
 
@@ -240,6 +243,21 @@ class EventLogTests(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(folder, "failed")),
                         "the session that explains the crash was left unmarked")
 
+    def test_the_failed_marker_exists_before_any_end_session(self):
+        """مسار الانهيار: مفيش end_session، فالعلامة لازم تكون على القرص من الأول."""
+        self.start()
+        folder = events.session_dir()
+        self.assertTrue(os.path.exists(os.path.join(folder, "failed")),
+                        "the marker is written only at the end, so a crash leaves none")
+        events.emit("app.crash", {"kind": "Aborted", "frames": 0, "where": "?"}, lvl="error")
+        self.assertTrue(os.path.exists(os.path.join(folder, "failed")))
+
+    def test_a_clean_end_removes_the_marker(self):
+        self.start()
+        folder = events.end_session(0)
+        self.assertFalse(os.path.exists(os.path.join(folder, "failed")),
+                         "a clean session kept the crash marker")
+
     def test_a_span_that_closed_is_visible_even_after_the_cap(self):
         self.start(session_bytes=500)
         for index in range(12):
@@ -250,7 +268,27 @@ class EventLogTests(unittest.TestCase):
         self.assertIn("log.trimmed", names)
         self.assertIn("span.end", names, "a span that closed read as still open after the cap")
 
-    def test_the_stack_dump_carries_no_home_path(self):
+    def test_the_scrub_removes_every_shape_of_a_user_path(self):
+        """التنضيف بيتقاس على مسارات محقونة، مش على غياب مسار مش موجود أصلًا.
+
+        الشكل اللي الكود نفسه بيولّده هو حروف صغيرة (normcase)، فده اللي لازم
+        يتشال زي بالظبط زي الحروف العادية.
+        """
+        home = os.path.expanduser("~")
+        cases = [
+            home + os.sep + "Desktop" + os.sep + "a.mp4",
+            home + "/Desktop/a.mp4",
+            "C:\\Users\\aasem\\Desktop\\a.mp4",
+            "c:\\users\\aasem\\Desktop\\a.mp4",
+            "c:/users/aasem emam/Desktop/a.mp4",
+        ]
+        for case in cases:
+            cleaned = events._scrub_text("frame: " + case + " end")
+            self.assertNotIn("aasem", cleaned, "path survived the scrub: %s" % case)
+            self.assertIn("<home>", cleaned)
+        self.assertEqual(events._scrub_text("no paths here"), "no paths here")
+
+    def test_the_stack_dump_on_disk_is_scrubbed(self):
         saved = events.STALL_SECONDS
         events.STALL_SECONDS = (1, 30, 120)
         try:
@@ -263,8 +301,8 @@ class EventLogTests(unittest.TestCase):
         path = os.path.join(events.session_dir(), stalled[0]["data"]["stacks"])
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
-        home = os.path.expanduser("~")
-        self.assertNotIn(home, text, "the stack dump carries the user's home path")
+        self.assertNotIn(os.path.expanduser("~"), text)
+        # مسارات المشروع مسموحة بالتصميم: اللي ممنوع مسار المستخدم
 
     def test_a_crash_is_recorded_with_its_type(self):
         self.start()
