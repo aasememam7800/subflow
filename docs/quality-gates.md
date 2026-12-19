@@ -17,14 +17,30 @@ when it is wrong.
 
 `tools/merge_tree_gate.py` rebuilds the merge instead. A merge of two commits has
 one tree that git can produce without committing anything (`git merge-tree
---write-tree`, and a scratch worktree merge on older git). The gate compares that
-tree with the tree of the landed merge commit:
+--write-tree`, and a scratch worktree merge on older git).
 
-- equal: the landed tree is exactly the merge of its two parents, so any run that
-  checked those two sides checked this tree;
+The first version took the two parents from the commit under test and compared
+the rebuild with that same commit's tree, which proves the merge is
+**deterministic** and nothing more: a commit whose parents are anything at all
+passes. That is a different claim from the one in the name, so the gate now takes
+three inputs it did not derive from the commit:
+
+- the two sides, from the event (`github.event.pull_request.base.sha` and
+  `.head.sha`, or the merge group's `base_sha`/`head_sha`);
+- the tree the run measured, read from that job's own identity certificate
+  (`ci-identity-<job>.json`), not from the commit;
+- the commit that was checked out, whose tree has to be that same measured tree.
+
+It then rebuilds the merge of the two sides and compares:
+
+- equal to the measured tree: the tree every job in this run measured is exactly
+  the merge of the two sides the event names;
 - different: the tree carries something no merge produces — a hand edit, a
   conflict resolution, or a merge onto a base nobody tested. The gate prints both
   full hashes and the files that differ, and fails.
+
+Two self-test cases cover the difference: a clean merge on a **different base**
+fails, and a checkout that is not the measured tree fails.
 
 A landing with one parent (squash, rebase) has no merge to rebuild. On a push
 event that is accepted and said out loud (`--allow-single-parent`); on a pull
@@ -51,9 +67,19 @@ workflows, and a green gate verdict says these gates ran on this tree and
 passed, not that the pull request is ready. A name that promised more than the
 job measured would be the same defect the gates exist to catch.
 
+Each job writes its certificate under its own name
+(`ci-identity-<job>.json`) and uploads it as its own artifact. That matters: the
+first version wrote `ci-identity.json` in every job and downloaded the artifacts
+with `merge-multiple`, so the names collided, one file survived, and the verdict
+accepted it as the whole set. A verdict that reads one file and speaks for five
+jobs is exactly the defect these gates exist to catch.
+
 The judge refuses any evidence file whose commit or tree differs from the one
 being judged, and it refuses to judge nothing: a verdict with no evidence behind
-it is not a verdict. That refusal is the point — it is what turns "I looked at
+it is not a verdict. It also refuses when the set of certificates is not exactly
+the set of expected jobs — a missing job, a second certificate for the same job,
+a certificate from a job nobody expected, or a record that does not say which job
+it came from. `--self-test` proves each of those refusals. That refusal is the point — it is what turns "I looked at
 the run and it was green" into a statement the repository can check.
 
 ## 3. A document named a test that does not exist
@@ -63,7 +89,7 @@ noticed: the document read as precise, and the next reader who wanted to see the
 test it named looked for a file that was not there. The same thing had already
 happened once in an allowlist reason, which named `tests/test_qt_drop.py`, a file
 that never existed.
-<!-- not-in-tree: this paragraph is the example of a wrong reason, so the name it used has to stay in it as a name that does not resolve -->
+<!-- not-in-tree: tests/test_qt_drop.py | this paragraph is the example of a wrong reason, so the name it used has to stay in it as a name that does not resolve -->
 
 `tools/docs_refs.py` reads `docs/**/*.md`, the root documents (`*.md` and
 `README*`) and `tools/*allowlist*.txt`, and checks every test file path, every
@@ -96,6 +122,35 @@ occurrence, no test, or a test name the named file does not define.
 Adding an error to the register is a decision, not a note: it says this happened
 twice and here is what catches it. An error that happened once belongs in its
 pull request.
+
+## Decisions
+
+**One workflow, not two.** The gates could be split into a tree/identity workflow
+and a docs/register workflow. They are kept in one, for three reasons that are
+about this repository rather than about taste. The verdict needs all five
+certificates in one run: it fails when a job is missing, duplicated or
+unexpected, so a split would either lose that check or need a cross-workflow
+lookup the judge does not have. The work is seconds, not minutes — the identity
+job takes about five seconds and each gate job under thirty — while the wait
+observed on the night these were written was runner queueing of five to thirty
+minutes; two workflows double the queue exposure and save no work. And a
+path-filtered split would skip the docs gate on exactly the changes that break
+it, since a documentation-only change is when references rot. The failure
+message is the cost of one workflow, and each job already prints its own name and
+its own reason.
+
+**`tools/docs_refs.py` stays, and it subsumes `tools/check_reference_paths.py`
+from #192.** The two overlap on `tools/*allowlist*.txt`: #192's tool checks
+test-file paths in the two allowlists and `docs/parity-mapping.md`, skipping
+`module:` lines, with no test-name checking and no marker for history. This gate
+reads those same files and also checks bare test file names, individual test
+names against the `def test_*` in the tree, every document under `docs/`, the
+root documents, and a history marker that is itself checked for staleness; it has
+seven self-test cases and runs in the shards as well. Anything #192's tool would
+catch here, this catches; the reverse is not true. So #192 does not need to be
+reverted, and once this lands its tool is a subset — the choice is to drop it in
+#192 or to leave it as a second, narrower check, and either way this file is the <!-- not-in-tree: tools/check_reference_paths.py | tools/check_reference_paths.py is the tool in #192 and is not on this branch; this paragraph compares against it -->
+one that owns the rule.
 
 ## The team rule this forces: resolve conflicts on the branch, not at the merge
 
