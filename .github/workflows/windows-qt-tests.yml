@@ -52,6 +52,33 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt
 
+      - name: Put a pinned ffmpeg on PATH
+        shell: pwsh
+        env:
+          # The same pinned build and hash the Windows shards use. Without it
+          # the poster test skips itself ("ffmpeg is not installed, so a clip
+          # cannot be made") and the runner fails the run as an unexplained
+          # skip - which is the correct behaviour, and exactly what the first
+          # run of this job did.
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip
+          $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:FFMPEG_SHA256) { Write-Error "ffmpeg hash mismatch: $hash"; exit 1 }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
+          $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffprobe.exe | Select-Object -First 1
+          if (-not $ffmpeg -or -not $ffprobe) { Write-Error 'the archive had no ffmpeg.exe/ffprobe.exe'; exit 1 }
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'ffmpeg-bin'
+          New-Item -ItemType Directory -Path $tools -Force | Out-Null
+          Copy-Item $ffmpeg.FullName (Join-Path $tools 'ffmpeg.exe')
+          Copy-Item $ffprobe.FullName (Join-Path $tools 'ffprobe.exe')
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
+          & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
+          Remove-Item ffmpeg.zip -Force
+
       - name: Record the head, the Qt version and the platform the tests get
         shell: pwsh
         run: |
