@@ -50,7 +50,7 @@ def test_definitions(path):
     return collected_tests(tree)
 
 
-def collected_tests(tree):
+def collected_tests(tree, qualified=False):
     """أسماء الاختبارات اللي tools/run_tests.py بيجمعها من وحدة واحدة.
 
     القواعد من run_tests.py نفسه: دالة `test_*` على مستوى الوحدة (sync أو
@@ -65,13 +65,13 @@ def collected_tests(tree):
     الحد المعروف: إعادة تعريف اسم مستورد بعد الاستيراد (shadowing) مش بتتحل
     ساكنًا — خطوة الـparity هي اللي بتمسكها.
     """
-    module_aliases = set()
+    module_aliases = {}   # الاسم المحلي -> اسم الموديول الحقيقي
     case_names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "unittest" or alias.name.startswith("unittest."):
-                    module_aliases.add(alias.asname or alias.name.split(".")[0])
+                    module_aliases[alias.asname or alias.name.split(".")[0]] = alias.name
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if module == "unittest" or module.startswith("unittest."):
@@ -96,8 +96,8 @@ def collected_tests(tree):
                 if base.id in classes and is_test_case(base.id, seen):
                     return True
             elif isinstance(base, ast.Attribute) and base.attr == "TestCase":
-                # unittest.TestCase وunittest.case.TestCase الاتنين: المسار
-                # الكامل بيتقرا لاسمه المنقط ويقارن بالاستيراد، مش بالاسم البسيط.
+                # المسار الكامل بيتقرا، والاسم المستعار بيتحوّل لاسم الموديول
+                # الحقيقي: ut.TestCase مع import unittest as ut هو unittest.TestCase.
                 parts = []
                 node = base
                 while isinstance(node, ast.Attribute):
@@ -105,11 +105,13 @@ def collected_tests(tree):
                     node = node.value
                 if isinstance(node, ast.Name):
                     parts.append(node.id)
-                    dotted = ".".join(reversed(parts))
-                    head = dotted.split(".")[0]
-                    if head in module_aliases and dotted in (
-                            "unittest.TestCase", "unittest.case.TestCase"):
-                        return True
+                    parts.reverse()
+                    head, rest = parts[0], parts[1:]
+                    real = module_aliases.get(head)
+                    if real is not None:
+                        dotted = ".".join([real] + rest)
+                        if dotted in ("unittest.TestCase", "unittest.case.TestCase"):
+                            return True
         return False
 
     names = set()
@@ -121,7 +123,8 @@ def collected_tests(tree):
             for item in node.body:
                 if isinstance(item, ast.FunctionDef) \
                         and item.name.startswith("test_"):
-                    names.add(item.name)
+                    names.add("%s.%s" % (node.name, item.name) if qualified
+                              else item.name)
     return names
 
 
@@ -327,6 +330,10 @@ def self_test():
         handle.write("class OrdinaryTestCase:\n    pass\n\n\n"
                      "class T(OrdinaryTestCase):\n"
                      "    def test_ghost(self):\n        pass\n")
+    with open(os.path.join(scratch, "tests", "test_module_alias.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("import unittest as ut\n\n\nclass T(ut.TestCase):\n"
+                     "    def test_aliased(self):\n        pass\n")
     with open(os.path.join(scratch, "tests", "test_dotted.py"), "w",
               encoding="utf-8") as handle:
         handle.write("import unittest\n\n\nclass T(unittest.case.TestCase):\n"
@@ -385,6 +392,8 @@ def self_test():
              "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
         ("a class whose base only looks like TestCase", _registry(
             test="tests/test_lookalike.py::test_ghost"), 1),
+        ("unittest imported under another module name", _registry(
+            test="tests/test_module_alias.py::test_aliased"), 0),
         ("unittest.case.TestCase written in full", _registry(
             test="tests/test_dotted.py::test_dotted"), 0),
         ("TestCase imported under another name", _registry(
