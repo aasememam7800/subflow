@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -144,22 +144,31 @@ class MemoryFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.tm", {
-            "engine:parse_glossary": self.parse_glossary,
-            "engine:import_glossary": self.import_glossary,
-            "engine:import_tm": self.import_tm,
-            "engine:tm_stats": self.tm_stats,
-            "engine:memory_path": self.memory_path,
-            "engine:merge_kept_edits": self.merge_kept_edits,
-            "engine:last_merge_report": self.last_merge_report,
-        })
-        with Sweep("family.tm") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_parse_glossary(self):
+        check_member('family.tm', 'engine:parse_glossary', self.parse_glossary)
 
+    def test_engine_import_glossary(self):
+        check_member('family.tm', 'engine:import_glossary', self.import_glossary)
+
+    def test_engine_import_tm(self):
+        check_member('family.tm', 'engine:import_tm', self.import_tm)
+
+    def test_engine_tm_stats(self):
+        check_member('family.tm', 'engine:tm_stats', self.tm_stats)
+
+    def test_engine_memory_path(self):
+        check_member('family.tm', 'engine:memory_path', self.memory_path)
+
+    def test_engine_merge_kept_edits(self):
+        check_member('family.tm', 'engine:merge_kept_edits', self.merge_kept_edits)
+
+    def test_engine_last_merge_report(self):
+        check_member('family.tm', 'engine:last_merge_report', self.last_merge_report)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:import_glossary', 'engine:import_tm', 'engine:last_merge_report', 'engine:memory_path', 'engine:merge_kept_edits', 'engine:parse_glossary', 'engine:tm_stats']), sorted(members('family.tm')))
 
 if __name__ == "__main__":
     unittest.main()

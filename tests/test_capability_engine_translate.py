@@ -16,7 +16,7 @@ import wave
 from unittest import mock
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -197,25 +197,40 @@ class TranslateFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.translate", {
-            "engine:translate_file": self.translate_file,
-            "engine:translate_engines": self.translate_engines,
-            "engine:translate_has_route": self.translate_has_route,
-            "engine:translate_languages": self.translate_languages,
-            "engine:translate_missing": self.translate_missing,
-            "engine:translate_model_mb": self.translate_model_mb,
-            "engine:online_engine": self.online_engine,
-            "engine:default_engine": self.default_engine,
-            "engine:new_job": self.new_job,
-            "engine:audio_peaks": self.audio_peaks,
-        })
-        with Sweep("family.translate") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_translate_file(self):
+        check_member('family.translate', 'engine:translate_file', self.translate_file)
 
+    def test_engine_translate_engines(self):
+        check_member('family.translate', 'engine:translate_engines', self.translate_engines)
+
+    def test_engine_translate_has_route(self):
+        check_member('family.translate', 'engine:translate_has_route', self.translate_has_route)
+
+    def test_engine_translate_languages(self):
+        check_member('family.translate', 'engine:translate_languages', self.translate_languages)
+
+    def test_engine_translate_missing(self):
+        check_member('family.translate', 'engine:translate_missing', self.translate_missing)
+
+    def test_engine_translate_model_mb(self):
+        check_member('family.translate', 'engine:translate_model_mb', self.translate_model_mb)
+
+    def test_engine_online_engine(self):
+        check_member('family.translate', 'engine:online_engine', self.online_engine)
+
+    def test_engine_default_engine(self):
+        check_member('family.translate', 'engine:default_engine', self.default_engine)
+
+    def test_engine_new_job(self):
+        check_member('family.translate', 'engine:new_job', self.new_job)
+
+    def test_engine_audio_peaks(self):
+        check_member('family.translate', 'engine:audio_peaks', self.audio_peaks)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:audio_peaks', 'engine:default_engine', 'engine:new_job', 'engine:online_engine', 'engine:translate_engines', 'engine:translate_file', 'engine:translate_has_route', 'engine:translate_languages', 'engine:translate_missing', 'engine:translate_model_mb']), sorted(members('family.translate')))
 
 if __name__ == "__main__":
     unittest.main()

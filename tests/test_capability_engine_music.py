@@ -14,7 +14,7 @@ import time
 import unittest
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -153,22 +153,31 @@ class MusicFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.music", {
-            "engine:musicpack_state": self.musicpack_state,
-            "engine:musicpack_start": self.musicpack_start,
-            "engine:musicpack_busy": self.musicpack_busy,
-            "engine:musicpack_elapsed": self.musicpack_elapsed,
-            "engine:musicpack_phase": self.musicpack_phase,
-            "engine:musicpack_stop": self.musicpack_stop,
-            "engine:musicpack_text": self.musicpack_text,
-        })
-        with Sweep("family.music") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_musicpack_state(self):
+        check_member('family.music', 'engine:musicpack_state', self.musicpack_state)
 
+    def test_engine_musicpack_start(self):
+        check_member('family.music', 'engine:musicpack_start', self.musicpack_start)
+
+    def test_engine_musicpack_busy(self):
+        check_member('family.music', 'engine:musicpack_busy', self.musicpack_busy)
+
+    def test_engine_musicpack_elapsed(self):
+        check_member('family.music', 'engine:musicpack_elapsed', self.musicpack_elapsed)
+
+    def test_engine_musicpack_phase(self):
+        check_member('family.music', 'engine:musicpack_phase', self.musicpack_phase)
+
+    def test_engine_musicpack_stop(self):
+        check_member('family.music', 'engine:musicpack_stop', self.musicpack_stop)
+
+    def test_engine_musicpack_text(self):
+        check_member('family.music', 'engine:musicpack_text', self.musicpack_text)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:musicpack_busy', 'engine:musicpack_elapsed', 'engine:musicpack_phase', 'engine:musicpack_start', 'engine:musicpack_state', 'engine:musicpack_stop', 'engine:musicpack_text']), sorted(members('family.music')))
 
 if __name__ == "__main__":
     unittest.main()

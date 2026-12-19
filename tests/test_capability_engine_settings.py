@@ -16,7 +16,7 @@ import urllib.error
 from unittest import mock
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -187,25 +187,40 @@ class SettingsFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.settings", {
-            "engine:configure_keys": self.configure_keys,
-            "engine:save_key": self.save_key,
-            "engine:save_settings": self.save_settings,
-            "engine:save_last_run": self.save_last_run,
-            "engine:session_lost": self.session_lost,
-            "engine:preflight": self.preflight,
-            "engine:download_reason": self.download_reason,
-            "engine:engine_note": self.engine_note,
-            "engine:friendly_error": self.friendly_error,
-            "engine:video_hours": self.video_hours,
-        })
-        with Sweep("family.settings") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_configure_keys(self):
+        check_member('family.settings', 'engine:configure_keys', self.configure_keys)
 
+    def test_engine_save_key(self):
+        check_member('family.settings', 'engine:save_key', self.save_key)
+
+    def test_engine_save_settings(self):
+        check_member('family.settings', 'engine:save_settings', self.save_settings)
+
+    def test_engine_save_last_run(self):
+        check_member('family.settings', 'engine:save_last_run', self.save_last_run)
+
+    def test_engine_session_lost(self):
+        check_member('family.settings', 'engine:session_lost', self.session_lost)
+
+    def test_engine_preflight(self):
+        check_member('family.settings', 'engine:preflight', self.preflight)
+
+    def test_engine_download_reason(self):
+        check_member('family.settings', 'engine:download_reason', self.download_reason)
+
+    def test_engine_engine_note(self):
+        check_member('family.settings', 'engine:engine_note', self.engine_note)
+
+    def test_engine_friendly_error(self):
+        check_member('family.settings', 'engine:friendly_error', self.friendly_error)
+
+    def test_engine_video_hours(self):
+        check_member('family.settings', 'engine:video_hours', self.video_hours)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:configure_keys', 'engine:download_reason', 'engine:engine_note', 'engine:friendly_error', 'engine:preflight', 'engine:save_key', 'engine:save_last_run', 'engine:save_settings', 'engine:session_lost', 'engine:video_hours']), sorted(members('family.settings')))
 
 if __name__ == "__main__":
     unittest.main()

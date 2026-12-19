@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -185,22 +185,31 @@ class ExportFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.export", {
-            "engine:export_subs": self.export_subs,
-            "engine:export_glossary": self.export_glossary,
-            "engine:export_tm": self.export_tm,
-            "engine:outputs_for": self.outputs_for,
-            "engine:open_folder": self.open_folder,
-            "engine:reveal": self.reveal,
-            "engine:open_in_subtitle_edit": self.open_in_subtitle_edit,
-        })
-        with Sweep("family.export") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_export_subs(self):
+        check_member('family.export', 'engine:export_subs', self.export_subs)
 
+    def test_engine_export_glossary(self):
+        check_member('family.export', 'engine:export_glossary', self.export_glossary)
+
+    def test_engine_export_tm(self):
+        check_member('family.export', 'engine:export_tm', self.export_tm)
+
+    def test_engine_outputs_for(self):
+        check_member('family.export', 'engine:outputs_for', self.outputs_for)
+
+    def test_engine_open_folder(self):
+        check_member('family.export', 'engine:open_folder', self.open_folder)
+
+    def test_engine_reveal(self):
+        check_member('family.export', 'engine:reveal', self.reveal)
+
+    def test_engine_open_in_subtitle_edit(self):
+        check_member('family.export', 'engine:open_in_subtitle_edit', self.open_in_subtitle_edit)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:export_glossary', 'engine:export_subs', 'engine:export_tm', 'engine:open_folder', 'engine:open_in_subtitle_edit', 'engine:outputs_for', 'engine:reveal']), sorted(members('family.export')))
 
 if __name__ == "__main__":
     unittest.main()

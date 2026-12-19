@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -24,6 +24,7 @@ import engine  # noqa: E402
 import video_clean  # noqa: E402
 
 SWEEPS = ["family.subs"]
+_real_missing = engine.missing_packages
 
 ARABIC = "السلام عليكم، إزيك النهارده؟"
 
@@ -208,29 +209,43 @@ class SubtitleFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.subs", {
-            "engine:read_subs": self.read_subs,
-            "engine:save_subs": self.save_subs,
-            "engine:render": self.render,
-            "engine:tidy_plan": self.tidy_plan,
-            "engine:fix_missing": self.fix_missing,
-            "engine:parse_corrections": self.parse_corrections,
-            "engine:remember_encoding": self.remembered_encoding,
-            "engine:remembered_encoding": self.remembered_encoding,
-            "engine:sync_available": self.sync_available,
-            "engine:sync_reason": self.sync_reason,
-            "engine:sync_with_video": self.sync_with_video,
-        })
-        with Sweep("family.subs") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_read_subs(self):
+        check_member('family.subs', 'engine:read_subs', self.read_subs)
 
+    def test_engine_save_subs(self):
+        check_member('family.subs', 'engine:save_subs', self.save_subs)
 
-_real_missing = engine.missing_packages
+    def test_engine_render(self):
+        check_member('family.subs', 'engine:render', self.render)
 
+    def test_engine_tidy_plan(self):
+        check_member('family.subs', 'engine:tidy_plan', self.tidy_plan)
+
+    def test_engine_fix_missing(self):
+        check_member('family.subs', 'engine:fix_missing', self.fix_missing)
+
+    def test_engine_parse_corrections(self):
+        check_member('family.subs', 'engine:parse_corrections', self.parse_corrections)
+
+    def test_engine_remember_encoding(self):
+        check_member('family.subs', 'engine:remember_encoding', self.remembered_encoding)
+
+    def test_engine_remembered_encoding(self):
+        check_member('family.subs', 'engine:remembered_encoding', self.remembered_encoding)
+
+    def test_engine_sync_available(self):
+        check_member('family.subs', 'engine:sync_available', self.sync_available)
+
+    def test_engine_sync_reason(self):
+        check_member('family.subs', 'engine:sync_reason', self.sync_reason)
+
+    def test_engine_sync_with_video(self):
+        check_member('family.subs', 'engine:sync_with_video', self.sync_with_video)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:fix_missing', 'engine:parse_corrections', 'engine:read_subs', 'engine:remember_encoding', 'engine:remembered_encoding', 'engine:render', 'engine:save_subs', 'engine:sync_available', 'engine:sync_reason', 'engine:sync_with_video', 'engine:tidy_plan']), sorted(members('family.subs')))
 
 if __name__ == "__main__":
     unittest.main()

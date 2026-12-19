@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -108,22 +108,31 @@ class ModelsFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.models", {
-            "engine:cuda_available": self.cuda_available,
-            "engine:demucs_available": self.demucs_available,
-            "engine:install_model": self.install_model,
-            "engine:model_cached": self.model_cached,
-            "engine:model_sizes": self.model_sizes,
-            "engine:quality_note": self.quality_note,
-            "engine:pdf_available": self.pdf_available,
-        })
-        with Sweep("family.models") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_cuda_available(self):
+        check_member('family.models', 'engine:cuda_available', self.cuda_available)
 
+    def test_engine_demucs_available(self):
+        check_member('family.models', 'engine:demucs_available', self.demucs_available)
+
+    def test_engine_install_model(self):
+        check_member('family.models', 'engine:install_model', self.install_model)
+
+    def test_engine_model_cached(self):
+        check_member('family.models', 'engine:model_cached', self.model_cached)
+
+    def test_engine_model_sizes(self):
+        check_member('family.models', 'engine:model_sizes', self.model_sizes)
+
+    def test_engine_quality_note(self):
+        check_member('family.models', 'engine:quality_note', self.quality_note)
+
+    def test_engine_pdf_available(self):
+        check_member('family.models', 'engine:pdf_available', self.pdf_available)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:cuda_available', 'engine:demucs_available', 'engine:install_model', 'engine:model_cached', 'engine:model_sizes', 'engine:pdf_available', 'engine:quality_note']), sorted(members('family.models')))
 
 if __name__ == "__main__":
     unittest.main()

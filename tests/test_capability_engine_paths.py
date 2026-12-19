@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -110,23 +110,34 @@ class PathsFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.paths", {
-            "engine:data_dir": self.data_dir,
-            "engine:work_dir": self.work_dir,
-            "engine:output_dir": self.output_dir,
-            "engine:logs_dir": self.logs_dir,
-            "engine:run_log_path": self.run_log_path,
-            "engine:log": self.log,
-            "engine:log_exception": self.log_exception,
-            "engine:last_run_action": self.last_run_action,
-        })
-        with Sweep("family.paths") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_data_dir(self):
+        check_member('family.paths', 'engine:data_dir', self.data_dir)
 
+    def test_engine_work_dir(self):
+        check_member('family.paths', 'engine:work_dir', self.work_dir)
+
+    def test_engine_output_dir(self):
+        check_member('family.paths', 'engine:output_dir', self.output_dir)
+
+    def test_engine_logs_dir(self):
+        check_member('family.paths', 'engine:logs_dir', self.logs_dir)
+
+    def test_engine_run_log_path(self):
+        check_member('family.paths', 'engine:run_log_path', self.run_log_path)
+
+    def test_engine_log(self):
+        check_member('family.paths', 'engine:log', self.log)
+
+    def test_engine_log_exception(self):
+        check_member('family.paths', 'engine:log_exception', self.log_exception)
+
+    def test_engine_last_run_action(self):
+        check_member('family.paths', 'engine:last_run_action', self.last_run_action)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:data_dir', 'engine:last_run_action', 'engine:log', 'engine:log_exception', 'engine:logs_dir', 'engine:output_dir', 'engine:run_log_path', 'engine:work_dir']), sorted(members('family.paths')))
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -200,23 +200,34 @@ class BurnFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.burn", {
-            "engine:burn": self.burn,
-            "engine:burn_colors": self.burn_colors,
-            "engine:burn_fonts": self.burn_fonts,
-            "engine:burn_positions": self.burn_positions,
-            "engine:burn_style": self.burn_style,
-            "engine:font_for_srt": self.font_for_srt,
-            "engine:preview_burn": self.preview_burn,
-            "engine:has_video_stream": self.has_video_stream,
-        })
-        with Sweep("family.burn") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_burn(self):
+        check_member('family.burn', 'engine:burn', self.burn)
 
+    def test_engine_burn_colors(self):
+        check_member('family.burn', 'engine:burn_colors', self.burn_colors)
+
+    def test_engine_burn_fonts(self):
+        check_member('family.burn', 'engine:burn_fonts', self.burn_fonts)
+
+    def test_engine_burn_positions(self):
+        check_member('family.burn', 'engine:burn_positions', self.burn_positions)
+
+    def test_engine_burn_style(self):
+        check_member('family.burn', 'engine:burn_style', self.burn_style)
+
+    def test_engine_font_for_srt(self):
+        check_member('family.burn', 'engine:font_for_srt', self.font_for_srt)
+
+    def test_engine_preview_burn(self):
+        check_member('family.burn', 'engine:preview_burn', self.preview_burn)
+
+    def test_engine_has_video_stream(self):
+        check_member('family.burn', 'engine:has_video_stream', self.has_video_stream)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:burn', 'engine:burn_colors', 'engine:burn_fonts', 'engine:burn_positions', 'engine:burn_style', 'engine:font_for_srt', 'engine:has_video_stream', 'engine:preview_burn']), sorted(members('family.burn')))
 
 if __name__ == "__main__":
     unittest.main()

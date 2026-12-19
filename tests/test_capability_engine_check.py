@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 import capability_sweep
-from capability_sweep import Sweep, add_root, cases
+from capability_sweep import add_root, check_member, members
 
 add_root()
 import tkstub  # noqa: E402
@@ -65,17 +65,16 @@ class CheckFamilySweep(unittest.TestCase):
 
     # ---- الفحص ----
 
-    def test_every_member_of_the_family_answers_for_itself(self):
-        table = cases("family.check", {
-            "engine:check_rows": self.check_rows,
-            "engine:check_status": self.check_status,
-        })
-        with Sweep("family.check") as sweep:
-            for cap_id, case in table.items():
-                with self.subTest(member=cap_id):
-                    case()
-                sweep.did(cap_id)
+    def test_engine_check_rows(self):
+        check_member('family.check', 'engine:check_rows', self.check_rows)
 
+    def test_engine_check_status(self):
+        check_member('family.check', 'engine:check_status', self.check_status)
+
+    def test_the_cases_cover_the_whole_family(self):
+        # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
+        # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
+        self.assertEqual(sorted(['engine:check_rows', 'engine:check_status']), sorted(members('family.check')))
 
 if __name__ == "__main__":
     unittest.main()

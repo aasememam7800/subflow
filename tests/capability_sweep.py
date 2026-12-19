@@ -39,6 +39,17 @@ def members(row_id):
     return [str(item) for item in (row(row_id).get("covers") or [])]
 
 
+def check_member(family, cap_id, case):
+    """فحص عضو واحد: الفشل بيسمّي المعرّف، مش العائلة."""
+    if cap_id not in members(family):
+        raise AssertionError("%s is not a member of %s" % (cap_id, family))
+    try:
+        case()
+    except AssertionError as error:
+        raise AssertionError("%s: %s" % (cap_id, error)) from None
+    return cap_id
+
+
 class Sweep(object):
     """عدّاد الأعضاء: كل عضو بيعلن نفسه بعد ما سلوكه اتأكد، والآخر بيتحاسب."""
 
