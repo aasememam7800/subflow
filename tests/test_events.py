@@ -340,6 +340,30 @@ class EventLogTests(unittest.TestCase):
         self.assertNotIn(os.path.expanduser("~"), text)
         # مسارات المشروع مسموحة بالتصميم: اللي ممنوع مسار المستخدم
 
+    def test_the_absence_line_says_what_was_observed_not_what_was_guessed(self):
+        """مصدر نبض موجود وشاهد مش اشتغل: السطر لازم يقول كده، مش «مفيش مصدر»."""
+        self.start()
+        events.beat()
+        folder = events.end_session(0)
+        absent = [line for line in records(folder) if line["ev"] == "watchdog.absent"]
+        self.assertEqual(len(absent), 1)
+        self.assertIn("a beat was recorded", absent[0]["data"]["reason"])
+        self.assertNotIn("no beat", absent[0]["data"]["reason"])
+
+    def test_six_contiguous_failures_still_lose_the_oldest(self):
+        """الخمسة حد، حتى لو الفشلات ورا بعض وفي أول القايمة."""
+        for index in range(6):
+            path = os.path.join(self.folder, "session-2026020%d-000000-fail" % (index + 1))
+            os.makedirs(path)
+            open(os.path.join(path, "failed"), "w").close()
+            os.utime(path, (time.time() - index * 60, time.time() - index * 60))
+        events._prune(self.folder)
+        left = sorted(name for name in os.listdir(self.folder) if name.startswith("session-"))
+        self.assertEqual(len(left), events.KEEP_FAILED,
+                         "the bound let %d failures survive" % len(left))
+        self.assertIn("session-20260201-000000-fail", left)
+        self.assertNotIn("session-20260206-000000-fail", left)
+
     def test_the_next_start_scrubs_a_dump_left_on_disk(self):
         """بعد انهيار، الجلسة اللي بعدها بتنضّف اللي اتساب: الطريق الوحيد للخروج نضيف."""
         old = os.path.join(self.folder, "session-20260101-000000-dead")
