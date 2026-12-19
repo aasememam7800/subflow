@@ -43,7 +43,11 @@ ids: ui-control:settings_btn, ui-control:setup_btn, ui-control:reading_pass_cb, 
 غيّر إعداد، اقفل، افتح، وشوفه لسه متغيّر. **فشل:** رجع لقيمته القديمة.
 
 ## presets
-ids: ui-control:preset, ui-control:preset_chip, ui-control:preset_save, ui-control:preset_delete, ui-control:use_last_btn, ui-control:last_run_btn
+ids: ui-control:preset
+
+قالب محفوظ بيتطبّق على البانل: الحجم والحدود بيرجعوا، واللون والخط بيرجعوا
+افتراضي لأن `save_preset` بيحفظ `color_label`/`family` و`_apply_preset` بيقرا
+`font_color`/`font_name`. عيب مفتوح، مبلَّغ عنه، والفحص الآلي بيتكتب أول ما يتصلّح.
 احفظ برست، طبّقه على ملف تاني، وامسحه. **فشل:** البرست مش بيرجع نفس الاختيارات.
 
 ## find

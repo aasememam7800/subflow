@@ -307,9 +307,9 @@ expected = """A preset saves, applies and deletes, and the last run can be reuse
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
+check = "both"
 person = "docs/capabilities/families-person.md#presets"
-proven = {}
+proven = { "ui-control:preset_chip" = "tests/test_capability_window_presets.py::PresetsTest::test_ui_control_preset_chip", "ui-control:preset_save" = "tests/test_capability_window_presets.py::PresetsTest::test_ui_control_preset_save", "ui-control:preset_delete" = "tests/test_capability_window_presets.py::PresetsTest::test_ui_control_preset_delete", "ui-control:use_last_btn" = "tests/test_capability_window_presets.py::PresetsTest::test_ui_control_use_last_btn", "ui-control:last_run_btn" = "tests/test_capability_window_presets.py::PresetsTest::test_ui_control_last_run_btn" }
 covers = ["ui-control:preset", "ui-control:preset_chip", "ui-control:preset_save", "ui-control:preset_delete", "ui-control:use_last_btn", "ui-control:last_run_btn"]
 since = "2026-12-19"
 
