@@ -10,7 +10,7 @@ import random
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import bidi, theme
+from . import bidi, burn_text, theme
 from .strings import tr
 from .widgets import label
 
@@ -219,41 +219,9 @@ class VideoSurface(QtWidgets.QGraphicsView):
             pass
         painter.save()
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        size = int(self.style.get("font_size", 28) or 28)
-        family = self.style.get("family") or ""
-        font = QtGui.QFont(family) if family else QtGui.QFont()
-        # نفس مقياس libass: الخط معرّف على ارتفاع 288، فبيتكبّر مع الإطار
-        scale = max(0.35, rect.height() / 288.0)
-        font.setPixelSize(max(11, int(size * scale)))
-        font.setWeight(QtGui.QFont.DemiBold)
-        # السطر الطويل بيتصغّر لحد ما يدخل الإطار بدل ما يتقطع من الجناب:
-        # المعاينة دي المكان اللي بيتأكد فيه إن الصياغة صح.
-        room = max(40.0, rect.width() - 16.0)
-        metrics = QtGui.QFontMetricsF(font)
-        for _ in range(24):
-            width = metrics.horizontalAdvance(self.text)
-            if width <= room or font.pixelSize() <= 11:
-                break
-            font.setPixelSize(max(11, int(font.pixelSize() * max(0.6, room / width))))
-            metrics = QtGui.QFontMetricsF(font)
-        # القصّ الأخير: مهما كان اتجاه النص، العرض المرسوم ما بيعديش المساحة.
-        # ElideRight بيسيب بداية النص المنطقية ظاهرة في العربي والإنجليزي (اتأكدت
-        # من الرسم: ElideLeft في العربي كان بياكل أول الجملة).
-        shown = metrics.elidedText(self.text, QtCore.Qt.ElideRight, room)
-        width = metrics.horizontalAdvance(shown)
-        x = rect.center().x() - width / 2.0
-        if str(self.style.get("position", "Bottom")).lower() == "top":
-            y = rect.top() + rect.height() * 0.14
-        else:
-            y = rect.bottom() - rect.height() * 0.08
-        path = QtGui.QPainterPath()
-        path.addText(x, y, font, shown)
-        outline = int(self.style.get("outline", 3) or 0)
-        if outline:
-            pen = QtGui.QPen(QtGui.QColor("#000000"), outline, QtCore.Qt.SolidLine,
-                             QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
-            painter.strokePath(path, pen)
-        painter.fillPath(path, QtGui.QColor(self.style.get("color", "#FFFFFF")))
+        # النص بيتقري بمحرك النص بتاع Qt (ترتيب وتوصيل وخط بديل)، ومابيتقصّش.
+        burn_text.draw(painter, rect, self.text, self.style,
+                       self.style.get("position", "Bottom"))
         painter.restore()
 
 
@@ -697,6 +665,8 @@ class _StylePreview(QtWidgets.QWidget):
         self.setMinimumHeight(48)
         self.text = ""
         self.style = {}
+        # السطور اللي اترسمت آخر مرة: اللي في المعاينة هو اللي في الحرق
+        self.drawn = []
 
     def set_text(self, text):
         self.text = str(text or "")
@@ -719,20 +689,7 @@ class _StylePreview(QtWidgets.QWidget):
         painter.fillRect(rect, gradient)
         if not self.text:
             return
-        size = int(self.style.get("font_size", 28) or 28)
-        font = QtGui.QFont(self.style.get("family") or "")
-        font.setPixelSize(max(10, int(size * rect.height() / 288.0 * 0.8)))
-        font.setWeight(QtGui.QFont.DemiBold)
-        metrics = QtGui.QFontMetricsF(font)
-        shown = metrics.elidedText(self.text, QtCore.Qt.ElideRight, rect.width() - 16)
-        width = metrics.horizontalAdvance(shown)
-        x = rect.center().x() - width / 2.0
-        y = rect.bottom() - rect.height() * 0.18
-        text_path = QtGui.QPainterPath()
-        text_path.addText(x, y, font, shown)
-        outline = int(self.style.get("outline", 3) or 0)
-        if outline:
-            painter.strokePath(text_path, QtGui.QPen(QtGui.QColor("#000000"), max(1.0, outline * 0.7),
-                                                     QtCore.Qt.SolidLine, QtCore.Qt.RoundCap,
-                                                     QtCore.Qt.RoundJoin))
-        painter.fillPath(text_path, QtGui.QColor(self.style.get("color", "#FFFFFF")))
+        # نفس راسم نص الحرق: السطر بيتقري صح (عربي فيه رقم أو كلمة لاتينية
+        # كان بيتطبع فوق نفسه)، ولو طويل بيتلفّ بدل ما يتقصّ.
+        self.drawn = burn_text.draw(painter, rect, self.text, self.style,
+                                    self.style.get("position", "Bottom"))
