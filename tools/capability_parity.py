@@ -983,7 +983,20 @@ class Surface(object):
                 out.setdefault(attr, {"kind": entry["kind"], "owners": set(), "labels": set()})
                 out[attr]["owners"].add(info.key)
                 out[attr]["labels"] |= entry["labels"]
-        return out
+        # اسم واحد بيتبني في أكتر من كلاس = أكتر من عنصر تحكم، مش عنصر واحد.
+        # المعرّف لازم يسمّي حاجة واحدة بالظبط، فبيتقسم باسم الكلاس صاحبه -
+        # وده بيحصل لكل اسم عنده أكتر من مالك، مش لقايمة أسماء محفوظة.
+        split = {}
+        for attr, entry in out.items():
+            if len(entry["owners"]) < 2:
+                split[attr] = entry
+                continue
+            for owner in sorted(entry["owners"]):
+                class_name = owner.rsplit(".", 1)[-1]
+                split["%s.%s" % (class_name, attr)] = {"kind": entry["kind"],
+                                                       "owners": {owner},
+                                                       "labels": set(entry["labels"])}
+        return split
 
     def registry(self):
         out = {}

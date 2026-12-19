@@ -81,7 +81,7 @@ expected = """
 """
 observed = "close.requested، وclose.modal (الظهور والأزرار)، وclose.answer، وworker.stop (الوقت وهل اتطلب)، وwindow.final (ظاهر، أو في التراي، أو خرج، أو اتأجل) — كل واحد بوقته — وبعدهم كود الخروج"
 code = ["subflow_qt/window.py:MainWindow.closeEvent", "subflow_qt/window.py:_BusyPageDialog.closeEvent", "subflow_qt/worker.py:TaskRunner.wait"]
-covers = ["ui-control:close_btn"]
+covers = ["ui-control:LogDialog.close_btn", "ui-control:PreflightDialog.close_btn", "ui-control:SetupPanel.close_btn"]
 proven = {}
 check = "person"
 person = "docs/capabilities/window-close.md"
@@ -435,7 +435,7 @@ observed = "the session events for this family's controls, each control's state 
 code = ["subflow_qt/window.py:MainWindow"]
 check = "auto"
 proven = { "ui-control:glossary_edit" = "tests/test_qt_glossary_io.py::GlossaryIoTest::test_importing_a_glossary_file_reaches_the_box_and_the_settings" }
-covers = ["ui-control:glossary_edit", "ui-control:glossary_export_btn", "ui-control:glossary_import_btn", "ui-control:tm_clear_btn", "ui-control:tm_export_btn", "ui-control:tm_import_btn", "ui-control:corrections_edit", "ui-control:deepl_edit", "ui-control:gcloud_edit", "ui-control:download_btn"]
+covers = ["ui-control:glossary_edit", "ui-control:glossary_export_btn", "ui-control:glossary_import_btn", "ui-control:tm_clear_btn", "ui-control:tm_export_btn", "ui-control:tm_import_btn", "ui-control:corrections_edit", "ui-control:deepl_edit", "ui-control:gcloud_edit", "ui-control:PresetCard.download_btn", "ui-control:TranslatePage.download_btn"]
 since = "2026-12-19"
 
 [[capability]]
