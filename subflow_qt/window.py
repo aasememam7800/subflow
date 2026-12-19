@@ -515,6 +515,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.engine.log_exception("take_open_paths failed")
             return
         if paths:
+            # السجل هو اللي بيقول إن الملف وصل للنسخة المفتوحة: من غيره ملف
+            # كليك يمين بيضيع من غير أي أثر يتشاف
+            self.engine.log("Open: took %d file(s) from the running-copy handoff: %s"
+                            % (len(paths), ", ".join(os.path.basename(path) for path in paths)))
             self.open_paths(paths)
 
     def open_paths(self, paths):
@@ -524,7 +528,7 @@ class MainWindow(QtWidgets.QMainWindow):
         اللفة دي. الترجمة والنص والمستند بيروحوا لمكانهم. النوع اللي التطبيق
         ما بيعرفهوش بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش.
         """
-        self._restore_window()
+        self._force_show("the files handed over from Explorer")
         groups = routing.split(paths, self.engine.INPUT_EXTS)
         # الفيديو والصوت بس هما اللي بيدخلوا الطابور: الترجمة كان بيدخل الطابور
         # كأنها فيديو فيتبعت للتفريغ، والنص والمستند مالهمش مكان فيه أصلًا.
@@ -2225,14 +2229,37 @@ class MainWindow(QtWidgets.QMainWindow):
         if reason in (QtWidgets.QSystemTrayIcon.Trigger, QtWidgets.QSystemTrayIcon.DoubleClick):
             self._restore_window()
 
-    def _restore_window(self):
-        self.showNormal()
+    def _force_show(self, why=""):
+        """بنجيب النافذة قدام المستخدم مهما كانت حالتها: مخفية في الشريط أو مصغّرة.
+
+        ملف من كليك يمين معناه إن المستخدم طلب البرنامج دلوقتي، فالنافذة لازم
+        تبقى قدامه: من غير كده الملف بيدخل الطابور وهو شايف سطح المكتب. الرفع
+        نفسه بيقدر ينجح لأن العملية اللي جاية من ضغطة المستخدم بتبعت للنسخة
+        اللي خدت الملف حق المقدمة (video_clean.open_in_running_copy).
+        """
+        app = QtWidgets.QApplication.instance()
+        was_hidden = not self.isVisible()
+        was_minimized = self.isMinimized()
+        if self._tray_hidden:
+            # النافذة كانت مخفية في شريط النظام: القفل بيترجع زي ما كان
+            self._tray_hidden = False
+            if app is not None:
+                app.setQuitOnLastWindowClosed(self._previous_quit_policy)
+        if was_minimized:
+            self.showNormal()
+        else:
+            self.show()
         self.raise_()
         self.activateWindow()
-        if self._tray_hidden:
-            self._tray_hidden = False
-            QtWidgets.QApplication.instance().setQuitOnLastWindowClosed(
-                self._previous_quit_policy)
+        shown = bool(self.isVisible()) and not self.isMinimized()
+        if why:
+            self.engine.log("Window: %s for %s (was hidden=%s, minimized=%s)"
+                            % ("brought forward" if shown else "could not come forward",
+                               why, was_hidden, was_minimized))
+        return shown
+
+    def _restore_window(self):
+        return self._force_show()
 
     def _open_watch_activity(self):
         self._restore_window()
