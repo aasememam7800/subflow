@@ -202,8 +202,11 @@ def other_window_pid():
         return 0
 
 
-def raise_other_window():
+def raise_other_window(wait=None):
     """بيحاول يجيب نافذة النسخة التانية قدام المستخدم. بيرجّع True لو نجح.
+
+    النافذة بتبان بعد ما الواجهة تتبني، فمحاولة واحدة في لحظة الإقلاع بترجع
+    False وهي حيّة. بنستنى لحد ما تظهر (wait بالثواني، والافتراضي من المحرك).
 
     على غير ويندوز بيرجّع False من غير ما يرمي أي استثناء.
     """
@@ -211,23 +214,27 @@ def raise_other_window():
         pid = other_window_pid()
         if not pid:
             return False
-        hwnd = _vc._find_window_for_pid(pid)
-        return bool(hwnd) and bool(_vc._raise_window(hwnd))
+        return bool(_vc.raise_running_copy(pid, wait=wait))
     except Exception:
         log_exception("raise_other_window failed")
         return False
 
 
-def open_in_running_copy(paths):
+def open_in_running_copy(paths, wait=None):
     """ملفات من قايمة كليك يمين: بنديها للنسخة اللي ماسكة الجلسة.
 
     بيرجّع True لو نسخة شغالة خدتها، والنسخة دي بعدها بتقفل من غير نافذة.
     """
     try:
-        return bool(_vc.open_in_running_copy(paths))
+        return bool(_vc.open_in_running_copy(paths, wait=wait))
     except Exception:
         log_exception("open_in_running_copy failed")
         return False
+
+
+def describe_argv(argv):
+    """سطر الإقلاع للسجل: الخيارات زي ما هي، والمسارات باسم الملف بس."""
+    return _vc.describe_argv(argv)
 
 
 def take_open_paths():

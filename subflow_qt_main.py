@@ -19,6 +19,8 @@ def main():
     engine.start_log()
     from subflow_qt import UI_NAME, UI_VERSION
     engine.log("%s %s starting on engine %s" % (UI_NAME, UI_VERSION, engine.ENGINE_VERSION))
+    # argv كل إقلاع: من غيره ما ينفعش نعرف إن ملف كليك يمين وصل، ولا أنه ضاع
+    engine.log("Launch: argv " + engine.describe_argv(sys.argv[1:]))
     sys.excepthook = lambda *args: engine.log("Uncaught:\n" + "".join(traceback.format_exception(*args)))
 
     # ملف جاي من قايمة كليك يمين: النسخة اللي ماسكة الجلسة بتاخده، والنسخة دي
@@ -48,10 +50,19 @@ def main():
         # وبعدين نقفل من غير ما نلمس النسخة التانية ولا إعداداتها.
         engine.log("Another SubFlow window is open - leaving this copy")
         from subflow_qt.strings import tr
+        # النافذة مش بتبان أول ما العملية التانية تبدأ، فالرفع بيستنى لحد ما تظهر
         raised = engine.raise_other_window()
         engine.log("Raised the other window: %s" % raised)
-        QtWidgets.QMessageBox.information(
-            None, "SubFlow 4", tr("already_open_raised") if raised else tr("already_open_manual"))
+        if handed and engine.open_in_running_copy(handed, wait=0):
+            # النافذة قدام المستخدم والملفات وصلت طابورها: مفيش رسالة تزيد
+            engine.log("Launch: handed the file(s) over after raising the window")
+            return 0
+        if raised and not handed:
+            # المستخدم طلب البرنامج، والنافذة بقت قدامه: ده كل اللي كان عايزه
+            return 0
+        message = (tr("already_open_file_lost") % len(handed)) if raised \
+            else tr("already_open_manual")
+        QtWidgets.QMessageBox.information(None, "SubFlow 4", message)
         return 0
     updates_enabled = sys.platform == "win32" and getattr(sys, "frozen", False)
     if updates_enabled:

@@ -127,6 +127,8 @@ LOGS_DIR = os.path.join(APP_DATA, "logs")
 SETTINGS_PATH = os.path.join(APP_DATA, "settings.json")
 MODELS_DIR = os.path.join(APP_DATA, "models")
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+# المنصة في ثابت واحد عشان الاختبارات تقدر تشغّل مسار ويندوز من غير ويندوز
+WINDOWS = os.name == "nt"
 
 
 def cpu_has_avx():
@@ -5125,17 +5127,56 @@ def _open_paths_from_request(line):
     return paths[:explorer_menu.MAX_PATHS], ""
 
 
-def open_in_running_copy(paths, timeout=1.5):
-    """ملفات من كليك يمين: بنديها للنسخة اللي ماسكة الجلسة. True لو خدتها.
+# النوم اللي الكود ده بيستخدمه: مرجع في الموديول، عشان الاختبار يستبدله بدل ما
+# يستبدل time.sleep للعملية كلها (نبض الجلسة بينام عليه في خيط تاني).
+sleep = time.sleep
 
-    نفس البورتات اللي القفل بيرد عليها: نسخة مش شغالة، أو نسخة قديمة بترد على
-    سؤال القفل بس، أو بورت مش بتاعنا - كله بيرجع False، واللي نادى بيكمّل تشغيل عادي.
+# قد إيه بنستنى نسخة لسه بتفتح: ملف الجلسة بيتكتب قبل خدمة القفل، فالتسليم في أول
+# ثانية كان بيرجع False والملف يضيع والنسخة الجديدة تفتح رسالة «فيه نسخة مفتوحة».
+HANDOFF_WAIT_SECONDS = 8.0
+HANDOFF_STEP_SECONDS = 0.2
+# رفع النافذة: أول ما العملية تبدأ مفيش نافذة ظاهرة، فمحاولة واحدة بترجع False وهي حيّة.
+RAISE_WAIT_SECONDS = 6.0
+RAISE_STEP_SECONDS = 0.15
+
+
+def file_label(path):
+    """اسم الملف من مسار ويندوز أو لينكس، من غير المسار نفسه."""
+    text = str(path or "").strip().strip('"').rstrip("\\/")
+    for separator in ("\\", "/"):
+        text = text.rsplit(separator, 1)[-1]
+    return text
+
+
+def describe_argv(argv):
+    """سطر للسجل: الخيارات زي ما هي، والمسارات باسم الملف بس.
+
+    السجل بيتقرا من المستخدم ومن الدعم: اسم الملف بيقول إن الملف وصل ولا لأ،
+    والمسار الكامل بيكشف مجلدات المستخدم من غير ما يضيف إجابة للسؤال.
     """
-    paths = [str(path) for path in paths if str(path)][:explorer_menu.MAX_PATHS]
-    if not paths:
-        return False
-    # ensure_ascii (الافتراضي) مقصود: الطلب بيفضل ASCII فمفيش ترميز يتلخبط في الطريق
-    line = (OPEN_REQUEST_PREFIX + json.dumps(paths)).encode("utf-8") + b"\n"
+    parts = []
+    for token in list(argv or []):
+        text = str(token or "").strip()
+        if not text:
+            continue
+        if text.startswith("-"):
+            parts.append(text)
+            continue
+        parts.append(file_label(text) or text)
+    return ", ".join(parts) if parts else "(no arguments)"
+
+
+def _starting_copy_pid():
+    """pid النسخة اللي ملف الجلسة بيقول إنها شغالة (0 لو مفيش)."""
+    try:
+        pid = _session_file_pid()
+        return pid if _pid_alive(pid) else 0
+    except Exception:
+        return 0
+
+
+def _try_open_ports(line, timeout):
+    """محاولة تسليم واحدة على كل بورتات القفل. (نجحت؟، pid اللي خدها)."""
     for port in LOCK_PORTS:
         try:
             probe = socket.create_connection(("127.0.0.1", port), timeout=timeout)
@@ -5154,10 +5195,42 @@ def open_in_running_copy(paths, timeout=1.5):
             except Exception:
                 diag.swallowed()
         if reply.startswith("subflow ") and " took " in reply:
-            log("Explorer: handed %d file(s) to the copy that owns the session"
-                % len(paths))
+            parts = reply.split()
+            try:
+                return True, int(parts[1])
+            except (IndexError, ValueError):
+                return True, 0
+    return False, 0
+
+
+def open_in_running_copy(paths, timeout=1.5, wait=None):
+    """ملفات من كليك يمين: بنديها للنسخة اللي ماسكة الجلسة. True لو خدتها.
+
+    النسخة اللي المستخدم شايفها «مفتوحة» ممكن تكون لسه بتفتح: ملف الجلسة بيتكتب
+    قبل خدمة القفل. بنستنى ما دام فيه عملية حيّة ماسكة الجلسة، وبنسيب التشغيل
+    العادي يبدأ على طول لما مفيش نسخة أصلًا.
+    """
+    paths = [str(path) for path in paths if str(path)][:explorer_menu.MAX_PATHS]
+    if not paths:
+        return False
+    log("Explorer: received %d file(s): %s"
+        % (len(paths), ", ".join(file_label(path) for path in paths)))
+    # ensure_ascii (الافتراضي) مقصود: الطلب بيفضل ASCII فمفيش ترميز يتلخبط في الطريق
+    line = (OPEN_REQUEST_PREFIX + json.dumps(paths)).encode("utf-8") + b"\n"
+    if wait is None:
+        wait = HANDOFF_WAIT_SECONDS if _starting_copy_pid() else 0.0
+    deadline = time.time() + max(0.0, float(wait))
+    while True:
+        handed, pid = _try_open_ports(line, timeout)
+        if handed:
+            log("Explorer: handed %d file(s) to the copy that owns the session (pid %s)"
+                % (len(paths), pid or "?"))
             return True
-    return False
+        if time.time() >= deadline:
+            log("Explorer: no running copy took the %d file(s) - this copy starts a window"
+                % len(paths))
+            return False
+        sleep(HANDOFF_STEP_SECONDS)
 
 
 def _pid_alive(pid):
@@ -5180,41 +5253,115 @@ def _pid_alive(pid):
 
 
 def _find_window_for_pid(pid):
-    """بيرجع مقبض نافذة ظاهرة للعملية دي (ويندوز بس)."""
-    if os.name != "nt" or not pid:
+    """مقبض النافذة الرئيسية الظاهرة للعملية دي (ويندوز بس).
+
+    أول نافذة بيلاقيها EnumWindows مش بالضرورة الرئيسية: نوافذ مساعدة أو صغيرة
+    بتطلع الأول، ورفعها بيبان كأنه فشل. فبنستبعد النوافذ التابعة وأدوات الشريط،
+    وبنفضّل اللي ليها عنوان.
+    """
+    if not WINDOWS or not pid:
         return 0
     try:
         import ctypes
         from ctypes import wintypes
         user32 = ctypes.windll.user32
-        found = []
+        candidates = []
 
         @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         def callback(hwnd, _param):
             owner = wintypes.DWORD()
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-            if owner.value == int(pid) and user32.IsWindowVisible(hwnd):
-                found.append(hwnd)
-                return False
+            if owner.value != int(pid) or not user32.IsWindowVisible(hwnd):
+                return True
+            if user32.GetWindow(hwnd, 4):              # GW_OWNER: نافذة تابعة
+                return True
+            if user32.GetWindowLongW(hwnd, -20) & 0x00000080:   # WS_EX_TOOLWINDOW
+                return True
+            titled = 1 if user32.GetWindowTextLengthW(hwnd) > 0 else 0
+            candidates.append((titled, hwnd))
             return True
 
         user32.EnumWindows(callback, 0)
-        return found[0] if found else 0
+        if not candidates:
+            return 0
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
     except Exception:
         return 0
 
 
+def _allow_foreground(pid):
+    """النسخة دي لسه جاية من ضغطة المستخدم فمعاها حق المقدمة: بنديه للمالك.
+
+    من غير النداء ده SetForegroundWindow في العملية التانية بيفشل بصمت على
+    ويندوز، وده اللي كان بيخلي رفع النافذة ينجح مرة ويفشل مرة.
+    """
+    if not WINDOWS or not pid:
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.AllowSetForegroundWindow(int(pid)))
+    except Exception:
+        return False
+
+
 def _raise_window(hwnd):
-    if os.name != "nt" or not hwnd:
+    """بيجيب النافذة قدام المستخدم، وبيرجّع True بس لو بقت في المقدمة.
+
+    قبل كده كان المعيار «النافذة ظاهرة»، وده بيبقى صح وهي في الشريط تحت، فاللوج
+    بيقول True والمستخدم مش شايف حاجة.
+    """
+    if not WINDOWS or not hwnd:
         return False
     try:
         import ctypes
         user32 = ctypes.windll.user32
-        user32.ShowWindow(hwnd, 9)
-        user32.SetForegroundWindow(hwnd)
-        return bool(user32.IsWindowVisible(hwnd))
+        kernel = ctypes.windll.kernel32
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)      # SW_RESTORE
+        else:
+            user32.ShowWindow(hwnd, 5)      # SW_SHOW
+        user32.BringWindowToTop(hwnd)
+        if not user32.SetForegroundWindow(hwnd):
+            # العملية دي مش صاحبة المقدمة: بنشبك دخول الخيطين ونجرب تاني
+            foreground = user32.GetForegroundWindow()
+            current = kernel.GetCurrentThreadId()
+            other = user32.GetWindowThreadProcessId(foreground, None) if foreground else 0
+            attached = bool(other) and bool(user32.AttachThreadInput(current, other, True))
+            try:
+                user32.SetForegroundWindow(hwnd)
+            finally:
+                if attached:
+                    user32.AttachThreadInput(current, other, False)
+        return user32.GetForegroundWindow() == hwnd
     except Exception:
         return False
+
+
+def raise_running_copy(pid=0, wait=None):
+    """نافذة النسخة اللي ماسكة الجلسة قدام المستخدم. True لو بقت في المقدمة فعلًا.
+
+    النافذة مش موجودة أول ما العملية تبدأ (الواجهة لسه بتتبني)، فمحاولة واحدة
+    بترجع False والنسخة حيّة. بنستنى لحد ما تظهر، وبعدين بنرفعها.
+    """
+    if not WINDOWS:
+        return False
+    try:
+        pid = int(pid or 0) or _live_subflow_pid()
+    except Exception:
+        return False
+    if not pid:
+        return False
+    wait = RAISE_WAIT_SECONDS if wait is None else float(wait)
+    _allow_foreground(pid)
+    deadline = time.time() + max(0.0, wait)
+    while True:
+        hwnd = _find_window_for_pid(pid)
+        if hwnd and _raise_window(hwnd):
+            return True
+        if time.time() >= deadline:
+            return False
+        sleep(RAISE_STEP_SECONDS)
 
 
 
@@ -6638,6 +6785,8 @@ def main():
     log("Python: %s" % sys.version.split()[0])
     log("Path: " + BASE_DIR)
     log("App data: " + APP_DATA)
+    # argv كل إقلاع: من غيره ما ينفعش نعرف إن ملف كليك يمين وصل، ولا أنه ضاع
+    log("Launch: argv " + describe_argv(sys.argv[1:]))
     # ملف جاي من قايمة كليك يمين في المستكشف: لو فيه نسخة ماسكة الجلسة، هي اللي
     # بتاخده، والنسخة دي بتقفل من غير نافذة ومن غير رسالة "البرنامج مفتوح بالفعل"
     handed = explorer_menu.paths_from_argv(sys.argv[1:])
@@ -6704,13 +6853,8 @@ def main():
     try:
         if not acquire_single_instance():
             # بنحاول نرفع نافذة النسخة اللي ماسكة الجلسة (ويندوز بس)، وبعدين بنقولها
-            raised = False
-            try:
-                other = _live_subflow_pid()
-                hwnd = _find_window_for_pid(other) if other else 0
-                raised = bool(hwnd) and bool(_raise_window(hwnd))
-            except Exception:
-                diag.swallowed()
+            raised = raise_running_copy()
+            log("Raised the other window: %s" % raised)
             if raised:
                 log("Another SubFlow window was brought forward - leaving this copy")
             else:
