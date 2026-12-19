@@ -405,6 +405,24 @@ jobs:
           if (-not (Test-Path 'dist\SubFlow4\SubFlow4.exe')) { Write-Error 'dist\SubFlow4\SubFlow4.exe was not produced'; exit 1 }
           Get-Item 'dist\SubFlow4\SubFlow4.exe' | Select-Object FullName, Length
 
+      # tools/version_stamp.py writes the resource; this reads it back out of the
+      # file we actually ship. Building the resource and Windows being able to see
+      # it are two different claims, and only this step checks the second one.
+      - name: Read the version back out of the built exe
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'dist\SubFlow4\SubFlow4.exe').Path
+          $info = (Get-Item $exe).VersionInfo
+          "file_version=$($info.FileVersion)"
+          "product_version=$($info.ProductVersion)"
+          "file_version_raw=$($info.FileVersionRaw)"
+          # The comparison lives in tools/version_stamp.py, where it is tested, and
+          # it reads APP_VERSION itself. It compares numbers, not prefixes: 4.0.10
+          # must not pass as 4.0.1, and 4.0.1.0 is the same build as 4.0.1.
+          python tools/version_stamp.py --verify-stamp --file-version "$($info.FileVersion)" --product-version "$($info.ProductVersion)" --raw-file-version "$($info.FileVersionRaw)"
+          # The step's own exit code is the verifier's: a wrong or missing stamp
+          # fails the build here, not only in the log.
+          exit $LASTEXITCODE
       - name: Build the installer (Inno Setup)
         shell: pwsh
         run: |
