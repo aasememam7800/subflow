@@ -17,7 +17,12 @@ import os
 import sys
 
 COMMITTED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_timings.json")
-FACTOR = 1.5          # الفرق المسموح: تشغيل ويندوز بيتفاوت، و380× مش تفاوت
+# الاتجاه اللي بيهم: ملف متسجّل رخيص وطلع غالي. ده اللي حط ملف ٤٩ دقيقة في
+# shard متحسب مجاني. العكس - متسجّل غالي وطلع رخيص - بيضيّع توازن بس ومش
+# بيأذي حد، فبيتطبع ومش بيفشّل. القياس نفسه بيتفاوت لحد ٢٤× بين تشغيلين على
+# نفس نوع الـrunner، فالتسامح المتماثل كان هيكون واسع بلا فايدة.
+EXPENSIVE_FACTOR = 5.0   # ضعف المتسجّل
+EXPENSIVE_SECONDS = 300  # وكمان غالي بالabsolute، مش ٣ ثواني بقت ١٥
 REGENERATE = ("regenerate with: python tools/run_tests.py --timings out.json "
               "on a Windows run, then merge the four shards' `files` maps into "
               "tools/test_timings.json and update its _source line")
@@ -49,9 +54,15 @@ def main(argv):
         return 2
     problems = []
     zeros = []
+    spread = []
+    unweighed = []
     for name, seconds in sorted(seen.items()):
         if name not in committed:
-            problems.append("%s is measured (%.1f s) but has no committed cost" % (name, seconds))
+            if seconds > EXPENSIVE_SECONDS:
+                problems.append("%s is measured (%.1f s) and has no committed cost at all"
+                                % (name, seconds))
+            else:
+                unweighed.append("%s (%.1f s)" % (name, seconds))
             continue
         was = float(committed[name] or 0.0)
         if seconds < 0.05:
@@ -62,22 +73,34 @@ def main(argv):
             zeros.append(name)
             continue
         ratio = seconds / was
-        if ratio > FACTOR or ratio < 1.0 / FACTOR:
+        if ratio > EXPENSIVE_FACTOR and seconds > EXPENSIVE_SECONDS:
             problems.append("%s: committed %.1f s, measured %.1f s (%.1fx)"
                             % (name, was, seconds, ratio))
+        else:
+            spread.append("%s: committed %.1f s, measured %.1f s (%.1fx)"
+                          % (name, was, seconds, ratio))
     missing = [name for name in committed if name not in seen]
     if missing:
         print("not measured in this run (reported, not failed): %s" % ", ".join(sorted(missing)))
     if zeros:
         print("committed as 0 s, so the planner cannot weigh them (%d): %s"
               % (len(zeros), ", ".join(sorted(zeros))))
+    if spread:
+        print("=== %d file(s) whose cost differs but not in the direction that hurts ==="
+              % len(spread))
+        for line in spread:
+            print("- " + line)
+    if unweighed:
+        print("measured but too cheap to matter, no committed cost (%d): %s"
+              % (len(unweighed), ", ".join(sorted(unweighed))))
     if problems:
-        print("=== %d file(s) whose committed cost does not match this run ===" % len(problems))
+        print("=== %d file(s) priced cheap and measured expensive ===" % len(problems))
         for line in problems:
             print("- " + line)
         print(REGENERATE)
         return 1
-    print("timings table matches this run within %.1fx over %d file(s)" % (FACTOR, len(seen)))
+    print("no file is priced cheap and measured over %.0f s at more than %.0fx: "
+          "%d file(s) compared" % (EXPENSIVE_SECONDS, EXPENSIVE_FACTOR, len(seen)))
     return 0
 
 
