@@ -18,8 +18,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-from qt_teardown import destroy  # noqa: E402
-
 import tkstub  # noqa: E402
 
 tkstub.install()
@@ -29,6 +27,9 @@ try:
     HAVE_QT = True
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
+
+# بعد الحارس: الملف بيتستورد من غير Qt، وdestroy بترجع من غير ما تعمل حاجة
+from qt_teardown import destroy  # noqa: E402
 
 
 def wait_until(app, condition, timeout=5.0):

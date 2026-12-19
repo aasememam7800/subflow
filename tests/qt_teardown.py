@@ -13,11 +13,18 @@ QApplication، وكل تست بيسيب وراه نافذة كاملة بأول�
 مش بنستخدم shiboken6.delete مباشرةً لأن الحذف عبر Qt بيمشي على نفس مسار
 الأولاد والـthreads اللي Qt بيمشيه في الإغلاق العادي.
 """
-from PySide6 import QtCore
+try:
+    from PySide6 import QtCore
+    HAVE_QT = True
+except Exception:                 # مش كل جهاز فيه Qt، والملف بيتستورد عادي
+    QtCore = None
+    HAVE_QT = False
 
 
 def destroy(widget):
     """يقفل الويدجت ويحرّره هو وكل أولاده. آمن لو اتقفل أو اتحرّر قبل كده."""
+    if not HAVE_QT:                   # مفيش Qt يعني مفيش ويدجت يتحرّر
+        return
     try:
         widget.close()
     except RuntimeError:            # الـC++ object اتحرّر خلاص
