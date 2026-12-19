@@ -11,15 +11,16 @@ import time
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import i18n
+import filestate
 from . import UI_NAME, UI_VERSION, routing, theme, worker
 from .lines import LinesPanel
 from .logview import LogDialog
 from .preflight import PreflightDialog
 from . import stages as stage_defs
-from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, LineSet,
+from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, MIXED_SOURCE, LineSet,
                    MODE_TRANSCRIBE_TRANSLATE_BURN,
                     MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE, load_lines)
-from .strings import tr
+from .strings import tr, language_name
 from .workspace import Workspace
 from .watch_panel import WatchPanel
 from . import frozen
@@ -114,6 +115,13 @@ class _WatchHost(QtWidgets.QWidget):
             # الملف ده جاي من المتابعة: نتيجته لازم ترجع للسجل، مش تفضل «شغال»
             self.window._watched_path = path
         return started
+
+
+def _run_language(preset):
+    """لغة التشغيل من القالب: و«مختلف» معناها «كل ملف بلغته»، مش نص بيشبه لغة."""
+    if preset.src == MIXED_SOURCE:
+        return "auto"
+    return str(preset.src or "")
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -855,8 +863,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if watch_signature is not None:
             # تشغيل جاي من المتابعة: مفيش حد قدام الشاشة يفتحله مجلد الإخراج
             settings["open_output_after"] = False
-        if preset.src:
-            settings["language"] = preset.src
+        language = _run_language(preset)
+        if language:
+            settings["language"] = language
         if not self._space_is_enough(queue_paths=[entry.path for entry in files], settings=settings):
             return False
         self.engine.save_settings(settings)
@@ -1296,17 +1305,25 @@ class MainWindow(QtWidgets.QMainWindow):
         if auto.get("translated"):
             entry.translated = auto["translated"]
         low = 0
-        try:
-            lines = load_lines(srt)
-            low = sum(1 for line in lines if line.low)
-        except Exception:
-            self.engine.log_exception("counting low confidence lines failed")
+        # ملف من غير كلام بييجي بـsrt فاضي: قرايته بترمي FileNotFoundError على
+        # مسار فاضي، وكانت بتتسجل في السجل كأن فيه عطل والتشغيل يكمل «تم».
+        if srt:
+            try:
+                lines = load_lines(srt)
+                low = sum(1 for line in lines if line.low)
+            except Exception:
+                self.engine.log_exception("counting low confidence lines failed")
         entry.low = low
         # حالة المحرك هي الأصل: "تم" بتحصل لو مفيش سبب للمراجعة من المحرك ولا منا
         entry.phase = str(info.get("state") or "")
         entry.tail = dict(info.get("tail") or {})
         needs_eye = bool(low) or entry.phase in ("done_check_tail",)
-        entry.state = REVIEW if needs_eye else DONE
+        if entry.phase == filestate.NO_SPEECH:
+            # مفيش كلام في الملف: ده مش «تم» ومش فشل. المحرك قالها بالظبط،
+            # والصف بيقولها زي ما هي بدل ما يحسبها من عدّاد فضل صفر.
+            entry.state = filestate.NO_SPEECH
+        else:
+            entry.state = REVIEW if needs_eye else DONE
         self._finish_pipeline(entry, srt=srt, txt=txt, info=info, lines=int(rows or 0))
         if not entry.duration:
             try:
@@ -1370,6 +1387,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if translated is not None:
             if auto.get("translated"):
                 translated.result = tr("stage_result_ready")
+            elif auto.get("already_in"):
+                # الترجمة مش محتاجة: الملف أصلًا باللغة المطلوبة. الصف بيقول
+                # السبب بدل شرطة ساكتة زي ما كان.
+                translated.state = stage_defs.SKIPPED
+                translated.result = tr("stage_result_already") % language_name(auto["already_in"])
             elif "model" in notes or "translate" in notes:
                 translated.state = stage_defs.SKIPPED
                 translated.result = tr("stage_result_skipped")

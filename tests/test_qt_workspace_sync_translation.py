@@ -308,5 +308,26 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertIn("the network went away", entry.error)
 
 
+    def test_the_translate_row_says_why_when_the_file_is_already_in_the_target(self):
+        """المحرك بيقول «أصلًا بالإنجليزي»، فالصف يقول السبب بدل شرطة ساكتة."""
+        engine, window = self.make(behavior={}, lang="en")
+        video = make_video(None, "english.mp4")
+        window.add_paths([video])
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        srt_path = make_srt(os.path.dirname(video), "english.srt", lines=3)
+        entry.plan(window.settings, "transcribe_translate", True)
+        info = {"auto": {"srt": srt_path, "lines": 3, "translated": "", "burned": "",
+                         "notes": ["already"], "errors": [], "state": "done",
+                         "already_in": "en"},
+                "state": "done"}
+        window._on_file_done(video, srt_path, "", 3, info)
+        self.app.processEvents()
+        translate = entry.pipeline.get("translate")
+        self.assertEqual(translate.state, "skipped")
+        self.assertEqual(translate.result, "already English")
+        self.assertEqual(entry.state, "done")
+
+
 if __name__ == "__main__":
     unittest.main()

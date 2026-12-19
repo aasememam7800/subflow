@@ -26,6 +26,10 @@ FAILED = "failed"
 NOTE_TRANSLATE = "translate"
 NOTE_MODEL = "model"
 NOTE_BURN = "burn"
+# الملف أصلًا باللغة المطلوبة: الترجمة مش محتاجة، مش متخطّية ولا فاشلة.
+# الرمز ده بيوصل للواجهة كسبب للصف، ومش بيغيّر الحالة: المخرج فعلًا باللغة
+# المطلوبة، فـ«تم» صح هنا و«تم من غير ترجمة» كذب.
+NOTE_ALREADY = "already"
 
 ALL = (DONE, DONE_WITHOUT_TRANSLATION, DONE_WITHOUT_BURN,
        DONE_WITHOUT_TRANSLATION_AND_BURN, DONE_CHECK_TAIL, NO_SPEECH, FAILED)
