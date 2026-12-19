@@ -329,6 +329,56 @@ class LockTest(unittest.TestCase):
         """مفيش مسار بيقفل نسخة تانية: الدالة القديمة اتشالت خلاص."""
         self.assertFalse(hasattr(video_clean, "_kill_pid"))
 
+    # ---------------------------------------------------------------- الخروج
+    def test_release_lock_removes_our_own_file(self):
+        """الخروج بيفك القفل بنفسه: atexit مش بيشتغل على os._exit."""
+        self.assertTrue(video_clean.acquire_single_instance())
+        self.assertTrue(video_clean.release_lock())
+        self.assertFalse(os.path.exists(video_clean.LOCK_FILE),
+                         "the lock file survived a release")
+
+    def test_release_lock_leaves_another_copys_file_alone(self):
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write(str(sleeper.pid))
+        self.assertFalse(video_clean.release_lock())
+        self.assertTrue(os.path.exists(video_clean.LOCK_FILE),
+                        "a copy removed a lock that was not its own")
+
+    def test_stop_child_cuts_the_running_command(self):
+        """قطع الأمر الجاري: ده اللي بيخلي الخروج ما يستناش خطوة طويلة."""
+        stopped = []
+
+        class Proc(object):
+            def terminate(self):
+                stopped.append("terminate")
+
+        self.assertTrue(video_clean.stop_child({"cancel": None, "proc": Proc()}))
+        self.assertEqual(["terminate"], stopped)
+        self.assertFalse(video_clean.stop_child({"cancel": None, "proc": None}))
+
+    def test_a_wedged_holder_does_not_lock_him_out(self):
+        """نسخة عايشة ومتجمّدة: ملفها ما اتلمسش من SESSION_STALE_SECONDS ومحدش بيرد.
+
+        ده الشكل اللي المستخدم بيسميه «نسخة شبح»: العملية موجودة، النافذة مش
+        موجودة، والقفل بيمنع الفتح للأبد. صاحب الجلسة بيمسح الملف كل نبضة،
+        فالعمر هو الدليل إن النبض وقف.
+        """
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("%d %s" % (sleeper.pid,
+                                    video_clean._process_start_marker(sleeper.pid)))
+        self._age_the_file(200)
+        self.assertTrue(video_clean.acquire_single_instance())
+
+    def test_a_live_holder_with_a_fresh_file_still_blocks(self):
+        """نفس الحالة بس الملف لسه طازج: النبض شغال، فالنسخة شغالة - بنرفض."""
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("%d %s" % (sleeper.pid,
+                                    video_clean._process_start_marker(sleeper.pid)))
+        self.assertFalse(video_clean.acquire_single_instance())
+
 
 if __name__ == "__main__":
     unittest.main()
