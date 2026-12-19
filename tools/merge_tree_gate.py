@@ -17,9 +17,13 @@
 - مختلفتين: الشجرة فيها حاجة مش من الدمج (تعديل بإيد، حل تعارض، أو دمج على
   base غير اللي اتفحص) — وده بالظبط اللي المقارنة اليدوية كانت بتعديه.
 
-على push: commit اللي مش merge (squash/rebase) مالوش دمج يتعاد، فالبوّابة
-بتقول كده صريح وتفشل، إلا لو اتقالها --allow-single-parent: ساعتها بتطبع
-الشجرة وتكتب إن الربط بيتعمل من ناحية الـPR بالشهادة، مش بالتخمين.
+على push: الحدث مالوش طرفين، فالكوميت بيتعاد بناؤه من أبويه هو. ده يثبت إن
+الدمج حتمي، ومش يثبت إن الشجرة دي هي اللي اشتغلت عليها الفحوص — وده ادعاء
+مختلف، فالبوّابة بتقوله صريح على المسار ده ومش بتاخد شجرة متوقعة من الـrun
+نفسه (ده هيكون دايري: الشجرة اللي على القرص بتتقارن بنفسها). المقارنة
+بالشجرة المفحوصة بتتعمل على pull_request وmerge_group بس، حيث الطرفين جايين
+من الحدث. commit اللي مش merge (squash/rebase) مالوش دمج يتعاد، فالبوّابة
+بتفشل عليه إلا لو اتقالها --allow-single-parent.
 
 الاستخدام:
     python tools/merge_tree_gate.py                      # HEAD
@@ -29,6 +33,8 @@
     python tools/merge_tree_gate.py --self-test
 """
 import argparse
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -120,31 +126,29 @@ def reconstruct(root, left, right):
     return None, [], error
 
 
-def check_commit(root, rev, allow_single_parent=False, expected_tree=""):
-    """يقارن الشجرة اللي الـrun قاسها بشجرة إعادة بناء الدمج.
+def check_commit(root, rev, allow_single_parent=False):
+    """يبني الحكم على مسار مالوش طرفين من الحدث (push وworkflow_dispatch).
 
-    expected_tree هي الشجرة اللي شهادات الـrun بتقول إنه اشتغل عليها. من غيرها
-    البوّابة بتقارن الكوميت بنفسه، وده بيثبت إن الدمج حتمي — مش إن الشجرة دي هي
-    اللي اتفحصت. عشان كده الـworkflow بيمرّرها دايمًا.
+    الادعاء هنا محدود باللي الدليل بيحمله: الكوميت بيتعاد بناؤه من أبويه هو،
+    فالثابت إن الدمج حتمي. مفيش طرفين من الحدث، فمفيش حاجة تثبت إن الشجرة دي
+    هي اللي اشتغلت عليها الفحوص. البوّابة بتقول ده صريح بدل ما تدّعيه، وبتاخد
+    الشجرة المتوقعة من بره الـrun فقط (--expect-tree مع --base/--head).
     """
     landed = require_rev(root, "%s^{commit}" % rev)
     landed_tree = tree_of(root, landed)
     parents = parents_of(root, landed)
     print("=" * 68)
-    print("merge tree identity")
+    print("merge tree identity (push, dispatch or merge group: no independent "
+          "second side)")
     print("  commit : %s" % landed)
     print("  tree   : %s" % landed_tree)
     print("  parents: %s" % (" ".join(parents) or "(none)"))
-    if expected_tree:
-        print("  measured: %s (the tree the run's certificates name)" % expected_tree)
-        if landed_tree != expected_tree:
-            print("  MISMATCH: the commit checked out is not the tree the run "
-                  "measured, so nothing here is about the tree that was checked")
-            print("=" * 68)
-            return 1
-    else:
-        print("  measured: (not given; this run proves the merge is deterministic, "
-              "not that it is the tree the checks ran on)")
+    print("  CLAIM  : determinism only. This run shows the landing is the merge of "
+          "its own parents; it cannot show this tree is the tree the checks ran "
+          "on, because the event names no second side independent of the commit "
+          "being tested. On merge_group the event's head_sha is the merge itself, "
+          "so a match against it would be the same circularity as push. The "
+          "tested-tree claim is made on pull_request runs only.")
     if len(parents) == 2:
         left, right = parents
         rebuilt, conflicts, error = reconstruct(root, left, right)
@@ -164,13 +168,12 @@ def check_commit(root, rev, allow_single_parent=False, expected_tree=""):
             print("=" * 68)
             return 1
         print("  rebuilt: %s (merge of %s and %s)" % (rebuilt, left, right))
-        target = expected_tree or landed_tree
-        if rebuilt == target:
-            print("  MATCH: the measured tree is exactly the merge of its two parents")
+        if rebuilt == landed_tree:
+            print("  MATCH: the landing is exactly the merge of its two parents")
             print("=" * 68)
             return 0
-        print("  MISMATCH: the measured tree is not the merge of its two parents")
-        for row in diff_names(root, rebuilt, target):
+        print("  MISMATCH: the landing is not the merge of its two parents")
+        for row in diff_names(root, rebuilt, landed_tree):
             print("    %s" % row)
         print("=" * 68)
         return 1
@@ -306,14 +309,37 @@ def self_test():
               % (verdict, name, code, want))
         print("")
 
-    # الشجرة المتوقعة من شهادة الـrun، مش من الكوميت اللي بيتفحص
+    # مسار الـpush: مفيش طرفين من الحدث، فالبوّابة لازم تقول إنها مش بتثبت
+    # الشجرة المفحوصة، وممنوع تطبع ادعاء المطابقة
     measured = tree_of(root, clean_merge)
-    code = check_commit(root, clean_merge, expected_tree=measured)
-    print("SELF-TEST %s: a merge checked against the tree the run measured -> "
-          "exit %d (wanted 0)" % ("PASS" if code == 0 else "FAIL", code))
-    if code != 0:
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        code = check_commit(root, clean_merge)
+    printed = buffer.getvalue()
+    claims = "CLAIM  : determinism only" in printed
+    overclaims = ("tested tree is" in printed
+                  or "MATCH: the measured tree" in printed)
+    ok = code == 0 and claims and not overclaims
+    print("SELF-TEST %s: a push run claims determinism only -> exit %d (wanted 0), "
+          "claim line %s, no tested-tree claim %s"
+          % ("PASS" if ok else "FAIL", code, claims, not overclaims))
+    if not ok:
         failures += 1
-    cases.append(("measured tree matches", clean_merge, False, 0))
+    cases.append(("a push run says what it cannot prove", clean_merge, False, 0))
+
+    # نفس المسار لو حاول ياخد شجرة متوقعة من الـrun نفسه: لازم يترفض
+    rejected = False
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            main(["--root", root, "--commit", clean_merge,
+                  "--expected-tree", measured])
+    except SystemExit as exit_error:
+        rejected = exit_error.code not in (0, None)
+    print("SELF-TEST %s: a push run given its own measured tree is refused -> %s"
+          % ("PASS" if rejected else "FAIL", rejected))
+    if not rejected:
+        failures += 1
+    cases.append(("a circular expected tree is refused", clean_merge, False, 0))
 
     # دمج نظيف على قاعدة تانية: إعادة البناء بتنجح، والشجرة مش هي اللي اتفحصت
     git(root, "checkout", "-q", "-b", "other-base", clean_merge)
@@ -327,13 +353,15 @@ def self_test():
         failures += 1
     cases.append(("a clean merge on a different base", other_base, False, 1))
 
-    # الشجرة اللي الـrun قاسها مش شجرة الكوميت اللي على المستودع
-    code = check_commit(root, clean_merge, expected_tree=tree_of(root, other_base))
-    print("SELF-TEST %s: the checked commit is not the tree the run measured -> "
+    # الطرفين من الحدث، والكوميت اللي على القرص مش شجرتهم: البوّابة تفشل
+    base_of_clean = parents_of(root, clean_merge)[0]
+    code = check_pair(root, base_of_clean, head_of_merge, measured,
+                      commit=other_base)
+    print("SELF-TEST %s: the checked commit is not the tree the event names -> "
           "exit %d (wanted 1)" % ("PASS" if code == 1 else "FAIL", code))
     if code != 1:
         failures += 1
-    cases.append(("the commit is not the measured tree", clean_merge, False, 1))
+    cases.append(("the checked commit is not the event's tree", other_base, False, 1))
 
     shutil.rmtree(scratch, ignore_errors=True)
     print("self-test: %d case(s), %d failure(s)" % (len(cases), failures))
@@ -351,8 +379,9 @@ def main(argv=None):
     parser.add_argument("--expect-tree", default="",
                         help="the tree the pair is expected to produce")
     parser.add_argument("--expected-tree", default="",
-                        help="the tree this run measured, from its identity "
-                             "certificate")
+                        help="a tree measured OUTSIDE this run; refused on the "
+                             "commit path, where it would be the commit's own "
+                             "tree compared with itself")
     parser.add_argument("--allow-single-parent", action="store_true",
                         help="accept a landing that has no merge to rebuild")
     parser.add_argument("--self-test", action="store_true",
@@ -366,9 +395,14 @@ def main(argv=None):
             parser.error("--base, --head and --expect-tree go together")
         return check_pair(args.root, args.base, args.head, args.expect_tree,
                           commit=args.commit)
+    if args.expected_tree:
+        parser.error("--expected-tree is circular on this path: the only tree a "
+                     "push run has is the one it checked out, so comparing it "
+                     "with itself proves nothing. Pass --base and --head from the "
+                     "event instead, or drop it and let the gate say what it can "
+                     "and cannot claim")
     return check_commit(args.root, args.commit or "HEAD",
-                        allow_single_parent=args.allow_single_parent,
-                        expected_tree=args.expected_tree)
+                        allow_single_parent=args.allow_single_parent)
 
 
 if __name__ == "__main__":
