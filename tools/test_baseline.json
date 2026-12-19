@@ -316,7 +316,7 @@
     "plain": 0
   },
   "tests/test_qt_teardown.py": {
-    "methods": 3,
+    "methods": 4,
     "plain": 0
   },
   "tests/test_qt_updater.py": {

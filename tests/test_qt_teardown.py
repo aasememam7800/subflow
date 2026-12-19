@@ -44,6 +44,33 @@ class TeardownTests(unittest.TestCase):
         self.app.processEvents()
         return window
 
+    def busy_window(self):
+        """نافذة بنفس عقد MainWindow: شغالة، والسؤال بيرجع «لأ» زي مستخدم رافض."""
+        class BusyWindow(QtWidgets.QMainWindow):
+            _standing_down = False
+            busy = True
+
+            def __init__(self):
+                super().__init__()
+                self.asked = []
+                self.setCentralWidget(QtWidgets.QWidget(self))
+
+            def ask_quit(self):
+                self.asked.append(True)
+                return False
+
+            def closeEvent(self, event):
+                # نفس السطور اللي في subflow_qt/window.py:2392-2395
+                if self.busy and not self._standing_down and not self.ask_quit():
+                    event.ignore()
+                    return
+                super().closeEvent(event)
+
+        window = BusyWindow()
+        window.show()
+        self.app.processEvents()
+        return window
+
     def test_close_alone_leaves_the_object_alive(self):
         """ده اللي كان بيحصل: close() بيخفي النافذة بس، الـC++ object فاضل."""
         window = self.window()
@@ -59,6 +86,19 @@ class TeardownTests(unittest.TestCase):
         destroy(window)
         self.assertFalse(isValid(window), 'destroy left the window alive')
         self.assertFalse(isValid(child), 'destroy left the child alive')
+
+    def test_teardown_never_asks_while_the_window_is_busy(self):
+        """التحرير مش إغلاق من المستخدم: ما بيسألش، بيوقف الشغل ويقفل.
+
+        العقد ده منسوخ من `MainWindow.closeEvent` -> `_close_app`: الشغل شغال
+        يعني سؤال قبل الإغلاق. في تشغيل اختبار مفيش حد يجاوب، فالسؤال بيعمل
+        تعليق أبدي بدل فشل - وده اللي حصل على ويندوز في شظية #173.
+        """
+        window = self.busy_window()
+        destroy(window)
+        self.assertEqual(window.asked, [],
+                         'teardown asked the quit question; on a runner that blocks forever')
+        self.assertFalse(isValid(window), 'the busy window survived teardown')
 
     def test_destroy_is_safe_on_a_widget_that_is_already_gone(self):
         window = self.window()
