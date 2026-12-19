@@ -4,6 +4,11 @@
 name: Diag right-click hang
 
 on:
+  # workflow_dispatch لوحده ما ينفعش: GitHub ما بيعرضش dispatch لـworkflow
+  # مش موجود على الفرع الافتراضي. push على الفرع ده هو الزناد،
+  # فمفيش أي حاجة بتتضاف على main.
+  push:
+    branches: [ diag/rightclick ]
   workflow_dispatch:
 
 permissions:
