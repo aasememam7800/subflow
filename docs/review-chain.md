@@ -1,0 +1,183 @@
+# The review chain: from convention to gate
+
+Written 19 December 2026, after an audit of every merge into `main` between
+`2026-12-18T23:43Z` and `2026-12-19T21:23Z` (#147 through #173, sixteen merges).
+
+## What the audit found
+
+- Every merge was a pull-request merge, and every merge commit's tree was
+  byte-identical to the tree of the head it merged, sixteen of sixteen.
+- Ten of the sixteen merged with a code verdict and no readiness verdict at
+  all.
+- #190 and #191 merged with no independent review comment on the pull request.
+- CI on the merge commit has never gated anything. All seven required contexts
+  started four to six seconds *after* the merge and finished 12 to 58 minutes
+  later. #164 merged at `05:01:29Z`; its shard 2 completed `failure` at
+  `05:09:24Z` on the merge commit, which left `main` red and blocked nothing
+  that followed.
+- The ruleset `main: pull request, required checks, up to date` (id 29845570)
+  blocks a red required check on the pull-request head and requires branches to
+  be up to date. Required approvals is 0. No workflow read a comment, so a
+  missing verdict blocked nothing.
+- Both review layers post from the same GitHub account.
+
+The conclusion is not that the reviewers did bad work. It is that the platform
+was never asked to check any of it, so "reviewed" was a claim the repository
+could not verify, and a merge commit could be red before anyone looked.
+
+## 1. The verdict record
+
+A verdict is a comment on the pull request that carries one fenced block:
+
+```
+<!-- subflow-verdict v1
+{
+  "schema": "subflow.verdict/v1",
+  "pr": 173,
+  "layer": "code",
+  "verdict": "approve",
+  "issuer": "aasememam7800",
+  "issued_at": "2026-12-19T21:21:36Z",
+  "head_sha": "34c5d8807f5f05012d29bb523316c5e1b99f9f01",
+  "base_sha": "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6",
+  "tested_merge_sha": "4f8f87a91b60e1d5394dcc12990f9789f89b9a33",
+  "scope": "engine.py, filestate.py, subflow_qt/{preflight,queue,state,strings,window}.py",
+  "evidence": ["7/7 checks green on this head", "merge ref tree equals the head tree"],
+  "not_tested": ["windowed Windows layer", "real-device capture"]
+}
+-->
+```
+
+The prose around it is for people. The block is for the gate. A comment may
+carry both, or two blocks (one per layer).
+
+### The fields
+
+| field | required | what it is |
+|---|---|---|
+| `schema` | yes | exactly `subflow.verdict/v1` |
+| `pr` | yes | the pull request this verdict governs |
+| `layer` | yes | `code` or `readiness` |
+| `verdict` | yes | `approve` or `reject` |
+| `issuer` | yes | the login that issued it |
+| `issued_at` | yes | ISO-8601 with an offset, no guessing |
+| `head_sha` | yes | the full 40-character commit this governs |
+| `base_sha` | no | the base it was issued against |
+| `tested_merge_sha` | no | the merge ref that was actually tested |
+| `scope` | yes | what the verdict covers |
+| `evidence` | yes | what was seen firsthand, non-empty |
+| `not_tested` | yes | what it does not cover, may be `[]` |
+| `dual_coverage` | no | `{"same_person": true, "rests_on": "..."}` |
+| `attestation` | no | `{"channel": "...", "ref": "...", "at": "..."}` for a trusted-channel confirmation |
+| `notes` | no | free text for people |
+
+### What the gate refuses
+
+A record does not pass by being well-formed. It passes by governing the pull
+request being merged, right now:
+
+1. **`pr` must be the pull request the comment is on.** A verdict written for
+   #191 and cited on #173 fails with "names PR #191 but was posted on PR #173".
+2. **`head_sha` must be the current head.** A verdict whose head has moved
+   fails, and the new head needs a new verdict.
+3. **`issuer` must be the login that posted the comment**, and must be on
+   `.github/verdict-issuers.txt`. A record cannot name someone who did not post
+   it, and a login that is not on the list cannot issue one.
+4. **`issued_at` may not be later than the comment that carries it** (by more
+   than five minutes of clock skew).
+5. **`base_sha`, when present, must be an ancestor of the current base tip**, so
+   a verdict issued against an unrelated branch does not travel.
+6. **`tested_merge_sha`, when present, must be a commit in this repository and
+   must have `head_sha` as a parent**, so a fabricated or mismatched merge ref
+   does not pass.
+7. **An unclosed or unparseable block is an error, not a skip.** A verdict the
+   gate cannot read is not a verdict.
+
+The newest valid record per layer wins, so a rejection can be superseded by a
+later approval and an approval can be withdrawn by a later rejection.
+
+## 2. The two checks
+
+`.github/workflows/verdict-gate.yml` runs on `pull_request_target`,
+`issue_comment` and `merge_group`, and posts two status checks on the commit
+the pull request is on:
+
+- `verdict/code`
+- `verdict/readiness`
+
+Both are red until a valid verdict for that exact head exists. A pull request
+with no verdict at all gets two red checks within seconds of opening, and the
+check body says which layer is missing and what to post.
+
+The workflow checks out **the base branch**, never the pull request, so a change
+cannot edit the gate that judges it. The issuer list is read from the same
+checkout, so adding a reviewer is a reviewed change on `main`.
+
+### Making them required
+
+Nothing above blocks a merge until the ruleset says so. The order that was
+followed here, and the order to follow again:
+
+1. The workflow runs in non-required mode on real pull requests, and is shown
+   to pass on a genuine verdict and to fail on a fabricated one.
+2. Only then are `verdict/code` and `verdict/readiness` added to the required
+   checks on `main`.
+
+When the switch is flipped, every open pull request immediately needs a valid
+verdict for its current head. That is the intended effect and the reason the
+switch is a decision, not a follow-up.
+
+## 3. The merge queue
+
+A merge queue builds and tests the merge commit *before* it lands, instead of
+after. `build-windows.yml` has carried a `merge_group` trigger for a while, but
+no ruleset used it, so the trigger fired for nothing and the queue did not
+exist on `main`.
+
+A queue on `main` needs three things to be true at once:
+
+1. **The `merge_queue` rule is on the ruleset** that targets `main`.
+2. **Every required check fires on `merge_group`.** A check that does not fire
+   on the queue's commit makes the queue reject the entry or hang, which is
+   worse than having no queue.
+3. **The check timeout covers the slowest required check.** The Windows build
+   has taken 58 minutes on this repository; the queue timeout is set above it.
+
+Checked before switching the queue on, and what to check again if a workflow is
+added:
+
+- `build-windows.yml` — `static`, `tests (shard N of 4)`, `build`: has
+  `merge_group`.
+- `capability-parity.yml` — `parity`: had **no** `merge_group` trigger and an
+  explicit `exit 1` for any event it did not recognise. Fixed here, with the
+  queue's `base_sha` used as the comparison base rather than the current `main`
+  tip, because the queue can build on a commit that `main` has already moved
+  past.
+- `verdict-gate.yml` — `verdict/code`, `verdict/readiness`: fires on
+  `merge_group` and recovers the queued pull requests by walking the first
+  parent chain of the queue's merge commit, so each queued head has to carry
+  its own verdicts. If it cannot recover them it fails rather than passing on
+  an empty set.
+
+## 4. The independence question
+
+Two different problems get called "the review isn't independent":
+
+- **Attribution** — who issued this verdict. The platform sees one account, so
+  a typed name inside a comment proves nothing about who wrote it.
+- **Substantive independence** — whether the review was really a second pair of
+  eyes on work the reviewer did not direct.
+
+The options, and what each one actually buys, are set out for the owner to
+decide. This document records the state of the platform, not the decision:
+
+- Both layers currently post from `aasememam7800`.
+- The repository has exactly one collaborator with write access.
+- The gate reports `same-person dual coverage` whenever both layers resolve to
+  one login, and counts it as **one** reviewer, never two.
+- A `dual_coverage` block with `same_person: true` must cite the extra review it
+  rests on (`rests_on`), and is still never counted as two.
+- An `attestation` block lets a verdict cite a trusted-channel message by
+  reference and time. It is recorded and shown in the check output; it is not
+  treated as a second identity, because a reference inside a comment is still
+  written by whoever holds the account.
