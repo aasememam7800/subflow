@@ -77,5 +77,33 @@ class VerticalOutputIsNotOfferedTest(unittest.TestCase):
         self.assertFalse(panel.preset.isVisibleTo(panel))
 
 
+class TheLockIsClosedAgainAfterItsNeighboursTest(unittest.TestCase):
+    """القفل اللي بيتفتح لاختبار لازم يتقفل وراه.
+
+    الملف اللي بيفتح القفل على مستوى الموديول بيسيبه مفتوح لباقي العملية،
+    فأول اختبار بعده بيتأكد إن القفل مقفول بيسقط - مش عشان هو غلط، عشان
+    جاره. الاختبار ده بيشغّل مجموعة الخرج الرأسي في نفس العملية وبعدها
+    بيسأل القفل، عشان العيب يبان هنا بدل ما يبان في شارد بعيد.
+    """
+
+    def test_the_vertical_output_suite_hands_the_lock_back(self):
+        import io
+
+        import i18n
+        import test_qt_vertical_output
+
+        self.addCleanup(i18n.set_language, i18n.language())
+
+        stream = io.StringIO()
+        suite = unittest.defaultTestLoader.loadTestsFromModule(test_qt_vertical_output)
+        result = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
+        self.assertTrue(result.wasSuccessful(),
+                        "the vertical output suite itself is red:\n%s" % stream.getvalue())
+        self.assertFalse(frozen.enabled("vertical_output"),
+                         "the vertical output suite left the feature unlocked after it finished")
+        self.assertEqual(frozen.UNLOCKED, set(),
+                         "a suite may open a frozen feature for itself, but it has to close it again")
+
+
 if __name__ == "__main__":
     unittest.main()

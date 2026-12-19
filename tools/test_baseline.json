@@ -116,7 +116,7 @@
     "plain": 0
   },
   "tests/test_frozen_features.py": {
-    "methods": 5,
+    "methods": 6,
     "plain": 0
   },
   "tests/test_glossary.py": {
