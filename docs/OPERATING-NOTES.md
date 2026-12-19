@@ -14,7 +14,12 @@ is corrected to match it.
 
 The merge-queue owner keeps it: the notes are re-read and updated when the
 ruleset changes or when the probe branch's jobs change, and again at the start
-of each review batch. Every entry carries the date it was read.
+of each review batch. Every entry carries the date and the time it was read.
+
+**Who holds that role: unconfirmed.** No owner has named a holder, and a name
+is not to be inferred from who has been doing the work or from who signs the
+reads. This line stays unconfirmed until the owner names someone, and then it
+carries the name and the date it was confirmed.
 
 **If the probe branch is deleted**, the windowed jobs stop existing. The
 general case in Rule 36 does not depend on them and stands unchanged; the
