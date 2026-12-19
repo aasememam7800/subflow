@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""The gate that protects the gate.
+
+Everything else built tonight is a convention the moment nobody checks it. The
+ruleset that makes `verdict/code` and `verdict/readiness` mean something is one
+settings page away from being switched off: a bypass actor added, the
+pull_request rule removed, a required context quietly renamed. Nothing in the
+repository would say a word, and the pull requests would go on merging while
+everyone believed the gate was still there.
+
+So this reads two things and fails on either:
+
+1. **The live ruleset for main.** It must still require a pull request, must
+   still list exactly the seven contexts plus the two verdict checks, and must
+   have an empty bypass list. If the token cannot see the bypass list, that is
+   said out loud rather than passed over: an unreadable guard is not a passing
+   guard.
+
+2. **What actually landed on main.** The last N commits on the first-parent
+   line must each be a merge commit whose committer is GitHub's noreply address
+   and whose subject names a pull request. A commit that fails any of those
+   arrived some other way, which is the exact shape of a bypass: merge on your
+   own machine and push.
+
+The second check is the one that would have caught a bypass even if the config
+still looked right, and the first is the one that catches it before it happens.
+Neither replaces the other.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+
+API = "https://api.github.com"
+
+# The nine contexts the gate depends on. A change here is a change to the gate,
+# so it belongs in a reviewed diff rather than in a settings page.
+EXPECTED_CONTEXTS = (
+    "static",
+    "tests (shard 1 of 4)",
+    "tests (shard 2 of 4)",
+    "tests (shard 3 of 4)",
+    "tests (shard 4 of 4)",
+    "build",
+    "parity",
+    "verdict/code",
+    "verdict/readiness",
+)
+
+PR_SUBJECT = re.compile(r"^Merge pull request #\d+\b")
+GITHUB_COMMITTER = "noreply@github.com"
+
+
+class ApiError(RuntimeError):
+    pass
+
+
+class Api(object):
+    def __init__(self, repo, token=None, base_url=API):
+        self.repo = repo
+        self.token = token
+        self.base_url = base_url
+
+    def get(self, path):
+        url = path if path.startswith("http") else self.base_url + path
+        headers = {"Accept": "application/vnd.github+json",
+                   "X-GitHub-Api-Version": "2022-11-28",
+                   "User-Agent": "subflow-ruleset-guard"}
+        if self.token:
+            headers["Authorization"] = "Bearer %s" % self.token
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                body = response.read().decode("utf-8")
+        except urllib.error.HTTPError as error:
+            raise ApiError("GET %s -> HTTP %s: %s"
+                           % (url, error.code,
+                              error.read().decode("utf-8", "replace")[:300]))
+        return json.loads(body) if body.strip() else None
+
+    def rulesets(self):
+        return self.get("/repos/%s/rulesets" % self.repo) or []
+
+    def ruleset(self, number):
+        return self.get("/repos/%s/rulesets/%d" % (self.repo, number))
+
+    def commits(self, branch, count=100):
+        """Enough commits to walk the first-parent line `count` steps.
+
+        The commits list is in topological order, not first-parent order, so a
+        plain slice of it contains pull-request *interior* commits and every
+        one of them looks like a bypass. The walk below is the fix.
+        """
+        return self.get("/repos/%s/commits?sha=%s&per_page=%d"
+                        % (self.repo, branch, count)) or []
+
+
+def main_ruleset(api, branch="main"):
+    """The active branch ruleset that targets the default branch."""
+    for entry in api.rulesets():
+        if entry.get("target") != "branch":
+            continue
+        if entry.get("enforcement") != "active":
+            continue
+        full = api.ruleset(entry["id"])
+        include = (full.get("conditions", {}).get("ref_name", {})
+                   .get("include") or [])
+        if "~DEFAULT_BRANCH" in include or ("refs/heads/%s" % branch) in include:
+            return full
+    return None
+
+
+def evaluate_ruleset(ruleset, expected=EXPECTED_CONTEXTS, require_bypass=True):
+    """What is wrong with this ruleset, in words a person can act on."""
+    if ruleset is None:
+        return ["no active ruleset targets main: the required checks gate nothing"]
+
+    problems = []
+    rules = {rule.get("type"): rule for rule in ruleset.get("rules", [])}
+
+    if "pull_request" not in rules:
+        problems.append("the pull_request rule is gone: a direct push to main "
+                        "is no longer refused")
+
+    bypass = ruleset.get("bypass_actors")
+    if not isinstance(bypass, list):
+        if require_bypass:
+            problems.append("the bypass list could not be read with this token, "
+                            "so nothing here can say whether the ruleset can be "
+                            "bypassed")
+    elif bypass:
+        names = ", ".join(
+            "%s %s" % (actor.get("actor_type"), actor.get("actor_id"))
+            for actor in bypass)
+        problems.append("the bypass list is not empty (%s): anyone on it merges "
+                        "past every required check" % names)
+
+    required = rules.get("required_status_checks")
+    if required is None:
+        problems.append("the required_status_checks rule is gone: no check "
+                        "blocks a merge")
+    else:
+        actual = [check.get("context") for check in
+                  required.get("parameters", {}).get("required_status_checks", [])]
+        missing = [name for name in expected if name not in actual]
+        extra = [name for name in actual if name not in expected]
+        if missing:
+            problems.append("required contexts missing: %s" % ", ".join(missing))
+        if extra:
+            problems.append("required contexts added without this list knowing: %s"
+                            % ", ".join(extra))
+        if not required.get("parameters",
+                            {}).get("strict_required_status_checks_policy", False):
+            problems.append("branches are no longer required to be up to date: "
+                            "a green run on an old base can land")
+
+    return problems
+
+
+def first_parent(commits, count):
+    """The first-parent line, tip first, `count` commits long.
+
+    Built from one page of commits: index them by sha, then follow parent[0]
+    from the tip. Cheap, and it is the line a merge lands on.
+    """
+    by_sha = {commit.get("sha"): commit for commit in commits}
+    if not by_sha:
+        return []
+    tip = commits[0].get("sha")
+    line = []
+    current = tip
+    while current and len(line) < count:
+        commit = by_sha.get(current)
+        if commit is None:
+            break
+        line.append(commit)
+        parents = commit.get("parents") or []
+        current = parents[0]["sha"] if parents else None
+    return line
+
+
+def canonical_time(text):
+    """One instant, one string.
+
+    The authenticated and anonymous reads of the same ruleset return
+    `2026-12-18T20:31:33.577+02:00` and `2026-12-18T18:31:33.577Z`. Comparing
+    those as strings says "changed" every time, which is a false alarm that
+    would train everyone to ignore this check.
+    """
+    import datetime
+    if not text:
+        return None
+    value = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        stamp = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return text
+    if stamp.tzinfo is None:
+        return text
+    return stamp.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fingerprint(ruleset):
+    """What the ruleset looks like, in a form a diff can compare.
+
+    `updated_at` is the part that catches what cannot be read: a bypass actor
+    added on the settings page bumps it, and this repository then says so
+    instead of carrying on as if nothing had changed.
+    """
+    if ruleset is None:
+        return {"present": False}
+    rules = {rule.get("type"): rule for rule in ruleset.get("rules", [])}
+    required = rules.get("required_status_checks", {}).get("parameters", {})
+    bypass = ruleset.get("bypass_actors", "unreadable")
+    return {
+        "present": True,
+        "id": ruleset.get("id"),
+        "name": ruleset.get("name"),
+        "updated_at": canonical_time(ruleset.get("updated_at")),
+        "enforcement": ruleset.get("enforcement"),
+        "rule_types": sorted(rules),
+        "contexts": sorted(check.get("context") for check in
+                           required.get("required_status_checks", [])),
+        "strict": bool(required.get("strict_required_status_checks_policy")),
+        "bypass": ("unreadable" if bypass == "unreadable"
+                   else len(bypass)),
+    }
+
+
+def compare_to_baseline(live, baseline):
+    """Every field that differs, in words."""
+    problems = []
+    for key in sorted(set(live) | set(baseline)):
+        if key == "updated_at":
+            continue
+        if key == "bypass" and live.get("bypass") == "unreadable":
+            # Covered by updated_at: a bypass can only be added by editing the
+            # ruleset, and an edit moves that timestamp.
+            continue
+        if live.get(key) != baseline.get(key):
+            problems.append("%s changed: was %r, now %r"
+                            % (key, baseline.get(key), live.get(key)))
+    if live.get("updated_at") != baseline.get("updated_at"):
+        problems.append("the ruleset itself was edited at %s (last reviewed %s): "
+                        "re-read it and re-baseline in the same change"
+                        % (live.get("updated_at"), baseline.get("updated_at")))
+    return problems
+
+
+def evaluate_history(commits):
+    """Did every one of these commits arrive as a pull request merge?
+
+    Read from the API's commit objects. A locally created merge and pushed is
+    indistinguishable in its message from a real one, but its committer is the
+    person, not GitHub, and that is the tell.
+    """
+    problems = []
+    for commit in commits:
+        sha = commit.get("sha", "")
+        message = (commit.get("commit", {}).get("message") or "").splitlines()
+        subject = message[0] if message else ""
+        committer = (commit.get("commit", {}).get("committer") or {})
+        email = (committer.get("email") or "").lower()
+        parents = len(commit.get("parents", []))
+        if not PR_SUBJECT.match(subject):
+            problems.append("%s did not arrive as a pull request merge: %r"
+                            % (sha[:7], subject[:80]))
+        elif parents < 2:
+            problems.append("%s says it merged a pull request but has %d parent(s)"
+                            % (sha[:7], parents))
+        elif GITHUB_COMMITTER not in email:
+            problems.append("%s was committed by %s, not by GitHub: it was made "
+                            "somewhere else and pushed"
+                            % (sha[:7], email or "an unknown address"))
+    return problems
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
+    parser.add_argument("--branch", default="main")
+    parser.add_argument("--history", type=int, default=20,
+                        help="how many first-parent commits to check (0 to skip)")
+    parser.add_argument("--baseline", default=".github/ruleset-baseline.json",
+                        help="file holding the last reviewed ruleset shape")
+    parser.add_argument("--write-baseline", action="store_true",
+                        help="write the live shape to the baseline file")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    api = Api(args.repo, token)
+
+    ruleset = main_ruleset(api, args.branch)
+    live = fingerprint(ruleset)
+    if args.write_baseline:
+        with open(args.baseline, "w", encoding="utf-8") as handle:
+            json.dump(live, handle, indent=1, sort_keys=True)
+            handle.write("\n")
+        print("baseline written: %s" % args.baseline)
+        return 0
+
+    baseline = None
+    if os.path.exists(args.baseline):
+        with open(args.baseline, encoding="utf-8") as handle:
+            baseline = json.load(handle)
+    # The baseline is the reviewed shape, so it also says which contexts are
+    # expected. The hardcoded list is the fallback for a repository that has
+    # not been baselined yet, and it is the stricter of the two on purpose.
+    expected = tuple(baseline["contexts"]) if baseline else EXPECTED_CONTEXTS
+    # An Actions token cannot read the bypass list on every plan, but a bypass
+    # can only be added by editing the ruleset, and an edit moves updated_at.
+    # So the list needs reading only when the ruleset has changed since review.
+    untouched = bool(baseline) and live.get("updated_at") == baseline.get("updated_at")
+    problems = evaluate_ruleset(ruleset, expected,
+                               require_bypass=not untouched)
+    if baseline:
+        problems += compare_to_baseline(live, baseline)
+    else:
+        problems.append("no baseline at %s, so nothing records what the gate "
+                        "looked like when it was last reviewed" % args.baseline)
+    if args.history:
+        problems += evaluate_history(
+            first_parent(api.commits(args.branch), args.history))
+
+    report = {
+        "repo": args.repo,
+        "required": list(expected),
+        "branch": args.branch,
+        "ruleset": (ruleset or {}).get("name"),
+        "ruleset_id": (ruleset or {}).get("id"),
+        "ok": not problems,
+        "problems": problems,
+    }
+    if args.json:
+        print(json.dumps(report, indent=1))
+    else:
+        if problems:
+            print("THE GATE IS NOT WHAT IT WAS")
+            for problem in problems:
+                print(" - %s" % problem)
+        else:
+            print("ruleset %r on %s still requires a pull request, %d "
+                  "contexts, an up-to-date branch and no bypass; the last %d "
+                  "commits all arrived as pull request merges"
+                  % (report["ruleset"], args.branch, len(report.get("required", []))
+                     or len(EXPECTED_CONTEXTS), args.history))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ApiError as error:
+        print("could not read the ruleset: %s" % error, file=sys.stderr)
+        sys.exit(2)

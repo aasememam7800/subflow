@@ -119,6 +119,10 @@
     "methods": 6,
     "plain": 0
   },
+  "tests/test_gate_guards.py": {
+    "methods": 26,
+    "plain": 0
+  },
   "tests/test_glossary.py": {
     "methods": 0,
     "plain": 5
