@@ -20,6 +20,7 @@
     python tools/recurring_errors.py --self-test
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -53,6 +54,7 @@ def evidence_problems(entry, root, where):
     if len(occurrences) < 2:
         problems.append("%s: %d occurrence(s); a recurring error needs at least 2"
                         % (where, len(occurrences)))
+    seen_occurrences = set()
     for index, occurrence in enumerate(occurrences, start=1):
         label = "%s occurrence %d" % (where, index)
         if not isinstance(occurrence, dict):
@@ -61,6 +63,12 @@ def evidence_problems(entry, root, where):
         date = str(occurrence.get("date", ""))
         if not DATE.match(date):
             problems.append("%s: date %r is not YYYY-MM-DD" % (label, date))
+        else:
+            # تاريخ حقيقي، مش نص شكله تاريخ: 2026-02-31 و2026-13-01 بيفشلوا
+            try:
+                datetime.date.fromisoformat(date)
+            except ValueError:
+                problems.append("%s: %s is not a real calendar date" % (label, date))
         evidence = str(occurrence.get("evidence", "")).strip()
         if not evidence:
             problems.append("%s: no evidence" % label)
@@ -70,6 +78,14 @@ def evidence_problems(entry, root, where):
             problems.append("%s: evidence %s is not in the tree" % (label, evidence))
         if not str(occurrence.get("note", "")).strip():
             problems.append("%s: no note saying what happened" % label)
+        # واقعتين متساويتين في التاريخ والدليل هما واقعة واحدة مكتوبة مرتين،
+        # والسجل معناه إن العطل رجع — مش إن السطر اتكرر.
+        key = (date, evidence)
+        if key in seen_occurrences:
+            problems.append("%s: the same occurrence as an earlier one (%s, %s); "
+                            "a repeated error needs two that can be told apart"
+                            % (label, date or "no date", evidence or "no evidence"))
+        seen_occurrences.add(key)
     return problems
 
 
@@ -82,11 +98,15 @@ def test_problems(entry, root, where):
     full = os.path.join(root, path)
     if not os.path.isfile(full):
         return ["%s: test file %s is not in the tree" % (where, path)]
-    if name:
-        if not name.startswith("test_"):
-            problems.append("%s: %s is not a test name" % (where, name))
-        elif name not in test_definitions(full):
-            problems.append("%s: %s has no %s" % (where, path, name))
+    if not name:
+        # مسار ملف من غير اسم اختبار مش اختبار: الملف ممكن يكون موجود وفاضي من
+        # أي اختبار، وساعتها البند ملوش حرس.
+        return ["%s: %s names a file, not a test; write path::test_name"
+                % (where, path)]
+    if not name.startswith("test_"):
+        problems.append("%s: %s is not a test name" % (where, name))
+    elif name not in test_definitions(full):
+        problems.append("%s: %s has no %s" % (where, path, name))
     return problems
 
 
@@ -199,6 +219,13 @@ def self_test():
             {"date": "2026-12-18", "evidence": "docs/missing.md", "note": "a"},
             {"date": "2026-12-19", "evidence": "docs/missing.md", "note": "b"}]), 1),
         ("no guard", _registry(guard=""), 1),
+        ("the same occurrence written twice", _registry(occurrences=[
+            {"date": "2026-12-19", "evidence": "docs/guide.md", "note": "once"},
+            {"date": "2026-12-19", "evidence": "docs/guide.md", "note": "again"}]), 1),
+        ("a file named with no test in it", _registry(test="tests/test_live.py"), 1),
+        ("a date that is not a calendar date", _registry(occurrences=[
+            {"date": "2026-02-31", "evidence": "docs/guide.md", "note": "a"},
+            {"date": "2026-12-19", "evidence": "docs/guide.md", "note": "b"}]), 1),
         ("no entries", {"version": 1, "errors": []}, 1),
     ]
     failures = 0
