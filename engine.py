@@ -92,6 +92,10 @@ def beat():
     events.beat()
 
 
+def watch(reason=""):
+    return events.watch(reason)
+
+
 def bind(**ids):
     return events.bind(**ids)
 

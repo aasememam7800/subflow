@@ -20,7 +20,9 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
+import shutil
 import sys
 import threading
 import time
@@ -51,11 +53,17 @@ CATALOGUE = {
     "run.end": (("ok",), ("ms", "state")),
     "span.start": (("name",), ("parent",)),
     "span.end": (("name",), ("ms", "parent")),
+    "watchdog.on": (("reason",), ()),
+    "watchdog.off": (("reason",), ()),
+    "log.no_text_log": (("chars",), ()),
     "ui.stalled": (("for_s", "stacks", "top_frame"), ("main_thread",)),
     "app.crash": (("kind", "frames", "where"), ("thread",)),
 }
 
 _LEVELS = ("info", "warn", "error")
+# أحداث بتتقفل أو بتفسّر غياب: ممنوع السقف يمنعها، وإلا خطوة قفلت بتبان مفتوحة
+ALWAYS = ("span.end", "action.end", "run.end", "session.end", "app.crash",
+          "ui.stalled", "watchdog.on", "watchdog.off")
 _LOCK = threading.RLock()
 _LOCAL = threading.local()
 _STATE = {}
@@ -334,7 +342,14 @@ def emit(ev, data=None, lvl="info"):
     for name in extra:
         given.pop(name, None)
     with _LOCK:
-        if state["trimmed"] and lvl == "info" and ev not in ("log.trimmed", "log.suppressed"):
+        if lvl == "error":
+            # أي خطأ في الجلسة بيخليها «فشلت»: من غير كده الجلسة اللي بتشرح
+            # العطل هي أول اللي بيتمسح في التنضيف
+            state["failed"] = True
+        # الأحداث اللي بتقفل حاجة (نهاية خطوة، نهاية لفتة، نهاية تشغيل) بتتكتب
+        # حتى بعد السقف: خطوة بدأت ومقفلتش هي بالظبط القراءة الغلط اللي بنمنعها
+        if (state["trimmed"] and lvl == "info" and ev not in ALWAYS
+                and ev not in ("log.trimmed", "log.suppressed")):
             state["suppressed"] = state["suppressed"] + 1
             if state["suppressed"] % 500 == 0:
                 emit("log.suppressed", {"count": state["suppressed"]}, lvl="warn")
@@ -359,9 +374,16 @@ def emit(ev, data=None, lvl="info"):
     return record
 
 
-def text_line(text):
-    """سطر السجل النصّي، من غير النص نفسه: طوله وعدد سطوره بس."""
+def text_line(text, written=True):
+    """سطر السجل النصّي، من غير النص نفسه: طوله وعدد سطوره بس.
+
+    written=False معناها إن السطر النصّي ما اتكتبش (مفيش ملف سجل)، فبنكتب
+    حدث بيقول كده بدل حدث بيدّعي إن سطر اتكتب. النداء الواحد يا بيكتب الاتنين
+    يا بيقول إنه كتب واحد.
+    """
     value = str(text or "")
+    if not written:
+        return emit("log.no_text_log", {"chars": len(value)}, lvl="warn")
     return emit("log.line", {"chars": len(value), "lines": value.count("\n") + 1})
 
 
@@ -387,6 +409,49 @@ def _blocked_frame():
     return "?"
 
 
+def _scrub_text(text):
+    """بيشيل مسارات المستخدم من نص خام (dumps مش JSON، فمفيش حقول نحميها)."""
+    home = os.path.expanduser("~")
+    app_data = os.path.dirname(state_dir())
+    for real, token in ((app_data, "<appdata>"), (home, "<home>")):
+        if real and len(real) > 3:
+            text = text.replace(real, token)
+            text = text.replace(real.replace("\\", "/"), token)
+    text = re.sub(r"[A-Za-z]:\\Users\\[^\\\s]+", r"<home>", text)
+    text = re.sub(r"[A-Za-z]:/Users/[^/\s]+", r"<home>", text)
+    return text
+
+
+def state_dir():
+    return _state()["dir"]
+
+
+def _scrub_file(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        cleaned = _scrub_text(text)
+        if cleaned != text:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(cleaned)
+    except OSError:
+        pass
+
+
+def _scrub_folder(folder):
+    """كل ملف خام في الجلسة بيتنضّف عند القفل: stacks وfault مش JSON."""
+    if not folder:
+        return
+    stacks = os.path.join(folder, "stacks")
+    for name in ("fault.txt",):
+        _scrub_file(os.path.join(folder, name))
+    try:
+        for name in os.listdir(stacks):
+            _scrub_file(os.path.join(stacks, name))
+    except OSError:
+        pass
+
+
 def _dump_stacks(state, moment):
     folder = os.path.join(state["dir"], "stacks")
     try:
@@ -394,6 +459,7 @@ def _dump_stacks(state, moment):
         path = os.path.join(folder, moment.strftime("%Y%m%d-%H%M%S") + ".txt")
         with open(path, "w", encoding="utf-8") as handle:
             faulthandler.dump_traceback(file=handle, all_threads=True)
+        _scrub_file(path)
         return os.path.join("stacks", os.path.basename(path))
     except Exception:
         return ""
@@ -478,12 +544,7 @@ def _prune(folder, keep=KEEP_SESSIONS, days=KEEP_DAYS):
         if os.path.exists(os.path.join(path, "failed")):
             continue
         try:
-            for leaf in os.listdir(path):
-                try:
-                    os.remove(os.path.join(path, leaf))
-                except OSError:
-                    pass
-            os.rmdir(path)
+            shutil.rmtree(path)
             removed.append(name)
         except OSError:
             pass
@@ -499,8 +560,28 @@ def _atexit_end():
         pass
 
 
+def watch(reason=""):
+    """بيشغّل الشاهد. بيتنادى من نقطة واحدة بتملك نبض فعلي (مؤقت Qt).
+
+    من غير نداء زي ده مفيش شاهد، لأن جلسة من غير نبض هتتهم البرنامج بالتعليق
+    وهي ساكتة. الغياب نفسه بيتكتب في الجلسة عشان يبقى معروف مش مخفي.
+    """
+    state = _state()
+    if not state["enabled"]:
+        return False
+    if state.get("watchdog") is not None:
+        return True
+    stop = threading.Event()
+    state["stop"] = stop
+    thread = threading.Thread(target=_watchdog, name="subflow-watchdog", daemon=True)
+    state["watchdog"] = thread
+    thread.start()
+    emit("watchdog.on", {"reason": str(reason or "beat source attached")})
+    return True
+
+
 def start_session(folder, version="", source="", platform_name=None,
-                  watchdog=True, part_bytes=None, session_bytes=None):
+                  watchdog=False, part_bytes=None, session_bytes=None):
     """بيفتح جلسة جديدة: مجلد، ملف، مفتاح، هوكس الانهيار، والشاهد."""
     global PART_BYTES, SESSION_BYTES
     stop_session()
@@ -541,10 +622,10 @@ def start_session(folder, version="", source="", platform_name=None,
                            "frozen": bool(getattr(sys, "frozen", False)),
                            "source": str(source)})
     if watchdog:
-        state["stop"] = threading.Event()
-        thread = threading.Thread(target=_watchdog, name="subflow-watchdog", daemon=True)
-        state["watchdog"] = thread
-        thread.start()
+        watch("asked for at start")
+    else:
+        # الغياب مكتوب: جلسة بلا نبض مش بتتهم البرنامج، ومش بتسكت عن السبب
+        emit("watchdog.off", {"reason": "no beat source attached"}, lvl="warn")
     return path
 
 
@@ -554,11 +635,14 @@ def end_session(exit_code=0):
     if not state["enabled"]:
         return ""
     moment = time.time()
+    failed = bool(state["failed"])
+    state["failed"] = failed
     emit("session.end", {"exit_code": int(exit_code), "uptime_s": int(moment - state["started"]),
-                         "failed": bool(state["failed"])},
-         lvl="warn" if state["failed"] else "info")
+                         "failed": failed},
+         lvl="warn" if failed else "info")
     folder = state["dir"]
-    if state["failed"]:
+    _scrub_folder(folder)
+    if failed:
         try:
             open(os.path.join(folder, "failed"), "w").close()
         except OSError:

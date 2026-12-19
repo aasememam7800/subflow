@@ -52,6 +52,8 @@ def main():
         heartbeat = _QtCore.QTimer(app)
         heartbeat.timeout.connect(engine.beat)
         heartbeat.start(1000)
+        # الشاهد بيبدأ هنا بس: ده المكان الوحيد اللي فيه نبض فعلي
+        engine.watch("Qt beat timer")
     except Exception:
         engine.log_exception("heartbeat timer could not start")
     if not engine.claim_session():

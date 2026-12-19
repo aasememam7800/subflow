@@ -331,6 +331,11 @@ def start_log():
     except Exception:
         RUN_LOG = ""
     try:
+        # مسار Tk بيدخل من هنا مباشرة، فبيوصل الـsink بنفسه بدل ما يستنى engine
+        diag.set_sink(log)
+    except Exception:
+        diag.swallowed()
+    try:
         events.start_session(LOGS_DIR, version=ENGINE_VERSION, source="video_clean")
     except Exception:
         diag.swallowed()
@@ -340,14 +345,16 @@ def start_log():
 def log(text):
     # نفس النداء بيكتب الاتنين: السجل النصّي اللي بيتقرا بالعين، والحدث
     # المنظّم اللي بيتقرا بالكود. مفيش مسار يكتب في واحد ومش التاني.
+    written = False
     if RUN_LOG:
         try:
             with open(RUN_LOG, "a", encoding="utf-8") as handle:
                 handle.write("[%s] %s\n" % (datetime.now().strftime("%H:%M:%S"), text))
+            written = True
         except Exception:
             diag.swallowed()
     try:
-        events.text_line(text)
+        events.text_line(text, written=written)
     except Exception:
         diag.swallowed()
 
