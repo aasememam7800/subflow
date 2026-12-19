@@ -99,6 +99,7 @@ def resolve_runner(root, target):
     if not target:
         return "no runner named"
     if target.startswith("script:"):
+        # سكربت مابيسَمّيش اختبار، فمايقدرش يقول إنه أثبت حاجة بعينها
         path = os.path.join(root, target.split(":", 1)[1])
         return "" if os.path.exists(path) else "no such script: %s" % target.split(":", 1)[1]
     parts = target.split("::")
@@ -146,20 +147,61 @@ def surface_ids(root):
 # ---------------------------------------------------------------- الفحص
 
 def _slug(title):
-    return re.sub(r"[^a-z0-9]+", "-", title.strip().lower()).strip("-")
+    # الحروف العربية بتفضل: من غير كده كل عنوان عربي بيبقى فاضي، وأول عنوان
+    # عربي بيطابق أي مرساة عربية - وده أسوأ غلط في مستودع عربي
+    return re.sub(r"[^\w]+", "-", title.strip().lower(), flags=re.UNICODE).strip("-")
 
 
-def _has_anchor(path, anchor):
-    """القسم اللي الصف بيشاور عليه موجود فعلًا؟"""
+SUCCESS_WORDS = ("نجاح", "success")
+FAILURE_WORDS = ("فشل", "failure", "fail")
+
+
+def _section(path, anchor):
+    """نص القسم اللي المرساة بتشاور عليه، أو None.
+
+    بيتجاهل اللي جوا code fences: عنوان مرسوم في بلوك كود مش قسم.
+    """
     wanted = _slug(anchor)
     try:
         with open(path, encoding="utf-8") as handle:
-            for line in handle:
-                if line.startswith("#") and _slug(line.lstrip("#").strip()) == wanted:
-                    return True
+            lines = handle.read().splitlines()
     except OSError:
+        return None
+    inside = False
+    started = False
+    body = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            inside = not inside
+            if started:
+                body.append(line)
+            continue
+        if not inside and line.startswith("#"):
+            if started:
+                break
+            if _slug(line.lstrip("#").strip()) == wanted:
+                started = True
+            continue
+        if started:
+            body.append(line)
+    if not started:
+        return None
+    return "\n".join(body)
+
+
+def _has_anchor(path, anchor):
+    """القسم موجود، وفيه مشوار: خطوتين على الأقل ونجاح وفشل مكتوبين."""
+    body = _section(path, anchor)
+    if body is None:
         return False
-    return False
+    text = body.strip()
+    filled = [line for line in text.splitlines() if line.strip()]
+    low = text.lower()
+    has_success = any(word in low for word in SUCCESS_WORDS)
+    has_failure = any(word in low for word in FAILURE_WORDS)
+    # سطر واحد مكتوب فيه نجاح وفشل هو مشوار حقيقي؛ سطر TODO مالوش الاتنين
+    return bool(filled) and has_success and has_failure
 
 
 def check_rows(rows, root, today=None):
@@ -215,6 +257,9 @@ def check_rows(rows, root, today=None):
             problems.append({"row": row_id,
                              "problem": "auto is gone: the runner lives beside the id it proves, in proven"})
         for cap, runner in proven.items():
+            if str(runner).startswith("script:") and "::" not in str(runner):
+                problems.append({"row": row_id,
+                                 "problem": "proven %s: a script must name a marker it prints, script:path::marker" % cap})
             if str(cap) not in covers:
                 problems.append({"row": row_id,
                                  "problem": "proven names %s, which the row does not cover" % cap})
@@ -235,11 +280,14 @@ def check_rows(rows, root, today=None):
                 problems.append({"row": row_id, "problem": "person check with no steps written down"})
             elif not os.path.exists(os.path.join(root, doc_path)):
                 problems.append({"row": row_id, "problem": "no such person-check document: %s" % doc_path})
+            elif "#" not in doc:
+                problems.append({"row": row_id,
+                                 "problem": "person points at a file, not a section: %s" % doc})
             else:
-                anchor = doc.split("#", 1)[1] if "#" in doc else ""
-                if anchor and not _has_anchor(os.path.join(root, doc_path), anchor):
+                anchor = doc.split("#", 1)[1]
+                if not _has_anchor(os.path.join(root, doc_path), anchor):
                     problems.append({"row": row_id,
-                                     "problem": "no section #%s in %s" % (anchor, doc_path)})
+                                     "problem": "no usable section #%s in %s" % (anchor, doc_path)})
         checked.append(row_id)
     return problems, checked
 
@@ -264,6 +312,14 @@ def reconcile(rows, ids):
     return gaps, stale, sorted(measured)
 
 
+def _runner_key(runner):
+    """مفتاح الفحص: المسار بعد realpath، واسم الاختبار اللي بيتشال منه."""
+    if runner.startswith("script:"):
+        return "script:" + os.path.realpath(runner.split(":", 1)[1])
+    path, _, name = runner.partition("::")
+    return os.path.realpath(path) + ("::" + name if name else "")
+
+
 MIN_MEASURED = 8          # أرضية: لو الاستشهادات قلت، البوابة بتفشل بدل ما تسكت
 
 
@@ -276,7 +332,9 @@ def run(root=ROOT, manifest=DEFAULT_MANIFEST, ids=None):
     runners = {}
     for row in rows:
         for cap, runner in (row.get("proven") or {}).items():
-            runners.setdefault(str(runner), []).append(str(cap))
+            # المسار الحقيقي: /tmp/probe/s1.py و./s1.py و//s1.py ملف واحد،
+            # فمايصحش يعدّوا تلات فحوص مختلفة
+            runners.setdefault(_runner_key(str(runner)), []).append(str(cap))
     for runner, caps in sorted(runners.items()):
         if len(caps) > 1:
             problems.append({"row": ",".join(sorted(caps)),
@@ -340,7 +398,9 @@ def run_target(root, target, timeout=RUN_TIMEOUT):
     if name and name not in out:
         return "unknown", "exit 0 but the runner never mentioned %s" % name
     # اختبار اتخطّى بيخرج صفر كمان، فالسطر اللي بيقول skipped معناه إنه ما اتقاسش
-    if re.search(r"\bskipped\b", out, re.IGNORECASE) and "skip=0" not in out:
+    # العلامات اللي tools/run_tests.py بيطبعها فعلًا: "SKIP <file>::<test>" و
+    # "TOTAL ... skip=N". كلمة skipped مش موجودة في مخرجه أصلًا
+    if re.search(r"^SKIP ", out, re.MULTILINE) or re.search(r"\bskip=([1-9]\d*)", out):
         return "skipped", "the runner skipped it: %s" % _tail(out)
     return "pass", _tail(out)
 

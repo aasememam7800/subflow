@@ -86,7 +86,7 @@ code = ["subflow_qt/window.py:MainWindow.closeEvent", "subflow_qt/window.py:_Bus
 covers = ["ui-control:LogDialog.close_btn", "ui-control:PreflightDialog.close_btn", "ui-control:SetupPanel.close_btn"]
 proven = {}
 check = "person"
-person = "docs/capabilities/window-close.md"
+person = "docs/capabilities/window-close.md#close"
 precondition = "شاشة حقيقية. مسار التراي مش بيتقاس على runner، والفحص الآلي للحالة دي محتاج أداة smoke لسه مش على main"
 since = "2026-12-19"
 

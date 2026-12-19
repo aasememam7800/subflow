@@ -50,7 +50,10 @@ class SelfCheckTests(unittest.TestCase):
                         return True
             """))
         with open(os.path.join(self.root, "walks.md"), "w", encoding="utf-8") as handle:
-            handle.write("# walks\n\n## one\nخطوة\n\n## two\nخطوة\n\n## opens\nخطوة\n\n## export\nخطوة\n")
+            handle.write("# walks\n\n## one\nخطوة. **نجاح:** الحاجة بتحصل. **فشل:** مابتحصلش.\n"
+                         "\n## two\nخطوة. **نجاح:** بتحصل. **فشل:** مابتحصلش.\n"
+                         "\n## opens\nخطوة. **نجاح:** بتحصل. **فشل:** مابتحصلش.\n"
+                         "\n## export\nخطوة. **نجاح:** بتحصل. **فشل:** مابتحصلش.\n")
         self.manifest = os.path.join(self.root, "manifest.toml")
         self.saved_floor = selfcheck.MIN_MEASURED
         selfcheck.MIN_MEASURED = 0      # الأرضية بتتقاس في اختبارها هي
@@ -196,7 +199,7 @@ class SelfCheckTests(unittest.TestCase):
         open(os.path.join(self.root, "ok.py"), "w").write("print('done')\n")
         body = BASE_ROW.replace('covers = []', 'covers = []')
         body = BASE_ROW.replace('since = "2026-12-19"',
-            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:ok.py" }\nsince = "2026-12-19"')
+            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:ok.py::done" }\nsince = "2026-12-19"')
         self.write(body)
         report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
         case = [item for item in report["cases"] if item["capability"] == "ui-control:start_btn"][0]
@@ -208,7 +211,7 @@ class SelfCheckTests(unittest.TestCase):
     def test_a_failing_check_reports_fail_not_unknown(self):
         open(os.path.join(self.root, "bad.py"), "w").write("raise SystemExit(1)\n")
         body = BASE_ROW.replace('since = "2026-12-19"',
-            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:bad.py" }\nsince = "2026-12-19"')
+            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:bad.py::done" }\nsince = "2026-12-19"')
         self.write(body)
         report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
         self.assertEqual(report["counts"].get("fail"), 1)
@@ -266,7 +269,7 @@ class SelfCheckTests(unittest.TestCase):
                                     'check = "person"\nperson = "walks.md#export"'))
         report = selfcheck.run(root=self.root, manifest=self.manifest, ids=["mod.py:work"])
         problems = [item["problem"] for item in report["problems"]]
-        self.assertIn("no section #export in walks.md", problems)
+        self.assertIn("no usable section #export in walks.md", problems)
         self.write(BASE_ROW.replace('check = "auto"',
                                     'check = "person"\nperson = "walks.md#opens"'))
         report = selfcheck.run(root=self.root, manifest=self.manifest, ids=["mod.py:work"])
@@ -296,7 +299,7 @@ class SelfCheckTests(unittest.TestCase):
         script = os.path.join(self.root, "skip.py")
         with open(script, "w", encoding="utf-8") as handle:
             handle.write("print('TOTAL pass=0 fail=0 error=0 skip=1')\nprint('skipped: no media')\n")
-        verdict, observed = selfcheck.run_target(self.root, "script:skip.py")
+        verdict, observed = selfcheck.run_target(self.root, "script:skip.py::skipped")
         self.assertEqual(verdict, "skipped", observed)
 
     def test_the_manifest_in_this_tree_has_no_problems(self):
