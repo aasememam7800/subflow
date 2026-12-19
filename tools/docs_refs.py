@@ -151,7 +151,13 @@ def collected_tests(tree, qualified=False):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "unittest" or alias.name.startswith("unittest."):
-                    module_aliases[alias.asname or alias.name.split(".")[0]] = alias.name
+                    # `import a.b` بيربط `a` بس بالموديول الأعلى؛ المسار الكامل
+                    # بيتحل عند الاستخدام. `import a.b as c` بيربط c بالكامل.
+                    if alias.asname:
+                        module_aliases[alias.asname] = alias.name
+                    else:
+                        top = alias.name.split(".")[0]
+                        module_aliases[top] = top
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if module == "unittest" or module.startswith("unittest."):
@@ -544,6 +550,13 @@ def self_test():
                "class T(OrdinaryTestCase):\n    def test_ghost(self):\n        pass\n")
         _write(scratch, "docs/guide.md", "see `test_ghost`\n")
 
+    def add_submodule_import_base(scratch):
+        # import unittest.case من غير as ثم unittest.case.TestCase
+        _write(scratch, "tests/test_submodule.py",
+               "import unittest.case\n\n\n"
+               "class T(unittest.case.TestCase):\n    def test_submodule(self):\n        pass\n")
+        _write(scratch, "docs/guide.md", "see `test_submodule`\n")
+
     def add_module_alias_base(scratch):
         # import unittest as ut ثم ut.TestCase
         _write(scratch, "tests/test_module_alias.py",
@@ -637,6 +650,7 @@ def self_test():
         ("TestCase imported under another name", add_renamed_base, 0),
         ("unittest.case.TestCase written in full", add_dotted_base, 0),
         ("unittest imported under another module name", add_module_alias_base, 0),
+        ("unittest.case imported without an alias", add_submodule_import_base, 0),
         ("a written pair pointing at a helper outside tests", add_pair_to_helper, 1),
         ("a test_* helper outside the tests tree", add_helper_outside_tests, 1),
         ("a written pair whose file does not hold the name", add_wrong_pair, 1),
