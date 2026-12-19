@@ -16,6 +16,7 @@ from PySide6 import QtCore, QtWidgets
 
 from subflow_qt import updater
 from subflow_update import CHECKED_AT_SETTING, CHECK_INTERVAL_SECONDS, GH_REPO
+from qt_teardown import destroy  # noqa: E402
 
 BODY = b"installer test data" * 1000
 VERSION = "3.4.99"
@@ -86,7 +87,7 @@ class QtUpdaterTests(unittest.TestCase):
         self.window = QtWidgets.QMainWindow()
         self.window.prefs = Preferences(self.window)
         self.window.show()
-        self.addCleanup(self.window.close)
+        self.addCleanup(destroy, self.window)
         self.log = []
 
     def start(self, settings=None):
