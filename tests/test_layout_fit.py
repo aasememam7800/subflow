@@ -25,7 +25,7 @@ import tkstub  # noqa: E402
 tkstub.install()
 
 try:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
     HAVE_QT = True
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
@@ -115,6 +115,40 @@ def text_box(widget):
                 right = x
                 break
     return left, right, image.width()
+
+
+def chevron_ink(button):
+    """بكسلات السهم المرسومة في زرار الفتح، عمود بعمود.
+
+    الخلفية بتتاخد من أكتر لون موجود في الزرار، والحبر هو اللي مش خلفية،
+    فالسهم والنص بيتقاسوا من اللي اترسم فعلًا مش من الإعدادات.
+    """
+    image = button.grab().toImage()
+    seen = {}
+    for x in range(image.width()):
+        for y in range(image.height()):
+            value = image.pixelColor(x, y).rgba()
+            seen[value] = seen.get(value, 0) + 1
+    background = QtGui.QColor.fromRgba(max(seen, key=seen.get))
+    level = background.red() + background.green() + background.blue()
+    rect = button.chevron_rect()
+
+    def column(x, top, bottom):
+        count = 0
+        for y in range(top, bottom):
+            color = image.pixelColor(x, y)
+            if abs(color.red() + color.green() + color.blue() - level) > 90:
+                count += 1
+        return count
+
+    inside = [column(x, rect.top(), rect.bottom() + 1)
+              for x in range(rect.left(), rect.right() + 1)]
+    # برّه السهم: النص بس. الإطار نفسه حبر برضه، فبنسيبه من الطرفين.
+    frame = 6
+    outside = [column(x, 0, image.height())
+               for x in range(frame, image.width() - frame)
+               if not (rect.left() <= x <= rect.right())]
+    return inside, outside, rect
 
 
 def walk(widget):
@@ -583,6 +617,203 @@ class LayoutFitTest(unittest.TestCase):
                 same_left or same_right,
                 "%s: the name runs %d-%d and the metadata %d-%d in a %d px label"
                 % (lang, name[0], name[1], meta[0], meta[1], name[2]))
+
+    def test_the_cue_preview_header_shows_the_next_step_without_cutting_it(self):
+        """رأس معاينة الكادر: خطوة قصيرة ظاهرة، والشرح كامل في التلميح.
+
+        الرأس بيعرض الحالة في ١١٧ بكسل في الإنجليزي (عرض أضيق نافذة مسموحة)،
+        فالشرح الكامل اللي كان فيه بيتقصّ. كل حالة قصيرة لازم تدخل في العرض
+        ده في اللغتين — أطولها مش أقصاها — والخطوة نفسها تبان من غير hover.
+        """
+        from subflow_qt.strings import tr
+        keys = ("cue_preview_state_pick", "cue_preview_state_idle",
+                "cue_preview_state_rendering", "cue_preview_state_cleared",
+                "cue_preview_state_ok", "cue_preview_state_cancelled",
+                "cue_preview_state_no_cue", "cue_preview_state_failed")
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=False)
+            window.resize(1056, 713)                 # أضيق عرض مسموح
+            for _ in range(3):
+                self.app.processEvents()
+            preview = window.workspace.lines.preview
+            summary = preview.summary
+            # من غير فيديو: الخطوة اللي بعدها زرار، والشرح في تلميحه
+            self.assertTrue(preview.pick_btn.isVisible(),
+                            "%s: the pick step is not a button" % lang)
+            self.assertEqual(preview.pick_btn.text(), tr("cue_preview_state_pick"),
+                             "%s: the picker says %r" % (lang, preview.pick_btn.text()))
+            self.assertEqual(preview.pick_btn.toolTip(), tr("cue_preview_idle"),
+                             "%s: the instruction is not in the tooltip" % lang)
+            # وبعد اختيار فيديو: الخطوة اللي بعدها بقت «اضغط اعرض»
+            preview.set_video(os.path.join(tempfile.mkdtemp(), "clip.mp4"))
+            for _ in range(2):
+                self.app.processEvents()
+            self.assertEqual(summary.fullText(), tr("cue_preview_state_idle"),
+                             "%s: with a video the header says %r" % (lang, summary.fullText()))
+            metrics = summary.fontMetrics()
+            for key in keys:
+                needed = metrics.horizontalAdvance(tr(key))
+                self.assertLessEqual(
+                    needed, summary.width(),
+                    "%s: %s needs %d px, the header gives %d"
+                    % (lang, key, needed, summary.width()))
+
+    def test_the_preview_header_row_follows_the_language_direction(self):
+        """سطر الرأس بيتقلب مع اللغة، والسهم معاه.
+
+        السطر كان مبني بترتيب ثابت (إنجليزي) في اللغتين: زرار الفتح على
+        الشمال في العربي برضه. الفحص هنا بيقيس الترتيب النسبي في اللغتين —
+        زرار الفتح في الطرف اللي بيبدأ منه السطر، الحالة جنبه، والفعل في
+        الطرف التاني — والسهم على الجانب اللي بيبدأ منه نص الفتح وبيشاور
+        جوّه البانل.
+        """
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=False)
+            window.resize(1056, 713)
+            for _ in range(3):
+                self.app.processEvents()
+            preview = window.workspace.lines.preview
+            header, summary, action = preview.header_btn, preview.summary, preview.pick_btn
+            self.assertTrue(header.isVisible() and summary.isVisible() and action.isVisible())
+            if lang == "ar":
+                order = [action.x(), summary.x(), header.x()]
+                self.assertEqual(order, sorted(order),
+                                 "%s: the row is still laid out left to right: %s"
+                                 % (lang, order))
+            else:
+                order = [header.x(), summary.x(), action.x()]
+                self.assertEqual(order, sorted(order),
+                                 "%s: the row is not laid out left to right: %s"
+                                 % (lang, order))
+            inside, outside, rect = chevron_ink(header)
+            self.assertGreater(sum(inside), 0, "%s: no chevron was drawn" % lang)
+            drawn = [x for x, count in enumerate(outside) if count]
+            self.assertTrue(drawn, "%s: the expander text did not draw" % lang)
+            text_center = (drawn[0] + drawn[-1]) / 2.0
+            chevron_center = (rect.left() + rect.right()) / 2.0
+            if lang == "ar":
+                self.assertGreater(chevron_center, text_center,
+                                   "%s: the chevron is not on the trailing side of the text" % lang)
+            else:
+                self.assertLess(chevron_center, text_center,
+                                "%s: the chevron is not on the leading side of the text" % lang)
+            # أوسع عمود في السهم هو قاعدته: الراس ناحية البانل
+            base = inside.index(max(inside))
+            middle = (len(inside) - 1) / 2.0
+            if lang == "ar":
+                self.assertGreater(base, middle,
+                                   "%s: the chevron points away from the panel" % lang)
+            else:
+                self.assertLess(base, middle,
+                                "%s: the chevron points away from the panel" % lang)
+            # مفتوح: السهم لتحت والبانل ظاهر
+            preview.set_open(True)
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertTrue(preview.body.isVisible(), "%s: the panel did not open" % lang)
+            inside, outside, rect = chevron_ink(header)
+            self.assertGreater(sum(inside), 0, "%s: the open chevron is missing" % lang)
+
+    def test_the_pick_state_offers_a_button_not_a_line_of_text(self):
+        """«اختار فيديو» زرار حقيقي، زي «جرّب تاني» وفي نفس المكان.
+
+        الطرفين كانوا مختلفين: الفشل جنبه زرار، واللي مفيهوش فيديو جنبه سطر
+        ثابت بيقول للمستخدم يعمل إيه. دلوقتي الاتنين فعل: نفس نوع الكنترول،
+        نفس الارتفاع، ونفس السطر — والزرار بيفتح اختيار الفيديو.
+        """
+        from subflow_qt.strings import tr
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=False)
+            window.resize(1056, 713)
+            for _ in range(3):
+                self.app.processEvents()
+            preview = window.workspace.lines.preview
+            pick, retry = preview.pick_btn, preview.retry_btn
+            self.assertEqual(preview.video, "", "%s: a video exists without one" % lang)
+            self.assertTrue(pick.isVisible(), "%s: no picker with no video" % lang)
+            self.assertFalse(retry.isVisible(), "%s: Retry shows with no failure" % lang)
+            self.assertTrue(isinstance(pick, QtWidgets.QPushButton),
+                            "%s: the picker is not a button" % lang)
+            self.assertEqual(pick.text(), tr("cue_preview_state_pick"), lang)
+            # مش سطر ثابت: الرأس مبقاش يكرر اللي الزرار بيقوله
+            self.assertEqual(preview.summary.fullText(), "",
+                             "%s: the header still prints the pick line" % lang)
+            # نفس شكل «جرّب تاني»: نفس الكلاس ونفس الارتفاع
+            self.assertEqual(pick.metaObject().className(),
+                             retry.metaObject().className(),
+                             "%s: the picker is a different kind of control than Retry" % lang)
+            self.assertEqual(pick.sizeHint().height(), retry.sizeHint().height(),
+                             "%s: the picker is %d px tall, Retry is %d"
+                             % (lang, pick.sizeHint().height(), retry.sizeHint().height()))
+            # الزرار موصّل باختيار الفيديو بتاع البرنامج: الضغط بيفتحه.
+            # (الحوار نفسه بيتقفل هنا بدل ما يفتح مودال جوه الاختبار.)
+            opened = []
+            original = QtWidgets.QFileDialog.getOpenFileNames
+            QtWidgets.QFileDialog.getOpenFileNames = staticmethod(
+                lambda *args, **kwargs: (opened.append(1), ([], ""))[1])
+            try:
+                pick.click()
+            finally:
+                QtWidgets.QFileDialog.getOpenFileNames = original
+            self.assertEqual(opened, [1],
+                             "%s: the picker does not open the video chooser" % lang)
+            # وبعد ما يبقى فيه فيديو: الزرار يمشي والحالة تفضل سطر
+            preview.set_video(os.path.join(tempfile.mkdtemp(), "clip.mp4"))
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertFalse(pick.isVisible(), "%s: the picker stayed after a video" % lang)
+            self.assertEqual(preview.summary.fullText(), tr("cue_preview_state_idle"),
+                             "%s: with a video the header says %r"
+                             % (lang, preview.summary.fullText()))
+
+    def test_a_failed_cue_preview_shows_a_state_and_a_retry_button(self):
+        """الفشل حالة بلون، وجنبه زرار «جرّب تاني» حقيقي — مش كلام.
+
+        نص الحالة لوحده كان بيخلّي الفشل شبه «اختار فيديو»، والاتنين نص عادي:
+        واحد حالة وواحد خطوة. الزرار هنا لازم يبان زرار (QPushButton)، ويشتغل،
+        ويختفي في الحالات اللي مش فشل.
+        """
+        from subflow_qt.strings import tr
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=False)
+            window.resize(1056, 713)
+            for _ in range(3):
+                self.app.processEvents()
+            preview = window.workspace.lines.preview
+            self.assertFalse(preview.retry_btn.isVisible(),
+                             "%s: Retry is showing before any failure" % lang)
+            preview.clear("cue_preview_failed", ("ffmpeg said no",))
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertEqual(preview.summary.fullText(), tr("cue_preview_state_failed"),
+                             "%s: the header says %r" % (lang, preview.summary.fullText()))
+            retry = preview.retry_btn
+            self.assertTrue(retry.isVisible(), "%s: no Retry beside the failure" % lang)
+            self.assertTrue(isinstance(retry, QtWidgets.QPushButton),
+                            "%s: Retry is not a button" % lang)
+            self.assertTrue(retry.isEnabled(), "%s: Retry is disabled" % lang)
+            self.assertEqual(retry.text(), tr("cue_preview_retry"), lang)
+            asked = []
+            original = preview.render
+            preview.render = lambda: asked.append(1) or False
+            try:
+                retry.click()
+            finally:
+                preview.render = original
+            self.assertEqual(asked, [1], "%s: Retry did not ask for a render" % lang)
+            # الحالة والفشل ما بياخدوش نفس اللون
+            from subflow_qt import theme
+            colors = theme.palette(bool(theme.current_dark()))
+            failed_color = preview.summary.palette().color(QtGui.QPalette.WindowText).name()
+            preview.clear("")
+            preview.set_video(os.path.join(tempfile.mkdtemp(), "clip.mp4"))
+            for _ in range(3):
+                self.app.processEvents()
+            normal_color = preview.summary.palette().color(QtGui.QPalette.WindowText).name()
+            self.assertNotEqual(failed_color.lower(), normal_color.lower(),
+                                "%s: failure and normal states share a colour" % lang)
+            self.assertEqual(failed_color.lower(), QtGui.QColor(colors["danger"]).name().lower())
+            self.assertFalse(retry.isVisible(), "%s: Retry stayed after recovery" % lang)
 
     # ---------- الشاشة كلها ----------
     def test_no_two_visible_widgets_overlap_anywhere(self):

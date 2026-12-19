@@ -781,8 +781,10 @@ class WorkspaceTest(unittest.TestCase):
         # paintEvent و QLabel.text() بيفضل فاضي بالتصميم. الاختبار كان بيقرا
         # .text()، فالقراءة بقت من fullText() - نفس المعنى: السطر شايل نص
         # الحالة باللغة الجديدة، مش فاضي.
-        self.assertEqual(ws.lines.preview.summary.fullText(), tr("cue_preview_idle"))
-        self.assertEqual(ws.lines.preview.summary.toolTip(), tr("cue_preview_idle"))
+        # الرأس بيعرض الحالة بس، والشرح الكامل في التلميح. الحالة اللي
+        # مفيهاش فيديو بقت زرار بيعمل الخطوة، مش سطر ثابت، فالنص بيتقري منه
+        self.assertEqual(ws.lines.preview.pick_btn.text(), tr("cue_preview_state_pick"))
+        self.assertEqual(ws.lines.preview.pick_btn.toolTip(), tr("cue_preview_idle"))
 
         window.set_language("ar")
         self.app.processEvents()
