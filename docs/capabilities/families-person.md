@@ -29,7 +29,7 @@
 البرنامج، أو سجل فاضي.
 
 ## run
-ids: ui-control:mode_chip, ui-control:go_burn_btn, ui-control:burn_btn, ui-control:start_btn, ui-control:stop_btn, ui-control:cancel_btn, ui-control:retry, ui-control:recheck_btn, ui-control:action_btn
+ids: ui-control:go_burn_btn
 دوس ابدأ، ولاحظ الزرار والحالة، ودوس إلغاء في النص. **فشل:** الزرار بيدوس ومفيش
 حاجة بتحصل، أو الحالة بتفضل «شغال» بعد ما وقف.
 

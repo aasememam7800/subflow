@@ -262,9 +262,9 @@ expected = """Starting, stopping and retrying a run does what the button says an
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
+check = "both"
 person = "docs/capabilities/families-person.md#run"
-proven = {}
+proven = { "ui-control:mode_chip" = "tests/test_capability_window_run.py::RunButtonsTest::test_ui_control_mode_chip", "ui-control:burn_btn" = "tests/test_capability_window_run.py::RunButtonsTest::test_ui_control_burn_btn", "ui-control:start_btn" = "tests/test_capability_window_run.py::RunButtonsTest::test_ui_control_start_btn", "ui-control:stop_btn" = "tests/test_capability_window_run.py::RunButtonsTest::test_ui_control_stop_btn", "ui-control:cancel_btn" = "tests/test_capability_window_run.py::RunButtonsTest::test_ui_control_cancel_btn", "ui-control:retry" = "tests/test_capability_window_run.py::RunButtonsTest::test_ui_control_retry", "ui-control:recheck_btn" = "tests/test_capability_window_run.py::RunButtonsTest::test_ui_control_recheck_btn", "ui-control:action_btn" = "tests/test_capability_window_run.py::RunButtonsTest::test_ui_control_action_btn" }
 covers = ["ui-control:mode_chip", "ui-control:go_burn_btn", "ui-control:burn_btn", "ui-control:start_btn", "ui-control:stop_btn", "ui-control:cancel_btn", "ui-control:retry", "ui-control:recheck_btn", "ui-control:action_btn"]
 since = "2026-12-19"
 
