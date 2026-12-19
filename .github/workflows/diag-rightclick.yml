@@ -1,0 +1,73 @@
+# تشخيص مؤقت على فرع منفصل. مش جزء من البناء، ومش بيتدمج، ومش بيلمس main:
+# شارد 2 في Build Windows وقف جوه tests/test_qt_right_click.py مرتين على
+# a2183b5e من غير ما يقول أنهي اختبار. الشغل هنا بيسمّي الاختبار.
+name: Diag right-click hang
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    name: diag (tests/test_qt_right_click.py on Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt -r requirements-build.txt
+
+      # نفس المكان اللي الـworkflow الحقيقي بيحط فيه الملفات، لأن الكود بيدوّر
+      # عليها في build\tools. دي نسخة chocolatey مش الـpinned: كفاية للتشخيص.
+      - name: Provide ffmpeg and ffprobe in build\tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install ffmpeg -y --no-progress
+          $ff = (Get-Command ffmpeg.exe).Source
+          New-Item -ItemType Directory -Force -Path build\tools | Out-Null
+          Copy-Item $ff build\tools\ffmpeg.exe
+          Copy-Item (Join-Path (Split-Path $ff) 'ffprobe.exe') build\tools\ffprobe.exe
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:GITHUB_WORKSPACE 'build\tools')
+          & build\tools\ffmpeg.exe -version | Select-Object -First 1
+
+      - name: The whole file, verbose, one test at a time (10 minute cap)
+        timeout-minutes: 10
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUNBUFFERED: '1'
+          PYTHONFAULTHANDLER: '1'
+        run: |
+          python -X faulthandler -u -m unittest -v tests/test_qt_right_click.py
+          "whole_file_exit=$LASTEXITCODE"
+
+      # لو الملف كله علّق، آخر سطر في اللوج بيقول اسم الاختبار؛ والخطوة دي
+      # بتعيد كل اختبار لوحده بحد 90 ثانية، فتسمّي المذنب بالاسم بدل التخمين.
+      - name: Each test on its own, 90 second cap (names the one that hangs)
+        if: always()
+        timeout-minutes: 15
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUNBUFFERED: '1'
+          PYTHONFAULTHANDLER: '1'
+          DIAG_TARGET: tests/test_qt_right_click.py
+          DIAG_CAP_SECONDS: '90'
+        run: |
+          python -X faulthandler -u tools/diag_each_test.py
+          "each_test_exit=$LASTEXITCODE"
