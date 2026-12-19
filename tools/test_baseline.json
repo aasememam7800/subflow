@@ -328,7 +328,7 @@
     "plain": 0
   },
   "tests/test_run_tests_guards.py": {
-    "methods": 12,
+    "methods": 13,
     "plain": 0
   },
   "tests/test_script_aware_length.py": {

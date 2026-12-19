@@ -156,6 +156,27 @@ class CompletionMarker(unittest.TestCase):
         self.assertFalse(self.marker.exists(),
                          "a failed run wrote a completion marker")
 
+    def test_a_run_that_exits_zero_from_inside_the_loop_writes_no_marker(self):
+        """خروج بـ0 من جوّه اللفة: العملية مشيت والشغل ما خلصش.
+
+        ده الشكل اللي حصل فعلًا: مش خروج قبل ما الاختبارات تبدأ، ولا فشل،
+        لكن عملية اختفت في النص بكود 0. لو العلامة اتكتبت هنا، الـworkflow
+        كان هيقبل شظية ما خلصتش.
+        """
+        (self.root / "tests" / "test_alpha.py").write_text(
+            "import os\n\n\ndef test_goes_away():\n    os._exit(0)\n",
+            encoding="utf-8")
+        (self.root / "tools" / "test_baseline.json").write_text(
+            json.dumps({"tests/test_alpha.py": {"methods": 0, "plain": 1},
+                        "tests/test_beta.py": {"methods": 0, "plain": 1}},
+                       indent=1), encoding="utf-8")
+        result = self.run_runner("--marker", str(self.marker))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(
+            self.marker.exists(),
+            "a run that exited 0 from inside the loop wrote a marker, so the "
+            "workflow would have accepted a shard that never finished")
+
     def test_an_early_exit_with_code_zero_writes_no_marker(self):
         result = self.run_runner("--check-baseline", "--marker", str(self.marker))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
