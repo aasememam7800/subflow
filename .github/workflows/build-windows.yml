@@ -218,11 +218,17 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
+          # A shard that dies must say where. Without this, a process that ends
+          # mid-run loses every line the runner buffered and the log reads as
+          # all-OK blocks followed by "exit code 1" - which is what shard 2 did
+          # on 2026-12-19, at the cost of a six-minute rerun to learn nothing.
+          PYTHONUNBUFFERED: '1'
+          PYTHONFAULTHANDLER: '1'
         run: |
           $ErrorActionPreference = 'Stop'
           $files = @(Get-Content shard.txt)
           if (-not $files) { Write-Error 'the shard is empty'; exit 1 }
-          python tools/run_tests.py --timings timings-shard-${{ matrix.shard }}.json @files
+          python -X faulthandler tools/run_tests.py --timings timings-shard-${{ matrix.shard }}.json @files
           exit $LASTEXITCODE
 
       # Per-test seconds, not a guess: this is what says which test is slow and

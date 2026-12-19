@@ -504,6 +504,9 @@ def main(argv):
     for path in files:
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
             else str(path)
+        # اسم الملف قبل تشغيله، ومفروش فورًا: لو العملية ماتت في نص الملف،
+        # آخر سطر في السجل بيقول أنهي ملف، بدل ما السجل يبقى بلوكات OK وخلاص
+        print("RUN %s" % rel, flush=True)
         try:
             plain, methods, issues = discover_ast(path)
         except Exception:
