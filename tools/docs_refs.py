@@ -134,33 +134,44 @@ def collected_tests(tree):
     """أسماء الاختبارات اللي tools/run_tests.py بيجمعها من وحدة واحدة.
 
     القواعد من run_tests.py نفسه: دالة `test_*` على مستوى الوحدة (sync أو
-    async)، وطريقة `test_*` متزامنة جوه class بيورث unittest.TestCase ومعرّف
-    في نفس الوحدة. طريقة async، أو طريقة في class مش TestCase، أو تعريف
-    متداخل/مشروط — الـrunner بيرفضها وبيعاملها مشكلة، فالبوابة مش بتعتبرها
-    اختبار موجود: بوّابة بتقول «موجود» والـrunner مش بيشغّله مش بوّابة.
+    async)، وطريقة `test_*` متزامنة جوه class بيورث unittest.TestCase فعليًا
+    ومعرّف في نفس الوحدة. الوراثة بتتحل من الاستيراد الحقيقي مش من شكل الاسم:
+    `from unittest import TestCase as Case` بيخلي `Case` هو TestCase، وclass
+    بيرث أب عادي اسمه `OrdinaryTestCase` مش TestCase حتى لو اسمه بيوحي بكده.
     """
+    module_aliases = set()
+    case_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "unittest" or alias.name.startswith("unittest."):
+                    module_aliases.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module == "unittest" or module.startswith("unittest."):
+                for alias in node.names:
+                    if alias.name == "TestCase":
+                        case_names.add(alias.asname or alias.name)
     classes = {node.name: node for node in tree.body
                if isinstance(node, ast.ClassDef)}
 
     def is_test_case(name, seen=None):
         node = classes.get(name)
         if node is None:
-            return name == "TestCase" or name.endswith("TestCase")
+            return False
         seen = seen if seen is not None else set()
         if name in seen:
             return False
         seen.add(name)
         for base in node.bases:
-            if isinstance(base, ast.Attribute):
-                base_name = base.attr
-            elif isinstance(base, ast.Name):
-                base_name = base.id
-            else:
-                continue
-            if base_name == "TestCase" or base_name.endswith("TestCase"):
-                return True
-            if base_name in classes and is_test_case(base_name, seen):
-                return True
+            if isinstance(base, ast.Name):
+                if base.id in case_names:
+                    return True
+                if base.id in classes and is_test_case(base.id, seen):
+                    return True
+            elif isinstance(base, ast.Attribute) and base.attr == "TestCase":
+                if isinstance(base.value, ast.Name) and base.value.id in module_aliases:
+                    return True
         return False
 
     names = set()
@@ -249,7 +260,16 @@ def block_problems(relative, block, root, methods, modules, pairs=()):
     """
     paired = set()
     for number, path, name in pairs:
-        if not os.path.isfile(os.path.join(root, path)):
+        full = os.path.join(root, path)
+        if not os.path.isfile(full):
+            continue
+        if not collected_by_runner(root, full):
+            # ملف برّه tests/**/test_*.py: الـrunner مش بيقراه، فالإحالة عليه
+            # ميتة حتى لو الاسم موجود في اختبار حقيقي في مكان تاني.
+            paired.add(name)
+            block.append((number, "test",
+                          "%s is written with %s, which the test runner never "
+                          "collects (tests/**/test_*.py)" % (name, path), False))
             continue
         paired.add(name)
         if name in definitions(os.path.join(root, path)):
@@ -496,6 +516,27 @@ def self_test():
                "`tests/test_live.py::test_a_method` is the test, and "
                "`test_other_name` is another one\n")
 
+    def add_lookalike_base(scratch):
+        # أب عادي اسمه OrdinaryTestCase: اسمه بيوحي، مش وراثة
+        _write(scratch, "tests/test_lookalike.py",
+               "class OrdinaryTestCase:\n    pass\n\n\n"
+               "class T(OrdinaryTestCase):\n    def test_ghost(self):\n        pass\n")
+        _write(scratch, "docs/guide.md", "see `test_ghost`\n")
+
+    def add_renamed_base(scratch):
+        # TestCase مستورد باسم Case: وراثة حقيقية
+        _write(scratch, "tests/test_renamed.py",
+               "from unittest import TestCase as Case\n\n\n"
+               "class T(Case):\n    def test_renamed(self):\n        pass\n")
+        _write(scratch, "docs/guide.md", "see `test_renamed`\n")
+
+    def add_pair_to_helper(scratch):
+        # زوج صريح لملف helper برّه tests
+        _write(scratch, "subflow_qt/helpers.py",
+               "def test_helper():\n    pass\n")
+        _write(scratch, "docs/guide.md",
+               "see `subflow_qt/helpers.py::test_helper`\n")
+
     def add_plain_class_test(scratch):
         # class عادي مش TestCase: الـrunner بيرفض طرقه
         _write(scratch, "tests/test_plain_class.py",
@@ -557,6 +598,9 @@ def self_test():
         ("a test name that exists only inside a docstring", add_docstring_test, 1),
         ("a test name that is an async class method", add_async_class_test, 1),
         ("a test name that is a method of a plain class", add_plain_class_test, 1),
+        ("a class whose base only looks like TestCase", add_lookalike_base, 1),
+        ("TestCase imported under another name", add_renamed_base, 0),
+        ("a written pair pointing at a helper outside tests", add_pair_to_helper, 1),
         ("a test_* helper outside the tests tree", add_helper_outside_tests, 1),
         ("a written pair whose file does not hold the name", add_wrong_pair, 1),
         ("a written pair that is right, with another file named", add_right_pair, 0),
