@@ -115,6 +115,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: windows
       PYTHONUNBUFFERED: '1'
+      PYTHONIOENCODING: 'utf-8'
     steps:
       - name: Check out refs/pull/140/merge
         uses: actions/checkout@v4

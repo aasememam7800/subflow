@@ -14,6 +14,11 @@ for path in (ROOT, os.path.join(ROOT, "tests"), os.path.join(ROOT, "tools")):
 
 from PySide6 import QtCore, QtWidgets          # noqa: E402
 
+try:                                            # Windows console is cp1252
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 import i18n                                     # noqa: E402
 from test_qt import FakeEngine, make_srt, make_video   # noqa: E402
 from subflow_qt import theme                    # noqa: E402
