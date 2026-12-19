@@ -54,7 +54,7 @@ to the unified truth (not weakened):
 - `test_qt_real_engine`: `burn_style` is always `Alignment=2` and the position is carried by
   `top`/`{\an8}`; the old test asserted `Alignment=8`.
 - `test_qt_phase2` + the fake engine: `burn()` takes the `top` flag, and the test checks it.
-<!-- not-in-tree: this section records the state at the unification; test_qt_phase2 was deleted with the page suite -->
+<!-- not-in-tree: test_qt_phase2 | this section records the state at the unification; test_qt_phase2 was deleted with the page suite -->
 
 ## Gates, all run in this tree
 
@@ -71,7 +71,7 @@ to the unified truth (not weakened):
   Run it per module: `python -m unittest tests.test_qt tests.test_qt_editor ...`; one
   `discover` run of everything now takes over two minutes in a single process.
 - `tests/stress_qt.py`: 12 randomised iterations, 0 leaked threads, 0 Qt warnings.
-<!-- not-in-tree: tests/stress_qt.py was deleted in the page-suite retirement; this line is the record of the run it did then -->
+<!-- not-in-tree: tests/stress_qt.py | tests/stress_qt.py was deleted in the page-suite retirement; this line is the record of the run it did then -->
 - Real flow through the Qt window on this engine: transcribe (faster-whisper tiny) ->
   translate en->ar (MyMemory) -> burn, on Python 3.11 as well as 3.10.
 
@@ -103,7 +103,7 @@ the DOCX opens with the title, timestamps and text, and the PDF renders shaped A
 Tests: `tests/test_qt_export.py` (7 page tests with the fake engine) and
 `tests/test_qt_real_engine.py::test_exports_written_from_a_real_srt` (real files, signatures and
 the source left byte-identical). Suite is now 58 tests.
-<!-- not-in-tree: tests/test_qt_export.py was deleted when the pages became one workspace; the export behaviour is driven in tests/test_qt_workspace_export.py now -->
+<!-- not-in-tree: tests/test_qt_export.py | tests/test_qt_export.py was deleted when the pages became one workspace; the export behaviour is driven in tests/test_qt_workspace_export.py now -->
 
 ### Slice 3a: the editor
 New page `subflow_qt/pages_editor.py`, nav item "التحرير" (seventh page), mirroring the Tk
@@ -129,7 +129,7 @@ Tests: `tests/test_qt_editor.py` (12 page tests: load, edit, time validation, en
 merge/split/delete/add, nudge, tidy, check, save, save failure, undo/redo, broken file) plus two
 real-engine tests (`save_subs` writes the `.bak` with the old text, `tidy_rows` clears the
 overlap that `check_rows` reports). Suite is now 72 tests.
-<!-- not-in-tree: tests/test_qt_editor.py was deleted when the pages became one workspace; the editor behaviour is driven in tests/test_qt_workspace_editor_rows.py now -->
+<!-- not-in-tree: tests/test_qt_editor.py | tests/test_qt_editor.py was deleted when the pages became one workspace; the editor behaviour is driven in tests/test_qt_workspace_editor_rows.py now -->
 
 ### Slice 3b: the rest of the editor
 - Find and replace: next, replace one, replace all, case-insensitive, all through the row list
