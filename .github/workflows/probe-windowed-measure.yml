@@ -59,7 +59,10 @@ jobs:
           echo "app_head=$(git -C app rev-parse HEAD)"
           echo "app_tree=$(git -C app rev-parse HEAD^{tree})"
           echo "app_subject=$(git -C app log -1 --format=%s)"
-          echo "app_parents=$(git -C app rev-parse HEAD^@ | tr '\n' ' ')"
+          # الشجرة shallow، فـrev-parse HEAD^@ بيرجع فاضي؛ الآباء بنقراهم من
+          # الـcommit object نفسه، وهو بيسجلهم مهما كان العمق.
+          parents=$(git -C app cat-file -p HEAD | sed -n 's/^parent //p' | tr '\n' ' ')
+          echo "app_parents=$parents"
           echo "harness_head=$(git -C probe rev-parse HEAD)"
           # الرأس اللي الـmerge ref بيدمجه: لازم يبان في الآباء
           git -C app cat-file -p HEAD | sed -n '1,3p'
@@ -68,7 +71,8 @@ jobs:
           test "$(git -C app rev-parse HEAD)" = "4f8f87a91b60e1d5394dcc12990f9789f89b9a33"
           test "$(git -C app rev-parse HEAD^{tree})" = "197fb7623d8b6981e6e50f316fb91782f0ca2511"
           test "$(git -C app rev-parse 34c5d8807f5f05012d29bb523316c5e1b99f9f01^{tree})" = "197fb7623d8b6981e6e50f316fb91782f0ca2511"
-          git -C app rev-parse HEAD^@ | grep -qx "34c5d8807f5f05012d29bb523316c5e1b99f9f01"
+          echo "$parents" | grep -q "34c5d8807f5f05012d29bb523316c5e1b99f9f01"
+          echo "$parents" | grep -q "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6"
           echo "tree_equality=merge_ref_tree_equals_pr_head_tree"
           echo "merge_parents_include_pr_head=yes"
 
