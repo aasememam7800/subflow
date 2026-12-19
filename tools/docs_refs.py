@@ -130,7 +130,7 @@ def definitions(path):
     return collected_tests(tree)
 
 
-def collected_tests(tree):
+def collected_tests(tree, qualified=False):
     """أسماء الاختبارات اللي tools/run_tests.py بيجمعها من وحدة واحدة.
 
     القواعد من run_tests.py نفسه: دالة `test_*` على مستوى الوحدة (sync أو
@@ -145,13 +145,13 @@ def collected_tests(tree):
     الحد المعروف: إعادة تعريف اسم مستورد بعد الاستيراد (shadowing) مش بتتحل
     ساكنًا — خطوة الـparity هي اللي بتمسكها.
     """
-    module_aliases = set()
+    module_aliases = {}   # الاسم المحلي -> اسم الموديول الحقيقي
     case_names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "unittest" or alias.name.startswith("unittest."):
-                    module_aliases.add(alias.asname or alias.name.split(".")[0])
+                    module_aliases[alias.asname or alias.name.split(".")[0]] = alias.name
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if module == "unittest" or module.startswith("unittest."):
@@ -176,8 +176,8 @@ def collected_tests(tree):
                 if base.id in classes and is_test_case(base.id, seen):
                     return True
             elif isinstance(base, ast.Attribute) and base.attr == "TestCase":
-                # unittest.TestCase وunittest.case.TestCase الاتنين: المسار
-                # الكامل بيتقرا لاسمه المنقط ويقارن بالاستيراد، مش بالاسم البسيط.
+                # المسار الكامل بيتقرا، والاسم المستعار بيتحوّل لاسم الموديول
+                # الحقيقي: ut.TestCase مع import unittest as ut هو unittest.TestCase.
                 parts = []
                 node = base
                 while isinstance(node, ast.Attribute):
@@ -185,11 +185,13 @@ def collected_tests(tree):
                     node = node.value
                 if isinstance(node, ast.Name):
                     parts.append(node.id)
-                    dotted = ".".join(reversed(parts))
-                    head = dotted.split(".")[0]
-                    if head in module_aliases and dotted in (
-                            "unittest.TestCase", "unittest.case.TestCase"):
-                        return True
+                    parts.reverse()
+                    head, rest = parts[0], parts[1:]
+                    real = module_aliases.get(head)
+                    if real is not None:
+                        dotted = ".".join([real] + rest)
+                        if dotted in ("unittest.TestCase", "unittest.case.TestCase"):
+                            return True
         return False
 
     names = set()
@@ -201,7 +203,8 @@ def collected_tests(tree):
             for item in node.body:
                 if isinstance(item, ast.FunctionDef) \
                         and item.name.startswith("test_"):
-                    names.add(item.name)
+                    names.add("%s.%s" % (node.name, item.name) if qualified
+                              else item.name)
     return names
 
 
@@ -541,6 +544,13 @@ def self_test():
                "class T(OrdinaryTestCase):\n    def test_ghost(self):\n        pass\n")
         _write(scratch, "docs/guide.md", "see `test_ghost`\n")
 
+    def add_module_alias_base(scratch):
+        # import unittest as ut ثم ut.TestCase
+        _write(scratch, "tests/test_module_alias.py",
+               "import unittest as ut\n\n\n"
+               "class T(ut.TestCase):\n    def test_aliased(self):\n        pass\n")
+        _write(scratch, "docs/guide.md", "see `test_aliased`\n")
+
     def add_dotted_base(scratch):
         # unittest.case.TestCase بالنقطة: وراثة حقيقية
         _write(scratch, "tests/test_dotted.py",
@@ -626,6 +636,7 @@ def self_test():
         ("a class whose base only looks like TestCase", add_lookalike_base, 1),
         ("TestCase imported under another name", add_renamed_base, 0),
         ("unittest.case.TestCase written in full", add_dotted_base, 0),
+        ("unittest imported under another module name", add_module_alias_base, 0),
         ("a written pair pointing at a helper outside tests", add_pair_to_helper, 1),
         ("a test_* helper outside the tests tree", add_helper_outside_tests, 1),
         ("a written pair whose file does not hold the name", add_wrong_pair, 1),
