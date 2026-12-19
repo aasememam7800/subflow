@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: 'PR number whose merge ref to test (182 or 140)'
+        description: 'PR number whose merge ref to test (182, 140 or 191)'
         required: false
         default: '182'
 
@@ -298,3 +298,111 @@ jobs:
             Write-Host ("::notice title=140 layout fit::" + $line.Line)
           }
           if ($failed) { exit 1 }
+
+  # A lane for the updater lifetime fix (#191). Mohamed's signature on that PR
+  # waits on the required checks plus a windowed Windows result on the exact
+  # merge ref, with the named case EXECUTED rather than skipped or excluded.
+  # This job checks out refs/pull/191/merge, so read the 'checked out SHA' and
+  # 'parents' lines below, never the check's home branch.
+  evidence-191:
+    name: 191 update notice filter on the synthetic merge
+    if: inputs.pr == '191'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: windows
+      PYTHONUNBUFFERED: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - name: Check out refs/pull/191/merge
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/191/merge
+          fetch-depth: 0
+
+      - name: Print the SHA that is checked out and its parents
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse HEAD).Trim()
+          $parents = (git rev-list --parents -n 1 HEAD).Trim()
+          Write-Host ("checked out SHA: " + $sha)
+          Write-Host ("parents: " + $parents)
+          Write-Host ("ref requested: refs/pull/191/merge")
+          if (-not (Test-Path 'tests/test_qt_updater.py')) { Write-Error 'tests/test_qt_updater.py is not on this ref'; exit 1 }
+          Write-Host 'PREFLIGHT tests/test_qt_updater.py present'
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+          cache: pip
+          cache-dependency-path: requirements-qt.txt
+
+      - name: Install the Qt requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt
+
+      - name: The named case, by name, executed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host 'CASE test_qt_updater.QtUpdaterTests.test_the_filter_survives_a_wrapper_with_no_state'
+          python -m unittest tests.test_qt_updater.QtUpdaterTests.test_the_filter_survives_a_wrapper_with_no_state -v 2>&1 | Tee-Object -FilePath named-case.log
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the named case did not pass'; exit 1 }
+          $text = Get-Content named-case.log -Raw
+          if ($text -notmatch 'Ran 1 test') { Write-Error 'the named case did not run exactly one test'; exit 1 }
+          Write-Host 'CASE RESULT: executed, 1 test, OK'
+
+      - name: The valid-event path, by name, executed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host 'CASE test_qt_updater.QtUpdaterTests.test_showing_the_window_refreshes_once_only_when_due_and_enabled'
+          python -m unittest tests.test_qt_updater.QtUpdaterTests.test_showing_the_window_refreshes_once_only_when_due_and_enabled -v 2>&1 | Tee-Object -FilePath valid-event.log
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the valid-event case did not pass'; exit 1 }
+          $text = Get-Content valid-event.log -Raw
+          if ($text -notmatch 'Ran 1 test') { Write-Error 'the valid-event case did not run exactly one test'; exit 1 }
+          Write-Host 'VALID EVENT RESULT: executed, 1 test, OK'
+
+      - name: The whole updater file, with counts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/run_tests.py tests/test_qt_updater.py 2>&1 | Tee-Object -FilePath file-run.log
+          $code = $LASTEXITCODE
+          $text = Get-Content file-run.log -Raw
+          $counts = ($text -split "`n" | Where-Object { $_ -match 'discovered=' })
+          foreach ($line in $counts) { Write-Host ("FILE COUNTS " + $line.Trim()) }
+          if (-not $counts) { Write-Error 'the file run printed no discovered/executed counts'; exit 1 }
+          if ($code -ne 0) { Write-Error 'the updater file did not pass'; exit 1 }
+          Write-Host 'FILE RESULT: pass'
+
+      - name: Step summary
+        if: always()
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse HEAD).Trim()
+          $parents = (git rev-list --parents -n 1 HEAD).Trim()
+          $sum = @()
+          $sum += '### 191 update notice filter, on the synthetic merge'
+          $sum += ''
+          $sum += ('- ref checked out: refs/pull/191/merge')
+          $sum += ('- checked out SHA: ' + $sha)
+          $sum += ('- parents: ' + $parents)
+          if (Test-Path named-case.log) {
+            $named = (Get-Content named-case.log -Raw)
+            $sum += ('- named case: ' + $(if ($named -match 'Ran 1 test' -and $named -match 'OK') { 'executed, 1 test, OK' } else { 'see log' }))
+          }
+          if (Test-Path valid-event.log) {
+            $valid = (Get-Content valid-event.log -Raw)
+            $sum += ('- valid-event case: ' + $(if ($valid -match 'Ran 1 test' -and $valid -match 'OK') { 'executed, 1 test, OK' } else { 'see log' }))
+          }
+          if (Test-Path file-run.log) {
+            foreach ($line in (Get-Content file-run.log -Raw) -split "`n") {
+              if ($line -match 'discovered=') { $sum += ('- ' + $line.Trim()) }
+            }
+          }
+          $sum | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          foreach ($line in $sum) { if ($line.Trim()) { Write-Host ("::notice::" + $line) } }
