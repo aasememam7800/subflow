@@ -43,9 +43,11 @@ def _home_marks():
 
 
 # أي مسار مطلق، مش بس مسارات البيت: الحزمة مالهاش دعوة بمسار على جهاز حد
-_PATH_SHAPES = (re.compile(r"(?<![\w<>])/(?:[^\s\"'<>|,;:]+/?)+"),
-                re.compile(r"[A-Za-z]:[\\/][^\s\"'<>|]*"),
-                re.compile(r"\\\\[^\s\"'<>|]+"))
+# المسار ممكن يكون فيه مسافات (D:\Work\my file\a.mp4)، فالمطابقة بتمشي لحد
+# آخر السطر أو لحد علامة تنصيص: بنمسح زيادة أحسن من إننا نسيب نص المسار
+_PATH_SHAPES = (re.compile(r"(?<![\w<>])/[^\"'<>|\r\n]*"),
+                re.compile(r"[A-Za-z]:[\\/][^\"'<>|\r\n]*"),
+                re.compile(r"\\\\[^\"'<>|\r\n]*"))
 
 
 def scrub_for_bundle(text):
@@ -97,52 +99,61 @@ def scrub_dump(path):
     return cleaned, cleaned.encode("utf-8")
 
 
-def _session_files(folder):
-    """(اسم في الحزمة، المسار) لكل ملف الجلسة اللي بيدخل.
+def _classify(name):
+    """نوع الملف، أو رفض. اللي مش معروف مايتخطاش في صمت."""
+    if name == "events.jsonl" or (name.startswith("events.") and name.endswith(".jsonl")):
+        return "events"
+    if name in ("failed", "fault.txt"):
+        return "marker"
+    if name.endswith(".log"):
+        return "log"
+    if name == "log.txt" or (name.startswith("run-") and name.endswith(".txt")):
+        # السجل النصّي اللي البرنامج بيكتبه. أي .txt تاني ممكن يكون نص حر
+        # لشخص، والسجل بيحوّل النص لأعداد، فالحزمة مش هتحمله بدل السجل
+        return "log"
+    return ""
 
-    السجل بيكتب كل جلسة في مجلد جوا المجلد العام، فبنقرا الاتنين: الجلسة
-    الواحدة نفسها، أو المجلد اللي جواه مجلدات جلسات.
-    """
-    found = []
-    sessions = [os.path.join(folder, name) for name in sorted(os.listdir(folder))
-                if os.path.isdir(os.path.join(folder, name, "")) and
-                os.path.isfile(os.path.join(folder, name, "events.jsonl"))]
-    if sessions:
-        for session in sessions:
-            prefix = os.path.basename(session) + "/"
-            for name, path in _session_files(session):
-                found.append((prefix + name, path))
-        # وملفات سايبة في المجلد العام: ملف خام بره الجلسة مايتسابش بره الحزمة
-        for name in sorted(os.listdir(folder)):
-            path = os.path.join(folder, name)
-            if os.path.isfile(path) and name == "fault.txt":
-                found.append((name, path))
-        return found
+
+def _collect(folder, prefix, found):
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
         if not os.path.isfile(path):
             continue
-        if name == "events.jsonl" or (name.startswith("events.") and name.endswith(".jsonl")):
-            found.append((name, path))
-        elif name in ("failed", "fault.txt"):
-            found.append((name, path))
-        elif name.endswith((".log", ".txt")):
-            # السجل النصّي الحقيقي اسمه run-*.txt، مش log.txt
-            found.append((name, path))
-        else:
-            # ملف مش عارفينه: مايتسابش بره الحزمة ومايتشالش في صمت
+        if not _classify(name):
             raise BundleRefused(path, "not a file this bundle knows how to classify")
+        found.append((prefix + name, path))
     stacks = os.path.join(folder, "stacks")
     if os.path.isdir(stacks):
         for name in sorted(os.listdir(stacks)):
             path = os.path.join(stacks, name)
             if os.path.isfile(path):
-                found.append(("stacks/" + name, path))
-    for name in ("fault.txt",):
-        path = os.path.join(folder, name)
-        if os.path.isfile(path):
-            found.append((name, path))
+                found.append((prefix + "stacks/" + name, path))
     return found
+
+
+def _session_files(folder):
+    """(اسم في الحزمة، المسار) لكل ملف الجلسة اللي بيدخل.
+
+    السجل بيكتب كل جلسة في مجلد جوا المجلد العام، والسجل النصّي (run-*.txt)
+    بيكتب جنب المجلدات مش جواها. الاتنين بيتقراوا، وكل ملف ليه اسم واحد في
+    الحزمة، فمافيش مدخل مكرر.
+    """
+    found = []
+    sessions = [os.path.join(folder, name) for name in sorted(os.listdir(folder))
+                if os.path.isdir(os.path.join(folder, name)) and
+                os.path.isfile(os.path.join(folder, name, "events.jsonl"))]
+    if sessions:
+        for session in sessions:
+            _collect(session, os.path.basename(session) + "/", found)
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if not os.path.isfile(path):
+                continue
+            if not _classify(name):
+                raise BundleRefused(path, "not a file this bundle knows how to classify")
+            found.append(("root/" + name, path))
+        return found
+    return _collect(folder, "", found)
 
 
 def _events_before(lines, index, count=20):

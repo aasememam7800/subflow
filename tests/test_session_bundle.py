@@ -76,8 +76,50 @@ class BundleTests(unittest.TestCase):
         # التنضيف بيعرف الشكل ده، فالحزمة بتتبني والمسار مش جواها
         session_bundle.build(folder, out)
         with zipfile.ZipFile(out) as bundle:
-            self.assertNotIn("Aasem", bundle.read("fault.txt").decode("utf-8"))
-            self.assertIn("<home>", bundle.read("fault.txt").decode("utf-8"))
+            name = [n for n in bundle.namelist() if n.endswith("fault.txt")
+                    and n.startswith("root/")][0]
+            payload = bundle.read(name).decode("utf-8")
+        self.assertNotIn("Aasem", payload)
+        self.assertIn("<home>", payload)
+
+    def test_a_path_with_a_space_is_scrubbed_to_its_end(self):
+        """D:\Work\my file\a.mp4 كان بيتحوّل لـ<path> وبيفضل " file\a.mp4" بعده."""
+        folder = self.session()
+        session = [os.path.join(folder, name) for name in os.listdir(folder)][0]
+        with open(os.path.join(session, "run-3.txt"), "w", encoding="utf-8") as handle:
+            handle.write("a: D:\\Work\\my file\\a.mp4\nb: /var/lib/My Dir/secret.srt\n")
+        out = os.path.join(self.root, "bundle.zip")
+        session_bundle.build(folder, out)
+        with zipfile.ZipFile(out) as bundle:
+            name = [n for n in bundle.namelist() if n.endswith("run-3.txt")][0]
+            payload = bundle.read(name).decode("utf-8")
+        for tail in ("file", "a.mp4", "Dir", "secret.srt"):
+            self.assertNotIn(tail, payload, "the tail of a path shipped: %r in %r" % (tail, payload))
+
+    def test_a_free_text_file_is_refused_rather_than_shipped(self):
+        """السجل بيحوّل النص لأعداد؛ الحزمة مش هتحمّل نص حر بدل السجل."""
+        folder = self.session()
+        session = [os.path.join(folder, name) for name in os.listdir(folder)][0]
+        with open(os.path.join(session, "notes.txt"), "w", encoding="utf-8") as handle:
+            handle.write("the file I was working on was called holiday-final.mp4\n")
+        out = os.path.join(self.root, "bundle.zip")
+        with self.assertRaises(session_bundle.BundleRefused) as caught:
+            session_bundle.build(folder, out)
+        self.assertIn("notes.txt", str(caught.exception))
+
+    def test_the_text_log_beside_the_sessions_is_collected_once(self):
+        """run-*.txt بيكتب جنب مجلدات الجلسات، مش جواها."""
+        folder = self.session()
+        with open(os.path.join(folder, "run-20261219.txt"), "w", encoding="utf-8") as handle:
+            handle.write("started at /var/lib/subflow/x.srt\n")
+        out = os.path.join(self.root, "bundle.zip")
+        session_bundle.build(folder, out)
+        with zipfile.ZipFile(out) as bundle:
+            names = bundle.namelist()
+            manifest = json.loads(bundle.read("manifest.json"))
+        self.assertIn("root/run-20261219.txt", names)
+        listed = [entry["name"] for entry in manifest["files"]]
+        self.assertEqual(len(listed), len(set(listed)), "the manifest lists a file twice: %s" % listed)
 
     def test_the_cli_says_refused_and_exits_three(self):
         folder = self.session()
