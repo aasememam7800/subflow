@@ -1,21 +1,4 @@
 name: Poster windowed evidence
-
-# Every other run in this repo is offscreen, including the four Windows test
-# shards: they set QT_QPA_PLATFORM=offscreen, so the paint path they exercise is
-# the offscreen one. A real Windows display is what the poster surface, the
-# close path and the single-instance lock actually live in, and it is what a
-# black video surface would show up in.
-#
-# Measured on this runner (throwaway probe, run 50458145830): Qt picks the real
-# `windows` platform plugin, one 1024x768 screen at 96 dpi, the window handle is
-# exposed, and grab() returns a painted frame rather than black. So this job is
-# the middle rung between the offscreen shards and Aasem's machine.
-#
-# The three files only, for now: the poster (paint path), the close/lock path,
-# and the single-instance lock. tests/test_qt.py joins once these three are
-# green and required - breadth on a real display is worth having, and it waits
-# only because it is slow and the likeliest to be flaky, and a flaky required
-# check gets retried until it means nothing.
 on:
   pull_request:
     branches: [ main ]
@@ -25,19 +8,34 @@ permissions:
   contents: read
 
 jobs:
-  qt-real-display:
-    name: Qt tests on the real Windows display
+  poster-on-merge-ref:
+    name: Poster on the synthetic merge of #186
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
-      # Not offscreen. The test files setdefault this to offscreen themselves,
-      # so it has to be set explicitly to win over that default.
       QT_QPA_PLATFORM: windows
       PYTHONUNBUFFERED: '1'
-      PYTHONFAULTHANDLER: '1'
     steps:
-      - name: Check out the code
+      # The workflow lives on this probe branch; the code under test is the
+      # synthetic merge commit GitHub built for #186. Checkout is that ref, not
+      # a branch tip that happens to share its tree.
+      - name: Check out refs/pull/186/merge
         uses: actions/checkout@v4
+        with:
+          ref: refs/pull/186/merge
+          fetch-depth: 0
+
+      - name: Print the SHA that is checked out and the files it carries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = (git rev-parse HEAD).Trim()
+          Write-Host "checked out SHA: $sha"
+          Write-Host "expected (as read before the run): a899a20da6359b77b337118d32ac0355724e5969"
+          Write-Host "parents: $((git rev-list --parents -n 1 HEAD).Trim())"
+          Write-Host "poster file: $((Test-Path tests/test_qt_surface_poster.py))"
+          git log --oneline -1
+          if (-not (Test-Path tests/test_qt_surface_poster.py)) { Write-Error 'the poster test is not in this checkout'; exit 1 }
 
       - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
@@ -55,11 +53,6 @@ jobs:
       - name: Put a pinned ffmpeg on PATH
         shell: pwsh
         env:
-          # The same pinned build and hash the Windows shards use. Without it
-          # the poster test skips itself ("ffmpeg is not installed, so a clip
-          # cannot be made") and the runner fails the run as an unexplained
-          # skip - which is the correct behaviour, and exactly what the first
-          # run of this job did.
           FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
           FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
         run: |
@@ -72,42 +65,19 @@ jobs:
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
           $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffprobe.exe | Select-Object -First 1
-          if (-not $ffmpeg -or -not $ffprobe) { Write-Error 'the archive had no ffmpeg.exe/ffprobe.exe'; exit 1 }
           $tools = Join-Path $env:GITHUB_WORKSPACE 'ffmpeg-bin'
           New-Item -ItemType Directory -Path $tools -Force | Out-Null
           Copy-Item $ffmpeg.FullName (Join-Path $tools 'ffmpeg.exe')
           Copy-Item $ffprobe.FullName (Join-Path $tools 'ffprobe.exe')
           Add-Content -Path $env:GITHUB_PATH -Value $tools
-          & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
           Remove-Item ffmpeg.zip -Force
 
-      - name: Record the head, the Qt version and the platform the tests get
+      - name: The two poster cases on this checkout
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Write-Host ("head: " + $env:GITHUB_SHA)
+          Write-Host ("tested SHA: " + (git rev-parse HEAD).Trim())
           python -c "import PySide6; print('PySide6:', PySide6.__version__)"
           python -c "from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); print('platformName:', app.platformName()); print('screens:', len(app.screens()))"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Qt tests on the real display
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # A file that is not on this branch yet is reported, not fatal: the
-          # close/lock file arrives with the close work, and the job has to be
-          # able to measure main before that lands.
-          $wanted = @(
-            'tests/test_qt_surface_poster.py',
-            'tests/test_qt_close_lock.py',
-            'tests/test_lock.py'
-          )
-          $files = @($wanted | Where-Object { Test-Path $_ })
-          $missing = @($wanted | Where-Object { -not (Test-Path $_) })
-          foreach ($name in $missing) { Write-Host "not on this branch yet: $name" }
-          if (-not $files) { Write-Error 'none of the real-display files are here'; exit 1 }
-          Write-Host ("running: " + ($files -join ' '))
-          # tools/run_tests.py prints per-file discovered/executed and a TOTAL
-          # line, which is the collected/executed/skipped record for this run.
-          python tools/run_tests.py @files
+          python tools/run_tests.py tests/test_qt_surface_poster.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
