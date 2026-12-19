@@ -242,9 +242,13 @@ cancelled run becomes a rerun becomes a green that proves nothing.
 **The temptation is real and it is a defect on our side.** Shard weights come
 from `tools/test_timings.json`, and that file's measured source is run
 50452825686 from #176, taken before the Qt workspace files were split out. So
-`tests/test_qt_close_lock.py`, `tests/test_qt_right_click.py` and
-`tests/test_qt_teardown.py` are costed at the 5-second default while they are
-minutes of work each, and any shard holding them looks hung at the estimate
-(8.6 minutes) while it is merely mis-weighted. Regenerating the timings from a
+four files on `main` today are costed at the 5-second default while they are
+minutes of work each: `tests/test_qt_close_lock.py`,
+`tests/test_qt_right_click.py`, `tests/test_qt_teardown.py`, and
+`tests/test_verdict_record.py`, which arrived with #199 and is both the newest
+and the largest of them at 41 cases. Two more arrive with #202
+(`test_qt_burn_colour_survives_restart`, `test_qt_burn_preset`). Any shard
+holding them looks hung at the estimate (8.6 minutes) while it is merely
+mis-weighted. Regenerating the timings from a
 real full Windows run removes the trigger. Until then, a shard that runs long
 is a known defect in the planner, not a reason to cancel it.
