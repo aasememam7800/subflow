@@ -1,28 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""بوّابة التطابق: قائمة الاختبارات عند البوّابة الساكنة = قائمة الـrunner.
+"""بوّابة التطابق: قايمة الاختبارات عند البوّابتين الساكنتين = قايمة الـrunner.
 
-البوّابة الساكنة (docs_refs/recurring_errors) بتقرا الشجرة من غير تنفيذ،
-والـrunner بيستورد ويبني suite. التحليل الساكن مش هيطابق وقت التشغيل ١٠٠٪،
-فبدل ما ندّعي التطابق، الخطوة دي بتشغّل الـrunner الحقيقي وتقارن.
+البوّابتين (docs_refs وrecurring_errors) بيقروا الشجرة من غير تنفيذ، والـrunner
+بيستورد ويبني suite. التحليل الساكن مش هيطابق وقت التشغيل ١٠٠٪، فبدل ما ندّعي
+التطابق، الخطوة دي بتشغّل الـrunner الحقيقي وتقارن.
 
 القواعد:
 - نفس مجموعة الملفات بالظبط: tests/**/test_*.py. أي فرق في المجموعة نفسها
   بيتقال صريح وبيفشل، ومفيش استثناءات ولا allowlist.
-- ملف مش قابل للاستيراد في البيئة دي (Qt مش مثبّت مثلًا) بيتسجل "مش متحقق
-  بالتنفيذ" وبيتطبع، مش بيتحسب لا اتفاق ولا اختلاف.
-- فرق في الأسماء بين البوّابة والـrunner = فشل، وبيتطبع الاسم في أي ناحية.
+- المقارنة بالأسماء المؤهلة (Class.method)، مش باسم الميثود لوحده: طريقتين
+  بنفس الاسم على classين مختلفين حاجة واحدة ناقصة لازم تبان.
+- ملف مش قابل للاستيراد في البيئة دي بيتسجل "مش متحقق بالتنفيذ" وبيتطبع، مش
+  بيتحسب اتفاق. SystemExit من الاستيراد بيتعامل زيه، مش بيوقف الأداة.
+- البوّابتين الاتنين بيتقارنوا بالـrunner، وبعضهم ببعض.
 """
 import argparse
 import ast
 import importlib.util
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import docs_refs  # noqa: E402
+import recurring_errors  # noqa: E402
 
 
 def load_runner():
@@ -33,75 +37,276 @@ def load_runner():
     return module
 
 
-def files_the_gate_walks(root):
-    return sorted(path for path in (root / "tests").rglob("test_*.py")
-                  if docs_refs.collected_by_runner(str(root), str(path)))
-
-
 def files_the_runner_walks(root):
-    return sorted(path for path in (root / "tests").rglob("test_*.py"))
+    """نفس قاعدة run_tests.py:436-437 بالظبط: tests/**/test_*.py بلا __pycache__."""
+    return sorted(path for path in (root / "tests").rglob("test_*.py")
+                  if "__pycache__" not in path.parts)
+
+
+def files_the_gate_walks(root):
+    """نفس القايمة، مفلترة بقاعدة البوّابة — عشان أي فرق في الفلتر يبان."""
+    return [path for path in files_the_runner_walks(root)
+            if docs_refs.collected_by_runner(str(root), str(path))]
+
+
+def compare(root, show_unverified=False, stream=None, gate=None):
+    """يرجّع رمز الخروج: 0 لو كل اللي اتنفذ متطابق، 1 لو فيه فرق."""
+    stream = stream or sys.stdout
+    root = Path(root)
+    runner = load_runner()
+    # نفس اللي run_tests.py بيعمله قبل أي استيراد
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    tests_dir = str(root / "tests")
+    if tests_dir not in sys.path:
+        sys.path.insert(0, tests_dir)
+
+    gate_files = files_the_gate_walks(root)
+    runner_files = files_the_runner_walks(root)
+    failures = 0
+    print("discovery parity: %d file(s) at the gates, %d at the runner"
+          % (len(gate_files), len(runner_files)), file=stream)
+    if gate_files != runner_files:
+        print("  FILE SET DIFFERS: the two must walk the same paths", file=stream)
+        for path in sorted(set(gate_files) - set(runner_files)):
+            print("    gates only : %s" % path.relative_to(root), file=stream)
+        for path in sorted(set(runner_files) - set(gate_files)):
+            print("    runner only: %s" % path.relative_to(root), file=stream)
+        failures += 1
+
+    gate = gate or docs_refs.collected_tests
+    unverified = []
+    compared = 0
+    for path in gate_files:
+        relative = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        from_docs = gate(tree, qualified=True)
+        from_register = recurring_errors.collected_tests(tree, qualified=True)
+        if from_docs != from_register:
+            failures += 1
+            print("  GATES DISAGREE %s" % relative, file=stream)
+            for name in sorted(from_docs - from_register):
+                print("    docs_refs only: %s" % name, file=stream)
+            for name in sorted(from_register - from_docs):
+                print("    recurring_errors only: %s" % name, file=stream)
+        plain, methods, issues = runner.discover_ast(path)
+        try:
+            module = runner.load_module(path)
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - the reason is the report
+            unverified.append((relative, "%s: %s" % (type(error).__name__, error)))
+            continue
+        suite, problems = runner.build_suite(module, methods)
+        runner_names = set(plain) | {test.id().rpartition(".")[0].rpartition(".")[2]
+                                     + "." + test.id().rpartition(".")[2]
+                                     for test in suite}
+        compared += 1
+        # مخرجات الـrunner نفسها: مشاكل اكتشاف ومشاكل تجميع، منفصلة عن فروق
+        # الأسماء. أي واحدة فيهم = فشل، لأن الملف مش نظيف أصلًا.
+        for issue in issues:
+            failures += 1
+            print("  DISCOVERY PROBLEM %s: %s" % (relative, issue), file=stream)
+        for problem in problems:
+            failures += 1
+            print("  BUILD PROBLEM %s: %s" % (relative, problem), file=stream)
+        if from_docs != runner_names:
+            failures += 1
+            print("  DIFF %s" % relative, file=stream)
+            for name in sorted(from_docs - runner_names):
+                print("    the gates call it a test, the runner does not: %s"
+                      % name, file=stream)
+            for name in sorted(runner_names - from_docs):
+                print("    the runner collects it, the gates do not: %s"
+                      % name, file=stream)
+
+    print("  compared by execution: %d file(s), unverified: %d file(s)"
+          % (compared, len(unverified)), file=stream)
+    # أخضر من غير دليل مش أخضر: صفر مقارنات أو أي ملف متقفل = فشل صريح.
+    if compared == 0:
+        print("  NO EVIDENCE: nothing was compared by execution, so this run "
+              "proves nothing about parity", file=stream)
+        failures += 1
+    if unverified:
+        print("  %d file(s) could not be executed here, so the gates' answer "
+              "for them is unconfirmed" % len(unverified), file=stream)
+        failures += 1
+    if unverified:
+        print("  NOT verified by execution: %d file(s) (the gates' answer for "
+              "these is unconfirmed)" % len(unverified), file=stream)
+        shown = unverified if show_unverified else unverified[:5]
+        for relative, reason in shown:
+            print("    %s (%s)" % (relative, reason.splitlines()[0][:120]),
+                  file=stream)
+        if not show_unverified and len(unverified) > 5:
+            print("    ... %d more; run with --show-unverified"
+                  % (len(unverified) - 5), file=stream)
+    if failures:
+        print("  %d difference(s): the gates and the runner disagree" % failures,
+              file=stream)
+        return 1
+    print("  every file that could be executed agrees with the gates", file=stream)
+    return 0
+
+
+def self_test():
+    """أربع حالات: اتفاق، ميثود ناقصة على class تانية، SystemExit، وut.TestCase."""
+    failures = 0
+    scratch = Path(tempfile.mkdtemp(prefix="parity-selftest-"))
+    (scratch / "tests").mkdir()
+    (scratch / "tools").mkdir()
+    for name in ("run_tests.py", "docs_refs.py", "recurring_errors.py"):
+        (scratch / "tools" / name).write_text(
+            (ROOT / "tools" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (scratch / "tests" / "test_ok.py").write_text(
+        "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        "    def test_a(self):\n        pass\n", encoding="utf-8")
+
+    def case(name, want, gate=None):
+        nonlocal failures
+        code = compare(scratch, stream=open("/dev/null", "w"), gate=gate)
+        ok = code == want
+        failures += 0 if ok else 1
+        print("SELF-TEST %s: %s -> exit %d (wanted %d)"
+              % ("PASS" if ok else "FAIL", name, code, want))
+
+    case("agreeing fixtures", 0)
+
+    # طريقتين بنفس الاسم على classين، وواحدة منهم مش اختبار حقيقي: لو الأداة
+    # قارنت الاسم المجرد، الاسم الموجود على class A بيغطي الناقص على B.
+    (scratch / "tests" / "test_two_classes.py").write_text(
+        "import unittest\n\n\nclass A(unittest.TestCase):\n"
+        "    def test_same(self):\n        pass\n\n\n"
+        "class B:\n    def test_same(self):\n        pass\n", encoding="utf-8")
+
+    def bare_names_gate(tree, qualified=False):
+        # نسخة متساهلة عن قصد: أسماء مجردة، زي الخطأ اللي الأداة لازم تمسكه
+        names = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name.startswith("test_"):
+                names.add(node.name)
+        return names
+
+    case("a method lost on another class", 1, gate=bare_names_gate)
+    # بنفس الشجرة، البوّابة الحقيقية بتتفق على الأسماء، بس الـrunner بيرجع
+    # مشكلة تجميع لـclass B (مش TestCase) — والملف المشكوك فيه بيفشل.
+    case("the same fixture with the real gate", 1)
+
+    # ملف بيطلع بـSystemExit عند الاستيراد: يتسجل unverified، الأداة تكمّل
+    # وتطبع، وتفشل لأن فيه ملف مش متحقق (مش توقف ولا تعدّي)
+    exiting = Path(tempfile.mkdtemp(prefix="parity-exit-"))
+    (exiting / "tests").mkdir()
+    (exiting / "tools").mkdir()
+    for name in ("run_tests.py", "docs_refs.py", "recurring_errors.py"):
+        (exiting / "tools" / name).write_text(
+            (ROOT / "tools" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (exiting / "tests" / "test_ok.py").write_text(
+        "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        "    def test_a(self):\n        pass\n", encoding="utf-8")
+    (exiting / "tests" / "test_exits.py").write_text(
+        "import sys\nsys.exit(3)\n", encoding="utf-8")
+    code = compare(exiting, stream=open("/dev/null", "w"))
+    ok = code == 1
+    failures += 0 if ok else 1
+    print("SELF-TEST %s: a module that calls sys.exit -> exit %d (wanted 1, "
+          "the rest still compared)" % ("PASS" if ok else "FAIL", code))
+
+    # ارتداد ut.TestCase: البوّابة الحقيقية بتقبله، ونسخة بترفضه لازم تفشل
+    (scratch / "tests" / "test_module_alias.py").write_text(
+        "import unittest as ut\n\n\nclass T(ut.TestCase):\n"
+        "    def test_aliased(self):\n        pass\n", encoding="utf-8")
+
+    def literal_name_gate(tree, qualified=False):
+        # النسخة اللي كان فيها الارتداد: الاسم الحرفي unittest بس
+        names = set()
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                for base in node.bases:
+                    if isinstance(base, ast.Attribute) and base.attr == "TestCase" \
+                            and isinstance(base.value, ast.Name) \
+                            and base.value.id == "unittest":
+                        for item in node.body:
+                            if isinstance(item, ast.FunctionDef) \
+                                    and item.name.startswith("test_"):
+                                names.add("%s.%s" % (node.name, item.name)
+                                          if qualified else item.name)
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name.startswith("test_"):
+                names.add(node.name)
+        return names
+
+    # ملف الـrunner بيرجع فيه مشكلة اكتشاف (طريقة async): لازم تفشل
+    broken = Path(tempfile.mkdtemp(prefix="parity-issues-"))
+    (broken / "tests").mkdir()
+    (broken / "tools").mkdir()
+    for name in ("run_tests.py", "docs_refs.py", "recurring_errors.py"):
+        (broken / "tools" / name).write_text(
+            (ROOT / "tools" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (broken / "tests" / "test_ok.py").write_text(
+        "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        "    def test_a(self):\n        pass\n", encoding="utf-8")
+    (broken / "tests" / "test_async_method.py").write_text(
+        "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        "    async def test_b(self):\n        pass\n", encoding="utf-8")
+    code = compare(broken, stream=open("/dev/null", "w"))
+    ok = code == 1
+    failures += 0 if ok else 1
+    print("SELF-TEST %s: a runner discovery problem -> exit %d (wanted 1)"
+          % ("PASS" if ok else "FAIL", code))
+
+    # مجموعة كلها مش قابلة للاستيراد: صفر مقارنات لازم تفشل مش تنجح
+    dead = Path(tempfile.mkdtemp(prefix="parity-dead-"))
+    (dead / "tests").mkdir()
+    (dead / "tools").mkdir()
+    for name in ("run_tests.py", "docs_refs.py", "recurring_errors.py"):
+        (dead / "tools" / name).write_text(
+            (ROOT / "tools" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (dead / "tests" / "test_dead.py").write_text(
+        "import a_module_that_does_not_exist\n\n\ndef test_a():\n    pass\n",
+        encoding="utf-8")
+    code = compare(dead, stream=open("/dev/null", "w"))
+    ok = code != 0
+    failures += 0 if ok else 1
+    print("SELF-TEST %s: every module unimportable -> exit %d (wanted non-zero)"
+          % ("PASS" if ok else "FAIL", code))
+
+    # شجرة نضيفة للاتنين: ut.TestCase مع البوّابة الحقيقية لازم تعدّي
+    clean = Path(tempfile.mkdtemp(prefix="parity-alias-"))
+    (clean / "tests").mkdir()
+    (clean / "tools").mkdir()
+    for name in ("run_tests.py", "docs_refs.py", "recurring_errors.py"):
+        (clean / "tools" / name).write_text(
+            (ROOT / "tools" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (clean / "tests" / "test_ok.py").write_text(
+        "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        "    def test_a(self):\n        pass\n", encoding="utf-8")
+    (clean / "tests" / "test_module_alias.py").write_text(
+        "import unittest as ut\n\n\nclass T(ut.TestCase):\n"
+        "    def test_aliased(self):\n        pass\n", encoding="utf-8")
+    code = compare(clean, stream=open("/dev/null", "w"))
+    ok = code == 0
+    failures += 0 if ok else 1
+    print("SELF-TEST %s: ut.TestCase with the real gate -> exit %d (wanted 0)"
+          % ("PASS" if ok else "FAIL", code))
+    code = compare(clean, stream=open("/dev/null", "w"), gate=literal_name_gate)
+    ok = code == 1
+    failures += 0 if ok else 1
+    print("SELF-TEST %s: ut.TestCase with the literal-name regression -> exit %d "
+          "(wanted 1)" % ("PASS" if ok else "FAIL", code))
+
+    print("self-test: 8 case(s), %d failure(s)" % failures)
+    return 1 if failures else 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=str(ROOT))
     parser.add_argument("--show-unverified", action="store_true")
+    parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
-    root = Path(args.root)
-    runner = load_runner()
-
-    gate_files = files_the_gate_walks(root)
-    runner_files = files_the_runner_walks(root)
-    failures = 0
-    print("discovery parity: %d file(s) at the gate, %d at the runner"
-          % (len(gate_files), len(runner_files)))
-    if [str(p) for p in gate_files] != [str(p) for p in runner_files]:
-        only_gate = sorted(set(gate_files) - set(runner_files))
-        only_runner = sorted(set(runner_files) - set(gate_files))
-        print("  FILE SET DIFFERS: the two must walk the same paths")
-        for path in only_gate:
-            print("    gate only  : %s" % path.relative_to(root))
-        for path in only_runner:
-            print("    runner only: %s" % path.relative_to(root))
-        failures += 1
-
-    unverified = []
-    compared = 0
-    for path in gate_files:
-        relative = path.relative_to(root).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        gate_names = docs_refs.collected_tests(tree)
-        plain, methods, _issues = runner.discover_ast(path)
-        try:
-            module = runner.load_module(path)
-        except Exception as error:  # noqa: BLE001 - the reason is the report
-            unverified.append((relative, "%s: %s" % (type(error).__name__, error)))
-            continue
-        suite, _problems = runner.build_suite(module, methods)
-        runner_names = set(plain) | {test.id().rpartition(".")[2] for test in suite}
-        compared += 1
-        if gate_names != runner_names:
-            failures += 1
-            print("  DIFF %s" % relative)
-            for name in sorted(gate_names - runner_names):
-                print("    the gate calls it a test, the runner does not: %s" % name)
-            for name in sorted(runner_names - gate_names):
-                print("    the runner collects it, the gate does not: %s" % name)
-
-    print("  compared by execution: %d file(s)" % compared)
-    if unverified:
-        print("  NOT verified by execution: %d file(s) (the gate's answer for "
-              "these is unconfirmed)" % len(unverified))
-        for relative, reason in (unverified if args.show_unverified else unverified[:5]):
-            print("    %s (%s)" % (relative, reason.splitlines()[0][:120]))
-        if not args.show_unverified and len(unverified) > 5:
-            print("    ... %d more; run with --show-unverified"
-                  % (len(unverified) - 5))
-    if failures:
-        print("  %d difference(s): the gate and the runner disagree" % failures)
-        return 1
-    print("  every file that could be executed agrees with the gate")
-    return 0
+    if args.self_test:
+        return self_test()
+    return compare(args.root, show_unverified=args.show_unverified)
 
 
 if __name__ == "__main__":
