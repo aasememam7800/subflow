@@ -181,3 +181,26 @@ decide. This document records the state of the platform, not the decision:
   reference and time. It is recorded and shown in the check output; it is not
   treated as a second identity, because a reference inside a comment is still
   written by whoever holds the account.
+
+## 5. The gate that protects the gate
+
+A ruleset is a settings page, and a settings page can be changed by anyone with
+admin and leave no record anywhere. `tools/ruleset_guard.py` reads the live
+ruleset for `main` on a schedule and on any change under `.github/`, and fails
+when the `pull_request` rule is gone, when the required contexts no longer match
+the baseline in `.github/ruleset-baseline.json`, when "branches must be up to
+date" is switched off, when the ruleset has been edited at all since that
+baseline was written, or when any of the last twenty commits on `main` did not
+arrive as a pull request merge committed by GitHub.
+
+That last check is the one that would catch a bypass after the fact. A merge
+made on someone's laptop and pushed looks exactly like a real merge in its
+message, but its committer is the person, not GitHub.
+
+## 6. Not stacking merges onto a red main
+
+`tools/main_red.py` answers one question: is a required check on the tip of
+`main` known to have failed. Pending is not red and missing is not red, because
+every merge leaves `main` pending for half an hour and a gate that cries wolf
+gets ignored. `plan` names the commit that introduced the red tip and the
+revert command, including the `-m 1` a merge commit needs.
