@@ -177,6 +177,14 @@ Known limit, recorded rather than hidden: a name that is imported and then
 redefined (shadowed) after the import is not resolved statically. The parity step
 is what catches that case.
 
+The parity step compares at the repository root, which is where the runner runs
+in CI as well. It is a claim about that context, not about every context: a test
+module whose discovery depends on the current directory (a file read through a
+relative path at import time, for instance) can give a different answer when the
+tool is started from somewhere else. The self-test measures that difference and
+prints both runs rather than assuming it away, so discovery that depends on the
+working directory is outside the guarantee this gate makes.
+
 ## Decisions
 
 **One workflow, not two.** The gates could be split into a tree/identity workflow
