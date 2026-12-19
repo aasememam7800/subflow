@@ -387,6 +387,10 @@
     "methods": 18,
     "plain": 0
   },
+  "tests/test_selfcheck.py": {
+    "methods": 10,
+    "plain": 0
+  },
   "tests/test_session_store.py": {
     "methods": 7,
     "plain": 0

@@ -1,0 +1,102 @@
+# ما يقوله البرنامج إنه بيعمله، وإيه اللي بيثبت إنه عمله.
+#
+# كل صف قدرة واحدة: الجملة اللي شخص قاعد قدام الشاشة يقولها، وبعدها الملاحظة
+# اللي الآلة بتقيسها بدل العين. الصفوف الستة الأولي هي اللي لو واحد فيها فشل
+# يبقى البناء مش صالح للاستخدام؛ الباقي بيتولّد من سطح الكود نفسه وبيتعدّ كفراغ
+# لحد ما حد يكتب نتيجته المتوقعة.
+#
+# صف بلا نتيجة مكتوبة مش بينجح: بيتعدّ فراغ، والفحص بيخرج 3. صف بيدّعي حاجة
+# غلط، أو بيشاور على مسار كود أو اختبار مش موجود، بيخرج 1.
+
+[[capability]]
+id = "app.opens"
+title = "البرنامج بيفتح، والنافذة بتبان، وبتفضل مستجيبة"
+priority = true
+expected = """
+الشخص بيدوس على أيقونة البرنامج فالنافذة بتبان قدامه في ثواني، مش مستخبية ورا
+أي حاجة تانية، ولو حاول يكبّرها أو يحرّكها بتستجيب فورًا. مفيش لحظة بتبان فيها
+فاضية أو بيضا وهي بتفتح.
+"""
+observed = "session.start ثم first_paint بعد ظهور النافذة، والفرق بينهم بالمللي ثانية، وإن حدث ui.stalled مالوش سطر في الجلسة"
+code = ["subflow_qt_main.py:main", "subflow_qt/window.py:MainWindow"]
+check = "auto"
+auto = "tests/test_qt_first_paint.py::FirstShowTest::test_the_setup_window_still_opens_on_the_first_show"
+since = "2026-12-19"
+
+[[capability]]
+id = "media.preview"
+title = "ملف صوت أو فيديو بيتحمّل، والمعاينة بتشغّله"
+priority = true
+expected = """
+الشخص بيضيف ملف، وبيشوف المعاينة بتعرض الصورة أو الموجة الصوتية، والوقت اللي
+على الشاشة هو طول الملف الحقيقي، ولو داس تشغيل بيسمع الصوت. ملف مش بيتفك
+بيقول إنه مش بيتفك، مش بيسيب صندوق فاضي.
+"""
+observed = "media.open مع الامتداد والمدة، وmedia.decode_failed مع نوع الخطأ لما الملف مش بيتفك، وطول الملف اللي المعاينة بتقرأه"
+code = ["subflow_qt/media.py:PlayerCard", "subflow_qt/worker.py:TranscribeWorker"]
+check = "auto"
+auto = "tests/test_qt_media_smoke.py::MediaSmoke::test_the_time_readout_is_seconds_of_the_real_duration"
+since = "2026-12-19"
+
+[[capability]]
+id = "run.transcribe"
+title = "التفريغ بيطلع سطور موقوتة بثقة، وبيقلك لو مفيش كلام"
+priority = true
+expected = """
+الشخص بيشغّل ملف، وبعد شوية بيلاقي سطور بتظهر على الشاشة، كل سطر ليه بداية
+ونهاية، وفيها ثقة. لو الملف مفيهوش كلام، الصف بيقول كده صريح وبيبقى صف
+خلص، مش صف فشل ومش سكوت.
+"""
+observed = "run.start وrun.end مع ok، وعدد السطور المكتوبة، وحالة no_speech لما مفيش كلام، والثقة اللي اتسجلت لكل سطر"
+code = ["engine.py:process_one", "subflow_qt/worker.py:TranscribeWorker.run", "subflow_qt/state.py:Batch.set_state"]
+check = "both"
+auto = "script:selftest.py"
+person = "docs/capabilities/run-transcribe.md"
+since = "2026-12-19"
+
+[[capability]]
+id = "export.burn"
+title = "الحرق بيطلع ملف بيفتح وبيتشغّل بره البرنامج"
+priority = true
+expected = """
+الشخص بيحرق ملف، وبيلاقي ملف جديد في مجلد الخرج. بيدوس عليه مرتين فيفتح في
+مشغّل الفيديو بتاع الويندوز وبيتشغّل بالصوت والصورة، والسطور محروقة على
+الصورة. لو الحرص اتلغى، مفيش ملف نص-نص بالاسم النهائي.
+"""
+observed = "burn.start ثم burn.end مع المسار كتوكن والحجم والمدة، ثم ffprobe على الناتج: streams وduration، والملف بيتفتح بره البرنامج"
+code = ["video_clean.py:burn_subs", "subflow_qt/pages_export.py:ExportPage"]
+check = "both"
+auto = "tests/test_burn_isolation.py::BurnIsolation::test_a_burn_keeps_the_transcription_files"
+person = "docs/capabilities/export-burn.md"
+since = "2026-12-19"
+
+[[capability]]
+id = "window.close"
+title = "النافذة بتتقفل والبرنامج بيخرج لوحده، من غير تعليق ومن غير سؤال محدش رد عليه"
+priority = true
+expected = """
+الشخص بيقفل النافذة وهو شغال على ملف. إما النافذة تفضل مفتوحة والشغل يكمّل،
+أو الشغل يقف والنافذة تختفي، والاتنين مقبولين والقرار قراره. بيتسأل مرة واحدة
+بس. في خلال خمس ثواني يا البرنامج خرج يا الشغل خلص، ومفيش حاجة قعدة على
+الشاشة دقيقة.
+"""
+observed = "close.requested، وclose.modal (الظهور والأزرار)، وclose.answer، وworker.stop (الوقت وهل اتطلب)، وwindow.final (ظاهر، أو في التراي، أو خرج، أو اتأجل) — كل واحد بوقته — وبعدهم كود الخروج"
+code = ["subflow_qt/window.py:MainWindow.closeEvent", "subflow_qt/window.py:_BusyPageDialog.closeEvent", "subflow_qt/worker.py:TaskRunner.wait"]
+check = "person"
+person = "docs/capabilities/window-close.md"
+precondition = "شاشة حقيقية. مسار التراي مش بيتقاس على runner، والفحص الآلي للحالة دي محتاج أداة smoke لسه مش على main"
+since = "2026-12-19"
+
+[[capability]]
+id = "ui.arabic"
+title = "العربي بيتعرض صح على كل شاشة، مش مقطوع ومش معكوس"
+priority = true
+expected = """
+الشخص بيفتح أي شاشة فيها عربي: النص مقروء من اليمين، مش معكوس، ومش مقطوع عند
+آخر السطر، والأرقام والكلمات اللاتينية جوه السطر العربي في مكانها الصح.
+"""
+observed = "bidi.rendered مع عدد الأسطر اللي احتاجت علامة الاتجاه، ولقطة الشاشة اللي بتتقارن بالمرجع"
+code = ["subflow_qt/bidi.py:text_direction", "subflow_qt/strings.py:tr"]
+check = "auto"
+auto = "tests/test_bidi.py::TestNeedsMark::test_a_line_ending_with_a_bracketed_number_needs_the_mark"
+since = "2026-12-19"

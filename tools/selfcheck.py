@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""الفحص الذاتي، النصّي منه: المانيفست ضد الكود، في الاتجاهين.
+
+سؤال واحد بيجاوب عليه: كل قدرة بيوصّلها الكود، مكتوب لها نتيجة متوقعة، ولا لأ؟
+- قدرة في السطح وملهاش صف: فراغ. بتتعدّ، وبتتطبع، وخروج 3 (مش متحقّق)، مش 1،
+  عشان الفحص ما يبقاش أحمر من أول يوم على بند لسه محدش كتبه.
+- صف بيشاور على مسار كود مش موجود، أو على اختبار مش موجود، أو بلا نتيجة
+  متوقعة، أو بيدّعي حاجة غلط: خروج 1.
+- مفيش فراغ ومفيش مشكلة: خروج 0.
+
+السطح نفسه مش مكتوب بإيد: بيتستخرج من الكود بـcapability_parity.py، فالسؤال
+«إيه القدرات اللي عندنا» بيتجاوب من الشجرة، والسؤال «إيه اللي بنقوله عنها»
+بيتجاوب من المانيفست. الفرق بينهم هو التقرير.
+
+    python tools/selfcheck.py                 # الفحص النصّي على الشجرة دي
+    python tools/selfcheck.py --json          # نفس الحاجة للكود
+    python tools/selfcheck.py --manifest X    # مانيفست تاني (للاختبارات)
+"""
+import argparse
+import ast
+import datetime
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_MANIFEST = os.path.join(ROOT, "capabilities", "manifest.toml")
+CHECK_KINDS = ("auto", "person", "both", "none")
+
+EXIT_CLEAN = 0
+EXIT_PROBLEM = 1
+EXIT_UNPROVEN = 3
+
+
+class ManifestError(Exception):
+    """المانيفست نفسه مش مقروء. ده مش مشكلة قدرة، ده مشكلة ملف."""
+
+
+# ---------------------------------------------------------------- المانيفست
+
+def load(path):
+    try:
+        import tomllib
+    except ImportError:
+        raise ManifestError("tomllib is missing: the self-check needs Python 3.11")
+    try:
+        with open(path, "rb") as handle:
+            data = tomllib.load(handle)
+    except FileNotFoundError:
+        raise ManifestError("no manifest at %s" % path)
+    except tomllib.TOMLDecodeError as error:
+        raise ManifestError("%s is not valid TOML: %s" % (path, error))
+    rows = data.get("capability")
+    if not isinstance(rows, list) or not rows:
+        raise ManifestError("%s declares no [[capability]] rows" % path)
+    return rows
+
+
+# ---------------------------------------------------------------- الكود
+
+def _tree(path):
+    with open(path, encoding="utf-8") as handle:
+        return ast.parse(handle.read(), filename=path)
+
+
+def resolve_code(root, entry):
+    """مسار كود زي file.py:Class.method — لازم الملف والمكان موجودين فعلًا."""
+    if ":" not in entry:
+        return "names no symbol: %s" % entry
+    name, symbol = entry.split(":", 1)
+    path = os.path.join(root, name)
+    if not os.path.exists(path):
+        return "no such file: %s" % name
+    try:
+        tree = _tree(path)
+    except SyntaxError as error:
+        return "%s does not parse: %s" % (name, error)
+    parts = symbol.split(".")
+    body = tree.body
+    for index, part in enumerate(parts):
+        found = None
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == part:
+                found = node
+                break
+        if found is None:
+            return "%s does not define %s" % (name, ".".join(parts[:index + 1]))
+        body = getattr(found, "body", [])
+    return ""
+
+
+def resolve_runner(root, target):
+    """هدف التشغيل: عقدة اختبار، أو سكربت. الاسم اللي مش موجود فشل صريح."""
+    if not target:
+        return "no runner named"
+    if target.startswith("script:"):
+        path = os.path.join(root, target.split(":", 1)[1])
+        return "" if os.path.exists(path) else "no such script: %s" % target.split(":", 1)[1]
+    parts = target.split("::")
+    path = os.path.join(root, parts[0])
+    if not os.path.exists(path):
+        return "no such test file: %s" % parts[0]
+    try:
+        tree = _tree(path)
+    except SyntaxError as error:
+        return "%s does not parse: %s" % (parts[0], error)
+    body = tree.body
+    for part in parts[1:]:
+        found = None
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == part:
+                found = node
+                break
+        if found is None:
+            return "%s does not define %s" % (parts[0], part)
+        body = getattr(found, "body", [])
+    return ""
+
+
+# ---------------------------------------------------------------- السطح
+
+def surface_ids(root):
+    """نفس المعرّفات اللي بوابة التكافؤ بتستعملها: عناصر التحكم، والسجلات، والمحرك."""
+    if TOOLS not in sys.path:
+        sys.path.insert(0, TOOLS)
+    import capability_parity as parity
+    surface = parity.Surface(root, parity.DEFAULT_UI_PACKAGE, parity.DEFAULT_ENTRY,
+                             parity.DEFAULT_ENGINE)
+    ids = []
+    for attr in surface.controls():
+        ids.append("ui-control:%s" % attr)
+    for (attr, key) in surface.registry():
+        ids.append("ui-registry:%s[%s]" % (attr, key))
+    called = surface.called_attrs() | surface.module_level_calls()
+    for name in sorted(surface.engine_declared):
+        if name in called:
+            ids.append("engine:%s" % name)
+    return sorted(set(ids))
+
+
+# ---------------------------------------------------------------- الفحص
+
+def check_rows(rows, root, today=None):
+    """كل صف: مكتمل؟ بيدّعي حاجة موجودة؟ بيرجّع (مشاكل، صفوف مفحوصة)."""
+    today = today or datetime.date.today()
+    problems = []
+    seen = {}
+    checked = []
+    for row in rows:
+        row_id = str(row.get("id") or "").strip()
+        if not row_id:
+            problems.append({"row": "?", "problem": "a row with no id"})
+            continue
+        if row_id in seen:
+            problems.append({"row": row_id, "problem": "two rows share this id"})
+            continue
+        seen[row_id] = row
+        expected = str(row.get("expected") or "").strip()
+        if not expected:
+            problems.append({"row": row_id, "problem": "no written expected outcome"})
+        check = str(row.get("check") or "").strip()
+        if check not in CHECK_KINDS:
+            problems.append({"row": row_id, "problem": "check must be one of %s" % ", ".join(CHECK_KINDS)})
+            continue
+        if check == "none":
+            waiver = row.get("waived") or {}
+            if not waiver.get("reason") or not waiver.get("by") or not waiver.get("expires"):
+                problems.append({"row": row_id,
+                                 "problem": "check = none without a reason, a person and an expiry"})
+            else:
+                try:
+                    expires = datetime.date.fromisoformat(str(waiver["expires"]))
+                except ValueError:
+                    expires = None
+                if expires is None:
+                    problems.append({"row": row_id, "problem": "waiver expiry is not a date"})
+                elif expires < today:
+                    problems.append({"row": row_id,
+                                     "problem": "waiver expired on %s" % expires.isoformat()})
+        for entry in row.get("code") or []:
+            trouble = resolve_code(root, str(entry))
+            if trouble:
+                problems.append({"row": row_id, "problem": trouble})
+        if not row.get("code"):
+            problems.append({"row": row_id, "problem": "no code path named"})
+        if check in ("auto", "both"):
+            trouble = resolve_runner(root, str(row.get("auto") or ""))
+            if trouble:
+                problems.append({"row": row_id, "problem": "auto check: %s" % trouble})
+        if check in ("person", "both"):
+            doc = str(row.get("person") or "")
+            if not doc:
+                problems.append({"row": row_id, "problem": "person check with no steps written down"})
+            elif not os.path.exists(os.path.join(root, doc)):
+                problems.append({"row": row_id, "problem": "no such person-check document: %s" % doc})
+        checked.append(row_id)
+    return problems, checked
+
+
+def reconcile(rows, ids):
+    """الفرق في الاتجاهين: سطح بلا صف = فراغ، وصف بيغطي حاجة مش موجودة = دعوى غلط."""
+    covered = set()
+    for row in rows:
+        for cap in row.get("covers") or []:
+            covered.add(str(cap))
+    known = set(ids)
+    gaps = sorted(known - covered)
+    stale = sorted(covered - known)
+    return gaps, stale
+
+
+def run(root=ROOT, manifest=DEFAULT_MANIFEST, ids=None):
+    rows = load(manifest)
+    problems, checked = check_rows(rows, root)
+    surface = surface_ids(root) if ids is None else list(ids)
+    gaps, stale = reconcile(rows, surface)
+    for cap in stale:
+        problems.append({"row": cap, "problem": "a row covers a capability the code does not have"})
+    if problems:
+        code = EXIT_PROBLEM
+    elif gaps:
+        code = EXIT_UNPROVEN
+    else:
+        code = EXIT_CLEAN
+    return {
+        "manifest": manifest,
+        "rows": len(rows),
+        "checked": len(checked),
+        "surface": len(surface),
+        "covered": len(surface) - len(gaps),
+        "gaps": gaps,
+        "problems": problems,
+        "exit": code,
+    }
+
+
+def render(report):
+    out = []
+    out.append("capabilities in the code: %d" % report["surface"])
+    out.append("rows in the manifest:      %d" % report["rows"])
+    out.append("capabilities with a row:   %d" % report["covered"])
+    out.append("not proven (no row):       %d" % len(report["gaps"]))
+    if report["gaps"]:
+        out.append("")
+        out.append("not proven, so not passing (exit 3):")
+        for cap in report["gaps"][:40]:
+            out.append("  %s" % cap)
+        if len(report["gaps"]) > 40:
+            out.append("  ... and %d more" % (len(report["gaps"]) - 40))
+    if report["problems"]:
+        out.append("")
+        out.append("the manifest is wrong (exit 1):")
+        for item in report["problems"]:
+            out.append("  %-24s %s" % (item["row"], item["problem"]))
+    out.append("")
+    out.append("exit %d" % report["exit"])
+    return "\n".join(out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="check the capability manifest against the code")
+    parser.add_argument("--manifest", default=DEFAULT_MANIFEST)
+    parser.add_argument("--root", default=ROOT)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        report = run(root=args.root, manifest=args.manifest)
+    except ManifestError as error:
+        print("manifest error: %s" % error, file=sys.stderr)
+        return EXIT_PROBLEM
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(render(report))
+    return report["exit"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
