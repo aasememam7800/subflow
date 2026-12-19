@@ -302,6 +302,8 @@ _TABLE = {
                               "%d file(s) from the last session did not come back to the queue. The reason is in the log."),
     "already_open_manual": ("فيه نسخة SubFlow مفتوحة بس مقدرتش أجيب نافذتها. دوّر عليها في شريط المهام.",
                             "SubFlow is already open but I could not bring its window forward. Look for it in the taskbar."),
+    "already_open_file_lost": ("فيه نسخة SubFlow مفتوحة، وجبتها قدامك، بس الملفات (%d) ما وصلتش لطابورها. ضيفها من النافذة.",
+                              "SubFlow is already open and I brought its window forward, but the %d file(s) did not reach its queue. Add them from the window."),
     "auto_note": ("بيجرّب Hy-MT3 وبعده Argos على الجهاز. لو مفيش محرك محلي جاهز، الترجمة بتفشل برسالة واضحة، ومش بتكمّل أونلاين.",
                   "Tries Hy-MT3, then Argos, on this machine. If no local engine is ready the translation fails with a clear message; it never continues online."),
     "font_size": ("حجم الخط", "Font size"),
