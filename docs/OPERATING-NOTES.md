@@ -27,6 +27,20 @@ one pair of eyes, not two, and the label says so.
 general case in Rule 36 does not depend on them and stands unchanged; the
 section that named them is then deleted rather than left pointing at nothing.
 
+## Which evidence lines a check emits today
+
+The runner prints no executed or excluded counts, and the workflow token cannot
+read the ruleset's admin settings. So a subset count and the ruleset half of the
+read are `read` lines, typed by a person, and never presented as check output.
+Read on 19 December 2026.
+
+## How a GitHub verdict is established as his own writing
+
+No method is in use today: nothing in a comment on the shared account
+distinguishes its author. Until one exists, every verdict takes the per-verdict
+confirmation through Aasem's trusted channel. If he picks a way of publishing
+that only he can use, it is recorded here and Rule 37 does not change.
+
 ## Required contexts on main
 
 The branch ruleset on main requires seven contexts: `static`, `tests (shard 1 of 4)`, `tests (shard 2 of 4)`, `tests (shard 3 of 4)`, `tests (shard 4 of 4)`, `build`, `parity`. Read from ruleset 29845570 on 19 December 2026.
