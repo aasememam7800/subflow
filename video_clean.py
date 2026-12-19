@@ -7078,6 +7078,12 @@ def main():
 
     root.mainloop()
     log("Exiting")
+    # os._exit مش بينفّذ atexit، فالجلسة بتتقفل هنا بالنص: من غير كده جلسة Tk
+    # بتنتهي من غير سطر نهاية خالص
+    try:
+        events.end_session(0)
+    except Exception:
+        diag.swallowed()
     # os._exit مش بينفّذ atexit، فلازم نفك القفل بإيدينا قبل ما نخرج
     shutdown()
     os._exit(0)
