@@ -187,6 +187,10 @@
     "methods": 31,
     "plain": 0
   },
+  "tests/test_pdf_actual_text.py": {
+    "methods": 5,
+    "plain": 0
+  },
   "tests/test_pdf_export.py": {
     "methods": 4,
     "plain": 0
@@ -263,12 +267,12 @@
     "methods": 13,
     "plain": 0
   },
-  "tests/test_qt_media_smoke.py": {
-    "methods": 10,
-    "plain": 0
-  },
   "tests/test_qt_live_lines.py": {
     "methods": 8,
+    "plain": 0
+  },
+  "tests/test_qt_media_smoke.py": {
+    "methods": 10,
     "plain": 0
   },
   "tests/test_qt_modules_smoke.py": {
@@ -297,6 +301,10 @@
   },
   "tests/test_qt_stages.py": {
     "methods": 18,
+    "plain": 0
+  },
+  "tests/test_qt_surface_poster.py": {
+    "methods": 1,
     "plain": 0
   },
   "tests/test_qt_updater.py": {
@@ -401,10 +409,6 @@
   },
   "tests/test_vertical_output.py": {
     "methods": 11,
-    "plain": 0
-  },
-  "tests/test_pdf_actual_text.py": {
-    "methods": 5,
     "plain": 0
   }
 }
