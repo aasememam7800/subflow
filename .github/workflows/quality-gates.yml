@@ -200,6 +200,7 @@ jobs:
           python3 tools/merge_tree_gate.py --self-test
           python3 tools/docs_refs.py --self-test
           python3 tools/recurring_errors.py --self-test
+          python3 tools/discovery_parity.py --self-test
 
       - name: Keep the identity for the verdict
         if: always()
