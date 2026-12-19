@@ -45,6 +45,10 @@ def main():
         engine.log_exception("high-DPI rounding policy failed")
 
     app = QtWidgets.QApplication(sys.argv)
+    # الثيم قبل أي نافذة، مش بعد ما نتأكد إننا صاحبين الجلسة: في نسخة تانية
+    # مفتوحة بنطلّع رسالة هنا، والرسالة اللي بتطلع قبل الثيم بتبان مستطيل أبيض
+    # على برنامج غامق. الثيم على QApplication كله، فمش محتاج نافذة.
+    theme.apply(app, bool(settings.get("dark")), settings.get("font_scale", 100))
     if not engine.claim_session():
         # نسخة تانية ماسكة الجلسة: بنجيب نافذتها لو نقدر، ونقول للمستخدم بوضوح،
         # وبعدين نقفل من غير ما نلمس النسخة التانية ولا إعداداتها.
@@ -79,7 +83,6 @@ def main():
         except OSError:
             engine.log_exception("Could not create installer safety mutex")
             updates_enabled = False
-    theme.apply(app, bool(settings.get("dark")), settings.get("font_scale", 100))
     window = MainWindow(engine, settings)
     window.apply_direction()
     window.show()
