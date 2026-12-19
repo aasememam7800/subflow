@@ -323,6 +323,10 @@
     "methods": 4,
     "plain": 0
   },
+  "tests/test_quality_gates.py": {
+    "methods": 12,
+    "plain": 0
+  },
   "tests/test_reflow_duration.py": {
     "methods": 8,
     "plain": 0
