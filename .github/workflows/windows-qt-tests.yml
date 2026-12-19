@@ -5,17 +5,32 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: 'PR number whose merge ref to test (182, 140 or 191)'
-        required: false
-        default: '182'
+        # No default on purpose. A default that names a PR goes stale the day
+        # that PR merges, and the run then dies at checkout on a merge ref that
+        # no longer exists - which reads like a code failure to anyone who does
+        # not open the log. Name the PR you mean, every time.
+        description: 'PR number whose merge ref to test (140, 191, or a newer one) - required'
+        required: true
 
 permissions:
   contents: read
 
 jobs:
+  pr-required:
+    name: A PR number must be named
+    # Only reachable from a dispatch that somehow carried no number: say so in
+    # one line instead of checking out a merge ref that may not exist.
+    if: github.event_name == 'workflow_dispatch' && (inputs.pr == '' || inputs.pr == null)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse to guess
+        run: |
+          echo "::error::No PR number was named. Dispatch this workflow with pr=<number>; the merge ref to check out is refs/pull/<number>/merge. There is deliberately no default, because a default naming a merged PR dies at checkout and looks like a code failure."
+          exit 1
+
   poster-on-merge-ref:
     name: Lock, close and queue tests on the synthetic merge of #182
-    if: (inputs.pr || '182') == '182'
+    if: inputs.pr == '182'
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -29,7 +44,7 @@ jobs:
       - name: Check out the synthetic merge ref
         uses: actions/checkout@v4
         with:
-          ref: refs/pull/${{ inputs.pr || '182' }}/merge
+          ref: refs/pull/${{ inputs.pr }}/merge
           fetch-depth: 0
 
       - name: Print the SHA that is checked out and the files it carries
