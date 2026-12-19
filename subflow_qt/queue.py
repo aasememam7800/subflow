@@ -69,6 +69,27 @@ class _ChevronButton(QtWidgets.QPushButton):
         painter.drawPolyline(points)
 
 
+class _LinkLabel(QtWidgets.QLabel):
+    """رابط بيلبس كإجراء: قبل كده اللينك كان جوه نص الخطأ، فبيتقري كأنه جزء
+    من الجملة مش حاجة تتضغط."""
+
+    clicked = QtCore.Signal()
+
+    def __init__(self, text, name, parent=None):
+        super().__init__(text, parent)
+        self.setObjectName(name)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setStyleSheet("QLabel#%s { color: #f08a83; }" % name)
+        font = self.font()
+        font.setUnderline(True)
+        self.setFont(font)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
 def _chip(text, state):
     border, background, foreground = STATE_COLORS.get(state, STATE_COLORS[WAITING])
     widget = QtWidgets.QLabel(text)
@@ -150,10 +171,20 @@ class QueueRow(QtWidgets.QFrame):
         self.meta.setFixedHeight(17)
         self.reason = label("", "QueueReason")
         self.reason.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-        self.reason.setTextFormat(QtCore.Qt.RichText)
-        self.reason.linkActivated.connect(lambda _link: self.logRequested.emit(self.index))
+        self.reason.setTextFormat(QtCore.Qt.PlainText)
         self.reason.setFixedHeight(22)
+        # عرض الليبل مش بيتفرض من طول الرسالة: الرسالة بتتقصّ، والزرار ما يتزقّش
+        self.reason.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.reason.setContentsMargins(0, 0, 6, 0)
         self.reason.hide()
+        self.log_link = _LinkLabel("", "QueueLogLink")
+        self.log_link.clicked.connect(lambda: self.logRequested.emit(self.index))
+        self.log_link.hide()
+        reason_row = QtWidgets.QHBoxLayout()
+        reason_row.setContentsMargins(0, 0, 0, 0)
+        reason_row.setSpacing(6)
+        reason_row.addWidget(self.reason, 1)
+        reason_row.addWidget(self.log_link, 0)
         # أرقام السطور اللي وقعت في الفحص: سطر لوحده تحت الحكم
         self.cues = label("", "QueueCues")
         self.cues.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
@@ -168,7 +199,7 @@ class QueueRow(QtWidgets.QFrame):
         self.progress.hide()
         text.addWidget(self.name)
         text.addWidget(self.meta)
-        text.addWidget(self.reason)
+        text.addLayout(reason_row)
         text.addWidget(self.cues)
         text.addWidget(self.progress)
         text.addStretch(1)
@@ -228,8 +259,10 @@ class QueueRow(QtWidgets.QFrame):
         reviewing = entry.state == REVIEW and bool(entry.error)
         if failed or reviewing:
             reason = entry.error or tr("log_hint")
-            self.reason.setText("%s — <a href='log' style='color:#f08a83;'>%s</a>"
-                                % (_escape(self._reason_room(reason)), tr("log_word")))
+            self._reason_source = str(reason)
+            self.reason.setText(self._reason_room(reason))
+            self.log_link.setText(tr("log_word"))
+            self.log_link.show()
             detail = str(getattr(entry, "delivery_detail", "") or "")
             self.reason.setToolTip(("%s\n%s" % (detail, reason)) if detail else str(reason))
             self.reason.show()
@@ -244,6 +277,7 @@ class QueueRow(QtWidgets.QFrame):
             self.retry.setVisible(failed)
         else:
             self.reason.hide()
+            self.log_link.hide()
             self.cues.hide()
             self.retry.hide()
             self.meta.show()
@@ -257,11 +291,19 @@ class QueueRow(QtWidgets.QFrame):
 
     def _reason_room(self, reason):
         """السبب بيتقص بالنقط بدل ما يتقطع من الجناب: العرض بيتحدد من الليبل
-        نفسه، واللينك بياخد مكانه في الآخر."""
+        نفسه، واللينك بقى ويجت لوحده جنبه."""
         metrics = QtGui.QFontMetrics(self.reason.font())
-        link = metrics.horizontalAdvance(tr("log_word")) + 18     # اللينك والشرطة
-        available = max(60, self.reason.width() - link)
+        available = max(40, self.reason.width() - 4)
         return metrics.elidedText(str(reason), QtCore.Qt.ElideRight, available)
+
+    def _fit_reason(self):
+        """العرض اتغير (نافذة اتكبّرت أو اتقرّبت): القصّ بيتعاد على العرض الجديد."""
+        source = getattr(self, "_reason_source", "")
+        if not source or self.reason.isHidden():
+            return
+        elided = self._reason_room(source)
+        if elided != self.reason.text():
+            self.reason.setText(elided)
 
     def _chip_text(self):
         entry = self.entry
@@ -376,6 +418,7 @@ class QueueRow(QtWidgets.QFrame):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._fit_name()
+        self._fit_reason()
         # أول حساب للارتفاع بيحصل قبل ما الصف ياخد عرضه الحقيقي، فالمراحل
         # بتتثبّت على عرض ضيّق والنص بيتقص. أول ما العرض يتحدد بنعيد الحساب
         if self.expanded:

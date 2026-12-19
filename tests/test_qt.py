@@ -1097,6 +1097,74 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(rows[0].retry.isVisible())
         self.assertIn("9", rows[1].chip.text())
 
+    def test_a_long_error_never_reaches_the_retry_button(self):
+        """رسالة خطأ طويلة ما بتوصلش لزرار الإعادة، واللينك بيبقى إجراء لوحده.
+
+        الشكوى: سطر الخطأ بيلزق في زرار الإعادة، و«السجل» بيتقري كأنه جزء من
+        الجملة. الحالتين اللي محدش بصّ عليهم: رسالة طويلة واسم ملف طويل.
+        """
+        long_name = "lecture_04_second_part_final_cut_v3_audio_fixed_2026-12-18T2140.mp4"
+        long_error = ("ffmpeg exited with code 1 while decoding the audio stream: "
+                      "Invalid data found when processing input (moov atom not found "
+                      "in the container header)")
+        for lang in ("en", "ar"):
+            engine, window = self.make(lang=lang)
+            window.resize(1060, 760)
+            self.app.processEvents()
+            folder = tempfile.mkdtemp()
+            window.add_paths([make_video(folder, "a.mp4"), make_video(folder, long_name)])
+            window.batch.set_state(0, "failed", error="bad audio track")
+            window.batch.set_state(1, "failed", error=long_error)
+            for _ in range(3):
+                self.app.processEvents()
+            rows = window.workspace.queue.rows
+            self.assertEqual(len(rows), 2)
+            short_row, long_row = rows[0], rows[1]
+
+            def box(widget, row):
+                return QtCore.QRect(widget.mapTo(row, QtCore.QPoint(0, 0)), widget.size())
+
+            def gap(first, second):
+                """المسافة الأفقية بين صندوقين، أيهم على الشمال. -1 لو راكبين."""
+                if second.left() >= first.right():
+                    return second.left() - first.right() - 1
+                if first.left() >= second.right():
+                    return first.left() - second.right() - 1
+                return -1
+
+            for row in (short_row, long_row):
+                reason = box(row.reason, row)
+                retry = box(row.retry, row)
+                self.assertTrue(row.retry.isVisible())
+                self.assertGreaterEqual(
+                    gap(reason, retry), 12,
+                    "%s: the error line ends %d px from the Retry button"
+                    % (lang, gap(reason, retry)))
+                link = box(row.log_link, row)
+                self.assertTrue(row.log_link.isVisible(),
+                                "%s: the Log link is not shown as its own control" % lang)
+                self.assertGreaterEqual(
+                    gap(reason, link), 4,
+                    "%s: the Log link sits inside the error line" % lang)
+                self.assertGreaterEqual(
+                    gap(link, retry), 4,
+                    "%s: the Log link runs into the Retry button" % lang)
+                self.assertLessEqual(retry.right(), row.width(),
+                                     "%s: the Retry button is pushed out of the row" % lang)
+            self.assertEqual(box(short_row.retry, short_row), box(long_row.retry, long_row),
+                             "%s: a longer error moved the Retry button" % lang)
+            shown = long_row.reason.text()
+            self.assertLess(len(shown), len(long_error),
+                            "%s: the long error was not cut at all (%r)" % (lang, shown))
+            self.assertTrue(shown.endswith("...") or shown.endswith("\u2026"),
+                            "%s: the long error was not marked as cut (%r)" % (lang, shown))
+            self.assertTrue(long_error.startswith(shown.rstrip("\u2026.")),
+                            "%s: the cut error is not the start of the real one (%r)"
+                            % (lang, shown))
+            self.assertIn("moov atom not found", long_row.reason.toolTip())
+            self.assertEqual(long_row.reason.sizePolicy().horizontalPolicy(),
+                             QtWidgets.QSizePolicy.Ignored)
+
     def test_full_run_two_files_reports_progress_and_finishes(self):
         engine, window = self.make()
         folder = tempfile.mkdtemp()
