@@ -137,7 +137,8 @@ class SurfacePosterTest(unittest.TestCase):
         # اللون السايد على السطح بيتطبع دايمًا، مش بس لما الاختبار يسقط:
         # منه بنعرف إزاي x264320 بيرجّع الماجنتا بعد الترميز، وبالتالي إيه
         # أضيق سماحية آمنة بدل ٧٠ اللي ممكن لون تاني قريب منها يعدّيها.
-        print("surface dominant colour: %s" % (dominant_colour(card.surface),))
+        print("surface dominant colour: %s, position_ms: %d"
+              % (dominant_colour(card.surface), card.surface.position_ms()))
         self.assertGreater(
             share, 0.1,
             "the surface does not show the clip's own first frame (%.1f%% of it is magenta): "
