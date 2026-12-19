@@ -20,6 +20,6 @@ The rule in `docs/CONSTITUTION.md` that this change serves or is governed by, by
 
 ## Reading the API before you claim a tuple
 
-A head SHA is never carried between reads. Fetch the pull request object, the check runs for the SHA it returns, and `refs/pull/<n>/merge` in the same call, and compare the merge ref's second parent to that same SHA. If `updated_at` is newer than your previous read, the whole tuple is re-read rather than reused.
+Read the pull request's `head.sha` and `base.sha`, then fetch `refs/pull/<n>/merge` and its ordered parents, then read `head.sha` and `base.sha` again. If either SHA changed, or the parents are not exactly base then head in that order, discard the snapshot and start again. Record the read time and the SHA the jobs actually checked out. `updated_at` is a hint and never proof.
 
-Why it is written down: on 2026-12-19 a merge ref was reported stale because it was compared against a head read five minutes earlier; the branch had moved and the ref was correct. A tuple assembled from two reads at different times is not evidence, and the failure looks exactly like a real blocker.
+Why it is written down: on 2026-12-19 a merge ref was reported stale because it was compared against a head read five minutes earlier, while the branch had already moved. The ref was right and the report was wrong. A tuple assembled from two reads at different times is not evidence, and the failure looks exactly like a real blocker.

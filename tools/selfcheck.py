@@ -22,6 +22,7 @@ import ast
 import datetime
 import json
 import os
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -29,6 +30,7 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MANIFEST = os.path.join(ROOT, "capabilities", "manifest.toml")
 CHECK_KINDS = ("auto", "person", "both", "none")
 
+RUN_TIMEOUT = 300
 EXIT_CLEAN = 0
 EXIT_PROBLEM = 1
 EXIT_UNPROVEN = 3
@@ -266,6 +268,116 @@ def run(root=ROOT, manifest=DEFAULT_MANIFEST, ids=None):
     }
 
 
+def _tail(text, lines=6):
+    kept = [line for line in str(text or "").splitlines() if line.strip()][-lines:]
+    return " / ".join(kept)[:400]
+
+
+def run_target(root, target, timeout=RUN_TIMEOUT):
+    """بيشغّل فحص واحد ويرجّع (الحكم، اللي اتشاف).
+
+    pass: خرج صفر والاختبار المسمّى ظهر في المخرجات.
+    fail: خرج مش صفر، أو الهدف ما اشتغلش.
+    unknown: اشتغل وخد صفر بس الاختبار المسمّى مش ظاهر — اشتغل بس مش اتقاس.
+    """
+    if target.startswith("script:"):
+        path = target.split(":", 1)[1]
+        command = [sys.executable, path]
+        name = ""
+    else:
+        parts = target.split("::")
+        path = parts[0]
+        name = parts[-1]
+        command = [sys.executable, "tools/run_tests.py", path]
+    try:
+        done = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "unknown", "timed out after %d seconds" % timeout
+    except OSError as error:
+        return "unknown", "could not start the check: %s" % error
+    out = (done.stdout or "") + (done.stderr or "")
+    if done.returncode != 0:
+        return "fail", _tail(out)
+    if name and name not in out:
+        return "unknown", "exit 0 but the runner never mentioned %s" % name
+    return "pass", _tail(out)
+
+
+def where(root):
+    """الإصدار اللي اتقاس: SHA كامل لو الشجرة مستودع، وإلا مسارها."""
+    try:
+        done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root,
+                              capture_output=True, text=True, timeout=30)
+        if done.returncode == 0 and done.stdout.strip():
+            return done.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "unversioned tree at %s" % root
+
+
+def run_rows(rows, root, ids=None, timeout=RUN_TIMEOUT, only=None):
+    """كل صف: حكم واحد، وبذكره الأدلة الستة. شخصي = unknown، مش pass ومش skip."""
+    problems, _ = check_rows(rows, root)
+    broken = {item["row"] for item in problems}
+    revision = where(root)
+    on_what = "%s, %s" % (sys.platform, "frozen build" if getattr(sys, "frozen", False) else "from source")
+    cases = []
+    for row in rows:
+        row_id = str(row.get("id") or "")
+        if row_id in broken:
+            cases.append({"capability": row_id, "verdict": "manifest fail",
+                          "observed": "the row itself is wrong; see the static report",
+                          "expected": str(row.get("expected") or "")[:200],
+                          "where": revision, "on": on_what,
+                          "when": datetime.datetime.now().isoformat(timespec="seconds")})
+            continue
+        proven = row.get("proven") or {}
+        if str(row.get("check")) == "person" or not proven:
+            cases.append({"capability": row_id, "verdict": "unknown",
+                          "observed": "person-only: no automatic check is named for it",
+                          "expected": str(row.get("expected") or "")[:200],
+                          "where": revision, "on": on_what,
+                          "when": datetime.datetime.now().isoformat(timespec="seconds")})
+            continue
+        for cap, runner in proven.items():
+            if only and str(cap) != only:
+                continue
+            verdict, observed = run_target(root, str(runner), timeout=timeout)
+            cases.append({"capability": str(cap), "row": row_id, "verdict": verdict,
+                          "observed": observed, "runner": str(runner),
+                          "expected": str(row.get("expected") or "")[:200],
+                          "where": revision, "on": on_what,
+                          "when": datetime.datetime.now().isoformat(timespec="seconds")})
+    counts = {}
+    for case in cases:
+        counts[case["verdict"]] = counts.get(case["verdict"], 0) + 1
+    if counts.get("fail") or counts.get("manifest fail"):
+        code = EXIT_PROBLEM
+    elif counts.get("unknown"):
+        code = EXIT_UNPROVEN
+    else:
+        code = EXIT_CLEAN
+    return {"cases": cases, "counts": counts, "exit": code}
+
+
+def render_verdicts(report):
+    out = ["%d cases" % len(report["cases"])]
+    for name in ("pass", "fail", "unknown", "skipped", "manifest fail"):
+        if report["counts"].get(name):
+            out.append("  %-13s %d" % (name, report["counts"][name]))
+    for case in report["cases"]:
+        if case["verdict"] == "pass":
+            continue
+        out.append("")
+        out.append("%s  %s" % (case["verdict"], case["capability"]))
+        out.append("  expected: %s" % case["expected"].splitlines()[0][:120])
+        out.append("  observed: %s" % case["observed"][:200])
+        out.append("  where:    %s on %s at %s" % (case["where"], case["on"], case["when"]))
+    out.append("")
+    out.append("exit %d" % report["exit"])
+    return "\n".join(out)
+
+
 def render(report):
     out = []
     out.append("capabilities in the code: %d" % report["surface"])
@@ -295,12 +407,28 @@ def main(argv=None):
     parser.add_argument("--manifest", default=DEFAULT_MANIFEST)
     parser.add_argument("--root", default=ROOT)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--run", action="store_true",
+                        help="run the automatic checks and write a verdict per capability")
+    parser.add_argument("--out", default="", help="write the verdicts as JSON to this path")
+    parser.add_argument("--timeout", type=int, default=RUN_TIMEOUT)
+    parser.add_argument("--only", default="", help="run one capability id")
     args = parser.parse_args(argv)
     try:
         report = run(root=args.root, manifest=args.manifest)
     except ManifestError as error:
         print("manifest error: %s" % error, file=sys.stderr)
         return EXIT_PROBLEM
+    if args.run:
+        rows = load(args.manifest)
+        verdicts = run_rows(rows, args.root, timeout=args.timeout, only=args.only or None)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as handle:
+                json.dump(verdicts, handle, ensure_ascii=False, indent=2)
+        if args.json:
+            print(json.dumps(verdicts, ensure_ascii=False, indent=2))
+        else:
+            print(render_verdicts(verdicts))
+        return verdicts["exit"]
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:

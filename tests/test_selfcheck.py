@@ -171,6 +171,52 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
         self.assertEqual(len(report["measured"]), 2, "one row with two checks must count two")
 
+    def test_a_passing_check_reports_pass_with_its_citation(self):
+        open(os.path.join(self.root, "ok.py"), "w").write("print('done')\n")
+        body = BASE_ROW.replace('covers = []', 'covers = []')
+        body = BASE_ROW.replace('since = "2026-12-19"',
+            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:ok.py" }\nsince = "2026-12-19"')
+        self.write(body)
+        report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
+        case = [item for item in report["cases"] if item["capability"] == "ui-control:start_btn"][0]
+        self.assertEqual(case["verdict"], "pass")
+        for field in ("where", "on", "expected", "observed", "verdict", "when"):
+            self.assertIn(field, case)
+        self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
+
+    def test_a_failing_check_reports_fail_not_unknown(self):
+        open(os.path.join(self.root, "bad.py"), "w").write("raise SystemExit(1)\n")
+        body = BASE_ROW.replace('since = "2026-12-19"',
+            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:bad.py" }\nsince = "2026-12-19"')
+        self.write(body)
+        report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
+        self.assertEqual(report["counts"].get("fail"), 1)
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+
+    def test_a_check_that_never_names_its_test_is_unknown_not_pass(self):
+        # ملف اختبار حقيقي فيه الاختبار، والـrunner بيخرج صفر من غير ما يطبع اسمه:
+        # اشتغل، بس مش اتقاس — وده unknown مش pass
+        os.makedirs(os.path.join(self.root, "tools"), exist_ok=True)
+        with open(os.path.join(self.root, "tools", "run_tests.py"), "w", encoding="utf-8") as handle:
+            handle.write("print('files discovered=1 executed=1')\n")
+        with open(os.path.join(self.root, "tests", "test_quiet.py"), "w", encoding="utf-8") as handle:
+            handle.write("class Quiet(object):\n    def test_hidden(self):\n        return True\n")
+        body = BASE_ROW.replace('since = "2026-12-19"',
+            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "tests/test_quiet.py::Quiet::test_hidden" }\nsince = "2026-12-19"')
+        self.write(body)
+        report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
+        self.assertEqual(report["counts"].get("unknown"), 1, report["cases"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_UNPROVEN)
+
+    def test_a_person_row_is_unknown_never_pass(self):
+        self.write(BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
+            'since = "2026-12-19"', 'person = "docs_steps.md"\nsince = "2026-12-19"'))
+        open(os.path.join(self.root, "docs_steps.md"), "w").write("steps")
+        report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
+        self.assertEqual(report["cases"][0]["verdict"], "unknown")
+        self.assertIn("person-only", report["cases"][0]["observed"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_UNPROVEN)
+
     def test_the_manifest_in_this_tree_has_no_problems(self):
         report = selfcheck.run(root=ROOT, manifest=os.path.join(ROOT, "capabilities", "manifest.toml"))
         self.assertEqual(report["problems"], [])
