@@ -17,7 +17,7 @@ class LogDialog(QtWidgets.QDialog):
 
     def closeEvent(self, event):
         # سطر واحد بيقول إن القفل ده اتطلب ومن أنهي زر، وبعدها السلوك زي ما هو
-        closelog.requested("window_control", "LogDialog")
+        closelog.dialog_closed("LogDialog")
         super().closeEvent(event)
 
     def __init__(self, engine, path="", parent=None):

@@ -13,6 +13,8 @@ sys.path.insert(0, ROOT)
 import events  # noqa: E402
 from subflow_qt import closelog  # noqa: E402
 
+from test_qt import HAVE_QT, WorkspaceFixture  # noqa: E402
+
 
 def records(folder):
     found = []
@@ -50,7 +52,7 @@ class CloseLogTests(unittest.TestCase):
         closelog.modal(True, "Yes,No")
         closelog.answer(False)
         closelog.worker_stop(True, 120)
-        closelog.state_after_loop(None, True)
+        closelog.state_after_loop(3)
         lines = [line for line in records(events.session_dir())
                  if line["ev"].startswith("close.")]
         self.assertEqual([line["ev"] for line in lines],
@@ -61,8 +63,8 @@ class CloseLogTests(unittest.TestCase):
         self.assertEqual(lines[2]["data"], {"yes": False})
         self.assertEqual(lines[3]["data"], {"asked": True, "at_ms": 120})
         state = lines[4]["data"]
-        self.assertEqual(sorted(state), ["ms_since_answer", "process_alive", "window_visible"])
-        self.assertTrue(state["process_alive"])
+        self.assertEqual(sorted(state), ["exit_code", "ms_since_answer"])
+        self.assertEqual(state["exit_code"], 3)
         self.assertGreaterEqual(state["ms_since_answer"], 0,
                                 "the state line was written before the answer")
 
@@ -76,6 +78,36 @@ class CloseLogTests(unittest.TestCase):
         self.assertEqual([line["data"]["control"] for line in lines],
                          ["LogDialog", "PreflightDialog", "SetupPanel", "MainWindow"])
 
+    def test_a_dialog_close_is_not_an_app_close(self):
+        self.start()
+        closelog.dialog_closed("LogDialog")
+        names = [line["ev"] for line in records(events.session_dir())]
+        self.assertIn("close.dialog", names)
+        self.assertNotIn("close.requested", names)
+
+    def test_the_next_launch_says_the_previous_session_never_closed(self):
+        """العملية مش بتشهد على موتها: الجلسة اللي بعدها بتقرا اللي قبلها."""
+        self.start()
+        events.emit("log.line", {"chars": 1, "lines": 1})
+        events.stop_session()          # اتقطعت من غير close.state_after_loop
+        first = os.path.basename(events.session_dir())
+        self.start()                   # جلسة تانية، هي اللي بتقرا
+        logs_root = os.path.dirname(events.session_dir())
+        wrote = closelog.report_previous(logs_root, os.path.basename(events.session_dir()))
+        self.assertTrue(wrote, "the previous session was not reported at all")
+        lines = [line for line in records(events.session_dir())
+                 if line["ev"] == "close.previous_unclean"]
+        self.assertEqual(lines[0]["data"]["session"], first)
+        self.assertEqual(lines[0]["data"]["last_ev"], "log.line")
+
+    def test_a_previous_session_that_closed_cleanly_is_not_reported(self):
+        self.start()
+        closelog.state_after_loop(0)
+        events.stop_session()
+        self.start()
+        self.assertFalse(closelog.report_previous(os.path.dirname(events.session_dir()),
+                                                  os.path.basename(events.session_dir())))
+
     def test_nothing_is_written_when_no_session_is_open(self):
         # البرنامج شغال عادي من غير جلسة: السطور دي مايظهرش منها حاجة
         self.assertFalse(closelog.requested("window_control"))
@@ -86,7 +118,36 @@ class CloseLogTests(unittest.TestCase):
         # ملف جلسة اتقفل في نص الكتابة مايخلّيش القفل يفشل
         self.start()
         events.stop_session()
-        self.assertFalse(closelog.state_after_loop(None, True))
+        self.assertFalse(closelog.state_after_loop(0))
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class CloseWiringTests(WorkspaceFixture, unittest.TestCase):
+    """الحوارات بيسجّلوا نفسهم بنفسهم، مش بالكود اللي بيفتحهم."""
+
+    def setUp(self):
+        super().setUp()
+        events.stop_session()
+        self.root = tempfile.mkdtemp()
+        self.folder = os.path.join(self.root, "logs")
+        os.makedirs(self.folder)
+        events.start_session(self.folder, version="4.0.0", source="tests", watchdog=False)
+
+    def tearDown(self):
+        events.stop_session()
+        shutil.rmtree(self.root, ignore_errors=True)
+        super().tearDown()
+
+    def test_closing_the_log_dialog_records_its_own_control(self):
+        from subflow_qt.logview import LogDialog
+        engine, _window = self.make()
+        dialog = LogDialog(engine, "")
+        self.addCleanup(dialog.deleteLater)
+        dialog.close()
+        self.app.processEvents()
+        lines = [line for line in records(events.session_dir())
+                 if line["ev"] == "close.dialog"]
+        self.assertEqual([line["data"]["control"] for line in lines], ["LogDialog"])
 
 
 if __name__ == "__main__":

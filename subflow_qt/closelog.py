@@ -8,6 +8,8 @@
 كل دالة هنا بتعمل حاجة واحدة لما يكون فيه ملف جلسة مفتوح، ومابتغيّرش أي
 سلوك: مفيش فرع، مفيش قيمة راجعة، ومفيش حاجة بتظهر للمستخدم.
 """
+import json
+import os
 import time
 
 import events
@@ -26,6 +28,11 @@ def _emit(name, data):
     except Exception:
         # سطر ضاع مايوقفش قفل البرنامج
         return False
+
+
+def dialog_closed(control):
+    """حوار اتقفل. ده مش طلب قفل للبرنامج، فله سطر لوحده."""
+    return _emit("close.dialog", {"control": str(control or "")})
 
 
 def requested(origin, control="MainWindow"):
@@ -54,16 +61,56 @@ def worker_stop(asked, at_ms):
     return _emit("close.worker_stop", {"asked": bool(asked), "at_ms": int(at_ms)})
 
 
-def state_after_loop(window=None, process_alive=True):
-    """بعد ما الحلقة تشتغل: النافذة ظاهرة؟ العملية عايشة؟ بعد كام مللي من الجواب؟"""
+def state_after_loop(exit_code=0):
+    """الحلقة خلصت. الرقم الوحيد اللي نقدر نقوله هنا: بعد كام مللي من الجواب.
+
+    النافذة ظاهرة ولا لأ مابتتقاسش هنا: الحلقة بتبقى قفلت النافذة خلاص، فأي
+    قراءة بعدها بتقول False في كل قفل عادي. والعملية عايشة؟ عملية مش بتشهد
+    على موتها - الجلسة اللي بعدها هي اللي تقول، وده اللي report_previous
+    بيعمله. ms_since_answer = -1 معناها إن الجواب ماوصلش أصلًا.
+    """
     answered = _ANSWERED_AT[0]
     elapsed = int((time.time() - answered) * 1000) if answered else -1
-    visible = None
-    if window is not None:
-        try:
-            visible = bool(window.isVisible())
-        except Exception:
-            visible = None
-    return _emit("close.state_after_loop", {"window_visible": visible,
-                                            "process_alive": bool(process_alive),
+    return _emit("close.state_after_loop", {"exit_code": int(exit_code),
                                             "ms_since_answer": elapsed})
+
+
+def report_previous(logs_root, current_session=""):
+    """الجلسة اللي قبل دي: قفلت وهي بتقول، ولا اتقطعت؟
+
+    ده السطر اللي بيقدر يقول إن البرنامج مات: الجلسة اللي بعدها بتقرا اللي
+    قبلها، لأن العملية نفسها مابتشهدش على موتها.
+    """
+    try:
+        sessions = sorted(name for name in os.listdir(logs_root)
+                          if os.path.isdir(os.path.join(logs_root, name)))
+    except OSError:
+        return False
+    sessions = [name for name in sessions if name != current_session]
+    if not sessions:
+        return False
+    previous = sessions[-1]
+    folder = os.path.join(logs_root, previous)
+    path = os.path.join(folder, "events.jsonl")
+    if not os.path.isfile(path):
+        return False
+    last = ""
+    closed = False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                last = record.get("ev") or last
+                if record.get("ev") == "close.state_after_loop":
+                    closed = True
+    except OSError:
+        return False
+    if closed:
+        return False
+    return _emit("close.previous_unclean", {"session": previous, "last_ev": last})

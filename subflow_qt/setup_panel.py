@@ -16,7 +16,7 @@ class SetupPanel(QtWidgets.QDialog):
 
     def closeEvent(self, event):
         # سطر واحد بيقول إن القفل ده اتطلب ومن أنهي زر، وبعدها السلوك زي ما هو
-        closelog.requested("window_control", "SetupPanel")
+        closelog.dialog_closed("SetupPanel")
         super().closeEvent(event)
 
     fixRequested = QtCore.Signal()

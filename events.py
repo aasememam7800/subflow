@@ -71,10 +71,12 @@ CATALOGUE = {
     "ui.stalled": (("for_s", "stacks", "top_frame"), ("main_thread",)),
     "app.crash": (("kind", "frames", "where"), ("thread",)),
     "close.requested": (("origin", "control"), ()),
+    "close.dialog": (("control",), ()),
+    "close.previous_unclean": (("session", "last_ev"), ()),
     "close.modal": (("shown", "buttons"), ()),
     "close.answer": (("yes",), ()),
     "close.worker_stop": (("asked", "at_ms"), ()),
-    "close.state_after_loop": (("window_visible", "process_alive", "ms_since_answer"), ()),
+    "close.state_after_loop": (("exit_code", "ms_since_answer"), ()),
 }
 
 _LEVELS = ("info", "warn", "error")
@@ -84,7 +86,8 @@ _LEVELS = ("info", "warn", "error")
 ALWAYS = ("span.start", "span.end", "action.start", "action.end", "run.start",
           "run.end", "session.end", "app.crash", "ui.stalled", "watchdog.on",
           "watchdog.absent", "log.stopped", "close.requested", "close.modal",
-          "close.answer", "close.worker_stop", "close.state_after_loop")
+          "close.answer", "close.worker_stop", "close.state_after_loop",
+          "close.dialog", "close.previous_unclean")
 EXEMPT_BYTES = 1 * 1024 * 1024
 PAIR_RESERVE = 400                  # سطر البداية محجوز له سطر النهاية
 START_EVENTS = ("span.start", "action.start", "run.start")

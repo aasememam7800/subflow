@@ -570,7 +570,7 @@ class PreflightDialog(QtWidgets.QDialog):
 
     def closeEvent(self, event):
         # سطر واحد بيقول إن القفل ده اتطلب ومن أنهي زر، وبعدها السلوك زي ما هو
-        closelog.requested("window_control", "PreflightDialog")
+        closelog.dialog_closed("PreflightDialog")
         super().closeEvent(event)
 
     startRequested = QtCore.Signal()

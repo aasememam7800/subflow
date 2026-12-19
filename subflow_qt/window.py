@@ -2341,7 +2341,11 @@ class MainWindow(QtWidgets.QMainWindow):
                                     tr("confirm_quit"),
                                     QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
                                     self)
-        closelog.modal(True, "Yes,No")
+        # الأزرار بتتقرا من الحوار نفسه، مش مكتوبة هنا
+        names = [box.button(button).text() for button in
+                 (QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No)
+                 if box.button(button) is not None]
+        closelog.modal(True, ",".join(names))
         answer = box.exec()
         yes = answer == QtWidgets.QMessageBox.Yes
         closelog.answer(yes)
@@ -2377,7 +2381,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if app.isSavingSession():
             closelog.requested("system", "MainWindow")
         elif not self._quitting and not self._standing_down:
-            closelog.requested("tray" if (getattr(self, "tray", None) is not None
+            closelog.requested("tray_hide" if (getattr(self, "tray", None) is not None
                                           and self.tray.isVisible()) else "window_control",
                                "MainWindow")
         else:
