@@ -15,10 +15,12 @@ from .widgets import button, label
 # (font_color، font_name). الخريطة دي هي المكان الوحيد اللي الاتنين بيتقابلوا
 # فيه: من غيرها color_label كان بيتحسب على STYLE_KEYS فمايتخزنش خالص، واللون
 # اللي المستخدم اختاره كان بيرجع للقيمة القديمة بعد ما يقفل البرنامج ويفتحه.
-STYLE_KEYS = ("font_size", "font_color", "position", "outline", "font_name")
+# STYLE_KEYS مش مكتوبة بالإيد: هي قيم الخريطة، فأي مفتاح جديد في style()
+# من غير سطر في الخريطة بيبان في الاختبار بدل ما يتشال في صمت
 STYLE_SETTINGS = {"font_size": "font_size", "color_label": "font_color",
                   "position": "position", "outline": "outline",
                   "family": "font_name"}
+STYLE_KEYS = tuple(STYLE_SETTINGS.values())
 
 
 def style_from_settings(settings, family=""):

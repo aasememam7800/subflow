@@ -19,9 +19,19 @@ class ColourTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(panel.settings.get("font_color"), chosen,
                          "the panel saved %r while the person chose %r"
                          % (panel.settings.get("font_color"), chosen))
-        # الإقلاع اللي بعده: بانل جديد من نفس الإعدادات
-        from subflow_qt.burnpanel import style_from_settings
-        again = style_from_settings(panel.settings)
-        self.assertEqual(again["color_label"], chosen,
-                         "after a restart the colour is %r, not %r"
-                         % (again["color_label"], chosen))
+        # الإقلاع اللي بعده: بانل جديد حقيقي من نفس الإعدادات، مش دالة مساعدة
+        from subflow_qt.burnpanel import BurnSettings
+        from PySide6 import QtWidgets
+        again = BurnSettings(window.workspace.burn_panel.engine, panel.settings)
+        self.addCleanup(again.deleteLater)
+        self.assertEqual(again.color.currentData(), chosen,
+                         "after a restart the panel opens on %r, not %r"
+                         % (again.color.currentData(), chosen))
+
+    def test_every_style_key_has_a_settings_key(self):
+        """مفتاح جديد في style() من غير سطر في الخريطة = لون بيضيع في صمت تاني."""
+        from subflow_qt.burnpanel import STYLE_SETTINGS, style_from_settings
+        produced = set(style_from_settings({}))
+        self.assertEqual(produced, set(STYLE_SETTINGS),
+                         "style() produces %s and the map covers %s"
+                         % (sorted(produced), sorted(STYLE_SETTINGS)))
