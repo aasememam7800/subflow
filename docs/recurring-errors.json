@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "Errors that came back more than once in this project, each one bound to the test that stops it coming back a third time. An entry needs at least two dated occurrences with evidence, and a test that exists in the tree: tools/recurring_errors.py fails the build when either is missing. A defect that happened once belongs in its pull request, not here.",
+  "about": "Errors that came back more than once in this project, each one bound to the test that stops it coming back a third time. An entry needs at least two occurrences, each with its own id, a real calendar date and the evidence it was seen in, and a test the runner collects that exists in the tree: tools/recurring_errors.py fails the build when any of that is missing. A defect that happened once belongs in its pull request, not here.",
   "errors": [
     {
       "id": "merge-drops-a-public-name",
@@ -9,11 +9,13 @@
       "test": "tests/test_capability_parity.py::test_a_control_the_branch_drops_fails_the_build",
       "occurrences": [
         {
+          "id": "2026-12-18-rule-8-dropped-set-key-state",
           "date": "2026-12-18",
           "evidence": "docs/CONSTITUTION.md",
           "note": "Rule 8 was written after a merge dropped set_key_state while keeping its reader; the name was restored, and the rule says the diff of public names belongs in a gate rather than in a habit."
         },
         {
+          "id": "2026-12-18-audit-498-loss-events",
           "date": "2026-12-18",
           "evidence": "docs/merge-symbol-audit.md",
           "note": "The audit counts 498 loss events over 48 names in the frozen range; every one of them needed a written reason before the gate would go green."
@@ -27,11 +29,13 @@
       "test": "tests/test_capability_parity.py::test_an_empty_derivation_fails_even_with_an_empty_allowlist",
       "occurrences": [
         {
+          "id": "2026-12-18-rule-2-gate-that-cannot-fail",
           "date": "2026-12-18",
           "evidence": "docs/CONSTITUTION.md",
           "note": "Rule 2: a test that cannot run on the platform it was written for, a gate that compares nothing, and a warning that fires when everything is fine are each worse than no check, because they read as coverage."
         },
         {
+          "id": "2026-12-18-capability-gate-created",
           "date": "2026-12-18",
           "evidence": "docs/merge-symbol-audit.md",
           "note": "The capability gate exists because the tests drove the old window and walked along with it, so nothing failed when the buttons went."
@@ -45,11 +49,13 @@
       "test": "tests/test_quality_gates.py::test_a_dead_docs_reference_fails_the_gate",
       "occurrences": [
         {
+          "id": "2026-12-18-dropzone-reason-named-a-ghost-file",
           "date": "2026-12-18",
           "evidence": "docs/merge-symbol-audit.md",
           "note": "The first version of the DropZone reason named tests/test_qt_drop.py, a file that never existed."
         },
         {
+          "id": "2026-12-19-four-references-left-behind",
           "date": "2026-12-19",
           "evidence": "docs/quality-gates.md",
           "note": "A docs commit that renamed tests left four references behind; the docs gate found those and the two stale allowlist and audit reasons with them."
@@ -63,11 +69,13 @@
       "test": "tests/test_quality_gates.py::test_evidence_from_another_commit_is_not_ready",
       "occurrences": [
         {
+          "id": "2026-12-19-readiness-argued-from-the-branch-head",
           "date": "2026-12-19",
           "evidence": "docs/quality-gates.md",
           "note": "A pull request's readiness was argued from a run that had measured the branch head rather than the merge."
         },
         {
+          "id": "2026-12-19-four-green-runs-went-stale",
           "date": "2026-12-19",
           "evidence": "docs/CONSTITUTION.md",
           "note": "Rule 25 records four green runs going stale in a single night because main moved while they ran, and says an earlier review does not carry over to a new head by itself."
@@ -81,11 +89,13 @@
       "test": "tests/test_quality_gates.py::test_a_merge_whose_tree_was_edited_fails",
       "occurrences": [
         {
+          "id": "2026-12-19-merged-on-a-hand-comparison",
           "date": "2026-12-19",
           "evidence": "docs/quality-gates.md",
           "note": "A merge went in with the agent's own comparison as the proof that the merged tree was the tree its checks ran on."
         },
         {
+          "id": "2026-12-19-rule-25-main-moved-mid-run",
           "date": "2026-12-19",
           "evidence": "docs/CONSTITUTION.md",
           "note": "Rule 25: CI and review run on the final SHA, and main moving while a run is in flight is what makes a green result describe a tree nobody landed."
