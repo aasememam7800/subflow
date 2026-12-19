@@ -12,6 +12,17 @@ from . import frozen
 from .widgets import button, label
 
 STYLE_KEYS = ("font_size", "font_color", "position", "outline", "font_name")
+# القالب المحفوظ بيتكتب بمفاتيح style()، والقراءة بقت من نفس المفاتيح. الأسماء
+# القديمة بتتقرأ كمان، لأن قوالب اتخفظت بيها قبل التصليح.
+PRESET_LEGACY = {"color_label": "font_color", "family": "font_name"}
+
+
+def preset_field(style, name, default):
+    """حقل من قالب محفوظ: بالاسم اللي الحفظ بيكتبه، وبالاسم القديم لو هو ده اللي موجود."""
+    style = style or {}
+    if name in style:
+        return style[name]
+    return style.get(PRESET_LEGACY.get(name, name), default)
 
 
 def style_from_settings(settings, family=""):
@@ -246,9 +257,11 @@ class BurnSettings(QtWidgets.QFrame):
             style = presets[name]
             self.size.setCurrentIndex(max(0, self.size.findData(int(style.get("font_size", 28) or 28))))
             self.outline.setCurrentIndex(max(0, self.outline.findData(int(style.get("outline", 3) or 0))))
-            self.color.setCurrentIndex(max(0, self.color.findData(style.get("font_color", "White"))))
+            # نفس الأسماء اللي save_preset بيكتبها، مش أسماء تانية بتتشابه معاها
+            self.color.setCurrentIndex(max(0, self.color.findData(
+                preset_field(style, "color_label", "White"))))
             self.pos.setCurrentIndex(max(0, self.pos.findData(style.get("position", "Bottom"))))
-            family = style.get("font_name") or ""
+            family = preset_field(style, "family", "") or ""
             self.auto_font.setChecked(not family)
             self.font.setCurrentIndex(max(0, self.font.findData(family)))
             self._changed()
