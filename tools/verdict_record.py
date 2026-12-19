@@ -270,7 +270,13 @@ def bind(record, ctx):
                            "base tip %s" % (base_sha[:7], ctx["base_tip"][:7]))
     tested = record.get("tested_merge_sha")
     if tested:
-        parents = (ctx.get("merge_parents") or {}).get(tested)
+        # Not `ctx.get(...) or {}`: a lazy mapping is empty until its first
+        # question, and `or` would replace it with a plain empty dict, so every
+        # tested merge would read as "not a commit in this repository".
+        parents_map = ctx.get("merge_parents")
+        if parents_map is None:
+            parents_map = {}
+        parents = parents_map.get(tested)
         if parents is None:
             return _reject("names tested merge %s, which is not a commit in "
                            "this repository" % tested[:7])

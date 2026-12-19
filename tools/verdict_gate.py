@@ -169,7 +169,15 @@ def aware(text):
 def collect(api, number, head_sha, issuers, comments=None):
     """The validated, bound decision for one pull request."""
     pull = api.pull(number)
-    base_tip = pull.get("base", {}).get("sha")
+    # The tip of the base branch now, not the base sha frozen onto the pull
+    # request when it was opened. The frozen one goes stale the moment main
+    # moves, and an ancestor check against it refuses verdicts that are fine.
+    base_ref = (pull.get("base") or {}).get("ref") or "main"
+    try:
+        base_tip = api.get("/repos/%s/git/ref/heads/%s"
+                           % (api.repo, base_ref))["object"]["sha"]
+    except (ApiError, KeyError, TypeError):
+        base_tip = (pull.get("base") or {}).get("sha")
     if comments is None:
         comments = api.issue_comments(number)
     candidates = []
