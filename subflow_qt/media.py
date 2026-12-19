@@ -65,6 +65,9 @@ class VideoSurface(QtWidgets.QGraphicsView):
                       "outline": 3, "family": ""}
         self._picture = None
         self.player = None
+        # أول كادر: Qt مابيرسمش أي إطار على QGraphicsVideoItem قبل التشغيل،
+        # فالملف اللي اتفتح بيبان مربع فاضي لحد ما المستخدم يضغط تشغيل.
+        self.poster_pending = False
 
     # ---------- الفيديو ----------
     def attach_video(self, path):
@@ -85,9 +88,39 @@ class VideoSurface(QtWidgets.QGraphicsView):
             self.scene_.addItem(self.video_item)
             self.player.setVideoOutput(self.video_item)
             self.player.setSource(QtCore.QUrl.fromLocalFile(path))
+            self.poster_pending = True
+            self.player.mediaStatusChanged.connect(self._on_media_status)
             self._fit_video_item()
         except Exception:
             self.player = None
+            return False
+        return True
+
+    def _on_media_status(self, status):
+        """الملف بقى جاهز: بنعرض أول كادر بدل ما نسيب السطح فاضي."""
+        try:
+            from PySide6 import QtMultimedia
+            ready = (QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia,
+                     QtMultimedia.QMediaPlayer.MediaStatus.BufferedMedia)
+        except Exception:
+            return
+        if status in ready and self.poster_pending:
+            self.show_poster()
+
+    def show_poster(self):
+        """أول كادر من الملف من غير ما التشغيل يبدأ.
+
+        تشغيل/إيقاف فورًا بيدي الإطار الأول من غير ما الصوت يشتغل ولا
+        المشغّل يفضل شغال: الحالة بترجع Paused على 0.
+        """
+        self.poster_pending = False
+        if self.player is None:
+            return False
+        try:
+            self.player.play()
+            self.player.pause()
+            self.player.setPosition(0)
+        except Exception:
             return False
         return True
 
