@@ -220,7 +220,9 @@ class SelfCheckTests(unittest.TestCase):
     def test_the_manifest_in_this_tree_has_no_problems(self):
         report = selfcheck.run(root=ROOT, manifest=os.path.join(ROOT, "capabilities", "manifest.toml"))
         self.assertEqual(report["problems"], [])
-        self.assertEqual(report["rows"], 32)
+        # 33 = 26 صف عائلة + 6 صفوف يدوية + update.notice، والرقم مقصود:
+        # زرار التحديث كان في family.queue وهو في updater، فله صفّه.
+        self.assertEqual(report["rows"], 33)
         self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
         self.assertEqual(report["gaps"], [])
         self.assertEqual(report["claimed"], report["surface"])

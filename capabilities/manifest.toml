@@ -99,6 +99,21 @@ check = "auto"
 since = "2026-12-19"
 
 [[capability]]
+id = "update.notice"
+title = """The update notice offers an action and does what its own text says"""
+priority = false
+expected = """The update notice offers an action and does what its own text says
+
+الملاحظة اللي بتقيسها الآلة: مفيش. الزرار ده بيظهر لما يكون فيه إصدار أحدث بس، وبيحمّل ملف من الشبكة، فملوش فحص آلي على السطح الحالي."""
+observed = "the button appears only when a newer release exists, and pressing it does what its text says"
+code = ["subflow_qt/updater.py:UpdateNotice"]
+check = "person"
+person = "docs/capabilities/families-person.md#updates"
+proven = {}
+covers = ["ui-control:button"]
+since = "2026-12-19"
+
+[[capability]]
 id = "family.burn"
 title = """Burn runs and leaves a file that opens and plays outside the program"""
 priority = false
@@ -256,7 +271,7 @@ observed = "the session events for this family's controls, each control's state 
 code = ["subflow_qt/window.py:MainWindow"]
 check = "auto"
 proven = { "ui-control:add_btn" = "tests/test_qt_workspace_queue.py::WorkspaceTest::test_add_paths_filters_dedupes_and_expands_folders" }
-covers = ["ui-control:add_btn", "ui-control:choose", "ui-control:clear_btn", "ui-control:area", "ui-control:table", "ui-control:view", "ui-control:button", "ui-control:newest", "ui-control:older", "ui-control:name", "ui-control:naming", "ui-control:out", "ui-control:src", "ui-control:dst", "ui-control:pos", "ui-control:folder_btn", "ui-control:open_output", "ui-control:open_btn"]
+covers = ["ui-control:add_btn", "ui-control:choose", "ui-control:clear_btn", "ui-control:area", "ui-control:table", "ui-control:view", "ui-control:newest", "ui-control:older", "ui-control:name", "ui-control:naming", "ui-control:out", "ui-control:src", "ui-control:dst", "ui-control:folder_btn", "ui-control:open_output", "ui-control:open_btn"]
 since = "2026-12-19"
 
 [[capability]]
@@ -271,7 +286,7 @@ code = ["subflow_qt/window.py:MainWindow"]
 check = "person"
 person = "docs/capabilities/families-person.md#run"
 proven = {}
-covers = ["ui-control:mode_chip", "ui-control:go_burn_btn", "ui-control:burn_btn", "ui-control:start_btn", "ui-control:stop_btn", "ui-control:cancel_btn", "ui-control:retry", "ui-control:recheck_btn", "ui-control:action_btn"]
+covers = ["ui-control:go_burn_btn", "ui-control:burn_btn", "ui-control:start_btn", "ui-control:stop_btn", "ui-control:cancel_btn", "ui-control:retry", "ui-control:recheck_btn", "ui-control:action_btn"]
 since = "2026-12-19"
 
 [[capability]]
@@ -286,7 +301,7 @@ code = ["subflow_qt/window.py:MainWindow"]
 check = "person"
 person = "docs/capabilities/families-person.md#preflight"
 proven = {}
-covers = ["ui-control:device", "ui-control:quality_box", "ui-control:lang_box", "ui-control:from_box", "ui-control:to_box", "ui-control:engine_box", "ui-control:engine", "ui-control:cloud_chip", "ui-control:local_chip", "ui-control:online_cb", "ui-control:model_by_language_cb", "ui-control:precise_cb", "ui-control:demucs_cb", "ui-control:quality"]
+covers = ["ui-control:device", "ui-control:quality_box", "ui-control:lang_box", "ui-control:from_box", "ui-control:to_box", "ui-control:engine_box", "ui-control:engine", "ui-control:cloud_chip", "ui-control:local_chip", "ui-control:online_cb", "ui-control:model_by_language_cb", "ui-control:precise_cb", "ui-control:demucs_cb", "ui-control:quality", "ui-control:mode_chip", "ui-control:preset_chip"]
 since = "2026-12-19"
 
 [[capability]]
@@ -316,7 +331,7 @@ code = ["subflow_qt/window.py:MainWindow"]
 check = "person"
 person = "docs/capabilities/families-person.md#presets"
 proven = {}
-covers = ["ui-control:preset", "ui-control:preset_chip", "ui-control:preset_save", "ui-control:preset_delete", "ui-control:use_last_btn", "ui-control:last_run_btn"]
+covers = ["ui-control:preset", "ui-control:preset_save", "ui-control:preset_delete", "ui-control:use_last_btn", "ui-control:last_run_btn"]
 since = "2026-12-19"
 
 [[capability]]
@@ -375,7 +390,7 @@ code = ["subflow_qt/window.py:MainWindow"]
 check = "person"
 person = "docs/capabilities/families-person.md#burnstyle"
 proven = {}
-covers = ["ui-control:outline", "ui-control:header_btn"]
+covers = ["ui-control:outline", "ui-control:header_btn", "ui-control:pos"]
 since = "2026-12-19"
 
 [[capability]]
