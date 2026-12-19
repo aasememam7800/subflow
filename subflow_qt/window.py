@@ -1268,11 +1268,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if auto.get("translated"):
             entry.translated = auto["translated"]
         low = 0
-        try:
-            lines = load_lines(srt)
-            low = sum(1 for line in lines if line.low)
-        except Exception:
-            self.engine.log_exception("counting low confidence lines failed")
+        # ملف بلا كلام بيرجع بـsrt فاضي: مفيش مسار يتقرا، فمفيش سطور تتحسب،
+        # ومفيش استثناء يتسجل كأنه عطل في عدّاد فضل صفر.
+        if srt:
+            try:
+                lines = load_lines(srt)
+                low = sum(1 for line in lines if line.low)
+            except Exception:
+                self.engine.log_exception("counting low confidence lines failed")
         entry.low = low
         # حالة المحرك هي الأصل: "تم" بتحصل لو مفيش سبب للمراجعة من المحرك ولا منا
         entry.phase = str(info.get("state") or "")
