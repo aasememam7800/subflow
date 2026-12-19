@@ -26,7 +26,7 @@ import tkstub  # noqa: E402
 tkstub.install()
 
 try:
-    from PySide6 import QtWidgets
+    from PySide6 import QtCore, QtWidgets
     HAVE_QT = True
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
@@ -58,8 +58,14 @@ def cue_file(folder, name="lines.srt"):
 
 
 @unittest.skipUnless(HAVE_QT, "needs PySide6")
-class WindowComesForwardTest(unittest.TestCase):
-    """النسخة اللي ماسكة الجلسة: النافذة بترجع والملف بيتحط في الطابور."""
+class _WindowTest(unittest.TestCase):
+    """أساس مشترك لكل class في الملف ده بيفتح نافذة حقيقية.
+
+    حاجتين بيتكرروا مع كل نافذة، ومكانهم هنا مرة واحدة عشان class جديد ما
+    يعيدش العيب: النافذة بتجاوب على إغلاقها بنفسها (الإغلاق وفيه شغل بيفتح
+    تأكيد خروج حقيقي، ومحدش بيقدر يجاوبه على مشغّل بلا شاشة)، وأي مودال
+    بيتفتح في الاختبار بيفشل بالاسم بدل ما يعلّق.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -69,21 +75,85 @@ class WindowComesForwardTest(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         i18n.load()
 
+    # كل مودال الملف ده ممكن يوصله: صناديق الرسائل، وحوارات الملفات اللي
+    # النافذة بتفتحها (فتح، حفظ، فولدر)، وحوار نص القالب، وexec على أي حوار
+    # مبني (نافذة الإعدادات والسجل بيفتحوا كده). QMenu.exec مش هنا: قياس
+    # على الشجرة دي بيّن إن باتش على الكلاس بيتعدّى واللوب الحقيقي بيشتغل،
+    # فالقايمة بتتقفل على النسخة نفسها في guard_menu. كلهم على مشغّل بلا شاشة
+    # بيستنوا للأبد، وكلهم بيبانوا في السجل بنفس الشكل: وقفة بعد نقطة.
+    MODAL_CALLS = (
+        ("QMessageBox", "question"), ("QMessageBox", "warning"),
+        ("QMessageBox", "information"), ("QMessageBox", "critical"),
+        ("QFileDialog", "getOpenFileName"), ("QFileDialog", "getOpenFileNames"),
+        ("QFileDialog", "getSaveFileName"), ("QFileDialog", "getExistingDirectory"),
+        ("QInputDialog", "getText"), ("QDialog", "exec"),
+    )
+
     def setUp(self):
         self.i18n.set_language("en")
+        self.modals = []
+        self.real_modals = {}
+        for owner_name, attr in self.MODAL_CALLS:
+            owner = getattr(QtWidgets, owner_name)
+            real = getattr(owner, attr)
+            self.real_modals[(owner_name, attr)] = real
+            setattr(owner, attr, self._modal(owner_name, attr))
+            self.addCleanup(setattr, owner, attr, real)
+        # QMenu.exec مش بيتحط على الكلاس: الباتش بيتعدّى واللوب المودال الحقيقي
+        # بيشتغل (متقاس). وحارس على النسخة لازم كل مكان يفتكر يناديه، وده مش
+        # حارس: _open_menu و open_quality_menu و open_timing_menu بيبنوا
+        # القايمة وينادوا عليها في نفس السطر. فبنستبدل الاسم اللي الكود بيدوّر
+        # بيه، وكل قايمة بتتبني في التطبيق بتبقى من الصنف ده.
+        self.real_menu = QtWidgets.QMenu
+        modal = self._modal("QMenu", "exec")
 
-    def make(self):
+        class _RefusingMenu(self.real_menu):
+            refuses = True
+
+            def exec(inner, *args, **kwargs):
+                return modal(*args, **kwargs)
+
+        QtWidgets.QMenu = _RefusingMenu
+        self.addCleanup(setattr, QtWidgets, "QMenu", self.real_menu)
+
+    def _modal(self, owner_name, attr):
+        def opened(*args, **kwargs):
+            self.modals.append(("%s.%s" % (owner_name, attr), args[1:2]))
+            raise AssertionError(
+                "a modal dialog (%s.%s) was opened in a headless test; nothing "
+                "can answer it" % (owner_name, attr))
+        return staticmethod(opened)
+
+    def make_window(self, resize=None, ask_quit=None):
         from subflow_qt.window import MainWindow
-        fake = test_qt.FakeEngine()
+        fake = test_qt.FakeEngine(folder=getattr(self, "home", None))
         values = fake.load_settings()
         values["ui_language"] = "en"
         self.theme.apply(self.app, True, 100)
         window = MainWindow(fake, values)
-        window.resize(1440, 900)
+        if resize:
+            window.resize(*resize)
         window.show()
         self.app.processEvents()
+        # النافذة بتجاوب على نفسها: من غير كده نافذة لسه بتشتغل وقت التنظيف
+        # بتفتح تأكيد خروج حقيقي، ومحدش بيقدر يجاوبه. اللي عايز التأكيد الحقيقي
+        # بيمرّره بنفسه بدل ما يشيل الحارس.
+        window.ask_quit = (lambda: True) if ask_quit is None else ask_quit
         self.addCleanup(window.close)
         return fake, window
+
+    def make(self):
+        return self.make_window()
+
+    def take(self, window, paths, wait=True):
+        window.engine.take_open_paths = lambda: list(paths)
+        window._take_open_paths()
+        self.app.processEvents()
+        if wait:
+            # الستايل والدفعة بيتغيّروا من خيط العامل: processEvents مرة واحدة
+            # مش ضمان إنه خلّص. الانتظار محدود، فلو العامل اتأخر بنعرف بدل
+            # ما الاختبار يقرا حالة نص الطريق.
+            window.wait_for_thread()
 
     def hide_to_tray(self, window):
         """نفس حالة closeEvent لما المتابعة شغالة: النافذة بتختفي في الشريط."""
@@ -93,10 +163,13 @@ class WindowComesForwardTest(unittest.TestCase):
         window.hide()
         self.app.processEvents()
 
-    def take(self, window, paths):
-        window.engine.take_open_paths = lambda: list(paths)
-        window._take_open_paths()
-        self.app.processEvents()
+
+@unittest.skipUnless(HAVE_QT, "needs PySide6")
+class WindowComesForwardTest(_WindowTest):
+    """النسخة اللي ماسكة الجلسة: النافذة بترجع والملف بيتحط في الطابور."""
+
+    def make(self):
+        return self.make_window(resize=(1440, 900))
 
     def test_a_handoff_brings_a_window_hidden_in_the_tray_back(self):
         fake, window = self.make()
@@ -144,6 +217,97 @@ class WindowComesForwardTest(unittest.TestCase):
         self.assertIn("Ben 10 - 1.mp4", text, "the log does not name the file that arrived")
         self.assertIn("handoff", text)
 
+    def test_closing_a_window_that_is_still_working_does_not_ask_anything(self):
+        """الإغلاق والنافذة بتشتغل: بيتوقف الشغل، ومفيش تأكيد بيتفتح.
+
+        ده اللي علّق شظية ويندوز ٢٢ دقيقة: النافذة كانت لسه بتشتغل وقت
+        التنظيف، فالإغلاق دخل فرع «فيه شغل» وفتح تأكيد خروج مودال على مشغّل
+        مفيش قدامه حد. الاختبار بيمسك السبب، مش بيستنى مدة.
+        """
+        fake, window = self.make()
+        folder = tempfile.mkdtemp()
+        clip = test_qt.make_video(folder, "slow.mp4")
+        fake.behavior["slow.mp4"] = "slow"
+        self.take(window, [clip], wait=False)
+        self.assertTrue(window.is_busy(),
+                        "the batch was not running, so the close never had to decide")
+
+        window.close()
+
+        self.assertEqual([], self.modals, "closing a busy window opened %r" % (self.modals,))
+        self.assertFalse(window.is_busy(), "the batch kept running after the window closed")
+
+    def test_every_modal_this_file_can_reach_is_guarded(self):
+        """الحارس بيغطي القايمة كلها، مش صناديق الرسائل بس.
+
+        حوار ملف مش بيتقفل على مشغّل بلا شاشة، وبيبان في السجل زي تأكيد
+        الخروج بالظبط: وقفة بعد نقطة. الاختبار بيمسك القايمة نفسها، فمودال
+        جديد بيتضاف للقايمة أو بيتشال منها بيبان هنا.
+        """
+        # القايمة مكتوبة هنا بالإيد، مش مقروءة من MODAL_CALLS: لو الاتنين من نفس
+        # المصدر، مودال بيتشال من الحارس بيختفي من الاختبار بدل ما يحمّره.
+        expected = (
+            "QMessageBox.question", "QMessageBox.warning",
+            "QMessageBox.information", "QMessageBox.critical",
+            "QFileDialog.getOpenFileName", "QFileDialog.getOpenFileNames",
+            "QFileDialog.getSaveFileName", "QFileDialog.getExistingDirectory",
+            "QInputDialog.getText", "QDialog.exec",
+        )
+        self.assertEqual(sorted(expected),
+                         sorted("%s.%s" % pair for pair in self.MODAL_CALLS),
+                         "the guard and this test disagree about which modals exist")
+        for full in expected:
+            owner_name, _, attr = full.partition(".")
+            owner = getattr(QtWidgets, owner_name)
+            self.assertIsNot(getattr(owner, attr),
+                             self.real_modals[(owner_name, attr)],
+                             "%s is not guarded: a headless test that reaches it "
+                             "would hang" % full)
+
+    def test_a_file_dialog_fails_by_name_instead_of_waiting(self):
+        """حوار ملف بيتفشل باسمه، مش بيستنى ٢٥ ثانية أو ٢٢ دقيقة.
+
+        الترتيب مقصود: بنتأكد إن الحارس مركّب قبل ما ننادي، لأن النداء نفسه
+        لو الحارس مش موجود بيفتح حوار حقيقي ويعلّق الاختبار — وده بالظبط
+        الحالة اللي الاختبار ده موجود عشانها.
+        """
+        guarded = QtWidgets.QFileDialog.getOpenFileName
+        self.assertIsNot(guarded, self.real_modals[("QFileDialog", "getOpenFileName")],
+                         "QFileDialog.getOpenFileName is not guarded")
+        with self.assertRaises(AssertionError) as caught:
+            guarded(None, "pick a file")
+        self.assertIn("QFileDialog.getOpenFileName", str(caught.exception))
+
+    def test_a_context_menu_is_refused_by_name(self):
+        """قايمة كليك يمين: QMenu.exec بيستنى زيه زي أي حوار، ومش QDialog.
+
+        القايمة اللي في بانل السطور بتتقفل بنفس الطريقة، وده أول حاجة حد
+        بيضيفها لملف كليك يمين، فبتتقاس هنا على القايمة الحقيقية.
+        """
+        _fake, window = self.make()
+        lines = window.workspace.lines
+        menu = lines.build_menu()
+        self.assertTrue(getattr(type(menu), "refuses", False),
+                        "the menu built by the lines panel is not the guarded class")
+        # المسار الحقيقي: _open_menu بيبني القايمة وينادي exec في نفس السطر،
+        # فمفيش نسخة توصل للاختبار عشان يحرسها. الحارس لازم يبقى على الاسم.
+        with self.assertRaises(AssertionError) as caught:
+            lines._open_menu(QtCore.QPoint(10, 10))
+        self.assertIn("QMenu.exec", str(caught.exception))
+
+    def test_a_settings_dialog_is_refused_by_name(self):
+        """exec على حوار مبني: النافذة بتفتح الإعدادات، والاختبار بيرفضها بالاسم.
+
+        QDialog.exec مش في قايمة الستاتيك، وده اللي كان ناقص: أي حوار بيتبني
+        في التطبيق بيتفتح بـexec، ومفيش قايمة ثابتة تقدر تغطيه.
+        """
+        self.assertIsNot(QtWidgets.QDialog.exec, self.real_modals[("QDialog", "exec")],
+                         "QDialog.exec is not guarded")
+        _fake, window = self.make()
+        with self.assertRaises(AssertionError) as caught:
+            window.build_settings_dialog().exec()
+        self.assertIn("QDialog.exec", str(caught.exception))
+
     def test_a_subtitle_from_the_right_click_reaches_the_editor(self):
         """كليك يمين على ترجمة: بتروح المحرر مش الطابور."""
         _fake, window = self.make()
@@ -158,18 +322,11 @@ class WindowComesForwardTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "needs PySide6")
-class HandoffLoopTest(unittest.TestCase):
+class HandoffLoopTest(_WindowTest):
     """اللفة كاملة: البورت بياخد الطلب، والطابور بيدّي الملف للنافذة."""
 
-    @classmethod
-    def setUpClass(cls):
-        import i18n
-        from subflow_qt import theme
-        cls.i18n, cls.theme = i18n, theme
-        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        i18n.load()
-
     def setUp(self):
+        super().setUp()
         self.home = tempfile.mkdtemp()
         self.saved = (video_clean.LOCK_FILE, video_clean.LOCK_PORTS,
                       video_clean.LOCK_SOCKET, video_clean.RUN_LOG)
@@ -214,18 +371,6 @@ class HandoffLoopTest(unittest.TestCase):
             video_clean._answer_probes(sock)
             return sock
         raise last or OSError("no free port for the lock service")
-
-    def make(self):
-        from subflow_qt.window import MainWindow
-        fake = test_qt.FakeEngine(folder=self.home)
-        values = fake.load_settings()
-        values["ui_language"] = "en"
-        self.theme.apply(self.app, True, 100)
-        window = MainWindow(fake, values)
-        window.show()
-        self.app.processEvents()
-        self.addCleanup(window.close)
-        return fake, window
 
     def test_the_foreground_grant_goes_to_the_copy_that_took_the_file(self):
         """النسخة اللي خدت الملف هي اللي محتاجة حق المقدمة، مش أي نسخة تانية.
