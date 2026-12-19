@@ -38,12 +38,13 @@ Every piece below names exactly one owner. Where a piece needs a second pair of 
 
 | owner | owns | is not responsible for |
 |---|---|---|
-| **the code agent** | one piece at a time: the code, its tests at every layer that can run here, the red-without-the-fix proof (run by the owner on the head being handed over, recorded with both runs), and the "what was not tested" section | merging, proving anything on a desktop, and any decision about what a user sees |
-| **the queue agent** | the push route, the order of the queue, and the PR that carries a piece | the content or the quality of a piece, and any comment under Aasem's login |
-| **Mohamed** | the review verdict on the exact head, and nothing merges without it | writing the change, running it on a desktop, deciding scope, and inventing the mutation proof - that is handed to him with the piece |
-| **Serag** | everything that can only be proven on a real Windows desktop with the app installed: the right-click raise, the white window at open, the installer and the uninstaller, every Qt path we cannot run here | the code, the merge, and the verdict on a head |
+| **the queue agent (Murad / Instinct)** | the push route and the order of the queue, one piece at a time with one owner each; the merge, only after Mohamed's verdict on that exact head and after re-reading head, checks and mergeable state live; the gate check that a piece arrives carrying its red-without-the-fix proof; the report to Aasem; the thread with Serag | writing product code - the task agents do that, one piece at a time; the content or quality of a piece; and any comment under Aasem's login that he has not seen |
+| **Mohamed** | the independent review on the exact head: running the tests, proving the guard bites, naming coverage gaps before a merge, a signed verdict on the full SHA, and the post-merge check that no test disappeared and no count dropped without a written reason | writing the change, and deciding whether a candidate is fit for a real machine - his verdict covers code and tests at a SHA, explicitly not that |
+| **Serag** | stability judgment, pipeline coverage and timing, CI, QA, the #29 documentation, the real-Windows desktop checks, and the technical verdict on a candidate after the device check | merging, writing UI, and putting anything on Aasem's machine |
 | **the measurement agent** | the numbers on the fixed reference set: WER, start-timing error, coverage | what the app does with those numbers |
-| **Aasem** | the go/no-go on a candidate, and every decision that changes what a user sees or pays | execution of any piece |
+| **Aasem** | every decision that changes what a user sees or pays, and the final call on anything that goes on his own machine | execution of any piece |
+
+One gap these statements leave open, written here so nobody discovers it mid-phase: **Serag judges the pipeline and the stability, but he does not write that code.** The core and pipeline fixes are written by our agents and judged by him. That is a review relationship, not a co-ownership, and the owner of such a piece is still the agent who wrote it.
 
 A piece is handed out one at a time. The next one goes to the same owner only when the current one is green, so "who is working on what" is always one line per person.
 
