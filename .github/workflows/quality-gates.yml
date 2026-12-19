@@ -32,14 +32,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Record the commit and the tree this run is about
-        run: python3 tools/ci_identity.py --out ci-identity.json
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
 
       - name: Keep the identity for the verdict
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ci-identity-identity
-          path: ci-identity.json
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
           if-no-files-found: warn
 
   merge-tree:
@@ -55,27 +57,52 @@ jobs:
           fetch-depth: 0
 
       - name: Record the run identity
-        run: python3 tools/ci_identity.py --out ci-identity.json
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
 
-      - name: Rebuild the merge and compare the trees
+      - name: Rebuild the merge and compare it with the tree this run measured
         shell: bash
         run: |
           set -euo pipefail
-          # push على main: commit ممكن يكون squash مالوش دمج يتعاد، والـPR
-          # نفسه هو اللي بيتحقق منه على الـmerge ref. أي حدث تاني لازم يلاقي
-          # دمج حقيقي يبنيه.
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            python3 tools/merge_tree_gate.py --allow-single-parent
-          else
-            python3 tools/merge_tree_gate.py
-          fi
+          # الشجرة المتوقعة بتتقرا من شهادة الـrun نفسه، مش من الكوميت اللي
+          # بيتفحص. والطرفين بيتقالوا من الحدث: لو البوّابة خدت الأبوين من
+          # الكوميت، كانت بتثبت إن الدمج حتمي وخلاص — مش إن الشجرة دي هي اللي
+          # اشتغلت عليها الفحوص.
+          MEASURED="$(python3 -c "import json; print(json.load(open('ci-identity-${GITHUB_JOB}.json'))['tree'])")"
+          echo "tree this run measured: $MEASURED"
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              python3 tools/merge_tree_gate.py \
+                --base "${{ github.event.pull_request.base.sha }}" \
+                --head "${{ github.event.pull_request.head.sha }}" \
+                --expect-tree "$MEASURED" \
+                --commit HEAD
+              ;;
+            merge_group)
+              python3 tools/merge_tree_gate.py \
+                --base "${{ github.event.merge_group.base_sha }}" \
+                --head "${{ github.event.merge_group.head_sha }}" \
+                --expect-tree "$MEASURED" \
+                --commit HEAD
+              ;;
+            *)
+              # push على main وworkflow_dispatch: الاتنين بيتحققوا من كوميت
+              # موجود على الفرع، والكوميت ده ممكن يكون squash مالوش دمج يتعاد.
+              # الشرط الأقوى (دمج لازم يتعاد) بيتطبق على الـPR وعلى طابور
+              # الدمج، اللي بيعيدوا بناء الدمج فعلًا. تشغيل يدوي على كوميت عادي
+              # بياخد حكم الـpush، مش حكم الـPR.
+              python3 tools/merge_tree_gate.py --commit HEAD \
+                --expected-tree "$MEASURED" --allow-single-parent
+              ;;
+          esac
 
       - name: Keep the identity for the verdict
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ci-identity-merge-tree
-          path: ci-identity.json
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
           if-no-files-found: warn
 
   docs-refs:
@@ -87,7 +114,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Record the run identity
-        run: python3 tools/ci_identity.py --out ci-identity.json
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
 
       - name: Every test path and test name in the docs exists
         run: python3 tools/docs_refs.py
@@ -97,7 +124,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-identity-docs-refs
-          path: ci-identity.json
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
           if-no-files-found: warn
 
   recurring-errors:
@@ -109,7 +138,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Record the run identity
-        run: python3 tools/ci_identity.py --out ci-identity.json
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
 
       - name: Every register entry names a repeated error and a test that exists
         run: python3 tools/recurring_errors.py
@@ -119,7 +148,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-identity-recurring-errors
-          path: ci-identity.json
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
           if-no-files-found: warn
 
   gate-self-tests:
@@ -133,7 +164,7 @@ jobs:
           fetch-depth: 0
 
       - name: Record the run identity
-        run: python3 tools/ci_identity.py --out ci-identity.json
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
 
       - name: Prove each gate fails on a broken fixture and passes on a sound one
         run: |
@@ -148,7 +179,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-identity-gate-self-tests
-          path: ci-identity.json
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
           if-no-files-found: warn
 
   # الاسم بيقول اللي الـjob بيعمله بالظبط: حكم على البوّابات دي، مش حكم
@@ -191,7 +224,11 @@ jobs:
       - name: Refuse evidence that describes another commit or another tree
         run: |
           set -euo pipefail
-          python3 tools/ci_identity.py judge --expected "$GITHUB_SHA" --evidence evidence
+          # كل job لازم يبعت شهادته: العدد لازم يطابق، ومفيش job متكرر،
+          # ومفيش job زيادة، وكل شهادة على نفس الـcommit والشجرة.
+          python3 tools/ci_identity.py judge --expected "$GITHUB_SHA" \
+            --evidence evidence \
+            --expect-jobs identity,merge-tree,docs-refs,recurring-errors,gate-self-tests
 
       - name: The verdict, in the run summary
         if: success()
