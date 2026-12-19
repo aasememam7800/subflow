@@ -146,9 +146,11 @@ def check_commit(root, rev, allow_single_parent=False):
     print("  CLAIM  : determinism only. This run shows the landing is the merge of "
           "its own parents; it cannot show this tree is the tree the checks ran "
           "on, because the event names no second side independent of the commit "
-          "being tested. On merge_group the event's head_sha is the merge itself, "
-          "so a match against it would be the same circularity as push. The "
-          "tested-tree claim is made on pull_request runs only.")
+          "being tested. On a merge group this verifies the identity of the group's "
+          "tree — that it is the merge of its own two parents — and does not "
+          "rebuild the group from the candidates it was assembled from: those "
+          "inputs are not in the event, so the group's assembly is not what this "
+          "checks. The tested-tree claim is made on pull_request runs only.")
     if len(parents) == 2:
         left, right = parents
         rebuilt, conflicts, error = reconstruct(root, left, right)
