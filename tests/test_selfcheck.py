@@ -124,13 +124,43 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
         self.assertIn("the code does not have", json.dumps(report["problems"], ensure_ascii=False))
 
+    def test_a_row_that_covers_ids_must_name_which_one_its_check_proves(self):
+        body = BASE_ROW.replace('since = "2026-12-19"',
+                                'covers = ["ui-control:start_btn"]\nsince = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        self.assertIn("no member it actually proves", json.dumps(report["problems"], ensure_ascii=False))
+
+    def test_a_proven_member_must_be_one_the_row_actually_covers(self):
+        body = BASE_ROW.replace('since = "2026-12-19"',
+                                'covers = ["ui-control:start_btn"]\nproven = ["ui-control:other_btn"]\nsince = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn", "ui-control:other_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        self.assertIn("which the row does not cover", json.dumps(report["problems"], ensure_ascii=False))
+
+    def test_a_person_row_cannot_claim_an_automatically_proven_member(self):
+        body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
+            'auto = "tests/test_mod.py::ModTests::test_work"',
+            'person = "docs/steps.md"\nproven = ["ui-control:start_btn"]')
+        with open(os.path.join(self.root, "docs_steps.md"), "w") as handle:
+            handle.write("x")
+        body = body.replace('"docs/steps.md"', '"docs_steps.md"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        self.assertIn("person-only row cannot claim", json.dumps(report["problems"], ensure_ascii=False))
+
     def test_the_manifest_in_this_tree_has_no_problems(self):
         report = selfcheck.run(root=ROOT, manifest=os.path.join(ROOT, "capabilities", "manifest.toml"))
         self.assertEqual(report["problems"], [])
-        self.assertEqual(report["rows"], 6)
-        # السطح الحقيقي لسه من غير صفوف، فالخروج 3 مش 0 ومش 1
-        self.assertEqual(report["exit"], selfcheck.EXIT_UNPROVEN)
-        self.assertGreater(len(report["gaps"]), 0)
+        self.assertEqual(report["rows"], 32)
+        self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
+        self.assertEqual(report["gaps"], [])
+        self.assertEqual(report["claimed"], report["surface"])
+        # 196 مكتوب عليهم، وعدد اللي وراه فحص آلي أقل بكتير، والرقمين لازم يفضلوا مختلفين
+        self.assertLess(len(report["measured"]), report["surface"])
 
 
 if __name__ == "__main__":

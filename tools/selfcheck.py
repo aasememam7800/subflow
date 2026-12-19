@@ -189,33 +189,54 @@ def check_rows(rows, root, today=None):
             trouble = resolve_runner(root, str(row.get("auto") or ""))
             if trouble:
                 problems.append({"row": row_id, "problem": "auto check: %s" % trouble})
+        proven = [str(item) for item in (row.get("proven") or [])]
+        covers = [str(item) for item in (row.get("covers") or [])]
+        for item in proven:
+            if item not in covers:
+                problems.append({"row": row_id,
+                                 "problem": "proven names %s, which the row does not cover" % item})
+        if check in ("auto", "both") and not proven and covers:
+            problems.append({"row": row_id,
+                             "problem": "an automatic check with no member it actually proves"})
+        if check == "person" and proven:
+            problems.append({"row": row_id,
+                             "problem": "a person-only row cannot claim an automatically proven member"})
         if check in ("person", "both"):
             doc = str(row.get("person") or "")
+            doc_path = doc.split("#", 1)[0]
             if not doc:
                 problems.append({"row": row_id, "problem": "person check with no steps written down"})
-            elif not os.path.exists(os.path.join(root, doc)):
-                problems.append({"row": row_id, "problem": "no such person-check document: %s" % doc})
+            elif not os.path.exists(os.path.join(root, doc_path)):
+                problems.append({"row": row_id, "problem": "no such person-check document: %s" % doc_path})
         checked.append(row_id)
     return problems, checked
 
 
 def reconcile(rows, ids):
-    """الفرق في الاتجاهين: سطح بلا صف = فراغ، وصف بيغطي حاجة مش موجودة = دعوى غلط."""
+    """الفرق في الاتجاهين، وعدد اللي بيتقاس فعلًا مش اللي بيتقال عليه بس.
+
+    covered = اللي صف بيغطيه. measured = اللي وراه فحص آلي بيثبت عضو معين منه.
+    الفرق بينهم هو الجزء اللي بيتقال عليه «شخصي» لحد ما يبقى له فحص.
+    """
     covered = set()
+    measured = set()
     for row in rows:
         for cap in row.get("covers") or []:
             covered.add(str(cap))
+        for cap in row.get("proven") or []:
+            measured.add(str(cap))
     known = set(ids)
     gaps = sorted(known - covered)
     stale = sorted(covered - known)
-    return gaps, stale
+    measured = measured & known
+    return gaps, stale, sorted(measured)
 
 
 def run(root=ROOT, manifest=DEFAULT_MANIFEST, ids=None):
     rows = load(manifest)
     problems, checked = check_rows(rows, root)
     surface = surface_ids(root) if ids is None else list(ids)
-    gaps, stale = reconcile(rows, surface)
+    gaps, stale, measured = reconcile(rows, surface)
     for cap in stale:
         problems.append({"row": cap, "problem": "a row covers a capability the code does not have"})
     if problems:
@@ -231,6 +252,8 @@ def run(root=ROOT, manifest=DEFAULT_MANIFEST, ids=None):
         "surface": len(surface),
         "covered": len(surface) - len(gaps),
         "gaps": gaps,
+        "measured": measured,
+        "claimed": len(surface) - len(gaps),
         "problems": problems,
         "exit": code,
     }
@@ -241,6 +264,7 @@ def render(report):
     out.append("capabilities in the code: %d" % report["surface"])
     out.append("rows in the manifest:      %d" % report["rows"])
     out.append("capabilities with a row:   %d" % report["covered"])
+    out.append("with an automatic check:   %d" % len(report["measured"]))
     out.append("not proven (no row):       %d" % len(report["gaps"]))
     if report["gaps"]:
         out.append("")

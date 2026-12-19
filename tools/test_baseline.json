@@ -388,7 +388,7 @@
     "plain": 0
   },
   "tests/test_selfcheck.py": {
-    "methods": 10,
+    "methods": 13,
     "plain": 0
   },
   "tests/test_session_store.py": {
