@@ -347,6 +347,11 @@ class FakeEngine(object):
             on_status("syncing")
         if self.behavior.get("sync") == "fail":
             raise RuntimeError("ffsubsync is not here")
+        if self.behavior.get("sync") == "slow":
+            # ffsubsync طويل: بياخد وقته قبل ما يرد، ومش بيقف على طول
+            deadline = time.time() + float(self.behavior.get("sync_seconds", 1.5))
+            while time.time() < deadline:
+                time.sleep(0.01)
         target = os.path.join(self.tmp, "synced.srt")
         with open(target, "w", encoding="utf-8") as handle:
             handle.write("1\n00:00:00,500 --> 00:00:02,000\nsynced line\n")
