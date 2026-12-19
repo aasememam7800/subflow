@@ -165,3 +165,135 @@ class PresetTest(WorkspaceFixture, unittest.TestCase):
                          % (stored.get("font_name"),))
         self.assertEqual(panel.color.currentData(), "Yellow")
         self.assertEqual(panel.font.currentData(), legacy_font)
+
+    def test_loading_a_legacy_only_preset_never_saves_a_default_even_once(self):
+        """مش بس القيمة النهائية: مفيش حفظ بيفوت بالافتراضي في النص.
+
+        الحفظ اللي بيحصل عند التطبيق هو حفظ اختيار الشخص، فالمطلوب إنه يكون
+        حفظ واحد بقيم القالب - ومفيش حفظ تاني بيحمل White ولا قيمة افتراضية.
+        """
+        import json
+        import os
+        import tempfile
+        _engine, window = self.make()
+        panel = window.workspace.burn_panel
+        path = os.path.join(tempfile.mkdtemp(), "settings.json")
+        real_save = panel.engine.save_settings
+        calls = []
+
+        def save(settings):
+            calls.append(dict(settings))
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(settings, handle, sort_keys=True, ensure_ascii=False)
+            return real_save(settings)
+
+        panel.engine.save_settings = save
+        self.addCleanup(setattr, panel.engine, "save_settings", real_save)
+
+        fonts = [panel.font.itemData(i) for i in range(panel.font.count())]
+        legacy_font = next(f for f in fonts if f)
+        presets = dict(panel.settings.get("presets") or {})
+        presets["قديم"] = {"font_size": 30, "font_color": "Yellow",
+                           "font_name": legacy_font, "position": "Top", "outline": 2}
+        panel.settings["presets"] = presets
+        panel._fill_presets("قديم")
+        panel.preset.setCurrentIndex(panel.preset.findData("قديم"))
+        calls.clear()                       # من هنا بس بنعدّ
+        panel._apply_preset()
+
+        self.assertTrue(calls, "the applied preset was never saved at all")
+        self.assertEqual(len(calls), 1, "the load wrote %d times: %r" % (len(calls), calls))
+        self.assertEqual(calls[0].get("font_color"), "Yellow",
+                         "a save during the load carried %r" % (calls[0].get("font_color"),))
+        self.assertEqual(calls[0].get("font_name"), legacy_font)
+        with open(path, encoding="utf-8") as handle:
+            on_disk = json.load(handle)
+        self.assertEqual(on_disk.get("font_color"), "Yellow")
+        self.assertEqual(on_disk.get("font_name"), legacy_font)
+
+    def test_an_empty_current_colour_does_not_beat_a_real_legacy_colour(self):
+        """color_label فاضية مش لون: القالب اللي فيها font_color حقيقي بيتحمّل بيه.
+
+        القالب ده متخزن بالاسمين، والتاني فاضي. لو "الاسم موجود" اتقرا على إنه
+        "الاسم حامل قيمة"، البانل بيرجع White ويكتبه فوق الأحمر المحفوظ.
+        """
+        _engine, window = self.make()
+        panel = window.workspace.burn_panel
+        panel.settings["font_color"] = "Red"
+        presets = dict(panel.settings.get("presets") or {})
+        presets["فاضي"] = {"font_size": 30, "color_label": "", "font_color": "Yellow",
+                           "position": "Top", "outline": 2, "family": ""}
+        panel.settings["presets"] = presets
+        panel._fill_presets("فاضي")
+        panel.preset.setCurrentIndex(panel.preset.findData("فاضي"))
+        panel._apply_preset()
+        self.assertEqual(panel.color.currentData(), "Yellow",
+                         "an empty color_label won and the panel showed %r"
+                         % (panel.color.currentData(),))
+        stored = panel.engine.load_settings()
+        self.assertEqual(stored.get("font_color"), "Yellow",
+                         "an empty color_label wrote %r over the saved colour"
+                         % (stored.get("font_color"),))
+
+    def test_a_none_current_colour_does_not_beat_a_real_legacy_colour(self):
+        """نفس الحالة بـ None: قالب JSON ممكن يوصل بـ null مش بس بنص فاضي."""
+        _engine, window = self.make()
+        panel = window.workspace.burn_panel
+        panel.settings["font_color"] = "Red"
+        presets = dict(panel.settings.get("presets") or {})
+        presets["نل"] = {"font_size": 30, "color_label": None, "font_color": "Yellow",
+                         "position": "Top", "outline": 2, "family": ""}
+        panel.settings["presets"] = presets
+        panel._fill_presets("نل")
+        panel.preset.setCurrentIndex(panel.preset.findData("نل"))
+        panel._apply_preset()
+        self.assertEqual(panel.color.currentData(), "Yellow",
+                         "a null color_label won and the panel showed %r"
+                         % (panel.color.currentData(),))
+        self.assertEqual(panel.engine.load_settings().get("font_color"), "Yellow",
+                         "a null color_label wrote %r over the saved colour"
+                         % (panel.engine.load_settings().get("font_color"),))
+
+    def test_an_empty_family_still_means_automatic_font(self):
+        """الاستثناء الوحيد: family فاضية قيمة، معناها خط تلقائي، مش غياب.
+
+        القالب ده متخزن بالاسم القديم font_name كمان. لو family اتعاملت زي
+        اللون، الخط القديم هيرجع والخط التلقائي هيتلغى من غير ما حد يطلبه.
+        """
+        _engine, window = self.make()
+        panel = window.workspace.burn_panel
+        fonts = [panel.font.itemData(i) for i in range(panel.font.count())]
+        old_font = next(f for f in fonts if f)
+        panel.settings["font_name"] = old_font
+        presets = dict(panel.settings.get("presets") or {})
+        presets["تلقائي"] = {"font_size": 30, "color_label": "Yellow", "font_color": "Yellow",
+                             "position": "Top", "outline": 2, "family": "",
+                             "font_name": old_font}
+        panel.settings["presets"] = presets
+        panel._fill_presets("تلقائي")
+        panel.preset.setCurrentIndex(panel.preset.findData("تلقائي"))
+        panel._apply_preset()
+        self.assertTrue(panel.auto_font.isChecked(),
+                        "an empty family came back as the old font %r" % (old_font,))
+        self.assertEqual(panel.engine.load_settings().get("font_name"), "",
+                         "an empty family saved %r instead of the automatic font"
+                         % (panel.engine.load_settings().get("font_name"),))
+
+    def test_every_style_name_maps_to_its_own_settings_key(self):
+        """الخريطة injective: اسمين ستايل على نفس مفتاح الإعدادات مش مسموح.
+
+        النهارده التصادم بيبان بس نتيجةً: واحد بياخد مكان التاني في السكوت.
+        التصادم اللي قيمته واحدة في الاتنين مش بيبان خالص. السطر ده بيخلي
+        الخاصية مكتوبة بدل ما تكون حادثة.
+        """
+        from subflow_qt.burnpanel import PRESET_LEGACY, STYLE_SETTINGS
+        keys = list(STYLE_SETTINGS.values())
+        self.assertEqual(len(keys), len(set(keys)),
+                         "two style names share one settings key: %r" % (STYLE_SETTINGS,))
+        renamed = {name for name, key in STYLE_SETTINGS.items() if name != key}
+        self.assertEqual(set(PRESET_LEGACY), renamed,
+                         "the legacy map covers %r, the renamed fields are %r"
+                         % (sorted(PRESET_LEGACY), sorted(renamed)))
+        for name, key in PRESET_LEGACY.items():
+            self.assertEqual(STYLE_SETTINGS[name], key,
+                             "the legacy map disagrees with the map it comes from")

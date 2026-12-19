@@ -21,15 +21,28 @@ STYLE_SETTINGS = {"font_size": "font_size", "color_label": "font_color",
                   "position": "position", "outline": "outline",
                   "family": "font_name"}
 STYLE_KEYS = tuple(STYLE_SETTINGS.values())
-# نفس الخريطة في الاتجاه التاني: بتتقرا بيها القوالب المحفوظة. مافيش خريطة
-# تانية مكتوبة بالإيد، عشان مايبقاش فيه شكلين بيقولوا نفس الحاجة.
+# نفس الخريطة، ونفس الاتجاه، بس من غير الأسماء اللي الاسم فيها هو المفتاح
+# (font_size، position، outline): اللي فاضل هو الأسماء اللي القوالب القديمة
+# اتخزنت بمفاتيحها، color_label←font_color و family←font_name. دي مش خريطة
+# تانية ولا اتجاه تاني، فهي مش محتاجة تتكتب بالإيد تاني.
 PRESET_LEGACY = {name: key for name, key in STYLE_SETTINGS.items() if name != key}
+
+# الحقول اللي الفاضي فيها قيمة حقيقية مش غياب: family فاضية معناها خط تلقائي،
+# ودي قيمة المستخدم ممكن يختارها. أي حقل تاني، وجود الاسم بقيمة فاضية أو None
+# معناه إن القالب مش حامل قيمة، فبيرجع للاسم القديم. من غير التفريق ده، قالب
+# فيه color_label: "" وجنبه font_color حقيقي كان بيقرا الفاضي، البانل يرجع
+# White، و_changed يكتب White فوق اللون اللي الشخص حفظه.
+EMPTY_IS_A_VALUE = ("family",)
 
 
 def preset_field(style, name, default):
-    """حقل من قالب محفوظ: بالاسم اللي style() بيطلعه، وبالاسم القديم لو هو الموجود."""
+    """حقل من قالب محفوظ: الاسم الحالي لو حامل قيمة، وإلا الاسم القديم.
+
+    "الاسم موجود" مش زي "الاسم حامل قيمة": اللون والفونت بيقبلوا الفاضي على
+    إنه غياب، وfamily بتقبله على إنه خط تلقائي.
+    """
     style = style or {}
-    if name in style:
+    if name in style and (name in EMPTY_IS_A_VALUE or style[name] not in ("", None)):
         return style[name]
     return style.get(PRESET_LEGACY.get(name, name), default)
 
@@ -263,15 +276,25 @@ class BurnSettings(QtWidgets.QFrame):
         self.preset_delete.setEnabled(bool(name) and name in presets)
         if name in presets:
             style = presets[name]
-            self.size.setCurrentIndex(max(0, self.size.findData(int(style.get("font_size", 28) or 28))))
-            self.outline.setCurrentIndex(max(0, self.outline.findData(int(style.get("outline", 3) or 0))))
-            # القراءة بأسماء style() نفسها، مش بأسماء تانية بتتشابه معاها
-            self.color.setCurrentIndex(max(0, self.color.findData(
-                preset_field(style, "color_label", "White"))))
-            self.pos.setCurrentIndex(max(0, self.pos.findData(style.get("position", "Bottom"))))
-            family = preset_field(style, "family", "") or ""
-            self.auto_font.setChecked(not family)
-            self.font.setCurrentIndex(max(0, self.font.findData(family)))
+            # الإشارات مقفولة والقالب بيتطبق: كل خيار بيغيّر كان بيحفظ نسخة
+            # بالافتراضي في النص، فأول حفظين كانوا بيحملوا White و''. الحفظ
+            # واحد، بعد ما القالب كله يبقى على الشاشة.
+            widgets = (self.size, self.outline, self.color, self.pos, self.font, self.auto_font)
+            for widget in widgets:
+                widget.blockSignals(True)
+            try:
+                self.size.setCurrentIndex(max(0, self.size.findData(int(style.get("font_size", 28) or 28))))
+                self.outline.setCurrentIndex(max(0, self.outline.findData(int(style.get("outline", 3) or 0))))
+                # القراءة بأسماء style() نفسها، مش بأسماء تانية بتتشابه معاها
+                self.color.setCurrentIndex(max(0, self.color.findData(
+                    preset_field(style, "color_label", "White"))))
+                self.pos.setCurrentIndex(max(0, self.pos.findData(style.get("position", "Bottom"))))
+                family = preset_field(style, "family", "") or ""
+                self.auto_font.setChecked(not family)
+                self.font.setCurrentIndex(max(0, self.font.findData(family)))
+            finally:
+                for widget in widgets:
+                    widget.blockSignals(False)
             self._changed()
 
     def save_preset(self):
