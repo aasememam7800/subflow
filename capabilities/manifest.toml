@@ -352,7 +352,7 @@ observed = "the session events for this family's controls, each control's state 
 code = ["subflow_qt/window.py:MainWindow"]
 check = "both"
 person = "docs/capabilities/families-person.md#preview"
-proven = { "ui-control:preview_btn" = "tests/test_qt_media_smoke.py::MediaSmoke::test_the_card_draws_the_cue_text_over_the_frame" }
+proven = { "ui-control:style_btn" = "tests/test_capability_window_preview.py::PreviewStyleTest::test_ui_control_style_btn", "ui-control:font" = "tests/test_capability_window_preview.py::PreviewStyleTest::test_ui_control_font", "ui-control:color" = "tests/test_capability_window_preview.py::PreviewStyleTest::test_ui_control_color", "ui-control:size" = "tests/test_capability_window_preview.py::PreviewStyleTest::test_ui_control_size", "ui-control:preview_btn" = "tests/test_qt_media_smoke.py::MediaSmoke::test_the_card_draws_the_cue_text_over_the_frame"}
 covers = ["ui-control:play_btn", "ui-control:preview_btn", "ui-control:render_btn", "ui-control:style", "ui-control:style_btn", "ui-control:font", "ui-control:font_box", "ui-control:color", "ui-control:size"]
 since = "2026-12-19"
 

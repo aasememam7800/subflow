@@ -90,6 +90,6 @@ ids: ui-control:subtitle_edit_btn, ui-control:undo_btn, ui-control:redo_btn, ui-
 ما رجّعش النص، أو العلامة اتحطّت على سطر تاني، أو المحرر الخارجي فتح ملف تاني.
 
 ## preview
-ids: ui-control:play_btn, ui-control:preview_btn, ui-control:render_btn, ui-control:style, ui-control:style_btn, ui-control:font, ui-control:font_box, ui-control:color, ui-control:size
+ids: ui-control:play_btn, ui-control:render_btn, ui-control:style, ui-control:font_box
 شغّل الملف، وغيّر الخط واللون والحجم، واعمل معاينة حرق، وشوف الفريم قبل الحرق
 الكامل. **فشل:** المعاينة بتعرض ستايل غير اللي هيتحرق، أو الصوت مش بيلعب.
