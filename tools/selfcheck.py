@@ -185,16 +185,23 @@ def check_rows(rows, root, today=None):
                 problems.append({"row": row_id, "problem": trouble})
         if not row.get("code"):
             problems.append({"row": row_id, "problem": "no code path named"})
-        if check in ("auto", "both"):
-            trouble = resolve_runner(root, str(row.get("auto") or ""))
-            if trouble:
-                problems.append({"row": row_id, "problem": "auto check: %s" % trouble})
-        proven = [str(item) for item in (row.get("proven") or [])]
+        proven = row.get("proven") or {}
+        if not isinstance(proven, dict):
+            problems.append({"row": row_id,
+                             "problem": "proven must be a table of capability id to runner"})
+            proven = {}
         covers = [str(item) for item in (row.get("covers") or [])]
-        for item in proven:
-            if item not in covers:
+        if row.get("auto"):
+            problems.append({"row": row_id,
+                             "problem": "auto is gone: the runner lives beside the id it proves, in proven"})
+        for cap, runner in proven.items():
+            if str(cap) not in covers:
                 problems.append({"row": row_id,
-                                 "problem": "proven names %s, which the row does not cover" % item})
+                                 "problem": "proven names %s, which the row does not cover" % cap})
+            trouble = resolve_runner(root, str(runner))
+            if trouble:
+                problems.append({"row": row_id,
+                                 "problem": "proven %s: %s" % (cap, trouble)})
         if check in ("auto", "both") and not proven and covers:
             problems.append({"row": row_id,
                              "problem": "an automatic check with no member it actually proves"})
@@ -223,7 +230,7 @@ def reconcile(rows, ids):
     for row in rows:
         for cap in row.get("covers") or []:
             covered.add(str(cap))
-        for cap in row.get("proven") or []:
+        for cap in (row.get("proven") or {}):
             measured.add(str(cap))
     known = set(ids)
     gaps = sorted(known - covered)

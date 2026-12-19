@@ -26,7 +26,6 @@ title = "قدرة واحدة"
 expected = "الشخص بيشوف حاجة، والملاحظة اللي بتقيسها اسمها كذا"
 code = ["mod.py:work"]
 check = "auto"
-auto = "tests/test_mod.py::ModTests::test_work"
 since = "2026-12-19"
 """
 
@@ -81,15 +80,9 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
         self.assertIn("does not define", json.dumps(report["problems"], ensure_ascii=False))
 
-    def test_a_runner_target_that_does_not_exist_is_a_problem(self):
-        self.write(BASE_ROW.replace("::test_work", "::test_gone"))
-        report = self.report()
-        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
-        self.assertIn("does not define test_gone", json.dumps(report["problems"], ensure_ascii=False))
-
     def test_a_person_row_needs_its_steps_written_down(self):
         body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
-            'auto = "tests/test_mod.py::ModTests::test_work"', 'person = "docs/none.md"')
+            'since = "2026-12-19"', 'person = "docs/none.md"\nsince = "2026-12-19"')
         self.write(body)
         report = self.report()
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
@@ -97,8 +90,8 @@ class SelfCheckTests(unittest.TestCase):
 
     def test_a_waiver_past_its_expiry_is_a_problem(self):
         body = BASE_ROW.replace('check = "auto"', 'check = "none"').replace(
-            'auto = "tests/test_mod.py::ModTests::test_work"',
-            'waived = { reason = "مش وقته", by = "أشرف", expires = "2020-01-01" }')
+            'since = "2026-12-19"',
+            'waived = { reason = "مش وقته", by = "أشرف", expires = "2020-01-01" }\nsince = "2026-12-19"')
         self.write(body)
         report = self.report()
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
@@ -134,16 +127,31 @@ class SelfCheckTests(unittest.TestCase):
 
     def test_a_proven_member_must_be_one_the_row_actually_covers(self):
         body = BASE_ROW.replace('since = "2026-12-19"',
-                                'covers = ["ui-control:start_btn"]\nproven = ["ui-control:other_btn"]\nsince = "2026-12-19"')
+                                'covers = ["ui-control:start_btn"]\nproven = { "ui-control:other_btn" = "tests/test_mod.py::ModTests::test_work" }\nsince = "2026-12-19"')
         self.write(body)
         report = self.report(ids=["ui-control:start_btn", "ui-control:other_btn"])
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
         self.assertIn("which the row does not cover", json.dumps(report["problems"], ensure_ascii=False))
 
+    def test_a_proven_runner_that_does_not_exist_is_a_problem(self):
+        body = BASE_ROW.replace('since = "2026-12-19"',
+                                'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_gone" }\nsince = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        self.assertIn("does not define test_gone", json.dumps(report["problems"], ensure_ascii=False))
+
+    def test_the_row_level_auto_field_is_gone(self):
+        body = BASE_ROW.replace('check = "auto"', 'check = "auto"\nauto = "tests/test_mod.py::ModTests::test_work"')
+        self.write(body)
+        report = self.report()
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        self.assertIn("auto is gone", json.dumps(report["problems"], ensure_ascii=False))
+
     def test_a_person_row_cannot_claim_an_automatically_proven_member(self):
         body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
-            'auto = "tests/test_mod.py::ModTests::test_work"',
-            'person = "docs/steps.md"\nproven = ["ui-control:start_btn"]')
+            'since = "2026-12-19"',
+            'person = "docs/steps.md"\nproven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work" }\nsince = "2026-12-19"')
         with open(os.path.join(self.root, "docs_steps.md"), "w") as handle:
             handle.write("x")
         body = body.replace('"docs/steps.md"', '"docs_steps.md"')
@@ -151,6 +159,17 @@ class SelfCheckTests(unittest.TestCase):
         report = self.report(ids=["ui-control:start_btn"])
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
         self.assertIn("person-only row cannot claim", json.dumps(report["problems"], ensure_ascii=False))
+
+    def test_the_measured_count_is_keys_not_rows(self):
+        row = BASE_ROW.replace('since = "2026-12-19"',
+            'covers = ["ui-control:start_btn", "ui-control:clear_btn"]\n'
+            'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work",'
+            ' "ui-control:clear_btn" = "tests/test_mod.py::ModTests::test_work" }\n'
+            'since = "2026-12-19"')
+        self.write(row)
+        report = self.report(ids=["ui-control:start_btn", "ui-control:clear_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
+        self.assertEqual(len(report["measured"]), 2, "one row with two checks must count two")
 
     def test_the_manifest_in_this_tree_has_no_problems(self):
         report = selfcheck.run(root=ROOT, manifest=os.path.join(ROOT, "capabilities", "manifest.toml"))
