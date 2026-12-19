@@ -14,9 +14,16 @@ name: Verdict gate
 # edit the gate that judges it.
 
 on:
-  # Opened, head moved, reopened, marked ready, or the description changed.
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+  # GitHub restricts pull_request_target on public repositories by default, so
+  # a workflow using it fails to start: "GitHub restricts pull_request_target
+  # on public repositories by default. To allow the event trigger, configure an
+  # Actions policy." Rather than ask for that policy to be loosened, the gate
+  # runs when another workflow finishes on a pull request. `workflow_run` runs
+  # from the default branch, which is the property that matters: a pull request
+  # cannot edit the gate that judges it.
+  workflow_run:
+    workflows: ["Build Windows exe", "Capability parity"]
+    types: [completed]
   # A verdict is posted, edited or deleted: re-decide on the same head.
   issue_comment:
     types: [created, edited, deleted]
@@ -64,7 +71,7 @@ jobs:
             merge_group)
               ref="$(jq -r .merge_group.base_ref "$GITHUB_EVENT_PATH" | sed 's|^refs/heads/||')"
               ;;
-            workflow_dispatch)
+            workflow_dispatch|workflow_run)
               ref="$(jq -r .repository.default_branch "$GITHUB_EVENT_PATH")"
               ;;
             *)

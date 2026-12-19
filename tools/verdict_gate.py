@@ -402,6 +402,18 @@ def main(argv=None):
     elif args.event_name == "issue_comment":
         number = event["issue"]["number"]
         targets = [(number, api.pull(number)["head"]["sha"])]
+    elif args.event_name == "workflow_run":
+        # The gate runs from main when another workflow finishes on a pull
+        # request, because pull_request_target is blocked by GitHub's default
+        # policy on public repositories and a pull_request trigger would run
+        # the pull request's own copy of the gate.
+        run = event.get("workflow_run") or {}
+        pull_requests = run.get("pull_requests") or []
+        if not pull_requests:
+            print("this workflow run is not on a pull request; nothing to gate")
+            return 0
+        entry = pull_requests[0]
+        targets = [(entry["number"], entry["head"]["sha"])]
     elif args.event_name in ("pull_request_target", "pull_request"):
         pull = event["pull_request"]
         targets = [(pull["number"], pull["head"]["sha"])]
