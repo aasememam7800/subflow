@@ -1,0 +1,212 @@
+# -*- coding: utf-8 -*-
+"""بوّابات الجودة نفسها: كل بوّابة بتتأكد إنها بتفشل لما لازم تفشل.
+
+القاعدة 2 و3 في الدستور: الفحص اللي مش قادر يفشل أسوأ من مفيش فحص، والاختبار
+اللي مبيتوريش إنه بيفشل مبيثبتش حاجة. الاختبارات دي بتشغّل البوّابات على شجرة
+مكسورة عمدًا وبتتأكد إنها بترجع غير صفر، وبعدين على الحالة السليمة وبتتأكد
+إنها بترجع صفر. نفس الحالات موجودة كـ--self-test جوه كل أداة وبتشتغل في
+workflow الجودة، والاختبارات دي بتشغّلها في شظايا CI العادية كمان.
+"""
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import ci_identity  # noqa: E402
+import docs_refs  # noqa: E402
+import merge_tree_gate  # noqa: E402
+import recurring_errors  # noqa: E402
+
+
+def write(folder, relative, text):
+    path = os.path.join(folder, relative)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return path
+
+
+def quiet_report(function, *args):
+    """نفس الفحص بلا طباعة: النتيجة هي رمز الخروج."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        return function(*args)
+
+
+class DocsReferenceTests(unittest.TestCase):
+    """إحالة على اختبار مش موجود في الوثائق: البوّابة لازم تفشل."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        write(self.folder, "tests/test_live.py",
+              "import unittest\n\n\nclass T(unittest.TestCase):\n"
+              "    def test_a_method(self):\n        pass\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def test_a_dead_docs_reference_fails_the_gate(self):
+        write(self.folder, "docs/guide.md", "see `tests/test_gone.py`\n")
+        self.assertEqual(quiet_report(docs_refs.report, self.folder), 1)
+        write(self.folder, "docs/guide.md", "see `tests/test_live.py`\n")
+        self.assertEqual(quiet_report(docs_refs.report, self.folder), 0)
+
+    def test_a_history_line_is_exempt_and_the_marker_is_checked(self):
+        write(self.folder, "docs/guide.md",
+              "`tests/test_gone.py` went away\n"
+              "<!-- not-in-tree: deleted with the page suite -->\n")
+        self.assertEqual(quiet_report(docs_refs.report, self.folder), 0)
+        # نفس العلامة على حاجة موجودة: العلامة بقت قديمة والبوّابة بتفشل
+        write(self.folder, "docs/guide.md",
+              "`tests/test_live.py` is here\n"
+              "<!-- not-in-tree: no reason at all -->\n")
+        self.assertEqual(quiet_report(docs_refs.report, self.folder), 1)
+
+    def test_the_docs_in_this_tree_resolve(self):
+        self.assertEqual(quiet_report(docs_refs.report, ROOT), 0)
+
+
+class IdentityJudgeTests(unittest.TestCase):
+    """شهادة run على commit تاني مش دليل على الـcommit اللي بيتحكم عليه."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.commit = "a" * 40
+        self.tree = "b" * 40
+        self.other = "c" * 40
+
+    def tearDown(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def evidence(self, name, commit, tree):
+        path = os.path.join(self.folder, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"commit": commit, "tree": tree}, handle)
+        return path
+
+    def test_evidence_from_another_commit_is_not_ready(self):
+        good = self.evidence("good.json", self.commit, self.tree)
+        self.assertEqual(quiet_report(ci_identity.judge, self.commit, [good],
+                                      ".", self.tree), 0)
+        elsewhere = self.evidence("elsewhere.json", self.other, self.tree)
+        self.assertEqual(quiet_report(ci_identity.judge, self.commit,
+                                      [good, elsewhere], ".", self.tree), 1)
+
+    def test_the_same_commit_on_another_tree_is_not_ready(self):
+        wrong = self.evidence("wrong-tree.json", self.commit, self.other)
+        self.assertEqual(quiet_report(ci_identity.judge, self.commit, [wrong],
+                                      ".", self.tree), 1)
+
+    def test_no_evidence_is_not_a_verdict(self):
+        self.assertEqual(quiet_report(ci_identity.judge, self.commit, [],
+                                      ".", self.tree), 1)
+
+
+class MergeTreeTests(unittest.TestCase):
+    """الشجرة اللي اندمجت لازم تكون نفس شجرة إعادة بناء الدمج."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.repo = os.path.join(self.folder, "repo")
+        os.makedirs(self.repo)
+
+        def git(*args):
+            return subprocess.run(("git",) + args, cwd=self.repo,
+                                  capture_output=True, text=True)
+
+        self.git = git
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "gate@example.invalid")
+        git("config", "user.name", "gate test")
+        git("config", "commit.gpgsign", "false")
+        write(self.repo, "a.txt", "one\n")
+        git("add", "-A")
+        git("commit", "-m", "base")
+        git("checkout", "-q", "-b", "feature")
+        write(self.repo, "b.txt", "feature\n")
+        git("add", "-A")
+        git("commit", "-m", "feature")
+        git("checkout", "-q", "main")
+        write(self.repo, "c.txt", "main\n")
+        git("add", "-A")
+        git("commit", "-m", "main")
+        git("merge", "--no-ff", "-m", "merge feature", "feature")
+
+    def tearDown(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def test_a_clean_merge_matches_its_rebuild(self):
+        self.assertEqual(quiet_report(merge_tree_gate.check_commit, self.repo,
+                                      "HEAD"), 0)
+
+    def test_a_merge_whose_tree_was_edited_fails(self):
+        clean = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("checkout", "-q", clean)
+        write(self.repo, "a.txt", "one\ntwo\n")
+        self.git("add", "-A")
+        self.git("commit", "-m", "tamper")
+        self.git("reset", "--soft", clean)
+        self.git("commit", "--amend", "--no-edit", "--allow-empty")
+        edited = self.git("rev-parse", "HEAD").stdout.strip()
+        self.assertNotEqual(edited, clean)
+        self.assertEqual(quiet_report(merge_tree_gate.check_commit, self.repo,
+                                      "HEAD"), 1)
+
+
+class RecurringErrorTests(unittest.TestCase):
+    """سجل الأخطاء المتكررة: بند من غير اختبار موجود مش بند."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        write(self.folder, "docs/guide.md", "# guide\n")
+        write(self.folder, "tests/test_live.py",
+              "import unittest\n\n\nclass T(unittest.TestCase):\n"
+              "    def test_a_method(self):\n        pass\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def registry(self, **overrides):
+        entry = {
+            "id": "an-example-error",
+            "summary": "it came back",
+            "guard": "the test asserts the behaviour",
+            "occurrences": [
+                {"date": "2026-12-18", "evidence": "docs/guide.md", "note": "first"},
+                {"date": "2026-12-19", "evidence": "docs/guide.md", "note": "second"},
+            ],
+            "test": "tests/test_live.py::test_a_method",
+        }
+        entry.update(overrides)
+        return {"version": 1, "errors": [entry]}
+
+    def check(self, registry):
+        path = os.path.join(self.folder, "registry.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(registry, handle)
+        return quiet_report(recurring_errors.report, path, self.folder)
+
+    def test_a_healthy_entry_passes(self):
+        self.assertEqual(self.check(self.registry()), 0)
+
+    def test_an_error_that_happened_once_is_not_a_register_entry(self):
+        once = [{"date": "2026-12-19", "evidence": "docs/guide.md", "note": "once"}]
+        self.assertEqual(self.check(self.registry(occurrences=once)), 1)
+
+    def test_an_entry_whose_test_is_gone_fails(self):
+        self.assertEqual(self.check(self.registry(
+            test="tests/test_live.py::test_never_written")), 1)
+        self.assertEqual(self.check(self.registry(
+            test="tests/test_gone.py::test_a_method")), 1)
+
+    def test_the_register_in_this_tree_is_clean(self):
+        self.assertEqual(quiet_report(recurring_errors.report,
+                                      recurring_errors.DEFAULT_REGISTRY, ROOT), 0)
