@@ -54,33 +54,44 @@ def collected_tests(tree):
     """أسماء الاختبارات اللي tools/run_tests.py بيجمعها من وحدة واحدة.
 
     القواعد من run_tests.py نفسه: دالة `test_*` على مستوى الوحدة (sync أو
-    async)، وطريقة `test_*` متزامنة جوه class بيورث unittest.TestCase ومعرّف
-    في نفس الوحدة. طريقة async، أو طريقة في class مش TestCase، أو تعريف
-    متداخل/مشروط — الـrunner بيرفضها وبيعاملها مشكلة، فالبوابة مش بتعتبرها
-    اختبار موجود: بوّابة بتقول «موجود» والـrunner مش بيشغّله مش بوّابة.
+    async)، وطريقة `test_*` متزامنة جوه class بيورث unittest.TestCase فعليًا
+    ومعرّف في نفس الوحدة. الوراثة بتتحل من الاستيراد الحقيقي مش من شكل الاسم:
+    `from unittest import TestCase as Case` بيخلي `Case` هو TestCase، وclass
+    بيرث أب عادي اسمه `OrdinaryTestCase` مش TestCase حتى لو اسمه بيوحي بكده.
     """
+    module_aliases = set()
+    case_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "unittest" or alias.name.startswith("unittest."):
+                    module_aliases.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module == "unittest" or module.startswith("unittest."):
+                for alias in node.names:
+                    if alias.name == "TestCase":
+                        case_names.add(alias.asname or alias.name)
     classes = {node.name: node for node in tree.body
                if isinstance(node, ast.ClassDef)}
 
     def is_test_case(name, seen=None):
         node = classes.get(name)
         if node is None:
-            return name == "TestCase" or name.endswith("TestCase")
+            return False
         seen = seen if seen is not None else set()
         if name in seen:
             return False
         seen.add(name)
         for base in node.bases:
-            if isinstance(base, ast.Attribute):
-                base_name = base.attr
-            elif isinstance(base, ast.Name):
-                base_name = base.id
-            else:
-                continue
-            if base_name == "TestCase" or base_name.endswith("TestCase"):
-                return True
-            if base_name in classes and is_test_case(base_name, seen):
-                return True
+            if isinstance(base, ast.Name):
+                if base.id in case_names:
+                    return True
+                if base.id in classes and is_test_case(base.id, seen):
+                    return True
+            elif isinstance(base, ast.Attribute) and base.attr == "TestCase":
+                if isinstance(base.value, ast.Name) and base.value.id in module_aliases:
+                    return True
         return False
 
     names = set()
@@ -293,6 +304,15 @@ def self_test():
     with open(os.path.join(scratch, "tests", "test_documented.py"), "w",
               encoding="utf-8") as handle:
         handle.write('"""Example:\n\ndef test_ghost():\n    pass\n"""\n')
+    with open(os.path.join(scratch, "tests", "test_lookalike.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("class OrdinaryTestCase:\n    pass\n\n\n"
+                     "class T(OrdinaryTestCase):\n"
+                     "    def test_ghost(self):\n        pass\n")
+    with open(os.path.join(scratch, "tests", "test_renamed.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("from unittest import TestCase as Case\n\n\n"
+                     "class T(Case):\n    def test_renamed(self):\n        pass\n")
     with open(os.path.join(scratch, "tests", "test_plain_class.py"), "w",
               encoding="utf-8") as handle:
         handle.write("class T:\n    def test_ghost(self):\n        pass\n")
@@ -341,6 +361,10 @@ def self_test():
              "note": "a"},
             {"id": "second-telling", "date": "2026-12-19",
              "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
+        ("a class whose base only looks like TestCase", _registry(
+            test="tests/test_lookalike.py::test_ghost"), 1),
+        ("TestCase imported under another name", _registry(
+            test="tests/test_renamed.py::test_renamed"), 0),
         ("a test that is a method of a plain class", _registry(
             test="tests/test_plain_class.py::test_ghost"), 1),
         ("a test that is an async class method", _registry(
