@@ -99,6 +99,9 @@ class QueueCountsTest(unittest.TestCase):
         colour = STATE_COLORS.get(filestate.NO_SPEECH)
         self.assertIsNotNone(colour, "a finished no-speech row has no colour of its own")
         self.assertIn(colour[2], row.chip.styleSheet())
+        # والشيب كلمة قصيرة: الجملة الكاملة بتتقص هي واسم الملف في صف ضيق
+        self.assertEqual(row.chip.text(), tr("state_no_speech_short"))
+        self.assertLess(len(row.chip.text()), len(tr("state_no_speech")))
         self.assertNotIn(STATE_COLORS[WAITING][2], row.chip.styleSheet())
 
     def test_the_summary_counts_each_state_separately(self):

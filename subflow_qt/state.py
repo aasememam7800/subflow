@@ -671,7 +671,9 @@ class Preset(object):
 
 
 PHASE_KEYS = {
-    "no_speech": "state_no_speech",
+    # الشيب بياخد الكلمة القصيرة، والجملة الكاملة (state_no_speech) هي اللي
+    # سطر الأعداد بيقولاها. الجملة في الشيب كانت بتتقص هي واسم الملف.
+    "no_speech": "state_no_speech_short",
     "done_without_translation": "state_without_translation",
     "done_without_burn": "state_without_burn",
     "done_without_translation_and_burn": "state_without_translation_and_burn",
