@@ -247,7 +247,8 @@ expected = """Files arrive in the queue, are shown by name and state, and can be
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "auto"
+check = "both"
+person = "docs/capabilities/families-person.md#queue"
 proven = { "ui-control:add_btn" = "tests/test_qt_workspace_queue.py::WorkspaceTest::test_add_paths_filters_dedupes_and_expands_folders" }
 covers = ["ui-control:add_btn", "ui-control:choose", "ui-control:clear_btn", "ui-control:area", "ui-control:table", "ui-control:view", "ui-control:button", "ui-control:newest", "ui-control:older", "ui-control:name", "ui-control:naming", "ui-control:out", "ui-control:src", "ui-control:dst", "ui-control:pos", "ui-control:folder_btn", "ui-control:open_output", "ui-control:open_btn"]
 since = "2026-12-19"
@@ -349,7 +350,8 @@ expected = """The preview plays the cue at its time, with the style that will be
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "auto"
+check = "both"
+person = "docs/capabilities/families-person.md#preview"
 proven = { "ui-control:preview_btn" = "tests/test_qt_media_smoke.py::MediaSmoke::test_the_card_draws_the_cue_text_over_the_frame" }
 covers = ["ui-control:play_btn", "ui-control:preview_btn", "ui-control:render_btn", "ui-control:style", "ui-control:style_btn", "ui-control:font", "ui-control:font_box", "ui-control:color", "ui-control:size"]
 since = "2026-12-19"
@@ -378,7 +380,8 @@ expected = """Editing a line, undoing it and flagging it leave the line as the p
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "auto"
+check = "both"
+person = "docs/capabilities/families-person.md#editor"
 proven = { "ui-control:fix_btn" = "tests/test_qt_workspace_editor_rows.py::WorkspaceTest::test_tidy_runs_after_the_user_agrees" }
 covers = ["ui-control:subtitle_edit_btn", "ui-control:undo_btn", "ui-control:redo_btn", "ui-control:strip_undo", "ui-control:flag_btn", "ui-control:follow_btn", "ui-control:copy_btn", "ui-control:fix_btn", "ui-control:swap_btn"]
 since = "2026-12-19"
@@ -406,9 +409,10 @@ expected = """Glossary, memory and key fields accept what is typed and do not le
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "auto"
-proven = { "ui-control:glossary_edit" = "tests/test_qt_glossary_io.py::GlossaryIoTest::test_importing_a_glossary_file_reaches_the_box_and_the_settings" }
 covers = ["ui-control:glossary_edit", "ui-control:glossary_export_btn", "ui-control:glossary_import_btn", "ui-control:tm_clear_btn", "ui-control:tm_export_btn", "ui-control:tm_import_btn", "ui-control:corrections_edit", "ui-control:deepl_edit", "ui-control:gcloud_edit", "ui-control:download_btn"]
+proven = { "ui-control:glossary_edit" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_glossary_edit", "ui-control:glossary_export_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_glossary_export_btn", "ui-control:glossary_import_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_glossary_import_btn", "ui-control:tm_clear_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_tm_clear_btn", "ui-control:tm_export_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_tm_export_btn", "ui-control:tm_import_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_tm_import_btn", "ui-control:corrections_edit" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_corrections_edit", "ui-control:deepl_edit" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_deepl_edit", "ui-control:gcloud_edit" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_gcloud_edit" }
+check = "both"
+person = "docs/capabilities/families-person.md#glossaryui"
 since = "2026-12-19"
 
 [[capability]]
@@ -420,9 +424,8 @@ expected = """The music button adds a bed to the run it was pressed on
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
-person = "docs/capabilities/families-person.md#musicui"
-proven = {}
+check = "auto"
+proven = { "ui-control:music_btn" = "tests/test_capability_window_settings.py::MusicButtonTest::test_ui_control_music_btn" }
 covers = ["ui-control:music_btn"]
 since = "2026-12-19"
 

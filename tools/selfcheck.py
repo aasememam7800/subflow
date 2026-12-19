@@ -143,8 +143,11 @@ def person_sections(root, doc):
     السطر ده هو اللي بيخلّي «شخصي» حالة معروفة، مش صندوق أسود: البوابة تقدر
     تقول القدرة دي ورا خطوة شخص، ومين الخطوة.
     """
-    path = os.path.join(root, str(doc or "").split("#", 1)[0])
-    if not os.path.exists(path):
+    name = str(doc or "").split("#", 1)[0]
+    if not name:
+        return {}
+    path = os.path.join(root, name)
+    if not os.path.isfile(path):
         return {}
     with open(path, encoding="utf-8") as handle:
         text = handle.read()
@@ -168,6 +171,16 @@ def person_ids(root, doc):
     anchor = _slug(str(doc or "").split("#", 1)[1]) if "#" in str(doc or "") else ""
     if anchor:
         return list(sections.get(anchor) or [])
+    if not sections:
+        # مستند من غير عناوين: سطر ids في أوله بيكفي
+        name = str(doc or "").split("#", 1)[0]
+        path = os.path.join(root, name) if name else ""
+        if path and os.path.isfile(path):
+            with open(path, encoding="utf-8") as handle:
+                for line in handle:
+                    if line.strip().lower().startswith(IDS_PREFIX):
+                        return [item for item in re.split(r"[,\s]+", line.split(":", 1)[1]) if item]
+        return []
     seen = []
     for items in sections.values():
         seen.extend(items)
