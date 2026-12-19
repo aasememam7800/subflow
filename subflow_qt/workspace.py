@@ -597,7 +597,6 @@ class Workspace(QtWidgets.QWidget):
         height = int(max(160, min(320, (media - 20) * 9 / 16.0)))
         self.player.surface.setMinimumHeight(160)
         self.player.surface.setMaximumHeight(height)
-        # الفيديو بياخد مساحته الحقيقية، ومعاينة الأسلوب بتتنازل: هي اللي
-        # بتقول نفس اللي الصورة بتقوله دلوقتي.
-        if hasattr(self, "detail"):
-            self.detail.setMaximumHeight(max(160, self.height() - height - 190))
+        # الفيديو بياخد مساحته من sizeHint بتاعه (16:9)، والتفاصيل بتاخد
+        # الباقي. من غير setMaximumHeight هنا: تغيير حدّ جوه resizeEvent
+        # بيعمل دورة تخطيط تانية ويرجّع resize من الأول.

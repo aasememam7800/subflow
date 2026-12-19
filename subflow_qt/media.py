@@ -360,6 +360,8 @@ class PlayerCard(QtWidgets.QWidget):
         self.play_btn.clicked.connect(self._toggle_play)
         self.time = label("", "PlayerTime")
         self.error = label("", "Warn")
+        # رسالة الفشل فيها اسم الملف، والعمود ضيق: بتلفّ بدل ما تتقصّ
+        self.error.setWordWrap(True)
         self.error.hide()
         self.follow_btn = QtWidgets.QPushButton()
         self.follow_btn.setObjectName("Toggle")
@@ -841,9 +843,18 @@ class LineDetail(QtWidgets.QWidget):
         self._apply_visibility()
 
     def _apply_visibility(self):
-        """مين يبان في الكارت: المحتوى لما فيه سطر، والحاجة اللي بتتنازل الأول."""
+        """مين يبان في الكارت: المحتوى لما فيه سطر، والحاجة اللي بتتنازل الأول.
+
+        بتتنفّذ من resizeEvent كمان، فبتتخطّى لو الحالة ما اتغيّرتش: كل
+        setVisible جوه resize بيعمل دورة تخطيط تانية، واللي كان بيحصل
+        recursion في eventFilter النافذة وقت سحب الشاشة.
+        """
         short = self.height() < 260
         has_line = self.line is not None
+        state = (short, has_line, bool(self.has_video))
+        if getattr(self, "_vis_state", None) == state:
+            return
+        self._vis_state = state
         for widget in (self.times_holder, self.speed, self.speed_bar, self.style_line):
             widget.setVisible(has_line)
         show_preview = has_line and not short and not self.has_video
