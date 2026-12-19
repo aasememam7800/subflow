@@ -137,3 +137,31 @@ class PresetTest(WorkspaceFixture, unittest.TestCase):
         panel._apply_preset()
         self.assertEqual(panel.color.currentData(), "Yellow")
         self.assertEqual(panel.settings.get("font_color"), "Yellow")
+
+    def test_a_legacy_only_preset_loads_without_writing_a_default_over_the_saved_colour(self):
+        """قالب بالشكل القديم بس: بيتحمّل بلونه وخطه، ومايكتبش افتراضي فوق المحفوظ.
+
+        الشكل القديم = font_color وfont_name ومفيش color_label ولا family خالص.
+        """
+        _engine, window = self.make()
+        panel = window.workspace.burn_panel
+        panel.settings["font_color"] = "Red"
+        panel.settings["font_name"] = "Courier New"
+        fonts = [panel.font.itemData(i) for i in range(panel.font.count())]
+        legacy_font = next(f for f in fonts if f and f != "Courier New")
+        presets = dict(panel.settings.get("presets") or {})
+        presets["قديم"] = {"font_size": 30, "font_color": "Yellow",
+                           "font_name": legacy_font, "position": "Top", "outline": 2}
+        panel.settings["presets"] = presets
+        panel._fill_presets("قديم")
+        panel.preset.setCurrentIndex(panel.preset.findData("قديم"))
+        panel._apply_preset()
+        stored = panel.engine.load_settings()
+        self.assertEqual(stored.get("font_color"), "Yellow",
+                         "a legacy-only preset wrote %r over the saved colour"
+                         % (stored.get("font_color"),))
+        self.assertEqual(stored.get("font_name"), legacy_font,
+                         "a legacy-only preset wrote %r over the saved font"
+                         % (stored.get("font_name"),))
+        self.assertEqual(panel.color.currentData(), "Yellow")
+        self.assertEqual(panel.font.currentData(), legacy_font)
