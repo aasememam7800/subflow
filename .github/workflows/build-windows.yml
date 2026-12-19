@@ -41,6 +41,12 @@ jobs:
           python-version: '3.11'
           architecture: 'x64'
 
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
+
       - name: Static release checks
         run: python check_release.py
 
@@ -87,6 +93,12 @@ jobs:
             requirements.txt
             requirements-qt.txt
             requirements-build.txt
+
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
 
       - name: Install dependencies
         run: |
@@ -278,6 +290,12 @@ jobs:
             requirements.txt
             requirements-qt.txt
             requirements-build.txt
+
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
 
       - name: Install dependencies
         run: |
