@@ -270,9 +270,28 @@ different commits that evening:
 | 155965625694 | 22:18:50Z | 23:18:54Z | `cancelled` |
 | 155965912873 | 22:20:25Z | 23:20:29Z | `cancelled` |
 
-A fifth was still running on `main` when this was written, which is the point
-that matters most: this was not one unlucky run, and `main` was not green at any
-point that night.
+A fifth was still running when this was written. The four are not one branch's
+bad luck either: they are on `feat/capability-manifest` and `ci/quality-gates`,
+across four different commits, and the run on `main` is the fifth. A defect that
+follows the shard rather than a branch is a defect in how the shard runs, not in
+what any one branch changed.
+
+**The comparison this rests on.** Shard 2 plans the same 31 files in the same
+order on `a2183b5e` (main, without the fix) and on `e43930b8` (with it), and so
+do shards 1, 3 and 4 - checked by running `tools/shard_plan.py` against both
+trees rather than by eye. Same shard, same files, same order: `a2183b5e` reaches
+the sixty-minute ceiling, and the first fixed head `685dfce6` finishes the same
+shard in 4m10s with `tests/test_qt_right_click.py` passing its ten tests in
+8.128s. The only difference between those trees is that file and the baseline
+entry that moves with it.
+
+**What that does not establish.** The mechanism. The file alone on Windows at
+the pre-fix base passes in 7.012s (run 50555266567, nine tests), so whatever
+wedges needs the shard's context rather than the file by itself; the guard
+removes an unbounded wait that is the only difference in that shard, and nobody
+has seen the dialog. The inference is strong and it is still an inference, so a
+stall returning after this fix is a live possibility and should be read as new
+information rather than as the fix having been wrong.
 
 Three things follow from those rows, and each one argues for a per-test timeout
 rather than for a longer job timeout.
