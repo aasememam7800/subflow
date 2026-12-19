@@ -46,6 +46,15 @@ def test_definitions(path):
                           text, re.MULTILINE))
 
 
+def _text(value):
+    """النص الفاضي والقيمة الغايبة زي بعض: null مش معرّف ولا ملاحظة.
+
+    str(None) هي "None"، و"None" نص مش فاضي — فبند بـid: null كان بيعدّي
+    كإنه معرّف، وnote: null كان بيعدّي كإنه ملاحظة مكتوبة.
+    """
+    return "" if value is None else str(value).strip()
+
+
 def evidence_problems(entry, root, where, seen_ids=None):
     problems = []
     occurrences = entry.get("occurrences")
@@ -60,7 +69,7 @@ def evidence_problems(entry, root, where, seen_ids=None):
         if not isinstance(occurrence, dict):
             problems.append("%s: not an object" % label)
             continue
-        date = str(occurrence.get("date", ""))
+        date = _text(occurrence.get("date"))
         if not DATE.match(date):
             problems.append("%s: date %r is not YYYY-MM-DD" % (label, date))
         else:
@@ -69,19 +78,19 @@ def evidence_problems(entry, root, where, seen_ids=None):
                 datetime.date.fromisoformat(date)
             except ValueError:
                 problems.append("%s: %s is not a real calendar date" % (label, date))
-        evidence = str(occurrence.get("evidence", "")).strip()
+        evidence = _text(occurrence.get("evidence"))
         if not evidence:
             problems.append("%s: no evidence" % label)
         elif evidence.startswith("http://") or evidence.startswith("https://"):
             pass
         elif not os.path.exists(os.path.join(root, evidence)):
             problems.append("%s: evidence %s is not in the tree" % (label, evidence))
-        if not str(occurrence.get("note", "")).strip():
+        if not _text(occurrence.get("note")):
             problems.append("%s: no note saying what happened" % label)
         # الواقعة نفسها ليها معرّف: مرجع الدليل بيقول فين اتشافت، والمعرّف
         # بيقول إنها هي. من غير المعرّف، واقعتين بدليلين مختلفين لنفس الحادثة
         # بيتحسبوا اتنين وهما واحد.
-        occurrence_id = str(occurrence.get("id", "")).strip()
+        occurrence_id = _text(occurrence.get("id"))
         if not occurrence_id:
             problems.append("%s: no id, so this cannot be told apart from another "
                             "telling of the same occurrence" % label)
@@ -265,6 +274,16 @@ def self_test():
             {"id": "one-happening", "date": "2026-12-18",
              "evidence": "https://example.invalid/pr/1", "note": "seen in the PR"}]),
          1),
+        ("an occurrence whose id is null", _registry(occurrences=[
+            {"id": None, "date": "2026-12-18", "evidence": "docs/guide.md",
+             "note": "a"},
+            {"id": "second-telling", "date": "2026-12-19",
+             "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
+        ("an occurrence whose note is null", _registry(occurrences=[
+            {"id": "first-telling", "date": "2026-12-18",
+             "evidence": "docs/guide.md", "note": None},
+            {"id": "second-telling", "date": "2026-12-19",
+             "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
         ("an occurrence with no id", _registry(occurrences=[
             {"id": "", "date": "2026-12-18", "evidence": "docs/guide.md",
              "note": "a"},
