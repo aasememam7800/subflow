@@ -20,6 +20,7 @@
     python tools/recurring_errors.py --self-test
 """
 import argparse
+import ast
 import datetime
 import json
 import os
@@ -37,13 +38,32 @@ def read_text(path):
 
 
 def test_definitions(path):
-    """أسماء دوال test_* اللي في الملف، من النص مش من الاستيراد."""
+    """أسماء دوال test_* اللي الـrunner بيجمعها فعلًا، من الـAST.
+
+    regex كانت بتلاقي `def test_x` جوه نص توثيقي أو تعليق في ملف اختبار،
+    والـrunner مش بيجمعها — فالبند كان بيبقى مربوط بحرس مش موجود. الـAST
+    بيقرا الدوال الحقيقية بس، وبنفس الشكل اللي tools/run_tests.py بيجمع بيه:
+    دوال على مستوى الوحدة وطرق مباشرة جوه class.
+    """
     try:
-        text = read_text(path)
+        source = read_text(path)
     except OSError:
         return set()
-    return set(re.findall(r"^\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(",
-                          text, re.MULTILINE))
+    try:
+        tree = ast.parse(source, filename=str(path))
+    except SyntaxError:
+        return set()
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name.startswith("test_"):
+            names.add(node.name)
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        and item.name.startswith("test_"):
+                    names.add(item.name)
+    return names
 
 
 def _text(value):
@@ -90,7 +110,8 @@ def evidence_problems(entry, root, where, seen_ids=None):
         # الواقعة نفسها ليها معرّف: مرجع الدليل بيقول فين اتشافت، والمعرّف
         # بيقول إنها هي. من غير المعرّف، واقعتين بدليلين مختلفين لنفس الحادثة
         # بيتحسبوا اتنين وهما واحد.
-        occurrence_id = _text(occurrence.get("id"))
+        raw_id = occurrence.get("id")
+        occurrence_id = raw_id.strip() if isinstance(raw_id, str) else ""
         if not occurrence_id:
             problems.append("%s: no id, so this cannot be told apart from another "
                             "telling of the same occurrence" % label)
@@ -243,6 +264,9 @@ def self_test():
     os.makedirs(os.path.join(scratch, "tests"))
     with open(os.path.join(scratch, "docs", "guide.md"), "w", encoding="utf-8") as handle:
         handle.write("# guide\n")
+    with open(os.path.join(scratch, "tests", "test_documented.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write('"""Example:\n\ndef test_ghost():\n    pass\n"""\n')
     os.makedirs(os.path.join(scratch, "checks"))
     with open(os.path.join(scratch, "checks", "test_ghost.py"), "w",
               encoding="utf-8") as handle:
@@ -274,6 +298,18 @@ def self_test():
             {"id": "one-happening", "date": "2026-12-18",
              "evidence": "https://example.invalid/pr/1", "note": "seen in the PR"}]),
          1),
+        ("an occurrence whose id is false", _registry(occurrences=[
+            {"id": False, "date": "2026-12-18", "evidence": "docs/guide.md",
+             "note": "a"},
+            {"id": "second-telling", "date": "2026-12-19",
+             "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
+        ("an occurrence whose id is an empty list", _registry(occurrences=[
+            {"id": [], "date": "2026-12-18", "evidence": "docs/guide.md",
+             "note": "a"},
+            {"id": "second-telling", "date": "2026-12-19",
+             "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
+        ("a test defined only inside a docstring", _registry(
+            test="tests/test_documented.py::test_ghost"), 1),
         ("an occurrence whose id is null", _registry(occurrences=[
             {"id": None, "date": "2026-12-18", "evidence": "docs/guide.md",
              "note": "a"},
