@@ -12,8 +12,10 @@ from . import frozen
 from .widgets import button, label
 
 STYLE_KEYS = ("font_size", "font_color", "position", "outline", "font_name")
-# القالب المحفوظ بيتكتب بمفاتيح style()، والقراءة بقت من نفس المفاتيح. الأسماء
-# القديمة بتتقرأ كمان، لأن قوالب اتخفظت بيها قبل التصليح.
+# شكل واحد للقالب: اللي style() بيولّده هو اللي بيتقرأ في كل حتة، والمفاتيح
+# هي color_label و family. الخريطة اللي تحت للقراءة بس، عشان قوالب اتخفظت
+# بمفاتيح font_color و font_name قبل التصليح - ومفيش حاجة هنا بتكتبها تاني.
+# لو احتجت اسم تاني لمفتاح، ده معناه إن الشكل لازم يتغيّر في كل حتة مرة واحدة.
 PRESET_LEGACY = {"color_label": "font_color", "family": "font_name"}
 
 
