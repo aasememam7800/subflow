@@ -112,6 +112,21 @@ class QtUpdaterTests(unittest.TestCase):
         self.notice.update = replace(self.notice.update, url=self.base + "/installer")
         self.click(QtWidgets.QMessageBox.StandardButton.Yes)
 
+    def test_the_filter_survives_a_wrapper_with_no_state(self):
+        """الفلتر بيفضل مركّب في Qt بعد ما وبرة بايثون بتتقفل.
+
+        شوفناه مرة على ويندوز: Qt نادى الفلتر والوبرة كانت اتعملت من جديد فاضية
+        من غير __init__، فـself.window رمى AttributeError من جوه الحدث نفسه.
+        هنا بنعمل نفس الشكل بالظبط: كائن من غير حالة، والفلتر لازم يعدّي.
+        """
+        from PySide6 import QtGui
+        self.start()
+        bare = updater.UpdateNotice.__new__(updater.UpdateNotice)
+        self.assertFalse(hasattr(bare, "window"))
+        self.assertFalse(bare.eventFilter(self.window, QtGui.QShowEvent()))
+        # والنافذة بتمسك مرجع قوي للكائن، فالوبرة ما بتتقفلش من تحت الفلتر
+        self.assertIs(getattr(self.window, "_update_notice_keepalive", None), self.notice)
+
     def test_discovery_and_decline_never_request_installer(self):
         self.start()
         self.assertTrue(self.notice.button.isVisible())

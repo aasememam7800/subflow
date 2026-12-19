@@ -63,10 +63,20 @@ class UpdateNotice(QtCore.QObject):
                 changed.connect(lambda _code: self._render())
         QtWidgets.QApplication.instance().aboutToQuit.connect(self.stop)
         window.installEventFilter(self)
+        # الفلتر بيفضل مركّب في Qt بعد ما وبرة بايثون بتتقفل. لما الحدث ييجي،
+        # shiboken بيعمل وبرة جديدة من غير __init__، فمفيش self.window — وده
+        # طلع AttributeError من جوه حدث Qt مرة على ويندوز. النافذة بتمسك مرجع
+        # قوي، والفلتر ما بيقراش حالة مش موجودة.
+        window._update_notice_keepalive = self
         QtCore.QTimer.singleShot(0, self, self.check)
 
     def eventFilter(self, watched, event):
-        if watched is self.window and event.type() == QtCore.QEvent.Type.Show:
+        window = getattr(self, "window", None)
+        if window is None:
+            # وبرة اتعملت من جديد على كائن C++ لسه عايش: مفيش حالة تتقرا،
+            # والصح إن الفلتر يعدّي الحدث مش يرمي.
+            return False
+        if watched is window and event.type() == QtCore.QEvent.Type.Show:
             QtCore.QTimer.singleShot(0, self, self._check_when_shown)
         return super().eventFilter(watched, event)
 
