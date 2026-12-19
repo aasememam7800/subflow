@@ -1,0 +1,104 @@
+# تشخيص مؤقت على فرع منفصل، مش بيتدمج ومش بيلمس main.
+# الهدف: نعيد إنتاج تعليق شارد 2 على a2183b5e بنفس قائمة الملفات ونفس الترتيب
+# وفي عملية واحدة زي ما الـrunner بيعمل بالظبط، ونعرف آخر اختبار بدأ قبل الوقفة.
+name: Diag shard 2 full
+
+on:
+  # dispatch مش متاح لـworkflow مش موجود على الفرع الافتراضي، فـpush على
+  # الفرع ده هو الزناد. مفيش أي حاجة بتتضاف على main.
+  push:
+    branches: [ diag/shard2-full ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    name: diag (full shard 2, one process)
+    runs-on: windows-latest
+    # سقف الـjob فوق سقف الخطوتين: أي وقفة هنا وقفة حقيقية مش مهلة.
+    timeout-minutes: 40
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt -r requirements-build.txt
+
+      - name: Provide ffmpeg and ffprobe in build\tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install ffmpeg -y --no-progress
+          $ff = (Get-Command ffmpeg.exe).Source
+          New-Item -ItemType Directory -Force -Path build\tools | Out-Null
+          Copy-Item $ff build\tools\ffmpeg.exe
+          Copy-Item (Join-Path (Split-Path $ff) 'ffprobe.exe') build\tools\ffprobe.exe
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:GITHUB_WORKSPACE 'build\tools')
+          & build\tools\ffmpeg.exe -version | Select-Object -First 1
+
+      - name: Plan shard 2 exactly as CI does
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/shard_plan.py --shard 2 --of 4 --out shard2.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "shard2_files=$((Get-Content shard2.txt | Measure-Object -Line).Lines)"
+          Get-Content shard2.txt
+
+      # نفس أمر CI بالحرف، بلا أي instrument: قائمة الملفات من shard_plan،
+      # وعملية واحدة، والـRUN lines مفروشة. الحد 15 دقيقة: شارد 2 السليم في
+      # التشغيلات اللي فاتت كان دقايق معدودة، فأي حاجة تعدّي ربع ساعة وقفة.
+      - name: Full shard 2, exactly as the runner runs it (15 minute bound)
+        timeout-minutes: 15
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUNBUFFERED: '1'
+          PYTHONFAULTHANDLER: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-Content shard2.txt)
+          "shard2_files=$($files.Count)"
+          python -X faulthandler -u tools/run_tests.py --marker shard2-marker.json --timings timings-shard2.json @files
+          "shard_exit=$LASTEXITCODE"
+
+      # لو الخطوة اللي فوق اتقتلت عند الحد، دي بتعيد نفس الـ31 ملف بنفس
+      # الترتيب بـunittest -v: الاسم بيتطبع قبل تشغيل الاختبار، فآخر اسم
+      # ظاهر هو الاختبار اللي وقف. حد 10 دقايق.
+      - name: Same files with unittest -v so each test name prints before it runs (10 minute bound)
+        if: always()
+        timeout-minutes: 10
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUNBUFFERED: '1'
+          PYTHONFAULTHANDLER: '1'
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          $files = @(Get-Content shard2.txt)
+          "unittest_v_files=$($files.Count)"
+          python -X faulthandler -u -m unittest -v @files
+          "unittest_v_exit=$LASTEXITCODE"
+
+      - name: Upload the timings if any
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diag-shard2-timings
+          path: |
+            timings-shard2.json
+            shard2-marker.json
+            shard2.txt
+          if-no-files-found: warn
