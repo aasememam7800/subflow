@@ -55,12 +55,24 @@ def walk(root):
             yield os.path.join(base, name)
 
 
+def collected_by_runner(root, path):
+    """هل الـrunner بيقرا الملف ده أصلًا؟ tests/**/test_*.py بس."""
+    relative = os.path.relpath(path, root).replace(os.sep, "/")
+    parts = relative.split("/")
+    if len(parts) < 2 or parts[0] != "tests":
+        return False
+    name = parts[-1]
+    return name.startswith("test_") and name.endswith(".py")
+
+
 def inventory(root):
     """أسماء الاختبارات وملفات الاختبار اللي في الشجرة، مرة واحدة."""
     methods = set()
     modules = set()
     for path in walk(root):
-        if not path.endswith(".py"):
+        # الـrunner بيجمع tests/**/test_*.py بس. دالة helper اسمها test_*
+        # في ملف برّه المجلد ده مش اختبار، ومش بتصلّح إحالة في الوثائق.
+        if not collected_by_runner(root, path):
             continue
         name = os.path.basename(path)
         if name.startswith("test_") and os.sep + "tests" + os.sep in path + os.sep:
@@ -105,12 +117,7 @@ def targets(root):
 
 
 def definitions(path):
-    """أسماء دوال test_* اللي في ملف اختبار واحد، من الـAST.
-
-    regex كانت بتقبل `def test_x` مكتوب جوه نص توثيقي في ملف اختبار، والـrunner
-    مش بيجمعه — فإحالة على اختبار مش موجود كانت بتعدّي. الـAST بيقرا الدوال
-    الحقيقية بس، بنفس الشكل اللي tools/run_tests.py بيجمع بيه.
-    """
+    """أسماء الاختبارات اللي الـrunner بيجمعها من ملف اختبار واحد، من الـAST."""
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             source = handle.read()
@@ -120,14 +127,50 @@ def definitions(path):
         tree = ast.parse(source, filename=str(path))
     except SyntaxError:
         return set()
+    return collected_tests(tree)
+
+
+def collected_tests(tree):
+    """أسماء الاختبارات اللي tools/run_tests.py بيجمعها من وحدة واحدة.
+
+    القواعد من run_tests.py نفسه: دالة `test_*` على مستوى الوحدة (sync أو
+    async)، وطريقة `test_*` متزامنة جوه class بيورث unittest.TestCase ومعرّف
+    في نفس الوحدة. طريقة async، أو طريقة في class مش TestCase، أو تعريف
+    متداخل/مشروط — الـrunner بيرفضها وبيعاملها مشكلة، فالبوابة مش بتعتبرها
+    اختبار موجود: بوّابة بتقول «موجود» والـrunner مش بيشغّله مش بوّابة.
+    """
+    classes = {node.name: node for node in tree.body
+               if isinstance(node, ast.ClassDef)}
+
+    def is_test_case(name, seen=None):
+        node = classes.get(name)
+        if node is None:
+            return name == "TestCase" or name.endswith("TestCase")
+        seen = seen if seen is not None else set()
+        if name in seen:
+            return False
+        seen.add(name)
+        for base in node.bases:
+            if isinstance(base, ast.Attribute):
+                base_name = base.attr
+            elif isinstance(base, ast.Name):
+                base_name = base.id
+            else:
+                continue
+            if base_name == "TestCase" or base_name.endswith("TestCase"):
+                return True
+            if base_name in classes and is_test_case(base_name, seen):
+                return True
+        return False
+
     names = set()
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
                 and node.name.startswith("test_"):
             names.add(node.name)
-        elif isinstance(node, ast.ClassDef):
+        elif isinstance(node, ast.ClassDef) and is_test_case(node.name):
             for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                if isinstance(item, ast.FunctionDef) \
                         and item.name.startswith("test_"):
                     names.add(item.name)
     return names
@@ -453,6 +496,25 @@ def self_test():
                "`tests/test_live.py::test_a_method` is the test, and "
                "`test_other_name` is another one\n")
 
+    def add_plain_class_test(scratch):
+        # class عادي مش TestCase: الـrunner بيرفض طرقه
+        _write(scratch, "tests/test_plain_class.py",
+               "class T:\n    def test_ghost(self):\n        pass\n")
+        _write(scratch, "docs/guide.md", "see `test_ghost`\n")
+
+    def add_helper_outside_tests(scratch):
+        # دالة helper اسمها test_* برّه مجلد الاختبارات
+        _write(scratch, "subflow_qt/helpers.py",
+               "def test_looks_like_one():\n    pass\n")
+        _write(scratch, "docs/guide.md", "see `test_looks_like_one`\n")
+
+    def add_async_class_test(scratch):
+        # طريقة async جوه class: الـrunner بيرفضها، فالإحالة عليها ميتة
+        _write(scratch, "tests/test_async_class.py",
+               "import unittest\n\n\nclass T(unittest.TestCase):\n"
+               "    async def test_ghost(self):\n        pass\n")
+        _write(scratch, "docs/guide.md", "see `test_ghost`\n")
+
     def add_docstring_test(scratch):
         # تعريف شكلي جوه نص توثيقي: الـrunner مش بيجمعه، فالإحالة عليه ميتة
         _write(scratch, "tests/test_documented.py",
@@ -493,6 +555,9 @@ def self_test():
         ("a test attributed to the wrong file", add_wrong_attribution, 1),
         ("a dead test name", add_dead_name, 1),
         ("a test name that exists only inside a docstring", add_docstring_test, 1),
+        ("a test name that is an async class method", add_async_class_test, 1),
+        ("a test name that is a method of a plain class", add_plain_class_test, 1),
+        ("a test_* helper outside the tests tree", add_helper_outside_tests, 1),
         ("a written pair whose file does not hold the name", add_wrong_pair, 1),
         ("a written pair that is right, with another file named", add_right_pair, 0),
         ("a right pair followed by a name that lives elsewhere",
