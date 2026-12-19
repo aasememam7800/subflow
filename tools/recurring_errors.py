@@ -58,6 +58,12 @@ def collected_tests(tree):
     ومعرّف في نفس الوحدة. الوراثة بتتحل من الاستيراد الحقيقي مش من شكل الاسم:
     `from unittest import TestCase as Case` بيخلي `Case` هو TestCase، وclass
     بيرث أب عادي اسمه `OrdinaryTestCase` مش TestCase حتى لو اسمه بيوحي بكده.
+    البوّابة دي مش بتدّعي إنها مطابقة للـrunner: بتثبت إن فيه تعريف مطابق
+    للقواعد المكتوبة في docs/quality-gates.md. المطابقة الفعلية بتتحرس بالتنفيذ
+    في tools/discovery_parity.py، اللي بيشغّل build_suite الحقيقي على نفس
+    الملفات ويقارن بقايمة البوّابة ويفشل على أي فرق.
+    الحد المعروف: إعادة تعريف اسم مستورد بعد الاستيراد (shadowing) مش بتتحل
+    ساكنًا — خطوة الـparity هي اللي بتمسكها.
     """
     module_aliases = set()
     case_names = set()
@@ -90,8 +96,20 @@ def collected_tests(tree):
                 if base.id in classes and is_test_case(base.id, seen):
                     return True
             elif isinstance(base, ast.Attribute) and base.attr == "TestCase":
-                if isinstance(base.value, ast.Name) and base.value.id in module_aliases:
-                    return True
+                # unittest.TestCase وunittest.case.TestCase الاتنين: المسار
+                # الكامل بيتقرا لاسمه المنقط ويقارن بالاستيراد، مش بالاسم البسيط.
+                parts = []
+                node = base
+                while isinstance(node, ast.Attribute):
+                    parts.append(node.attr)
+                    node = node.value
+                if isinstance(node, ast.Name):
+                    parts.append(node.id)
+                    dotted = ".".join(reversed(parts))
+                    head = dotted.split(".")[0]
+                    if head in module_aliases and dotted in (
+                            "unittest.TestCase", "unittest.case.TestCase"):
+                        return True
         return False
 
     names = set()
@@ -309,6 +327,10 @@ def self_test():
         handle.write("class OrdinaryTestCase:\n    pass\n\n\n"
                      "class T(OrdinaryTestCase):\n"
                      "    def test_ghost(self):\n        pass\n")
+    with open(os.path.join(scratch, "tests", "test_dotted.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("import unittest\n\n\nclass T(unittest.case.TestCase):\n"
+                     "    def test_dotted(self):\n        pass\n")
     with open(os.path.join(scratch, "tests", "test_renamed.py"), "w",
               encoding="utf-8") as handle:
         handle.write("from unittest import TestCase as Case\n\n\n"
@@ -363,6 +385,8 @@ def self_test():
              "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
         ("a class whose base only looks like TestCase", _registry(
             test="tests/test_lookalike.py::test_ghost"), 1),
+        ("unittest.case.TestCase written in full", _registry(
+            test="tests/test_dotted.py::test_dotted"), 0),
         ("TestCase imported under another name", _registry(
             test="tests/test_renamed.py::test_renamed"), 0),
         ("a test that is a method of a plain class", _registry(
