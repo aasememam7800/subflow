@@ -16,11 +16,11 @@ QApplication، وكل تست بيسيب وراه نافذة كاملة بأول�
 from PySide6 import QtCore
 
 
-def destroy(window):
-    """يقفل النافذة ويحرّرها هي وكل أولادها. آمن لو النافذة اتقفلت أو اتحرّرت قبل كده."""
+def destroy(widget):
+    """يقفل الويدجت ويحرّره هو وكل أولاده. آمن لو اتقفل أو اتحرّر قبل كده."""
     try:
-        window.close()
+        widget.close()
     except RuntimeError:            # الـC++ object اتحرّر خلاص
         return
-    window.deleteLater()
+    widget.deleteLater()
     QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)

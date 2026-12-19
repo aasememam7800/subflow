@@ -61,7 +61,7 @@ class PanelsTest(unittest.TestCase):
         engine, window = self.make()
         self.with_files(window, 3)
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         self.assertEqual(dialog.table.rowCount(), 3)
         self.assertIn("3", dialog.total.text())
         self.assertIn("0:38:00", dialog.total.text())        # 3 × 12:40
@@ -72,7 +72,7 @@ class PanelsTest(unittest.TestCase):
         engine, window = self.make()
         self.with_files(window, 2)
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         box = dialog.table.cellWidget(1, 2)
         index = box.findData("en")
         box.setCurrentIndex(index)
@@ -87,7 +87,7 @@ class PanelsTest(unittest.TestCase):
         engine, window = self.make()
         self.with_files(window, 3)
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         dialog.resize(900, 640)
         dialog.show()
         for _ in range(3):
@@ -113,7 +113,7 @@ class PanelsTest(unittest.TestCase):
         engine, window = self.make()
         self.with_files(window, 1)
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         # أربع حالات: تفريغ، +ترجمة، +ترجمة+حرق، ترجمة بس
         self.assertEqual(len(dialog.modes.buttons), 4)
         self.assertTrue(dialog.modes.buttons[MODE_TRANSCRIBE_TRANSLATE].isEnabled())
@@ -139,7 +139,7 @@ class PanelsTest(unittest.TestCase):
         engine, window = self.make()
         self.with_files(window, 1)
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         dialog.set_protected_lines(3, "clip.srt")
         dialog.modes.select(MODE_TRANSCRIBE)
         self.assertTrue(dialog.kept_note.isHidden())
@@ -174,7 +174,7 @@ class PanelsTest(unittest.TestCase):
                 return False
 
         panel = SetupPanel(StubEngine(), {"quality": "small", "ui_language": "en"})
-        self.addCleanup(panel.deleteLater)
+        self.addCleanup(destroy, panel)
         return panel
 
     def test_ready_is_only_where_the_tool_actually_ran(self):
@@ -311,7 +311,7 @@ class PanelsTest(unittest.TestCase):
         engine, window = self.make(lang="en")
         window.add_paths([make_video(None, "clip.mp4")])
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         started = []
         dialog.startRequested.connect(lambda: started.append(1))
 
@@ -353,7 +353,7 @@ class PanelsTest(unittest.TestCase):
                                                           ("Argos (offline)", "argos")]
         self.with_files(window, 1)
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         card = dialog.preset_card
         card.engine.setCurrentIndex(card.engine.findData("auto"))
         card._refresh_engine_reason()
@@ -364,7 +364,7 @@ class PanelsTest(unittest.TestCase):
     def test_the_space_line_appears_once_a_file_is_in_the_queue(self):
         engine, window = self.make()
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         self.assertTrue(dialog.space_line.isHidden())
         self.with_files(window, 1)
         engine.free_gb, engine.needed_gb = 40.0, 3.0
@@ -381,7 +381,7 @@ class PanelsTest(unittest.TestCase):
     def test_the_space_line_is_hidden_with_no_queue(self):
         engine, window = self.make()
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         engine.free_gb, engine.needed_gb = 40.0, 3.0
         window._fill_space_line(dialog)
         self.assertTrue(dialog.space_line.isHidden())
@@ -390,7 +390,7 @@ class PanelsTest(unittest.TestCase):
         engine, window = self.make()
         self.with_files(window, 1)
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         dialog.preset_card.name.setText("عميل جديد")
         dialog.preset_card.out.setText("D:\\خارج")
         dialog.preset_card._collect()
@@ -413,7 +413,7 @@ class PanelsTest(unittest.TestCase):
         from subflow_qt.strings import tr
         engine, window = self.make()
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         self.assertFalse(dialog.start_btn.isEnabled())          # مفيش ملفات
         self.assertEqual(dialog.start_btn.toolTip(), tr("start_no_files"))
         self.with_files(window, 1)
@@ -426,7 +426,7 @@ class PanelsTest(unittest.TestCase):
         """الجودة: التحكم اللي كان في الصفحة القديمة وضاع في الشل، وشرحه معاه."""
         engine, window = self.make()
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         card = dialog.preset_card
         self.assertGreaterEqual(card.quality.count(), 2)
         card.quality.setCurrentIndex(card.quality.findData("medium"))
@@ -505,7 +505,7 @@ class PanelsTest(unittest.TestCase):
         i18n.set_language(lang)
         engine = FakeEngine(behavior or {})
         page = MusicPage(engine, engine.load_settings())
-        self.addCleanup(page.deleteLater)
+        self.addCleanup(destroy, page)
         page.refresh()
         return engine, page
 
@@ -566,7 +566,7 @@ class PanelsTest(unittest.TestCase):
         with open(engine.run_log_path(), "a", encoding="utf-8") as handle:
             handle.write("Failed: clip.mp4\n")
         dialog = LogDialog(engine, engine.run_log_path(), window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         self.assertIn("Failed: clip.mp4", dialog.view.toPlainText())
         dialog.copy_all()
         self.assertIn("Failed", QtWidgets.QApplication.clipboard().text())
@@ -576,7 +576,7 @@ class PanelsTest(unittest.TestCase):
         engine, window = self.make()
         self.with_files(window, 1)
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         names = [dialog.preset_card.engine.itemData(index)
                  for index in range(dialog.preset_card.engine.count())]
         # عقد #74: كل المحركات ظاهرة دايمًا، والسبب جنبها. الاختبار ده كان

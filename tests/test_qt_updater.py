@@ -207,7 +207,7 @@ class QtUpdaterTests(unittest.TestCase):
         from subflow_qt.pages import SettingsPage
         self.window.prefs = SettingsPage(engine, settings)
         self.window.show()
-        self.addCleanup(self.window.deleteLater)
+        self.addCleanup(destroy, self.window)
         self.server.asset_part_sent = threading.Event()
         self.server.send_rest = threading.Event()
         self.addCleanup(self.server.send_rest.set)

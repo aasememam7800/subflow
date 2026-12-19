@@ -776,7 +776,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
         engine = FakeEngine()
         page = TranscribePage(engine, engine.load_settings())
-        self.addCleanup(page.deleteLater)
+        self.addCleanup(destroy, page)
         page._burned = []
         page._on_all_done(False, 0, 1)  # Schedules the next event-loop fit.
         page.result_text.deleteLater()
@@ -846,7 +846,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
             for index in range(400):
                 handle.write("line %03d\n" % index)
         dialog = window.build_log_dialog()
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         text = dialog.view.toPlainText()
         self.assertIn("line 399", text)          # الآخر موجود
         self.assertTrue(text.strip())
