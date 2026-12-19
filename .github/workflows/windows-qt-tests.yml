@@ -1,4 +1,4 @@
-name: Poster windowed evidence
+name: Windowed evidence for #182 (lock, close, queue)
 on:
   pull_request:
     branches: [ main ]
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   poster-on-merge-ref:
-    name: Poster on the synthetic merge of #186
+    name: Lock, close and queue tests on the synthetic merge of #182
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -17,12 +17,13 @@ jobs:
       PYTHONUNBUFFERED: '1'
     steps:
       # The workflow lives on this probe branch; the code under test is the
-      # synthetic merge commit GitHub built for #186. Checkout is that ref, not
-      # a branch tip that happens to share its tree.
-      - name: Check out refs/pull/186/merge
+      # synthetic merge commit GitHub built for #182 (head over current main).
+      # Checkout is that ref, not a branch tip that happens to share its tree,
+      # and the SHA is resolved fresh at run time rather than assumed.
+      - name: Check out refs/pull/182/merge
         uses: actions/checkout@v4
         with:
-          ref: refs/pull/186/merge
+          ref: refs/pull/182/merge
           fetch-depth: 0
 
       - name: Print the SHA that is checked out and the files it carries
@@ -31,11 +32,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $sha = (git rev-parse HEAD).Trim()
           Write-Host "checked out SHA: $sha"
-          Write-Host "expected (as read before the run): a899a20da6359b77b337118d32ac0355724e5969"
+          Write-Host "resolved fresh at run time from refs/pull/182/merge"
           Write-Host "parents: $((git rev-list --parents -n 1 HEAD).Trim())"
-          Write-Host "poster file: $((Test-Path tests/test_qt_surface_poster.py))"
+          Write-Host "close/lock test file: $((Test-Path tests/test_qt_close_lock.py))"
+          Write-Host "right-click test file: $((Test-Path tests/test_qt_right_click.py))"
+          Write-Host "drop routing test file: $((Test-Path tests/test_drop_routing.py))"
+          Write-Host "lock test file: $((Test-Path tests/test_lock.py))"
           git log --oneline -1
-          if (-not (Test-Path tests/test_qt_surface_poster.py)) { Write-Error 'the poster test is not in this checkout'; exit 1 }
+          if (-not (Test-Path tests/test_qt_close_lock.py)) { Write-Error 'the close/lock test is not in this checkout'; exit 1 }
 
       - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
@@ -72,12 +76,18 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $tools
           Remove-Item ffmpeg.zip -Force
 
-      - name: The two poster cases on this checkout
+      - name: Lock, close, right-click and queue tests on this checkout
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Write-Host ("tested SHA: " + (git rev-parse HEAD).Trim())
           python -c "import PySide6; print('PySide6:', PySide6.__version__)"
           python -c "from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); print('platformName:', app.platformName()); print('screens:', len(app.screens()))"
-          python tools/run_tests.py tests/test_qt_surface_poster.py
+          python tools/run_tests.py tests/test_qt_close_lock.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/run_tests.py tests/test_qt_right_click.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/run_tests.py tests/test_drop_routing.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/run_tests.py tests/test_lock.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
