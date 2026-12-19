@@ -851,17 +851,18 @@ class LineDetail(QtWidgets.QWidget):
         """
         short = self.height() < 260
         has_line = self.line is not None
-        state = (short, has_line, bool(self.has_video))
-        if getattr(self, "_vis_state", None) == state:
-            return
-        self._vis_state = state
-        for widget in (self.times_holder, self.speed, self.speed_bar, self.style_line):
-            widget.setVisible(has_line)
         show_preview = has_line and not short and not self.has_video
-        self.preview.setVisible(show_preview)
-        self.preview_title.setVisible(show_preview)
-        self.empty_hint.setVisible(not has_line)
-        self.flag_btn.setVisible(has_line)
+        for widget, wanted in ((self.times_holder, has_line), (self.speed, has_line),
+                               (self.speed_bar, has_line), (self.style_line, has_line),
+                               (self.preview, show_preview),
+                               (self.preview_title, show_preview),
+                               (self.empty_hint, not has_line),
+                               (self.flag_btn, has_line)):
+            # بنلمس الودجت بس لما حالته تختلف: كل setVisible جوه resize
+            # بيعمل دورة تخطيط تانية، واللي كان بيحصل recursion في event
+            # filter النافذة وقت سحب الشاشة.
+            if widget.isHidden() == bool(wanted):
+                widget.setVisible(bool(wanted))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
