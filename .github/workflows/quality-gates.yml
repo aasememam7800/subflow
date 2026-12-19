@@ -151,8 +151,12 @@ jobs:
           path: ci-identity.json
           if-no-files-found: warn
 
+  # الاسم بيقول اللي الـjob بيعمله بالظبط: حكم على البوّابات دي، مش حكم
+  # جاهزية للـPR. فحوصات ويندوز المطلوبة في workflow تاني ومش جزء من الـneeds
+  # هنا، فالاسم القديم كان بيوعد بأكتر من اللي بيقيسه — وده نفس نوع الخطأ اللي
+  # البوّابات دي اتعملت عشانه.
   verdict:
-    name: readiness verdict
+    name: gate verdict
     needs: [identity, merge-tree, docs-refs, recurring-errors, gate-self-tests]
     if: always()
     runs-on: ubuntu-latest
@@ -193,7 +197,11 @@ jobs:
         if: success()
         run: |
           {
-            echo "### Readiness verdict"
+            echo "### Gate verdict"
             echo ""
-            echo "READY: every gate ran on \`$GITHUB_SHA\` and every gate passed."
+            echo "Every gate in this workflow ran on \`$GITHUB_SHA\` and passed."
+            echo ""
+            echo "This is a verdict on these gates, not a release verdict: the"
+            echo "Windows build, the test shards and the end-to-end run are separate"
+            echo "workflows, and a pull request is ready only when they are green too."
           } >> "$GITHUB_STEP_SUMMARY"
