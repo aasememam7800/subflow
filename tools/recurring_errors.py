@@ -38,13 +38,7 @@ def read_text(path):
 
 
 def test_definitions(path):
-    """أسماء دوال test_* اللي الـrunner بيجمعها فعلًا، من الـAST.
-
-    regex كانت بتلاقي `def test_x` جوه نص توثيقي أو تعليق في ملف اختبار،
-    والـrunner مش بيجمعها — فالبند كان بيبقى مربوط بحرس مش موجود. الـAST
-    بيقرا الدوال الحقيقية بس، وبنفس الشكل اللي tools/run_tests.py بيجمع بيه:
-    دوال على مستوى الوحدة وطرق مباشرة جوه class.
-    """
+    """أسماء الاختبارات اللي الـrunner بيجمعها من الملف ده، من الـAST."""
     try:
         source = read_text(path)
     except OSError:
@@ -53,25 +47,57 @@ def test_definitions(path):
         tree = ast.parse(source, filename=str(path))
     except SyntaxError:
         return set()
+    return collected_tests(tree)
+
+
+def collected_tests(tree):
+    """أسماء الاختبارات اللي tools/run_tests.py بيجمعها من وحدة واحدة.
+
+    القواعد من run_tests.py نفسه: دالة `test_*` على مستوى الوحدة (sync أو
+    async)، وطريقة `test_*` متزامنة جوه class بيورث unittest.TestCase ومعرّف
+    في نفس الوحدة. طريقة async، أو طريقة في class مش TestCase، أو تعريف
+    متداخل/مشروط — الـrunner بيرفضها وبيعاملها مشكلة، فالبوابة مش بتعتبرها
+    اختبار موجود: بوّابة بتقول «موجود» والـrunner مش بيشغّله مش بوّابة.
+    """
+    classes = {node.name: node for node in tree.body
+               if isinstance(node, ast.ClassDef)}
+
+    def is_test_case(name, seen=None):
+        node = classes.get(name)
+        if node is None:
+            return name == "TestCase" or name.endswith("TestCase")
+        seen = seen if seen is not None else set()
+        if name in seen:
+            return False
+        seen.add(name)
+        for base in node.bases:
+            if isinstance(base, ast.Attribute):
+                base_name = base.attr
+            elif isinstance(base, ast.Name):
+                base_name = base.id
+            else:
+                continue
+            if base_name == "TestCase" or base_name.endswith("TestCase"):
+                return True
+            if base_name in classes and is_test_case(base_name, seen):
+                return True
+        return False
+
     names = set()
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
                 and node.name.startswith("test_"):
             names.add(node.name)
-        elif isinstance(node, ast.ClassDef):
+        elif isinstance(node, ast.ClassDef) and is_test_case(node.name):
             for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                if isinstance(item, ast.FunctionDef) \
                         and item.name.startswith("test_"):
                     names.add(item.name)
     return names
 
 
 def _text(value):
-    """النص الفاضي والقيمة الغايبة زي بعض: null مش معرّف ولا ملاحظة.
-
-    str(None) هي "None"، و"None" نص مش فاضي — فبند بـid: null كان بيعدّي
-    كإنه معرّف، وnote: null كان بيعدّي كإنه ملاحظة مكتوبة.
-    """
+    """النص الفاضي والقيمة الغايبة زي بعض: null مش معرّف ولا ملاحظة."""
     return "" if value is None else str(value).strip()
 
 
@@ -267,6 +293,13 @@ def self_test():
     with open(os.path.join(scratch, "tests", "test_documented.py"), "w",
               encoding="utf-8") as handle:
         handle.write('"""Example:\n\ndef test_ghost():\n    pass\n"""\n')
+    with open(os.path.join(scratch, "tests", "test_plain_class.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("class T:\n    def test_ghost(self):\n        pass\n")
+    with open(os.path.join(scratch, "tests", "test_async_class.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("import unittest\n\n\nclass T(unittest.TestCase):\n"
+                     "    async def test_ghost(self):\n        pass\n")
     os.makedirs(os.path.join(scratch, "checks"))
     with open(os.path.join(scratch, "checks", "test_ghost.py"), "w",
               encoding="utf-8") as handle:
@@ -308,6 +341,10 @@ def self_test():
              "note": "a"},
             {"id": "second-telling", "date": "2026-12-19",
              "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
+        ("a test that is a method of a plain class", _registry(
+            test="tests/test_plain_class.py::test_ghost"), 1),
+        ("a test that is an async class method", _registry(
+            test="tests/test_async_class.py::test_ghost"), 1),
         ("a test defined only inside a docstring", _registry(
             test="tests/test_documented.py::test_ghost"), 1),
         ("an occurrence whose id is null", _registry(occurrences=[
