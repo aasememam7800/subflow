@@ -379,9 +379,8 @@ expected = """Editing a line, undoing it and flagging it leave the line as the p
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "both"
-person = "docs/capabilities/families-person.md#editor"
-proven = { "ui-control:fix_btn" = "tests/test_qt_workspace_editor_rows.py::WorkspaceTest::test_tidy_runs_after_the_user_agrees" }
+check = "auto"
+proven = { "ui-control:subtitle_edit_btn" = "tests/test_capability_window_editor.py::EditorButtonsTest::test_ui_control_subtitle_edit_btn", "ui-control:undo_btn" = "tests/test_capability_window_editor.py::EditorButtonsTest::test_ui_control_undo_btn", "ui-control:redo_btn" = "tests/test_capability_window_editor.py::EditorButtonsTest::test_ui_control_redo_btn", "ui-control:strip_undo" = "tests/test_capability_window_editor.py::EditorButtonsTest::test_ui_control_strip_undo", "ui-control:flag_btn" = "tests/test_capability_window_editor.py::EditorButtonsTest::test_ui_control_flag_btn", "ui-control:follow_btn" = "tests/test_capability_window_editor.py::EditorButtonsTest::test_ui_control_follow_btn", "ui-control:copy_btn" = "tests/test_capability_window_editor.py::EditorButtonsTest::test_ui_control_copy_btn", "ui-control:fix_btn" = "tests/test_capability_window_editor.py::EditorButtonsTest::test_ui_control_fix_btn", "ui-control:swap_btn" = "tests/test_capability_window_editor.py::EditorButtonsTest::test_ui_control_swap_btn" }
 covers = ["ui-control:subtitle_edit_btn", "ui-control:undo_btn", "ui-control:redo_btn", "ui-control:strip_undo", "ui-control:flag_btn", "ui-control:follow_btn", "ui-control:copy_btn", "ui-control:fix_btn", "ui-control:swap_btn"]
 since = "2026-12-19"
 
