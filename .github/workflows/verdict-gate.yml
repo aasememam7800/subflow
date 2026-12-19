@@ -1,0 +1,91 @@
+name: Verdict gate
+
+# A verdict used to be prose in a pull-request comment. Nothing read it, so a
+# pull request with no verdict at all merged exactly like one with a review,
+# and a verdict naming the wrong pull request or a head that had since moved
+# could not be told apart from a good one.
+#
+# This workflow reads the strict record out of the comments (tools/verdict_record.py)
+# and posts it as two status checks, `verdict/code` and `verdict/readiness`,
+# on the commit the pull request is on right now. Nothing here is required
+# until the ruleset says so; see docs/review-chain.md.
+#
+# It runs from the base branch, never from the pull request: a change cannot
+# edit the gate that judges it.
+
+on:
+  # Opened, head moved, reopened, marked ready, or the description changed.
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  # A verdict is posted, edited or deleted: re-decide on the same head.
+  issue_comment:
+    types: [created, edited, deleted]
+  # The merge queue builds its own merge of the base and the queued pull
+  # requests. A check that does not fire here makes the queue reject every
+  # entry, so this gate has to answer on the queue's commit too.
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: write
+
+concurrency:
+  # One decision per pull request at a time; a burst of comment edits must not
+  # race itself into posting a stale conclusion last.
+  group: verdict-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  verdict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Resolve the base commit this gate must run from
+        id: base
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            issue_comment)
+              sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/${{ github.event.issue.number }}" --jq .base.sha)"
+              ;;
+            merge_group)
+              sha="$(jq -r .merge_group.base_sha "$GITHUB_EVENT_PATH")"
+              ;;
+            *)
+              sha="$(jq -r .pull_request.base.sha "$GITHUB_EVENT_PATH")"
+              ;;
+          esac
+          if [ -z "$sha" ] || [ "$sha" = "null" ]; then
+            echo "::error::could not resolve the base commit for $GITHUB_EVENT_NAME"
+            exit 1
+          fi
+          echo "resolved base commit $sha for $GITHUB_EVENT_NAME"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the gate from that commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          sparse-checkout: |
+            tools/verdict_record.py
+            tools/verdict_gate.py
+            .github/verdict-issuers.txt
+            docs/review-chain.md
+          sparse-checkout-cone-mode: false
+
+      - name: Decide, and post verdict/code and verdict/readiness
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+        run: |
+          set -euo pipefail
+          python3 tools/verdict_gate.py \
+            --event "$GITHUB_EVENT_PATH" \
+            --event-name "$GITHUB_EVENT_NAME" \
+            --repo "$GITHUB_REPOSITORY"
