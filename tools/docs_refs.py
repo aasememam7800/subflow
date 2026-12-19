@@ -37,6 +37,9 @@ PATH_RE = re.compile(r"(?<![\w/.-])((?:tests|tools|docs|subflow_qt|bench|e2e|pre
                      r"/[A-Za-z0-9_./-]+\.(?:py|md|txt|json|yml|yaml))")
 MODULE_RE = re.compile(r"(?<![\w./-])(test_[A-Za-z0-9_]+\.py)")
 NAME_RE = re.compile(r"(?<![\w.])(test_[A-Za-z0-9_]+)(?![\w.*])")
+# الزوج المكتوب صريح: المسار والاسم ورا بعض بـ::. ده اللي بيتفحص كزوج،
+# مش كل ملف مذكور في الفقرة.
+PAIR_RE = re.compile(r"((?:tests|tools|docs)/[A-Za-z0-9_./-]+\.py)::(test_[A-Za-z0-9_]+)")
 MD_MARKER = re.compile(r"<!--\s*not-in-tree:\s*(.*?)\s*-->")
 TXT_MARKER = re.compile(r"#\s*not-in-tree:\s*(.*)$")
 REASON_LINE = re.compile(r"^\s*reason\s*:", re.IGNORECASE)
@@ -181,41 +184,72 @@ def blocks(lines):
         yield block
 
 
-def block_problems(relative, block, root, methods, modules):
-    """مشاكل بلوك واحد: إحالة ميتة، أو اسم اختبار منسوب لملف مش فيه."""
+def block_problems(relative, block, root, methods, modules, pairs=()):
+    """مشاكل بلوك واحد: إحالة ميتة، أو اسم اختبار منسوب لملف مش فيه.
+
+    pairs هي الأزواج المكتوبة صريح `path::test_name`: دي بتتفحص كأزواج، والملف
+    اللي جانبها هو اللي لازم يكون فيه الاسم — مش أي ملف تاني في الفقرة.
+    """
+    paired = set()
+    for number, path, name in pairs:
+        if not os.path.isfile(os.path.join(root, path)):
+            continue
+        paired.add(name)
+        if name in definitions(os.path.join(root, path)):
+            continue
+        where = _owner(name, root)
+        block.append((number, "test",
+                      "%s is written with %s, but %s has no %s%s" % (
+                          name, path, path, name,
+                          (" (it is in %s)" % ", ".join(where))
+                          if where else ""), False))
     found = []
     for number, kind, token, exists in block:
         if not exists:
             found.append((number, token, "%s %s" % (
                 {"path": "path", "module": "test file", "test": "test name"}[kind],
                 token)))
-    # إحالة بتسمّي ملف اختبار واسم اختبار مع بعض: الاسم لازم يكون في الملف ده.
-    # الوجود في مكان تاني مش هو اللي الجملة بتقوله.
-    named = set()
-    for _number, kind, token, exists in block:
-        if kind == "path" and token.startswith("tests/") and token.endswith(".py"):
-            named.add(token)
-        elif kind == "module" and exists and token in modules:
-            named.add("tests/" + token)
+    # الزوج هو اللي بيتفحص: الملف المذكور جانب الاسم لازم يكون هو اللي فيه
+    # الاختبار. الفحص على مستوى الفقرة كان بيسيب ثغرة: لو الفقرة ذكرت الملف
+    # الصح في مكان تاني، الإحالة الغلط بتعدّي. سياق الفقرة بيستخدم بس لما
+    # مفيش ملف جانب الاسم، وبيتسمّى في الرسالة عشان يبان إنه استنتاج.
+    def is_test_file(kind, token, exists):
+        if kind == "path":
+            return token.startswith("tests/") and token.endswith(".py")
+        if kind == "module":
+            return exists and ("tests/" + token) in modules
+        return False
+
+    lines = {}
+    for number, kind, token, exists in block:
+        lines.setdefault(number, []).append((kind, token, exists))
+    named = [token for number in sorted(lines)
+             for kind, token, ok in lines[number] if is_test_file(kind, token, ok)]
     if named:
-        # الاسم لازم يكون في واحد من الملفات اللي الفقرة سمّتها. لو مفيش ولا
-        # واحد فيهم فيه الاسم، الإحالة بتنسب الاختبار لملف غلط.
-        holders = {name: definitions(os.path.join(root, name)) for name in named}
-        for number, kind, token, exists in block:
-            if kind != "test" or not exists:
-                continue
-            if token in modules:
-                # اسم ملف اختبار مذكور في الكلام، مش اسم اختبار
-                continue
-            if any(token in names for names in holders.values()):
-                continue
-            where = _owner(token, root)
-            found.append((number, token,
-                          "test name %s is attributed to %s but is not "
-                          "defined there%s" % (
-                              token, " or ".join(sorted(named)),
-                              (" (it is in %s)" % ", ".join(where))
-                              if where else "")))
+        preceding = None
+        for number in sorted(lines):
+            here = [token for kind, token, ok in lines[number]
+                    if is_test_file(kind, token, ok)]
+            for kind, token, exists in lines[number]:
+                if kind != "test" or not exists or token in modules:
+                    continue
+                if token in paired:
+                    # اتفحص كزوج مكتوب، والزوج هو الأدق
+                    continue
+                candidates = here or ([preceding] if preceding else named)
+                holders = {candidate: definitions(os.path.join(root, candidate))
+                           for candidate in candidates}
+                if any(token in names for names in holders.values()):
+                    continue
+                where = _owner(token, root)
+                found.append((number, token,
+                              "test name %s is attributed to %s but is not "
+                              "defined there%s" % (
+                                  token, " or ".join(candidates),
+                                  (" (it is in %s)" % ", ".join(where))
+                                  if where else "")))
+            if here:
+                preceding = here[-1]
     return found
 
 
@@ -239,6 +273,7 @@ def scan(root="."):
         for block in blocks(lines):
             found = []
             reason = None
+            pairs = []
             for number, line in block:
                 if in_allowlist and not REASON_LINE.match(line):
                     continue
@@ -246,10 +281,13 @@ def scan(root="."):
                     reason = marker_of(line, path)
                 for kind, token, exists in references(line, root, methods, modules):
                     found.append((number, kind, token, exists))
+                for match in PAIR_RE.finditer(line):
+                    pairs.append((number, match.group(1), match.group(2)))
             if not found:
                 continue
             checked += len(found)
-            problems = block_problems(relative, found, root, methods, modules)
+            problems = block_problems(relative, found, root, methods, modules,
+                                      pairs)
             flat = [(kind, token, exists) for _number, kind, token, exists in found]
             if reason is not None:
                 tokens, why = reason
@@ -270,8 +308,11 @@ def scan(root="."):
                     if token in tokens:
                         continue
                     dead.append((relative, number, what))
-                if tokens and not any(exists is False and token in tokens
-                                      for _kind, token, exists in flat):
+                # العلامة قديمة لو أي اسم فيها رجع للشجرة، مش بس لو كلهم
+                # رجعوا: علامة بتسمّي أكتر من إحالة لازم تتشال كلها مع بعض.
+                returned = [token for _kind, token, exists in flat
+                            if token in tokens and exists]
+                if returned:
                     stale.append((relative, block[0][0], flat, label))
                 continue
             for number, _token, what in problems:
@@ -367,6 +408,20 @@ def self_test():
                "<!-- not-in-tree: tests/test_gone.py | removed with the page "
                "suite -->\n")
 
+    def add_wrong_pair(scratch):
+        # الزوج المكتوب صريح هو اللي بيتفحص: الاسم في ملف تاني مذكور في نفس
+        # الفقرة مش بيصلّح الزوج الغلط.
+        _write(scratch, "tests/test_other.py", "def test_moved():\n    pass\n")
+        _write(scratch, "docs/guide.md",
+               "`tests/test_live.py::test_moved` used to live in "
+               "`tests/test_other.py`\n")
+
+    def add_right_pair(scratch):
+        _write(scratch, "tests/test_other.py", "def test_moved():\n    pass\n")
+        _write(scratch, "docs/guide.md",
+               "`tests/test_other.py::test_moved` is the test, and "
+               "`tests/test_live.py` is another file\n")
+
     def add_stale_marker(scratch):
         _write(scratch, "docs/guide.md",
                "`tests/test_live.py` exists <!-- not-in-tree: tests/test_live.py "
@@ -400,6 +455,8 @@ def self_test():
         ("a dead file path", add_dead_path, 1),
         ("a test attributed to the wrong file", add_wrong_attribution, 1),
         ("a dead test name", add_dead_name, 1),
+        ("a written pair whose file does not hold the name", add_wrong_pair, 1),
+        ("a written pair that is right, with another file named", add_right_pair, 0),
         ("a dead reference marked as history", add_marked, 0),
         ("a marker on something that exists", add_stale_marker, 1),
         ("a marker with no reason", add_marked_without_reason, 1),
