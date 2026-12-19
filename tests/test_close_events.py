@@ -108,6 +108,38 @@ class CloseLogTests(unittest.TestCase):
         self.assertFalse(closelog.report_previous(os.path.dirname(events.session_dir()),
                                                   os.path.basename(events.session_dir())))
 
+    def test_a_session_that_ended_without_the_close_line_is_not_called_dead(self):
+        """النسخة الشغالة مالهاش session.end، فغيابه لوحده مش دليل موت.
+
+        والنسخة التانية في الإنتاج مابتقراش أصلًا: subflow_qt_main بيرجع من
+        مسار «فيه نسخة مفتوحة» (سطور 68 و71 و75) قبل النداء ده، فالسطر ما
+        بيتكتبش إلا لنسخة مبتدئة وحدها.
+        """
+        self.start()
+        events.emit("log.line", {"chars": 1, "lines": 1})
+        folder = events.session_dir()
+        logs_root = os.path.dirname(folder)
+        events.end_session(0)          # خلصت، من غير سطر القفل
+        self.start()
+        self.assertFalse(closelog.report_previous(logs_root, os.path.basename(events.session_dir())),
+                         "a session that ended was called dead")
+
+    def test_a_rotated_session_that_closed_is_not_reported(self):
+        """سطر القفل ممكن يكون في جزء تاني بعد التدوير."""
+        self.start()
+        events.emit("log.line", {"chars": 1, "lines": 1})
+        closelog.state_after_loop(0)
+        folder = events.session_dir()
+        events.stop_session()
+        # نعمل جزء تاني ونحط القفل فيه
+        with open(os.path.join(folder, "events.1.jsonl"), "w", encoding="utf-8") as handle:
+            handle.write('{"ev": "close.state_after_loop", "data": {}}\n')
+        with open(os.path.join(folder, "events.jsonl"), "w", encoding="utf-8") as handle:
+            handle.write('{"ev": "log.line", "data": {}}\n')
+        self.start()
+        self.assertFalse(closelog.report_previous(os.path.dirname(folder),
+                                                  os.path.basename(events.session_dir())))
+
     def test_nothing_is_written_when_no_session_is_open(self):
         # البرنامج شغال عادي من غير جلسة: السطور دي مايظهرش منها حاجة
         self.assertFalse(closelog.requested("window_control"))
@@ -137,6 +169,15 @@ class CloseWiringTests(WorkspaceFixture, unittest.TestCase):
         events.stop_session()
         shutil.rmtree(self.root, ignore_errors=True)
         super().tearDown()
+
+    def test_every_dialog_that_can_close_has_the_hook(self):
+        """حوار جديد من غير السطر بيفشل هنا بدل ما يعدي."""
+        from subflow_qt import logview, preflight, setup_panel
+        for module, name in ((logview, "LogDialog"), (preflight, "PreflightDialog"),
+                             (setup_panel, "SetupPanel")):
+            cls = getattr(module, name)
+            self.assertIn("closeEvent", cls.__dict__,
+                          "%s closes without recording that it closed" % name)
 
     def test_closing_the_log_dialog_records_its_own_control(self):
         from subflow_qt.logview import LogDialog

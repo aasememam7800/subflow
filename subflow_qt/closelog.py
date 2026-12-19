@@ -91,26 +91,34 @@ def report_previous(logs_root, current_session=""):
         return False
     previous = sessions[-1]
     folder = os.path.join(logs_root, previous)
-    path = os.path.join(folder, "events.jsonl")
-    if not os.path.isfile(path):
+    # كل أجزاء الأحداث: السطر ممكن يكون في events.1.jsonl بعد التدوير
+    parts = sorted(name for name in os.listdir(folder)
+                   if name == "events.jsonl" or (name.startswith("events.") and name.endswith(".jsonl")))
+    if not parts:
         return False
     last = ""
     closed = False
-    try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                last = record.get("ev") or last
-                if record.get("ev") == "close.state_after_loop":
-                    closed = True
-    except OSError:
-        return False
-    if closed:
+    ended = False
+    for part in parts:
+        try:
+            with open(os.path.join(folder, part), encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    last = record.get("ev") or last
+                    if record.get("ev") == "close.state_after_loop":
+                        closed = True
+                    elif record.get("ev") == "session.end":
+                        ended = True
+        except OSError:
+            return False
+    # نسخة شغالة دلوقتي مالهاش session.end كمان، فغيابه لوحده مش دليل موت:
+    # لازم مفيش قفل ومفيش نهاية جلسة، والاتنين مع بعض
+    if closed or ended:
         return False
     return _emit("close.previous_unclean", {"session": previous, "last_ev": last})
