@@ -14,10 +14,15 @@
 - ملف مش قابل للاستيراد في البيئة دي بيتسجل "مش متحقق بالتنفيذ" وبيتطبع، مش
   بيتحسب اتفاق. SystemExit من الاستيراد بيتعامل زيه، مش بيوقف الأداة.
 - البوّابتين الاتنين بيتقارنوا بالـrunner، وبعضهم ببعض.
+- المقارنة بتتعمل من جذر المستودع. الـrunner في CI بيتشغّل من الجذر كمان، فده
+  نفس السياق. لو حد شغّل الأداة من cwd تاني، أي اكتشاف بيعتمد على cwd (ملف
+  بيتقري بمسار نسبي وقت الاستيراد مثلًا) بيخرج عن الضمانة — الحالة
+  "cwd dependency measured" في الـself-test بتقيس الفرق ده وبتطبعه.
 """
 import argparse
 import ast
 import importlib.util
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -71,8 +76,8 @@ def compare(root, show_unverified=False, stream=None, gate=None):
     gate_files = files_the_gate_walks(root)
     runner_files = files_the_runner_walks(root)
     failures = 0
-    print("discovery parity: %d file(s) at the gates, %d at the runner"
-          % (len(gate_files), len(runner_files)), file=stream)
+    print("discovery parity: cwd %s, %d file(s) at the gates, %d at the runner"
+          % (os.getcwd(), len(gate_files), len(runner_files)), file=stream)
     if gate_files != runner_files:
         print("  FILE SET DIFFERS: the two must walk the same paths", file=stream)
         for path in sorted(set(gate_files) - set(runner_files)):
@@ -330,7 +335,40 @@ def self_test():
     print("SELF-TEST %s: ut.TestCase with the literal-name regression -> exit %d "
           "(wanted 1)" % ("PASS" if ok else "FAIL", code))
 
-    print("self-test: 9 case(s), %d failure(s)" % failures)
+    # هل الاكتشاف بيعتمد على الـcwd؟ fixture بيستورد ملف بمسار نسبي، والنتيجة
+    # لازم تتطابق أو تختلف بشكل مقاس ومطبوع، مش مفترض.
+    cwdroot = Path(tempfile.mkdtemp(prefix="parity-cwd-"))
+    (cwdroot / "tests").mkdir()
+    (cwdroot / "tools").mkdir()
+    (cwdroot / "data").mkdir()
+    for name in ("run_tests.py", "docs_refs.py", "recurring_errors.py"):
+        (cwdroot / "tools" / name).write_text(
+            (ROOT / "tools" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (cwdroot / "data" / "values.txt").write_text("42\n", encoding="utf-8")
+    (cwdroot / "tests" / "test_relative.py").write_text(
+        "import pathlib\n\n"
+        "_ = pathlib.Path('data/values.txt').read_text(encoding='utf-8')\n\n"
+        "def test_reads_a_relative_file():\n    assert _\n", encoding="utf-8")
+    elsewhere = tempfile.mkdtemp(prefix="parity-elsewhere-")
+    here = os.getcwd()
+    try:
+        os.chdir(str(cwdroot))
+        from_root = compare(cwdroot, stream=open("/dev/null", "w"))
+        os.chdir(elsewhere)
+        from_elsewhere = compare(cwdroot, stream=open("/dev/null", "w"))
+    finally:
+        os.chdir(here)
+    same = from_root == from_elsewhere
+    print("SELF-TEST %s: cwd dependency measured -> from repo root %d, from "
+          "%s %d (%s)"
+          % ("PASS" if not same else "NOTE", from_root, elsewhere,
+             from_elsewhere,
+             "the result changes with cwd" if not same
+             else "the result does not change with cwd"))
+    print("  cwd root run : %s -> exit %d" % (cwdroot, from_root))
+    print("  cwd other run: %s -> exit %d" % (elsewhere, from_elsewhere))
+
+    print("self-test: 10 case(s), %d failure(s)" % failures)
     return 1 if failures else 0
 
 
