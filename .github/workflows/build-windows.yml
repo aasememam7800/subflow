@@ -205,6 +205,43 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $tools
           & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
 
+      # The parity gate compares the tree against a base. The row test in
+      # tests/test_capability_mapping.py needs that same base: on a push to main
+      # origin/main IS the commit under test, so without this the gate compares a
+      # tree with itself and the test can only skip. This resolves the base the
+      # same way .github/workflows/capability-parity.yml does, fetches it when the
+      # shallow checkout does not have it, and exports it. When there is no
+      # usable base the variable is empty and the test says why it skipped.
+      - name: Resolve the base the parity gate compares against
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -uo pipefail
+          MERGE="$(git rev-parse HEAD)"
+          BASE=""
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            BASE="${BEFORE:-}"
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            BASE="${PR_BASE:-}"
+          fi
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            echo "PARITY_BASE_SHA=" >> "$GITHUB_ENV"
+            echo "no base for this event; the row test will say why it skipped"
+            exit 0
+          fi
+          if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE" || true
+          fi
+          if git merge-base --is-ancestor "$BASE" "$MERGE" 2>/dev/null; then
+            echo "PARITY_BASE_SHA=$BASE" >> "$GITHUB_ENV"
+            echo "parity base: $BASE"
+          else
+            echo "PARITY_BASE_SHA=" >> "$GITHUB_ENV"
+            echo "base $BASE is not an ancestor of $MERGE; the row test will say why it skipped"
+          fi
+
       - name: Plan shard ${{ matrix.shard }} of 4
         shell: pwsh
         run: |

@@ -465,7 +465,14 @@ class CapabilityParityTest(unittest.TestCase):
         text = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
                         "--allowlist", self.allowlist)
         self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
-        self.assertIn("PASS", text.stdout)
+        # The text result used to read "result: PASS - NOTHING WAS COMPARED", and
+        # this line asserted the word PASS was there. It was removed on purpose:
+        # a green here is the absence of a comparison, not evidence that a
+        # capability survived, and a reader who sees PASS stops reading. The exit
+        # code still passes, so the assertion is now that the report claims no
+        # pass at all, which is the stronger statement.
+        self.assertNotIn("result: PASS", text.stdout)
+        self.assertNotIn("PASS", text.stdout)
         self.assertIn("NOTHING WAS COMPARED", text.stdout)
         self.assertIn(report["inputs"]["main_digest"], text.stdout)
         self.assertIn(report["inputs"]["target_digest"], text.stdout)

@@ -6,6 +6,7 @@
 موجود بيذكر التحكم ده - وإلا التغطية بتبقى مكتوبة من اختبار اتشال أو اتغيّر اسمه.
 """
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -125,6 +126,25 @@ class MappingTable(unittest.TestCase):
         rows, _ = self.parse(["| `ui-control:save_btn` | gap | - | - |"])
         self.assertEqual(parity.stale_mapping_rows(rows, ["ui-control:save_btn"]), [])
 
+    def test_a_reached_row_is_checked_even_when_nothing_was_lost(self):
+        # The table is validated on its own, not only where a diff shows a loss:
+        # a row that names a test which has since been deleted must fail on a run
+        # that compares nothing, which is the case the short-circuit used to hide.
+        rows, _ = self.parse(["| `ui-control:save_btn` | reached | subflow_qt/lines.py:save_btn "
+                              "| tests/test_lines.py::test_that_was_deleted |"])
+        problems = parity.check_mapping(rows, [], self.root, ["ui-control:save_btn"])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("test_that_was_deleted", problems[0])
+
+    def test_a_stale_row_is_reported_not_validated(self):
+        # A row for a capability this main never had cannot be checked against
+        # the tree - there is nothing to check it against - so it is reported as
+        # stale and stays out of the problems.
+        rows, _ = self.parse(["| `ui-control:invented` | reached | gone.py:gone | tests/nope.py::x |"])
+        self.assertEqual(parity.check_mapping(rows, [], self.root, ["ui-control:save_btn"]), [])
+        self.assertEqual(parity.stale_mapping_rows(rows, ["ui-control:save_btn"]),
+                         ["ui-control:invented"])
+
     def test_a_status_the_gate_does_not_understand_fails(self):
         rows, problems = self.parse(["| `ui-control:save_btn` | maybe | - | - |"])
         self.assertEqual(len(problems), 1, problems)
@@ -147,46 +167,161 @@ class TheRealGate(unittest.TestCase):
                         "the parity mapping table is gone from the tree")
 
     def test_the_gate_fails_and_names_the_capability_with_no_row(self):
+        # The base to compare against. CI resolves it and exports it, because a
+        # push to main has no origin/main that is a different surface: on a push
+        # origin/main IS the commit under test, so the gate would compare a tree
+        # with itself and this test could only ever skip. build-windows.yml
+        # exports the previous main for a push and the pull request's base for a
+        # PR, which is what the parity workflow itself compares against.
+        head = subprocess.run(["git", "rev-parse", "HEAD"],
+                              cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        exported = os.environ.get("PARITY_BASE_SHA", "").strip()
+        if exported:
+            probe = subprocess.run(["git", "rev-parse", "--verify", exported],
+                                   cwd=ROOT, capture_output=True, text=True)
+            if probe.returncode != 0:
+                self.skipTest("PARITY_BASE_SHA=%s is not in this checkout, so the "
+                              "gate has no base to compare against" % exported)
+            main_ref = exported
+        else:
+            probe = subprocess.run(["git", "rev-parse", "--verify", "origin/main"],
+                                   cwd=ROOT, capture_output=True, text=True)
+            if probe.returncode != 0:
+                # CI checks out the pull request's merge ref shallowly and has no
+                # origin/main. The rule itself is covered by the unit tests above;
+                # this one runs wherever a main ref exists.
+                self.skipTest("no origin/main in this checkout and PARITY_BASE_SHA "
+                              "is not set (CI checks out the merge ref only); the "
+                              "unit tests cover the missing-row rule")
+            main_ref = "origin/main"
+            if head and probe.stdout.strip() == head:
+                self.skipTest("origin/main is the commit under test (%s): the gate "
+                              "compares a tree with itself, so no capability is "
+                              "lost and no row can be missing; the unit tests cover "
+                              "the missing-row rule" % head[:12])
+        gate = os.path.join(ROOT, "tools", "capability_parity.py")
+        clean = subprocess.run([sys.executable, gate, "--repo", ROOT,
+                                "--main-ref", main_ref, "--json"],
+                               capture_output=True, text=True, cwd=ROOT)
+        report = json.loads(clean.stdout) if clean.stdout.strip() else {}
+        # Which row to remove: one the gate reports as an open decision, meaning a
+        # capability main has that this tree does not reach, kept out of the
+        # failure column by its row alone. This used to hard-code
+        # `ui-control:slider`, which stopped meaning anything once the shell grew
+        # a slider: the capability is reached now, so deleting its row removed
+        # nothing the gate was relying on, and the test failed on a premise the
+        # tree had outgrown rather than on a defect.
+        candidates = [item["id"] for item in report.get("decided_open") or []]
+        if not candidates:
+            self.skipTest("this tree loses no capability against %s, so no row is "
+                          "holding a loss open and a missing row cannot fail; the "
+                          "rule is covered by "
+                          "test_a_capability_with_no_row_fails_and_is_named"
+                          % str(main_ref)[:12])
+        capability = candidates[0]
         source = os.path.join(ROOT, "docs", "parity-mapping.md")
         with open(source, encoding="utf-8") as handle:
             body = handle.read()
         lines = [line for line in body.splitlines()
-                 if not line.startswith("| `ui-control:slider` |")]
+                 if not line.startswith("| `%s` |" % capability)]
         self.assertNotEqual(len(lines), len(body.splitlines()),
-                            "the table no longer has the row this test removes")
-        probe = subprocess.run(["git", "rev-parse", "--verify", "origin/main"],
-                               cwd=ROOT, capture_output=True, text=True)
-        if probe.returncode != 0:
-            # CI checks out the pull request's merge ref shallowly and has no
-            # origin/main. The rule itself is covered by the unit tests above;
-            # this one runs wherever a main ref exists.
-            self.skipTest("no origin/main in this checkout (CI checks out the "
-                          "merge ref only); the unit tests cover the missing-row rule")
-        head = subprocess.run(["git", "rev-parse", "HEAD"],
-                              cwd=ROOT, capture_output=True, text=True).stdout.strip()
-        if head and probe.stdout.strip() == head:
-            # On a push to main the gate compares this commit with itself. There
-            # is no older surface there, so nothing can be lost and no row can be
-            # missing from a surface that does not exist: the gate says so and
-            # passes. This test's setup - remove a row, expect the gate to name
-            # it - only means something against a main that is a different
-            # surface. The missing-row rule itself is covered by the unit tests
-            # above, which build a synthetic surface and need no ref.
-            self.skipTest("origin/main is the commit under test (%s): the gate "
-                          "compares a tree with itself, so no capability is lost "
-                          "and no row can be missing; the unit tests cover the "
-                          "missing-row rule" % head[:12])
+                            "the table no longer has the row for %s" % capability)
         folder = tempfile.mkdtemp()
         broken = os.path.join(folder, "parity-mapping.md")
         with open(broken, "w", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
+        result = subprocess.run([sys.executable, gate, "--repo", ROOT,
+                                 "--mapping", broken, "--main-ref", main_ref],
+                                capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(capability, result.stdout)
+        self.assertIn("no row", result.stdout)
+
+
+class TheGateWithNoDiff(unittest.TestCase):
+    """A run that compares nothing must say so, and must not read as a pass."""
+
+    def test_nothing_compared_is_its_own_result_and_not_a_pass(self):
+        # A tree compared with itself cannot demonstrate anything, so the result
+        # line must not be the word PASS: it says NOTHING WAS COMPARED. This is
+        # the case a docs-only pull request hits.
+        result = subprocess.run(
+            # --target-ref, not the working tree: both sides are extracted from
+            # the same commit, so the bytes are identical whatever is uncommitted
+            # in the checkout running the test.
+            [sys.executable, os.path.join(ROOT, "tools", "capability_parity.py"),
+             "--repo", ROOT, "--main-ref", "HEAD", "--target-ref", "HEAD"],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("NOTHING WAS COMPARED", result.stdout)
+        self.assertNotIn("result: PASS", result.stdout)
+
+
+    def test_identical_inputs_do_not_swallow_a_broken_table(self):
+        # The short-circuit on identical inputs returned before the mapping was
+        # checked, so a branch that changed only tests got NOTHING WAS COMPARED
+        # and exit 0 without the table being looked at once. The table is a
+        # record of decisions, not a subject of the diff: a table the gate cannot
+        # read has to fail even when both sides hand it the same bytes.
+        source = os.path.join(ROOT, "docs", "parity-mapping.md")
+        with open(source, encoding="utf-8") as handle:
+            body = handle.read()
+        # Inside the table, not appended: the parser reads the rows under the
+        # gate's heading and stops at the next section, so a row added after the
+        # closing prose is not part of the table at all.
+        lines = body.splitlines()
+        heading = next(i for i, line in enumerate(lines)
+                       if line.strip().startswith("## The mapping the gate reads"))
+        separator = next(i for i, line in enumerate(lines[heading:], heading)
+                         if line.startswith("|---"))
+        lines.insert(separator + 1,
+                     "| `engine:a_row_with_no_decision` | probably | - | - |")
+        broken_body = "\n".join(lines) + "\n"
+        folder = tempfile.mkdtemp()
+        broken = os.path.join(folder, "parity-mapping.md")
+        with open(broken, "w", encoding="utf-8") as handle:
+            handle.write(broken_body)
         result = subprocess.run(
             [sys.executable, os.path.join(ROOT, "tools", "capability_parity.py"),
-             "--repo", ROOT, "--mapping", broken],
+             "--repo", ROOT, "--main-ref", "HEAD", "--target-ref", "HEAD",
+             "--mapping", broken, "--json"],
             capture_output=True, text=True, cwd=ROOT)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("ui-control:slider", result.stdout)
-        self.assertIn("no row", result.stdout)
+        # The machine-readable report, not the printed one. The first version of
+        # this test asserted on stdout and went red on Windows with an empty
+        # stdout, which says the process died rather than what it decided. The
+        # JSON either parses or it does not, and the message carries stderr.
+        self.assertTrue(result.stdout.strip(),
+                        "the gate printed nothing: %r" % (result.stderr,))
+        report = json.loads(result.stdout)
+        self.assertEqual(report["outcome"], "losses",
+                         "identical inputs swallowed the broken row: %r" % (report,))
+        self.assertFalse(report["ok"])
+        self.assertIn("engine:a_row_with_no_decision",
+                      " ".join(report["mapping"]["problems"]))
+        self.assertEqual(result.returncode, 1, result.stderr)
+
+
+    def test_a_path_on_another_drive_is_printed_not_fatal(self):
+        # Windows: the test's temp folder is on C: and the checkout on D:, and
+        # os.path.relpath raises ValueError for a path on another drive. The gate
+        # died building its own report - exit 1, nothing on stdout - which from
+        # the outside is a check that failed for no stated reason.
+        real = os.path.relpath
+
+        def refuse(path, start=None):
+            raise ValueError("path is on mount 'C:', start on mount 'D:'")
+
+        os.path.relpath = refuse
+        try:
+            shown = parity.display_path("C:\\temp\\parity-mapping.md", "D:\\a\\subflow")
+        finally:
+            os.path.relpath = real
+        self.assertEqual(shown, "C:\\temp\\parity-mapping.md")
+
+    def test_a_relative_path_stays_relative(self):
+        here = os.path.join(ROOT, "docs", "parity-mapping.md")
+        self.assertEqual(parity.display_path(here, ROOT),
+                         os.path.join("docs", "parity-mapping.md"))
 
 
 class TheGateOnAChangedSurface(unittest.TestCase):
