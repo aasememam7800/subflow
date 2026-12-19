@@ -28,6 +28,7 @@
     python tools/docs_refs.py --self-test
 """
 import argparse
+import ast
 import os
 import pathlib
 import re
@@ -67,14 +68,9 @@ def inventory(root):
             # (`tests/test_qt.py` كمسار، و`test_editor_rows` كاسم ملف).
             modules.add(name)
             modules.add(name[:-3])
-        try:
-            with open(path, "r", encoding="utf-8", errors="replace") as handle:
-                text = handle.read()
-        except OSError:
-            continue
-        for match in re.finditer(r"^\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(",
-                                 text, re.MULTILINE):
-            methods.add(match.group(1))
+        # نفس قاعدة definitions(): الـAST بيسأل عن دوال حقيقية، والنص كان
+        # بيقبل `def test_x` مكتوب جوه توثيق أو تعليق.
+        methods |= definitions(path)
     return methods, modules
 
 
@@ -109,14 +105,32 @@ def targets(root):
 
 
 def definitions(path):
-    """أسماء دوال test_* اللي في ملف اختبار واحد."""
+    """أسماء دوال test_* اللي في ملف اختبار واحد، من الـAST.
+
+    regex كانت بتقبل `def test_x` مكتوب جوه نص توثيقي في ملف اختبار، والـrunner
+    مش بيجمعه — فإحالة على اختبار مش موجود كانت بتعدّي. الـAST بيقرا الدوال
+    الحقيقية بس، بنفس الشكل اللي tools/run_tests.py بيجمع بيه.
+    """
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            text = handle.read()
+            source = handle.read()
     except OSError:
         return set()
-    return set(re.findall(r"^\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(",
-                          text, re.MULTILINE))
+    try:
+        tree = ast.parse(source, filename=str(path))
+    except SyntaxError:
+        return set()
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name.startswith("test_"):
+            names.add(node.name)
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        and item.name.startswith("test_"):
+                    names.add(item.name)
+    return names
 
 
 def _owner(name, root):
@@ -377,6 +391,7 @@ def self_test():
     cases = []
 
     def case(name, setup, want):
+        nonlocal failures
         scratch = tempfile.mkdtemp(prefix="docs-refs-selftest-")
         _write(scratch, "tests/test_live.py",
                "import unittest\n\n\nclass T(unittest.TestCase):\n"
@@ -438,6 +453,12 @@ def self_test():
                "`tests/test_live.py::test_a_method` is the test, and "
                "`test_other_name` is another one\n")
 
+    def add_docstring_test(scratch):
+        # تعريف شكلي جوه نص توثيقي: الـrunner مش بيجمعه، فالإحالة عليه ميتة
+        _write(scratch, "tests/test_documented.py",
+               '"""Example:\n\ndef test_ghost():\n    pass\n"""\n')
+        _write(scratch, "docs/guide.md", "see `test_ghost`\n")
+
     def add_stale_marker(scratch):
         _write(scratch, "docs/guide.md",
                "`tests/test_live.py` exists <!-- not-in-tree: tests/test_live.py "
@@ -471,6 +492,7 @@ def self_test():
         ("a dead file path", add_dead_path, 1),
         ("a test attributed to the wrong file", add_wrong_attribution, 1),
         ("a dead test name", add_dead_name, 1),
+        ("a test name that exists only inside a docstring", add_docstring_test, 1),
         ("a written pair whose file does not hold the name", add_wrong_pair, 1),
         ("a written pair that is right, with another file named", add_right_pair, 0),
         ("a right pair followed by a name that lives elsewhere",
