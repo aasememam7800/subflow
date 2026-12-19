@@ -197,38 +197,53 @@ def main():
     window2.add_paths([make_video(None, "arabic.mp4")])
     app.processEvents()
     window2.batch.files[1].language = "ar"
-    from subflow_qt.preflight import MIXED_SOURCE, PreflightDialog
-    dialog = PreflightDialog(window2.batch, window2)
-    dialog.startRequested.connect(lambda: window2.start_batch())
-    dialog.show()
-    app.processEvents()
-    card = dialog.preset_card
-    card.refresh_source()
-    app.processEvents()
-    say("mixed_current_data", card.src.currentData())
-    say("mixed_expected_marker", MIXED_SOURCE)
-    say("mixed_item_text", card.src.currentText())
-    model = card.src.model()
-    item = model.item(card.src.count() - 1) if hasattr(model, "item") else None
-    say("mixed_item_enabled", item.isEnabled() if item is not None else "(no item)")
-    say("mixed_start_button_enabled", dialog.start_btn.isEnabled())
-    dialog.start_btn.click()
-    app.processEvents()
-    client = window2.settings.get("client_preset") or {}
-    saved = (getattr(engine2, "saved", None) or [{}])[-1]
-    saved_client = saved.get("client_preset") or {}
-    say("after_save_settings_preset_src", window2.settings.get("preset_src"))
-    say("after_save_settings_client_preset_src", client.get("src"))
-    say("after_save_batch_preset_src", window2.batch.preset.src)
-    say("after_save_saved_language", saved.get("language"))
-    say("after_save_saved_preset_src", saved.get("preset_src"))
-    say("after_save_saved_client_preset_src", saved_client.get("src"))
-    say("after_save_any_key_is_marker",
-        MIXED_SOURCE in (window2.settings.get("preset_src"), client.get("src"),
-                         window2.batch.preset.src, saved.get("language"),
-                         saved.get("preset_src"), saved_client.get("src")))
+    try:
+        from subflow_qt import preflight as preflight_mod
+        MIXED_SOURCE = getattr(preflight_mod, "MIXED_SOURCE", None)
+    except Exception as error:          # noqa: BLE001
+        say("preflight_import_error", repr(error))
+        MIXED_SOURCE = None
+    say("mixed_supported_on_this_tree", MIXED_SOURCE is not None)
+    if MIXED_SOURCE is None:
+        # main قبل #173 ما يعرفش العلامة دي أصلًا، فمفيش حاجة تتقاس هنا
+        say("mixed_skipped_reason", "this tree has no MIXED_SOURCE marker")
+        dialog = None
+        card = None
+    else:
+        PreflightDialog = preflight_mod.PreflightDialog
+        dialog = PreflightDialog(window2.batch, window2)
+        dialog.startRequested.connect(lambda: window2.start_batch())
+        dialog.show()
+        app.processEvents()
+        card = dialog.preset_card
+        card.refresh_source()
+        app.processEvents()
+        say("mixed_current_data", card.src.currentData())
+        say("mixed_expected_marker", MIXED_SOURCE)
+        say("mixed_item_text", card.src.currentText())
+        model = card.src.model()
+        item = model.item(card.src.count() - 1) if hasattr(model, "item") else None
+        say("mixed_item_enabled", item.isEnabled() if item is not None else "(no item)")
+        say("mixed_start_button_enabled", dialog.start_btn.isEnabled())
+        dialog.start_btn.click()
+        app.processEvents()
+        client = window2.settings.get("client_preset") or {}
+        saved = (getattr(engine2, "saved", None) or [{}])[-1]
+        saved_client = saved.get("client_preset") or {}
+        say("after_save_settings_preset_src", window2.settings.get("preset_src"))
+        say("after_save_settings_client_preset_src", client.get("src"))
+        say("after_save_batch_preset_src", window2.batch.preset.src)
+        say("after_save_saved_language", saved.get("language"))
+        say("after_save_saved_preset_src", saved.get("preset_src"))
+        say("after_save_saved_client_preset_src", saved_client.get("src"))
+        say("after_save_any_key_is_marker",
+            MIXED_SOURCE in (window2.settings.get("preset_src"), client.get("src"),
+                             window2.batch.preset.src, saved.get("language"),
+                             saved.get("preset_src"), saved_client.get("src")))
+
 
     # ---------- أصلًا في اللغة المطلوبة ----------
+    say("already_block_attempted", True)
     window3 = MainWindow(FakeEngine(), engine.load_settings())
     window3.resize(1440, 900)
     window3.show()
