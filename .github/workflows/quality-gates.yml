@@ -45,7 +45,10 @@ jobs:
           if-no-files-found: warn
 
   merge-tree:
-    name: merged tree is the tested tree
+    # الاسم محايد لأنه بيظهر على كل الـtriggers، والادعاء القوي بيتقال
+    # في الملخص على pull_request بس. الاسم القديم كان بيدّعي حاجة مش
+    # مقدرة على push ولا على merge_group.
+    name: merge tree is deterministic
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -59,7 +62,10 @@ jobs:
       - name: Record the run identity
         run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
 
-      - name: Rebuild the merge and compare it with the tree this run measured
+      # الاسم بيوصف اللي بيتعمل فعلًا: على pull_request فيه طرفين من الحدث
+      # وشجرة مقيسة نقارن بها، وعلى push/merge_group مفيش غير الكوميت
+      # نفسه، فالبوّابة بتعيد بناءه من أبويه وبتقول إن ده كل اللي بتثبته.
+      - name: Rebuild the landing and check what this trigger can vouch for
         shell: bash
         run: |
           set -euo pipefail
@@ -94,14 +100,26 @@ jobs:
               ;;
           esac
 
-      - name: Say what this event cannot prove
-        if: github.event_name != 'pull_request'
+      - name: Say what this event proved
         shell: bash
         run: |
+          set -euo pipefail
+          parents=$(( $(git rev-list --parents -n 1 HEAD | wc -w) - 1 ))
           {
-            echo "### This event has no independent second side"
-            echo "The merge-tree gate rebuilt the landing from its own parents, which proves the merge is deterministic."
-            echo "It does **not** prove this tree is the tree the checks ran on: on push, workflow_dispatch and merge_group the event names no side independent of the commit being tested. The tested-tree comparison is made on pull_request runs only."
+            if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+              echo "### The tree this run measured is the merge of the event's two sides"
+              echo "The gate rebuilt the merge of the base and head commits the event names and compared it with the tree this job measured. They match."
+            else
+              echo "### This event has no independent second side"
+              if [ "$parents" -eq 2 ]; then
+                echo "The landing was rebuilt from its own two parents and the rebuild matched: the merge is deterministic."
+              elif [ "$parents" -eq 1 ]; then
+                echo "The landing has one parent, so there was no merge to rebuild. It was accepted as a single-parent landing (squash or rebase); no merge was checked."
+              else
+                echo "The landing has $parents parents, which this gate does not rebuild."
+              fi
+              echo "None of this proves the tree is the tree the checks ran on: on push, workflow_dispatch and merge_group the event names no side independent of the commit being tested. That comparison is made on pull_request runs only."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the identity for the verdict
