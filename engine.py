@@ -232,6 +232,33 @@ def open_in_running_copy(paths, wait=None):
         return False
 
 
+def stop_child(job):
+    """بيقطع الأمر الجاري (ffmpeg) حالًا: الخروج ما بيستناش خطوة طويلة تخلص."""
+    try:
+        return bool(_vc.stop_child(job))
+    except Exception:
+        log_exception("stop_child failed")
+        return False
+
+
+def release_lock():
+    """فك القفل بنداء صريح من مسار الخروج، مش بالاعتماد على atexit."""
+    try:
+        return bool(_vc.release_lock())
+    except Exception:
+        log_exception("release_lock failed")
+        return False
+
+
+def exit_now(code=0):
+    """خروج صريح: بعد ما الملفات اتكتبت والقفل اتنضف، العملية ما تفضلش عايشة.
+
+    النسخة اللي بتفضل عايشة من غير نافذة هي «النسخة الشبح» اللي بتمنع الفتح
+    بعد كده: ملف الجلسة باسمها وعملية حية، فالقفل بيتعبر حي للأبد.
+    """
+    os._exit(int(code))
+
+
 def describe_argv(argv):
     """سطر الإقلاع للسجل: الخيارات زي ما هي، والمسارات باسم الملف بس."""
     return _vc.describe_argv(argv)

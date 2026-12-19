@@ -27,6 +27,11 @@ from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 
 SETTINGS_MIN_W = 1000
 SETTINGS_MIN_H = 640
+# الخروج: قد إيه بنستنى الشغل يقف، وقد إيه بنستنى بعد ما نقطع الأمر الجاري.
+# الرقم الأول هو نفس المدة اللي القفل كان بيستناها قبل كده؛ التاني قصير لأن
+# قطع العملية بيسيب الإلغاء يتشاف على طول.
+CLOSE_GRACE_MS = 8000
+CLOSE_FORCE_MS = 2000
 
 
 class _BusyPageDialog(QtWidgets.QDialog):
@@ -2307,8 +2312,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cancel()
         # الرسالة بتقول للمستخدم إيه اللي حصل في ملفاته: لو فيه تعديل مش محفوظ
         # بيضيع، لو مفيش بنطمنه إن اللي على الجهاز زي ما هو. الجملة التانية
-        # كانت في النسخة القديمة وضاعت في النقل
-        lost_edits = bool(getattr(self.lineset, "dirty", False))
+        # كانت في النسخة القديمة وضاعت في النقل.
+        # has_unsaved هي الاسم اللي LineSet عنده فعلًا؛ "dirty" مش موجود،
+        # فـgetattr كانت بترجع False دايمًا والرسالة تقول «مفيش حاجة ضاعت» وهي
+        # فيه كتابة هتضيع.
+        lost_edits = bool(self.lineset.has_unsaved())
         message = tr("session_lost") + "\n\n" + tr(
             "session_lost_unsaved" if lost_edits else "session_lost_kept")
         QtWidgets.QMessageBox.information(self, UI_NAME, message)
@@ -2344,10 +2352,15 @@ class MainWindow(QtWidgets.QMainWindow):
             if not self._standing_down and not self.ask_quit():
                 event.ignore()
                 return
-            self.cancel()
-            if not self.wait_for_thread(8000):
-                QtWidgets.QMessageBox.information(self, UI_NAME, tr("close_wait"))
-                event.ignore()
+            if not self._stop_workers():
+                # الشغل ما وقفش: النافذة ما تفضلش مفتوحة والمستخدم بيضغط X من غير
+                # نتيجة. الملفات اتحفظت فوق، والقفل بيتفك، والعملية بتقفل - النسخة
+                # اللي بتفضل عايشة من غير نافذة هي «النسخة الشبح» اللي بتمنع الفتح.
+                self.engine.log("Close: the worker did not stop in %dms - closing anyway"
+                                % (CLOSE_GRACE_MS + CLOSE_FORCE_MS))
+                self._release_lock()
+                event.accept()
+                self.engine.exit_now(0)
                 return
         # نتايج الخيوط اللي خلصت والواجهة مشغولة لازم تتسجل قبل ما نعلّم
         # أي حاجة إنها اتقطعت
@@ -2375,4 +2388,43 @@ class MainWindow(QtWidgets.QMainWindow):
         app = QtWidgets.QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)
+        # القفل بيتفك هنا بنفسنا: atexit بينفّذ في الخروج العادي بس، والخروج
+        # اللي بيتقطع (أو os._exit) بيسيب ملف باسم عملية ميتة
+        self._release_lock()
         event.accept()
+
+    def _stop_workers(self):
+        """بيوقف كل الشغل قبل الخروج. True لو كله وقف في المهلة.
+
+        الترتيب مقصود: إلغاء، وبعدين قطع الأمر اللي في إيد العامل، وبعدين استنى.
+        الإلغاء لوحده بيوصل لعملية ffmpeg في نص ثانية، بس المحرك ممكن يكون في
+        خطوة طويلة مش بتسأل عن الإلغاء؛ قطع العملية اللي في إيده بيخلي الإلغاء
+        يتشاف على طول، والخروج ما يستناش خطوة مالهاش مهلة.
+        """
+        self.cancel()
+        if not self.wait_for_thread(CLOSE_GRACE_MS):
+            job = getattr(self.worker, "job", None)
+            if job is not None:
+                self.engine.stop_child(job)
+            if not self.wait_for_thread(CLOSE_FORCE_MS):
+                return False
+        return self._wait_runners(CLOSE_FORCE_MS)
+
+    def _wait_runners(self, timeout_ms):
+        """الخيوط التانية (حرق، مزامنة، تصدير): نفس المهلة قبل الحكم بالخروج."""
+        stopped = True
+        for runner in (getattr(self, "_runner", None),
+                       getattr(self, "_burn_runner", None),
+                       getattr(self, "_sync_runner", None)):
+            if runner is not None and runner.is_running():
+                if not runner.wait(timeout_ms):
+                    stopped = False
+        return stopped
+
+    def _release_lock(self):
+        """فك القفل من مسار الخروج نفسه، مش بالاعتماد على atexit."""
+        try:
+            return bool(self.engine.release_lock())
+        except Exception:
+            self.engine.log_exception("Close: releasing the session lock failed")
+            return False

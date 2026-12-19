@@ -5534,6 +5534,47 @@ def shutdown():
         log("Could not release the session:\n" + traceback.format_exc())
 
 
+def release_lock():
+    """فك القفل بنداء صريح من مسار الخروج. True لو الملف كان بتاعنا واتشال.
+
+    atexit بيكفي للخروج العادي، وما بينفّذش أصلًا على os._exit. مسار القفل
+    بينادي الدالة دي بنفسه قبل ما يخرج، فالملف ما بيفضلش ورا العملية ويبقى
+    قفل شبح يمنع الفتح بعد كده.
+    """
+    try:
+        ours = _session_file_pid() == os.getpid()
+        _release_session()
+        return ours
+    except Exception:
+        log("Could not release the lock:\n" + traceback.format_exc())
+        return False
+
+
+def stop_child(job):
+    """بيقطع الأمر الجاري (ffmpeg) حالًا بدل ما يستنى الإلغاء يوصله.
+
+    الإلغاء بيتشاف بين خطوات الشغل، وفي عملية شغالة بيوصل في أقل من نص ثانية.
+    بس المحرك ممكن يكون في خطوة طويلة في البايثون نفسه مش بتسأل عن الإلغاء؛
+    قطع العملية اللي في إيده بيخلي الخيط يطلع من الانتظار ويسيب القفل.
+    """
+    proc = None
+    try:
+        proc = (job or {}).get("proc")
+    except Exception:
+        proc = None
+    if proc is None:
+        return False
+    try:
+        proc.terminate()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            return False
+    log("Exit: stopped the running command")
+    return True
+
+
 def _live_subflow_pid():
     """pid لنسخة SubFlow بترد على بورتات القفل (0 لو مفيش حد بيرد)."""
     for port in LOCK_PORTS:
@@ -5605,6 +5646,17 @@ def acquire_single_instance():
                     return False
                 log("Lock: session file untouched for %.0fs and nobody answers the ports "
                     "- taking it" % age)
+                _drop_session_file()
+                continue
+            if _session_file_age() >= SESSION_STALE_SECONDS:
+                # العملية عايشة، بس ملفها ما اتلمسش من SESSION_STALE_SECONDS ومفيش
+                # بورت بيرد: دي نسخة متجمّدة، مش نسخة شغالة. صاحب الجلسة بيلمس
+                # الملف كل نبضة، فالعمر هو الدليل إن النبض وقف. القفل في الحالة دي
+                # بيمنع المستخدم من الفتح للأبد، وده أسوأ من إن النسخة المتجمّدة
+                # تصحى وتلاقي الملف باسم حد تاني وتنسحب (session_lost).
+                log("Lock: pid %d is alive but its session file has not been touched for "
+                    "%.0fs and nobody answers the ports - taking the wedged session"
+                    % (pid, _session_file_age()))
                 _drop_session_file()
                 continue
             log("Lock: session file names pid %d and it is still alive - not starting" % pid)

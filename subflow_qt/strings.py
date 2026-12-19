@@ -249,8 +249,6 @@ _TABLE = {
     "log_folder": ("افتح فولدر السجلات", "Open logs folder"),
     "log_empty": ("السجل فاضي.", "The log is empty."),
     "confirm_quit": ("فيه تفريغ شغال. تلغيه وتقفل؟", "A job is running. Cancel it and quit?"),
-    "close_wait": ("الشغل لسه بيقف. استنى لحظة وحاول تقفل تاني.",
-                   "The job is still stopping. Wait a moment and try closing again."),
     "nav_translate": ("الترجمة", "Translate"),
     "editor_shift": ("إزاحة كل التوقيتات (مللي)", "Shift all timings (ms)"),
     "editor_shift_open": ("إزاحة…", "Shift…"),
