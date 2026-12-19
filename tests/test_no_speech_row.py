@@ -10,6 +10,11 @@
 
 القاعدة اللي الملف بيتأكد منها: مسار فاضي معناه «مفيش ترجمة»، مش ملف مفقود؛
 والمسار المش موجود فعلًا بيفضل يرمي، عشان الخطأ الحقيقي ما يتدفنش.
+
+الجزء التاني من العيب - الشيب اللي في الصف - مش بيتفحص هنا: مكانه
+`tests/test_no_speech_window.py`، على نافذة حقيقية. كان هنا تأكيدان على نص
+الكود (`PHASE_KEYS` والكتالوج) واتشالوا: شيل المفتاح كان بيسقّطهم، لكن الشيب
+اللي المستخدم شايفه ما كانش بيتفحص أصلاً.
 """
 import os
 import sys
@@ -51,20 +56,5 @@ class NoSpeechReadTests(unittest.TestCase):
             engine.read_subs(missing)
 
 
-class RowSaysNoSpeechTests(unittest.TestCase):
-    """الشيب: المحرك قال «بلا كلام»، فالصف يقولها بدل «تم» على عدّاد صفر.
-
-    الفحص نصّي لأن `subflow_qt.state` محتاج PySide6 ومش بيتحمّل هنا. اللي
-    بيتأكد منه إن المفتاح مربوط بمفتاح الترجمة اللي موجود في الكتالوج، وإن
-    الصفحة نفسها بتعرض نفس الحالة.
-    """
-
-    def _read(self, *parts):
-        with open(os.path.join(ROOT, *parts), encoding="utf-8") as handle:
-            return handle.read()
-
-    def test_the_phase_table_has_a_no_speech_row(self):
-        self.assertIn('"no_speech": "state_no_speech"', self._read("subflow_qt", "state.py"))
-
-    def test_the_catalog_has_the_text_for_it(self):
-        self.assertIn('"state_no_speech":', self._read("subflow_qt", "strings.py"))
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
