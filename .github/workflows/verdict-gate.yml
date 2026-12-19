@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Resolve the base commit this gate must run from
+      - name: Resolve the base ref this gate must run from
         id: base
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -59,26 +59,32 @@ jobs:
           set -euo pipefail
           case "$GITHUB_EVENT_NAME" in
             issue_comment)
-              sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/${{ github.event.issue.number }}" --jq .base.sha)"
+              ref="$(gh api "repos/$GITHUB_REPOSITORY/pulls/${{ github.event.issue.number }}" --jq .base.ref)"
               ;;
             merge_group)
-              sha="$(jq -r .merge_group.base_sha "$GITHUB_EVENT_PATH")"
+              ref="$(jq -r .merge_group.base_ref "$GITHUB_EVENT_PATH" | sed 's|^refs/heads/||')"
+              ;;
+            workflow_dispatch)
+              ref="$(jq -r .repository.default_branch "$GITHUB_EVENT_PATH")"
               ;;
             *)
-              sha="$(jq -r .pull_request.base.sha "$GITHUB_EVENT_PATH")"
+              ref="$(jq -r .pull_request.base.ref "$GITHUB_EVENT_PATH")"
               ;;
           esac
-          if [ -z "$sha" ] || [ "$sha" = "null" ]; then
-            echo "::error::could not resolve the base commit for $GITHUB_EVENT_NAME"
+          if [ -z "$ref" ] || [ "$ref" = "null" ]; then
+            echo "::error::could not resolve the base ref for $GITHUB_EVENT_NAME"
             exit 1
           fi
-          echo "resolved base commit $sha for $GITHUB_EVENT_NAME"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # The gate is read from the base branch by name, not from a sha frozen
+          # into the event: the newest gate is the one that should judge, and a
+          # sha that predates the last fix judges with the old rules.
+          echo "resolved base ref $ref for $GITHUB_EVENT_NAME"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - name: Check out the gate from that commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.base.outputs.sha }}
+          ref: ${{ steps.base.outputs.ref }}
           sparse-checkout: |
             tools/verdict_record.py
             tools/verdict_gate.py
