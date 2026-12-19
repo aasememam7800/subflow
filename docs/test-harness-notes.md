@@ -67,11 +67,21 @@ What that costs, so it is planned for and not complained about later:
 
 ## Shard 3 is the slow one
 
-`tests/test_qt.py` carries 136 tests that open a window and probe media through
-ffmpeg, and it lands in shard 3. Ten to twelve minutes is normal for that shard;
-silence for that long in the middle of the file is not. The rule of thumb: dots
-with gaps of ten or twelve seconds are progress, and no new dot for several
-minutes is a hang worth reading the log for.
+`tests/test_qt.py` used to carry 136 tests that open a window and probe media
+through ffmpeg, and it landed in shard 3. After the split it carries 18, and the
+window tests it used to hold live in the eight area files instead: burn, drops,
+editor rows, export, language settings, manifest, queue, and sync/translation.
+Shard 3 holds `tests/test_qt.py` together with
+`tests/test_qt_workspace_drops.py`, `tests/test_qt_workspace_editor_rows.py`,
+`tests/test_qt_folder_watch.py` and `tests/test_qt_media_smoke.py`.
+
+Ask the planner rather than remembering a number:
+`python tools/shard_plan.py --check --of 4`. At this head it models every shard
+at 511.0 s (8.5 min) of test work out of 2044.1 s in total. A shard that runs
+well past its modeled time is the one to read; a shard that prints nothing is a
+hang whatever its model says. The rule of thumb stands: dots with gaps of ten or
+twelve seconds are progress, and no new dot for several minutes is a hang worth
+reading the log for.
 
 ## A count assertion is a coincidence of the current implementation
 
