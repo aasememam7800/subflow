@@ -104,7 +104,9 @@ def main():
         download_dir = Path(engine.logs_dir()).parent / "updates"
         window.update_notice = UpdateNotice(window, engine.APP_VERSION, download_dir,
                                             engine.log, settings)
-    return app.exec()
+    code = app.exec()
+    engine.end_session(code)
+    return code
 
 
 if __name__ == "__main__":

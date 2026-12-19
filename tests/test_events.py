@@ -19,6 +19,12 @@ sys.path.insert(0, ROOT)
 
 import events  # noqa: E402
 
+try:
+    import PySide6  # noqa: F401
+    HAS_QT = True
+except Exception:
+    HAS_QT = False
+
 
 def records(folder):
     """كل السطور اللي اتكتبت في الجلسة، من أول جزء لآخره."""
@@ -160,14 +166,21 @@ class EventLogTests(unittest.TestCase):
             open(os.path.join(path, "stacks", "dump.txt"), "w").close()
             os.utime(path, (time.time() - index * 60, time.time() - index * 60))
             made.append(name)
-        failed = os.path.join(self.folder, "session-20250101-000000-bbbb")
-        os.makedirs(os.path.join(failed, "stacks"))
-        open(os.path.join(failed, "failed"), "w").close()
-        os.utime(failed, (time.time() - 40 * 24 * 3600, time.time() - 40 * 24 * 3600))
+        # فاشلة قريبة: بتفضل. وفاشلة قديمة بره المدة: بتتمسح زي أي قديمة،
+        # لأن الاستثناء بقى محدود بالمدة وبعدد، مش مفتوح للأبد
+        recent_failed = os.path.join(self.folder, "session-20260120-000000-bbbb")
+        os.makedirs(os.path.join(recent_failed, "stacks"))
+        open(os.path.join(recent_failed, "failed"), "w").close()
+        os.utime(recent_failed, (time.time() - 2 * 24 * 3600, time.time() - 2 * 24 * 3600))
+        old_failed = os.path.join(self.folder, "session-20250101-000000-cccc")
+        os.makedirs(old_failed)
+        open(os.path.join(old_failed, "failed"), "w").close()
+        os.utime(old_failed, (time.time() - 40 * 24 * 3600, time.time() - 40 * 24 * 3600))
         removed = events._prune(self.folder)
         left = sorted(name for name in os.listdir(self.folder) if name.startswith("session-"))
-        # الفاشلة بتفضل، والقديمة اللي فيها stacks بتتمسح فعلًا (مش بتفشل بصمت)
-        self.assertIn("session-20250101-000000-bbbb", left, "a failed session was deleted")
+        self.assertIn("session-20260120-000000-bbbb", left, "a recent failed session was deleted")
+        self.assertNotIn("session-20250101-000000-cccc", left,
+                         "a failed session outside the window was kept forever")
         self.assertEqual(len(left), 11, "pruning removed %d sessions, left %d" % (len(removed), len(left)))
         self.assertIn(made[0], left)
         self.assertNotIn(made[-1], left)
@@ -220,12 +233,16 @@ class EventLogTests(unittest.TestCase):
         try:
             video_clean.start_log()
             time.sleep(2.4)
-            names = [line["ev"] for line in records(events.session_dir())]
+            folder = events.session_dir()
+            names = [line["ev"] for line in records(folder)]
             self.assertNotIn("ui.stalled", names, "a session with no beat source accused the app")
-            self.assertIn("watchdog.off", names, "the missing beat source was not recorded")
+            self.assertNotIn("watchdog.on", names)
+            events.end_session(0)
+            names = [line["ev"] for line in records(folder)]
+            self.assertEqual(names.count("watchdog.absent"), 1,
+                             "the missing beat source must be one line, at the end")
         finally:
             events.STALL_SECONDS = saved_stall
-            events.end_session(0)
             video_clean.LOGS_DIR, video_clean.RUN_LOG = saved
 
     def test_a_session_holding_a_crash_is_kept_and_marked(self):
@@ -257,6 +274,25 @@ class EventLogTests(unittest.TestCase):
         folder = events.end_session(0)
         self.assertFalse(os.path.exists(os.path.join(folder, "failed")),
                          "a clean session kept the crash marker")
+
+    def test_the_exempt_budget_keeps_starts_and_ends_together(self):
+        saved = events.EXEMPT_BYTES
+        events.EXEMPT_BYTES = 600
+        try:
+            self.start(session_bytes=500)
+            for index in range(30):
+                events.emit("log.line", {"chars": index, "lines": 1})
+                with events.span("step%d" % index):
+                    pass
+        finally:
+            events.EXEMPT_BYTES = saved
+        lines = records(events.session_dir())
+        names = [line["ev"] for line in lines]
+        self.assertIn("log.stopped", names, "the exempt budget ran out without saying so")
+        starts = names.count("span.start")
+        ends = names.count("span.end")
+        self.assertEqual(starts, ends, "the log holds %d starts and %d ends" % (starts, ends))
+        self.assertLessEqual(starts, 4, "the budget did not bound the exempt stream")
 
     def test_a_span_that_closed_is_visible_even_after_the_cap(self):
         self.start(session_bytes=500)
@@ -303,6 +339,19 @@ class EventLogTests(unittest.TestCase):
             text = handle.read()
         self.assertNotIn(os.path.expanduser("~"), text)
         # مسارات المشروع مسموحة بالتصميم: اللي ممنوع مسار المستخدم
+
+    def test_the_next_start_scrubs_a_dump_left_on_disk(self):
+        """بعد انهيار، الجلسة اللي بعدها بتنضّف اللي اتساب: الطريق الوحيد للخروج نضيف."""
+        old = os.path.join(self.folder, "session-20260101-000000-dead")
+        os.makedirs(os.path.join(old, "stacks"))
+        home = os.path.expanduser("~")
+        with open(os.path.join(old, "fault.txt"), "w", encoding="utf-8") as handle:
+            handle.write("Thread: " + home + "/Desktop/a.mp4\n")
+        self.start()
+        with open(os.path.join(old, "fault.txt"), encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertNotIn(home, text, "an old dump kept the user's path")
+        self.assertIn("<home>", text)
 
     def test_a_crash_is_recorded_with_its_type(self):
         self.start()
@@ -361,6 +410,7 @@ class EventLogTests(unittest.TestCase):
             events.end_session(0)
             video_clean.LOGS_DIR, video_clean.RUN_LOG = saved
 
+    @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
     def test_a_failing_event_never_strands_the_runner(self):
         """لو كتابة الحدث وقعت، finished_all لازم يوصل برضه: خيط بيقفل ساكت بيسيب الـrunner معلّق."""
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -385,6 +435,7 @@ class EventLogTests(unittest.TestCase):
         runner.wait(3000)
         self.assertTrue(done, "a failing emit stranded the runner")
 
+    @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
     def test_the_task_runner_binds_the_run_and_closes_the_action(self):
         """الوصل الحقيقي في worker.py: run id بيتحط، واللفتة بتتقفل بـaction.end."""
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -412,6 +463,10 @@ class EventLogTests(unittest.TestCase):
         self.assertEqual(runs[-1].get("run"), "a41f", "the run id never reached the event")
         self.assertTrue(ends, "the gesture never closed: action.end has no emitter")
         self.assertEqual(ends[-1]["data"]["kind"], "<lambda>")
+        spans = [line for line in lines if line["ev"] == "span.start"]
+        self.assertTrue(spans, "the task opened no span")
+        self.assertEqual(spans[-1]["data"]["name"], "<lambda>",
+                         "every span is called task instead of what it measures")
 
     def test_the_text_log_and_the_event_log_come_from_one_call(self):
         import video_clean

@@ -92,6 +92,10 @@ def beat():
     events.beat()
 
 
+def end_session(exit_code=0):
+    return events.end_session(exit_code)
+
+
 def watch(reason=""):
     return events.watch(reason)
 
