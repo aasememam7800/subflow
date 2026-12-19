@@ -218,12 +218,35 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
+          # A shard that dies must say where. Without this, a process that ends
+          # mid-run loses every line the runner buffered and the log reads as
+          # all-OK blocks followed by "exit code 1" - which is what shard 2 did
+          # on 2026-12-19, at the cost of a six-minute rerun to learn nothing.
+          PYTHONUNBUFFERED: '1'
+          PYTHONFAULTHANDLER: '1'
         run: |
           $ErrorActionPreference = 'Stop'
           $files = @(Get-Content shard.txt)
           if (-not $files) { Write-Error 'the shard is empty'; exit 1 }
-          python tools/run_tests.py --timings timings-shard-${{ matrix.shard }}.json @files
-          exit $LASTEXITCODE
+          # A marker left by an earlier run would green a job that died, so it is
+          # removed first and the runner writes a fresh one only after every check
+          # has passed. No marker, or a marker that is not from this run, fails.
+          $marker = 'run-complete-shard-${{ matrix.shard }}.json'
+          if (Test-Path $marker) { Remove-Item $marker -Force -ErrorAction Stop }
+          # A marker we could not remove would be able to green a run that died,
+          # which is the exact thing this PR exists to prevent, so a leftover is a
+          # hard failure rather than something to work around.
+          if (Test-Path $marker) {
+            Write-Error "${marker} was there before the run and could not be removed"
+            exit 1
+          }
+          python -X faulthandler tools/run_tests.py --marker $marker --timings timings-shard-${{ matrix.shard }}.json @files
+          $code = $LASTEXITCODE
+          if (-not (Test-Path $marker)) {
+            Write-Error "the runner exited ${code} without writing ${marker}: the shard did not finish, whatever the exit code says"
+            exit 1
+          }
+          exit $code
 
       # Per-test seconds, not a guess: this is what says which test is slow and
       # feeds the next balance of tools/test_timings.json.

@@ -401,12 +401,23 @@ def main(argv):
         except Exception:
             pass
         return 2
+    # --marker ياخد مسار، فالمسار نفسه ما يتحسبش خيار مجهول
+    # --marker ياخد مسار، والمسار ما يتحسبش خيار مجهول
+    marker_path = ""
+    if "--marker" in argv:
+        index = argv.index("--marker")
+        if index + 1 >= len(argv):
+            print("--marker needs a path")
+            return 2
+        marker_path = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
     unknown = [a for a in argv if a.startswith("--")
                and a not in ("--write-baseline", "--timings", "--check-baseline")]
     if unknown:
         print("unknown option(s): %s" % ", ".join(unknown))
         print("usage: python tools/run_tests.py [--write-baseline] "
-              "[--check-baseline] [--timings out.json] [test files...]")
+              "[--check-baseline] [--timings out.json] [--marker out.json] "
+              "[test files...]")
         return 2
     write_baseline = "--write-baseline" in argv
     check_baseline = "--check-baseline" in argv
@@ -501,9 +512,18 @@ def main(argv):
         print("OK: the tree matches the committed baseline exactly.")
         return 0
 
+    # كل ملف اتحط في الخطة، وكل ملف خلّص. الاتنين بيتقارنوا في الآخر: ملف دخل
+    # القايمة وما خرجش منها معناه إن الجولة دي ما غطّتش الشغل اللي قالته،
+    # والجولة اللي بتعدّي وهي ناقصة أسوأ من اللي بترجع حمراء.
+    intended = []
+    finished = set()
     for path in files:
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
             else str(path)
+        intended.append(rel)
+        # اسم الملف قبل تشغيله، ومفروش فورًا: لو العملية ماتت في نص الملف،
+        # آخر سطر في السجل بيقول أنهي ملف، بدل ما السجل يبقى بلوكات OK وخلاص
+        print("RUN %s" % rel, flush=True)
         try:
             plain, methods, issues = discover_ast(path)
         except Exception:
@@ -601,6 +621,7 @@ def main(argv):
                             "imported, or dynamic?): %s" % (rel, sorted(extra)))
         if dupes:
             problems.append("%s: executed more than once: %s" % (rel, sorted(dupes)))
+        finished.add(rel)
         print("%s: tests discovered=%d executed=%d (plain=%d methods=%d)"
               % (rel, len(plain) + len(methods), len(executed),
                  len(plain), len(methods)))
@@ -657,6 +678,11 @@ def main(argv):
                             "(update baseline in the same PR, with reason)"
                             % (rel, expected.get(rel), baseline.get(rel)))
 
+    unaccounted = [rel for rel in intended if rel not in finished]
+    if unaccounted:
+        problems.append(
+            "scheduled but never finished, so this run did not cover what it "
+            "said it would: %s" % ", ".join(unaccounted))
     print("FILES discovered=%d executed=%d import_failed=%d parse_failed=%d"
           % (files_discovered, files_executed,
              files_import_failed, files_parse_failed))
@@ -688,6 +714,18 @@ def main(argv):
         for p in problems:
             print("-", p)
         return 1
+    # آخر حاجة بيعملها الrunner: علامة إن الجولة دي وصلت لآخرها وعدّت. الملف
+    # بيتكتب بعد كل الفحوصات، فغيابه معناه إن العملية ماتت في النص - وساعتها
+    # كود خروج 0 ما ينفعش يعدّي، لأن الشغل اللي قال إنه عمله ما اتعملش.
+    if marker_path:
+        try:
+            with open(marker_path, "w", encoding="utf-8") as out:
+                json.dump({"scheduled": len(intended),
+                           "finished": len(finished),
+                           "files": intended}, out, ensure_ascii=False, indent=1)
+        except Exception as error:
+            print("could not write the completion marker: %s" % error)
+            return 1
     print("OK: every discovered file and test executed; no unexplained "
           "skip; baseline matches.")
     return 0
