@@ -154,6 +154,29 @@ Adding an error to the register is a decision, not a note: it says this happened
 twice and here is what catches it. An error that happened once belongs in its
 pull request.
 
+## 5. A gate said "this test exists" and the runner never ran it
+
+Both gates read the tree without executing it, so they have their own copy of the
+runner's rules: a `test_*` function at module level (sync or async), and a
+synchronous `test_*` method on a class that really inherits `unittest.TestCase`,
+defined in the same module, in a file the runner collects (`tests/**/test_*.py`).
+Inheritance is resolved from the imports — `from unittest import TestCase as
+Case`, `import unittest as ut`, `unittest.case.TestCase` written in full — and
+not from what a class is called.
+
+A static copy of a rule is not the rule, so the copy does not claim parity. It
+claims that a definition matching the written rules exists, and
+`tools/discovery_parity.py` holds the real thing: it runs the runner's own
+`discover_ast` and `build_suite` over the same `tests/**/test_*.py` files the
+gates walk and fails on any difference in either direction. A file the
+environment cannot import is printed as unverified rather than counted as
+agreement, and a difference in the file set itself is printed and failed, never
+closed with an allowlist.
+
+Known limit, recorded rather than hidden: a name that is imported and then
+redefined (shadowed) after the import is not resolved statically. The parity step
+is what catches that case.
+
 ## Decisions
 
 **One workflow, not two.** The gates could be split into a tree/identity workflow
