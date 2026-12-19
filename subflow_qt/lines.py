@@ -467,6 +467,34 @@ class FlowLayout(QtWidgets.QLayout):
         return y + line_height - rect.y() + margins.bottom()
 
 
+class MoreButton(QtWidgets.QPushButton):
+    """«المزيد»: نفس شكل أزرار الشريط، والسهم هو اللي بيقول إنها قايمة.
+
+    السهم بيترسم بالإيد زي زرار طي المراحل في الطابور: خطوط ويندوز مش كلها
+    فيها ▾، وكان بيطلع مربع فاضي. والسهم لوحده هو اللي بيفرّق الزرار عن
+    الأزرار اللي جنبه، مش لون تاني ولا خلفية تانية.
+    """
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setObjectName("Mini")
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        # مساحة على اليمين للسهم، والنص بيتوسّط في الباقي
+        self.setStyleSheet("padding-right: 20px;")
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ButtonText), 1.6,
+                                  QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
+        cx, cy = self.width() - 11.0, self.height() / 2.0
+        half_w, half_h = 3.4, 1.8
+        painter.drawPolyline([QtCore.QPointF(cx - half_w, cy - half_h),
+                              QtCore.QPointF(cx, cy + half_h),
+                              QtCore.QPointF(cx + half_w, cy - half_h)])
+
+
 class LinesPanel(QtWidgets.QWidget):
     """العمود الأوسط: العنوان، الفلتر، القايمة، وشريط اللي اتغيّر."""
 
@@ -507,11 +535,6 @@ class LinesPanel(QtWidgets.QWidget):
         # سطر الحماية تحت العنوان: في نفس الصف كان بيزحم العدّادين
         # ويغطي عليهم في العرض الضيق.
         root.addWidget(self.protection)
-
-        self.header_slot = QtWidgets.QVBoxLayout()
-        self.header_slot.setContentsMargins(0, 0, 0, 0)
-        self.header_slot.setSpacing(4)
-        root.addLayout(self.header_slot)
 
         self.filters = FilterChips()
         self.filters.changed.connect(self.set_filter)
@@ -570,13 +593,6 @@ class LinesPanel(QtWidgets.QWidget):
         # والكتل الأقل قيمة هي اللي بتختفي بالترتيب ده.
         if hasattr(self, "strip"):
             self.strip.setVisible(height >= 500)
-        # شريط المراحل (header_widget) نسخة من اللي في كارت القايمة على اليمين،
-        # وقيمته أقل من القايمة نفسها: مع شريط الحرق مفتوح على ١٠٦٠ كان بياكل
-        # ٧٨ بكسل، والقايمة كانت بتشيل صف واحد بس. الأول كان بيتنده على
-        # self.pipeline_strip، وهو مش موجود على البانل أصلًا (على الـworkspace).
-        header = getattr(self, "header_widget", None)
-        if header is not None:
-            header.setVisible(height >= 520)
         # آخر صف ما يتقطعش نصّه. القايمة بتاخد ارتفاعها من التخطيط الأول،
         # وبعدها بنقفله على مجموع ارتفاعات الصفوف الحقيقية.
         if getattr(self, "view", None) is not None:
@@ -714,10 +730,6 @@ class LinesPanel(QtWidgets.QWidget):
         finally:
             self._snapping = False
 
-    def add_header_widget(self, widget):
-        """شريط المراحل بيدخل جوه نفس البانل، فوق الفلتر (مش تاب جديد)."""
-        self.header_widget = widget
-        self.header_slot.addWidget(widget)
 
     def _rtl(self):
         return QtWidgets.QApplication.instance().layoutDirection() == QtCore.Qt.RightToLeft
@@ -725,10 +737,6 @@ class LinesPanel(QtWidgets.QWidget):
     # ---------- نصوص ----------
     def retranslate(self):
         self.title.setText(tr("lines_title"))
-        # الشريط اللي فوق (المراحل) عنده نصوصه، وكان بيفضل بلغة قديمة
-        header = getattr(self, "header_widget", None)
-        if header is not None and hasattr(header, "retranslate"):
-            header.retranslate()
         self.undo_btn.setText(tr("undo_short"))
         self.redo_btn.setText(tr("redo_short"))
         self.strip_undo.setText(tr("undo_button"))
@@ -737,6 +745,12 @@ class LinesPanel(QtWidgets.QWidget):
         for name, (widget, key) in getattr(self, "tool_buttons", {}).items():
             widget.setText(tr(key))
             widget.setToolTip("%s (%s)" % (tr(key), self.SHORTCUTS[name]))
+        for name, (action, key) in getattr(self, "menu_actions", {}).items():
+            action.setText(self._action_text(name, key))
+            action.setToolTip("%s (%s)" % (tr(key), self.SHORTCUTS[name]))
+        if hasattr(self, "more_btn"):
+            self.more_btn.setText(tr("editor_more"))
+            self.more_btn.setToolTip(tr("editor_more_hint"))
         if hasattr(self, "_sync_available"):
             self.set_sync_available(self._sync_available, self._sync_reason)
         if hasattr(self, "shift_apply"):
@@ -789,7 +803,7 @@ class LinesPanel(QtWidgets.QWidget):
         "delete": "Del",
         "merge": "Ctrl+M",
         "split": "Ctrl+Shift+S",
-        "find": "Ctrl+F",
+        "find": "Ctrl+F / Ctrl+H",
         "replace": "Ctrl+H",
         "protect": "Ctrl+L",
         "unlock": "",
@@ -802,29 +816,55 @@ class LinesPanel(QtWidgets.QWidget):
         "quality": "Ctrl+Alt+Q",
     }
 
+    # الأدوات: خمسة أزرار ظاهرة والباقي في قايمة «المزيد».
+    # الأربعة اللي بيتعدّل بيهم السطر (مسح، دمج، تقسيم) و«حفظ باسم» — عملية ملف
+    # بيدوّر عليها بالاسم، وما ينفعش تتدفن — و«دوّر/استبدال» كإدخال واحد، لأن
+    # الاتنين بيفتحوا نفس السطر.
+    BAR_ACTIONS = (("add", "editor_add"), ("merge", "editor_merge"),
+                   ("split", "editor_split"), ("find", "editor_find_replace"),
+                   ("saveas", "editor_save_as"))
+    MENU_ACTIONS = (("delete", "editor_delete"), ("protect", "protect_toggle"),
+                    ("unlock", "protect_clear"), ("timing", "editor_timing"),
+                    ("sync", "editor_sync"), ("quality", "editor_quality"))
+
     def _build_tools(self):
         row = FlowLayout(spacing=6)
+        self.tool_row = row
         self.tool_buttons = {}
-        for name, key in (("add", "editor_add"), ("delete", "editor_delete"),
-                          ("merge", "editor_merge"), ("split", "editor_split"),
-                          ("find", "editor_find_open"), ("replace", "editor_replace_open"),
-                          ("protect", "protect_toggle"), ("unlock", "protect_clear"),
-                          ("saveas", "editor_save_as"),
-                          ("timing", "editor_timing"),
-                          ("sync", "editor_sync"), ("quality", "editor_quality")):
+        for name, key in self.BAR_ACTIONS:
             widget = button("", "Mini")
             widget.setObjectName("Mini")
             widget.clicked.connect(lambda _c=False, n=name: self.run_editor_action(n))
             row.addWidget(widget)
             self.tool_buttons[name] = (widget, key)
+        # «المزيد»: نفس الأفعال، نفس run_editor_action، نفس الاختصارات.
+        # شكله زي أي زرار جنبه (QToolButton#Mini في الستايل)، والسهم هو اللي
+        # بيقول إنه قايمة — قبل كده كان بخلفية مختلفة فبيبان مقفول.
+        self.more_btn = MoreButton()
+        self.more_menu = QtWidgets.QMenu(self.more_btn)
+        self.menu_actions = {}
+        for name, key in self.MENU_ACTIONS:
+            action = self.more_menu.addAction("")
+            action.triggered.connect(lambda _c=False, n=name: self.run_editor_action(n))
+            self.menu_actions[name] = (action, key)
+        self.more_btn.setMenu(self.more_menu)
+        row.addWidget(self.more_btn)
         return row
+
+    def _action_text(self, name, key):
+        """نص القايمة: الاسم والاختصار جنبه، زي قايمة الزر الأيمن."""
+        shortcut = self.SHORTCUTS.get(name, "")
+        if shortcut:
+            return "%s\t%s" % (tr(key), shortcut)
+        return tr(key)
 
     def set_sync_available(self, available, reason=""):
         """زرار المزامنة: مقفول من غير ffsubsync، والسبب بيبان في التلميح."""
         # الحالة بتتخزن كمان عشان retranslate ما يمسحش السبب من التلميح
         self._sync_available = bool(available)
         self._sync_reason = str(reason or "")
-        entry = self.tool_buttons.get("sync")
+        # المزامنة بقت في قايمة «المزيد»، فالإدخال هنا QAction مش QPushButton
+        entry = self.menu_actions.get("sync") or self.tool_buttons.get("sync")
         if not entry:
             return
         widget = entry[0]
@@ -857,9 +897,7 @@ class LinesPanel(QtWidgets.QWidget):
         for key, action in (("editor_tidy", "tidy"), ("editor_check", "check")):
             item = menu.addAction(tr(key))
             item.triggered.connect(lambda _checked=False, a=action: self.run_editor_action(a))
-        entry = self.tool_buttons.get("quality")
-        widget = entry[0] if entry else self
-        menu.exec(widget.mapToGlobal(widget.rect().bottomLeft()))
+        menu.exec(self.more_btn.mapToGlobal(self.more_btn.rect().bottomLeft()))
         return True
 
     def open_timing_menu(self):
@@ -870,9 +908,7 @@ class LinesPanel(QtWidgets.QWidget):
                                 (("editor_shift_open"), self.toggle_shift_row)):
             action = menu.addAction(tr(label_key))
             action.triggered.connect(lambda _checked=False, s=slot: s())
-        entry = self.tool_buttons.get("timing")
-        widget = entry[0] if entry else self
-        menu.exec(widget.mapToGlobal(widget.rect().bottomLeft()))
+        menu.exec(self.more_btn.mapToGlobal(self.more_btn.rect().bottomLeft()))
         return True
 
     def toggle_shift_row(self):
