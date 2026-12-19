@@ -2068,15 +2068,23 @@ class MainWindow(QtWidgets.QMainWindow):
     def showEvent(self, event):
         super().showEvent(event)
         # أول مرة: لو فيه حاجة بتمنع أول نتيجة (أدوات أو مكتبات) بنفتح التجهيز
-        # مرة واحدة، والنافذة مش مودال فالمستخدم يقفلها ويكمّل
+        # مرة واحدة، والنافذة مش مودال فالمستخدم يقفلها ويكمّل.
+        #
+        # الفحص نفسه بيشغّل ffmpeg وffprobe وffsubsync وبيستورد torch (demucs)،
+        # وده جوه showEvent بيمنع أول رسم: المستخدم بيشوف مستطيل أبيض لحد ما
+        # يخلص. الفحص بيتبعت للّفة اللي بعد الرسم، والنافذة بتظهر بمحتواها.
         if not self._setup_shown:
             self._setup_shown = True
-            try:
-                rows = list(self.engine.check_status())
-            except Exception:
-                rows = []
-            if any(row.get("state") == "missing" for row in rows):
-                self.open_setup()
+            QtCore.QTimer.singleShot(0, self, self._check_tools_on_first_show)
+
+    def _check_tools_on_first_show(self):
+        """فحص أول ظهور: بيجرى بعد ما النافذة ترسم، مش قبلها."""
+        try:
+            rows = list(self.engine.check_status())
+        except Exception:
+            rows = []
+        if any(row.get("state") == "missing" for row in rows):
+            self.open_setup()
 
     def open_setup(self):
         """نافذة التجهيز: مش بتمنع الشغل، وبتفتح تاني من زرار «التجهيز»."""

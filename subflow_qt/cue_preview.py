@@ -136,7 +136,8 @@ def run_frame(command, workdir, log_path, cancel=None, timeout=FRAME_TIMEOUT):
     handle = open(log_path, "w", encoding="utf-8", errors="replace")
     try:
         proc = subprocess.Popen(command, cwd=workdir, stdin=subprocess.DEVNULL,
-                                stdout=handle, stderr=subprocess.STDOUT)
+                                stdout=handle, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as error:
         handle.close()
         raise PreviewError("cue_preview_failed", str(error))

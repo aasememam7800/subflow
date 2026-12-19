@@ -100,7 +100,8 @@ def state(app_data, available):
 def _quick(cmd, timeout=60):
     try:
         done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              timeout=timeout)
+                              timeout=timeout,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return done.returncode, (done.stdout or b"").decode("utf-8", "replace")
     except Exception as error:
         return 1, str(error)

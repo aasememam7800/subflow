@@ -1654,7 +1654,8 @@ def audio_peaks(path, buckets=220):
         proc = subprocess.run(
             [ffmpeg, "-v", "quiet", "-i", path, "-ac", "1", "-ar", "4000",
              "-f", "s16le", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception:
         log_exception("audio_peaks failed")
         return []

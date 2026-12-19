@@ -511,7 +511,8 @@ def speech_seconds(path, start=0.0, end=None, noise="-30dB", min_silence=0.4, ff
                "-af", "silencedetect=noise=%s:d=%s" % (noise, min_silence),
                "-f", "null", "-"]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception:
         log_exception("measuring the speech in a gap failed")
         return None
@@ -599,7 +600,8 @@ def slice_audio(path, start, end, ffmpeg=None):
                "-vn", "-ac", "1", "-ar", "16000", clip]
     try:
         done = subprocess.run(command, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=120)
+                              stderr=subprocess.PIPE, timeout=120,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception:
         remove_slice_folder(folder)
         return None

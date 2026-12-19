@@ -171,6 +171,10 @@
     "methods": 62,
     "plain": 0
   },
+  "tests/test_no_console_windows.py": {
+    "methods": 2,
+    "plain": 0
+  },
   "tests/test_no_speech_pipeline_wiring.py": {
     "methods": 7,
     "plain": 0
@@ -241,6 +245,10 @@
   },
   "tests/test_qt_filestate.py": {
     "methods": 6,
+    "plain": 0
+  },
+  "tests/test_qt_first_paint.py": {
+    "methods": 3,
     "plain": 0
   },
   "tests/test_qt_folder_watch.py": {
