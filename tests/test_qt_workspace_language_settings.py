@@ -232,9 +232,6 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertIn("D:", path)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_the_pair_card_shows_the_source_the_run_will_use(self):
         """البطاقة بتعرض الزوج اللي هيتنفّذ، مش مصدر القالب.
 
@@ -334,3 +331,7 @@ if __name__ == "__main__":
         self.assertEqual(_run_language(preset), "auto")
         preset.src = "ar"
         self.assertEqual(_run_language(preset), "ar")
+
+
+if __name__ == "__main__":
+    unittest.main()

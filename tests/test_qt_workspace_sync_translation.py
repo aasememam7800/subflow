@@ -308,9 +308,6 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertIn("the network went away", entry.error)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_the_translate_row_says_why_when_the_file_is_already_in_the_target(self):
         """المحرك بيقول «أصلًا بالإنجليزي»، فالصف يقول السبب بدل شرطة ساكتة."""
         engine, window = self.make(behavior={}, lang="en")
@@ -330,3 +327,7 @@ if __name__ == "__main__":
         self.assertEqual(translate.state, "skipped")
         self.assertEqual(translate.result, "already English")
         self.assertEqual(entry.state, "done")
+
+
+if __name__ == "__main__":
+    unittest.main()
