@@ -78,11 +78,10 @@ jobs:
                 --commit HEAD
               ;;
             merge_group)
-              python3 tools/merge_tree_gate.py \
-                --base "${{ github.event.merge_group.base_sha }}" \
-                --head "${{ github.event.merge_group.head_sha }}" \
-                --expect-tree "$MEASURED" \
-                --commit HEAD
+              # merge_group.head_sha هو الدمج اللي بيتفحص نفسه، فمقارنته كأنه
+              # طرف خارجي هتكون دائرية زي الـpush: البوّابة هنا بتثبت إن الدمج
+              # حتمي من أبويه، وبتقول صريح إنها مش بتثبت الشجرة المفحوصة.
+              python3 tools/merge_tree_gate.py --commit HEAD
               ;;
             *)
               # push على main وworkflow_dispatch: الاتنين بيتحققوا من كوميت
@@ -91,9 +90,19 @@ jobs:
               # الدمج، اللي بيعيدوا بناء الدمج فعلًا. تشغيل يدوي على كوميت عادي
               # بياخد حكم الـpush، مش حكم الـPR.
               python3 tools/merge_tree_gate.py --commit HEAD \
-                --expected-tree "$MEASURED" --allow-single-parent
+                --allow-single-parent
               ;;
           esac
+
+      - name: Say what this event cannot prove
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          {
+            echo "### This event has no independent second side"
+            echo "The merge-tree gate rebuilt the landing from its own parents, which proves the merge is deterministic."
+            echo "It does **not** prove this tree is the tree the checks ran on: on push, workflow_dispatch and merge_group the event names no side independent of the commit being tested. The tested-tree comparison is made on pull_request runs only."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the identity for the verdict
         if: always()
