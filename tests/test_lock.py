@@ -295,6 +295,31 @@ class LockTest(unittest.TestCase):
         self.assertEqual(beats, [],
                          "releasing the session must stop the heartbeat, not leave it running")
 
+    def test_a_beat_waiting_on_a_slow_interval_picks_up_a_fast_one(self):
+        """نبض مستني على 30 ثانية ما يمنعش الالتقاط السريع لما المدة تبقى 0.05.
+
+        ده الشكل اللي سقّط الشارد التاني على ويندوز: الاختبار بيقصّر المدة،
+        والخيط كان لسه نايم على المدة القديمة، فما لاحظش إن الجلسة بقت باسم
+        pid تاني داخل الوقت اللي الاختبار مستنيه.
+        """
+        video_clean._stop_heartbeat()
+        self.addCleanup(video_clean._stop_heartbeat)
+        self._fast_beat(0.05)
+        self.assertTrue(video_clean.acquire_single_instance())
+        # المدة ترجع لـ30 (زي ما cleanup بيعمل بين الاختبارات) والخيط بيدخل يستنى
+        # عليها، وبعدين ترجع 0.05 تاني: الخيط لسه نايم على 30 والمدة المسجّلة 0.05.
+        video_clean.SESSION_HEARTBEAT = 30.0
+        time.sleep(0.15)
+        video_clean.SESSION_HEARTBEAT = 0.05
+        video_clean._start_heartbeat()          # الطالب بقى مستعجل تاني
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("424242 999")
+        deadline = time.time() + 3
+        while time.time() < deadline and not video_clean.session_lost():
+            time.sleep(0.02)
+        self.assertTrue(video_clean.session_lost(),
+                        "a beat left waiting on the old interval never noticed the new owner")
+
     def test_the_heartbeat_keeps_touching_the_file(self):
         self._fast_beat()
         self.assertTrue(video_clean.acquire_single_instance())
