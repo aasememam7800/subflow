@@ -1,0 +1,107 @@
+# -*- coding: utf-8 -*-
+"""A file that hangs becomes a named failure, not a silent stall.
+
+On 2026-12-19 shard 2 of the Windows build sat on one test file for the rest of
+its hour: the log stopped at "RUN <file>" and the shard reported nothing else
+until the job was cancelled. These tests pin down the per-file deadline that
+turns that stall into a visible result - the file is killed, recorded as a
+timeout (its own field, not a skip and not a plain failure), and the shard
+carries on with the files after it.
+
+The two hanging fixtures are deliberately not named test_*.py, so a normal run
+never collects them; only these tests point the runner at them by name.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNNER = os.path.join(ROOT, "tools", "run_tests.py")
+HANG_A = "tests/fixtures_timeout/hang_a.py"
+HANG_C = "tests/fixtures_timeout/hang_c.py"
+# ملف حقيقي سليم من الشجرة، عشان «بعد التعليق الشارد بيكمّل» يبان على ملف
+# حقيقي مش على fixture: لو الشارد كمّل، الملف ده بيتنفّذ بالكامل.
+HEALTHY = "tests/test_bidi.py"
+
+
+def run_runner(files, timeout, marker=None, timings=None):
+    """Runs the real runner on the named files, with a per-file deadline."""
+    command = [sys.executable, "-X", "faulthandler", RUNNER,
+               "--file-timeout", str(timeout)]
+    if marker:
+        command += ["--marker", marker]
+    if timings:
+        command += ["--timings", timings]
+    command += list(files)
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    return subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
+                          timeout=300, env=env)
+
+
+class FileTimeoutTests(unittest.TestCase):
+
+    def test_a_hanging_file_is_killed_and_named(self):
+        result = run_runner([HANG_A], 2)
+        self.assertNotEqual(result.returncode, 0,
+                            "a timeout must never look green:\n%s\n%s"
+                            % (result.stdout, result.stderr))
+        self.assertIn("TIMEOUT %s after" % HANG_A, result.stdout)
+        self.assertIn("TIMEOUT FILE %s after" % HANG_A, result.stdout)
+        self.assertIn("timed_out=1", result.stdout)
+        # فشل صريح مش skip: الفرق بينهم هو اللي السجل لازم يقوله
+        self.assertNotIn("SKIP %s" % HANG_A, result.stdout)
+
+    def test_a_hanging_file_does_not_stop_the_files_after_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shard_marker = os.path.join(tmp, "shard.json")
+            result = run_runner([HANG_A, HEALTHY], 2, marker=shard_marker)
+            self.assertIn("TIMEOUT %s after" % HANG_A, result.stdout)
+            self.assertIn("RUN %s" % HEALTHY, result.stdout)
+            self.assertIn("%s: tests discovered=10 executed=10" % HEALTHY,
+                          result.stdout,
+                          "the file after the hang never ran to the end:\n%s"
+                          % result.stdout)
+            self.assertNotEqual(result.returncode, 0,
+                                "a shard with a timeout must fail")
+            self.assertFalse(
+                os.path.exists(shard_marker),
+                "the completion marker was written even though a file timed "
+                "out; a timeout must never green a shard")
+
+    def test_two_hanging_files_are_both_recorded(self):
+        result = run_runner([HANG_A, HEALTHY, HANG_C], 2)
+        self.assertIn("TIMEOUT %s after" % HANG_A, result.stdout)
+        self.assertIn("TIMEOUT %s after" % HANG_C, result.stdout)
+        self.assertIn("timed_out=2", result.stdout)
+        self.assertIn("%s: tests discovered=10 executed=10" % HEALTHY,
+                      result.stdout,
+                      "the healthy file between the two hangs never ran")
+
+    def test_the_timeout_is_its_own_field_in_the_timings_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            timings = os.path.join(tmp, "timings.json")
+            run_runner([HANG_A], 2, timings=timings)
+            self.assertTrue(os.path.exists(timings),
+                            "the runner wrote no timings file")
+            with open(timings, encoding="utf-8") as handle:
+                data = json.load(handle)
+            self.assertIn("timeouts", data,
+                          "the timeout is not its own field in the timings")
+            self.assertIn(HANG_A, data["timeouts"])
+            self.assertGreaterEqual(data["timeouts"][HANG_A], 2)
+            self.assertFalse([k for k in data["tests"] if k.startswith(HANG_A)],
+                             "a timed-out file has no per-test timings")
+
+    def test_a_healthy_file_still_passes_under_the_deadline(self):
+        result = run_runner([HEALTHY], 60)
+        self.assertEqual(result.returncode, 0,
+                         "a healthy file must still pass:\n%s\n%s"
+                         % (result.stdout, result.stderr))
+        self.assertIn("timed_out=0", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
