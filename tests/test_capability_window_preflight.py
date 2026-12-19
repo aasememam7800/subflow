@@ -24,6 +24,8 @@ if HAVE_QT:
 class PreflightCardTest(WorkspaceFixture, unittest.TestCase):
     def card(self):
         engine, window = self.make(behavior={}, lang="en")
+        # ستايل محفوظ واحد جانب "الحالي": القايمة بتعرض الاتنين
+        window.settings["presets"] = {"yellow": {"font_color": "Yellow", "font_size": 40}}
         folder, (clip,) = self.files("clip.mp4")
         window.add_paths([clip])
         self.app.processEvents()
@@ -196,3 +198,72 @@ class PreflightSwitchesTest(WorkspaceFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class DownloadButtonTest(WorkspaceFixture, unittest.TestCase):
+    """زرار تنزيل الموديل: بيبان لما الزوج ناقص، وبيبعت الزوج الناقص."""
+
+    def test_ui_control_download_btn(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.batch.engine.translate_missing = lambda src, dst: [("ar", "en", "opus-mt")]
+        window.batch.preset.src = "ar"
+        window.batch.preset.dst = "en"
+        folder, (clip,) = self.files("clip.mp4")
+        window.add_paths([clip])
+        self.app.processEvents()
+        made = []
+
+        class Recorder(PreflightDialog):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                made.append(self)
+
+        import subflow_qt.window as window_module
+        with mock.patch.object(window_module, "PreflightDialog", Recorder):
+            with mock.patch.object(QtWidgets.QDialog, "exec", lambda dialog: 0):
+                window.open_preflight()
+        card = made[-1].preset_card
+        card.refresh_download()
+        self.app.processEvents()
+        self.assertTrue(card.download_btn.isVisibleTo(card),
+                        "the download button stayed hidden with a model missing")
+        asked = []
+        card.downloadRequested.connect(lambda pairs: asked.append(list(pairs)))
+        card.download_btn.click()
+        self.app.processEvents()
+        self.assertEqual(asked, [[("ar", "en", "opus-mt")]],
+                         "the download button did not ask for the missing pair")
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class StyleChoiceTest(WorkspaceFixture, unittest.TestCase):
+    """الستايل المختار هو الستايل اللي هيتحرق: القايمة بتكتب في القالب اللي الحرق بيقرا منه."""
+
+    def test_ui_control_style(self):
+        engine, window = self.make(behavior={}, lang="en")
+        # ستايل محفوظ واحد جانب "الحالي": القايمة بتعرض الاتنين
+        window.settings["presets"] = {"yellow": {"font_color": "Yellow", "font_size": 40}}
+        folder, (clip,) = self.files("clip.mp4")
+        window.add_paths([clip])
+        self.app.processEvents()
+        made = []
+
+        class Recorder(PreflightDialog):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                made.append(self)
+
+        import subflow_qt.window as window_module
+        with mock.patch.object(window_module, "PreflightDialog", Recorder):
+            with mock.patch.object(QtWidgets.QDialog, "exec", lambda dialog: 0):
+                window.open_preflight()
+        card = made[-1].preset_card
+        self.assertGreater(card.style.count(), 1, "the style list has nothing to choose")
+        index = 1 if card.style.currentIndex() == 0 else 0
+        value = card.style.itemData(index)
+        card.style.setCurrentIndex(index)
+        self.app.processEvents()
+        card._collect()
+        self.assertEqual(window.batch.preset.style, value,
+                         "the style on screen is not the style the burn will use")

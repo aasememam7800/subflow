@@ -143,3 +143,65 @@ def tempfile_folder():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class KeepEditedBoxTest(WorkspaceFixture, unittest.TestCase):
+    """«احتفظ بالتعديلات»: حالته هي اللي بتوصل لقرار الدمج، مش زرار م décor."""
+
+    class Ctx(object):
+        cancelled = False
+
+        def progress(self, value):
+            pass
+
+        def cancel(self):
+            return False
+
+    def page(self):
+        import subflow_qt.pages_tools as pages_tools
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        page = window.open_translate(path)
+        page.picker.set_path(path)
+        return pages_tools, engine, window, page, path
+
+    def run_once(self, page, pages_tools, engine, path, checked):
+        recorded = {}
+
+        class Report(object):
+            aligned = False
+            added = kept = 0
+
+        class Document(object):
+            target_file = path
+
+            def protected(self):
+                return [0]
+
+        def merge(document, machine_rows, source_rows, **kwargs):
+            recorded.update(kwargs)
+            return Report()
+
+        page.keep_edited_box.setChecked(checked)
+        page._edited_document = lambda: (path, Document())
+        page.runner.start = lambda job, on_error=None: job(self.Ctx())
+        engine.translate_file = lambda *a, **k: (path, 3, 0)
+        engine.read_subs = lambda p: [{"start": 0, "end": 1, "text": "x"}]
+        with mock.patch.object(pages_tools.editor_document, "merge_translation", merge):
+            page.start()
+            self.app.processEvents()
+        self.assertTrue(recorded, "the run never reached the merge step")
+        return recorded
+
+    def test_ui_control_keep_edited_box(self):
+        pages_tools, engine, window, page, path = self.page()
+        self.assertNotEqual(page.from_box.currentData(), page.to_box.currentData(),
+                            "both sides of the translation are the same language")
+        on = self.run_once(page, pages_tools, engine, path, True)
+        self.assertTrue(on.get("translate_edited"),
+                        "the switch was on and the merge did not protect the edits")
+        page.busy = page.locked = False
+        off = self.run_once(page, pages_tools, engine, path, False)
+        self.assertFalse(off.get("translate_edited"),
+                         "the switch was off and the merge still protected the edits")

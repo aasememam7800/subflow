@@ -9,6 +9,7 @@
 اسمها متعارض مع دالة `style()` في نفس الكلاس، والتانية بياناتها مش اسم خط،
 والتالتين محتاجين ملف ميديا حقيقي شغال على مشغّل الصوت في بيئة الاختبار.
 """
+import os
 import unittest
 from unittest import mock
 
@@ -16,7 +17,7 @@ import capability_sweep
 from capability_sweep import add_root, check_member, members
 
 add_root()
-from test_qt import HAVE_QT, WorkspaceFixture  # noqa: E402
+from test_qt import HAVE_QT, WorkspaceFixture, make_srt  # noqa: E402
 
 if HAVE_QT:
     from test_qt import QtWidgets
@@ -71,3 +72,62 @@ class PreviewStyleTest(WorkspaceFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class PlayerPlayButtonTest(WorkspaceFixture, unittest.TestCase):
+    """زرار التشغيل: بيبدّل بين تشغيل وإيقاف، والزرار بيقول الحالة."""
+
+    def test_ui_control_play_btn(self):
+        from subflow_qt.media import PlayerCard
+        engine, window = self.make(behavior={}, lang="en")
+        card = PlayerCard()
+        calls = []
+        card.surface.play = lambda: calls.append("play") or True
+        card.surface.pause = lambda: calls.append("pause") or True
+        seen = []
+        card.playToggled.connect(seen.append)
+        card.play_btn.click()
+        self.app.processEvents()
+        self.assertTrue(card.playing, "the play button did not start playing")
+        self.assertEqual(card.play_btn.text(), "\u23f8", "the button did not show that it is playing")
+        card.play_btn.click()
+        self.app.processEvents()
+        self.assertFalse(card.playing, "the play button did not stop playing")
+        self.assertEqual(card.play_btn.text(), "\u25b6")
+        self.assertEqual(calls, ["play", "pause"])
+        self.assertEqual(seen, [True, False])
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class CueRenderButtonTest(WorkspaceFixture, unittest.TestCase):
+    """زرار الكادر: بيشتغل بس لما فيه سطر وفيديو، وبيرسم السطر المختار بنفس الستايل."""
+
+    def panel(self):
+        from subflow_qt.cuepreview_panel import CuePreviewPanel
+        from subflow_qt.state import LineSet
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=2)
+        lines = LineSet(engine)
+        lines.load(path)
+        lines.selected = 1
+        video = os.path.join(os.path.dirname(path), "clip.mp4")
+        with open(video, "wb") as handle:
+            handle.write(b"\x00")
+        panel = CuePreviewPanel(engine, lines, window.settings)
+        panel.video = video
+        panel.burn_style_provider = lambda: {"style": {"font_size": 44, "position": "Top"}, "top": True}
+        return panel
+
+    def test_ui_control_render_btn(self):
+        panel = self.panel()
+        started = []
+        panel.runner.start = lambda job, on_error=None: started.append(job)
+        panel._sync()
+        self.assertTrue(panel.render_btn.isEnabled(), "the render button stayed disabled with a cue and a video")
+        panel.render_btn.click()
+        self.app.processEvents()
+        self.assertEqual(len(started), 1, "the render button started nothing")
+        panel.runner.is_running = lambda: True
+        panel._sync()
+        self.assertFalse(panel.render_btn.isEnabled(), "the button stayed live while a render was running")

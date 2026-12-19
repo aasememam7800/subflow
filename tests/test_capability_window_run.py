@@ -138,3 +138,28 @@ class RunButtonsTest(WorkspaceFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class GoBurnButtonTest(WorkspaceFixture, unittest.TestCase):
+    """زرار الحرق: بيبعت اللي عالشاشة، ومش بيبعت حاجة وهو فاضي."""
+
+    def page(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=2)
+        page = window.open_translate(path)
+        return window, page
+
+    def test_ui_control_go_burn_btn(self):
+        window, page = self.page()
+        seen = []
+        page.burnRequested.connect(seen.append)
+        page.last_output = ""
+        page.go_burn_btn.click()
+        self.app.processEvents()
+        self.assertEqual(seen, [], "the burn button fired with nothing to burn")
+        page.last_output = "/tmp/clip.ar.srt"
+        page.go_burn_btn.click()
+        self.app.processEvents()
+        self.assertEqual(seen, ["/tmp/clip.ar.srt"],
+                         "the burn button did not send the file the page produced")
