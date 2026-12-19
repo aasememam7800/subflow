@@ -360,7 +360,7 @@
     "plain": 0
   },
   "tests/test_quality_gates.py": {
-    "methods": 14,
+    "methods": 19,
     "plain": 0
   },
   "tests/test_reflow_duration.py": {
