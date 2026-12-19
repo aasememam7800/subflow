@@ -120,8 +120,13 @@ def reconstruct(root, left, right):
     return None, [], error
 
 
-def check_commit(root, rev, allow_single_parent=False):
-    """يقارن شجرة الـcommit اللي في المستودع بشجرة إعادة بناء الدمج."""
+def check_commit(root, rev, allow_single_parent=False, expected_tree=""):
+    """يقارن الشجرة اللي الـrun قاسها بشجرة إعادة بناء الدمج.
+
+    expected_tree هي الشجرة اللي شهادات الـrun بتقول إنه اشتغل عليها. من غيرها
+    البوّابة بتقارن الكوميت بنفسه، وده بيثبت إن الدمج حتمي — مش إن الشجرة دي هي
+    اللي اتفحصت. عشان كده الـworkflow بيمرّرها دايمًا.
+    """
     landed = require_rev(root, "%s^{commit}" % rev)
     landed_tree = tree_of(root, landed)
     parents = parents_of(root, landed)
@@ -130,6 +135,16 @@ def check_commit(root, rev, allow_single_parent=False):
     print("  commit : %s" % landed)
     print("  tree   : %s" % landed_tree)
     print("  parents: %s" % (" ".join(parents) or "(none)"))
+    if expected_tree:
+        print("  measured: %s (the tree the run's certificates name)" % expected_tree)
+        if landed_tree != expected_tree:
+            print("  MISMATCH: the commit checked out is not the tree the run "
+                  "measured, so nothing here is about the tree that was checked")
+            print("=" * 68)
+            return 1
+    else:
+        print("  measured: (not given; this run proves the merge is deterministic, "
+              "not that it is the tree the checks ran on)")
     if len(parents) == 2:
         left, right = parents
         rebuilt, conflicts, error = reconstruct(root, left, right)
@@ -149,12 +164,13 @@ def check_commit(root, rev, allow_single_parent=False):
             print("=" * 68)
             return 1
         print("  rebuilt: %s (merge of %s and %s)" % (rebuilt, left, right))
-        if rebuilt == landed_tree:
-            print("  MATCH: the landed tree is exactly the merge of its two parents")
+        target = expected_tree or landed_tree
+        if rebuilt == target:
+            print("  MATCH: the measured tree is exactly the merge of its two parents")
             print("=" * 68)
             return 0
-        print("  MISMATCH: the landed tree is not the merge of its two parents")
-        for row in diff_names(root, rebuilt, landed_tree):
+        print("  MISMATCH: the measured tree is not the merge of its two parents")
+        for row in diff_names(root, rebuilt, target):
             print("    %s" % row)
         print("=" * 68)
         return 1
@@ -177,13 +193,25 @@ def check_commit(root, rev, allow_single_parent=False):
     return 1
 
 
-def check_pair(root, base, head, expect_tree):
-    """فحص صريح لطرفين: إعادة بناء الدمج ومقارنتها بشجرة معروفة."""
+def check_pair(root, base, head, expect_tree, commit=""):
+    """فحص صريح لطرفين: إعادة بناء الدمج ومقارنتها بالشجرة اللي الـrun قاسها.
+
+    الطرفان بيتقالوا من الحدث (base وhead بتاع الـPR)، والشجرة المتوقعة من شهادة
+    الـrun — فمفيش حاجة هنا متاخدة من الكوميت اللي بيتفحص.
+    """
     print("=" * 68)
     print("merge tree identity (explicit pair)")
     print("  base   : %s" % base)
     print("  head   : %s" % head)
     print("  expect : %s" % expect_tree)
+    if commit:
+        checked = tree_of(root, commit)
+        print("  checked: %s" % checked)
+        if checked != expect_tree:
+            print("  MISMATCH: the checked-out commit is not the tree the run "
+                  "measured")
+            print("=" * 68)
+            return 1
     rebuilt, conflicts, error = reconstruct(root, base, head)
     if conflicts:
         print("  the two sides do not merge cleanly: %s" % ", ".join(conflicts[:40]))
@@ -277,6 +305,36 @@ def self_test():
         print("SELF-TEST %s: %s -> exit %d (wanted %d)"
               % (verdict, name, code, want))
         print("")
+
+    # الشجرة المتوقعة من شهادة الـrun، مش من الكوميت اللي بيتفحص
+    measured = tree_of(root, clean_merge)
+    code = check_commit(root, clean_merge, expected_tree=measured)
+    print("SELF-TEST %s: a merge checked against the tree the run measured -> "
+          "exit %d (wanted 0)" % ("PASS" if code == 0 else "FAIL", code))
+    if code != 0:
+        failures += 1
+    cases.append(("measured tree matches", clean_merge, False, 0))
+
+    # دمج نظيف على قاعدة تانية: إعادة البناء بتنجح، والشجرة مش هي اللي اتفحصت
+    git(root, "checkout", "-q", "-b", "other-base", clean_merge)
+    _commit(root, "another base", "e.txt", "other\n")
+    other_base = require_rev(root, "HEAD")
+    head_of_merge = parents_of(root, clean_merge)[1]
+    code = check_pair(root, other_base, head_of_merge, measured)
+    print("SELF-TEST %s: a clean merge on a different base -> exit %d (wanted 1)"
+          % ("PASS" if code == 1 else "FAIL", code))
+    if code != 1:
+        failures += 1
+    cases.append(("a clean merge on a different base", other_base, False, 1))
+
+    # الشجرة اللي الـrun قاسها مش شجرة الكوميت اللي على المستودع
+    code = check_commit(root, clean_merge, expected_tree=tree_of(root, other_base))
+    print("SELF-TEST %s: the checked commit is not the tree the run measured -> "
+          "exit %d (wanted 1)" % ("PASS" if code == 1 else "FAIL", code))
+    if code != 1:
+        failures += 1
+    cases.append(("the commit is not the measured tree", clean_merge, False, 1))
+
     shutil.rmtree(scratch, ignore_errors=True)
     print("self-test: %d case(s), %d failure(s)" % (len(cases), failures))
     return 1 if failures else 0
@@ -285,11 +343,16 @@ def self_test():
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=".", help="the checkout to read")
-    parser.add_argument("--commit", default="HEAD", help="the landed commit")
+    parser.add_argument("--commit", default="",
+                        help="the landed commit (default HEAD); with --base/--head "
+                             "it is the commit that must carry the expected tree")
     parser.add_argument("--base", default="", help="explicit base side")
     parser.add_argument("--head", default="", help="explicit head side")
     parser.add_argument("--expect-tree", default="",
                         help="the tree the pair is expected to produce")
+    parser.add_argument("--expected-tree", default="",
+                        help="the tree this run measured, from its identity "
+                             "certificate")
     parser.add_argument("--allow-single-parent", action="store_true",
                         help="accept a landing that has no merge to rebuild")
     parser.add_argument("--self-test", action="store_true",
@@ -301,9 +364,11 @@ def main(argv=None):
     if args.base or args.head or args.expect_tree:
         if not (args.base and args.head and args.expect_tree):
             parser.error("--base, --head and --expect-tree go together")
-        return check_pair(args.root, args.base, args.head, args.expect_tree)
-    return check_commit(args.root, args.commit,
-                        allow_single_parent=args.allow_single_parent)
+        return check_pair(args.root, args.base, args.head, args.expect_tree,
+                          commit=args.commit)
+    return check_commit(args.root, args.commit or "HEAD",
+                        allow_single_parent=args.allow_single_parent,
+                        expected_tree=args.expected_tree)
 
 
 if __name__ == "__main__":
