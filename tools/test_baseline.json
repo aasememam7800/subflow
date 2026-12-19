@@ -107,6 +107,10 @@
     "methods": 12,
     "plain": 0
   },
+  "tests/test_events.py": {
+    "methods": 15,
+    "plain": 0
+  },
   "tests/test_explorer_menu.py": {
     "methods": 30,
     "plain": 0
