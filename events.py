@@ -12,6 +12,10 @@
 
 الكتابة من نفس المكان اللي بيكتب السجل النصّي (video_clean.log)، فمفيش مسار
 كود يقدر يكتب في واحد ومش التاني.
+
+الحجم محدود بشيئين: SESSION_BYTES للجلسة، وبعدها ميزانية واحدة EXEMPT_BYTES
+للأحداث اللي بتقفل حاجة (بدايات ونهايات مع بعض)، وبعد الميزانية سطر
+log.stopped واحد والكتابة تقف. يعني أقصى ملف = السقف + الميزانية، مش مفتوح.
 """
 import atexit
 import datetime
@@ -32,6 +36,7 @@ SESSION_BYTES = 64 * 1024 * 1024    # سقف الجلسة كلها
 DEFAULT_PART_BYTES = PART_BYTES
 DEFAULT_SESSION_BYTES = SESSION_BYTES
 KEEP_SESSIONS = 10                  # آخر عشر جلسات
+KEEP_FAILED = 5                     # وأكتر خمس جلسات فشلت، في حدود المدة
 KEEP_DAYS = 14                      # أو أسبوعين، الأقل
 STALL_SECONDS = (5, 30, 120)        # متى الشاهد بيكتب إن الخيط الرئيسي واقف
 
@@ -43,6 +48,7 @@ CATALOGUE = {
     "log.line": (("chars", "lines"), ()),
     "log.rotated": (("part", "bytes"), ()),
     "log.trimmed": (("cap_bytes", "kept"), ("dropped",)),
+    "log.stopped": (("exempt_bytes", "cap_bytes"), ()),
     "log.suppressed": (("count",), ()),
     "log.field_dropped": (("ev", "keys"), ("count",)),
     "log.field_missing": (("ev", "keys"), ()),
@@ -54,7 +60,7 @@ CATALOGUE = {
     "span.start": (("name",), ("parent",)),
     "span.end": (("name",), ("ms", "parent")),
     "watchdog.on": (("reason",), ()),
-    "watchdog.off": (("reason",), ()),
+    "watchdog.absent": (("reason",), ()),
     "log.no_text_log": (("chars",), ()),
     "ui.stalled": (("for_s", "stacks", "top_frame"), ("main_thread",)),
     "app.crash": (("kind", "frames", "where"), ("thread",)),
@@ -62,8 +68,12 @@ CATALOGUE = {
 
 _LEVELS = ("info", "warn", "error")
 # أحداث بتتقفل أو بتفسّر غياب: ممنوع السقف يمنعها، وإلا خطوة قفلت بتبان مفتوحة
-ALWAYS = ("span.end", "action.end", "run.end", "session.end", "app.crash",
-          "ui.stalled", "watchdog.on", "watchdog.off")
+# أحداث بتقفل حاجة أو بتفسّر غياب. ممنوع السقف يمنعها، وليها هي كمان سقف:
+# البدايات والنهايات بتتكتب مع بعض، وبعد ميزانيتها بيتكتب سطر واحد وبعدها يقف.
+ALWAYS = ("span.start", "span.end", "action.start", "action.end", "run.start",
+          "run.end", "session.end", "app.crash", "ui.stalled", "watchdog.on",
+          "watchdog.absent", "log.stopped")
+EXEMPT_BYTES = 1 * 1024 * 1024
 _LOCK = threading.RLock()
 _LOCAL = threading.local()
 _STATE = {}
@@ -348,12 +358,22 @@ def emit(ev, data=None, lvl="info"):
             state["failed"] = True
         # الأحداث اللي بتقفل حاجة (نهاية خطوة، نهاية لفتة، نهاية تشغيل) بتتكتب
         # حتى بعد السقف: خطوة بدأت ومقفلتش هي بالظبط القراءة الغلط اللي بنمنعها
-        if (state["trimmed"] and lvl == "info" and ev not in ALWAYS
-                and ev not in ("log.trimmed", "log.suppressed")):
+        if state.get("stopped") and ev != "log.stopped":
+            return None
+        exempt = ev in ALWAYS or ev in ("log.trimmed", "log.suppressed")
+        if state["trimmed"] and not exempt and lvl == "info":
             state["suppressed"] = state["suppressed"] + 1
             if state["suppressed"] % 500 == 0:
                 emit("log.suppressed", {"count": state["suppressed"]}, lvl="warn")
             return None
+        if state["trimmed"] and exempt and ev != "log.stopped":
+            # ميزانية واحدة للبدايات والنهايات: من غيرها النهايات بتسبق البدايات
+            if state["exempt"] + 200 > EXEMPT_BYTES:
+                state["stopped"] = True
+                emit("log.stopped", {"exempt_bytes": state["exempt"],
+                                     "cap_bytes": SESSION_BYTES}, lvl="warn")
+                return None
+            state["exempt"] = state["exempt"] + 200
         record = {"ts": _iso(_now()), "ev": ev, "lvl": lvl,
                   "session": state["session"]}
         for name, value in (getattr(_LOCAL, "ids", None) or {}).items():
@@ -520,6 +540,21 @@ def _hook_threadhook(original):
 
 # ---------------------------------------------------------------- دورة الحياة
 
+def _scrub_previous(folder):
+    """جلسات قبل كده: أي dump سايب بيتنضّف في مكانه قبل التنضيف.
+
+    الانهيار الصلب مش بيعدي على end_session، فده الطريق اللي بيمسك اللي اتساب.
+    """
+    try:
+        names = [name for name in os.listdir(folder) if name.startswith("session-")]
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        if os.path.isdir(path):
+            _scrub_folder(path)
+
+
 def _prune(folder, keep=KEEP_SESSIONS, days=KEEP_DAYS):
     """بيمسح الجلسات القديمة عند البدء بس، وبيسيب أي جلسة فشلت."""
     try:
@@ -538,11 +573,14 @@ def _prune(folder, keep=KEEP_SESSIONS, days=KEEP_DAYS):
     found.sort(reverse=True)
     cutoff = time.time() - days * 24 * 3600
     removed = []
+    failed_kept = 0
     for index, (moment, name, path) in enumerate(found):
         if index < keep and moment >= cutoff:
             continue
         if os.path.exists(os.path.join(path, "failed")):
-            continue
+            failed_kept = failed_kept + 1
+            if moment >= cutoff and failed_kept <= KEEP_FAILED:
+                continue
         try:
             shutil.rmtree(path)
             removed.append(name)
@@ -576,6 +614,7 @@ def watch(reason=""):
     thread = threading.Thread(target=_watchdog, name="subflow-watchdog", daemon=True)
     state["watchdog"] = thread
     thread.start()
+    state["watched"] = True
     emit("watchdog.on", {"reason": str(reason or "beat source attached")})
     return True
 
@@ -600,12 +639,14 @@ def start_session(folder, version="", source="", platform_name=None,
                       "total": 0, "seq": 0, "session": secrets.token_hex(4),
                       "started": time.time(), "trimmed": False, "suppressed": 0,
                       "stalled_at": 0, "failed": False, "enabled": True,
+                      "exempt": 0, "stopped": False, "watched": False,
                       "key": b"", "unknown": 0})
         _open_part(state, 0)
     try:
         open(os.path.join(path, "failed"), "w").close()
     except OSError:
         pass
+    _scrub_previous(str(folder))
     _prune(str(folder))
     _THREADS["main"] = threading.main_thread().ident
     try:
@@ -627,9 +668,6 @@ def start_session(folder, version="", source="", platform_name=None,
                            "source": str(source)})
     if watchdog:
         watch("asked for at start")
-    else:
-        # الغياب مكتوب: جلسة بلا نبض مش بتتهم البرنامج، ومش بتسكت عن السبب
-        emit("watchdog.off", {"reason": "no beat source attached"}, lvl="warn")
     return path
 
 
@@ -639,6 +677,9 @@ def end_session(exit_code=0):
     if not state["enabled"]:
         return ""
     moment = time.time()
+    if not state.get("watched"):
+        # سطر واحد بيقول إن مفيش نبض، ومفيش «on» بيقابله: الغياب هو الإشارة
+        emit("watchdog.absent", {"reason": "no beat source attached"}, lvl="warn")
     failed = bool(state["failed"])
     state["failed"] = failed
     emit("session.end", {"exit_code": int(exit_code), "uptime_s": int(moment - state["started"]),

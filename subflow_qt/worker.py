@@ -325,7 +325,7 @@ class _TaskObject(QtCore.QObject):
         started = time.monotonic()
         try:
             events.emit("run.start", {"kind": self.kind})
-            step = events.span("task")
+            step = events.span(self.kind)
             step.__enter__()
         except Exception:
             step = None
