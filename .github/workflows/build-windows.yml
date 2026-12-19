@@ -258,6 +258,41 @@ jobs:
           path: timings-shard-${{ matrix.shard }}.json
           if-no-files-found: warn
           retention-days: 7
+  timings:
+    # The shard planner weighs files by tools/test_timings.json. That table said
+    # tests/test_qt.py cost 3.56 s while Windows measures 1354.7 s, so a 22-minute
+    # file was placed inside a shard as if it were free, and the shard hung for 34
+    # minutes without naming anything. A table nobody checks rots silently; this
+    # job compares it with what the shards just measured and fails past 1.5x.
+    name: Timings table matches the run
+    needs: [tests]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+
+      - name: Download the four shards' timings
+        uses: actions/download-artifact@v4
+        with:
+          pattern: test-timings-shard-*
+          merge-multiple: true
+
+      - name: Compare the committed table with this run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem -Filter 'timings-shard-*.json' | ForEach-Object { $_.FullName })
+          if (-not $files) { Write-Error 'no timings artifacts were downloaded'; exit 1 }
+          python tools/check_timings.py @files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   build:
     # Every shard and the static job must pass before anything is built:
     # a green pipeline still means every test ran and passed.
