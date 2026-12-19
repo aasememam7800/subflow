@@ -29,6 +29,7 @@
 """
 import argparse
 import os
+import pathlib
 import re
 import sys
 
@@ -104,6 +105,28 @@ def targets(root):
     return found
 
 
+def definitions(path):
+    """أسماء دوال test_* اللي في ملف اختبار واحد."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return set()
+    return set(re.findall(r"^\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(",
+                          text, re.MULTILINE))
+
+
+def _owner(name, root):
+    """أي ملف اختبار فيه الدالة دي — للرسالة بس."""
+    found = []
+    for path in sorted(pathlib.Path(root).rglob("test_*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        if name in definitions(str(path)):
+            found.append(path.relative_to(root).as_posix())
+    return found
+
+
 def references(line, root, methods, modules):
     """الإحالات في سطر واحد: (النوع، الاسم) لكل حاجة بتشاور على الشجرة."""
     found = []
@@ -123,11 +146,22 @@ def references(line, root, methods, modules):
 
 
 def marker_of(line, path):
+    """(الأسماء المستثناة، السبب) من العلامة، أو None.
+
+    الشكل: not-in-tree: <اسم>[, <اسم>...] | <سبب مكتوب>
+    العلامة بتستثني الإحالات اللي بتسميها بالظبط، مش الفقرة كلها: أي إحالة
+    تانية معطوبة في نفس الفقرة بتفضل تفشل.
+    """
     if path.endswith(".md"):
         match = MD_MARKER.search(line)
     else:
         match = TXT_MARKER.search(line)
-    return match.group(1).strip() if match else None
+    if not match:
+        return None
+    body = match.group(1).strip()
+    names, separator, reason = body.partition("|")
+    tokens = [token.strip() for token in names.split(",") if token.strip()]
+    return tokens, (reason.strip() if separator else "")
 
 
 def blocks(lines):
@@ -145,6 +179,44 @@ def blocks(lines):
             block = []
     if block:
         yield block
+
+
+def block_problems(relative, block, root, methods, modules):
+    """مشاكل بلوك واحد: إحالة ميتة، أو اسم اختبار منسوب لملف مش فيه."""
+    found = []
+    for number, kind, token, exists in block:
+        if not exists:
+            found.append((number, token, "%s %s" % (
+                {"path": "path", "module": "test file", "test": "test name"}[kind],
+                token)))
+    # إحالة بتسمّي ملف اختبار واسم اختبار مع بعض: الاسم لازم يكون في الملف ده.
+    # الوجود في مكان تاني مش هو اللي الجملة بتقوله.
+    named = set()
+    for _number, kind, token, exists in block:
+        if kind == "path" and token.startswith("tests/") and token.endswith(".py"):
+            named.add(token)
+        elif kind == "module" and exists and token in modules:
+            named.add("tests/" + token)
+    if named:
+        # الاسم لازم يكون في واحد من الملفات اللي الفقرة سمّتها. لو مفيش ولا
+        # واحد فيهم فيه الاسم، الإحالة بتنسب الاختبار لملف غلط.
+        holders = {name: definitions(os.path.join(root, name)) for name in named}
+        for number, kind, token, exists in block:
+            if kind != "test" or not exists:
+                continue
+            if token in modules:
+                # اسم ملف اختبار مذكور في الكلام، مش اسم اختبار
+                continue
+            if any(token in names for names in holders.values()):
+                continue
+            where = _owner(token, root)
+            found.append((number, token,
+                          "test name %s is attributed to %s but is not "
+                          "defined there%s" % (
+                              token, " or ".join(sorted(named)),
+                              (" (it is in %s)" % ", ".join(where))
+                              if where else "")))
+    return found
 
 
 def scan(root="."):
@@ -177,17 +249,33 @@ def scan(root="."):
             if not found:
                 continue
             checked += len(found)
+            problems = block_problems(relative, found, root, methods, modules)
+            flat = [(kind, token, exists) for _number, kind, token, exists in found]
             if reason is not None:
-                flat = [(kind, token, exists) for _number, kind, token, exists in found]
-                exempt.append((relative, block[0][0], flat, reason))
-                if all(exists for _kind, _token, exists in flat):
-                    stale.append((relative, block[0][0], flat, reason))
+                tokens, why = reason
+                label = "%s | %s" % (", ".join(tokens), why or "(no reason)")
+                if not why:
+                    dead.append((relative, block[0][0],
+                                 "the not-in-tree marker has no reason after the "
+                                 "'|'"))
+                mentioned = {token for _kind, token, _exists in flat}
+                for token in tokens:
+                    if token not in mentioned:
+                        dead.append((relative, block[0][0],
+                                     "the not-in-tree marker names %s, which this "
+                                     "paragraph does not mention" % token))
+                exempt.append((relative, block[0][0], flat, label))
+                # أي إحالة معطوبة مش مستثناة بالاسم بتفضل تفشل
+                for number, token, what in problems:
+                    if token in tokens:
+                        continue
+                    dead.append((relative, number, what))
+                if tokens and not any(exists is False and token in tokens
+                                      for _kind, token, exists in flat):
+                    stale.append((relative, block[0][0], flat, label))
                 continue
-            for number, kind, token, exists in found:
-                if not exists:
-                    dead.append((relative, number, "%s %s" % (
-                        {"path": "path", "module": "test file", "test": "test name"}[kind],
-                        token)))
+            for number, _token, what in problems:
+                dead.append((relative, number, what))
     return dead, exempt, stale, files, checked
 
 
@@ -197,8 +285,11 @@ def report(root=".", stream=None):
     print("docs references: %d file(s), %d reference(s) checked"
           % (len(files), checked), file=stream)
     for path, number, what in dead:
-        print("  DEAD %s:%d  %s is not in the tree" % (path, number, what),
-              file=stream)
+        if " is attributed to " in what or what.startswith("the not-in-tree marker"):
+            print("  DEAD %s:%d  %s" % (path, number, what), file=stream)
+        else:
+            print("  DEAD %s:%d  %s is not in the tree" % (path, number, what),
+                  file=stream)
     if exempt:
         print("  declared not in the tree (%d line(s), printed so a marker is "
               "never silent):" % len(exempt), file=stream)
@@ -261,12 +352,25 @@ def self_test():
 
     def add_marked(scratch):
         _write(scratch, "docs/guide.md",
-               "`tests/test_gone.py` was deleted <!-- not-in-tree: removed in "
-               "the page-suite retirement -->\n")
+               "`tests/test_gone.py` was deleted <!-- not-in-tree: "
+               "tests/test_gone.py | removed in the page-suite retirement -->\n")
+
+    def add_marked_without_reason(scratch):
+        _write(scratch, "docs/guide.md",
+               "`tests/test_gone.py` was deleted <!-- not-in-tree: "
+               "tests/test_gone.py -->\n")
+
+    def add_marker_that_exempts_only_one(scratch):
+        # العلامة بتستثني الاسم اللي فيها بس؛ الإحالة التانية في نفس الفقرة بتفشل
+        _write(scratch, "docs/guide.md",
+               "`tests/test_gone.py` and `tests/test_also_gone.py` went "
+               "<!-- not-in-tree: tests/test_gone.py | removed with the page "
+               "suite -->\n")
 
     def add_stale_marker(scratch):
         _write(scratch, "docs/guide.md",
-               "`tests/test_live.py` exists <!-- not-in-tree: no reason -->\n")
+               "`tests/test_live.py` exists <!-- not-in-tree: tests/test_live.py "
+               "| no reason at all -->\n")
 
     def add_allowlist_reason(scratch):
         _write(scratch, "tools/some_allowlist.txt",
@@ -281,13 +385,26 @@ def self_test():
         _write(scratch, "tools/some_allowlist.txt",
                "module: tests/test_gone.py\n"
                "reason: the old file tests/test_gone.py is gone "
-               "# not-in-tree: this reason is about the deletion itself\n")
+               "# not-in-tree: tests/test_gone.py | this reason is about the "
+               "deletion itself\n")
+
+    def add_wrong_attribution(scratch):
+        # الاسم موجود في الشجرة، بس مش في الملف اللي الفقرة سمّته
+        _write(scratch, "tests/test_other.py",
+               "import unittest\n\n\nclass T(unittest.TestCase):\n"
+               "    def test_somewhere_else(self):\n        pass\n")
+        _write(scratch, "docs/guide.md",
+               "see `tests/test_live.py` and `test_somewhere_else`\n")
 
     cases_setup = [
         ("a dead file path", add_dead_path, 1),
+        ("a test attributed to the wrong file", add_wrong_attribution, 1),
         ("a dead test name", add_dead_name, 1),
         ("a dead reference marked as history", add_marked, 0),
         ("a marker on something that exists", add_stale_marker, 1),
+        ("a marker with no reason", add_marked_without_reason, 1),
+        ("a marker that exempts only the name it carries",
+         add_marker_that_exempts_only_one, 1),
         ("an allowlist reason naming a file that is gone", add_allowlist_reason, 1),
         ("an allowlist key naming the deleted module", add_allowlist_key, 0),
         ("an allowlist reason marked as history", add_allowlist_marked, 0),
