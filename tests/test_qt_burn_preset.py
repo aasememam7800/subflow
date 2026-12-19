@@ -99,3 +99,41 @@ class PresetTest(WorkspaceFixture, unittest.TestCase):
                          % (again.color.currentData(), saved_colour))
         self.assertEqual(again.font.currentData(), saved_font)
         self.assertFalse(again.auto_font.isChecked())
+
+    def test_loading_a_current_preset_never_writes_a_default_over_the_stored_colour(self):
+        """التوأم بتاع عيب الكتابة: قراءة فاشلة بتتخزن فوق اللون اللي الشخص حافظه.
+
+        القالب مكتوب بالشكل الحالي (color_label)، واللون المخزّن مختلف عنه.
+        بعد التطبيق، المخزّن لازم يبقى لون القالب - مش الأبيض ومش اللون القديم.
+        """
+        _engine, window = self.make()
+        panel = window.workspace.burn_panel
+        panel.settings["font_color"] = "Red"
+        presets = dict(panel.settings.get("presets") or {})
+        presets["حالي"] = {"font_size": 30, "color_label": "Yellow",
+                           "position": "Bottom", "outline": 2, "family": ""}
+        panel.settings["presets"] = presets
+        panel._fill_presets("حالي")
+        panel.preset.setCurrentIndex(panel.preset.findData("حالي"))
+        panel._apply_preset()
+        # القراءة من اللي اتحفظ فعلًا، مش من الشاشة: الشاشة بتفضل شايلة صح
+        # والعيب كان بيكتب وراها
+        stored = panel.engine.load_settings()
+        self.assertEqual(stored.get("font_color"), "Yellow",
+                         "the saved colour became %r after loading a preset that says Yellow"
+                         % (stored.get("font_color"),))
+        self.assertEqual(panel.settings.get("font_color"), "Yellow")
+
+    def test_the_current_key_wins_when_both_are_present(self):
+        """الاسم الحالي بيغلب القديم: غير كده لون قديم بيرجع على ملف اتلمس بالاتنين."""
+        _engine, window = self.make()
+        panel = window.workspace.burn_panel
+        presets = dict(panel.settings.get("presets") or {})
+        presets["مختلط"] = {"font_size": 30, "color_label": "Yellow", "font_color": "Green",
+                            "position": "Bottom", "outline": 2, "family": ""}
+        panel.settings["presets"] = presets
+        panel._fill_presets("مختلط")
+        panel.preset.setCurrentIndex(panel.preset.findData("مختلط"))
+        panel._apply_preset()
+        self.assertEqual(panel.color.currentData(), "Yellow")
+        self.assertEqual(panel.settings.get("font_color"), "Yellow")
