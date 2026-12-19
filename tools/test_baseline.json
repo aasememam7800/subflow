@@ -72,7 +72,7 @@
     "plain": 0
   },
   "tests/test_drop_routing.py": {
-    "methods": 15,
+    "methods": 20,
     "plain": 0
   },
   "tests/test_editor_document.py": {
@@ -156,7 +156,7 @@
     "plain": 0
   },
   "tests/test_lock.py": {
-    "methods": 27,
+    "methods": 32,
     "plain": 0
   },
   "tests/test_measure.py": {
@@ -185,6 +185,10 @@
   },
   "tests/test_parity_controls.py": {
     "methods": 31,
+    "plain": 0
+  },
+  "tests/test_pdf_actual_text.py": {
+    "methods": 5,
     "plain": 0
   },
   "tests/test_pdf_export.py": {
@@ -239,6 +243,10 @@
     "methods": 136,
     "plain": 0
   },
+  "tests/test_qt_close_lock.py": {
+    "methods": 5,
+    "plain": 0
+  },
   "tests/test_qt_cue_preview.py": {
     "methods": 17,
     "plain": 0
@@ -263,12 +271,12 @@
     "methods": 13,
     "plain": 0
   },
-  "tests/test_qt_media_smoke.py": {
-    "methods": 10,
-    "plain": 0
-  },
   "tests/test_qt_live_lines.py": {
     "methods": 8,
+    "plain": 0
+  },
+  "tests/test_qt_media_smoke.py": {
+    "methods": 10,
     "plain": 0
   },
   "tests/test_qt_modules_smoke.py": {
@@ -281,6 +289,10 @@
   },
   "tests/test_qt_real_engine.py": {
     "methods": 21,
+    "plain": 0
+  },
+  "tests/test_qt_right_click.py": {
+    "methods": 9,
     "plain": 0
   },
   "tests/test_qt_session.py": {
@@ -401,10 +413,6 @@
   },
   "tests/test_vertical_output.py": {
     "methods": 11,
-    "plain": 0
-  },
-  "tests/test_pdf_actual_text.py": {
-    "methods": 5,
     "plain": 0
   }
 }
