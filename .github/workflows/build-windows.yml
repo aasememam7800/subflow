@@ -25,6 +25,22 @@ on:
         default: false
         type: boolean
 
+# One run per pull request: a new head cancels the run for the head it replaced.
+# Nothing else is cancelled - a push to main, a merge-queue entry or another
+# pull request falls through to a group keyed on the event and the ref, and
+# cancel-in-progress is off for every event except pull_request. Without this we
+# pay for runs whose head no longer exists.
+#
+# The event name is part of the group on purpose. A push to main and a manual
+# release both have no pull-request number, so keying on the ref alone put them
+# in the same group: a release waiting on the shared queue could be delayed by
+# the next push to main, or cancelled by it when the push's own run started.
+# With the event in the key the release queue and the build queue are separate,
+# and a pull request still cancels only its own previous head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Fast, dependency-free gate: the static checks and the proof that the shards
   # below cover every test file exactly once.
