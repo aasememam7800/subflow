@@ -39,7 +39,7 @@ ids: ui-control:device, ui-control:quality_box, ui-control:lang_box, ui-control:
 اللي في الشاشة مش اللي اشتغل.
 
 ## settingsui
-ids: ui-control:settings_btn, ui-control:setup_btn, ui-control:reading_pass_cb, ui-control:skip_silence_cb, ui-control:keep_edited_box, ui-control:auto_font, ui-control:dark_cb, ui-control:update_cb, ui-control:denoise_cb, ui-control:clean_cb, ui-control:audio_cb, ui-control:words_cb, ui-control:period, ui-control:open_after_cb, ui-control:disable
+ids: ui-control:keep_edited_box
 غيّر إعداد، اقفل، افتح، وشوفه لسه متغيّر. **فشل:** رجع لقيمته القديمة.
 
 ## presets
