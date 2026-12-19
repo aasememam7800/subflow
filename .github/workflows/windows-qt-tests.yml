@@ -176,7 +176,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Write-Host ("tested SHA: " + (git rev-parse HEAD).Trim())
-          git show origin/probe/poster-windowed-186:tools/probe_140_evidence.py | Out-File -Encoding utf8 tools/probe_140_evidence.py
+          foreach ($f in @('tools/probe_140_evidence.py', 'tools/probe_140_layout_fit.py')) {
+            git show ('origin/probe/poster-windowed-186:' + $f) | Out-File -Encoding utf8 $f
+            if (-not (Test-Path $f)) { Write-Error "the probe script did not arrive: $f"; exit 1 }
+          }
           if (-not (Test-Path tools/probe_140_evidence.py)) { Write-Error 'the evidence script did not arrive'; exit 1 }
           python -c "from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); print('platformName:', app.platformName()); print('screens:', [(s.size().width(), s.size().height()) for s in app.screens()])"
           $ev = & python tools/probe_140_evidence.py 2>&1
