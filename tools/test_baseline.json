@@ -179,6 +179,10 @@
     "methods": 7,
     "plain": 0
   },
+  "tests/test_no_speech_row.py": {
+    "methods": 6,
+    "plain": 0
+  },
   "tests/test_no_speech_rule.py": {
     "methods": 10,
     "plain": 0
