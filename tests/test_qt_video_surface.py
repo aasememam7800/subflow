@@ -7,6 +7,7 @@
 مش بيتفك بيقول السبب بدل ما يسيب مربع فاضي.
 """
 import os
+import tempfile
 import sys
 import unittest
 
@@ -339,6 +340,52 @@ class VideoSurfaceTest(unittest.TestCase):
             # بيرجع بارتفاع معقول: مش بيكبر لحد ما الشاشة تخلص (حلقة)
             self.assertLess(detail.height(), 600,
                             "the card grew to %d px on a %d px request" % (detail.height(), height))
+
+    # ---------- أول كادر ----------
+    def test_a_loaded_file_shows_a_frame_before_anyone_presses_play(self):
+        """ملف اتفتح: السطح بيعرض كادر، مش مربع أسود لحد ما المستخدم يشغّل.
+
+        ده اللي في التسجيل: الملف متحمّل، والزمن 0:00:00، والسطح فاضي —
+        فالمستخدم ما بيعرفش إذا كان الملف اتفتح أصلًا.
+        """
+        import shutil
+        import subprocess
+        from subflow_qt import media
+        if not media.HAVE_MEDIA or shutil.which("ffmpeg") is None:
+            self.skipTest("no media backend or ffmpeg here, so no frame can be produced")
+        folder = tempfile.mkdtemp()
+        clip = os.path.join(folder, "clip.mp4")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi",
+                        "-i", "testsrc=size=320x180:rate=10:duration=2",
+                        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                        clip], check=True)
+        card = self.card()
+        self.assertTrue(card.load_video(clip))
+        import time
+        deadline = time.time() + 6.0
+        while time.time() < deadline and not card.surface.poster_pending:
+            self.app.processEvents()
+            time.sleep(0.02)
+        # الكادر بييجي بعد التشغيل/الإيقاف، فبنستنى الإطار مش اللحظة
+        bright = samples = 0
+        for _ in range(100):
+            self.app.processEvents()
+            time.sleep(0.05)
+            image = card.surface.grab().toImage()
+            bright = samples = 0
+            for x in range(0, image.width(), 7):
+                for y in range(0, image.height(), 7):
+                    colour = image.pixelColor(x, y)
+                    samples += 1
+                    if max(colour.red(), colour.green(), colour.blue()) > 90:
+                        bright += 1
+            if samples and bright > samples * 0.1:
+                break
+        # الخلفية تصميمها رمادي غامق: مفيش فيها ولا بكسل فاتح. الصورة فيها.
+        self.assertGreater(bright, samples * 0.1,
+                           "the surface has no frame before play: %d of %d samples are "
+                           "bright, so it is only the empty background" % (bright, samples))
+        self.assertFalse(card.playing, "showing the first frame started playback")
 
     # ---------- الموجة ----------
     def test_the_hover_time_is_not_a_tooltip_on_top_of_a_line(self):

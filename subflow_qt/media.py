@@ -75,6 +75,10 @@ class VideoSurface(QtWidgets.QGraphicsView):
         # بتترسم عليه الترجمة: الترجمة بتتقاس على الصورة مش على الحافة السودا.
         self._frame = QtCore.QRectF()
         self._fitted = None
+        # أول كادر: السطح من غير صورة مش بيقول للمستخدم إن الملف اتفتح،
+        # وكان بيبان مربع أسود لحد ما يضغط تشغيل.
+        self.poster_pending = False
+        self.poster_in_progress = False
         # رسالة الحالة: ملف مش بيتفك، أو مفيش فيديو. سطح فاضي من غير كلام
         # معناه المستخدم مش عارف إذا كان البرنامج شغال ولا لأ.
         self.message = ""
@@ -98,6 +102,8 @@ class VideoSurface(QtWidgets.QGraphicsView):
             self.scene_.addItem(self.video_item)
             self.player.setVideoOutput(self.video_item)
             self.player.setSource(QtCore.QUrl.fromLocalFile(path))
+            self.poster_pending = True
+            self.player.mediaStatusChanged.connect(self._on_media_status)
             self._fit_video_item()
         except Exception:
             self.player = None
@@ -133,6 +139,36 @@ class VideoSurface(QtWidgets.QGraphicsView):
         return QtCore.QRectF(rect.left() + (rect.width() - width) / 2.0,
                              rect.top() + (rect.height() - height) / 2.0,
                              width, height)
+
+    def _on_media_status(self, status):
+        """الملف بقى جاهز: بنعرض أول كادر بدل ما نسيب السطح فاضي."""
+        try:
+            from PySide6 import QtMultimedia
+            ready = (QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia,
+                     QtMultimedia.QMediaPlayer.MediaStatus.BufferedMedia)
+        except Exception:
+            return
+        if status in ready and self.poster_pending:
+            self.show_poster()
+
+    def show_poster(self):
+        """أول كادر من الملف من غير ما التشغيل يبدأ.
+
+        Qt مابيرسمش كادر على QGraphicsVideoItem قبل التشغيل: المشغّل بيفضل
+        على Stopped ومفيش ولا إطار. تشغيل/إيقاف فورًا بيدي الإطار الأول،
+        والمستخدم بيفضل شايف ملفه بدل مربع أسود.
+        """
+        self.poster_pending = False
+        if self.player is None:
+            return False
+        try:
+            self.poster_in_progress = True
+            self.player.play()
+            self.player.pause()
+            self.player.setPosition(0)
+        except Exception:
+            return False
+        return True
 
     def _fit_video_item(self):
         """بيحط الصورة في مكانها جوّه السطح، وبيتخطّى لو المكان ما اتغيّرش.
@@ -287,10 +323,9 @@ class VideoSurface(QtWidgets.QGraphicsView):
         if self._picture is not None:
             painter.drawImage(self._frame or rect, self._picture)
             return
-        if self.video_item is not None:
-            # الصورة بتغطي مكانها: رسم التدرّج تحتها كل إطار كان شغل ضايع
-            # وسبب الوميض اللي المستخدم شافه.
-            return
+        # الصورة لما توصل بتغطي مكانها، والخلفية متخزّنة في كاش، فالتدرّج
+        # هنا مش شغل على كل إطار. ولو مفيش كادر لسه، المستخدم بيشوف شكل
+        # التصميم مش مربع أسود.
         # إطار رمادي ضبابي زي التصميم لما مفيش صورة
         gradient = QtGui.QRadialGradient(rect.center(), max(rect.width(), rect.height()) * 0.7)
         gradient.setColorAt(0.0, QtGui.QColor("#2c3138"))
@@ -499,6 +534,11 @@ class PlayerCard(QtWidgets.QWidget):
 
     def _on_state(self, state):
         if not self._from_current_player():
+            return
+        if getattr(self.surface, "poster_in_progress", False):
+            # تشغيل/إيقاف بتاع أول كادر: مش تشغيل المستخدم، والزرار ما يترعشش
+            if not self.surface.is_playing():
+                self.surface.poster_in_progress = False
             return
         try:
             from PySide6 import QtMultimedia

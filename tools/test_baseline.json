@@ -316,7 +316,7 @@
     "plain": 0
   },
   "tests/test_qt_video_surface.py": {
-    "methods": 15,
+    "methods": 16,
     "plain": 0
   },
   "tests/test_reflow_duration.py": {
