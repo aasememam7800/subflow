@@ -582,6 +582,24 @@ class FakeEngine(object):
     def session_lost(self):
         return bool(self.session_is_lost)
 
+    # ---- الخروج ----
+    # المحرك الحقيقي بيقطع الأمر الجاري، وبيفك القفل بنفسه، وبيخرج بالعملية.
+    # الاختبار بيسجل النداءات دي بدل ما ينفذها.
+    def stop_child(self, job):
+        self.stopped_children = getattr(self, "stopped_children", []) + [job]
+        proc = (job or {}).get("proc")
+        if proc is None:
+            return False
+        proc.terminate()
+        return True
+
+    def release_lock(self):
+        self.lock_released = True
+        return True
+
+    def exit_now(self, code=0):
+        self.exited = int(code)
+
 
 
     def audio_peaks(self, path, buckets=220):

@@ -72,7 +72,7 @@
     "plain": 0
   },
   "tests/test_drop_routing.py": {
-    "methods": 15,
+    "methods": 20,
     "plain": 0
   },
   "tests/test_editor_document.py": {
@@ -156,7 +156,7 @@
     "plain": 0
   },
   "tests/test_lock.py": {
-    "methods": 28,
+    "methods": 33,
     "plain": 0
   },
   "tests/test_measure.py": {
@@ -243,6 +243,10 @@
     "methods": 136,
     "plain": 0
   },
+  "tests/test_qt_close_lock.py": {
+    "methods": 5,
+    "plain": 0
+  },
   "tests/test_qt_cue_preview.py": {
     "methods": 17,
     "plain": 0
@@ -285,6 +289,10 @@
   },
   "tests/test_qt_real_engine.py": {
     "methods": 21,
+    "plain": 0
+  },
+  "tests/test_qt_right_click.py": {
+    "methods": 9,
     "plain": 0
   },
   "tests/test_qt_session.py": {
