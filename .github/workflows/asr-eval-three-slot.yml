@@ -22,6 +22,10 @@ on:
     branches:
       - asr-eval/three-slot
   workflow_dispatch:
+    inputs:
+      models:
+        description: 'JSON list of models to measure, e.g. ["large-v3"]'
+        default: '["small","medium","large-v3"]'
 
 permissions:
   contents: read
@@ -34,13 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - model: small
-            revision: 536b0662742c02347bc0e980a01041f333bce120
-          - model: medium
-            revision: 08e178d48790749d25932bbc082711ddcfdfbc4f
-          - model: large-v3
-            revision: edaa852ec7e145841d8ffdb056a99866b5f0a478
+        model: ${{ fromJSON(github.event.inputs.models || '["small","medium","large-v3"]') }}
     env:
       PYTHONUTF8: '1'
       HF_HUB_DISABLE_XET: '1'
@@ -77,18 +75,32 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "faster-whisper==1.2.1" "ctranslate2==4.9.3" pyarrow huggingface_hub
 
+      - name: Resolve the pinned revision
+        run: |
+          set -euo pipefail
+          case "${{ matrix.model }}" in
+            small) revision=536b0662742c02347bc0e980a01041f333bce120 ;;
+            medium) revision=08e178d48790749d25932bbc082711ddcfdfbc4f ;;
+            large-v3) revision=edaa852ec7e145841d8ffdb056a99866b5f0a478 ;;
+            *) echo "unknown model ${{ matrix.model }}" >&2; exit 1 ;;
+          esac
+          echo "REVISION=$revision" >> "$GITHUB_ENV"
+
       - name: Fetch pinned ${{ matrix.model }} weights
         env:
           MODEL: ${{ matrix.model }}
-          REVISION: ${{ matrix.revision }}
         run: |
           python - <<'PY'
           import os
           from huggingface_hub import snapshot_download
           snapshot_download("Systran/faster-whisper-" + os.environ["MODEL"],
                             revision=os.environ["REVISION"],
+                            # large-v3 ships vocabulary.json, not vocabulary.txt;
+                            # without it ctranslate2 raises "Cannot load the
+                            # vocabulary from the model directory".
                             allow_patterns=["config.json", "tokenizer.json",
-                                            "vocabulary.txt", "model.bin"],
+                                            "vocabulary.txt", "vocabulary.json",
+                                            "preprocessor_config.json", "model.bin"],
                             local_dir=os.environ["RUNNER_TEMP"] + "/whisper-" + os.environ["MODEL"])
           PY
 
