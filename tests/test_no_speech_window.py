@@ -33,18 +33,22 @@ import tkstub  # noqa: E402
 
 tkstub.install()
 
-from PySide6 import QtWidgets  # noqa: E402
-
-import filestate  # noqa: E402
-import i18n  # noqa: E402
-from subflow_qt import theme  # noqa: E402
-from subflow_qt.window import MainWindow  # noqa: E402
-from test_qt import FakeEngine, make_video  # noqa: E402
+try:
+    from PySide6 import QtWidgets  # noqa: E402
+    import filestate  # noqa: E402
+    import i18n  # noqa: E402
+    from subflow_qt import theme  # noqa: E402
+    from subflow_qt.window import MainWindow  # noqa: E402
+    from test_qt import FakeEngine, make_video  # noqa: E402
+    HAVE_QT = True
+except Exception:                                     # pragma: no cover
+    HAVE_QT = False
 
 NO_SPEECH_TEXT = "No speech found in this file"
 DONE_TEXT = "Done"
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class NoSpeechRowBehaviour(unittest.TestCase):
     """نافذة حقيقية، ملف حقيقي على القرص، ونفس اللي worker بيعمله: srt فاضي."""
 
