@@ -59,7 +59,7 @@ How a frozen thing ships: **hidden and locked**. No announcement, no support, an
 
 **There is one list of frozen things, and it is the table in Article 5**, in rows whose item is marked *frozen* and whose status is *merged*. A second list anywhere else is how two people end up reading two different scopes.
 
-**A frozen thing unfreezes at triage, not at a whim and not at a date.** Triage means every item has been ordered and assigned an owner. Opening a slot under Rule 13 is separate. The frozen rows are reviewed with triage, and each one either stays frozen or takes its single written decision naming the feature, the SHA it will be unfrozen at, and the evidence required. Nothing unfreezes because it has been sitting there a while, and a merge or a green local run is not a release.
+**A frozen thing unfreezes at triage, not at a whim and not at a date.** What triage is, and what must exist before it is complete, is defined once, in Rule 28. Opening a slot under Rule 13 is separate. The frozen rows are reviewed with triage, and each one either stays frozen or takes its single written decision naming the feature, the SHA it will be unfrozen at, and the evidence required. Nothing unfreezes because it has been sitting there a while, and a merge or a green local run is not a release.
 
 What is frozen today, in the Article 5 table: vertical output for TikTok, Reels and Shorts including the platform presets, and folder watch.
 
