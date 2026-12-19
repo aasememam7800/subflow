@@ -120,7 +120,7 @@
     "plain": 0
   },
   "tests/test_gate_guards.py": {
-    "methods": 26,
+    "methods": 27,
     "plain": 0
   },
   "tests/test_glossary.py": {

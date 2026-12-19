@@ -145,6 +145,12 @@ def latest_by_context(runs):
 def evaluate(required, runs):
     """Is main known red, given the runs on its tip?
 
+    Only the names in `required` are read. Everything else on main's check list
+    is somebody else's business: the verdict gate leaves a `verdict-gate` job
+    check on the default branch whenever it runs from a comment, and a detector
+    that counted every green check on main as "main is fine" would be reading
+    noise and calling it a signal.
+
     Returns a dict: red (bool), failures (list of {name, conclusion, url}),
     pending (list of names with no conclusion yet), missing (list of names with
     no run at all), seen (how many of the required contexts have any run).

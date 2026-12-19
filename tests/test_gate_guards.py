@@ -222,6 +222,16 @@ class MainRedTests(unittest.TestCase):
                  "started_at": "2026-12-19T05:30:00Z"}]
         self.assertTrue(main_red.evaluate(["build"], runs)["red"])
 
+    def test_an_unrelated_check_on_main_changes_nothing(self):
+        # The verdict gate leaves a `verdict-gate` job check on the default
+        # branch every time it runs from a comment. It is not a required
+        # context and must not be read as one, in either direction.
+        runs = self.runs(("build", "success"), ("verdict-gate", "failure"),
+                         ("verdict", "success"))
+        result = main_red.evaluate(["build"], runs)
+        self.assertFalse(result["red"])
+        self.assertEqual([], result["failures"])
+
     def test_the_summary_names_the_failure(self):
         result = main_red.evaluate(["build"], self.runs(("build", "failure")))
         text = main_red.summarise(result, "a" * 40)
