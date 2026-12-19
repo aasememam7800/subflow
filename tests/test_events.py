@@ -300,6 +300,57 @@ class EventLogTests(unittest.TestCase):
         self.assertEqual(open_ids, set(), "these spans opened and never closed: %s" % sorted(open_ids))
         self.assertLessEqual(names.count("span.start"), 4, "the budget did not bound the exempt stream")
 
+    def test_a_start_at_the_edge_of_the_budget_is_refused_whole_not_half(self):
+        """الحد بالظبط: مكان فيه 400 بايت، والبداية محتاجة 400 لنفسها ولنهايتها.
+
+        من غير الحجز، البداية بتتكتب (200) وتفضل 200، والنهاية بتترفض - خطوة
+        مفتوحة للأبد في السجل اللي موجود أصلًا عشان يمنع ده.
+        """
+        saved = events.EXEMPT_BYTES
+        events.EXEMPT_BYTES = 600
+        try:
+            self.start(session_bytes=500)
+            for index in range(12):
+                events.emit("log.line", {"chars": index, "lines": 1})
+            # log.trimmed نفسه بيكلّف 200، فنصرف 200 كمان ونوصل 400 بالظبط
+            self.assertEqual(events._state()["exempt"], 200, "the trim did not spend its own line")
+            events.emit("watchdog.on", {"reason": "spend"})
+            self.assertEqual(events._state()["exempt"], 400, "the budget did not reach the edge")
+            with events.span("edge"):
+                pass
+        finally:
+            events.EXEMPT_BYTES = saved
+        lines = records(events.session_dir())
+        names = [line["ev"] for line in lines]
+        self.assertIn("log.stopped", names, "the budget ran out without saying so")
+        starts = [line for line in lines
+                  if line["ev"] == "span.start" and line["data"]["name"] == "edge"]
+        ends = [line for line in lines
+                if line["ev"] == "span.end" and line["data"]["name"] == "edge"]
+        # إما الاتنين مع بعض أو مفيش ولا واحد منهم
+        self.assertEqual(len(starts), len(ends),
+                         "the edge span was written half: %d starts, %d ends"
+                         % (len(starts), len(ends)))
+        open_ids = set()
+        for line in lines:
+            if line["ev"] == "span.start":
+                open_ids.add(line["data"]["name"])
+            elif line["ev"] == "span.end":
+                open_ids.discard(line["data"]["name"])
+        self.assertEqual(open_ids, set(),
+                         "these spans opened and never closed: %s" % sorted(open_ids))
+
+    def test_an_upper_case_home_is_scrubbed_without_any_users_pattern(self):
+        """جهاز مساره مش تحت Users خالص: استبدال البادئة هو الطريق الوحيد.
+
+        الحروف اللي الكود بيولّدها صغيرة (normcase)، فبادئة بحروف كبيرة لازم
+        تتشال هي كمان - وإلا الاسم بيفضل في النص.
+        """
+        with patch("events.os.path.expanduser",
+                   lambda path: "/home/SandboxUser" if path == "~" else path):
+            cleaned = events._scrub_text("frame: /home/sandboxuser/Desktop/a.mp4 end")
+        self.assertEqual(cleaned, "frame: <home>/Desktop/a.mp4 end")
+
     def test_a_span_that_closed_is_visible_even_after_the_cap(self):
         self.start(session_bytes=500)
         for index in range(12):
