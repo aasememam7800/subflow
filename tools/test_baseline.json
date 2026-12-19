@@ -300,7 +300,7 @@
     "plain": 0
   },
   "tests/test_qt_updater.py": {
-    "methods": 8,
+    "methods": 11,
     "plain": 0
   },
   "tests/test_qt_vertical_output.py": {
@@ -401,6 +401,10 @@
   },
   "tests/test_vertical_output.py": {
     "methods": 11,
+    "plain": 0
+  },
+  "tests/test_visible_entries.py": {
+    "methods": 13,
     "plain": 0
   },
   "tests/test_pdf_actual_text.py": {
