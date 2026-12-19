@@ -666,6 +666,8 @@ class Preset(object):
 
 
 PHASE_KEYS = {
+    # ملف بلا كلام: المحرك قال الكلمة، فالشيب يقولها بدل «تم» على عدّاد صفر
+    "no_speech": "state_no_speech",
     "done_without_translation": "state_without_translation",
     "done_without_burn": "state_without_burn",
     "done_without_translation_and_burn": "state_without_translation_and_burn",
