@@ -392,7 +392,7 @@
     "plain": 0
   },
   "tests/test_session_bundle.py": {
-    "methods": 11,
+    "methods": 13,
     "plain": 0
   },
   "tests/test_session_store.py": {

@@ -121,6 +121,38 @@ class BundleTests(unittest.TestCase):
         listed = [entry["name"] for entry in manifest["files"]]
         self.assertEqual(len(listed), len(set(listed)), "the manifest lists a file twice: %s" % listed)
 
+    def test_the_install_key_never_enters_a_bundle(self):
+        """المفتاح بيخلي كل توكن قابل للعكس: لو دخل الحزمة، كل التنضيف بلا معنى."""
+        folder = self.session()
+        events.token(os.path.join(folder, "probe.txt"))   # بيكتب events.key جنب مجلدات الجلسات
+        key_path = os.path.join(folder, "events.key")
+        self.assertTrue(os.path.isfile(key_path), "the key was not written where expected")
+        with open(key_path, "rb") as handle:
+            key = handle.read().strip()
+        self.assertTrue(key, "the key file is empty; the test would prove nothing")
+        out = os.path.join(self.root, "bundle.zip")
+        result = session_bundle.build(folder, out)
+        self.assertGreater(result["files"], 0)
+        with zipfile.ZipFile(out) as bundle:
+            for name in bundle.namelist():
+                payload = bundle.read(name)
+                self.assertNotIn(key, payload,
+                                 "the install key is inside %s" % name)
+
+    def test_the_manifest_says_how_many_lines_lost_more_than_a_path(self):
+        folder = self.session()
+        session = [os.path.join(folder, name) for name in os.listdir(folder)][0]
+        with open(os.path.join(session, "run-4.txt"), "w", encoding="utf-8") as handle:
+            handle.write("clean line with no path\n")
+            handle.write("frame: D:\\Work\\my file\\a.mp4 at main\n")
+        out = os.path.join(self.root, "bundle.zip")
+        session_bundle.build(folder, out)
+        with zipfile.ZipFile(out) as bundle:
+            manifest = json.loads(bundle.read("manifest.json"))
+        entry = next(item for item in manifest["files"] if item["name"].endswith("run-4.txt"))
+        self.assertEqual(entry["truncated_lines"], 1)
+        self.assertEqual(manifest["truncated_lines"], 1)
+
     def test_the_cli_says_refused_and_exits_three(self):
         folder = self.session()
         with open(os.path.join(folder, "fault.txt"), "wb") as handle:

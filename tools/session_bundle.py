@@ -50,6 +50,26 @@ _PATH_SHAPES = (re.compile(r"(?<![\w<>])/[^\"'<>|\r\n]*"),
                 re.compile(r"\\\\[^\"'<>|\r\n]*"))
 
 
+# نفس الأشكال بس بحد أول مسافة: الفرق بينهم هو اللي بيقول إن السطر اتقطع
+_STRICT_SHAPES = (re.compile(r"(?<![\w<>])/[^\s\"'<>|]+"),
+                  re.compile(r"[A-Za-z]:[\\/][^\s\"'<>|]*"),
+                  re.compile(r"\\\\[^\s\"'<>|]+"))
+
+
+def truncated_lines(text):
+    """عدد السطور اللي التنضيف شال منها أكتر من المسار نفسه."""
+    total = 0
+    for line in text.splitlines():
+        loose = line
+        strict = line
+        for shape, narrow in zip(_PATH_SHAPES, _STRICT_SHAPES):
+            loose = shape.sub("<path>", loose)
+            strict = narrow.sub("<path>", strict)
+        if loose != strict:
+            total += 1
+    return total
+
+
 def scrub_for_bundle(text):
     """تنضيف أشد من تنضيف السجل: أي مسار مطلق بيبقى <path>."""
     text = events._scrub_text(text)
@@ -89,6 +109,7 @@ def scrub_dump(path):
     except UnicodeDecodeError:
         # مش نص: مفيش طريقة نقول إن اللي جواه اتنضّف
         raise BundleRefused(path, "not UTF-8 text, so its contents cannot be scrubbed")
+    truncated = truncated_lines(text)
     cleaned = scrub_for_bundle(text)
     survivors = _surviving_paths(cleaned)
     if survivors:
@@ -96,7 +117,7 @@ def scrub_dump(path):
     left = _still_carries_a_path(cleaned)
     if left:
         raise BundleRefused(path, "a user path survived the scrub: %r" % left)
-    return cleaned, cleaned.encode("utf-8")
+    return cleaned, cleaned.encode("utf-8"), truncated
 
 
 def _classify(name):
@@ -118,6 +139,10 @@ def _collect(folder, prefix, found):
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
         if not os.path.isfile(path):
+            continue
+        if name == "events.key":
+            # المفتاح ده بيخلي كل توكن في السجل قابل للعكس، فمايدخلش حزمة أبدًا.
+            # استثناء بالاسم، مش تصنيف: مايتحسبش ملف جلسة أصلًا
             continue
         if not _classify(name):
             raise BundleRefused(path, "not a file this bundle knows how to classify")
@@ -149,6 +174,8 @@ def _session_files(folder):
             path = os.path.join(folder, name)
             if not os.path.isfile(path):
                 continue
+            if name == "events.key":
+                continue          # المفتاح مايدخلش حزمة أبدًا
             if not _classify(name):
                 raise BundleRefused(path, "not a file this bundle knows how to classify")
             found.append(("root/" + name, path))
@@ -167,9 +194,10 @@ def build(folder, out_path, verdicts=None):
         raise BundleRefused(folder, "no such session folder")
     parts = []
     for name, path in _session_files(folder):
-        cleaned, payload = scrub_dump(path)
+        cleaned, payload, truncated = scrub_dump(path)
         parts.append({"name": name, "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
-                      "scrubbed": True, "payload": payload})
+                      "scrubbed": True, "truncated_lines": truncated,
+                      "payload": payload})
     events_part = next((p for p in parts if p["name"].endswith("events.jsonl")), None)
     lines = []
     if events_part is not None:
@@ -189,8 +217,10 @@ def build(folder, out_path, verdicts=None):
         verdicts_clean = json.loads(verdicts_text)
     except ValueError as error:
         raise BundleRefused("verdicts", "the scrubbed verdicts are not JSON any more: %s" % error)
-    manifest = {"files": [{key: p[key] for key in ("name", "bytes", "sha256", "scrubbed")}
+    manifest = {"files": [{key: p[key] for key in ("name", "bytes", "sha256", "scrubbed",
+                                                    "truncated_lines")}
                           for p in parts],
+                "truncated_lines": sum(p["truncated_lines"] for p in parts),
                 "verdicts": verdicts_clean}
     failures = []
     for position, record in enumerate(lines):
