@@ -1268,8 +1268,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if auto.get("translated"):
             entry.translated = auto["translated"]
         low = 0
-        # ملف بلا كلام بيرجع بـsrt فاضي: مفيش مسار يتقرا، فمفيش سطور تتحسب،
-        # ومفيش استثناء يتسجل كأنه عطل في عدّاد فضل صفر.
+        # ملف بلا كلام بيرجع بـsrt فاضي. القاعدة نفسها في `engine.read_subs`:
+        # المسار الفاضي معناه «مفيش ترجمة» ويرجّع صفر سطور، والاختبار عليها في
+        # tests/test_no_speech_row.py. الحراسة دي دفاع تاني (defence in depth):
+        # مش هي اللي بتصلّح العيب، وشيلها ما بيسقّطش اختبار، لأن المحرك بيغطّيها.
+        # فاضلة لأنها بتوفّر قراية ملف الثقة (read_confidence) على مسار مش موجود.
         if srt:
             try:
                 lines = load_lines(srt)
