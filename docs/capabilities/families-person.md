@@ -75,7 +75,7 @@ ids: ui-control:download_btn
 جرّب كل نوع ملف في خانة الفحص. **فشل:** نوع بيفشل من غير سبب واضح.
 
 ## queue
-ids: ui-control:add_btn, ui-control:choose, ui-control:clear_btn, ui-control:area, ui-control:table, ui-control:view, ui-control:button, ui-control:newest, ui-control:older, ui-control:name, ui-control:naming, ui-control:out, ui-control:src, ui-control:dst, ui-control:pos, ui-control:folder_btn, ui-control:open_output, ui-control:open_btn
+ids: ui-control:button, ui-control:pos
 اسحب ملفات على النافذة، وشوف الصفوف بأسمائها وحالتها، وافتح فولدر الخرج من
 صف، واضغط «امسح» على طابور فيه ملفات. **فشل:** ملف اتضاف مرتين، أو صف من غير
 اسم، أو المسح شال ملفات من القرص، أو زر فتح الفولدر فتح مكان تاني.
