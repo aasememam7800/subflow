@@ -223,3 +223,28 @@ So when the detector says main is red because a context was cancelled, it is
 not being wrong about the branch. It is reporting that the branch was left in a
 state nobody measured, and the fix is to run it again properly rather than to
 teach the detector that cancellation counts as success.
+
+## 8. Who may re-run a required check, and why a shard looks hung
+
+**A cancelled required check is evidence, not noise.** Only the owner of the
+review may re-run it. A re-run is allowed for a runner failure that the run
+itself reports; it is not allowed because a shard has been running longer than
+someone expected. When a required context is cancelled, the merge commit was
+never tested, and the record of that must survive rather than be replaced by a
+green re-run an hour later.
+
+**A cancelled shard and a failed shard are different facts, and the gate says
+which.** Both are red to the detector, because neither one tested the commit,
+but the check output names the conclusion: `failure` means the code failed,
+`cancelled` means nobody found out. Collapsing the two into "red" is how a
+cancelled run becomes a rerun becomes a green that proves nothing.
+
+**The temptation is real and it is a defect on our side.** Shard weights come
+from `tools/test_timings.json`, and that file's measured source is run
+50452825686 from #176, taken before the Qt workspace files were split out. So
+`tests/test_qt_close_lock.py`, `tests/test_qt_right_click.py` and
+`tests/test_qt_teardown.py` are costed at the 5-second default while they are
+minutes of work each, and any shard holding them looks hung at the estimate
+(8.6 minutes) while it is merely mis-weighted. Regenerating the timings from a
+real full Windows run removes the trigger. Until then, a shard that runs long
+is a known defect in the planner, not a reason to cancel it.

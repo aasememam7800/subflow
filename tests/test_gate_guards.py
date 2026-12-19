@@ -232,6 +232,18 @@ class MainRedTests(unittest.TestCase):
         self.assertFalse(result["red"])
         self.assertEqual([], result["failures"])
 
+    def test_a_cancelled_shard_does_not_read_like_a_failed_one(self):
+        # Both are red, because neither tested the commit, but the output has
+        # to say which happened: one is the code, the other is nobody knowing.
+        cancelled = main_red.summarise(
+            main_red.evaluate(["build"], self.runs(("build", "cancelled"))),
+            "a" * 40)
+        failed = main_red.summarise(
+            main_red.evaluate(["build"], self.runs(("build", "failure"))),
+            "a" * 40)
+        self.assertIn("cancelled", cancelled)
+        self.assertNotIn("cancelled", failed)
+
     def test_the_summary_names_the_failure(self):
         result = main_red.evaluate(["build"], self.runs(("build", "failure")))
         text = main_red.summarise(result, "a" * 40)
