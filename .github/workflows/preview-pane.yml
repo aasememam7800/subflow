@@ -9,8 +9,15 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      # الملفات اللي تغييرها بيغيّر اللي الشخص بيشوفه، أو اللي بيحصل لما يقفل.
+      # media.py فيه PlayerCard وVideoSurface، وده اللي الفحص بيبنيه فعلًا (tools/preview_e2e.py:206).
+      # window.py فيه النافذة نفسها واللي بيقرر هل القفل بيسأل ولا بيكمّل.
+      # غيابه من القايمة هو اللي خلّى البوّابة ما تشتغلش على #173، وهو بالظبط اللي بيغيّر مسار القفل.
+      # ملاحظة: الفحص بيبني PlayerCard لوحده، مش MainWindow، فنجاحه بيقول إن الشاشة
+      # لسه بتشتغل - مش إن مسار القفل سليم. ده فحص تاني، مش ده.
       - 'subflow_qt/media.py'
       - 'subflow_qt/workspace.py'
+      - 'subflow_qt/window.py'
       - 'tools/preview_e2e.py'
       - '.github/workflows/preview-pane.yml'
 
