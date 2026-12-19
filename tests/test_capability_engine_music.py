@@ -177,7 +177,19 @@ class MusicFamilySweep(unittest.TestCase):
     def test_the_cases_cover_the_whole_family(self):
         # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
         # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
-        self.assertEqual(sorted(['engine:musicpack_busy', 'engine:musicpack_elapsed', 'engine:musicpack_phase', 'engine:musicpack_start', 'engine:musicpack_state', 'engine:musicpack_stop', 'engine:musicpack_text']), sorted(members('family.music')))
+        # أعضاء جت للعائلة من مراجعة التجميع وفحصها في ملف تاني بيتكتبوا هنا
+        # بفحصهم، عشان الحارس يفضل بيسأل «كل عضو له فحص؟» مش «كل عضو في الملف ده؟»
+        ELSEWHERE = {
+            "ui-control:demucs_cb":
+                "tests/test_capability_window_preflight.py::PreflightSwitchesTest::test_ui_control_demucs_cb",
+        }
+
+        def test_the_cases_cover_the_whole_family(self):
+            import os
+            for runner in self.ELSEWHERE.values():
+                path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), runner.split('::')[0])
+                self.assertTrue(os.path.isfile(path), 'the cited check file is missing: %s' % runner)
+            self.assertEqual(sorted(['engine:musicpack_busy', 'engine:musicpack_elapsed', 'engine:musicpack_phase', 'engine:musicpack_start', 'engine:musicpack_state', 'engine:musicpack_stop', 'engine:musicpack_text'] + sorted(self.ELSEWHERE)), sorted(members('family.music')))
 
 if __name__ == "__main__":
     unittest.main()

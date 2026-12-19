@@ -230,7 +230,19 @@ class TranslateFamilySweep(unittest.TestCase):
     def test_the_cases_cover_the_whole_family(self):
         # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
         # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
-        self.assertEqual(sorted(['engine:audio_peaks', 'engine:default_engine', 'engine:new_job', 'engine:online_engine', 'engine:translate_engines', 'engine:translate_file', 'engine:translate_has_route', 'engine:translate_languages', 'engine:translate_missing', 'engine:translate_model_mb']), sorted(members('family.translate')))
+        # أعضاء جت للعائلة من مراجعة التجميع وفحصها في ملف تاني بيتكتبوا هنا
+        # بفحصهم، عشان الحارس يفضل بيسأل «كل عضو له فحص؟» مش «كل عضو في الملف ده؟»
+        ELSEWHERE = {
+            "ui-control:online_cb":
+                "tests/test_capability_window_preflight.py::PreflightSwitchesTest::test_ui_control_online_cb",
+        }
+
+        def test_the_cases_cover_the_whole_family(self):
+            import os
+            for runner in self.ELSEWHERE.values():
+                path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), runner.split('::')[0])
+                self.assertTrue(os.path.isfile(path), 'the cited check file is missing: %s' % runner)
+            self.assertEqual(sorted(['engine:audio_peaks', 'engine:default_engine', 'engine:new_job', 'engine:online_engine', 'engine:translate_engines', 'engine:translate_file', 'engine:translate_has_route', 'engine:translate_languages', 'engine:translate_missing', 'engine:translate_model_mb'] + sorted(self.ELSEWHERE)), sorted(members('family.translate')))
 
 if __name__ == "__main__":
     unittest.main()

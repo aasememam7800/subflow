@@ -245,7 +245,21 @@ class SubtitleFamilySweep(unittest.TestCase):
     def test_the_cases_cover_the_whole_family(self):
         # الحارس ده مش فحص قدرة: بيقول إن الجدول فوق لسه بيغطي كل عضو
         # في الصف، فأي عضو جديد في العائلة بيفشل هنا لحد ما ياخد فحصه.
-        self.assertEqual(sorted(['engine:fix_missing', 'engine:parse_corrections', 'engine:read_subs', 'engine:remember_encoding', 'engine:remembered_encoding', 'engine:render', 'engine:save_subs', 'engine:sync_available', 'engine:sync_reason', 'engine:sync_with_video', 'engine:tidy_plan']), sorted(members('family.subs')))
+        # أعضاء جت للعائلة من مراجعة التجميع وفحصها في ملف تاني بيتكتبوا هنا
+        # بفحصهم، عشان الحارس يفضل بيسأل «كل عضو له فحص؟» مش «كل عضو في الملف ده؟»
+        ELSEWHERE = {
+            "ui-control:model_by_language_cb":
+                "tests/test_capability_window_preflight.py::PreflightSwitchesTest::test_ui_control_model_by_language_cb",
+            "ui-control:precise_cb":
+                "tests/test_capability_window_preflight.py::PreflightSwitchesTest::test_ui_control_precise_cb",
+        }
+
+        def test_the_cases_cover_the_whole_family(self):
+            import os
+            for runner in self.ELSEWHERE.values():
+                path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), runner.split('::')[0])
+                self.assertTrue(os.path.isfile(path), 'the cited check file is missing: %s' % runner)
+            self.assertEqual(sorted(['engine:fix_missing', 'engine:parse_corrections', 'engine:read_subs', 'engine:remember_encoding', 'engine:remembered_encoding', 'engine:render', 'engine:save_subs', 'engine:sync_available', 'engine:sync_reason', 'engine:sync_with_video', 'engine:tidy_plan'] + sorted(self.ELSEWHERE)), sorted(members('family.subs')))
 
 if __name__ == "__main__":
     unittest.main()

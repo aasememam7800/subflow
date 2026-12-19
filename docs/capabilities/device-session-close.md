@@ -16,7 +16,7 @@
 
 | الحدث | الحقول |
 |---|---|
-| `close.requested` | `origin`: `window_control` أو `tray` أو `system` |
+| `close.requested` | `origin`: `window_control` أو `tray` أو `system`، و`control`: الكلاس واسم العنصر اللي بدأ القفل (مثال: `LogDialog.close_btn`) |
 | `close.modal` | `shown`: true/false، `buttons`: ["Yes","No"] أو `["Cancel","Close"]` |
 | `close.answer` | `answer`: `yes` أو `no` |
 | `close.worker_stop` | `asked`: true/false، `at_ms` |
@@ -25,6 +25,11 @@
 من غير الهوك ده، أي حزمة معناها إن شخص كتب اللي شافه، وده بالظبط اللي
 الصف ده المفروض يخلص منه. **لو البرنامج ما يقدرش يسجّل، ده نفسه نتيجة
 تتكتب، مش سبب إن الشخص يكتب بدله.**
+
+حقل `control` مش رفاهية: تلات معرّفات (`LogDialog.close_btn`،
+`PreflightDialog.close_btn`، `SetupPanel.close_btn`) بتتقاس من تسجيل واحد،
+وكل واحد بياخد حكمه لوحده من الحقيقة اللي بتخصّه. لو التسجيل ما يفرّقش بين
+التلاتة، الحكم التاني والتالت مالهمش دليل، وساعتها التلاتة بيفضلوا شخصي.
 
 ## خطوات الجلسة (لمرة واحدة، وتتكرر مرتين)
 
