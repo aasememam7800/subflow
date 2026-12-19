@@ -455,7 +455,13 @@ def balance(rows, family, sources=None):
     for index in range(len(rows)):
         start, end, text = rows[index]
         needed = max(info["min_seconds"], text_length(text) / info["cps"])
-        limit = rows[index + 1][0] - 0.05 if index + 1 < len(rows) else end
+        if index + 1 < len(rows):
+            limit = rows[index + 1][0] - 0.05
+        else:
+            # مفيش كارت بعده يحميه، فالكارت الأخير مسموح يتمدد لطوله
+            # المقروء. قبل كده كان الحد هو `end` نفسه، فشرط limit > end
+            # ما بيتحققش والكارت الأخير عمره ما اتمدد.
+            limit = end + max(0.0, needed - (end - start))
         if end - start < needed and limit > end:
             rows[index][1] = round(min(start + needed, limit), 3)
     merged = []

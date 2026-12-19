@@ -367,6 +367,10 @@
     "methods": 8,
     "plain": 0
   },
+  "tests/test_subtitle_balance.py": {
+    "methods": 2,
+    "plain": 0
+  },
   "tests/test_subtitle_encodings.py": {
     "methods": 7,
     "plain": 0
