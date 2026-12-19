@@ -551,6 +551,16 @@ class MainWindow(QtWidgets.QMainWindow):
         if said:
             self._drop_notice("  \u00b7  ".join(said))
 
+    def _subtitle_has_lines(self, path):
+        """الملف بيتقرا كترجمة؟ بنسأل قبل التحميل، عشان المحرر ما يتفضّاش بملف مش مقروء."""
+        from .state import load_lines
+        try:
+            return bool(load_lines(path))
+        except Exception:
+            self.engine.log_exception("Drop: reading %s as subtitles failed"
+                                      % os.path.basename(path))
+            return False
+
     def _route_dropped(self, files):
         """كل ملف بيروح لوجهته من نفس السحبة، ورسالة واحدة بتقول راح فين.
 
@@ -580,12 +590,21 @@ class MainWindow(QtWidgets.QMainWindow):
                             % os.path.basename(skipped[0] if skipped else media[0]))
         subtitles = groups.get(routing.SUBTITLE) or []
         if subtitles:
-            if bool(getattr(self.lineset, "dirty", False)):
-                said.append(tr("route_subtitle_unsaved") % os.path.basename(subtitles[0]))
+            name = os.path.basename(subtitles[0])
+            # has_unsaved هي الاسم اللي LineSet عنده فعلًا. قبل كده كان بيتسأل عن
+            # "dirty" - اسم مش موجود - فالجواب دايمًا False، والترجمة بتيجي فوق
+            # تعديلات المستخدم من غير ما حد يقول حاجة.
+            if self.lineset.has_unsaved():
+                said.append(tr("route_subtitle_unsaved") % name)
+            elif not self._subtitle_has_lines(subtitles[0]):
+                # ملف مش مقروء كترجمة: بيتقال سببه، والمحرر بيفضل زي ما هو. قبل
+                # كده كان بيوصل «فتحت الترجمة في المحرر» ومحرر فاضي - الملف
+                # بيتجاهل بصمت تحت رسالة نجاح.
+                said.append(tr("editor_broken_file") % name)
             else:
                 self.lineset.load(subtitles[0])
                 key = "route_subtitle_first" if len(subtitles) > 1 else "route_subtitle"
-                said.append(tr(key) % os.path.basename(subtitles[0]))
+                said.append(tr(key) % name)
         pairs = groups.get(routing.PAIRS) or []
         if pairs:
             # الملف بيتجهّز في نفس خانة الاستيراد اللي في الإعدادات، والصفحة بتتفتح
