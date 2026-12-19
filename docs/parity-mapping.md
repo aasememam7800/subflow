@@ -2,7 +2,7 @@
 
 Source of the numbers: `tools/capability_parity.py` on this tree. This file carries no counts of its own on purpose - a hand-written summary drifted from the rows three times in one day, and a check cannot audit the prose above it. Run the gate for the totals.
 
-This file is the parity gate's mapping: one row per old Tk control, and the shell control that carries the same capability now. It lives in the tree because an artifact on one machine is a note to self, not a plan.
+This file is the parity gate's mapping, not the capability rows: one row per old Tk control, and the shell control that carries the same capability now. The capability rows - what the program claims it does, and what proves it - live in `capabilities/manifest.toml`, which is the only hand-edited row source. This table answers a different question: what happened to a capability main had and this tree no longer has. It lives in the tree because an artifact on one machine is a note to self, not a plan.
 
 Two words carry the decisions. **reached** means someone named the control that carries the capability and the test that guards it, and the gate checks both: the symbol must exist in the named file, and the named test must exist and mention it. **gap** is a decision, not an omission - someone looked, decided the shell does not have it yet or does not need it, and wrote the reason in the row. A capability with no row at all is the only thing the gate refuses.
 

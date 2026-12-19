@@ -1,5 +1,8 @@
 # ما يقوله البرنامج إنه بيعمله، وإيه اللي بيثبت إنه عمله.
 #
+# الملف ده هو المصدر الوحيد للصفوف. docs/parity-mapping.md مش صفوف قدرات:
+# ده جدول اللي main كان بيعمله وبقى لسه بيتعمل، وبيتقرا بوابة التكافؤ بس.
+#
 # كل صف قدرة واحدة: الجملة اللي شخص قاعد قدام الشاشة يقولها، وبعدها الملاحظة
 # اللي الآلة بتقيسها بدل العين. الصفوف الستة الأولي هي اللي لو واحد فيها فشل
 # يبقى البناء مش صالح للاستخدام؛ الباقي بيتولّد من سطح الكود نفسه وبيتعدّ كفراغ
@@ -154,7 +157,7 @@ code = ["engine.py:read_subs"]
 check = "person"
 person = "docs/capabilities/families-person.md#subs"
 proven = {}
-covers = ["engine:read_subs", "engine:save_subs", "engine:render", "engine:tidy_plan", "engine:fix_missing", "engine:parse_corrections", "engine:remember_encoding", "engine:remembered_encoding", "engine:sync_with_video", "engine:sync_available", "engine:sync_reason"]
+covers = ["engine:read_subs", "engine:save_subs", "engine:render", "engine:tidy_plan", "engine:fix_missing", "engine:parse_corrections", "engine:remember_encoding", "engine:remembered_encoding", "engine:sync_with_video", "engine:sync_available", "engine:sync_reason", "ui-control:precise_cb", "ui-control:model_by_language_cb"]
 since = "2026-12-19"
 
 [[capability]]
@@ -169,7 +172,7 @@ code = ["engine.py:translate_file"]
 check = "person"
 person = "docs/capabilities/families-person.md#translate"
 proven = {}
-covers = ["engine:translate_file", "engine:translate_engines", "engine:translate_has_route", "engine:translate_languages", "engine:translate_missing", "engine:translate_model_mb", "engine:online_engine", "engine:default_engine", "engine:new_job", "engine:audio_peaks"]
+covers = ["engine:translate_file", "engine:translate_engines", "engine:translate_has_route", "engine:translate_languages", "engine:translate_missing", "engine:translate_model_mb", "engine:online_engine", "engine:default_engine", "engine:new_job", "engine:audio_peaks", "ui-control:online_cb"]
 since = "2026-12-19"
 
 [[capability]]
@@ -213,7 +216,7 @@ code = ["engine.py:musicpack_busy"]
 check = "person"
 person = "docs/capabilities/families-person.md#music"
 proven = {}
-covers = ["engine:musicpack_busy", "engine:musicpack_elapsed", "engine:musicpack_phase", "engine:musicpack_start", "engine:musicpack_state", "engine:musicpack_stop", "engine:musicpack_text"]
+covers = ["engine:musicpack_busy", "engine:musicpack_elapsed", "engine:musicpack_phase", "engine:musicpack_start", "engine:musicpack_state", "engine:musicpack_stop", "engine:musicpack_text", "ui-control:demucs_cb"]
 since = "2026-12-19"
 
 [[capability]]
@@ -301,7 +304,7 @@ code = ["subflow_qt/window.py:MainWindow"]
 check = "person"
 person = "docs/capabilities/families-person.md#preflight"
 proven = {}
-covers = ["ui-control:device", "ui-control:quality_box", "ui-control:lang_box", "ui-control:from_box", "ui-control:to_box", "ui-control:engine_box", "ui-control:engine", "ui-control:cloud_chip", "ui-control:local_chip", "ui-control:online_cb", "ui-control:model_by_language_cb", "ui-control:precise_cb", "ui-control:demucs_cb", "ui-control:quality", "ui-control:mode_chip", "ui-control:preset_chip"]
+covers = ["ui-control:device", "ui-control:quality_box", "ui-control:lang_box", "ui-control:from_box", "ui-control:to_box", "ui-control:engine_box", "ui-control:engine", "ui-control:cloud_chip", "ui-control:local_chip", "ui-control:quality", "ui-control:mode_chip", "ui-control:preset_chip", "ui-control:style"]
 since = "2026-12-19"
 
 [[capability]]
@@ -375,7 +378,7 @@ observed = "the session events for this family's controls, each control's state 
 code = ["subflow_qt/window.py:MainWindow"]
 check = "auto"
 proven = { "ui-control:preview_btn" = "tests/test_qt_media_smoke.py::MediaSmoke::test_the_card_draws_the_cue_text_over_the_frame" }
-covers = ["ui-control:play_btn", "ui-control:preview_btn", "ui-control:render_btn", "ui-control:style", "ui-control:style_btn", "ui-control:font", "ui-control:font_box", "ui-control:color", "ui-control:size"]
+covers = ["ui-control:play_btn", "ui-control:preview_btn", "ui-control:render_btn", "ui-control:style_btn", "ui-control:font", "ui-control:font_box", "ui-control:color", "ui-control:size"]
 since = "2026-12-19"
 
 [[capability]]

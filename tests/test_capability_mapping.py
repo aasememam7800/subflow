@@ -146,47 +146,60 @@ class TheRealGate(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(ROOT, "docs", "parity-mapping.md")),
                         "the parity mapping table is gone from the tree")
 
-    def test_the_gate_fails_and_names_the_capability_with_no_row(self):
-        source = os.path.join(ROOT, "docs", "parity-mapping.md")
-        with open(source, encoding="utf-8") as handle:
-            body = handle.read()
-        lines = [line for line in body.splitlines()
-                 if not line.startswith("| `ui-control:slider` |")]
-        self.assertNotEqual(len(lines), len(body.splitlines()),
-                            "the table no longer has the row this test removes")
-        probe = subprocess.run(["git", "rev-parse", "--verify", "origin/main"],
-                               cwd=ROOT, capture_output=True, text=True)
-        if probe.returncode != 0:
-            # CI checks out the pull request's merge ref shallowly and has no
-            # origin/main. The rule itself is covered by the unit tests above;
-            # this one runs wherever a main ref exists.
-            self.skipTest("no origin/main in this checkout (CI checks out the "
-                          "merge ref only); the unit tests cover the missing-row rule")
-        head = subprocess.run(["git", "rev-parse", "HEAD"],
-                              cwd=ROOT, capture_output=True, text=True).stdout.strip()
-        if head and probe.stdout.strip() == head:
-            # On a push to main the gate compares this commit with itself. There
-            # is no older surface there, so nothing can be lost and no row can be
-            # missing from a surface that does not exist: the gate says so and
-            # passes. This test's setup - remove a row, expect the gate to name
-            # it - only means something against a main that is a different
-            # surface. The missing-row rule itself is covered by the unit tests
-            # above, which build a synthetic surface and need no ref.
-            self.skipTest("origin/main is the commit under test (%s): the gate "
-                          "compares a tree with itself, so no capability is lost "
-                          "and no row can be missing; the unit tests cover the "
-                          "missing-row rule" % head[:12])
+    def _manifest_copy(self, drop_covering=None, extra_row=""):
+        """نسخة من المانيفست، واختياري صف بيتشال أو صف بيتزاد.
+
+        الصفوف بقت في capabilities/manifest.toml، مش في parity-mapping.md،
+        فالاختبار بيعدّل المكان اللي البوابة بتقراه فعلاً.
+        """
+        body = open(os.path.join(ROOT, "capabilities", "manifest.toml"), encoding="utf-8").read()
+        blocks = body.split("[[capability]]")
+        kept, dropped = [blocks[0]], []
+        for block in blocks[1:]:
+            if drop_covering and ('"%s"' % drop_covering) in block:
+                dropped.append(block)
+            else:
+                kept.append(block)
+        if drop_covering:
+            self.assertTrue(dropped, "no row covers %s; this test would prove nothing" % drop_covering)
         folder = tempfile.mkdtemp()
-        broken = os.path.join(folder, "parity-mapping.md")
-        with open(broken, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
-        result = subprocess.run(
-            [sys.executable, os.path.join(ROOT, "tools", "capability_parity.py"),
-             "--repo", ROOT, "--mapping", broken],
-            capture_output=True, text=True, cwd=ROOT)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("ui-control:slider", result.stdout)
+        path = os.path.join(folder, "manifest.toml")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("[[capability]]".join(kept) + extra_row)
+        return path
+
+    def test_the_gate_fails_and_names_the_capability_with_no_row(self):
+        path = self._manifest_copy(drop_covering="ui-control:add_btn")
+        result = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "selfcheck.py"),
+                                 "--manifest", path, "--root", ROOT],
+                                capture_output=True, text=True, cwd=ROOT)
+        # صف ناقص = فراغ، والفراغ بيخرج 3 مش 1: 1 محجوز لصف بيدّعي حاجة غلط.
+        # الاتنين فشل، والاختبار اللي بعده بيغطي الحالة التانية.
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("ui-control:add_btn", result.stdout)
         self.assertIn("no row", result.stdout)
+
+    def test_a_row_naming_a_capability_the_code_does_not_have_fails(self):
+        extra = """
+[[capability]]
+id = "bogus.row"
+title = """ + '"""' + """صف بيدّعي عنصر مش موجود""" + '"""' + """
+priority = false
+expected = """ + '"""' + """عنصر مش موجود في الكود""" + '"""' + """
+observed = "nothing"
+code = ["subflow_qt/updater.py:UpdateNotice"]
+check = "person"
+person = "docs/capabilities/families-person.md#updates"
+proven = {}
+covers = ["ui-control:not_a_control"]
+since = "2026-12-19"
+"""
+        path = self._manifest_copy(extra_row=extra)
+        result = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "selfcheck.py"),
+                                 "--manifest", path, "--root", ROOT],
+                                capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("ui-control:not_a_control", result.stdout)
 
 
 class TheGateOnAChangedSurface(unittest.TestCase):
