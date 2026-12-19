@@ -36,6 +36,13 @@ jobs:
           path: app-main
           fetch-depth: 1
 
+      - name: Check out the head before the eighth commit, as the control
+        uses: actions/checkout@v4
+        with:
+          ref: 4fe65e9e44bf4e13b2d2618d725835124fdefdf4
+          path: app-control
+          fetch-depth: 1
+
       - name: Check out this harness branch
         uses: actions/checkout@v4
         with:
@@ -62,6 +69,8 @@ jobs:
           echo "current_parents=$(git -C app-current cat-file -p HEAD | sed -n 's/^parent //p' | tr '\n' ' ')"
           echo "baseline_head=$(git -C app-main rev-parse HEAD)"
           echo "baseline_tree=$(git -C app-main rev-parse HEAD^{tree})"
+          echo "control_head=$(git -C app-control rev-parse HEAD)"
+          echo "control_tree=$(git -C app-control rev-parse HEAD^{tree})"
           echo "harness_head=$(git -C probe rev-parse HEAD)"
           test "$(git -C app-current rev-parse HEAD)" = "4f8f87a91b60e1d5394dcc12990f9789f89b9a33"
           test "$(git -C app-current rev-parse HEAD^{tree})" = "197fb7623d8b6981e6e50f316fb91782f0ca2511"
@@ -100,6 +109,26 @@ jobs:
           MEASURED_TREE: '5f8a69e359e3b54ed18ab70654270055f0dea694'
           PROBE_OUT: ${{ github.workspace }}/probe-out
         run: python ../probe/tools/windowed_no_speech_measure.py
+
+      - name: Close smoke, the merge ref 4f8f87a9
+        shell: bash
+        working-directory: app-current
+        env:
+          BLOCK: current
+          APP_DIR: ${{ github.workspace }}/app-current
+          MEASURED_COMMIT: '4f8f87a91b60e1d5394dcc12990f9789f89b9a33'
+          MEASURED_TREE: '197fb7623d8b6981e6e50f316fb91782f0ca2511'
+        run: python ../probe/tools/windowed_close_smoke.py
+
+      - name: Close smoke, the head before the eighth commit 4fe65e9e
+        shell: bash
+        working-directory: app-control
+        env:
+          BLOCK: control
+          APP_DIR: ${{ github.workspace }}/app-control
+          MEASURED_COMMIT: '4fe65e9e44bf4e13b2d2618d725835124fdefdf4'
+          MEASURED_TREE: ''
+        run: python ../probe/tools/windowed_close_smoke.py
 
       - name: Keep the pictures even when a step failed
         if: always()
