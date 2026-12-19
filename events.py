@@ -74,6 +74,7 @@ ALWAYS = ("span.start", "span.end", "action.start", "action.end", "run.start",
           "run.end", "session.end", "app.crash", "ui.stalled", "watchdog.on",
           "watchdog.absent", "log.stopped")
 EXEMPT_BYTES = 1 * 1024 * 1024
+PAIR_RESERVE = 400                  # سطر البداية محجوز له سطر النهاية
 _LOCK = threading.RLock()
 _LOCAL = threading.local()
 _STATE = {}
@@ -358,7 +359,7 @@ def emit(ev, data=None, lvl="info"):
             state["failed"] = True
         # الأحداث اللي بتقفل حاجة (نهاية خطوة، نهاية لفتة، نهاية تشغيل) بتتكتب
         # حتى بعد السقف: خطوة بدأت ومقفلتش هي بالظبط القراءة الغلط اللي بنمنعها
-        if state.get("stopped") and ev != "log.stopped":
+        if state.get("stopped") and ev not in ("log.stopped", "session.end", "watchdog.absent"):
             return None
         exempt = ev in ALWAYS or ev in ("log.trimmed", "log.suppressed")
         if state["trimmed"] and not exempt and lvl == "info":
@@ -367,8 +368,10 @@ def emit(ev, data=None, lvl="info"):
                 emit("log.suppressed", {"count": state["suppressed"]}, lvl="warn")
             return None
         if state["trimmed"] and exempt and ev != "log.stopped":
-            # ميزانية واحدة للبدايات والنهايات: من غيرها النهايات بتسبق البدايات
-            if state["exempt"] + 200 > EXEMPT_BYTES:
+            # الميزانية بتحجز للاتنين مع بعض: بداية من غير نهاية هي القراءة
+            # الغلط اللي السجل ده موجود لمنعها، فمينفعش تصرف بالترتيب
+            needed = PAIR_RESERVE if ev in ("span.start", "action.start", "run.start") else 200
+            if state["exempt"] + needed > EXEMPT_BYTES:
                 state["stopped"] = True
                 emit("log.stopped", {"exempt_bytes": state["exempt"],
                                      "cap_bytes": SESSION_BYTES}, lvl="warn")
@@ -438,10 +441,12 @@ def _scrub_text(text):
     app_data = os.path.dirname(state_dir())
     for real, token in ((app_data, "<appdata>"), (home, "<home>")):
         if real and len(real) > 3:
-            text = text.replace(real, token)
-            text = text.replace(real.replace("\\", "/"), token)
-    text = re.sub(r"[A-Za-z]:\\Users\\[^\\\s]+", r"<home>", text, flags=re.IGNORECASE)
-    text = re.sub(r"[A-Za-z]:/Users/[^/\s]+", r"<home>", text, flags=re.IGNORECASE)
+            # البادئة نفسها بحروف صغيرة كمان: normcase بيولّدها كده
+            for shape in (real, real.replace("\\", "/")):
+                text = re.sub(re.escape(shape), token, text, flags=re.IGNORECASE)
+    # اسم البروفايل ممكن يكون فيه مسافة: بنقف عند الفاصل التالي مش عند أول مسافة
+    text = re.sub(r"[A-Za-z]:\\Users\\[^\\\r\n]+", r"<home>", text, flags=re.IGNORECASE)
+    text = re.sub(r"[A-Za-z]:/Users/[^/\r\n]+", r"<home>", text, flags=re.IGNORECASE)
     return text
 
 
@@ -543,19 +548,35 @@ def _hook_threadhook(original):
 
 # ---------------------------------------------------------------- دورة الحياة
 
-def _scrub_previous(folder):
+def _scrub_previous(folder, limit=5, max_bytes=2 * 1024 * 1024):
     """جلسات قبل كده: أي dump سايب بيتنضّف في مكانه قبل التنضيف.
 
     الانهيار الصلب مش بيعدي على end_session، فده الطريق اللي بيمسك اللي اتساب.
     """
     try:
-        names = [name for name in os.listdir(folder) if name.startswith("session-")]
+        found = []
+        for name in os.listdir(folder):
+            if not name.startswith("session-"):
+                continue
+            path = os.path.join(folder, name)
+            if os.path.isdir(path):
+                found.append((os.path.getmtime(path), path))
     except OSError:
         return
-    for name in names:
-        path = os.path.join(folder, name)
-        if os.path.isdir(path):
-            _scrub_folder(path)
+    # حد للشغل عند الإقلاع: أحدث خمس جلسات بس، وملف أكبر من الحد بيتخطى
+    for _moment, path in sorted(found, reverse=True)[:limit]:
+        stacks = os.path.join(path, "stacks")
+        targets = [os.path.join(path, "fault.txt")]
+        try:
+            targets += [os.path.join(stacks, name) for name in os.listdir(stacks)]
+        except OSError:
+            pass
+        for target in targets:
+            try:
+                if os.path.getsize(target) <= max_bytes:
+                    _scrub_file(target)
+            except OSError:
+                pass
 
 
 def _prune(folder, keep=KEEP_SESSIONS, days=KEEP_DAYS):

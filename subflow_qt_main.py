@@ -52,8 +52,6 @@ def main():
         heartbeat = _QtCore.QTimer(app)
         heartbeat.timeout.connect(engine.beat)
         heartbeat.start(1000)
-        # الشاهد بيبدأ هنا بس: ده المكان الوحيد اللي فيه نبض فعلي
-        engine.watch("Qt beat timer")
     except Exception:
         engine.log_exception("heartbeat timer could not start")
     if not engine.claim_session():
@@ -104,6 +102,9 @@ def main():
         download_dir = Path(engine.logs_dir()).parent / "updates"
         window.update_notice = UpdateNotice(window, engine.APP_VERSION, download_dir,
                                             engine.log, settings)
+    # الشاهد بيبدأ هنا بس، بعد كل مسار بيرجع بدري: جلسة بتشوف «on» من غير
+    # نبض بتقرأ كأن فيه تغطية مش موجودة
+    engine.watch("Qt beat timer")
     code = app.exec()
     engine.end_session(code)
     return code

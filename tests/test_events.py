@@ -289,10 +289,16 @@ class EventLogTests(unittest.TestCase):
         lines = records(events.session_dir())
         names = [line["ev"] for line in lines]
         self.assertIn("log.stopped", names, "the exempt budget ran out without saying so")
-        starts = names.count("span.start")
-        ends = names.count("span.end")
-        self.assertEqual(starts, ends, "the log holds %d starts and %d ends" % (starts, ends))
-        self.assertLessEqual(starts, 4, "the budget did not bound the exempt stream")
+        # الثابت نفسه: كل span.start مكتوب لازم يكون له span.end، مهما وقع
+        # التقليم فين. الأعداد المتساوية مش دليل، لأنها بتتغيّر بمكان السطر
+        open_ids = set()
+        for line in lines:
+            if line["ev"] == "span.start":
+                open_ids.add(line["data"]["name"])
+            elif line["ev"] == "span.end":
+                open_ids.discard(line["data"]["name"])
+        self.assertEqual(open_ids, set(), "these spans opened and never closed: %s" % sorted(open_ids))
+        self.assertLessEqual(names.count("span.start"), 4, "the budget did not bound the exempt stream")
 
     def test_a_span_that_closed_is_visible_even_after_the_cap(self):
         self.start(session_bytes=500)
@@ -317,10 +323,14 @@ class EventLogTests(unittest.TestCase):
             "C:\\Users\\aasem\\Desktop\\a.mp4",
             "c:\\users\\aasem\\Desktop\\a.mp4",
             "c:/users/aasem emam/Desktop/a.mp4",
+            "C:\\Users\\Aasem Emam\\Desktop\\a.mp4",
+            "c:\\users\\aasem emam\\appdata\\local\\SubFlow\\logs\\x.txt",
         ]
         for case in cases:
             cleaned = events._scrub_text("frame: " + case + " end")
-            self.assertNotIn("aasem", cleaned, "path survived the scrub: %s" % case)
+            # الاسم كله، مش كلمة منه: «aasem emam» لازم تختفي بالمسافة
+            self.assertNotIn("aasem", cleaned.lower(), "path survived the scrub: %s" % case)
+            self.assertNotIn("emam", cleaned.lower(), "the second word of the name survived: %s" % case)
             self.assertIn("<home>", cleaned)
         self.assertEqual(events._scrub_text("no paths here"), "no paths here")
 
@@ -335,9 +345,15 @@ class EventLogTests(unittest.TestCase):
         stalled = [line for line in records(events.session_dir()) if line["ev"] == "ui.stalled"]
         self.assertTrue(stalled)
         path = os.path.join(events.session_dir(), stalled[0]["data"]["stacks"])
+        home = os.path.expanduser("~")
+        # مسار محقون في الملف اللي بنقراه: من غيره الاختبار بيقيس غياب حاجة
+        # مش موجودة، وبيفضل أخضر على جهاز الشجرة فيه مش تحت home
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("Thread: " + home + "/Desktop/a.mp4\n")
+        events._scrub_file(path)
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
-        self.assertNotIn(os.path.expanduser("~"), text)
+        self.assertNotIn(home, text, "the planted home path survived the scrub")
         # مسارات المشروع مسموحة بالتصميم: اللي ممنوع مسار المستخدم
 
     def test_the_absence_line_says_what_was_observed_not_what_was_guessed(self):
