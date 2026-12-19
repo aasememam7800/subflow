@@ -155,20 +155,34 @@ class VideoSurface(QtWidgets.QGraphicsView):
         self.video_item.setPos(self._frame.left(), self._frame.top())
 
     def detach_video(self):
+        """بيفصل المشغّل. الترتيب هنا مهم: أي إشارة بتوصل بعد مسح المشغّل
+        بتبقى على كائن خلص عمره، وده اللي كان بيوقّع البرنامج عند القفل."""
         if self.video_item is not None:
             try:
                 self.scene_.removeItem(self.video_item)
             except Exception:
                 pass
             self.video_item = None
-        if self.player is not None:
+        player, self.player = self.player, None
+        if player is not None:
             try:
-                self.player.stop()
-                self.player.setSource(QtCore.QUrl())
+                # الإشارات الأول: مشغّل بيتبعت له خطأ وهو بيتمسح كان بيكلّم
+                # الكارت بعد ما بقى هو نفسه في الطريق للخروج.
+                player.blockSignals(True)
             except Exception:
                 pass
-            self.player.deleteLater()
-            self.player = None
+            try:
+                player.stop()
+                player.setVideoOutput(None)
+                player.setSource(QtCore.QUrl())
+            except Exception:
+                pass
+            try:
+                player.deleteLater()
+            except Exception:
+                pass
+        self._fitted = None
+        self._frame = QtCore.QRectF()
 
     def position_ms(self):
         if self.player is not None:
@@ -469,10 +483,14 @@ class PlayerCard(QtWidgets.QWidget):
 
         `playing` كان بيتحط من الزرار بس: لو الفيديو خلص أو المشغّل وقف،
         الزمن كان بيفضل واقف والزرار بيفضل على «إيقاف».
+
+        الربط مرة واحدة لكل مشغّل: كل تحميل بيعمل مشغّل جديد، وربط متكرر
+        على نفس المشغّل كان بيخلي الإشارة الواحدة تتنفّذ كذا مرة.
         """
         player = self.surface.player
-        if player is None:
+        if player is None or player is getattr(self, "_watched", None):
             return
+        self._watched = player
         try:
             player.playbackStateChanged.connect(self._on_state)
             player.errorOccurred.connect(self._on_error)
@@ -480,6 +498,8 @@ class PlayerCard(QtWidgets.QWidget):
             pass
 
     def _on_state(self, state):
+        if not self._from_current_player():
+            return
         try:
             from PySide6 import QtMultimedia
             playing = state == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState
@@ -492,8 +512,23 @@ class PlayerCard(QtWidgets.QWidget):
         if playing:
             self.follow_position()
 
+    def _from_current_player(self):
+        """الإشارة دي من المشغّل اللي على السطح دلوقتي؟
+
+        مشغّل قديم بيتبعت له خطأ بعد ما السطح راح لمشغّل تاني (أو ما بقاش
+        فيه مشغّل) إشارته بتتساب: اللي بيتعرض دلوقتي هو اللي يهم.
+        """
+        player = getattr(self, "_watched", None)
+        try:
+            return player is not None and self.sender() is player \
+                and self.surface.player is player
+        except Exception:
+            return False
+
     def _on_error(self, _error, reason=""):
         """ملف مش بيتفك: السطح بيقول السبب بدل ما يفضل فاضي."""
+        if not self._from_current_player():
+            return
         text = tr("player_cannot_open") % os.path.basename(
             str(self.burned_path or self._loaded_path or ""))
         if reason:
@@ -778,6 +813,8 @@ class LineDetail(QtWidgets.QWidget):
         # الفيديو اللي فوق بيحرق السطر حي، فالمعاينة الصغيرة دي بتبقى تكرار
         # بياخد مساحة من غير فايدة
         self.has_video = False
+        self._visible = {}
+        self._applying = False
         self.setObjectName("DetailCard")
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(10, 8, 10, 8)
@@ -842,27 +879,41 @@ class LineDetail(QtWidgets.QWidget):
         self.has_video = bool(loaded)
         self._apply_visibility()
 
-    def _apply_visibility(self):
+    def _show(self, widget, wanted):
+        """بيغيّر الظهور بس لما القيمة المطلوبة تتغيّر.
+
+        setVisible بنفس القيمة بيعمل دورة تخطيط في Qt، ودورة التخطيط دي
+        بترجّع resizeEvent، فالودجت كان بيلف في حلقة (ووقّع البرنامج).
+        """
+        wanted = bool(wanted)
+        if self._visible.get(id(widget), None) == wanted:
+            return
+        self._visible[id(widget)] = wanted
+        widget.setVisible(wanted)
+
+    def _apply_visibility(self, from_resize=False):
         """مين يبان في الكارت: المحتوى لما فيه سطر، والحاجة اللي بتتنازل الأول.
 
-        بتتنفّذ من resizeEvent كمان، فبتتخطّى لو الحالة ما اتغيّرتش: كل
-        setVisible جوه resize بيعمل دورة تخطيط تانية، واللي كان بيحصل
-        recursion في eventFilter النافذة وقت سحب الشاشة.
+        `from_resize` بيمسّ المعاينة بس: ارتفاع الكارت بيتغيّر لما نلمس
+        الودجتس، فلمسها كلها من resizeEvent كان بيعمل حلقة لا تنتهي.
         """
-        short = self.height() < 260
-        has_line = self.line is not None
-        show_preview = has_line and not short and not self.has_video
-        for widget, wanted in ((self.times_holder, has_line), (self.speed, has_line),
-                               (self.speed_bar, has_line), (self.style_line, has_line),
-                               (self.preview, show_preview),
-                               (self.preview_title, show_preview),
-                               (self.empty_hint, not has_line),
-                               (self.flag_btn, has_line)):
-            # بنلمس الودجت بس لما حالته تختلف: كل setVisible جوه resize
-            # بيعمل دورة تخطيط تانية، واللي كان بيحصل recursion في event
-            # filter النافذة وقت سحب الشاشة.
-            if widget.isHidden() == bool(wanted):
-                widget.setVisible(bool(wanted))
+        if getattr(self, "_applying", False):
+            return
+        self._applying = True
+        try:
+            short = self.height() < 260
+            has_line = self.line is not None
+            if not from_resize:
+                for widget, wanted in ((self.times_holder, has_line), (self.speed, has_line),
+                                       (self.speed_bar, has_line), (self.style_line, has_line),
+                                       (self.empty_hint, not has_line),
+                                       (self.flag_btn, has_line)):
+                    self._show(widget, wanted)
+            show_preview = has_line and not short and not self.has_video
+            self._show(self.preview, show_preview)
+            self._show(self.preview_title, show_preview)
+        finally:
+            self._applying = False
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -870,7 +921,7 @@ class LineDetail(QtWidgets.QWidget):
         # التايم كود بتتقص. معاينة الأسلوب أول حاجة تتنازل، وهي أصغر جزء.
         # الترتيب: معاينة الأسلوب الأول، وبعدها سطر سرعة القراءة. «من» و«إلى»
         # ما بيصغروش ولا بيتقصّوا في أي حال.
-        self._apply_visibility()
+        self._apply_visibility(from_resize=True)
         tight = self.height() < 220
         if hasattr(self, "speed"):
             self.speed.setVisible(not tight)

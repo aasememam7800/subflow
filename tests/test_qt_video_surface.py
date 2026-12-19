@@ -260,6 +260,86 @@ class VideoSurfaceTest(unittest.TestCase):
                              "%s is an empty box with nothing to show" % name)
         self.assertTrue(detail.empty_hint.isVisibleTo(detail))
 
+    def test_the_detail_card_does_not_touch_its_widgets_twice(self):
+        """نفس الحالة مرتين: مفيش setVisible تاني.
+
+        كل setVisible جوه resize بيعمل دورة تخطيط، ودورة التخطيط بترجّع
+        resizeEvent — فاللمس المتكرر كان بيلف في حلقة ووقّع البرنامج.
+        """
+        from subflow_qt.media import LineDetail
+        detail = LineDetail()
+        detail.resize(440, 400)
+        detail.show()
+        self.addCleanup(detail.deleteLater)
+        detail.show_line(0, Row(0.0, 1.0, "سطر"), {"font_size": 28})
+        self.app.processEvents()
+        before = dict(detail._visible)
+        detail._apply_visibility()
+        detail._apply_visibility()
+        self.assertEqual(dict(detail._visible), before,
+                         "the card wanted to change visibility with nothing changed")
+
+    def test_a_real_window_survives_resizing_across_the_short_card_boundary(self):
+        """النافذة الحقيقية بتتصغّر وتتكبّر حوالين حد الكارت القصير: بترجع.
+
+        ده اللي كان بيوقّع البرنامج: إخفاء صناديق الكارت بيغيّر ارتفاعه،
+        والارتفاع بيرجّع resizeEvent، والنداء جوه نداء لحد ما الستاك يخلص.
+        """
+        import tempfile
+        from subflow_qt.window import MainWindow
+        from test_qt import FakeEngine
+        import i18n
+        i18n.set_language("ar")
+        from subflow_qt import theme
+        theme.apply(self.app, True, 100)
+        engine = FakeEngine()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "clip.mp4")
+        with open(path, "wb") as handle:
+            handle.write(b"v" * 512)
+        srt = os.path.join(folder, "clip.srt")
+        with open(srt, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:01,000\nسطر\n\n")
+        window = MainWindow(engine, engine.load_settings())
+        window.show()
+        self.addCleanup(window.close)
+        window.add_paths([path])
+        window.batch.files[0].srt = srt
+        window.show_file(0)
+        for _ in range(4):
+            self.app.processEvents()
+        # شريط الحرق مفتوح: هو اللي بيزوّد الضغط على ارتفاع الكارت
+        window.workspace._toggle_burn_panel(True)
+        for _ in range(4):
+            self.app.processEvents()
+        detail = window.workspace.detail
+        for height in (760, 240, 700, 200, 600, 300, 760):
+            window.resize(1060, height)
+            for _ in range(4):
+                self.app.processEvents()
+            self.assertFalse(detail._applying, "the card was left mid-application")
+        self.assertLess(window.workspace.detail.height(), 900)
+
+    def test_a_resize_storm_does_not_re_enter_the_layout(self):
+        """تصغير وتكبير الكارت مرارًا: بيرجع، ما بيلفّش في حلقة.
+
+        على الكود القديم ده بينفجر (RecursionError أو segfault) لأن إخفاء
+        الصناديق بيغيّر الارتفاع، والارتفاع بيستدعي resizeEvent من الأول.
+        """
+        from subflow_qt.media import LineDetail
+        detail = LineDetail()
+        detail.show()
+        self.addCleanup(detail.deleteLater)
+        detail.show_line(0, Row(0.0, 1.0, "سطر طويل شوية عشان الكارت يحتاج مساحة"), {"font_size": 28})
+        for height in (200, 320, 240, 400, 180, 360, 250, 300):
+            detail.resize(440, height)
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertFalse(detail._applying, "a resize left the card mid-application")
+            # بيرجع بارتفاع معقول: مش بيكبر لحد ما الشاشة تخلص (حلقة)
+            self.assertLess(detail.height(), 600,
+                            "the card grew to %d px on a %d px request" % (detail.height(), height))
+
     # ---------- الموجة ----------
     def test_the_hover_time_is_not_a_tooltip_on_top_of_a_line(self):
         """زمن الماوس بيترسم في مسطرته، مش تلميح راكب على سبانات السطور."""
