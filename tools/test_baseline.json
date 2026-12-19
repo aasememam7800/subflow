@@ -391,6 +391,10 @@
     "methods": 0,
     "plain": 13
   },
+  "tests/test_translate_pair_source.py": {
+    "plain": 0,
+    "methods": 12
+  },
   "tests/test_translate_route.py": {
     "methods": 5,
     "plain": 0
