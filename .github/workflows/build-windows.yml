@@ -105,6 +105,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt -r requirements-build.txt
 
+      # البوّابة الساكنة بتحرس قواعد الـrunner بنسخة منها، والنسخة مش هي القاعدة.
+      # الخطوة دي بتشغّل build_suite الحقيقي على نفس الملفات اللي البوّابة
+      # بتمشي عليها، وبتفشل على أي فرق. على شارد واحد بس: النتيجة واحدة.
+      - name: Discovery parity against the real runner
+        if: matrix.shard == 1
+        run: python tools/discovery_parity.py
+
       - name: Put ffmpeg and ffprobe in build\tools
         shell: pwsh
         env:
