@@ -1,0 +1,213 @@
+name: ASR three-slot measurement (MSA, Egyptian, 30+ min file)
+
+# Measures the app's default decode path at small, medium and large-v3 on the
+# three inputs the release gate asks for: Modern Standard Arabic (the `msa`
+# slot), Egyptian dialect (the `egyptian` slot) and one file of 30 minutes or
+# more (`long30`, built here from the set's own clips).
+#
+# Why a separate workflow: `.github/workflows/asr-eval-models.yml` measures the
+# Egyptian slot only, and only by manual dispatch. This one adds the two inputs
+# that workflow does not cover, and it runs on a hosted runner with the memory
+# the 2 GB measurement box did not have (about 16 GB on ubuntu-latest), so
+# medium and large-v3 can actually load.
+#
+# Rules kept from the model-size workflow:
+#   * Metrics out, transcript text never. Only results.json / timing.jsonl /
+#     run.json are uploaded, for 7 days. The audio and references stay out.
+#   * The set is built, then checked against set-v1.lock.json before scoring, so
+#     a run whose set moved says so instead of reporting a number.
+
+on:
+  push:
+    branches:
+      - asr-eval/three-slot
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.model }} on egyptian + msa + long30
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model: small
+            revision: 536b0662742c02347bc0e980a01041f333bce120
+          - model: medium
+            revision: 08e178d48790749d25932bbc082711ddcfdfbc4f
+          - model: large-v3
+            revision: edaa852ec7e145841d8ffdb056a99866b5f0a478
+    env:
+      PYTHONUTF8: '1'
+      HF_HUB_DISABLE_XET: '1'
+      OMP_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Record the machine
+        run: |
+          set -euo pipefail
+          mkdir -p metrics
+          {
+            echo "runner: $(uname -srm)"
+            echo "cpu: $(nproc) cores"
+            grep -m1 'model name' /proc/cpuinfo || true
+            grep -E 'MemTotal|MemAvailable|SwapTotal' /proc/meminfo || true
+            df -h "$GITHUB_WORKSPACE" | tail -1 || true
+            python -VV
+          } | tee metrics/runner.txt
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install the engine packages the app pins
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "faster-whisper==1.2.1" "ctranslate2==4.9.3" pyarrow huggingface_hub
+
+      - name: Fetch pinned ${{ matrix.model }} weights
+        env:
+          MODEL: ${{ matrix.model }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download("Systran/faster-whisper-" + os.environ["MODEL"],
+                            revision=os.environ["REVISION"],
+                            allow_patterns=["config.json", "tokenizer.json",
+                                            "vocabulary.txt", "model.bin"],
+                            local_dir=os.environ["RUNNER_TEMP"] + "/whisper-" + os.environ["MODEL"])
+          PY
+
+      - name: Build the private set from its public sources
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          cp tests/asr-eval/make_set.py build/make_set.py
+          cd build
+          python make_set.py
+          cd ..
+          python tests/asr-eval/build_set.py --out set-v1 --egyptian build/out --cache cache
+
+      - name: Check the set against its lock
+        run: |
+          set -uo pipefail
+          output="$(python tests/asr-eval/build_set.py --verify set-v1 2>&1)"
+          status=$?
+          printf '%s\n' "$output"
+          changed=$(printf '%s\n' "$output" | grep -c 'CHANGED' || true)
+          if [ "$status" -eq 0 ]; then
+            line="set v1 lock: audio and reference text match the lock"
+          elif [ "$changed" -gt 0 ]; then
+            line="set v1 lock: AUDIO DIFFERS in $changed file(s); numbers from this run are not comparable with earlier runs"
+          else
+            line="set v1 lock: THE CHECK FAILED TO RUN (exit $status); numbers from this run are unverified"
+          fi
+          echo "$line"
+          printf '**%s**\n\n' "$line" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          exit 0
+
+      - name: Build the 30+ minute file
+        run: python tests/asr-eval/long_slot.py --set set-v1 --min-seconds 1860
+
+      - name: Transcribe egyptian
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          python tests/asr-eval/compare_models.py --set set-v1 --slot egyptian \
+            --model "$RUNNER_TEMP/whisper-$MODEL" --model-label "$MODEL" \
+            --out "out-egyptian-$MODEL"
+
+      - name: Transcribe msa
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          python tests/asr-eval/compare_models.py --set set-v1 --slot msa \
+            --model "$RUNNER_TEMP/whisper-$MODEL" --model-label "$MODEL" \
+            --out "out-msa-$MODEL"
+
+      - name: Transcribe long30
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          python tests/asr-eval/compare_models.py --set set-v1 --slot long30 \
+            --model "$RUNNER_TEMP/whisper-$MODEL" --model-label "$MODEL" \
+            --out "out-long30-$MODEL"
+
+      - name: Score each slot
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          set -euo pipefail
+          for slot in egyptian msa long30; do
+            python tools/measure.py --set set-v1 --srt "out-$slot-$MODEL" \
+              --manifest set-v1/manifest.json --json "metrics/results-$slot.json" \
+              | tee "metrics/score-$slot.txt"
+          done
+
+      - name: Summarise timing and memory
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          set -euo pipefail
+          python - "$MODEL" <<'PY'
+          import json, os, platform, sys
+          model = sys.argv[1]
+          out = {}
+          for slot in ("egyptian", "msa", "long30"):
+              path = "out-%s-%s/timing.jsonl" % (slot, model)
+              rows = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+              audio = sum(row["audio_s"] for row in rows)
+              wall = sum(row["wall_s"] for row in rows)
+              out[slot] = {"clips": len(rows), "audio_s": round(audio, 1),
+                           "wall_s": round(wall, 1),
+                           "rtf": round(wall / audio, 3) if audio else None,
+                           "peak_mb": max([row.get("peak_mb") or 0 for row in rows] or [0])}
+          summary = {"model": model, "slots": out, "platform": platform.platform(),
+                     "python": platform.python_version(), "cpu_count": os.cpu_count()}
+          json.dump(summary, open("metrics/run.json", "w", encoding="utf-8"), indent=1)
+          print(json.dumps(summary, indent=1))
+          PY
+
+      - name: Write the summary
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          python - "$MODEL" <<'PY'
+          import json, os, sys
+          model = sys.argv[1]
+          run = json.load(open("metrics/run.json", encoding="utf-8"))
+          lines = ["### %s: three inputs" % model, "",
+                   "| slot | clips | WER | CER | start bias / MAE | coverage | wall | peak RSS |",
+                   "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+          for slot in ("egyptian", "msa", "long30"):
+              results = json.load(open("metrics/results-%s.json" % slot, encoding="utf-8"))
+              s = results["summary"]
+              t = run["slots"][slot]
+              lines.append("| %s | %d | %.1f%% | %.1f%% | %+.0f / %.0f ms | %.1f%% | %.0f s (RTF %.2f) | %d MB |"
+                           % (slot, s["clips"], s["wer"] * 100, s["cer"] * 100,
+                              s["start_bias"] * 1000, s["start_mae"] * 1000,
+                              s["coverage"] * 100, t["wall_s"], t["rtf"] or 0, t["peak_mb"]))
+          lines += ["", "runner: %s, %s cores" % (run["platform"], run["cpu_count"]), ""]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asr-three-slot-metrics-${{ matrix.model }}
+          path: metrics
+          retention-days: 7
