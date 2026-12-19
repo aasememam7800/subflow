@@ -62,12 +62,13 @@ class DocsReferenceTests(unittest.TestCase):
     def test_a_history_line_is_exempt_and_the_marker_is_checked(self):
         write(self.folder, "docs/guide.md",
               "`tests/test_gone.py` went away\n"
-              "<!-- not-in-tree: deleted with the page suite -->\n")
+              "<!-- not-in-tree: tests/test_gone.py | deleted with the page "
+              "suite -->\n")
         self.assertEqual(quiet_report(docs_refs.report, self.folder), 0)
         # نفس العلامة على حاجة موجودة: العلامة بقت قديمة والبوّابة بتفشل
         write(self.folder, "docs/guide.md",
               "`tests/test_live.py` is here\n"
-              "<!-- not-in-tree: no reason at all -->\n")
+              "<!-- not-in-tree: tests/test_live.py | no reason at all -->\n")
         self.assertEqual(quiet_report(docs_refs.report, self.folder), 1)
 
     def test_the_docs_in_this_tree_resolve(self):
@@ -108,6 +109,28 @@ class IdentityJudgeTests(unittest.TestCase):
     def test_no_evidence_is_not_a_verdict(self):
         self.assertEqual(quiet_report(ci_identity.judge, self.commit, [],
                                       ".", self.tree), 1)
+
+    def certificate(self, name, job):
+        path = os.path.join(self.folder, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"commit": self.commit, "tree": self.tree,
+                       "github_job": job}, handle)
+        return path
+
+    def test_a_missing_job_certificate_is_not_ready(self):
+        jobs = ["identity", "merge-tree", "docs-refs"]
+        every = [self.certificate("job-%s.json" % job, job) for job in jobs]
+        self.assertEqual(quiet_report(ci_identity.judge, self.commit, every,
+                                      ".", self.tree, jobs), 0)
+        self.assertEqual(quiet_report(ci_identity.judge, self.commit, every[1:],
+                                      ".", self.tree, jobs), 1)
+
+    def test_two_certificates_for_one_job_are_not_ready(self):
+        jobs = ["identity", "merge-tree"]
+        every = [self.certificate("job-%s.json" % job, job) for job in jobs]
+        again = self.certificate("job-again.json", "identity")
+        self.assertEqual(quiet_report(ci_identity.judge, self.commit,
+                                      every + [again], ".", self.tree, jobs), 1)
 
 
 class MergeTreeTests(unittest.TestCase):
