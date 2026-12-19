@@ -71,6 +71,26 @@ class DocsReferenceTests(unittest.TestCase):
               "<!-- not-in-tree: tests/test_live.py | no reason at all -->\n")
         self.assertEqual(quiet_report(docs_refs.report, self.folder), 1)
 
+    def test_a_wrong_pair_fails_even_when_the_right_file_is_named(self):
+        """الزوج المكتوب `path::name` بيتفحص كزوج، مش بملف تاني في نفس الفقرة."""
+        write(self.folder, "tests/test_other.py", "def test_moved():\n    pass\n")
+        write(self.folder, "docs/guide.md",
+              "`tests/test_live.py::test_moved` used to live in "
+              "`tests/test_other.py`\n")
+        self.assertEqual(quiet_report(docs_refs.report, self.folder), 1)
+        write(self.folder, "docs/guide.md",
+              "`tests/test_other.py::test_moved` is the test, and "
+              "`tests/test_live.py` is another file\n")
+        self.assertEqual(quiet_report(docs_refs.report, self.folder), 0)
+
+    def test_a_marker_with_one_name_back_is_stale(self):
+        """علامة بتسمّي أكتر من إحالة وواحدة منهم رجعت: العلامة قديمة."""
+        write(self.folder, "docs/guide.md",
+              "`tests/test_gone.py` and `tests/test_live.py` went "
+              "<!-- not-in-tree: tests/test_gone.py, tests/test_live.py | both "
+              "were deleted with the page suite -->\n")
+        self.assertEqual(quiet_report(docs_refs.report, self.folder), 1)
+
     def test_the_docs_in_this_tree_resolve(self):
         self.assertEqual(quiet_report(docs_refs.report, ROOT), 0)
 
@@ -170,6 +190,15 @@ class MergeTreeTests(unittest.TestCase):
         self.assertEqual(quiet_report(merge_tree_gate.check_commit, self.repo,
                                       "HEAD"), 0)
 
+    def test_a_push_run_claims_determinism_only(self):
+        """push مفيش فيه طرف تاني من الحدث، فالبوّابة مش بتدّعي الشجرة المفحوصة."""
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = merge_tree_gate.check_commit(self.repo, "HEAD")
+        self.assertEqual(code, 0)
+        self.assertIn("CLAIM  : determinism only", printed.getvalue())
+        self.assertNotIn("tested tree is", printed.getvalue())
+
     def test_a_merge_whose_tree_was_edited_fails(self):
         clean = self.git("rev-parse", "HEAD").stdout.strip()
         self.git("checkout", "-q", clean)
@@ -203,8 +232,10 @@ class RecurringErrorTests(unittest.TestCase):
             "summary": "it came back",
             "guard": "the test asserts the behaviour",
             "occurrences": [
-                {"date": "2026-12-18", "evidence": "docs/guide.md", "note": "first"},
-                {"date": "2026-12-19", "evidence": "docs/guide.md", "note": "second"},
+                {"id": "first-telling", "date": "2026-12-18",
+                 "evidence": "docs/guide.md", "note": "first"},
+                {"id": "second-telling", "date": "2026-12-19",
+                 "evidence": "docs/guide.md", "note": "second"},
             ],
             "test": "tests/test_live.py::test_a_method",
         }
@@ -229,6 +260,21 @@ class RecurringErrorTests(unittest.TestCase):
             test="tests/test_live.py::test_never_written")), 1)
         self.assertEqual(self.check(self.registry(
             test="tests/test_gone.py::test_a_method")), 1)
+
+    def test_two_evidence_references_to_one_occurrence_are_one_occurrence(self):
+        """دليلين لنفس الحادثة مش واقعتين: المعرّف هو اللي بيفصل."""
+        self.assertEqual(self.check(self.registry(occurrences=[
+            {"id": "one-happening", "date": "2026-12-18",
+             "evidence": "docs/guide.md", "note": "seen in the doc"},
+            {"id": "one-happening", "date": "2026-12-18",
+             "evidence": "https://example.invalid/pr/1", "note": "seen in the PR"},
+        ])), 1)
+
+    def test_a_test_the_runner_never_collects_fails(self):
+        """اختبار في مسار بره tests/**/test_*.py موجود في الشجرة ومش بيشتغل في CI."""
+        write(self.folder, "checks/test_ghost.py", "def test_ghost():\n    pass\n")
+        self.assertEqual(self.check(self.registry(
+            test="checks/test_ghost.py::test_ghost")), 1)
 
     def test_the_register_in_this_tree_is_clean(self):
         self.assertEqual(quiet_report(recurring_errors.report,
