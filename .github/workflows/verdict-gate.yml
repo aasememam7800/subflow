@@ -25,6 +25,14 @@ on:
   # entry, so this gate has to answer on the queue's commit too.
   merge_group:
     types: [checks_requested]
+  # Re-evaluate one pull request without touching it. Useful when a verdict was
+  # posted while a run was failing, and for proving the gate on a rehearsal
+  # branch before the comment triggers exist on the default branch.
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Pull request number to re-evaluate'
+        required: true
 
 permissions:
   contents: read
@@ -83,9 +91,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+          EXTRA_ARGS: ${{ github.event_name == 'workflow_dispatch' && format('--pr {0}', inputs.pr) || '' }}
         run: |
           set -euo pipefail
           python3 tools/verdict_gate.py \
             --event "$GITHUB_EVENT_PATH" \
             --event-name "$GITHUB_EVENT_NAME" \
-            --repo "$GITHUB_REPOSITORY"
+            --repo "$GITHUB_REPOSITORY" \
+            ${EXTRA_ARGS:-}

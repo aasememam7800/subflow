@@ -322,6 +322,9 @@ def summary_markdown(result, layer):
 
 
 def independence_line(result):
+    if not result["independent_issuers"]:
+        return ("Independence: no verdict to attribute yet, so this is zero "
+                "reviewers rather than one or two.")
     if result["same_person_dual"]:
         return ("Independence: **same-person dual coverage**. The layers above "
                 "come from %s, which is one reviewer, not two."
@@ -356,6 +359,8 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true",
                         help="decide and print, post nothing")
     parser.add_argument("--issuers", default=ISSUER_FILE)
+    parser.add_argument("--pr", type=int,
+                        help="pull request to evaluate, for workflow_dispatch")
     args = parser.parse_args(argv)
 
     with open(args.event, encoding="utf-8") as handle:
@@ -380,6 +385,12 @@ def main(argv=None):
     elif args.event_name == "pull_request_target":
         pull = event["pull_request"]
         targets = [(pull["number"], pull["head"]["sha"])]
+    elif args.event_name == "workflow_dispatch":
+        number = args.pr or (event.get("inputs") or {}).get("pr")
+        if not number:
+            raise ApiError("workflow_dispatch needs --pr or an inputs.pr")
+        number = int(number)
+        targets = [(number, api.pull(number)["head"]["sha"])]
     else:
         raise ApiError("unsupported event %r" % args.event_name)
 
