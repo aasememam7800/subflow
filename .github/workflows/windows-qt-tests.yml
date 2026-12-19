@@ -1,0 +1,113 @@
+name: Qt tests on Windows (real display)
+
+# Every other run in this repo is offscreen, including the four Windows test
+# shards: they set QT_QPA_PLATFORM=offscreen, so the paint path they exercise is
+# the offscreen one. A real Windows display is what the poster surface, the
+# close path and the single-instance lock actually live in, and it is what a
+# black video surface would show up in.
+#
+# Measured on this runner (throwaway probe, run 50458145830): Qt picks the real
+# `windows` platform plugin, one 1024x768 screen at 96 dpi, the window handle is
+# exposed, and grab() returns a painted frame rather than black. So this job is
+# the middle rung between the offscreen shards and Aasem's machine.
+#
+# The three files only, for now: the poster (paint path), the close/lock path,
+# and the single-instance lock. tests/test_qt.py joins once these three are
+# green and required - breadth on a real display is worth having, and it waits
+# only because it is slow and the likeliest to be flaky, and a flaky required
+# check gets retried until it means nothing.
+on:
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qt-real-display:
+    name: Qt tests on the real Windows display
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Not offscreen. The test files setdefault this to offscreen themselves,
+      # so it has to be set explicitly to win over that default.
+      QT_QPA_PLATFORM: windows
+      PYTHONUNBUFFERED: '1'
+      PYTHONFAULTHANDLER: '1'
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+          cache: pip
+          cache-dependency-path: requirements-qt.txt
+
+      - name: Install the Qt requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt
+
+      - name: Put a pinned ffmpeg on PATH
+        shell: pwsh
+        env:
+          # The same pinned build and hash the Windows shards use. Without it
+          # the poster test skips itself ("ffmpeg is not installed, so a clip
+          # cannot be made") and the runner fails the run as an unexplained
+          # skip - which is the correct behaviour, and exactly what the first
+          # run of this job did.
+          FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+          FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip
+          $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host "ffmpeg sha256 computed: $hash"
+          Write-Host "ffmpeg sha256 expected: $($env:FFMPEG_SHA256)"
+          if ($hash -ne $env:FFMPEG_SHA256) { Write-Error "ffmpeg hash mismatch: $hash"; exit 1 }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
+          $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffprobe.exe | Select-Object -First 1
+          if (-not $ffmpeg -or -not $ffprobe) { Write-Error 'the archive had no ffmpeg.exe/ffprobe.exe'; exit 1 }
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'ffmpeg-bin'
+          New-Item -ItemType Directory -Path $tools -Force | Out-Null
+          Copy-Item $ffmpeg.FullName (Join-Path $tools 'ffmpeg.exe')
+          Copy-Item $ffprobe.FullName (Join-Path $tools 'ffprobe.exe')
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
+          & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
+          Remove-Item ffmpeg.zip -Force
+
+      - name: Record the head, the Qt version and the platform the tests get
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host ("head: " + $env:GITHUB_SHA)
+          python -c "import PySide6; print('PySide6:', PySide6.__version__)"
+          python -c "from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); print('platformName:', app.platformName()); print('screens:', len(app.screens()))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Qt tests on the real display
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A file that is not on this branch yet is reported, not fatal: the
+          # close/lock file arrives with the close work, and the job has to be
+          # able to measure main before that lands.
+          $wanted = @(
+            'tests/test_qt_surface_poster.py',
+            'tests/test_qt_close_lock.py',
+            'tests/test_lock.py'
+          )
+          $files = @($wanted | Where-Object { Test-Path $_ })
+          $missing = @($wanted | Where-Object { -not (Test-Path $_) })
+          foreach ($name in $missing) { Write-Host "not on this branch yet: $name" }
+          if (-not $files) { Write-Error 'none of the real-display files are here'; exit 1 }
+          Write-Host ("running: " + ($files -join ' '))
+          # tools/run_tests.py prints per-file discovered/executed and a TOTAL
+          # line, which is the collected/executed/skipped record for this run.
+          python tools/run_tests.py @files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

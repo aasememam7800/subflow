@@ -304,7 +304,7 @@
     "plain": 0
   },
   "tests/test_qt_surface_poster.py": {
-    "methods": 1,
+    "methods": 2,
     "plain": 0
   },
   "tests/test_qt_updater.py": {
