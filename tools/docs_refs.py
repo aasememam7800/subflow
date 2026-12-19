@@ -9,6 +9,8 @@
 والملف ده مش في الشجرة أصلًا.
 
 القاعدة هنا:
+- الملفات اللي بتتقرا: docs/**/*.md، وملفات الجذر (*.md وREADME*)، وtools/*allowlist*.txt
+  (فيها reason: بس).
 - كل مسار ملف اختبار (tests/... أو test_x.py) مذكور لازم يكون موجود.
 - كل اسم اختبار (test_x) لازم يكون دالة test_* في الشجرة أو اسم ملف اختبار.
 - الوثيقة اللي بتحكي تاريخ (ملف اتشال، اختبار اتمسح) لازم تقول كده بعلامة
@@ -73,8 +75,21 @@ def inventory(root):
 
 
 def targets(root):
-    """الوثائق وملفات الـallowlist: docs/**/*.md وtools/*allowlist*.txt."""
+    """الوثائق: docs/**/*.md، وملفات الجذر (*.md وREADME*)، وtools/*allowlist*.txt."""
     found = []
+    # ملفات الجذر: README ووصف البناء والوثائق اللي جنب الكود. الإحالة الغلط
+    # بتتكتب في المكان اللي الناس بتقرا فيه الأول، مش في docs بس.
+    try:
+        for name in sorted(os.listdir(root)):
+            path = os.path.join(root, name)
+            if not os.path.isfile(path):
+                continue
+            if name.lower().startswith("readme") and name.endswith((".md", ".txt")):
+                found.append(path)
+            elif name.endswith(".md"):
+                found.append(path)
+    except OSError:
+        pass
     docs = os.path.join(root, "docs")
     for base, dirs, names in os.walk(docs):
         dirs[:] = sorted(d for d in dirs if d not in (".git", "__pycache__"))
