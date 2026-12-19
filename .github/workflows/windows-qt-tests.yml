@@ -208,6 +208,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Error 'the evidence script failed'; exit 1 }
           if (-not ($ev | Select-String -Pattern 'widgets_showing_clip\.srt=\d+')) { Write-Error 'no outputs-row count was printed'; exit 1 }
           if (-not ($ev | Select-String -Pattern 'line_list_height=\d+')) { Write-Error 'no line-list height was printed'; exit 1 }
+          $sha = (git rev-parse HEAD).Trim()
+          $par = (git rev-list --parents -n 1 HEAD).Trim()
+          $sum = @()
+          $sum += "## #140 windowed evidence"
+          $sum += ""
+          $sum += "- ref checked out: refs/pull/140/merge"
+          $sum += "- merge SHA: $sha"
+          $sum += "- parents: $par"
+          $sum += ""
+          $sum += "### Measured on this display"
+          $sum += ""
+          foreach ($line in ($ev | Select-String -Pattern '^EVIDENCE' | ForEach-Object { $_.Line })) {
+            $sum += "- " + ($line -replace '^EVIDENCE\s*', '')
+          }
+          $sum | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       - name: The two behaviours, by case
         shell: pwsh
@@ -215,6 +230,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:PYTHONPATH = "$env:GITHUB_WORKSPACE;$env:GITHUB_WORKSPACE\tests;$env:GITHUB_WORKSPACE\tools"
           $failed = $false
+          $caseResults = @()
           $cases = @(
             'test_layout_fit.LayoutFitTest.test_the_toolbar_takes_two_rows_and_the_list_keeps_its_height',
             'test_layout_fit.LayoutFitTest.test_check_is_reachable_through_the_quality_menu',
@@ -224,11 +240,24 @@ jobs:
             Write-Host "CASE $c"
             $out = & python -m unittest -v $c 2>&1
             $out | Write-Host
-            if ($LASTEXITCODE -ne 0) { Write-Host "CASE FAILED: $c"; $failed = $true }
+            if ($LASTEXITCODE -ne 0) { Write-Host "CASE FAILED: $c"; $failed = $true; $caseResults += "FAILED: $c" }
+            else { $caseResults += "OK: $c" }
           }
           $file = & python tools/probe_140_layout_fit.py 2>&1
           $file | Write-Host
           if ($LASTEXITCODE -ne 0) { Write-Host 'FAILED: test_layout_fit.py (excluding the screen-size case)'; $failed = $true }
           if (-not ($file | Select-String -Pattern 'PROBE RESULT pass=')) { Write-Host 'NO RESULT LINE: test_layout_fit.py'; $failed = $true }
           if (-not ($file | Select-String -Pattern 'PROBE EXCLUDED BY NAME')) { Write-Host 'NO EXCLUSION LINE: the exclusion must be stated, not silent'; $failed = $true }
+          $sum = @()
+          $sum += ""
+          $sum += "### Cases by name"
+          $sum += ""
+          foreach ($r in $caseResults) { $sum += "- $r" }
+          $sum += ""
+          $sum += "### test_layout_fit.py on this display"
+          $sum += ""
+          foreach ($line in ($file | Select-String -Pattern 'PROBE (cases|EXCLUDED|RESULT)')) {
+            $sum += "- " + $line.Line
+          }
+          $sum | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           if ($failed) { exit 1 }
