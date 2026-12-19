@@ -126,6 +126,15 @@ def main():
         say("elision_is_middle", full.startswith(prefix) and bool(suffix) and full.endswith(suffix))
     say("name_elide_mode_recomputed",
         row.name.fontMetrics().elidedText(full, QtCore.Qt.ElideMiddle, max(0, room_current)))
+    say("name_label_width", row.name.width())
+    # هل النص المخزّن اتحسب على عرض أضيق من العرض النهائي؟ بنعيد نفس الدالة
+    # على العرض الحالي ونشوف هل النص بيتغيّر.
+    before_fit = row.name.text()
+    row._fit_name()
+    app.processEvents()
+    say("name_after_explicit_fit", row.name.text())
+    say("name_changed_by_explicit_fit", row.name.text() != before_fit)
+    say("row_width_after_fit", row.width())
 
     # اللون: الستايل شيت زي ما هو، وبعده البكسلات المرسومة فعلًا
     say("chip_stylesheet", chip.styleSheet().replace("\n", " "))
