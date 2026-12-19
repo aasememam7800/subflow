@@ -218,6 +218,34 @@ class AutoAfterTest(unittest.TestCase):
         self.assertIn(filestate.NOTE_ALREADY, result["notes"])
         self.assertEqual(result["already_in"], "en")
 
+    def test_an_unknown_source_is_not_reported_as_already_in_the_target(self):
+        """مفيش لغة معروفة: الكود ما بيقولش «أصلًا بالعربي».
+
+        `detected_language` بيرجع فاضي والإعداد "auto"، فالكود كان بيرجع للـ"ar"
+        الافتراضية ولو الهدف عربي كان بيدّعي إن الملف أصلًا عربي ويقفل الترجمة
+        من غير ما حد يعرف لغة الملف. الصمت القديم كان غلط، والادعاء أسوأ.
+        """
+        import filestate
+        engine.detected_language = lambda: ""
+        self.addCleanup(setattr, engine, "detected_language", engine.detected_language)
+        lines = []
+        real_log = engine._vc.log
+        engine._vc.log = lambda message: lines.append(str(message))
+        self.addCleanup(setattr, engine._vc, "log", real_log)
+        calls = []
+        engine.translate_file = lambda *args, **kwargs: calls.append(args) or (args[0], 0, 0)
+        self.addCleanup(setattr, engine, "translate_file", self.real)
+        settings = {"auto_flow": True, "auto_translate_to": "ar",
+                    "translate_engine": "argos", "auto_burn": False, "language": "auto"}
+        result = engine.auto_after(os.path.join(self.folder, "movie.mp4"), self.source,
+                                   settings, lambda text: None)
+        self.assertNotIn(filestate.NOTE_ALREADY, result["notes"])   # مفيش ادعاء
+        self.assertEqual(result["already_in"], "")
+        self.assertIn(filestate.NOTE_TRANSLATE, result["notes"])    # السبب اتقال
+        self.assertTrue(any("not detected" in line for line in lines), lines)
+        self.assertFalse(any("already" in line for line in lines), lines)
+        self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()
