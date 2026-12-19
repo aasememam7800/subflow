@@ -2367,6 +2367,10 @@ class WorkspaceTest(unittest.TestCase):
         runner = FakeRunner()
         window._sync_runner = runner
         window._syncing = True
+        # الراينر المزيّف بيفضل «شغال» للأبد، والقفل بقى بيسأل قبل ما ياخد
+        # النافذة وهو شغال - فبنرجّع الحالة قبل نهاية الاختبار
+        self.addCleanup(lambda: (setattr(window, "_syncing", False),
+                                 setattr(window, "_sync_runner", None)))
         window._show_stop(True)
         self.assertFalse(window.workspace.export_bar.stop_btn.isHidden())
         window.cancel()
