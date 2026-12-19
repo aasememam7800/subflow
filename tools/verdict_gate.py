@@ -34,6 +34,7 @@ import datetime
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -74,15 +75,26 @@ class Api(object):
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(url, data=data, headers=headers,
                                          method=method)
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                body = response.read().decode("utf-8")
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", "replace")[:400]
-            raise ApiError("%s %s -> HTTP %s: %s"
-                           % (method, url, error.code, detail))
-        except urllib.error.URLError as error:
-            raise ApiError("%s %s -> %s" % (method, url, error))
+        # One retry on a 5xx: GitHub returns 500 from the check-runs endpoint
+        # now and then, and a gate that gives up leaves a required check
+        # missing, which reads to the pull request as a stuck merge.
+        for attempt in (1, 2):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    body = response.read().decode("utf-8")
+                break
+            except urllib.error.HTTPError as error:
+                detail = error.read().decode("utf-8", "replace")[:400]
+                if error.code >= 500 and attempt == 1:
+                    time.sleep(2)
+                    continue
+                raise ApiError("%s %s -> HTTP %s: %s"
+                               % (method, url, error.code, detail))
+            except urllib.error.URLError as error:
+                if attempt == 1:
+                    time.sleep(2)
+                    continue
+                raise ApiError("%s %s -> %s" % (method, url, error))
         return json.loads(body) if body.strip() else None
 
     def get(self, path):
