@@ -89,5 +89,54 @@ class BundleTests(unittest.TestCase):
         self.assertFalse(os.path.exists(out))
 
 
+    def test_an_absolute_path_outside_home_never_ships(self):
+        """مسار مش تحت البيت ومش فيه Users: كان بيعدّي التنضيف والرفض ويدخل الحزمة."""
+        folder = self.session()
+        session = [os.path.join(folder, name) for name in os.listdir(folder)][0]
+        with open(os.path.join(session, "run-1.txt"), "w", encoding="utf-8") as handle:
+            handle.write("frame: /var/lib/subflow/secret.srt\n")
+        out = os.path.join(self.root, "bundle.zip")
+        session_bundle.build(folder, out)
+        with zipfile.ZipFile(out) as bundle:
+            name = [n for n in bundle.namelist() if n.endswith("run-1.txt")][0]
+            payload = bundle.read(name).decode("utf-8")
+        self.assertNotIn("/var/lib", payload, "an absolute path shipped in the bundle")
+        self.assertIn("<path>", payload)
+
+    def test_a_file_the_bundle_cannot_classify_refuses_it(self):
+        """allowlist بتتخطى اللي مش عارفاه = مفتوحة. لازم ترفض وتقول اسمه."""
+        folder = self.session()
+        session = [os.path.join(folder, name) for name in os.listdir(folder)][0]
+        with open(os.path.join(session, "notes.bin"), "wb") as handle:
+            handle.write(b"\x00unknown")
+        out = os.path.join(self.root, "bundle.zip")
+        with self.assertRaises(session_bundle.BundleRefused) as caught:
+            session_bundle.build(folder, out)
+        self.assertIn("notes.bin", str(caught.exception))
+        self.assertFalse(os.path.exists(out), "a refused bundle was still written")
+
+    def test_a_path_in_the_verdicts_is_scrubbed_too(self):
+        folder = self.session()
+        out = os.path.join(self.root, "bundle.zip")
+        session_bundle.build(folder, out, {"row": {"where": "/opt/secret/file.py:12"}})
+        with zipfile.ZipFile(out) as bundle:
+            payload = bundle.read("verdicts.json").decode("utf-8")
+        self.assertNotIn("/opt/secret", payload, "a path shipped inside the verdicts")
+        self.assertIn("<path>", payload)
+
+    def test_a_path_that_survives_the_scrub_refuses_the_bundle(self):
+        """حزام تاني: لو التنضيف نفسه فشل، اللي فاضل بيوقف الحزمة."""
+        from unittest.mock import patch
+        folder = self.session()
+        session = [os.path.join(folder, name) for name in os.listdir(folder)][0]
+        with open(os.path.join(session, "run-2.txt"), "w", encoding="utf-8") as handle:
+            handle.write("frame: /etc/secret.conf\n")
+        out = os.path.join(self.root, "bundle.zip")
+        with patch.object(session_bundle, "scrub_for_bundle", lambda text: text):
+            with self.assertRaises(session_bundle.BundleRefused) as caught:
+                session_bundle.build(folder, out)
+        self.assertIn("run-2.txt", str(caught.exception))
+        self.assertFalse(os.path.exists(out))
+
 if __name__ == "__main__":
     unittest.main()

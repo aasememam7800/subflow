@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import zipfile
 
@@ -39,6 +40,27 @@ def _home_marks():
     home = os.path.expanduser("~")
     marks = [home, home.replace("\\", "/")] if home and len(home) > 3 else []
     return [mark for mark in marks if mark]
+
+
+# أي مسار مطلق، مش بس مسارات البيت: الحزمة مالهاش دعوة بمسار على جهاز حد
+_PATH_SHAPES = (re.compile(r"(?<![\w<>])/(?:[^\s\"'<>|,;:]+/?)+"),
+                re.compile(r"[A-Za-z]:[\\/][^\s\"'<>|]*"),
+                re.compile(r"\\\\[^\s\"'<>|]+"))
+
+
+def scrub_for_bundle(text):
+    """تنضيف أشد من تنضيف السجل: أي مسار مطلق بيبقى <path>."""
+    text = events._scrub_text(text)
+    for shape in _PATH_SHAPES:
+        text = shape.sub("<path>", text)
+    return text
+
+
+def _surviving_paths(text):
+    left = []
+    for shape in _PATH_SHAPES:
+        left.extend(match.group(0) for match in shape.finditer(text))
+    return left
 
 
 def _still_carries_a_path(text):
@@ -65,7 +87,10 @@ def scrub_dump(path):
     except UnicodeDecodeError:
         # مش نص: مفيش طريقة نقول إن اللي جواه اتنضّف
         raise BundleRefused(path, "not UTF-8 text, so its contents cannot be scrubbed")
-    cleaned = events._scrub_text(text)
+    cleaned = scrub_for_bundle(text)
+    survivors = _surviving_paths(cleaned)
+    if survivors:
+        raise BundleRefused(path, "a path survived the scrub: %r" % survivors[:3])
     left = _still_carries_a_path(cleaned)
     if left:
         raise BundleRefused(path, "a user path survived the scrub: %r" % left)
@@ -99,8 +124,14 @@ def _session_files(folder):
             continue
         if name == "events.jsonl" or (name.startswith("events.") and name.endswith(".jsonl")):
             found.append((name, path))
-        elif name.endswith(".log") or name in ("log.txt",):
+        elif name in ("failed", "fault.txt"):
             found.append((name, path))
+        elif name.endswith((".log", ".txt")):
+            # السجل النصّي الحقيقي اسمه run-*.txt، مش log.txt
+            found.append((name, path))
+        else:
+            # ملف مش عارفينه: مايتسابش بره الحزمة ومايتشالش في صمت
+            raise BundleRefused(path, "not a file this bundle knows how to classify")
     stacks = os.path.join(folder, "stacks")
     if os.path.isdir(stacks):
         for name in sorted(os.listdir(stacks)):
@@ -138,9 +169,18 @@ def build(folder, out_path, verdicts=None):
                     lines.append(json.loads(raw))
                 except ValueError:
                     continue
+    # النتايج بتتنضّف زي أي حاجة تانية: صف بيشاور على مسار مايدخلش الحزمة زي ما هو
+    verdicts_text = scrub_for_bundle(json.dumps(verdicts or {}, indent=2, ensure_ascii=False))
+    survivors = _surviving_paths(verdicts_text)
+    if survivors:
+        raise BundleRefused("verdicts", "a path survived the scrub: %r" % survivors[:3])
+    try:
+        verdicts_clean = json.loads(verdicts_text)
+    except ValueError as error:
+        raise BundleRefused("verdicts", "the scrubbed verdicts are not JSON any more: %s" % error)
     manifest = {"files": [{key: p[key] for key in ("name", "bytes", "sha256", "scrubbed")}
                           for p in parts],
-                "verdicts": verdicts or {}}
+                "verdicts": verdicts_clean}
     failures = []
     for position, record in enumerate(lines):
         if record.get("lvl") != "error":
@@ -153,7 +193,7 @@ def build(folder, out_path, verdicts=None):
         for part in parts:
             bundle.writestr(part["name"], part["payload"])
         bundle.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
-        bundle.writestr("verdicts.json", json.dumps(verdicts or {}, indent=2, ensure_ascii=False))
+        bundle.writestr("verdicts.json", verdicts_text)
         for index, failure in enumerate(failures, 1):
             body = ["# %s at %s" % (failure["ev"], failure["ts"]),
                     "", "code: %s" % failure["code"]]
