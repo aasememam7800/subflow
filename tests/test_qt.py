@@ -104,6 +104,13 @@ class FakeEngine(object):
                     raise self.Cancelled()
                 on_progress(step % 90, "0:10", "step", False)
                 time.sleep(0.01)
+        if mode == "stubborn":
+            # خطوة واحدة طويلة بتتجاهل الإلغاء لحد ما تخلص (زي ffmpeg طويل)
+            deadline = time.time() + float(self.behavior.get("stubborn_seconds", 1.5))
+            while time.time() < deadline:
+                on_progress(50, "0:10", "step", False)
+                time.sleep(0.01)
+            raise self.Cancelled()
         on_progress(50, "0:01", "half", False)
         on_progress(100, None, "", False)
         srt = os.path.join(self.tmp, os.path.splitext(os.path.basename(video))[0] + ".srt")
