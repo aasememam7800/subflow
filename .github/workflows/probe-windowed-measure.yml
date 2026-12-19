@@ -6,8 +6,12 @@
 # مفيش أي ملف من كود المنتج في الفرع ده: الـworkflow والسكربت بس.
 name: Probe windowed no-speech measurements
 
+# ليه push مش workflow_dispatch: جيت هَب ما بيبعتش dispatch لـworkflow مش موجود
+# على الفرع الافتراضي، والفرع ده مش هيدخل main. فالزناد هو push على الفرع ده
+# بالظبط، والتشغيل باليد بيبقى بعمل commit فاضي أو بإعادة تشغيل نفس الـrun.
 on:
-  workflow_dispatch:
+  push:
+    branches: [ probe/windowed-no-speech-measure ]
 
 jobs:
   measure:
