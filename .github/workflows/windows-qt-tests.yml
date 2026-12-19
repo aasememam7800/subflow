@@ -83,11 +83,20 @@ jobs:
           Write-Host ("tested SHA: " + (git rev-parse HEAD).Trim())
           python -c "import PySide6; print('PySide6:', PySide6.__version__)"
           python -c "from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); print('platformName:', app.platformName()); print('screens:', len(app.screens()))"
-          python tools/run_tests.py tests/test_qt_close_lock.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/run_tests.py tests/test_qt_right_click.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/run_tests.py tests/test_drop_routing.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/run_tests.py tests/test_lock.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $files = @(
+            'tests/test_qt_close_lock.py',
+            'tests/test_qt_right_click.py',
+            'tests/test_drop_routing.py',
+            'tests/test_lock.py'
+          )
+          $failed = $false
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { Write-Error "named file does not exist in this checkout: $f"; exit 1 }
+            $out = & python tools/run_tests.py $f 2>&1 | Tee-Object -Variable captured
+            $out | Write-Host
+            if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $f"; $failed = $true }
+            $line = ($out | Select-String -Pattern 'tests discovered=(\d+) executed=(\d+)' | Select-Object -Last 1)
+            if (-not $line) { Write-Host "NO COUNT LINE: $f - a run that reports nothing is not a pass"; $failed = $true }
+            elseif ($line.Matches[0].Groups[1].Value -eq '0') { Write-Host "ZERO DISCOVERED: $f - the file ran nothing"; $failed = $true }
+          }
+          if ($failed) { exit 1 }
