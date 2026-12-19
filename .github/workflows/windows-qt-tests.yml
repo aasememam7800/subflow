@@ -224,14 +224,37 @@ jobs:
           }
           $sum | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
-          # Annotations are the third surface: the log and the step summary stay,
-          # and each value is also emitted as a notice so it is reachable without
-          # downloading the log and without scraping the summary page.
+          # Annotations are the third surface. GitHub keeps at most ten per step and
+          # the cap silently drops whatever comes after the tenth, so this is a fixed
+          # list in code order rather than a mirror of every line the probe prints.
+          # Every pattern must match, and exactly ten notices must be emitted: if a
+          # line is renamed, or the list ever grows past ten, the step fails loudly
+          # instead of letting the cap decide what a reviewer gets to see.
+          $noticeSpec = @(
+            @{ title = '140 en opening';          pattern = '^EVIDENCE en opening:' },
+            @{ title = '140 en burn bar open';    pattern = '^EVIDENCE en burn_bar_open:' },
+            @{ title = '140 ar opening';          pattern = '^EVIDENCE ar opening:' },
+            @{ title = '140 ar burn bar open';    pattern = '^EVIDENCE ar burn_bar_open:' },
+            @{ title = '140 outputs rows in card';pattern = '^EVIDENCE region card:' },
+            @{ title = '140 outputs row hit';     pattern = '^EVIDENCE hit:' },
+            @{ title = '140 outputs title';       pattern = '^EVIDENCE outputs_title=' },
+            @{ title = '140 card height';         pattern = '^EVIDENCE card_height=' }
+          )
+          $emitted = 0
           Write-Host ("::notice title=140 merge SHA::" + $sha)
+          $emitted++
           Write-Host ("::notice title=140 parents::" + $par)
-          foreach ($line in ($ev | Select-String -Pattern '^EVIDENCE' | ForEach-Object { $_.Line })) {
-            $clean = ($line -replace '^EVIDENCE\s*', '')
-            Write-Host ("::notice title=140 evidence::" + $clean)
+          $emitted++
+          foreach ($spec in $noticeSpec) {
+            $match = $ev | Select-String -Pattern $spec.pattern | Select-Object -First 1
+            if (-not $match) { Write-Error ("notice pattern matched nothing: " + $spec.pattern); exit 1 }
+            $clean = ($match.Line -replace '^EVIDENCE\s*', '')
+            Write-Host ("::notice title=" + $spec.title + "::" + $clean)
+            $emitted++
+          }
+          if ($emitted -ne 10) {
+            Write-Error ("emitted " + $emitted + " notices; the per-step annotation budget is 10")
+            exit 1
           }
 
       - name: The two behaviours, by case
