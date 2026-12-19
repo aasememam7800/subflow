@@ -5444,15 +5444,61 @@ def _session_owner():
         return None
 
 
-def _heartbeat():
+# نبض واحد للعملية: كل نداء حجز كان بيفتح خيط جديد وما بيقفلوش، فالعملية اللي
+# بتحجز كذا مرة بتخلص بخيوط نايمة كتير شغالة وهي بتتقفل - وده اللي بيوقّع
+# العملية على ويندوز بفساد في الـheap (0xc0000374) من غير أي استثناء.
+_HEARTBEAT_LOCK = threading.Lock()
+_HEARTBEAT_THREAD = [None, None]        # [الخيط، علامة الوقوف بتاعته]
+
+
+def _heartbeat_thread():
+    """الخيط الشغال للنبد، أو None."""
+    thread = _HEARTBEAT_THREAD[0]
+    return thread if thread is not None and thread.is_alive() else None
+
+
+def _start_heartbeat():
+    """يبدأ النبض مرة واحدة للعملية، ويرجّع الخيط الشغال.
+
+    النداء التاني ما بيفتحش خيط تاني: بيرجّع اللي شغال. الاختبارات بتفتح وتقفل
+    الجلسة كذا مرة في نفس العملية، وكل مرة كانت بتسيب خيط وراها.
+    """
+    with _HEARTBEAT_LOCK:
+        running = _heartbeat_thread()
+        if running is not None:
+            return running
+        stop = threading.Event()
+        thread = threading.Thread(target=_heartbeat, args=(stop,),
+                                  name="subflow-session-heartbeat", daemon=True)
+        _HEARTBEAT_THREAD[0], _HEARTBEAT_THREAD[1] = thread, stop
+        thread.start()
+        return thread
+
+
+def _stop_heartbeat(timeout=5.0):
+    """يقف النبض ويستناه يخلص. بترجّع True لو مفيش خيط شغال بعدها."""
+    with _HEARTBEAT_LOCK:
+        thread, stop = _HEARTBEAT_THREAD
+    if stop is not None:
+        stop.set()
+    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+        thread.join(timeout)
+    alive = thread is not None and thread.is_alive()
+    if not alive:
+        with _HEARTBEAT_LOCK:
+            if _HEARTBEAT_THREAD[0] is thread:
+                _HEARTBEAT_THREAD[0], _HEARTBEAT_THREAD[1] = None, None
+    return not alive
+
+
+def _heartbeat(stop):
     """بيلمس ملف الجلسة طول ما هو بتاعنا.
 
     القاعدة: بنقف بس على دليل إيجابي — الملف مقروء وباسم pid تاني. لو الملف مش مقروء
     (قفل أنتي فيرس لحظي مثلاً) بنفتكر إنه لسه بتاعنا ونكمل؛ ولو مقدرناش نلمسه بنكمل
     كمان وبنكتب في اللوج بس، من غير أي رسالة للمستخدم.
     """
-    while True:
-        time.sleep(SESSION_HEARTBEAT)
+    while not stop.wait(SESSION_HEARTBEAT):
         owner = _session_owner()
         if owner is None:
             continue                    # مش مقروء: مش دليل، فبنكمل زي ما إحنا
@@ -5516,6 +5562,7 @@ def _drop_session_file():
 
 def _release_session():
     """عند الخروج النضيف: بنشيل ملف الجلسة بتاعنا. قفل من غير صاحب = قفل ميت."""
+    _stop_heartbeat()
     if _session_file_pid() == os.getpid():
         _drop_session_file()
         log("Lock: released the session")
@@ -5632,7 +5679,7 @@ def acquire_single_instance():
     except Exception:
         diag.swallowed()
     _SESSION_LOST[0] = False
-    threading.Thread(target=_heartbeat, daemon=True).start()
+    _start_heartbeat()
     log("Lock: we own the session (pid %d)" % os.getpid())
     return True
 

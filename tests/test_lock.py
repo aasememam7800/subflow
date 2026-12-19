@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import textwrap
 import time
 import unittest
@@ -332,3 +333,36 @@ class LockTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OneHeartbeatTest(unittest.TestCase):
+    """نبض واحد للعملية، ومفيش نبض بيفضل شغال بعد ما الجلسة تتقفل.
+
+    العيب اللي الاختبارات دي بتحرسه: كل نداء حجز كان بيفتح خيط نبض جديد وما
+    بيقفلوش. الشارد اللي بيشغّل كذا ملف بيحرق فيديو في نفس العملية كان بيخلص
+    بستة خيوط نايمة بتشتغل وهي بتتقفل، والعملية بتقع على ويندوز بفساد في
+    الـheap (0xc0000374) من غير أي استثناء - الشارد التاني مات كده مرتين.
+    """
+
+    NAME = "subflow-session-heartbeat"
+
+    def setUp(self):
+        video_clean._stop_heartbeat()
+        self.addCleanup(video_clean._stop_heartbeat)
+
+    def beats(self):
+        return [t for t in threading.enumerate()
+                if t.name == self.NAME and t.is_alive()]
+
+    def test_two_burns_in_one_process_keep_exactly_one_heartbeat(self):
+        video_clean._start_heartbeat()
+        video_clean._start_heartbeat()
+        self.assertEqual(len(self.beats()), 1,
+                         "a second claim must reuse the running heartbeat, not start another")
+
+    def test_teardown_stops_the_heartbeat_and_waits_for_it(self):
+        video_clean._start_heartbeat()
+        self.assertTrue(video_clean._stop_heartbeat(),
+                        "the heartbeat has to be gone before the process exits")
+        self.assertEqual(self.beats(), [],
+                         "no heartbeat thread may survive the session teardown")
