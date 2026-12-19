@@ -239,6 +239,10 @@
     "methods": 136,
     "plain": 0
   },
+  "tests/test_qt_burn_text.py": {
+    "methods": 9,
+    "plain": 0
+  },
   "tests/test_qt_cue_preview.py": {
     "methods": 17,
     "plain": 0
