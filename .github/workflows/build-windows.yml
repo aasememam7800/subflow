@@ -232,7 +232,14 @@ jobs:
           # removed first and the runner writes a fresh one only after every check
           # has passed. No marker, or a marker that is not from this run, fails.
           $marker = 'run-complete-shard-${{ matrix.shard }}.json'
-          Remove-Item $marker -Force -ErrorAction SilentlyContinue
+          if (Test-Path $marker) { Remove-Item $marker -Force -ErrorAction Stop }
+          # A marker we could not remove would be able to green a run that died,
+          # which is the exact thing this PR exists to prevent, so a leftover is a
+          # hard failure rather than something to work around.
+          if (Test-Path $marker) {
+            Write-Error "${marker} was there before the run and could not be removed"
+            exit 1
+          }
           python -X faulthandler tools/run_tests.py --marker $marker --timings timings-shard-${{ matrix.shard }}.json @files
           $code = $LASTEXITCODE
           if (-not (Test-Path $marker)) {

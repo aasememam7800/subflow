@@ -103,6 +103,66 @@ class RunnerGuards(unittest.TestCase):
         self.assertIn("never collected", result.stdout)
 
 
+class CompletionMarker(unittest.TestCase):
+    """علامة الإتمام: جولة بتعدّي بلا علامة ما ينفعش تعدّي كخضراء.
+
+    الثلاثة دول بيقيسوا اللي الحراس التانية ما بتقيسهوش: العلامة بتتكتب في آخر
+    الجولة بس، وبالعدد الصح، وما بتتكتبش لا في جولة فشلت ولا في خروج مبكر بـ0.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "tools").mkdir()
+        (self.root / "tests").mkdir()
+        shutil.copyfile(RUNNER, self.root / "tools" / "run_tests.py")
+        (self.root / "tests" / "test_alpha.py").write_text(ALPHA, encoding="utf-8")
+        (self.root / "tests" / "test_beta.py").write_text(BETA, encoding="utf-8")
+        (self.root / "tools" / "test_baseline.json").write_text(
+            json.dumps({"tests/test_alpha.py": {"methods": 1, "plain": 2},
+                        "tests/test_beta.py": {"methods": 0, "plain": 1}},
+                       indent=1), encoding="utf-8")
+        self.marker = self.root / "done.json"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_runner(self, *args):
+        return subprocess.run(
+            [sys.executable, str(self.root / "tools" / "run_tests.py")]
+            + list(args),
+            cwd=str(self.root), capture_output=True, text=True, timeout=180)
+
+    def test_a_full_run_writes_the_marker_with_the_counts(self):
+        result = self.run_runner("--marker", str(self.marker))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        data = json.loads(self.marker.read_text(encoding="utf-8"))
+        self.assertEqual(data["scheduled"], 2)
+        self.assertEqual(data["finished"], 2)
+        self.assertEqual(sorted(data["files"]),
+                         ["tests/test_alpha.py", "tests/test_beta.py"])
+
+    def test_a_failed_run_writes_no_marker(self):
+        (self.root / "tests" / "test_alpha.py").write_text(
+            "import unittest\n\n\nclass A(unittest.TestCase):\n"
+            "    def test_boom(self):\n        self.assertTrue(False)\n",
+            encoding="utf-8")
+        (self.root / "tools" / "test_baseline.json").write_text(
+            json.dumps({"tests/test_alpha.py": {"methods": 1, "plain": 0},
+                        "tests/test_beta.py": {"methods": 0, "plain": 1}},
+                       indent=1), encoding="utf-8")
+        result = self.run_runner("--marker", str(self.marker))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertFalse(self.marker.exists(),
+                         "a failed run wrote a completion marker")
+
+    def test_an_early_exit_with_code_zero_writes_no_marker(self):
+        result = self.run_runner("--check-baseline", "--marker", str(self.marker))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.marker.exists(),
+                         "an early exit with code 0 wrote a completion marker")
+
+
 class PythonVersionGuard(unittest.TestCase):
     """حارس نسخة بايثون: 3.11 زي Windows CI، وبيرفض لما الفحص نفسه يفشل.
 
