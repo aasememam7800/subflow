@@ -44,7 +44,14 @@ is recorded against, because everything that job measures is then about a
 different tree.
 
 `tools/ci_identity.py judge --expected <sha> --evidence <artifacts>` is the
-verdict. It refuses any evidence file whose commit or tree differs from the one
+verdict, and the job that runs it is called **gate verdict**, not "readiness
+verdict". Its `needs` covers the five gate jobs in this workflow and nothing
+else: the Windows build, the test shards and the end-to-end run are separate
+workflows, and a green gate verdict says these gates ran on this tree and
+passed, not that the pull request is ready. A name that promised more than the
+job measured would be the same defect the gates exist to catch.
+
+The judge refuses any evidence file whose commit or tree differs from the one
 being judged, and it refuses to judge nothing: a verdict with no evidence behind
 it is not a verdict. That refusal is the point — it is what turns "I looked at
 the run and it was green" into a statement the repository can check.
@@ -58,11 +65,14 @@ happened once in an allowlist reason, which named `tests/test_qt_drop.py`, a fil
 that never existed.
 <!-- not-in-tree: this paragraph is the example of a wrong reason, so the name it used has to stay in it as a name that does not resolve -->
 
-`tools/docs_refs.py` reads `docs/**/*.md` and `tools/*allowlist*.txt` and checks
-every test file path, every test file name and every test name against the tree.
-In the allowlist files it checks `reason:` lines only: a `module:` or `name:` key
-names the thing that was deleted, so its absence is the subject, not a dead
-reference.
+`tools/docs_refs.py` reads `docs/**/*.md`, the root documents (`*.md` and
+`README*`) and `tools/*allowlist*.txt`, and checks every test file path, every
+test file name and every test name against the tree. The root documents are in
+scope because that is where a reader looks first: `README.txt`, `README_BUILD.md`,
+`CHANGES-M1.md` and `UNIFIED.md` are the files a new person opens, and three of
+them carried references to tests that had been deleted. In the allowlist files
+it checks `reason:` lines only: a `module:` or `name:` key names the thing that
+was deleted, so its absence is the subject, not a dead reference.
 
 A document that is deliberately about something deleted says so with a marker:
 
@@ -86,6 +96,23 @@ occurrence, no test, or a test name the named file does not define.
 Adding an error to the register is a decision, not a note: it says this happened
 twice and here is what catches it. An error that happened once belongs in its
 pull request.
+
+## The team rule this forces: resolve conflicts on the branch, not at the merge
+
+The merge-tree gate fails a merge whose tree is not the rebuild of its two
+parents, and a hand-resolved conflict is exactly that. So a branch that conflicts
+with main is fixed by bringing main into the branch and resolving it there, where
+the resolution is a normal commit that the rest of the gates can see and the next
+merge is clean. Resolving at merge time, or letting the conflict editor commit
+its markers, produces a tree no reconstruction can reproduce — and on #193 it did
+commit the markers themselves, which the baseline check then caught.
+
+What the gate can and cannot see about that: it reads the merge commit GitHub
+builds for the pull request (or the one the merge queue builds), so a branch that
+already contains a hand-resolved merge of main still passes **if** the final merge
+is clean — the earlier resolution is inside the branch, not in the merge being
+checked. A conflict resolved at merge time is refused, because there the
+resolution *is* the merge.
 
 ## How the gates run
 
@@ -111,6 +138,10 @@ pull request instead of the queue.
   the pull request has to say so.
 - **The docs gate checks references, not claims.** A sentence that names a real
   test which no longer asserts the thing it is quoted for passes.
+- **Pull request descriptions and code comments are not read.** A description
+  that quotes a number or a test name that is wrong passes every gate here; it
+  has to be caught in review. The same numbers written in `docs/` are covered.
+- **A hand-resolved merge is refused, not verified.** See the rule below.
 - **The register is only as good as its entries.** It catches a missing test, not
   a test that kept its name and stopped asserting the behaviour (rule 31).
 - **Nothing here has been run on Windows.** The gates are stdlib Python and git;
