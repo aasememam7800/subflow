@@ -266,3 +266,46 @@ if __name__ == "__main__":
         item = card.src.model().item(card.src.currentIndex())
         self.assertFalse(item.isEnabled())             # عرض مش اختيار
         dialog.close()
+
+    def test_starting_with_a_mixed_card_saves_a_real_language_never_the_marker(self):
+        """«مختلف» علامة عرض: مش بتنزل في القالب ولا الإعدادات ولا توصل للمحرك.
+
+        المسار الحقيقي: البطاقة بتعرض «مختلف» لما الملفات مش على لغة واحدة،
+        والضغط على البدء بينادي `_collect`، و`_collect` كان بياخد
+        `self.src.currentData()` زي ما هو. العلامة نص حقيقي، فكانت بتتحفظ في
+        `preset_src` و`client_preset` وتوصل للمحرك كلغة مصدر: مفيش مسار ترجمة
+        ليها، فالملفات تخلص «تم من غير ترجمة» وتفضل كده بعد إعادة التشغيل.
+        """
+        import engine as real_engine
+        from subflow_qt.preflight import MIXED_SOURCE, PreflightDialog
+        engine, window = self.make(behavior={}, lang="en")
+        window.add_paths([make_video(None, "english.mp4")])
+        window.batch.files[0].language = "en"
+        window.add_paths([make_video(None, "arabic.mp4")])
+        self.app.processEvents()
+        window.batch.files[1].language = "ar"
+
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.startRequested.connect(lambda: window.start_batch())
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        card.refresh_source()
+        self.assertEqual(card.src.currentData(), MIXED_SOURCE,
+                         "the card is not showing Mixed, so the case is not covered")
+        self.assertTrue(dialog.start_btn.isEnabled(), dialog.start_btn.toolTip())
+
+        dialog.start_btn.click()          # الضغط على البدء نفسه، مش استدعاء داخلي
+        self.app.processEvents()
+
+        self.assertNotEqual(window.batch.preset.src, MIXED_SOURCE)
+        self.assertNotEqual(window.settings.get("preset_src"), MIXED_SOURCE)
+        self.assertNotEqual((window.settings.get("client_preset") or {}).get("src"), MIXED_SOURCE)
+        saved = (engine.saved or [{}])[-1]
+        self.assertNotEqual(saved.get("language"), MIXED_SOURCE)
+        self.assertNotEqual(saved.get("preset_src"), MIXED_SOURCE)
+        self.assertNotEqual((saved.get("client_preset") or {}).get("src"), MIXED_SOURCE)
+        # ولغة حقيقية ليها مسار ترجمة، فالتشغيل اللي بعده بيترجم فعلًا
+        self.assertIn(saved.get("language"), ("ar", "en"))
+        self.assertEqual(real_engine._translate.route(saved.get("language"), "en"), ["ar_en"])
