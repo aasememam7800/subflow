@@ -85,6 +85,7 @@ class ExportBar(QtWidgets.QWidget):
         self.last_run_btn.clicked.connect(self.lastRunRequested.emit)
         self.last_run_btn.setEnabled(False)
         self._last_run_kind = "none"
+        self._last_run_reason = ""
         self.setup_btn = button("", "Mini")
         self.setup_btn.clicked.connect(self.setupRequested.emit)
         self.log_btn = button("", "Mini")
@@ -139,15 +140,24 @@ class ExportBar(QtWidgets.QWidget):
         self.style_btn.setToolTip(tr("burn_style"))
         self.last_run_btn.setText(tr("last_run_folder") if self._last_run_kind == "folder"
                                   else tr("last_run_open"))
+        self.last_run_btn.setToolTip(self._last_run_reason or
+                                     ("" if self.last_run_btn.isEnabled()
+                                      else tr("why_last_run_disabled")))
         self.options.retranslate()
         self._refresh_label()
 
-    def set_last_run(self, kind, enabled):
-        """آخر حرق: الزرار بيقول «فيديو» أو «فولدر»، ومقفول لما مفيش حاجة."""
+    def set_last_run(self, kind, enabled, reason=""):
+        """آخر حرق: الزرار بيقول «فيديو» أو «فولدر»، ومقفول لما مفيش حاجة.
+
+        والمقفول بيقول سببه في التلميح: زرار موجود وميت من غير سبب هو نفسه
+        العيب اللي في التقرير، والمستخدم مش عارف ينطره إيه.
+        """
         self._last_run_kind = str(kind or "none")
+        self._last_run_reason = "" if enabled else str(reason or tr("why_last_run_disabled"))
         self.last_run_btn.setText(tr("last_run_folder") if kind == "folder"
                                   else tr("last_run_open"))
         self.last_run_btn.setEnabled(bool(enabled))
+        self.last_run_btn.setToolTip(self._last_run_reason)
 
     def set_path(self, path):
         self._full = str(path or "")
@@ -273,6 +283,11 @@ class Workspace(QtWidgets.QWidget):
     seekRequested = QtCore.Signal(float)
     settingsRequested = QtCore.Signal()
     presetRequested = QtCore.Signal()
+    # قالب العميل: الشيب في شريط العنوان بيفتح قايمة القوالب المحفوظة.
+    # قبل كده كان بيفتح حوار «قبل البدء» - يعني زرار اسمه قالب بيفتح نافذة
+    # قبل ما الشغل يبدأ، ومفيش مكان تختار منه قالب وأنت شايف اللي عندك.
+    presetPicked = QtCore.Signal(str)
+    presetSaveRequested = QtCore.Signal()
     pathRequested = QtCore.Signal()
     lastRunRequested = QtCore.Signal()
     openFileRequested = QtCore.Signal(str)
@@ -376,7 +391,11 @@ class Workspace(QtWidgets.QWidget):
         self.preset_chip = QtWidgets.QPushButton()
         self.preset_chip.setObjectName("HeaderChip")
         self.preset_chip.setCursor(QtCore.Qt.PointingHandCursor)
-        self.preset_chip.clicked.connect(self.presetRequested.emit)
+        self.preset_menu = QtWidgets.QMenu(self.preset_chip)
+        self.preset_menu.setObjectName("PresetMenu")
+        self.preset_menu.aboutToShow.connect(self.fill_preset_menu)
+        self.preset_chip.setMenu(self.preset_menu)
+        self.preset_pick_actions = []
         self.mode_chip = QtWidgets.QPushButton()
         self.mode_chip.setObjectName("HeaderChip")
         self.mode_chip.setProperty("mode", "true")
@@ -428,9 +447,52 @@ class Workspace(QtWidgets.QWidget):
         self.settings_btn.setToolTip(tr("nav_settings"))
         self.refresh()
 
+    def fill_preset_menu(self):
+        """قايمة الشيب: القوالب المحفوظة، والقالب الحالي، ومدخل تعديله.
+
+        الشيب بيدّعي إنه قايمة (الاسم + ▾)، فبيبقى قايمة فعلًا: كل قالب
+        محفوظ بيتبدّل من هنا على طول، من غير أي نافذة. الحوار بيفضل للحاجة
+        اللي محتاجة كتابة: اسم قالب جديد، أو تعديل القالب نفسه.
+        """
+        menu = self.preset_menu
+        menu.clear()
+        self.preset_pick_actions = []
+        current = self.batch.preset.name
+        try:
+            saved = sorted(self.batch.presets())
+        except Exception:
+            saved = []
+        if current and current not in saved:
+            # القالب اللي شغال مش محفوظ باسم: يبان في القايمة علامة على اللي
+            # هو شغال بيه، من غير ما يبقى اختيار بيعمل حاجة
+            live = menu.addAction(current)
+            live.setCheckable(True)
+            live.setChecked(True)
+            live.setEnabled(False)
+            self.preset_pick_actions.append(live)
+        for name in saved:
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == current)
+            action.setData(name)
+            action.triggered.connect(lambda _checked=False, picked=name: self.presetPicked.emit(picked))
+            self.preset_pick_actions.append(action)
+        if not saved and not current:
+            empty = menu.addAction(tr("preset_none"))
+            empty.setEnabled(False)
+        menu.addSeparator()
+        save = menu.addAction(tr("preset_menu_save"))
+        save.triggered.connect(lambda _checked=False: self.presetSaveRequested.emit())
+        edit = menu.addAction(tr("preset_menu_edit"))
+        edit.triggered.connect(lambda _checked=False: self.presetRequested.emit())
+        return menu
+
     def refresh(self):
         preset = self.batch.preset
-        self.preset_chip.setText((preset.name or tr("preset_none")) + "  \u25be")
+        # السهم مش في النص: الزرار اللي ليه قايمة بيرسم سهمه بنفسه، والاتنين
+        # مع بعض بيبقوا سهمين ورا بعض
+        self.preset_chip.setText(preset.name or tr("preset_none"))
+        self.preset_chip.setToolTip(tr("preset_chip_hint"))
         self.mode_chip.setText(tr(MODE_KEYS.get(self.batch.mode, "mode_transcribe_chip")))
         self.export_bar.set_path(preset.out_dir or self._default_out())
         self.refresh_counts()
