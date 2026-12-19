@@ -297,3 +297,42 @@ class PresetTest(WorkspaceFixture, unittest.TestCase):
         for name, key in PRESET_LEGACY.items():
             self.assertEqual(STYLE_SETTINGS[name], key,
                              "the legacy map disagrees with the map it comes from")
+
+    def test_applying_a_preset_leaves_the_font_box_in_the_state_the_preset_says(self):
+        """الخط اللي القالب بيحمله هو اللي بيتفعّل، وصندوق الخط بيفضل متاح.
+
+        الإشارات اللي بتتقفل وقت التطبيق بتقفل _on_auto_font كمان، وهو المكان
+        الوحيد اللي بيفعّل أو بيعطّل الصندوق. الاتجاهين بيتقاسوا هنا: قالب بخط
+        حقيقي وصندوقه لازم يبقى متاح، وقالب بخط تلقائي وصندوقه لازم يبقى مقفول.
+        """
+        _engine, window = self.make()
+        panel = window.workspace.burn_panel
+        fonts = [panel.font.itemData(i) for i in range(panel.font.count())]
+        real_font = next(f for f in fonts if f)
+
+        # اتجاه ١: التلقائي شغال، والقالب بيحمل خط حقيقي
+        presets = dict(panel.settings.get("presets") or {})
+        presets["بخط"] = {"font_size": 30, "color_label": "Yellow", "position": "Top",
+                          "outline": 2, "family": real_font}
+        presets["تلقائي"] = {"font_size": 30, "color_label": "Yellow", "position": "Top",
+                             "outline": 2, "family": ""}
+        panel.settings["presets"] = presets
+        panel._fill_presets("بخط")
+        panel.auto_font.setChecked(True)
+        self.assertFalse(panel.font.isEnabled(), "the font box started enabled with automatic on")
+        panel.preset.setCurrentIndex(panel.preset.findData("بخط"))
+        panel._apply_preset()
+        self.assertFalse(panel.auto_font.isChecked(), "the preset's font did not turn automatic off")
+        self.assertEqual(panel.font.currentData(), real_font)
+        self.assertTrue(panel.font.isEnabled(),
+                        "the preset brought a font and left the font box disabled")
+
+        # اتجاه ٢: التلقائي مقفول، والقالب بيحمل خط تلقائي
+        panel.auto_font.setChecked(False)
+        panel.font.setCurrentIndex(panel.font.findData(real_font))
+        self.assertTrue(panel.font.isEnabled(), "the font box stayed disabled with automatic off")
+        panel.preset.setCurrentIndex(panel.preset.findData("تلقائي"))
+        panel._apply_preset()
+        self.assertTrue(panel.auto_font.isChecked(), "the automatic preset did not turn automatic on")
+        self.assertFalse(panel.font.isEnabled(),
+                         "the automatic preset left the font box enabled")

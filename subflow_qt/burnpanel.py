@@ -265,8 +265,11 @@ class BurnSettings(QtWidgets.QFrame):
             self.engine.log_exception("saving the burn style failed")
         self.styleChanged.emit(style)
 
+    def _sync_font_enabled(self):
+        self.font.setEnabled(not self.auto_font.isChecked())
+
     def _on_auto_font(self, checked):
-        self.font.setEnabled(not checked)
+        self._sync_font_enabled()
         self._changed()
 
     # ---------- القوالب ----------
@@ -295,6 +298,10 @@ class BurnSettings(QtWidgets.QFrame):
             finally:
                 for widget in widgets:
                     widget.blockSignals(False)
+            # الإشارات المقفولة بتقفل _on_auto_font كمان، وهو المكان الوحيد اللي
+            # بيفعّل/بيعطّل صندوق الخط. من غير السطر ده، قالب بخط حقيقي بيتطبق
+            # وصندوق الخط بيفضل مقفول، وقالب بخط تلقائي بيسيبه مفتوح.
+            self._sync_font_enabled()
             self._changed()
 
     def save_preset(self):
