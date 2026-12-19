@@ -209,6 +209,9 @@ _TABLE = {
                                            "Done without translation or burn"),
     "state_failed": ("فشل", "Failed"),
     "state_no_speech": ("ملقيناش كلام في الملف", "No speech found in this file"),
+    # الشيب في الصف بيفضل قصير: الجملة الطويلة بتاكل مكان اسم الملف، والليبل
+    # ما بيلفّش ولا بيتقص بنقط، فبتتقص من الجناب زي ما هي.
+    "state_no_speech_short": ("مفيش كلام", "No speech"),
     "no_speech_files": ("ملقيناش كلام في %d ملف", "No speech found in %d file(s)"),
     "done_with_no_speech": ("خلصنا. ملقيناش كلام في %d ملف", "Done. No speech found in %d file(s)."),
     "state_check_tail": ("تم، بس راجع آخر الملف", "Done, but check the end of the file"),
@@ -799,6 +802,7 @@ _TABLE = {
     'stage_result_ready': ('جاهز', 'ready'),
     'stage_result_separated': ('طلع %s و %s', 'made %s and %s'),
     'stage_result_skipped': ('اتخطّى', 'skipped'),
+    'stage_result_already': ('أصلًا %s', 'already %s'),
     'stages_word': ('المراحل', 'Stages'),
     'outputs_word': ('اللي الملف ده طلّعه', 'What this file produced'),
     'open_word': ('فتح', 'Open'),
@@ -864,6 +868,7 @@ _TABLE = {
     'autosaved': ('بيتحفظ لوحده', 'Saves itself'),
     'preset_name_label': ('الاسم', 'Name'),
     'language_pair': ('زوج اللغات', 'Language pair'),
+    'pair_mixed': ('مختلف', 'Mixed'),
     'engine_word': ('المحرك', 'Engine'),
     'out_dir': ('مجلد الإخراج', 'Output folder'),
     'naming': ('تسمية الملفات', 'File naming'),
