@@ -252,3 +252,47 @@ holding them looks hung at the estimate (8.6 minutes) while it is merely
 mis-weighted. Regenerating the timings from a
 real full Windows run removes the trigger. Until then, a shard that runs long
 is a known defect in the planner, not a reason to cancel it.
+
+## 9. What a wedged shard costs, measured
+
+Section 8 reads a shard that runs long as a mis-weighted planner. On 19 December
+that was only half the story: `tests/test_qt_right_click.py` did not merely cost
+more than its weight, it wedged, and the price of a wedge is now measured rather
+than estimated.
+
+Four `tests (shard 2 of 4)` jobs reached the job's sixty-minute ceiling on four
+different commits that evening:
+
+| job | started | completed | conclusion |
+| --- | --- | --- | --- |
+| 155962722710 | 22:04:38Z | 23:04:43Z | `cancelled` |
+| 155964921518 | 22:13:35Z | 23:13:40Z | `cancelled` |
+| 155965625694 | 22:18:50Z | 23:18:54Z | `cancelled` |
+| 155965912873 | 22:20:25Z | 23:20:29Z | `cancelled` |
+
+A fifth was still running on `main` when this was written, which is the point
+that matters most: this was not one unlucky run, and `main` was not green at any
+point that night.
+
+Three things follow from those rows, and each one argues for a per-test timeout
+rather than for a longer job timeout.
+
+**A timeout does not record as a failure.** All four are `conclusion: cancelled`
+at the job, at the running step and at the check run. The timeout survives only
+as an annotation on the check run: "The job has exceeded the maximum execution
+time of 1h0m0s", next to "The operation was canceled." A rule that accepts only
+a final failing conclusion cannot see this as a failure, although an hour of CI
+was spent to learn nothing.
+
+**A timeout takes the evidence with it.** The upload step warns "No files were
+found with the provided path: timings-shard-2.json". Per-test timings are
+written only when the runner finishes, so a wedge leaves `tools/test_timings.json`
+exactly as stale as it was, and the file that wedged is costed at the
+five-second default again on the next run. The measurement that would have
+re-weighted it is the first thing the timeout destroys.
+
+**The silence is the expensive part.** The log stops mid-file without naming a
+test, so the hour yields neither a red line to fix nor a number to re-weight.
+On the same commit, `tests/test_qt_right_click.py` ran its ten tests in 8.128s
+once the modal in its cleanup was removed (#207). A per-test timeout would have
+named the test in minutes; the job timeout named nothing in an hour.
