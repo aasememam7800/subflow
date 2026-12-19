@@ -128,14 +128,40 @@ jobs:
           ref: refs/pull/140/merge
           fetch-depth: 0
 
-      - name: Print the SHA that is checked out and its parents
+      - name: Fetch the probe scripts from this branch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($f in @('tools/probe_140_evidence.py', 'tools/probe_140_layout_fit.py')) {
+            git show ('origin/probe/poster-windowed-186:' + $f) | Out-File -Encoding utf8 $f
+          }
+          Write-Host 'probe scripts fetched'
+
+      - name: Preflight - every file this job will use must exist now
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Write-Host ("checked out SHA: " + (git rev-parse HEAD).Trim())
           Write-Host ("parents: " + (git rev-list --parents -n 1 HEAD).Trim())
-          git log --oneline -3
-          if (-not (Test-Path tests/test_layout_fit.py)) { Write-Error 'test_layout_fit.py is not in this checkout'; exit 1 }
+          $needed = @(
+            'requirements-qt.txt',
+            'tools/run_tests.py',
+            'tools/probe_140_evidence.py',
+            'tools/probe_140_layout_fit.py',
+            'tests/test_layout_fit.py',
+            'tests/test_qt.py',
+            'tests/test_qt_stages.py'
+          )
+          $missing = @()
+          foreach ($f in $needed) {
+            if (Test-Path $f) { Write-Host ("PREFLIGHT ok      " + $f) }
+            else { Write-Host ("PREFLIGHT MISSING " + $f); $missing += $f }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Error ("preflight failed, missing: " + ($missing -join ', '))
+            exit 1
+          }
+          Write-Host ("PREFLIGHT all " + $needed.Count + " files present")
 
       - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
@@ -171,16 +197,11 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $tools
           Remove-Item ffmpeg.zip -Force
 
-      - name: Fetch the evidence script from the probe branch and run it
+      - name: Print the platform and the measured numbers
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Write-Host ("tested SHA: " + (git rev-parse HEAD).Trim())
-          foreach ($f in @('tools/probe_140_evidence.py', 'tools/probe_140_layout_fit.py')) {
-            git show ('origin/probe/poster-windowed-186:' + $f) | Out-File -Encoding utf8 $f
-            if (-not (Test-Path $f)) { Write-Error "the probe script did not arrive: $f"; exit 1 }
-          }
-          if (-not (Test-Path tools/probe_140_evidence.py)) { Write-Error 'the evidence script did not arrive'; exit 1 }
           python -c "from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); print('platformName:', app.platformName()); print('screens:', [(s.size().width(), s.size().height()) for s in app.screens()])"
           $ev = & python tools/probe_140_evidence.py 2>&1
           $ev | Write-Host
@@ -205,12 +226,6 @@ jobs:
             $out | Write-Host
             if ($LASTEXITCODE -ne 0) { Write-Host "CASE FAILED: $c"; $failed = $true }
           }
-          # The whole file except one case that cannot pass on this display.
-          # test_the_default_window_size_is_reachable_in_both_languages asks for a
-          # 1060x760 window and this runner's screen is 1024x768, so Qt clamps it to
-          # 1028x749 and the assertion fails here every time. The test is correct where
-          # a screen that size exists; the probe excludes it by name and prints the
-          # reason. Do not edit the test to suit the runner.
           $file = & python tools/probe_140_layout_fit.py 2>&1
           $file | Write-Host
           if ($LASTEXITCODE -ne 0) { Write-Host 'FAILED: test_layout_fit.py (excluding the screen-size case)'; $failed = $true }
