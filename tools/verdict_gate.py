@@ -382,7 +382,7 @@ def main(argv=None):
     elif args.event_name == "issue_comment":
         number = event["issue"]["number"]
         targets = [(number, api.pull(number)["head"]["sha"])]
-    elif args.event_name == "pull_request_target":
+    elif args.event_name in ("pull_request_target", "pull_request"):
         pull = event["pull_request"]
         targets = [(pull["number"], pull["head"]["sha"])]
     elif args.event_name == "workflow_dispatch":
