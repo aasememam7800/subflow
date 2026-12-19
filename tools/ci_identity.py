@@ -138,33 +138,42 @@ def load_evidence(path):
     return data
 
 
-def judge(expected, evidence_paths, root=".", expected_tree=""):
-    """حكم واحد: كل شهادة على نفس الـcommit ونفس الشجرة، وإلا لا.
+def judge(expected, evidence_paths, root=".", expected_tree="", expect_jobs=None):
+    """حكم واحد: شهادة من كل job متوقع، وكلها على نفس الـcommit ونفس الشجرة.
 
     الشجرة بتتقرا من المستودع نفسه افتراضيًا، وممكن تتقال صريح (--tree) لما
     الحكم بيتشغّل على شهادة مجمّعة من غير checkout للـcommit ده.
+
+    expect_jobs هي قائمة الـjobs اللي لازم كل واحد فيهم يبعت شهادته. من غيرها
+    الحكم بيقبل أي عدد من الملفات — وده بالظبط الثغرة اللي اتصلحت: كل job كان
+    بيرفع نفس اسم الملف، والتنزيل بـmerge-multiple كان بيسيب ملف واحد، والحكم
+    كان بيمشي على الملف الواحد ده كأنه شهادة الخمسة.
     """
     if not expected_tree:
         expected_tree = require_rev(root, "%s^{tree}" % expected)
     files = expand_evidence(evidence_paths)
     print("=" * 68)
-    print("readiness verdict")
+    print("gate verdict")
     print("  judging commit: %s" % expected)
     print("  judging tree  : %s" % expected_tree)
+    if expect_jobs is not None:
+        print("  expected jobs : %s" % ", ".join(sorted(expect_jobs)))
     if not files:
         print("  no evidence: a verdict with nothing behind it is not a verdict")
         print("  VERDICT: NOT READY")
         print("=" * 68)
         return 1
     problems = []
+    by_job = {}
     print("  evidence:")
     for path in files:
         try:
             record = load_evidence(path)
         except (OSError, ValueError) as error:
             problems.append("%s: unreadable evidence (%s)" % (path, error))
-            print("    %-40s UNREADABLE (%s)" % (os.path.basename(path), error))
+            print("    %-44s UNREADABLE (%s)" % (os.path.basename(path), error))
             continue
+        job = str(record.get("github_job") or "")
         commit_ok = record["commit"] == expected
         tree_ok = record["tree"] == expected_tree
         if not commit_ok:
@@ -173,18 +182,38 @@ def judge(expected, evidence_paths, root=".", expected_tree=""):
         if not tree_ok:
             problems.append("%s: ran on tree %s, judging %s"
                             % (path, record["tree"], expected_tree))
-        print("    %-40s commit %s  tree %s"
-              % (os.path.basename(path),
-                 "OK" if commit_ok else "MISMATCH (%s)" % record["commit"],
-                 "OK" if tree_ok else "MISMATCH (%s)" % record["tree"]))
+        if expect_jobs is not None:
+            if not job:
+                problems.append("%s: the record does not say which job it came from"
+                                % path)
+            elif job in by_job:
+                problems.append("%s: a second certificate for job %s (%s already "
+                                "has one)" % (path, job, by_job[job]))
+            else:
+                by_job[job] = path
+        print("    %-44s job=%-18s commit %s  tree %s"
+              % (os.path.basename(path), job or "(none)",
+                 "OK" if commit_ok else "MISMATCH",
+                 "OK" if tree_ok else "MISMATCH"))
+    if expect_jobs is not None:
+        expected_set = set(expect_jobs)
+        missing = sorted(expected_set - set(by_job))
+        unexpected = sorted(set(by_job) - expected_set)
+        if missing:
+            problems.append("no certificate from job(s): %s" % ", ".join(missing))
+        if unexpected:
+            problems.append("certificate(s) from jobs that were not expected: %s"
+                            % ", ".join(unexpected))
+        print("  certificates: %d for %d expected job(s)"
+              % (len(by_job), len(expected_set)))
     if problems:
         print("  VERDICT: NOT READY")
         for problem in problems:
             print("    - %s" % problem)
         print("=" * 68)
         return 1
-    print("  VERDICT: READY (%d evidence files, all on this commit and tree)"
-          % len(files))
+    print("  VERDICT: READY (%d certificate(s), each job once, all on this commit "
+          "and tree)" % len(by_job))
     print("=" * 68)
     return 0
 
@@ -204,6 +233,10 @@ SELF_TEST_HELP = """\
   3. commit صح وشجرة غلط                          -> NOT READY (exit 1)
   4. شهادة مش موجودة                              -> NOT READY (exit 1)
   5. ولا شهادة خالص                               -> NOT READY (exit 1)
+  6. شهادة من كل job متوقع                        -> READY (exit 0)
+  7. job ناقص من الشهادات                         -> NOT READY (exit 1)
+  8. شهادتين لنفس الـjob                          -> NOT READY (exit 1)
+  9. شهادة من job مش متوقع                        -> NOT READY (exit 1)
 """
 
 
@@ -249,6 +282,39 @@ def self_test(root="."):
             print("SELF-TEST %s: %s -> exit %d (wanted %d)"
                   % (verdict, name, code, want))
             print("")
+
+        # كل job لازم يبعت شهادته: ملف واحد مش شهادة عن الخمسة
+        jobs = ["identity", "merge-tree", "docs-refs", "recurring-errors",
+                "gate-self-tests"]
+
+        def certificate(name, job, commit_sha=commit, tree_sha=tree):
+            record = record_for(commit_sha, tree_sha)
+            record["github_job"] = job
+            return write(name, record)
+
+        def record_for(commit_sha, tree_sha):
+            return {"commit": commit_sha, "tree": tree_sha}
+
+        every_job = [certificate("job-%s.json" % job, job) for job in jobs]
+        job_cases = [
+            ("a certificate from every expected job", every_job, 0),
+            ("one job missing from the certificates", every_job[1:], 1),
+            ("two certificates for the same job",
+             every_job + [certificate("job-again.json", "identity")], 1),
+            ("a certificate from a job nobody expected",
+             every_job + [certificate("job-extra.json", "some-other-job")], 1),
+            ("a certificate that does not name its job",
+             [write("job-nameless.json", record_for(commit, tree))] + every_job[1:], 1),
+        ]
+        for name, paths, want in job_cases:
+            code = judge(commit, paths, root, expect_jobs=jobs)
+            verdict = "PASS" if code == want else "FAIL"
+            if code != want:
+                failures += 1
+            print("SELF-TEST %s: %s -> exit %d (wanted %d)"
+                  % (verdict, name, code, want))
+            print("")
+        cases.extend(job_cases)
     print("self-test: %d case(s), %d failure(s)" % (len(cases), failures))
     return 1 if failures else 0
 
@@ -271,13 +337,18 @@ def main(argv=None):
     judge_parser.add_argument("--tree", default="",
                               help="the tree the commit must have, when the "
                                    "commit itself is not checked out here")
+    judge_parser.add_argument("--expect-jobs", default="",
+                              help="comma-separated job names that must each "
+                                   "have exactly one certificate")
     args = parser.parse_args(argv)
 
     if args.self_test:
         return self_test(args.root)
 
     if args.mode == "judge":
-        return judge(args.expected, args.evidence, args.root, args.tree)
+        jobs = [name.strip() for name in args.expect_jobs.split(",") if name.strip()]
+        return judge(args.expected, args.evidence, args.root, args.tree,
+                     expect_jobs=jobs or None)
 
     record = run_identity(args.root)
     for line in identity_lines(record):
