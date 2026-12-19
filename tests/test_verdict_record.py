@@ -226,6 +226,25 @@ class BindingTests(unittest.TestCase):
         self.assertFalse(verdict["ok"])
         self.assertIn("not a commit in this repository", verdict["reason"])
 
+    def test_a_lazy_mapping_that_is_empty_until_asked_still_answers(self):
+        # The gate fills its parent lookup on demand, so at the moment bind
+        # reads it the mapping is still empty. An `or {}` on a falsy empty
+        # mapping would throw that lookup away and refuse every record that
+        # names a tested merge.
+        class Lazy(dict):
+            def __init__(self):
+                dict.__init__(self)
+                self.asked = 0
+
+            def get(self, key, default=None):
+                self.asked += 1
+                return [BASE, HEAD]
+
+        lazy = Lazy()
+        self.assertFalse(bool(lazy))
+        self.assertTrue(self.bind(record(), merge_parents=lazy)["ok"])
+        self.assertEqual(1, lazy.asked)
+
     def test_omitting_the_tested_merge_leaves_only_head_and_base_binding(self):
         rec = record()
         del rec["tested_merge_sha"]
