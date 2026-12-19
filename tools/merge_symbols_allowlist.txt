@@ -21,7 +21,7 @@
 module: subflow_qt/widgets.py
 name: DropZone
 decision: dropped
-reason: the class went when the one-window shell made the whole window a drop target. The window's own drag and drop path draws the hover frame and the notices, and tests/test_window_drop.py asserts the old DropZone frame is not built any more.
+reason: the class went when the one-window shell made the whole window a drop target. The window's own drag and drop path draws the hover frame and the notices, and tests/test_drop_routing.py drives that path for every destination - the queue, the editor, the glossary, text fields, another window. Nothing asserts the absence of the old frame: the class is not in the source, and this gate is what keeps it out.
 
 module: memory_io.py
 name: ARABIC_RANGE
