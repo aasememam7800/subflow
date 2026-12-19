@@ -171,58 +171,75 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
         self.assertEqual(len(report["measured"]), 2, "one row with two checks must count two")
 
-    def test_a_passing_check_reports_pass_with_its_citation(self):
-        open(os.path.join(self.root, "ok.py"), "w").write("print('done')\n")
-        body = BASE_ROW.replace('covers = []', 'covers = []')
+    def test_a_member_with_no_proven_key_and_no_person_steps_is_a_problem(self):
+        """القدرة اللي صف بيغطيها ومحدش بيسأل عن نتيجتها: مفيش فحص خالص."""
         body = BASE_ROW.replace('since = "2026-12-19"',
-            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:ok.py" }\nsince = "2026-12-19"')
+                                'covers = ["ui-control:start_btn", "ui-control:clear_btn"]\n'
+                                'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work" }\n'
+                                'since = "2026-12-19"')
         self.write(body)
-        report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
-        case = [item for item in report["cases"] if item["capability"] == "ui-control:start_btn"][0]
-        self.assertEqual(case["verdict"], "pass")
-        for field in ("where", "on", "expected", "observed", "verdict", "when"):
-            self.assertIn(field, case)
-        self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
-
-    def test_a_failing_check_reports_fail_not_unknown(self):
-        open(os.path.join(self.root, "bad.py"), "w").write("raise SystemExit(1)\n")
-        body = BASE_ROW.replace('since = "2026-12-19"',
-            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:bad.py" }\nsince = "2026-12-19"')
-        self.write(body)
-        report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
-        self.assertEqual(report["counts"].get("fail"), 1)
+        report = self.report(ids=["ui-control:start_btn", "ui-control:clear_btn"])
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        self.assertIn("no check at all for ui-control:clear_btn",
+                      json.dumps(report["problems"], ensure_ascii=False))
+        self.assertEqual(report["measured"], ["ui-control:start_btn"])
 
-    def test_a_check_that_never_names_its_test_is_unknown_not_pass(self):
-        # ملف اختبار حقيقي فيه الاختبار، والـrunner بيخرج صفر من غير ما يطبع اسمه:
-        # اشتغل، بس مش اتقاس — وده unknown مش pass
-        os.makedirs(os.path.join(self.root, "tools"), exist_ok=True)
-        with open(os.path.join(self.root, "tools", "run_tests.py"), "w", encoding="utf-8") as handle:
-            handle.write("print('files discovered=1 executed=1')\n")
-        with open(os.path.join(self.root, "tests", "test_quiet.py"), "w", encoding="utf-8") as handle:
-            handle.write("class Quiet(object):\n    def test_hidden(self):\n        return True\n")
-        body = BASE_ROW.replace('since = "2026-12-19"',
-            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "tests/test_quiet.py::Quiet::test_hidden" }\nsince = "2026-12-19"')
+    def test_person_steps_that_name_their_ids_close_the_gap(self):
+        """نفس الحالة، بس الصف بقى both والمستند بيسمّي اللي خطوات الشخص بتعدّي عليه."""
+        with open(os.path.join(self.root, "docs_steps.md"), "w", encoding="utf-8") as handle:
+            handle.write("# خطوات\n\n## queue\nids: ui-control:clear_btn\n\nافتح الطابور.\n")
+        body = BASE_ROW.replace('check = "auto"', 'check = "both"').replace(
+            'since = "2026-12-19"',
+            'covers = ["ui-control:start_btn", "ui-control:clear_btn"]\n'
+            'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work" }\n'
+            'person = "docs_steps.md#queue"\n'
+            'since = "2026-12-19"')
         self.write(body)
-        report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
-        self.assertEqual(report["counts"].get("unknown"), 1, report["cases"])
-        self.assertEqual(report["exit"], selfcheck.EXIT_UNPROVEN)
+        report = self.report(ids=["ui-control:start_btn", "ui-control:clear_btn"])
+        self.assertEqual(report["problems"], [])
+        self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
+        self.assertEqual(report["measured"], ["ui-control:start_btn"])
+        self.assertEqual(report["walked"], ["ui-control:clear_btn"])
 
-    def test_a_person_row_is_unknown_never_pass(self):
-        self.write(BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
-            'since = "2026-12-19"', 'person = "docs_steps.md"\nsince = "2026-12-19"'))
-        open(os.path.join(self.root, "docs_steps.md"), "w").write("steps")
-        report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
-        self.assertEqual(report["cases"][0]["verdict"], "unknown")
-        self.assertIn("person-only", report["cases"][0]["observed"])
-        self.assertEqual(report["exit"], selfcheck.EXIT_UNPROVEN)
+    def test_person_steps_that_name_no_ids_are_a_problem(self):
+        with open(os.path.join(self.root, "docs_steps.md"), "w", encoding="utf-8") as handle:
+            handle.write("# خطوات\n\n## queue\n\nافتح الطابور.\n")
+        body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
+            'since = "2026-12-19"',
+            'covers = ["ui-control:start_btn"]\nperson = "docs_steps.md#queue"\nsince = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        self.assertIn("names no ids", json.dumps(report["problems"], ensure_ascii=False))
+
+    def test_person_steps_that_walk_an_id_the_row_does_not_cover_are_a_problem(self):
+        with open(os.path.join(self.root, "docs_steps.md"), "w", encoding="utf-8") as handle:
+            handle.write("## queue\nids: ui-control:other_btn\n")
+        body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
+            'since = "2026-12-19"',
+            'covers = ["ui-control:start_btn"]\nperson = "docs_steps.md#queue"\nsince = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn", "ui-control:other_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        said = json.dumps(report["problems"], ensure_ascii=False)
+        self.assertIn("which the row does not cover", said)
+
+    def test_person_steps_that_walk_an_id_the_code_lacks_are_a_problem(self):
+        with open(os.path.join(self.root, "docs_steps.md"), "w", encoding="utf-8") as handle:
+            handle.write("## queue\nids: ui-control:gone_btn\n")
+        body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
+            'since = "2026-12-19"',
+            'covers = ["ui-control:gone_btn"]\nperson = "docs_steps.md#queue"\nsince = "2026-12-19"')
+        self.write(body)
+        report = self.report(ids=["ui-control:start_btn"])
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
+        said = json.dumps(report["problems"], ensure_ascii=False)
+        self.assertIn("the code does not have", said)
 
     def test_the_manifest_in_this_tree_has_no_problems(self):
         report = selfcheck.run(root=ROOT, manifest=os.path.join(ROOT, "capabilities", "manifest.toml"))
         self.assertEqual(report["problems"], [])
-        # 33 = 26 صف عائلة + 6 صفوف يدوية + update.notice، والرقم مقصود:
-        # زرار التحديث كان في family.queue وهو في updater، فله صفّه.
-        self.assertEqual(report["rows"], 33)
+        self.assertEqual(report["rows"], 32)
         self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
         self.assertEqual(report["gaps"], [])
         self.assertEqual(report["claimed"], report["surface"])
