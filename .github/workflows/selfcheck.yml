@@ -1,0 +1,33 @@
+name: Capability manifest
+
+# البوابة اللي بتخلي المانيفست حقيقة مش ورق: كل قدرة في الكود لازم يكون لها صف
+# بنتيجة متوقعة، وكل صف بيدّعي فحص آلي لازم يسمّي العضو اللي الفحص ده بيثبته.
+# من غير الشغل ده في CI، الأرقام بتفضل صح النهارده وبتبطل بعد أول تغيير.
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: The manifest covers the code and every claim has something behind it
+        run: python tools/selfcheck.py --manifest capabilities/manifest.toml
+
+      - name: The gate's own tests
+        run: python -m unittest discover -s tests -p 'test_selfcheck.py' -v

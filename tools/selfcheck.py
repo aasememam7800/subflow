@@ -22,6 +22,7 @@ import ast
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -144,6 +145,23 @@ def surface_ids(root):
 
 # ---------------------------------------------------------------- الفحص
 
+def _slug(title):
+    return re.sub(r"[^a-z0-9]+", "-", title.strip().lower()).strip("-")
+
+
+def _has_anchor(path, anchor):
+    """القسم اللي الصف بيشاور عليه موجود فعلًا؟"""
+    wanted = _slug(anchor)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("#") and _slug(line.lstrip("#").strip()) == wanted:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def check_rows(rows, root, today=None):
     """كل صف: مكتمل؟ بيدّعي حاجة موجودة؟ بيرجّع (مشاكل، صفوف مفحوصة)."""
     today = today or datetime.date.today()
@@ -204,7 +222,7 @@ def check_rows(rows, root, today=None):
             if trouble:
                 problems.append({"row": row_id,
                                  "problem": "proven %s: %s" % (cap, trouble)})
-        if check in ("auto", "both") and not proven and covers:
+        if check in ("auto", "both") and not proven:
             problems.append({"row": row_id,
                              "problem": "an automatic check with no member it actually proves"})
         if check == "person" and proven:
@@ -217,6 +235,11 @@ def check_rows(rows, root, today=None):
                 problems.append({"row": row_id, "problem": "person check with no steps written down"})
             elif not os.path.exists(os.path.join(root, doc_path)):
                 problems.append({"row": row_id, "problem": "no such person-check document: %s" % doc_path})
+            else:
+                anchor = doc.split("#", 1)[1] if "#" in doc else ""
+                if anchor and not _has_anchor(os.path.join(root, doc_path), anchor):
+                    problems.append({"row": row_id,
+                                     "problem": "no section #%s in %s" % (anchor, doc_path)})
         checked.append(row_id)
     return problems, checked
 
@@ -241,11 +264,27 @@ def reconcile(rows, ids):
     return gaps, stale, sorted(measured)
 
 
+MIN_MEASURED = 8          # أرضية: لو الاستشهادات قلت، البوابة بتفشل بدل ما تسكت
+
+
 def run(root=ROOT, manifest=DEFAULT_MANIFEST, ids=None):
     rows = load(manifest)
     problems, checked = check_rows(rows, root)
     surface = surface_ids(root) if ids is None else list(ids)
     gaps, stale, measured = reconcile(rows, surface)
+    # كل معرّف مقاس لازم يكون وراه فحص مختلف: العدد ده اللي بيتقال
+    runners = {}
+    for row in rows:
+        for cap, runner in (row.get("proven") or {}).items():
+            runners.setdefault(str(runner), []).append(str(cap))
+    for runner, caps in sorted(runners.items()):
+        if len(caps) > 1:
+            problems.append({"row": ",".join(sorted(caps)),
+                             "problem": "one runner cited for %d capabilities" % len(caps)})
+    if len(measured) < MIN_MEASURED:
+        problems.append({"row": "measured",
+                         "problem": "measured fell to %d, below the floor of %d"
+                                    % (len(measured), MIN_MEASURED)})
     for cap in stale:
         problems.append({"row": cap, "problem": "a row covers a capability the code does not have"})
     if problems:
@@ -300,6 +339,9 @@ def run_target(root, target, timeout=RUN_TIMEOUT):
         return "fail", _tail(out)
     if name and name not in out:
         return "unknown", "exit 0 but the runner never mentioned %s" % name
+    # اختبار اتخطّى بيخرج صفر كمان، فالسطر اللي بيقول skipped معناه إنه ما اتقاسش
+    if re.search(r"\bskipped\b", out, re.IGNORECASE) and "skip=0" not in out:
+        return "skipped", "the runner skipped it: %s" % _tail(out)
     return "pass", _tail(out)
 
 
@@ -315,7 +357,7 @@ def where(root):
     return "unversioned tree at %s" % root
 
 
-def run_rows(rows, root, ids=None, timeout=RUN_TIMEOUT, only=None):
+def run_rows(rows, root, ids=None, timeout=RUN_TIMEOUT, only=None, static=None):
     """كل صف: حكم واحد، وبذكره الأدلة الستة. شخصي = unknown، مش pass ومش skip."""
     problems, _ = check_rows(rows, root)
     broken = {item["row"] for item in problems}
@@ -353,11 +395,22 @@ def run_rows(rows, root, ids=None, timeout=RUN_TIMEOUT, only=None):
         counts[case["verdict"]] = counts.get(case["verdict"], 0) + 1
     if counts.get("fail") or counts.get("manifest fail"):
         code = EXIT_PROBLEM
-    elif counts.get("unknown"):
+    elif counts.get("unknown") or counts.get("skipped"):
         code = EXIT_UNPROVEN
     else:
         code = EXIT_CLEAN
-    return {"cases": cases, "counts": counts, "exit": code}
+    # التقرير الساكن هو اللي بيحكم على الصفوف نفسها: فراغ ولا صف بيدّعي حاجة
+    # مش موجودة. من غيره، --run كان بيطلع أخضر و198 قدرة من غير سطر
+    static_code = int((static or {}).get("exit") or 0)
+    if static_code == EXIT_PROBLEM or code == EXIT_PROBLEM:
+        code = EXIT_PROBLEM
+    elif static_code == EXIT_UNPROVEN or code == EXIT_UNPROVEN:
+        code = EXIT_UNPROVEN
+    return {"cases": cases, "counts": counts, "exit": code,
+            "static": {"exit": static_code,
+                       "gaps": len((static or {}).get("gaps") or []),
+                       "problems": len((static or {}).get("problems") or []),
+                       "measured": len((static or {}).get("measured") or [])}}
 
 
 def render_verdicts(report):
@@ -420,7 +473,8 @@ def main(argv=None):
         return EXIT_PROBLEM
     if args.run:
         rows = load(args.manifest)
-        verdicts = run_rows(rows, args.root, timeout=args.timeout, only=args.only or None)
+        verdicts = run_rows(rows, args.root, timeout=args.timeout, only=args.only or None,
+                            static=report)
         if args.out:
             with open(args.out, "w", encoding="utf-8") as handle:
                 json.dump(verdicts, handle, ensure_ascii=False, indent=2)

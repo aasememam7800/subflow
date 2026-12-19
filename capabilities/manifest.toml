@@ -22,7 +22,8 @@ expected = """
 """
 observed = "session.start ثم first_paint بعد ظهور النافذة، والفرق بينهم بالمللي ثانية، وإن حدث ui.stalled مالوش سطر في الجلسة"
 code = ["subflow_qt_main.py:main", "subflow_qt/window.py:MainWindow"]
-check = "auto"
+check = "person"
+person = "docs/capabilities/priority-person.md#opens"
 since = "2026-12-19"
 
 [[capability]]
@@ -36,7 +37,8 @@ expected = """
 """
 observed = "media.open مع الامتداد والمدة، وmedia.decode_failed مع نوع الخطأ لما الملف مش بيتفك، وطول الملف اللي المعاينة بتقرأه"
 code = ["subflow_qt/media.py:PlayerCard", "subflow_qt/worker.py:TranscribeWorker"]
-check = "auto"
+check = "person"
+person = "docs/capabilities/priority-person.md#preview"
 since = "2026-12-19"
 
 [[capability]]
@@ -50,8 +52,8 @@ expected = """
 """
 observed = "run.start وrun.end مع ok، وعدد السطور المكتوبة، وحالة no_speech لما مفيش كلام، والثقة اللي اتسجلت لكل سطر"
 code = ["engine.py:process_one", "subflow_qt/worker.py:TranscribeWorker.run", "subflow_qt/state.py:Batch.set_state"]
-check = "both"
-person = "docs/capabilities/run-transcribe.md"
+check = "person"
+person = "docs/capabilities/priority-person.md#transcribe"
 since = "2026-12-19"
 
 [[capability]]
@@ -65,8 +67,8 @@ expected = """
 """
 observed = "burn.start ثم burn.end مع المسار كتوكن والحجم والمدة، ثم ffprobe على الناتج: streams وduration، والملف بيتفتح بره البرنامج"
 code = ["video_clean.py:burn_subs", "subflow_qt/pages_export.py:ExportPage"]
-check = "both"
-person = "docs/capabilities/export-burn.md"
+check = "person"
+person = "docs/capabilities/priority-person.md#burn"
 since = "2026-12-19"
 
 [[capability]]
@@ -98,7 +100,8 @@ expected = """
 """
 observed = "bidi.rendered مع عدد الأسطر اللي احتاجت علامة الاتجاه، ولقطة الشاشة اللي بتتقارن بالمرجع"
 code = ["subflow_qt/bidi.py:text_direction", "subflow_qt/strings.py:tr"]
-check = "auto"
+check = "person"
+person = "docs/capabilities/priority-person.md#arabic"
 since = "2026-12-19"
 
 [[capability]]

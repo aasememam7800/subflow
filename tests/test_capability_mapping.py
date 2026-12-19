@@ -169,14 +169,14 @@ class TheRealGate(unittest.TestCase):
         return path
 
     def test_the_gate_fails_and_names_the_capability_with_no_row(self):
-        path = self._manifest_copy(drop_covering="ui-control:add_btn")
+        path = self._manifest_copy(drop_covering="ui-control:retry")
         result = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "selfcheck.py"),
                                  "--manifest", path, "--root", ROOT],
                                 capture_output=True, text=True, cwd=ROOT)
         # صف ناقص = فراغ، والفراغ بيخرج 3 مش 1: 1 محجوز لصف بيدّعي حاجة غلط.
         # الاتنين فشل، والاختبار اللي بعده بيغطي الحالة التانية.
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-        self.assertIn("ui-control:add_btn", result.stdout)
+        self.assertIn("ui-control:retry", result.stdout)
         self.assertIn("no row", result.stdout)
 
     def test_a_row_naming_a_capability_the_code_does_not_have_fails(self):

@@ -49,17 +49,35 @@ class SelfCheckTests(unittest.TestCase):
                     def test_work(self):
                         return True
             """))
+        with open(os.path.join(self.root, "walks.md"), "w", encoding="utf-8") as handle:
+            handle.write("# walks\n\n## one\nخطوة\n\n## two\nخطوة\n\n## opens\nخطوة\n\n## export\nخطوة\n")
         self.manifest = os.path.join(self.root, "manifest.toml")
+        self.saved_floor = selfcheck.MIN_MEASURED
+        selfcheck.MIN_MEASURED = 0      # الأرضية بتتقاس في اختبارها هي
 
     def tearDown(self):
+        selfcheck.MIN_MEASURED = self.saved_floor
         shutil.rmtree(self.root, ignore_errors=True)
 
     def write(self, body):
+        """بيكمل الصف لحد ما يبقى صف كامل، إلا لو الاختبار بيقصد ينقصه حاجة."""
+        if 'check = "person"' in body:
+            if "person = " not in body:
+                body = body.replace('check = "person"',
+                                    'check = "person"\nperson = "walks.md#one"')
+        elif ("proven = " not in body and "covers = " not in body
+              and "check = \"auto\"" in body):
+            body = body.replace('check = "auto"',
+                                'check = "auto"\n'
+                                'proven = { "ui-control:one" = "tests/test_mod.py::ModTests::test_work" }\n'
+                                'covers = ["ui-control:one"]')
         with open(self.manifest, "w", encoding="utf-8") as handle:
             handle.write(body)
 
     def report(self, ids=()):
-        return selfcheck.run(root=self.root, manifest=self.manifest, ids=list(ids))
+        # المعرّف اللي الصف بيغطيه جزء من السطح في كل اختبار، وإلا الصف يبقى «قديم»
+        return selfcheck.run(root=self.root, manifest=self.manifest,
+                             ids=sorted(set(list(ids) + ["ui-control:one"])))
 
     def test_a_complete_row_and_no_gaps_is_clean(self):
         self.write(BASE_ROW)
@@ -160,7 +178,7 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
         self.assertIn("person-only row cannot claim", json.dumps(report["problems"], ensure_ascii=False))
 
-    def test_the_measured_count_is_keys_not_rows(self):
+    def test_two_ids_on_one_runner_is_a_failure(self):
         row = BASE_ROW.replace('since = "2026-12-19"',
             'covers = ["ui-control:start_btn", "ui-control:clear_btn"]\n'
             'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work",'
@@ -168,8 +186,11 @@ class SelfCheckTests(unittest.TestCase):
             'since = "2026-12-19"')
         self.write(row)
         report = self.report(ids=["ui-control:start_btn", "ui-control:clear_btn"])
-        self.assertEqual(report["exit"], selfcheck.EXIT_CLEAN)
-        self.assertEqual(len(report["measured"]), 2, "one row with two checks must count two")
+        # العدد بيعدّ الاستشهادات، وده مسموح بس لو كل معرّف وراه فحص مختلف.
+        # نفس الفحص لاتنين معناه إن واحد منهم مش متقاس
+        problems = [item["problem"] for item in report["problems"]]
+        self.assertTrue(any("one runner cited for 2 capabilities" in item for item in problems), problems)
+        self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
 
     def test_a_passing_check_reports_pass_with_its_citation(self):
         open(os.path.join(self.root, "ok.py"), "w").write("print('done')\n")
@@ -216,6 +237,67 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(report["cases"][0]["verdict"], "unknown")
         self.assertIn("person-only", report["cases"][0]["observed"])
         self.assertEqual(report["exit"], selfcheck.EXIT_UNPROVEN)
+
+
+    def test_run_fails_when_the_static_report_has_gaps(self):
+        """--run من غير التقرير الساكن كان بيطلع أخضر و198 قدرة من غير سطر."""
+        self.write(BASE_ROW.replace('check = "auto"',
+                                    'check = "auto"\nproven = { "ui-control:one" = "tests/test_mod.py::ModTests::test_work" }\ncovers = ["ui-control:one"]'))
+        static = selfcheck.run(root=self.root, manifest=self.manifest, ids=["ui-control:one", "ui-control:two"])
+        self.assertEqual(static["exit"], selfcheck.EXIT_UNPROVEN, "the static report did not see the gap")
+        verdicts = selfcheck.run_rows(selfcheck.load(self.manifest), self.root,
+                                      ids=["ui-control:one", "ui-control:two"], static=static,
+                                      only="ui-control:two")   # مفيش حاجة بتتشاف: التقرير الساكن لوحده
+        self.assertEqual(verdicts["exit"], selfcheck.EXIT_UNPROVEN,
+                         "the run mode ignored the gap in the static report")
+
+    def test_a_row_claiming_an_automatic_check_with_nothing_it_proves_fails(self):
+        """خمسة صفوف كانت كده بالظبط، وهي الأولى في المانيفست."""
+        self.write(BASE_ROW.replace('check = "auto"', 'check = "auto"\ncovers = []'))
+        report = selfcheck.run(root=self.root, manifest=self.manifest, ids=["mod.py:work"])
+        problems = [item["problem"] for item in report["problems"]]
+        self.assertIn("an automatic check with no member it actually proves", problems)
+
+    def test_a_person_anchor_that_does_not_exist_fails(self):
+        doc = os.path.join(self.root, "walks.md")
+        with open(doc, "w", encoding="utf-8") as handle:
+            handle.write("# walks\n\n## opens\nخطوات\n")
+        self.write(BASE_ROW.replace('check = "auto"',
+                                    'check = "person"\nperson = "walks.md#export"'))
+        report = selfcheck.run(root=self.root, manifest=self.manifest, ids=["mod.py:work"])
+        problems = [item["problem"] for item in report["problems"]]
+        self.assertIn("no section #export in walks.md", problems)
+        self.write(BASE_ROW.replace('check = "auto"',
+                                    'check = "person"\nperson = "walks.md#opens"'))
+        report = selfcheck.run(root=self.root, manifest=self.manifest, ids=["mod.py:work"])
+        self.assertEqual([item for item in report["problems"] if "no section" in item["problem"]], [])
+
+    def test_two_capabilities_on_one_runner_fail(self):
+        self.write(BASE_ROW.replace('check = "auto"',
+                                    'check = "both"\nproven = { "ui-control:one" = "tests/test_mod.py::ModTests::test_work", "ui-control:two" = "tests/test_mod.py::ModTests::test_work" }\ncovers = ["ui-control:one", "ui-control:two"]'))
+        report = selfcheck.run(root=self.root, manifest=self.manifest,
+                               ids=["ui-control:one", "ui-control:two"])
+        problems = [item["problem"] for item in report["problems"]]
+        self.assertTrue(any("one runner cited for 2 capabilities" in item for item in problems),
+                        problems)
+
+    def test_measured_below_the_floor_fails(self):
+        self.write(BASE_ROW)
+        saved = selfcheck.MIN_MEASURED
+        selfcheck.MIN_MEASURED = 1
+        try:
+            report = selfcheck.run(root=self.root, manifest=self.manifest, ids=["mod.py:work"])
+        finally:
+            selfcheck.MIN_MEASURED = saved
+        problems = [item["problem"] for item in report["problems"]]
+        self.assertTrue(any("below the floor" in item for item in problems), problems)
+
+    def test_a_skipped_runner_is_not_a_pass(self):
+        script = os.path.join(self.root, "skip.py")
+        with open(script, "w", encoding="utf-8") as handle:
+            handle.write("print('TOTAL pass=0 fail=0 error=0 skip=1')\nprint('skipped: no media')\n")
+        verdict, observed = selfcheck.run_target(self.root, "script:skip.py")
+        self.assertEqual(verdict, "skipped", observed)
 
     def test_the_manifest_in_this_tree_has_no_problems(self):
         report = selfcheck.run(root=ROOT, manifest=os.path.join(ROOT, "capabilities", "manifest.toml"))
