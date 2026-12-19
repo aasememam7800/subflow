@@ -17,3 +17,9 @@ What this change does not establish: platforms it was not run on, paths that wer
 ## Which rule this touches
 
 The rule in `docs/CONSTITUTION.md` that this change serves or is governed by, by number. If it serves none, say that too: a change that serves no rule is either the rule the document is missing or work nobody asked for.
+
+## Reading the API before you claim a tuple
+
+A head SHA is never carried between reads. Fetch the pull request object, the check runs for the SHA it returns, and `refs/pull/<n>/merge` in the same call, and compare the merge ref's second parent to that same SHA. If `updated_at` is newer than your previous read, the whole tuple is re-read rather than reused.
+
+Why it is written down: on 2026-12-19 a merge ref was reported stale because it was compared against a head read five minutes earlier; the branch had moved and the ref was correct. A tuple assembled from two reads at different times is not evidence, and the failure looks exactly like a real blocker.
