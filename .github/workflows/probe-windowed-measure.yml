@@ -1,0 +1,85 @@
+# -*- mode: yaml ; coding: utf-8 -*-
+# قياسات شاشة حقيقية على ويندوز لرأس مثبّت، بيتشغّل باليد.
+#
+# الـcheckout مثبّت على الـcommit المقصود (34c5d88) مش على الفرع اللي شايل
+# الـworkflow. يعني اللي بيتقاس هو الرأس بالظبط، والفرع ده مش جزء من الدليل.
+# مفيش أي ملف من كود المنتج في الفرع ده: الـworkflow والسكربت بس.
+name: Probe windowed no-speech measurements
+
+on:
+  workflow_dispatch:
+
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: 'windows'
+      PYTHONFAULTHANDLER: '1'
+      PYTHONUNBUFFERED: '1'
+      PYTHONIOENCODING: 'utf-8'
+      MEASURED_COMMIT: '34c5d8807f5f05012d29bb523316c5e1b99f9f01'
+    steps:
+      - name: Check out the head under measurement, pinned
+        uses: actions/checkout@v4
+        with:
+          ref: 34c5d8807f5f05012d29bb523316c5e1b99f9f01
+          path: app
+          fetch-depth: 1
+
+      - name: Check out this harness branch
+        uses: actions/checkout@v4
+        with:
+          path: probe
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+
+      - name: Install PySide6 6.12.1
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "PySide6-Essentials==6.12.1" "PySide6-Addons==6.12.1"
+
+      - name: Say exactly what was checked out
+        shell: bash
+        run: |
+          set -e
+          echo "app_head=$(git -C app rev-parse HEAD)"
+          echo "app_tree=$(git -C app rev-parse HEAD^{tree})"
+          echo "app_subject=$(git -C app log -1 --format=%s)"
+          echo "harness_head=$(git -C probe rev-parse HEAD)"
+          test "$(git -C app rev-parse HEAD)" = "34c5d8807f5f05012d29bb523316c5e1b99f9f01"
+
+      - name: The named test on this head, real windowed session
+        shell: bash
+        working-directory: app
+        run: python tools/run_tests.py tests/test_qt_filestate.py
+
+      - name: The language, marker and already-in-the-target tests, same head
+        shell: bash
+        working-directory: app
+        run: |
+          set -e
+          python tools/run_tests.py tests/test_qt_workspace_language_settings.py
+          python tools/run_tests.py tests/test_qt_workspace_sync_translation.py
+          python tools/run_tests.py tests/test_auto_keeps_edits.py
+
+      - name: Measurements from a visible 1440x900 window
+        shell: bash
+        working-directory: app
+        env:
+          APP_DIR: ${{ github.workspace }}/app
+          PROBE_OUT: ${{ github.workspace }}/probe-out
+        run: python ../probe/tools/windowed_no_speech_measure.py
+
+      - name: Keep the pictures even when a step failed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windowed-measure-pictures
+          path: probe-out/*.png
+          if-no-files-found: warn
