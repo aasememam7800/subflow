@@ -308,3 +308,28 @@ if __name__ == "__main__":
         # ولغة حقيقية ليها مسار ترجمة، فالتشغيل اللي بعده بيترجم فعلًا
         self.assertIn(saved.get("language"), ("ar", "en"))
         self.assertEqual(real_engine._translate.route(saved.get("language"), "en"), ["ar_en"])
+
+    def test_the_preset_never_saves_the_mixed_marker(self):
+        """حتى لو العلامة وصلت القالب من مسار تاني، الحفظ بيرجّع لغة حقيقية.
+
+        البوابة التانية: `_collect` بيمنع العلامة من إنها تدخل القالب، والحفظ
+        بيمنعها من إنها تنزل على القرص لو دخلت بأي طريق تاني.
+        """
+        from subflow_qt.preflight import MIXED_SOURCE
+        engine, window = self.make(behavior={}, lang="en")
+        window.settings["preset_src"] = "en"
+        window.batch.preset.src = MIXED_SOURCE
+        window.batch.save_preset()
+        self.assertEqual(window.batch.preset.src, "en")
+        self.assertEqual(window.settings["preset_src"], "en")
+        self.assertEqual((window.settings.get("client_preset") or {}).get("src"), "en")
+
+    def test_a_run_never_takes_the_mixed_marker_as_its_language(self):
+        """التشغيل بيقرا «مختلف» كـ"auto" (كل ملف بلغته)، مش كنص بيشبه لغة."""
+        from subflow_qt.preflight import MIXED_SOURCE
+        from subflow_qt.state import Preset
+        from subflow_qt.window import _run_language
+        preset = Preset("mixed", MIXED_SOURCE, "en")
+        self.assertEqual(_run_language(preset), "auto")
+        preset.src = "ar"
+        self.assertEqual(_run_language(preset), "ar")
