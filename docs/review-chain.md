@@ -204,3 +204,22 @@ message, but its committer is the person, not GitHub.
 every merge leaves `main` pending for half an hour and a gate that cries wolf
 gets ignored. `plan` names the commit that introduced the red tip and the
 revert command, including the `-m 1` a merge commit needs.
+
+## 7. A cancelled check is red, and a re-run is not a first attempt
+
+The main-is-red detector treats `cancelled` as red, on purpose. A required
+context that was cancelled did not pass; nobody knows what it would have done,
+and the one thing that is certain is that the merge commit was never tested by
+it. The same goes for `timed_out`, `startup_failure` and `action_required`.
+
+A re-run is not a green first attempt either. If a shard is cancelled halfway
+and the run is re-run, the re-run can be green and the first attempt is still a
+thing that happened to main. Rule 23 of the constitution says a flaky test is
+fixed rather than re-run; a cancelled test is the same argument one step
+earlier, and cancelling a slow job to free capacity is how a suite stops being
+evidence.
+
+So when the detector says main is red because a context was cancelled, it is
+not being wrong about the branch. It is reporting that the branch was left in a
+state nobody measured, and the fix is to run it again properly rather than to
+teach the detector that cancellation counts as success.
