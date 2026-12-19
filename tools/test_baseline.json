@@ -243,6 +243,10 @@
     "methods": 18,
     "plain": 0
   },
+  "tests/test_qt_burn_colour_survives_restart.py": {
+    "methods": 1,
+    "plain": 0
+  },
   "tests/test_qt_close_lock.py": {
     "methods": 5,
     "plain": 0

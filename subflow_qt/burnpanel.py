@@ -11,7 +11,14 @@ from .strings import tr
 from . import frozen
 from .widgets import button, label
 
+# الستايل بيتكتب بمفاتيحه (color_label، family)، والإعدادات بتتخزن بمفاتيحها
+# (font_color، font_name). الخريطة دي هي المكان الوحيد اللي الاتنين بيتقابلوا
+# فيه: من غيرها color_label كان بيتحسب على STYLE_KEYS فمايتخزنش خالص، واللون
+# اللي المستخدم اختاره كان بيرجع للقيمة القديمة بعد ما يقفل البرنامج ويفتحه.
 STYLE_KEYS = ("font_size", "font_color", "position", "outline", "font_name")
+STYLE_SETTINGS = {"font_size": "font_size", "color_label": "font_color",
+                  "position": "position", "outline": "outline",
+                  "family": "font_name"}
 
 
 def style_from_settings(settings, family=""):
@@ -223,10 +230,9 @@ class BurnSettings(QtWidgets.QFrame):
 
     def _changed(self):
         style = self.style()
-        for key in STYLE_KEYS:
-            if key in style:
-                self.settings[key] = style[key]
-        self.settings["font_name"] = style["family"]
+        for name, key in STYLE_SETTINGS.items():
+            if name in style:
+                self.settings[key] = style[name]
         try:
             self.engine.save_settings(self.settings)
         except Exception:
