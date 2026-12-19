@@ -321,9 +321,8 @@ expected = """Find and replace move through the lines and change only what was a
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
-person = "docs/capabilities/families-person.md#find"
-proven = {}
+check = "auto"
+proven = { "ui-control:find_field" = "tests/test_capability_window_lines.py::LinesFindTest::test_ui_control_find_field", "ui-control:find_next_btn" = "tests/test_capability_window_lines.py::LinesFindTest::test_ui_control_find_next_btn", "ui-control:replace_field" = "tests/test_capability_window_lines.py::LinesFindTest::test_ui_control_replace_field", "ui-control:replace_all_btn" = "tests/test_capability_window_lines.py::LinesFindTest::test_ui_control_replace_all_btn", "ui-control:replace_one_btn" = "tests/test_capability_window_lines.py::LinesFindTest::test_ui_control_replace_one_btn", "ui-control:change_btn" = "tests/test_capability_window_lines.py::LinesFindTest::test_ui_control_change_btn" }
 covers = ["ui-control:find_field", "ui-control:find_next_btn", "ui-control:replace_field", "ui-control:replace_all_btn", "ui-control:replace_one_btn", "ui-control:change_btn"]
 since = "2026-12-19"
 
@@ -336,9 +335,8 @@ expected = """Shifting the timing moves every selected line by the amount typed
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
-person = "docs/capabilities/families-person.md#shift"
-proven = {}
+check = "auto"
+proven = { "ui-control:shift_box" = "tests/test_capability_window_lines.py::LinesShiftTest::test_ui_control_shift_box", "ui-control:shift_apply" = "tests/test_capability_window_lines.py::LinesShiftTest::test_ui_control_shift_apply" }
 covers = ["ui-control:shift_box", "ui-control:shift_apply"]
 since = "2026-12-19"
 
@@ -395,7 +393,7 @@ expected = """The export screen reports what it is doing and closes clean
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
 check = "auto"
-proven = { "ui-control:export_btn" = "tests/test_qt_workspace_export.py::WorkspaceTest::test_each_checked_format_reaches_the_engine" }
+proven = { "ui-control:export_btn" = "tests/test_capability_window_export.py::ExportBarTest::test_ui_control_export_btn", "ui-control:formats_menu" = "tests/test_capability_window_export.py::ExportBarTest::test_ui_control_formats_menu", "ui-control:activity_button" = "tests/test_capability_window_export.py::ExportBarTest::test_ui_control_activity_button", "ui-control:activity_text" = "tests/test_capability_window_export.py::ExportBarTest::test_ui_control_activity_text", "ui-control:close_activity" = "tests/test_capability_window_export.py::ExportBarTest::test_ui_control_close_activity" }
 covers = ["ui-control:export_btn", "ui-control:formats_menu", "ui-control:activity_button", "ui-control:activity_text", "ui-control:close_activity"]
 since = "2026-12-19"
 
@@ -437,9 +435,8 @@ expected = """The log button opens the log of this run, not an empty folder
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
-person = "docs/capabilities/families-person.md#logui"
-proven = {}
+check = "auto"
+proven = { "ui-control:log_btn" = "tests/test_capability_window_tools.py::ToolsButtonsTest::test_ui_control_log_btn" }
 covers = ["ui-control:log_btn"]
 since = "2026-12-19"
 
@@ -452,9 +449,8 @@ expected = """The row filters show all, flagged or low-confidence rows and nothi
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
-person = "docs/capabilities/families-person.md#rowfilters"
-proven = {}
+check = "auto"
+proven = { "ui-registry:buttons[all]" = "tests/test_capability_window_lines.py::LinesFilterTest::test_ui_registry_buttons_all", "ui-registry:buttons[flagged]" = "tests/test_capability_window_lines.py::LinesFilterTest::test_ui_registry_buttons_flagged", "ui-registry:buttons[low]" = "tests/test_capability_window_lines.py::LinesFilterTest::test_ui_registry_buttons_low" }
 covers = ["ui-registry:buttons[all]", "ui-registry:buttons[flagged]", "ui-registry:buttons[low]"]
 since = "2026-12-19"
 
@@ -467,8 +463,7 @@ expected = """Every file type the check box offers runs on that type and reports
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
-person = "docs/capabilities/families-person.md#filetypes"
-proven = {}
+check = "auto"
+proven = { "ui-registry:checks[ass]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_ass", "ui-registry:checks[docx]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_docx", "ui-registry:checks[mp4]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_mp4", "ui-registry:checks[pdf]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_pdf", "ui-registry:checks[srt]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_srt", "ui-registry:checks[ssa]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_ssa", "ui-registry:checks[txt]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_txt", "ui-registry:checks[vtt]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_vtt" }
 covers = ["ui-registry:checks[ass]", "ui-registry:checks[docx]", "ui-registry:checks[mp4]", "ui-registry:checks[pdf]", "ui-registry:checks[srt]", "ui-registry:checks[ssa]", "ui-registry:checks[txt]", "ui-registry:checks[vtt]"]
 since = "2026-12-19"
