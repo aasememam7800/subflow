@@ -54,7 +54,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verdict:
+  # The job's own check run is attached to whatever ref the event ran on, which
+  # for issue_comment is the default branch. That cannot be avoided, so it is
+  # named so nobody can mistake it for a verdict status: the statuses are
+  # `verdict/code` and `verdict/readiness`, and they are posted on the pull
+  # request's head, never on main.
+  verdict-gate:
+    name: verdict-gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
