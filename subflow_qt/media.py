@@ -10,7 +10,7 @@ import random
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import bidi, theme
+from . import bidi, burn_text, theme
 from .strings import tr
 from .widgets import label
 
@@ -57,14 +57,27 @@ class VideoSurface(QtWidgets.QGraphicsView):
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.setBackgroundBrush(QtGui.QColor("#0a0c0e"))
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
         self.scene_ = QtWidgets.QGraphicsScene(self)
         self.setScene(self.scene_)
+        # الخلفية بتتخزن في كاش: من غير كده كل إطار فيديو كان بيعيد رسم
+        # التدرّج كله تحته، وده اللي كان بيبان وميض وإعادة رسم مع كل حركة.
+        self.setCacheMode(QtWidgets.QGraphicsView.CacheBackground)
+        self.setViewportUpdateMode(QtWidgets.QGraphicsView.MinimalViewportUpdate)
+        self.setOptimizationFlag(QtWidgets.QGraphicsView.DontSavePainterState, True)
         self.video_item = None
         self.text = ""
         self.style = {"font_size": 28, "color": "#FFFFFF", "position": "Bottom",
                       "outline": 3, "family": ""}
         self._picture = None
         self.player = None
+        # مستطيل الصورة جوه السطح (16:9 جوّه المساحة المتاحة)، ومكانه هو اللي
+        # بتترسم عليه الترجمة: الترجمة بتتقاس على الصورة مش على الحافة السودا.
+        self._frame = QtCore.QRectF()
+        self._fitted = None
+        # رسالة الحالة: ملف مش بيتفك، أو مفيش فيديو. سطح فاضي من غير كلام
+        # معناه المستخدم مش عارف إذا كان البرنامج شغال ولا لأ.
+        self.message = ""
 
     # ---------- الفيديو ----------
     def attach_video(self, path):
@@ -91,29 +104,85 @@ class VideoSurface(QtWidgets.QGraphicsView):
             return False
         return True
 
+    def video_aspect(self):
+        """نسبة الصورة: من الفيديو نفسه لو معروف، وإلا 16:9."""
+        try:
+            native = self.video_item.nativeSize()
+            if native.width() > 0 and native.height() > 0:
+                return float(native.width()) / float(native.height())
+        except Exception:
+            pass
+        return 16.0 / 9.0
+
+    def frame_rect(self, viewport=None):
+        """مستطيل الصورة جوه المساحة: 16:9 في النص، والحافة السودا حواليه.
+
+        الأول كان الفيديو بيتفرد على عرض السطح وطوله، فالصورة كانت بتتشوه
+        (سطح 440x168 = 2.6:1 لصورة 16:9)، والترجمة كانت بتتحسب على ارتفاع
+        السطح مش على ارتفاع الصورة.
+        """
+        rect = QtCore.QRectF(viewport if viewport is not None else self.viewport().rect())
+        if rect.width() <= 0 or rect.height() <= 0:
+            return rect
+        aspect = self.video_aspect()
+        width = rect.width()
+        height = width / aspect
+        if height > rect.height():
+            height = rect.height()
+            width = height * aspect
+        return QtCore.QRectF(rect.left() + (rect.width() - width) / 2.0,
+                             rect.top() + (rect.height() - height) / 2.0,
+                             width, height)
+
     def _fit_video_item(self):
+        """بيحط الصورة في مكانها جوّه السطح، وبيتخطّى لو المكان ما اتغيّرش.
+
+        السطح كان بيعيد الضبط في كل resize ولو نفس المقاس، وده بيعيد رسم
+        المشهد كله كل مرة (وميض مع كل حركة للنافذة).
+        """
+        viewport = QtCore.QRectF(self.viewport().rect())
+        self._frame = self.frame_rect(viewport)
         if self.video_item is None:
+            self._fitted = None
             return
-        rect = self.viewport().rect()
-        self.scene_.setSceneRect(0, 0, rect.width(), rect.height())
-        self.video_item.setSize(QtCore.QSizeF(rect.width(), rect.height()))
-        self.video_item.setPos(0, 0)
+        wanted = (viewport.width(), viewport.height(), self._frame.width(),
+                  self._frame.height(), self._frame.left(), self._frame.top())
+        if self._fitted == wanted:
+            return
+        self._fitted = wanted
+        self.scene_.setSceneRect(0, 0, viewport.width(), viewport.height())
+        self.video_item.setSize(QtCore.QSizeF(self._frame.width(), self._frame.height()))
+        self.video_item.setPos(self._frame.left(), self._frame.top())
 
     def detach_video(self):
+        """بيفصل المشغّل. الترتيب هنا مهم: أي إشارة بتوصل بعد مسح المشغّل
+        بتبقى على كائن خلص عمره، وده اللي كان بيوقّع البرنامج عند القفل."""
         if self.video_item is not None:
             try:
                 self.scene_.removeItem(self.video_item)
             except Exception:
                 pass
             self.video_item = None
-        if self.player is not None:
+        player, self.player = self.player, None
+        if player is not None:
             try:
-                self.player.stop()
-                self.player.setSource(QtCore.QUrl())
+                # الإشارات الأول: مشغّل بيتبعت له خطأ وهو بيتمسح كان بيكلّم
+                # الكارت بعد ما بقى هو نفسه في الطريق للخروج.
+                player.blockSignals(True)
             except Exception:
                 pass
-            self.player.deleteLater()
-            self.player = None
+            try:
+                player.stop()
+                player.setVideoOutput(None)
+                player.setSource(QtCore.QUrl())
+            except Exception:
+                pass
+            try:
+                player.deleteLater()
+            except Exception:
+                pass
+        self._fitted = None
+        self._frame = QtCore.QRectF()
 
     def position_ms(self):
         if self.player is not None:
@@ -186,10 +255,29 @@ class VideoSurface(QtWidgets.QGraphicsView):
             self.viewport().update()
 
     def set_style(self, style):
+        if dict(style or {}) == self.style:
+            return
         self.style = dict(style or {})
         self.viewport().update()
 
+    def set_message(self, text):
+        """كلام على السطح بدل ما يسيب المستخدم قدام صندوق فاضي."""
+        text = str(text or "")
+        if text == self.message:
+            return
+        self.message = text
+        self.viewport().update()
+
     # ---------- الرسم ----------
+    def sizeHint(self):
+        """الارتفاع من العرض بنسبة الصورة: 16:9، وبحد أدنى 160 وأقصى 320.
+
+        السطح كان بياخد الحد الأدنى بس، فالصورة كانت شريط رفيع (440x168)
+        والمساحة الفاضية تحت بيروح لمعاينة الأسلوب اللي بتقول نفس الكلام.
+        """
+        width = self.width() or 320
+        return QtCore.QSize(width, int(max(160, min(320, width * 9 / 16.0))))
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._fit_video_item()
@@ -197,7 +285,11 @@ class VideoSurface(QtWidgets.QGraphicsView):
     def drawBackground(self, painter, rect):
         painter.fillRect(rect, QtGui.QColor("#0a0c0e"))
         if self._picture is not None:
-            painter.drawImage(rect, self._picture)
+            painter.drawImage(self._frame or rect, self._picture)
+            return
+        if self.video_item is not None:
+            # الصورة بتغطي مكانها: رسم التدرّج تحتها كل إطار كان شغل ضايع
+            # وسبب الوميض اللي المستخدم شافه.
             return
         # إطار رمادي ضبابي زي التصميم لما مفيش صورة
         gradient = QtGui.QRadialGradient(rect.center(), max(rect.width(), rect.height()) * 0.7)
@@ -207,7 +299,7 @@ class VideoSurface(QtWidgets.QGraphicsView):
         painter.fillRect(rect, gradient)
 
     def drawForeground(self, painter, rect):
-        if not self.text:
+        if not self.text and not self.message:
             return
         # المستطيل اللي بيتحسب عليه النص هو اللي بيتشاف فعلًا، مش مستطيل
         # المشهد: المشهد أوسع من النافذة، فالنص كان بيرسم بره الحافة ويتقطع.
@@ -217,43 +309,22 @@ class VideoSurface(QtWidgets.QGraphicsView):
                 rect = rect.intersected(visible)
         except Exception:
             pass
+        if self._frame.isEmpty():
+            self._frame = self.frame_rect()
         painter.save()
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        size = int(self.style.get("font_size", 28) or 28)
-        family = self.style.get("family") or ""
-        font = QtGui.QFont(family) if family else QtGui.QFont()
-        # نفس مقياس libass: الخط معرّف على ارتفاع 288، فبيتكبّر مع الإطار
-        scale = max(0.35, rect.height() / 288.0)
-        font.setPixelSize(max(11, int(size * scale)))
-        font.setWeight(QtGui.QFont.DemiBold)
-        # السطر الطويل بيتصغّر لحد ما يدخل الإطار بدل ما يتقطع من الجناب:
-        # المعاينة دي المكان اللي بيتأكد فيه إن الصياغة صح.
-        room = max(40.0, rect.width() - 16.0)
-        metrics = QtGui.QFontMetricsF(font)
-        for _ in range(24):
-            width = metrics.horizontalAdvance(self.text)
-            if width <= room or font.pixelSize() <= 11:
-                break
-            font.setPixelSize(max(11, int(font.pixelSize() * max(0.6, room / width))))
-            metrics = QtGui.QFontMetricsF(font)
-        # القصّ الأخير: مهما كان اتجاه النص، العرض المرسوم ما بيعديش المساحة.
-        # ElideRight بيسيب بداية النص المنطقية ظاهرة في العربي والإنجليزي (اتأكدت
-        # من الرسم: ElideLeft في العربي كان بياكل أول الجملة).
-        shown = metrics.elidedText(self.text, QtCore.Qt.ElideRight, room)
-        width = metrics.horizontalAdvance(shown)
-        x = rect.center().x() - width / 2.0
-        if str(self.style.get("position", "Bottom")).lower() == "top":
-            y = rect.top() + rect.height() * 0.14
-        else:
-            y = rect.bottom() - rect.height() * 0.08
-        path = QtGui.QPainterPath()
-        path.addText(x, y, font, shown)
-        outline = int(self.style.get("outline", 3) or 0)
-        if outline:
-            pen = QtGui.QPen(QtGui.QColor("#000000"), outline, QtCore.Qt.SolidLine,
-                             QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
-            painter.strokePath(path, pen)
-        painter.fillPath(path, QtGui.QColor(self.style.get("color", "#FFFFFF")))
+        # النص بيتقري بمحرك النص بتاع Qt (ترتيب وتوصيل وخط بديل)، ومابيتقصّش:
+        # اللي على السطح لازم يكون هو اللي هيتحرق، والحروف ما تنقصش.
+        if self.text:
+            burn_text.draw(painter, self._frame or rect, self.text, self.style,
+                           self.style.get("position", "Bottom"))
+        if self.message:
+            painter.setPen(QtGui.QColor("#9aa4ae"))
+            font = QtGui.QFont()
+            font.setPixelSize(13)
+            painter.setFont(font)
+            painter.drawText(rect.adjusted(14, 14, -14, -14),
+                             int(QtCore.Qt.AlignCenter | QtCore.Qt.TextWordWrap), self.message)
         painter.restore()
 
 
@@ -262,14 +333,21 @@ class PlayerCard(QtWidgets.QWidget):
 
     followChanged = QtCore.Signal(bool)
     playToggled = QtCore.Signal(bool)
+    # السطر اللي تحت المؤشر: القايمة بتختاره، فالواجهة كلها بتتحرك مع بعضها
+    cueFollowed = QtCore.Signal(int)
+    # مكان المشغّل بيتحرك: الموجة بتتحرك معاه
+    positionMoved = QtCore.Signal(float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.duration = 0.0
         self.position = 0.0
         self.burned_path = ""
+        self._loaded_path = ""
         self.follow = True
         self.playing = False
+        self._lookup = None
+        self._shown = None
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -296,6 +374,8 @@ class PlayerCard(QtWidgets.QWidget):
         self.play_btn.clicked.connect(self._toggle_play)
         self.time = label("", "PlayerTime")
         self.error = label("", "Warn")
+        # رسالة الفشل فيها اسم الملف، والعمود ضيق: بتلفّ بدل ما تتقصّ
+        self.error.setWordWrap(True)
         self.error.hide()
         self.follow_btn = QtWidgets.QPushButton()
         self.follow_btn.setObjectName("Toggle")
@@ -333,21 +413,129 @@ class PlayerCard(QtWidgets.QWidget):
     def set_text(self, text):
         self.surface.set_text(text)
 
+    def set_cue_lookup(self, lookup):
+        """الشاشة بتدّي الكارت دالة: الثواني ← (فهرس السطر، السطر) أو لا شيء."""
+        self._lookup = lookup
+
+    def cue_at(self, seconds):
+        """السطر اللي بيغطي اللحظة دي، من غير ما نلمس السطح."""
+        if self._lookup is None:
+            return None
+        try:
+            return self._lookup(float(seconds))
+        except Exception:
+            return None
+
+    def follow_position(self, seconds=None):
+        """السطر اللي تحت المؤشر بيتعرض على الصورة، والقايمة بتختاره.
+
+        ده اللي كان ناقص: السطح كان بيعرض السطر المختار بس، فطول ما الفيديو
+        شغال السطر ما بيمشيش مع الوقت، ومفيش حرق حي على الصورة.
+        """
+        if not self.follow:
+            return None
+        if seconds is None:
+            seconds = self.position
+        found = self.cue_at(seconds)
+        if found is None:
+            if self._shown is not None:
+                self._shown = None
+                self.surface.set_text("")
+            return None
+        index, row = found
+        if index != self._shown:
+            self._shown = index
+            self.cueFollowed.emit(int(index))
+        self.surface.set_text(getattr(row, "text", ""))
+        return found
+
+    def _on_follow(self, checked):
+        self.follow = bool(checked)
+        self.followChanged.emit(self.follow)
+
+    def show_cue(self, index, text):
+        """السطر المختار بإيد المستخدم: يتعرض فورًا، والاتّباع بيفضل شغال."""
+        self._shown = int(index) if index is not None else None
+        self.surface.set_text(text)
+
     def set_style(self, style):
         self.surface.set_style(style)
 
     def load_video(self, path):
+        self._loaded_path = str(path or "")
         ok = self.surface.attach_video(path)
         if ok:
             self._timer.start()
             self.error.setText("")
             self.error.hide()
+            self.surface.set_message("")
+            self._watch_player()
         else:
             self._timer.stop()
             # إطار ساكت معناه المستخدم مش عارف إذا كان الملف اتفتح ولا لأ
             self.error.setText(tr("player_cannot_open") % os.path.basename(str(path or "")))
             self.error.show()
+            self.surface.set_message(self.error.text())
         return ok
+
+    def _watch_player(self):
+        """حالة التشغيل بتتقرأ من المشغّل نفسه، مش من زرار المستخدم.
+
+        `playing` كان بيتحط من الزرار بس: لو الفيديو خلص أو المشغّل وقف،
+        الزمن كان بيفضل واقف والزرار بيفضل على «إيقاف».
+
+        الربط مرة واحدة لكل مشغّل: كل تحميل بيعمل مشغّل جديد، وربط متكرر
+        على نفس المشغّل كان بيخلي الإشارة الواحدة تتنفّذ كذا مرة.
+        """
+        player = self.surface.player
+        if player is None or player is getattr(self, "_watched", None):
+            return
+        self._watched = player
+        try:
+            player.playbackStateChanged.connect(self._on_state)
+            player.errorOccurred.connect(self._on_error)
+        except Exception:
+            pass
+
+    def _on_state(self, state):
+        if not self._from_current_player():
+            return
+        try:
+            from PySide6 import QtMultimedia
+            playing = state == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState
+        except Exception:
+            playing = False
+        if playing != self.playing:
+            self.playing = playing
+            self.play_btn.setText("\u23f8" if playing else "\u25b6")
+            self.playToggled.emit(playing)
+        if playing:
+            self.follow_position()
+
+    def _from_current_player(self):
+        """الإشارة دي من المشغّل اللي على السطح دلوقتي؟
+
+        مشغّل قديم بيتبعت له خطأ بعد ما السطح راح لمشغّل تاني (أو ما بقاش
+        فيه مشغّل) إشارته بتتساب: اللي بيتعرض دلوقتي هو اللي يهم.
+        """
+        player = getattr(self, "_watched", None)
+        try:
+            return player is not None and self.sender() is player \
+                and self.surface.player is player
+        except Exception:
+            return False
+
+    def _on_error(self, _error, reason=""):
+        """ملف مش بيتفك: السطح بيقول السبب بدل ما يفضل فاضي."""
+        if not self._from_current_player():
+            return
+        text = tr("player_cannot_open") % os.path.basename(
+            str(self.burned_path or self._loaded_path or ""))
+        if reason:
+            text = "%s\n%s" % (text, str(reason)[:120])
+        self.error.setText(text)
+        self.error.show()
+        self.surface.set_message(text)
 
     def load_burned(self, path):
         """الملف المحروق: اللي المستخدم هيشحنه، مش الأصل."""
@@ -362,18 +550,52 @@ class PlayerCard(QtWidgets.QWidget):
             self.playing = False
             self.play_btn.setText("\u25b6")
         else:
+            # التشغيل بيبدأ مع الحرق: لو المؤشر برّه أي سطر، بنروح لبداية
+            # السطر اللي جاي (أو المختار)، والسطر يظهر على الصورة في نفس اللحظة.
+            self.start_at_burn()
             self.surface.play()
             self.playing = True
             self.play_btn.setText("\u23f8")
         self.playToggled.emit(self.playing)
 
-    def _on_follow(self, checked):
-        self.follow = bool(checked)
-        self.followChanged.emit(self.follow)
+    def start_at_burn(self):
+        """مكان التشغيل: السطر اللي المؤشر جوّاه، أو اللي بعده من أوله.
+
+        من غير كده التشغيل بيبدأ في نص سطر أو في فراغ بين سطرين، وأول ما
+        الحرق يظهر بيبقى السطر اتقطع من أوله.
+        """
+        here = self.cue_at(self.position)
+        if here is not None:
+            self.show_cue(here[0], getattr(here[1], "text", ""))
+            return here
+        nxt = self._next_cue(self.position)
+        if nxt is None:
+            return None
+        self.seek(float(getattr(nxt[1], "start", self.position)))
+        self.show_cue(nxt[0], getattr(nxt[1], "text", ""))
+        return nxt
 
     def seek(self, seconds):
         self.set_position(seconds)
         self.surface.seek(seconds)
+
+    def _next_cue(self, seconds):
+        """أول سطر بيبدأ بعد اللحظة دي: بنجرّب على خطوات صغيرة معقولة."""
+        if self._lookup is None:
+            return None
+        try:
+            start = float(seconds)
+            end = float(self.duration or start + 1.0)
+        except Exception:
+            return None
+        step = 0.05
+        moment = start
+        while moment <= end:
+            moment += step
+            found = self.cue_at(moment)
+            if found is not None:
+                return found
+        return None
 
     def _tick(self):
         if not self.playing:
@@ -381,6 +603,9 @@ class PlayerCard(QtWidgets.QWidget):
         ms = self.surface.position_ms()
         if ms:
             self.set_position(ms / 1000.0)
+            # الصورة والقايمة بيمشوا مع الوقت
+            self.follow_position()
+            self.positionMoved.emit(self.position)
 
     def _refresh_time(self):
         self.time.setText("%s / %s" % (bidi.duration(self.position), bidi.duration(self.duration)))
@@ -415,6 +640,9 @@ class Waveform(QtWidgets.QWidget):
         self.duration = 0.0
         self.position = 0.0
         self.selected = 0
+        # مكان الماوس: بيترسم في المسطرة تحت، مش كتلميح راكب على سبانات
+        # السطور (التلميح كان بيغطي السطر اللي المستخدم بيحاول يقراه).
+        self.hover = None
         self.setCursor(QtCore.Qt.PointingHandCursor)
 
     def sizeHint(self):
@@ -509,6 +737,19 @@ class Waveform(QtWidgets.QWidget):
                     box = QtCore.QRectF(x - 45, rect.bottom() + 2, 90, 15)
                     flags = QtCore.Qt.AlignHCenter
                 painter.drawText(box, flags | QtCore.Qt.AlignVCenter, text)
+        # زمن الماوس: شارة صغيرة فوق المسطرة، جوه حدود الموجة
+        if self.hover is not None:
+            stamp = bidi.duration(self.hover)
+            metrics = painter.fontMetrics()
+            width = metrics.horizontalAdvance(stamp) + 10
+            left = rect.left() + rect.width() * (self.hover / self.duration) - width / 2.0
+            left = max(rect.left(), min(rect.right() - width, left))
+            box = QtCore.QRectF(left, rect.bottom() - 17, width, 15)
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor("#1b2026"))
+            painter.drawRoundedRect(box, 3, 3)
+            painter.setPen(QtGui.QColor(colors["text"]))
+            painter.drawText(box, int(QtCore.Qt.AlignCenter), stamp)
 
     # ---------- أحداث ----------
     def _seconds_at(self, x):
@@ -527,7 +768,15 @@ class Waveform(QtWidgets.QWidget):
 
     def mouseMoveEvent(self, event):
         seconds = self._seconds_at(event.position().x())
-        self.setToolTip(bidi.duration(seconds))
+        if seconds != self.hover:
+            self.hover = seconds
+            self.update()
+
+    def leaveEvent(self, event):
+        if self.hover is not None:
+            self.hover = None
+            self.update()
+        super().leaveEvent(event)
 
 
 def _time_box():
@@ -535,8 +784,8 @@ def _time_box():
     frame = QtWidgets.QFrame()
     frame.setObjectName("TimeBox")
     layout = QtWidgets.QVBoxLayout(frame)
-    layout.setContentsMargins(8, 2, 8, 4)
-    layout.setSpacing(0)
+    layout.setContentsMargins(10, 4, 10, 6)
+    layout.setSpacing(2)
     caption = label("", "TimeCaption")
     caption.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
     edit = QtWidgets.QLineEdit()
@@ -561,6 +810,11 @@ class LineDetail(QtWidgets.QWidget):
         self.line = None
         self.index = -1
         self.style = {}
+        # الفيديو اللي فوق بيحرق السطر حي، فالمعاينة الصغيرة دي بتبقى تكرار
+        # بياخد مساحة من غير فايدة
+        self.has_video = False
+        self._visible = {}
+        self._applying = False
         self.setObjectName("DetailCard")
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(10, 8, 10, 8)
@@ -586,7 +840,9 @@ class LineDetail(QtWidgets.QWidget):
         self.to_edit.editingFinished.connect(lambda: self._commit("end"))
         times.addWidget(self.from_box, 1)      # «من» على اليمين في العربي
         times.addWidget(self.to_box, 1)
-        root.addLayout(times)
+        self.times_holder = QtWidgets.QWidget()
+        self.times_holder.setLayout(times)
+        root.addWidget(self.times_holder)
 
         self.speed = label("", "DetailMeta")
         self.speed_bar = QtWidgets.QProgressBar()
@@ -603,9 +859,61 @@ class LineDetail(QtWidgets.QWidget):
 
         self.preview = _StylePreview()
         self.preview_title = label("", "DetailMeta")
+        # مفيش سطر مختار: الكارت ما بيعرضش صناديق فاضية، بيقول إن مفيش حاجة
+        # مختارة. الصناديق الفاضية دي هي اللي المستخدم كان بيشوفها مربعات
+        # سودة تحت الفيديو.
+        self.empty_hint = label("", "DetailMeta")
+        self.empty_hint.setWordWrap(True)
+        # بيفضل ملزوق تحت العنوان: من غير كده التخطيط بيكبّره على حساب
+        # المساحة الفاضية، والنص يبان في نص الكارت
+        self.empty_hint.setAlignment(QtCore.Qt.AlignTop | QtCore.Qt.AlignLeading)
+        self.empty_hint.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
+                                      QtWidgets.QSizePolicy.Maximum)
+        root.addWidget(self.empty_hint)
         root.addWidget(self.preview_title)
         root.addWidget(self.preview, 1)
         self.retranslate()
+
+    def set_has_video(self, loaded):
+        """الفيديو موجود: المعاينة الصغيرة بتختفي، والسطح هو اللي بيعرض الحرق."""
+        self.has_video = bool(loaded)
+        self._apply_visibility()
+
+    def _show(self, widget, wanted):
+        """بيغيّر الظهور بس لما القيمة المطلوبة تتغيّر.
+
+        setVisible بنفس القيمة بيعمل دورة تخطيط في Qt، ودورة التخطيط دي
+        بترجّع resizeEvent، فالودجت كان بيلف في حلقة (ووقّع البرنامج).
+        """
+        wanted = bool(wanted)
+        if self._visible.get(id(widget), None) == wanted:
+            return
+        self._visible[id(widget)] = wanted
+        widget.setVisible(wanted)
+
+    def _apply_visibility(self, from_resize=False):
+        """مين يبان في الكارت: المحتوى لما فيه سطر، والحاجة اللي بتتنازل الأول.
+
+        `from_resize` بيمسّ المعاينة بس: ارتفاع الكارت بيتغيّر لما نلمس
+        الودجتس، فلمسها كلها من resizeEvent كان بيعمل حلقة لا تنتهي.
+        """
+        if getattr(self, "_applying", False):
+            return
+        self._applying = True
+        try:
+            short = self.height() < 260
+            has_line = self.line is not None
+            if not from_resize:
+                for widget, wanted in ((self.times_holder, has_line), (self.speed, has_line),
+                                       (self.speed_bar, has_line), (self.style_line, has_line),
+                                       (self.empty_hint, not has_line),
+                                       (self.flag_btn, has_line)):
+                    self._show(widget, wanted)
+            show_preview = has_line and not short and not self.has_video
+            self._show(self.preview, show_preview)
+            self._show(self.preview_title, show_preview)
+        finally:
+            self._applying = False
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -613,10 +921,7 @@ class LineDetail(QtWidgets.QWidget):
         # التايم كود بتتقص. معاينة الأسلوب أول حاجة تتنازل، وهي أصغر جزء.
         # الترتيب: معاينة الأسلوب الأول، وبعدها سطر سرعة القراءة. «من» و«إلى»
         # ما بيصغروش ولا بيتقصّوا في أي حال.
-        short = self.height() < 260
-        if hasattr(self, "preview"):
-            self.preview.setVisible(not short)
-            self.preview_title.setVisible(not short)
+        self._apply_visibility(from_resize=True)
         tight = self.height() < 220
         if hasattr(self, "speed"):
             self.speed.setVisible(not tight)
@@ -627,6 +932,7 @@ class LineDetail(QtWidgets.QWidget):
         self.to_label.setText(tr("to_word"))
         self.flag_btn.setText(tr("flag_line"))
         self.preview_title.setText(tr("style_preview_title"))
+        self.empty_hint.setText(tr("no_line_selected_hint"))
         if self.line is None:
             self.title.setText(tr("no_line_selected"))
             self.speed.setText("")
@@ -647,6 +953,7 @@ class LineDetail(QtWidgets.QWidget):
             self.speed_bar.setValue(0)
             self.style_line.setText("")
             self.preview.set_text("")
+            self._apply_visibility()
             return
         # مفيش رقم ثقة هنا: القيمة مش معايَرة، واللون في القايمة والسطر
         # المتعلّم هما اللي بيقولوا إن السطر محتاج مراجعة.
@@ -661,6 +968,7 @@ class LineDetail(QtWidgets.QWidget):
         self._paint_style()
         self.preview.set_text(line.text)
         self.preview.set_style(self.style)
+        self._apply_visibility()
 
     def set_style(self, style):
         self.style = dict(style or {})
@@ -697,6 +1005,8 @@ class _StylePreview(QtWidgets.QWidget):
         self.setMinimumHeight(48)
         self.text = ""
         self.style = {}
+        # السطور اللي اترسمت آخر مرة: اللي في المعاينة هو اللي في الحرق
+        self.drawn = []
 
     def set_text(self, text):
         self.text = str(text or "")
@@ -719,20 +1029,7 @@ class _StylePreview(QtWidgets.QWidget):
         painter.fillRect(rect, gradient)
         if not self.text:
             return
-        size = int(self.style.get("font_size", 28) or 28)
-        font = QtGui.QFont(self.style.get("family") or "")
-        font.setPixelSize(max(10, int(size * rect.height() / 288.0 * 0.8)))
-        font.setWeight(QtGui.QFont.DemiBold)
-        metrics = QtGui.QFontMetricsF(font)
-        shown = metrics.elidedText(self.text, QtCore.Qt.ElideRight, rect.width() - 16)
-        width = metrics.horizontalAdvance(shown)
-        x = rect.center().x() - width / 2.0
-        y = rect.bottom() - rect.height() * 0.18
-        text_path = QtGui.QPainterPath()
-        text_path.addText(x, y, font, shown)
-        outline = int(self.style.get("outline", 3) or 0)
-        if outline:
-            painter.strokePath(text_path, QtGui.QPen(QtGui.QColor("#000000"), max(1.0, outline * 0.7),
-                                                     QtCore.Qt.SolidLine, QtCore.Qt.RoundCap,
-                                                     QtCore.Qt.RoundJoin))
-        painter.fillPath(text_path, QtGui.QColor(self.style.get("color", "#FFFFFF")))
+        # نفس راسم نص الحرق: السطر بيتقري صح (عربي فيه رقم أو كلمة لاتينية
+        # كان بيتطبع فوق نفسه)، ولو طويل بيتلفّ على سطرين بدل ما يتقصّ.
+        self.drawn = burn_text.draw(painter, rect, self.text, self.style,
+                                    self.style.get("position", "Bottom"))

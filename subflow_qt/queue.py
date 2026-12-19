@@ -7,6 +7,8 @@
 """
 import os
 
+import i18n
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import bidi, theme
@@ -143,20 +145,20 @@ class QueueRow(QtWidgets.QFrame):
         text.setContentsMargins(0, 0, 0, 0)
         text.setSpacing(1)
         self.name = label("", "QueueName")
-        self.name.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.name.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
         self.name.setFixedHeight(17)
         self.meta = label("", "QueueMeta")
-        self.meta.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.meta.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
         self.meta.setFixedHeight(17)
         self.reason = label("", "QueueReason")
-        self.reason.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.reason.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
         self.reason.setTextFormat(QtCore.Qt.RichText)
         self.reason.linkActivated.connect(lambda _link: self.logRequested.emit(self.index))
         self.reason.setFixedHeight(22)
         self.reason.hide()
         # أرقام السطور اللي وقعت في الفحص: سطر لوحده تحت الحكم
         self.cues = label("", "QueueCues")
-        self.cues.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.cues.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
         self.cues.setTextFormat(QtCore.Qt.PlainText)
         self.cues.setFixedHeight(18)
         self.cues.hide()
@@ -164,8 +166,10 @@ class QueueRow(QtWidgets.QFrame):
         self.progress.setObjectName("RowProgress")
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(3)
+        self.progress.setFixedHeight(6)
         self.progress.hide()
+        self.stage_line = None
+        self._has_stage_line = False
         text.addWidget(self.name)
         text.addWidget(self.meta)
         text.addWidget(self.reason)
@@ -194,6 +198,16 @@ class QueueRow(QtWidgets.QFrame):
         body.addLayout(side, 0)
         outer.addLayout(body, 1)
         column.addLayout(outer)
+        # سطر المرحلة الحالية: جوه الكارت ده، تحت الاسم، وبعرض الكارت كله —
+        # هو بيخص الملف ده، ومكانه فوق الكروت كان بيتقري على إنه بتاع
+        # ملخص الدفعة لما الطابور فيه أكتر من ملف.
+        self.stage_line_holder = QtWidgets.QWidget()
+        self.stage_line_holder.setObjectName("QueueStageLine")
+        holder = QtWidgets.QHBoxLayout(self.stage_line_holder)
+        holder.setContentsMargins(11, 2, 8, 2)
+        holder.setSpacing(0)
+        self.stage_line_holder.hide()
+        column.addWidget(self.stage_line_holder)
         # المراحل والمخارج بتفتح جوه الصف نفسه، مش تاب ولا نافذة تانية
         self.stage_list = StageList(self)
         self.stage_list.openRequested.connect(self.openRequested.emit)
@@ -206,6 +220,15 @@ class QueueRow(QtWidgets.QFrame):
         column.addWidget(self.stage_holder)
 
     # ---------- نصوص ----------
+    def _leading_mark(self):
+        """علامة اتجاه قبل اسم الملف في العربي.
+
+        Qt بتحاذي السطر حسب اتجاه أول حرف فيه: اسم الملف لاتيني معزول، فسطر
+        البيانات العربي جنبه كان بيقعد على الجهة التانية على نفس المحاذاة.
+        علامة RLM واحدة بتخلّي السطرين من نفس الجهة، وما بتبانش.
+        """
+        return "\u200f" if i18n.language() == "ar" else ""
+
     def _texts(self):
         self._in_texts = True
         try:
@@ -216,7 +239,11 @@ class QueueRow(QtWidgets.QFrame):
     def _fill_texts(self):
         entry = self.entry
         self.chip.setText(self._chip_text())
-        self.name.setText(bidi.filename(entry.name))
+        # الشيب ما بيتقصّش: التخطيط كان بيزنقه لما اسم الملف يطول، فالنص
+        # العربي كان بيتقطع من أوله. الحد الأدنى بيسيب اسم الملف هو اللي
+        # يتقصّ (هو اللي فيه التلميح بالاسم الكامل).
+        self.chip.setMinimumWidth(self.chip.sizeHint().width())
+        self.name.setText(self._leading_mark() + bidi.filename(entry.name))
         self.name.setToolTip(entry.path)
         self._fit_name()
         self.meta.setText(self._meta_text())
@@ -319,6 +346,37 @@ class QueueRow(QtWidgets.QFrame):
         if expanded != self.expanded:
             self.toggle_expanded()
 
+    def add_stage_line(self, widget):
+        """سطر المرحلة جوه الكارت ده، تحت الاسم."""
+        layout = self.stage_line_holder.layout()
+        if widget.parent() is not self.stage_line_holder:
+            widget.setParent(self.stage_line_holder)
+        layout.addWidget(widget)
+        self.stage_line = widget
+        self._has_stage_line = True
+        self.stage_line_holder.show()
+        # السطر بيتظهر ويتخفي بعد ما بيتحط في الكارت، فالارتفاع بيتحسب تاني
+        # مع كل تغيير في ظهوره - وإلا الكارت بيفضل على طول قديم.
+        widget.installEventFilter(self)
+        self._apply_height()
+
+    def release_stage_line(self):
+        """السطر بيسيب الكارت قبل ما الكارت يتمسح.
+
+        الصف بيتعاد بناؤه كل ما الملف يتغيّر، والودجت اللي جوه الصف بيتمسح
+        معاه — فسطر التقدّم كان بيختفي أول تحديث للحالة.
+        """
+        widget, self.stage_line = self.stage_line, None
+        self._has_stage_line = False
+        self.stage_line_holder.hide()
+        if widget is not None:
+            widget.removeEventFilter(self)
+            widget.setParent(None)
+        # الكارت بيرجع لطوله في نفس اللحظة: من غير الحساب ده الارتفاع القديم
+        # بيفضل (٢٢ بكسل زيادة) لحد أول تحديث حالة بعده.
+        self._apply_height()
+        return widget
+
     def refresh_stages(self, entry):
         self.entry = entry
         self.stage_list.refresh(entry)
@@ -357,6 +415,12 @@ class QueueRow(QtWidgets.QFrame):
             if height <= 0:
                 height = self.stage_list.sizeHint().height()
             extra = max(24, height) + 4      # هامش تحت حاوية المراحل
+        if self.stage_line is not None and self._has_stage_line \
+                and not self.stage_line.isHidden():
+            # السطر ارتفاعه ثابت (سطر واحد)، والحاوية هامشها ٢ تحت.
+            # السطر المخفي مش بياخد مساحة: الكارت كان بيطول ٢٢ بكسل عشان
+            # سطر متحطّ في الكارت بس مش معروض (مفيش ملف شغّال).
+            extra += self.stage_line.height() + 2
         wanted = base + extra
         if self.height() != wanted:
             self.setFixedHeight(wanted)
@@ -367,7 +431,7 @@ class QueueRow(QtWidgets.QFrame):
         room = self.width() - 22 - (self.chip.sizeHint().width() + 12)
         if room <= 40:
             return
-        full = bidi.filename(self.entry.name)
+        full = self._leading_mark() + bidi.filename(self.entry.name)
         elided = self.name.fontMetrics().elidedText(
             full, QtCore.Qt.ElideMiddle, room)
         if elided != self.name.text():
@@ -383,6 +447,13 @@ class QueueRow(QtWidgets.QFrame):
         if self.failed and not self._in_texts:
             # سطر السبب بيتقص حسب عرضه، فلازم يتعيد حسابه مع كل عرض جديد
             self._texts()
+
+    def eventFilter(self, watched, event):
+        """ظهور سطر التقدّم واختفاؤه بيغيّروا ارتفاع الكارت في نفس اللحظة."""
+        if watched is self.stage_line and event.type() in (QtCore.QEvent.Show,
+                                                           QtCore.QEvent.Hide):
+            self._apply_height()
+        return super(QueueRow, self).eventFilter(watched, event)
 
     def _repolish(self):
         self.style().unpolish(self)
@@ -495,6 +566,35 @@ class QueuePanel(QtWidgets.QWidget):
         self.retranslate()
         self.rebuild()
 
+    def add_progress(self, widget):
+        """سطر التقدّم بيدخل جوه كارت الملف اللي بيتعالج، تحت اسمه."""
+        self.progress_widget = widget
+        self._place_progress()
+
+    def _place_progress(self):
+        """السطر بيتنقل لكارت الملف الحالي، وبيختفي لو مفيش ملف."""
+        widget = getattr(self, "progress_widget", None)
+        if widget is None:
+            return
+        try:
+            current = self.batch.current()
+        except Exception:
+            current = None
+        target = None
+        for row in self.rows:
+            if current is not None and row.entry is current:
+                target = row
+                break
+        if target is None and self.rows:
+            target = self.rows[min(max(self._selected, 0), len(self.rows) - 1)]
+        for row in self.rows:
+            if row is not target and row.stage_line is widget:
+                row.release_stage_line()
+        if target is None:
+            widget.hide()
+            return
+        target.add_stage_line(widget)
+
     # ---------- نصوص ----------
     def retranslate(self):
         self.title.setText(tr("queue_title"))
@@ -507,6 +607,7 @@ class QueuePanel(QtWidgets.QWidget):
     # ---------- بناء ----------
     def rebuild(self):
         for row in self.rows:
+            row.release_stage_line()
             row.setParent(None)
             row.deleteLater()
         self.rows = []
@@ -519,6 +620,7 @@ class QueuePanel(QtWidgets.QWidget):
             self._wire(row)
             self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
             self.rows.append(row)
+        self._place_progress()
         self.refresh_summary()
 
     def _refresh_one(self, index):
@@ -533,8 +635,10 @@ class QueuePanel(QtWidgets.QWidget):
             self._wire(row)
             self.rows_layout.insertWidget(index, row)
             self.rows[index] = row
+            old.release_stage_line()
             old.setParent(None)
             old.deleteLater()
+            self._place_progress()
             self.refresh_summary()
 
     def _wire(self, row):
@@ -564,6 +668,7 @@ class QueuePanel(QtWidgets.QWidget):
 
     def select(self, index):
         self._selected = int(index or 0)
+        self._place_progress()
         for position, row in enumerate(self.rows):
             row.setProperty("selected", "true" if position == self._selected else "false")
             row._repolish()
