@@ -99,3 +99,8 @@ reason: the drop tests were written against the old shell's four pages; the beha
 module: tests/test_qt_cue_preview.py
 decision: deleted
 reason: main's CuePreviewPage drove the old editor page (its picker, its table, its preview button); the one-workspace shell has no such page, so the class cannot run there. The rendering it covered is still covered in this file by CuePreviewRules and CuePreviewFrames, which were kept unchanged, and the panel's wiring - the status lines, the cancelled render, the missing video - is driven in tests/test_editor_rows.py.
+
+module: tools/measure.py
+name: parse_time
+decision: renamed
+reason: main renamed it to srt_seconds in the same file, and main's parse_srt calls srt_seconds; the branch's parse_time was the only caller of itself, nothing outside tools/measure.py imported it.

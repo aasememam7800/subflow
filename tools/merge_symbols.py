@@ -11,6 +11,22 @@
 ثوابت على مستوى الوحدة، مش اللي بادئة بـ_) اللي كانت في أي أب لازم تكون في
 النتيجة، أو الغياب مكتوب في `tools/merge_symbols_allowlist.txt` بسبب.
 
+**الأب بيتقري بالتعريف وحده، والنتيجة والرأس بالتعريف والاستيراد مع بعض.**
+الفرق مقصود: السؤال اللي البوّابة بتسأله هو «الاسم ده لسه متاح في النتيجة؟»،
+والاسم اللي النتيجة بتستورده متاح - `from subtitles import SUBTITLE_FORMATS as
+SUBTITLE_EXTS` بيعرّف `SUBTITLE_EXTS`، و`import a.b` بيعرّف `a`. لو الآباء
+اتقروا بالاستيراد كمان، كل اسم بيتصدّر من غير ما يتعرّف في الملف نفسه يبقى
+«اسم عام ضاع» لما الملف يتغيّر. قياسها على الفرع: 241 سطر، 17 اسم مختلف،
+منهم 231 سطر في `subflow_qt/window.py` وحده - أصناف الصفحات اللي كانت
+بتتصدّر منه (BurnPage وCheckPage وEditorPage وExportPage وLogPage وMusicPage
+وSettingsPage وTranscribePage وTranslatePage) وPathPicker، ومعاهم استيرادين
+زي `icons` و`label`.
+
+**الحد التاني:** إعادة تصدير بالاستيراد من الأب مش داخلة في البوّابة. لو أب
+كان بيعرّف الاسم بنفسه والنتيجة بتستورده من مكان تاني، البوّابة بتقبله كمتاح؛
+لو أب كان بيستورده أصلاً، الاسم مش في مجموعة الآباء من الأول، فغيابه في
+النتيجة مش محسوب.
+
     python tools/merge_symbols.py --repo . --base origin/main --head HEAD
 
 بيخرج 0 لو مفيش غياب مش مكتوب، و1 لو فيه.
@@ -66,6 +82,45 @@ def public_names(source):
     return {name for name in names if not name.startswith("_")}
 
 
+def imported_names(source):
+    """الأسماء اللي الوحدة بتستوردها: `import a.b` بيعرّف a، و`from x import y as Z` بيعرّف Z.
+
+    الاستيراد بيعرّف اسم برضه. من غير الجزء ده البوّابة كانت بتقول إن الاسم
+    ضاع في دمج وهو متاح - SUBTITLE_EXTS اللي بقى
+    `from subtitles import SUBTITLE_FORMATS as SUBTITLE_EXTS` مثلًا.
+    """
+    if not (source or "").strip():
+        return set()
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    names = set()
+    for node in tree.body:
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        for alias in node.names:
+            if alias.name == "*":
+                continue
+            if alias.asname:
+                names.add(alias.asname)
+            elif isinstance(node, ast.ImportFrom):
+                names.add(alias.name)
+            else:
+                names.add(alias.name.split(".")[0])
+    return {name for name in names if not name.startswith("_")}
+
+
+def available_names(source):
+    """كل اسم متاح من الوحدة: اللي بتعرّفه واللي بتستوردها.
+
+    بيتسأل بيه على النتيجة والرأس فقط. الآباء بيتقاسوا بالتعريف وحده، عشان
+    استيراد زي `import math` في ملف قديم ما يبقاش «اسم عام ضاع» لما الملف
+    يتغيّر - ده كان بيولّد 236 نتيجة كاذبة في تاريخ الفرع.
+    """
+    return public_names(source) | imported_names(source)
+
+
 def blob(repo, sha, path):
     out = subprocess.run(["git", "-C", repo, "show", "%s:%s" % (sha, path)],
                          capture_output=True, text=True, encoding="utf-8",
@@ -102,12 +157,12 @@ def find_losses(repo, base, head):
                 continue
             mine = public_names(blob(repo, first, path))
             theirs = public_names(blob(repo, second, path))
-            result = public_names(blob(repo, sha, path))
+            result = available_names(blob(repo, sha, path))
             if not (mine or theirs):
                 continue  # الملف نفسه مش موجود في الناحيتين
             for name in sorted((mine | theirs) - result):
                 if path not in head_blobs:
-                    head_blobs[path] = public_names(blob(repo, head, path))
+                    head_blobs[path] = available_names(blob(repo, head, path))
                 if name in head_blobs[path]:
                     continue  # اتشال في الدمج ده ورجع بعدين: مش غياب دلوقتي
                 losses.append((path, name, sha))
@@ -210,7 +265,9 @@ def main(argv=None):
                   "nothing says why" % len(unnamed))
         else:
             print("result: OK - every public name a merge parent defined is still there, "
-                  "or its absence is written down with a reason")
+                  "or its absence is written down with a reason. "
+                  "Parents are read definitions-only; the result and the head are read "
+                  "definitions plus imports, so a name kept by importing it counts as there.")
     return 0 if not unnamed else 1
 
 

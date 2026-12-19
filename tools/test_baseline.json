@@ -410,5 +410,9 @@
   "tests/test_vertical_output.py": {
     "methods": 11,
     "plain": 0
+  },
+  "tests/test_merge_symbols.py": {
+    "methods": 7,
+    "plain": 0
   }
 }

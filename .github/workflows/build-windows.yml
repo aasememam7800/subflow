@@ -32,8 +32,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
+      # Full history: the merge-symbols gate walks the merges between the
+      # recorded watermark and this commit, so a shallow clone would have
+      # nothing to walk and would pass by having no data.
       - name: Check out the code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
@@ -51,6 +56,13 @@ jobs:
       # even though every shard would have been green on its own slice.
       - name: Baseline check over the whole tree
         run: python tools/run_tests.py --check-baseline
+
+      # A merge that keeps one side's file and loses a name only the other
+      # side defined. set_key_state went that way: the reader stayed, the
+      # writer vanished, and "the stored key could not be read" quietly read
+      # as "there is no key". No test that did not call the writer could fail.
+      - name: Merge symbols check
+        run: python tools/merge_symbols.py --repo . --base origin/main --head HEAD
 
       # A shard that silently dropped a file would make CI faster and worthless
       # at the same time. This fails unless the union of the shards is exactly
