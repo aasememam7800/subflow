@@ -102,6 +102,13 @@ class FakeEngine(object):
                     raise self.Cancelled()
                 on_progress(step % 90, "0:10", "step", False)
                 time.sleep(0.01)
+        if mode == "stubborn":
+            # خطوة واحدة طويلة بتتجاهل الإلغاء لحد ما تخلص (زي ffmpeg طويل)
+            deadline = time.time() + float(self.behavior.get("stubborn_seconds", 1.5))
+            while time.time() < deadline:
+                on_progress(50, "0:10", "step", False)
+                time.sleep(0.01)
+            raise self.Cancelled()
         on_progress(50, "0:01", "half", False)
         on_progress(100, None, "", False)
         srt = os.path.join(self.tmp, os.path.splitext(os.path.basename(video))[0] + ".srt")
@@ -338,6 +345,11 @@ class FakeEngine(object):
             on_status("syncing")
         if self.behavior.get("sync") == "fail":
             raise RuntimeError("ffsubsync is not here")
+        if self.behavior.get("sync") == "slow":
+            # ffsubsync طويل: بياخد وقته قبل ما يرد، ومش بيقف على طول
+            deadline = time.time() + float(self.behavior.get("sync_seconds", 1.5))
+            while time.time() < deadline:
+                time.sleep(0.01)
         target = os.path.join(self.tmp, "synced.srt")
         with open(target, "w", encoding="utf-8") as handle:
             handle.write("1\n00:00:00,500 --> 00:00:02,000\nsynced line\n")
@@ -1228,9 +1240,100 @@ class WorkspaceTest(unittest.TestCase):
         window.ask_quit = lambda: False
         self.assertFalse(window.close())              # رفض: النافذة والشغل زي ما هما
         self.assertTrue(window.is_busy())
-        window.ask_quit = lambda: True
-        self.assertTrue(window.close())
+        self.assertFalse(window._close_pending)       # ومفيش قفل مستني اتبدأ
+        self.assertTrue(window.isVisible())
+        window.cancel()
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
+
+    def test_a_close_while_busy_never_freezes_the_window_and_finishes_itself(self):
+        """X والشغل شغال: الضغطة بترجع فورًا، والنافذة بتقفل لوحدها لما الشغل يقف."""
+        engine, window = self.make(behavior={"a.mp4": "stubborn"}, lang="en")
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
+                                   timeout=10))
+        window.ask_quit = lambda: True
+        started = time.time()
+        self.assertFalse(window.close())              # الحدث اترفض، والنافذة لسه موجودة
+        # الدليل إن القفل ما استناش الخيط: الشغل لسه شغال لما الضغطة رجعت.
+        # (الخطوة اللي بتتجاهل الإلغاء بتاخد ١.٥ ثانية، فلو كان استنى كانت خلصت)
+        self.assertTrue(window.is_busy(),
+                        "closing must return while the worker thread is still running")
+        self.assertLess(time.time() - started, 1.2,
+                        "closing must not wait on the worker thread in the GUI")
+        self.assertTrue(window._close_pending)
+        self.assertTrue(window.isVisible())
+        # ولا ضغطة X تانية: بيقفل لوحده أول ما الشغل يقف
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        self.assertTrue(wait_until(self.app, lambda: not window.isVisible(), timeout=10))
+
+    def test_a_close_during_a_sync_waits_for_it_instead_of_taking_the_thread_down(self):
+        """المزامنة مش `busy`، فقفل ما بيستنهاش كان بياخد النافذة وخيطها شغال."""
+        engine, window = self.make(behavior={"sync": "slow"}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        self.assertTrue(window.sync_with_video())
+        self.assertTrue(window._syncing)
+        self.assertFalse(window.busy)
+        window.ask_quit = lambda: True
+        self.assertFalse(window.close())
+        self.assertTrue(window._close_pending)
+        self.assertTrue(window.isVisible(),
+                        "the window must not go while the sync thread is still running")
+        self.assertTrue(wait_until(self.app, lambda: not window._syncing, timeout=20))
+        self.assertTrue(wait_until(self.app, lambda: not window.isVisible(), timeout=10))
+
+    def test_the_stopping_close_names_the_file_it_is_finishing(self):
+        """حالة الانتظار بتقول على إيه مستنية، مش «استنى لحظة» وخلاص."""
+        from subflow_qt.strings import tr
+        engine, window = self.make(behavior={"a.mp4": "stubborn"}, lang="en")
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
+                                   timeout=10))
+        window.ask_quit = lambda: True
+        window.close()
+        said = window.workspace.lines.strip_text.text()
+        self.assertIn("a.mp4", said)
+        self.assertEqual(said, tr("close_stopping") % "a.mp4")
+        self.assertNotIn(tr("close_wait"), said)
+        window.cancel()                               # نسيب الشغل يقف قبل نهاية الاختبار
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+
+    def test_a_close_that_outlives_the_grace_offers_a_force_close_not_a_retry(self):
+        """الشغل طول: الزرار «اقفل دلوقتي»، مش «حاول تقفل تاني»."""
+        engine, window = self.make(behavior={"a.mp4": "stubborn"}, lang="en")
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
+                                   timeout=10))
+        window.ask_quit = lambda: True
+        window.close()
+        self.assertTrue(window._close_pending)
+        asked = []
+        window.ask_force_close = lambda: asked.append(True) or True
+        window._close_wait_expired()                  # زي ما المؤقت عمل بالظبط
+        self.assertEqual(len(asked), 1, "the grace must end in a question, not a dead end")
+        self.assertTrue(wait_until(self.app, lambda: not window.isVisible(), timeout=10))
+
+    def test_declining_the_force_close_keeps_the_pending_close_and_finishes_later(self):
+        """«استنى» معناها استمر في الانتظار، مش إن القفل اتلغي."""
+        engine, window = self.make(behavior={"a.mp4": "stubborn"}, lang="en")
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
+                                   timeout=10))
+        window.ask_quit = lambda: True
+        window.close()
+        window.ask_force_close = lambda: False
+        window._close_wait_expired()
+        self.assertTrue(window._close_pending)
+        self.assertTrue(window.isVisible())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        self.assertTrue(wait_until(self.app, lambda: not window.isVisible(), timeout=10))
 
     def test_every_button_style_the_shell_uses_answers_a_press(self):
         """كل ستايل زرار في الشل عنده حالة مضغوط، وإلا الزرار بيبان ميت تحت الإيد."""
@@ -2264,6 +2367,10 @@ class WorkspaceTest(unittest.TestCase):
         runner = FakeRunner()
         window._sync_runner = runner
         window._syncing = True
+        # الراينر المزيّف بيفضل «شغال» للأبد، والقفل بقى بيسأل قبل ما ياخد
+        # النافذة وهو شغال - فبنرجّع الحالة قبل نهاية الاختبار
+        self.addCleanup(lambda: (setattr(window, "_syncing", False),
+                                 setattr(window, "_sync_runner", None)))
         window._show_stop(True)
         self.assertFalse(window.workspace.export_bar.stop_btn.isHidden())
         window.cancel()

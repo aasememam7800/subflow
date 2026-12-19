@@ -240,7 +240,7 @@
     "plain": 0
   },
   "tests/test_qt.py": {
-    "methods": 136,
+    "methods": 141,
     "plain": 0
   },
   "tests/test_qt_cue_preview.py": {
