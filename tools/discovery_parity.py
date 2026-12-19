@@ -37,6 +37,13 @@ def load_runner():
     return module
 
 
+def gate_plain_names(tree):
+    """أسماء test_* على مستوى الوحدة اللي البوّابة بتعتبرها دوال عادية."""
+    return {node.name for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test_")}
+
+
 def files_the_runner_walks(root):
     """نفس قاعدة run_tests.py:436-437 بالظبط: tests/**/test_*.py بلا __pycache__."""
     return sorted(path for path in (root / "tests").rglob("test_*.py")
@@ -96,6 +103,16 @@ def compare(root, show_unverified=False, stream=None, gate=None):
             unverified.append((relative, "%s: %s" % (type(error).__name__, error)))
             continue
         suite, problems = runner.build_suite(module, methods)
+        # الدالة العادية لازم تكون callable بعد الاستيراد: `test_a = None`
+        # بعد تعريفها بيخلي الـrunner يرفضها، والـAST لوحده مش شايف ده.
+        plain = [name for name in plain
+                 if callable(getattr(module, name, None))]
+        rebound = [name for name in gate_plain_names(tree)
+                   if name not in plain]
+        for name in rebound:
+            failures += 1
+            print("  REBOUND %s: the AST calls %s a test, but after import it "
+                  "is not callable" % (relative, name), file=stream)
         runner_names = set(plain) | {test.id().rpartition(".")[0].rpartition(".")[2]
                                      + "." + test.id().rpartition(".")[2]
                                      for test in suite}
@@ -235,6 +252,25 @@ def self_test():
                 names.add(node.name)
         return names
 
+    # دالة عادية اتعملها rebind لـNone بعد التعريف: الـAST بيشوفها، والـrunner
+    # بيرفضها. لازم تتفشل، مش تعدّي.
+    rebound = Path(tempfile.mkdtemp(prefix="parity-rebound-"))
+    (rebound / "tests").mkdir()
+    (rebound / "tools").mkdir()
+    for name in ("run_tests.py", "docs_refs.py", "recurring_errors.py"):
+        (rebound / "tools" / name).write_text(
+            (ROOT / "tools" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (rebound / "tests" / "test_ok.py").write_text(
+        "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        "    def test_a(self):\n        pass\n", encoding="utf-8")
+    (rebound / "tests" / "test_rebound.py").write_text(
+        "def test_gone():\n    pass\n\n\ntest_gone = None\n", encoding="utf-8")
+    code = compare(rebound, stream=open("/dev/null", "w"))
+    ok = code == 1
+    failures += 0 if ok else 1
+    print("SELF-TEST %s: a plain test rebound to None -> exit %d (wanted 1)"
+          % ("PASS" if ok else "FAIL", code))
+
     # ملف الـrunner بيرجع فيه مشكلة اكتشاف (طريقة async): لازم تفشل
     broken = Path(tempfile.mkdtemp(prefix="parity-issues-"))
     (broken / "tests").mkdir()
@@ -294,7 +330,7 @@ def self_test():
     print("SELF-TEST %s: ut.TestCase with the literal-name regression -> exit %d "
           "(wanted 1)" % ("PASS" if ok else "FAIL", code))
 
-    print("self-test: 8 case(s), %d failure(s)" % failures)
+    print("self-test: 9 case(s), %d failure(s)" % failures)
     return 1 if failures else 0
 
 
