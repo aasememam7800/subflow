@@ -209,6 +209,9 @@ _TABLE = {
                                            "Done without translation or burn"),
     "state_failed": ("فشل", "Failed"),
     "state_no_speech": ("ملقيناش كلام في الملف", "No speech found in this file"),
+    # الشيب في الصف بيفضل قصير: الجملة الطويلة بتاكل مكان اسم الملف، والليبل
+    # ما بيلفّش ولا بيتقص بنقط، فبتتقص من الجناب زي ما هي.
+    "state_no_speech_short": ("مفيش كلام", "No speech"),
     "no_speech_files": ("ملقيناش كلام في %d ملف", "No speech found in %d file(s)"),
     "done_with_no_speech": ("خلصنا. ملقيناش كلام في %d ملف", "Done. No speech found in %d file(s)."),
     "state_check_tail": ("تم، بس راجع آخر الملف", "Done, but check the end of the file"),
