@@ -76,6 +76,31 @@ class QueueCountsTest(unittest.TestCase):
         self.addCleanup(destroy, window)
         return window
 
+    def test_a_no_speech_file_is_counted_and_painted_as_its_own_state(self):
+        """ملف من غير كلام: سطر الأعداد بيقوله، والصف مش زي «في الانتظار».
+
+        السطر ده بيرجع «تم» لو مفتاح no_speech اتشال من PHASE_TEXT، والشيب
+        بيرجع رمادي زي المستني لو الحالة مالهاش لون في STATE_COLORS.
+        """
+        from subflow_qt.queue import STATE_COLORS
+        from subflow_qt.state import WAITING
+        window = self.make()
+        window.batch.add([make_video(None, "silent.mp4")])
+        entry = window.batch.files[0]
+        entry.phase = filestate.NO_SPEECH
+        entry.state = filestate.NO_SPEECH
+        window.workspace.queue.refresh_summary()
+        text = window.workspace.queue.summary_states.text()
+        self.assertIn(tr("state_no_speech"), text)
+        self.assertNotIn(tr("state_done"), text)
+        # واللون: الشيب بيترسم من الحالة نفسها، مش من رمادي المستني
+        window.workspace.queue.rebuild()
+        row = window.workspace.queue.rows[0]
+        colour = STATE_COLORS.get(filestate.NO_SPEECH)
+        self.assertIsNotNone(colour, "a finished no-speech row has no colour of its own")
+        self.assertIn(colour[2], row.chip.styleSheet())
+        self.assertNotIn(STATE_COLORS[WAITING][2], row.chip.styleSheet())
+
     def test_the_summary_counts_each_state_separately(self):
         window = self.make()
         window.batch.add([make_video(None, "a.mp4"), make_video(None, "b.mp4")])
