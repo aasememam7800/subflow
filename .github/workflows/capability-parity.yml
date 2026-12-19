@@ -9,6 +9,11 @@ on:
     branches: [ main ]
   push:
     branches: [ main ]
+  # الـmerge queue بيبني دمج مؤقت على الـbase ويشغّل الـchecks عليه. البوّابة دي
+  # required، فلو ما اشتغلتش على merge_group الطابور ما بيلاقيش نتيجتها ويرفض
+  # كل دخول (أو يعلّق). الحدث ده بيوصّل الـbase والـmerge commit زي الـPR بالظبط.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       main_ref:
@@ -53,6 +58,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           INPUT_REF: ${{ inputs.main_ref }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           MERGE="$(git rev-parse HEAD)"
@@ -60,6 +66,23 @@ jobs:
             pull_request)
               BASE="$(git rev-parse HEAD^1)"
               PR_HEAD="$(git rev-parse HEAD^2)"
+              ;;
+            merge_group)
+              # الـmerge commit بتاع الطابور: أبوه الأول هو الـbase اللي الطابور
+              # بنى عليه، والـcheckout نفسه هو الدمج اللي بيتقاس. الـbase هنا
+              # هو `base_sha` من الحدث، مش tip الحالية لـmain: الطابور ممكن يبني
+              # على commit وmain تتحرك بعده، والمقارنة لازم تبقى مع الشجرة اللي
+              # الدمج اتبنى عليها فعلاً.
+              BASE="${QUEUE_BASE:-}"
+              if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+                echo "::error::the merge_group event carries no base_sha (base='$BASE'); refusing to guess what this merge is compared against"
+                exit 1
+              fi
+              if ! BASE="$(git rev-parse --verify "${BASE}^{commit}")"; then
+                echo "::error::cannot resolve the merge queue base commit '$QUEUE_BASE'"
+                exit 1
+              fi
+              PR_HEAD="$MERGE"
               ;;
             push)
               BASE="${BEFORE:-}"
