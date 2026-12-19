@@ -223,13 +223,18 @@ def block_problems(relative, block, root, methods, modules, pairs=()):
     lines = {}
     for number, kind, token, exists in block:
         lines.setdefault(number, []).append((kind, token, exists))
+    # الملفات اللي داخلة في زوج مكتوب بتاعة الزوج، ومش بيتحمّل عليها اسم
+    # تاني في نفس السطر: الزوج بيتقيّم لوحده، والاسم اللي براه بيدور على
+    # مسار مكتوب معاه هو، وإلا مكانش على حد.
+    pair_paths = {path for _number, path, _name in pairs}
     named = [token for number in sorted(lines)
-             for kind, token, ok in lines[number] if is_test_file(kind, token, ok)]
+             for kind, token, ok in lines[number]
+             if is_test_file(kind, token, ok) and token not in pair_paths]
     if named:
         preceding = None
         for number in sorted(lines):
             here = [token for kind, token, ok in lines[number]
-                    if is_test_file(kind, token, ok)]
+                    if is_test_file(kind, token, ok) and token not in pair_paths]
             for kind, token, exists in lines[number]:
                 if kind != "test" or not exists or token in modules:
                     continue
@@ -237,6 +242,10 @@ def block_problems(relative, block, root, methods, modules, pairs=()):
                     # اتفحص كزوج مكتوب، والزوج هو الأدق
                     continue
                 candidates = here or ([preceding] if preceding else named)
+                if not candidates:
+                    # مفيش ملف مكتوب مع الاسم ولا ملف تاني في الفقرة: مفيش
+                    # ادعاء ننسبه، وممنوع نحمّله على ملف الزوج.
+                    continue
                 holders = {candidate: definitions(os.path.join(root, candidate))
                            for candidate in candidates}
                 if any(token in names for names in holders.values()):
@@ -422,6 +431,13 @@ def self_test():
                "`tests/test_other.py::test_moved` is the test, and "
                "`tests/test_live.py` is another file\n")
 
+    def add_pair_plus_foreign_name(scratch):
+        # زوج صح، وبعده اسم اختبار موجود في ملف تاني: الاسم ده مش على الزوج
+        _write(scratch, "tests/test_other.py", "def test_other_name():\n    pass\n")
+        _write(scratch, "docs/guide.md",
+               "`tests/test_live.py::test_a_method` is the test, and "
+               "`test_other_name` is another one\n")
+
     def add_stale_marker(scratch):
         _write(scratch, "docs/guide.md",
                "`tests/test_live.py` exists <!-- not-in-tree: tests/test_live.py "
@@ -457,6 +473,8 @@ def self_test():
         ("a dead test name", add_dead_name, 1),
         ("a written pair whose file does not hold the name", add_wrong_pair, 1),
         ("a written pair that is right, with another file named", add_right_pair, 0),
+        ("a right pair followed by a name that lives elsewhere",
+         add_pair_plus_foreign_name, 0),
         ("a dead reference marked as history", add_marked, 0),
         ("a marker on something that exists", add_stale_marker, 1),
         ("a marker with no reason", add_marked_without_reason, 1),
