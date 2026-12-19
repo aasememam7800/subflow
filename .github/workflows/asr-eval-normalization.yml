@@ -1,0 +1,133 @@
+name: ASR normalization check (raw vs normalised WER)
+
+# Answers one question about the Egyptian WER: is it hearing, or spelling?
+#
+# tools/measure.py normalises before it counts - diacritics, tatweel, bidi
+# marks, Arabic-Indic digits, alef/yeh/teh-marbuta folds, punctuation, case - so
+# the number it reports is already a normalised number. This workflow scores the
+# same srt files three ways (raw, light, full) and prints all three, so the gap
+# between "the characters differ" and "the model misheard" is visible.
+#
+# The examples artifact is the one deliberate exception to "transcript text
+# never leaves the runner": five reference/hypothesis pairs at the best, middle
+# and worst of the spread, so a human can read them. It is kept for one day and
+# should be deleted as soon as it has been read.
+
+on:
+  push:
+    branches:
+      - asr-eval/normalization-check
+  workflow_dispatch:
+    inputs:
+      models:
+        description: 'JSON list of models to check, e.g. ["medium"]'
+        default: '["small","medium"]'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: raw vs normalised, ${{ matrix.model }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(github.event.inputs.models || '["small","medium"]') }}
+    env:
+      PYTHONUTF8: '1'
+      HF_HUB_DISABLE_XET: '1'
+      OMP_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install the engine packages the app pins
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "faster-whisper==1.2.1" "ctranslate2==4.9.3" pyarrow huggingface_hub
+
+      - name: Resolve the pinned revision
+        run: |
+          set -euo pipefail
+          case "${{ matrix.model }}" in
+            small) revision=536b0662742c02347bc0e980a01041f333bce120 ;;
+            medium) revision=08e178d48790749d25932bbc082711ddcfdfbc4f ;;
+            large-v3) revision=edaa852ec7e145841d8ffdb056a99866b5f0a478 ;;
+            *) echo "unknown model ${{ matrix.model }}" >&2; exit 1 ;;
+          esac
+          echo "REVISION=$revision" >> "$GITHUB_ENV"
+
+      - name: Fetch pinned ${{ matrix.model }} weights
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download("Systran/faster-whisper-" + os.environ["MODEL"],
+                            revision=os.environ["REVISION"],
+                            allow_patterns=["config.json", "tokenizer.json",
+                                            "vocabulary.txt", "vocabulary.json",
+                                            "preprocessor_config.json", "model.bin"],
+                            local_dir=os.environ["RUNNER_TEMP"] + "/whisper-" + os.environ["MODEL"])
+          PY
+
+      - name: Build the private set from its public sources
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          cp tests/asr-eval/make_set.py build/make_set.py
+          cd build
+          python make_set.py
+          cd ..
+          python tests/asr-eval/build_set.py --out set-v1 --egyptian build/out --cache cache
+
+      - name: Transcribe the Egyptian slot
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          python tests/asr-eval/compare_models.py --set set-v1 --slot egyptian \
+            --model "$RUNNER_TEMP/whisper-$MODEL" --model-label "$MODEL" \
+            --out "out-egyptian-$MODEL"
+
+      - name: Score raw, light and full
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          set -euo pipefail
+          mkdir -p metrics
+          python tests/asr-eval/normalization_check.py --set set-v1 \
+            --srt "out-egyptian-$MODEL" --json "metrics/norm-$MODEL.json" \
+            --examples "metrics/examples-$MODEL.json" | tee "metrics/norm-$MODEL.txt"
+          python - "$MODEL" <<'PY'
+          import json, os, sys
+          model = sys.argv[1]
+          data = json.load(open("metrics/norm-%s.json" % model, encoding="utf-8"))
+          lines = ["### %s: raw vs normalised WER on the Egyptian slot" % model, "",
+                   "| scoring | WER | substitutions | deletions | insertions |", "| --- | --- | --- | --- | --- |"]
+          for name in ("raw", "light", "full"):
+              s = data["summary"][name]
+              lines.append("| %s | %.1f%% | %d | %d | %d |"
+                           % (name, s["wer"] * 100, s["substitutions"],
+                              s["deletions"], s["insertions"]))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asr-normalization-examples-${{ matrix.model }}
+          path: metrics/examples-${{ matrix.model }}.json
+          retention-days: 1
