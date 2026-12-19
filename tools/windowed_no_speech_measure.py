@@ -50,8 +50,7 @@ def main():
     from PySide6 import QtCore, QtGui, QtWidgets
     import i18n
     import filestate
-    import bidi
-    from subflow_qt import theme
+    from subflow_qt import bidi, theme
     from subflow_qt.strings import tr
     from subflow_qt.window import MainWindow
     from test_qt import FakeEngine, make_video, make_srt
@@ -154,6 +153,48 @@ def main():
     row.grab().save(os.path.join(out_dir, "row.png"))
     window.grab().save(os.path.join(out_dir, "window.png"))
     say("images_saved", out_dir)
+
+    # ---------- 1b) الحد والخلفية والنص: الحالتين جنب بعض ----------
+    # الستايل بيتبني في _chip من نفس الtuple اللي STATE_COLORS شايلها،
+    # فبنطبع التلاتة للحالتين ونقيس البكسلات المرسومة لكل واحدة.
+    from subflow_qt.queue import STATE_COLORS, _chip
+    from subflow_qt.state import WAITING as WAITING_STATE
+    for label_state, key in (("no_speech", "no_speech"),
+                             ("old_waiting_fallback", WAITING_STATE)):
+        border, background, foreground = STATE_COLORS[key]
+        say("colours_%s_border" % label_state, border)
+        say("colours_%s_background" % label_state, background)
+        say("colours_%s_text" % label_state, foreground)
+        probe_chip = _chip("", key)
+        probe_chip.resize(probe_chip.sizeHint())
+        probe_chip.show()
+        app.processEvents()
+        say("stylesheet_%s" % label_state, probe_chip.styleSheet().replace("\n", " "))
+        probe_image = probe_chip.grab().toImage()
+        say("pixels_%s_centre" % label_state,
+            QtGui.QColor(probe_image.pixel(probe_image.width() // 2,
+                                           probe_image.height() // 2)).name())
+        say("pixels_%s_edge_1px" % label_state,
+            QtGui.QColor(probe_image.pixel(1, probe_image.height() // 2)).name())
+        seen = {}
+        for y in range(probe_image.height()):
+            for x in range(probe_image.width()):
+                key_hex = QtGui.QColor(probe_image.pixel(x, y)).name()
+                seen[key_hex] = seen.get(key_hex, 0) + 1
+        for hexname, count in sorted(seen.items(), key=lambda kv: -kv[1])[:5]:
+            say("pixels_%s_count_%s" % (label_state, hexname), count)
+        probe_chip.grab().save(os.path.join(out_dir, "chip_%s.png" % label_state))
+        probe_chip.deleteLater()
+
+    # ---------- 1c) شريط الصف الشمال، بياخد لون الحد ----------
+    say("row_bar_width", row.bar.width())
+    say("row_bar_height", row.bar.height())
+    say("row_bar_stylesheet", row.bar.styleSheet().replace("\n", " "))
+    bar_image = row.bar.grab().toImage()
+    say("row_bar_pixel_centre",
+        QtGui.QColor(bar_image.pixel(bar_image.width() // 2,
+                                     bar_image.height() // 2)).name())
+    row.bar.grab().save(os.path.join(out_dir, "bar.png"))
 
     # ---------- 2) كارت «مختلف»: موجود، ظاهر، ومقفول ----------
     engine2 = FakeEngine()
