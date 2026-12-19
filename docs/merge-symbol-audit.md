@@ -182,6 +182,51 @@ matters: the line names the first failure and its reason.
 The baseline drops from 136 to 135 methods in `tests/test_qt.py` for that one
 removal, and nothing else in the file changed count.
 
+### One assertion moved from the More menu to the toolbar
+
+`test_switching_the_language_rewrites_the_visible_labels` read the Add label
+through `ws.lines.menu_actions["add"]`, which is where Add lived before the
+toolbar change. Add is on the bar now (`tool_buttons["add"]`, from
+`BAR_ACTIONS`), so the lookup raised `KeyError: 'add'` instead of failing an
+assertion - the test was not wrong about the behaviour, it was pointing at the
+control that moved. It is the shape rule 31 warns about seen from the other
+side: the test stayed in place, kept its name, and stopped proving anything the
+moment the code moved under it.
+
+The capability is the same one and the test still carries it, with more than
+before: after the switch to English the toolbar's Add button carries the English
+label, the button is on the bar, clicking it runs the add action (captured from
+`run_editor_action`), and `"add"` is asserted *absent* from the More menu - so
+the test proves Add works from its new place and cannot quietly drift back into
+the menu. Nothing was lost and nothing moved to another test; `tests/test_qt.py`
+stays at 136 methods.
+
+### Two more controls that changed places, named
+
+The same change moved two other controls, and the test that carried them was
+renamed, which is exactly the case rule 31 is about: a rename says nothing to a
+reader who was not in the change.
+
+- **Save as** was its own toolbar button and still is - it stays on the bar as a
+  direct button (`BAR_ACTIONS`, `tool_buttons["saveas"]`) rather than moving into
+  the More menu. What the test had to stop asserting is that `timing` sits
+  beside it; it now asserts `"saveas"` is on the bar and *not* in the menu.
+- **Timing** left the bar for the More menu (`MENU_ACTIONS`,
+  `menu_actions["timing"]`). Its job is unchanged - it opens the earlier/later/
+  shift moves - and the test asserts the menu action exists, has text and is
+  enabled, that `"timing"` is not on the bar, and that `earlier` and `later` are
+  in neither place, since they are reached through it.
+
+`test_save_as_is_its_own_button_and_timing_holds_the_moves` became
+`test_save_as_is_on_the_bar_and_timing_lives_in_the_more_menu` and keeps the
+last two lines it always had: `nudge()` and `shift_all()` still run, so the
+moves are proven to work from where they now live rather than only to exist.
+Save as's own behaviour is still covered end to end by
+`test_save_as_writes_a_new_file_and_leaves_the_original_alone`, which writes a
+file and checks the original is untouched. No capability was dropped and no
+assertion moved to another file; `tests/test_editor_rows.py` keeps its 48
+methods.
+
 ## Why the parity count grows as the port proceeds
 
 The capability gate on this head reports **43 open, 7 allowlisted and 11 rebuilt under a new name** out of 142 capabilities derived from main. The mapping for every one of those 43 is in `docs/parity-mapping.md`, in the tree, one row per old Tk control with the shell control that carries it or the word gap and what it would take. There is one number for this subject and this paragraph uses it.

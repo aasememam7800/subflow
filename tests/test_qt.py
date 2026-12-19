@@ -776,7 +776,24 @@ class WorkspaceTest(unittest.TestCase):
                          "labels still in Arabic after switching to English: %r" % (left,))
         self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
         self.assertEqual(ws.export_bar.log_btn.text(), tr("nav_log"))
-        self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
+        self.assertEqual(ws.lines.more_btn.text(), tr("editor_more"))
+        # «إضافة سطر» بقت على الشريط مش في قايمة «المزيد»، فالسطر ده كان
+        # بيرمي KeyError على menu_actions["add"]. الفحص هنا بيثبت إن الفعل
+        # نفسه لسه شغّال من مكانه الجديد، مش إن النص اتغيّر وخلاص.
+        self.assertNotIn("add", ws.lines.menu_actions,
+                         "Add is back in the More menu; the toolbar carries it now")
+        add_btn, add_key = ws.lines.tool_buttons["add"]
+        self.assertTrue(add_btn.isVisible(), "the toolbar Add button is not on the bar")
+        self.assertTrue(add_btn.text().startswith(tr(add_key)),
+                        "the toolbar Add says %r" % (add_btn.text(),))
+        ran = []
+        original = ws.lines.run_editor_action
+        ws.lines.run_editor_action = lambda name: ran.append(name) or True
+        try:
+            add_btn.click()
+        finally:
+            ws.lines.run_editor_action = original
+        self.assertEqual(ran, ["add"], "the toolbar Add does not run the add action")
         self.assertEqual(ws.lines.preview.status.text(), tr("cue_preview_idle"))
         # سطر الملخّص بقى ElidedLabel في الشاشة الواحدة: بيرسم النص المقصوص في
         # paintEvent و QLabel.text() بيفضل فاضي بالتصميم. الاختبار كان بيقرا
@@ -790,7 +807,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertGreaterEqual(len(self._arabic_labels(window)), len(before),
                                 "switching back to Arabic lost labels")
         self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
-        self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
+        self.assertEqual(ws.lines.more_btn.text(), tr("editor_more"))
     def test_a_fade_runs_and_then_leaves_nothing_behind(self):
         from subflow_qt import motion
         old = os.environ.get("SUBFLOW_REDUCED_MOTION")
@@ -800,7 +817,7 @@ class WorkspaceTest(unittest.TestCase):
             _engine, window = self.make()
             # الشاشة الواحدة ملهاش «سطر حالة» في صفحة التفريغ؛ العنوان اللي
             # في رأس السطور هو الودجت اللي الحركة بتشتغل عليه هنا.
-            label = window.workspace.lines.header_widget.title
+            label = window.workspace.pipeline_strip.line
             animation = motion.fade_in(label)
             self.assertIsNotNone(animation)
             self.assertEqual(animation.duration(), motion.BASE)
@@ -1290,13 +1307,13 @@ class WorkspaceTest(unittest.TestCase):
     # ---------- المزامنة ----------
     def test_the_sync_button_is_disabled_with_the_reason_when_the_tool_is_missing(self):
         engine, window = self.make(behavior={"sync": False})
-        widget = window.workspace.lines.tool_buttons["sync"][0]
+        widget = window.workspace.lines.menu_actions["sync"][0]
         self.assertFalse(widget.isEnabled())
         self.assertIn("ffsubsync", widget.toolTip())
 
     def test_the_sync_button_is_enabled_when_the_tool_is_there(self):
         engine, window = self.make(behavior={"sync": True})
-        widget = window.workspace.lines.tool_buttons["sync"][0]
+        widget = window.workspace.lines.menu_actions["sync"][0]
         self.assertTrue(widget.isEnabled())
         self.assertNotIn("ffsubsync", widget.toolTip())
 
@@ -1339,7 +1356,7 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_the_sync_control_is_disabled_while_a_job_runs(self):
         engine, window = self.make(behavior={"sync": True})
-        widget = window.workspace.lines.tool_buttons["sync"][0]
+        widget = window.workspace.lines.menu_actions["sync"][0]
         self.assertTrue(widget.isEnabled())
         window.busy = True
         window.set_sync_state()
