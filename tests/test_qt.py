@@ -345,6 +345,11 @@ class FakeEngine(object):
             on_status("syncing")
         if self.behavior.get("sync") == "fail":
             raise RuntimeError("ffsubsync is not here")
+        if self.behavior.get("sync") == "slow":
+            # ffsubsync طويل: بياخد وقته قبل ما يرد، ومش بيقف على طول
+            deadline = time.time() + float(self.behavior.get("sync_seconds", 1.5))
+            while time.time() < deadline:
+                time.sleep(0.01)
         target = os.path.join(self.tmp, "synced.srt")
         with open(target, "w", encoding="utf-8") as handle:
             handle.write("1\n00:00:00,500 --> 00:00:02,000\nsynced line\n")
@@ -1250,12 +1255,35 @@ class WorkspaceTest(unittest.TestCase):
         window.ask_quit = lambda: True
         started = time.time()
         self.assertFalse(window.close())              # الحدث اترفض، والنافذة لسه موجودة
-        self.assertLess(time.time() - started, 0.5,
+        # الدليل إن القفل ما استناش الخيط: الشغل لسه شغال لما الضغطة رجعت.
+        # (الخطوة اللي بتتجاهل الإلغاء بتاخد ١.٥ ثانية، فلو كان استنى كانت خلصت)
+        self.assertTrue(window.is_busy(),
+                        "closing must return while the worker thread is still running")
+        self.assertLess(time.time() - started, 1.2,
                         "closing must not wait on the worker thread in the GUI")
         self.assertTrue(window._close_pending)
         self.assertTrue(window.isVisible())
         # ولا ضغطة X تانية: بيقفل لوحده أول ما الشغل يقف
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        self.assertTrue(wait_until(self.app, lambda: not window.isVisible(), timeout=10))
+
+    def test_a_close_during_a_sync_waits_for_it_instead_of_taking_the_thread_down(self):
+        """المزامنة مش `busy`، فقفل ما بيستنهاش كان بياخد النافذة وخيطها شغال."""
+        engine, window = self.make(behavior={"sync": "slow"}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        self.assertTrue(window.sync_with_video())
+        self.assertTrue(window._syncing)
+        self.assertFalse(window.busy)
+        window.ask_quit = lambda: True
+        self.assertFalse(window.close())
+        self.assertTrue(window._close_pending)
+        self.assertTrue(window.isVisible(),
+                        "the window must not go while the sync thread is still running")
+        self.assertTrue(wait_until(self.app, lambda: not window._syncing, timeout=20))
         self.assertTrue(wait_until(self.app, lambda: not window.isVisible(), timeout=10))
 
     def test_the_stopping_close_names_the_file_it_is_finishing(self):

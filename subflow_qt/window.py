@@ -1737,6 +1737,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_runner = None
         self._show_stop(False)
         self.set_sync_state()
+        self._maybe_finish_pending_close()
 
     def _show_stop(self, running):
         """زرار الإيقاف بيبان طول ما فيه شغل، أكان دفعة ولا حرق ولا مزامنة."""
@@ -2324,7 +2325,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             self.engine.log_exception("Session: saving the edited lines failed")
         self.save_session()
-        if self.busy and not self._force_closing:
+        if (self.busy or self._syncing or self._stopping_workers()) and not self._force_closing:
             if self._close_pending:
                 # إحنا في حالة «بيقفل» خلاص: الشريط بيقول على إيه مستني،
                 # وضغطة تانية على X ما تفتحش سؤال تاني ولا تستنى من جديد
@@ -2386,13 +2387,26 @@ class MainWindow(QtWidgets.QMainWindow):
         self._close_timer.start(self.CLOSE_GRACE_MS)
 
     def _stopping_workers(self):
-        """الخيوط اللي القفل مستنيها فعلًا."""
+        """الخيوط اللي القفل مستنيها فعلًا: التفريغ والحرق والترجمة والمزامنة.
+
+        المزامنة مش بتخلي `busy=True`، فقفل بيستنى `self.thread` بس كان بياخد
+        النافذة وهي بتزامن - وده خيط شغال بيتدمر مع النافذة.
+        """
+        alive = []
         thread = self.thread
-        return [thread] if thread is not None and thread.isRunning() else []
+        if thread is not None and thread.isRunning():
+            alive.append(thread)
+        for runner in (self._burn_runner, self._runner, self._sync_runner):
+            try:
+                if runner is not None and runner.is_running():
+                    alive.append(runner)
+            except Exception:
+                self.engine.log_exception("Close: reading a runner's state failed")
+        return alive
 
     def _maybe_finish_pending_close(self):
         """الشغل وقف والقفل كان مستني: بيكمّل لوحده، من غير ضغطة X تانية."""
-        if not self._close_pending or self.busy or self._stopping_workers():
+        if not self._close_pending or self.busy or self._syncing or self._stopping_workers():
             return
         self._close_pending = False
         self._close_timer.stop()
@@ -2403,7 +2417,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """الشغل طول: بنسأل «اقفل دلوقتي» بدل «حاول تقفل تاني»."""
         if not self._close_pending:
             return
-        if not self.busy and not self._stopping_workers():
+        if not self.busy and not self._syncing and not self._stopping_workers():
             self._maybe_finish_pending_close()
             return
         if self.ask_force_close():
@@ -2427,6 +2441,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._force_closing = True
         try:
             self.cancel()
+            for runner in (self._burn_runner, self._runner, self._sync_runner):
+                try:
+                    if runner is not None and runner.is_running():
+                        runner.cancel()
+                except Exception:
+                    self.engine.log_exception("Close: cancelling a runner failed")
             thread = self.thread
             if thread is not None and thread.isRunning():
                 thread.quit()
