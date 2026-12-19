@@ -240,7 +240,7 @@
     "plain": 0
   },
   "tests/test_qt.py": {
-    "methods": 136,
+    "methods": 18,
     "plain": 0
   },
   "tests/test_qt_close_lock.py": {
@@ -321,6 +321,38 @@
   },
   "tests/test_qt_vertical_output.py": {
     "methods": 4,
+    "plain": 0
+  },
+  "tests/test_qt_workspace_burn.py": {
+    "methods": 18,
+    "plain": 0
+  },
+  "tests/test_qt_workspace_drops.py": {
+    "methods": 16,
+    "plain": 0
+  },
+  "tests/test_qt_workspace_editor_rows.py": {
+    "methods": 15,
+    "plain": 0
+  },
+  "tests/test_qt_workspace_export.py": {
+    "methods": 16,
+    "plain": 0
+  },
+  "tests/test_qt_workspace_language_settings.py": {
+    "methods": 14,
+    "plain": 0
+  },
+  "tests/test_qt_workspace_manifest.py": {
+    "methods": 1,
+    "plain": 0
+  },
+  "tests/test_qt_workspace_queue.py": {
+    "methods": 22,
+    "plain": 0
+  },
+  "tests/test_qt_workspace_sync_translation.py": {
+    "methods": 17,
     "plain": 0
   },
   "tests/test_quality_gates.py": {
