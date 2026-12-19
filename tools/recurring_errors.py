@@ -46,7 +46,7 @@ def test_definitions(path):
                           text, re.MULTILINE))
 
 
-def evidence_problems(entry, root, where):
+def evidence_problems(entry, root, where, seen_ids=None):
     problems = []
     occurrences = entry.get("occurrences")
     if not isinstance(occurrences, list):
@@ -78,6 +78,19 @@ def evidence_problems(entry, root, where):
             problems.append("%s: evidence %s is not in the tree" % (label, evidence))
         if not str(occurrence.get("note", "")).strip():
             problems.append("%s: no note saying what happened" % label)
+        # الواقعة نفسها ليها معرّف: مرجع الدليل بيقول فين اتشافت، والمعرّف
+        # بيقول إنها هي. من غير المعرّف، واقعتين بدليلين مختلفين لنفس الحادثة
+        # بيتحسبوا اتنين وهما واحد.
+        occurrence_id = str(occurrence.get("id", "")).strip()
+        if not occurrence_id:
+            problems.append("%s: no id, so this cannot be told apart from another "
+                            "telling of the same occurrence" % label)
+        elif seen_ids is not None:
+            if occurrence_id in seen_ids:
+                problems.append("%s: occurrence id %s is used twice; two "
+                                "references to one occurrence are one occurrence"
+                                % (label, occurrence_id))
+            seen_ids.add(occurrence_id)
         # واقعتين متساويتين في التاريخ والدليل هما واقعة واحدة مكتوبة مرتين،
         # والسجل معناه إن العطل رجع — مش إن السطر اتكرر.
         key = (date, evidence)
@@ -87,6 +100,19 @@ def evidence_problems(entry, root, where):
                             % (label, date or "no date", evidence or "no evidence"))
         seen_occurrences.add(key)
     return problems
+
+
+def runner_collects(path):
+    """الـrunner بيكتشف tests/**/test_*.py بس (tools/run_tests.py: rglob).
+
+    اختبار في مسار تاني موجود في الشجرة، بس الـCI مش بيجمعه — فالبند بيبقى
+    مربوط بحرس مش بيعمل حاجة.
+    """
+    parts = path.replace("\\", "/").split("/")
+    if not parts or parts[0] != "tests" or len(parts) < 2:
+        return False
+    name = parts[-1]
+    return name.startswith("test_") and name.endswith(".py")
 
 
 def test_problems(entry, root, where):
@@ -107,6 +133,10 @@ def test_problems(entry, root, where):
         problems.append("%s: %s is not a test name" % (where, name))
     elif name not in test_definitions(full):
         problems.append("%s: %s has no %s" % (where, path, name))
+    if not runner_collects(path):
+        problems.append("%s: %s is not a path the test runner collects "
+                        "(tests/**/test_*.py), so the test it names never runs "
+                        "in CI" % (where, path))
     return problems
 
 
@@ -119,6 +149,7 @@ def problems(registry, root="."):
         return ["the registry has no entries"]
     found = []
     seen = set()
+    seen_occurrences = set()
     for index, entry in enumerate(entries, start=1):
         if not isinstance(entry, dict):
             found.append("entry %d: not an object" % index)
@@ -134,7 +165,7 @@ def problems(registry, root="."):
             found.append("%s: no summary" % where)
         if not str(entry.get("guard", "")).strip():
             found.append("%s: no guard saying what stops it coming back" % where)
-        found.extend(evidence_problems(entry, root, where))
+        found.extend(evidence_problems(entry, root, where, seen_occurrences))
         found.extend(test_problems(entry, root, where))
     return found
 
@@ -184,9 +215,10 @@ def _registry(**overrides):
         "summary": "something came back",
         "guard": "the test asserts the behaviour that came back",
         "occurrences": [
-            {"date": "2026-12-18", "evidence": "docs/guide.md", "note": "first"},
-            {"date": "2026-12-19", "evidence": "https://example.invalid/pr/1",
-             "note": "second"},
+            {"id": "first-telling", "date": "2026-12-18",
+             "evidence": "docs/guide.md", "note": "first"},
+            {"id": "second-telling", "date": "2026-12-19",
+             "evidence": "https://example.invalid/pr/1", "note": "second"},
         ],
         "test": "tests/test_live.py::test_a_method",
     }
@@ -202,6 +234,10 @@ def self_test():
     os.makedirs(os.path.join(scratch, "tests"))
     with open(os.path.join(scratch, "docs", "guide.md"), "w", encoding="utf-8") as handle:
         handle.write("# guide\n")
+    os.makedirs(os.path.join(scratch, "checks"))
+    with open(os.path.join(scratch, "checks", "test_ghost.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("def test_ghost():\n    pass\n")
     with open(os.path.join(scratch, "tests", "test_live.py"), "w",
               encoding="utf-8") as handle:
         handle.write("import unittest\n\n\nclass T(unittest.TestCase):\n"
@@ -223,6 +259,19 @@ def self_test():
             {"date": "2026-12-19", "evidence": "docs/guide.md", "note": "once"},
             {"date": "2026-12-19", "evidence": "docs/guide.md", "note": "again"}]), 1),
         ("a file named with no test in it", _registry(test="tests/test_live.py"), 1),
+        ("two evidence references to one occurrence", _registry(occurrences=[
+            {"id": "one-happening", "date": "2026-12-18",
+             "evidence": "docs/guide.md", "note": "seen in the doc"},
+            {"id": "one-happening", "date": "2026-12-18",
+             "evidence": "https://example.invalid/pr/1", "note": "seen in the PR"}]),
+         1),
+        ("an occurrence with no id", _registry(occurrences=[
+            {"id": "", "date": "2026-12-18", "evidence": "docs/guide.md",
+             "note": "a"},
+            {"id": "second-telling", "date": "2026-12-19",
+             "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
+        ("a test the runner never collects", _registry(
+            test="checks/test_ghost.py::test_ghost"), 1),
         ("a date that is not a calendar date", _registry(occurrences=[
             {"date": "2026-02-31", "evidence": "docs/guide.md", "note": "a"},
             {"date": "2026-12-19", "evidence": "docs/guide.md", "note": "b"}]), 1),
