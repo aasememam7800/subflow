@@ -309,6 +309,86 @@ class LayoutFitTest(unittest.TestCase):
                 blank, ROW_GAP - 1,
                 "%s: only %d px of empty space under the last row" % (lang, blank))
 
+    def _load_one(self, lang, text, count=8):
+        """قايمة سطور بسطر طويل واحد: نفس السطر في كل الصفوف عشان القياس يبان."""
+        window = self.make(lang, queued=True)
+        folder = tempfile.mkdtemp()
+        srt = os.path.join(folder, "long.srt")
+        with open(srt, "w", encoding="utf-8") as handle:
+            for number in range(1, count + 1):
+                handle.write("%d\n00:00:%02d,000 --> 00:00:%02d,500\n%s\n\n"
+                             % (number, number, number, text))
+        window.workspace.lineset.load(srt)
+        return window
+
+    def _drawn_for(self, panel):
+        """(الصف المختار، إطاره، النص اللي بيترسم فعلًا) بنفس حساب paint."""
+        view = panel.view
+        index = view.currentIndex()
+        line = panel.model.line(index.row())
+        rect = view.visualRect(index)
+        option = QtWidgets.QStyleOptionViewItem()
+        view.initViewItemOption(option)
+        option.direction = view.layoutDirection()
+        option.rect = rect
+        delegate = view.itemDelegate()
+        from subflow_qt.lines import SELECTED_PAD_TOP, SELECTED_PAD_BOTTOM
+        from subflow_qt import bidi as bidi_module
+        rtl = option.direction == QtCore.Qt.RightToLeft
+        text_rtl = bidi_module.text_direction(line.text, rtl)
+        inner = rect.adjusted(2 + 6, 1, -2 - 6, -1)
+        if rtl:
+            text_left = inner.left() + 44 + 8 + 112 + 8
+            text_right = inner.right() - 34 - 8
+        else:
+            text_left = inner.left() + 34 + 8
+            text_right = inner.right() - 112 - 8
+        width = max(20, text_right - text_left)
+        body = QtCore.QRect(text_left, inner.top() + SELECTED_PAD_TOP, width,
+                            max(20, rect.height() - SELECTED_PAD_TOP - SELECTED_PAD_BOTTOM))
+        shown = delegate.fitted_text(line.text, body, rtl, text_rtl)
+        return index, rect, body, shown, line.text
+
+    def test_a_cue_too_long_for_the_list_keeps_its_row_whole(self):
+        """سطر أطول من القايمة: الصف بيفضل كامل، والنص بيتقصّ هو بعلامة."""
+        too_long = ("and then the speaker goes back over the same three points one more time, "
+                    "slowly, twice, because the room was noisy and the recording caught it, "
+                    "and the second take is the one that ended up in the final cut of this part")
+        for lang in ("en", "ar"):
+            window = self._load_one(lang, too_long)
+            panel = self._burn_open(window)
+            view = panel.view
+            port = view.viewport().rect()
+            index, rect, body, shown, full = self._drawn_for(panel)
+            self.assertTrue(index.isValid(), "%s: nothing selected" % lang)
+            self.assertGreaterEqual(rect.top(), 0,
+                                    "%s: the selected row starts above the list" % lang)
+            self.assertLessEqual(
+                rect.bottom(), port.height() - 1,
+                "%s: the selected row is cut at %d of %d" % (lang, rect.bottom(), port.height() - 1))
+            self.assertLessEqual(
+                rect.height(), view.height(),
+                "%s: the selected row is taller than the list itself" % lang)
+            self.assertTrue(shown.endswith("\u2026"),
+                            "%s: a cue that does not fit was not marked as cut (%r)" % (lang, shown[:40]))
+            self.assertLess(len(shown), len(full),
+                            "%s: nothing was cut, so this case proves nothing" % lang)
+
+    def test_a_cue_that_wraps_three_times_is_still_shown_in_full(self):
+        """السطر اللي بيلفّ تلات مرات بيدخل كامل: السقف ما بيقصّش اللي بيدخل."""
+        for lang in ("en", "ar"):
+            window = self._load_one(lang, "and then the speaker goes back over the same three points")
+            panel = self._burn_open(window)
+            _index, rect, body, shown, full = self._drawn_for(panel)
+            wrapped = panel.view.itemDelegate().wrapped_height(
+                full, body.width(), QtCore.Qt.RightToLeft if lang == "ar" else QtCore.Qt.LeftToRight)
+            self.assertGreaterEqual(wrapped, 3 * 19,
+                                    "%s: this cue is only %d px, it does not wrap three times"
+                                    % (lang, wrapped))
+            self.assertEqual(shown, full, "%s: a cue that fits was cut anyway" % lang)
+            self.assertGreaterEqual(rect.height(), wrapped,
+                                    "%s: the row is %d px for a %d px cue" % (lang, rect.height(), wrapped))
+
     def test_the_selected_cue_is_readable_in_full(self):
         """السطر المختار بيتقري كامل: بيلفّ ويكبر، مش بيتقصّ بـ(…).
 

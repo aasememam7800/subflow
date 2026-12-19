@@ -139,6 +139,35 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
                                    self._wrap_flags(rtl), str(text or ""))
         return box.height()
 
+    def _fits(self, text, body, row_rtl, text_rtl):
+        """النص بيدخل المساحة اللي هتترسم ولا لأ، بنفس الخط واللف اللي في paint."""
+        box = QtGui.QFontMetrics(bidi.ui_font(14)).boundingRect(
+            QtCore.QRect(0, 0, int(body.width()), 10000),
+            self._wrap_flags(text_rtl), self._drawn(text, row_rtl))
+        return box.height() <= body.height()
+
+    def fitted_text(self, text, body, row_rtl, text_rtl):
+        """أطول جزء من السطر بيدخل المساحة، وعلامة قصّ في آخره.
+
+        الصف المختار ما يتقطعش في نص الحرف: لما السطر أطول من القايمة بيتقصّ
+        النص نفسه بعلامة (…) بدل ما الصف يتقصّ هو. النص الكامل باقي في التلميح
+        وفي المحرّر، فمفيش حاجة بتضيع.
+        """
+        text = str(text or "")
+        if self._fits(text, body, row_rtl, text_rtl):
+            return text
+        words = text.split()
+        low, high, best = 0, len(words), "…"
+        while low <= high:
+            middle = (low + high) // 2
+            candidate = " ".join(words[:middle]) + "…"
+            if self._fits(candidate, body, row_rtl, text_rtl):
+                best = candidate
+                low = middle + 1
+            else:
+                high = middle - 1
+        return best
+
     def selected_height(self, option, index):
         """ارتفاع الصف المختار: السطر كامل ملفوف، من غير قصّ."""
         line = self.panel.model.line(index.row())
@@ -147,7 +176,13 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         height = self.wrapped_height(
             self._drawn(text, row_rtl), self._text_width(option),
             bidi.text_direction(text, row_rtl))
-        return max(SELECTED_HEIGHT, SELECTED_PAD_TOP + height + SELECTED_PAD_BOTTOM)
+        natural = max(SELECTED_HEIGHT, SELECTED_PAD_TOP + height + SELECTED_PAD_BOTTOM)
+        # القايمة القصيرة بتحطّ سقف: الصف المختار ما يبقاش أطول من المساحة،
+        # وإلا القايمة بتقطعه في نص الحرف.
+        cap = getattr(self.panel, "_row_cap", None)
+        if cap:
+            return max(SELECTED_HEIGHT, min(natural, cap))
+        return natural
 
     def sizeHint(self, option, index):
         if index.row() == self.panel.selected_row():
@@ -248,7 +283,8 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
             body = QtCore.QRect(text_rect.left(), inner.top() + SELECTED_PAD_TOP,
                                 text_rect.width(),
                                 max(20, rect.height() - SELECTED_PAD_TOP - SELECTED_PAD_BOTTOM))
-            painter.drawText(body, self._wrap_flags(text_rtl), self._drawn(line.text, rtl))
+            shown = self.fitted_text(line.text, body, rtl, text_rtl)
+            painter.drawText(body, self._wrap_flags(text_rtl), self._drawn(shown, rtl))
         else:
             # ElideRight بيسيب بداية السطر المنطقية ظاهرة في اللغتين
             text = metrics.elidedText(line.text, QtCore.Qt.ElideRight, text_rect.width())
@@ -694,6 +730,9 @@ class LinesPanel(QtWidgets.QWidget):
             top = view.indexAt(QtCore.QPoint(2, 2))
             first = top.row() if top.isValid() else 0
             room = max(ROW_HEIGHT, view.viewport().height() - ROW_INSET)
+            # الصف المختار أطول من القايمة؟ النص بيتقصّ بعلامة والصف بيفضل كامل:
+            # سطر طويل كان بيتقطع في نص الحرف من تحت، من غير حتى حدّ للإطار.
+            self._row_cap = max(SELECTED_HEIGHT, room - ROW_GAP)
             total, index = 0, first
             while index < model.rowCount():
                 height = self._row_height(index)
