@@ -66,6 +66,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip
           $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host "ffmpeg sha256 computed: $hash"
+          Write-Host "ffmpeg sha256 expected: $($env:FFMPEG_SHA256)"
           if ($hash -ne $env:FFMPEG_SHA256) { Write-Error "ffmpeg hash mismatch: $hash"; exit 1 }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
           $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
