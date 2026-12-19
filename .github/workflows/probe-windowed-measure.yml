@@ -1,14 +1,13 @@
 # -*- mode: yaml ; coding: utf-8 -*-
-# قياسات شاشة حقيقية على ويندوز لرأس مثبّت، بيتشغّل باليد.
+# قياسات شاشة حقيقية على ويندوز، بلوكين في نفس الـjob:
+#   current  = الـmerge ref 4f8f87a9 (اللي بيتقاس)
+#   baseline = main 7dd8fe87 (الخط الأساس)
+# كل بلوك بيطبع الـcommit والشجرة بتاعته، والتحقق بيفشل لو الشجرة مش مطابقة.
 #
-# الـcheckout مثبّت على الـcommit المقصود (34c5d88) مش على الفرع اللي شايل
-# الـworkflow. يعني اللي بيتقاس هو الرأس بالظبط، والفرع ده مش جزء من الدليل.
-# مفيش أي ملف من كود المنتج في الفرع ده: الـworkflow والسكربت بس.
+# ليه push مش workflow_dispatch: جيت هَب ما بيبعتش dispatch لـworkflow مش موجود
+# على الفرع الافتراضي، والفرع ده مش هيدخل main.
 name: Probe windowed no-speech measurements
 
-# ليه push مش workflow_dispatch: جيت هَب ما بيبعتش dispatch لـworkflow مش موجود
-# على الفرع الافتراضي، والفرع ده مش هيدخل main. فالزناد هو push على الفرع ده
-# بالظبط، والتشغيل باليد بيبقى بعمل commit فاضي أو بإعادة تشغيل نفس الـrun.
 on:
   push:
     branches: [ probe/windowed-no-speech-measure ]
@@ -16,21 +15,25 @@ on:
 jobs:
   measure:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       QT_QPA_PLATFORM: 'windows'
       PYTHONFAULTHANDLER: '1'
       PYTHONUNBUFFERED: '1'
       PYTHONIOENCODING: 'utf-8'
-      MEASURED_COMMIT: '4f8f87a91b60e1d5394dcc12990f9789f89b9a33'
-      MEASURED_HEAD: '34c5d8807f5f05012d29bb523316c5e1b99f9f01'
-      MEASURED_TREE: '197fb7623d8b6981e6e50f316fb91782f0ca2511'
     steps:
       - name: Check out the merge ref under measurement, pinned
         uses: actions/checkout@v4
         with:
           ref: 4f8f87a91b60e1d5394dcc12990f9789f89b9a33
-          path: app
+          path: app-current
+          fetch-depth: 1
+
+      - name: Check out main as the baseline, pinned
+        uses: actions/checkout@v4
+        with:
+          ref: 7dd8fe87258b8b79c9e80b0875e59d739bb7fac6
+          path: app-main
           fetch-depth: 1
 
       - name: Check out this harness branch
@@ -50,51 +53,51 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "PySide6-Essentials==6.12.1" "PySide6-Addons==6.12.1"
 
-      - name: Say exactly what was checked out, and prove the tree is the head's
+      - name: Prove which trees are in front of us
         shell: bash
         run: |
           set -e
-          echo "measured_merge_ref=4f8f87a91b60e1d5394dcc12990f9789f89b9a33"
-          echo "measured_pr_head=34c5d8807f5f05012d29bb523316c5e1b99f9f01"
-          echo "app_head=$(git -C app rev-parse HEAD)"
-          echo "app_tree=$(git -C app rev-parse HEAD^{tree})"
-          echo "app_subject=$(git -C app log -1 --format=%s)"
-          # الشجرة shallow، فـrev-parse HEAD^@ بيرجع فاضي؛ الآباء بنقراهم من
-          # الـcommit object نفسه، وهو بيسجلهم مهما كان العمق.
-          parents=$(git -C app cat-file -p HEAD | sed -n 's/^parent //p' | tr '\n' ' ')
-          echo "app_parents=$parents"
+          echo "current_head=$(git -C app-current rev-parse HEAD)"
+          echo "current_tree=$(git -C app-current rev-parse HEAD^{tree})"
+          echo "current_parents=$(git -C app-current cat-file -p HEAD | sed -n 's/^parent //p' | tr '\n' ' ')"
+          echo "baseline_head=$(git -C app-main rev-parse HEAD)"
+          echo "baseline_tree=$(git -C app-main rev-parse HEAD^{tree})"
           echo "harness_head=$(git -C probe rev-parse HEAD)"
-          # الرأس اللي الـmerge ref بيدمجه: لازم يبان في الآباء
-          git -C app cat-file -p HEAD | sed -n '1,3p'
-          git -C app fetch --depth=1 origin 34c5d8807f5f05012d29bb523316c5e1b99f9f01
-          echo "head_tree=$(git -C app rev-parse 34c5d8807f5f05012d29bb523316c5e1b99f9f01^{tree})"
-          test "$(git -C app rev-parse HEAD)" = "4f8f87a91b60e1d5394dcc12990f9789f89b9a33"
-          test "$(git -C app rev-parse HEAD^{tree})" = "197fb7623d8b6981e6e50f316fb91782f0ca2511"
-          test "$(git -C app rev-parse 34c5d8807f5f05012d29bb523316c5e1b99f9f01^{tree})" = "197fb7623d8b6981e6e50f316fb91782f0ca2511"
-          echo "$parents" | grep -q "34c5d8807f5f05012d29bb523316c5e1b99f9f01"
-          echo "$parents" | grep -q "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6"
-          echo "tree_equality=merge_ref_tree_equals_pr_head_tree"
-          echo "merge_parents_include_pr_head=yes"
+          test "$(git -C app-current rev-parse HEAD)" = "4f8f87a91b60e1d5394dcc12990f9789f89b9a33"
+          test "$(git -C app-current rev-parse HEAD^{tree})" = "197fb7623d8b6981e6e50f316fb91782f0ca2511"
+          test "$(git -C app-main rev-parse HEAD)" = "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6"
+          test "$(git -C app-main rev-parse HEAD^{tree})" = "5f8a69e359e3b54ed18ab70654270055f0dea694"
+          echo "both_trees_verified=yes"
 
-      - name: The named test on this head, real windowed session
+      - name: Tests on the merge ref
         shell: bash
-        working-directory: app
-        run: python tools/run_tests.py tests/test_qt_filestate.py
-
-      - name: The language, marker and already-in-the-target tests, same head
-        shell: bash
-        working-directory: app
+        working-directory: app-current
         run: |
           set -e
+          python tools/run_tests.py tests/test_qt_filestate.py
           python tools/run_tests.py tests/test_qt_workspace_language_settings.py
           python tools/run_tests.py tests/test_qt_workspace_sync_translation.py
           python tools/run_tests.py tests/test_auto_keeps_edits.py
 
-      - name: Measurements from a visible 1440x900 window
+      - name: Block current, the merge ref 4f8f87a9
         shell: bash
-        working-directory: app
+        working-directory: app-current
         env:
-          APP_DIR: ${{ github.workspace }}/app
+          BLOCK: current
+          APP_DIR: ${{ github.workspace }}/app-current
+          MEASURED_COMMIT: '4f8f87a91b60e1d5394dcc12990f9789f89b9a33'
+          MEASURED_TREE: '197fb7623d8b6981e6e50f316fb91782f0ca2511'
+          PROBE_OUT: ${{ github.workspace }}/probe-out
+        run: python ../probe/tools/windowed_no_speech_measure.py
+
+      - name: Block baseline, main 7dd8fe87
+        shell: bash
+        working-directory: app-main
+        env:
+          BLOCK: baseline
+          APP_DIR: ${{ github.workspace }}/app-main
+          MEASURED_COMMIT: '7dd8fe87258b8b79c9e80b0875e59d739bb7fac6'
+          MEASURED_TREE: '5f8a69e359e3b54ed18ab70654270055f0dea694'
           PROBE_OUT: ${{ github.workspace }}/probe-out
         run: python ../probe/tools/windowed_no_speech_measure.py
 
