@@ -410,5 +410,9 @@
   "tests/test_vertical_output.py": {
     "methods": 11,
     "plain": 0
+  },
+  "tests/test_audio_input_formats.py": {
+    "methods": 4,
+    "plain": 0
   }
 }
