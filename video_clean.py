@@ -1710,7 +1710,15 @@ def burn_vertical(video, srt_path, job, on_status, style):
         raise RuntimeError(t("Burning needs a file with a video track, and this file has none"))
 
     platform = style["vertical_platform"]
-    layout = vertical_output.caption_layout(style)
+    # العائلة من نص الترجمة نفسه، مش افتراضي عربي: قبل كده الحرق كان
+    # بيمشي على 20 CPS (عربي) والتقرير بيقيس بعائلة الملف، فتصدير CJK
+    # بيتحرق بحدود حاجة ويتحاكم بحدود حاجة تانية.
+    try:
+        with open(srt_path, "r", encoding="utf-8", errors="replace") as handle:
+            family = subtitles.family_from_text(handle.read())
+    except OSError:
+        family = "arabic"
+    layout = vertical_output.caption_layout(style, family)
     color = dict(COLORS).get(style["font_color"], "#FFFFFF")
     with tempfile.TemporaryDirectory(prefix="subflow-vertical-") as work:
         measure = vertical_output.CaptionFitProbe(ffmpeg, work, style, layout,
@@ -1734,7 +1742,7 @@ def burn_vertical(video, srt_path, job, on_status, style):
         except Exception:
             _remove_quietly(target)
             raise
-    return target, rows, emitted
+    return target, rows, emitted, layout
 
 
 THEMES = {

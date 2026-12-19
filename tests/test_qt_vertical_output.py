@@ -108,7 +108,9 @@ class QtVerticalOutputTest(unittest.TestCase):
         page.line_box.setValue(15)
         rows = [[0.0, 1.0, "Line one\nLine two"]]
         measured = {"Line one": (300, 400), "Line two": (305, 395)}
-        engine.burn_vertical = mock.Mock(return_value=(str(target), rows, measured))
+        engine.burn_vertical = mock.Mock(return_value=(str(target), rows, measured,
+                                                       vertical_output.caption_layout(
+                                                           vertical_output.preset("reels"))))
         with mock.patch.object(delivery_qa, "check_delivery",
                                return_value={"verdict": delivery_qa.VERDICT_PASS, "checks": []}) as check:
             page.start_btn.click()

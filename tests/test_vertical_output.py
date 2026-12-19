@@ -46,7 +46,7 @@ class VerticalOutputTest(unittest.TestCase):
     def _export(self, video, style, *, with_measurements=False):
         job = {"cancel": threading.Event(), "proc": None}
         result = video_clean.burn_vertical(video, str(self.srt), job, lambda _: None, style)
-        return result if with_measurements else result[:2]
+        return result[:3] if with_measurements else result[:2]
 
     def _probe(self, style):
         return vertical_output.CaptionFitProbe(

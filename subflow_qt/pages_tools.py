@@ -1129,9 +1129,10 @@ class BurnPage(_ToolPage):
         def work(ctx):
             job = self.engine.new_job()
             job["cancel"] = ctx.cancel
-            target, rows, measured = self.engine.burn_vertical(video, srt, job, ctx.status, style)
+            target, rows, measured, burn_layout = self.engine.burn_vertical(
+                video, srt, job, ctx.status, style)
             ctx.status(tr("dc_checking"))
-            details = (srt, style, rows, measured)
+            details = (srt, style, rows, measured, burn_layout)
             return target, self._vertical_report(target, *details), details
 
         def show_error(error):
@@ -1140,11 +1141,11 @@ class BurnPage(_ToolPage):
 
         self.runner.start(work, on_error=show_error)
 
-    def _vertical_report(self, target, srt, style, rows, measured):
+    def _vertical_report(self, target, srt, style, rows, measured, burn_layout=None):
         # The glyph probe uses a compact test canvas, not the 1920px ASS style.
         glyph_style = self.engine.burn_style(22, "White", "Bottom", 2, style["font_name"])
         return self._delivery(target, srt, glyph_style, False, rendered_rows=rows,
-                              preset=style, measured=measured)
+                              preset=style, measured=measured, layout=burn_layout)
 
     def _on_result(self, value):
         if self._mode == "check":
@@ -1182,7 +1183,8 @@ class BurnPage(_ToolPage):
 
         self.runner.start(work, on_error=lambda error: str(error)[:200])
 
-    def _delivery(self, burned, srt, style, top, *, rendered_rows=None, preset=None, measured=None):
+    def _delivery(self, burned, srt, style, top, *, rendered_rows=None, preset=None, measured=None,
+                  layout=None):
         """الفحص نفسه. بيشتغل في خيط الشغل، وما بيرفعش استثناء للواجهة.
 
         أي عطل في الفحص نفسه بيطلع «ما اتأكدش» مش «عدّى»: الفحص اللي مش قادر
@@ -1196,8 +1198,9 @@ class BurnPage(_ToolPage):
             profile = langs.delivery_profile(family)
             # التخطيط اللي الملف اتحرق بيه هو نفسه اللي بيتفحص بيه: عدد السطور
             # وعرض السطر وسرعة القراءة بتيجي منه، مش من نسخة تانية هنا.
-            layout = (vertical_output.caption_layout(preset, family) if preset
-                      else langs.caption_layout(family))
+            if layout is None:
+                layout = (vertical_output.caption_layout(preset, family) if preset
+                          else langs.caption_layout(family))
             options = {}
             if rendered_rows is not None:
                 options["rendered_rows"] = rendered_rows

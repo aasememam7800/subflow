@@ -68,9 +68,10 @@ def _export(base, ffmpeg, style, cues, duration=1):
     job = {"cancel": threading.Event(), "proc": None}
     with mock.patch.multiple(video_clean, OUT_DIR=str(Path(base) / "output"),
                              WORK_DIR=str(Path(base) / "work")):
-        target, rows, measured = video_clean.burn_vertical(
+        target, rows, measured, burn_layout = video_clean.burn_vertical(
             video, str(srt), job, lambda _status: None, style)
-    return target, rows, measured, layout, str(srt)
+    # التخطيط اللي التصدير رجّعه هو اللي بيتفحص بيه، مش نسخة هنا
+    return target, rows, measured, burn_layout, str(srt)
 
 
 def _report(target, srt, layout, rows, measured):
