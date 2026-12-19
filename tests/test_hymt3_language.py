@@ -147,6 +147,21 @@ class PromptTests(unittest.TestCase):
         for raw in (" ja", " ko", "ja_", "ko_"):
             self.assertNotIn(raw, capture.prompt)
 
+class RemovedHelpersTests(unittest.TestCase):
+    """الأدوات الميتة اتشالت، والقايمة اللي بتتقرا فضلت.
+
+    `langs.plan` و`langs.reflow` مكنش لهم أي نداء في الشجرة كلها، لا في
+    التطبيق ولا في الاختبارات، فاتشالوا. الاختبار ده بيثبت إنهم مش موجودين
+    خلاص، مش إنهم بقوا من غير نداء - الفرق إن حد يضيفهم تاني يبان فورًا.
+    """
+
+    def test_the_two_dead_helpers_are_gone_and_the_live_table_stays(self):
+        import langs
+        self.assertFalse(hasattr(langs, "plan"), "langs.plan came back")
+        self.assertFalse(hasattr(langs, "reflow"), "langs.reflow came back")
+        self.assertTrue(hasattr(langs, "CONTENT_SHAPE"), "CONTENT_SHAPE is live and must stay")
+        self.assertTrue(hasattr(langs, "tidy_plan"), "tidy_plan is called by the editor and must stay")
+
 
 if __name__ == "__main__":
     unittest.main()

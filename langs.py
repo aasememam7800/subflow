@@ -162,63 +162,6 @@ def dialect_capable_engines():
                  if _translate.CAPABILITIES.get(name, {}).get("context"))
 
 
-def plan(source, target, content=DEFAULT_CONTENT, dialect="", engine=""):
-    """خطة الترجمة كاملة في dict واحد، وكل حقل فيه جاهز للعرض أو للتنفيذ."""
-    src = base_language(source)
-    dst = base_language(target)
-    content_code = str(content or "").strip().lower()
-    if content_code not in CONTENT_CODES:
-        content_code = DEFAULT_CONTENT
-    dialect_code, dialect_label = resolve_dialect(dst, dialect)
-    engine_name = str(engine or _translate.DEFAULT_ENGINE)
-    family = _subtitles.family_for(dst) if dst else "latin"
-    # أرجوس هو المحرك الوحيد اللي بيشتغل بحزم لغات؛ الباقي بيسأل الخدمة نفسها
-    uses_packages = engine_name == "argos"
-    pairs = (_translate.route(src, dst)
-             if (uses_packages and src and dst and src != "auto" and src != dst) else [])
-    note = ""
-    if uses_packages and src and dst and src != "auto" and src != dst and not pairs:
-        note = ("%s has no offline model for %s to %s; choose another engine."
-                % (_translate.engine_label(engine_name), src, dst))
-    supported = True
-    if dialect_code != default_dialect(dst):
-        supported = engine_name in dialect_capable_engines()
-        if not supported:
-            note = ("%s cannot target %s; the text will come out in %s."
-                    % (_translate.engine_label(engine_name), dialect_label,
-                       dialects_for(dst)[0][1]))
-    return {
-        "source": src,
-        "target": dst,
-        "content": content_code,
-        "content_label": dict(CONTENT_TYPES).get(content_code, ""),
-        "dialect": dialect_code,
-        "dialect_label": dialect_label,
-        "family": family,
-        "rtl": is_rtl(family),
-        "limits": limits(family, content_code),
-        "pairs": list(pairs),
-        "pivot": bool(len(pairs) == 2),
-        "needs_source": (not src) or src == "auto",
-        "engine": engine_name,
-        "dialect_supported": supported,
-        "note": note,
-    }
-
-
-def reflow(rows, plan, fix_timings=True):
-    """بيعيد ترتيب السطور بحدود نوع المحتوى اللي في الخطة.
-
-    نفس subtitles.reflow، بس الحد الأقصى للسطر جاي من الخطة (عائلة + نوع
-    محتوى)، عشان نوع المحتوى يبقى له أثر حقيقي مش مجرد اختيار في الواجهة.
-    """
-    plan = dict(plan or {})
-    family = plan.get("family") or "latin"
-    max_chars = (plan.get("limits") or {}).get("max_chars")
-    source = _subtitles.fix_timings(rows) if fix_timings else rows
-    return _subtitles.reflow(source, family, max_chars=max_chars)
-
-
 def tidy_plan(rows, family=None, max_chars=None):
     """«رتّب السطور» قبل التطبيق: النتيجة، وإيه اللي هيتغيّر بالظبط.
 
