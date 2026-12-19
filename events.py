@@ -417,8 +417,8 @@ def _scrub_text(text):
         if real and len(real) > 3:
             text = text.replace(real, token)
             text = text.replace(real.replace("\\", "/"), token)
-    text = re.sub(r"[A-Za-z]:\\Users\\[^\\\s]+", r"<home>", text)
-    text = re.sub(r"[A-Za-z]:/Users/[^/\s]+", r"<home>", text)
+    text = re.sub(r"[A-Za-z]:\\Users\\[^\\\s]+", r"<home>", text, flags=re.IGNORECASE)
+    text = re.sub(r"[A-Za-z]:/Users/[^/\s]+", r"<home>", text, flags=re.IGNORECASE)
     return text
 
 
@@ -602,6 +602,10 @@ def start_session(folder, version="", source="", platform_name=None,
                       "stalled_at": 0, "failed": False, "enabled": True,
                       "key": b"", "unknown": 0})
         _open_part(state, 0)
+    try:
+        open(os.path.join(path, "failed"), "w").close()
+    except OSError:
+        pass
     _prune(str(folder))
     _THREADS["main"] = threading.main_thread().ident
     try:
@@ -645,6 +649,13 @@ def end_session(exit_code=0):
     if failed:
         try:
             open(os.path.join(folder, "failed"), "w").close()
+        except OSError:
+            pass
+    else:
+        # جلسة قفلت نضيفة بتشيل العلامة: العلامة من أول ثانية، والقفل النضيف
+        # هو اللي بيشيلها، فالانهيار بيسيبها موجودة حتى لو مفيش end_session
+        try:
+            os.remove(os.path.join(folder, "failed"))
         except OSError:
             pass
     stop_session()
