@@ -377,6 +377,7 @@ expected = """The preview plays the cue at its time, with the style that will be
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
 check = "both"
+person = "docs/capabilities/families-person.md#preview"
 proven = { "ui-control:color" = "tests/test_capability_window_preview.py::PreviewStyleTest::test_ui_control_color", "ui-control:font" = "tests/test_capability_window_preview.py::PreviewStyleTest::test_ui_control_font", "ui-control:play_btn" = "tests/test_capability_window_preview.py::PlayerPlayButtonTest::test_ui_control_play_btn", "ui-control:preview_btn" = "tests/test_qt_media_smoke.py::MediaSmoke::test_the_card_draws_the_cue_text_over_the_frame", "ui-control:render_btn" = "tests/test_capability_window_preview.py::CueRenderButtonTest::test_ui_control_render_btn", "ui-control:size" = "tests/test_capability_window_preview.py::PreviewStyleTest::test_ui_control_size", "ui-control:style_btn" = "tests/test_capability_window_preview.py::PreviewStyleTest::test_ui_control_style_btn" }
 covers = ["ui-control:play_btn", "ui-control:preview_btn", "ui-control:render_btn", "ui-control:style_btn", "ui-control:font", "ui-control:font_box", "ui-control:color", "ui-control:size"]
 since = "2026-12-19"
@@ -434,6 +435,7 @@ expected = """Glossary, memory and key fields accept what is typed and do not le
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
 check = "both"
+person = "docs/capabilities/families-person.md#glossaryui"
 proven = { "ui-control:PresetCard.download_btn" = "tests/test_capability_window_preflight.py::DownloadButtonTest::test_ui_control_download_btn", "ui-control:corrections_edit" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_corrections_edit", "ui-control:deepl_edit" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_deepl_edit", "ui-control:gcloud_edit" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_gcloud_edit", "ui-control:glossary_edit" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_glossary_edit", "ui-control:glossary_export_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_glossary_export_btn", "ui-control:glossary_import_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_glossary_import_btn", "ui-control:tm_clear_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_tm_clear_btn", "ui-control:tm_export_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_tm_export_btn", "ui-control:tm_import_btn" = "tests/test_capability_window_settings.py::SettingsFieldsTest::test_ui_control_tm_import_btn" }
 covers = ["ui-control:glossary_edit", "ui-control:glossary_export_btn", "ui-control:glossary_import_btn", "ui-control:tm_clear_btn", "ui-control:tm_export_btn", "ui-control:tm_import_btn", "ui-control:corrections_edit", "ui-control:deepl_edit", "ui-control:gcloud_edit", "ui-control:PresetCard.download_btn", "ui-control:TranslatePage.download_btn"]
 since = "2026-12-19"
@@ -477,9 +479,9 @@ expected = """The row filters show all, flagged or low-confidence rows and nothi
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
+check = "auto"
 person = "docs/capabilities/families-person.md#rowfilters"
-proven = {}
+proven = { "ui-registry:buttons[all]" = "tests/test_capability_window_lines.py::LinesFilterTest::test_ui_registry_buttons_all", "ui-registry:buttons[flagged]" = "tests/test_capability_window_lines.py::LinesFilterTest::test_ui_registry_buttons_flagged", "ui-registry:buttons[low]" = "tests/test_capability_window_lines.py::LinesFilterTest::test_ui_registry_buttons_low" }
 covers = ["ui-registry:buttons[all]", "ui-registry:buttons[flagged]", "ui-registry:buttons[low]"]
 since = "2026-12-19"
 
@@ -492,8 +494,8 @@ expected = """Every file type the check box offers runs on that type and reports
 الملاحظة اللي بتقيسها الآلة: الأحداث اللي بتتكتب في الجلسة لما حد بيستعمل العناصر دي، وحالة كل عنصر بعدها، ومفيش سطر ui.stalled في الجلسة."""
 observed = "the session events for this family's controls, each control's state afterwards, and no ui.stalled line"
 code = ["subflow_qt/window.py:MainWindow"]
-check = "person"
+check = "auto"
 person = "docs/capabilities/families-person.md#filetypes"
-proven = {}
+proven = { "ui-registry:checks[ass]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_ass", "ui-registry:checks[docx]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_docx", "ui-registry:checks[mp4]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_mp4", "ui-registry:checks[pdf]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_pdf", "ui-registry:checks[srt]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_srt", "ui-registry:checks[ssa]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_ssa", "ui-registry:checks[txt]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_txt", "ui-registry:checks[vtt]" = "tests/test_capability_window_export.py::ExportFormatsTest::test_ui_registry_checks_vtt" }
 covers = ["ui-registry:checks[ass]", "ui-registry:checks[docx]", "ui-registry:checks[mp4]", "ui-registry:checks[pdf]", "ui-registry:checks[srt]", "ui-registry:checks[ssa]", "ui-registry:checks[txt]", "ui-registry:checks[vtt]"]
 since = "2026-12-19"

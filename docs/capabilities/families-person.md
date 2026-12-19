@@ -61,7 +61,7 @@ ids: ui-control:preset
 غيّر الحدود والهيدر، احرق، وشوف الفريم. **فشل:** اللي في الشاشة مش اللي اتحرق.
 
 ## glossaryui
-ids: ui-control:download_btn
+ids: ui-control:TranslatePage.download_btn
 دوس زر تنزيل الموديل في صفحة الترجمة وهو محتاج موديل، وشوف التنزيل بدأ
 وبأي حجم. **فشل:** الزر مبيعملش حاجة، أو بينزّل موديل مش اللي ناقص.
 
@@ -90,6 +90,6 @@ ids: ui-control:subtitle_edit_btn, ui-control:undo_btn, ui-control:redo_btn, ui-
 ما رجّعش النص، أو العلامة اتحطّت على سطر تاني، أو المحرر الخارجي فتح ملف تاني.
 
 ## preview
-ids: ui-control:play_btn, ui-control:render_btn, ui-control:font_box
+ids: ui-control:font_box
 شغّل الملف، وغيّر الخط واللون والحجم، واعمل معاينة حرق، وشوف الفريم قبل الحرق
 الكامل. **فشل:** المعاينة بتعرض ستايل غير اللي هيتحرق، أو الصوت مش بيلعب.
