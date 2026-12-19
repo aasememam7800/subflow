@@ -28,7 +28,7 @@ every one of them is in `tools/merge_symbols_allowlist.txt` with its reason.
 
 | module | name | what happened |
 |---|---|---|
-| `subflow_qt/widgets.py` | `DropZone` | the class went when the shell made the whole window a drop target; `tests/test_window_drop.py` asserts the old frame is not built |
+| `subflow_qt/widgets.py` | `DropZone` | the class went when the shell made the whole window a drop target; `tests/test_drop_routing.py` drives every drop destination, and `tests/test_qt.py`'s `test_dropping_files_on_the_window_fills_the_queue` asserts a dropped file lands in the queue |
 | `memory_io.py` | `ARABIC_RANGE`, `LATIN_TELLS` | both ranges are inline in the detection function now; the behaviour is the same and only the names went |
 
 ### Bucket 2 - page-shell deletions, explained
@@ -43,13 +43,15 @@ Each has one entry naming the test that covers the behaviour now:
 (`test_qt.QtUi` -> `WorkspaceTest`, `test_qt_cue_preview.CuePreviewPage` ->
 `CuePreviewRules` + `CuePreviewFrames`) and one helper that lost its caller
 (`read_simple_srt`).
+<!-- not-in-tree: the ten modules above were deleted when the pages became one workspace; tools/merge_symbols_allowlist.txt carries one entry per module naming what covers the behaviour now -->
 
 ### Bucket 3 - a gate artifact, said plainly
 
-`tests/stress_qt.py` is a script run by hand. Its module-level variables
-(`app`, `eng`, `vids`, ...) are locals of a script, and the gate reads them as
-public names because it cannot tell a script from a library. One entry covers
-the module, and says so.
+`tests/stress_qt.py` was a script run by hand, not a library. Its module-level
+variables (`app`, `eng`, `vids`, ...) were locals of a script, and the gate read
+them as public names because it cannot tell a script from a library. One entry
+covers the module and says so; the file itself went with the page suite.
+<!-- not-in-tree: tests/stress_qt.py was deleted in the page-suite retirement; the allowlist entry stays because it records why the gate saw those variables as public API -->
 
 ## What this audit does not cover
 
@@ -66,6 +68,7 @@ not carried over: it drives the transcribe page's progress bar, and the shell ha
 no such bar - a run's progress lives on its queue row. The fade test was kept and
 pointed at the shell's own widget (the lines header title), because the shell does
 animate, and leaving motion untested would be the loss this audit exists to stop.
+<!-- not-in-tree: test_progress_moves_instead_of_jumping was main's, drove the transcribe page's progress bar, and was not carried over when the page went -->
 
 ## A user-facing bug the gate could not see, and how it was found
 
@@ -129,11 +132,13 @@ it, and writing that reason meant naming the tests that now carry each drop
 behaviour - which is the claim the fixed `open_paths` had to be checked against.
 It is a gate that produced a lead rather than a verdict, and the first time one
 of ours did.
+<!-- not-in-tree: this paragraph is about the file before it was deleted; tests/test_window_drop.py went with the page window in 2fa321b -->
 
 The habit this earns: every file and symbol named in an allowlist reason gets
 opened before the reason is written. The first version of that reason named
 `tests/test_qt_drop.py`, which does not exist. A reason that reads specific and
 is wrong is worse than no reason, because it stops the next person looking.
+<!-- not-in-tree: this sentence is the example of the wrong reason, so the name has to stay in it as a name that does not resolve -->
 
 ### Ten tests that named a page the shell does not have
 
@@ -178,6 +183,7 @@ nothing left to assert. It is gone, its behaviour is a parity row, and the test
 beside it (`test_the_status_line_names_the_first_failure_and_its_reason`) was
 ported to the window's own `_say_batch_outcome` and still asserts the part that
 matters: the line names the first failure and its reason.
+<!-- not-in-tree: test_the_status_colour_follows_the_outcome was deleted with the status strip's colour states; the paragraph is its record -->
 
 The baseline drops from 136 to 135 methods in `tests/test_qt.py` for that one
 removal, and nothing else in the file changed count.

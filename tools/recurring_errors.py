@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""سجل الأخطاء المتكررة: كل عطل رجع أكتر من مرة، وله اختبار بيمنع رجوعه.
+
+المشكلة اللي السجل ده اتعمل عشانها: في أخطاء بتصلح وبترجع تاني بعد أسبوع، وكل
+مرة بتصلح من أول وجديد لأن محدش كتب إنها رجعت قبل كده ولا مين بيحرسها. القاعدة
+2 في الدستور بتقول إن الفحص اللي مش قادر يفشل أسوأ من مفيش فحص، والقاعدة 3
+بتقول إن الاختبار لازم يتوري إنه بيفشل. السجل بيحوّل الاتنين لحاجة بتتفحص:
+
+- كل بند بيقول العطل رجع إمتى وفين الدليل، ومرتين على الأقل — البند اللي حصل
+  مرة واحدة عطل، مش عطل متكرر، ومكانه في الـPR مش هنا.
+- كل بند مربوط باختبار موجود بالفعل في الشجرة (مسار + اسم الدالة). الفحص
+  بيتأكد إن الملف موجود والاسم جوّاه، فبند من غير اختبار بيفشل البناء.
+- الاختبار اللي بيتشال أو يتغيّر اسمه بيسيب البند معلّق في الهوا، والفحص
+  بيلقط ده في نفس اللحظة.
+
+الاستخدام:
+    python tools/recurring_errors.py
+    python tools/recurring_errors.py --registry docs/recurring-errors.json
+    python tools/recurring_errors.py --self-test
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+DEFAULT_REGISTRY = os.path.join("docs", "recurring-errors.json")
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def read_text(path):
+    with open(path, "r", encoding="utf-8") as handle:
+        return handle.read()
+
+
+def test_definitions(path):
+    """أسماء دوال test_* اللي في الملف، من النص مش من الاستيراد."""
+    try:
+        text = read_text(path)
+    except OSError:
+        return set()
+    return set(re.findall(r"^\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(",
+                          text, re.MULTILINE))
+
+
+def evidence_problems(entry, root, where):
+    problems = []
+    occurrences = entry.get("occurrences")
+    if not isinstance(occurrences, list):
+        return ["%s: occurrences is not a list" % where]
+    if len(occurrences) < 2:
+        problems.append("%s: %d occurrence(s); a recurring error needs at least 2"
+                        % (where, len(occurrences)))
+    for index, occurrence in enumerate(occurrences, start=1):
+        label = "%s occurrence %d" % (where, index)
+        if not isinstance(occurrence, dict):
+            problems.append("%s: not an object" % label)
+            continue
+        date = str(occurrence.get("date", ""))
+        if not DATE.match(date):
+            problems.append("%s: date %r is not YYYY-MM-DD" % (label, date))
+        evidence = str(occurrence.get("evidence", "")).strip()
+        if not evidence:
+            problems.append("%s: no evidence" % label)
+        elif evidence.startswith("http://") or evidence.startswith("https://"):
+            pass
+        elif not os.path.exists(os.path.join(root, evidence)):
+            problems.append("%s: evidence %s is not in the tree" % (label, evidence))
+        if not str(occurrence.get("note", "")).strip():
+            problems.append("%s: no note saying what happened" % label)
+    return problems
+
+
+def test_problems(entry, root, where):
+    problems = []
+    reference = str(entry.get("test", "")).strip()
+    if not reference:
+        return ["%s: no test bound to it" % where]
+    path, _, name = reference.partition("::")
+    full = os.path.join(root, path)
+    if not os.path.isfile(full):
+        return ["%s: test file %s is not in the tree" % (where, path)]
+    if name:
+        if not name.startswith("test_"):
+            problems.append("%s: %s is not a test name" % (where, name))
+        elif name not in test_definitions(full):
+            problems.append("%s: %s has no %s" % (where, path, name))
+    return problems
+
+
+def problems(registry, root="."):
+    """كل المشاكل في السجل: بنود من غير دليل متكرر، أو من غير اختبار موجود."""
+    if not isinstance(registry, dict):
+        return ["the registry is not an object"]
+    entries = registry.get("errors")
+    if not isinstance(entries, list) or not entries:
+        return ["the registry has no entries"]
+    found = []
+    seen = set()
+    for index, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict):
+            found.append("entry %d: not an object" % index)
+            continue
+        identifier = str(entry.get("id", ""))
+        where = identifier or ("entry %d" % index)
+        if not SLUG.match(identifier):
+            found.append("%s: id is not a slug" % where)
+        if identifier in seen:
+            found.append("%s: the id is used twice" % where)
+        seen.add(identifier)
+        if not str(entry.get("summary", "")).strip():
+            found.append("%s: no summary" % where)
+        if not str(entry.get("guard", "")).strip():
+            found.append("%s: no guard saying what stops it coming back" % where)
+        found.extend(evidence_problems(entry, root, where))
+        found.extend(test_problems(entry, root, where))
+    return found
+
+
+def report(registry_path=DEFAULT_REGISTRY, root=".", stream=None):
+    stream = stream or sys.stdout
+    try:
+        registry = json.loads(read_text(os.path.join(root, registry_path)
+                                        if not os.path.isabs(registry_path)
+                                        else registry_path))
+    except OSError as error:
+        print("cannot read %s: %s" % (registry_path, error), file=stream)
+        return 1
+    except ValueError as error:
+        print("%s is not valid JSON: %s" % (registry_path, error), file=stream)
+        return 1
+    entries = registry.get("errors") if isinstance(registry, dict) else None
+    print("recurring errors: %d entr(ies) in %s"
+          % (len(entries) if isinstance(entries, list) else 0, registry_path),
+          file=stream)
+    found = problems(registry, root)
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        occurrences = entry.get("occurrences")
+        count = len(occurrences) if isinstance(occurrences, list) else 0
+        print("  %-34s %d occurrence(s)  %s"
+              % (entry.get("id", "?"), count, entry.get("test", "(no test)")),
+              file=stream)
+    for problem in found:
+        print("  PROBLEM: %s" % problem, file=stream)
+    if found:
+        print("  %d problem(s): an error without a repeated occurrence and a "
+              "test that exists is a note, not a register entry" % len(found),
+              file=stream)
+        return 1
+    print("  every entry names a repeated occurrence and a test that is in the tree",
+          file=stream)
+    return 0
+
+
+# ---------------------------------------------------------------- self-test
+
+def _registry(**overrides):
+    entry = {
+        "id": "an-example-error",
+        "summary": "something came back",
+        "guard": "the test asserts the behaviour that came back",
+        "occurrences": [
+            {"date": "2026-12-18", "evidence": "docs/guide.md", "note": "first"},
+            {"date": "2026-12-19", "evidence": "https://example.invalid/pr/1",
+             "note": "second"},
+        ],
+        "test": "tests/test_live.py::test_a_method",
+    }
+    entry.update(overrides)
+    return {"version": 1, "errors": [entry]}
+
+
+def self_test():
+    import tempfile
+
+    scratch = tempfile.mkdtemp(prefix="recurring-errors-selftest-")
+    os.makedirs(os.path.join(scratch, "docs"))
+    os.makedirs(os.path.join(scratch, "tests"))
+    with open(os.path.join(scratch, "docs", "guide.md"), "w", encoding="utf-8") as handle:
+        handle.write("# guide\n")
+    with open(os.path.join(scratch, "tests", "test_live.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("import unittest\n\n\nclass T(unittest.TestCase):\n"
+                     "    def test_a_method(self):\n        pass\n")
+
+    cases = [
+        ("a healthy registry", _registry(), 0),
+        ("one occurrence only", _registry(occurrences=[
+            {"date": "2026-12-19", "evidence": "docs/guide.md", "note": "once"}]), 1),
+        ("a test file that is gone", _registry(test="tests/test_gone.py::test_a_method"), 1),
+        ("a test name that is not in the file", _registry(
+            test="tests/test_live.py::test_never_written"), 1),
+        ("no test at all", _registry(test=""), 1),
+        ("evidence that is not in the tree", _registry(occurrences=[
+            {"date": "2026-12-18", "evidence": "docs/missing.md", "note": "a"},
+            {"date": "2026-12-19", "evidence": "docs/missing.md", "note": "b"}]), 1),
+        ("no guard", _registry(guard=""), 1),
+        ("no entries", {"version": 1, "errors": []}, 1),
+    ]
+    failures = 0
+    print("self-test: the register must refuse an entry it cannot vouch for")
+    for name, registry, want in cases:
+        path = os.path.join(scratch, "registry.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(registry, handle)
+        code = report(path, scratch, stream=open(os.devnull, "w"))
+        verdict = "PASS" if code == want else "FAIL"
+        if code != want:
+            failures += 1
+        print("SELF-TEST %s: %s -> exit %d (wanted %d)"
+              % (verdict, name, code, want))
+    print("self-test: %d case(s), %d failure(s)" % (len(cases), failures))
+    return 1 if failures else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", default=os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__))), help="the tree to read")
+    parser.add_argument("--registry", default=DEFAULT_REGISTRY,
+                        help="the register, relative to --root")
+    parser.add_argument("--self-test", action="store_true",
+                        help="prove the register refuses an entry without a test")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    return report(args.registry, args.root)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

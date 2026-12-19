@@ -1,0 +1,149 @@
+# The quality gates, and what each one refuses
+
+Four gates run on every pull request and every push to main. They exist because
+three specific things went wrong on 19 December, and each of them was a check
+that could not fail rather than a defect someone missed.
+
+This file is the record of those incidents. `docs/recurring-errors.json` is the
+register that keeps them from coming back quietly, and `tools/recurring_errors.py`
+fails the build when a register entry loses the test that guards it.
+
+## 1. The landed tree was not the tested tree
+
+A pull request was merged, and the evidence that the merged tree was the tree the
+checks had run on was a manual comparison by the agent that made the merge. A
+manual comparison is not evidence: nobody can re-run it, and nothing goes red
+when it is wrong.
+
+`tools/merge_tree_gate.py` rebuilds the merge instead. A merge of two commits has
+one tree that git can produce without committing anything (`git merge-tree
+--write-tree`, and a scratch worktree merge on older git). The gate compares that
+tree with the tree of the landed merge commit:
+
+- equal: the landed tree is exactly the merge of its two parents, so any run that
+  checked those two sides checked this tree;
+- different: the tree carries something no merge produces — a hand edit, a
+  conflict resolution, or a merge onto a base nobody tested. The gate prints both
+  full hashes and the files that differ, and fails.
+
+A landing with one parent (squash, rebase) has no merge to rebuild. On a push
+event that is accepted and said out loud (`--allow-single-parent`); on a pull
+request or a merge queue it is a failure, because the merge ref is missing and
+there is nothing to vouch for.
+
+## 2. A run's result was read for a head it did not run on
+
+A green run on a branch head was taken as the proof for the pull request, and a
+run from an earlier main was quoted for the current one. Both are the same error:
+the evidence describes one tree and the claim is about another.
+
+`tools/ci_identity.py` gives every job an identity — the full commit, the full
+tree, the event and the run — prints it in the log, writes it to the step summary
+and uploads it as an artifact. It fails when the checkout is not the SHA the run
+is recorded against, because everything that job measures is then about a
+different tree.
+
+`tools/ci_identity.py judge --expected <sha> --evidence <artifacts>` is the
+verdict, and the job that runs it is called **gate verdict**, not "readiness
+verdict". Its `needs` covers the five gate jobs in this workflow and nothing
+else: the Windows build, the test shards and the end-to-end run are separate
+workflows, and a green gate verdict says these gates ran on this tree and
+passed, not that the pull request is ready. A name that promised more than the
+job measured would be the same defect the gates exist to catch.
+
+The judge refuses any evidence file whose commit or tree differs from the one
+being judged, and it refuses to judge nothing: a verdict with no evidence behind
+it is not a verdict. That refusal is the point — it is what turns "I looked at
+the run and it was green" into a statement the repository can check.
+
+## 3. A document named a test that does not exist
+
+A documentation commit renamed tests and left four references behind. Nothing
+noticed: the document read as precise, and the next reader who wanted to see the
+test it named looked for a file that was not there. The same thing had already
+happened once in an allowlist reason, which named `tests/test_qt_drop.py`, a file
+that never existed.
+<!-- not-in-tree: this paragraph is the example of a wrong reason, so the name it used has to stay in it as a name that does not resolve -->
+
+`tools/docs_refs.py` reads `docs/**/*.md`, the root documents (`*.md` and
+`README*`) and `tools/*allowlist*.txt`, and checks every test file path, every
+test file name and every test name against the tree. The root documents are in
+scope because that is where a reader looks first: `README.txt`, `README_BUILD.md`,
+`CHANGES-M1.md` and `UNIFIED.md` are the files a new person opens, and three of
+them carried references to tests that had been deleted. In the allowlist files
+it checks `reason:` lines only: a `module:` or `name:` key names the thing that
+was deleted, so its absence is the subject, not a dead reference.
+
+A document that is deliberately about something deleted says so with a marker:
+
+```text
+<!-- not-in-tree: the ten modules were deleted when the pages became one workspace -->
+```
+
+The marker covers the paragraph it sits in, the gate prints every marked
+paragraph in its output so a marker is never silent, and the marker itself is
+checked: if the thing it marks is in the tree again, the marker is stale and the
+build fails.
+
+## 4. A recurring error with no test behind it
+
+`docs/recurring-errors.json` lists the errors that came back more than once. Each
+entry carries at least two dated occurrences with their evidence, the guard that
+stops the next one, and the test that exists today and would fail if it came
+back. `tools/recurring_errors.py` fails the build when an entry has one
+occurrence, no test, or a test name the named file does not define.
+
+Adding an error to the register is a decision, not a note: it says this happened
+twice and here is what catches it. An error that happened once belongs in its
+pull request.
+
+## The team rule this forces: resolve conflicts on the branch, not at the merge
+
+The merge-tree gate fails a merge whose tree is not the rebuild of its two
+parents, and a hand-resolved conflict is exactly that. So a branch that conflicts
+with main is fixed by bringing main into the branch and resolving it there, where
+the resolution is a normal commit that the rest of the gates can see and the next
+merge is clean. Resolving at merge time, or letting the conflict editor commit
+its markers, produces a tree no reconstruction can reproduce — and on #193 it did
+commit the markers themselves, which the baseline check then caught.
+
+What the gate can and cannot see about that: it reads the merge commit GitHub
+builds for the pull request (or the one the merge queue builds), so a branch that
+already contains a hand-resolved merge of main still passes **if** the final merge
+is clean — the earlier resolution is inside the branch, not in the merge being
+checked. A conflict resolved at merge time is refused, because there the
+resolution *is* the merge.
+
+## How the gates run
+
+`.github/workflows/quality-gates.yml` runs them on `pull_request`, `push` to
+main, `merge_group` and by hand, on ubuntu with no dependencies, in about a
+minute. Each gate also carries a `--self-test` that builds a deliberately broken
+fixture, proves the gate fails on it, and proves it passes on the healthy one.
+The workflow runs those self-tests on every trigger, so a gate that stops being
+able to fail goes red itself instead of reporting success.
+
+The gates do not touch the Windows build, the shards or the end-to-end job: they
+are separate jobs with their own timeout, and a defect in a gate blocks its own
+pull request instead of the queue.
+
+## What these gates do not cover
+
+- **The tree that was tested is not the tree that behaves.** A matching tree hash
+  says two trees are the same bytes, not that the build on them works. That is
+  still the shards, the end-to-end run and the release checklist.
+- **A conflict resolution is refused, not verified.** When two sides conflict,
+  the gate fails; it does not check that a person resolved it correctly. A merge
+  that needs a hand resolution therefore lands without this gate's approval, and
+  the pull request has to say so.
+- **The docs gate checks references, not claims.** A sentence that names a real
+  test which no longer asserts the thing it is quoted for passes.
+- **Pull request descriptions and code comments are not read.** A description
+  that quotes a number or a test name that is wrong passes every gate here; it
+  has to be caught in review. The same numbers written in `docs/` are covered.
+- **A hand-resolved merge is refused, not verified.** See the rule below.
+- **The register is only as good as its entries.** It catches a missing test, not
+  a test that kept its name and stopped asserting the behaviour (rule 31).
+- **Nothing here has been run on Windows.** The gates are stdlib Python and git;
+  the CI runs them on ubuntu, and the tests in `tests/test_quality_gates.py` run
+  them in the Windows shards as well.
