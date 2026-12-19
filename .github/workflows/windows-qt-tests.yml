@@ -224,6 +224,16 @@ jobs:
           }
           $sum | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
+          # Annotations are the third surface: the log and the step summary stay,
+          # and each value is also emitted as a notice so it is reachable without
+          # downloading the log and without scraping the summary page.
+          Write-Host ("::notice title=140 merge SHA::" + $sha)
+          Write-Host ("::notice title=140 parents::" + $par)
+          foreach ($line in ($ev | Select-String -Pattern '^EVIDENCE' | ForEach-Object { $_.Line })) {
+            $clean = ($line -replace '^EVIDENCE\s*', '')
+            Write-Host ("::notice title=140 evidence::" + $clean)
+          }
+
       - name: The two behaviours, by case
         shell: pwsh
         run: |
@@ -260,4 +270,8 @@ jobs:
             $sum += "- " + $line.Line
           }
           $sum | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          foreach ($r in $caseResults) { Write-Host ("::notice title=140 case::" + $r) }
+          foreach ($line in ($file | Select-String -Pattern 'PROBE (EXCLUDED BY NAME|RESULT)')) {
+            Write-Host ("::notice title=140 layout fit::" + $line.Line)
+          }
           if ($failed) { exit 1 }
