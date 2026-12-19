@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import tkstub  # noqa: E402
+from qt_teardown import destroy  # noqa: E402
 
 tkstub.install()
 
@@ -125,7 +126,7 @@ class SurfacePosterTest(unittest.TestCase):
         card = media.PlayerCard()
         card.resize(440, 300)
         card.show()
-        self.addCleanup(card.deleteLater)
+        self.addCleanup(destroy, card)
         self.assertTrue(card.load_video(self._magenta_clip()))
         share = 0.0
         for _ in range(100):
@@ -162,7 +163,7 @@ class SurfacePosterTest(unittest.TestCase):
         card = media.PlayerCard()
         card.resize(440, 300)
         card.show()
-        self.addCleanup(card.deleteLater)
+        self.addCleanup(destroy, card)
         self.assertTrue(card.load_video(self._clip()))
         # الكادر بييجي بعد التشغيل/الإيقاف، فبنستنى الإطار مش اللحظة
         share = 0.0

@@ -21,6 +21,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, HERE)
+from qt_teardown import destroy  # noqa: E402
 
 import tkstub  # noqa: E402
 
@@ -102,7 +103,7 @@ class DropRoutingTest(unittest.TestCase):
         window.resize(1440, 900)
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return engine, window
 
     def drop(self, target, paths):

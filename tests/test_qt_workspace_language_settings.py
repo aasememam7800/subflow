@@ -2,7 +2,8 @@
 """Workspace language, direction and settings."""
 import unittest
 
-from test_qt import FakeEngine, HAVE_QT, WorkspaceFixture, make_video, wait_until
+from test_qt import (FakeEngine, HAVE_QT, WorkspaceFixture, destroy, make_video,
+                     wait_until)
 
 if HAVE_QT:
     from test_qt import QtCore, QtWidgets
@@ -80,7 +81,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
         engine = FakeEngine()
         page = TranscribePage(engine, engine.load_settings())
-        self.addCleanup(page.deleteLater)
+        self.addCleanup(destroy, page)
         page.add_paths([make_video(None, "a.mp4")])
         page.q_box.setCurrentIndex(1)
         page.l_box.setCurrentIndex(2)

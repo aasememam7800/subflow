@@ -9,6 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+from qt_teardown import destroy  # noqa: E402
 
 import tkstub  # noqa: E402
 
@@ -72,7 +73,7 @@ class QueueCountsTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return window
 
     def test_the_summary_counts_each_state_separately(self):

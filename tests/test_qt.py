@@ -18,7 +18,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-
 import tkstub  # noqa: E402
 
 tkstub.install()
@@ -28,6 +27,9 @@ try:
     HAVE_QT = True
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
+
+# بعد الحارس: الملف بيتستورد من غير Qt، وdestroy بترجع من غير ما تعمل حاجة
+from qt_teardown import destroy  # noqa: E402
 
 
 def wait_until(app, condition, timeout=5.0):
@@ -713,7 +715,7 @@ class WorkspaceFixture:
         window.resize(1440, 900)
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return engine, window
 
 
@@ -775,7 +777,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
         engine = FakeEngine()
         page = TranscribePage(engine, engine.load_settings())
-        self.addCleanup(page.deleteLater)
+        self.addCleanup(destroy, page)
         page._burned = []
         page._on_all_done(False, 0, 1)  # Schedules the next event-loop fit.
         page.result_text.deleteLater()
@@ -845,7 +847,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
             for index in range(400):
                 handle.write("line %03d\n" % index)
         dialog = window.build_log_dialog()
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         text = dialog.view.toPlainText()
         self.assertIn("line 399", text)          # الآخر موجود
         self.assertTrue(text.strip())

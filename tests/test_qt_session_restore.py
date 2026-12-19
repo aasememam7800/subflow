@@ -30,6 +30,7 @@ from subflow_qt import theme  # noqa: E402
 from subflow_qt.state import RUNNING, WAITING  # noqa: E402
 from subflow_qt.window import MainWindow  # noqa: E402
 from test_qt import FakeEngine, make_video  # noqa: E402
+from qt_teardown import destroy  # noqa: E402
 
 
 class SessionRestoreTest(unittest.TestCase):
@@ -52,7 +53,7 @@ class SessionRestoreTest(unittest.TestCase):
         values["ui_language"] = "en"
         theme.apply(self.app, True, 100)
         window = MainWindow(fake, values)
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return fake, window
 
     def test_closing_writes_the_session_and_reopening_brings_it_back(self):

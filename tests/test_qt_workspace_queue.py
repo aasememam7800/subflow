@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from test_qt import FakeEngine, HAVE_QT, WorkspaceFixture, make_srt, make_video, wait_until
+from test_qt import (FakeEngine, HAVE_QT, WorkspaceFixture, destroy, make_srt, make_video,
+                     wait_until)
 
 if HAVE_QT:
     from test_qt import QtWidgets
@@ -114,7 +115,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
         engine = FakeEngine()
         page = TranscribePage(engine, engine.load_settings())
-        self.addCleanup(page.deleteLater)
+        self.addCleanup(destroy, page)
         page.show()
         self.app.processEvents()
         saves = []
@@ -300,7 +301,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         entry.state = "failed"
         entry.error = "bad audio"
         dialog = PreflightDialog(window.batch, window)
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(destroy, dialog)
         from subflow_qt.strings import tr as _tr
         self.assertEqual(dialog.table.item(0, 1).text(), _tr("unknown_word"))
         self.assertEqual(dialog.table.item(0, 3).text(), _tr("unknown_word"))

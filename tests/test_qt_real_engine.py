@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 # على لينكس tkinter مش مسطّب وvideo_clean بيسحبه: البديل بيمرّر الاستيراد بس
 import tkstub  # noqa: E402
+from qt_teardown import destroy  # noqa: E402
 
 tkstub.install()
 sys.path.insert(0, ROOT)
@@ -110,7 +111,7 @@ class RealEngine(unittest.TestCase):
         theme.apply(self.app, False)
         window = MainWindow(engine, settings)
         window.show()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         clip = os.path.join(home, "clip.mp4")
         with open(clip, "wb") as handle:
             handle.write(b"not really a video")
@@ -195,7 +196,7 @@ class RealEngine(unittest.TestCase):
         theme.apply(self.app, False)
         window = MainWindow(engine, settings)
         window.show()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         # نفس الطريق في الشاشة الواحدة: الملف في القايمة، الترجمة في المحرر، والحرف من burn_mp4
         window.ask_quit = lambda: True
         window.add_paths([video])
