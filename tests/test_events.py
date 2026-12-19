@@ -300,6 +300,63 @@ class EventLogTests(unittest.TestCase):
         self.assertEqual(open_ids, set(), "these spans opened and never closed: %s" % sorted(open_ids))
         self.assertLessEqual(names.count("span.start"), 4, "the budget did not bound the exempt stream")
 
+    def test_a_stopped_session_still_says_how_it_ended(self):
+        """بعد ما الميزانية تقف، الجلسة لازم تقول إنها خلصت.
+
+        من غير كده الجلسة اللي بتشرح العطل بتبان مقطوعة، وده أسوأ من إنها
+        تبقى طويلة: اللي بيقرا مش عارف إذا البرنامج وقع ولا لسه شغال.
+        """
+        saved = events.EXEMPT_BYTES
+        events.EXEMPT_BYTES = 600
+        try:
+            self.start(session_bytes=500)
+            for index in range(2):
+                events.emit("log.line", {"chars": index, "lines": 1})
+            with events.span("work"):
+                events.emit("ui.stalled", {"for_s": 5, "stacks": "s.txt",
+                                           "top_frame": "x.py:1 in f"}, lvl="error")
+                events.emit("watchdog.absent", {"reason": "no beat source"})
+            # بداية كمان لحد ما الميزانية تقف: ده اللي بيخلي الجلسة "متوقفة"
+            with events.span("over"):
+                pass
+            self.assertTrue(events._state()["stopped"], "the budget never stopped the session")
+            events.end_session(exit_code=3)
+        finally:
+            events.EXEMPT_BYTES = saved
+        lines = records(events.session_dir())
+        names = [line["ev"] for line in lines]
+        self.assertIn("session.end", names, "a stopped session never said how it ended")
+        self.assertEqual(names.count("log.stopped"), 1,
+                         "the log said it stopped %d times: %s"
+                         % (names.count("log.stopped"), names))
+
+    def test_a_stall_while_a_span_is_open_does_not_eat_its_end(self):
+        """الحجز محجوز ضد أي حدث معفي، مش ضد البداية اللي بعده بس.
+
+        ui.stalled بيوصل من خيط تاني والسبان مفتوح، وده وقت ما بيوصل فعلاً.
+        """
+        saved = events.EXEMPT_BYTES
+        events.EXEMPT_BYTES = 600
+        try:
+            self.start(session_bytes=500)
+            for index in range(2):
+                events.emit("log.line", {"chars": index, "lines": 1})
+            self.assertEqual(events._state()["exempt"], 200, "the trim did not spend its own line")
+            with events.span("work"):
+                # الخطأ بيتكتب مهما كانت الميزانية، وبياكل اللي فاضل
+                events.emit("ui.stalled", {"for_s": 5, "stacks": "s.txt",
+                                           "top_frame": "x.py:1 in f"}, lvl="error")
+        finally:
+            events.EXEMPT_BYTES = saved
+        lines = records(events.session_dir())
+        starts = [line for line in lines
+                  if line["ev"] == "span.start" and line["data"]["name"] == "work"]
+        ends = [line for line in lines
+                if line["ev"] == "span.end" and line["data"]["name"] == "work"]
+        self.assertEqual(len(starts), 1, "the span did not open at all; the test proves nothing")
+        self.assertEqual(len(ends), 1, "the stall ate the span's end: %d starts, %d ends"
+                         % (len(starts), len(ends)))
+
     def test_a_start_at_the_edge_of_the_budget_is_refused_whole_not_half(self):
         """الحد بالظبط: مكان فيه 400 بايت، والبداية محتاجة 400 لنفسها ولنهايتها.
 

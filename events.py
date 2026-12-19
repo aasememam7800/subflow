@@ -75,6 +75,11 @@ ALWAYS = ("span.start", "span.end", "action.start", "action.end", "run.start",
           "watchdog.absent", "log.stopped")
 EXEMPT_BYTES = 1 * 1024 * 1024
 PAIR_RESERVE = 400                  # سطر البداية محجوز له سطر النهاية
+START_EVENTS = ("span.start", "action.start", "run.start")
+END_EVENTS = ("span.end", "action.end", "run.end")
+# الأحداث اللي بتقفل الجلسة أو بتفسّر غيابها: بتتكتب بعد السقف وبعد الوقوف،
+# ومن غيرها الجلسة اللي بتشرح العطل بتبان مقطوعة في نصها
+TERMINAL_EVENTS = ("log.stopped", "session.end", "watchdog.absent")
 _LOCK = threading.RLock()
 _LOCAL = threading.local()
 _STATE = {}
@@ -94,6 +99,7 @@ def _state():
             "total": 0, "seq": 0, "session": "", "started": 0.0, "trimmed": False,
             "suppressed": 0, "stalled_at": 0, "stop": None, "watchdog": None,
             "failed": False, "key": b"", "unknown": 0, "enabled": False,
+            "open": 0,
         })
     return _STATE
 
@@ -359,7 +365,7 @@ def emit(ev, data=None, lvl="info"):
             state["failed"] = True
         # الأحداث اللي بتقفل حاجة (نهاية خطوة، نهاية لفتة، نهاية تشغيل) بتتكتب
         # حتى بعد السقف: خطوة بدأت ومقفلتش هي بالظبط القراءة الغلط اللي بنمنعها
-        if state.get("stopped") and ev not in ("log.stopped", "session.end", "watchdog.absent"):
+        if state.get("stopped") and ev not in TERMINAL_EVENTS:
             return None
         exempt = ev in ALWAYS or ev in ("log.trimmed", "log.suppressed")
         if state["trimmed"] and not exempt and lvl == "info":
@@ -367,15 +373,29 @@ def emit(ev, data=None, lvl="info"):
             if state["suppressed"] % 500 == 0:
                 emit("log.suppressed", {"count": state["suppressed"]}, lvl="warn")
             return None
-        if state["trimmed"] and exempt and ev != "log.stopped":
+        if state["trimmed"] and exempt and ev not in TERMINAL_EVENTS:
             # الميزانية بتحجز للاتنين مع بعض: بداية من غير نهاية هي القراءة
-            # الغلط اللي السجل ده موجود لمنعها، فمينفعش تصرف بالترتيب
-            needed = PAIR_RESERVE if ev in ("span.start", "action.start", "run.start") else 200
-            if state["exempt"] + needed > EXEMPT_BYTES:
+            # الغلط اللي السجل ده موجود لمنعها، فمينفعش تصرف بالترتيب.
+            # والحجز بيتحفظ ضد كل حاجة، مش ضد البداية اللي بعده بس: سطر
+            # ui.stalled بيوصل من خيط تاني والسبان مفتوح، وده بالظبط وقت
+            # ما بيوصل، فمينفعش ياكل المكان اللي نهاية السبان محتاجاه.
+            needed = PAIR_RESERVE if ev in START_EVENTS else 200
+            held = state["open"] * 200
+            room = EXEMPT_BYTES - state["exempt"] - held
+            closing = ev in END_EVENTS and state["open"] > 0
+            if closing or lvl == "error":
+                # النهاية بايتاتها محجوزة من ساعة البداية، والخطأ هو سبب وجود
+                # السجل كله فبيتكتب مهما كانت الميزانية
+                pass
+            elif needed > room:
                 state["stopped"] = True
                 emit("log.stopped", {"exempt_bytes": state["exempt"],
                                      "cap_bytes": SESSION_BYTES}, lvl="warn")
                 return None
+            if ev in START_EVENTS:
+                state["open"] = state["open"] + 1
+            elif closing:
+                state["open"] = state["open"] - 1
             state["exempt"] = state["exempt"] + 200
         record = {"ts": _iso(_now()), "ev": ev, "lvl": lvl,
                   "session": state["session"]}
