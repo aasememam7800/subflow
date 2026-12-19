@@ -40,7 +40,7 @@ MODULE_RE = re.compile(r"(?<![\w./-])(test_[A-Za-z0-9_]+\.py)")
 NAME_RE = re.compile(r"(?<![\w.])(test_[A-Za-z0-9_]+)(?![\w.*])")
 # الزوج المكتوب صريح: المسار والاسم ورا بعض بـ::. ده اللي بيتفحص كزوج،
 # مش كل ملف مذكور في الفقرة.
-PAIR_RE = re.compile(r"((?:tests|tools|docs)/[A-Za-z0-9_./-]+\.py)::(test_[A-Za-z0-9_]+)")
+PAIR_RE = re.compile(r"([A-Za-z0-9_][A-Za-z0-9_./-]*\.py)::(test_[A-Za-z0-9_]+)")
 MD_MARKER = re.compile(r"<!--\s*not-in-tree:\s*(.*?)\s*-->")
 TXT_MARKER = re.compile(r"#\s*not-in-tree:\s*(.*)$")
 REASON_LINE = re.compile(r"^\s*reason\s*:", re.IGNORECASE)
@@ -138,6 +138,12 @@ def collected_tests(tree):
     ومعرّف في نفس الوحدة. الوراثة بتتحل من الاستيراد الحقيقي مش من شكل الاسم:
     `from unittest import TestCase as Case` بيخلي `Case` هو TestCase، وclass
     بيرث أب عادي اسمه `OrdinaryTestCase` مش TestCase حتى لو اسمه بيوحي بكده.
+    البوّابة دي مش بتدّعي إنها مطابقة للـrunner: بتثبت إن فيه تعريف مطابق
+    للقواعد المكتوبة في docs/quality-gates.md. المطابقة الفعلية بتتحرس بالتنفيذ
+    في tools/discovery_parity.py، اللي بيشغّل build_suite الحقيقي على نفس
+    الملفات ويقارن بقايمة البوّابة ويفشل على أي فرق.
+    الحد المعروف: إعادة تعريف اسم مستورد بعد الاستيراد (shadowing) مش بتتحل
+    ساكنًا — خطوة الـparity هي اللي بتمسكها.
     """
     module_aliases = set()
     case_names = set()
@@ -170,8 +176,20 @@ def collected_tests(tree):
                 if base.id in classes and is_test_case(base.id, seen):
                     return True
             elif isinstance(base, ast.Attribute) and base.attr == "TestCase":
-                if isinstance(base.value, ast.Name) and base.value.id in module_aliases:
-                    return True
+                # unittest.TestCase وunittest.case.TestCase الاتنين: المسار
+                # الكامل بيتقرا لاسمه المنقط ويقارن بالاستيراد، مش بالاسم البسيط.
+                parts = []
+                node = base
+                while isinstance(node, ast.Attribute):
+                    parts.append(node.attr)
+                    node = node.value
+                if isinstance(node, ast.Name):
+                    parts.append(node.id)
+                    dotted = ".".join(reversed(parts))
+                    head = dotted.split(".")[0]
+                    if head in module_aliases and dotted in (
+                            "unittest.TestCase", "unittest.case.TestCase"):
+                        return True
         return False
 
     names = set()
@@ -523,6 +541,13 @@ def self_test():
                "class T(OrdinaryTestCase):\n    def test_ghost(self):\n        pass\n")
         _write(scratch, "docs/guide.md", "see `test_ghost`\n")
 
+    def add_dotted_base(scratch):
+        # unittest.case.TestCase بالنقطة: وراثة حقيقية
+        _write(scratch, "tests/test_dotted.py",
+               "import unittest\n\n\n"
+               "class T(unittest.case.TestCase):\n    def test_dotted(self):\n        pass\n")
+        _write(scratch, "docs/guide.md", "see `test_dotted`\n")
+
     def add_renamed_base(scratch):
         # TestCase مستورد باسم Case: وراثة حقيقية
         _write(scratch, "tests/test_renamed.py",
@@ -600,6 +625,7 @@ def self_test():
         ("a test name that is a method of a plain class", add_plain_class_test, 1),
         ("a class whose base only looks like TestCase", add_lookalike_base, 1),
         ("TestCase imported under another name", add_renamed_base, 0),
+        ("unittest.case.TestCase written in full", add_dotted_base, 0),
         ("a written pair pointing at a helper outside tests", add_pair_to_helper, 1),
         ("a test_* helper outside the tests tree", add_helper_outside_tests, 1),
         ("a written pair whose file does not hold the name", add_wrong_pair, 1),
