@@ -247,6 +247,10 @@
     "methods": 5,
     "plain": 0
   },
+  "tests/test_qt_close_path.py": {
+    "methods": 1,
+    "plain": 0
+  },
   "tests/test_qt_cue_preview.py": {
     "methods": 17,
     "plain": 0

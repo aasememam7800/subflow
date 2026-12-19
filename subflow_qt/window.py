@@ -2368,7 +2368,16 @@ class MainWindow(QtWidgets.QMainWindow):
             self.engine.log_exception("Session: saving the edited lines failed")
         self.save_session()
         if self.busy:
-            if not self._standing_down and not self.ask_quit():
+            # إغلاق مش جاي من نظام النوافذ (اختبار، تحديث، إيقاف من الكود) مش
+            # قرار مستخدم: مفيش حد يجاوب QMessageBox، فالاستنى بيتحوّل لتعليق
+            # أبدي بدل فشل. السؤال للناس بس؛ الإغلاق البرمجي بيكمّل ويوقف
+            # الشغل بنفس المسار اللي تحت.
+            # السؤال للي طلبه بني آدم: إغلاق من نظام النوافذ (X)، أو Quit من
+            # القائمة أو Ctrl+Q اللي `_request_quit` بيعلّم عليه بـ`_quitting`.
+            # الإغلاق البرمجي المجرّد (اختبار، استعادة جلسة، أي إغلاق آلي) مالوش
+            # حد يجاوب، فالسؤال فيه بيتحوّل لتعليق أبدي بدل فشل.
+            asked_by_a_person = event.spontaneous() or self._quitting
+            if asked_by_a_person and not self._standing_down and not self.ask_quit():
                 event.ignore()
                 return
             if not self._stop_workers():

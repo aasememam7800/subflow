@@ -179,17 +179,25 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(window.batch.files[0].state, "waiting")
 
     def test_closing_while_busy_asks_first_and_a_no_keeps_the_window(self):
-        """منقول من اختبار النافذة القديمة: القفل بيسأل الأول، و«لأ» بتسيب الشغل ماشي."""
+        """منقول من اختبار النافذة القديمة: القفل بيسأل الأول، و«لأ» بتسيب الشغل ماشي.
+
+        الإغلاق اللي بيطلبه المستخدم هو اللي بيسأل: `_request_quit` هي اللي
+        القائمة وCtrl+Q بينادوها، وبتعلّم `_quitting` قبل `close()`. الإغلاق
+        البرمجي المجرّد (اختبار، استعادة جلسة) بقى ما بيسألش: مفيش حد يجاوب
+        `QMessageBox` في تشغيل آلي، فالاستنى كان بيتحوّل لتعليق أبدي بدل فشل -
+        شظية #173 قعدت 53 دقيقة جوه `_ask_quit`.
+        """
         engine, window = self.make(behavior={"a.mp4": "slow"})
         window.add_paths([make_video(None, "a.mp4")])
         window.start_batch()
         self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
                                    timeout=10))
         window.ask_quit = lambda: False
-        self.assertFalse(window.close())              # رفض: النافذة والشغل زي ما هما
+        window._request_quit()                        # «لأ»: النافذة والشغل زي ما هما
+        self.assertTrue(window.isVisible())
         self.assertTrue(window.is_busy())
         window.ask_quit = lambda: True
-        self.assertTrue(window.close())
+        window._request_quit()                        # «أيوه»: الشغل بيقف والنافذة بتقفل
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
 
     def test_a_low_disk_warning_can_be_answered_and_the_job_continues(self):
