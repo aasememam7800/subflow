@@ -247,6 +247,10 @@
     "methods": 2,
     "plain": 0
   },
+  "tests/test_qt_burn_preset.py": {
+    "methods": 3,
+    "plain": 0
+  },
   "tests/test_qt_close_lock.py": {
     "methods": 5,
     "plain": 0

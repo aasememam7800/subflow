@@ -21,6 +21,17 @@ STYLE_SETTINGS = {"font_size": "font_size", "color_label": "font_color",
                   "position": "position", "outline": "outline",
                   "family": "font_name"}
 STYLE_KEYS = tuple(STYLE_SETTINGS.values())
+# نفس الخريطة في الاتجاه التاني: بتتقرا بيها القوالب المحفوظة. مافيش خريطة
+# تانية مكتوبة بالإيد، عشان مايبقاش فيه شكلين بيقولوا نفس الحاجة.
+PRESET_LEGACY = {name: key for name, key in STYLE_SETTINGS.items() if name != key}
+
+
+def preset_field(style, name, default):
+    """حقل من قالب محفوظ: بالاسم اللي style() بيطلعه، وبالاسم القديم لو هو الموجود."""
+    style = style or {}
+    if name in style:
+        return style[name]
+    return style.get(PRESET_LEGACY.get(name, name), default)
 
 
 def style_from_settings(settings, family=""):
@@ -254,9 +265,11 @@ class BurnSettings(QtWidgets.QFrame):
             style = presets[name]
             self.size.setCurrentIndex(max(0, self.size.findData(int(style.get("font_size", 28) or 28))))
             self.outline.setCurrentIndex(max(0, self.outline.findData(int(style.get("outline", 3) or 0))))
-            self.color.setCurrentIndex(max(0, self.color.findData(style.get("font_color", "White"))))
+            # القراءة بأسماء style() نفسها، مش بأسماء تانية بتتشابه معاها
+            self.color.setCurrentIndex(max(0, self.color.findData(
+                preset_field(style, "color_label", "White"))))
             self.pos.setCurrentIndex(max(0, self.pos.findData(style.get("position", "Bottom"))))
-            family = style.get("font_name") or ""
+            family = preset_field(style, "family", "") or ""
             self.auto_font.setChecked(not family)
             self.font.setCurrentIndex(max(0, self.font.findData(family)))
             self._changed()
