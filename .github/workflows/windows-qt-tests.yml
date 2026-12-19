@@ -67,7 +67,26 @@ jobs:
           FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip
+          # A transient 503 from the mirror must not be fatal, and must not
+          # become a reason to accept a different artifact: three bounded
+          # attempts, the same pinned URL, the same pinned digest, and a loud
+          # failure if all three miss.
+          $fetched = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip -ErrorAction Stop
+              $fetched = $true
+              Write-Host ("ffmpeg download attempt " + $attempt + ": ok")
+              break
+            } catch {
+              Write-Host ("ffmpeg download attempt " + $attempt + " failed: " + $_.Exception.Message)
+              if ($attempt -lt 3) { Start-Sleep -Seconds 20 }
+            }
+          }
+          if (-not $fetched) {
+            Write-Error "ffmpeg download failed on all 3 attempts: the pinned archive could not be fetched, and the digest check never ran"
+            exit 1
+          }
           $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
           Write-Host "ffmpeg sha256 computed: $hash"
           Write-Host "ffmpeg sha256 expected: $($env:FFMPEG_SHA256)"
@@ -183,7 +202,26 @@ jobs:
           FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip
+          # A transient 503 from the mirror must not be fatal, and must not
+          # become a reason to accept a different artifact: three bounded
+          # attempts, the same pinned URL, the same pinned digest, and a loud
+          # failure if all three miss.
+          $fetched = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip -ErrorAction Stop
+              $fetched = $true
+              Write-Host ("ffmpeg download attempt " + $attempt + ": ok")
+              break
+            } catch {
+              Write-Host ("ffmpeg download attempt " + $attempt + " failed: " + $_.Exception.Message)
+              if ($attempt -lt 3) { Start-Sleep -Seconds 20 }
+            }
+          }
+          if (-not $fetched) {
+            Write-Error "ffmpeg download failed on all 3 attempts: the pinned archive could not be fetched, and the digest check never ran"
+            exit 1
+          }
           $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
           Write-Host "ffmpeg sha256 computed: $hash"
           if ($hash -ne $env:FFMPEG_SHA256) { Write-Error "ffmpeg hash mismatch: $hash"; exit 1 }
