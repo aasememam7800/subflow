@@ -1,0 +1,235 @@
+# -*- coding: utf-8 -*-
+"""Workspace language, direction and settings."""
+import unittest
+
+from test_qt import FakeEngine, HAVE_QT, WorkspaceFixture, make_video, wait_until
+
+if HAVE_QT:
+    from test_qt import QtCore, QtWidgets
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
+    def test_builds_rtl_in_arabic_and_ltr_in_english(self):
+        engine, window = self.make(lang="ar")
+        self.assertEqual(self.app.layoutDirection(), QtCore.Qt.RightToLeft)
+        window.set_language("en")
+        self.app.processEvents()
+        self.assertEqual(self.app.layoutDirection(), QtCore.Qt.LeftToRight)
+        window.set_language("ar")
+        self.app.processEvents()
+        self.assertEqual(self.app.layoutDirection(), QtCore.Qt.RightToLeft)
+
+    def _arabic_labels(self, window):
+        """كل نص ظاهر لسه فيه حروف عربي. النصوص اللي بيحطها المستخدم مش هنا."""
+        found = []
+        for cls in (QtWidgets.QPushButton, QtWidgets.QLabel, QtWidgets.QCheckBox,
+                    QtWidgets.QRadioButton):
+            for widget in window.findChildren(cls):
+                text = widget.text()
+                if any("\u0600" <= letter <= "\u06ff" for letter in text):
+                    found.append((type(widget).__name__, widget.objectName(), text))
+        for combo in window.findChildren(QtWidgets.QComboBox):
+            for index in range(combo.count()):
+                text = combo.itemText(index)
+                if any("\u0600" <= letter <= "\u06ff" for letter in text):
+                    found.append(("QComboBox", combo.objectName(), text))
+        return found
+
+    def test_switching_the_language_rewrites_the_visible_labels(self):
+        """تغيير اللغة بيغيّر النصوص المرسومة فعلًا، مش بيرجع من غير ما يرفع."""
+        from subflow_qt.strings import tr
+        engine, window = self.make(lang="ar")
+        before = self._arabic_labels(window)
+        self.assertGreaterEqual(len(before), 20,
+                                "the Arabic window has almost no Arabic labels: %r" % (before,))
+        ws = window.workspace
+        self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
+
+        window.set_language("en")
+        self.app.processEvents()
+
+        left = self._arabic_labels(window)
+        self.assertEqual(left, [],
+                         "labels still in Arabic after switching to English: %r" % (left,))
+        self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
+        self.assertEqual(ws.export_bar.log_btn.text(), tr("nav_log"))
+        self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
+        self.assertEqual(ws.lines.preview.status.text(), tr("cue_preview_idle"))
+        # سطر الملخّص بقى ElidedLabel في الشاشة الواحدة: بيرسم النص المقصوص في
+        # paintEvent و QLabel.text() بيفضل فاضي بالتصميم. الاختبار كان بيقرا
+        # .text()، فالقراءة بقت من fullText() - نفس المعنى: السطر شايل نص
+        # الحالة باللغة الجديدة، مش فاضي.
+        self.assertEqual(ws.lines.preview.summary.fullText(), tr("cue_preview_idle"))
+        self.assertEqual(ws.lines.preview.summary.toolTip(), tr("cue_preview_idle"))
+
+        window.set_language("ar")
+        self.app.processEvents()
+        self.assertGreaterEqual(len(self._arabic_labels(window)), len(before),
+                                "switching back to Arabic lost labels")
+        self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
+        self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
+
+    def test_settings_from_ui_reach_the_engine(self):
+        """بورت: نفس الصفحة، بس الملف جاي من هيلبر الملفات بتاع الاختبارات.
+
+        اللي بيتأكد عليه زي ما هو: اللي المستخدم بيختاره في الصفحة بيوصل
+        للمحرك نفسه، مش بيفضل في الواجهة.
+        """
+        from subflow_qt.pages import TranscribePage
+
+        engine = FakeEngine()
+        page = TranscribePage(engine, engine.load_settings())
+        self.addCleanup(page.deleteLater)
+        page.add_paths([make_video(None, "a.mp4")])
+        page.q_box.setCurrentIndex(1)
+        page.l_box.setCurrentIndex(2)
+        page.precise_cb.setChecked(True)
+        page.words_cb.setChecked(False)
+        page.start()
+        self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
+        used = engine.calls[0][1]
+        self.assertEqual((used["quality"], used["language"], used["timing"], used["word_times"]),
+                         ("medium", "en", "precise", False))
+
+    def test_the_transcription_options_are_in_the_shipped_settings(self):
+        """الجودة والموديل والكلمات والتوقيت والتنضيف: كانت على صفحة قديمة بس."""
+        engine, window = self.make(behavior={}, lang="en")
+        dialog = window.build_settings_dialog()
+        page = dialog.layout().itemAt(0).widget()
+        self.assertGreaterEqual(page.quality_box.count(), 2)
+        for box in (page.words_cb, page.precise_cb, page.denoise_cb,
+                    page.clean_cb, page.audio_cb):
+            self.assertIsNotNone(box)
+            self.assertTrue(box.text().strip())
+        page.denoise_cb.setChecked(True)
+        self.assertTrue(engine.settings_saved["denoise"])
+        page.clean_cb.setChecked(True)
+        self.assertTrue(engine.settings_saved["clean_video"])
+        page.audio_cb.setChecked(True)
+        self.assertTrue(engine.settings_saved["audio_only"])
+        page.precise_cb.setChecked(True)
+        self.assertEqual(engine.settings_saved["timing"], "precise")
+        page.words_cb.setChecked(False)
+        self.assertFalse(engine.settings_saved["word_times"])
+        index = page.quality_box.findData("medium")
+        if index < 0:
+            index = page.quality_box.count() - 1
+        page.quality_box.setCurrentIndex(index)
+        self.assertEqual(engine.settings_saved["quality"], page.quality_box.currentData())
+        dialog.close()
+
+    def test_the_device_control_offers_three_states_and_names_what_was_detected(self):
+        engine, window = self.make(behavior={"cuda": False}, lang="en")
+        from subflow_qt.preflight import PreflightDialog
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        self.assertEqual([card.device.itemData(i) for i in range(card.device.count())],
+                         ["auto", "cpu", "cuda"])
+        self.assertEqual(card.device.currentData(), "auto")
+        self.assertIn("CPU", card.device_hint.text())
+        dialog.close()
+
+    def test_picking_gpu_without_a_card_says_the_cpu_will_be_used(self):
+        engine, window = self.make(behavior={"cuda": False}, lang="en")
+        from subflow_qt.preflight import PreflightDialog
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        card.device.setCurrentIndex(card.device.findData("cuda"))
+        self.app.processEvents()
+        self.assertEqual(window.batch.settings["device"], "cuda")
+        self.assertIn("CPU will be used", card.device_hint.text())
+        dialog.close()
+
+    def test_the_device_choice_is_saved_and_a_card_changes_the_message(self):
+        engine, window = self.make(behavior={"cuda": True}, lang="en")
+        from subflow_qt.preflight import PreflightDialog
+        dialog = PreflightDialog(window.batch, window)
+        dialog.show()
+        self.app.processEvents()
+        card = dialog.preset_card
+        self.assertIn("GPU", card.device_hint.text())
+        card.device.setCurrentIndex(card.device.findData("cpu"))
+        self.app.processEvents()
+        self.assertEqual(engine.load_settings()["device"], "cpu")
+        dialog.close()
+
+    def test_a_fresh_settings_file_starts_on_automatic(self):
+        engine, window = self.make(behavior={"cuda": True}, lang="en")
+        self.assertEqual(engine.load_settings()["device"], "auto")
+
+    def test_a_refused_settings_save_is_shown_and_the_window_says_so(self):
+        """حفظ مرفوض لازم يبان، مش يرجع False في صمت."""
+        from unittest.mock import patch
+        engine, window = self.make(behavior={}, lang="en")
+        engine.save_settings = lambda settings: False
+        shown = []
+        with patch.object(QtWidgets.QMessageBox, "warning",
+                          side_effect=lambda *args: shown.append(args[2:])):
+            self.assertFalse(window._save_settings())
+            self.assertTrue(shown, "the refusal was swallowed")
+            self.assertTrue(str(shown[0][-1]).strip())
+
+    def test_a_refused_save_on_a_language_change_is_shown_too(self):
+        """تغيير اللغة بيحفظ كمان: الرفض فيه ما بقاش ساكت."""
+        from unittest.mock import patch
+        engine, window = self.make(behavior={}, lang="en")
+        engine.save_settings = lambda settings: False
+        shown = []
+        with patch.object(QtWidgets.QMessageBox, "warning",
+                          side_effect=lambda *args: shown.append(args[2:])):
+            window.set_language("ar")
+        self.assertTrue(shown, "the language change was refused in silence")
+        self.assertEqual(window.settings.get("ui_language"), "ar")
+
+    def test_the_online_switch_says_what_leaves_the_machine(self):
+        engine, window = self.make(behavior={}, lang="en")
+        dialog = window.build_settings_dialog()
+        page = dialog.layout().itemAt(0).widget()
+        note = page.online_hint.text()
+        self.assertIn("online service", note)
+        self.assertIn("MyMemory", note)
+        dialog.close()
+
+    def test_switching_the_ui_language_keeps_the_translate_choices(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.settings["translate_engine"] = "argos"
+        window.settings["auto_translate_to"] = "en"
+        window.settings["online_engines"] = True
+        window.set_language("ar")
+        self.app.processEvents()
+        self.assertEqual(window.settings.get("translate_engine"), "argos")
+        self.assertEqual(window.settings.get("auto_translate_to"), "en")
+        self.assertTrue(window.settings.get("online_engines"))
+        window.set_language("en")
+        self.app.processEvents()
+        self.assertEqual(window.settings.get("translate_engine"), "argos")
+
+    def test_the_default_engine_comes_from_the_engine_not_from_the_ui(self):
+        engine, window = self.make()
+        engine.default_engine = lambda: "hymt3"
+        window.batch.preset.engine_name = ""
+        window.batch.changed.emit()
+        self.assertEqual(window.batch.default_engine(), "hymt3")
+        self.assertEqual(window.batch._load_preset().engine_name, "hymt3")
+
+    def test_every_timecode_is_an_isolated_ltr_run(self):
+        from subflow_qt import bidi
+        text = bidi.srt_stamp(386.12)
+        self.assertTrue(text.startswith(bidi.LRI) and text.endswith(bidi.PDI))
+        self.assertIn("00:06:26,120", text)
+        duration = bidi.duration(760)
+        self.assertEqual(duration, bidi.LRI + "0:12:40" + bidi.PDI)
+        name = bidi.filename("حلقة_42.mp4")
+        self.assertEqual(name, bidi.LRI + "حلقة_42.mp4" + bidi.PDI)
+        path = bidi.path_segments("D:\\الليل\\42_حلقة")
+        self.assertEqual(path.count(bidi.LRI), path.count(bidi.PDI))
+        self.assertIn("D:", path)
+
+
+if __name__ == "__main__":
+    unittest.main()
