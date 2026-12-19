@@ -201,6 +201,89 @@ class RegisterAndRemove(unittest.TestCase):
         self.assertEqual(explorer_menu.installed_command(), "")
 
 
+class ProductOwnership(unittest.TestCase):
+    """برنامجين، مفتاحين: شيل واحد مايشيلش قايمة التاني.
+
+    النسخة اللي اتجرّبت على ويندوز كان فيها مفتاح واحد للاتنين، فأي uninstaller
+    كان بيمسح قايمة البرنامج التاني معاه. الاختبارات دي بتفشل على الكود القديم.
+    """
+
+    TK = r"C:\Users\A B\AppData\Local\SubFlow\SubFlow.exe"
+    QT = r"C:\Users\A B\AppData\Local\Programs\SubFlow4\SubFlow4.exe"
+
+    def test_the_two_programs_do_not_share_a_key(self):
+        tk = explorer_menu.key_path("subflow")
+        qt = explorer_menu.key_path("subflow4")
+        self.assertNotEqual(tk, qt)
+        self.assertEqual(tk, explorer_menu.KEY_PATH)
+        for key in (tk, qt):
+            self.assertTrue(key.startswith("Software\\Classes\\*\\shell\\"), key)
+
+    def test_the_two_menu_lines_say_which_program_they_are(self):
+        # مفتاحين بنفس الليبل = عنصرين مش متفرّقين في القايمة لما الاتنين مسطّبين
+        self.assertNotEqual(explorer_menu.product_label("subflow"),
+                            explorer_menu.product_label("subflow4"))
+        self.assertEqual(dict(explorer_menu.verb_values(product="subflow4"))[""],
+                         explorer_menu.product_label("subflow4"))
+
+    def test_the_qt_exe_is_its_own_product(self):
+        self.assertEqual(explorer_menu.product_for_exe(self.QT), "subflow4")
+        self.assertEqual(explorer_menu.product_for_exe(self.TK), "subflow")
+        # من الكود المصدري مفيش اسم exe يقول، فالافتراضي هو برنامج Tk
+        self.assertEqual(explorer_menu.product_for_exe(r"C:\Python311\pythonw.exe"),
+                         explorer_menu.DEFAULT_PRODUCT)
+
+    def test_the_product_flag_is_read_and_a_wrong_name_is_refused(self):
+        self.assertEqual(explorer_menu.split_product(["--register-shell", "--product", "subflow4"]),
+                         ("subflow4", ["--register-shell"]))
+        self.assertEqual(explorer_menu.split_product(["--register-shell"])[1],
+                         ["--register-shell"])
+        with self.assertRaises(ValueError):
+            explorer_menu.split_product(["--register-shell", "--product", "subflow5"])
+        with self.assertRaises(ValueError):
+            explorer_menu.split_product(["--register-shell", "--product"])
+
+    def test_uninstalling_one_program_keeps_the_other_menu_entry(self):
+        registry = FakeRegistry()
+        self.assertTrue(explorer_menu.register(self.TK, None, registry=registry,
+                                               product="subflow")[0])
+        self.assertTrue(explorer_menu.register(self.QT, None, registry=registry,
+                                               product="subflow4")[0])
+        self.assertTrue(explorer_menu.unregister(registry=registry, product="subflow4",
+                                                 launcher=self.QT)[0])
+        tk_key = explorer_menu.key_path("subflow")
+        self.assertIn(tk_key, registry.values)
+        self.assertIn(self.TK, registry.values[tk_key + "\\command"][""])
+        self.assertNotIn(explorer_menu.key_path("subflow4"), registry.values)
+
+    def test_a_verb_left_under_the_old_shared_name_is_adopted(self):
+        # النسخة اللي على الجهاز دلوقتي: SubFlow4 كتب المفتاح المشترك
+        registry = FakeRegistry()
+        explorer_menu.register(self.QT, None, registry=registry, product="subflow")
+        self.assertIn(explorer_menu.key_path("subflow"), registry.values)
+        self.assertTrue(explorer_menu.register(self.QT, None, registry=registry,
+                                               product="subflow4")[0])
+        # المفتاح القديم كان للبرنامج ده نفسه، فبيتشال: مفيش عنصر ميت ولا مكرر
+        self.assertNotIn(explorer_menu.key_path("subflow"), registry.values)
+        self.assertIn(explorer_menu.key_path("subflow4"), registry.values)
+
+    def test_a_key_that_runs_the_other_program_is_left_alone(self):
+        registry = FakeRegistry()
+        explorer_menu.register(self.TK, None, registry=registry, product="subflow")
+        explorer_menu.register(self.QT, None, registry=registry, product="subflow4")
+        tk_key = explorer_menu.key_path("subflow")
+        self.assertIn(tk_key, registry.values)
+        self.assertIn(self.TK, registry.values[tk_key + "\\command"][""])
+
+    def test_uninstalling_removes_the_stale_copy_of_this_program(self):
+        # نسخة قديمة كتبت الاسم المشترك، والبرنامج بيتشال قبل ما حد يستخدمه تاني
+        registry = FakeRegistry()
+        explorer_menu.register(self.QT, None, registry=registry, product="subflow")
+        self.assertTrue(explorer_menu.unregister(registry=registry, product="subflow4",
+                                                 launcher=self.QT)[0])
+        self.assertEqual(registry.values, {})
+
+
 class InstallersAgree(unittest.TestCase):
     """اللي بيسطّب هو اللي بيشيل: نفس المفتاح، ومفيش نسخة تانية من القيم."""
 
@@ -223,8 +306,20 @@ class InstallersAgree(unittest.TestCase):
     def test_the_inno_installer_registers_and_unregisters(self):
         text = _read("installer_qt.iss")
         self.assertIn('[UninstallRun]', text)
-        self.assertIn('Parameters: "--register-shell"', text)
-        self.assertIn('Parameters: "--unregister-shell"', text)
+        self.assertIn('Parameters: "--register-shell --product subflow4"', text)
+        self.assertIn('Parameters: "--unregister-shell --product subflow4"', text)
+
+    def test_the_qt_installers_name_the_key_they_own(self):
+        # الاسم الصريح مش بس اسم الـexe: لو الـexe اتغيّر، الملكية تفضل هي هي
+        for name in ("installer_qt.nsi", "installer_qt.iss"):
+            text = _read(name)
+            self.assertIn("--register-shell --product subflow4", text, name)
+            self.assertIn("--unregister-shell --product subflow4", text, name)
+
+    def test_the_tk_uninstaller_deletes_only_the_tk_key(self):
+        text = _read("uninstall.bat")
+        self.assertIn('reg delete "HKCU\\%s" /f' % explorer_menu.key_path("subflow"), text)
+        self.assertNotIn("shell\\SubFlow4", text)
 
 
 CHILD = """

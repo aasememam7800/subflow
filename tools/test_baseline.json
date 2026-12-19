@@ -108,8 +108,8 @@
     "plain": 0
   },
   "tests/test_explorer_menu.py": {
-    "methods": 30,
-    "plain": 0
+    "plain": 0,
+    "methods": 40
   },
   "tests/test_filestate.py": {
     "methods": 10,
