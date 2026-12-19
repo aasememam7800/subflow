@@ -300,6 +300,63 @@ class EventLogTests(unittest.TestCase):
         self.assertEqual(open_ids, set(), "these spans opened and never closed: %s" % sorted(open_ids))
         self.assertLessEqual(names.count("span.start"), 4, "the budget did not bound the exempt stream")
 
+    def test_the_held_bytes_are_what_refuses_the_next_event(self):
+        """الحجز بيشتغل: وسبان مفتوح، الحد الأقصى للحدث الجاي هو اللي فاضل بعد الحجز.
+
+        من غير الحجز (held = 0) الحدث المعفي بيتكتب، والملف بيكبر فوق الميزانية
+        بدل ما يقول إنها خلصت - والاختبار ده بيبقى أحمر.
+        """
+        saved = events.EXEMPT_BYTES
+        events.EXEMPT_BYTES = 600
+        try:
+            self.start(session_bytes=500)
+            for index in range(2):
+                events.emit("log.line", {"chars": index, "lines": 1})
+            self.assertEqual(events._state()["exempt"], 200, "the trim did not spend its own line")
+            with events.span("work"):
+                self.assertEqual(events._state()["open"], 1, "the open span was not counted")
+                events.emit("watchdog.on", {"reason": "spend"})
+                self.assertEqual(events._state()["open"], 1,
+                                 "the refused event changed the open count")
+        finally:
+            events.EXEMPT_BYTES = saved
+        lines = records(events.session_dir())
+        names = [line["ev"] for line in lines]
+        self.assertNotIn("watchdog.on", names,
+                         "the held bytes were spent on another event: %s" % names)
+        self.assertIn("log.stopped", names)
+        ends = [line for line in lines
+                if line["ev"] == "span.end" and line["data"]["name"] == "work"]
+        self.assertEqual(len(ends), 1, "the span end was lost after the stop: %s" % names)
+
+    def test_a_span_that_began_before_the_cap_still_keeps_its_end(self):
+        """العد لكل بداية في الجلسة، مش للبدايات اللي بعد السقف بس."""
+        saved = events.EXEMPT_BYTES
+        events.EXEMPT_BYTES = 600
+        try:
+            # سقف كبير عشان سطر session.start لوحده ما يعدّيهوش: البداية لازم
+            # تتكتب قبل ما الجلسة تعدّي السقف، وإلا الاختبار مش بيقيس الحالة
+            self.start(session_bytes=4000)
+            with events.span("early"):
+                self.assertFalse(events._state()["trimmed"],
+                                 "the cap was already crossed before the span opened")
+                # البداية اتكتبت قبل السقف، فحجزها لازم يتحسب
+                self.assertEqual(events._state()["open"], 1)
+                for index in range(60):
+                    events.emit("log.line", {"chars": index, "lines": 1})
+                self.assertTrue(events._state()["trimmed"], "the cap was never crossed")
+                events.emit("watchdog.on", {"reason": "spend"})
+        finally:
+            events.EXEMPT_BYTES = saved
+        lines = records(events.session_dir())
+        starts = [line for line in lines
+                  if line["ev"] == "span.start" and line["data"]["name"] == "early"]
+        ends = [line for line in lines
+                if line["ev"] == "span.end" and line["data"]["name"] == "early"]
+        self.assertEqual(len(starts), 1, "the span did not open; the test proves nothing")
+        self.assertEqual(len(ends), 1, "a span that began before the cap lost its end: %d/%d"
+                         % (len(starts), len(ends)))
+
     def test_a_stopped_session_still_says_how_it_ended(self):
         """بعد ما الميزانية تقف، الجلسة لازم تقول إنها خلصت.
 

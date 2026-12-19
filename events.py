@@ -16,6 +16,12 @@
 الحجم محدود بشيئين: SESSION_BYTES للجلسة، وبعدها ميزانية واحدة EXEMPT_BYTES
 للأحداث اللي بتقفل حاجة (بدايات ونهايات مع بعض)، وبعد الميزانية سطر
 log.stopped واحد والكتابة تقف. يعني أقصى ملف = السقف + الميزانية، مش مفتوح.
+
+استثناء لازم يتقال: سطور الخطأ مش محدودة بالسقف ده. الشاهد بيكتب ui.stalled
+عند 5 و30 و120 ثانية في نفس الحلقة (episode)، والنبضة بتصفّر العد، فحلقة
+واحدة بتطلع تلات سطور وتلات ملفات stacks. أربع حلقات في جلسة واحدة = اتناشر
+سطر واتناشر ملف، ومفيش log.stopped فيهم. يعني السقف والميزانية بيحكموا
+الأحداث العادية والأحداث اللي بتقفل حاجة، والخطأ ليه عدّاد لكل حلقة.
 """
 import atexit
 import datetime
@@ -365,7 +371,9 @@ def emit(ev, data=None, lvl="info"):
             state["failed"] = True
         # الأحداث اللي بتقفل حاجة (نهاية خطوة، نهاية لفتة، نهاية تشغيل) بتتكتب
         # حتى بعد السقف: خطوة بدأت ومقفلتش هي بالظبط القراءة الغلط اللي بنمنعها
-        if state.get("stopped") and ev not in TERMINAL_EVENTS:
+        # بعد الوقوف: الأحداث العادية بتترفض، واللي بتقفل حاجة وبتفسّر النهاية
+        # بتتكتب - خطوة بدأت ومقفلتش هي القراءة الغلط اللي السجل بيمنعها
+        if state.get("stopped") and ev not in TERMINAL_EVENTS and ev not in END_EVENTS:
             return None
         exempt = ev in ALWAYS or ev in ("log.trimmed", "log.suppressed")
         if state["trimmed"] and not exempt and lvl == "info":
@@ -383,6 +391,10 @@ def emit(ev, data=None, lvl="info"):
             held = state["open"] * 200
             room = EXEMPT_BYTES - state["exempt"] - held
             closing = ev in END_EVENTS and state["open"] > 0
+            if ev in END_EVENTS and not closing:
+                # نهاية من غير بداية مفتوحة مالهاش حاجة تقفلها: بتتشال بدل ما
+                # تتكتب لوحدها أو توقف الجلسة
+                return None
             if closing or lvl == "error":
                 # النهاية بايتاتها محجوزة من ساعة البداية، والخطأ هو سبب وجود
                 # السجل كله فبيتكتب مهما كانت الميزانية
@@ -392,10 +404,6 @@ def emit(ev, data=None, lvl="info"):
                 emit("log.stopped", {"exempt_bytes": state["exempt"],
                                      "cap_bytes": SESSION_BYTES}, lvl="warn")
                 return None
-            if ev in START_EVENTS:
-                state["open"] = state["open"] + 1
-            elif closing:
-                state["open"] = state["open"] - 1
             state["exempt"] = state["exempt"] + 200
         record = {"ts": _iso(_now()), "ev": ev, "lvl": lvl,
                   "session": state["session"]}
@@ -412,6 +420,12 @@ def emit(ev, data=None, lvl="info"):
         if error:
             record["err"] = error
         _write(record, lvl)
+        # العد بيتحسب لكل بداية في الجلسة، مش للبدايات اللي بعد السقف بس:
+        # سبان بدأ قبل ما الجلسة تعدّي السقف له نهاية محتاجة نفس الحجز
+        if ev in START_EVENTS:
+            state["open"] = state["open"] + 1
+        elif ev in END_EVENTS and state["open"] > 0:
+            state["open"] = state["open"] - 1
     if extra:
         emit("log.field_dropped", {"ev": ev, "keys": extra, "count": len(extra)}, lvl="warn")
     return record
