@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "tools"))
 
 import verdict_record as vr  # noqa: E402
+import verdict_gate as vg  # noqa: E402
 
 HEAD = "34c5d8807f5f05012d29bb523316c5e1b99f9f01"
 BASE = "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6"
@@ -329,6 +330,43 @@ class EvaluateTests(unittest.TestCase):
             ctx(issuers={"aasememam7800", "second-reviewer"}))
         self.assertTrue(result["same_person_dual"])
         self.assertEqual(1, result["independent_reviewers"])
+
+
+class WorkflowRunTests(unittest.TestCase):
+    """Which pull request a finished workflow run belongs to.
+
+    The gate runs from main when another workflow completes, so this is the
+    only place a pull request is identified. Getting it wrong means gating the
+    wrong pull request or, worse, gating none and saying nothing.
+    """
+
+    class Api(object):
+        def __init__(self, pulls):
+            self.pulls = pulls
+
+        def pulls_for_commit(self, sha):
+            return self.pulls
+
+    def test_the_payload_entry_is_used_when_present(self):
+        run = {"head_sha": HEAD, "pull_requests": [{"number": 200,
+                                                    "head": {"sha": HEAD}}]}
+        self.assertEqual([(200, HEAD)], vg.workflow_run_targets(self.Api([]), run))
+
+    def test_a_fork_run_with_no_pr_list_is_resolved_by_head(self):
+        # workflow_run.pull_requests is empty for fork runs. Empty is not "not
+        # a pull request", and treating it that way is silence where it counts.
+        run = {"head_sha": HEAD, "pull_requests": []}
+        api = self.Api([{"number": 201, "head": {"sha": HEAD}}])
+        self.assertEqual([(201, HEAD)], vg.workflow_run_targets(api, run))
+
+    def test_a_run_that_belongs_to_no_pull_request_gates_nothing(self):
+        run = {"head_sha": HEAD, "pull_requests": []}
+        self.assertEqual([], vg.workflow_run_targets(self.Api([]), run))
+
+    def test_a_pull_request_for_another_head_is_not_used(self):
+        run = {"head_sha": HEAD, "pull_requests": []}
+        api = self.Api([{"number": 202, "head": {"sha": OTHER}}])
+        self.assertEqual([], vg.workflow_run_targets(api, run))
 
 
 if __name__ == "__main__":

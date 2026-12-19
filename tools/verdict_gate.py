@@ -257,6 +257,29 @@ class _MergeParents(dict):
         return dict.get(self, sha, default)
 
 
+def workflow_run_targets(api, run):
+    """The pull requests a finished workflow run belongs to.
+
+    `workflow_run.pull_requests` is empty for a run from a fork, and empty is
+    not the same as "not a pull request": treating the two alike would make the
+    gate go quiet exactly where it matters most. So when the payload carries
+    nothing, the head sha is asked for its pull requests instead, and only a run
+    that genuinely belongs to none is skipped.
+    """
+    head_sha = run.get("head_sha")
+    for entry in run.get("pull_requests") or []:
+        head = (entry.get("head") or {}).get("sha") or head_sha
+        if head:
+            return [(entry["number"], head)]
+    if not head_sha:
+        return []
+    matches = [pull for pull in api.pulls_for_commit(head_sha)
+               if (pull.get("head") or {}).get("sha") == head_sha]
+    if not matches:
+        return []
+    return [(matches[0]["number"], head_sha)]
+
+
 def merge_group_targets(api, event):
     """Every pull request the queue put into this merge commit.
 
@@ -408,12 +431,7 @@ def main(argv=None):
         # policy on public repositories and a pull_request trigger would run
         # the pull request's own copy of the gate.
         run = event.get("workflow_run") or {}
-        pull_requests = run.get("pull_requests") or []
-        if not pull_requests:
-            print("this workflow run is not on a pull request; nothing to gate")
-            return 0
-        entry = pull_requests[0]
-        targets = [(entry["number"], entry["head"]["sha"])]
+        targets = workflow_run_targets(api, run)
     elif args.event_name in ("pull_request_target", "pull_request"):
         pull = event["pull_request"]
         targets = [(pull["number"], pull["head"]["sha"])]
@@ -427,6 +445,9 @@ def main(argv=None):
         raise ApiError("unsupported event %r" % args.event_name)
 
     failures = 0
+    if not targets:
+        print("this workflow run belongs to no pull request; nothing to gate")
+        return 0
     for number, head_sha in targets:
         result = collect(api, number, head_sha, issuers)
         print("PR #%s head %s -> %s" % (number, head_sha,
