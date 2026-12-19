@@ -321,9 +321,6 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(engine.calls, [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_a_file_with_no_speech_keeps_the_state_the_engine_gave_it(self):
         """ملف من غير كلام: المحرك بيقول no_speech، والصف مايقولش «تم».
 
@@ -344,3 +341,7 @@ if __name__ == "__main__":
         # (test_a_no_speech_file_is_counted_and_painted_as_its_own_state).
         self.assertEqual(entry.state_key(), "state_no_speech_short")
         self.assertNotIn("counting low confidence lines failed", engine.logs)
+
+
+if __name__ == "__main__":
+    unittest.main()
