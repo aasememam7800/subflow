@@ -544,6 +544,14 @@ class FakeEngine(object):
     def logs_dir(self):
         return self.tmp
 
+    def data_dir(self):
+        """مجلد بيانات لكل محرك اختبار: ملف الجلسة بيتحط فيه.
+
+        من غيره كل نوافذ الاختبارات بتقرا وتكتب session.json واحد في /tmp،
+        فاختبار بيسترجع طابور اختبار تاني.
+        """
+        return self.tmp
+
     def output_dir(self):
         return os.path.join(self.tmp, "out")
 

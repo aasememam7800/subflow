@@ -259,6 +259,93 @@ class MainWindow(QtWidgets.QMainWindow):
         self.session_timer.start()
         self.retranslate()
         self.workspace.refresh()
+        # الجلسة اللي فاتت: الطابور والسطور بيفضلوا، ومفيش حاجة بتبدأ لوحدها
+        self.restore_session()
+
+    # ---------- جلسة الشاشة ----------
+    def session_path(self):
+        """ملف الجلسة في مجلد بيانات البرنامج، مش في مجلد السجلات.
+
+        المحرك بيقول مكان بياناته بنفسه (data_dir). قبل كده كنا بناخد أبو
+        مجلد السجلات، وأي محرك اختبار بيرجّع مجلد مؤقت من غير logs كان كل
+        النوافذ بتتقاسم /tmp/session.json.
+        """
+        from . import session_store
+        try:
+            base = self.engine.data_dir()
+        except Exception:
+            base = ""
+        if not base:
+            try:
+                base = os.path.dirname(str(self.engine.logs_dir()))
+            except Exception:
+                return ""
+        return session_store.session_path(base) if base else ""
+
+    def save_session(self):
+        """بيحفظ الطابور والسطور. الكتابة ذرّية، والفشل بيتسجل مش بيوقف القفل."""
+        from . import session_store
+        path = self.session_path()
+        if not path:
+            return False
+        try:
+            data = session_store.snapshot(self.batch.files, self.batch.mode,
+                                          self.batch.preset.as_dict(),
+                                          self.batch.index)
+        except Exception:
+            self.engine.log_exception("Session: building the snapshot failed")
+            return False
+        if not session_store.save(path, data):
+            self.engine.log("Session: could not write %s - the previous one is untouched" % path)
+            return False
+        return True
+
+    def restore_session(self):
+        """بيرجّع الطابور والسطور من آخر مرة، من غير ما يبدأ أي شغل."""
+        from . import session_store
+        path = self.session_path()
+        if not path:
+            return 0
+        data, why = session_store.load(path)
+        if data is None:
+            if why not in ("", "missing"):
+                # الملف التالف بيفضل مكانه للفحص، والبرنامج بيفتح فاضي
+                self.engine.log("Session: %s was not readable (%s) - opening empty, "
+                                "the file is left as it is" % (path, why))
+            return 0
+        entries, index, missing = session_store.restore(data)
+        added = 0
+        refused = []
+        for row in entries:
+            if not self.batch.add([row["path"]]):
+                # الطابور رفض الملف (امتداد مش مدعوم، أو الملف نفسه مش صالح):
+                # ما ينفعش يختفي من غير كلمة - المستخدم شايفه امبارح ومش شايفه النهاردة
+                refused.append(row["path"])
+                continue
+            entry = self.batch.files[-1]
+            entry.state = row["state"]
+            entry.srt, entry.txt = row["srt"], row["txt"]
+            entry.translated, entry.burned = row["translated"], row["burned"]
+            entry.language, entry.rows = row["language"], row["rows"]
+            entry.phase = row["phase"]
+            entry.live = list(row["live"])
+            added += 1
+        if added:
+            self.batch.changed.emit()
+            self.show_file(max(0, min(int(index), added - 1)))
+            self.workspace.refresh()
+            self.engine.log("Session: %d file(s) restored" % added)
+        if missing:
+            self.engine.log("Session: %d file(s) from the last session are no longer "
+                            "on disk and were not restored" % missing)
+        for path in refused:
+            self.engine.log("Session: %s was not restored - the queue does not accept it"
+                            % path)
+        lost = int(missing) + len(refused)
+        if lost:
+            # الشريط بيفضل مقروء: الرقم والسبب، مش اختفاء صامت
+            self._drop_notice(tr("session_not_restored") % lost)
+        return added
 
     def _spawn_runner(self):
         runner = TaskRunner(self)
@@ -2212,6 +2299,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._close_app(event)
 
     def _close_app(self, event):
+        # الطابور والسطور بيتحفظوا قبل أي خروج، حتى لو المستخدم قال «اقفل»
+        try:
+            self.lineset.save()
+        except Exception:
+            self.engine.log_exception("Session: saving the edited lines failed")
+        self.save_session()
         if self.busy:
             if not self._standing_down and not self.ask_quit():
                 event.ignore()

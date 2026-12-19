@@ -298,6 +298,8 @@ _TABLE = {
                             "SubFlow is already open - I brought its window forward."),
     "editor_live_readonly": ("السطور بتظهر وهي بتتكتب. التعديل يفتح لما التفريغ يخلص.",
                               "Lines appear as they are written. Editing opens when the transcription finishes."),
+    "session_not_restored": ("%d ملف من آخر مرة ما رجعش للطابور. السبب في السجل.",
+                              "%d file(s) from the last session did not come back to the queue. The reason is in the log."),
     "already_open_manual": ("فيه نسخة SubFlow مفتوحة بس مقدرتش أجيب نافذتها. دوّر عليها في شريط المهام.",
                             "SubFlow is already open but I could not bring its window forward. Look for it in the taskbar."),
     "auto_note": ("بيجرّب Hy-MT3 وبعده Argos على الجهاز. لو مفيش محرك محلي جاهز، الترجمة بتفشل برسالة واضحة، ومش بتكمّل أونلاين.",
