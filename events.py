@@ -411,6 +411,9 @@ def text_line(text, written=True):
 
 def beat():
     """الخيط الرئيسي بينبّض كل ثانية. غياب النبض هو اللي بيبان."""
+    state = _state()
+    if state.get("enabled"):
+        state["beat_seen"] = True
     _BEAT.set()
 
 
@@ -575,12 +578,15 @@ def _prune(folder, keep=KEEP_SESSIONS, days=KEEP_DAYS):
     removed = []
     failed_kept = 0
     for index, (moment, name, path) in enumerate(found):
-        if index < keep and moment >= cutoff:
-            continue
-        if os.path.exists(os.path.join(path, "failed")):
+        is_failed = os.path.exists(os.path.join(path, "failed"))
+        if is_failed:
+            # الاستثناء بيتحسب على الفاشلة نفسها، مش على ترتيبها في العشر
+            # الأحدث: ست فشلات ورا بعض في أول القايمة ما يعدّوش الخمسة
             failed_kept = failed_kept + 1
             if moment >= cutoff and failed_kept <= KEEP_FAILED:
                 continue
+        elif index < keep and moment >= cutoff:
+            continue
         try:
             shutil.rmtree(path)
             removed.append(name)
@@ -639,7 +645,7 @@ def start_session(folder, version="", source="", platform_name=None,
                       "total": 0, "seq": 0, "session": secrets.token_hex(4),
                       "started": time.time(), "trimmed": False, "suppressed": 0,
                       "stalled_at": 0, "failed": False, "enabled": True,
-                      "exempt": 0, "stopped": False, "watched": False,
+                      "exempt": 0, "stopped": False, "watched": False, "beat_seen": False,
                       "key": b"", "unknown": 0})
         _open_part(state, 0)
     try:
@@ -678,8 +684,13 @@ def end_session(exit_code=0):
         return ""
     moment = time.time()
     if not state.get("watched"):
-        # سطر واحد بيقول إن مفيش نبض، ومفيش «on» بيقابله: الغياب هو الإشارة
-        emit("watchdog.absent", {"reason": "no beat source attached"}, lvl="warn")
+        # سطر واحد بيقول اللي اتشاف فعلًا: مفيش شاهد اشتغل، وهل كان فيه نبض.
+        # الصياغة مش «مفيش مصدر نبض» لأن ده ممكن يكون كذب لو مصدر كان موجود
+        # والشاهد ما اشتغلش لسبب تاني.
+        reason = ("the watchdog never started; a beat was recorded, so a source existed"
+                  if state.get("beat_seen")
+                  else "the watchdog never started and no beat was recorded")
+        emit("watchdog.absent", {"reason": reason}, lvl="warn")
     failed = bool(state["failed"])
     state["failed"] = failed
     emit("session.end", {"exit_code": int(exit_code), "uptime_s": int(moment - state["started"]),
