@@ -579,6 +579,8 @@ class LinesPanel(QtWidgets.QWidget):
         self.lineset.protectionChanged.connect(self.view.viewport().update)
         self.lineset.protectionChanged.connect(self._refresh_protection_text)
         self.lineset.selectionChanged.connect(self._on_selection)
+        # الاختيار اللي جاي من الفيديو ما بيرجّعش المشغّل لورا
+        self._seek_on_select = True
         self.retranslate()
 
     def resizeEvent(self, event):
@@ -1144,8 +1146,13 @@ class LinesPanel(QtWidgets.QWidget):
         index = self.view.currentIndex()
         return index.row() if index.isValid() else -1
 
-    def select_source(self, source_index):
-        """اختيار سطر من بره القايمة (من الموجة مثلًا) بنفس التمييز."""
+    def select_source(self, source_index, seek=True):
+        """اختيار سطر من بره القايمة (من الموجة مثلًا) بنفس التمييز.
+
+        `seek=False` لما الفيديو هو اللي بيمشي: الاختيار بيتحرّك مع الوقت،
+        ومينفعش يرجّع المشغّل لأول السطر في كل مرة (الفيديو كان بيرجع لورا
+        كل ما سطر جديد يبدأ).
+        """
         if self.model.filter != "all":
             self.model.filter = "all"
             self.filters.select("all")
@@ -1153,7 +1160,12 @@ class LinesPanel(QtWidgets.QWidget):
         if row < 0:
             return
         index = self.model.index(row)
-        self.view.setCurrentIndex(index)
+        previous = self._seek_on_select
+        self._seek_on_select = bool(seek)
+        try:
+            self.view.setCurrentIndex(index)
+        finally:
+            self._seek_on_select = previous
         self.view.scrollTo(index, QtWidgets.QAbstractItemView.EnsureVisible)
 
     def _on_current(self, current, _previous):
@@ -1167,7 +1179,7 @@ class LinesPanel(QtWidgets.QWidget):
             return
         self.lineset.select(source)
         line = self.lineset.at(source)
-        if line is not None:
+        if line is not None and getattr(self, "_seek_on_select", True):
             self.seekRequested.emit(line.start)
         self.view.viewport().update()
 

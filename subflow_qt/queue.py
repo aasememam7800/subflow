@@ -239,6 +239,10 @@ class QueueRow(QtWidgets.QFrame):
     def _fill_texts(self):
         entry = self.entry
         self.chip.setText(self._chip_text())
+        # الشيب ما بيتقصّش: التخطيط كان بيزنقه لما اسم الملف يطول، فالنص
+        # العربي كان بيتقطع من أوله. الحد الأدنى بيسيب اسم الملف هو اللي
+        # يتقصّ (هو اللي فيه التلميح بالاسم الكامل).
+        self.chip.setMinimumWidth(self.chip.sizeHint().width())
         self.name.setText(self._leading_mark() + bidi.filename(entry.name))
         self.name.setToolTip(entry.path)
         self._fit_name()

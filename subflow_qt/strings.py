@@ -862,6 +862,8 @@ _TABLE = {
     'flag_line': ('علّم', 'Flag'),
     'style_preview_title': ('معاينة الأسلوب على الفيديو', 'Style preview on the video'),
     'no_line_selected': ('مفيش سطر مختار', 'No line selected'),
+    'no_line_selected_hint': ('اختار سطر من القايمة عشان تعدّل توقيته أو تشوف شكله على الفيديو.',
+                              'Pick a line in the list to edit its timing or see it on the video.'),
     'line_word': ('السطر %d', 'Line %d'),
     'reading_speed': ('سرعة القراءة %s', 'Reading speed %s'),
     'chars_second': ('حرف/ث', 'chars/s'),
