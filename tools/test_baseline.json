@@ -156,7 +156,7 @@
     "plain": 0
   },
   "tests/test_lock.py": {
-    "methods": 27,
+    "methods": 28,
     "plain": 0
   },
   "tests/test_measure.py": {
