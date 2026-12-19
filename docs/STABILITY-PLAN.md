@@ -29,6 +29,8 @@ The honest sentence: **CI runs on Windows with the window offscreen.** It instal
 3. **Every piece carries a "what was not tested" section** (rule 15). A layer that could not run here is named, not skipped.
 4. **A Windows-only check that has not run is written as unproven.** It does not block the piece, it blocks the candidate. Phase 4 is where every unproven line has to come back with a result.
 5. **Nothing is claimed from a merged PR.** A merge is not a working feature until a test at the layer that matters calls the code.
+6. **Green means the test breaks when the behaviour breaks.** Not that the test passes. For every piece: deliberately break the behaviour, watch the test fail, restore it, watch it pass, and record both runs in the PR body. A test that stays green with the guard removed is not coverage and counts against the piece. The evidence is three incidents from one night, not a hypothetical: an `assertTrue(True)` that passed with the guard out, twelve green tests while the real command raised `NameError`, and five tests claiming a case they never touched.
+7. **The total test count never goes down after a merge, and no test disappears.** A test was genuinely lost in #137 and nobody noticed until someone went looking. The baseline check is a hard post-merge comparison with the numbers stated in the report, not a drift note, and a lost test is restored as its own small piece.
 
 ## Who owns what
 
@@ -36,9 +38,9 @@ Every piece below names exactly one owner. Where a piece needs a second pair of 
 
 | owner | owns | is not responsible for |
 |---|---|---|
-| **the code agent** | one piece at a time: the code, its tests at every layer that can run here, the red-without-the-fix proof, and the "what was not tested" section | merging, proving anything on a desktop, and any decision about what a user sees |
+| **the code agent** | one piece at a time: the code, its tests at every layer that can run here, the red-without-the-fix proof (run by the owner on the head being handed over, recorded with both runs), and the "what was not tested" section | merging, proving anything on a desktop, and any decision about what a user sees |
 | **the queue agent** | the push route, the order of the queue, and the PR that carries a piece | the content or the quality of a piece, and any comment under Aasem's login |
-| **Mohamed** | the review verdict on the exact head, and nothing merges without it | writing the change, running it on a desktop, and deciding scope |
+| **Mohamed** | the review verdict on the exact head, and nothing merges without it | writing the change, running it on a desktop, deciding scope, and inventing the mutation proof - that is handed to him with the piece |
 | **Serag** | everything that can only be proven on a real Windows desktop with the app installed: the right-click raise, the white window at open, the installer and the uninstaller, every Qt path we cannot run here | the code, the merge, and the verdict on a head |
 | **the measurement agent** | the numbers on the fixed reference set: WER, start-timing error, coverage | what the app does with those numbers |
 | **Aasem** | the go/no-go on a candidate, and every decision that changes what a user sees or pays | execution of any piece |
