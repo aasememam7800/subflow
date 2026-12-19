@@ -170,6 +170,7 @@ QPushButton#Mini { background: transparent; border: 1px solid $border_soft; bord
 QPushButton#Mini:hover { background: $row_hover; }
 QPushButton#Mini:pressed { background: $selection; padding-top: 4px; padding-bottom: 2px; }
 QPushButton#Mini:disabled { color: $chip_text; border-color: $border_soft; }
+QPushButton#Mini[role="undo"]:disabled { color: $chip_text; border-color: transparent; background: transparent; }
 QProgressBar#RowProgress { background: #0f1418; border: none; border-radius: 2px;
                            height: 4px; font-size: 1px; color: transparent; }
 QProgressBar#RowProgress::chunk { background: $blue; border-radius: 2px; }

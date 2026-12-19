@@ -546,6 +546,9 @@ class LinesPanel(QtWidgets.QWidget):
         strip_layout.setSpacing(10)
         self.strip_text = label("", "UndoText")
         self.strip_undo = button("", "Mini")
+        # «تراجع» في الشريط كان مقفول فعلًا وباين شغّال: نفس اللون ونفس الحد.
+        # الدور ده بيخلّي الستايل يقدر يفرّق بينهم.
+        self.strip_undo.setProperty("role", "undo")
         self.strip_undo.clicked.connect(self.undoRequested.emit)
         strip_layout.addWidget(self.strip_text, 1)
         strip_layout.addWidget(self.strip_undo)
