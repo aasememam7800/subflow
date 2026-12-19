@@ -35,6 +35,10 @@
     "methods": 0,
     "plain": 6
   },
+  "tests/test_close_events.py": {
+    "methods": 4,
+    "plain": 0
+  },
   "tests/test_completeness.py": {
     "methods": 22,
     "plain": 0

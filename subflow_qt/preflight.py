@@ -11,7 +11,7 @@ import i18n
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import bidi
+from . import bidi, closelog
 from .state import (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE,
                     MODE_TRANSCRIBE_TRANSLATE_BURN, MIXED_SOURCE)
 from .strings import tr
@@ -567,6 +567,11 @@ def _settings_style(settings):
 
 class PreflightDialog(QtWidgets.QDialog):
     """النافذة نفسها. بترجّع الوضع والقالب لما المستخدم يضغط «ابدأ النسخ»."""
+
+    def closeEvent(self, event):
+        # سطر واحد بيقول إن القفل ده اتطلب ومن أنهي زر، وبعدها السلوك زي ما هو
+        closelog.requested("window_control", "PreflightDialog")
+        super().closeEvent(event)
 
     startRequested = QtCore.Signal()
     musicRequested = QtCore.Signal()

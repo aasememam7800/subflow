@@ -12,7 +12,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 import i18n
 import filestate
-from . import UI_NAME, UI_VERSION, routing, theme, worker
+from . import UI_NAME, UI_VERSION, closelog, routing, theme, worker
 from .lines import LinesPanel
 from .logview import LogDialog
 from .preflight import PreflightDialog
@@ -2335,8 +2335,17 @@ class MainWindow(QtWidgets.QMainWindow):
             notice.set_enabled(bool(enabled))
 
     def _ask_quit(self):
-        answer = QtWidgets.QMessageBox.question(self, UI_NAME, tr("confirm_quit"))
-        return answer == QtWidgets.QMessageBox.Yes
+        # الحوار بيتبني بأزراره صراحةً عشان السطر يقول الأزرار اللي كانت عليه
+        # فعلًا، مش الأزرار اللي المفروض تكون
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, UI_NAME,
+                                    tr("confirm_quit"),
+                                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                                    self)
+        closelog.modal(True, "Yes,No")
+        answer = box.exec()
+        yes = answer == QtWidgets.QMessageBox.Yes
+        closelog.answer(yes)
+        return yes
 
     def _watch_session(self):
         if self._standing_down:
@@ -2365,6 +2374,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event):
         app = QtWidgets.QApplication.instance()
+        if app.isSavingSession():
+            closelog.requested("system", "MainWindow")
+        elif not self._quitting and not self._standing_down:
+            closelog.requested("tray" if (getattr(self, "tray", None) is not None
+                                          and self.tray.isVisible()) else "window_control",
+                               "MainWindow")
+        else:
+            closelog.requested("window_control", "MainWindow")
         # المتابعة شغالة؟ النافذة بتختفي في شريط النظام بدل ما الشغل يقف:
         # المستخدم قفل النافذة، مش قفل البرنامج.
         if not self._quitting and not self._standing_down and not app.isSavingSession():
@@ -2393,7 +2410,10 @@ class MainWindow(QtWidgets.QMainWindow):
             if not self._standing_down and not self.ask_quit():
                 event.ignore()
                 return
-            if not self._stop_workers():
+            started = time.time()
+            stopped = self._stop_workers()
+            closelog.worker_stop(True, int((time.time() - started) * 1000))
+            if not stopped:
                 # الشغل ما وقفش: النافذة ما تفضلش مفتوحة والمستخدم بيضغط X من غير
                 # نتيجة. الملفات اتحفظت فوق، والقفل بيتفك، والعملية بتقفل - النسخة
                 # اللي بتفضل عايشة من غير نافذة هي «النسخة الشبح» اللي بتمنع الفتح.

@@ -106,6 +106,13 @@ def main():
     # نبض بتقرأ كأن فيه تغطية مش موجودة
     engine.watch("Qt beat timer")
     code = app.exec()
+    # بعد ما الحلقة خلصت فعلًا: النافذة كانت ظاهرة ولا لأ، والعملية عايشة ولا لأ،
+    # وبعد كام مللي من الجواب - الرقم اللي ماكانش موجود لما اتقرا الsmoke
+    try:
+        from subflow_qt import closelog
+        closelog.state_after_loop(window, True)
+    except Exception:
+        engine.log_exception("recording the close state failed")
     engine.end_session(code)
     return code
 

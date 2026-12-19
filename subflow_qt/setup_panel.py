@@ -13,6 +13,11 @@ from .widgets import button, label
 class SetupPanel(QtWidgets.QDialog):
     """أربع حاجات بتمنع أول نتيجة، كل واحدة بحالتها وزرارها."""
 
+    def closeEvent(self, event):
+        # سطر واحد بيقول إن القفل ده اتطلب ومن أنهي زر، وبعدها السلوك زي ما هو
+        closelog.requested("window_control", "SetupPanel")
+        super().closeEvent(event)
+
     fixRequested = QtCore.Signal()
     musicRequested = QtCore.Signal()
 

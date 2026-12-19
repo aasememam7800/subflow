@@ -70,6 +70,11 @@ CATALOGUE = {
     "log.no_text_log": (("chars",), ()),
     "ui.stalled": (("for_s", "stacks", "top_frame"), ("main_thread",)),
     "app.crash": (("kind", "frames", "where"), ("thread",)),
+    "close.requested": (("origin", "control"), ()),
+    "close.modal": (("shown", "buttons"), ()),
+    "close.answer": (("yes",), ()),
+    "close.worker_stop": (("asked", "at_ms"), ()),
+    "close.state_after_loop": (("window_visible", "process_alive", "ms_since_answer"), ()),
 }
 
 _LEVELS = ("info", "warn", "error")
@@ -78,7 +83,8 @@ _LEVELS = ("info", "warn", "error")
 # البدايات والنهايات بتتكتب مع بعض، وبعد ميزانيتها بيتكتب سطر واحد وبعدها يقف.
 ALWAYS = ("span.start", "span.end", "action.start", "action.end", "run.start",
           "run.end", "session.end", "app.crash", "ui.stalled", "watchdog.on",
-          "watchdog.absent", "log.stopped")
+          "watchdog.absent", "log.stopped", "close.requested", "close.modal",
+          "close.answer", "close.worker_stop", "close.state_after_loop")
 EXEMPT_BYTES = 1 * 1024 * 1024
 PAIR_RESERVE = 400                  # سطر البداية محجوز له سطر النهاية
 START_EVENTS = ("span.start", "action.start", "run.start")
