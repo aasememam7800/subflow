@@ -6,6 +6,7 @@
 """
 from PySide6 import QtCore, QtWidgets
 
+from . import closelog
 from .strings import tr
 from .widgets import button, label
 
