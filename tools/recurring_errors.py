@@ -71,7 +71,13 @@ def collected_tests(tree, qualified=False):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "unittest" or alias.name.startswith("unittest."):
-                    module_aliases[alias.asname or alias.name.split(".")[0]] = alias.name
+                    # `import a.b` بيربط `a` بس بالموديول الأعلى؛ المسار الكامل
+                    # بيتحل عند الاستخدام. `import a.b as c` بيربط c بالكامل.
+                    if alias.asname:
+                        module_aliases[alias.asname] = alias.name
+                    else:
+                        top = alias.name.split(".")[0]
+                        module_aliases[top] = top
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if module == "unittest" or module.startswith("unittest."):
@@ -330,6 +336,11 @@ def self_test():
         handle.write("class OrdinaryTestCase:\n    pass\n\n\n"
                      "class T(OrdinaryTestCase):\n"
                      "    def test_ghost(self):\n        pass\n")
+    with open(os.path.join(scratch, "tests", "test_submodule.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("import unittest.case\n\n\n"
+                     "class T(unittest.case.TestCase):\n"
+                     "    def test_submodule(self):\n        pass\n")
     with open(os.path.join(scratch, "tests", "test_module_alias.py"), "w",
               encoding="utf-8") as handle:
         handle.write("import unittest as ut\n\n\nclass T(ut.TestCase):\n"
@@ -392,6 +403,8 @@ def self_test():
              "evidence": "https://example.invalid/pr/1", "note": "b"}]), 1),
         ("a class whose base only looks like TestCase", _registry(
             test="tests/test_lookalike.py::test_ghost"), 1),
+        ("unittest.case imported without an alias", _registry(
+            test="tests/test_submodule.py::test_submodule"), 0),
         ("unittest imported under another module name", _registry(
             test="tests/test_module_alias.py::test_aliased"), 0),
         ("unittest.case.TestCase written in full", _registry(
