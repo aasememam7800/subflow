@@ -31,7 +31,19 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt
 
-      - name: Print the guard
+      # The runner reports its display at 100 percent. The app's own font scale
+      # is a separate multiplier, and a real 1366x768 laptop usually runs
+      # Windows display scaling at 125 percent on top of it. Setting
+      # QT_SCALE_FACTOR makes the process see the smaller logical screen that
+      # a scaled display actually hands an application.
+      - name: Print the guard at display scale 100
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_SCALE_FACTOR: '1'
+        run: python tools/probe_window_guard.py
+
+      - name: Print the guard at display scale 125
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_SCALE_FACTOR: '1.25'
         run: python tools/probe_window_guard.py
