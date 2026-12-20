@@ -61,7 +61,6 @@ def ctx(**overrides):
         "pr": 173,
         "head_sha": HEAD,
         "base_tip": BASE,
-        "is_ancestor": lambda a, b: a == b or a == BASE,
         "merge_parents": {MERGE: [BASE, HEAD]},
         "author": "aasememam7800",
         "comment_at": NOW,
@@ -210,11 +209,27 @@ class BindingTests(unittest.TestCase):
         self.assertFalse(verdict["ok"])
         self.assertIn("later than the comment", verdict["reason"])
 
-    def test_a_base_that_is_not_an_ancestor_of_the_tip_is_refused(self):
-        verdict = self.bind(record(base_sha=OTHER),
-                            is_ancestor=lambda a, b: False)
+    def test_a_base_that_is_not_the_tip_is_refused(self):
+        """الحكم على تركيبة واحدة: قاعدة قديمة مش القاعدة الحالية."""
+        verdict = self.bind(record(base_sha=OTHER))
         self.assertFalse(verdict["ok"])
-        self.assertIn("not an ancestor", verdict["reason"])
+        self.assertIn("binds the exact base", verdict["reason"])
+
+    def test_a_record_with_no_base_sha_is_refused(self):
+        """base_sha إلزامي: حكم بلا قاعدة مش بيقول على أي تركيبة اتحكم."""
+        bare = record()
+        del bare["base_sha"]
+        with self.assertRaises(vr.VerdictError) as caught:
+            vr.validate(bare)
+        self.assertIn("base_sha", str(caught.exception))
+
+    def test_a_base_that_is_the_tip_is_accepted(self):
+        self.assertTrue(self.bind(record(base_sha=BASE), base_tip=BASE)["ok"])
+
+    def test_a_base_tip_that_cannot_be_read_refuses_instead_of_guessing(self):
+        verdict = self.bind(record(), base_tip=None)
+        self.assertFalse(verdict["ok"])
+        self.assertIn("could not be read", verdict["reason"])
 
     def test_a_tested_merge_that_does_not_contain_the_head_is_refused(self):
         verdict = self.bind(record(), merge_parents={MERGE: [BASE, OTHER]})
