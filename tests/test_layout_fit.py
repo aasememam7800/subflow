@@ -400,6 +400,36 @@ class LayoutFitTest(unittest.TestCase):
                 self.assertGreaterEqual(window.width(), guard.width())
                 self.assertGreaterEqual(window.height(), guard.height())
 
+    def test_the_guard_covers_the_width_it_enforces_when_the_ask_jumps(self):
+        """الحارس بيتأكد عند العرض اللي بيفرضه، مش عند العرض اللي قاس عنده.
+
+        أول تشغيل على CI (ويندوز، ١٢٥٪) طلع الحارس ١١٨٤ والمساحة بتطلب ١١٩٢
+        عند نفس العرض، والاختبار اللي فوقه بينجح هنا بفرق صفر — يعني النجاح
+        المحلي كان مصادفة في المقاسات، مش ضمان. الاختبار ده بيحط طلب بيقفز
+        عند عرض معيّن وحواف ٨ بكسل، ويتأكد إن العرض اللي الحارس بيطلع بيه
+        بيغطي الطلب عند العرض اللي هيتفرض على المساحة فعلًا.
+        """
+        from subflow_qt.window import MainWindow
+        chrome = 8
+
+        def ask(width):
+            # تحت ١١٩٢ الطلب بيكبر، وفوقها بيستقر: نفس اللي بيحصل لما عمود
+            # ينزل تحت حدّه الأدنى فيقفز الطلب بدل ما ينزل.
+            return QtCore.QSize(1184 if width >= 1192 else 1192, 650)
+
+        width = MainWindow._climb_width(ask, chrome)
+        enforced = width - chrome
+        need = ask(enforced)
+        self.assertGreaterEqual(
+            width, need.width() + chrome,
+            "the guard allows %d px of window, the content at the enforced %d px "
+            "needs %d px plus %d px of chrome"
+            % (width, enforced, need.width(), chrome))
+        self.assertGreaterEqual(
+            width, ask(max(1, width - chrome)).width() + chrome,
+            "the guard allows %d px of window, the content at %d px needs more"
+            % (width, width - chrome))
+
     def test_the_guard_is_already_right_when_the_window_opens(self):
         """أول ما النافذة تفتح: الحارس كافي من غير أي تبديل لغة أو خط.
 
