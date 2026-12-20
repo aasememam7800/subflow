@@ -1,0 +1,3 @@
+{
+ "tests/test_run_tests_guards.py::RunnerGuards.test_a_selected_run_still_enforces_the_baseline": "renamed to test_a_selected_run_still_catches_a_test_that_went_missing: same property, and the reference it is enforced against is the base commit instead of a committed baseline"
+}
