@@ -65,6 +65,13 @@ BASELINE_PATH = Path(__file__).resolve().parent / "test_baseline.json"
 # طريقةً طريقة. فارغة الآن عمدًا: أول تشغيل على رأس main الحالي
 # يكشف أي skip فعلي في CI، فيُضاف اسمه هنا بسبب أو يُصلح الاختبار.
 EXPLICIT_SKIPS = {
+    # The offscreen platform is a virtual 800x800 screen with no window manager,
+    # not a product screen: a window sized for a real screen has no reason to fit
+    # that one. The real-display job runs this same file on a real screen, and
+    # that is where the window-to-screen fit is checked.
+    "tests/test_layout_fit.py::LayoutFitTest.test_the_opening_size_fits_the_screen":
+        "the offscreen screen is a virtual 800x800, not a product screen; the fit "
+        "is checked on the real-display job, which runs the same file",
     # The Explorer registration writes HKCU on Windows and refuses everywhere
     # else. This test asserts the refusal, so on Windows there is nothing for it
     # to check; the Windows side is covered by the registration tests above it.

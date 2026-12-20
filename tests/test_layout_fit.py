@@ -121,7 +121,7 @@ class LayoutFitTest(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         i18n.load()
 
-    def make(self, lang="en", queued=False):
+    def make(self, lang="en", queued=False, resize=True):
         from subflow_qt.window import MainWindow
         self.i18n.set_language(lang)
         engine = FakeEngine()
@@ -129,6 +129,9 @@ class LayoutFitTest(unittest.TestCase):
         values["ui_language"] = lang
         self.theme.apply(self.app, True, 100)
         window = MainWindow(engine, values)
+        # الحجم اللي التطبيق اختاره بنفسه، قبل ما النافذة تظهر: بعد show()
+        # ممكن مدير النوافذ يغيّره، والقراءة دي هي اختيار التطبيق.
+        window.chosen_size = (window.width(), window.height())
         window.show()
         self.app.processEvents()
         if queued:
@@ -138,8 +141,9 @@ class LayoutFitTest(unittest.TestCase):
                 handle.write(b"v" * 2048)
             window.add_paths([path])
             self.app.processEvents()
-        window.resize(WINDOW_W, WINDOW_H)
-        self.app.processEvents()
+        if resize:
+            window.resize(WINDOW_W, WINDOW_H)
+            self.app.processEvents()
         self.addCleanup(destroy, window)
         return window
 
@@ -147,20 +151,62 @@ class LayoutFitTest(unittest.TestCase):
         return (self.make(lang, queued=False), self.make(lang, queued=True))
 
     # ---------- الشاشة نفسها ----------
-    def test_the_default_window_size_is_reachable_in_both_languages(self):
-        """1060x760 هو حجم الديفولت: التخطيط لازم يسمح بيه، مش يفرض أكبر منه."""
+    def test_the_opening_size_fits_the_screen(self):
+        """حجم البداية اللي التطبيق بيختاره بيسع الشاشة، والحد الأدنى اللي
+        بيعلنه بيسعها كمان، والتخطيط ما بيطلبش أكتر من مقاس التصميم.
+
+        الحجم بيتقاس مرتين: قبل show() — ده اختيار التطبيق — وبعدها، عشان لو
+        مدير النوافذ غيّر النافذة يبان الفرق في اللوج بدل ما يختلط بالاختيار.
+
+        على offscreen الشاشة وهمية (٨٠٠×٨٠٠) ومش شاشة منتج، فالتحقق من ملاءمة
+        النافذة للشاشة بيتعمل على جوب الشاشة الحقيقية اللي بيشغّل نفس الملف.
+        """
+        if self.app.platformName() == "offscreen":
+            raise unittest.SkipTest(
+                "the offscreen screen is a virtual 800x800, not a product screen: "
+                "the window-to-screen fit is checked on the real-display job, which "
+                "runs this same file")
+        screen = self.app.primaryScreen()
+        rect = screen.availableGeometry() if screen is not None else None
+        self.assertIsNotNone(rect, "no screen geometry to compare the window with")
+        print("available screen: %dx%d" % (rect.width(), rect.height()))
         for lang in ("en", "ar"):
-            window = self.make(lang)
-            wanted = window.minimumSizeHint()
+            window = self.make(lang, resize=False)
+            chosen = window.chosen_size
+            shown = (window.width(), window.height())
+            hint = window.minimumSizeHint()
+            floor = window.minimumSize()
+            where = ("%s: available %dx%d, chosen before show %dx%d, after show %dx%d, "
+                     "minimumSizeHint %dx%d, minimumSize %dx%d" % (
+                         lang, rect.width(), rect.height(),
+                         chosen[0], chosen[1], shown[0], shown[1],
+                         hint.width(), hint.height(), floor.width(), floor.height()))
+            print(where)
+
+            # التخطيط ما بيطلبش أكتر من مقاس التصميم: القص عند 1060 في
+            # minimumSize بيخفي تخطيط بيطلب أكتر، فالمقارنة بالـhint.
             self.assertLessEqual(
-                wanted.width(), WINDOW_W,
-                "%s: the layout demands %d px of width, the window is %d" % (
-                    lang, wanted.width(), WINDOW_W))
+                hint.width(), WINDOW_W,
+                "%s: the layout demands more width than the design size" % where)
             self.assertLessEqual(
-                wanted.height(), WINDOW_H,
-                "%s: the layout demands %d px of height, the window is %d" % (
-                    lang, wanted.height(), WINDOW_H))
-            self.assertEqual((window.width(), window.height()), (WINDOW_W, WINDOW_H))
+                hint.height(), WINDOW_H,
+                "%s: the layout demands more height than the design size" % where)
+
+            # الحجم اللي التطبيق اختاره بيسع الشاشة.
+            self.assertLessEqual(
+                chosen[0], rect.width(),
+                "%s: the app chooses a width wider than the screen allows" % where)
+            self.assertLessEqual(
+                chosen[1], rect.height(),
+                "%s: the app chooses a height taller than the screen allows" % where)
+
+            # والحد الأدنى اللي بيعلنه بيسع الشاشة، وإلا مش هيقدر يتصغّر لها.
+            self.assertLessEqual(
+                floor.width(), rect.width(),
+                "%s: the minimum width it declares does not fit the screen" % where)
+            self.assertLessEqual(
+                floor.height(), rect.height(),
+                "%s: the minimum height it declares does not fit the screen" % where)
 
     # ---------- الشريط اللي وقع ----------
     def test_no_two_controls_in_the_export_bar_overlap(self):
