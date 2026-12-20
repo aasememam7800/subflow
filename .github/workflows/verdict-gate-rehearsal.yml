@@ -36,7 +36,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      mode: ${{ steps.decide.outputs.mode }}
       code: ${{ steps.decide.outputs.code }}
       readiness: ${{ steps.decide.outputs.readiness }}
       code_reason: ${{ steps.decide.outputs.code_reason }}
@@ -98,7 +97,6 @@ jobs:
             echo "::error::the rehearsal trigger cannot see comments; post the verdict, then push or edit the pull request to re-decide"
             exit 1
           fi
-          echo "mode=gate" >> "$GITHUB_OUTPUT"
           python3 tools/verdict_gate.py \
             --event "$GITHUB_EVENT_PATH" \
             --event-name "$GITHUB_EVENT_NAME" \
@@ -115,14 +113,20 @@ jobs:
               print("%s_reason=%s" % (layer, entry["reason"].replace("\n", " ")))
           PY
 
-  # The two required contexts. `if: always()` is the whole point: a job that is
-  # skipped reports no check at all, and a missing check is not a failure the
-  # ruleset can read. These run whatever happened above, and fail with the
-  # reason the gate produced.
+  # The two required contexts. `if: always()` is the whole point: a skipped job
+  # records a check with the conclusion `skipped`, and a required status check
+  # is satisfied by a `successful`, `skipped` or `neutral` status, so a gate
+  # that skips itself on the pull request it judges reports a pass it never
+  # decided. These run whatever happened above, and fail with the reason the
+  # gate produced.
+  #
+  # The condition is the event, exactly as in verdict-gate.yml: a comment run's
+  # check suite belongs to the default branch, and these two jobs must never
+  # report there.
   verdict-code:
     name: verdict/code
     needs: verdict
-    if: always() && needs.verdict.outputs.mode != 'comment'
+    if: always() && github.event_name != 'issue_comment'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -142,7 +146,7 @@ jobs:
   verdict-readiness:
     name: verdict/readiness
     needs: verdict
-    if: always() && needs.verdict.outputs.mode != 'comment'
+    if: always() && github.event_name != 'issue_comment'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
