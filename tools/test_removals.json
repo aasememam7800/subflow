@@ -1,0 +1,4 @@
+{
+ "tests/test_run_tests_guards.py::RunnerGuards.test_a_selected_run_still_enforces_the_baseline": "renamed to test_a_selected_run_still_catches_a_test_that_went_missing: same property, and the reference it is enforced against is the base commit instead of a committed baseline",
+ "tests/test_capability_mapping.py::TheRealGate.test_the_gate_fails_and_names_the_capability_with_no_row": "asserted a rule the gate no longer implements: it removed a row from the mapping table and expected the gate to name the capability, but the gate reads the table from main and only judges capabilities the branch lost, so the case it described cannot happen. Replaced in the same class by test_the_gate_names_a_capability_the_branch_lost_with_no_row, which removes a capability instead of a row."
+}
