@@ -6,6 +6,10 @@ name: Probe window guard (Windows)
 # dispatched by hand on a branch.
 
 on:
+  # A workflow_dispatch entry cannot be dispatched until the file is on the
+  # default branch, so the run is triggered by a push to this probe branch.
+  push:
+    branches: [probe/window-guard-windows]
   workflow_dispatch:
 
 jobs:
