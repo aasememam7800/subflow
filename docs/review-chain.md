@@ -178,21 +178,27 @@ or `re-run requested for <id> — no verdict evaluated by this run — PR #<n> h
 <sha> base <ref>@<sha>`. A comment run reports neither of the two contexts, so
 that line is where its result lives.
 
-`workflow_dispatch` is a manual re-decision of one pull request: it decides,
-prints the decision with its head and base, and reports no context.
+`workflow_dispatch` is a manual re-decision of one pull request, and it is not
+excluded from the two reporting jobs. A dispatch takes a `ref`, so it can be run
+on the pull request's own branch, and then its two checks land on that head. It
+publishes a real decision there, bound to an exact head and base: `failure` when
+no verdict names that head, `success` only when one does.
 
-It is excluded from the two reporting jobs, and **that exclusion is the guard,
-not the ref a dispatch runs on.** A dispatch takes a `ref`, so it can be run on
-the pull request's own branch; its check suite would then attach to that head
-and the two contexts would be published there — and, being `success` or
-`failure` on the pull request's head, they would count for the required
-contexts like any other check of those names. Remove the exclusion and a
-dispatch on a pull request's head can satisfy the requirement without a verdict
-being issued.
+The exclusion was tried and reverted, and the reason is worth keeping: a
+`skipped` check satisfies a required status check. Excluding the two jobs from a
+dispatch would therefore have published `skipped` on a pull request's head —
+satisfying the requirement without any verdict at all. The jobs run on every
+event whose check suite can land on a pull request's head, and a dispatch on a
+pull request's branch is one of those.
 
-With the exclusion, a dispatch publishes neither name anywhere. What a
-particular dispatch run actually recorded on GitHub is a thing to read on the
-run, including `skipped`, rather than something to infer from the condition.
+### A rule that reads backwards
+
+**Any exception in the condition of a required job widens enforcement; it never
+narrows it.** A skipped check satisfies a required status check, so `if: false`
+on a job named after a required context is not "the gate stays out of the way" —
+it is "the gate reports a pass it never decided". Every `if:` on these two jobs
+has to be read that way, and the only exclusion that is safe is the one whose
+event can never put a check on a pull request's head.
 
 What the wrapper itself reports matters, and it is not the same as what the
 pull request's checks say. On the path where it does re-run, the job prints
