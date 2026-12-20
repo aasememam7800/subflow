@@ -543,8 +543,11 @@ class Workspace(QtWidgets.QWidget):
         # الأدنى اللي بقى ٣٧٠.
         queue = max(312, min(380, int(width * 0.28)))
         media = max(320, min(480, int(width * 0.32)))
-        self.queue.setFixedWidth(queue)
-        self.media.setFixedWidth(media)
+        # النسبة مش حكم على المحتوى: زراير الطابور والعمود اللي جنبه بتكبر مع
+        # حجم الخط، وsetFixedWidth بتخفي الحد الحقيقي بتاعهم عن التخطيط، فمهما
+        # وسّعت النافذة العمود بيفضل على ٣٨٠ واللي جواه بيتقصّ.
+        self.queue.setFixedWidth(max(queue, self.queue.minimumSizeHint().width()))
+        self.media.setFixedWidth(max(media, self.media.minimumSizeHint().width()))
         # سطح الفيديو بياخد نسبته، وبينزل مع نافذة قصيرة بدل ما يزق اللي تحته
         height = int(max(120, min(180, (media - 20) * 9 / 16.0)))
         self.player.surface.setMinimumHeight(120)

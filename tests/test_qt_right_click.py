@@ -235,7 +235,11 @@ class WindowComesForwardTest(_WindowTest):
         window.close()
 
         self.assertEqual([], self.modals, "closing a busy window opened %r" % (self.modals,))
-        self.assertFalse(window.is_busy(), "the batch kept running after the window closed")
+        # القفل بقى مؤجّل: الضغطة بترجع والشغل بيقف بعدها، فالاختبار بيستنى
+        # الإشارة بدل ما يفترض إنها وصلت في السطر اللي بعده. اللي بيمسكه
+        # الاختبار زي ما هو: مفيش مودال بيتفتح على مشغّل مفيش قدامه حد.
+        self.assertTrue(test_qt.wait_until(self.app, lambda: not window.is_busy(), timeout=15),
+                        "the batch kept running after the window closed")
 
     def test_every_modal_this_file_can_reach_is_guarded(self):
         """الحارس بيغطي القايمة كلها، مش صناديق الرسائل بس.

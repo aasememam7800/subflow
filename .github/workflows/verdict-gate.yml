@@ -6,9 +6,12 @@ name: Verdict gate
 # could not be told apart from a good one.
 #
 # This workflow reads the strict record out of the comments (tools/verdict_record.py)
-# and posts it as two status checks, `verdict/code` and `verdict/readiness`,
-# on the commit the pull request is on right now. Nothing here is required
-# until the ruleset says so; see docs/review-chain.md.
+# and reports it as two job checks, `verdict/code` and `verdict/readiness`, on
+# the commit the pull request is on right now. They are the jobs' own checks,
+# not check runs created through the API: a required status check does not count
+# a check run made that way, even with the same name, app and head. A verdict
+# binds one exact composition, this head on this base, so a base that has moved
+# since the verdict was issued does not carry it. See docs/review-chain.md.
 #
 # It runs from the base branch, never from the pull request: a change cannot
 # edit the gate that judges it.
@@ -38,7 +41,10 @@ permissions:
   contents: read
   pull-requests: read
   issues: read
-  checks: write
+  # A comment re-runs the pull_request_target run instead of publishing check
+  # runs through the API, so this workflow needs to start a run and no longer
+  # needs to write checks.
+  actions: write
 
 concurrency:
   # One decision per pull request at a time; a burst of comment edits must not
@@ -47,9 +53,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Decides, and hands the two verdicts to the jobs below. It no longer posts
+  # check runs through the API: a check run created that way was not counted by
+  # a required status check even with the same name, app and head, so the
+  # verdicts could never block a merge. The verdict now travels as the check of
+  # a job whose name is exactly the context the ruleset requires.
   verdict:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.decide.outputs.mode }}
+      code: ${{ steps.decide.outputs.code }}
+      readiness: ${{ steps.decide.outputs.readiness }}
+      code_reason: ${{ steps.decide.outputs.code_reason }}
+      readiness_reason: ${{ steps.decide.outputs.readiness_reason }}
     steps:
       - name: Resolve the base ref this gate must run from
         id: base
@@ -92,7 +109,8 @@ jobs:
             docs/review-chain.md
           sparse-checkout-cone-mode: false
 
-      - name: Decide, and post verdict/code and verdict/readiness
+      - name: Decide the two verdicts
+        id: decide
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -100,8 +118,106 @@ jobs:
           EXTRA_ARGS: ${{ github.event_name == 'workflow_dispatch' && format('--pr {0}', inputs.pr) || '' }}
         run: |
           set -euo pipefail
+          # A comment arrives on the default branch, so its own check suite
+          # belongs to that branch and cannot land on the pull request's head.
+          # Publishing a check run through the API would land on the head but is
+          # exactly the thing a required status check refuses to count. So a
+          # comment re-runs the pull_request_target run for this head instead:
+          # same event, same base-branch checkout, and this time the checks are
+          # the jobs' own.
+          if [ "$GITHUB_EVENT_NAME" = "issue_comment" ]; then
+            number="${{ github.event.issue.number }}"
+            # The head is read here, now, and not taken from the comment's own
+            # payload: the payload is stamped when the comment is created, so a
+            # push after the comment would leave it naming a head that is gone.
+            head_sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .head.sha)"
+            if [ -z "$head_sha" ]; then
+              echo "::error::could not read the head of PR #$number"
+              exit 1
+            fi
+            # A re-run re-executes the run's own event, so the run has to be
+            # one whose event was this exact head on this pull request. Both
+            # conditions are checked, and an empty answer fails closed instead
+            # of re-running whatever came first.
+            matches="$(gh api --paginate \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/verdict-gate.yml/runs?event=pull_request_target&per_page=100" \
+              --jq ".workflow_runs[] | select(.head_sha == \"$head_sha\") | select(any(.pull_requests[]?; .number == $number)) | \"\\(.id) \\(.status)\"")"
+            if [ -z "$matches" ]; then
+              echo "::error::no pull_request_target run of verdict-gate.yml for PR #$number at head $head_sha; refusing to re-run a run that decided on another head"
+              exit 1
+            fi
+            run_id="$(printf '%s\n' "$matches" | sed -n '1s/ .*//p')"
+            run_status="$(printf '%s\n' "$matches" | sed -n '1s/^[^ ]* //p')"
+            if [ "$run_status" != "completed" ]; then
+              echo "::error::the newest pull_request_target run for PR #$number at head $head_sha is $run_status, not completed; it is already deciding this head"
+              exit 1
+            fi
+            echo "re-running run $run_id for PR #$number head $head_sha"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/rerun"
+            after="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .head.sha)"
+            if [ "$after" != "$head_sha" ]; then
+              echo "::warning::the head moved from $head_sha to $after while the re-run was starting; that push starts its own run, which decides on the new head"
+            fi
+            echo "mode=comment" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "mode=gate" >> "$GITHUB_OUTPUT"
           python3 tools/verdict_gate.py \
             --event "$GITHUB_EVENT_PATH" \
             --event-name "$GITHUB_EVENT_NAME" \
             --repo "$GITHUB_REPOSITORY" \
+            --decision verdict-decision.json \
             ${EXTRA_ARGS:-}
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          with open("verdict-decision.json", encoding="utf-8") as handle:
+              decision = json.load(handle)
+          for layer in ("code", "readiness"):
+              entry = decision["layers"][layer]
+              print("%s=%s" % (layer, "pass" if entry["passed"] else "fail"))
+              print("%s_reason=%s" % (layer, entry["reason"].replace("\n", " ")))
+          PY
+
+  # The two required contexts. `if: always()` is the whole point: a job that is
+  # skipped reports no check at all, and a missing check is not a failure the
+  # ruleset can read. These run whatever happened above, and fail with the
+  # reason the gate produced.
+  verdict-code:
+    name: verdict/code
+    needs: verdict
+    if: always() && needs.verdict.outputs.mode != 'comment'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: verdict/code
+        env:
+          RESULT: ${{ needs.verdict.outputs.code }}
+          REASON: ${{ needs.verdict.outputs.code_reason }}
+        run: |
+          set -euo pipefail
+          if [ "${RESULT:-}" = "pass" ]; then
+            echo "verdict/code: pass"
+            exit 0
+          fi
+          echo "::error::verdict/code did not pass (${RESULT:-no decision from the gate}): ${REASON:-the gate produced no decision}"
+          exit 1
+
+  verdict-readiness:
+    name: verdict/readiness
+    needs: verdict
+    if: always() && needs.verdict.outputs.mode != 'comment'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: verdict/readiness
+        env:
+          RESULT: ${{ needs.verdict.outputs.readiness }}
+          REASON: ${{ needs.verdict.outputs.readiness_reason }}
+        run: |
+          set -euo pipefail
+          if [ "${RESULT:-}" = "pass" ]; then
+            echo "verdict/readiness: pass"
+            exit 0
+          fi
+          echo "::error::verdict/readiness did not pass (${RESULT:-no decision from the gate}): ${REASON:-the gate produced no decision}"
+          exit 1

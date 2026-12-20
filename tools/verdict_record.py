@@ -60,10 +60,9 @@ _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 FUTURE_SKEW_SECONDS = 300
 
 REQUIRED = ("schema", "pr", "layer", "verdict", "issuer", "issued_at",
-            "head_sha", "scope", "evidence", "not_tested")
+            "head_sha", "base_sha", "scope", "evidence", "not_tested")
 
-OPTIONAL = ("base_sha", "tested_merge_sha", "dual_coverage", "attestation",
-            "notes")
+OPTIONAL = ("tested_merge_sha", "dual_coverage", "attestation", "notes")
 
 
 class VerdictError(ValueError):
@@ -236,8 +235,8 @@ def bind(record, ctx):
     ctx keys:
       pr            the pull request the comment was posted on
       head_sha      the pull request's current head
-      base_tip      the base branch tip (or None when unknown)
-      is_ancestor   callable(base_sha, tip) -> bool, used for base_sha
+      base_tip      the tip of the base branch right now, or None when it
+                    could not be read; a record must name it exactly
       merge_parents map tested_merge_sha -> list of parent shas (or absent)
       author        the login that posted the comment
       comment_at    aware datetime of the comment
@@ -263,11 +262,19 @@ def bind(record, ctx):
     if (issued - ctx["comment_at"]).total_seconds() > FUTURE_SKEW_SECONDS:
         return _reject("issued_at %s is later than the comment that carries it"
                        % record["issued_at"])
-    base_sha = record.get("base_sha")
-    if base_sha and ctx.get("base_tip"):
-        if not ctx["is_ancestor"](base_sha, ctx["base_tip"]):
-            return _reject("names base %s, which is not an ancestor of the "
-                           "base tip %s" % (base_sha[:7], ctx["base_tip"][:7]))
+    # The base is matched exactly, not by ancestry. A verdict governs one
+    # composition: this head on this base. An ancestor check passes a verdict
+    # issued on an older base, so "main moved forward" would read as "the
+    # verdict still holds" and the composition nobody reviewed would merge.
+    base_sha = record["base_sha"]
+    base_tip = ctx.get("base_tip")
+    if not base_tip:
+        return _reject("the base tip could not be read, so the composition "
+                       "this verdict names cannot be confirmed")
+    if base_sha != base_tip:
+        return _reject("names base %s, but the base tip is %s; a verdict "
+                       "binds the exact base it was issued on"
+                       % (base_sha[:7], base_tip[:7]))
     tested = record.get("tested_merge_sha")
     if tested:
         # Not `ctx.get(...) or {}`: a lazy mapping is empty until its first
