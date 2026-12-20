@@ -48,7 +48,8 @@ class TheTwoReportingJobs(unittest.TestCase):
             block = job_block(text, job)
             line = re.search(r"^    if: (.+)$", block, re.MULTILINE)
             self.assertTrue(line, "%s has no condition" % job)
-            self.assertEqual("always() && github.event_name != 'issue_comment'",
+            self.assertEqual("always() && github.event_name != 'issue_comment' "
+                             "&& github.event_name != 'workflow_dispatch'",
                              line.group(1).strip(),
                              "%s is gated on something other than the event" % job)
 
@@ -61,6 +62,15 @@ class TheTwoReportingJobs(unittest.TestCase):
             line = re.search(r"^    if: (.+)$", block, re.MULTILINE).group(1)
             self.assertNotIn("needs.", line,
                              "%s decides on an output the gate may never write" % job)
+
+    def test_a_dispatch_reports_no_context_on_the_default_branch(self):
+        """الـdispatch بيجري على default branch، فسياقاته مش هتوصل رأس PR."""
+        text = read()
+        for job in ("verdict-code", "verdict-readiness"):
+            block = job_block(text, job)
+            line = re.search(r"^    if: (.+)$", block, re.MULTILINE).group(1)
+            self.assertIn("github.event_name != 'workflow_dispatch'", line,
+                          "%s reports a context on a dispatch run" % job)
 
     def test_a_job_that_cannot_pass_still_fails(self):
         """مسار الـPR لازم يفضل بيفشل لما مفيش قرار — ده الإنفاذ نفسه."""
@@ -110,6 +120,16 @@ class TheCommentPath(unittest.TestCase):
                       "the run list is not filtered by head where it is read")
         self.assertIn("any(.pull_requests[]?; .number == $number)", block,
                       "two pull requests sharing a head are not told apart")
+
+    def test_the_run_writes_its_own_result_to_the_summary(self):
+        """نتيجة الـwrapper مكتوبة للآلة، مش مستنتجة من جوب أخضر."""
+        block = self.comment_block()
+        self.assertIn("$GITHUB_STEP_SUMMARY", block)
+        notes = [l for l in block.splitlines() if 'result_note "' in l]
+        self.assertEqual(7, len(notes),
+                         "a way out of the comment path writes no result note")
+        self.assertTrue(any("no verdict evaluated" in l for l in notes))
+        self.assertTrue(any("re-run requested for $run_id" in l for l in notes))
 
     def test_the_status_says_which_pair_the_re_run_was_sent_for(self):
         block = self.comment_block()
