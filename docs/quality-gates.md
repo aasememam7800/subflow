@@ -93,6 +93,29 @@ the log then says that is the whole claim. `--allow-single-parent` is accepted
 for compatibility and decides nothing: the identity says which shape the landing
 is.
 
+### Until a landing has happened, this path has not run for real
+
+The first real push to `main` after a landing is the first full verification of
+the landing path. Until one has happened, the retrieval half has only been shown
+by two separate experiments, and they are not to be read as one landing run:
+
+- an Actions run on a scratch ref, which proved that `gh` authenticates with the
+  job's token, that the lookup of the pull request executes, and that a mismatch
+  refuses with the right message;
+- the real `ci-identity-merge-tree` artifact from run 50568456822, downloaded
+  with the workflow's own command and fed to the gate in the shape the workflow
+  uses, which printed `OUTCOME: tested-tree-compared`.
+
+The first is not evidence of retrieval and the second did not run inside a job.
+The first post-merge push will print either the identity files it retrieved or
+one of the refusals below, and that is the run that closes this.
+
+A fetch failure must visibly refuse rather than pass. That is why every failure
+on this path is worded as a refusal and not as a transient error: a missing
+identity, a failed lookup, an unreadable run list, no successful run, more than
+one candidate, a failed download and an empty artifact each say what they are and
+each end with the gate refusing to accept a landing it could not compare.
+
 The exact-head rule applies to two-parent merges only. On a merge landing the
 recorded head must equal the landing's second parent, because an equal base and
 an equal tree do not identify the head — two different heads can produce the
