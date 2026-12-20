@@ -21,6 +21,7 @@
 """
 import argparse
 import ast
+import io
 import importlib.util
 import os
 import sys
@@ -75,7 +76,9 @@ def compare(root, show_unverified=False, stream=None, gate=None):
 
     gate_files = files_the_gate_walks(root)
     runner_files = files_the_runner_walks(root)
-    failures = 0
+    mismatch_count = 0  # فروق مقاسة بين البوّابتين والـrunner
+    problem_count = 0   # عيب في البوّابة أو في الـrunner نفسه
+    no_evidence = False  # مفيش أي ملف اتقارن بالتنفيذ
     print("discovery parity: cwd %s, %d file(s) at the gates, %d at the runner"
           % (os.getcwd(), len(gate_files), len(runner_files)), file=stream)
     if gate_files != runner_files:
@@ -84,7 +87,7 @@ def compare(root, show_unverified=False, stream=None, gate=None):
             print("    gates only : %s" % path.relative_to(root), file=stream)
         for path in sorted(set(runner_files) - set(gate_files)):
             print("    runner only: %s" % path.relative_to(root), file=stream)
-        failures += 1
+        mismatch_count += 1
 
     gate = gate or docs_refs.collected_tests
     unverified = []
@@ -95,7 +98,7 @@ def compare(root, show_unverified=False, stream=None, gate=None):
         from_docs = gate(tree, qualified=True)
         from_register = recurring_errors.collected_tests(tree, qualified=True)
         if from_docs != from_register:
-            failures += 1
+            mismatch_count += 1
             print("  GATES DISAGREE %s" % relative, file=stream)
             for name in sorted(from_docs - from_register):
                 print("    docs_refs only: %s" % name, file=stream)
@@ -115,7 +118,7 @@ def compare(root, show_unverified=False, stream=None, gate=None):
         rebound = [name for name in gate_plain_names(tree)
                    if name not in plain]
         for name in rebound:
-            failures += 1
+            problem_count += 1
             print("  REBOUND %s: the AST calls %s a test, but after import it "
                   "is not callable" % (relative, name), file=stream)
         runner_names = set(plain) | {test.id().rpartition(".")[0].rpartition(".")[2]
@@ -125,13 +128,13 @@ def compare(root, show_unverified=False, stream=None, gate=None):
         # مخرجات الـrunner نفسها: مشاكل اكتشاف ومشاكل تجميع، منفصلة عن فروق
         # الأسماء. أي واحدة فيهم = فشل، لأن الملف مش نظيف أصلًا.
         for issue in issues:
-            failures += 1
+            problem_count += 1
             print("  DISCOVERY PROBLEM %s: %s" % (relative, issue), file=stream)
         for problem in problems:
-            failures += 1
+            problem_count += 1
             print("  BUILD PROBLEM %s: %s" % (relative, problem), file=stream)
         if from_docs != runner_names:
-            failures += 1
+            mismatch_count += 1
             print("  DIFF %s" % relative, file=stream)
             for name in sorted(from_docs - runner_names):
                 print("    the gates call it a test, the runner does not: %s"
@@ -140,32 +143,44 @@ def compare(root, show_unverified=False, stream=None, gate=None):
                 print("    the runner collects it, the gates do not: %s"
                       % name, file=stream)
 
-    print("  compared by execution: %d file(s), unverified: %d file(s)"
-          % (compared, len(unverified)), file=stream)
-    # أخضر من غير دليل مش أخضر: صفر مقارنات أو أي ملف متقفل = فشل صريح.
+    # الحصيلة بتتقسم تلاتة، كل واحد بيقول هو إيه وكام: فروق مقاسة، عيوب في
+    # البوّابة أو الـrunner، وملفات مش متحقق منها بالتنفيذ. الرقم الواحد كان
+    # بيخلط التلاتة، فحكم أحمر بيقول "١ فرق" وهو مافيش حاجة اختلفت — كان في
+    # ملفات بس مش متحقق منها. اللي بيقرا الأحمر لازم يعرف السبب من غير اللوج.
     if compared == 0:
-        print("  NO EVIDENCE: nothing was compared by execution, so this run "
-              "proves nothing about parity", file=stream)
-        failures += 1
+        no_evidence = True
+    failures = (mismatch_count + problem_count + (1 if no_evidence else 0)
+                + (1 if unverified else 0))
+    print("  MISMATCHES: %d measured difference(s) between the gates and the runner"
+          % mismatch_count, file=stream)
+    print("  PROBLEMS  : %d problem(s) in the gates or the runner itself"
+          % problem_count, file=stream)
+    print("  UNVERIFIED: %d file(s) could not be executed here, so the gates' "
+          "answer for them is unconfirmed" % len(unverified), file=stream)
+    print("  EVIDENCE  : %d file(s) compared by execution%s"
+          % (compared, ", none at all" if no_evidence else ""), file=stream)
     if unverified:
-        print("  %d file(s) could not be executed here, so the gates' answer "
-              "for them is unconfirmed" % len(unverified), file=stream)
-        failures += 1
-    if unverified:
-        print("  NOT verified by execution: %d file(s) (the gates' answer for "
-              "these is unconfirmed)" % len(unverified), file=stream)
         shown = unverified if show_unverified else unverified[:5]
         for relative, reason in shown:
-            print("    %s (%s)" % (relative, reason.splitlines()[0][:120]),
-                  file=stream)
+            print("    not executed: %s (%s)"
+                  % (relative, reason.splitlines()[0][:120]), file=stream)
         if not show_unverified and len(unverified) > 5:
             print("    ... %d more; run with --show-unverified"
                   % (len(unverified) - 5), file=stream)
     if failures:
-        print("  %d difference(s): the gates and the runner disagree" % failures,
-              file=stream)
+        reasons = []
+        if mismatch_count:
+            reasons.append("%d measured mismatch(es)" % mismatch_count)
+        if problem_count:
+            reasons.append("%d problem(s)" % problem_count)
+        if no_evidence:
+            reasons.append("no evidence at all")
+        if unverified:
+            reasons.append("%d unverified file(s)" % len(unverified))
+        print("  RED: %s" % ", ".join(reasons), file=stream)
         return 1
-    print("  every file that could be executed agrees with the gates", file=stream)
+    print("  GREEN: no measured mismatches, no problems, nothing unverified",
+          file=stream)
     return 0
 
 
@@ -368,7 +383,74 @@ def self_test():
     print("  cwd root run : %s -> exit %d" % (cwdroot, from_root))
     print("  cwd other run: %s -> exit %d" % (elsewhere, from_elsewhere))
 
-    print("self-test: 10 case(s), %d failure(s)" % failures)
+    # الحصيلة بتتقري كتلاتة أرقام منفصلة. الحالات دي بتقيس النص والأرقام،
+    # مش رمز الخروج بس: الرقم الواحد كان بيخلط التلاتة.
+    def case_text(name, root, want, needles, gate=None):
+        nonlocal failures
+        buffer = io.StringIO()
+        code = compare(root, stream=buffer, gate=gate)
+        printed = buffer.getvalue()
+        missing = [needle for needle in needles if needle not in printed]
+        ok = code == want and not missing
+        failures += 0 if ok else 1
+        print("SELF-TEST %s: %s -> exit %d (wanted %d)%s"
+              % ("PASS" if ok else "FAIL", name, code, want,
+                 "" if not ok else ", says it"))
+        if missing:
+            print("    missing from the summary: %r" % (missing,))
+            print("    summary was:\n%s" % "\n".join(
+                "      " + line for line in printed.splitlines()[-8:]))
+
+    empty = Path(tempfile.mkdtemp(prefix="parity-empty-"))
+    (empty / "tests").mkdir()
+    (empty / "tools").mkdir()
+    for name in ("run_tests.py", "docs_refs.py", "recurring_errors.py"):
+        (empty / "tools" / name).write_text(
+            (ROOT / "tools" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    case_text("no evidence at all reads as no evidence", empty, 1,
+              ["MISMATCHES: 0 measured", "UNVERIFIED: 0 file(s)",
+               "EVIDENCE  : 0 file(s) compared by execution, none at all",
+               "RED: no evidence at all"])
+
+    mixed = Path(tempfile.mkdtemp(prefix="parity-mixed-"))
+    (mixed / "tests").mkdir()
+    (mixed / "tools").mkdir()
+    for name in ("run_tests.py", "docs_refs.py", "recurring_errors.py"):
+        (mixed / "tools" / name).write_text(
+            (ROOT / "tools" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (mixed / "tests" / "test_ok.py").write_text(
+        "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        "    def test_a(self):\n        pass\n", encoding="utf-8")
+    (mixed / "tests" / "test_dead.py").write_text(
+        "import a_module_that_does_not_exist\n\n\ndef test_a():\n    pass\n",
+        encoding="utf-8")
+
+    def extra_test_gate(tree, qualified=False):
+        """بوّابة بتقول إن فيه اختبار زيادة في الملف القابل للتنفيذ: فرق واحد."""
+        names = set(docs_refs.collected_tests(tree, qualified=qualified))
+        if any(isinstance(node, ast.ClassDef) and node.name == "T"
+               for node in tree.body):
+            names.add("Ghost.test_extra")
+        return names
+
+    # البوّابتين الاتنين بياخدوا نفس الاختبار الزيادة، عشان الفرق الوحيد
+    # المقاس يبقى بين البوّابة والـrunner مش بين البوّابتين نفسهم.
+    original_register = recurring_errors.collected_tests
+    recurring_errors.collected_tests = extra_test_gate
+    try:
+        case_text("one measured difference and one unverified group", mixed, 1,
+                  ["MISMATCHES: 1 measured", "PROBLEMS  : 0 problem(s)",
+                   "UNVERIFIED: 1 file(s)",
+                   "RED: 1 measured mismatch(es), 1 unverified file(s)"],
+                  gate=extra_test_gate)
+    finally:
+        recurring_errors.collected_tests = original_register
+
+    case_text("a clean run says it is clean", clean, 0,
+              ["MISMATCHES: 0 measured", "UNVERIFIED: 0 file(s)",
+               "GREEN: no measured mismatches, no problems, nothing unverified"])
+
+    print("self-test: 13 case(s), %d failure(s)" % failures)
     return 1 if failures else 0
 
 

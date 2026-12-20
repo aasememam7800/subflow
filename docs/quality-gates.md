@@ -85,6 +85,20 @@ It fails, and says which conflict it found, when:
 - the base is right and the tree is not — it prints both trees and the paths that
   differ.
 
+A landing with no tested identity fails whatever its shape, including a merge
+commit that could be rebuilt from its two parents: determinism is not a
+tested-tree comparison, and a merge landing does not get to pass on it. The
+narrower claim is still available, but only by name — `--determinism-only` — and
+the log then says that is the whole claim. `--allow-single-parent` is accepted
+for compatibility and decides nothing: the identity says which shape the landing
+is.
+
+The parity gate prints its outcome as three separate counts — measured
+mismatches, problems in the gates or the runner itself, and files that could not
+be executed — plus how many files were compared by execution, and then one RED
+line naming which of them made it red. A run that compared nothing reads as no
+evidence, not as a disagreement.
+
 `tools/merge_tree_gate.py --self-test` proves each of those fails with its guard
 in place and passes only because of it.
 

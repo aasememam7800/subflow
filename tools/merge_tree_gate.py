@@ -207,7 +207,8 @@ def choose_identity(records, landed_parent):
     return record, ""
 
 
-def check_commit(root, rev, allow_single_parent=False, tested_identity=None):
+def check_commit(root, rev, allow_single_parent=False, tested_identity=None,
+                 determinism_only=False):
     """يبني الحكم على مسار مالوش طرفين من الحدث (push وworkflow_dispatch).
 
     الادعاء هنا محدود باللي الدليل بيحمله: الكوميت بيتعاد بناؤه من أبويه هو،
@@ -224,14 +225,18 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None):
     print("  commit : %s" % landed)
     print("  tree   : %s" % landed_tree)
     print("  parents: %s" % (" ".join(parents) or "(none)"))
-    print("  CLAIM  : determinism only. This run shows the landing is the merge of "
-          "its own parents; it cannot show this tree is the tree the checks ran "
-          "on, because the event names no second side independent of the commit "
-          "being tested. On a merge group this verifies the identity of the group's "
-          "tree — that it is the merge of its own two parents — and does not "
-          "rebuild the group from the candidates it was assembled from: those "
-          "inputs are not in the event, so the group's assembly is not what this "
-          "checks. The tested-tree claim is made on pull_request runs only.")
+    if tested_identity:
+        print("  CLAIM  : the tested tree is compared against the identity the PR's "
+              "own run recorded, not against this commit's own tree")
+    elif determinism_only:
+        print("  CLAIM  : determinism only, and only because --determinism-only says "
+              "so out loud. This run shows the landing is the merge of its own "
+              "parents; it does not show this tree is the tree the checks ran on, "
+              "because no tested identity was supplied")
+    else:
+        print("  CLAIM  : none yet. A landing is accepted here only against a tested "
+              "identity recorded outside this run; without one this gate has nothing "
+              "to compare and will fail")
     if len(parents) == 2:
         left, right = parents
         rebuilt, conflicts, error = reconstruct(root, left, right)
@@ -252,6 +257,22 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None):
             return 1
         print("  rebuilt: %s (merge of %s and %s)" % (rebuilt, left, right))
         if rebuilt == landed_tree:
+            if not tested_identity:
+                if determinism_only:
+                    print("  MODE   : determinism only (--determinism-only). No tested "
+                          "identity was supplied, so the tested tree is NOT compared; "
+                          "that is the whole claim, and it is narrower on purpose")
+                    print("  MATCH: the landing is exactly the merge of its two parents")
+                    print("=" * 68)
+                    return 0
+                print("  MISMATCH: the landing is the merge of its two parents, and "
+                      "that is all this run can show. No tested identity was "
+                      "supplied, so the tested tree was not compared — a merge "
+                      "landing does not get to pass on determinism alone. Pass the "
+                      "PR run's identity, or --determinism-only to accept the "
+                      "narrower claim on the record")
+                print("=" * 68)
+                return 1
             if tested_identity:
                 record, conflict = choose_identity(tested_identity, parents[0])
                 if conflict:
@@ -291,9 +312,9 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None):
                   "against, so this run would pass without comparing anything")
             print("=" * 68)
             return 1
-        # --allow-single-parent مقبول ومش بيحكم: كان بيطلب من اللي بيشغّل
-        # البوّابة يقول إن الشكل ده متوقع، والشهادة أصلاً بتقول أي شكل ده.
-        # إشارة من غير دليل جانبها دليل مش محتاجها.
+        # --allow-single-parent لسه مقبول عشان الـworkflow والنداءات القديمة
+        # ما تتكسرش، ومش بيحكم حاجة: كان بيطلب من اللي بيشغّل البوّابة يقول
+        # إن الشكل ده متوقع، والشهادة أصلاً بتقول أي شكل ده.
         record, conflict = choose_identity(tested_identity, parents[0])
         if conflict:
             print("  tested : %s" % conflict)
@@ -472,7 +493,7 @@ def self_test():
     print("self-test: the gate must fail where the tree is not the merge")
     for name, rev, allow, want, identity in cases:
         code = check_commit(root, rev, allow_single_parent=allow,
-                            tested_identity=identity)
+                            tested_identity=identity, determinism_only=True)
         verdict = "PASS" if code == want else "FAIL"
         if code != want:
             failures += 1
@@ -487,6 +508,31 @@ def self_test():
             failures += 1
     print("")
 
+    # كوميت دمج من غير شهادة: كان بيعدّي على الحتمية وحدها. الحتمية مش
+    # مقارنة للشجرة المفحوصة، فالفشل هنا هو الافتراضي، والوضع الأضيق بيتقال
+    # بالاسم لما حد يطلبه.
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        code = check_commit(root, clean_merge)
+    printed = buffer.getvalue()
+    ok = code == 1 and "No tested identity was supplied" in printed
+    failures += 0 if ok else 1
+    print("SELF-TEST %s: a merge with no tested identity fails closed -> exit %d "
+          "(wanted 1), says why %s"
+          % ("PASS" if ok else "FAIL", code, "No tested identity" in printed))
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        code = check_commit(root, clean_merge, determinism_only=True)
+    printed = buffer.getvalue()
+    ok = code == 0 and "determinism only (--determinism-only)" in printed
+    failures += 0 if ok else 1
+    print("SELF-TEST %s: --determinism-only accepts and names the narrower claim -> "
+          "exit %d (wanted 0), names it %s"
+          % ("PASS" if ok else "FAIL", code,
+             "determinism only (--determinism-only)" in printed))
+    cases.append(("a merge with no identity fails closed", clean_merge, False, 1, None))
+    cases.append(("--determinism-only names the narrower claim", clean_merge, False, 0, None))
+
     # مسار الـpush: مفيش طرفين من الحدث، فالبوّابة لازم تقول إنها مش بتثبت
     # الشجرة المفحوصة، وممنوع تطبع ادعاء المطابقة
     measured = tree_of(root, clean_merge)
@@ -494,16 +540,17 @@ def self_test():
     with contextlib.redirect_stdout(buffer):
         code = check_commit(root, clean_merge)
     printed = buffer.getvalue()
-    claims = "CLAIM  : determinism only" in printed
+    says_none = "CLAIM  : none yet" in printed
     overclaims = ("tested tree is" in printed
                   or "MATCH: the measured tree" in printed)
-    ok = code == 0 and claims and not overclaims
-    print("SELF-TEST %s: a push run claims determinism only -> exit %d (wanted 0), "
-          "claim line %s, no tested-tree claim %s"
-          % ("PASS" if ok else "FAIL", code, claims, not overclaims))
+    ok = code == 1 and says_none and not overclaims
+    print("SELF-TEST %s: a push run with no identity claims nothing -> exit %d "
+          "(wanted 1), claim line %s, no tested-tree claim %s"
+          % ("PASS" if ok else "FAIL", code, says_none, not overclaims))
     if not ok:
         failures += 1
-    cases.append(("a push run says what it cannot prove", clean_merge, False, 0, None))
+    cases.append(("a push run with no identity claims nothing", clean_merge, False, 1,
+                  None))
 
     # نفس المسار لو حاول ياخد شجرة متوقعة من الـrun نفسه: لازم يترفض
     rejected = False
@@ -562,8 +609,13 @@ def main(argv=None):
                              "commit path, where it would be the commit's own "
                              "tree compared with itself")
     parser.add_argument("--allow-single-parent", action="store_true",
-                        help="accept a landing that has no merge to rebuild, when "
-                             "--tested-identity supplies the tree to compare with")
+                        help="accepted for compatibility and decides nothing: a "
+                             "single-parent landing is accepted when --tested-identity "
+                             "supplies a matching tree, flag or no flag")
+    parser.add_argument("--determinism-only", action="store_true",
+                        help="accept a merge landing on determinism alone when no "
+                             "tested identity is available, and say so out loud. "
+                             "Without this flag a landing with no identity fails")
     parser.add_argument("--tested-identity", nargs="+", default=[],
                         help="the ci-identity JSON written by the PR's own run: the "
                              "tree the checks actually ran on. Pass every candidate; "
@@ -589,7 +641,8 @@ def main(argv=None):
                 if args.tested_identity else None)
     return check_commit(args.root, args.commit or "HEAD",
                         allow_single_parent=args.allow_single_parent,
-                        tested_identity=identity)
+                        tested_identity=identity,
+                        determinism_only=args.determinism_only)
 
 
 if __name__ == "__main__":

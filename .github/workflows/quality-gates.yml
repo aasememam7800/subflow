@@ -87,9 +87,10 @@ jobs:
               ;;
             merge_group)
               # merge_group.head_sha هو الدمج اللي بيتفحص نفسه، فمقارنته كأنه
-              # طرف خارجي هتكون دائرية زي الـpush: البوّابة هنا بتثبت إن الدمج
-              # حتمي من أبويه، وبتقول صريح إنها مش بتثبت الشجرة المفحوصة.
-              python3 tools/merge_tree_gate.py --commit HEAD
+              # طرف خارجي هتكون دائرية زي الـpush. عشان كده الوضع الأضيق
+              # بيتطلب بالاسم: --determinism-only، والبوّابة بتقول في اللوج
+              # إن ده كل اللي بتثبته. من غيره كوميت دمج من غير شهادة بيفشل.
+              python3 tools/merge_tree_gate.py --commit HEAD --determinism-only
               ;;
             *)
               # push على main وworkflow_dispatch. على push بنجيب شهادة الـrun

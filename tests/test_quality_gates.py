@@ -35,10 +35,10 @@ def write(folder, relative, text):
     return path
 
 
-def quiet_report(function, *args):
+def quiet_report(function, *args, **kwargs):
     """نفس الفحص بلا طباعة: النتيجة هي رمز الخروج."""
     with contextlib.redirect_stdout(io.StringIO()):
-        return function(*args)
+        return function(*args, **kwargs)
 
 
 class DocsReferenceTests(unittest.TestCase):
@@ -188,16 +188,33 @@ class MergeTreeTests(unittest.TestCase):
 
     def test_a_clean_merge_matches_its_rebuild(self):
         self.assertEqual(quiet_report(merge_tree_gate.check_commit, self.repo,
-                                      "HEAD"), 0)
+                                      "HEAD", determinism_only=True), 0)
+        # من غير الوضع الأضيق: دمج من غير شهادة مفحوصة بيفشل، لأن الحتمية
+        # مش مقارنة للشجرة اللي الفحوص اشتغلت عليها.
+        self.assertEqual(quiet_report(merge_tree_gate.check_commit, self.repo,
+                                      "HEAD"), 1)
 
     def test_a_push_run_claims_determinism_only(self):
-        """push مفيش فيه طرف تاني من الحدث، فالبوّابة مش بتدّعي الشجرة المفحوصة."""
+        """دمج من غير شهادة مفحوصة: الفشل هو الافتراضي، والوضع الأضيق بالاسم."""
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             code = merge_tree_gate.check_commit(self.repo, "HEAD")
+        self.assertEqual(code, 1)
+        self.assertIn("CLAIM  : none yet", printed.getvalue())
+        self.assertNotIn("tested tree is compared against the identity",
+                         printed.getvalue())
+        self.assertNotIn("MATCH: the landing is the tree the PR's own run recorded",
+                         printed.getvalue())
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = merge_tree_gate.check_commit(self.repo, "HEAD",
+                                                determinism_only=True)
         self.assertEqual(code, 0)
         self.assertIn("CLAIM  : determinism only", printed.getvalue())
-        self.assertNotIn("tested tree is", printed.getvalue())
+        self.assertIn("MODE   : determinism only (--determinism-only)",
+                      printed.getvalue())
+        self.assertNotIn("tested tree is compared against the identity",
+                         printed.getvalue())
 
     def test_a_merge_whose_tree_was_edited_fails(self):
         clean = self.git("rev-parse", "HEAD").stdout.strip()
