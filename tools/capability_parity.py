@@ -164,14 +164,15 @@ def parse_mapping(path):
 
 
 def check_mapping(rows, lost_capabilities, root):
-    """Problems the mapping table has, given the capabilities still unresolved.
+    """Problems the mapping table has for the capabilities the branch lost.
 
-    Three failures, and only three:
-    - a capability derived from main with no row at all: nobody has looked at it;
-    - a row that says reached but names a control that is not in the shell;
-    - a row that says reached but names a test that does not exist, or does not
-      mention the control - rule 31 applied to the gate, so coverage cannot be
-      claimed from a test that was deleted or renamed.
+    One failure, and only one here: a capability derived from main that the
+    branch lost and that has no row at all, because nobody has looked at it.
+    What a row itself claims is validated for every row by validate_rows, which
+    runs whether or not the two sides are byte-identical: a row that says
+    reached is checked against the shell and the test it names, and that check
+    is a real comparison even when the trees match.
+
     A row that says gap is never a failure.
 
     A row for a capability the current main never had is not one of the three.
@@ -182,45 +183,59 @@ def check_mapping(rows, lost_capabilities, root):
     is not a defect in the branch under test.
     """
     problems = []
-    known = set()
     for capability in lost_capabilities:
-        known.add(capability["id"])
-        row = rows.get(capability["id"])
-        if row is None:
+        if rows.get(capability["id"]) is None:
             problems.append("%s has no row in the mapping table" % capability["id"])
-            continue
+    return problems
+
+
+def validate_rows(rows, root):
+    """Every row's own claim, checked against the tree it is read in.
+
+    A row that says reached names a control as path:symbol and a test as
+    file::name, and both have to be true: the control has to appear in the file
+    it names, and the test has to exist and mention the control. This runs over
+    every row of the table, not only the rows of capabilities the branch lost,
+    so the table is validated on its own and a run cannot report that it
+    compared nothing while the table sits unchecked.
+
+    A row that says gap is never a failure.
+    """
+    problems = []
+    for capability_id in sorted(rows):
+        row = rows[capability_id]
         if row["status"] == "gap":
             continue
         where = row["where"].strip()
         if ":" not in where:
-            problems.append("%s says reached but names no control as path:symbol" % capability["id"])
+            problems.append("%s says reached but names no control as path:symbol" % capability_id)
             continue
         path, symbol = where.rsplit(":", 1)
         source = os.path.join(root, path)
         if not os.path.exists(source):
-            problems.append("%s says reached but %s does not exist" % (capability["id"], path))
+            problems.append("%s says reached but %s does not exist" % (capability_id, path))
             continue
         if symbol not in open(source, encoding="utf-8", errors="replace").read():
             problems.append("%s says reached but %s does not appear in %s"
-                            % (capability["id"], symbol, path))
+                            % (capability_id, symbol, path))
             continue
         test = row["test"].strip()
         if not test or test == "-":
-            problems.append("%s says reached but names no test" % capability["id"])
+            problems.append("%s says reached but names no test" % capability_id)
             continue
         test_file, _, test_name = test.partition("::")
         test_path = os.path.join(root, test_file)
         if not os.path.exists(test_path):
-            problems.append("%s names %s, which does not exist" % (capability["id"], test_file))
+            problems.append("%s names %s, which does not exist" % (capability_id, test_file))
             continue
         body = open(test_path, encoding="utf-8", errors="replace").read()
         if test_name and ("def %s(" % test_name) not in body:
             problems.append("%s names %s, which is not defined in %s"
-                            % (capability["id"], test_name, test_file))
+                            % (capability_id, test_name, test_file))
             continue
         if symbol not in body:
             problems.append("%s names %s as its guard, and that test does not mention %s"
-                            % (capability["id"], test_name or test_file, symbol))
+                            % (capability_id, test_name or test_file, symbol))
             continue
     return problems
 
@@ -1410,8 +1425,11 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
     mapping_rows, mapping_problems = parse_mapping(mapping_path)
     mapping_stale = []
     if mapping_present:
-        mapping_problems = mapping_problems + check_mapping(
-            mapping_rows, [c for c, _d in open_losses], args.repo)
+        # كل صف بيتحقق من ادعائه، مش صفوف اللي ضاع بس: التحقق ده مقارنة
+        # حقيقية بتحصل حتى لو الشجرتين متطابقتين بالبايت.
+        mapping_problems = (mapping_problems
+                            + check_mapping(mapping_rows, [c for c, _d in open_losses], args.repo)
+                            + validate_rows(mapping_rows, args.repo))
         mapping_stale = stale_mapping_rows(mapping_rows, [c["id"] for c in capabilities])
     # A capability with a row is decided, not lost: `gap` is a written decision
     # that there is nothing yet, and `reached` says which control carries it.
@@ -1424,6 +1442,16 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
     for capability, _detail in lost:
         for owner in capability["main_owners"] or {"(unknown)"}:
             by_owner[owner] += 1
+
+    # التحقق بيتحسب الأول، والنتيجة بتتفرّع بعده: المدخلات المتطابقة مش
+    # استثناء بيعفى الجدول والاستثناءات والانتهاء من التحقق، هي حالة بتتسمّى
+    # باسمها - «متطابقة ومتحقَّق منها» - لما التحقق يعدّي، وبفشل لما يقع.
+    problems_present = bool(undecided or allow_problems or stale_entries
+                            or expired or lapsed or mapping_problems)
+    if main_digest == target_digest:
+        outcome = "unchanged-validated" if not problems_present else "invalid"
+    else:
+        outcome = "ok" if not problems_present else "losses"
 
     report = {
         "main_ref": args.main_ref,
@@ -1483,18 +1511,13 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
             "files": main_input_count,
             "identical": main_digest == target_digest,
         },
-        "outcome": ("nothing-to-compare" if main_digest == target_digest
-                    else ("ok" if not (undecided or allow_problems
-                                       or stale_entries or expired or lapsed
-                                       or mapping_problems) else "losses")),
+        "outcome": outcome,
         # unknown_entries is deliberately not in this list. An allowlist entry
         # for a capability the current main never had describes a surface main no
         # longer has, exactly like a stale mapping row, so it is reported and
         # does not fail. The teeth are untouched: a capability that is lost and
         # has no valid entry is `undecided`, and that still fails.
-        "ok": (main_digest != target_digest
-               and not (undecided or allow_problems or stale_entries
-                        or expired or lapsed or mapping_problems)),
+        "ok": not problems_present,
         "limits": LIMITS,
     }
     return report
@@ -1591,16 +1614,24 @@ def render_text(report, verbose):
                   (inputs.get("target_digest") or "")[:16]))
     if inputs.get("identical"):
         out.append("")
-        out.append("result: PASS - NOTHING WAS COMPARED. Both sides hand the analysis the same "
-                   "bytes, so there was no difference to look at: main sha256 %s, target "
-                   "sha256 %s, %d file(s) on each side. The commits may differ, but the files "
-                   "this check reads do not, so this run cannot demonstrate that any "
-                   "capability survived."
-                   % (inputs.get("main_digest") or "", inputs.get("target_digest") or "",
-                      inputs.get("files", 0)))
-        out.append("")
-        out.append(report["limits"])
-        return "\n".join(out)
+        if report["outcome"] == "unchanged-validated":
+            out.append("result: UNCHANGED AND VALIDATED - the two sides hand the analysis the "
+                       "same bytes, so no code difference was compared: main sha256 %s, target "
+                       "sha256 %s, %d file(s) on each side. What did run is the check that does "
+                       "not depend on a difference - every row of the mapping table against the "
+                       "tree it names, the allowlist and its expiry - and it passed. This is a "
+                       "validation of the records, not evidence that a capability was compared "
+                       "across a change."
+                       % (inputs.get("main_digest") or "", inputs.get("target_digest") or "",
+                          inputs.get("files", 0)))
+        else:
+            out.append("result: FAIL - the two sides are the same bytes, so no code difference "
+                       "was compared, and the records failed their own validation: main sha256 "
+                       "%s, target sha256 %s, %d file(s) on each side. The problems below are in "
+                       "the table, the allowlist or their records, and they fail here instead of "
+                       "waiting for a code difference to expose them."
+                       % (inputs.get("main_digest") or "", inputs.get("target_digest") or "",
+                          inputs.get("files", 0)))
     mapping = report.get("mapping") or {}
     if mapping:
         out.append("  mapping       %d row(s) in %s: %d reached, %d gap, %d problem(s)"
@@ -1708,11 +1739,20 @@ def render_markdown(report):
             out.append("- `%s` expired %s" % (item["capability"], item["expires"]))
     out.append("")
     inputs = report.get("inputs") or {}
-    if inputs.get("identical"):
-        out.append("**Result:** PASS — NOTHING WAS COMPARED. Both sides hand the analysis the "
-                   "same bytes: main `%s`, target `%s`, %d file(s) on each side. There was no "
-                   "difference to look at, so this run cannot demonstrate that any capability "
-                   "survived."
+    if inputs.get("identical") and report["outcome"] == "unchanged-validated":
+        out.append("**Result:** UNCHANGED AND VALIDATED. Both sides hand the analysis the same "
+                   "bytes - main `%s`, target `%s`, %d file(s) on each side - so no code "
+                   "difference was compared. Every mapping row was validated against the tree "
+                   "it names, the allowlist and its expiry were checked, and they passed. This "
+                   "is a validation of the records, not evidence that a capability survived a "
+                   "change."
+                   % ((inputs.get("main_digest") or "")[:16],
+                      (inputs.get("target_digest") or "")[:16], inputs.get("files", 0)))
+    elif inputs.get("identical"):
+        out.append("**Result:** FAIL. The two sides are the same bytes - main `%s`, target `%s`, "
+                   "%d file(s) on each side - so no code difference was compared, and the "
+                   "records failed their own validation. The problems below are in the table, "
+                   "the allowlist or their records."
                    % ((inputs.get("main_digest") or "")[:16],
                       (inputs.get("target_digest") or "")[:16], inputs.get("files", 0)))
     else:
@@ -1785,6 +1825,15 @@ def main(argv=None):
 
         main_surface = Surface(main_root, args.ui_package, args.entry, args.engine_module)
         target_surface = Surface(target_root, args.ui_package, args.entry, args.engine_module)
+        # سطح فاضي على أي ناحية استخراج مكسور، مش فرع مالوش حاجة تتقارن: بنرفضه
+        # بدل ما نسمّيه «مفيش حاجة تتقارن» ونعدّي.
+        target_counts_now = target_surface.counts()
+        if not target_counts_now["ui_modules"] or not target_counts_now["controls"]:
+            raise ToolError(
+                "the derivation found no operable controls in the target %s (ui modules: %d, "
+                "controls: %d): an empty surface is a broken extraction, not a branch with "
+                "nothing to compare" % (args.target, target_counts_now["ui_modules"],
+                                        target_counts_now["controls"]))
         capabilities, main_files = derive(main_surface, main_root, args.tests_dir)
         main_digest, main_input_count = inputs_digest(main_root, args.ui_package, args.entry,
                                                       args.engine_module, args.tests_dir)
@@ -1807,14 +1856,9 @@ def main(argv=None):
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as handle:
             handle.write(render_markdown(report) + "\n")
-    # Identical inputs pass. The report still says ok=False and
-    # outcome="nothing-to-compare", because nothing was demonstrated; the exit
-    # code passes because there is no defect to report, and the summary says
-    # loudly that nothing was compared and prints both hashes so a green here
-    # is never read as evidence that a capability survived. A real loss still
-    # fails, unchanged.
-    if report["outcome"] == "nothing-to-compare":
-        return 0
+    # مفيش حالة خاصة للمدخلات المتطابقة: التحقق من الجدول والاستثناءات
+    # والانتهاء بيحصل في كل الأحوال، والنتيجة بتتفرّع بعده. فالتطابق ما بيعفيش
+    # حاجة من التحقق، وما بيعدّيش برضه لو التحقق وقع.
     return 0 if report["ok"] else 1
 
 

@@ -444,8 +444,8 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
         self.assertIn("no operable controls", out.stderr)
 
-    # ---- two commits, same inputs: a pass that says it compared nothing
-    def test_two_commits_with_identical_inputs_pass_and_say_nothing_was_compared(self):
+    # ---- two commits, same inputs: validated, not "nothing to compare"
+    def test_two_commits_with_identical_inputs_are_validated_not_skipped(self):
         # a second branch off main that changes only a file the gate never reads
         git(self.repo, "checkout", "-q", "main")
         git(self.repo, "checkout", "-q", "-b", "notes")
@@ -456,20 +456,109 @@ class CapabilityParityTest(unittest.TestCase):
         out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
                        "--allowlist", self.allowlist, "--json")
         report = json.loads(out.stdout) if out.stdout.strip() else None
-        # القرار: مدخلات متطابقة تعدّي، لأن مفيش عيب يتبلّغ عنه، بس التقرير
-        # لازم يقول بصوت عالي إن مفيش حاجة اتقارنت ويطبع الهاشين.
+        # المدخلات المتطابقة بقت حالة مسمّاة: التحقق من الجدول والاستثناءات
+        # والانتهاء بيحصل في كل الأحوال، والنتيجة بتقول إن ده تحقق من السجلات
+        # مش مقارنة تغيير.
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertEqual(report["outcome"], "nothing-to-compare")
-        self.assertFalse(report["ok"], "identical inputs must not read as a proven pass")
+        self.assertEqual(report["outcome"], "unchanged-validated")
+        self.assertTrue(report["ok"], "a validated unchanged tree is a pass")
         self.assertTrue(report["inputs"]["identical"])
         text = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
                         "--allowlist", self.allowlist)
         self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
-        self.assertIn("PASS", text.stdout)
-        self.assertIn("NOTHING WAS COMPARED", text.stdout)
+        self.assertIn("UNCHANGED AND VALIDATED", text.stdout)
+        self.assertIn("no code difference was compared", text.stdout)
         self.assertIn(report["inputs"]["main_digest"], text.stdout)
         self.assertIn(report["inputs"]["target_digest"], text.stdout)
-        self.assertNotIn("result: OK", text.stdout)
+        self.assertNotIn("NOTHING WAS COMPARED", text.stdout)
+
+    # ---- identical inputs do not exempt the records from validation
+    def test_identical_inputs_still_fail_when_a_mapping_row_is_wrong(self):
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "checkout", "-q", "-b", "notes")
+        with open(os.path.join(self.repo, "NOTES.md"), "w", encoding="utf-8") as handle:
+            handle.write("a commit that changes nothing the gate reads\n")
+        # صف في الجدول بيدّعي إنه وصّل القدرة باختبار مش موجود: التحقق لازم
+        # يمسكه حتى والتطابق البايتي بين الشجرتين قايم. الجدول مش من ملفات
+        # الـdigest، فكتابته مش بتغيّر التطابق.
+        os.makedirs(os.path.join(self.repo, "docs"), exist_ok=True)
+        mapping = os.path.join(self.repo, "docs", "parity-mapping.md")
+        with open(mapping, "w", encoding="utf-8") as handle:
+            handle.write(
+                "## The mapping the gate reads\n"
+                "\n"
+                "| capability | status | where | test |\n"
+                "|---|---|---|---|\n"
+                "| `ui-control:save_btn` | reached | subflow_qt/widgets.py:button | "
+                "tests/test_ui.py::test_a_test_that_was_never_written |\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "notes only, and a broken mapping row")
+        out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
+                       "--allowlist", self.allowlist, "--json")
+        report = json.loads(out.stdout) if out.stdout.strip() else None
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual(report["outcome"], "invalid")
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("test_a_test_that_was_never_written" in problem
+                            for problem in report["mapping"]["problems"]),
+                        report["mapping"]["problems"])
+
+    # ---- an empty surface on the target side is a broken extraction
+    def test_an_empty_target_surface_is_rejected_rather_than_compared(self):
+        # سطح فاضي على ناحية الهدف: استخراج مكسور، مش فرع مالوش حاجة تتقارن.
+        # شجرة فيها الحزمة بس من غير أي عنصر يشتغل عليه.
+        empty = os.path.join(self.tmp, "empty-target")
+        write_tree(empty, {
+            "subflow_qt_main.py": (
+                "from subflow_qt.window import MainWindow\n"
+                "\n"
+                "\n"
+                "def main():\n"
+                "    return MainWindow()\n"
+            ),
+            "subflow_qt/__init__.py": "",
+            "subflow_qt/widgets.py": (
+                "from PySide6 import QtWidgets\n"
+                "\n"
+                "\n"
+                "def label(text='', name=None):\n"
+                "    return QtWidgets.QLabel(text)\n"
+            ),
+            "subflow_qt/window.py": (
+                "from PySide6 import QtWidgets\n"
+                "from .pages import Page\n"
+                "\n"
+                "\n"
+                "class MainWindow(QtWidgets.QMainWindow):\n"
+                "    def __init__(self):\n"
+                "        super().__init__()\n"
+                "        self.page = Page()\n"
+                "        QtWidgets.QVBoxLayout().addWidget(self.page)\n"
+            ),
+            "subflow_qt/pages.py": (
+                "from PySide6 import QtWidgets\n"
+                "from .widgets import label\n"
+                "\n"
+                "\n"
+                "class Page(QtWidgets.QWidget):\n"
+                "    def __init__(self):\n"
+                "        super().__init__()\n"
+                "        self.title = label('nothing to operate here')\n"
+                "        QtWidgets.QVBoxLayout(self).addWidget(self.title)\n"
+            ),
+            "engine.py": "def save_things():\n    return 1\n",
+            "tests/test_ui.py": (
+                "from subflow_qt.window import MainWindow\n"
+                "\n"
+                "\n"
+                "def test_nothing():\n"
+                "    MainWindow(FakeEngine())\n"
+            ),
+        })
+        out = run_tool(self.repo, "--main-ref", "main", "--target", empty,
+                       "--allowlist", self.allowlist)
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("no operable controls in the target", out.stderr)
 
     # ---- a check that cannot compare says so instead of passing
     def test_an_unknown_ref_is_an_error_not_a_pass(self):
