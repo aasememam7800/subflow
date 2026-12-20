@@ -388,16 +388,44 @@ def load_removals(path=None):
     return data
 
 
-def loss_problems(lost, removals, base_inventory, tree_inventory, scope=None):
+def base_removals(rev):
+    """{key: reason} as the base commit has it, so a new entry can be judged.
+
+    An entry the base already carries is history: the test it names is gone from
+    the base too, so nothing can match it there, and failing it would fail every
+    later pull request. An entry added in this change is a claim that a removal
+    is happening now, and a claim that names nothing is a record that cannot
+    fail - so it is judged here, and it can.
+    """
+    if not rev:
+        return {}
+    rel = REMOVALS_PATH.relative_to(ROOT).as_posix()
+    shown = _git("show", "%s:%s" % (rev, rel))
+    if shown.returncode != 0:
+        return {}
+    try:
+        data = json.loads(shown.stdout.decode("utf-8", "replace"))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def loss_problems(lost, removals, base_inventory, tree_inventory, scope=None,
+                  inherited=None):
     """(problems, warnings) for tests that went missing without a reason.
 
     A loss with no entry fails, and an entry whose test is back in the tree
     fails too, so the record cannot rot into a list of sentences nobody
     rereads. An entry is history: once a removal has landed, later commits no
-    longer see it in the base, so an entry is not judged against the base. One
-    that matches nothing anywhere is warned about rather than failed, because a
-    typo and a two-year-old removal look the same from here.
+    longer see it in the base, so an entry is not judged against the base.
+
+    An entry the base does not have is new in this change, and a new entry that
+    matches nothing anywhere fails: it names a removal that did not happen, and
+    a record that can never match is a note pretending to be a check. An entry
+    the base already carries keeps the warning, because a two-year-old removal
+    looks exactly like a typo from here.
     """
+    inherited = set(inherited or ())
     problems = []
     warnings = []
     covered = collections.Counter()
@@ -420,10 +448,18 @@ def loss_problems(lost, removals, base_inventory, tree_inventory, scope=None):
             if rel not in base_inventory or name not in base_inventory[rel]:
                 # مدخل مش مطابق ما بيعفيش حاجة: الرصيد بيتحسب من مطابقة حقيقية
                 # في جرد الـbase، مش من وجود سطر في الملف.
-                warnings.append("removal entry %s matches no test in the tree "
-                                "or in %s, so it covers nothing; it is either "
-                                "history or a typo"
-                                % (key, "the base commit"))
+                if key in inherited:
+                    warnings.append("removal entry %s matches no test in the "
+                                    "tree or in %s, so it covers nothing; it is "
+                                    "either history or a typo"
+                                    % (key, "the base commit"))
+                else:
+                    problems.append(
+                        "REMOVAL NAMES NOTHING %s: the entry is new in this "
+                        "change and names no test in the tree or in %s, so it "
+                        "records a removal that did not happen and can never "
+                        "fail; name the test it removed or delete the entry"
+                        % (key, "the base commit"))
                 continue
             covered[name] += 1
         else:
@@ -434,9 +470,17 @@ def loss_problems(lost, removals, base_inventory, tree_inventory, scope=None):
                                 % key)
                 continue
             if rel not in base_inventory:
-                warnings.append("removal entry %s matches no file in the tree "
-                                "or in the base commit; it is either history "
-                                "or a typo" % key)
+                if key in inherited:
+                    warnings.append("removal entry %s matches no file in the tree "
+                                    "or in the base commit; it is either history "
+                                    "or a typo" % key)
+                else:
+                    problems.append(
+                        "REMOVAL NAMES NOTHING %s: the entry is new in this "
+                        "change and names no file in the tree or in the base "
+                        "commit, so it records a removal that did not happen "
+                        "and can never fail; name the file it removed or delete "
+                        "the entry" % key)
             for missing in base_inventory.get(rel, set()):
                 covered[missing] += 1
     for name in sorted(lost):
@@ -728,9 +772,11 @@ def main(argv):
     except BaseUnavailable as error:
         base_error = str(error)
     base_inventory = {}
+    inherited_removals = set()
     if base_rev:
         try:
             base_inventory = inventory_from_sources(base_sources(base_rev))
+            inherited_removals = set(base_removals(base_rev))
         except BaseUnavailable as error:
             base_error = str(error)
     totals = {"pass": 0, "fail": 0, "error": 0, "skip": 0,
@@ -787,7 +833,8 @@ def main(argv):
                 removals = {}
             lost = lost_tests(found, base_inventory)
             found_problems, warnings = loss_problems(lost, removals,
-                                                      base_inventory, found)
+                                                      base_inventory, found,
+                                                      inherited=inherited_removals)
             problems.extend(found_problems)
             for warning in warnings:
                 print("WARNING %s" % warning)
@@ -953,7 +1000,8 @@ def main(argv):
             removals = {}
         lost = lost_tests(inventory, base_inventory, scope)
         found_problems, warnings = loss_problems(lost, removals, base_inventory,
-                                                 inventory, scope)
+                                                 inventory, scope,
+                                                 inherited=inherited_removals)
         problems.extend(found_problems)
         for warning in warnings:
             print("WARNING %s" % warning)
