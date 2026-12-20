@@ -215,6 +215,14 @@ class BindingTests(unittest.TestCase):
         self.assertFalse(verdict["ok"])
         self.assertIn("binds the exact base", verdict["reason"])
 
+    def test_a_record_with_no_base_sha_is_refused(self):
+        """base_sha إلزامي: حكم بلا قاعدة مش بيقول على أي تركيبة اتحكم."""
+        bare = record()
+        del bare["base_sha"]
+        with self.assertRaises(vr.VerdictError) as caught:
+            vr.validate(bare)
+        self.assertIn("base_sha", str(caught.exception))
+
     def test_a_base_that_is_the_tip_is_accepted(self):
         self.assertTrue(self.bind(record(base_sha=BASE), base_tip=BASE)["ok"])
 
