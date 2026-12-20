@@ -67,7 +67,6 @@ class Api(object):
         self.repo = repo
         self.token = token
         self.base_url = base_url
-        self._ancestor_cache = {}
         self._commit_cache = {}
 
     def _request(self, method, path, payload=None):
@@ -133,17 +132,6 @@ class Api(object):
             self._commit_cache[sha] = [p["sha"] for p in info.get("parents", [])]
         return self._commit_cache[sha]
 
-    def is_ancestor(self, ancestor, descendant):
-        key = (ancestor, descendant)
-        if key not in self._ancestor_cache:
-            data = self.get("/repos/%s/compare/%s...%s"
-                            % (self.repo, ancestor, descendant))
-            # "ahead" and "identical" both mean `ancestor` is behind or equal
-            # to `descendant`, which is exactly "is an ancestor of".
-            self._ancestor_cache[key] = data.get("status") in ("ahead",
-                                                               "identical")
-        return self._ancestor_cache[key]
-
     def pulls_for_commit(self, sha):
         data = self.get("/repos/%s/commits/%s/pulls" % (self.repo, sha))
         return data or []
@@ -174,15 +162,18 @@ def aware(text):
 def collect(api, number, head_sha, issuers, comments=None):
     """The validated, bound decision for one pull request."""
     pull = api.pull(number)
-    # The tip of the base branch now, not the base sha frozen onto the pull
-    # request when it was opened. The frozen one goes stale the moment main
-    # moves, and an ancestor check against it refuses verdicts that are fine.
+    # The tip of the base branch now, and only that. The sha frozen onto the
+    # pull request when it was opened is not the base any more once main moves,
+    # and a verdict is bound to one exact composition: this head on this base.
+    # When the tip cannot be read the gate says so instead of falling back to a
+    # stale sha, because a stale sha would make an old verdict look current.
     base_ref = (pull.get("base") or {}).get("ref") or "main"
     try:
         base_tip = api.get("/repos/%s/git/ref/heads/%s"
                            % (api.repo, base_ref))["object"]["sha"]
-    except (ApiError, KeyError, TypeError):
-        base_tip = (pull.get("base") or {}).get("sha")
+    except (ApiError, KeyError, TypeError) as error:
+        raise ApiError("could not read the tip of %s, so no verdict can be "
+                       "bound to a composition: %s" % (base_ref, error))
     if comments is None:
         comments = api.issue_comments(number)
     candidates = []
@@ -213,13 +204,23 @@ def collect(api, number, head_sha, issuers, comments=None):
         "pr": number,
         "head_sha": head_sha,
         "base_tip": base_tip,
-        "is_ancestor": api.is_ancestor,
         "merge_parents": _MergeParents(api, candidates),
         "author": "",
         "comment_at": aware(pull.get("created_at")),
         "issuers": issuers,
     }
     result = vr.evaluate(candidates, ctx)
+    if problems:
+        # A block that exists and cannot be read is not the same as no verdict.
+        # Without this the check says "no valid verdict" and the reviewer posts
+        # the same block again, which the parser refuses for the same reason.
+        for layer in vr.LAYERS:
+            entry = result["layers"][layer]
+            if not entry["passed"]:
+                entry["reason"] = (
+                    "%s; %d verdict block(s) on this pull request could not be "
+                    "read, first: %s" % (entry["reason"], len(problems),
+                                         problems[0]))
     result["problems"] = problems
     result["pr"] = number
     result["head_sha"] = head_sha
