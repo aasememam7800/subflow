@@ -55,6 +55,19 @@ class DecisionFile(unittest.TestCase):
         self.assertEqual(decision["head_sha"], "3630aa55f46c")
         self.assertEqual(decision["pull_request"], 220)
 
+    def test_the_tuple_the_decision_was_reached_on_is_written(self):
+        """الرأس والقاعدة اللي اتحكم عليهم لازم يبقوا في الملف، مش في اللوج بس."""
+        res = result(True, True)
+        res["base_sha"] = "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6"
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "verdict-decision.json")
+        verdict_gate.write_decision(path, 220, "3630aa55f46c", res)
+        with open(path, encoding="utf-8") as handle:
+            decision = json.load(handle)
+        self.assertEqual("3630aa55f46c", decision["head_sha"])
+        self.assertEqual("7dd8fe87258b8b79c9e80b0875e59d739bb7fac6",
+                         decision["base_sha"])
+
     def test_the_reasons_survive_the_hand_off(self):
         decision = self.write(False, False)
         self.assertEqual(decision["layers"]["code"]["reason"], "code reason")
