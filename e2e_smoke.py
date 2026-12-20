@@ -4,7 +4,11 @@
 بيتشغّل جوّه الـexe (جهاز المستخدم مفيهوش بايثون):
 
     SubFlow4.exe --e2e --media sample.mp4 --out out [--src en] [--dst ar]
-                 [--model tiny] [--engine argos] [--json]
+                 [--model small] [--engine auto] [--json]
+
+من غير `--model`/`--engine` الفحص بياخد إعدادات البرنامج الافتراضية نفسها
+(video_clean.default_settings)، مش إعداد مكتوب هنا: الفحص اللي بيشغّل
+tiny/argos مبيثبتش حاجة عن النسخة اللي المستخدم بياخدها.
 
 ليه الفحص ده موجود: البناء في CI بيثبت إن المصدر بيتستورد وإن المثبّت
 بيتسطّب، ومفيش حاجة بتثبت إن الملف اللي المستخدم بياخده بيقدر يفرّغ
@@ -166,20 +170,53 @@ class Report(object):
         return bool(self.checks) and all(item["ok"] for item in self.checks)
 
 
-def main(argv=None):
+def resolve_settings(shipped, model=None, engine=None):
+    """(الموديل، المحرك، مصدرهما) للتشغيل، من إعدادات البرنامج الافتراضية.
+
+    ليه ده هنا وليس في main: الفحص لازم يشغّل اللي المستخدم بياخده. لما
+    الموديل والمحرك كانوا مكتوبين في الفحص (tiny/argos) وبره في الـworkflow
+    كمان، الـCI كان بيثبت إعدادات مفيش مستخدم بياخدها. دلوقتي القيمة
+    الافتراضية بتتقرأ من `video_clean.default_settings`، فأي تغيير في
+    الافتراضي بيوصل للفحص تلقائيًا.
+
+    التجاوز (`--model`/`--engine`) مسموح لتشغيل محلي أرخص، وبيتسجل في
+    التقرير كـ"overridden" عشان ما يعدّيش على إنه الفحص اللي في الـCI.
+    """
+    shipped = shipped or {}
+    shipped_model = str(shipped.get("quality") or "")
+    shipped_engine = str(shipped.get("translate_engine") or "")
+    resolved_model = str(model or shipped_model)
+    resolved_engine = str(engine or shipped_engine)
+    source = ("shipped defaults"
+              if (resolved_model, resolved_engine) == (shipped_model, shipped_engine)
+              else "overridden")
+    return resolved_model, resolved_engine, source
+
+
+def build_parser():
+    """الوسائط: مفيش افتراضي مكتوب هنا للموديل أو المحرك.
+
+    None معناها «اللي البرنامج بيبدأ بيه»، وبتتحوّل في `resolve_settings`.
+    """
     parser = argparse.ArgumentParser(prog="SubFlow4.exe --e2e")
     parser.add_argument("--media", required=True, help="فيديو أو صوت قصير للفحص")
     parser.add_argument("--out", default="", help="مجلد تقرير الفحص")
     parser.add_argument("--src", default="en", help="لغة الكلام في الملف")
     parser.add_argument("--dst", default="ar", help="لغة الترجمة المطلوبة")
-    parser.add_argument("--model", default="tiny", help="حجم موديل التفريغ")
-    parser.add_argument("--engine", default="argos", help="محرك الترجمة")
+    parser.add_argument("--model", default=None,
+                        help="حجم موديل التفريغ. الافتراضي: حجم البرنامج (مش tiny)")
+    parser.add_argument("--engine", default=None,
+                        help="محرك الترجمة. الافتراضي: محرك البرنامج (auto، مش argos)")
     parser.add_argument("--media-source", default="unknown",
                         help="من فين الملف جه (المقطع الملتزم، أو SAPI) — بيتكتب في التقرير")
     parser.add_argument("--negative-control", default="",
                         help="مقطع إنجليزي: نفس كود الكشف لازم يقول en عليه")
     parser.add_argument("--json", action="store_true", help="اكتب التقرير JSON")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
 
     media = os.path.abspath(args.media)
     out_dir = os.path.abspath(args.out or os.path.join(os.getcwd(), "e2e-report"))
@@ -226,23 +263,45 @@ def main(argv=None):
 
     # الترجمة الأوفلاين محتاجة موديل على القرص. بنسطّبه هنا صريح بدل ما
     # auto_after يتخطى الترجمة بهدوء ويفضل الفحص أخضر من غير ترجمة.
+    #
+    # الموديل والمحرك من إعدادات البرنامج الافتراضية (video_clean.default_settings)
+    # مش من إعدادات محفوظة على الجهاز: الجهاز اللي بيشغّل الفحص مش هو اللي
+    # المستخدم بيشغّل عليه، والفحص لازم يقول إن اللي بيشحنه شغال.
+    shipped = vc.default_settings()
+    model, engine_name, settings_source = resolve_settings(
+        shipped, args.model, args.engine)
+    payload.update({"model": model, "engine": engine_name,
+                    "shipped_model": shipped.get("quality"),
+                    "shipped_engine": shipped.get("translate_engine"),
+                    "settings_source": settings_source})
+
     settings = vc.load_settings()
-    settings.update({"quality": args.model, "language": args.src,
+    settings.update({"quality": model, "language": args.src,
                      "demucs": False, "denoise": False, "clean_video": False,
                      "audio_only": False, "device": "cpu", "auto_flow": True,
                      "auto_translate_to": args.dst, "auto_burn": True,
-                     "translate_engine": args.engine, "position": "Bottom",
+                     "translate_engine": engine_name, "position": "Bottom",
                      "word_times": True})
 
-    missing = tr.missing(vc.MODELS_DIR, args.src, args.dst) if args.engine == "argos" else []
+    # Argos هو احتياطي auto المضمون (AUTO_ORDER)، فوجوده لازم في الحالتين:
+    # محرك صريح argos، أو auto اللي ممكن ينزل عليه لو Hy-MT3 مش جاهز.
+    needs_argos = engine_name in ("argos", "auto")
+    missing = tr.missing(vc.MODELS_DIR, args.src, args.dst) if needs_argos else []
     if missing:
         print("installing translation model(s): %s" % ", ".join(missing))
         for pair in missing:
             tr.install(vc.MODELS_DIR, pair,
                        progress=lambda *a, **k: None, cancel=None)
     report.add("4 translation model present", not tr.missing(
-        vc.MODELS_DIR, args.src, args.dst) if args.engine == "argos" else True,
+        vc.MODELS_DIR, args.src, args.dst) if needs_argos else True,
         ", ".join(tr.missing(vc.MODELS_DIR, args.src, args.dst)) or "ready")
+    # Hy-MT3 مش بيتسطّب من هنا (نموذج 1.35 جيجا وخادم بيجيبه المستخدم)،
+    # فالتقرير بيقول جاهز ولا لأ عشان اللي بيقرأ يعرف أي محرك auto اختار.
+    try:
+        hy_ready = bool(tr.engine_ready("hy-mt3", vc.MODELS_DIR, args.src, args.dst))
+    except Exception:
+        hy_ready = False
+    payload["hy_mt3_ready"] = hy_ready
 
     def status(text):
         # المحرك بيبعت الرسائل مؤجلة (مفتاح + معاملات) مش نص جاهز، و"%s" % tuple
@@ -314,13 +373,23 @@ def main(argv=None):
                        control_language == "en",
                        "control auto-detected: %s" % (control_language or "nothing"))
 
+    # المحرك اللي ترجم فعلًا: auto بيختار، والفحص لازم يقول أي واحد اشتغل
+    # بدل ما يفترض. في CI Hy-MT3 مش مسطّب، فالمتوقع Argos؛ وعلى جهاز فيه
+    # Hy-MT3 المتوقع هو. المهم إن اللي اشتغل يكون من AUTO_ORDER، مش أونلاين.
+    used_engine = [""]
+
+    def on_engine(name):
+        used_engine[0] = str(name or "")
+
     try:
-        auto = engine.auto_after(media, srt, settings, status, job)
+        auto = engine.auto_after(media, srt, settings, status, job,
+                                 on_engine=on_engine)
     except Exception:
         vc.log("e2e: the automatic next steps failed\n" + traceback.format_exc())
         report.add("6 next steps", False, traceback.format_exc().splitlines()[-1])
         return _finish(report, payload, out_dir, args)
 
+    payload["engine_used"] = used_engine[0] or str(auto.get("engine") or "")
     payload["auto"] = {key: auto.get(key) for key in
                        ("srt", "translated", "burned", "notes", "errors", "state")}
     report.add("6 next steps without errors", not auto.get("errors"),
@@ -344,6 +413,14 @@ def main(argv=None):
     report.add("7c translation is not the source text",
                bool(t_text) and t_text.strip() != file_text(srt).strip(),
                "compared with the source srt")
+    # 7d: المحرك اللي اشتغل فعلًا. auto ممنوع يوصل لمحرك أونلاين أو غير
+    # رسمي (قاعدة المنتج)، فلازم يكون من AUTO_ORDER. من غير السطر ده
+    # الفحص بيقبل أي محرك ما دام الناتج عربي.
+    allowed = tuple(tr.AUTO_ORDER) if engine_name == "auto" else (engine_name,)
+    report.add("7d translation engine is an offline auto engine",
+               payload["engine_used"] in allowed,
+               "used %s (engine setting %s, hy-mt3 ready: %s)"
+               % (payload["engine_used"] or "nothing", engine_name, hy_ready))
 
     burned = auto.get("burned") or ""
     payload["burned"] = burned
@@ -405,6 +482,16 @@ def _finish(report, payload, out_dir, args):
             handle.write("SubFlow end-to-end\n")
             handle.write("media: %s\n" % payload.get("media", ""))
             handle.write("media source: %s\n" % payload.get("media_source", "unknown"))
+            # إعدادات الفحص: السطر ده هو اللي الـworkflow بيتأكد منه، لأن
+            # فحص بيشغّل tiny/argos مبيثبتش حاجة عن النسخة اللي المستخدم بياخدها.
+            handle.write("settings: %s (quality=%s, engine=%s)\n" % (
+                payload.get("settings_source", "unknown"),
+                payload.get("model", ""), payload.get("engine", "")))
+            if payload.get("settings_source") != "shipped defaults":
+                handle.write("shipped settings: quality=%s, engine=%s\n" % (
+                    payload.get("shipped_model"), payload.get("shipped_engine")))
+            handle.write("translation engine used: %s\n"
+                         % (payload.get("engine_used") or "nothing"))
             handle.write("language by the model (auto): %s\n"
                          % (payload.get("detected_language") or "nothing"))
             if payload.get("control_language") is not None and args.negative_control:
