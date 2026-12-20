@@ -309,7 +309,7 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None,
                         print("    %s" % row)
                     print("=" * 68)
                     return 1
-                _OUTCOME[0] = "tested-tree-compared"
+                _OUTCOME[0] = "tested-tree-compared-saved-identity"
                 print("  tested : %s (commit %s) — MATCH"
                       % (record["tree"], record["commit"]))
             print("  MATCH: the landing is exactly the merge of its two parents")
@@ -351,7 +351,7 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None,
                 print("    %s" % row)
             print("=" * 68)
             return 1
-        _OUTCOME[0] = "tested-tree-compared"
+        _OUTCOME[0] = "tested-tree-compared-saved-identity"
         print("  tested : %s (commit %s)"
               % (record["tree"], record["commit"]))
         print("  MATCH: the landing is the tree the PR's own run recorded")
@@ -395,7 +395,7 @@ def check_pair(root, base, head, expect_tree, commit=""):
         return 1
     print("  rebuilt: %s" % rebuilt)
     if rebuilt == expect_tree:
-        _OUTCOME[0] = "tested-tree-compared"
+        _OUTCOME[0] = "tested-tree-compared-pr-event"
         print("  MATCH")
         print("=" * 68)
         return 0

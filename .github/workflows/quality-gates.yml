@@ -116,22 +116,28 @@ jobs:
                   REFUSAL="the subject names PR #$PR but the API says its merge commit is ${MERGED:-unknown}, not $LANDED: the subject is not evidence for this landing"
                 else
                   PR_HEAD="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)"
-                  CANDIDATES="$(gh run list --repo "$GITHUB_REPOSITORY" \
-                    --workflow quality-gates.yml --commit "$PR_HEAD" \
-                    --json databaseId,event,status,conclusion \
-                    --jq '[.[] | select(.event == "pull_request" and .status == "completed" and .conclusion == "success")] | length' \
-                    2>/dev/null || echo "")"
-                  if [ -z "$CANDIDATES" ]; then
+                  LANDING_BASE="$(git rev-parse HEAD^1)"
+                  # قراءة واحدة، والاختيار والعدّ منها هي: قراءتين لقايمة بتتغيّر
+                  # هما نفس سباق المرجع المتحرك اللي ضيّع ست نتايج قبل كده.
+                  RUNS_JSON="$(gh api \
+                    "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$PR_HEAD&event=pull_request&per_page=100" \
+                    2>/dev/null || true)"
+                  if [ -z "$RUNS_JSON" ]; then
                     REFUSAL="the run list could not be read for PR #$PR head $PR_HEAD: a fetch that did not happen is not a missing run"
-                  elif [ "$CANDIDATES" -eq 0 ]; then
-                    REFUSAL="no successful pull_request run exists on PR #$PR head $PR_HEAD, so there is no tested tree to compare against"
-                  elif [ "$CANDIDATES" -gt 1 ]; then
-                    REFUSAL="$CANDIDATES successful pull_request runs exist on PR #$PR head $PR_HEAD: refusing to pick one"
                   else
-                    RUN_ID="$(gh run list --repo "$GITHUB_REPOSITORY" \
-                      --workflow quality-gates.yml --commit "$PR_HEAD" \
-                      --json databaseId,event,status,conclusion \
-                      --jq '[.[] | select(.event == "pull_request" and .status == "completed" and .conclusion == "success")][0].databaseId')"
+                    # الـrun لازم يكون بتاع الـPR ده على نفس القاعدة كمان، مش
+                    # على الرأس والحدث والنجاح بس.
+                    ELIGIBLE='[.workflow_runs[] | select(.name == "Quality gates" and .event == "pull_request" and .status == "completed" and .conclusion == "success" and .head_sha == "'"$PR_HEAD"'" and (.pull_requests | any(.number == '"$PR"' and .base.sha == "'"$LANDING_BASE"'" and .head.sha == "'"$PR_HEAD"'"))) ]'
+                    CANDIDATES="$(printf '%s' "$RUNS_JSON" | jq "$ELIGIBLE | length")"
+                    if [ -z "$CANDIDATES" ] || [ "$CANDIDATES" = "null" ]; then
+                      REFUSAL="the run list could not be read for PR #$PR head $PR_HEAD: a fetch that did not happen is not a missing run"
+                    elif [ "$CANDIDATES" -eq 0 ]; then
+                      REFUSAL="no successful pull_request run of this workflow exists for PR #$PR on head $PR_HEAD with base $LANDING_BASE, so there is no tested tree to compare against"
+                    elif [ "$CANDIDATES" -gt 1 ]; then
+                      REFUSAL="$CANDIDATES successful pull_request runs match PR #$PR on head $PR_HEAD with base $LANDING_BASE: refusing to pick one"
+                    else
+                      RUN_ID="$(printf '%s' "$RUNS_JSON" | jq -r "$ELIGIBLE | .[0].id")"
+                    fi
                   fi
                 fi
               fi
@@ -170,9 +176,13 @@ jobs:
           outcome="$(sed -n 's/^  OUTCOME: //p' merge-tree.log 2>/dev/null | tail -1)"
           {
             case "$outcome" in
-              tested-tree-compared)
-                echo "### The tree this run measured was compared, and matched"
-                echo "The gate compared the tree it measured against a tested tree recorded outside this run, and they match. The comparison is in the merge tree identity log above."
+              tested-tree-compared-pr-event)
+                echo "### The tree this run measured is the merge of the event's two sides"
+                echo "On a pull_request run the gate rebuilt the merge of the base and head commits the event names and compared it with the tree this job measured. They match. This is the pull request's own run checking its own merge ref; it is not a comparison against a saved identity from another run."
+                ;;
+              tested-tree-compared-saved-identity)
+                echo "### The landed tree was compared against the identity the pull request's run saved"
+                echo "The gate compared the tree it measured with the tested identity saved by the pull request's own run, and they match. That identity was recorded outside this run, which is what makes this a landing claim rather than a determinism claim."
                 ;;
               determinism-only)
                 echo "### This run proves determinism only, and says so by name"
