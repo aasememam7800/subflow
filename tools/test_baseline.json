@@ -31,6 +31,10 @@
     "methods": 16,
     "plain": 0
   },
+  "tests/test_ci_build_needs.py": {
+    "methods": 0,
+    "plain": 3
+  },
   "tests/test_clean_rows.py": {
     "methods": 0,
     "plain": 6
@@ -361,6 +365,10 @@
   },
   "tests/test_qt_workspace_sync_translation.py": {
     "methods": 18,
+    "plain": 0
+  },
+  "tests/test_quality_gates.py": {
+    "methods": 19,
     "plain": 0
   },
   "tests/test_reflow_duration.py": {

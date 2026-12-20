@@ -41,6 +41,12 @@ jobs:
           python-version: '3.11'
           architecture: 'x64'
 
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
+
       - name: Static release checks
         run: python check_release.py
 
@@ -88,10 +94,23 @@ jobs:
             requirements-qt.txt
             requirements-build.txt
 
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt -r requirements-build.txt
+
+      # البوّابة الساكنة بتحرس قواعد الـrunner بنسخة منها، والنسخة مش هي القاعدة.
+      # الخطوة دي بتشغّل build_suite الحقيقي على نفس الملفات اللي البوّابة
+      # بتمشي عليها، وبتفشل على أي فرق. على شارد واحد بس: النتيجة واحدة.
+      - name: Discovery parity against the real runner
+        if: matrix.shard == 1
+        run: python tools/discovery_parity.py
 
       - name: Put ffmpeg and ffprobe in build\tools
         shell: pwsh
@@ -259,9 +278,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   build:
-    # Every shard and the static job must pass before anything is built:
-    # a green pipeline still means every test ran and passed.
-    needs: [static, tests]
+    # The build needs the checkout and the cheap static gate, not the tests.
+    #
+    # The old policy (needs: [static, tests]) made the build wait for the
+    # slowest shard, about five and a half minutes of a run that then took
+    # eleven: on 2026-12-20's run the last shard ended 00:25:22Z and the build
+    # started 00:25:24Z, so the six-minute build was serialised behind the
+    # tests for nothing it needed. It bought no gate either: the seven required
+    # checks still gate the merge, and a green build never stood in for a test
+    # result. A built artifact cannot be published from an untested commit
+    # either - publish-installer.yml only publishes a run dispatched on main
+    # whose whole workflow concluded success.
+    #
+    # static stays: it is twenty seconds, and it is what refuses to build code
+    # that already fails the release checks.
+    needs: [static]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -278,6 +309,12 @@ jobs:
             requirements.txt
             requirements-qt.txt
             requirements-build.txt
+
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
 
       - name: Install dependencies
         run: |
