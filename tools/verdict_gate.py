@@ -224,6 +224,10 @@ def collect(api, number, head_sha, issuers, comments=None):
     result["problems"] = problems
     result["pr"] = number
     result["head_sha"] = head_sha
+    # The tuple the decision was reached on. The head is the one the caller
+    # asked about; the base is the tip read above, which is the one every
+    # verdict had to name exactly to bind at all.
+    result["base_sha"] = base_tip
     return result
 
 
@@ -362,6 +366,7 @@ def write_decision(path, number, head_sha, result):
     decision = {
         "pull_request": number,
         "head_sha": head_sha,
+        "base_sha": result.get("base_sha"),
         "passed": bool(result["passed"]),
         "layers": {},
     }

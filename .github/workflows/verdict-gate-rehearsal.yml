@@ -23,9 +23,9 @@ permissions:
   issues: read
 
 concurrency:
-  # One decision per pull request at a time; a burst of comment edits must not
-  # race itself into posting a stale conclusion last.
-  group: verdict-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha }}
+  # Same shape as verdict-gate.yml: the pull request, and the event class, so a
+  # comment run and a gate run for one pull request never cancel each other.
+  group: verdict-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha || github.run_id }}-${{ github.event_name == 'issue_comment' && 'comment' || 'gate' }}
   cancel-in-progress: true
 
 jobs:
