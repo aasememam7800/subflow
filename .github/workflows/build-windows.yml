@@ -488,7 +488,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_MEDIA_SOURCE=committed e2e/arabic-sample.mp3 (real Arabic speech)'
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=ar'
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=en'
-          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=16'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=17'
 
       - name: Cache the models the end-to-end run needs
         uses: actions/cache@v4
@@ -496,7 +496,10 @@ jobs:
           path: |
             ${{ runner.temp }}\subflow-e2e-data\SubFlow\models
             ~/.cache/huggingface
-          key: subflow-e2e-models-${{ runner.os }}-tiny-argos-ar-en-v2
+          # Keyed on the configuration the run uses, which is now the shipped one
+          # (small + auto, so the Argos fallback models plus the whisper small
+          # weights). A change to either default belongs in this key.
+          key: subflow-e2e-models-${{ runner.os }}-shipped-small-auto-ar-en-v3
 
       - name: End-to-end on the installed app (transcribe, translate, burn)
         shell: pwsh
@@ -526,7 +529,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $media = (Resolve-Path 'e2e\sample.mp4').Path
           $control = (Resolve-Path 'e2e\control.mp4').Path
-          $argline = '--e2e --media "{0}" --out "{1}" --src {2} --dst {3} --model tiny --engine argos --media-source "{4}" --negative-control "{5}"' -f $media, $out, $env:E2E_SRC, $env:E2E_DST, $env:E2E_MEDIA_SOURCE, $control
+          # مفيش تجاوز للموديل أو المحرك هنا: الفحص بياخد إعدادات البرنامج
+          # الافتراضية (small + auto) من video_clean.default_settings. التجاوز
+          # من هنا هو اللي خلّى الـCI يثبت إعدادات مفيش مستخدم بياخدها، ومسار
+          # Hy-MT3 ما اتجربش ولا مرة. تشغيل محلي أرخص يمرّر التجاوز بنفسه على
+          # سطر الأوامر؛ التقرير هيسجّله كـ"overridden"، والسطر اللي تحت بيفشل
+          # هنا في الحالة دي.
+          $argline = '--e2e --media "{0}" --out "{1}" --src {2} --dst {3} --media-source "{4}" --negative-control "{5}"' -f $media, $out, $env:E2E_SRC, $env:E2E_DST, $env:E2E_MEDIA_SOURCE, $control
           # The exe is built console=False, so it is a Windows-subsystem program:
           # the call operator returns the moment it starts and leaves $LASTEXITCODE
           # empty, which is how the first version of this step went green without
@@ -542,6 +551,12 @@ jobs:
           if (-not (Test-Path $report)) { Write-Error 'the e2e run wrote no report, so it did not finish'; exit 1 }
           '--- e2e report'
           Get-Content $report
+          # الإعدادات اللي اتفحصت لازم تكون إعدادات البرنامج، مش إعداد أرخص
+          # مكتوب في الـworkflow. الفحص نفسه بيقول أي إعداد شغّل.
+          if (-not (Select-String -Path $report -Pattern '^settings: shipped defaults \(' -Quiet)) {
+            Write-Error 'the e2e run did not use the shipped settings (see the settings: line in the report)'
+            exit 1
+          }
           if (-not (Select-String -Path $report -Pattern '^result: PASS' -Quiet)) { Write-Error 'the e2e report does not say PASS'; exit 1 }
           # A run that skips work returns early and writes fewer checks, so the
           # count is the honest floor here. Wall-clock time is not: with the

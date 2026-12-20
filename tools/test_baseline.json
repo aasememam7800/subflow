@@ -75,6 +75,10 @@
     "methods": 20,
     "plain": 0
   },
+  "tests/test_e2e_shipped_defaults.py": {
+    "methods": 0,
+    "plain": 7
+  },
   "tests/test_editor_document.py": {
     "methods": 24,
     "plain": 0
