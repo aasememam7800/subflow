@@ -207,14 +207,30 @@ class LayoutFitTest(unittest.TestCase):
             window_hint = window.minimumSizeHint()
             floor = window.minimumSize()
             need = window.workspace.minimumSizeHint()
+            # وكل رقم في السطر جنبه المقاس اللي اتقاس عنده: الطلب بيتقاس
+            # عند مقاس النافذة الحالي، والحارس بيتحسب عند العرض المرجعي
+            # min(الفتح، الشاشة). ولو الشاشة أضيق من 664 بيبقى عرض الفتح 640
+            # (أرضية _start_size) والسقف بيبقى الشاشة نفسها.
+            opening_w, opening_h = window._start_size()
+            # والطلب عند مقاس الحارس نفسه: بيتقاس بعد ما النافذة تتثبت عليه،
+            # لأن الطلب بيتغيّر مع العرض.
+            window.resize(floor.width(), floor.height())
+            for _ in range(6):
+                self.app.processEvents()
+            at_guard = window.workspace.minimumSizeHint()
             where = ("%s: available %dx%d, chosen before show %dx%d, after show %dx%d, "
-                     "window minimumSizeHint (the scroll area, evidence only) %dx%d, "
-                     "workspace ask at the opening size %dx%d, minimumSize (the guard) "
-                     "%dx%d" % (
+                     "window minimumSizeHint at the shown size (the scroll area, "
+                     "evidence only) %dx%d, workspace ask at the shown size %dx%d, "
+                     "workspace ask at the guard size %dx%d, minimumSize (the guard, "
+                     "computed at reference %dx%d = min(opening %dx%d, screen)) %dx%d"
+                     % (
                          lang, rect.width(), rect.height(),
                          chosen[0], chosen[1], shown[0], shown[1],
                          window_hint.width(), window_hint.height(),
                          need.width(), need.height(),
+                         at_guard.width(), at_guard.height(),
+                         min(opening_w, rect.width()), min(opening_h, rect.height()),
+                         opening_w, opening_h,
                          floor.width(), floor.height()))
             print(where)
 
@@ -226,17 +242,17 @@ class LayoutFitTest(unittest.TestCase):
                 floor.height(), rect.height(),
                 "%s: the guard demands more height than the screen" % where)
 
-            # والمحتوى بيسع عند الحارس. مفيش ادعاء على مقاس التصميم هنا:
-            # الطلب عند عرض أوسع بيكبر مع الأعمدة النسبية (1216×649 عند
-            # مرجع 1440)، فالمقارنة اللي معناها ثابت هي دي.
-            self.assertLessEqual(
-                need.width(), floor.width() + PIXELS,
-                "%s: at the guard the workspace needs %d px of width and the "
-                "guard is %d" % (where, need.width(), floor.width()))
-            self.assertLessEqual(
-                need.height(), floor.height() + PIXELS,
-                "%s: at the guard the workspace needs %d px of height and the "
-                "guard is %d" % (where, need.height(), floor.height()))
+            # طلب المساحة هنا بيتطبع كدليل عند مقاس النافذة اللي التطبيق خده
+            # فعلًا، ومش بيتقارن بالحارس: الحارس بيتحسب عند العرض المرجعي
+            # (min(الفتح، الشاشة))، والمقارنة بين رقمين متقاسين عند حالتين
+            # مختلفتين بتقيس حاجة تانية. المقارنة دي معمولة في التست السلوكي
+            # بعد ما النافذة تتثبت على مقاس الحارس نفسه.
+            self.assertGreater(need.width(), 0,
+                               "%s: the workspace ask at the opening size was never "
+                               "measured" % where)
+            self.assertGreater(need.height(), 0,
+                               "%s: the workspace ask at the opening size was never "
+                               "measured" % where)
 
             # الحجم اللي التطبيق اختاره بيسع الشاشة.
             self.assertLessEqual(
@@ -581,6 +597,11 @@ class LayoutFitTest(unittest.TestCase):
                     if bar.maximum() <= 0:
                         box = QtCore.QRect(target.mapTo(port, QtCore.QPoint(0, 0)),
                                            target.size())
+                        print("\nscroll reach: %s %d%% %s: overflow=False "
+                              "(nothing to scroll), before=%s after=%s "
+                              "inside_viewport=%s viewport=%dx%d"
+                              % (lang, scale, where, box, box, inside(box),
+                                 port.width(), port.height()))
                         self.assertTrue(
                             inside(box),
                             "%s %d%%: nothing to scroll and %s sits at %s in a "
@@ -602,6 +623,10 @@ class LayoutFitTest(unittest.TestCase):
                         self.app.processEvents()
                     after = QtCore.QRect(target.mapTo(port, QtCore.QPoint(0, 0)),
                                          target.size())
+                    print("\nscroll reach: %s %d%% %s: overflow=True range=%d "
+                          "before=%s after=%s inside_viewport=%s viewport=%dx%d"
+                          % (lang, scale, where, bar.maximum(), before, after,
+                             inside(after), port.width(), port.height()))
                     self.assertTrue(
                         inside(after),
                         "%s %d%%: after scrolling to the end %s sits at %s in a "
@@ -846,6 +871,10 @@ class LayoutFitTest(unittest.TestCase):
                 self.app.processEvents()
             after = QtCore.QRect(widget.mapTo(port, QtCore.QPoint(0, 0)),
                                  widget.size())
+            print("\nscroll reach: en 140%% %s: overflow=True range=%d before=%s "
+                  "after=%s inside_viewport=%s viewport=%dx%d"
+                  % (where, bar.maximum(), before, after, inside(after),
+                     port.width(), port.height()))
             self.assertTrue(
                 inside(after),
                 "%s: after scrolling to the end of the content it sits at %s in "
