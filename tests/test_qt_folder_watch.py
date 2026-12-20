@@ -340,7 +340,11 @@ class FolderWatchQtTest(unittest.TestCase):
             path.write_bytes(b"slow")
             self.wait_state(path, "running")
             self.assertTrue(wait_until(self.app, lambda: bool(self.engine.calls), 2))
-            self.assertTrue(self.window.close())
+            # القفل بقى مؤجّل: الضغطة بترجّع False والنافذة بتكمّل لوحدها لما
+            # الشغل يقف. اللي بيمسكه الاختبار: السجل بيسجّل «cancelled».
+            self.assertFalse(self.window.close(), "the close was accepted synchronously")
+            self.assertTrue(wait_until(self.app, lambda: not self.window._close_pending, 15),
+                            "the window never finished closing")
         rows = History(self.watch.history_path).recent(10)
         self.assertEqual([row["state"] for row in rows], ["cancelled"])
         Path(self.watch.history_path).unlink()

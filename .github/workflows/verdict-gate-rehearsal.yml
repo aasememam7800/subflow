@@ -1,0 +1,160 @@
+name: Verdict gate (rehearsal trigger)
+
+# REHEARSAL ONLY. Identical to verdict-gate.yml except for the trigger: it runs
+# from the pull request so the gate can be proven in Actions on a scratch base
+# branch before the default-branch triggers exist. Deleted before anything
+# lands. `edited` re-runs it when the pull request body changes, which is how
+# a verdict posted as a comment gets re-read without moving the head.
+#
+# It reports the two verdicts the same way the real gate does: as the checks of
+# two jobs named `verdict/code` and `verdict/readiness`, never as check runs
+# created through the API. `checks: write` is gone with that path, and
+# `actions: write` is not needed here because this trigger cannot see a comment
+# and so can never take the re-run path.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches: [gate/rehearsal-base]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+concurrency:
+  # One decision per pull request at a time; a burst of comment edits must not
+  # race itself into posting a stale conclusion last.
+  group: verdict-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  # Decides, and hands the two verdicts to the jobs below. The decision travels
+  # in this job's outputs; the two jobs named after the required contexts turn
+  # it into the checks a required status check can read.
+  verdict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.decide.outputs.mode }}
+      code: ${{ steps.decide.outputs.code }}
+      readiness: ${{ steps.decide.outputs.readiness }}
+      code_reason: ${{ steps.decide.outputs.code_reason }}
+      readiness_reason: ${{ steps.decide.outputs.readiness_reason }}
+    steps:
+      - name: Resolve the base ref this gate must run from
+        id: base
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            issue_comment)
+              ref="$(gh api "repos/$GITHUB_REPOSITORY/pulls/${{ github.event.issue.number }}" --jq .base.ref)"
+              ;;
+            merge_group)
+              ref="$(jq -r .merge_group.base_ref "$GITHUB_EVENT_PATH" | sed 's|^refs/heads/||')"
+              ;;
+            workflow_dispatch)
+              ref="$(jq -r .repository.default_branch "$GITHUB_EVENT_PATH")"
+              ;;
+            *)
+              ref="$(jq -r .pull_request.base.ref "$GITHUB_EVENT_PATH")"
+              ;;
+          esac
+          if [ -z "$ref" ] || [ "$ref" = "null" ]; then
+            echo "::error::could not resolve the base ref for $GITHUB_EVENT_NAME"
+            exit 1
+          fi
+          # The gate is read from the base branch by name, not from a sha frozen
+          # into the event: the newest gate is the one that should judge, and a
+          # sha that predates the last fix judges with the old rules.
+          echo "resolved base ref $ref for $GITHUB_EVENT_NAME"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the gate from that commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.base.outputs.ref }}
+          sparse-checkout: |
+            tools/verdict_record.py
+            tools/verdict_gate.py
+            .github/verdict-issuers.txt
+            docs/review-chain.md
+          sparse-checkout-cone-mode: false
+
+      - name: Decide the two verdicts
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+          EXTRA_ARGS: ${{ github.event_name == 'workflow_dispatch' && format('--pr {0}', inputs.pr) || '' }}
+        run: |
+          set -euo pipefail
+          # The comment re-run path lives in verdict-gate.yml; this trigger
+          # never produces an issue_comment event, so it cannot fire here.
+          if [ "$GITHUB_EVENT_NAME" = "issue_comment" ]; then
+            echo "::error::the rehearsal trigger cannot see comments; post the verdict, then push or edit the pull request to re-decide"
+            exit 1
+          fi
+          echo "mode=gate" >> "$GITHUB_OUTPUT"
+          python3 tools/verdict_gate.py \
+            --event "$GITHUB_EVENT_PATH" \
+            --event-name "$GITHUB_EVENT_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --decision verdict-decision.json \
+            ${EXTRA_ARGS:-}
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          with open("verdict-decision.json", encoding="utf-8") as handle:
+              decision = json.load(handle)
+          for layer in ("code", "readiness"):
+              entry = decision["layers"][layer]
+              print("%s=%s" % (layer, "pass" if entry["passed"] else "fail"))
+              print("%s_reason=%s" % (layer, entry["reason"].replace("\n", " ")))
+          PY
+
+  # The two required contexts. `if: always()` is the whole point: a job that is
+  # skipped reports no check at all, and a missing check is not a failure the
+  # ruleset can read. These run whatever happened above, and fail with the
+  # reason the gate produced.
+  verdict-code:
+    name: verdict/code
+    needs: verdict
+    if: always() && needs.verdict.outputs.mode != 'comment'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: verdict/code
+        env:
+          RESULT: ${{ needs.verdict.outputs.code }}
+          REASON: ${{ needs.verdict.outputs.code_reason }}
+        run: |
+          set -euo pipefail
+          if [ "${RESULT:-}" = "pass" ]; then
+            echo "verdict/code: pass"
+            exit 0
+          fi
+          echo "::error::verdict/code did not pass (${RESULT:-no decision from the gate}): ${REASON:-the gate produced no decision}"
+          exit 1
+
+  verdict-readiness:
+    name: verdict/readiness
+    needs: verdict
+    if: always() && needs.verdict.outputs.mode != 'comment'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: verdict/readiness
+        env:
+          RESULT: ${{ needs.verdict.outputs.readiness }}
+          REASON: ${{ needs.verdict.outputs.readiness_reason }}
+        run: |
+          set -euo pipefail
+          if [ "${RESULT:-}" = "pass" ]; then
+            echo "verdict/readiness: pass"
+            exit 0
+          fi
+          echo "::error::verdict/readiness did not pass (${RESULT:-no decision from the gate}): ${REASON:-the gate produced no decision}"
+          exit 1

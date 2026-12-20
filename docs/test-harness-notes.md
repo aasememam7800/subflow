@@ -96,3 +96,38 @@ This is the same error as the shared-state finding above, from the other side: a
 test that asserts a coincidence of the current implementation breaks the moment
 anything upstream moves, and it teaches the next reader that the count was the
 point.
+
+## The inventory check has no file of its own
+
+The runner compares the tree's test inventory with the base commit's: every
+test that exists in the base, by name and by file, must still be in the tree.
+The reference is read from git at run time, so a pull request carries no
+inventory of its own.
+
+It used to be a committed JSON inventory of the whole tree, generated with
+`--write-baseline` and committed. Six of the nine open pull requests touched that file on 18 December,
+and the reviewer's fifth merge condition - no PR-touched file changed in base
+since review - made every merge invalidate the other five: fifteen re-syncs and
+re-reviews for a file with no code in it, at twenty-five to thirty minutes of CI
+each.
+
+Two things this rules out, both worth keeping:
+
+- **Generating the baseline during the run from the working tree.** That
+  compares a tree with itself, which can only match: rule 2, a check that cannot
+  fail. What makes the old file work is that it was written before the change
+  and reviewed with it, not that it was a file.
+- **Comparing counts.** A name set catches two removals cancelled by two
+  additions, which counts never did, so the guard is stronger than the one it
+  replaces. Counts also proved nothing about coverage (rule 31): a test that
+  keeps its name and stops asserting still counts.
+
+An intended removal goes in `tools/test_removals.json` as a key of the form
+`<test file>::<test name>` with the reason as its value, or just `<test file>`
+with the reason when a whole file went. An entry whose test is back in the tree fails, so the record cannot rot.
+An entry that matches nothing anywhere is a warning rather than a failure,
+because a removal from two years ago and a typo look the same from here.
+
+Additions need nothing. That is the point: the file is touched by a removal,
+which is rare and deserves a reviewer, and never by an addition, which is what
+six open pull requests were each paying for.
