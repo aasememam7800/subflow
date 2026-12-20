@@ -380,42 +380,15 @@ class MainWindow(QtWidgets.QMainWindow):
     # لما اللغة أو حجم الخط يتغيّر. يعني النافذة كانت مسموح لها بمقاس المحتوى
     # ما بيدخلش فيه: عند ١٠٠٪ المحتوى محتاج ١٠٤٨×٦٥٠ والحارس ١٠٠٠×٦٤٠، وعند
     # ١٤٠٪ عربي المحتوى محتاج أكتر من ١٠٩٠ بكسل والحارس لسه ١٠٠٠.
-    def _layout_need(self, width):
-        """hint النافذة عند عرض معيّن، والشريط السفلي مقفول.
+    def _workspace_need(self, width, height):
+        """أصغر مقاس المساحة بتطلبه عند مقاس معيّن، والشريط السفلي مقفول.
 
-        الارتفاع بياخده من هنا: hint النافذة بيشيل حوافها معاه، فهو المقاس
-        اللي الحارس بيقارن بيه ارتفاع النافذة على طول.
-        """
-        panel = self.workspace.burn_panel
-        open_now = panel.isVisible()
-        size = self.workspace.size()
-        try:
-            panel.setVisible(False)
-            self.workspace.resize(max(1, int(width)), max(1, size.height()))
-            return self._settled_minimum()
-        finally:
-            panel.setVisible(open_now)
-            self.workspace.resize(size)
-            self._settled_minimum()
-
-    def _settled_minimum(self):
-        """minimumSizeHint النافذة بعد تفعيل التخطيط: قبل التفعيل بيرجّع رقم قديم."""
-        layout = self.workspace.layout()
-        if layout is not None:
-            layout.activate()
-        return self.minimumSizeHint()
-
-    def _workspace_need(self, width):
-        """أصغر مقاس المساحة بتطلبه عند عرض معيّن، والشريط السفلي مقفول.
-
-        العرض بيفرق: الطابور وعمود الفيديو بيتثبتوا بنسبة من عرض النافذة
-        (Workspace.resizeEvent)، فالمحتوى عند ١٣٦٦ بيطلب أكتر من اللي بيطلبه
-        عند ١٠٦٠. عشان كده القياس بيتم على عرض محدّد، مش على العرض الحالي.
-
-        القياس بيرجع طلب المساحة نفسها، مش hint النافذة: الاتنين مش نفس
-        الرقم على كل الخطوط. أول تشغيل على CI (ويندوز، ١٢٥٪) طلع الحارس
-        ١١٨٤ والمساحة بتطلب ١١٩٢ عند نفس العرض، وهو نفس الاختبار اللي بينجح
-        هنا بفرق صفر — الفرق بيظهر لما الخطوط تختلف.
+        العرض بيفرق: الطابور وعمود الفيديو بيتثبتوا بنسبة من عرض النافذة.
+        والارتفاع بيفرق كمان: النص بيلفّ، فالعرض اللي يخلي سطر ياخد سطرين
+        بيطلب ارتفاع أكبر. عشان كده القياس على مقاس كامل، مش على عرض بس:
+        القياس عند ارتفاع النافذة الحالي بيرجّع رقم أقل من اللي المحتوى محتاجه
+        عند المقاس اللي الحارس هيفرضه (٢٧ بكسل عند ١٢٥٪ و٤٠ عند ١٤٠٪ بخط
+        DejaVu Sans، اتقاست على 8db93f9a).
 
         الشريط السفلي بيتقفل وقت القياس: لما يتحسب في الحارس، أدنى ارتفاع
         النافذة بيبقى ٨٠٧ عند ١٠٠٪، يعني الـ٧٦٠ اللي الواجهة مبنية عليها ما
@@ -427,7 +400,7 @@ class MainWindow(QtWidgets.QMainWindow):
         size = self.workspace.size()
         try:
             panel.setVisible(False)
-            self.workspace.resize(max(1, int(width)), max(1, size.height()))
+            self.workspace.resize(max(1, int(width)), max(1, int(height)))
             return self._settled_need()
         finally:
             panel.setVisible(open_now)
@@ -442,50 +415,39 @@ class MainWindow(QtWidgets.QMainWindow):
         return self.workspace.minimumSizeHint()
 
     @staticmethod
-    def _climb_width(ask, chrome_width):
-        """أصغر عرض نافذة بيكفي طلب المساحة عند العرض اللي هيتفرض عليها.
+    def _climb_guard(ask, chrome):
+        """أصغر مقاس نافذة بيدخل فيه المحتوى، والمحورين بيتقاسوا مع بعض.
 
-        العرض والطلب بيعتمدوا على بعض: الأعمدة الجانبية بتاخد نسبة من عرض
-        النافذة، فكل ما النافذة توسع، التخطيط بيطلب أكتر. الحارس لازم يسأل
-        لحد ما الطلب ما يعديش العرض؛ لو وقف عند أول جواب، النافذة بتتسمح
-        بمقاس أقل من اللي التخطيط بيطلبه عند نفس المقاس، وده اللي بيعصر
-        زراير الطابور وشريط السطور.
+        العرض والطلب بيعتمدوا على بعض في الاتجاهين: الأعمدة نسبة من عرض
+        النافذة، والنص الملفوف بيطلب ارتفاع أكبر لما العرض يقل. فاللفة بتسأل
+        عند المقاس اللي الحارس هيفرضه هو (ناقص الحواف)، وتكبر المحورين لحد ما
+        الطلب يدخل فيه. القياس عند ارتفاع النافذة الحالي بيدي رقم أصغر، وده
+        اللي خلّى الحارس ينزل ٢٧ بكسل ناقصة على خط تاني.
 
-        العرض اللي بيتسأل عنه هو اللي هيتفرض على المساحة فعلًا: عرض النافذة
-        ناقص الحواف. واللفة بتتأكد قبل ما ترجّع — بتسأل تاني عند العرض اللي
-        هي بتفرضه، ولو الطلب طلع أكبر بتكبر. ده اللي بيمنع إنها تعدّي ناقصة
-        بكسل أو اتنين على خطوط غير اللي اتقاست عليها.
-
-        البداية من ١ بكسل: ده أضيق عرض التخطيط بيتصوره (الأعمدة على حدها
-        الأدنى). السقف ٦٠ لفة عشان لو حصل تغيير في التخطيط ما تبقاش لفة مفتوحة.
+        البداية من ١×١: ده أضيق مقاس التخطيط بيتصوره. السقف ٦٠ لفة عشان لو
+        حصل تغيير في التخطيط ما تبقاش لفة مفتوحة.
         """
-        width = 1
-        need = ask(width)
+        size = QtCore.QSize(1, 1)
         for _ in range(60):
-            want = need.width() + chrome_width
-            if want <= width:
+            need = ask(max(1, size.width() - chrome.width()),
+                       max(1, size.height() - chrome.height()))
+            want = QtCore.QSize(need.width() + chrome.width(),
+                                need.height() + chrome.height())
+            if want.width() <= size.width() and want.height() <= size.height():
                 break
-            width = want
-            need = ask(max(1, width - chrome_width))
-        for _ in range(60):
-            want = ask(max(1, width - chrome_width)).width() + chrome_width
-            if want <= width:
-                break
-            width = want
-        return width
+            size = QtCore.QSize(max(size.width(), want.width()),
+                                max(size.height(), want.height()))
+        return size
 
     def _content_minimum(self):
-        """أصغر مقاس المحتوى بيدخل فيه فعلًا، عند أي عرض.
+        """أصغر مقاس المحتوى بيدخل فيه فعلًا، عند أي مقاس.
 
-        العرض من طلب المساحة نفسها (مش hint النافذة: على خطوط ويندوز hint
-        النافذة طلع ٨ بكسل أقل من اللي المساحة بتطلبه عند نفس العرض)، والحواف
-        بتتقاس من النافذة نفسها، مش بثابت. الارتفاع من hint النافذة، وهو
-        بيشيل الحواف معاه.
+        الحواف بتتقاس من النافذة نفسها (النافذة ناقص المساحة)، مش بثابت:
+        على ١٠٠٪ بتطلع ٠×٣٣ وهنا، وبتكبر مع حجم الخط.
         """
-        chrome_w = max(0, self.width() - self.workspace.width())
-        width = self._climb_width(self._workspace_need, chrome_w)
-        height = self._layout_need(max(1, width - chrome_w)).height()
-        return QtCore.QSize(width, height)
+        chrome = QtCore.QSize(max(0, self.width() - self.workspace.width()),
+                              max(0, self.height() - self.workspace.height()))
+        return self._climb_guard(self._workspace_need, chrome)
 
     def _apply_minimum_size(self):
         """الحارس: النافذة ما بتنزلش تحت المقاس اللي المحتوى محتاجه دلوقتي."""
