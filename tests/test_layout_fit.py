@@ -150,6 +150,22 @@ class LayoutFitTest(unittest.TestCase):
         self.addCleanup(destroy, window)
         return window
 
+    def screen(self, width=1920, height=1080):
+        """الشاشة اللي الاختبار بيجري عليها، مسمّاة ومثبّتة.
+
+        الحارس بيتحدد بالشاشة المتاحة، وشاشة الـoffscreen هنا ٨٠٠×٨٠٠: أي
+        اختبار بيسأل عن المحتوى من غير ما يسمّي شاشة بيقيس سقف ٨٠٠ بكسل مش
+        المحتوى. الاختبارات اللي بتسأل عن المحتوى بتقول شاشتها.
+        """
+        from subflow_qt.window import MainWindow
+        rect = QtCore.QRect(0, 0, width, height)
+        # الـstaticmethod نفسه، مش الدالة: إرجاع الدالة العادية بيخليها method
+        # فتاخد self كأول وسيط وتفشل كل الاختبارات اللي بعدها.
+        original = MainWindow.__dict__["_available"]
+        MainWindow._available = staticmethod(lambda: QtCore.QRect(rect))
+        self.addCleanup(setattr, MainWindow, "_available", original)
+        return rect
+
     def states(self, lang="en"):
         return (self.make(lang, queued=False), self.make(lang, queued=True))
 
@@ -412,15 +428,19 @@ class LayoutFitTest(unittest.TestCase):
         self.assertEqual(LineDelegate._drawn(latin, False), latin)
 
     # ---------- الحارس اللي بيقيس المحتوى ----------
-    def test_the_minimum_size_guard_is_measured_from_the_content(self):
-        """الحارس بيتقاس من المحتوى، وبيتقاس تاني مع اللغة وحجم الخط.
+    def test_the_guard_is_the_layout_need_at_the_reference_width(self):
+        """الحارس = طلب التخطيط عند عرض الفتح (أو الشاشة)، ومش أكبر من الشاشة.
 
-        الحارس القديم كان بيتحسب مرة واحدة في __init__ قبل ما التخطيط يبقى
-        صالح، فكان بيقف على ١٠٠٠×٦٤٠، وما كانش بيتحسب تاني لما اللغة أو حجم
-        الخط يتغيّر. الاختبار بيسيب النافذة تصغر لأقصى درجة مسموحة وبعدين
-        بيقيس: الحارس لازم يكفي المحتوى اللي جواه في الحالة دي، مش بس في
-        الحالة اللي اتقاس عليها أول مرة، وفي اللغتين وعند ١٠٠ و١٢٥ و١٤٠٪.
+        مفيش «مقاس أدنى للمحتوى» مستقل عن المقاس اللي بيتسأل عنده — التخطيط
+        بيرجّع رقم أكبر لما العرض يقل. التعريف اللي الحارس بيقيسه: الطلب عند
+        عرض الفتح (أو عرض الشاشة لو هي أضيق)، والارتفاع عنده. الاختبار بيسأل
+        السؤال ده مباشرة، وفي الاتجاهين: حارس أكبر من الطلب بيفرض نافذة أكبر
+        من اللي المحتوى محتاجه، وحارس أصغر بيقصّ المحتوى.
+
+        عربي ١٠٠٪ هو الحالة اللي الاعتماد على العرض بيبان فيها (١١٤٧ عند عرض
+        ١ بكسل مقابل ٩٨٨ عند عرض النافذة)، فهي متغطية هنا صراحةً.
         """
+        screen = self.screen()
         for lang in ("en", "ar"):
             for scale in (100, 125, 140):
                 window = self.make(lang)
@@ -429,22 +449,32 @@ class LayoutFitTest(unittest.TestCase):
                 window.set_font_scale(scale)
                 for _ in range(6):
                     self.app.processEvents()
-                window.resize(1, 1)
-                for _ in range(6):
-                    self.app.processEvents()
                 guard = window.minimumSize()
-                need = window.workspace.minimumSizeHint()
-                self.assertGreaterEqual(
-                    guard.width(), need.width(),
-                    "%s %d%%: the guard allows %d px of width, the content needs %d"
-                    % (lang, scale, guard.width(), need.width()))
-                self.assertGreaterEqual(
-                    guard.height(), need.height(),
-                    "%s %d%%: the guard allows %d px of height, the content needs %d"
-                    % (lang, scale, guard.height(), need.height()))
-                # والحارس هو اللي بيمنع فعلًا، مش رقم بيتطبع
-                self.assertGreaterEqual(window.width(), guard.width())
-                self.assertGreaterEqual(window.height(), guard.height())
+                scroll = window.scroll
+                chrome_w = scroll.verticalScrollBar().sizeHint().width()
+                chrome_h = scroll.verticalScrollBar().sizeHint().height()
+                opening_w, opening_h = window._start_size()
+                need = window._workspace_need(min(opening_w, screen.width()) - chrome_w,
+                                              min(opening_h, screen.height()) - chrome_h)
+                want_w = need.width() + chrome_w
+                want_h = need.height() + chrome_h
+                self.assertEqual(
+                    (guard.width(), guard.height()), (want_w, want_h),
+                    "%s %d%%: the guard is %dx%d, the layout needs %dx%d at the "
+                    "reference width" % (lang, scale, guard.width(), guard.height(),
+                                         want_w, want_h))
+                # ومش أكبر من الشاشة: ده العيب الأصلي
+                self.assertLessEqual(guard.width(), screen.width())
+                self.assertLessEqual(guard.height(), screen.height())
+                # والاتجاه التاني: الحارس مش أصغر من اللي المساحة بتطلبه عند
+                # المقاس اللي هو بيفرضه، وإلا المحتوى بيتقصّ أفقيًا
+                at_guard = window._workspace_need(guard.width() - chrome_w,
+                                                  guard.height() - chrome_h)
+                self.assertLessEqual(
+                    at_guard.width(), guard.width() - chrome_w,
+                    "%s %d%%: at the guard the workspace needs %d px of width and "
+                    "gets %d" % (lang, scale, at_guard.width(),
+                                 guard.width() - chrome_w))
 
     def test_the_guard_is_the_same_size_wherever_the_window_starts(self):
         """الحارس رقم واحد لنفس المحتوى، مهما كان مقاس النافذة وقت التغيير.
@@ -457,6 +487,7 @@ class LayoutFitTest(unittest.TestCase):
         """
         original = list(self.theme.FONT_FAMILIES)
         self.addCleanup(lambda: setattr(self.theme, "FONT_FAMILIES", original))
+        self.screen()
         families = ("__default__", "DejaVu Sans", "Liberation Sans", "Carlito")
         for family in families:
             self.theme.FONT_FAMILIES = list(original) if family == "__default__" else [family]
@@ -509,6 +540,7 @@ class LayoutFitTest(unittest.TestCase):
         من غيره المستخدم يقدر يصغّر النافذة تحت المحتوى قبل ما يلمس أي إعداد.
         """
         for lang in ("en", "ar"):
+            self.screen()
             window = self.make(lang)          # من غير أي تبديل بعد الفتح
             window.resize(1, 1)
             for _ in range(6):
@@ -531,6 +563,7 @@ class LayoutFitTest(unittest.TestCase):
         والاختبار اللي فوق يبقى بيمر من غير ما الحارس يكون ليه علاقة بالمحتوى.
         """
         guards = {}
+        self.screen()
         for lang in ("en", "ar"):
             window = self.make(lang)
             window.set_language(lang)
@@ -550,6 +583,87 @@ class LayoutFitTest(unittest.TestCase):
                 large[1], small[1] + 30,
                 "%s: the guard is %d tall at 140%% and %d at 100%% — it did not follow the font"
                 % (lang, large[1], small[1]))
+
+    def test_a_small_screen_clamps_the_guard_and_the_content_scrolls(self):
+        """شاشة أصغر من المحتوى: النافذة بتقف عند الشاشة، والمحتوى بيسكرول.
+
+        قبل كده مفيش حاجة في مسار المقاس الأدنى كانت بتبص للشاشة: على شاشة
+        ١٠٢٤×٧٦٨ النافذة بتفتح ١٠٠٠×٧٠٨، والحارس بيطلب ١٣٢١×٧٧٩ عند ١٤٠٪،
+        يعني البرنامج بيطلب نافذة أكبر من الشاشة اللي شغال عليها ومفيش حاجة
+        بتلاحظ. دلوقتي الحارس بيتحدد بالشاشة، والمحتوى بيتسكرول جواها.
+        """
+        self.screen(1024, 600)
+        window = self.make("en")
+        window.set_language("en")
+        window.set_font_scale(140)
+        for _ in range(6):
+            self.app.processEvents()
+        need = window.workspace.minimumSizeHint()
+        window.resize(1, 1)
+        for _ in range(6):
+            self.app.processEvents()
+        guard = window.minimumSize()
+        self.assertGreater(need.height(), 600,
+                           "the content fits the screen, so this proves nothing")
+        self.assertLessEqual(guard.width(), 1024,
+                             "the guard demands %d px of a 1024 px screen" % guard.width())
+        self.assertLessEqual(guard.height(), 600,
+                             "the guard demands %d px of a 600 px screen" % guard.height())
+        self.assertLessEqual(window.width(), 1024)
+        self.assertLessEqual(window.height(), 600)
+        scroll = window.scroll
+        # الشريط الأفقي مسموح لما الشاشة نفسها أضيق من المحتوى: من غير كده
+        # المحتوى بيتقصّ أفقيًا ومفيش طريق توصله. وبيبقى مقفول على أي شاشة
+        # بتشيل عرض المحتوى، فالنافذة اللي اتضيّقت عن قصد مش بتاخده.
+        self.assertEqual(scroll.horizontalScrollBarPolicy(), QtCore.Qt.ScrollBarAsNeeded)
+        self.assertGreater(scroll.horizontalScrollBar().maximum(), 0,
+                           "the screen is narrower than the content and nothing scrolls sideways")
+        self.assertGreater(scroll.verticalScrollBar().maximum(), 0,
+                           "the content is taller than the window and nothing scrolls")
+        self.assertTrue(scroll.verticalScrollBar().isVisible(),
+                        "there is something to scroll and the scrollbar is not shown")
+
+    def test_moving_to_a_bigger_screen_releases_the_clamp(self):
+        """الحارس بيتقاس تاني لما الشاشة تتغير، في الاتجاهين.
+
+        سقف الشاشة الصغيرة ما ينفعش يفضل ثابت على شاشة كبيرة: لابتوب على
+        شاشة خارجية لازم يرجع للمحتوى، والعكس لازم ينزل للشاشة.
+        """
+        from subflow_qt.window import MainWindow
+        self.screen(1024, 600)
+        window = self.make("en")
+        window.set_language("en")
+        window.set_font_scale(140)
+        for _ in range(6):
+            self.app.processEvents()
+        window.resize(1, 1)
+        for _ in range(6):
+            self.app.processEvents()
+        clamped = window.minimumSize()
+        self.assertLessEqual(clamped.width(), 1024)
+
+        MainWindow._available = staticmethod(lambda: QtCore.QRect(0, 0, 1920, 1080))
+        window._on_screen_changed()
+        for _ in range(6):
+            self.app.processEvents()
+        window.resize(1, 1)
+        for _ in range(6):
+            self.app.processEvents()
+        released = window.minimumSize()
+        need = window.workspace.minimumSizeHint()
+        self.assertGreater(released.width(), clamped.width(),
+                           "the clamp stayed at %d px on a 1920 px screen" % released.width())
+        self.assertGreaterEqual(released.width(), need.width())
+        self.assertGreaterEqual(released.height(), need.height())
+
+        MainWindow._available = staticmethod(lambda: QtCore.QRect(0, 0, 1024, 768))
+        window._on_screen_changed()
+        for _ in range(6):
+            self.app.processEvents()
+        tightened = window.minimumSize()
+        self.assertLessEqual(tightened.width(), 1024,
+                             "the clamp did not follow the window back to the small screen")
+        self.assertLessEqual(tightened.height(), 768)
 
     def test_the_export_button_opens_the_dialog_instead_of_waiting_on_it(self):
         """زرار التصدير بيفتح النافذة ويرجع فوراً، والاختيار بيطلع بالإشارة.

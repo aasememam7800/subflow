@@ -143,7 +143,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self._rate_index = 0
         self._back_index = 0
         self._bind_player_keys()
-        self.setCentralWidget(self.workspace)
+        # الشاشة ممكن تبقى أصغر من اللي التخطيط بيطلبه: الحارس بيتحدد
+        # بالشاشة، والمحتوى بيسكرول جوه النافذة بدل ما النافذة تطلب مقاس
+        # الشاشة ما تقدرش تديه. الـWorkspace هو نفسه اللي بيتغلف.
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setObjectName("WorkspaceScroll")
+        self.scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.scroll.setWidget(self.workspace)
+        self.setCentralWidget(self.scroll)
         # المتابعة: بانل تحت الطابور، لأن ناتجه ملف بيدخل الطابور.
         # مقفولة لحد قرار الفتح: البانل نفسه مش بيتبني، فمفيش مدخل يوصله
         # المستخدم - لا بالماوس ولا بالكيبورد ولا بتخطيط محفوظ.
@@ -427,40 +437,73 @@ class MainWindow(QtWidgets.QMainWindow):
             layout.activate()
 
     def _content_minimum(self):
-        """أصغر مقاس المحتوى بيدخل فيه فعلًا، ومش بيعتمد على مكان النافذة.
+        """المحتوى بيلزم قد إيه عند العرض اللي النافذة هتاخده فعلًا.
 
-        العرض والطلب بيعتمدوا على بعض في الاتجاهين: الأعمدة نسبة من عرض
-        النافذة، والنص الملفوف بيطلب ارتفاع أكبر لما العرض يقل. فاللفة بتسأل
-        عند المقاس اللي الحارس هيفرضه هو (ناقص الحواف) وتكبر لحد ما الطلب
-        يدخل فيه. المقاس اللي بيتقاس عنده هو المقاس اللي بيتفرض على المساحة،
-        مش مقاس النافذة الحالي، فالحارس رقم واحد لنفس المحتوى من أي مكان.
+        مفيش «مقاس أدنى للمحتوى» مستقل عن المقاس اللي بيتسأل عنده: التخطيط
+        بيرجّع رقم أكبر لما العرض يقل (النص بيلفّ، والأعمدة نسبة من العرض)،
+        وده اتقاس: ar 100% بيرجّع ١١٤٧ عند عرض ١ بكسل و٩٨٨ عند عرض النافذة.
+        فالحارس معرّف هنا على مقاس حقيقي: عرض الفتح (أو الشاشة لو هي أضيق)،
+        والطلب بيتقاس عنده هو. اللي يزيد عن كده بيسكرول جواها.
+
+        العرض المرجعي هو min(عرض الفتح، عرض الشاشة): عرض الفتح هو اللي
+        المستخدم بياخده فعلًا، والشاشة سقف. نفس الحاجة للارتفاع.
         """
-        chrome_w = max(0, self.width() - self.workspace.width())
-        chrome_h = max(0, self.height() - self.workspace.height())
-        size = QtCore.QSize(1, 1)
-        for _ in range(60):
-            need = self._workspace_need(max(1, size.width() - chrome_w),
-                                        max(1, size.height() - chrome_h))
-            want = QtCore.QSize(need.width() + chrome_w,
-                                need.height() + chrome_h)
-            if want.width() <= size.width() and want.height() <= size.height():
-                break
-            size = QtCore.QSize(max(size.width(), want.width()),
-                                max(size.height(), want.height()))
-        return size
+        # الحواف من شريط السكرول بس، مش من مقاس النافذة الحالي: قياسها من
+        # النافذة بيخلي الحارس يختلف حسب المقاس اللي النافذة كانت عليه.
+        chrome_w = 0
+        chrome_h = 0
+        scroll = getattr(self, "scroll", None)
+        if scroll is not None:
+            bar = scroll.verticalScrollBar()
+            chrome_w += bar.sizeHint().width()
+            chrome_h += bar.sizeHint().height()
+        opening_w, opening_h = self._start_size()
+        limit = self._screen_limit()
+        ref_w = opening_w if limit is None else min(opening_w, limit.width())
+        ref_h = opening_h if limit is None else min(opening_h, limit.height())
+        need = self._workspace_need(max(1, ref_w - chrome_w),
+                                    max(1, ref_h - chrome_h))
+        return QtCore.QSize(need.width() + chrome_w, need.height() + chrome_h)
 
     def _apply_minimum_size(self):
-        """الحارس: النافذة ما بتنزلش تحت المقاس اللي المحتوى محتاجه دلوقتي."""
+        """الحارس: النافذة ما بتنزلش تحت المحتوى، ولا تطلب أكتر من الشاشة."""
         if not self.isVisible():
             return
         updates = self.updatesEnabled()
         self.setUpdatesEnabled(False)
         try:
             need = self._content_minimum()
+            limit = self._screen_limit()
+            if limit is not None:
+                need = QtCore.QSize(min(need.width(), limit.width()),
+                                    min(need.height(), limit.height()))
         finally:
             self.setUpdatesEnabled(updates)
         if (self.minimumWidth(), self.minimumHeight()) != (need.width(), need.height()):
             self.setMinimumSize(need.width(), need.height())
+
+    def _screen_limit(self):
+        """أكبر مقاس النافذة مسموح تطلبه: الشاشة المتاحة، مش أكتر."""
+        rect = self._available()
+        if rect is None or rect.width() < 300 or rect.height() < 300:
+            return None
+        return QtCore.QSize(rect.width(), rect.height())
+
+    def _watch_screens(self):
+        """الشاشة بتتغيّر: سقف الشاشة الصغيرة ما يفضلش ثابت على الكبيرة."""
+        if not getattr(self, "_screen_signals", False):
+            app = QtWidgets.QApplication.instance()
+            if app is not None:
+                app.screenAdded.connect(self._on_screen_changed)
+                app.screenRemoved.connect(self._on_screen_changed)
+                self._screen_signals = True
+        handle = self.windowHandle()
+        if handle is not None and not getattr(self, "_screen_watched", False):
+            handle.screenChanged.connect(self._on_screen_changed)
+            self._screen_watched = True
+
+    def _on_screen_changed(self, _screen=None):
+        self._apply_minimum_size()
 
     # ---------- نصوص ومظهر ----------
     def retranslate(self):
@@ -2210,6 +2253,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # النداء مربوط بالنافذة كـcontext عشان لو اتقفلت قبل اللفة ما يبقاش
         # فيه نداء على نافذة متمسوحة.
         QtCore.QTimer.singleShot(0, self, self._apply_minimum_size)
+        self._watch_screens()
         if not self._setup_shown:
             self._setup_shown = True
             QtCore.QTimer.singleShot(0, self, self._check_tools_on_first_show)
