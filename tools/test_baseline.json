@@ -264,7 +264,7 @@
     "plain": 0
   },
   "tests/test_qt_close_lock.py": {
-    "methods": 10,
+    "methods": 11,
     "plain": 0
   },
   "tests/test_qt_cue_preview.py": {

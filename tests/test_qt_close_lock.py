@@ -28,7 +28,7 @@ import tkstub  # noqa: E402
 tkstub.install()
 
 try:
-    from PySide6 import QtGui, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
     HAVE_QT = True
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
@@ -423,6 +423,52 @@ class CloseTest(unittest.TestCase):
                          "the process was not told to exit")
         fake.release.set()
         window.wait_for_thread(3000)
+
+    def test_a_wedged_worker_and_an_explicit_close_now_closes_the_window(self):
+        """عامل متجمّد والمستخدم قال «اقفل دلوقتي»: القفل بيتنفّذ، مش يستنى مؤقت.
+
+        الفرق عن اللي قبله إن ده قرار مش سكوت: الإجابة «اقفل» لازم تقفل
+        بنفسها، مش تعتمد على مؤقت مفرد خلص خلاص.
+        """
+        folder, logs = self.data_dir()
+        fake, window = self.make(logs, StubbornEngine, wedged=True)
+        window.show()
+        self.app.processEvents()
+        window.add_paths([test_qt.make_video(folder, "one.mp4")])
+        self.assertTrue(window.start_batch())
+        self.wait_started(fake, window)
+        self.addCleanup(fake.release.set)
+
+        event = self.close(window)
+        self.assertFalse(event.isAccepted(), "the close was accepted synchronously")
+        self.assertTrue(window._close_pending, "no pending close was started")
+
+        closes = []
+
+        class _CloseSpy(QtCore.QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QtCore.QEvent.Close:
+                    closes.append(True)
+                return False
+
+        spy = _CloseSpy()
+        window.installEventFilter(spy)
+        window.ask_force_close = lambda: True          # المستخدم قال اقفل دلوقتي
+        window._close_wait_expired()
+
+        self.assertTrue(self.wait_for(lambda: not window.isVisible()),
+                        "an explicit close now left the window waiting on a wedged worker")
+        # نافذة مخفية كانت هتعدّي الفحص اللي فوق: القفل بيبعت حدث قفل، والإخفاء مش بيبعته
+        self.assertTrue(closes, "the window was hidden, not closed")
+        self.assertEqual([w for w in self.app.topLevelWidgets()
+                          if isinstance(w, QtWidgets.QMainWindow) and w.isVisible()], [],
+                         "a main window is still on screen after the explicit close")
+        self.assertEqual(0, getattr(fake, "exited", None),
+                         "an explicit close now did not tell the process to exit")
+        self.assertTrue(getattr(fake, "lock_released", False),
+                        "an explicit close now left the session lock behind")
+        self.assertIn("the user chose to close now", "\n".join(fake.logs),
+                      "the log does not say which close path was taken")
 
 
 @unittest.skipUnless(HAVE_QT, "needs PySide6")

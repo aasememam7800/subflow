@@ -2675,10 +2675,14 @@ class MainWindow(QtWidgets.QMainWindow):
         answer = self.ask_force_close()
         if answer is False:
             # المستخدم قال استنى: بنفضل مستنيين، وبنسأله تاني بعد المهلة
+            self.engine.log("Close: the user chose to keep waiting for the work to stop")
             self._close_timer.start(self.CLOSE_GRACE_MS)
             return
         if answer is None:
+            self.engine.log("Close: nobody answered the question - closing anyway")
             self.workspace.lines.status_message(tr("close_no_answer"))
+        else:
+            self.engine.log("Close: the user chose to close now")
         self._force_close()
 
     def ask_force_close(self):
