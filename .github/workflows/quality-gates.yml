@@ -69,6 +69,10 @@ jobs:
       # نفسه، فالبوّابة بتعيد بناءه من أبويه وبتقول إن ده كل اللي بتثبته.
       - name: Rebuild the landing and check what this trigger can vouch for
         shell: bash
+        env:
+          # gh api وgh run مش بيتوثقوا من غير التوكن ده، والفشل كان بيتبلع
+          # بـ|| true فالتحميل ما كانش بيشتغل أصلًا.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # الشجرة المتوقعة بتتقرا من شهادة الـrun نفسه، مش من الكوميت اللي
@@ -83,14 +87,15 @@ jobs:
                 --base "${{ github.event.pull_request.base.sha }}" \
                 --head "${{ github.event.pull_request.head.sha }}" \
                 --expect-tree "$MEASURED" \
-                --commit HEAD
+                --commit HEAD | tee merge-tree.log
               ;;
             merge_group)
               # merge_group.head_sha هو الدمج اللي بيتفحص نفسه، فمقارنته كأنه
               # طرف خارجي هتكون دائرية زي الـpush. عشان كده الوضع الأضيق
               # بيتطلب بالاسم: --determinism-only، والبوّابة بتقول في اللوج
               # إن ده كل اللي بتثبته. من غيره كوميت دمج من غير شهادة بيفشل.
-              python3 tools/merge_tree_gate.py --commit HEAD --determinism-only
+              python3 tools/merge_tree_gate.py --commit HEAD --determinism-only \
+                | tee merge-tree.log
               ;;
             *)
               # push على main وworkflow_dispatch. على push بنجيب شهادة الـrun
@@ -98,33 +103,204 @@ jobs:
               # اللي هبطت. من غير الشهادة دي مفيش مقارنة، والبوّابة بترفض
               # تعدّي كوميت واحد من غير مقارنة.
               IDENTITY=""
+              REFUSAL=""
               PR="$(git log -1 --format=%s HEAD | sed -n 's/^Merge pull request #\([0-9][0-9]*\) .*/\1/p')"
-              if [ -n "$PR" ]; then
-                PR_HEAD="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)"
-                RUN_ID="$(gh run list --repo "$GITHUB_REPOSITORY" \
-                  --workflow quality-gates.yml --commit "$PR_HEAD" \
-                  --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)"
-                if [ -n "$RUN_ID" ] && [ "$RUN_ID" != "null" ]; then
-                  gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
-                    -n ci-identity-merge-tree -D pr-identity || true
-                  IDENTITY="$(ls pr-identity/ci-identity-*.json 2>/dev/null || true)"
+              if [ -z "$PR" ]; then
+                REFUSAL="no PR in the landing's subject: this push names no pull request, so there is no run to take a tested tree from"
+              else
+                # العنوان متغيّر، فمش دليل: الـPR لازم يقول هو نفسه إن الدمج ده
+                # دمجه، وإلا الشكل ده يقبل أي PR بالعنوان.
+                LANDED="$(git rev-parse HEAD)"
+                MERGED="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .merge_commit_sha || true)"
+                if [ -z "$MERGED" ] || [ "$MERGED" != "$LANDED" ]; then
+                  REFUSAL="the subject names PR #$PR but the API says its merge commit is ${MERGED:-unknown}, not $LANDED: the subject is not evidence for this landing"
+                else
+                  PR_HEAD="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)"
+                  CANDIDATES="$(gh run list --repo "$GITHUB_REPOSITORY" \
+                    --workflow quality-gates.yml --commit "$PR_HEAD" \
+                    --json databaseId,event,status,conclusion \
+                    --jq '[.[] | select(.event == "pull_request" and .status == "completed" and .conclusion == "success")] | length' \
+                    2>/dev/null || echo "")"
+                  if [ -z "$CANDIDATES" ]; then
+                    REFUSAL="the run list could not be read for PR #$PR head $PR_HEAD: a fetch that did not happen is not a missing run"
+                  elif [ "$CANDIDATES" -eq 0 ]; then
+                    REFUSAL="no successful pull_request run exists on PR #$PR head $PR_HEAD, so there is no tested tree to compare against"
+                  elif [ "$CANDIDATES" -gt 1 ]; then
+                    REFUSAL="$CANDIDATES successful pull_request runs exist on PR #$PR head $PR_HEAD: refusing to pick one"
+                  else
+                    RUN_ID="$(gh run list --repo "$GITHUB_REPOSITORY" \
+                      --workflow quality-gates.yml --commit "$PR_HEAD" \
+                      --json databaseId,event,status,conclusion \
+                      --jq '[.[] | select(.event == "pull_request" and .status == "completed" and .conclusion == "success")][0].databaseId')"
+                    if gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                         -n ci-identity-merge-tree -D pr-identity; then
+                      IDENTITY="$(ls pr-identity/ci-identity-*.json 2>/dev/null || true)"
+                      if [ -n "$IDENTITY" ]; then
+                        echo "tested identity retrieved from run $RUN_ID: $(echo $IDENTITY | tr '\n' ' ')"
+                      else
+                        REFUSAL="run $RUN_ID downloaded but carried no ci-identity-*.json: no evidence arrived"
+                      fi
+                    else
+                      REFUSAL="the download of run $RUN_ID failed: this is a failed fetch, not an absent run"
+                    fi
+                  fi
                 fi
               fi
-              # كل الشهادات بتتمرر، مش واحدة منهم: `head -1` كان اختيار صامت
-              # بين شهادتين ممكن يقولوا حاجات مختلفة، والبوّابة بترفض التعارض.
-              echo "tested identities from the PR run: ${IDENTITY:-none}"
-              if [ -z "$IDENTITY" ]; then
-                # الرفض بالتصميم، مش عطل عابر: مفيش شهادة يعنى مفيش مقارنة،
-                # ومفيش مقارنة يعنى مفيش نجاح. البوّابة تحت هي اللي بتفشل،
-                # والسطر ده بيقول السبب قبلها عشان ما يتقريش كخطأ شبكة.
-                echo "::error::no tested identity could be fetched for this landing. This is a refusal, not a transient failure: with no identity there is nothing to compare the landed tree against, so this gate does not pass."
+              if [ -n "$REFUSAL" ]; then
+                echo "::error::${REFUSAL}. This is a refusal, not a transient failure: with no tested identity there is nothing to compare the landed tree against, so this gate does not pass."
               fi
               if [ -n "$IDENTITY" ]; then
                 python3 tools/merge_tree_gate.py --commit HEAD \
-                  --allow-single-parent --tested-identity $IDENTITY
+                  --tested-identity $IDENTITY | tee merge-tree.log
               else
+                python3 tools/merge_tree_gate.py --commit HEAD | tee merge-tree.log
+              fi
+              ;;
+          esac
+
+      - name: Say what this event proved
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          # الملخص بيقرا اللي البوّابة قررته فعلًا (سطر OUTCOME)، مش نص ثابت
+          # لكل فرع حدث: النص الثابت كان بيقول إن مفيش مقارنة حتى لما تكون فيه.
+          outcome="$(sed -n 's/^  OUTCOME: //p' merge-tree.log 2>/dev/null | tail -1)"
+          {
+            case "$outcome" in
+              tested-tree-compared)
+                echo "### The tree this run measured was compared, and matched"
+                echo "The gate compared the tree it measured against a tested tree recorded outside this run, and they match. The comparison is in the merge tree identity log above."
+                ;;
+              determinism-only)
+                echo "### This run proves determinism only, and says so by name"
+                echo "No tested identity was supplied, so the landed tree was NOT compared against a tree the checks ran on. The gate ran in --determinism-only mode, and that is the whole claim."
+                ;;
+              *)
+                echo "### This run did not accept a landing"
+                echo "The gate refused, or did not reach a verdict. The reason is in the merge tree identity log above."
+                ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the identity for the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-identity-identity
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
+          if-no-files-found: warn
+
+  merge-tree:
+    # الاسم محايد لأنه بيظهر على كل الـtriggers، والادعاء القوي بيتقال
+    # في الملخص على pull_request بس. الاسم القديم كان بيدّعي حاجة مش
+    # مقدرة على push ولا على merge_group.
+    name: merge tree is deterministic
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code with its history
+        uses: actions/checkout@v4
+        with:
+          # إعادة بناء الدمج محتاجة الأبوين كاملين، والـcheckout السطحي مالوش
+          # تاريخ يبني منه حاجة.
+          fetch-depth: 0
+
+      - name: Record the run identity
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
+
+      # الاسم بيوصف اللي بيتعمل فعلًا: على pull_request فيه طرفين من الحدث
+      # وشجرة مقيسة نقارن بها، وعلى push/merge_group مفيش غير الكوميت
+      # نفسه، فالبوّابة بتعيد بناءه من أبويه وبتقول إن ده كل اللي بتثبته.
+      - name: Rebuild the landing and check what this trigger can vouch for
+        shell: bash
+        env:
+          # gh api وgh run مش بيتوثقوا من غير التوكن ده، والفشل كان بيتبلع
+          # بـ|| true فالتحميل ما كانش بيشتغل أصلًا.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # الشجرة المتوقعة بتتقرا من شهادة الـrun نفسه، مش من الكوميت اللي
+          # بيتفحص. والطرفين بيتقالوا من الحدث: لو البوّابة خدت الأبوين من
+          # الكوميت، كانت بتثبت إن الدمج حتمي وخلاص — مش إن الشجرة دي هي اللي
+          # اشتغلت عليها الفحوص.
+          MEASURED="$(python3 -c "import json; print(json.load(open('ci-identity-${GITHUB_JOB}.json'))['tree'])")"
+          echo "tree this run measured: $MEASURED"
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              python3 tools/merge_tree_gate.py \
+                --base "${{ github.event.pull_request.base.sha }}" \
+                --head "${{ github.event.pull_request.head.sha }}" \
+                --expect-tree "$MEASURED" \
+                --commit HEAD | tee merge-tree.log
+              ;;
+            merge_group)
+              # merge_group.head_sha هو الدمج اللي بيتفحص نفسه، فمقارنته كأنه
+              # طرف خارجي هتكون دائرية زي الـpush. عشان كده الوضع الأضيق
+              # بيتطلب بالاسم: --determinism-only، والبوّابة بتقول في اللوج
+              # إن ده كل اللي بتثبته. من غيره كوميت دمج من غير شهادة بيفشل.
+              python3 tools/merge_tree_gate.py --commit HEAD --determinism-only \
+                | tee merge-tree.log
+              ;;
+            *)
+              # push على main وworkflow_dispatch. على push بنجيب شهادة الـrun
+              # اللي فحصت الـPR نفسه، ونقارن الشجرة اللي اشتغل عليها بالشجرة
+              # اللي هبطت. من غير الشهادة دي مفيش مقارنة، والبوّابة بترفض
+              # تعدّي كوميت واحد من غير مقارنة.
+              IDENTITY=""
+              REFUSAL=""
+              PR="$(git log -1 --format=%s HEAD | sed -n 's/^Merge pull request #\([0-9][0-9]*\) .*/\1/p')"
+              if [ -z "$PR" ]; then
+                REFUSAL="no PR in the landing's subject: this push names no pull request, so there is no run to take a tested tree from"
+              else
+                # العنوان متغيّر، فمش دليل: الـPR لازم يقول هو نفسه إن الدمج ده
+                # دمجه، وإلا الشكل ده يقبل أي PR بالعنوان.
+                LANDED="$(git rev-parse HEAD)"
+                MERGED="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .merge_commit_sha || true)"
+                if [ -z "$MERGED" ] || [ "$MERGED" != "$LANDED" ]; then
+                  REFUSAL="the subject names PR #$PR but the API says its merge commit is ${MERGED:-unknown}, not $LANDED: the subject is not evidence for this landing"
+                else
+                  PR_HEAD="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)"
+                  CANDIDATES="$(gh run list --repo "$GITHUB_REPOSITORY" \
+                    --workflow quality-gates.yml --commit "$PR_HEAD" \
+                    --json databaseId,event,status,conclusion \
+                    --jq '[.[] | select(.event == "pull_request" and .status == "completed" and .conclusion == "success")] | length' \
+                    2>/dev/null || echo "")"
+                  if [ -z "$CANDIDATES" ]; then
+                    REFUSAL="the run list could not be read for PR #$PR head $PR_HEAD: a fetch that did not happen is not a missing run"
+                  elif [ "$CANDIDATES" -eq 0 ]; then
+                    REFUSAL="no successful pull_request run exists on PR #$PR head $PR_HEAD, so there is no tested tree to compare against"
+                  elif [ "$CANDIDATES" -gt 1 ]; then
+                    REFUSAL="$CANDIDATES successful pull_request runs exist on PR #$PR head $PR_HEAD: refusing to pick one"
+                  else
+                    RUN_ID="$(gh run list --repo "$GITHUB_REPOSITORY" \
+                      --workflow quality-gates.yml --commit "$PR_HEAD" \
+                      --json databaseId,event,status,conclusion \
+                      --jq '[.[] | select(.event == "pull_request" and .status == "completed" and .conclusion == "success")][0].databaseId')"
+                    if gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                         -n ci-identity-merge-tree -D pr-identity; then
+                      IDENTITY="$(ls pr-identity/ci-identity-*.json 2>/dev/null || true)"
+                      if [ -n "$IDENTITY" ]; then
+                        echo "tested identity retrieved from run $RUN_ID: $(echo $IDENTITY | tr '\n' ' ')"
+                      else
+                        REFUSAL="run $RUN_ID downloaded but carried no ci-identity-*.json: no evidence arrived"
+                      fi
+                    else
+                      REFUSAL="the download of run $RUN_ID failed: this is a failed fetch, not an absent run"
+                    fi
+                  fi
+                fi
+              fi
+              if [ -n "$REFUSAL" ]; then
+                echo "::error::${REFUSAL}. This is a refusal, not a transient failure: with no tested identity there is nothing to compare the landed tree against, so this gate does not pass."
+              fi
+              if [ -n "$IDENTITY" ]; then
                 python3 tools/merge_tree_gate.py --commit HEAD \
-                  --allow-single-parent
+                  --tested-identity $IDENTITY | tee merge-tree.log
+              else
+                python3 tools/merge_tree_gate.py --commit HEAD | tee merge-tree.log
               fi
               ;;
           esac

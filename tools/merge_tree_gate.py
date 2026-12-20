@@ -212,6 +212,9 @@ def choose_identity(records, landed_parent):
     return record, ""
 
 
+_OUTCOME = ["refused"]
+
+
 def check_commit(root, rev, allow_single_parent=False, tested_identity=None,
                  determinism_only=False):
     """يبني الحكم على مسار مالوش طرفين من الحدث (push وworkflow_dispatch).
@@ -267,6 +270,7 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None,
                     print("  MODE   : determinism only (--determinism-only). No tested "
                           "identity was supplied, so the tested tree is NOT compared; "
                           "that is the whole claim, and it is narrower on purpose")
+                    _OUTCOME[0] = "determinism-only"
                     print("  MATCH: the landing is exactly the merge of its two parents")
                     print("=" * 68)
                     return 0
@@ -286,6 +290,16 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None,
                           "landing")
                     print("=" * 68)
                     return 1
+                if identity_head(record) != parents[1]:
+                    print("  tested : head %s (commit %s)"
+                          % (identity_head(record) or "(none)",
+                             record.get("commit", "?")))
+                    print("  landing: second parent %s" % parents[1])
+                    print("  MISMATCH: the identity was recorded for another head. An "
+                          "equal base and an equal tree do not identify the head: two "
+                          "different heads can produce the same tree")
+                    print("=" * 68)
+                    return 1
                 if record["tree"] != landed_tree:
                     print("  tested : %s (from %s)"
                           % (record["tree"], record.get("commit", "?")))
@@ -295,6 +309,7 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None,
                         print("    %s" % row)
                     print("=" * 68)
                     return 1
+                _OUTCOME[0] = "tested-tree-compared"
                 print("  tested : %s (commit %s) — MATCH"
                       % (record["tree"], record["commit"]))
             print("  MATCH: the landing is exactly the merge of its two parents")
@@ -336,6 +351,7 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None,
                 print("    %s" % row)
             print("=" * 68)
             return 1
+        _OUTCOME[0] = "tested-tree-compared"
         print("  tested : %s (commit %s)"
               % (record["tree"], record["commit"]))
         print("  MATCH: the landing is the tree the PR's own run recorded")
@@ -379,6 +395,7 @@ def check_pair(root, base, head, expect_tree, commit=""):
         return 1
     print("  rebuilt: %s" % rebuilt)
     if rebuilt == expect_tree:
+        _OUTCOME[0] = "tested-tree-compared"
         print("  MATCH")
         print("=" * 68)
         return 0
@@ -538,6 +555,28 @@ def self_test():
     cases.append(("a merge with no identity fails closed", clean_merge, False, 1, None))
     cases.append(("--determinism-only names the narrower claim", clean_merge, False, 0, None))
 
+    # قاعدة مطابقة وشجرة مطابقة ورأس مختلف: الشجرة مش بتعرّف الرأس، لأن
+    # رأسين مختلفين ممكن يطلّعوا نفس الشجرة. لازم يفشل ويسمّي الرأسين.
+    merge_base = parents_of(root, clean_merge)[0]
+    merge_head = parents_of(root, clean_merge)[1]
+    other_head = plain if plain != merge_head else resolved_merge
+    wrong_head_identity = {"commit": clean_merge,
+                           "tree": tree_of(root, clean_merge),
+                           "parents": [merge_base, other_head],
+                           "github_ref": "refs/pull/1/merge"}
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        code = check_commit(root, clean_merge,
+                            tested_identity=[wrong_head_identity])
+    printed = buffer.getvalue()
+    ok = (code == 1 and "recorded for another head" in printed
+          and merge_head in printed and other_head in printed)
+    failures += 0 if ok else 1
+    print("SELF-TEST %s: a matching base and tree with another head -> exit %d "
+          "(wanted 1), names both heads %s"
+          % ("PASS" if ok else "FAIL", code,
+             merge_head in printed and other_head in printed))
+
     # مسار الـpush: مفيش طرفين من الحدث، فالبوّابة لازم تقول إنها مش بتثبت
     # الشجرة المفحوصة، وممنوع تطبع ادعاء المطابقة
     measured = tree_of(root, clean_merge)
@@ -594,8 +633,9 @@ def self_test():
     cases.append(("the checked commit is not the event's tree", other_base, False, 1))
 
     shutil.rmtree(scratch, ignore_errors=True)
-    print("self-test: %d case(s), %d failure(s)"
-          % (len(cases) + len(guarded_results), failures))
+    print("self-test: %d table case(s) + %d guarded case(s) + the standalone "
+          "checks above, %d failure(s)"
+          % (len(cases), len(guarded_results), failures))
     return 1 if failures else 0
 
 
@@ -634,8 +674,10 @@ def main(argv=None):
     if args.base or args.head or args.expect_tree:
         if not (args.base and args.head and args.expect_tree):
             parser.error("--base, --head and --expect-tree go together")
-        return check_pair(args.root, args.base, args.head, args.expect_tree,
+        code = check_pair(args.root, args.base, args.head, args.expect_tree,
                           commit=args.commit)
+        print("  OUTCOME: %s" % _OUTCOME[0])
+        return code
     if args.expected_tree:
         parser.error("--expected-tree is circular on this path: the only tree a "
                      "push run has is the one it checked out, so comparing it "
@@ -644,10 +686,13 @@ def main(argv=None):
                      "and cannot claim")
     identity = (read_tested_identity(args.tested_identity)
                 if args.tested_identity else None)
-    return check_commit(args.root, args.commit or "HEAD",
+    code = check_commit(args.root, args.commit or "HEAD",
                         allow_single_parent=args.allow_single_parent,
                         tested_identity=identity,
                         determinism_only=args.determinism_only)
+    # آخر سطر: اللي البوّابة قررته فعلًا، عشان الملخص ما يخمّنش من فرع الحدث.
+    print("  OUTCOME: %s" % _OUTCOME[0])
+    return code
 
 
 if __name__ == "__main__":
