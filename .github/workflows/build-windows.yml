@@ -25,6 +25,15 @@ on:
         default: false
         type: boolean
 
+# One run per pull request: a new commit cancels the run still working on the
+# old head, so two pushes no longer queue two full pipelines. Only pull
+# requests cancel. A merge_group entry must keep its checks - a cancelled one
+# is not a result, and the queue rejects the entry - and a push to main is the
+# record of what landed on main, so neither is cancelled.
+concurrency:
+  group: build-windows-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Fast, dependency-free gate: the static checks and the proof that the shards
   # below cover every test file exactly once.
@@ -46,8 +55,23 @@ jobs:
       # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
       - name: Record the run identity
         run: python tools/ci_identity.py
+      # A documentation-only change still runs every job, so each required
+      # check reports its own conclusion; only the heavy steps are skipped.
+      # It is deliberately not `on.pull_request.paths`: six of the seven
+      # required contexts come from this workflow, and a workflow that never
+      # starts leaves its checks "Expected - waiting for status", which blocks
+      # the pull request forever. It is also not a job-level `if`: GitHub
+      # reports a skipped job as "Success", so a job skipped because a job
+      # before it failed would turn a red pipeline green.
+      - name: Decide whether this change can affect the program
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: python tools/ci_scope.py --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
 
       - name: Static release checks
+        if: steps.scope.outputs.docs_only != 'true'
         run: python check_release.py
 
       # The shards run selected files, and a selected run compares only the
@@ -56,12 +80,14 @@ jobs:
       # still assigned, or a whole baselined file that disappeared, fails here
       # even though every shard would have been green on its own slice.
       - name: Baseline check over the whole tree
+        if: steps.scope.outputs.docs_only != 'true'
         run: python tools/run_tests.py --check-baseline
 
       # A shard that silently dropped a file would make CI faster and worthless
       # at the same time. This fails unless the union of the shards is exactly
       # the set of files tools/run_tests.py discovers, each of them once.
       - name: Shard coverage check
+        if: steps.scope.outputs.docs_only != 'true'
         run: python tools/shard_plan.py --check --of 4
 
   # The suite used to be one 27-minute step. It is four parallel shards now,
@@ -99,8 +125,17 @@ jobs:
       # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
       - name: Record the run identity
         run: python tools/ci_identity.py
+      # نفس قرار الـstatic: خطوات ثقيلة بس هي اللي بتتخطى، والوظيفة نفسها
+      # بتشتغل وبتخلص بنجاح حقيقي، فالـcheck بيتبلّغ فعلًا.
+      - name: Decide whether this change can affect the program
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: python tools/ci_scope.py --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
 
       - name: Install dependencies
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt -r requirements-build.txt
@@ -113,6 +148,7 @@ jobs:
         run: python tools/discovery_parity.py
 
       - name: Put ffmpeg and ffprobe in build\tools
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         env:
           # Two different builds of the same FFmpeg line, each pinned by URL and
@@ -218,6 +254,7 @@ jobs:
           Remove-Item ffmpeg-tmp -Recurse -Force
 
       - name: Put build\tools on PATH
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $tools = Join-Path $env:GITHUB_WORKSPACE 'build\tools'
@@ -225,6 +262,7 @@ jobs:
           & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
 
       - name: Plan shard ${{ matrix.shard }} of 4
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -234,6 +272,7 @@ jobs:
           Get-Content shard.txt
 
       - name: Unit tests (shard ${{ matrix.shard }} of 4)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
@@ -315,13 +354,23 @@ jobs:
       # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
       - name: Record the run identity
         run: python tools/ci_identity.py
+      # نفس قرار الـstatic: خطوات ثقيلة بس هي اللي بتتخطى، والوظيفة نفسها
+      # بتشتغل وبتخلص بنجاح حقيقي، فالـcheck بيتبلّغ فعلًا.
+      - name: Decide whether this change can affect the program
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: python tools/ci_scope.py --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
 
       - name: Install dependencies
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt -r requirements-build.txt
 
       - name: Put ffmpeg and ffprobe in build\tools
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         env:
           # Two different builds of the same FFmpeg line, each pinned by URL and
@@ -427,6 +476,7 @@ jobs:
           Remove-Item ffmpeg-tmp -Recurse -Force
 
       - name: Put build\tools on PATH
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $tools = Join-Path $env:GITHUB_WORKSPACE 'build\tools'
@@ -434,15 +484,18 @@ jobs:
           & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
 
       - name: Build the exe (PyInstaller, one folder)
+        if: steps.scope.outputs.docs_only != 'true'
         run: python -m PyInstaller --noconfirm --clean subflow_qt.spec
 
       - name: Make sure the exe was produced
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           if (-not (Test-Path 'dist\SubFlow4\SubFlow4.exe')) { Write-Error 'dist\SubFlow4\SubFlow4.exe was not produced'; exit 1 }
           Get-Item 'dist\SubFlow4\SubFlow4.exe' | Select-Object FullName, Length
 
       - name: Build the installer (Inno Setup)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $match = Select-String -Path 'video_clean.py' -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
@@ -453,6 +506,7 @@ jobs:
           & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" installer_qt.iss
 
       - name: Check the installer file
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $setup = "dist\SubFlow4_Setup_v$env:APP_VERSION.exe"
@@ -466,6 +520,7 @@ jobs:
           if ($f.Length -lt 5MB) { Write-Error 'the installer is suspiciously small'; exit 1 }
 
       - name: Install the app from the installer (smoke test)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\SubFlow4_Setup_v$env:APP_VERSION.exe").Path
@@ -484,6 +539,7 @@ jobs:
       # input from one place, so a real Arabic recording can replace e2e\sample.mp4
       # without touching the job.
       - name: Make the speech sample for the end-to-end run
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -528,6 +584,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=16'
 
       - name: Cache the models the end-to-end run needs
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -536,6 +593,7 @@ jobs:
           key: subflow-e2e-models-${{ runner.os }}-tiny-argos-ar-en-v2
 
       - name: End-to-end on the installed app (transcribe, translate, burn)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -595,6 +653,7 @@ jobs:
       # Gates the moment a signing credential appears in the repository, and
       # stays out of the way (green, with a line in the log) until then.
       - name: Verify the Authenticode signature when a signing credential exists
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         env:
           SIGNING_PFX_BASE64: ${{ secrets.SUBFLOW_SIGNING_PFX_BASE64 }}
@@ -629,7 +688,7 @@ jobs:
       # and the installer, and installs from it - it just leaves no downloadable
       # artifact behind. Nothing about the build itself depends on this flag.
       - name: Upload the app folder
-        if: ${{ inputs.publish_binaries == true }}
+        if: ${{ inputs.publish_binaries == true && steps.scope.outputs.docs_only != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-onedir
@@ -637,7 +696,7 @@ jobs:
           retention-days: 3
 
       - name: Upload the installer
-        if: ${{ inputs.publish_binaries == true }}
+        if: ${{ inputs.publish_binaries == true && steps.scope.outputs.docs_only != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-setup
