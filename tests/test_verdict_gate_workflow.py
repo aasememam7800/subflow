@@ -216,8 +216,6 @@ class TheConcurrencyGroup(unittest.TestCase):
         self.assertEqual(group_line(read()), group_line(read(REHEARSAL)))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 def python_blocks(block):
@@ -263,3 +261,7 @@ def run_heredoc(body, decision):
         if result.returncode != 0:
             raise AssertionError("the workflow block failed: %s" % result.stderr)
         return result.stdout
+
+
+if __name__ == "__main__":
+    unittest.main()
