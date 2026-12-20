@@ -170,6 +170,53 @@ class RunnerGuards(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("STALE REMOVAL tests/test_beta.py", result.stdout)
 
+    def test_an_unmatched_removal_entry_cannot_cover_a_loss(self):
+        """مدخل شيل مش مطابق ما بيعفيش فقد: الرصيد من مطابقة، مش من سطر."""
+        alpha = (self.root / "tests" / "test_alpha.py").read_text(encoding="utf-8")
+        (self.root / "tests" / "test_alpha.py").write_text(
+            alpha.split("class AlphaCase")[0], encoding="utf-8")
+        # مدخل بالاسم الصح والمسار الغلط: الاسم لوحده ما بيعفيش، المطابقة
+        # (ملف + اسم) في جرد الـbase هي اللي بتعفي
+        self.write_removals({"tests/test_beta.py::AlphaCase.test_three":
+                             "names the right test in the wrong file"})
+        self.commit("drop a test and record the wrong name")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("LOST AlphaCase.test_three", result.stdout)
+
+        # ونفس الشيل بمدخل مطابق: بيعدّي
+        self.write_removals({"tests/test_alpha.py::AlphaCase.test_three":
+                             "removed on purpose in this change"})
+        self.commit("record the removal that really happened")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("LOST", result.stdout)
+
+    def test_a_base_with_no_tests_directory_is_an_error_not_an_empty_inventory(self):
+        """جرد صفر اختبار بيخلّي كل شيل مبرَّر: لازم يفشل بصراحة."""
+        bare = self.root / "notests"
+        shutil.copytree(str(self.root / "tools"), str(bare / "tools"))
+        (bare / "engine.py").write_text("x = 1\n", encoding="utf-8")
+        git(bare, "init")
+        git(bare, "config", "user.email", "runner-guards@example.invalid")
+        git(bare, "config", "user.name", "runner guards")
+        git(bare, "config", "commit.gpgsign", "false")
+        git(bare, "add", "-A")
+        git(bare, "commit", "-m", "a base with no tests")
+        base = git(bare, "rev-parse", "HEAD").stdout.strip()
+        (bare / "tests").mkdir()
+        (bare / "tests" / "test_one.py").write_text(
+            "def test_one():\n    assert True\n", encoding="utf-8")
+        git(bare, "add", "-A")
+        git(bare, "commit", "-m", "a commit that adds a test on top of it")
+        result = subprocess.run([sys.executable, str(bare / "tools" / "run_tests.py"),
+                                 "--check-baseline", "--base", base],
+                                cwd=str(bare), capture_output=True, text=True,
+                                timeout=180)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("has no tests/ directory", result.stdout)
+        self.assertIn("empty inventory", result.stdout)
+
     def test_a_checkout_with_no_base_fails_rather_than_passing(self):
         """مفيش commit نقارن بيه: فشل صريح، لأن الشجرة ضد نفسها بتنجح دايمًا."""
         bare = self.root / "bare"

@@ -291,8 +291,13 @@ def base_sources(rev):
     archive = _git("archive", "--format=tar", rev, "--", "tests")
     if archive.returncode != 0:
         message = archive.stderr.decode("utf-8", "replace").strip()
-        if "did not match" in message or "not a valid object" in message:
-            return {}
+        if "did not match" in message:
+            # جرد صفر اختبار بيخلّي كل شيل «مبرَّر» وكل فقد غير مرئي، فغياب
+            # tests/ في الـbase خطأ صريح مش جرد فاضي.
+            raise BaseUnavailable(
+                "the base commit %s has no tests/ directory: an inventory of "
+                "zero tests would justify every removal and hide every loss, "
+                "so this is an error rather than an empty inventory" % rev[:12])
         raise BaseUnavailable("git archive %s failed: %s" % (rev, message))
     sources = {}
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
@@ -303,6 +308,11 @@ def base_sources(rev):
             if handle is None:
                 continue
             sources[member.name] = handle.read().decode("utf-8", "replace")
+    if not sources:
+        raise BaseUnavailable(
+            "the base commit %s has tests/ but no test file in it: an empty "
+            "inventory would justify every removal and hide every loss, so "
+            "this is an error rather than an empty inventory" % rev[:12])
     return sources
 
 
@@ -408,9 +418,13 @@ def loss_problems(lost, removals, base_inventory, tree_inventory, scope=None):
                                 % key)
                 continue
             if rel not in base_inventory or name not in base_inventory[rel]:
+                # مدخل مش مطابق ما بيعفيش حاجة: الرصيد بيتحسب من مطابقة حقيقية
+                # في جرد الـbase، مش من وجود سطر في الملف.
                 warnings.append("removal entry %s matches no test in the tree "
-                                "or in %s; it is either history or a typo"
+                                "or in %s, so it covers nothing; it is either "
+                                "history or a typo"
                                 % (key, "the base commit"))
+                continue
             covered[name] += 1
         else:
             if rel in tree_inventory:
