@@ -99,11 +99,30 @@ later approval and an approval can be withdrawn by a later rejection.
 ## 2. The two checks
 
 `.github/workflows/verdict-gate.yml` runs on `pull_request_target`,
-`issue_comment` and `merge_group`, and posts two status checks on the commit
-the pull request is on:
+`issue_comment` and `merge_group`, and reports two checks on the commit the
+pull request is on:
 
 - `verdict/code`
 - `verdict/readiness`
+
+They are **job checks**, not check runs created through the API. The gate used
+to publish them with `POST /check-runs` against the head; the checks were green
+and correct, and a required status check still did not count them — same name,
+same app (`15368`), same suite, same head, and GitHub kept reporting
+`Expected — Waiting for status to be reported`. The seven other required
+contexts are job checks and matched without trouble, so the verdict now travels
+the same way: one job per layer, named exactly `verdict/code` and
+`verdict/readiness`, running with `if: always()` so a blocked verdict is a red
+check rather than a skipped job (a skipped job reports no check at all, which a
+ruleset cannot read as a failure).
+
+A comment needs one extra step, because a comment-triggered run happens on the
+default branch and its check suite belongs to that branch: the comment does not
+publish anything itself. It finds the `pull_request_target` run for the head the
+pull request is on now and re-runs it. That run keeps the same event and the
+same base-branch checkout, and its job checks land on the head — so the check
+that carries a verdict is always a job check, on every path, and there is only
+one mechanism writing those two names.
 
 Both are red until a valid verdict for that exact head exists. A pull request
 with no verdict at all gets two red checks within seconds of opening, and the
