@@ -184,6 +184,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # الواجهة بتترسم، والمؤقت بيسأل «اقفل دلوقتي» لو الشغل طول
         self._close_pending = False
         self._force_closing = False
+        self._close_saved = False
         self._close_timer = QtCore.QTimer(self)
         self._close_timer.setSingleShot(True)
         self._close_timer.timeout.connect(self._close_wait_expired)
@@ -2536,11 +2537,16 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _close_app(self, event):
         # الطابور والسطور بيتحفظوا قبل أي خروج، حتى لو المستخدم قال «اقفل»
-        try:
-            self.lineset.save()
-        except Exception:
-            self.engine.log_exception("Session: saving the edited lines failed")
-        self.save_session()
+        # الحفظ بيحصل عند أول ضغطة، مش عند كل خطوة في تسلسل القفل: cancel()
+        # بترجّع الملف من «شغال» لـ«مستني»، فحفظ تاني بعدها بيمسح السطور اللي
+        # كانت على الشاشة من ملف الجلسة.
+        if not self._close_saved:
+            try:
+                self.lineset.save()
+            except Exception:
+                self.engine.log_exception("Session: saving the edited lines failed")
+            self.save_session()
+            self._close_saved = True
         if (self.busy or self._syncing or self._stopping_workers()) and not self._force_closing:
             if self._close_pending:
                 # إحنا في حالة «بيقفل» خلاص: الشريط بيقول على إيه مستني،
@@ -2548,6 +2554,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 event.ignore()
                 return
             if not self._standing_down and not self.ask_quit():
+                self._close_saved = False    # القفل اتلغى: الضغطة الجاية بتحفظ من جديد
                 event.ignore()
                 return
             # مش بنستنى على خيط الواجهة: بنلغي، وبنقول على إيه مستنيين، والقفل
@@ -2606,6 +2613,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------- القفل: بيستنى من غير ما يجمّد، وبيسأل «اقفل دلوقتي» ----------
     CLOSE_GRACE_MS = 8000
+    # مهلة السؤال نفسه: اللي مالوش رد بيتفسّر «اقفل»، وإلا عامل متجمّد بيسيب
+    # نافذة معلّقة للأبد لما المستخدم يسيب الجهاز
+    CLOSE_ASK_MS = 15000
 
     def _begin_stopping_close(self):
         """القفل بيدخل حالة «بيقفل»: بيلغي الشغل، ويقول على إيه مستني.
@@ -2653,24 +2663,47 @@ class MainWindow(QtWidgets.QMainWindow):
         self._request_quit()
 
     def _close_wait_expired(self):
-        """الشغل طول: بنسأل «اقفل دلوقتي» بدل «حاول تقفل تاني»."""
+        """الشغل طول: بنقطع الأمر اللي في إيد العامل وبنسأل «اقفل دلوقتي» مرة واحدة."""
         if not self._close_pending:
             return
         if not self.busy and not self._syncing and not self._stopping_workers():
             self._maybe_finish_pending_close()
             return
-        if self.ask_force_close():
-            self._force_close()
-        else:
+        # قطع الأمر هو اللي بيخلّي الإلغاء يتشاف في خطوة طويلة مش بتسأل عنه؛
+        # ده اللي كان في _stop_workers، بس من غير ما خيط الواجهة يستنى.
+        self._cut_the_running_command()
+        answer = self.ask_force_close()
+        if answer is False:
+            # المستخدم قال استنى: بنفضل مستنيين، وبنسأله تاني بعد المهلة
             self._close_timer.start(self.CLOSE_GRACE_MS)
+            return
+        if answer is None:
+            self.workspace.lines.status_message(tr("close_no_answer"))
+        self._force_close()
 
     def ask_force_close(self):
-        """سؤال القفل الاضطراري - الاختبارات بتستبدله."""
-        answer = QtWidgets.QMessageBox.question(
-            self, UI_NAME, tr("close_force_ask"),
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
-            QtWidgets.QMessageBox.No)
-        return answer == QtWidgets.QMessageBox.Yes
+        """السؤال الواحد: «تقفل دلوقتي وتسيب الملف؟» - الاختبارات بتستبدله.
+
+        بيرجع True (اقفل)، False (استنى)، أو None لو محدش رد في CLOSE_ASK_MS.
+        السؤال اللي مالوش رد هو الحالة اللي بتعمل نسخة شبح: المستخدم مشي وساب
+        نافذة معلّقة على عامل متجمّد. فالسكوت بيتفسّر «اقفل» - والمهلة دي هي
+        اللي بتحمي النسخة، مش أدب السؤال.
+        """
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, UI_NAME,
+                                    tr("close_force_ask"),
+                                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                                    self)
+        box.setDefaultButton(QtWidgets.QMessageBox.No)
+        timer = QtCore.QTimer(box)
+        timer.setSingleShot(True)
+        timer.timeout.connect(box.reject)
+        timer.start(self.CLOSE_ASK_MS)
+        answer = box.exec()
+        if answer == QtWidgets.QMessageBox.Yes:
+            return True
+        if answer == QtWidgets.QMessageBox.No:
+            return False
+        return None
 
     def _force_close(self):
         """قفل اضطراري: بنوقف اللي شغال وبنخرج، بدل ما نسيب المستخدم عالق."""
@@ -2678,6 +2711,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._close_pending = False
         self._close_timer.stop()
         self._force_closing = True
+        stopped = True
         try:
             self.cancel()
             for runner in (self._burn_runner, self._runner, self._sync_runner):
@@ -2691,9 +2725,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 thread.quit()
                 if not thread.wait(2000):
                     thread.terminate()
-                    thread.wait(2000)
+                    stopped = thread.wait(2000)
         finally:
+            if not stopped:
+                self.engine.log("Close: the worker would not stop - telling the process to exit")
             self._request_quit()
+            # آخر ضمانة من ١٨٢: القفل الاضطراري معناه إن العملية بتخلص، مش إنها
+            # تفضل عايشة من غير نافذة - النسخة الشبح اللي بتمنع الفتح اللي بعده
+            self.engine.exit_now(0)
 
     def _release_lock(self):
         """فك القفل من مسار الخروج نفسه، مش بالاعتماد على atexit."""

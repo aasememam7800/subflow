@@ -140,6 +140,15 @@ class CloseTest(unittest.TestCase):
         self.addCleanup(window.close)
         return fake, window
 
+    def wait_for(self, predicate, seconds=20.0):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            self.app.processEvents()
+            if predicate():
+                return True
+            time.sleep(0.01)
+        return predicate()
+
     def wait_started(self, fake, window, seconds=5.0):
         deadline = time.time() + seconds
         while time.time() < deadline and not fake.started.is_set():
@@ -156,6 +165,11 @@ class CloseTest(unittest.TestCase):
         self.assertEqual(state, window.batch.files[0].state,
                          "the first file never reached %s" % state)
 
+    def wait_busy(self, window, seconds=5.0):
+        """الشغل بدأ فعلًا: الحالة بتتغيّر بإشارة، فمش مضمون إنها وصلت مع started."""
+        self.assertTrue(self.wait_for(window.is_busy, seconds),
+                        "the window never reported itself busy")
+
     def close(self, window):
         event = QtGui.QCloseEvent()
         window._close_app(event)
@@ -165,23 +179,32 @@ class CloseTest(unittest.TestCase):
     # ---------------------------------------------------------------- وسط الشغل
     def test_a_close_mid_work_stops_the_worker_and_writes_the_session(self):
         folder, logs = self.data_dir()
-        fake, window = self.make(logs, SlowEngine)
+        # عامل مش بيسمع الإلغاء: الحالة «بيقفل» تفضل موجودة لحد ما يوقف،
+        # فبنشوفها. بعامل بيسمع الإلغاء القفل بيكمّل في نفس اللحظة ومفيش حاجة
+        # تتشاف - وده اختبار تاني.
+        fake, window = self.make(logs, StubbornEngine)
+        self.addCleanup(fake.release.set)
         clip = test_qt.make_video(folder, "one.mp4")
         window.add_paths([clip])
         self.assertTrue(window.start_batch())
         self.wait_started(fake, window)
-        self.assertTrue(window.is_busy())
+        self.wait_busy(window)
         path = window.session_path()
 
         event = self.close(window)
 
-        self.assertTrue(event.isAccepted(), "the close was refused while a job was running")
-        self.assertFalse(window.is_busy(), "the worker was still running after the close")
+        # القفل ما بيستناش على خيط الواجهة: الضغطة بترجع، والقفل بيكمّل لوحده
+        self.assertFalse(event.isAccepted(), "the close was accepted synchronously")
+        self.assertTrue(window._close_pending, "no pending close was started")
         self.assertTrue(os.path.exists(path), "closing mid-work wrote no session")
+        fake.release.set()                            # الشغل وقف
+        self.assertTrue(self.wait_for(lambda: not window._close_pending),
+                        "the pending close never finished after the work stopped")
+        self.assertFalse(window.is_busy(), "the worker was still running after the close")
         self.assertTrue(getattr(fake, "lock_released", False),
                         "the session lock was left behind")
         self.assertFalse(getattr(fake, "exited", None),
-                         "the window exited hard with a worker that stops on cancel")
+                         "the window exited hard with a worker that stopped by itself")
 
     def test_a_close_with_a_full_queue_brings_every_file_back(self):
         """قفل بطابور مليان وشغل شغال: كل الملفات ترجع، واللي كان شغال يستنى."""
@@ -199,6 +222,8 @@ class CloseTest(unittest.TestCase):
         window.batch.files[0].live = [(0.0, 1.0, "half a line")]
 
         self.close(window)
+        self.assertTrue(self.wait_for(lambda: not window._close_pending),
+                        "the pending close never finished, so nothing was written to reopen")
 
         _fresh, again = self.make(logs)
         self.app.processEvents()
@@ -211,6 +236,146 @@ class CloseTest(unittest.TestCase):
                          "the lines that were on screen did not come back")
         self.assertFalse(again.is_busy(), "reopening started a job on its own")
 
+    # ------------------------------------------------- القفل ما بيستناش وما بيسيبش نسخة
+    def test_a_close_while_busy_never_blocks_the_window_and_finishes_itself(self):
+        """X والشغل شغال: الضغطة بترجع فورًا، والنافذة بتقفل لوحدها لما الشغل يقف."""
+        from subflow_qt.strings import tr as _tr
+        folder, logs = self.data_dir()
+        fake, window = self.make(logs, StubbornEngine)
+        window.show()
+        self.app.processEvents()
+        window.add_paths([test_qt.make_video(folder, "one.mp4")])
+        self.assertTrue(window.start_batch())
+        self.wait_started(fake, window)
+        self.addCleanup(fake.release.set)
+
+        started = time.time()
+        event = self.close(window)
+
+        self.assertFalse(event.isAccepted(),
+                         "the close was accepted while the worker was still running")
+        self.assertLess(time.time() - started, 0.5,
+                        "closing must not wait on the worker thread in the GUI")
+        self.assertTrue(window._close_pending, "no pending close was started")
+        self.assertTrue(window.isVisible(), "the window went while the work was running")
+        self.assertEqual(window.workspace.lines.strip_text.text(),
+                         _tr("close_stopping") % "one.mp4",
+                         "the pending state must name the file it is finishing")
+        fake.release.set()                            # الشغل وقف
+        self.assertTrue(self.wait_for(lambda: not window.isVisible()),
+                        "the window did not close itself once the work stopped")
+
+    def test_a_close_during_a_sync_waits_for_it_instead_of_taking_the_thread_down(self):
+        """المزامنة مش `busy`، فقفل ما بيستنهاش كان بياخد النافذة وخيطها شغال."""
+        class FakeRunner(object):
+            """زي راينر المزامنة الحقيقي: الإلغاء علامة، والخيط بيقف لما يشوفها."""
+
+            def __init__(self):
+                self.running = True
+                self.cancelled = 0
+
+            def is_running(self):
+                return self.running
+
+            def cancel(self):
+                self.cancelled += 1
+
+            def wait(self, timeout_ms):
+                return True
+
+        folder, logs = self.data_dir()
+        fake, window = self.make(logs, SlowEngine)
+        window.show()
+        self.app.processEvents()
+        runner = FakeRunner()
+        window._sync_runner = runner
+        window._syncing = True
+        self.addCleanup(lambda: (setattr(window, "_syncing", False),
+                                 setattr(window, "_sync_runner", None)))
+
+        event = self.close(window)
+
+        self.assertFalse(event.isAccepted(),
+                         "the window closed while the sync thread was still running")
+        self.assertTrue(window._close_pending)
+        self.assertTrue(window.isVisible())
+        runner.running = False
+        window._syncing = False
+        window._maybe_finish_pending_close()
+        self.assertTrue(self.wait_for(lambda: not window.isVisible()),
+                        "the pending close did not finish once the sync stopped")
+
+    def test_a_close_that_outlives_the_grace_cuts_the_command_and_asks_once(self):
+        """الشغل طول: الأمر اللي في إيد العامل بيتقطع، وبعدها سؤال واحد مش «حاول تاني»."""
+        folder, logs = self.data_dir()
+        fake, window = self.make(logs, StubbornEngine)
+        window.add_paths([test_qt.make_video(folder, "one.mp4")])
+        self.assertTrue(window.start_batch())
+        self.wait_started(fake, window)
+        self.wait_busy(window)
+        self.close(window)
+        self.assertTrue(window._close_pending)
+
+        asked = []
+        window.ask_force_close = lambda: asked.append(True) or True
+        window._close_wait_expired()                  # زي ما المؤقت عمل بالظبط
+
+        self.assertEqual(len(asked), 1, "the grace must end in a question, not a dead end")
+        self.assertTrue(fake.proc is not None and fake.proc.stopped,
+                        "the running command was not cut when the grace expired")
+        self.assertTrue(self.wait_for(lambda: not window.isVisible()),
+                        "saying close now did not close the window")
+
+    def test_declining_the_force_close_keeps_waiting_and_finishes_when_the_work_stops(self):
+        """«استنى» معناها استمر في الانتظار، مش إن القفل اتلغي."""
+        folder, logs = self.data_dir()
+        fake, window = self.make(logs, StubbornEngine, wedged=True)
+        window.show()
+        self.app.processEvents()
+        window.add_paths([test_qt.make_video(folder, "one.mp4")])
+        self.assertTrue(window.start_batch())
+        self.wait_started(fake, window)
+        self.addCleanup(fake.release.set)
+        self.close(window)
+
+        window.ask_force_close = lambda: False
+        window._close_wait_expired()
+
+        self.assertTrue(window._close_pending, "declining the question cancelled the close")
+        self.assertTrue(window.isVisible(), "the window went although the user said wait")
+        fake.release.set()                            # الشغل وقف بعدين
+        self.assertTrue(self.wait_for(lambda: not window.isVisible()),
+                        "the close did not finish once the work stopped")
+
+    def test_a_force_close_question_with_no_answer_closes_anyway(self):
+        """محدش رد على السؤال: البرنامج بيقفل، وإلا عامل متجمّد بيسيب نسخة شبح.
+
+        ده اللي بيحمي من اللي مش قاعد قدام الجهاز، وهو الفرق بين «بنسأل» و
+        «بنستنى للأبد».
+        """
+        from subflow_qt.strings import tr as _tr
+        folder, logs = self.data_dir()
+        fake, window = self.make(logs, StubbornEngine, wedged=True)
+        window.show()
+        self.app.processEvents()
+        window.add_paths([test_qt.make_video(folder, "one.mp4")])
+        self.assertTrue(window.start_batch())
+        self.wait_started(fake, window)
+        self.addCleanup(fake.release.set)
+        self.close(window)
+
+        window.ask_force_close = lambda: None          # محدش رد
+        window._close_wait_expired()
+
+        self.assertTrue(self.wait_for(lambda: getattr(fake, "exited", None) == 0),
+                        "a question nobody answered did not force the exit")
+        self.assertTrue(self.wait_for(lambda: not window.isVisible()),
+                        "a question nobody answered left the window open on a wedged worker")
+        self.assertTrue(getattr(fake, "lock_released", False),
+                        "the session lock was left behind when the answer never came")
+        self.assertIn("No answer", _tr("close_no_answer"),
+                      "the no-answer string must exist in English too")
+
     # ---------------------------------------------------------------- الأمر الجاري
     def test_a_worker_that_ignores_the_cancel_is_stopped_by_cutting_its_command(self):
         """الإلغاء لوحده ما بيكفيش: الأمر اللي في إيد العامل بيتقطع."""
@@ -219,12 +384,18 @@ class CloseTest(unittest.TestCase):
         window.add_paths([test_qt.make_video(folder, "one.mp4")])
         self.assertTrue(window.start_batch())
         self.wait_started(fake, window)
+        self.wait_busy(window)
 
         event = self.close(window)
+        self.assertFalse(event.isAccepted(), "the close was accepted synchronously")
+        self.assertTrue(window._close_pending)
+        window.ask_force_close = lambda: True
+        window._close_wait_expired()                  # المهلة خلصت
 
-        self.assertTrue(event.isAccepted(), "the close was refused")
         self.assertTrue(fake.proc is not None and fake.proc.stopped,
-                        "the running command was not stopped")
+                        "the running command was not cut when the grace expired")
+        self.assertTrue(self.wait_for(lambda: not window._close_pending),
+                        "the pending close never finished")
         self.assertFalse(getattr(fake, "exited", None),
                          "the window exited hard although cutting the command was enough")
         self.assertFalse(window.is_busy(), "the worker survived the close")
@@ -239,8 +410,13 @@ class CloseTest(unittest.TestCase):
         self.addCleanup(fake.release.set)
 
         event = self.close(window)
+        self.assertFalse(event.isAccepted(), "the close was accepted synchronously")
+        self.assertTrue(window._close_pending, "no pending close was started")
+        window.ask_force_close = lambda: None          # محدش رد على السؤال
+        window._close_wait_expired()
 
-        self.assertTrue(event.isAccepted(), "a wedged worker kept the window open")
+        self.assertTrue(self.wait_for(lambda: not window._close_pending),
+                        "a wedged worker kept the window open")
         self.assertTrue(getattr(fake, "lock_released", False),
                         "the session lock was left behind by a wedged worker")
         self.assertEqual(0, getattr(fake, "exited", None),
