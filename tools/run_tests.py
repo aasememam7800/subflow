@@ -86,16 +86,6 @@ EXPLICIT_SKIPS = {
     "tests/test_explorer_menu.py::RegisterAndRemove."
     "test_off_windows_nothing_is_written_and_nothing_raises":
         "checks the non-Windows answer; on Windows the refusal cannot happen",
-    # The gate needs a main ref to compare against, and it needs that ref to be
-    # a different surface: on a push to main origin/main is the commit under
-    # test, so the gate compares a tree with itself, nothing can be lost, and no
-    # row can be missing from a surface that does not exist. The missing-row rule
-    # itself is covered by the unit tests in the same file, which build a
-    # synthetic surface and run everywhere.
-    "tests/test_capability_mapping.py::TheRealGate."
-    "test_the_gate_fails_and_names_the_capability_with_no_row":
-        "needs an origin/main that is a different surface; on a push to main it "
-        "is the same commit, so the gate compares a tree with itself",
     # The reference-set tests compare run_main's build_srt against the app's own
     # byte for byte, so the test can only run where the app imports. The app
     # needs the Qt stack, so on a platform without it the comparison is not
@@ -325,15 +315,43 @@ def inventory_from_sources(sources):
     return inventory
 
 
+def name_counts(inventory):
+    """{test name: count} over the whole tree, not per file.
+
+    The inventory is of the tree, so a test moved from one file to another is
+    the same test and a move is not a removal. A name alone is still not an
+    identifier - two files can each define `test_x` - so the count is part of
+    it: deleting one of a pair leaves the count one lower and is caught, and
+    deleting both is caught as two.
+    """
+    counts = collections.Counter()
+    for rel in inventory:
+        for name in inventory[rel]:
+            counts[name] += 1
+    return counts
+
+
 def lost_tests(tree_inventory, base_inventory, scope=None):
-    """{rel: [names]} present in the base commit and missing from the tree."""
-    lost = {}
+    """{name: {"count": n, "files": [...]}} in the base commit, missing from the tree.
+
+    Compared as counts over the whole tree, so a move between files is not a
+    loss and one of two same-named tests going missing is. `scope` limits the
+    base side to those files, for a selected run that only judges what it ran.
+    """
+    base_counts = collections.Counter()
+    files = {}
     for rel in sorted(base_inventory):
         if scope is not None and rel not in scope:
             continue
-        missing = sorted(base_inventory[rel] - tree_inventory.get(rel, set()))
-        if missing:
-            lost[rel] = missing
+        for name in base_inventory[rel]:
+            base_counts[name] += 1
+            files.setdefault(name, []).append(rel)
+    tree_counts = name_counts(tree_inventory)
+    lost = {}
+    for name in sorted(base_counts):
+        missing = base_counts[name] - tree_counts.get(name, 0)
+        if missing > 0:
+            lost[name] = {"count": missing, "files": files[name]}
     return lost
 
 
@@ -372,7 +390,7 @@ def loss_problems(lost, removals, base_inventory, tree_inventory, scope=None):
     """
     problems = []
     warnings = []
-    covered = set()
+    covered = collections.Counter()
     for key in sorted(removals):
         reason = removals[key].strip()
         rel, name = key.split("::", 1) if "::" in key else (key, "")
@@ -393,7 +411,7 @@ def loss_problems(lost, removals, base_inventory, tree_inventory, scope=None):
                 warnings.append("removal entry %s matches no test in the tree "
                                 "or in %s; it is either history or a typo"
                                 % (key, "the base commit"))
-            covered.add("%s::%s" % (rel, name))
+            covered[name] += 1
         else:
             if rel in tree_inventory:
                 problems.append("STALE REMOVAL %s: the file is in the tree, so "
@@ -406,15 +424,17 @@ def loss_problems(lost, removals, base_inventory, tree_inventory, scope=None):
                                 "or in the base commit; it is either history "
                                 "or a typo" % key)
             for missing in base_inventory.get(rel, set()):
-                covered.add("%s::%s" % (rel, missing))
-    for rel in sorted(lost):
-        for name in lost[rel]:
-            if "%s::%s" % (rel, name) in covered:
-                continue
-            problems.append(
-                "LOST %s::%s: it is in the base commit and not in the tree; "
-                "put it back, or record the removal with its reason in %s"
-                % (rel, name, REMOVALS_PATH.name))
+                covered[missing] += 1
+    for name in sorted(lost):
+        remaining = lost[name]["count"] - covered[name]
+        if remaining <= 0:
+            continue
+        problems.append(
+            "LOST %s: %d of them in the base commit and not in the tree "
+            "(the base has it in %s); put it back, or record the removal with "
+            "its reason in %s"
+            % (name, remaining, ", ".join(lost[name]["files"]),
+               REMOVALS_PATH.name))
     return problems, warnings
 
 
@@ -907,7 +927,9 @@ def main(argv):
     if base_error:
         print("NO BASE: the inventory check did not run in this process (%s). "
               "The static job runs it over the whole tree with "
-              "--check-baseline, where a missing base is a failure." % base_error)
+              "--check-baseline, where a missing base is a failure. A green "
+              "here is not inventory evidence: this process compared nothing, "
+              "so nothing about the inventory is proved by it." % base_error)
     else:
         scope = set(inventory) if selected else None
         try:

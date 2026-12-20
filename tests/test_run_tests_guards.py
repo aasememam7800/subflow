@@ -96,7 +96,7 @@ class RunnerGuards(unittest.TestCase):
         self.commit("drop one test")
         result = self.run_runner("tests/test_alpha.py", "--base", self.base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("LOST tests/test_alpha.py::AlphaCase.test_three", result.stdout)
+        self.assertIn("LOST AlphaCase.test_three", result.stdout)
 
     def test_deleting_a_baselined_file_fails_the_full_check(self):
         """ملف كان في الـbase واتشال: --check-baseline يفشل."""
@@ -104,7 +104,7 @@ class RunnerGuards(unittest.TestCase):
         self.commit("delete a test file")
         result = self.run_runner("--check-baseline", "--base", self.base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("LOST tests/test_beta.py::test_beta_only", result.stdout)
+        self.assertIn("LOST test_beta_only", result.stdout)
 
     def test_the_full_check_passes_when_the_tree_matches(self):
         # A commit that touches no test: the inventory is the base's, exactly.
@@ -115,6 +115,35 @@ class RunnerGuards(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("every test in the base commit is still in the tree",
                       result.stdout)
+
+    def test_a_test_moved_to_another_file_is_not_a_removal(self):
+        """الجرد للشجرة كلها: نقل اختبار من ملف لملف مش شيل."""
+        beta = (self.root / "tests" / "test_beta.py").read_text(encoding="utf-8")
+        (self.root / "tests" / "test_beta.py").unlink()
+        with (self.root / "tests" / "test_alpha.py").open("a", encoding="utf-8") as handle:
+            handle.write("\n\n" + beta)
+        self.commit("move a test into another file")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("LOST", result.stdout)
+
+    def test_one_of_two_same_named_tests_going_missing_is_caught(self):
+        """اسم واحد في ملفين: شيل واحد بيتشاف، وشيل الاتنين بيتحسب مرتين."""
+        (self.root / "tests" / "test_gamma.py").write_text(BETA, encoding="utf-8")
+        self.commit("a second file with the same test name")
+        pair_base = git(self.root, "rev-parse", "HEAD").stdout.strip()
+
+        (self.root / "tests" / "test_beta.py").unlink()
+        self.commit("drop one of the pair")
+        result = self.run_runner("--check-baseline", "--base", pair_base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("LOST test_beta_only: 1 of them", result.stdout)
+
+        (self.root / "tests" / "test_gamma.py").unlink()
+        self.commit("drop the other one too")
+        result = self.run_runner("--check-baseline", "--base", pair_base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("LOST test_beta_only: 2 of them", result.stdout)
 
     def test_a_new_test_passes_without_editing_any_file(self):
         """الإضافة ما بتطلبش أي ملف: ده اللي بيشيل تعارض الجرد بين الـPRs."""
