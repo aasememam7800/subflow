@@ -170,8 +170,19 @@ class CloseTest(unittest.TestCase):
         self.assertTrue(self.wait_for(window.is_busy, seconds),
                         "the window never reported itself busy")
 
-    def close(self, window):
-        event = QtGui.QCloseEvent()
+    class PersonClose(QtGui.QCloseEvent):
+        """إغلاق جاي من نظام النوافذ: `spontaneous()` بتقول إن بني آدم هو اللي طلب.
+
+        الاختبارات اللي تحت بتوصف مسار المستخدم - القفل، والمهلة، والسؤال - فبتدخل
+        من نفس الباب اللي ضغطة X بتدخل منه. القفل البرمجي المجرّد مالوش سؤال،
+        وده متغطي لوحده في tests/test_qt_workspace_queue.py.
+        """
+
+        def spontaneous(self):
+            return True
+
+    def close(self, window, by_a_person=True):
+        event = self.PersonClose() if by_a_person else QtGui.QCloseEvent()
         window._close_app(event)
         self.app.processEvents()
         return event

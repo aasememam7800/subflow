@@ -184,6 +184,9 @@ class MainWindow(QtWidgets.QMainWindow):
         # الواجهة بتترسم، والمؤقت بيسأل «اقفل دلوقتي» لو الشغل طول
         self._close_pending = False
         self._force_closing = False
+        # مين طلب القفل اللي مستني: بني آدم ولا كود. بيحدد إذا كان في سؤال
+        # عند انتهاء المهلة، لأن اللي مالوش حد يجاوب مايتسألش.
+        self._close_asked_by_a_person = False
         self._close_saved = False
         self._close_timer = QtCore.QTimer(self)
         self._close_timer.setSingleShot(True)
@@ -2553,10 +2556,20 @@ class MainWindow(QtWidgets.QMainWindow):
                 # وضغطة تانية على X ما تفتحش سؤال تاني ولا تستنى من جديد
                 event.ignore()
                 return
-            if not self._standing_down and not self.ask_quit():
+            # السؤال للي طلبه بني آدم: إغلاق من نظام النوافذ (X)، أو Quit من
+            # القائمة أو Ctrl+Q اللي `_request_quit` بيعلّم عليه بـ`_quitting`.
+            # الإغلاق البرمجي المجرّد (اختبار، استعادة جلسة، أي إغلاق آلي) مالوش
+            # حد يجاوب `QMessageBox`، فالسؤال فيه بيتحوّل لتعليق أبدي بدل فشل -
+            # شظية #173 قعدت 53 دقيقة جوه `_ask_quit`. الباقي زي ما هو: القفل
+            # المؤجّل بيكمّل بنفس المسار تحت.
+            asked_by_a_person = event.spontaneous() or self._quitting
+            if asked_by_a_person and not self._standing_down and not self.ask_quit():
                 self._close_saved = False    # القفل اتلغى: الضغطة الجاية بتحفظ من جديد
                 event.ignore()
                 return
+            # المصدر بيمشي مع القفل المؤجّل: السؤال بيتأجّل للمهلة، فلو المصدر
+            # برمجي لازم يفضل برمجي عند المهلة كمان.
+            self._close_asked_by_a_person = asked_by_a_person
             # مش بنستنى على خيط الواجهة: بنلغي، وبنقول على إيه مستنيين، والقفل
             # بيكمّل لوحده لما الشغل يقف. لو الشغل ما وقفش، _close_wait_expired
             # بيقطع الأمر اللي في إيد العامل وبيسأل المستخدم مرة واحدة.
@@ -2658,6 +2671,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._close_pending or self.busy or self._syncing or self._stopping_workers():
             return
         self._close_pending = False
+        self._close_asked_by_a_person = False
         self._close_timer.stop()
         self.workspace.lines.status_message("")
         self._request_quit()
@@ -2672,6 +2686,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # قطع الأمر هو اللي بيخلّي الإلغاء يتشاف في خطوة طويلة مش بتسأل عنه؛
         # ده اللي كان في _stop_workers، بس من غير ما خيط الواجهة يستنى.
         self._cut_the_running_command()
+        if not self._close_asked_by_a_person:
+            # القفل ده مش من حد يقدر يجاوب: مفيش سؤال، ونفس مسار «اقفل» اللي
+            # المستخدم بيختاره - بعد المهلة، مش بدل ما الشغل ياخد وقته.
+            self.engine.log("Close: no question at the timeout - nobody asked for this close")
+            self._force_close()
+            return
         answer = self.ask_force_close()
         if answer is False:
             # المستخدم قال استنى: بنفضل مستنيين، وبنسأله تاني بعد المهلة
@@ -2713,6 +2733,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """قفل اضطراري: بنوقف اللي شغال وبنخرج، بدل ما نسيب المستخدم عالق."""
         self.engine.log("Close: forcing the exit while the work is still running")
         self._close_pending = False
+        self._close_asked_by_a_person = False
         self._close_timer.stop()
         self._force_closing = True
         stopped = True
