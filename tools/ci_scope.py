@@ -14,8 +14,9 @@ filter، الـchecks بتفضل "Expected / waiting" وتمنع الدمج لل
 بيتبلّغ فعلًا.
 
 القاعدة محافظة بالتصميم: أي مسار مش توثيق صريح = شغّل كل حاجة. القايمة
-القصيرة دي هي كل اللي بيتخطى: docs/، licenses/، وأي ملف .md بره tests/ وe2e/
-(الملفات دي ممكن تكون بيانات لاختبار، مش توثيق).
+القصيرة دي هي كل اللي بيتخطى: docs/**/*.md، وREADME.md، وCHANGES-*.md،
+وCONFLICTS.md، وDECISIONS.md، وREADME_BUILD.md. أي ملف تاني — بما فيهم أي
+.md جديد في الجذر — بيتعامل كأنه كود، لأن حارس ممكن يقراه.
 
 الاستخدام:
     python tools/ci_scope.py --base <sha>            # يطبع docs_only=true/false
@@ -28,15 +29,24 @@ import re
 import subprocess
 import sys
 
-# مسارات التوثيق. القايمة دي هي كل المسموح يتخطى، وأي إضافة ليها لازم
-# تكون حاجة مفيش كود بيقراها.
+# مسارات التوثيق: قايمة بيضاء ضيقة. كل اللي مش مذكور هنا بيتعامل كأنه كود
+# ويشغّل كل حاجة — حتى لو اسمه .md وفي الجذر.
+#
+# كانت قايمة سوداء (`licenses/` + أي `.md` في الجذر)، وده فشل مفتوح تلات
+# مرات: `licenses/*.txt` و`licenses/README.md` و`THIRD_PARTY_LICENSES.md`
+# و`UNIFIED.md` كلهم مدخلات `check_release.py` اللي بيشتغل في static، وكانوا
+# بيتصنّفوا توثيق — يعني تعديل في نص ترخيص أو في جرد الطرف التالت كان بيعدّي
+# أخضر من غير ما بوابة الترخيص تشتغل.
 DOC_PATHS = (
-    re.compile(r"^docs/"),
-    re.compile(r"^licenses/"),
-    re.compile(r"^[^/]+\.md$"),          # README.md, CHANGES-M1.md, ...
+    re.compile(r"^docs/(?:[^/]+/)*[^/]+\.md$"),   # docs/**/*.md
+    re.compile(r"^README\.md$"),
+    re.compile(r"^CHANGES-[^/]*\.md$"),           # CHANGES-M1.md
+    re.compile(r"^CONFLICTS\.md$"),
+    re.compile(r"^DECISIONS\.md$"),
+    re.compile(r"^README_BUILD\.md$"),
 )
-# مجلدات فيها ملفات .md بتتقرا كبيانات أو بتوثّق اختبارًا، فتغييرها لازم
-# يشغّل الاختبارات.
+# شبكة أمان تانية: مجلدات فيها .md بيتقرا كبيانات أو بيوثّق اختبارًا. القايمة
+# البيضاء فوق مش بتوصلها أصلًا، ووجودها بيمنع أي توسيع جاي إنه يفتحها بالغلط.
 NOT_DOCUMENTATION = ("tests/", "e2e/", "subflow_qt/", "tools/")
 
 

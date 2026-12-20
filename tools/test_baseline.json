@@ -37,7 +37,7 @@
   },
   "tests/test_ci_scope.py": {
     "methods": 0,
-    "plain": 11
+    "plain": 12
   },
   "tests/test_clean_rows.py": {
     "methods": 0,
