@@ -11,13 +11,21 @@ name: Qt tests on Windows (real display)
 # exposed, and grab() returns a painted frame rather than black. So this job is
 # the middle rung between the offscreen shards and Aasem's machine.
 #
-# The three files only, for now: the poster (paint path), the close/lock path,
-# and the single-instance lock. tests/test_qt.py joins once these three are
-# green and required - breadth on a real display is worth having, and it waits
-# only because it is slow and the likeliest to be flaky, and a flaky required
-# check gets retried until it means nothing.
+# Four files for now: the poster (paint path), the close/lock path, the
+# single-instance lock, and the layout guard. tests/test_layout_fit.py belongs
+# here and not in the offscreen shards because its subject is the window's own
+# geometry on a screen that can hold it: it opens the window at the design size
+# and measures the layout. tests/test_qt.py joins once these are green and
+# required - breadth on a real display is worth having, and it waits only
+# because it is slow and the likeliest to be flaky, and a flaky required check
+# gets retried until it means nothing.
 on:
   pull_request:
+    branches: [ main ]
+  # Also after every merge: this is the only job that runs on a real display,
+  # so a push run is the record that main still passes it. It is not a required
+  # context, so a red push run blocks nothing - it is evidence, not a gate.
+  push:
     branches: [ main ]
   workflow_dispatch:
 
@@ -100,7 +108,11 @@ jobs:
           $wanted = @(
             'tests/test_qt_surface_poster.py',
             'tests/test_qt_close_lock.py',
-            'tests/test_lock.py'
+            'tests/test_lock.py',
+            # The layout guard measures the window at the design size, which
+            # needs a screen that can hold it. It is reported missing, not
+            # fatal, on a branch that predates it.
+            'tests/test_layout_fit.py'
           )
           $files = @($wanted | Where-Object { Test-Path $_ })
           $missing = @($wanted | Where-Object { -not (Test-Path $_) })
