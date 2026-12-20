@@ -9,7 +9,7 @@ from test_qt import (FakeEngine, HAVE_QT, WorkspaceFixture, destroy, make_srt, m
                      wait_until)
 
 if HAVE_QT:
-    from test_qt import QtWidgets
+    from test_qt import QtCore, QtWidgets
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
@@ -225,11 +225,22 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
                                    timeout=10))
         asked = []
+        closes = []
+
+        class _CloseSpy(QtCore.QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QtCore.QEvent.Close:
+                    closes.append(True)
+                return False
         window.ask_quit = lambda: asked.append("quit") or True
         window.ask_force_close = lambda: asked.append("force") or True
         self.assertFalse(window.close(), "the close was accepted synchronously")
         self.assertTrue(window._close_pending)
         self.assertEqual([], asked, "the close itself put a question to a caller that cannot answer")
+        # المشاهد بيتحط بعد القفلة الأولى: القفلة الأولى بتوصل كحدث Close وبتترفض
+        # (event.ignore)، فالعدّاد لازم يبدأ من مسار الإنهاء مش من المحاولة الأولى.
+        spy = _CloseSpy()
+        window.installEventFilter(spy)
         window._close_wait_expired()                  # اللي المؤقّت بينادي عليه
         self.assertEqual([], asked,
                          "the timeout put a question to a caller that cannot answer")
@@ -242,6 +253,9 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(0, getattr(engine, "exited", None),
                          "the close path never asked the process to exit (exited=%r)"
                          % (getattr(engine, "exited", None),))
+        # «اختفت» مش زي «اتقفلت»: لازم حدث Close يوصل للنافذة فعلًا، مش hide()
+        # ولا مجرد خروج من الحالة المعلّقة.
+        self.assertTrue(closes, "no close event reached the window: it went away without being closed")
 
     def test_a_low_disk_warning_can_be_answered_and_the_job_continues(self):
         engine, window = self.make(behavior={}, lang="en")
