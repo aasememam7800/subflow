@@ -218,6 +218,8 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         الحالة المعلّقة، وبعدها انتهاء المهلة زي ما المؤقّت بيناديها.
         """
         engine, window = self.make(behavior={"a.mp4": "slow"})
+        window.show()
+        self.app.processEvents()
         window.add_paths([make_video(None, "a.mp4")])
         window.start_batch()
         self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
@@ -233,6 +235,13 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
                          "the timeout put a question to a caller that cannot answer")
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
         self.assertFalse(window._close_pending)
+        # الحالة المعلّقة والـreturn مش دليل إن النافذة اتقفلت: لازم النافذة تختفي
+        # والعملية تطلب الخروج. من غير كده الاختبار بيمرّ على نافذة لسه على الشاشة.
+        self.assertTrue(wait_until(self.app, lambda: not window.isVisible(), timeout=15),
+                        "the window is still on screen after a programmatic close")
+        self.assertEqual(0, getattr(engine, "exited", None),
+                         "the close path never asked the process to exit (exited=%r)"
+                         % (getattr(engine, "exited", None),))
 
     def test_a_low_disk_warning_can_be_answered_and_the_job_continues(self):
         engine, window = self.make(behavior={}, lang="en")
