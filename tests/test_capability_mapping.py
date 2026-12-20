@@ -67,7 +67,9 @@ class MappingTable(unittest.TestCase):
     def test_a_row_whose_test_does_not_exist_fails(self):
         rows, _ = self.parse(["| `ui-control:save_btn` | reached | subflow_qt/lines.py:save_btn "
                               "| tests/test_lines.py::test_that_was_deleted |"])
-        problems = parity.check_mapping(rows, self.lost("ui-control:save_btn"), self.root)
+        # The row's own claim is validate_rows' job since the split: check_mapping
+        # now answers only "is there a row at all". The assertion stays the same.
+        problems = parity.validate_rows(rows, self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("test_that_was_deleted", problems[0])
         self.assertIn("not defined", problems[0])
@@ -77,16 +79,27 @@ class MappingTable(unittest.TestCase):
               "def test_something_else():\n    assert 1\n")
         rows, _ = self.parse(["| `ui-control:save_btn` | reached | subflow_qt/lines.py:save_btn "
                               "| tests/test_other.py::test_something_else |"])
-        problems = parity.check_mapping(rows, self.lost("ui-control:save_btn"), self.root)
+        problems = parity.validate_rows(rows, self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("does not mention save_btn", problems[0])
 
     def test_a_row_naming_a_control_the_shell_does_not_have_fails(self):
         rows, _ = self.parse(["| `ui-control:save_btn` | reached | subflow_qt/lines.py:gone_btn "
                               "| tests/test_lines.py::test_saving_writes_the_lines |"])
-        problems = parity.check_mapping(rows, self.lost("ui-control:save_btn"), self.root)
+        problems = parity.validate_rows(rows, self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("does not appear", problems[0])
+
+    def test_check_mapping_keeps_only_the_no_row_question(self):
+        # The split, pinned so it cannot drift back: check_mapping answers
+        # "is there a row at all" and nothing else, and validate_rows owns the
+        # row's own claim. The tool calls both, which is what keeps the row
+        # validation on a path that runs on a real tree.
+        rows, _ = self.parse(["| `ui-control:save_btn` | reached | subflow_qt/lines.py:gone_btn "
+                              "| tests/test_lines.py::test_saving_writes_the_lines |"])
+        lost = self.lost("ui-control:save_btn")
+        self.assertEqual(parity.check_mapping(rows, lost, self.root), [])
+        self.assertEqual(len(parity.validate_rows(rows, self.root)), 1)
 
     def test_a_gap_row_is_a_decision_not_a_failure(self):
         rows, problems = self.parse(["| `ui-control:slider` | gap | - | - |"])
