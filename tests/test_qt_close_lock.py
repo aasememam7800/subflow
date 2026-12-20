@@ -180,8 +180,8 @@ class CloseTest(unittest.TestCase):
     def test_a_close_mid_work_stops_the_worker_and_writes_the_session(self):
         folder, logs = self.data_dir()
         # عامل مش بيسمع الإلغاء: الحالة «بيقفل» تفضل موجودة لحد ما يوقف،
-        # فبنشوفها. بعامل بيسمع الإلغاء القفل بيكمّل في نفس اللحظة ومفيش حاجة
-        # تتشاف - وده اختبار تاني.
+        # فبنشوفها. الاختبار ده بيغطي الحالة دي بس: عامل بيسمع الإلغاء
+        # بيسيب الحالة «بيقفل» على طول، والاختبار ده ما بيثبتش حاجة عنها.
         fake, window = self.make(logs, StubbornEngine)
         self.addCleanup(fake.release.set)
         clip = test_qt.make_video(folder, "one.mp4")
@@ -249,13 +249,35 @@ class CloseTest(unittest.TestCase):
         self.wait_started(fake, window)
         self.addCleanup(fake.release.set)
 
-        started = time.time()
-        event = self.close(window)
+        # Deterministic instead of a race: the handler has to return without
+        # pumping the event loop. Processing events here would let the stubborn
+        # worker change state underneath the assertions, and on a busy machine
+        # a time bound fails without anything in the code being wrong.
+        event = QtGui.QCloseEvent()
+        pumped = []
+        real_process = self.app.processEvents
 
+        def counted(*args, **kwargs):
+            pumped.append(1)
+            return real_process(*args, **kwargs)
+
+        self.app.processEvents = counted
+        started = time.time()
+        try:
+            window._close_app(event)
+        finally:
+            self.app.processEvents = real_process
+        elapsed = time.time() - started
+
+        self.assertEqual(pumped, [],
+                         "the close handler pumped the event loop instead of returning")
+        # The bound is a hang guard, not a race: one second is far above any
+        # machine this runs on, and it is the only thing that catches a handler
+        # that blocks on a lock or a thread join rather than on the event loop.
+        self.assertLess(elapsed, 1.0,
+                        "closing blocked the GUI thread for a second or more")
         self.assertFalse(event.isAccepted(),
                          "the close was accepted while the worker was still running")
-        self.assertLess(time.time() - started, 0.5,
-                        "closing must not wait on the worker thread in the GUI")
         self.assertTrue(window._close_pending, "no pending close was started")
         self.assertTrue(window.isVisible(), "the window went while the work was running")
         self.assertEqual(window.workspace.lines.strip_text.text(),
