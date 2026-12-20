@@ -60,8 +60,28 @@ def _steps(block):
 
 def test_documentation_only_is_skipped():
     assert ci_scope.classify(["docs/parity-mapping.md", "README.md",
-                              "licenses/Apache-2.0.txt"])
+                              "CHANGES-M1.md", "CONFLICTS.md", "DECISIONS.md",
+                              "README_BUILD.md"])
     assert ci_scope.classify(["docs/test-harness-notes.md"])
+    assert ci_scope.classify(["docs/capabilities/export-burn.md"])
+
+
+def test_paths_a_guard_reads_are_code_not_documentation():
+    """القايمة بيضاء: اللي `check_release.py` بيقراه مش توثيق.
+
+    `licenses/*.txt` و`licenses/README.md` و`THIRD_PARTY_LICENSES.md`
+    و`UNIFIED.md` كلهم مدخلات بوابة الترخيص اللي بتشتغل في static. لما
+    كانوا بيتصنّفوا توثيق، تعديل فيهم كان بيتخطى static — يعني البوابة
+    ما بتشتغلش والـPR بيعدّي أخضر.
+    """
+    for path in ("licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt",
+                 "licenses/Apache-2.0.txt", "licenses/README.md",
+                 "THIRD_PARTY_LICENSES.md", "UNIFIED.md"):
+        assert not ci_scope.is_documentation(path), path
+        assert not ci_scope.classify([path]), path
+    # وأي markdown جديد في الجذر بيتعامل ككود، مش توثيق بالاسم.
+    assert not ci_scope.classify(["NEW_NOTES.md"])
+    assert not ci_scope.classify(["docs/recurring-errors.json"])
 
 
 def test_any_code_file_runs_everything():
