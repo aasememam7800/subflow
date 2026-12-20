@@ -31,6 +31,10 @@
     "methods": 16,
     "plain": 0
   },
+  "tests/test_ci_build_needs.py": {
+    "methods": 0,
+    "plain": 3
+  },
   "tests/test_clean_rows.py": {
     "methods": 0,
     "plain": 6
