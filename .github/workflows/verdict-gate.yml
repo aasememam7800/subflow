@@ -269,18 +269,18 @@ jobs:
   # purpose, because turning every error into a warning would be a way of
   # saying the gate ran when it did not.
   #
-  # `workflow_dispatch` is excluded too, and that exclusion is the guard. A
-  # dispatch takes a `ref`, so it can be run on the pull request's own branch:
-  # its check suite would attach to that head and the two contexts would be
-  # published there, counting for the required contexts like any other check of
-  # those names. With the exclusion a dispatch decides, prints the decision with
-  # its head and base, and publishes neither name anywhere. What a given
-  # dispatch run recorded is read on the run, `skipped` included, not inferred
-  # from this condition.
+  # `workflow_dispatch` is NOT excluded, and that is deliberate. A dispatch takes
+  # a `ref`, so it can be run on the pull request's own branch, and then its two
+  # checks land on that head. A `skipped` check satisfies a required status
+  # check, so excluding the jobs there would have published `skipped` on a pull
+  # request's head — satisfying the requirement without any verdict. Run, a
+  # dispatch publishes a real decision bound to an exact head and base: `failure`
+  # when no verdict names that head, `success` only when one does. That is the
+  # right answer on every ref.
   verdict-code:
     name: verdict/code
     needs: verdict
-    if: always() && github.event_name != 'issue_comment' && github.event_name != 'workflow_dispatch'
+    if: always() && github.event_name != 'issue_comment'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -300,7 +300,7 @@ jobs:
   verdict-readiness:
     name: verdict/readiness
     needs: verdict
-    if: always() && github.event_name != 'issue_comment' && github.event_name != 'workflow_dispatch'
+    if: always() && github.event_name != 'issue_comment'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
