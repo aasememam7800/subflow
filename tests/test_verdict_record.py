@@ -363,6 +363,49 @@ class WorkflowRunTests(unittest.TestCase):
         run = {"head_sha": HEAD, "pull_requests": []}
         self.assertEqual([], vg.workflow_run_targets(self.Api([]), run))
 
+    def test_a_cancelled_run_is_skipped_because_the_new_head_posts_its_own(self):
+        # 212 cancels a superseded pull_request run. Gating the cancelled one
+        # as well would double the gate runs on every push and post a decision
+        # on a head nobody is looking at any more.
+        run = {"head_sha": HEAD, "conclusion": "cancelled",
+               "pull_requests": [{"number": 200, "head": {"sha": HEAD}}]}
+        self.assertIn("cancelled", vg.workflow_run_skip_reason(run))
+
+    def test_main_skips_a_cancelled_run_without_touching_the_api(self):
+        # الحارس لازم يبقى في المسار نفسه، مش في الدالة لوحدها: اختبار الدالة
+        # بيفضل أخضر لو النداء اتشال من main.
+        import json as _json
+        import os as _os
+        import tempfile as _tempfile
+        payload = {"workflow_run": {"head_sha": HEAD, "conclusion": "cancelled",
+                                    "pull_requests": [{"number": 200,
+                                                       "head": {"sha": HEAD}}]}}
+        handle = _tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        _json.dump(payload, handle)
+        handle.close()
+        self.addCleanup(_os.unlink, handle.name)
+
+        class Boom(object):
+            def __init__(self, *a, **k):
+                pass
+
+            def __getattr__(self, name):
+                raise AssertionError("the api was used: %s" % name)
+
+        saved = vg.Api
+        vg.Api = Boom
+        self.addCleanup(setattr, vg, "Api", saved)
+        _os.environ.setdefault("GITHUB_TOKEN", "test-token")
+        self.assertEqual(0, vg.main(["--event", handle.name,
+                                     "--event-name", "workflow_run",
+                                     "--repo", "owner/name"]))
+
+    def test_a_failed_or_successful_run_is_still_gated(self):
+        # الفشل هو وقت الحكم، مش سبب لتخطيه
+        for conclusion in ("failure", "success", "timed_out", ""):
+            self.assertIsNone(
+                vg.workflow_run_skip_reason({"conclusion": conclusion}))
+
     def test_a_pull_request_for_another_head_is_not_used(self):
         run = {"head_sha": HEAD, "pull_requests": []}
         api = self.Api([{"number": 202, "head": {"sha": OTHER}}])

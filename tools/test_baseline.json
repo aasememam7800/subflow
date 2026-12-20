@@ -452,7 +452,7 @@
     "plain": 0
   },
   "tests/test_verdict_record.py": {
-    "methods": 45,
+    "methods": 48,
     "plain": 0
   },
   "tests/test_vertical_output.py": {

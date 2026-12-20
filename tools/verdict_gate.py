@@ -392,6 +392,20 @@ def post_for(api, result, details_url):
     return posted
 
 
+def workflow_run_skip_reason(run):
+    """ليه اللفّة دي ماتستاهلش بوابة، أو None لو تستاهل.
+
+    لفّة بتتخلص `cancelled` معناها إن دفع جديد سبقها. الرأس الجديد له لفّته
+    هو، وهي اللي بتحط الـchecks بتاعته؛ فبوابة اللفّة الملغية بتعمل دورتين
+    وقرارين على رأسين لكل دفع، والضجة دي بتخلّي الناس تقفل البوابة بدل ما
+    تصلّحها. الفشل مش كده: لفّة فشلت هي بالظبط وقت ما الحكم بيهم.
+    """
+    if str((run or {}).get("conclusion") or "") == "cancelled":
+        return ("the upstream run was cancelled by a newer push; the new head's "
+                "own run posts its own checks")
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event", required=True,
@@ -431,6 +445,10 @@ def main(argv=None):
         # policy on public repositories and a pull_request trigger would run
         # the pull request's own copy of the gate.
         run = event.get("workflow_run") or {}
+        skipped = workflow_run_skip_reason(run)
+        if skipped:
+            print(skipped)
+            return 0
         targets = workflow_run_targets(api, run)
     elif args.event_name in ("pull_request_target", "pull_request"):
         pull = event["pull_request"]
