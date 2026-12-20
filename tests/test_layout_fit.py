@@ -172,10 +172,16 @@ class LayoutFitTest(unittest.TestCase):
     # ---------- الشاشة نفسها ----------
     def test_the_opening_size_fits_the_screen(self):
         """حجم البداية اللي التطبيق بيختاره بيسع الشاشة، والحد الأدنى اللي
-        بيعلنه بيسعها كمان، والتخطيط ما بيطلبش أكتر من مقاس التصميم.
+        بيعلنه (الحارس) بيسعها كمان، والمحتوى بيسع عند الحارس.
 
         الحجم بيتقاس مرتين: قبل show() — ده اختيار التطبيق — وبعدها، عشان لو
         مدير النوافذ غيّر النافذة يبان الفرق في اللوج بدل ما يختلط بالاختيار.
+
+        وطلب التخطيط بيتقاس من المساحة نفسها (`workspace.minimumSizeHint()`)
+        مش من `window.minimumSizeHint()`: بعد ما الـQScrollArea بقى central
+        widget، الـhint بتاع النافذة بقى بيوصف الشريط (38×105) مش المحتوى،
+        فبيتطبع كدليل بس. ومفيش ادعاء إن الطلب ≤ مقاس التصميم 1060×760: الطلب
+        بيكبر مع الأعمدة النسبية لما العرض يزيد (1216×649 عند مرجع 1440).
 
         على offscreen الشاشة وهمية (٨٠٠×٨٠٠) ومش شاشة منتج، فالتحقق من ملاءمة
         النافذة للشاشة بيتعمل على جوب الشاشة الحقيقية اللي بيشغّل نفس الملف.
@@ -193,23 +199,44 @@ class LayoutFitTest(unittest.TestCase):
             window = self.make(lang, resize=False)
             chosen = window.chosen_size
             shown = (window.width(), window.height())
-            hint = window.minimumSizeHint()
+            # مقياسين مختلفين، وكل واحد بيتسمّى باللي بيقيسه:
+            # - `window.minimumSizeHint()` بقى بيقيس الـQScrollArea اللي بقى
+            #   central widget (38×105)، فبيتطبع كدليل بس ومفيش تأكيد عليه.
+            # - طلب التخطيط الحقيقي هو `workspace.minimumSizeHint()` عند
+            #   المقاس اللي النافذة فتحت بيه، وده اللي بيتقارن بالحارس.
+            window_hint = window.minimumSizeHint()
             floor = window.minimumSize()
+            need = window.workspace.minimumSizeHint()
             where = ("%s: available %dx%d, chosen before show %dx%d, after show %dx%d, "
-                     "minimumSizeHint %dx%d, minimumSize %dx%d" % (
+                     "window minimumSizeHint (the scroll area, evidence only) %dx%d, "
+                     "workspace ask at the opening size %dx%d, minimumSize (the guard) "
+                     "%dx%d" % (
                          lang, rect.width(), rect.height(),
                          chosen[0], chosen[1], shown[0], shown[1],
-                         hint.width(), hint.height(), floor.width(), floor.height()))
+                         window_hint.width(), window_hint.height(),
+                         need.width(), need.height(),
+                         floor.width(), floor.height()))
             print(where)
 
-            # التخطيط ما بيطلبش أكتر من مقاس التصميم: القص عند 1060 في
-            # minimumSize بيخفي تخطيط بيطلب أكتر، فالمقارنة بالـhint.
+            # الحارس نفسه ما بيطلبش أكتر من الشاشة: ده اللي #209 بيضمنه.
             self.assertLessEqual(
-                hint.width(), WINDOW_W,
-                "%s: the layout demands more width than the design size" % where)
+                floor.width(), rect.width(),
+                "%s: the guard demands more width than the screen" % where)
             self.assertLessEqual(
-                hint.height(), WINDOW_H,
-                "%s: the layout demands more height than the design size" % where)
+                floor.height(), rect.height(),
+                "%s: the guard demands more height than the screen" % where)
+
+            # والمحتوى بيسع عند الحارس. مفيش ادعاء على مقاس التصميم هنا:
+            # الطلب عند عرض أوسع بيكبر مع الأعمدة النسبية (1216×649 عند
+            # مرجع 1440)، فالمقارنة اللي معناها ثابت هي دي.
+            self.assertLessEqual(
+                need.width(), floor.width() + PIXELS,
+                "%s: at the guard the workspace needs %d px of width and the "
+                "guard is %d" % (where, need.width(), floor.width()))
+            self.assertLessEqual(
+                need.height(), floor.height() + PIXELS,
+                "%s: at the guard the workspace needs %d px of height and the "
+                "guard is %d" % (where, need.height(), floor.height()))
 
             # الحجم اللي التطبيق اختاره بيسع الشاشة.
             self.assertLessEqual(
@@ -462,7 +489,8 @@ class LayoutFitTest(unittest.TestCase):
         الكود، فكانت بتثبت إن المعادلة مطابقة لنفسها مش إن الحارس صح — وده
         اللي خلّى الـ١٦٠ بكسل الزيادة في `chrome_h` تعدّي. التأكيدات هنا
         سلوكية: النافذة بترفض تنزل تحت الحارس، وبيسع عند الحارس، ومش أكبر من
-        طلب المحتوى عند العرض المرجعي + سمك شريطي السكرول. وسمك الشريط بيتاخد
+        طلب المحتوى عند العرض المرجعي + سمك شريطي السكرول، والتخطيط بيعيش في
+        مقاس التصميم (المقاس المسمّى 1060×760 ناقص الشريط). وسمك الشريط بيتاخد
         من Qt (`PM_ScrollBarExtent`) مش من دالة الحارس.
         """
         screen = self.screen()
@@ -526,6 +554,39 @@ class LayoutFitTest(unittest.TestCase):
                     "%s %d%%: the guard is %d px of height for %d px of content "
                     "(a scrollbar is %d px)" % (lang, scale, guard.height(),
                                                 need.height(), thickness))
+
+                # (٥) ادعاء مقاس التصميم، في المكان الصح: التخطيط بيعيش في
+                # 1060×760؟ بيتقاس على المساحة عند مقاس مسمّى، مش على hint
+                # النافذة. المقاس المسمّى هو مقاس التصميم ناقص سمك الشريط،
+                # لأنه هو اللي المساحة بتاخده فعلًا جوّه نافذة بمقاس التصميم.
+                design_w = WINDOW_W - thickness
+                design_h = WINDOW_H - thickness
+                workspace = window.workspace
+                size_before = workspace.size()
+                minimum_before = workspace.minimumSize()
+                maximum_before = workspace.maximumSize()
+                try:
+                    workspace.setFixedSize(design_w, design_h)
+                    for _ in range(6):
+                        self.app.processEvents()
+                    design_need = workspace.minimumSizeHint()
+                finally:
+                    workspace.setMinimumSize(minimum_before)
+                    workspace.setMaximumSize(maximum_before)
+                    workspace.resize(size_before)
+                self.assertLessEqual(
+                    design_need.width(), design_w,
+                    "%s %d%%: at the %dx%d design size the layout needs %d px of "
+                    "width and gets %d" % (lang, scale, WINDOW_W, WINDOW_H,
+                                           design_need.width(), design_w))
+                self.assertLessEqual(
+                    design_need.height(), design_h,
+                    "%s %d%%: at the %dx%d design size the layout needs %d px of "
+                    "height and gets %d" % (lang, scale, WINDOW_W, WINDOW_H,
+                                            design_need.height(), design_h))
+                print("design size %dx%d: %s %d%% layout needs %dx%d"
+                      % (design_w, design_h, lang, scale,
+                         design_need.width(), design_need.height()))
 
                 # (٤) رقم المعادلة يتطبع كدليل، مش يتأكد عليه.
                 hint = window.minimumSizeHint()
@@ -657,6 +718,8 @@ class LayoutFitTest(unittest.TestCase):
         window.set_font_scale(140)
         for _ in range(6):
             self.app.processEvents()
+        # الطلب عند مقاس النافذة اللي التطبيق خده فعلًا، كشرط مسبق للتست
+        # (مش مقارنة مع الحارس).
         need = window.workspace.minimumSizeHint()
         window.resize(1, 1)
         for _ in range(6):
@@ -775,6 +838,8 @@ class LayoutFitTest(unittest.TestCase):
         window.set_font_scale(140)
         for _ in range(6):
             self.app.processEvents()
+        # الطلب عند مقاس النافذة الحالي (اللي التطبيق خده فعلًا)؛ الحارس
+        # بيتقاس بعد resize(1,1) عند مقاسه هو.
         need = window.workspace.minimumSizeHint()
         window.resize(1, 1)
         for _ in range(6):
