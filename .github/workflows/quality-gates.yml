@@ -1,0 +1,360 @@
+# -*- mode: yaml ; coding: utf-8 -*-
+# بوّابات الجودة: الشجرة المدموجة، وهوية الـrun، وإحالات الوثائق، وسجل الأخطاء
+# المتكررة. كل بوّابة ليها --self-test بيوري إنها بتفشل على حالة مكسورة،
+# والوظيفة بتشغّله في كل تشغيل — فالبوّابة اللي بتوقف عن القدرة على الفشل
+# بتحمّر هي نفسها.
+#
+# ليه workflow منفصل: الوظايف دي stdlib بايثون وgit بس، فبتخلص في دقيقة على
+# ubuntu. مفيش داعي تحطها على ويندوز وتزوّد زمن البناء اللي المستخدم مستنيه.
+#
+# الملف ده مش بيلمس بناء ويندوز ولا الشظايا ولا الـend-to-end: عيب في بوّابة
+# بيوقف الـPR بتاعه، مش الطابور.
+name: Quality gates
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  identity:
+    name: run identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Record the commit and the tree this run is about
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
+
+      - name: Keep the identity for the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-identity-identity
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
+          if-no-files-found: warn
+
+  merge-tree:
+    # الاسم محايد لأنه بيظهر على كل الـtriggers، والادعاء القوي بيتقال
+    # في الملخص على pull_request بس. الاسم القديم كان بيدّعي حاجة مش
+    # مقدرة على push ولا على merge_group.
+    name: merge tree is deterministic
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code with its history
+        uses: actions/checkout@v4
+        with:
+          # إعادة بناء الدمج محتاجة الأبوين كاملين، والـcheckout السطحي مالوش
+          # تاريخ يبني منه حاجة.
+          fetch-depth: 0
+
+      - name: Record the run identity
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
+
+      # الاسم بيوصف اللي بيتعمل فعلًا: على pull_request فيه طرفين من الحدث
+      # وشجرة مقيسة نقارن بها، وعلى push/merge_group مفيش غير الكوميت
+      # نفسه، فالبوّابة بتعيد بناءه من أبويه وبتقول إن ده كل اللي بتثبته.
+      - name: Rebuild the landing and check what this trigger can vouch for
+        shell: bash
+        env:
+          # gh api وgh run مش بيتوثقوا من غير التوكن ده، والفشل كان
+          # بيتبلع بـ|| true فالتحميل ما كانش بيشتغل أصلًا.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # الشجرة المتوقعة بتتقرا من شهادة الـrun نفسه، مش من الكوميت اللي
+          # بيتفحص. والطرفين بيتقالوا من الحدث: لو البوّابة خدت الأبوين من
+          # الكوميت، كانت بتثبت إن الدمج حتمي وخلاص — مش إن الشجرة دي هي اللي
+          # اشتغلت عليها الفحوص.
+          MEASURED="$(python3 -c "import json; print(json.load(open('ci-identity-${GITHUB_JOB}.json'))['tree'])")"
+          echo "tree this run measured: $MEASURED"
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              python3 tools/merge_tree_gate.py \
+                --base "${{ github.event.pull_request.base.sha }}" \
+                --head "${{ github.event.pull_request.head.sha }}" \
+                --expect-tree "$MEASURED" \
+                --commit HEAD | tee merge-tree.log
+              ;;
+            merge_group)
+              # merge_group.head_sha هو الدمج اللي بيتفحص نفسه، فمقارنته كأنه
+              # طرف خارجي هتكون دائرية زي الـpush. عشان كده الوضع الأضيق
+              # بيتطلب بالاسم: --determinism-only، والبوّابة بتقول في اللوج
+              # إن ده كل اللي بتثبته. من غيره كوميت دمج من غير شهادة بيفشل.
+              python3 tools/merge_tree_gate.py --commit HEAD --determinism-only \
+                | tee merge-tree.log
+              ;;
+            *)
+              # push على main وworkflow_dispatch. على push بنجيب شهادة الـrun
+              # اللي فحصت الـPR نفسه، ونقارن الشجرة اللي اشتغل عليها بالشجرة
+              # اللي هبطت. من غير الشهادة دي مفيش مقارنة، والبوّابة بترفض
+              # تعدّي كوميت واحد من غير مقارنة.
+              IDENTITY=""
+              REFUSAL=""
+              RUN_ID=""
+              LANDED="$(git rev-parse HEAD)"
+              LANDING_BASE="$(git rev-parse HEAD^1)"
+              # الـPR بيتحل من كوميت الهبوط نفسه، مش من عنوان الدمج: دمج squash
+              # أو rebase مالوش عنوان دمج، والـPR بيكون مقفول وقت اللفة دي،
+              # فقائمة pull_requests جوه runs API بتبقى فاضية. commits/{sha}/pulls
+              # بيرجّع الـPR المقفول عادي، فالسلسلة بتفضل كاملة بعد الإغلاق.
+              PULLS_JSON="$(gh api "repos/$GITHUB_REPOSITORY/commits/$LANDED/pulls" 2>/dev/null || true)"
+              if [ -z "$PULLS_JSON" ]; then
+                REFUSAL="the lookup of the pull request for landing $LANDED failed: a fetch that did not happen is not an absent pull request"
+              else
+                MERGED_PRS="$(printf '%s' "$PULLS_JSON" | jq '[.[] | select(.state == "closed" and .merged_at != null)]')"
+                PRS="$(printf '%s' "$MERGED_PRS" | jq 'length')"
+                if [ -z "$PRS" ] || [ "$PRS" = "null" ]; then
+                  REFUSAL="the pull request list for landing $LANDED could not be read: a fetch that did not happen is not an absent pull request"
+                elif [ "$PRS" -eq 0 ]; then
+                  REFUSAL="landing $LANDED is not associated with any merged pull request, so there is no run to take a tested tree from"
+                elif [ "$PRS" -gt 1 ]; then
+                  REFUSAL="$PRS merged pull requests claim landing $LANDED: refusing to pick one"
+                else
+                  PR="$(printf '%s' "$MERGED_PRS" | jq -r '.[0].number')"
+                  PR_HEAD="$(printf '%s' "$MERGED_PRS" | jq -r '.[0].head.sha')"
+                  if [ -z "$PR_HEAD" ] || [ "$PR_HEAD" = "null" ]; then
+                    REFUSAL="PR #$PR is associated with landing $LANDED but carries no head sha, so there is no head to find a run for"
+                  else
+                    # قراءة واحدة، والاختيار والعدّ منها هي: قراءتين لقايمة بتتغيّر
+                    # هما نفس سباق المرجع المتحرك اللي ضيّع ست نتايج قبل كده.
+                    RUNS_JSON="$(gh api \
+                      "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$PR_HEAD&event=pull_request&per_page=100" \
+                      2>/dev/null || true)"
+                    if [ -z "$RUNS_JSON" ]; then
+                      REFUSAL="the run list could not be read for PR #$PR head $PR_HEAD: a fetch that did not happen is not a missing run"
+                    else
+                      # الاختيار على الرأس والحدث والوركفلو والاكتمال والنجاح، من
+                      # نفس الرد. شرط pull_requests اللي كان هنا بيرجّع صفر دايمًا
+                      # بعد ما الـPR يتقفل، فالاختيار كان بيفشل على كل هبوط حقيقي.
+                      ELIGIBLE='[.workflow_runs[] | select(.name == "Quality gates" and .event == "pull_request" and .status == "completed" and .conclusion == "success" and .head_sha == "'"$PR_HEAD"'")]'
+                      CANDIDATES="$(printf '%s' "$RUNS_JSON" | jq "$ELIGIBLE | length")"
+                      if [ -z "$CANDIDATES" ] || [ "$CANDIDATES" = "null" ]; then
+                        REFUSAL="the run list could not be read for PR #$PR head $PR_HEAD: a fetch that did not happen is not a missing run"
+                      elif [ "$CANDIDATES" -eq 0 ]; then
+                        REFUSAL="no successful pull_request run of this workflow exists for PR #$PR on head $PR_HEAD, so there is no tested tree to compare against"
+                      elif [ "$CANDIDATES" -gt 1 ]; then
+                        REFUSAL="$CANDIDATES successful pull_request runs match PR #$PR on head $PR_HEAD: refusing to pick one"
+                      else
+                        RUN_ID="$(printf '%s' "$RUNS_JSON" | jq -r "$ELIGIBLE | .[0].id")"
+                      fi
+                    fi
+                  fi
+                fi
+              fi
+              echo "landing $LANDED on base $LANDING_BASE, PR ${PR:-none} head ${PR_HEAD:-none}"
+              if [ -z "$REFUSAL" ] && [ -n "$RUN_ID" ]; then
+                if gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                     -n ci-identity-merge-tree -D pr-identity; then
+                  IDENTITY="$(ls pr-identity/ci-identity-*.json 2>/dev/null || true)"
+                  if [ -n "$IDENTITY" ]; then
+                    echo "tested identity retrieved from run $RUN_ID: $(echo $IDENTITY | tr '\n' ' ')"
+                  else
+                    REFUSAL="run $RUN_ID downloaded but carried no ci-identity-*.json: no evidence arrived"
+                  fi
+                else
+                  REFUSAL="the download of run $RUN_ID failed: this is a failed fetch, not an absent run"
+                fi
+              fi
+              if [ -n "$REFUSAL" ]; then
+                echo "::error::${REFUSAL}. This is a refusal, not a transient failure: with no tested identity there is nothing to compare the landed tree against, so this gate does not pass."
+              fi
+              if [ -n "$IDENTITY" ]; then
+                python3 tools/merge_tree_gate.py --commit HEAD \
+                  --tested-identity $IDENTITY | tee merge-tree.log
+              else
+                python3 tools/merge_tree_gate.py --commit HEAD | tee merge-tree.log
+              fi
+              ;;
+          esac
+
+      - name: Say what this event proved
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          # الملخص بيقرا اللي البوّابة قررته فعلًا (سطر OUTCOME)، مش نص ثابت
+          # لكل فرع حدث: النص الثابت كان بيقول إن مفيش مقارنة حتى لما تكون فيه.
+          outcome="$(sed -n 's/^  OUTCOME: //p' merge-tree.log 2>/dev/null | tail -1)"
+          {
+            case "$outcome" in
+              tested-tree-compared-pr-event)
+                echo "### The tree this run measured is the merge of the event's two sides"
+                echo "On a pull_request run the gate rebuilt the merge of the base and head commits the event names and compared it with the tree this job measured. They match. This is the pull request's own run checking its own merge ref; it is not a comparison against a saved identity from another run."
+                ;;
+              tested-tree-compared-saved-identity)
+                echo "### The landed tree was compared against the identity the pull request's run saved"
+                echo "The gate compared the tree it measured with the tested identity saved by the pull request's own run, and they match. That identity was recorded outside this run, which is what makes this a landing claim rather than a determinism claim."
+                ;;
+              determinism-only)
+                echo "### This run proves determinism only, and says so by name"
+                echo "No tested identity was supplied, so the landed tree was NOT compared against a tree the checks ran on. The gate ran in --determinism-only mode, and that is the whole claim."
+                ;;
+              *)
+                echo "### This run did not accept a landing"
+                echo "The gate refused, or did not reach a verdict. The reason is in the merge tree identity log above."
+                ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the identity for the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-identity-merge-tree
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
+          if-no-files-found: warn
+
+  docs-refs:
+    name: docs references resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Record the run identity
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
+
+      - name: Every test path and test name in the docs exists
+        run: python3 tools/docs_refs.py
+
+      - name: Keep the identity for the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-identity-docs-refs
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
+          if-no-files-found: warn
+
+  recurring-errors:
+    name: recurring errors have tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Record the run identity
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
+
+      - name: Every register entry names a repeated error and a test that exists
+        run: python3 tools/recurring_errors.py
+
+      - name: Keep the identity for the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-identity-recurring-errors
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
+          if-no-files-found: warn
+
+  gate-self-tests:
+    name: every gate can still fail
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Record the run identity
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
+
+      - name: Prove each gate fails on a broken fixture and passes on a sound one
+        run: |
+          set -euo pipefail
+          python3 tools/ci_identity.py --self-test
+          python3 tools/merge_tree_gate.py --self-test
+          python3 tools/docs_refs.py --self-test
+          python3 tools/recurring_errors.py --self-test
+          python3 tools/discovery_parity.py --self-test
+
+      - name: Keep the identity for the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-identity-gate-self-tests
+          # اسم الملف فيه الـjob: التنزيل بيجمع كل الـartifacts في
+          # مجلد واحد، واسم واحد للكل معناه إن ملف واحد بس بيفضل.
+          path: ci-identity-${{ github.job }}.json
+          if-no-files-found: warn
+
+  # الاسم بيقول اللي الـjob بيعمله بالظبط: حكم على البوّابات دي، مش حكم
+  # جاهزية للـPR. فحوصات ويندوز المطلوبة في workflow تاني ومش جزء من الـneeds
+  # هنا، فالاسم القديم كان بيوعد بأكتر من اللي بيقيسه — وده نفس نوع الخطأ اللي
+  # البوّابات دي اتعملت عشانه.
+  verdict:
+    name: gate verdict
+    needs: [identity, merge-tree, docs-refs, recurring-errors, gate-self-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Collect every job's identity
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-identity-*
+          path: evidence
+          merge-multiple: true
+
+      - name: Every gate has to have passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          results = {name: value.get("result") for name, value in needs.items()}
+          print("gate results: %s" % json.dumps(results, sort_keys=True))
+          failed = {name: result for name, result in results.items()
+                    if result != "success"}
+          if failed:
+              print("::error::not every gate passed: %s" % failed)
+              sys.exit(1)
+          PY
+
+      - name: Refuse evidence that describes another commit or another tree
+        run: |
+          set -euo pipefail
+          # كل job لازم يبعت شهادته: العدد لازم يطابق، ومفيش job متكرر،
+          # ومفيش job زيادة، وكل شهادة على نفس الـcommit والشجرة.
+          python3 tools/ci_identity.py judge --expected "$GITHUB_SHA" \
+            --evidence evidence \
+            --expect-jobs identity,merge-tree,docs-refs,recurring-errors,gate-self-tests
+
+      - name: The verdict, in the run summary
+        if: success()
+        run: |
+          {
+            echo "### Gate verdict"
+            echo ""
+            echo "Every gate in this workflow ran on \`$GITHUB_SHA\` and passed."
+            echo ""
+            echo "This is a verdict on these gates, not a release verdict: the"
+            echo "Windows build, the test shards and the end-to-end run are separate"
+            echo "workflows, and a pull request is ready only when they are green too."
+          } >> "$GITHUB_STEP_SUMMARY"

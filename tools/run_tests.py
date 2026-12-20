@@ -93,6 +93,20 @@ EXPLICIT_SKIPS = {
         "imports where Qt is installed, so the behaviour it protects (the copy "
         "drifting from the original) is checked on Windows CI and cannot be "
         "checked where video_clean does not import",
+    # The no-speech row test builds a real MainWindow, so it needs the Qt stack.
+    # Where that stack is absent the window cannot be built at all: the row it
+    # checks is the row the window builds, and the behaviour behind it (an empty
+    # srt is no rows) is covered on every platform by test_no_speech_row.py.
+    "tests/test_no_speech_window.py::NoSpeechRowBehaviour."
+    "test_a_no_speech_file_says_so_on_its_row_and_the_count_does_not_error":
+        "builds a real MainWindow; PySide6 is present on Windows CI and absent "
+        "where the Qt stack is not installed, and the engine rule behind it is "
+        "covered on every platform by test_no_speech_row.py",
+    "tests/test_no_speech_window.py::NoSpeechRowBehaviour."
+    "test_a_file_with_lines_still_says_done":
+        "builds a real MainWindow; PySide6 is present on Windows CI and absent "
+        "where the Qt stack is not installed, and it exists to stop the "
+        "no-speech case matching any row",
     # The PDF text layer is checked by tests/test_pdf_actual_text.py on every
     # platform. This one entry cross-checks it against poppler's pdftotext,
     # which the Windows runner does not have; where poppler is installed the
