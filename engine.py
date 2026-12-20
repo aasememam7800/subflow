@@ -1045,7 +1045,8 @@ def merge_kept_edits(machine, source, target_lang):
         return machine
 
 
-def auto_after(video, srt, settings, on_status, job=None, progress=None):
+def auto_after(video, srt, settings, on_status, job=None, progress=None,
+               on_engine=None):
     """الخطوات اللي بعد التفريغ لما «الخطوات الجاية» شغالة: ترتيب السطور، ترجمة، حرق.
 
     نفس ترتيب تاب التفريغ في Tk: الترتيب بيحصل دايمًا، والترجمة والحرق بس لو
@@ -1054,12 +1055,15 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
 
     {"srt", "lines", "translated", "burned", "notes": [...],
      "errors": [{"step": "translate", "message": "..."}], "state": "done",
-     "already_in": ""}
+     "already_in": "", "engine": ""}
 
     الحالة من filestate: تم / تم من غير ترجمة / تم من غير حرق / تم من غير
     ترجمة ولا حرق. الفشل ما بيتدفنش في notes بس، لأن الملف كان بيتحسب ناجح.
     "already_in" بتتحط لما اللغة المطلوبة تطلع هي نفس لغة الملف: الحالة تفضل
     «تم»، والسبب بيمشي للواجهة بدل ما الترجمة تتخطّى من غير كلمة.
+
+    "engine" هو المحرك اللي ترجم فعلًا (مفيد مع auto اللي بيختار)، و"on_engine"
+    بيتبعت له نفس الاسم: الفحص الشامل بيسجّل بيه أي محرك اشتغل بدل ما يفترض.
     """
     settings = settings or {}
     job = job or new_job()
@@ -1067,7 +1071,7 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
     on_status = on_status or (lambda text: None)
     progress = progress or (lambda *args: None)
     out = {"srt": srt, "lines": 0, "translated": "", "burned": "", "notes": [],
-           "errors": [], "state": _filestate.DONE, "already_in": ""}
+           "errors": [], "state": _filestate.DONE, "already_in": "", "engine": ""}
 
     def note(code, step=None, error=None):
         """تسجيل خطوة اتخطّت أو فشلت: رمز في notes، ورسالة الخطأ لو فيه."""
@@ -1134,12 +1138,24 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
                      error="missing models: " + ", ".join(missing or ["none"]))
         else:
             on_status(_i18n.t("Translating..."))
+
+            def note_engine(name):
+                """المحرك اللي ترجم فعلًا: في out، ولللي طلبه (الفحص الشامل)."""
+                out["engine"] = str(name or "")
+                if on_engine is None:
+                    return
+                try:
+                    on_engine(name)
+                except Exception:
+                    log_exception("on_engine failed")
+
             try:
                 # نفس اللي الترجمة التفاعلية بتبعته: القاموس والتصحيحات من
                 # الإعدادات. الشغل التلقائي كان بيترجم من غيرهم، فالملف نفسه
                 # بيطلع مختلف حسب مين اللي بدأ الترجمة.
                 translated, _count, _blocked = translate_file(
                     srt, source, target, engine_name, progress, cancel,
+                    on_engine=note_engine,
                     glossary=parse_glossary(settings.get("glossary_text")),
                     corrections=parse_corrections(settings.get("corrections_text")),
                     quality=bool(settings.get("reading_pass")))
@@ -1148,6 +1164,10 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
                 srt = translated
                 out["srt"] = translated
                 out["translated"] = translated
+                if not out["engine"]:
+                    # محرك صريح: translate_file بيندي on_engine في مسار auto
+                    # بس، والاسم هنا هو اللي اشتغل فعلًا في الحالتين.
+                    note_engine(engine_name)
             except _vc.Cancelled:
                 raise
             except Exception as error:

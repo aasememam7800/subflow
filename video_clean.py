@@ -467,18 +467,28 @@ def fill_choices(box, pairs, code):
         box.set(t(pairs[0][0]))
 
 
+def default_settings():
+    """الإعدادات اللي البرنامج بيبدأ بيها على جهاز جديد، نسخة جديدة كل مرة.
+
+    مصدر واحد للحقيقة: `load_settings` بيبني عليها فوق الملف المحفوظ،
+    والفحص الشامل (e2e_smoke) بياخد منها الموديل والمحرك، فمستحيل الفحص
+    يشغّل إعداد والمستخدم ياخد إعداد تاني.
+    """
+    return {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
+            "timing": "fast", "word_times": True,
+            "clean_video": False, "audio_only": False, "denoise": False,
+            # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
+            "ui_language": "en", "position": "Bottom", "font_color": "White",
+            "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
+            "open_output_after": False, "open_output_after_user": False,
+            # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
+            "reading_pass": False, "skip_silence": False, "model_by_language": False,
+            # ربط ملف المشروع بـTk: تجريبي ومعطّل افتراضيًا، وSRT هو الرجوع
+            "project_file_experimental": False}
+
+
 def load_settings():
-    defaults = {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
-                "timing": "fast", "word_times": True,
-                "clean_video": False, "audio_only": False, "denoise": False,
-                # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
-                "ui_language": "en", "position": "Bottom", "font_color": "White",
-                "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
-                "open_output_after": False, "open_output_after_user": False,
-                # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
-                "reading_pass": False, "skip_silence": False, "model_by_language": False,
-                # ربط ملف المشروع بـTk: تجريبي ومعطّل افتراضيًا، وSRT هو الرجوع
-                "project_file_experimental": False}
+    defaults = default_settings()
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as handle:
             saved = json.load(handle)
