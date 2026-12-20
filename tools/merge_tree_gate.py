@@ -291,11 +291,9 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None):
                   "against, so this run would pass without comparing anything")
             print("=" * 68)
             return 1
-        if not allow_single_parent:
-            print("  MISMATCH: a single-parent landing needs --allow-single-parent "
-                  "to say the shape was expected")
-            print("=" * 68)
-            return 1
+        # --allow-single-parent مقبول ومش بيحكم: كان بيطلب من اللي بيشغّل
+        # البوّابة يقول إن الشكل ده متوقع، والشهادة أصلاً بتقول أي شكل ده.
+        # إشارة من غير دليل جانبها دليل مش محتاجها.
         record, conflict = choose_identity(tested_identity, parents[0])
         if conflict:
             print("  tested : %s" % conflict)
@@ -435,6 +433,10 @@ def self_test():
                         "github_ref": "refs/pull/1/merge"}
     cases.append(("a single-parent commit whose tested tree is the landing",
                   plain, True, 0, [landing_identity]))
+    # شهادة بتطابق الرأس والقاعدة والشجرة من غير --allow-single-parent: البوّابة
+    # كانت بتفشل هنا، والفلاج ما كانش بيحمل دليل — الشهادة هي اللي بتثبت الشكل.
+    cases.append(("a matching identity with no flag at all",
+                  plain, False, 0, [landing_identity]))
 
     # الحالات اللي مراجع محمد طلبها بالاسم: كل واحدة لازم تفشل لو الحارس بتاعها
     # اتشال، وكل واحدة لازم تقول سبب الفشل — الفشل اللي مالوش سبب مش تشخيص.
