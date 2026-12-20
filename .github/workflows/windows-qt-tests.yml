@@ -11,11 +11,11 @@ name: Qt tests on Windows (real display)
 # exposed, and grab() returns a painted frame rather than black. So this job is
 # the middle rung between the offscreen shards and Aasem's machine.
 #
-# The three files only, for now: the poster (paint path), the close/lock path,
-# and the single-instance lock. tests/test_qt.py joins once these three are
-# green and required - breadth on a real display is worth having, and it waits
-# only because it is slow and the likeliest to be flaky, and a flaky required
-# check gets retried until it means nothing.
+# Four files now: the poster (paint path), the close/lock path, the
+# single-instance lock, and the layout guard. tests/test_qt.py joins once these
+# four are green and required - breadth on a real display is worth having, and
+# it waits only because it is slow and the likeliest to be flaky, and a flaky
+# required check gets retried until it means nothing.
 on:
   pull_request:
     branches: [ main ]
@@ -100,7 +100,8 @@ jobs:
           $wanted = @(
             'tests/test_qt_surface_poster.py',
             'tests/test_qt_close_lock.py',
-            'tests/test_lock.py'
+            'tests/test_lock.py',
+            'tests/test_layout_fit.py'
           )
           $files = @($wanted | Where-Object { Test-Path $_ })
           $missing = @($wanted | Where-Object { -not (Test-Path $_) })
