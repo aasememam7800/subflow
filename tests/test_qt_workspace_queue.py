@@ -188,9 +188,14 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         window.ask_quit = lambda: False
         self.assertFalse(window.close())              # رفض: النافذة والشغل زي ما هما
         self.assertTrue(window.is_busy())
+        self.assertFalse(window._close_pending, "a refused close left a pending close behind")
         window.ask_quit = lambda: True
-        self.assertTrue(window.close())
+        # القفل مؤجّل بقى: الضغطة بترجّع False وبتدخل حالة «بيقفل»، والنافذة
+        # بتكمّل لوحدها لما الشغل يقف.
+        self.assertFalse(window.close(), "the close was accepted synchronously")
+        self.assertTrue(window._close_pending)
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
+        self.assertTrue(wait_until(self.app, lambda: not window._close_pending, timeout=15))
 
     def test_a_low_disk_warning_can_be_answered_and_the_job_continues(self):
         engine, window = self.make(behavior={}, lang="en")
