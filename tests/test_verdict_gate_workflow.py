@@ -125,6 +125,39 @@ class TheCommentPath(unittest.TestCase):
         self.assertIn("any(.pull_requests[]?; .number == $number)", block,
                       "two pull requests sharing a head are not told apart")
 
+    def test_every_line_written_into_the_job_outputs_is_name_equals_value(self):
+        """$GITHUB_OUTPUT بياخد name=value وخلاص.
+
+        سطر حر واحد في الملف ده بيسقّط الخطوة كلها ("Invalid format")،
+        فالقرار ما بيوصلش للجوبين اللي بيعرضوه ويفضلوا queued. حصل على
+        head حقيقي، والاختبار ده بيقرا البلوكات اللي بتكتب في الملف وينفذها
+        على قرار محجوب - الحالة اللي بتحصل كل يوم.
+        """
+        blocks = output_blocks(job_block(read(), "verdict"))
+        self.assertTrue(blocks, "no block writes into the job outputs any more")
+        for body in blocks:
+            written = run_heredoc(body, blocked_decision())
+            for line in written.splitlines():
+                self.assertRegex(line, r"^[A-Za-z_][A-Za-z0-9_]*=",
+                                 "a line written into the job outputs is not "
+                                 "name=value, so Actions rejects the whole block: %r"
+                                 % (line,))
+            self.assertIn("code=fail", written)
+            self.assertIn("readiness=fail", written)
+
+    def test_the_summary_line_reaches_the_log_without_touching_the_outputs(self):
+        """سطر «evaluated: ...» بيتكتب على الشاشة، والقرار بيتكتب في الملف."""
+        text = read()
+        block = job_block(text, "verdict")
+        self.assertIn('print("evaluated: PR #%s head %s base %s -> %s"', block)
+        logged = [body for body in python_blocks(block) if "evaluated:" in body]
+        self.assertTrue(logged, "the summary line is gone from the job")
+        for body in logged:
+            self.assertNotIn('>> "$GITHUB_OUTPUT"', body)
+        # والسطر نفسه بيتطبع فعلًا لما البلوك يشتغل
+        written = run_heredoc(logged[0], blocked_decision())
+        self.assertIn("-> blocked", written)
+
     def test_the_run_writes_its_own_result_to_the_summary(self):
         """نتيجة الـwrapper مكتوبة للآلة، مش مستنتجة من جوب أخضر."""
         block = self.comment_block()
@@ -185,3 +218,48 @@ class TheConcurrencyGroup(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def python_blocks(block):
+    """كل بلوكات python3 في جوب، بمحتواها."""
+    return re.findall(r"python3 -[^\n]*<<'PY'\n(.*?)\n\s*PY\n", block, re.DOTALL)
+
+
+def output_blocks(block):
+    """البلوكات اللي بتكتب في $GITHUB_OUTPUT بس."""
+    found = []
+    for match in re.finditer(r"python3 -([^\n]*)<<'PY'\n(.*?)\n\s*PY\n", block, re.DOTALL):
+        if "GITHUB_OUTPUT" in match.group(1):
+            found.append(match.group(2))
+    return found
+
+
+def blocked_decision():
+    """قرار محجوب زي اللي على head من غير توقيعين."""
+    return {"pull_request": 7,
+            "head_sha": "a" * 40,
+            "base_sha": "b" * 40,
+            "passed": False,
+            "layers": {"code": {"passed": False,
+                                "reason": "no valid code verdict for head aaaaaaa\nsecond line"},
+                       "readiness": {"passed": False,
+                                     "reason": "no valid readiness verdict for head aaaaaaa"}}}
+
+
+def run_heredoc(body, decision):
+    """بينفذ بلوك الـheredoc على قرار مكتوب في فولدر مؤقت، وبيرجّع اللي طبع."""
+    import json
+    import subprocess
+    import sys
+    import tempfile
+    textwrap = "\n".join(line[10:] if line.startswith(" " * 10) else line
+                         for line in body.splitlines())
+    with tempfile.TemporaryDirectory() as folder:
+        with open(os.path.join(folder, "verdict-decision.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump(decision, handle)
+        result = subprocess.run([sys.executable, "-c", textwrap], cwd=folder,
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            raise AssertionError("the workflow block failed: %s" % result.stderr)
+        return result.stdout
