@@ -219,6 +219,10 @@ class InstallTest(unittest.TestCase):
         text = ""
         if os.path.isdir(logs):
             for name in sorted(os.listdir(logs)):
+                # مجلد logs بقى فيه مجلد جلسة لكل تشغيل (سجل الأحداث)، فبنقرا
+                # الملفات بس: اللي بيثبت إن النسخة اشتغلت هو اللوج نفسه.
+                if not os.path.isfile(os.path.join(logs, name)):
+                    continue
                 with io.open(os.path.join(logs, name), encoding="utf-8", errors="replace") as handle:
                     text += handle.read()
         self.assertIn("starting on engine", text,
