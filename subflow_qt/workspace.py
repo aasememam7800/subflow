@@ -262,6 +262,7 @@ class Workspace(QtWidgets.QWidget):
     clearQueueRequested = QtCore.Signal()
     startRequested = QtCore.Signal()
     pauseRequested = QtCore.Signal()
+    redoRequested = QtCore.Signal(int)
     cancelRequested = QtCore.Signal()
     fileSelected = QtCore.Signal(int)
     logRequested = QtCore.Signal(int)
@@ -305,10 +306,11 @@ class Workspace(QtWidgets.QWidget):
         body_layout.setContentsMargins(10, 6, 10, 6)
         body_layout.setSpacing(10)
         self.queue = QueuePanel(batch)
-        # البدء من جنب القايمة بيفتح شاشة «جاهز للبدء»: الملفات والوضع
-        # والقالب قدام الشخص، والزرار اللي جواها هو اللي بيشغّل فعلًا.
-        self.queue.startRequested.connect(self.presetRequested.emit)
+        # البدء من جنب القايمة بيبدأ على طول. الوضع والقالب متسابين في
+        # الشرائح فوق لو الشخص عايز يغيّرهم قبل ما يدوس.
+        self.queue.startRequested.connect(self.startRequested.emit)
         self.queue.pauseRequested.connect(self.pauseRequested.emit)
+        self.queue.redoRequested.connect(self.redoRequested.emit)
         self.queue.addRequested.connect(self.addFilesRequested.emit)
         self.queue.clearRequested.connect(self.clearQueueRequested.emit)
         self.queue.fileSelected.connect(self.fileSelected.emit)

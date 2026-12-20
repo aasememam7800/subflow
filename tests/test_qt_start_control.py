@@ -72,32 +72,25 @@ class StartControlTest(WorkspaceFixture, unittest.TestCase):
         self.app.processEvents()
         self.assertTrue(button.isEnabled(), "start stayed disabled after a file was queued")
 
-    def test_the_start_control_opens_the_run_screen_and_starts_nothing(self):
-        """الضغط على البدء بيفتح شاشة «جاهز للبدء» - ومابيشغّلش حاجة لوحده."""
-        from subflow_qt.strings import tr
+    def test_the_start_control_starts_the_run_with_nothing_in_front_of_it(self):
+        """الضغط على البدء بيبدأ على طول - مفيش نافذة بين الضغط والشغل."""
         engine, window = self.make(behavior={})
         clip = make_video(None, "clip.mp4")
         window.add_paths([clip])
-        seen = {}
+        dialogs = []
 
-        def look():
+        def watch():
             for widget in QtWidgets.QApplication.topLevelWidgets():
-                if type(widget).__name__ != "PreflightDialog" or not widget.isVisible():
-                    continue
-                seen["title"] = widget.title.text()
-                seen["start"] = widget.start_btn.text()
-                seen["calls"] = list(engine.calls)
-                seen["busy"] = window.is_busy()
-                seen["files"] = widget.table.rowCount()
-                widget.reject()
-        QtCore.QTimer.singleShot(120, look)
+                if type(widget).__name__ == "PreflightDialog" and widget.isVisible():
+                    dialogs.append(widget)
+        QtCore.QTimer.singleShot(60, watch)
         window.workspace.queue.start_btn.click()
-        self.assertTrue(seen, "pressing start did not open the run screen")
-        self.assertEqual(tr("preflight_title"), seen["title"])
-        self.assertEqual(tr("start_transcribe"), seen["start"])
-        self.assertEqual(1, seen["files"], "the run screen did not list the queued file")
-        self.assertEqual([], seen["calls"], "pressing start ran the batch before confirming")
-        self.assertFalse(seen["busy"], "the window went busy from the start control alone")
+        self.assertTrue(window.is_busy(),
+                        "pressing start did not begin the run")
+        self.assertTrue(wait_until(self.app, lambda: len(engine.calls) == 1, timeout=15),
+                        "pressing start did not reach the engine")
+        self.assertEqual([], dialogs, "a dialog stood between the press and the run")
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
 
     def test_a_finished_file_stays_in_the_queue_marked_done(self):
         """الملف التمام بيفضل في القايمة معلّم «تم» - مش بيتشال من قدام الشخص."""
@@ -112,6 +105,17 @@ class StartControlTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(["done", "done"],
                          [row.entry.state for row in window.workspace.queue.rows],
                          "the queue rows do not show the finished state")
+        # البدء العادي ما بيعيدش اللي خلص
+        self.assertFalse(window.start_batch(), "a plain start redid finished files")
+        self.assertEqual(2, len(engine.calls), "a plain start redid a finished file")
+        # و«إعادة» على صف بترجّعه مستني، والبدء بعده بيعمله تاني
+        window.redo_file(1)
+        self.assertEqual("waiting", window.batch.files[1].state)
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        names = [os.path.basename(path) for path, _settings in engine.calls]
+        self.assertEqual(["a.mp4", "b.mp4", "b.mp4"], names,
+                         "redo did not re-run exactly the file it was pressed on: %r" % (names,))
 
     def test_pause_stops_after_the_current_file_and_the_rest_waits(self):
         engine, window = self.make(behavior={"a.mp4": "slow"})

@@ -7,6 +7,8 @@
 """
 import os
 
+import filestate
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import bidi, theme
@@ -15,6 +17,9 @@ from .state import (DONE, FAILED, REVIEW, RUNNING, WAITING, MODE_TRANSCRIBE,
                     MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE)
 from .strings import tr
 from .widgets import button, label
+
+# الملف اللي خلص خلاص: البدء بيتخطاه، و«إعادة» بترجّعه مستني.
+FINISHED_STATES = tuple(state for state in filestate.ALL if state != filestate.FAILED)
 
 MODE_TEXT = {MODE_TRANSCRIBE: "mode_transcribe_short",
              MODE_TRANSCRIBE_TRANSLATE: "mode_transcribe_translate_short",
@@ -106,6 +111,7 @@ class QueueRow(QtWidgets.QFrame):
     clicked = QtCore.Signal(int)
     logRequested = QtCore.Signal(int)
     retryRequested = QtCore.Signal(int)
+    redoRequested = QtCore.Signal(int)
     expandedChanged = QtCore.Signal(int, bool)
     openRequested = QtCore.Signal(str)
 
@@ -184,12 +190,17 @@ class QueueRow(QtWidgets.QFrame):
         self.retry.setFixedHeight(20)
         self.retry.clicked.connect(lambda: self.retryRequested.emit(self.index))
         self.retry.hide()
+        self.redo = button("", "Mini")
+        self.redo.setFixedHeight(20)
+        self.redo.clicked.connect(lambda: self.redoRequested.emit(self.index))
+        self.redo.hide()
         self.expand_btn = _ChevronButton()
         self.expand_btn.setToolTip(tr("stages_word"))
         self.expand_btn.clicked.connect(self.toggle_expanded)
         self.expand_btn.setVisible(len(self.entry.pipeline) > 0)
         side.addWidget(self.chip, 0, QtCore.Qt.AlignTop)
         side.addWidget(self.retry, 0, QtCore.Qt.AlignTop)
+        side.addWidget(self.redo, 0, QtCore.Qt.AlignTop)
         side.addWidget(self.expand_btn, 0, QtCore.Qt.AlignTop)
         side.addStretch(1)
 
@@ -245,10 +256,14 @@ class QueueRow(QtWidgets.QFrame):
             self.meta.hide()
             self.retry.setText(tr("retry"))
             self.retry.setVisible(failed)
+            self.redo.hide()
         else:
             self.reason.hide()
             self.cues.hide()
             self.retry.hide()
+            self.redo.setText(tr("redo"))
+            self.redo.setToolTip(tr("redo_tip"))
+            self.redo.setVisible(self.entry.state in FINISHED_STATES)
             self.meta.show()
         self._apply_height()          # سطر الأرقام بيزوّد طول الصف
         running = entry.state == RUNNING
@@ -428,6 +443,7 @@ class QueuePanel(QtWidgets.QWidget):
     openFileRequested = QtCore.Signal(str)
     logRequested = QtCore.Signal(int)
     retryRequested = QtCore.Signal(int)
+    redoRequested = QtCore.Signal(int)
 
     def __init__(self, batch, parent=None):
         super().__init__(parent)
@@ -526,11 +542,15 @@ class QueuePanel(QtWidgets.QWidget):
     def _apply_busy(self):
         files = len(self.batch.files)
         busy = self._busy
-        self.start_btn.setEnabled(bool(files) and not busy)
+        done = bool(self.batch.files) and all(entry.state in FINISHED_STATES
+                                              for entry in self.batch.files)
+        self.start_btn.setEnabled(bool(files) and not busy and not done)
         if busy:
             self.start_btn.setToolTip(tr("why_start_busy"))
         elif not files:
             self.start_btn.setToolTip(tr("why_start_empty"))
+        elif done:
+            self.start_btn.setToolTip(tr("why_start_all_done"))
         else:
             self.start_btn.setToolTip(tr("start_tip"))
         self.pause_btn.setVisible(busy)
@@ -585,6 +605,7 @@ class QueuePanel(QtWidgets.QWidget):
         row.clicked.connect(self._on_clicked)
         row.logRequested.connect(self.logRequested.emit)
         row.retryRequested.connect(self.retryRequested.emit)
+        row.redoRequested.connect(self.redoRequested.emit)
         row.expandedChanged.connect(self._on_expanded)
         row.openRequested.connect(self._on_open)
 
