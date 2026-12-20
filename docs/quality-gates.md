@@ -71,6 +71,23 @@ number from the merge commit's subject, asks the API for the PR's head, finds th
 artifact. If any step of that cannot be done the identity is empty and the gate
 decides on what it actually has, which for a single-parent landing is a failure.
 
+Every identity file found is passed to the gate, not the first one: `head -1` was
+a silent choice between records that can disagree. The gate refuses to choose.
+It fails, and says which conflict it found, when:
+
+- no identity arrived at all — a failure, never a skip;
+- the identity names several heads, or several bases for one head — the identity
+  is the conflict, not the landing;
+- the same record appears twice — duplicates are a conflict, not agreement;
+- the identity carries no base, so it cannot be mapped to the landing at all;
+- the identity's base is not the landing's parent — a matching tree does not make
+  two landings the same one;
+- the base is right and the tree is not — it prints both trees and the paths that
+  differ.
+
+`tools/merge_tree_gate.py --self-test` proves each of those fails with its guard
+in place and passes only because of it.
+
 ## 2. A run's result was read for a head it did not run on
 
 A green run on a branch head was taken as the proof for the pull request, and a

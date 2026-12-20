@@ -106,13 +106,15 @@ jobs:
                 if [ -n "$RUN_ID" ] && [ "$RUN_ID" != "null" ]; then
                   gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
                     -n ci-identity-merge-tree -D pr-identity || true
-                  IDENTITY="$(ls pr-identity/ci-identity-*.json 2>/dev/null | head -1 || true)"
+                  IDENTITY="$(ls pr-identity/ci-identity-*.json 2>/dev/null || true)"
                 fi
               fi
-              echo "tested identity from the PR run: ${IDENTITY:-none}"
+              # كل الشهادات بتتمرر، مش واحدة منهم: `head -1` كان اختيار صامت
+              # بين شهادتين ممكن يقولوا حاجات مختلفة، والبوّابة بترفض التعارض.
+              echo "tested identities from the PR run: ${IDENTITY:-none}"
               if [ -n "$IDENTITY" ]; then
                 python3 tools/merge_tree_gate.py --commit HEAD \
-                  --allow-single-parent --tested-identity "$IDENTITY"
+                  --allow-single-parent --tested-identity $IDENTITY
               else
                 python3 tools/merge_tree_gate.py --commit HEAD \
                   --allow-single-parent

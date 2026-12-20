@@ -127,18 +127,84 @@ def reconstruct(root, left, right):
     return None, [], error
 
 
-def read_tested_identity(path):
-    """شهادة من run تاني (الـPR): الـcommit والشجرة اللي اشتغل عليهم فعلًا."""
+def read_tested_identity(paths):
+    """شهادات من run تاني (الـPR): الـcommit والشجرة اللي اشتغل عليهم فعلًا.
+
+    بتاخد أكتر من ملف، والملف نفسه ممكن يكون سجل واحد أو لستة سجلات. مش
+    بنختار واحد منهم هنا: الاختيار حكم، ومكانه choose_identity.
+    """
     import json as _json
-    try:
-        with open(path, encoding="utf-8") as handle:
-            record = _json.load(handle)
-    except Exception as error:
-        raise SystemExit("cannot read the tested identity %s: %s" % (path, error))
-    for key in ("commit", "tree"):
-        if not record.get(key):
-            raise SystemExit("the tested identity %s has no %s" % (path, key))
-    return record
+    if isinstance(paths, str):
+        paths = [paths]
+    records = []
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                loaded = _json.load(handle)
+        except Exception as error:
+            raise SystemExit("cannot read the tested identity %s: %s" % (path, error))
+        if isinstance(loaded, list):
+            records.extend(loaded)
+        else:
+            records.append(loaded)
+    for record in records:
+        for key in ("commit", "tree"):
+            if not record.get(key):
+                raise SystemExit("the tested identity %s has no %s" % (paths, key))
+    return records
+
+
+def identity_base(record):
+    """القاعدة اللي الشهادة اتولدت عليها: أول أب للكوميت اللي اتفحص."""
+    parents = record.get("parents") or []
+    return parents[0] if parents else ""
+
+
+def identity_head(record):
+    """الرأس اللي الشهادة بتتكلم عنه: تاني أب لدمج، أو الكوميت نفسه."""
+    parents = record.get("parents") or []
+    return parents[1] if len(parents) > 1 else record.get("commit", "")
+
+
+def choose_identity(records, landed_parent):
+    """شهادة واحدة تتحكم: التكرار أو أكتر من قاعدة للرأس نفسه فشل، مش اختيار.
+
+    الاختيار بين شهادتين حكم من غير دليل: الشهادتين بيقولوا حاجات مختلفة،
+    والبوّابة مش عارفة أنهي واحدة اللي الـPR اشتغل عليها. الفشل هنا أوضح من
+    اختيار صامت — و`head -1` في الـworkflow كان بالظبط الاختيار الصامت ده.
+    """
+    if not records:
+        return None, ""
+    by_head = {}
+    for record in records:
+        by_head.setdefault(identity_head(record), []).append(record)
+    if len(by_head) > 1:
+        return None, ("the tested identities name %d different heads (%s), so the "
+                      "landing cannot be mapped to one candidate"
+                      % (len(by_head), ", ".join(sorted(h or "(none)" for h in by_head))))
+    head, group = next(iter(by_head.items()))
+    bases = {}
+    for record in group:
+        bases.setdefault(identity_base(record), []).append(record)
+    if len(bases) > 1:
+        return None, ("head %s has %d candidate bases (%s): the conflict is the "
+                      "identity, not the landing"
+                      % (head, len(bases),
+                         ", ".join(sorted(b or "(none)" for b in bases))))
+    if len(group) > 1:
+        return None, ("head %s on base %s appears %d times: duplicate records are "
+                      "a conflict, not agreement"
+                      % (head, next(iter(bases)) or "(none)", len(group)))
+    record = group[0]
+    base = identity_base(record)
+    if not base:
+        return None, ("the tested identity for head %s carries no base, so it "
+                      "cannot be mapped to a known candidate" % head)
+    if landed_parent and base != landed_parent:
+        return None, ("the landing sits on %s, the tested identity was produced on "
+                      "%s: a tree that happens to match does not make them the same "
+                      "landing" % (landed_parent, base))
+    return record, ""
 
 
 def check_commit(root, rev, allow_single_parent=False, tested_identity=None):
@@ -187,14 +253,24 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None):
         print("  rebuilt: %s (merge of %s and %s)" % (rebuilt, left, right))
         if rebuilt == landed_tree:
             if tested_identity:
-                if tested_identity["tree"] != landed_tree:
+                record, conflict = choose_identity(tested_identity, parents[0])
+                if conflict:
+                    print("  tested : %s" % conflict)
+                    print("  MISMATCH: the tested identity does not describe this "
+                          "landing")
+                    print("=" * 68)
+                    return 1
+                if record["tree"] != landed_tree:
                     print("  tested : %s (from %s)"
-                          % (tested_identity["tree"], tested_identity.get("commit", "?")))
+                          % (record["tree"], record.get("commit", "?")))
+                    print("  landing: %s" % landed_tree)
                     print("  MISMATCH: the landing is not the tree the PR's run tested")
+                    for row in diff_names(root, record["tree"], landed_tree):
+                        print("    %s" % row)
                     print("=" * 68)
                     return 1
                 print("  tested : %s (commit %s) — MATCH"
-                      % (tested_identity["tree"], tested_identity["commit"]))
+                      % (record["tree"], record["commit"]))
             print("  MATCH: the landing is exactly the merge of its two parents")
             print("=" * 68)
             return 0
@@ -220,17 +296,24 @@ def check_commit(root, rev, allow_single_parent=False, tested_identity=None):
                   "to say the shape was expected")
             print("=" * 68)
             return 1
-        if tested_identity["tree"] != landed_tree:
+        record, conflict = choose_identity(tested_identity, parents[0])
+        if conflict:
+            print("  tested : %s" % conflict)
+            print("  MISMATCH: the tested identity does not describe this landing")
+            print("=" * 68)
+            return 1
+        if record["tree"] != landed_tree:
             print("  tested : %s (from %s at %s)"
-                  % (tested_identity["tree"], tested_identity.get("commit", "?"),
-                     tested_identity.get("ref", "?")))
+                  % (record["tree"], record.get("commit", "?"),
+                     record.get("github_ref", "?")))
+            print("  landing: %s" % landed_tree)
             print("  MISMATCH: the landing is not the tree the PR's run tested")
-            for row in diff_names(root, tested_identity["tree"], landed_tree):
+            for row in diff_names(root, record["tree"], landed_tree):
                 print("    %s" % row)
             print("=" * 68)
             return 1
         print("  tested : %s (commit %s)"
-              % (tested_identity["tree"], tested_identity["commit"]))
+              % (record["tree"], record["commit"]))
         print("  MATCH: the landing is the tree the PR's own run recorded")
         print("=" * 68)
         return 0
@@ -345,13 +428,43 @@ def self_test():
     cases.append(("a single-parent commit, allowed but nothing to compare",
                   plain, True, 1, None))
     plain_tree = tree_of(root, plain)
+    plain_parent = parents_of(root, plain)[0]
+    wrong_base = parents_of(root, clean_merge)[1]
+    landing_identity = {"commit": plain, "tree": plain_tree,
+                        "parents": [plain_parent, plain],
+                        "github_ref": "refs/pull/1/merge"}
     cases.append(("a single-parent commit whose tested tree is the landing",
-                  plain, True, 0,
-                  {"commit": plain, "tree": plain_tree, "ref": "refs/pull/1/merge"}))
-    cases.append(("a single-parent commit whose tested tree is another tree",
-                  plain, True, 1,
-                  {"commit": plain, "tree": tree_of(root, clean_merge),
-                   "ref": "refs/pull/1/merge"}))
+                  plain, True, 0, [landing_identity]))
+
+    # الحالات اللي مراجع محمد طلبها بالاسم: كل واحدة لازم تفشل لو الحارس بتاعها
+    # اتشال، وكل واحدة لازم تقول سبب الفشل — الفشل اللي مالوش سبب مش تشخيص.
+    guarded = [
+        ("1 no tested identity at all",
+         plain, True, None, 1, "no merge to rebuild and no tested tree"),
+        ("2 the identity was produced on another base",
+         plain, True, [dict(landing_identity, parents=[wrong_base, plain])], 1,
+         "was produced on"),
+        ("3 two candidate bases for one head",
+         plain, True,
+         [landing_identity, dict(landing_identity, parents=[wrong_base, plain])], 1,
+         "candidate bases"),
+        ("3b the same record twice",
+         plain, True, [landing_identity, dict(landing_identity)], 1, "appears 2 times"),
+        ("4 the exact base but another tree",
+         plain, True, [dict(landing_identity, tree=tree_of(root, clean_merge))], 1,
+         "the landing is not the tree the PR's run tested"),
+        ("5 a tested identity with no base",
+         plain, True, [{"commit": plain, "tree": plain_tree}], 1, "carries no base"),
+    ]
+    guarded_results = []
+    for name, rev, allow, identity, want, needle in guarded:
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = check_commit(root, rev, allow_single_parent=allow,
+                                tested_identity=identity)
+        printed = buffer.getvalue()
+        ok = code == want and needle in printed
+        guarded_results.append((name, ok, code, want, needle in printed))
 
     failures = 0
     print("self-test: the gate must fail where the tree is not the merge")
@@ -364,6 +477,13 @@ def self_test():
         print("SELF-TEST %s: %s -> exit %d (wanted %d)"
               % (verdict, name, code, want))
         print("")
+
+    for name, ok, code, want, needle in guarded_results:
+        print("SELF-TEST %s: %s -> exit %d (wanted %d), says why %s"
+              % ("PASS" if ok else "FAIL", name, code, want, needle))
+        if not ok:
+            failures += 1
+    print("")
 
     # مسار الـpush: مفيش طرفين من الحدث، فالبوّابة لازم تقول إنها مش بتثبت
     # الشجرة المفحوصة، وممنوع تطبع ادعاء المطابقة
@@ -420,7 +540,8 @@ def self_test():
     cases.append(("the checked commit is not the event's tree", other_base, False, 1))
 
     shutil.rmtree(scratch, ignore_errors=True)
-    print("self-test: %d case(s), %d failure(s)" % (len(cases), failures))
+    print("self-test: %d case(s), %d failure(s)"
+          % (len(cases) + len(guarded_results), failures))
     return 1 if failures else 0
 
 
@@ -441,9 +562,10 @@ def main(argv=None):
     parser.add_argument("--allow-single-parent", action="store_true",
                         help="accept a landing that has no merge to rebuild, when "
                              "--tested-identity supplies the tree to compare with")
-    parser.add_argument("--tested-identity", default="",
-                        help="a ci-identity JSON written by the PR's own run: the "
-                             "tree the checks actually ran on")
+    parser.add_argument("--tested-identity", nargs="+", default=[],
+                        help="the ci-identity JSON written by the PR's own run: the "
+                             "tree the checks actually ran on. Pass every candidate; "
+                             "two records that disagree are a conflict, not a choice")
     parser.add_argument("--self-test", action="store_true",
                         help="prove the gate fails on a tree that is not the merge")
     args = parser.parse_args(argv)
@@ -461,7 +583,8 @@ def main(argv=None):
                      "with itself proves nothing. Pass --base and --head from the "
                      "event instead, or drop it and let the gate say what it can "
                      "and cannot claim")
-    identity = read_tested_identity(args.tested_identity) if args.tested_identity else None
+    identity = (read_tested_identity(args.tested_identity)
+                if args.tested_identity else None)
     return check_commit(args.root, args.commit or "HEAD",
                         allow_single_parent=args.allow_single_parent,
                         tested_identity=identity)
