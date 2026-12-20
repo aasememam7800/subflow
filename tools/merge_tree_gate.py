@@ -19,17 +19,22 @@
 
 على push: الحدث مالوش طرفين، فالكوميت بيتعاد بناؤه من أبويه هو. ده يثبت إن
 الدمج حتمي، ومش يثبت إن الشجرة دي هي اللي اشتغلت عليها الفحوص — وده ادعاء
-مختلف، فالبوّابة بتقوله صريح على المسار ده ومش بتاخد شجرة متوقعة من الـrun
-نفسه (ده هيكون دايري: الشجرة اللي على القرص بتتقارن بنفسها). المقارنة
-بالشجرة المفحوصة بتتعمل على pull_request بس، حيث الطرفين جايين من الحدث. على
-merge_group الحدث مش بيسمّي طرف مستقل: head_sha هو الدمج اللي بيتفحص، فالمسار
-ده بياخد حكم الحتمية زي push. commit اللي مش merge (squash/rebase) مالوش دمج
-يتعاد، فالبوّابة بتفشل عليه إلا لو اتقالها --allow-single-parent.
+مختلف، فالبوّابة مش بتاخد شجرة متوقعة من الـrun نفسه (ده هيكون دايري: الشجرة
+اللي على القرص بتتقارن بنفسها). اللي بيقارن الشجرة المفحوصة على المسار ده هو
+شهادة run الـPR: --tested-identity، ومن غيرها البوّابة بتفشل — كوميت دمج كان
+أو كوميت واحد. الحتمية لوحدها وضع أضيق بيتطلب بالاسم (--determinism-only)،
+واللوج بيقول ساعتها إن ده كل اللي بيثبته. --allow-single-parent لسه مقبول عشان
+النداءات القديمة ما تتكسرش، ومش بيحكم حاجة.
+
+على pull_request المقارنة بالشجرة المفحوصة بتتعمل من الحدث نفسه: --base
+و--head و--expect-tree، والشجرة المتوقعة هي اللي الـrun قاسها. على merge_group
+الحدث مش بيسمّي طرف مستقل: head_sha هو الدمج اللي بيتفحص، فالمسار ده بيطلب
+--determinism-only بالاسم وبيقول إنه مش بيقارن الشجرة المفحوصة.
 
 الاستخدام:
     python tools/merge_tree_gate.py                      # HEAD
-    python tools/merge_tree_gate.py --commit <sha>
-    python tools/merge_tree_gate.py --commit <sha> --allow-single-parent
+    python tools/merge_tree_gate.py --commit <sha> --tested-identity <files>
+    python tools/merge_tree_gate.py --commit <sha> --determinism-only
     python tools/merge_tree_gate.py --base <sha> --head <sha> --expect-tree <tree>
     python tools/merge_tree_gate.py --self-test
 """

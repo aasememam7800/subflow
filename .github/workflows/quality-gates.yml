@@ -113,6 +113,12 @@ jobs:
               # كل الشهادات بتتمرر، مش واحدة منهم: `head -1` كان اختيار صامت
               # بين شهادتين ممكن يقولوا حاجات مختلفة، والبوّابة بترفض التعارض.
               echo "tested identities from the PR run: ${IDENTITY:-none}"
+              if [ -z "$IDENTITY" ]; then
+                # الرفض بالتصميم، مش عطل عابر: مفيش شهادة يعنى مفيش مقارنة،
+                # ومفيش مقارنة يعنى مفيش نجاح. البوّابة تحت هي اللي بتفشل،
+                # والسطر ده بيقول السبب قبلها عشان ما يتقريش كخطأ شبكة.
+                echo "::error::no tested identity could be fetched for this landing. This is a refusal, not a transient failure: with no identity there is nothing to compare the landed tree against, so this gate does not pass."
+              fi
               if [ -n "$IDENTITY" ]; then
                 python3 tools/merge_tree_gate.py --commit HEAD \
                   --allow-single-parent --tested-identity $IDENTITY
