@@ -48,8 +48,7 @@ class TheTwoReportingJobs(unittest.TestCase):
             block = job_block(text, job)
             line = re.search(r"^    if: (.+)$", block, re.MULTILINE)
             self.assertTrue(line, "%s has no condition" % job)
-            self.assertEqual("always() && github.event_name != 'issue_comment' "
-                             "&& github.event_name != 'workflow_dispatch'",
+            self.assertEqual("always() && github.event_name != 'issue_comment'",
                              line.group(1).strip(),
                              "%s is gated on something other than the event" % job)
 
@@ -63,14 +62,19 @@ class TheTwoReportingJobs(unittest.TestCase):
             self.assertNotIn("needs.", line,
                              "%s decides on an output the gate may never write" % job)
 
-    def test_a_dispatch_reports_no_context_on_the_default_branch(self):
-        """الـdispatch بيجري على default branch، فسياقاته مش هتوصل رأس PR."""
+    def test_a_dispatch_still_reports_a_real_decision(self):
+        """الـdispatch بياخد ref، فممكن يشتغل على رأس PR.
+
+        و«skipped» بيتحسب مستوفي للمتطلب، فاستبعاد الجوبين منه كان هيخلي
+        dispatch على فرع PR يعدّي المتطلب من غير أي حكم. عشان كده ما بيتستبعدش.
+        """
         text = read()
         for job in ("verdict-code", "verdict-readiness"):
             block = job_block(text, job)
             line = re.search(r"^    if: (.+)$", block, re.MULTILINE).group(1)
-            self.assertIn("github.event_name != 'workflow_dispatch'", line,
-                          "%s reports a context on a dispatch run" % job)
+            self.assertNotIn("workflow_dispatch", line,
+                             "%s is skipped on a dispatch, and a skipped check "
+                             "satisfies a required context" % job)
 
     def test_a_job_that_cannot_pass_still_fails(self):
         """مسار الـPR لازم يفضل بيفشل لما مفيش قرار — ده الإنفاذ نفسه."""
