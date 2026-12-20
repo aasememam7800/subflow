@@ -192,6 +192,30 @@ class RunnerGuards(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("LOST", result.stdout)
 
+    def test_a_new_removal_entry_that_names_nothing_fails(self):
+        """مدخل جديد مش مطابق لأي حاجة: سجل مابيقدرش يفشل، فبيفشل هنا."""
+        self.write_removals({"tests/test_alpha.py::test_never_existed":
+                             "a typo, and nothing else"})
+        self.commit("record a removal that never happened")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("REMOVAL NAMES NOTHING", result.stdout)
+        self.assertIn("test_never_existed", result.stdout)
+
+    def test_a_removal_entry_the_base_already_carries_only_warns(self):
+        """مدخل قديم في الـbase: تاريخ، ما بيفشلش - وإلا كل PR بعد كده يفشل."""
+        self.write_removals({"tests/test_alpha.py::test_never_existed":
+                             "history: a removal recorded long ago"})
+        self.commit("the base carries the entry")
+        history_base = git(self.root, "rev-parse", "HEAD").stdout.strip()
+        (self.root / "README.txt").write_text("a change outside tests\n",
+                                              encoding="utf-8")
+        self.commit("a later change that touches no test")
+        result = self.run_runner("--check-baseline", "--base", history_base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARNING removal entry", result.stdout)
+        self.assertNotIn("REMOVAL NAMES NOTHING", result.stdout)
+
     def test_a_base_with_no_tests_directory_is_an_error_not_an_empty_inventory(self):
         """جرد صفر اختبار بيخلّي كل شيل مبرَّر: لازم يفشل بصراحة."""
         bare = self.root / "notests"
