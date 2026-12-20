@@ -61,5 +61,73 @@ class DecisionFile(unittest.TestCase):
         self.assertEqual(decision["layers"]["readiness"]["reason"], "readiness reason")
 
 
+HEAD = "34c5d8807f5f05012d29bb523316c5e1b99f9f01"
+BASE = "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6"
+
+
+class FakeApi(object):
+    """The three reads collect() makes, answered without a network."""
+
+    repo = "aasememam7800/subflow"
+
+    def __init__(self, comments):
+        self._comments = comments
+
+    def pull(self, number):
+        return {"number": number, "base": {"ref": "main", "sha": BASE},
+                "created_at": "2026-12-19T21:00:00Z"}
+
+    def get(self, path):
+        if path.endswith("/git/ref/heads/main"):
+            return {"object": {"sha": BASE}}
+        raise AssertionError("unexpected read: %s" % path)
+
+    def issue_comments(self, number):
+        return self._comments
+
+
+def comment(body, comment_id=7):
+    return {"id": comment_id, "body": body,
+            "user": {"login": "aasememam7800"},
+            "created_at": "2026-12-19T21:10:00Z",
+            "html_url": "https://github.com/aasememam7800/subflow/pull/173#c%d"
+                        % comment_id}
+
+
+class UnreadableBlocks(unittest.TestCase):
+    """بلوك موجود ومش مقروء مش زي بلوك مش موجود: الفحص لازم يقول السبب."""
+
+    def test_a_block_that_is_not_json_is_named_in_the_failure(self):
+        api = FakeApi([comment("<!-- subflow-verdict v1\n{not json}\n-->")])
+        result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"})
+        reason = result["layers"]["code"]["reason"]
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertIn("could not be read", reason)
+        self.assertIn("not JSON", reason)
+
+    def test_a_block_that_never_closes_is_named_in_the_failure(self):
+        api = FakeApi([comment("<!-- subflow-verdict v1\n{}")])
+        result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"})
+        reason = result["layers"]["readiness"]["reason"]
+        self.assertIn("never closes", reason)
+
+    def test_a_verdict_issued_on_another_base_does_not_bind(self):
+        rec = {
+            "schema": "subflow.verdict/v1", "pr": 173, "layer": "code",
+            "verdict": "approve", "issuer": "aasememam7800",
+            "issued_at": "2026-12-19T21:09:00Z", "head_sha": HEAD,
+            "base_sha": "11684516eb1e28fd5b4bd7db620d66defad88f0e",
+            "scope": "engine.py", "evidence": ["7/7 checks"],
+            "not_tested": [],
+        }
+        api = FakeApi([comment("<!-- subflow-verdict v1\n%s\n-->"
+                               % json.dumps(rec))])
+        result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"})
+        entry = result["layers"]["code"]
+        self.assertFalse(entry["passed"])
+        self.assertEqual(1, len(entry["refused"]))
+        self.assertIn("binds the exact base", entry["refused"][0]["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()
