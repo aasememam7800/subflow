@@ -619,6 +619,60 @@ class LayoutFitTest(unittest.TestCase):
                              "the clamp did not follow the window back to the small screen")
         self.assertLessEqual(tightened.height(), 768)
 
+    def test_the_real_display_run_reports_the_numbers_it_measured(self):
+        """التشغيل على شاشة حقيقية لازم يطبع الأرقام، مش علامة نجاح بس.
+
+        الحارس اللي بيقف عند الشاشة ما ينفعش يتثبت بعلامة صح: العلامة بتقول
+        إن الاختبار عدّى، مش إن فرع الشاشة الصغيرة اشتغل أصلًا. الاختبار ده
+        بيطبع الحارس اللي اتقاس، والشاشة اللي اتقاس عليها، ومدى شريط السكرول
+        الأفقي — والتشغيل بيقرا السطر ده في اللوج.
+
+        والافتراضات بتفشل لما السلوك يتشال: لو الحارس رجع يطلب أكتر من
+        الشاشة، أو لو السكرول الأفقي اتقفل والمحتوى أوسع من الحارس.
+        """
+        window = self.make("en")
+        window.set_language("en")
+        window.set_font_scale(140)
+        for _ in range(6):
+            self.app.processEvents()
+        need = window.workspace.minimumSizeHint()
+        window.resize(1, 1)
+        for _ in range(6):
+            self.app.processEvents()
+        guard = window.minimumSize()
+        screen = QtWidgets.QApplication.primaryScreen()
+        rect = screen.availableGeometry() if screen is not None else None
+        scroll = window.scroll
+        hmax = scroll.horizontalScrollBar().maximum()
+        vmax = scroll.verticalScrollBar().maximum()
+        print("\nlayout guard evidence: platform=%s screen=%sx%s at %s,%s "
+              "guard=%sx%s workspace_need=%sx%s horizontal_range=%d vertical_range=%d "
+              "window=%sx%s"
+              % (self.app.platformName(),
+                 rect.width() if rect is not None else -1,
+                 rect.height() if rect is not None else -1,
+                 rect.x() if rect is not None else -1,
+                 rect.y() if rect is not None else -1,
+                 guard.width(), guard.height(),
+                 need.width(), need.height(),
+                 hmax, vmax,
+                 window.width(), window.height()))
+        self.assertGreater(guard.width(), 0, "the guard was never measured")
+        self.assertGreater(guard.height(), 0, "the guard was never measured")
+        if rect is not None and rect.width() >= 300 and rect.height() >= 300:
+            self.assertLessEqual(guard.width(), rect.width(),
+                                 "the guard asks %d px of a %d px screen"
+                                 % (guard.width(), rect.width()))
+            self.assertLessEqual(guard.height(), rect.height(),
+                                 "the guard asks %d px of a %d px screen"
+                                 % (guard.height(), rect.height()))
+        if need.width() > guard.width():
+            self.assertEqual(scroll.horizontalScrollBarPolicy(), QtCore.Qt.ScrollBarAsNeeded)
+            self.assertGreater(hmax, 0,
+                               "the content needs %d px and the guard allows %d, "
+                               "and nothing scrolls sideways"
+                               % (need.width(), guard.width()))
+
     def test_the_export_button_opens_the_dialog_instead_of_waiting_on_it(self):
         """زرار التصدير بيفتح النافذة ويرجع فوراً، والاختيار بيطلع بالإشارة.
 
