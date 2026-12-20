@@ -37,6 +37,9 @@ WINDOW_W = 1060
 WINDOW_H = 760
 # أصغر من كده تراكب مش تراكب: الحدود والظلال بتلمس بعضها
 TOUCH = 2
+# فرق بكسلات في قياس العرض: القياس بيتاخد والارتفاع مختلف شوية، والنص الملفوف
+# بيرجّع عرض مختلف ببكسلات مع الارتفاع. العيب اللي الاختبار ده بيمسكه ٣٠-١٣٠.
+PIXELS = 4
 # تراكب مقصود: الشارة بتترسم فوق سطح الفيديو عن قصد، وده تصميم مش عيب
 OVERLAYS = {"PlayerBadge"}
 
@@ -361,6 +364,91 @@ class LayoutFitTest(unittest.TestCase):
         self.assertTrue(LineDelegate._drawn(latin, True).startswith(bidi.LRI))
         self.assertEqual(LineDelegate._drawn(arabic, True), arabic)
         self.assertEqual(LineDelegate._drawn(latin, False), latin)
+
+    # ---------- الحارس اللي بيقيس المحتوى ----------
+    def test_the_minimum_size_guard_is_measured_from_the_content(self):
+        """الحارس بيتقاس من المحتوى، وبيتقاس تاني مع اللغة وحجم الخط.
+
+        الحارس القديم كان بيتحسب مرة واحدة في __init__ قبل ما التخطيط يبقى
+        صالح، فكان بيقف على ١٠٠٠×٦٤٠، وما كانش بيتحسب تاني لما اللغة أو حجم
+        الخط يتغيّر. الاختبار بيسيب النافذة تصغر لأقصى درجة مسموحة وبعدين
+        بيقيس: الحارس لازم يكفي المحتوى اللي جواه في الحالة دي، مش بس في
+        الحالة اللي اتقاس عليها أول مرة، وفي اللغتين وعند ١٠٠ و١٢٥ و١٤٠٪.
+        """
+        for lang in ("en", "ar"):
+            for scale in (100, 125, 140):
+                window = self.make(lang)
+                # تبديل حقيقي وقت التشغيل: نفس اللي بيحصل من صفحة الإعدادات
+                window.set_language(lang)
+                window.set_font_scale(scale)
+                for _ in range(6):
+                    self.app.processEvents()
+                window.resize(1, 1)
+                for _ in range(6):
+                    self.app.processEvents()
+                guard = window.minimumSize()
+                need = window.workspace.minimumSizeHint()
+                self.assertGreaterEqual(
+                    guard.width(), need.width() - PIXELS,
+                    "%s %d%%: the guard allows %d px of width, the content needs %d"
+                    % (lang, scale, guard.width(), need.width()))
+                self.assertGreaterEqual(
+                    guard.height(), need.height() - PIXELS,
+                    "%s %d%%: the guard allows %d px of height, the content needs %d"
+                    % (lang, scale, guard.height(), need.height()))
+                # والحارس هو اللي بيمنع فعلًا، مش رقم بيتطبع
+                self.assertGreaterEqual(window.width(), guard.width())
+                self.assertGreaterEqual(window.height(), guard.height())
+
+    def test_the_guard_is_already_right_when_the_window_opens(self):
+        """أول ما النافذة تفتح: الحارس كافي من غير أي تبديل لغة أو خط.
+
+        القياس في __init__ بيتم قبل ما التخطيط يبقى صالح، فبيرجّع الأرضية
+        (١٠٠٠×٦٣٧). القياس اللي بيفرق بيتم بعد أول show، والاختبار ده بيمسكه:
+        من غيره المستخدم يقدر يصغّر النافذة تحت المحتوى قبل ما يلمس أي إعداد.
+        """
+        for lang in ("en", "ar"):
+            window = self.make(lang)          # من غير أي تبديل بعد الفتح
+            window.resize(1, 1)
+            for _ in range(6):
+                self.app.processEvents()
+            guard = window.minimumSize()
+            need = window.workspace.minimumSizeHint()
+            self.assertGreaterEqual(
+                guard.width(), need.width() - PIXELS,
+                "%s at open: the guard allows %d px of width, the content needs %d"
+                % (lang, guard.width(), need.width()))
+            self.assertGreaterEqual(
+                guard.height(), need.height() - PIXELS,
+                "%s at open: the guard allows %d px of height, the content needs %d"
+                % (lang, guard.height(), need.height()))
+
+    def test_the_guard_grows_with_the_font_instead_of_staying_put(self):
+        """الحارس بيتغيّر مع الخط: ١٤٠٪ مش نفس ١٠٠٪، واللغة بتفرق كمان.
+
+        من غير كده، أي إصلاح بيرفع الأرضية لرقم كبير بيفضل ثابت مع كل الحالات،
+        والاختبار اللي فوق يبقى بيمر من غير ما الحارس يكون ليه علاقة بالمحتوى.
+        """
+        guards = {}
+        for lang in ("en", "ar"):
+            window = self.make(lang)
+            window.set_language(lang)
+            for scale in (100, 140):
+                window.set_font_scale(scale)
+                for _ in range(6):
+                    self.app.processEvents()
+                guards[(lang, scale)] = (window.minimumWidth(), window.minimumHeight())
+        for lang in ("en", "ar"):
+            small = guards[(lang, 100)]
+            large = guards[(lang, 140)]
+            self.assertGreater(
+                large[0], small[0] + 40,
+                "%s: the guard is %d wide at 140%% and %d at 100%% — it did not follow the font"
+                % (lang, large[0], small[0]))
+            self.assertGreater(
+                large[1], small[1] + 30,
+                "%s: the guard is %d tall at 140%% and %d at 100%% — it did not follow the font"
+                % (lang, large[1], small[1]))
 
     def test_the_export_button_opens_the_dialog_instead_of_waiting_on_it(self):
         """زرار التصدير بيفتح النافذة ويرجع فوراً، والاختيار بيطلع بالإشارة.
