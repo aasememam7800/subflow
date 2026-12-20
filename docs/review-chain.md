@@ -62,7 +62,7 @@ carry both, or two blocks (one per layer).
 | `issuer` | yes | the login that issued it |
 | `issued_at` | yes | ISO-8601 with an offset, no guessing |
 | `head_sha` | yes | the full 40-character commit this governs |
-| `base_sha` | no | the base it was issued against |
+| `base_sha` | yes | the base it was issued against, the full 40-character commit |
 | `tested_merge_sha` | no | the merge ref that was actually tested |
 | `scope` | yes | what the verdict covers |
 | `evidence` | yes | what was seen firsthand, non-empty |
@@ -85,13 +85,18 @@ request being merged, right now:
    it, and a login that is not on the list cannot issue one.
 4. **`issued_at` may not be later than the comment that carries it** (by more
    than five minutes of clock skew).
-5. **`base_sha`, when present, must be an ancestor of the current base tip**, so
-   a verdict issued against an unrelated branch does not travel.
+5. **`base_sha` must be the current base tip, exactly.** A verdict binds one
+   composition: this head on this base. A verdict issued against an older base
+   fails with "names base <a>, but the base tip is <b>; a verdict binds the
+   exact base it was issued on". If the base tip cannot be read the gate fails
+   rather than guessing it, and if `main` moves the verdict has to be issued
+   again on the new composition.
 6. **`tested_merge_sha`, when present, must be a commit in this repository and
    must have `head_sha` as a parent**, so a fabricated or mismatched merge ref
    does not pass.
 7. **An unclosed or unparseable block is an error, not a skip.** A verdict the
-   gate cannot read is not a verdict.
+   gate cannot read is not a verdict, and the failed check names the block it
+   could not read instead of reporting only that no verdict was found.
 
 The newest valid record per layer wins, so a rejection can be superseded by a
 later approval and an approval can be withdrawn by a later rejection.
@@ -118,8 +123,12 @@ ruleset cannot read as a failure).
 
 A comment needs one extra step, because a comment-triggered run happens on the
 default branch and its check suite belongs to that branch: the comment does not
-publish anything itself. It finds the `pull_request_target` run for the head the
-pull request is on now and re-runs it. That run keeps the same event and the
+publish anything itself. It reads the pull request's head **at that moment**,
+not from the comment's own payload, then finds the `pull_request_target` run
+whose event was that exact head **on that pull request** — a run from another
+pull request that happens to share the head is refused — and re-runs it. No
+matching run, or a run still in progress, fails the step with that reason
+instead of re-running something else. That run keeps the same event and the
 same base-branch checkout, and its job checks land on the head — so the check
 that carries a verdict is always a job check, on every path, and there is only
 one mechanism writing those two names.
