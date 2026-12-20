@@ -118,8 +118,11 @@ same app (`15368`), same suite, same head, and GitHub kept reporting
 contexts are job checks and matched without trouble, so the verdict now travels
 the same way: one job per layer, named exactly `verdict/code` and
 `verdict/readiness`, running with `if: always()` so a blocked verdict is a red
-check rather than a skipped job (a skipped job reports no check at all, which a
-ruleset cannot read as a failure).
+check rather than a skipped one. A skipped job does record a check, with the
+conclusion `skipped`, and that is the danger rather than a saving: a required
+status check is satisfied by a `successful`, `skipped` or `neutral` status (see
+GitHub's protected-branch documentation), so a gate that skips itself on the
+pull request it judges reports a pass it never decided.
 
 A comment needs one extra step, because a comment-triggered run happens on the
 default branch and its check suite belongs to that branch: the comment does not
@@ -132,6 +135,17 @@ instead of re-running something else. That run keeps the same event and the
 same base-branch checkout, and its job checks land on the head — so the check
 that carries a verdict is always a job check, on every path, and there is only
 one mechanism writing those two names.
+
+The two reporting jobs are therefore gated on the event, never on a value the
+gate produced: `if: always() && github.event_name != 'issue_comment'`. A
+comment run's suite belongs to the default branch, and a comment with no
+re-runnable run left the deciding job with no output at all, which a condition
+on that output could not see — the two jobs ran and recorded a failure against
+`main`'s tip instead of against the pull request. With the event in the
+condition they do not run on a comment, so nothing red is recorded on `main`;
+the comment run's own failure stays in its `verdict` job. What such a run
+records on `main` is two `skipped` checks, which are not a failure and are not
+a decision about any pull request.
 
 Both are red until a valid verdict for that exact head exists. A pull request
 with no verdict at all gets two red checks within seconds of opening, and the
