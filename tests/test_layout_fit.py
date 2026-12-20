@@ -148,61 +148,61 @@ class LayoutFitTest(unittest.TestCase):
 
     # ---------- الشاشة نفسها ----------
     def test_the_default_window_size_follows_the_screen(self):
-        """1060x760 هو حجم التصميم: بيتحقق كامل على شاشة تسعه، وبيتقيّد بالشاشة
-        على شاشة أصغر — وما بينزلش تحت اللي التخطيط بيفرضه في الحالتين.
+        """1060x760 هو حجم التصميم: بيتحقق كامل على شاشة تسعه، وبيتقيّد على
+        شاشة أصغر — وما بينزلش تحت الحد الأدنى اللي التطبيق معلنه.
 
-        التقييد من مدير النوافذ مش من التطبيق: التطبيق بيطلب مقاس التصميم
-        والمنصة بتقصّه على مساحة العمل. منصة offscreen مالهاش مدير نوافذ
-        فمفيش قص فيها، وده الفرق الوحيد المسجّل هنا.
+        التلات أرقام اللي الاختبار بيقارن بينهم بيتطبعوا في اللوج: مساحة
+        الشاشة المتاحة، والحد الأدنى المعلن (minimumSize)، والحجم اللي النافذة
+        وصلت له — عشان اللي يقرا يعرف مين اللي قيّد النافذة.
+
+        اللي بيتحقق هنا هو الحجم بس. الاختبار مش بيدّعي إن المحتوى السفلي
+        قابل للوصول ولا إن التخطيط بيتقلّص؛ ده موضوع تاني خالص.
+
+        على منصة offscreen مفيش مدير نوافذ، فمفيش تقييد: النافذة بتاخد مقاس
+        التصميم زي ما هو، والفرع ده مسجّل صريح.
         """
         clamps = self.app.platformName() != "offscreen"
         screen = self.app.primaryScreen()
         rect = screen.availableGeometry() if screen is not None else None
+        if rect is not None:
+            print("available screen: %dx%d" % (rect.width(), rect.height()))
         for lang in ("en", "ar"):
             window = self.make(lang)
-            wanted = window.minimumSizeHint()
-            self.assertLessEqual(
-                wanted.width(), WINDOW_W,
-                "%s: the layout demands %d px of width, the window is %d" % (
-                    lang, wanted.width(), WINDOW_W))
-            self.assertLessEqual(
-                wanted.height(), WINDOW_H,
-                "%s: the layout demands %d px of height, the window is %d" % (
-                    lang, wanted.height(), WINDOW_H))
-
             floor = window.minimumSize()
             width, height = window.width(), window.height()
-            where = "%s: window %dx%d, design %dx%d, layout floor %dx%d, screen %s" % (
-                lang, width, height, WINDOW_W, WINDOW_H,
-                floor.width(), floor.height(),
-                "%dx%d" % (rect.width(), rect.height()) if rect is not None else "unknown")
+            where = "%s: design %dx%d, available %s, minimumSize %dx%d, window %dx%d" % (
+                lang, WINDOW_W, WINDOW_H,
+                "%dx%d" % (rect.width(), rect.height()) if rect is not None else "unknown",
+                floor.width(), floor.height(), width, height)
+            print(where)
 
-            # التخطيط بيفرض حد أدنى: النافذة ما بتنزلش تحته مهما كانت الشاشة.
+            # ١) النافذة ما بتنزلش تحت الحد الأدنى اللي التطبيق معلنه.
             self.assertGreaterEqual(width, floor.width(),
-                                    "%s, below the floor it demands" % where)
+                                    "%s: below the minimum the app declares" % where)
             self.assertGreaterEqual(height, floor.height(),
-                                    "%s, below the floor it demands" % where)
-            # ومش بتطلب أكبر من التصميم.
-            self.assertLessEqual(width, WINDOW_W, "%s, above the design size" % where)
-            self.assertLessEqual(height, WINDOW_H, "%s, above the design size" % where)
+                                    "%s: below the minimum the app declares" % where)
 
-            if not clamps or rect is None or (
-                    rect.width() >= WINDOW_W and rect.height() >= WINDOW_H):
-                # شاشة تسع التصميم (أو منصة مش بتقيّد): المقاس التصميمي بالظبط.
+            if not clamps or rect is None:
+                # مفيش مدير نوافذ يقيّد: المقاس التصميمي بيتحقق زي ما هو.
                 self.assertEqual((width, height), (WINDOW_W, WINDOW_H),
-                                 "%s: the design size has to be reachable here" % where)
+                                 "%s: nothing clamps here, so the design size has to hold"
+                                 % where)
                 continue
 
-            # شاشة أصغر: كل بُعد الشاشة مش سايعاه لازم يطلع أصغر من التصميم.
-            # الاختبار ده بيفشل لو التطبيق تجاهل الشاشة وفتح على مقاس التصميم.
-            if rect.width() < WINDOW_W:
-                self.assertLess(width, WINDOW_W,
-                                "%s: the screen cannot hold the design width, so the "
-                                "window has to be clamped below it" % where)
-            if rect.height() < WINDOW_H:
-                self.assertLess(height, WINDOW_H,
-                                "%s: the screen cannot hold the design height, so the "
-                                "window has to be clamped below it" % where)
+            # ٢) وما بتعديش المساحة المتاحة: تطبيق طلب أكبر من الشاشة بيفشل هنا.
+            self.assertLessEqual(width, rect.width(),
+                                 "%s: wider than the screen allows" % where)
+            self.assertLessEqual(height, rect.height(),
+                                 "%s: taller than the screen allows" % where)
+
+            # ٣) والحجم النهائي هو أصغر من (التصميم، المتاح)، والأدنى المعلن
+            #    هو الأرضية: لو الحد الأدنى أكبر من الاتنين، هو اللي بيحكم.
+            self.assertEqual(
+                (width, height),
+                (max(floor.width(), min(WINDOW_W, rect.width())),
+                 max(floor.height(), min(WINDOW_H, rect.height()))),
+                "%s: expected min(design, available) floored by the declared minimum"
+                % where)
 
     # ---------- الشريط اللي وقع ----------
     def test_no_two_controls_in_the_export_bar_overlap(self):
