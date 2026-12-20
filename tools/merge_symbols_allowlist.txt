@@ -21,7 +21,7 @@
 module: subflow_qt/widgets.py
 name: DropZone
 decision: dropped
-reason: the class went when the one-window shell made the whole window a drop target. The window's own drag and drop path draws the hover frame and the notices, and tests/test_window_drop.py asserts the old DropZone frame is not built any more.
+reason: the class went when the one-window shell made the whole window a drop target. The window's own drag and drop path draws the hover frame and the notices: tests/test_drop_routing.py drives every drop destination, and tests/test_qt_workspace_drops.py's test_dropping_files_on_the_window_fills_the_queue asserts a dropped file lands in the queue.
 
 module: memory_io.py
 name: ARABIC_RANGE
@@ -57,7 +57,7 @@ reason: the burn and delivery-verdict tests are in tests/test_burn_isolation.py 
 
 module: tests/test_qt_check.py
 decision: deleted
-reason: the check page's tests are tests/test_qt.py's quality tests (test_check_quality_counts_the_problems, test_check_quality_says_when_there_is_nothing_wrong) plus the delivery verdict tests; the page itself is gone with the page suite.
+reason: the check page's tests are tests/test_qt_workspace_editor_rows.py's quality tests (test_check_quality_counts_the_problems, test_check_quality_says_when_there_is_nothing_wrong) plus the delivery verdict tests in tests/test_qt.py; the page itself is gone with the page suite.
 
 module: tests/test_qt_cue_preview.py
 name: CuePreviewPage
@@ -74,11 +74,11 @@ reason: protection tests are tests/test_editor_document.py's (an edit made outsi
 
 module: tests/test_qt_export.py
 decision: deleted
-reason: the export bar is tested in tests/test_qt.py (test_the_export_row_offers_every_format_main_had) and the PDF path in tests/test_pdf_export.py; the export page itself is gone.
+reason: the export bar is tested in tests/test_qt_workspace_export.py (test_the_export_row_offers_every_format_main_had) and the PDF path in tests/test_pdf_export.py; the export page itself is gone.
 
 module: tests/test_qt_lastrun.py
 decision: deleted
-reason: the last-run control is tested in tests/test_qt.py (test_the_last_run_control_opens_the_burned_video, test_the_last_run_memory_survives_a_restart, test_a_new_run_clears_the_previous_last_run_list).
+reason: the last-run control is tested in tests/test_qt_workspace_export.py (test_the_last_run_control_opens_the_burned_video, test_the_last_run_memory_survives_a_restart, test_a_new_run_clears_the_previous_last_run_list).
 
 module: tests/test_qt_music.py
 decision: deleted
@@ -94,7 +94,7 @@ reason: the pre-flight panel is tested in tests/test_qt_panels.py, which drives 
 
 module: tests/test_window_drop.py
 decision: deleted
-reason: the drop tests were written against the old shell's four pages; the behaviours they protected are driven in the one-workspace shell by tests/test_qt.py - test_dropping_files_on_the_window_fills_the_queue, test_a_dropped_subtitle_opens_in_the_lines_panel_and_other_kinds_say_why, test_dropping_while_busy_adds_nothing_and_says_so, and the five test_a_dropped_* classifiers - and docs/merge-symbol-audit.md carries the row-per-behaviour table naming what replaced each one.
+reason: the drop tests were written against the old shell's four pages; the behaviours they protected are driven in the one-workspace shell by tests/test_qt_workspace_drops.py - test_dropping_files_on_the_window_fills_the_queue, test_a_dropped_subtitle_opens_in_the_lines_panel_and_other_kinds_say_why, test_dropping_while_busy_adds_nothing_and_says_so, and the five test_a_dropped_* classifiers - and docs/merge-symbol-audit.md carries the row-per-behaviour table naming what replaced each one.
 
 module: tests/test_qt_cue_preview.py
 decision: deleted

@@ -196,9 +196,43 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         window._request_quit()                        # «لأ»: النافذة والشغل زي ما هما
         self.assertTrue(window.isVisible())
         self.assertTrue(window.is_busy())
+        self.assertFalse(window._close_pending, "a refused close left a pending close behind")
         window.ask_quit = lambda: True
-        window._request_quit()                        # «أيوه»: الشغل بيقف والنافذة بتقفل
+        # القفل مؤجّل بقى: الضغطة بترجّع False وبتدخل حالة «بيقفل»، والنافذة
+        # بتكمّل لوحدها لما الشغل يقف. والإغلاق ده برمجي - مفيش `_quitting` ومفيش
+        # ضغطة من نظام النوافذ - فما بيسألش حد: ده اللي #173 علّق عليه 53 دقيقة.
+        asked = []
+        window.ask_quit = lambda: asked.append(True) or True
+        self.assertFalse(window.close(), "the close was accepted synchronously")
+        self.assertTrue(window._close_pending)
+        self.assertEqual([], asked,
+                         "a programmatic close asked the user a question nobody can answer")
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
+        self.assertTrue(wait_until(self.app, lambda: not window._close_pending, timeout=15))
+
+    def test_a_programmatic_close_that_goes_pending_asks_nothing_at_the_timeout(self):
+        """السؤال المؤجّل هو نفسه العيب، بس متأخر: المهلة كانت بتفتح QMessageBox.
+
+        القفل البرمجي بيدخل «بيقفل»، وبعد المهلة كان `_close_wait_expired` بيسأل
+        «اقفل دلوقتي» - للي مش موجود. الاختبار بيمشي المسار الحقيقي: قفل برمجي،
+        الحالة المعلّقة، وبعدها انتهاء المهلة زي ما المؤقّت بيناديها.
+        """
+        engine, window = self.make(behavior={"a.mp4": "slow"})
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
+                                   timeout=10))
+        asked = []
+        window.ask_quit = lambda: asked.append("quit") or True
+        window.ask_force_close = lambda: asked.append("force") or True
+        self.assertFalse(window.close(), "the close was accepted synchronously")
+        self.assertTrue(window._close_pending)
+        self.assertEqual([], asked, "the close itself put a question to a caller that cannot answer")
+        window._close_wait_expired()                  # اللي المؤقّت بينادي عليه
+        self.assertEqual([], asked,
+                         "the timeout put a question to a caller that cannot answer")
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
+        self.assertFalse(window._close_pending)
 
     def test_a_low_disk_warning_can_be_answered_and_the_job_continues(self):
         engine, window = self.make(behavior={}, lang="en")
@@ -328,6 +362,28 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(len(asked), 1)
         self.assertFalse(window.is_busy())
         self.assertEqual(engine.calls, [])
+
+
+    def test_a_file_with_no_speech_keeps_the_state_the_engine_gave_it(self):
+        """ملف من غير كلام: المحرك بيقول no_speech، والصف مايقولش «تم».
+
+        الشل التاني (pages.py) كان بيحترم الحالة دي، وشل النافذة كان بيحسب
+        «تم» من عدّاد سطور فضل صفر بعد ما قراية الترجمة الفاضية ترمي.
+        """
+        engine, window = self.make(behavior={}, lang="en")
+        video = make_video(None, "silent.mp4")
+        window.add_paths([video])
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        entry.plan(window.settings, "transcribe", True)
+        # نفس الحمولة اللي worker.py بيبعتها لما التفريغ مايلاقيش كلام
+        window._on_file_done(video, "", "", 0, {"extras": [], "state": "no_speech"})
+        self.app.processEvents()
+        self.assertEqual(entry.state, "no_speech")
+        # الشيب بياخد الكلمة القصيرة، والجملة الكاملة سطر الأعداد
+        # (test_a_no_speech_file_is_counted_and_painted_as_its_own_state).
+        self.assertEqual(entry.state_key(), "state_no_speech_short")
+        self.assertNotIn("counting low confidence lines failed", engine.logs)
 
 
 if __name__ == "__main__":

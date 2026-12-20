@@ -45,7 +45,10 @@ class ClosePathTests(WorkspaceFixture, unittest.TestCase):
             asked, [],
             "a programmatic close asked the quit question; on a runner nobody "
             "answers it and the process hangs instead of failing")
-        self.assertTrue(closed, "the window refused a programmatic close")
+        # القفل مؤجّل بقى: close() بترجّع False وبتدخل «بيقفل» لحد ما الشغل يقف،
+        # زي أي قفل تاني. اللي بيتغير هنا إن مفيش سؤال حد يجاوبه.
+        self.assertFalse(closed, "a programmatic close was accepted synchronously")
+        self.assertTrue(window._close_pending, "a programmatic close did not go pending")
 
 
 if __name__ == "__main__":
