@@ -490,8 +490,12 @@ class LayoutFitTest(unittest.TestCase):
         اللي خلّى الـ١٦٠ بكسل الزيادة في `chrome_h` تعدّي. التأكيدات هنا
         سلوكية: النافذة بترفض تنزل تحت الحارس، وبيسع عند الحارس، ومش أكبر من
         طلب المحتوى عند العرض المرجعي + سمك شريطي السكرول، والتخطيط بيعيش في
-        مقاس التصميم (المقاس المسمّى 1060×760 ناقص الشريط). وسمك الشريط بيتاخد
-        من Qt (`PM_ScrollBarExtent`) مش من دالة الحارس.
+        مقاس التصميم (المقاس المسمّى 1060×760 ناقص الشريط) — وده ادعاء عند
+        100% بس: عنده التخطيط بيسع (1022×649 في 1046×746)، وعند 125% بيطلب
+        1137، والحارس بيسقّفه على الشاشة والتمرير بيغطي الباقي — فعند 125 و140
+        اللي بيتأكد هو السقف (الحارس ≤ الشاشة) والوصول بالتمرير، وأرقام السعة
+        بتتطبع كدليل من غير تأكيد. وسمك الشريط بيتاخد من Qt
+        (`PM_ScrollBarExtent`) مش من دالة الحارس.
         """
         screen = self.screen()
         for lang in ("en", "ar"):
@@ -574,16 +578,65 @@ class LayoutFitTest(unittest.TestCase):
                     workspace.setMinimumSize(minimum_before)
                     workspace.setMaximumSize(maximum_before)
                     workspace.resize(size_before)
-                self.assertLessEqual(
-                    design_need.width(), design_w,
-                    "%s %d%%: at the %dx%d design size the layout needs %d px of "
-                    "width and gets %d" % (lang, scale, WINDOW_W, WINDOW_H,
-                                           design_need.width(), design_w))
-                self.assertLessEqual(
-                    design_need.height(), design_h,
-                    "%s %d%%: at the %dx%d design size the layout needs %d px of "
-                    "height and gets %d" % (lang, scale, WINDOW_W, WINDOW_H,
-                                            design_need.height(), design_h))
+                # 1060×760 ادعاء عند 100% بس: عنده التخطيط بيسع (1022×649
+                # في 1046×746). فوق كده المحتوى بيطلب أكتر (125% إنجليزي:
+                # 1137)، والحارس بيسقّفه على الشاشة والتمرير بيغطي الباقي —
+                # فالأرقام فوق 100% بتتطبع كدليل من غير تأكيد.
+                if scale == 100:
+                    self.assertLessEqual(
+                        design_need.width(), design_w,
+                        "%s %d%%: at the %dx%d design size the layout needs %d px "
+                        "of width and gets %d" % (lang, scale, WINDOW_W, WINDOW_H,
+                                                  design_need.width(), design_w))
+                    self.assertLessEqual(
+                        design_need.height(), design_h,
+                        "%s %d%%: at the %dx%d design size the layout needs %d px "
+                        "of height and gets %d" % (lang, scale, WINDOW_W, WINDOW_H,
+                                                   design_need.height(), design_h))
+                else:
+                    # فوق 100% السعة مش مضمونة (125% إنجليزي بيطلب 1137 مقابل
+                    # 1046)، فاللي بيتأكد هنا هو السقف والوصول: الحارس ما
+                    # بيطلبش أكتر من الشاشة، واللي ما بيسعش بيتوصل له بالتمرير.
+                    self.assertLessEqual(
+                        guard.width(), screen.width(),
+                        "%s %d%%: the guard asks %d px of a %d px screen"
+                        % (lang, scale, guard.width(), screen.width()))
+                    self.assertLessEqual(
+                        guard.height(), screen.height(),
+                        "%s %d%%: the guard asks %d px of a %d px screen"
+                        % (lang, scale, guard.height(), screen.height()))
+                    port = scroll.viewport()
+                    for target, bar, inside, where in (
+                            (window.workspace.export_bar,
+                             scroll.verticalScrollBar(),
+                             lambda box: box.top() >= 0 and box.bottom() < port.height(),
+                             "the export bar at the bottom"),
+                            (window.workspace.media,
+                             scroll.horizontalScrollBar(),
+                             lambda box: box.left() >= 0 and box.right() < port.width(),
+                             "the media column at the right")):
+                        if bar.maximum() <= 0:
+                            continue
+                        bar.setValue(0)
+                        for _ in range(4):
+                            self.app.processEvents()
+                        before = QtCore.QRect(target.mapTo(port, QtCore.QPoint(0, 0)),
+                                              target.size())
+                        self.assertFalse(
+                            inside(before),
+                            "%s %d%%: %s is already inside the viewport at the start "
+                            "of the content, so scrolling to it proves nothing"
+                            % (lang, scale, where))
+                        bar.setValue(bar.maximum())
+                        for _ in range(4):
+                            self.app.processEvents()
+                        after = QtCore.QRect(target.mapTo(port, QtCore.QPoint(0, 0)),
+                                             target.size())
+                        self.assertTrue(
+                            inside(after),
+                            "%s %d%%: after scrolling to the end %s sits at %s in a "
+                            "%dx%d viewport" % (lang, scale, where, after,
+                                                port.width(), port.height()))
                 print("design size %dx%d: %s %d%% layout needs %dx%d"
                       % (design_w, design_h, lang, scale,
                          design_need.width(), design_need.height()))
