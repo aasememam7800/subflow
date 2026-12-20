@@ -26,8 +26,6 @@ from .watch_panel import WatchPanel
 from . import frozen
 from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 
-SETTINGS_MIN_W = 1000
-SETTINGS_MIN_H = 640
 # الخروج: قد إيه بنستنى الشغل يقف، وقد إيه بنستنى بعد ما نقطع الأمر الجاري.
 # الرقم الأول هو نفس المدة اللي القفل كان بيستناها قبل كده؛ التاني قصير لأن
 # قطع العملية بيسيب الإلغاء يتشاف على طول.
@@ -145,7 +143,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self._rate_index = 0
         self._back_index = 0
         self._bind_player_keys()
-        self.setCentralWidget(self.workspace)
+        # الشاشة ممكن تبقى أصغر من اللي التخطيط بيطلبه: الحارس بيتحدد
+        # بالشاشة، والمحتوى بيسكرول جوه النافذة بدل ما النافذة تطلب مقاس
+        # الشاشة ما تقدرش تديه. الـWorkspace هو نفسه اللي بيتغلف.
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setObjectName("WorkspaceScroll")
+        self.scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.scroll.setWidget(self.workspace)
+        self.setCentralWidget(self.scroll)
         # المتابعة: بانل تحت الطابور، لأن ناتجه ملف بيدخل الطابور.
         # مقفولة لحد قرار الفتح: البانل نفسه مش بيتبني، فمفيش مدخل يوصله
         # المستخدم - لا بالماوس ولا بالكيبورد ولا بتخطيط محفوظ.
@@ -192,23 +200,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setWindowTitle("SubFlow %s" % UI_VERSION)
         width, height = self._start_size()
         self.resize(width, height)
-        # المقاس الأدنى بقى من المحتوى نفسه. ١٠٠٠×٦٤٠ القديم كان أصغر من
-        # اللي التخطيط بيستحمله، فQt كان بيعصر الأعمدة تحت حدودها بدل ما
-        # النافذة تفتح على مقاس يكفي. بنقيس على أضيق مقاس لازم يشتغل
-        # (١٠٦٠×٧٦٠) وبعدها نرجّع مقاس الفتح.
-        self.resize(1060, 760)
-        closed = self.workspace.minimumSizeHint()
-        # والمقاس لازم يحسب الشريط السفلي وهو مفتوح كمان: من غيره النافذة
-        # بتفتح على مقاس يكفي الشاشة والشريط مقفول، وأول ما يتفتح تتزنق.
-        self.workspace.burn_panel.show()
-        for _ in range(3):
-            QtWidgets.QApplication.processEvents()
-        opened = self.workspace.minimumSizeHint()
-        self.workspace.burn_panel.hide()
-        probe = closed.expandedTo(opened)
-        self.setMinimumSize(max(SETTINGS_MIN_W, min(probe.width(), 1060)),
-                            max(SETTINGS_MIN_H, min(probe.height(), 760)))
-        self.resize(width, height)
+        # المقاس الأدنى بيتحسب من التخطيط في _apply_minimum_size، ومكانه
+        # الحقيقي بعد ما النافذة تظهر: قبل كده التخطيط لسه ما اتحسبش والقياس
+        # بيرجّع الأرضية مش اللي المحتوى محتاجه. السطر ده أرضية مؤقتة بس،
+        # عشان النافذة ما تتفتحش صغيرة في اللحظة اللي قبل أول show.
+        self.setMinimumSize(self.minimumSizeHint())
 
         self._runner = self._spawn_runner()
         self._runner.status.connect(self._on_task_status)
@@ -388,6 +384,136 @@ class MainWindow(QtWidgets.QMainWindow):
             return 1366, 768
         return min(1440, max(640, rect.width() - 24)), min(900, max(480, rect.height() - 60))
 
+    # ---------- المقاس الأدنى ----------
+    # الحارس القديم كان بيتحسب مرة واحدة في __init__ قبل ما التخطيط يبقى
+    # صالح، فكان بيرجّع الأرضية (١٠٠٠×٦٤٠) ويقفل عليها، وما كانش بيتحسب تاني
+    # لما اللغة أو حجم الخط يتغيّر. يعني النافذة كانت مسموح لها بمقاس المحتوى
+    # ما بيدخلش فيه: عند ١٠٠٪ المحتوى محتاج ١٠٤٨×٦٥٠ والحارس ١٠٠٠×٦٤٠، وعند
+    # ١٤٠٪ عربي المحتوى محتاج أكتر من ١٠٩٠ بكسل والحارس لسه ١٠٠٠.
+    def _workspace_need(self, width, height):
+        """أصغر مقاس المساحة بتطلبه عند مقاس معيّن، والمقاس ده بيتفرض فعلًا.
+
+        `workspace.resize()` مش بتأخذ مفعول: التخطيط الأب بيرجّع المساحة لمقاسها،
+        فالطلب اللي بيتقاس بعدها هو طلب مقاس النافذة الحالي مش المقاس اللي
+        طلبناه — وده اللي خلّى الحارس يختلف حسب مكان النافذة اللي بدأت منه.
+        `setFixedSize` هي اللي بتخلي المساحة تاخد المقاس، والحدّين القدام
+        بيرجعوا في finally.
+
+        الشريط السفلي بيتقفل وقت القياس، عشان أدنى ارتفاع النافذة ما يتضمنهوش.
+        """
+        panel = self.workspace.burn_panel
+        open_now = panel.isVisible()
+        size = self.workspace.size()
+        minimum = self.workspace.minimumSize()
+        maximum = self.workspace.maximumSize()
+        try:
+            panel.setVisible(False)
+            self.workspace.setFixedSize(max(1, int(width)), max(1, int(height)))
+            self._activate_layouts(self.workspace)
+            return self.workspace.minimumSizeHint()
+        finally:
+            panel.setVisible(open_now)
+            self.workspace.setMinimumSize(minimum)
+            self.workspace.setMaximumSize(maximum)
+            self.workspace.resize(size)
+
+    @staticmethod
+    def _activate_layouts(widget):
+        """تفعيل تخطيطات المساحة كلها، الأعمق الأول.
+
+        تفعيل تخطيط المساحة لوحده مش كفاية: التخطيطات الجوّه بتفضل على هندسة
+        آخر تفعيل، فطلب المحتوى بيرجّع هندسة المقاس القديم — وده اللي كان
+        بيخلّي الحارس يختلف حسب مكان النافذة اللي بدأت منه (١٢٥٩×٦١٣ من
+        ١٤٠٠×٩٤٠ و١١٠٩×٤٩٨ من ١٠٠٠×٦٠٠ عند نفس المقاس المفروض). بعد تفعيل
+        الشجرة كلها الطلب بقى ١١٥١×٤٩٨ من المكانين.
+        """
+        kids = widget.findChildren(QtWidgets.QWidget)
+        for child in reversed(kids):
+            layout = child.layout()
+            if layout is not None:
+                layout.activate()
+        layout = widget.layout()
+        if layout is not None:
+            layout.activate()
+
+    def _content_minimum(self):
+        """المحتوى بيلزم قد إيه عند العرض اللي النافذة هتاخده فعلًا.
+
+        مفيش «مقاس أدنى للمحتوى» مستقل عن المقاس اللي بيتسأل عنده: التخطيط
+        بيرجّع رقم أكبر لما العرض يقل (النص بيلفّ، والأعمدة نسبة من العرض)،
+        وده اتقاس: ar 100% بيرجّع ١١٤٧ عند عرض ١ بكسل و٩٨٨ عند عرض النافذة.
+        فالحارس معرّف هنا على مقاس حقيقي: عرض الفتح (أو الشاشة لو هي أضيق)،
+        والطلب بيتقاس عنده هو. اللي يزيد عن كده بيسكرول جواها.
+
+        العرض المرجعي هو min(عرض الفتح، عرض الشاشة): عرض الفتح هو اللي
+        المستخدم بياخده فعلًا، والشاشة سقف. نفس الحاجة للارتفاع.
+        """
+        # الحواف من شريط السكرول بس، مش من مقاس النافذة الحالي: قياسها من
+        # النافذة بيخلي الحارس يختلف حسب المقاس اللي النافذة كانت عليه.
+        #
+        # وسمك مش طول: للشريط الرأسي العرض هو السمك، وللأفقي الارتفاع هو
+        # السمك. sizeHint().height() للشريط الرأسي هو طول الشريط (حوالي
+        # ١٦٠ بكسل)، وكان بيتضاف لارتفاع الحارس فينفخه ١٦٠ بكسل من غير سبب.
+        # وبنحجز السمك دايمًا حتى لو الشريط مخفي (AsNeeded): ظهوره بيتحدد
+        # بالمقاس اللي الحارس نفسه بيفرضه، فقراءة isVisible() هنا بتخلي
+        # الحارس يعتمد على حالة عابرة بدل المحتوى.
+        chrome_w = 0
+        chrome_h = 0
+        scroll = getattr(self, "scroll", None)
+        if scroll is not None:
+            style = scroll.style()
+            thickness = style.pixelMetric(QtWidgets.QStyle.PM_ScrollBarExtent,
+                                          None, scroll)
+            chrome_w += thickness
+            chrome_h += thickness
+        opening_w, opening_h = self._start_size()
+        limit = self._screen_limit()
+        ref_w = opening_w if limit is None else min(opening_w, limit.width())
+        ref_h = opening_h if limit is None else min(opening_h, limit.height())
+        need = self._workspace_need(max(1, ref_w - chrome_w),
+                                    max(1, ref_h - chrome_h))
+        return QtCore.QSize(need.width() + chrome_w, need.height() + chrome_h)
+
+    def _apply_minimum_size(self):
+        """الحارس: النافذة ما بتنزلش تحت المحتوى، ولا تطلب أكتر من الشاشة."""
+        if not self.isVisible():
+            return
+        updates = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
+        try:
+            need = self._content_minimum()
+            limit = self._screen_limit()
+            if limit is not None:
+                need = QtCore.QSize(min(need.width(), limit.width()),
+                                    min(need.height(), limit.height()))
+        finally:
+            self.setUpdatesEnabled(updates)
+        if (self.minimumWidth(), self.minimumHeight()) != (need.width(), need.height()):
+            self.setMinimumSize(need.width(), need.height())
+
+    def _screen_limit(self):
+        """أكبر مقاس النافذة مسموح تطلبه: الشاشة المتاحة، مش أكتر."""
+        rect = self._available()
+        if rect is None or rect.width() < 300 or rect.height() < 300:
+            return None
+        return QtCore.QSize(rect.width(), rect.height())
+
+    def _watch_screens(self):
+        """الشاشة بتتغيّر: سقف الشاشة الصغيرة ما يفضلش ثابت على الكبيرة."""
+        if not getattr(self, "_screen_signals", False):
+            app = QtWidgets.QApplication.instance()
+            if app is not None:
+                app.screenAdded.connect(self._on_screen_changed)
+                app.screenRemoved.connect(self._on_screen_changed)
+                self._screen_signals = True
+        handle = self.windowHandle()
+        if handle is not None and not getattr(self, "_screen_watched", False):
+            handle.screenChanged.connect(self._on_screen_changed)
+            self._screen_watched = True
+
+    def _on_screen_changed(self, _screen=None):
+        self._apply_minimum_size()
+
     # ---------- نصوص ومظهر ----------
     def retranslate(self):
         self.setWindowTitle("SubFlow %s" % UI_VERSION)
@@ -411,6 +537,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings["ui_language"] = code
         self.apply_direction()
         self.retranslate()
+        # النص اتغيّر، وعرضه اتغيّر معاه: الحارس لازم يتقاس تاني على المحتوى
+        # الجديد، وإلا النافذة تفضل مسموح لها بمقاس يكفي اللغة القديمة.
+        self._apply_minimum_size()
         self.languageChanged.emit(code)
         # الرفض بيتقال، والاختيار شغال في الذاكرة لحد ما البرنامج يقفل
         self._save_settings()
@@ -429,12 +558,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings["dark"] = bool(dark)
         theme.apply(QtWidgets.QApplication.instance(), bool(dark),
                     self.settings.get("font_scale", 100))
+        self._apply_minimum_size()
         self.engine.save_settings(self.settings)
 
     def set_font_scale(self, scale):
         self.settings["font_scale"] = int(scale or 100)
         theme.apply(QtWidgets.QApplication.instance(), bool(self.settings.get("dark")),
                     self.settings["font_scale"])
+        # الخط كبر أو صغر، واللي المحتوى محتاجه اتغيّر معاه: نفس الحارس القديم
+        # كان بيفضل ١٠٠٠×٦٤٠ عند ١٤٠٪ والمحتوى محتاج أكتر منه.
+        self._apply_minimum_size()
 
     # ---------- الطابور ----------
     def add_paths(self, paths):
@@ -2123,6 +2256,13 @@ class MainWindow(QtWidgets.QMainWindow):
         # الفحص نفسه بيشغّل ffmpeg وffprobe وffsubsync وبيستورد torch (demucs)،
         # وده جوه showEvent بيمنع أول رسم: المستخدم بيشوف مستطيل أبيض لحد ما
         # يخلص. الفحص بيتبعت للّفة اللي بعد الرسم، والنافذة بتظهر بمحتواها.
+        #
+        # والمقاس الأدنى بيتقاس في نفس اللفة: القياس قبل show بيرجّع الأرضية
+        # (التخطيط لسه ما اتحسبش)، فيبقى الحارس أصغر من المحتوى من أول لحظة.
+        # النداء مربوط بالنافذة كـcontext عشان لو اتقفلت قبل اللفة ما يبقاش
+        # فيه نداء على نافذة متمسوحة.
+        QtCore.QTimer.singleShot(0, self, self._apply_minimum_size)
+        self._watch_screens()
         if not self._setup_shown:
             self._setup_shown = True
             QtCore.QTimer.singleShot(0, self, self._check_tools_on_first_show)

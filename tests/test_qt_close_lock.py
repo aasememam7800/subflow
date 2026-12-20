@@ -147,6 +147,15 @@ class CloseTest(unittest.TestCase):
             time.sleep(0.01)
         self.assertTrue(fake.started.is_set(), "the worker never started")
 
+    def wait_state(self, window, state, seconds=5.0):
+        """بيستنى إشارة الملف تتحوّل على الواجهة، مش على الخيط بس."""
+        deadline = time.time() + seconds
+        while time.time() < deadline and window.batch.files[0].state != state:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertEqual(state, window.batch.files[0].state,
+                         "the first file never reached %s" % state)
+
     def close(self, window):
         event = QtGui.QCloseEvent()
         window._close_app(event)
@@ -180,9 +189,14 @@ class CloseTest(unittest.TestCase):
         fake, window = self.make(logs, SlowEngine)
         clips = [test_qt.make_video(folder, "part%d.mp4" % index) for index in range(6)]
         window.add_paths(clips)
-        window.batch.files[0].live = [(0.0, 1.0, "half a line")]
         self.assertTrue(window.start_batch())
         self.wait_started(fake, window)
+        # السطور الحية بتتحط بعد ما الملف يبدأ: _on_file_started بيفضيها لحظة
+        # البداية (سطور الملف اللي قبله مش سطوره)، والاختبار كان بيحطها قبل
+        # start_batch وبيعتمد على إن الإشارة ما وصلتش لسه - ترتيب بيتغيّر
+        # مع أي تغيير في بناء النافذة.
+        self.wait_state(window, RUNNING)
+        window.batch.files[0].live = [(0.0, 1.0, "half a line")]
 
         self.close(window)
 
