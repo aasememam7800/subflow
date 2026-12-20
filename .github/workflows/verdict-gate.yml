@@ -62,7 +62,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      mode: ${{ steps.decide.outputs.mode }}
       code: ${{ steps.decide.outputs.code }}
       readiness: ${{ steps.decide.outputs.readiness }}
       code_reason: ${{ steps.decide.outputs.code_reason }}
@@ -120,6 +119,8 @@ jobs:
           set -euo pipefail
           # A comment arrives on the default branch, so its own check suite
           # belongs to that branch and cannot land on the pull request's head.
+          # The two reporting jobs are gated off this event for that reason: a
+          # check on this run would be recorded against the default branch.
           # Publishing a check run through the API would land on the head but is
           # exactly the thing a required status check refuses to count. So a
           # comment re-runs the pull_request_target run for this head instead:
@@ -158,10 +159,8 @@ jobs:
             if [ "$after" != "$head_sha" ]; then
               echo "::warning::the head moved from $head_sha to $after while the re-run was starting; that push starts its own run, which decides on the new head"
             fi
-            echo "mode=comment" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "mode=gate" >> "$GITHUB_OUTPUT"
           python3 tools/verdict_gate.py \
             --event "$GITHUB_EVENT_PATH" \
             --event-name "$GITHUB_EVENT_NAME" \
@@ -178,14 +177,26 @@ jobs:
               print("%s_reason=%s" % (layer, entry["reason"].replace("\n", " ")))
           PY
 
-  # The two required contexts. `if: always()` is the whole point: a job that is
-  # skipped reports no check at all, and a missing check is not a failure the
-  # ruleset can read. These run whatever happened above, and fail with the
-  # reason the gate produced.
+  # The two required contexts. `if: always()` is the whole point: a skipped job
+  # records a check with the conclusion `skipped`, and a required status check
+  # is satisfied by a `successful`, `skipped` or `neutral` status, so a gate
+  # that skips itself on the pull request it judges reports a pass it never
+  # decided. These run whatever happened above, and fail with the reason the
+  # gate produced.
+  #
+  # They are gated on the event, never on a value the gate produced. A comment
+  # run's check suite belongs to the default branch, so if the two jobs ran
+  # there they would record on `main` what they can only honestly report about
+  # a pull request's head: a comment with no re-runnable run left `verdict` with
+  # no decision, and the two jobs then failed on `main`'s tip. Gating on
+  # `needs.verdict.outputs.mode` could not prevent that, because a `verdict`
+  # that fails early writes no output at all. The event is known before any
+  # step runs, so the two jobs do not run on a comment, and the comment run's
+  # own failure stays where it belongs: in the `verdict` job on that run.
   verdict-code:
     name: verdict/code
     needs: verdict
-    if: always() && needs.verdict.outputs.mode != 'comment'
+    if: always() && github.event_name != 'issue_comment'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -205,7 +216,7 @@ jobs:
   verdict-readiness:
     name: verdict/readiness
     needs: verdict
-    if: always() && needs.verdict.outputs.mode != 'comment'
+    if: always() && github.event_name != 'issue_comment'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
