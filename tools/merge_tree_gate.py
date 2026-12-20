@@ -127,7 +127,21 @@ def reconstruct(root, left, right):
     return None, [], error
 
 
-def check_commit(root, rev, allow_single_parent=False):
+def read_tested_identity(path):
+    """شهادة من run تاني (الـPR): الـcommit والشجرة اللي اشتغل عليهم فعلًا."""
+    import json as _json
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = _json.load(handle)
+    except Exception as error:
+        raise SystemExit("cannot read the tested identity %s: %s" % (path, error))
+    for key in ("commit", "tree"):
+        if not record.get(key):
+            raise SystemExit("the tested identity %s has no %s" % (path, key))
+    return record
+
+
+def check_commit(root, rev, allow_single_parent=False, tested_identity=None):
     """يبني الحكم على مسار مالوش طرفين من الحدث (push وworkflow_dispatch).
 
     الادعاء هنا محدود باللي الدليل بيحمله: الكوميت بيتعاد بناؤه من أبويه هو،
@@ -172,6 +186,15 @@ def check_commit(root, rev, allow_single_parent=False):
             return 1
         print("  rebuilt: %s (merge of %s and %s)" % (rebuilt, left, right))
         if rebuilt == landed_tree:
+            if tested_identity:
+                if tested_identity["tree"] != landed_tree:
+                    print("  tested : %s (from %s)"
+                          % (tested_identity["tree"], tested_identity.get("commit", "?")))
+                    print("  MISMATCH: the landing is not the tree the PR's run tested")
+                    print("=" * 68)
+                    return 1
+                print("  tested : %s (commit %s) — MATCH"
+                      % (tested_identity["tree"], tested_identity["commit"]))
             print("  MATCH: the landing is exactly the merge of its two parents")
             print("=" * 68)
             return 0
@@ -184,15 +207,33 @@ def check_commit(root, rev, allow_single_parent=False):
         note = ("single-parent commit: a squash or rebase landing has no merge "
                 "to rebuild; the tree is this commit's own")
         print("  " + note)
-        if allow_single_parent:
-            print("  NOT A MERGE: accepted because this event allows a landing "
-                  "without a merge; the PR-side identity is what anchors it")
+        # الرفض الافتراضي: كوميت واحد مالوش دمج يتعاد، فمفيش حاجة تتقارن —
+        # وبوّابة بتعدّي من غير مقارنة هي بوّابة بتقول إنها فحصت وهي مافحصتش.
+        # المقارنة ممكنة بس لو الشجرة المفحوصة جاية من شهادة run تاني.
+        if not tested_identity:
+            print("  MISMATCH: no merge to rebuild and no tested tree to compare "
+                  "against, so this run would pass without comparing anything")
             print("=" * 68)
-            return 0
-        print("  MISMATCH: no merge to compare against, and this event does not "
-              "allow that (pass --allow-single-parent where it does)")
+            return 1
+        if not allow_single_parent:
+            print("  MISMATCH: a single-parent landing needs --allow-single-parent "
+                  "to say the shape was expected")
+            print("=" * 68)
+            return 1
+        if tested_identity["tree"] != landed_tree:
+            print("  tested : %s (from %s at %s)"
+                  % (tested_identity["tree"], tested_identity.get("commit", "?"),
+                     tested_identity.get("ref", "?")))
+            print("  MISMATCH: the landing is not the tree the PR's run tested")
+            for row in diff_names(root, tested_identity["tree"], landed_tree):
+                print("    %s" % row)
+            print("=" * 68)
+            return 1
+        print("  tested : %s (commit %s)"
+              % (tested_identity["tree"], tested_identity["commit"]))
+        print("  MATCH: the landing is the tree the PR's own run recorded")
         print("=" * 68)
-        return 1
+        return 0
     print("  MISMATCH: %d parents is not a merge this gate can rebuild"
           % len(parents))
     print("=" * 68)
@@ -269,7 +310,7 @@ def self_test():
     _commit(root, "main work", "c.txt", "main\n")
     git(root, "merge", "--no-ff", "-m", "merge feature", "feature")
     clean_merge = require_rev(root, "HEAD")
-    cases.append(("a clean merge commit", clean_merge, False, 0))
+    cases.append(("a clean merge commit", clean_merge, False, 0, None))
 
     # نفس الدمج بس بشجرة اتلمست: الأبوان زي ما هما، والشجرة مش شجرة الدمج.
     # ده بالظبط اللي المقارنة اليدوية كانت بتعديه: "الشجرة المدموجة" بتتقال
@@ -279,7 +320,7 @@ def self_test():
     git(root, "reset", "--soft", clean_merge)
     git(root, "commit", "--amend", "--no-edit", "--allow-empty")
     edited_merge = require_rev(root, "HEAD")
-    cases.append(("a merge commit whose tree was edited", edited_merge, False, 1))
+    cases.append(("a merge commit whose tree was edited", edited_merge, False, 1, None))
 
     # تعارض اتحل بإيد: إعادة البناء بتفشل، فالبوّابة لازم تفشل
     git(root, "checkout", "-q", "-b", "conflict-a", "main")
@@ -294,17 +335,29 @@ def self_test():
         git(root, "add", "shared.txt")
         git(root, "commit", "-m", "merge with a hand resolution")
     resolved_merge = require_rev(root, "HEAD")
-    cases.append(("a merge with a hand-resolved conflict", resolved_merge, False, 1))
+    cases.append(("a merge with a hand-resolved conflict", resolved_merge, False, 1, None))
 
     _commit(root, "plain commit", "d.txt", "plain\n")
     plain = require_rev(root, "HEAD")
-    cases.append(("a single-parent commit", plain, False, 1))
-    cases.append(("a single-parent commit, explicitly allowed", plain, True, 0))
+    cases.append(("a single-parent commit", plain, False, 1, None))
+    # كوميت واحد مع --allow-single-parent من غير شجرة مفحوصة: البوّابة كانت
+    # بتعدّيه من غير أي مقارنة، وده اللي خلّى الاسم بيدّعي أكتر من الفحص.
+    cases.append(("a single-parent commit, allowed but nothing to compare",
+                  plain, True, 1, None))
+    plain_tree = tree_of(root, plain)
+    cases.append(("a single-parent commit whose tested tree is the landing",
+                  plain, True, 0,
+                  {"commit": plain, "tree": plain_tree, "ref": "refs/pull/1/merge"}))
+    cases.append(("a single-parent commit whose tested tree is another tree",
+                  plain, True, 1,
+                  {"commit": plain, "tree": tree_of(root, clean_merge),
+                   "ref": "refs/pull/1/merge"}))
 
     failures = 0
     print("self-test: the gate must fail where the tree is not the merge")
-    for name, rev, allow, want in cases:
-        code = check_commit(root, rev, allow_single_parent=allow)
+    for name, rev, allow, want, identity in cases:
+        code = check_commit(root, rev, allow_single_parent=allow,
+                            tested_identity=identity)
         verdict = "PASS" if code == want else "FAIL"
         if code != want:
             failures += 1
@@ -328,7 +381,7 @@ def self_test():
           % ("PASS" if ok else "FAIL", code, claims, not overclaims))
     if not ok:
         failures += 1
-    cases.append(("a push run says what it cannot prove", clean_merge, False, 0))
+    cases.append(("a push run says what it cannot prove", clean_merge, False, 0, None))
 
     # نفس المسار لو حاول ياخد شجرة متوقعة من الـrun نفسه: لازم يترفض
     rejected = False
@@ -386,7 +439,11 @@ def main(argv=None):
                              "commit path, where it would be the commit's own "
                              "tree compared with itself")
     parser.add_argument("--allow-single-parent", action="store_true",
-                        help="accept a landing that has no merge to rebuild")
+                        help="accept a landing that has no merge to rebuild, when "
+                             "--tested-identity supplies the tree to compare with")
+    parser.add_argument("--tested-identity", default="",
+                        help="a ci-identity JSON written by the PR's own run: the "
+                             "tree the checks actually ran on")
     parser.add_argument("--self-test", action="store_true",
                         help="prove the gate fails on a tree that is not the merge")
     args = parser.parse_args(argv)
@@ -404,8 +461,10 @@ def main(argv=None):
                      "with itself proves nothing. Pass --base and --head from the "
                      "event instead, or drop it and let the gate say what it can "
                      "and cannot claim")
+    identity = read_tested_identity(args.tested_identity) if args.tested_identity else None
     return check_commit(args.root, args.commit or "HEAD",
-                        allow_single_parent=args.allow_single_parent)
+                        allow_single_parent=args.allow_single_parent,
+                        tested_identity=identity)
 
 
 if __name__ == "__main__":

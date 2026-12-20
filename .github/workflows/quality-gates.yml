@@ -21,6 +21,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 jobs:
   identity:
@@ -90,13 +92,31 @@ jobs:
               python3 tools/merge_tree_gate.py --commit HEAD
               ;;
             *)
-              # push على main وworkflow_dispatch: الاتنين بيتحققوا من كوميت
-              # موجود على الفرع، والكوميت ده ممكن يكون squash مالوش دمج يتعاد.
-              # الشرط الأقوى (دمج لازم يتعاد) بيتطبق على الـPR وعلى طابور
-              # الدمج، اللي بيعيدوا بناء الدمج فعلًا. تشغيل يدوي على كوميت عادي
-              # بياخد حكم الـpush، مش حكم الـPR.
-              python3 tools/merge_tree_gate.py --commit HEAD \
-                --allow-single-parent
+              # push على main وworkflow_dispatch. على push بنجيب شهادة الـrun
+              # اللي فحصت الـPR نفسه، ونقارن الشجرة اللي اشتغل عليها بالشجرة
+              # اللي هبطت. من غير الشهادة دي مفيش مقارنة، والبوّابة بترفض
+              # تعدّي كوميت واحد من غير مقارنة.
+              IDENTITY=""
+              PR="$(git log -1 --format=%s HEAD | sed -n 's/^Merge pull request #\([0-9][0-9]*\) .*/\1/p')"
+              if [ -n "$PR" ]; then
+                PR_HEAD="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)"
+                RUN_ID="$(gh run list --repo "$GITHUB_REPOSITORY" \
+                  --workflow quality-gates.yml --commit "$PR_HEAD" \
+                  --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)"
+                if [ -n "$RUN_ID" ] && [ "$RUN_ID" != "null" ]; then
+                  gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                    -n ci-identity-merge-tree -D pr-identity || true
+                  IDENTITY="$(ls pr-identity/ci-identity-*.json 2>/dev/null | head -1 || true)"
+                fi
+              fi
+              echo "tested identity from the PR run: ${IDENTITY:-none}"
+              if [ -n "$IDENTITY" ]; then
+                python3 tools/merge_tree_gate.py --commit HEAD \
+                  --allow-single-parent --tested-identity "$IDENTITY"
+              else
+                python3 tools/merge_tree_gate.py --commit HEAD \
+                  --allow-single-parent
+              fi
               ;;
           esac
 

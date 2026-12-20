@@ -56,10 +56,20 @@ head, so this verifies the identity of the group's tree and does not rebuild the
 group from the candidates it was assembled from — those inputs are not in the
 event.
 
-A landing with one parent (squash, rebase) has no merge to rebuild. On a push
-event that is accepted and said out loud (`--allow-single-parent`); on a pull
-request or a merge queue it is a failure, because the merge ref is missing and
-there is nothing to vouch for.
+A landing with one parent (squash, rebase) has no merge to rebuild. It is only
+accepted when the run also supplies the tree the pull request's own run recorded
+(`--tested-identity`, a `ci-identity` file written by that run), and the gate then
+compares the landing against it: `MATCH: the landing is the tree the PR's own run
+recorded`, or a `MISMATCH` that lists the paths that differ. Without that record
+the gate fails, because a gate that passes without comparing anything is claiming
+a check it did not run. On a pull request or a merge queue a single-parent
+landing is a failure regardless, because the merge ref is missing.
+
+On `push`, the workflow fetches that record itself: it takes the pull request
+number from the merge commit's subject, asks the API for the PR's head, finds the
+`quality-gates.yml` run on that head, and downloads its `ci-identity-merge-tree`
+artifact. If any step of that cannot be done the identity is empty and the gate
+decides on what it actually has, which for a single-parent landing is a failure.
 
 ## 2. A run's result was read for a head it did not run on
 
