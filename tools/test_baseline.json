@@ -191,6 +191,14 @@
     "methods": 7,
     "plain": 0
   },
+  "tests/test_no_speech_row.py": {
+    "methods": 4,
+    "plain": 0
+  },
+  "tests/test_no_speech_window.py": {
+    "methods": 2,
+    "plain": 0
+  },
   "tests/test_no_speech_rule.py": {
     "methods": 10,
     "plain": 0
