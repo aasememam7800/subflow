@@ -178,13 +178,21 @@ or `re-run requested for <id> — no verdict evaluated by this run — PR #<n> h
 <sha> base <ref>@<sha>`. A comment run reports neither of the two contexts, so
 that line is where its result lives.
 
-`workflow_dispatch` is a manual re-decision: it decides, prints the decision
-with its head and base, and reports no context. It is excluded from the two
-reporting jobs for the same reason a comment is, one step further: a dispatch
-runs on the default branch, so its checks would be recorded against `main` and
-could never reach a pull request's head. Nothing a dispatch produces can be read
-as an approval, and nothing it produces can satisfy a pull request's required
-contexts, because those are read on the pull request's own head.
+`workflow_dispatch` is a manual re-decision of one pull request: it decides,
+prints the decision with its head and base, and reports no context.
+
+It is excluded from the two reporting jobs, and **that exclusion is the guard,
+not the ref a dispatch runs on.** A dispatch takes a `ref`, so it can be run on
+the pull request's own branch; its check suite would then attach to that head
+and the two contexts would be published there — and, being `success` or
+`failure` on the pull request's head, they would count for the required
+contexts like any other check of those names. Remove the exclusion and a
+dispatch on a pull request's head can satisfy the requirement without a verdict
+being issued.
+
+With the exclusion, a dispatch publishes neither name anywhere. What a
+particular dispatch run actually recorded on GitHub is a thing to read on the
+run, including `skipped`, rather than something to infer from the condition.
 
 What the wrapper itself reports matters, and it is not the same as what the
 pull request's checks say. On the path where it does re-run, the job prints
