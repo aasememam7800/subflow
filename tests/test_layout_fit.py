@@ -227,6 +227,33 @@ class LayoutFitTest(unittest.TestCase):
                 floor.height(), rect.height(),
                 "%s: the minimum height it declares does not fit the screen" % where)
 
+            # واللي النافذة ما بتعرضهوش لازم يتوصل له بالسكرول، مش يتقصّ.
+            # الطلب بيتقاس عند مقاس النافذة اللي التطبيق خده فعلًا، لأن الطلب
+            # بيتغيّر مع العرض؛ والحارس نفسه بيتحسب عند العرض المرجعي، فمقارنة
+            # الحارس بالطلب عند مقاس تاني بتقيس حاجة تانية.
+            need = window.workspace.minimumSizeHint()
+            scroll = window.scroll
+            if need.width() > window.width():
+                self.assertGreater(
+                    scroll.horizontalScrollBar().maximum(), 0,
+                    "%s: the content needs %d px and the window has %d, and nothing "
+                    "scrolls sideways" % (lang, need.width(), window.width()))
+                self.assertTrue(
+                    scroll.horizontalScrollBar().isVisible(),
+                    "%s: the content needs %d px and the window has %d, and the "
+                    "scrollbar that reaches it is not shown"
+                    % (lang, need.width(), window.width()))
+            if need.height() > window.height():
+                self.assertGreater(
+                    scroll.verticalScrollBar().maximum(), 0,
+                    "%s: the content needs %d px and the window has %d, and nothing "
+                    "scrolls down" % (lang, need.height(), window.height()))
+                self.assertTrue(
+                    scroll.verticalScrollBar().isVisible(),
+                    "%s: the content needs %d px and the window has %d, and the "
+                    "scrollbar that reaches it is not shown"
+                    % (lang, need.height(), window.height()))
+
     # ---------- الشريط اللي وقع ----------
     def test_no_two_controls_in_the_export_bar_overlap(self):
         for lang in ("en", "ar"):
