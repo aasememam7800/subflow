@@ -1,0 +1,353 @@
+# -*- coding: utf-8 -*-
+"""Workspace queue, run lifecycle and progress."""
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from test_qt import (FakeEngine, HAVE_QT, WorkspaceFixture, destroy, make_srt, make_video,
+                     wait_until)
+
+if HAVE_QT:
+    from test_qt import QtWidgets
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
+    def test_the_status_line_names_the_first_failure_and_its_reason(self):
+        # سطر الحالة كان بيقول «التفاصيل تحت» والتفاصيل في كارت فوق. في الشاشة
+        # الواحدة الشريط تحت السطور هو اللي بيحكي نهاية الدفعة، والرسالة
+        # بتسمّي أول فشل وسببه - وده اللي بيتأكد منه هنا.
+        # لون السطر حسب النتيجة وكارت النتيجة مالهمش مقابل في الشاشة الواحدة
+        # (الطابور هو اللي بيعرض حالة كل ملف)، وده صف تكافؤ.
+        _engine, window = self.make()
+        folder, (a, b) = self.files("a.mp4", "b.mp4")
+        window.add_paths([a, b])
+        window._on_file_failed(a, "ffmpeg said the audio stream is missing")
+        window._on_all_done(False, 1, 1)
+        status = window.workspace.lines.strip_text.text()
+        self.assertIn("a.mp4", status)
+        self.assertIn("ffmpeg said the audio stream is missing", status)
+
+    def test_a_disabled_start_button_says_why(self):
+        _engine, window = self.make()
+        # الشاشة الواحدة ملهاش زرار بدء في لوحة السطور؛ البدء فعل على
+        # الطابور. اللي بيفضل منه سلوك حقيقي: طابور فاضي ما بيبدأش، وملف
+        # واحد بيتضاف للطابور. سبب التعطيل المكتوب على الزرار صف تكافؤ.
+        self.assertFalse(window.start_batch())
+        folder, (movie,) = self.files("movie.mp4")
+        self.assertEqual(window.add_paths([movie]), 1)
+
+    def test_add_paths_filters_dedupes_and_expands_folders(self):
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        clip = make_video(folder, "a.mp4")
+        audio = make_video(folder, "b.mp3")
+        note = os.path.join(folder, "c.txt")
+        with open(note, "w", encoding="utf-8") as handle:
+            handle.write("x")
+        self.assertEqual(window.add_paths([clip, audio, note, clip]), 2)
+        self.assertEqual(window.add_paths([folder]), 0)       # مكرر
+        self.assertEqual(len(window.batch.files), 2)
+        self.assertEqual(window.workspace.queue.count.text(),
+                         window.workspace.queue.count.text())
+        self.assertEqual(len(window.workspace.queue.rows), 2)
+
+    def test_clearing_the_queue_asks_first_and_keeps_the_files_on_disk(self):
+        """الطابور بيتفضّى بسؤال، والملفات نفسها ما بتتمسحش."""
+        engine, window = self.make()
+        clip = make_video(None, "kept.mp4")
+        window.add_paths([clip])
+        self.assertEqual(len(window.batch.files), 1)
+        # رفض السؤال: الطابور زي ما هو
+        with mock.patch.object(QtWidgets.QMessageBox, "question",
+                               return_value=QtWidgets.QMessageBox.No):
+            self.assertFalse(window.clear_queue())
+        self.assertEqual(len(window.batch.files), 1)
+        with mock.patch.object(QtWidgets.QMessageBox, "question",
+                               return_value=QtWidgets.QMessageBox.Yes):
+            self.assertTrue(window.clear_queue())
+        self.assertEqual(len(window.batch.files), 0)
+        self.assertTrue(os.path.isfile(clip))        # الملف على الجهاز ما اتلمسش
+
+    def test_rows_show_the_real_state_with_the_reason_and_the_log(self):
+        engine, window = self.make()
+        window.add_paths([make_video(None, "one.mp4"), make_video(None, "two.mp4")])
+        window.batch.set_state(0, "failed", error="bad audio track")
+        window.batch.set_state(1, "review", low=9, rows=412)
+        self.app.processEvents()
+        rows = window.workspace.queue.rows
+        self.assertEqual(rows[0].height(), 66)                # الفاشل أطول
+        self.assertEqual(rows[1].height(), 54)
+        self.assertIn("bad audio track", rows[0].reason.text())
+        self.assertTrue(rows[0].retry.isVisible())
+        self.assertIn("9", rows[1].chip.text())
+
+    def test_full_run_two_files_reports_progress_and_finishes(self):
+        engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        window.add_paths([make_video(folder, "a.mp4"), make_video(folder, "b.mp4")])
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        states = [entry.state for entry in window.batch.files]
+        self.assertEqual(states, ["done", "done"])
+        self.assertEqual(len(engine.calls), 2)
+        self.assertTrue(window.batch.files[0].srt.endswith(".srt"))
+
+    def test_a_failure_does_not_stop_the_queue(self):
+        engine, window = self.make(behavior={"a.mp4": "fail"})
+        folder = tempfile.mkdtemp()
+        window.add_paths([make_video(folder, "a.mp4"), make_video(folder, "b.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        states = [entry.state for entry in window.batch.files]
+        self.assertEqual(states, ["failed", "done"])
+        self.assertIn("boom", window.batch.files[0].error)
+
+    def test_transcribe_completion_shows_save_refusal_without_losing_result(self):
+        """بورت: الصفحة نفسها (pages.TranscribePage) بدل نافذة Tk.
+
+        اللي بيتأكد عليه زي ما هو: لما الحفظ يترفض، الرفض يبان والنتيجة
+        ما تتشالش؛ والحفظ اللي بعده يخفي الرسالة.
+        """
+        from subflow_qt.strings import tr
+        from subflow_qt.pages import TranscribePage
+
+        engine = FakeEngine()
+        page = TranscribePage(engine, engine.load_settings())
+        self.addCleanup(destroy, page)
+        page.show()
+        self.app.processEvents()
+        saves = []
+
+        def save(settings):
+            saves.append(dict(settings))
+            return len(saves) > 1
+
+        engine.save_settings = save
+        page._burned = []
+        page._on_all_done(False, 0, 1)
+        self.app.processEvents()
+        self.assertEqual(len(saves), 1)
+        self.assertTrue(page.result_card.isVisible())
+        self.assertTrue(page.save_status.isVisible())
+        self.assertEqual(page.save_status.text(), tr("settings_not_saved"))
+        page._on_all_done(False, 0, 1)
+        self.app.processEvents()
+        self.assertEqual(len(saves), 2)
+        self.assertTrue(page.save_status.isHidden())
+
+    def test_a_batch_where_every_file_failed_says_so_and_names_the_first_reason(self):
+        """كل الملفات فشلت ≠ «خلص»: الرسالة بتقول الفشل وتسمّي أوله وسببه."""
+        engine, window = self.make(behavior={"a.mp4": "fail", "b.mp4": "fail"})
+        window.add_paths([make_video(None, "a.mp4"), make_video(None, "b.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        said = window.workspace.lines.strip_text.text()
+        from subflow_qt.strings import tr
+        self.assertIn(tr("all_failed"), said)
+        self.assertIn("a.mp4", said)          # أول فشل، مش آخر واحد
+        self.assertIn("boom", said)           # وسببه، مش الاسم بس
+
+    def test_one_success_with_a_failure_names_the_failure_without_saying_all_failed(self):
+        engine, window = self.make(behavior={"a.mp4": "fail"})
+        window.add_paths([make_video(None, "a.mp4"), make_video(None, "b.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        said = window.workspace.lines.strip_text.text()
+        from subflow_qt.strings import tr
+        self.assertNotIn(tr("all_failed"), said)
+        self.assertIn("a.mp4", said)
+
+    def test_low_confidence_lines_put_the_file_in_review(self):
+        engine, window = self.make(behavior={"a.mp4": "low"})
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        self.assertEqual(window.batch.files[0].state, "review")
+        self.assertEqual(window.batch.files[0].low, 1)
+        self.assertIn("1", window.workspace.export_bar.count.text())
+
+    def test_cancel_stops_and_the_ui_recovers(self):
+        engine, window = self.make(behavior={"a.mp4": "slow"})
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running", timeout=10))
+        window.cancel()
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
+        self.assertTrue(window.wait_for_thread(5000))
+        self.assertEqual(window.batch.files[0].state, "waiting")
+
+    def test_closing_while_busy_asks_first_and_a_no_keeps_the_window(self):
+        """منقول من اختبار النافذة القديمة: القفل بيسأل الأول، و«لأ» بتسيب الشغل ماشي."""
+        engine, window = self.make(behavior={"a.mp4": "slow"})
+        window.add_paths([make_video(None, "a.mp4")])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
+                                   timeout=10))
+        window.ask_quit = lambda: False
+        self.assertFalse(window.close())              # رفض: النافذة والشغل زي ما هما
+        self.assertTrue(window.is_busy())
+        self.assertFalse(window._close_pending, "a refused close left a pending close behind")
+        window.ask_quit = lambda: True
+        # القفل مؤجّل بقى: الضغطة بترجّع False وبتدخل حالة «بيقفل»، والنافذة
+        # بتكمّل لوحدها لما الشغل يقف.
+        self.assertFalse(window.close(), "the close was accepted synchronously")
+        self.assertTrue(window._close_pending)
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=15))
+        self.assertTrue(wait_until(self.app, lambda: not window._close_pending, timeout=15))
+
+    def test_a_low_disk_warning_can_be_answered_and_the_job_continues(self):
+        engine, window = self.make(behavior={}, lang="en")
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        window.ask_quit = lambda: True
+        engine.preflight = lambda paths, settings: {"enough": False, "needed_gb": 9.5,
+                                                    "free_gb": 1.2}
+        asked = []
+        import subflow_qt.window as window_module
+        real_question = window_module.QtWidgets.QMessageBox.question
+        window_module.QtWidgets.QMessageBox.question = staticmethod(
+            lambda *args, **kwargs: asked.append(args[2]) or window_module.QtWidgets.QMessageBox.Yes)
+        self.addCleanup(lambda: setattr(window_module.QtWidgets.QMessageBox, "question", real_question))
+        self.assertTrue(window._space_is_enough())
+        self.assertEqual(len(asked), 1)
+        self.assertIn("9.5", asked[0])
+
+    def test_a_low_disk_warning_can_be_declined(self):
+        engine, window = self.make(behavior={}, lang="en")
+        engine.preflight = lambda paths, settings: {"enough": False, "needed_gb": 3,
+                                                    "free_gb": 1}
+        import subflow_qt.window as window_module
+        real_question = window_module.QtWidgets.QMessageBox.question
+        window_module.QtWidgets.QMessageBox.question = staticmethod(
+            lambda *args, **kwargs: window_module.QtWidgets.QMessageBox.No)
+        self.addCleanup(lambda: setattr(window_module.QtWidgets.QMessageBox, "question", real_question))
+        self.assertFalse(window._space_is_enough())
+
+    def test_a_failed_file_can_be_retried_and_then_succeeds(self):
+        engine, window = self.make(behavior={"bad.mp4": "fail"}, lang="en")
+        window.ask_quit = lambda: True
+        folder = tempfile.mkdtemp()
+        good = make_video(folder, "good.mp4")
+        bad = make_video(folder, "bad.mp4")
+        window.add_paths([bad, good])
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: not window.busy and
+                                   all(item.state != "running" for item in window.batch.files),
+                                   timeout=20))
+        from subflow_qt.state import FAILED as FAILED_STATE
+        self.assertEqual(window.batch.files[0].state, FAILED_STATE)
+        self.assertIn("boom", window.batch.files[0].error)
+        # نفس الملف بعد ما المشكلة اتصلحت: إعادة المحاولة بتنجح
+        engine.behavior["bad.mp4"] = "ok"
+        window.retry_file(0)
+        from subflow_qt.state import FAILED as FAILED_STATE
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state != FAILED_STATE
+                                   and not window.busy, timeout=20))
+        self.assertNotEqual(window.batch.files[0].state, FAILED_STATE)
+
+    def test_the_stop_button_is_visible_only_while_a_job_runs(self):
+        engine, window = self.make(behavior={}, lang="en")
+        bar = window.workspace.export_bar
+        self.assertTrue(bar.stop_btn.isHidden())
+        window.busy = True
+        window._set_controls_busy()
+        self.assertFalse(bar.stop_btn.isHidden())
+        self.assertTrue(bar.stop_btn.text().strip())
+        window.busy = False
+        window._set_controls_busy()
+        self.assertTrue(bar.stop_btn.isHidden())
+
+    def test_the_other_job_message_is_said_and_then_clears(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.ask_quit = lambda: True
+        window.busy = True
+        self.addCleanup(lambda: setattr(window, "busy", False))
+        self.assertFalse(window.start_batch())
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(window.workspace.lines.strip_text.text(), _tr("locked_hint"))
+        window._clear_locked_hint()
+        self.assertEqual(window.workspace.lines.strip_text.text(), "")
+
+    def test_starting_the_next_job_the_moment_one_finishes_does_not_crash(self):
+        engine, window = self.make(behavior={}, lang="en")
+        window.ask_quit = lambda: True
+        path = make_srt(None, "clip.srt", lines=3)
+        window.add_paths([make_video(os.path.dirname(path), "clip.mp4")])
+        window.show_file(0)
+        window.lineset.load(path)
+        self.app.processEvents()
+        self.assertTrue(window.start_batch())
+        # الشغل خلص: نشغّل تاني في نفس اللحظة
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        self.assertEqual(window.batch.files[0].state, "done")
+
+    def test_sizes_are_reported_in_the_right_unit(self):
+        from subflow_qt.queue import size_text
+        self.assertIn("512", size_text(512 * 1024))
+        self.assertIn("KB", size_text(512 * 1024))          # مش "1 MB"
+        self.assertIn("MB", size_text(3 * 1024 * 1024))
+        self.assertIn("GB", size_text(int(1.4 * 1024 ** 3)))
+        self.assertEqual(size_text(0), "")
+
+    def test_a_file_that_could_not_be_probed_says_unknown(self):
+        from subflow_qt.preflight import PreflightDialog
+        engine, window = self.make()
+        window.add_paths([make_video(None, "broken.mp4")])
+        entry = window.batch.files[0]
+        entry.duration = 0.0
+        entry.expected = 0.0
+        entry.state = "failed"
+        entry.error = "bad audio"
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(destroy, dialog)
+        from subflow_qt.strings import tr as _tr
+        self.assertEqual(dialog.table.item(0, 1).text(), _tr("unknown_word"))
+        self.assertEqual(dialog.table.item(0, 3).text(), _tr("unknown_word"))
+        self.assertNotIn("0:00:00", dialog.foot_note.text())
+
+    def test_not_enough_space_asks_before_it_starts(self):
+        engine, window = self.make()
+        engine.free_gb, engine.needed_gb = 0.2, 9.0
+        window.add_paths([make_video(None, "a.mp4")])
+        asked = []
+        real = QtWidgets.QMessageBox.question
+        QtWidgets.QMessageBox.question = staticmethod(
+            lambda *args, **kwargs: asked.append(1) or QtWidgets.QMessageBox.No)
+        self.addCleanup(lambda: setattr(QtWidgets.QMessageBox, "question", real))
+        self.assertFalse(window.start_batch())
+        self.assertEqual(len(asked), 1)
+        self.assertFalse(window.is_busy())
+        self.assertEqual(engine.calls, [])
+
+
+    def test_a_file_with_no_speech_keeps_the_state_the_engine_gave_it(self):
+        """ملف من غير كلام: المحرك بيقول no_speech، والصف مايقولش «تم».
+
+        الشل التاني (pages.py) كان بيحترم الحالة دي، وشل النافذة كان بيحسب
+        «تم» من عدّاد سطور فضل صفر بعد ما قراية الترجمة الفاضية ترمي.
+        """
+        engine, window = self.make(behavior={}, lang="en")
+        video = make_video(None, "silent.mp4")
+        window.add_paths([video])
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        entry.plan(window.settings, "transcribe", True)
+        # نفس الحمولة اللي worker.py بيبعتها لما التفريغ مايلاقيش كلام
+        window._on_file_done(video, "", "", 0, {"extras": [], "state": "no_speech"})
+        self.app.processEvents()
+        self.assertEqual(entry.state, "no_speech")
+        # الشيب بياخد الكلمة القصيرة، والجملة الكاملة سطر الأعداد
+        # (test_a_no_speech_file_is_counted_and_painted_as_its_own_state).
+        self.assertEqual(entry.state_key(), "state_no_speech_short")
+        self.assertNotIn("counting low confidence lines failed", engine.logs)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
 import subflow_update  # noqa: E402
+from qt_teardown import destroy  # noqa: E402
 
 DAY = subflow_update.CHECK_INTERVAL_SECONDS
 
@@ -92,7 +93,7 @@ class NoticeGateTests(unittest.TestCase):
         self.window = QtWidgets.QMainWindow()
         self.window.prefs = Preferences(self.window)
         self.window.engine = Engine()
-        self.addCleanup(self.window.close)
+        self.addCleanup(destroy, self.window)
         self.log = []
         self.requests = []
 
@@ -200,7 +201,7 @@ class SettingsToggleTests(unittest.TestCase):
                 # الحفظ نفسه يفشل.
                 from subflow_qt.pages import SettingsPage
                 window.prefs = SettingsPage(engine, settings)
-                self.addCleanup(window.deleteLater)
+                self.addCleanup(destroy, window)
                 notice = window.update_notice = updater.UpdateNotice(
                     window, "3.4.36", Path(folder), lambda _: None, settings)
                 self.addCleanup(notice.stop)
