@@ -382,6 +382,55 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertTrue(any("replaced-by" in problem
                             for problem in report["allowlist"]["problems"]))
 
+    # ---- an allowlist entry may record a surface main lost, but not point at nothing
+    def _notes_branch(self):
+        """فرع بيغيّر ملف مش من ملفات الـdigest: الشجرتين متطابقتين بايتيًا."""
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "checkout", "-q", "-b", "notes")
+        with open(os.path.join(self.repo, "NOTES.md"), "w", encoding="utf-8") as handle:
+            handle.write("a commit that changes nothing the gate reads\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "notes only")
+
+    def test_an_allowlist_entry_for_a_surface_main_lost_does_not_fail(self):
+        # القدرة نفسها مش في main (السطح اتغيّر)، لكن الحاجة اللي بتعمل الشغل
+        # موجودة: ده سجل قرار، وما بيفشلش. الشجرتين متطابقتين، فمفيش سبب فشل
+        # تاني، والنتيجة بتقيس المدخل وحده.
+        self._notes_branch()
+        self.write_allowlist(
+            "capability: ui-registry:nav[gone]\n"
+            "replaced-by: ui-control:save_btn\n"
+            "decision: replaced\n"
+            "decided-by: someone, 2026-12-17\n"
+            "reason: the shell replaced the page; save_btn does the job now\n")
+        out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
+                       "--allowlist", self.allowlist, "--json")
+        report = json.loads(out.stdout) if out.stdout.strip() else None
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(report["outcome"], "unchanged-validated")
+        self.assertFalse(any("points at nothing" in problem
+                             for problem in report["allowlist"]["problems"]),
+                         report["allowlist"]["problems"])
+
+    def test_an_allowlist_entry_whose_replacement_does_not_exist_fails(self):
+        # نفس الشكل، بس الحاجة البديلة مش موجودة في main ولا بيوصّلها الفرع:
+        # المدخل بيشاور على ولا حاجة، وده بيفشل - حتى والشجرتين متطابقتين.
+        self._notes_branch()
+        self.write_allowlist(
+            "capability: ui-registry:nav[gone]\n"
+            "replaced-by: ui-control:a_control_that_never_existed\n"
+            "decision: replaced\n"
+            "decided-by: someone, 2026-12-17\n"
+            "reason: a record that points at nothing\n")
+        out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
+                       "--allowlist", self.allowlist, "--json")
+        report = json.loads(out.stdout) if out.stdout.strip() else None
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual(report["outcome"], "invalid")
+        self.assertTrue(any("points at nothing" in problem
+                            for problem in report["allowlist"]["problems"]),
+                        report["allowlist"]["problems"])
+
     # ---- an empty derivation fails on its own, allowlist or not
     def test_an_empty_derivation_fails_even_with_an_empty_allowlist(self):
         repo = os.path.join(self.tmp, "empty")

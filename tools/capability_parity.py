@@ -1393,6 +1393,22 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
         return live
 
     unknown_entries = [e for e in allowlist if e["capability"] not in known]
+    # مدخل «replaced» بيقول إن القدرة بتتعمل دلوقتي بحاجة تانية. لو الحاجة
+    # التانية دي مش موجودة في main ولا بيوصّلها الفرع، فالمدخل بيشاور على ولا
+    # حاجة: ده اللي بيتحوّل مشكلة. المدخل نفسه اللي بيسمّي قدرة main ما كانش
+    # بيوصّلها ما بيفشلش - ده سجل قرار على سطح اتغيّر، والفرق بين السجل
+    # والملاحظة البايتة إن السجل بيقدر يفشل بسبب حقيقي.
+    dead_replacements = []
+    for entry in allowlist:
+        if entry["decision"] != "replaced":
+            continue
+        for target_id in entry["replaced_by"]:
+            if target_id not in known and target_id not in reached_ids:
+                dead_replacements.append(
+                    "%s is replaced by %s, which main does not have and the branch "
+                    "does not reach: the entry points at nothing, so remove it or "
+                    "name the capability that does the job now"
+                    % (entry["capability"], target_id))
     # A `restore`/`hold` entry says "this comes back", so reaching it again means
     # the entry is done and must go. A `replaced` entry is a standing statement
     # about the design: when the capability is still reached, it simply does not
@@ -1447,7 +1463,8 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
     # استثناء بيعفى الجدول والاستثناءات والانتهاء من التحقق، هي حالة بتتسمّى
     # باسمها - «متطابقة ومتحقَّق منها» - لما التحقق يعدّي، وبفشل لما يقع.
     problems_present = bool(undecided or allow_problems or stale_entries
-                            or expired or lapsed or mapping_problems)
+                            or expired or lapsed or mapping_problems
+                            or dead_replacements)
     if main_digest == target_digest:
         outcome = "unchanged-validated" if not problems_present else "invalid"
     else:
@@ -1481,7 +1498,7 @@ def build_report(args, main, target, main_files, capabilities, allowlist, allow_
                     else args.allowlist,
             "entries": len(allowlist),
             "by_decision": dict(decisions),
-            "problems": allow_problems,
+            "problems": list(allow_problems) + list(dead_replacements),
             "unknown": [e["capability"] for e in unknown_entries],
             "lapsed": lapsed,
             "inactive": inactive,
