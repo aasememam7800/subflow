@@ -92,9 +92,17 @@ class TranscribePage(QtWidgets.QWidget):
         head = QtWidgets.QHBoxLayout()
         self.queue_title = label("", "H2")
         self.queue_count = label("", "Muted")
+        # البدء والإلغاء جنب القايمة نفسها، مش تحت الإعدادات في آخر عمود
+        # بيسكرول: الزرار اللي بيبدأ لازم يبقى في المكان اللي الشخص بيبص عليه.
+        self.start_btn = button("", "Primary")
+        self.cancel_btn = button("", "Danger")
+        self.start_btn.clicked.connect(self.start)
+        self.cancel_btn.clicked.connect(self.cancel)
         head.addWidget(self.queue_title)
         head.addStretch(1)
         head.addWidget(self.queue_count)
+        head.addWidget(self.start_btn)
+        head.addWidget(self.cancel_btn)
         ql.addLayout(head)
         self.list = QtWidgets.QListWidget()
         self.list.setMinimumHeight(86)
@@ -190,15 +198,6 @@ class TranscribePage(QtWidgets.QWidget):
         auto_lang_row.addStretch(1)
         rl.addLayout(auto_lang_row)
         self.auto_cb.toggled.connect(lambda _on: self._sync_auto())
-        buttons = QtWidgets.QHBoxLayout()
-        self.start_btn = button("", "Primary")
-        self.cancel_btn = button("", "Danger")
-        self.start_btn.clicked.connect(self.start)
-        self.cancel_btn.clicked.connect(self.cancel)
-        buttons.addWidget(self.start_btn)
-        buttons.addWidget(self.cancel_btn)
-        buttons.addStretch(1)
-        rl.addLayout(buttons)
 
         # النتيجة
         self.result_card, resl = card()

@@ -38,6 +38,29 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         folder, (movie,) = self.files("movie.mp4")
         self.assertEqual(window.add_paths([movie]), 1)
 
+    def test_a_file_handed_over_from_explorer_fills_the_queue_and_starts_nothing(self):
+        """كليك يمين معناه «افتح البرنامج بالملف»، مش «شغّله بالإعدادات القديمة».
+
+        الملف لازم يوصل الطابور، والنافذة تبان، والشغل ما يبدأش لوحده: اللي
+        بيبدأ هو الزرار اللي قدام الشخص. الاختبار بيمسك الاتنين - إن الطابور
+        اتملى، وإن مفيش شغل بدأ - وبعدين إن الزرار نفسه لسه بيبدأ.
+        """
+        _engine, window = self.make(behavior={})
+        clip = make_video(None, "clip.mp4")
+        window.open_paths([clip])
+        self.assertEqual(1, len(window.batch.files), "the file did not reach the queue")
+        self.assertEqual("waiting", window.batch.files[0].state,
+                         "the explorer route started the file by itself: %r"
+                         % (window.batch.files[0].state,))
+        self.assertFalse(window.is_busy(), "the explorer route started a batch by itself")
+        said = window.workspace.lines.strip_text.text()
+        self.assertIn("1", said, "the window did not say how many files are ready: %r" % (said,))
+        # والزرار اللي بيبدأ، هو اللي بيبدأ
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state != "waiting",
+                                   timeout=10),
+                        "the start control did not start the queued file")
+
     def test_add_paths_filters_dedupes_and_expands_folders(self):
         engine, window = self.make()
         folder = tempfile.mkdtemp()

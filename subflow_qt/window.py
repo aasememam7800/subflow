@@ -681,9 +681,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def open_paths(self, paths):
         """ملف من قايمة كليك يمين: النافذة بترجع، والملف بياخد مساره.
 
-        الفيديو والصوت بيروحوا للطابور ويبدأ على طول، لأن ده كل الغرض من
-        اللفة دي. الترجمة والنص والمستند بيروحوا لمكانهم. النوع اللي التطبيق
-        ما بيعرفهوش بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش.
+        الفيديو والصوت بيروحوا للطابور وبيقفوا مستنيين: الضغط على كليك يمين
+        طلب فتح البرنامج بالملف، مش طلب تشغيله بالإعدادات اللي كانت متسابة من
+        مرة فاتت. اللي بيبدأ هو زرار البدء، زي أي ملف بيتضاف من الشاشة.
+        الترجمة والنص والمستند بيروحوا لمكانهم. النوع اللي التطبيق ما بيعرفهوش
+        بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش.
         """
         self._force_show("the files handed over from Explorer")
         groups = routing.split(paths, self.engine.INPUT_EXTS)
@@ -694,8 +696,11 @@ class MainWindow(QtWidgets.QMainWindow):
         # الطابور، مش الفولدر نفسه.
         folders = [p for p in paths if os.path.isdir(p)]
         added = self.add_paths(media + folders) if (media or folders) else 0
-        if added and not self.is_busy():
-            self.start_batch()
+        if added:
+            # مش بنبدأ من هنا: الملف جه من كليك يمين، وده طلب فتح البرنامج
+            # بالملف. اللي بيقرر يبدأ هو اللي بيشوف الطابور والإعدادات قدامه.
+            self.workspace.lines.status_message(
+                tr("explorer_ready") % (added, tr("start")))
         said = []
         others = [p for p in paths if p not in media and p not in folders]
         if others:

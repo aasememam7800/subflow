@@ -191,6 +191,8 @@ _TABLE = {
     "route_text": ("ملف نصي من غير توقيتات: فتحته في الترجمة في وضع النص، والناتج ملف نصي مترجم (%s).",
                    "A text file has no timings: opened it in Translate in text mode, and the "
                    "result is a translated text file (%s)."),
+    "explorer_ready": ("%d جاهز في الطابور. اضغط «%s» عشان يبدأ.",
+                       "%d ready in the queue. Press \u201c%s\u201d to begin."),
     "start_no_files": ("مفيش ملفات في الطابور: ضيف ملف أو اسحبه على الشاشة.",
                        "No files in the queue: add one, or drop it on the window."),
     "queue_clear_confirm": ("نشيل كل الملفات من الطابور؟ الملفات على الجهاز ما بتتمسحش.",
