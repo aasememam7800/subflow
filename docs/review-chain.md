@@ -171,6 +171,21 @@ the one step left failing on purpose: if that call fails, the job fails with an
 error that says no re-run was sent and nothing was published. Turning that into
 a warning would report a gate action that never happened.
 
+Every way out of the comment path writes one line to the run's step summary, so
+the run's own outcome is machine-readable and does not have to be inferred from
+a green job: `no verdict evaluated — <reason> — PR #<n> head <sha> base <ref>@<sha>`,
+or `re-run requested for <id> — no verdict evaluated by this run — PR #<n> head
+<sha> base <ref>@<sha>`. A comment run reports neither of the two contexts, so
+that line is where its result lives.
+
+`workflow_dispatch` is a manual re-decision: it decides, prints the decision
+with its head and base, and reports no context. It is excluded from the two
+reporting jobs for the same reason a comment is, one step further: a dispatch
+runs on the default branch, so its checks would be recorded against `main` and
+could never reach a pull request's head. Nothing a dispatch produces can be read
+as an approval, and nothing it produces can satisfy a pull request's required
+contexts, because those are read on the pull request's own head.
+
 What the wrapper itself reports matters, and it is not the same as what the
 pull request's checks say. On the path where it does re-run, the job prints
 `re-run requested for <id>: this run evaluated no verdict and published nothing`
