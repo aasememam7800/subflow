@@ -146,47 +146,36 @@ class TheRealGate(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(ROOT, "docs", "parity-mapping.md")),
                         "the parity mapping table is gone from the tree")
 
-    def test_the_gate_fails_and_names_the_capability_with_no_row(self):
-        source = os.path.join(ROOT, "docs", "parity-mapping.md")
-        with open(source, encoding="utf-8") as handle:
-            body = handle.read()
-        lines = [line for line in body.splitlines()
-                 if not line.startswith("| `ui-control:slider` |")]
-        self.assertNotEqual(len(lines), len(body.splitlines()),
-                            "the table no longer has the row this test removes")
-        probe = subprocess.run(["git", "rev-parse", "--verify", "origin/main"],
-                               cwd=ROOT, capture_output=True, text=True)
-        if probe.returncode != 0:
-            # CI checks out the pull request's merge ref shallowly and has no
-            # origin/main. The rule itself is covered by the unit tests above;
-            # this one runs wherever a main ref exists.
-            self.skipTest("no origin/main in this checkout (CI checks out the "
-                          "merge ref only); the unit tests cover the missing-row rule")
-        head = subprocess.run(["git", "rev-parse", "HEAD"],
-                              cwd=ROOT, capture_output=True, text=True).stdout.strip()
-        if head and probe.stdout.strip() == head:
-            # On a push to main the gate compares this commit with itself. There
-            # is no older surface there, so nothing can be lost and no row can be
-            # missing from a surface that does not exist: the gate says so and
-            # passes. This test's setup - remove a row, expect the gate to name
-            # it - only means something against a main that is a different
-            # surface. The missing-row rule itself is covered by the unit tests
-            # above, which build a synthetic surface and need no ref.
-            self.skipTest("origin/main is the commit under test (%s): the gate "
-                          "compares a tree with itself, so no capability is lost "
-                          "and no row can be missing; the unit tests cover the "
-                          "missing-row rule" % head[:12])
+    def test_the_gate_names_a_capability_the_branch_lost_with_no_row(self):
+        """البوّابة بتسمّي القدرة اللي main كان بيوصّلها والفرع ضيّعها وبلا صف.
+
+        القاعدة اللي البوّابة بتنفّذها: القدرة اللي main كان بيوصّلها والفرع
+        ضيّعها لازم يكون لها صف في جدول التخطيط يقول «وصلناها» أو «فجوة»؛ ولو
+        مفيش صف خالص، البوّابة بتفشل وتسمّيها. الصفوف بتتقري من الـmain نفسه،
+        فمفيش حاجة هنا بتعتمد على وجود origin/main ولا على شكل الجدول.
+
+        (النسخة القديمة كانت بتشيل صف من الجدول وتستنى البوّابة تسمّيه. دي
+        قاعدة اتقفلت: الجدول بقى بيتقري من الـmain، والقدرة اللي مش ضايعة مش
+        مسؤولة عن صف. الاختبار ده بقى بيشيل قدرة، وهي الحالة اللي البوّابة
+        بتشتغل عليها فعلًا.)
+        """
         folder = tempfile.mkdtemp()
-        broken = os.path.join(folder, "parity-mapping.md")
-        with open(broken, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
+        copy = os.path.join(folder, "tree")
+        os.makedirs(copy)
+        shutil.copytree(os.path.join(ROOT, "subflow_qt"), os.path.join(copy, "subflow_qt"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        for single in ("engine.py", "subflow_qt_main.py"):
+            shutil.copy2(os.path.join(ROOT, single), os.path.join(copy, single))
+        # statusstrip.py فيه زر واحد (fix_btn) مالوش صف في الجدول: شيله بيخلي
+        # البوّابة تسمّي قدرة ضايعة بلا صف، وهي الحالة اللي الاختبار بيقيسها.
+        os.remove(os.path.join(copy, "subflow_qt", "statusstrip.py"))
         result = subprocess.run(
             [sys.executable, os.path.join(ROOT, "tools", "capability_parity.py"),
-             "--repo", ROOT, "--mapping", broken],
+             "--repo", ROOT, "--main-ref", "HEAD", "--target", copy],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("ui-control:slider", result.stdout)
-        self.assertIn("no row", result.stdout)
+        self.assertIn("ui-control:fix_btn", result.stdout)
+        self.assertIn("has no row in the mapping table", result.stdout)
 
 
 class TheGateOnAChangedSurface(unittest.TestCase):
