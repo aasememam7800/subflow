@@ -420,6 +420,10 @@ class QueuePanel(QtWidgets.QWidget):
 
     addRequested = QtCore.Signal()
     clearRequested = QtCore.Signal()
+    # البدء والوقفة المؤقتة جنب القايمة نفسها: الزرار اللي بيبدأ لازم يبقى
+    # في المكان اللي الشخص بيبص عليه، مش في نافذة تانية يدور عليها.
+    startRequested = QtCore.Signal()
+    pauseRequested = QtCore.Signal()
     fileSelected = QtCore.Signal(int)
     openFileRequested = QtCore.Signal(str)
     logRequested = QtCore.Signal(int)
@@ -443,6 +447,12 @@ class QueuePanel(QtWidgets.QWidget):
         head.setSpacing(4)
         self.title = label("", "PanelTitle")
         self.count = label("", "PanelCount")
+        self.start_btn = button("", "Primary")
+        self.start_btn.clicked.connect(self.startRequested.emit)
+        self.pause_btn = button("", "Mini")
+        self.pause_btn.clicked.connect(self.pauseRequested.emit)
+        self.pause_btn.hide()
+        self._busy = False
         self.add_btn = button("", "Mini")
         self.add_btn.clicked.connect(self.addRequested.emit)
         self.clear_btn = button("", "Mini")
@@ -453,6 +463,14 @@ class QueuePanel(QtWidgets.QWidget):
         head.addWidget(self.clear_btn)
         head.addWidget(self.add_btn)
         root.addLayout(head)
+
+        # البدء في سطر لوحده تحت رأس القايمة: بعرض العمود كله، فوق الملفات
+        # مباشرة. في نفس سطر العنوان كان بيزوّد الرأس عن عرضه فالعنوان بيتقص.
+        start_row = QtWidgets.QHBoxLayout()
+        start_row.setSpacing(4)
+        start_row.addWidget(self.start_btn, 1)
+        start_row.addWidget(self.pause_btn)
+        root.addLayout(start_row)
 
         self.summary = QtWidgets.QFrame()
         self.summary.setObjectName("Summary")
@@ -500,8 +518,30 @@ class QueuePanel(QtWidgets.QWidget):
         self.rebuild()
 
     # ---------- نصوص ----------
+    def set_busy(self, busy):
+        """البدء بيقف وهو شغال، والوقفة بتبان بس وهو شغال."""
+        self._busy = bool(busy)
+        self._apply_busy()
+
+    def _apply_busy(self):
+        files = len(self.batch.files)
+        busy = self._busy
+        self.start_btn.setEnabled(bool(files) and not busy)
+        if busy:
+            self.start_btn.setToolTip(tr("why_start_busy"))
+        elif not files:
+            self.start_btn.setToolTip(tr("why_start_empty"))
+        else:
+            self.start_btn.setToolTip(tr("start_tip"))
+        self.pause_btn.setVisible(busy)
+        self.pause_btn.setEnabled(busy)
+        self.add_btn.setEnabled(not busy)
+        self.clear_btn.setEnabled(not busy)
+
     def retranslate(self):
         self.title.setText(tr("queue_title"))
+        self.start_btn.setText(tr("start"))
+        self.pause_btn.setText(tr("pause"))
         self.add_btn.setText("+ " + tr("add_files"))
         self.clear_btn.setText(tr("queue_clear"))
         self.clear_btn.setToolTip(tr("queue_clear_tip"))
@@ -580,6 +620,7 @@ class QueuePanel(QtWidgets.QWidget):
         files = self.batch.files
         word = tr("files_word") if len(files) != 1 else tr("file_word_one")
         self.count.setText(bidi.count("%d" % len(files), word) if files else "")
+        self._apply_busy()
         # الصندوق المستدير ما بيترسمش وهو فاضي: كان بيبان إطار ملهوش لازمة
         self.summary.setVisible(bool(files))
         if not files:

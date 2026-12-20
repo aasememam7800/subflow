@@ -365,8 +365,10 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         window.lineset.load(path)
         self.app.processEvents()
         self.assertTrue(window.start_batch())
-        # الشغل خلص: نشغّل تاني في نفس اللحظة
+        # الشغل خلص: نضيف ملف ونشغّل تاني في نفس اللحظة. (تشغيل نفس الملف
+        # التاني مرفوض بقصد: اللي خلص ما بيتعملش تاني.)
         self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        window.add_paths([make_video(os.path.dirname(path), "clip2.mp4")])
         self.assertTrue(window.start_batch())
         self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
         self.assertEqual(window.batch.files[0].state, "done")

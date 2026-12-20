@@ -24,6 +24,10 @@ from .strings import tr, language_name
 from .workspace import Workspace
 from .watch_panel import WatchPanel
 from . import frozen
+
+# الملف اللي خلص خلاص — بيتمنع إنه يتعمل تاني، وبيفضل في القايمة معلّم بحالته.
+_FINISHED_STATES = tuple(state for state in filestate.ALL
+                         if state != filestate.FAILED)
 from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 
 # الخروج: قد إيه بنستنى الشغل يقف، وقد إيه بنستنى بعد ما نقطع الأمر الجاري.
@@ -169,6 +173,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._runners = []
         self._burn_runner = None
         self._syncing = False
+        self._paused_at = None
+        # كمّل بعد وقفة مؤقتة: الملف اللي خلص ما بيتعملش تاني في التكميل.
+        # البدء العادي (من غير وقفة) بيعمل القايمة كلها زي ما كان.
+        self._resume_from_pause = False
         self._sync_runner = None
         self._setup_panel = None
         self._setup_shown = False
@@ -227,6 +235,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.addFilesRequested.connect(self.choose_files)
         ws.clearQueueRequested.connect(self.clear_queue)
         ws.startRequested.connect(self.start_batch)
+        ws.pauseRequested.connect(self.pause_batch)
         ws.cancelRequested.connect(self.cancel)
         ws.fileSelected.connect(self.show_file)
         ws.logRequested.connect(self.open_log)
@@ -940,6 +949,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self.start_batch([index])
 
     # ---------- قبل البدء ----------
+    def pause_batch(self):
+        """وقفة مؤقتة عند حدود الملف: مش إلغاء، والباقي بيفضل في القايمة."""
+        if self.worker is None or not self.busy:
+            return
+        self.worker.pause()
+        self.workspace.lines.status_message(tr("pausing"))
+
     def open_preflight(self):
         if self.busy or not self.batch.files:
             return
@@ -1000,6 +1016,13 @@ class MainWindow(QtWidgets.QMainWindow):
                                                        if 0 <= i < len(self.batch.files)]
         if not files:
             return False
+        if self._resume_from_pause:
+            # التكميل بعد وقفة بيكمّل من مكانه: اللي خلص بيفضل في القايمة
+            # معلّم «تم» وما بيتعادش، واللي مستني هو اللي بيتشغّل.
+            files = [entry for entry in files if entry.state not in _FINISHED_STATES]
+            if not files:
+                return False
+        self._resume_from_pause = False
         self.lineset.flush()
         settings = dict(self.settings)
         preset = self.batch.preset
@@ -1042,6 +1065,7 @@ class MainWindow(QtWidgets.QMainWindow):
             entry.plan(settings, self.batch.mode, has_video)
         self.batch.changed.emit()
         self.busy = True
+        self._paused_at = None
         self._set_controls_busy()
         self._queue_paths = queue
         old_thread, old_worker = self.thread, self.worker
@@ -1066,6 +1090,7 @@ class MainWindow(QtWidgets.QMainWindow):
         worker_.file_failed.connect(self._on_file_failed)
         worker_.message.connect(self._on_stage_message)
         worker_.watch_deferred.connect(self.watch_host.watchedDeferred)
+        worker_.paused.connect(self._on_paused)
         worker_.all_done.connect(self._on_all_done)
         worker_.all_done.connect(thread.quit, QtCore.Qt.DirectConnection)
         thread.finished.connect(lambda t=thread, w=worker_: self._cleanup_thread(t, w))
@@ -1579,17 +1604,28 @@ class MainWindow(QtWidgets.QMainWindow):
         self.batch.changed.emit()
         self._record_watched(entry, FAILED, "", str(message)[:160], entry.srt or "")
 
+    def _on_paused(self, done, total, next_name):
+        self._paused_at = (done, total)
+        self._resume_from_pause = True
+
     def _on_all_done(self, cancelled, failures, successes):
         self.busy = False
         self._maybe_finish_pending_close()
+        # الوقفة المؤقتة مش «تم»: الملف اللي ما اشتغلش بيفضل مستني، وإلا
+        # كان هيتخطى في المرة الجاية على إنه خلص وهو ما اتعملش.
+        paused = self._paused_at is not None
         for entry in self.batch.files:
             if entry.state == RUNNING:
-                entry.state = WAITING if cancelled else DONE
+                entry.state = WAITING if (cancelled or paused) else DONE
         self.batch.changed.emit()
         self.workspace.refresh_counts()
         # نهاية الدفعة بتتحكي: كلها فشلت، ولا فيه فشل مع نجاح. الرسالة
         # بتسمّي أول فشل وسببه، لأن «خلص» لوحدها بتوهم إن الملفات طلعت.
         self._say_batch_outcome(cancelled, failures, successes)
+        if self._paused_at:
+            done, total = self._paused_at
+            self._paused_at = None
+            self.workspace.lines.status_message(tr("paused_after") % (done, total))
 
     def _say_batch_outcome(self, cancelled, failures, successes):
         if cancelled:
@@ -1845,6 +1881,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.refresh_last_run()
         try:
             self.workspace.tools.set_job_busy(self.busy)
+        except Exception:
+            pass
+        try:
+            self.workspace.queue.set_busy(self.busy)
         except Exception:
             pass
 
