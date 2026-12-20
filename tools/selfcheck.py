@@ -99,9 +99,15 @@ def resolve_runner(root, target):
     if not target:
         return "no runner named"
     if target.startswith("script:"):
-        # سكربت مابيسَمّيش اختبار، فمايقدرش يقول إنه أثبت حاجة بعينها
-        path = os.path.join(root, target.split(":", 1)[1])
-        return "" if os.path.exists(path) else "no such script: %s" % target.split(":", 1)[1]
+        # سكربت مابيسَمّيش اختبار، فمايقدرش يقول إنه أثبت حاجة بعينها.
+        # شكله script:path::marker، والعلامة دي السكربت بيطبعها؛ فالمسار
+        # اللي بيتسأل عنه هو اللي قبل ::، مش السطر كله — وإلا سكربت موجود
+        # يتقال عليه «مش موجود» لمجرد إنه بيسمّي علامته.
+        body = target.split(":", 1)[1]
+        script = body.split("::", 1)[0]
+        if not os.path.exists(os.path.join(root, script)):
+            return "no such script: %s" % script
+        return ""
     parts = target.split("::")
     path = os.path.join(root, parts[0])
     if not os.path.exists(path):
@@ -315,7 +321,10 @@ def reconcile(rows, ids):
 def _runner_key(runner):
     """مفتاح الفحص: المسار بعد realpath، واسم الاختبار اللي بيتشال منه."""
     if runner.startswith("script:"):
-        return "script:" + os.path.realpath(runner.split(":", 1)[1])
+        # العلامة جزء من الاستشهاد: لو اتشالت، سكربتين مختلفين بيتحسبوا واحد
+        body = runner.split(":", 1)[1]
+        path, _, marker = body.partition("::")
+        return "script:" + os.path.realpath(path) + ("::" + marker if marker else "")
     path, _, name = runner.partition("::")
     return os.path.realpath(path) + ("::" + name if name else "")
 
@@ -378,9 +387,11 @@ def run_target(root, target, timeout=RUN_TIMEOUT):
     unknown: اشتغل وخد صفر بس الاختبار المسمّى مش ظاهر — اشتغل بس مش اتقاس.
     """
     if target.startswith("script:"):
-        path = target.split(":", 1)[1]
+        # الشكل script:path::marker: المسار بيتشغّل، والعلامة بتتطبع منه.
+        # من غير الفصل ده الملف اللي بيتنفّذ بيبقى "path::marker" نفسه.
+        body = target.split(":", 1)[1]
+        path, _, name = body.partition("::")
         command = [sys.executable, path]
-        name = ""
     else:
         parts = target.split("::")
         path = parts[0]

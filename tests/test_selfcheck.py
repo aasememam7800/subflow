@@ -19,6 +19,9 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import selfcheck  # noqa: E402
 
+# الصف الكامل: الاختبار اللي عايز صف ناقص بيشيل منه الجزء اللي بيقيسه،
+# ماحدش بيحقن حاجة. المساعد اللي كان بيحقن proven وcovers كان بيخلّي
+# الاختبارات بتقيس صفوف هو غيّرها، والأربعة اللي وقعوا كانوا بيثبتوا ده.
 BASE_ROW = """
 [[capability]]
 id = "row.one"
@@ -26,8 +29,14 @@ title = "قدرة واحدة"
 expected = "الشخص بيشوف حاجة، والملاحظة اللي بتقيسها اسمها كذا"
 code = ["mod.py:work"]
 check = "auto"
+covers = ["ui-control:one"]
+proven = { "ui-control:one" = "tests/test_mod.py::ModTests::test_work" }
 since = "2026-12-19"
 """
+
+# السطرين اللي أي اختبار بيغيّرهم بيستبدلهم، مش بيزوّد عليهم
+COVERS = 'covers = ["ui-control:one"]'
+PROVEN = 'proven = { "ui-control:one" = "tests/test_mod.py::ModTests::test_work" }'
 
 
 class SelfCheckTests(unittest.TestCase):
@@ -63,17 +72,11 @@ class SelfCheckTests(unittest.TestCase):
         shutil.rmtree(self.root, ignore_errors=True)
 
     def write(self, body):
-        """بيكمل الصف لحد ما يبقى صف كامل، إلا لو الاختبار بيقصد ينقصه حاجة."""
-        if 'check = "person"' in body:
-            if "person = " not in body:
-                body = body.replace('check = "person"',
-                                    'check = "person"\nperson = "walks.md#one"')
-        elif ("proven = " not in body and "covers = " not in body
-              and "check = \"auto\"" in body):
-            body = body.replace('check = "auto"',
-                                'check = "auto"\n'
-                                'proven = { "ui-control:one" = "tests/test_mod.py::ModTests::test_work" }\n'
-                                'covers = ["ui-control:one"]')
+        """بيكتب الصف زي ما الاختبار كتبه.
+
+        مافيش حقن: الصف اللي ناقص لازم الاختبار يكتبه ناقص بنفسه، عشان
+        الاختبار يقيس اللي بيدّعيه مش اللي المساعد كمّله.
+        """
         with open(self.manifest, "w", encoding="utf-8") as handle:
             handle.write(body)
 
@@ -132,31 +135,31 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(report["gaps"], ["engine:burn", "ui-control:start_btn"])
 
     def test_a_row_covering_a_capability_the_code_lacks_is_a_problem(self):
-        self.write(BASE_ROW.replace('since = "2026-12-19"',
-                                    'covers = ["ui-control:gone"]\nsince = "2026-12-19"'))
+        self.write(BASE_ROW.replace(COVERS, 'covers = ["ui-control:gone"]')
+                   .replace(PROVEN + "\n", ""))
         report = self.report(ids=["ui-control:start_btn"])
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
         self.assertIn("the code does not have", json.dumps(report["problems"], ensure_ascii=False))
 
     def test_a_row_that_covers_ids_must_name_which_one_its_check_proves(self):
-        body = BASE_ROW.replace('since = "2026-12-19"',
-                                'covers = ["ui-control:start_btn"]\nsince = "2026-12-19"')
+        body = (BASE_ROW.replace(COVERS, 'covers = ["ui-control:start_btn"]')
+                .replace(PROVEN + "\n", ""))
         self.write(body)
         report = self.report(ids=["ui-control:start_btn"])
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
         self.assertIn("no member it actually proves", json.dumps(report["problems"], ensure_ascii=False))
 
     def test_a_proven_member_must_be_one_the_row_actually_covers(self):
-        body = BASE_ROW.replace('since = "2026-12-19"',
-                                'covers = ["ui-control:start_btn"]\nproven = { "ui-control:other_btn" = "tests/test_mod.py::ModTests::test_work" }\nsince = "2026-12-19"')
+        body = (BASE_ROW.replace(COVERS, 'covers = ["ui-control:start_btn"]')
+                .replace(PROVEN, 'proven = { "ui-control:other_btn" = "tests/test_mod.py::ModTests::test_work" }'))
         self.write(body)
         report = self.report(ids=["ui-control:start_btn", "ui-control:other_btn"])
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
         self.assertIn("which the row does not cover", json.dumps(report["problems"], ensure_ascii=False))
 
     def test_a_proven_runner_that_does_not_exist_is_a_problem(self):
-        body = BASE_ROW.replace('since = "2026-12-19"',
-                                'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_gone" }\nsince = "2026-12-19"')
+        body = (BASE_ROW.replace(COVERS, 'covers = ["ui-control:start_btn"]')
+                .replace(PROVEN, 'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_gone" }'))
         self.write(body)
         report = self.report(ids=["ui-control:start_btn"])
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
@@ -170,23 +173,21 @@ class SelfCheckTests(unittest.TestCase):
         self.assertIn("auto is gone", json.dumps(report["problems"], ensure_ascii=False))
 
     def test_a_person_row_cannot_claim_an_automatically_proven_member(self):
-        body = BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
-            'since = "2026-12-19"',
-            'person = "docs/steps.md"\nproven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work" }\nsince = "2026-12-19"')
+        body = (BASE_ROW.replace('check = "auto"',
+                                 'check = "person"\nperson = "docs_steps.md"')
+                .replace(PROVEN, 'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work" }'))
         with open(os.path.join(self.root, "docs_steps.md"), "w") as handle:
             handle.write("x")
-        body = body.replace('"docs/steps.md"', '"docs_steps.md"')
         self.write(body)
         report = self.report(ids=["ui-control:start_btn"])
         self.assertEqual(report["exit"], selfcheck.EXIT_PROBLEM)
         self.assertIn("person-only row cannot claim", json.dumps(report["problems"], ensure_ascii=False))
 
     def test_two_ids_on_one_runner_is_a_failure(self):
-        row = BASE_ROW.replace('since = "2026-12-19"',
-            'covers = ["ui-control:start_btn", "ui-control:clear_btn"]\n'
-            'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work",'
-            ' "ui-control:clear_btn" = "tests/test_mod.py::ModTests::test_work" }\n'
-            'since = "2026-12-19"')
+        row = (BASE_ROW.replace(COVERS, 'covers = ["ui-control:start_btn", "ui-control:clear_btn"]')
+               .replace(PROVEN,
+                        'proven = { "ui-control:start_btn" = "tests/test_mod.py::ModTests::test_work",'
+                        ' "ui-control:clear_btn" = "tests/test_mod.py::ModTests::test_work" }'))
         self.write(row)
         report = self.report(ids=["ui-control:start_btn", "ui-control:clear_btn"])
         # العدد بيعدّ الاستشهادات، وده مسموح بس لو كل معرّف وراه فحص مختلف.
@@ -197,9 +198,8 @@ class SelfCheckTests(unittest.TestCase):
 
     def test_a_passing_check_reports_pass_with_its_citation(self):
         open(os.path.join(self.root, "ok.py"), "w").write("print('done')\n")
-        body = BASE_ROW.replace('covers = []', 'covers = []')
-        body = BASE_ROW.replace('since = "2026-12-19"',
-            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:ok.py::done" }\nsince = "2026-12-19"')
+        body = (BASE_ROW.replace(COVERS, 'covers = ["ui-control:start_btn"]')
+                .replace(PROVEN, 'proven = { "ui-control:start_btn" = "script:ok.py::done" }'))
         self.write(body)
         report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
         case = [item for item in report["cases"] if item["capability"] == "ui-control:start_btn"][0]
@@ -210,8 +210,8 @@ class SelfCheckTests(unittest.TestCase):
 
     def test_a_failing_check_reports_fail_not_unknown(self):
         open(os.path.join(self.root, "bad.py"), "w").write("raise SystemExit(1)\n")
-        body = BASE_ROW.replace('since = "2026-12-19"',
-            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "script:bad.py::done" }\nsince = "2026-12-19"')
+        body = (BASE_ROW.replace(COVERS, 'covers = ["ui-control:start_btn"]')
+                .replace(PROVEN, 'proven = { "ui-control:start_btn" = "script:bad.py::done" }'))
         self.write(body)
         report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
         self.assertEqual(report["counts"].get("fail"), 1)
@@ -225,17 +225,21 @@ class SelfCheckTests(unittest.TestCase):
             handle.write("print('files discovered=1 executed=1')\n")
         with open(os.path.join(self.root, "tests", "test_quiet.py"), "w", encoding="utf-8") as handle:
             handle.write("class Quiet(object):\n    def test_hidden(self):\n        return True\n")
-        body = BASE_ROW.replace('since = "2026-12-19"',
-            'covers = ["ui-control:start_btn"]\nproven = { "ui-control:start_btn" = "tests/test_quiet.py::Quiet::test_hidden" }\nsince = "2026-12-19"')
+        body = (BASE_ROW.replace(COVERS, 'covers = ["ui-control:start_btn"]')
+                .replace(PROVEN, 'proven = { "ui-control:start_btn" = "tests/test_quiet.py::Quiet::test_hidden" }'))
         self.write(body)
         report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
         self.assertEqual(report["counts"].get("unknown"), 1, report["cases"])
         self.assertEqual(report["exit"], selfcheck.EXIT_UNPROVEN)
 
     def test_a_person_row_is_unknown_never_pass(self):
-        self.write(BASE_ROW.replace('check = "auto"', 'check = "person"').replace(
-            'since = "2026-12-19"', 'person = "docs_steps.md"\nsince = "2026-12-19"'))
-        open(os.path.join(self.root, "docs_steps.md"), "w").write("steps")
+        # صف كامل من الأول: مسار بلا # بقى مشكلة، والقسم لازم يقول نجاح وفشل.
+        # الملف اللي كان مكتوب هنا ("steps" بس) كان بيعدّي لأن المرساة ماكانتش بتتحل.
+        self.write(BASE_ROW.replace('check = "auto"',
+                                    'check = "person"\nperson = "docs_steps.md#steps"')
+                   .replace(PROVEN + "\n", ""))
+        open(os.path.join(self.root, "docs_steps.md"), "w", encoding="utf-8").write(
+            "## steps\nخطوة. **نجاح:** بتحصل. **فشل:** مابتحصلش.\n")
         report = selfcheck.run_rows(selfcheck.load(self.manifest), self.root)
         self.assertEqual(report["cases"][0]["verdict"], "unknown")
         self.assertIn("person-only", report["cases"][0]["observed"])
@@ -244,8 +248,7 @@ class SelfCheckTests(unittest.TestCase):
 
     def test_run_fails_when_the_static_report_has_gaps(self):
         """--run من غير التقرير الساكن كان بيطلع أخضر و198 قدرة من غير سطر."""
-        self.write(BASE_ROW.replace('check = "auto"',
-                                    'check = "auto"\nproven = { "ui-control:one" = "tests/test_mod.py::ModTests::test_work" }\ncovers = ["ui-control:one"]'))
+        self.write(BASE_ROW)
         static = selfcheck.run(root=self.root, manifest=self.manifest, ids=["ui-control:one", "ui-control:two"])
         self.assertEqual(static["exit"], selfcheck.EXIT_UNPROVEN, "the static report did not see the gap")
         verdicts = selfcheck.run_rows(selfcheck.load(self.manifest), self.root,
@@ -256,7 +259,7 @@ class SelfCheckTests(unittest.TestCase):
 
     def test_a_row_claiming_an_automatic_check_with_nothing_it_proves_fails(self):
         """خمسة صفوف كانت كده بالظبط، وهي الأولى في المانيفست."""
-        self.write(BASE_ROW.replace('check = "auto"', 'check = "auto"\ncovers = []'))
+        self.write(BASE_ROW.replace(COVERS + "\n", "").replace(PROVEN + "\n", ""))
         report = selfcheck.run(root=self.root, manifest=self.manifest, ids=["mod.py:work"])
         problems = [item["problem"] for item in report["problems"]]
         self.assertIn("an automatic check with no member it actually proves", problems)
@@ -276,8 +279,11 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual([item for item in report["problems"] if "no section" in item["problem"]], [])
 
     def test_two_capabilities_on_one_runner_fail(self):
-        self.write(BASE_ROW.replace('check = "auto"',
-                                    'check = "both"\nproven = { "ui-control:one" = "tests/test_mod.py::ModTests::test_work", "ui-control:two" = "tests/test_mod.py::ModTests::test_work" }\ncovers = ["ui-control:one", "ui-control:two"]'))
+        self.write(BASE_ROW.replace('check = "auto"', 'check = "both"')
+                   .replace(COVERS, 'covers = ["ui-control:one", "ui-control:two"]')
+                   .replace(PROVEN,
+                            'proven = { "ui-control:one" = "tests/test_mod.py::ModTests::test_work",'
+                            ' "ui-control:two" = "tests/test_mod.py::ModTests::test_work" }'))
         report = selfcheck.run(root=self.root, manifest=self.manifest,
                                ids=["ui-control:one", "ui-control:two"])
         problems = [item["problem"] for item in report["problems"]]
