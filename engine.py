@@ -1420,7 +1420,16 @@ def musicpack_failure(detail):
 
 # ---------- محرر الترجمة ----------
 def read_subs(path):
-    """srt/ass → [[بداية، نهاية، نص], ...]"""
+    """srt/ass → [[بداية، نهاية، نص], ...]
+
+    مسار فاضي معناه «مفيش ترجمة اتكتبت»، مش ملف مفقود: الملف اللي مافيهوش
+    كلام بيرجع من التفريغ بـsrt فاضي، وقرايته كانت بترمي FileNotFoundError
+    على '' في subtitles._subtitle_bytes، والواجهة كانت بتسجّلها كأنها عطل في
+    عدّ السطور («counting low confidence lines failed») والملف يتحسب «تم».
+    مسار مش موجود فعلًا بيفضل يرمي زي الأول، عشان الخطأ الحقيقي ما يتدفنش.
+    """
+    if not path:
+        return []
     return _subtitles.read_subs(path)
 
 
