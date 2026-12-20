@@ -389,87 +389,71 @@ class LayoutFitTest(unittest.TestCase):
                 guard = window.minimumSize()
                 need = window.workspace.minimumSizeHint()
                 self.assertGreaterEqual(
-                    guard.width(), need.width() - PIXELS,
+                    guard.width(), need.width(),
                     "%s %d%%: the guard allows %d px of width, the content needs %d"
                     % (lang, scale, guard.width(), need.width()))
                 self.assertGreaterEqual(
-                    guard.height(), need.height() - PIXELS,
+                    guard.height(), need.height(),
                     "%s %d%%: the guard allows %d px of height, the content needs %d"
                     % (lang, scale, guard.height(), need.height()))
                 # والحارس هو اللي بيمنع فعلًا، مش رقم بيتطبع
                 self.assertGreaterEqual(window.width(), guard.width())
                 self.assertGreaterEqual(window.height(), guard.height())
 
-    def test_the_guard_covers_the_size_it_enforces_when_the_ask_jumps(self):
-        """الحارس بيتأكد عند المقاس اللي بيفرضه، مش عند المقاس اللي قاس عنده.
+    def test_the_guard_is_the_same_size_wherever_the_window_starts(self):
+        """الحارس رقم واحد لنفس المحتوى، مهما كان مقاس النافذة وقت التغيير.
 
-        أول تشغيل على CI (ويندوز، ١٢٥٪) طلع الحارس ١١٨٤ والمساحة بتطلب ١١٩٢
-        عند نفس العرض، والمراجعة التانية لقت الاتجاه التاني: القياس عند ارتفاع
-        النافذة الحالي بيطلب ارتفاع أقل من اللي المحتوى محتاجه عند المقاس
-        المفروض. الاختبار ده بيحط طلب بيكبر في المحورين وحواف ٨×٣٣ بكسل.
-        """
-        from subflow_qt.window import MainWindow
-        chrome = QtCore.QSize(8, 33)
-
-        def ask(width, height):
-            # العرض بيقفز لما ينزل تحت حد، والارتفاع بيكبر لما يبقى المقاس
-            # ضيّق: نفس اللي بيحصل لما عمود ينزل تحت حدّه أو سطر يلفّ.
-            need_w = 1184 if width >= 1192 else 1192
-            need_h = 650 if height >= 683 else 700
-            return QtCore.QSize(need_w, need_h)
-
-        guard = MainWindow._climb_guard(ask, chrome)
-        need = ask(max(1, guard.width() - chrome.width()),
-                   max(1, guard.height() - chrome.height()))
-        self.assertGreaterEqual(
-            guard.width(), need.width() + chrome.width(),
-            "the guard allows %d px of window width, the content at %d px needs "
-            "%d px plus %d px of chrome"
-            % (guard.width(), guard.width() - chrome.width(), need.width(),
-               chrome.width()))
-        self.assertGreaterEqual(
-            guard.height(), need.height() + chrome.height(),
-            "the guard allows %d px of window height, the content at %d px needs "
-            "%d px plus %d px of chrome"
-            % (guard.height(), guard.height() - chrome.height(), need.height(),
-               chrome.height()))
-
-    def test_the_guard_covers_the_height_another_font_needs(self):
-        """الحارس بيتقاس على الارتفاع كمان، مش على العرض بس.
-
-        نفس المحتوى بخط تاني بيلفّ عند عرض تاني، فبيطلب ارتفاع تاني. الحارس
-        اللي بيقيس عند ارتفاع النافذة الحالي بيرجّع رقم أقل من اللي المحتوى
-        محتاجه عند المقاس اللي هو بيفرضه: المراجعة التانية قاستها ٢٧ بكسل
-        ناقصة عند ١٢٥٪ و٤٠ عند ١٤٠٪ بخط DejaVu Sans، والخط الافتراضي هنا
-        بيخلي الفرق صفر — يعني اختبار بالمقاسات الافتراضية ما بيشوفهاش.
+        القياس جوه اللفة كان بيتعمل على المساحة، و`workspace.resize()` مش
+        بتأخذ مفعول (التخطيط الأب بيرجّعها)، فالطلب كان بيبقى طلب مقاس النافذة
+        الحالي: Carlito عند ١٤٠٪ إنجليزي طلّع ١٢٠١×٥٤٨ من ١٤٠٠×٩٤٠ و١١٣٨×٥٣٦
+        من ١٠٠٠×٦٠٠، وواحد منهم ناقص بكسل. الاختبار بيسأل السؤال اللي بيمسك ده:
+        نفس المحتوى، نفس الحارس، من مكانين مختلفين — ومن غير أي سماحية.
         """
         original = list(self.theme.FONT_FAMILIES)
         self.addCleanup(lambda: setattr(self.theme, "FONT_FAMILIES", original))
-        for family in ("DejaVu Sans", "Liberation Sans"):
-            # الخط بيتظبط قبل ما النافذة تتبني: theme.apply بيقرا القايمة دي
-            self.theme.FONT_FAMILIES = [family]
+        families = ("__default__", "DejaVu Sans", "Liberation Sans", "Carlito")
+        for family in families:
+            self.theme.FONT_FAMILIES = list(original) if family == "__default__" else [family]
             for lang in ("en", "ar"):
                 for scale in (125, 140):
-                    window = self.make(lang)
-                    window.set_language(lang)
-                    window.set_font_scale(scale)
-                    for _ in range(6):
-                        self.app.processEvents()
-                    window.resize(1, 1)
-                    for _ in range(6):
-                        self.app.processEvents()
-                    guard = window.minimumSize()
-                    need = window.workspace.minimumSizeHint()
-                    self.assertGreaterEqual(
-                        guard.width(), need.width(),
-                        "%s %s %d%%: the guard allows %d px of width, the "
-                        "content needs %d"
-                        % (family, lang, scale, guard.width(), need.width()))
-                    self.assertGreaterEqual(
-                        guard.height(), need.height(),
-                        "%s %s %d%%: the guard allows %d px of height, the "
-                        "content needs %d"
-                        % (family, lang, scale, guard.height(), need.height()))
+                    guards = {}
+                    for start in ((1400, 940), (1000, 600)):
+                        window = self.make(lang)
+                        window.resize(*start)
+                        for _ in range(4):
+                            self.app.processEvents()
+                        window.set_language(lang)
+                        window.set_font_scale(scale)
+                        for _ in range(6):
+                            self.app.processEvents()
+                        window.resize(1, 1)
+                        for _ in range(6):
+                            self.app.processEvents()
+                        guards[start] = window.minimumSize()
+                        need = window.workspace.minimumSizeHint()
+                        self.assertGreaterEqual(
+                            guards[start].width(), need.width(),
+                            "%s %s %d%% from %dx%d: the guard allows %d px of "
+                            "width, the content needs %d"
+                            % (family, lang, scale, start[0], start[1],
+                               guards[start].width(), need.width()))
+                        self.assertGreaterEqual(
+                            guards[start].height(), need.height(),
+                            "%s %s %d%% from %dx%d: the guard allows %d px of "
+                            "height, the content needs %d"
+                            % (family, lang, scale, start[0], start[1],
+                               guards[start].height(), need.height()))
+                        # النافذة بتتقفل بعد كل مكان بداية: ٣٢ نافذة حيّة
+                        # بتخلّي كل تفعيل تخطيط يشيل شجرة تخطيطات كاملة.
+                        destroy(window)
+                    first, second = guards[(1400, 940)], guards[(1000, 600)]
+                    self.assertEqual(
+                        (first.width(), first.height()),
+                        (second.width(), second.height()),
+                        "%s %s %d%%: the guard is %dx%d from a 1400x940 start and "
+                        "%dx%d from a 1000x600 start, for the same content"
+                        % (family, lang, scale, first.width(), first.height(),
+                           second.width(), second.height()))
 
     def test_the_guard_is_already_right_when_the_window_opens(self):
         """أول ما النافذة تفتح: الحارس كافي من غير أي تبديل لغة أو خط.

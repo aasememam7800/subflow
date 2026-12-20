@@ -381,73 +381,73 @@ class MainWindow(QtWidgets.QMainWindow):
     # ما بيدخلش فيه: عند ١٠٠٪ المحتوى محتاج ١٠٤٨×٦٥٠ والحارس ١٠٠٠×٦٤٠، وعند
     # ١٤٠٪ عربي المحتوى محتاج أكتر من ١٠٩٠ بكسل والحارس لسه ١٠٠٠.
     def _workspace_need(self, width, height):
-        """أصغر مقاس المساحة بتطلبه عند مقاس معيّن، والشريط السفلي مقفول.
+        """أصغر مقاس المساحة بتطلبه عند مقاس معيّن، والمقاس ده بيتفرض فعلًا.
 
-        العرض بيفرق: الطابور وعمود الفيديو بيتثبتوا بنسبة من عرض النافذة.
-        والارتفاع بيفرق كمان: النص بيلفّ، فالعرض اللي يخلي سطر ياخد سطرين
-        بيطلب ارتفاع أكبر. عشان كده القياس على مقاس كامل، مش على عرض بس:
-        القياس عند ارتفاع النافذة الحالي بيرجّع رقم أقل من اللي المحتوى محتاجه
-        عند المقاس اللي الحارس هيفرضه (٢٧ بكسل عند ١٢٥٪ و٤٠ عند ١٤٠٪ بخط
-        DejaVu Sans، اتقاست على 8db93f9a).
+        `workspace.resize()` مش بتأخذ مفعول: التخطيط الأب بيرجّع المساحة لمقاسها،
+        فالطلب اللي بيتقاس بعدها هو طلب مقاس النافذة الحالي مش المقاس اللي
+        طلبناه — وده اللي خلّى الحارس يختلف حسب مكان النافذة اللي بدأت منه.
+        `setFixedSize` هي اللي بتخلي المساحة تاخد المقاس، والحدّين القدام
+        بيرجعوا في finally.
 
-        الشريط السفلي بيتقفل وقت القياس: لما يتحسب في الحارس، أدنى ارتفاع
-        النافذة بيبقى ٨٠٧ عند ١٠٠٪، يعني الـ٧٦٠ اللي الواجهة مبنية عليها ما
-        بقتش مقاس ممكن، وعلى شاشة ٧٦٨ بكسل شريط التصدير بيطلع بره الشاشة.
-        الشريط لما يتفتح بياخد مساحته من القايمة، مش من حد أدنى النافذة.
+        الشريط السفلي بيتقفل وقت القياس، عشان أدنى ارتفاع النافذة ما يتضمنهوش.
         """
         panel = self.workspace.burn_panel
         open_now = panel.isVisible()
         size = self.workspace.size()
+        minimum = self.workspace.minimumSize()
+        maximum = self.workspace.maximumSize()
         try:
             panel.setVisible(False)
-            self.workspace.resize(max(1, int(width)), max(1, int(height)))
-            return self._settled_need()
+            self.workspace.setFixedSize(max(1, int(width)), max(1, int(height)))
+            self._activate_layouts(self.workspace)
+            return self.workspace.minimumSizeHint()
         finally:
             panel.setVisible(open_now)
+            self.workspace.setMinimumSize(minimum)
+            self.workspace.setMaximumSize(maximum)
             self.workspace.resize(size)
-            self._settled_need()
-
-    def _settled_need(self):
-        """طلب المساحة بعد تفعيل التخطيط: القياس قبل التفعيل بيرجّع رقم قديم."""
-        layout = self.workspace.layout()
-        if layout is not None:
-            layout.activate()
-        return self.workspace.minimumSizeHint()
 
     @staticmethod
-    def _climb_guard(ask, chrome):
-        """أصغر مقاس نافذة بيدخل فيه المحتوى، والمحورين بيتقاسوا مع بعض.
+    def _activate_layouts(widget):
+        """تفعيل تخطيطات المساحة كلها، الأعمق الأول.
+
+        تفعيل تخطيط المساحة لوحده مش كفاية: التخطيطات الجوّه بتفضل على هندسة
+        آخر تفعيل، فطلب المحتوى بيرجّع هندسة المقاس القديم — وده اللي كان
+        بيخلّي الحارس يختلف حسب مكان النافذة اللي بدأت منه (١٢٥٩×٦١٣ من
+        ١٤٠٠×٩٤٠ و١١٠٩×٤٩٨ من ١٠٠٠×٦٠٠ عند نفس المقاس المفروض). بعد تفعيل
+        الشجرة كلها الطلب بقى ١١٥١×٤٩٨ من المكانين.
+        """
+        kids = widget.findChildren(QtWidgets.QWidget)
+        for child in reversed(kids):
+            layout = child.layout()
+            if layout is not None:
+                layout.activate()
+        layout = widget.layout()
+        if layout is not None:
+            layout.activate()
+
+    def _content_minimum(self):
+        """أصغر مقاس المحتوى بيدخل فيه فعلًا، ومش بيعتمد على مكان النافذة.
 
         العرض والطلب بيعتمدوا على بعض في الاتجاهين: الأعمدة نسبة من عرض
         النافذة، والنص الملفوف بيطلب ارتفاع أكبر لما العرض يقل. فاللفة بتسأل
-        عند المقاس اللي الحارس هيفرضه هو (ناقص الحواف)، وتكبر المحورين لحد ما
-        الطلب يدخل فيه. القياس عند ارتفاع النافذة الحالي بيدي رقم أصغر، وده
-        اللي خلّى الحارس ينزل ٢٧ بكسل ناقصة على خط تاني.
-
-        البداية من ١×١: ده أضيق مقاس التخطيط بيتصوره. السقف ٦٠ لفة عشان لو
-        حصل تغيير في التخطيط ما تبقاش لفة مفتوحة.
+        عند المقاس اللي الحارس هيفرضه هو (ناقص الحواف) وتكبر لحد ما الطلب
+        يدخل فيه. المقاس اللي بيتقاس عنده هو المقاس اللي بيتفرض على المساحة،
+        مش مقاس النافذة الحالي، فالحارس رقم واحد لنفس المحتوى من أي مكان.
         """
+        chrome_w = max(0, self.width() - self.workspace.width())
+        chrome_h = max(0, self.height() - self.workspace.height())
         size = QtCore.QSize(1, 1)
         for _ in range(60):
-            need = ask(max(1, size.width() - chrome.width()),
-                       max(1, size.height() - chrome.height()))
-            want = QtCore.QSize(need.width() + chrome.width(),
-                                need.height() + chrome.height())
+            need = self._workspace_need(max(1, size.width() - chrome_w),
+                                        max(1, size.height() - chrome_h))
+            want = QtCore.QSize(need.width() + chrome_w,
+                                need.height() + chrome_h)
             if want.width() <= size.width() and want.height() <= size.height():
                 break
             size = QtCore.QSize(max(size.width(), want.width()),
                                 max(size.height(), want.height()))
         return size
-
-    def _content_minimum(self):
-        """أصغر مقاس المحتوى بيدخل فيه فعلًا، عند أي مقاس.
-
-        الحواف بتتقاس من النافذة نفسها (النافذة ناقص المساحة)، مش بثابت:
-        على ١٠٠٪ بتطلع ٠×٣٣ وهنا، وبتكبر مع حجم الخط.
-        """
-        chrome = QtCore.QSize(max(0, self.width() - self.workspace.width()),
-                              max(0, self.height() - self.workspace.height()))
-        return self._climb_guard(self._workspace_need, chrome)
 
     def _apply_minimum_size(self):
         """الحارس: النافذة ما بتنزلش تحت المقاس اللي المحتوى محتاجه دلوقتي."""
