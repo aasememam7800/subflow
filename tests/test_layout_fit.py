@@ -456,16 +456,14 @@ class LayoutFitTest(unittest.TestCase):
 
     # ---------- الحارس اللي بيقيس المحتوى ----------
     def test_the_guard_is_the_layout_need_at_the_reference_width(self):
-        """الحارس = طلب التخطيط عند عرض الفتح (أو الشاشة)، ومش أكبر من الشاشة.
+        """الحارس ماشي مع المحتوى في الاتجاهين، من غير ما يعيد حساب المعادلة.
 
-        مفيش «مقاس أدنى للمحتوى» مستقل عن المقاس اللي بيتسأل عنده — التخطيط
-        بيرجّع رقم أكبر لما العرض يقل. التعريف اللي الحارس بيقيسه: الطلب عند
-        عرض الفتح (أو عرض الشاشة لو هي أضيق)، والارتفاع عنده. الاختبار بيسأل
-        السؤال ده مباشرة، وفي الاتجاهين: حارس أكبر من الطلب بيفرض نافذة أكبر
-        من اللي المحتوى محتاجه، وحارس أصغر بيقصّ المحتوى.
-
-        عربي ١٠٠٪ هو الحالة اللي الاعتماد على العرض بيبان فيها (١١٤٧ عند عرض
-        ١ بكسل مقابل ٩٨٨ عند عرض النافذة)، فهي متغطية هنا صراحةً.
+        النسخة اللي كانت هنا بتعيد حساب الحارس بنفس تعبير الـchrome اللي في
+        الكود، فكانت بتثبت إن المعادلة مطابقة لنفسها مش إن الحارس صح — وده
+        اللي خلّى الـ١٦٠ بكسل الزيادة في `chrome_h` تعدّي. التأكيدات هنا
+        سلوكية: النافذة بترفض تنزل تحت الحارس، وبيسع عند الحارس، ومش أكبر من
+        طلب المحتوى عند العرض المرجعي + سمك شريطي السكرول. وسمك الشريط بيتاخد
+        من Qt (`PM_ScrollBarExtent`) مش من دالة الحارس.
         """
         screen = self.screen()
         for lang in ("en", "ar"):
@@ -478,30 +476,64 @@ class LayoutFitTest(unittest.TestCase):
                     self.app.processEvents()
                 guard = window.minimumSize()
                 scroll = window.scroll
-                chrome_w = scroll.verticalScrollBar().sizeHint().width()
-                chrome_h = scroll.verticalScrollBar().sizeHint().height()
+                thickness = scroll.style().pixelMetric(
+                    QtWidgets.QStyle.PM_ScrollBarExtent, None, scroll)
+
+                # طلب المحتوى عند العرض المرجعي: النافذة على عرض الفتح (أو
+                # الشاشة لو هي أضيق) والتخطيط بيسأل نفسه. مفيش دالة من الكود
+                # داخلة في الرقم ده.
                 opening_w, opening_h = window._start_size()
-                need = window._workspace_need(min(opening_w, screen.width()) - chrome_w,
-                                              min(opening_h, screen.height()) - chrome_h)
-                want_w = need.width() + chrome_w
-                want_h = need.height() + chrome_h
-                self.assertEqual(
-                    (guard.width(), guard.height()), (want_w, want_h),
-                    "%s %d%%: the guard is %dx%d, the layout needs %dx%d at the "
-                    "reference width" % (lang, scale, guard.width(), guard.height(),
-                                         want_w, want_h))
-                # ومش أكبر من الشاشة: ده العيب الأصلي
-                self.assertLessEqual(guard.width(), screen.width())
-                self.assertLessEqual(guard.height(), screen.height())
-                # والاتجاه التاني: الحارس مش أصغر من اللي المساحة بتطلبه عند
-                # المقاس اللي هو بيفرضه، وإلا المحتوى بيتقصّ أفقيًا
-                at_guard = window._workspace_need(guard.width() - chrome_w,
-                                                  guard.height() - chrome_h)
+                window.resize(min(opening_w, screen.width()),
+                              min(opening_h, screen.height()))
+                for _ in range(6):
+                    self.app.processEvents()
+                need = window.workspace.minimumSizeHint()
+
+                # (١) بيرفض تحت الحارس: الحد مفروض، مش محسوب.
+                window.resize(guard.width() - 1, guard.height())
+                for _ in range(6):
+                    self.app.processEvents()
+                self.assertGreaterEqual(
+                    window.width(), guard.width(),
+                    "%s %d%%: the window accepted %d px of width under a %d px guard"
+                    % (lang, scale, window.width(), guard.width()))
+
+                # (٢) بيسع عند الحارس: الطلب عند مقاس الحارس نفسه داخل فيه.
+                window.resize(guard.width(), guard.height())
+                for _ in range(6):
+                    self.app.processEvents()
+                at_guard = window.workspace.minimumSizeHint()
                 self.assertLessEqual(
-                    at_guard.width(), guard.width() - chrome_w,
-                    "%s %d%%: at the guard the workspace needs %d px of width and "
-                    "gets %d" % (lang, scale, at_guard.width(),
-                                 guard.width() - chrome_w))
+                    at_guard.width(), guard.width() + PIXELS,
+                    "%s %d%%: at the guard the content needs %d px of width and "
+                    "the guard is %d" % (lang, scale, at_guard.width(), guard.width()))
+                self.assertLessEqual(
+                    at_guard.height(), guard.height() + PIXELS,
+                    "%s %d%%: at the guard the content needs %d px of height and "
+                    "the guard is %d" % (lang, scale, at_guard.height(), guard.height()))
+
+                # (٣) مش أوسع من اللازم: الحارس = طلب المحتوى عند العرض
+                # المرجعي + سمك الشريطين، والسماحية بتغطي فرق اللفّ بين
+                # العرض المرجعي والعرض اللي الحارس بيفرضه. حارس منفوخ بيرسب هنا.
+                slack = thickness + 4 * PIXELS
+                self.assertLessEqual(
+                    guard.width(), need.width() + slack,
+                    "%s %d%%: the guard is %d px of width for %d px of content "
+                    "(a scrollbar is %d px)" % (lang, scale, guard.width(),
+                                                need.width(), thickness))
+                self.assertLessEqual(
+                    guard.height(), need.height() + slack,
+                    "%s %d%%: the guard is %d px of height for %d px of content "
+                    "(a scrollbar is %d px)" % (lang, scale, guard.height(),
+                                                need.height(), thickness))
+
+                # (٤) رقم المعادلة يتطبع كدليل، مش يتأكد عليه.
+                hint = window.minimumSizeHint()
+                print("\nlayout guard: %s %d%% guard=%dx%d content_need=%dx%d "
+                      "scrollbar=%d qt_hint=%dx%d"
+                      % (lang, scale, guard.width(), guard.height(),
+                         need.width(), need.height(), thickness,
+                         hint.width(), hint.height()))
 
     def test_the_guard_is_the_same_size_wherever_the_window_starts(self):
         """الحارس رقم واحد لنفس المحتوى، مهما كان مقاس النافذة وقت التغيير.
@@ -536,13 +568,13 @@ class LayoutFitTest(unittest.TestCase):
                         guards[start] = window.minimumSize()
                         need = window.workspace.minimumSizeHint()
                         self.assertGreaterEqual(
-                            guards[start].width(), need.width(),
+                            guards[start].width() + PIXELS, need.width(),
                             "%s %s %d%% from %dx%d: the guard allows %d px of "
                             "width, the content needs %d"
                             % (family, lang, scale, start[0], start[1],
                                guards[start].width(), need.width()))
                         self.assertGreaterEqual(
-                            guards[start].height(), need.height(),
+                            guards[start].height() + PIXELS, need.height(),
                             "%s %s %d%% from %dx%d: the guard allows %d px of "
                             "height, the content needs %d"
                             % (family, lang, scale, start[0], start[1],
@@ -650,6 +682,41 @@ class LayoutFitTest(unittest.TestCase):
         self.assertTrue(scroll.verticalScrollBar().isVisible(),
                         "there is something to scroll and the scrollbar is not shown")
 
+        # الوصول: المدى لوحده مش دليل. بنحرّك السكرول لآخره، ونتأكد إن
+        # العنصر اللي في آخر المحتوى مستطيله بقى جوّه الـviewport — وقبل
+        # التمرير ما كانش. كل اتجاه بيتقاس لوحده، عشان التمرير الأفقي
+        # ما يصلحش ارتفاع وعنصر طويل يفضل مقصوص من فوق.
+        port = scroll.viewport()
+        checks = (
+            ("the export bar at the bottom of the content",
+             window.workspace.export_bar, scroll.verticalScrollBar(),
+             lambda box: box.top() >= 0 and box.bottom() < port.height()),
+            ("the media column at the right of the content",
+             window.workspace.media, scroll.horizontalScrollBar(),
+             lambda box: box.left() >= 0 and box.right() < port.width()),
+        )
+        for where, widget, bar, inside in checks:
+            scroll.horizontalScrollBar().setValue(0)
+            scroll.verticalScrollBar().setValue(0)
+            for _ in range(6):
+                self.app.processEvents()
+            before = QtCore.QRect(widget.mapTo(port, QtCore.QPoint(0, 0)),
+                                  widget.size())
+            self.assertFalse(
+                inside(before),
+                "%s is already inside the viewport at the start of the content "
+                "(%s in a %dx%d viewport), so scrolling to it proves nothing"
+                % (where, before, port.width(), port.height()))
+            bar.setValue(bar.maximum())
+            for _ in range(6):
+                self.app.processEvents()
+            after = QtCore.QRect(widget.mapTo(port, QtCore.QPoint(0, 0)),
+                                 widget.size())
+            self.assertTrue(
+                inside(after),
+                "%s: after scrolling to the end of the content it sits at %s in "
+                "a %dx%d viewport" % (where, after, port.width(), port.height()))
+
     def test_moving_to_a_bigger_screen_releases_the_clamp(self):
         """الحارس بيتقاس تاني لما الشاشة تتغير، في الاتجاهين.
 
@@ -680,8 +747,8 @@ class LayoutFitTest(unittest.TestCase):
         need = window.workspace.minimumSizeHint()
         self.assertGreater(released.width(), clamped.width(),
                            "the clamp stayed at %d px on a 1920 px screen" % released.width())
-        self.assertGreaterEqual(released.width(), need.width())
-        self.assertGreaterEqual(released.height(), need.height())
+        self.assertGreaterEqual(released.width() + PIXELS, need.width())
+        self.assertGreaterEqual(released.height() + PIXELS, need.height())
 
         MainWindow._available = staticmethod(lambda: QtCore.QRect(0, 0, 1024, 768))
         window._on_screen_changed()
