@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       identity_run:
-        description: 'Dispatch-only: a pull_request run id to take the tested identity from, instead of looking one up by PR. The run's head must be this landing's second parent.'
+        description: "Dispatch-only: a pull_request run id to take the tested identity from, instead of looking one up by PR. That run must have run on this landing second parent."
         required: false
         default: ''
 
