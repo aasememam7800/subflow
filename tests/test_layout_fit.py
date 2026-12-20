@@ -167,19 +167,92 @@ class LayoutFitTest(unittest.TestCase):
 
     # ---------- الشاشة نفسها ----------
     def test_the_default_window_size_is_reachable_in_both_languages(self):
-        """1060x760 هو حجم الديفولت: التخطيط لازم يسمح بيه، مش يفرض أكبر منه."""
+        """1060x760 هو حجم الديفولت: التخطيط لازم يسمح بيه، مش يفرض أكبر منه.
+
+        على شاشة بتشيل المقاس ده، النافذة بتاخده بالظبط. على شاشة أصغر منه،
+        ويندوز ما بيعملش نافذة أكبر من الشاشة، والمقاس اللي بيطلع بيتحرّك مع
+        حواف الإطار مش مع مقاس الشاشة: على مشغّل ١٠٢٤×٧٦٨ طلعت ١٠٢٨×٧٤٩،
+        أعرض من الشاشة بـ٤ وأقصر منها بـ١٩. فالسقف هنا مش «مقاس الشاشة»،
+        واللي بيتأكد تلات حاجات، كلها بتفشل لو السلوك غلط: النافذة ما بتعديش
+        مقاس التصميم، والحارس ما بينزلش تحت اللي المحتوى محتاجه أو الشاشة
+        بتديه، والمحتوى بيوصل بالسكرول لما النافذة تبقى أضيق منه.
+        """
+        from subflow_qt.window import MainWindow
+        available = MainWindow._available()
+        room = (available is not None
+                and available.width() >= WINDOW_W
+                and available.height() >= WINDOW_H)
         for lang in ("en", "ar"):
             window = self.make(lang)
-            wanted = window.minimumSizeHint()
+            need = window.workspace.minimumSizeHint()
+            if room:
+                # الشاشة بتشيل التصميم: ده اللي بيتأكد، المقاس بالظبط والطلب جواه.
+                self.assertLessEqual(
+                    need.width(), WINDOW_W,
+                    "%s: the layout demands %d px of width, the window is %d" % (
+                        lang, need.width(), WINDOW_W))
+                self.assertLessEqual(
+                    need.height(), WINDOW_H,
+                    "%s: the layout demands %d px of height, the window is %d" % (
+                        lang, need.height(), WINDOW_H))
+                self.assertEqual((window.width(), window.height()), (WINDOW_W, WINDOW_H))
+                continue
+            # شاشة أصغر من التصميم: مفيش مقاس واحد متوقع. اللي بيتأكد تلات
+            # حاجات، وكلها بتفشل لو السلوك غلط: النافذة ما بتعديش مقاس
+            # التصميم، والحارس ما بيطلبش أكتر من الشاشة، والمحتوى بيوصل عند
+            # مقاس الحارس بالسكرول.
             self.assertLessEqual(
-                wanted.width(), WINDOW_W,
-                "%s: the layout demands %d px of width, the window is %d" % (
-                    lang, wanted.width(), WINDOW_W))
+                window.width(), WINDOW_W,
+                "%s: the window grew to %d px, past the %d px design size" % (
+                    lang, window.width(), WINDOW_W))
             self.assertLessEqual(
-                wanted.height(), WINDOW_H,
-                "%s: the layout demands %d px of height, the window is %d" % (
-                    lang, wanted.height(), WINDOW_H))
-            self.assertEqual((window.width(), window.height()), (WINDOW_W, WINDOW_H))
+                window.height(), WINDOW_H,
+                "%s: the window grew to %d px, past the %d px design size" % (
+                    lang, window.height(), WINDOW_H))
+            guard = window.minimumSize()
+            self.assertLessEqual(
+                guard.width(), available.width(),
+                "%s: the guard demands %d px of a %d px screen" % (
+                    lang, guard.width(), available.width()))
+            self.assertLessEqual(
+                guard.height(), available.height(),
+                "%s: the guard demands %d px of a %d px screen" % (
+                    lang, guard.height(), available.height()))
+            # الحارس بيتقاس عند العرض المرجعي والطلب بيتقاس عند مقاس النافذة،
+            # فالفرق بينهم قياس مش سلوك. عشان كده الطلب بيتقاس هنا عند مقاس
+            # الحارس نفسه، والسماحية PIXELS زي باقي الملف.
+            window.resize(guard.width(), guard.height())
+            for _ in range(6):
+                self.app.processEvents()
+            need_at_guard = window.workspace.minimumSizeHint()
+            self.assertGreaterEqual(
+                guard.width() + PIXELS, min(need_at_guard.width(), available.width()),
+                "%s: at the guard size the content needs %d px and the guard "
+                "allows %d, and the screen gives %d" % (
+                    lang, need_at_guard.width(), guard.width(), available.width()))
+            self.assertGreaterEqual(
+                guard.height() + PIXELS, min(need_at_guard.height(), available.height()),
+                "%s: at the guard size the content needs %d px and the guard "
+                "allows %d, and the screen gives %d" % (
+                    lang, need_at_guard.height(), guard.height(), available.height()))
+            scroll = window.scroll
+            if need_at_guard.width() > window.width():
+                self.assertGreater(
+                    scroll.horizontalScrollBar().maximum(), 0,
+                    "%s: the content needs %d px and the window has %d, and "
+                    "nothing scrolls sideways" % (
+                        lang, need_at_guard.width(), window.width()))
+                self.assertTrue(
+                    scroll.horizontalScrollBar().isVisible(),
+                    "%s: the content needs %d px and the window has %d, and the "
+                    "scrollbar that reaches it is not shown" % (
+                        lang, need_at_guard.width(), window.width()))
+            if need_at_guard.height() > window.height():
+                self.assertGreater(
+                    scroll.verticalScrollBar().maximum(), 0,
+                    "%s: the content needs %d px and the window has %d, and "
+                    "nothing scrolls down" % (
+                        lang, need_at_guard.height(), window.height()))
 
     # ---------- الشريط اللي وقع ----------
     def test_no_two_controls_in_the_export_bar_overlap(self):
