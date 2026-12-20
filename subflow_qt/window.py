@@ -450,13 +450,22 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         # الحواف من شريط السكرول بس، مش من مقاس النافذة الحالي: قياسها من
         # النافذة بيخلي الحارس يختلف حسب المقاس اللي النافذة كانت عليه.
+        #
+        # وسمك مش طول: للشريط الرأسي العرض هو السمك، وللأفقي الارتفاع هو
+        # السمك. sizeHint().height() للشريط الرأسي هو طول الشريط (حوالي
+        # ١٦٠ بكسل)، وكان بيتضاف لارتفاع الحارس فينفخه ١٦٠ بكسل من غير سبب.
+        # وبنحجز السمك دايمًا حتى لو الشريط مخفي (AsNeeded): ظهوره بيتحدد
+        # بالمقاس اللي الحارس نفسه بيفرضه، فقراءة isVisible() هنا بتخلي
+        # الحارس يعتمد على حالة عابرة بدل المحتوى.
         chrome_w = 0
         chrome_h = 0
         scroll = getattr(self, "scroll", None)
         if scroll is not None:
-            bar = scroll.verticalScrollBar()
-            chrome_w += bar.sizeHint().width()
-            chrome_h += bar.sizeHint().height()
+            style = scroll.style()
+            thickness = style.pixelMetric(QtWidgets.QStyle.PM_ScrollBarExtent,
+                                          None, scroll)
+            chrome_w += thickness
+            chrome_h += thickness
         opening_w, opening_h = self._start_size()
         limit = self._screen_limit()
         ref_w = opening_w if limit is None else min(opening_w, limit.width())
