@@ -180,6 +180,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.watch.notice.connect(self._watch_notice)
             self.watch.configured.connect(self._sync_tray)
         self._quitting = False
+        # قفل بيستنى الشغل يقف من غير ما يجمّد الواجهة: الحالة دي بتخلي
+        # الواجهة بتترسم، والمؤقت بيسأل «اقفل دلوقتي» لو الشغل طول
+        self._close_pending = False
+        self._force_closing = False
+        self._close_saved = False
+        self._close_timer = QtCore.QTimer(self)
+        self._close_timer.setSingleShot(True)
+        self._close_timer.timeout.connect(self._close_wait_expired)
         self._tray_hidden = False
         self._last_watch_notice = float("-inf")
         self._previous_quit_policy = True
@@ -1248,6 +1256,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._set_controls_busy()
             self._clear_locked_hint()
             self.batch.changed.emit()
+        self._maybe_finish_pending_close()
 
     def _running_entry(self):
         for entry in self.batch.files:
@@ -1564,6 +1573,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_all_done(self, cancelled, failures, successes):
         self.busy = False
+        self._maybe_finish_pending_close()
         for entry in self.batch.files:
             if entry.state == RUNNING:
                 entry.state = WAITING if cancelled else DONE
@@ -1599,6 +1609,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.thread is thread:
             self.worker = None
             self.thread = None
+        self._maybe_finish_pending_close()
 
     def wait_for_thread(self, timeout_ms=8000):
         thread = self.thread
@@ -1910,6 +1921,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_runner = None
         self._show_stop(False)
         self.set_sync_state()
+        self._maybe_finish_pending_close()
 
     def _show_stop(self, running):
         """زرار الإيقاف بيبان طول ما فيه شغل، أكان دفعة ولا حرق ولا مزامنة."""
@@ -2041,6 +2053,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _burn_finished(self):
         self._burn_runner = None
         self.busy = False
+        self._maybe_finish_pending_close()
         self._set_controls_busy()
         self._clear_locked_hint()
         self.batch.changed.emit()
@@ -2524,25 +2537,32 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _close_app(self, event):
         # الطابور والسطور بيتحفظوا قبل أي خروج، حتى لو المستخدم قال «اقفل»
-        try:
-            self.lineset.save()
-        except Exception:
-            self.engine.log_exception("Session: saving the edited lines failed")
-        self.save_session()
-        if self.busy:
-            if not self._standing_down and not self.ask_quit():
+        # الحفظ بيحصل عند أول ضغطة، مش عند كل خطوة في تسلسل القفل: cancel()
+        # بترجّع الملف من «شغال» لـ«مستني»، فحفظ تاني بعدها بيمسح السطور اللي
+        # كانت على الشاشة من ملف الجلسة.
+        if not self._close_saved:
+            try:
+                self.lineset.save()
+            except Exception:
+                self.engine.log_exception("Session: saving the edited lines failed")
+            self.save_session()
+            self._close_saved = True
+        if (self.busy or self._syncing or self._stopping_workers()) and not self._force_closing:
+            if self._close_pending:
+                # إحنا في حالة «بيقفل» خلاص: الشريط بيقول على إيه مستني،
+                # وضغطة تانية على X ما تفتحش سؤال تاني ولا تستنى من جديد
                 event.ignore()
                 return
-            if not self._stop_workers():
-                # الشغل ما وقفش: النافذة ما تفضلش مفتوحة والمستخدم بيضغط X من غير
-                # نتيجة. الملفات اتحفظت فوق، والقفل بيتفك، والعملية بتقفل - النسخة
-                # اللي بتفضل عايشة من غير نافذة هي «النسخة الشبح» اللي بتمنع الفتح.
-                self.engine.log("Close: the worker did not stop in %dms - closing anyway"
-                                % (CLOSE_GRACE_MS + CLOSE_FORCE_MS))
-                self._release_lock()
-                event.accept()
-                self.engine.exit_now(0)
+            if not self._standing_down and not self.ask_quit():
+                self._close_saved = False    # القفل اتلغى: الضغطة الجاية بتحفظ من جديد
+                event.ignore()
                 return
+            # مش بنستنى على خيط الواجهة: بنلغي، وبنقول على إيه مستنيين، والقفل
+            # بيكمّل لوحده لما الشغل يقف. لو الشغل ما وقفش، _close_wait_expired
+            # بيقطع الأمر اللي في إيد العامل وبيسأل المستخدم مرة واحدة.
+            self._begin_stopping_close()
+            event.ignore()
+            return
         # نتايج الخيوط اللي خلصت والواجهة مشغولة لازم تتسجل قبل ما نعلّم
         # أي حاجة إنها اتقطعت
         watch = getattr(self, "watch", None)
@@ -2574,33 +2594,149 @@ class MainWindow(QtWidgets.QMainWindow):
         self._release_lock()
         event.accept()
 
-    def _stop_workers(self):
-        """بيوقف كل الشغل قبل الخروج. True لو كله وقف في المهلة.
+    def _cut_the_running_command(self):
+        """بيقطع الأمر اللي في إيد العامل، زي ما كان في _stop_workers.
 
-        الترتيب مقصود: إلغاء، وبعدين قطع الأمر اللي في إيد العامل، وبعدين استنى.
         الإلغاء لوحده بيوصل لعملية ffmpeg في نص ثانية، بس المحرك ممكن يكون في
         خطوة طويلة مش بتسأل عن الإلغاء؛ قطع العملية اللي في إيده بيخلي الإلغاء
-        يتشاف على طول، والخروج ما يستناش خطوة مالهاش مهلة.
+        يتشاف على طول، من غير ما خيط الواجهة يستنى.
         """
-        self.cancel()
-        if not self.wait_for_thread(CLOSE_GRACE_MS):
-            job = getattr(self.worker, "job", None)
-            if job is not None:
-                self.engine.stop_child(job)
-            if not self.wait_for_thread(CLOSE_FORCE_MS):
-                return False
-        return self._wait_runners(CLOSE_FORCE_MS)
+        job = getattr(self.worker, "job", None)
+        if job is None:
+            return False
+        try:
+            self.engine.stop_child(job)
+            return True
+        except Exception:
+            self.engine.log_exception("Close: cutting the running command failed")
+            return False
 
-    def _wait_runners(self, timeout_ms):
-        """الخيوط التانية (حرق، مزامنة، تصدير): نفس المهلة قبل الحكم بالخروج."""
+    # ---------- القفل: بيستنى من غير ما يجمّد، وبيسأل «اقفل دلوقتي» ----------
+    CLOSE_GRACE_MS = 8000
+    # مهلة السؤال نفسه: اللي مالوش رد بيتفسّر «اقفل»، وإلا عامل متجمّد بيسيب
+    # نافذة معلّقة للأبد لما المستخدم يسيب الجهاز
+    CLOSE_ASK_MS = 15000
+
+    def _begin_stopping_close(self):
+        """القفل بيدخل حالة «بيقفل»: بيلغي الشغل، ويقول على إيه مستني.
+
+        مفيش انتظار على خيط الواجهة هنا: الشغل ممكن يخلص بعد ثانية أو بعد
+        دقيقة، والقرار إنه يقفل لوحده لما يقف، مش إن الواجهة تتجمّد.
+        """
+        # الاسم بيتاخد قبل الإلغاء: cancel() بترجّع الملفات من «شغال» لـ«مستني»،
+        # وبعدها مفيش حاجة تقول على إيه إحنا مستنيين
+        entry = self._running_entry()
+        name = os.path.basename(entry.path) if entry is not None else ""
+        self.cancel()
+        self._close_pending = True
+        if name:
+            self.workspace.lines.status_message(tr("close_stopping") % name)
+        else:
+            self.workspace.lines.status_message(tr("close_stopping_unnamed"))
+        self._close_timer.start(self.CLOSE_GRACE_MS)
+
+    def _stopping_workers(self):
+        """الخيوط اللي القفل مستنيها فعلًا: التفريغ والحرق والترجمة والمزامنة.
+
+        المزامنة مش بتخلي `busy=True`، فقفل بيستنى `self.thread` بس كان بياخد
+        النافذة وهي بتزامن - وده خيط شغال بيتدمر مع النافذة.
+        """
+        alive = []
+        thread = self.thread
+        if thread is not None and thread.isRunning():
+            alive.append(thread)
+        for runner in (self._burn_runner, self._runner, self._sync_runner):
+            try:
+                if runner is not None and runner.is_running():
+                    alive.append(runner)
+            except Exception:
+                self.engine.log_exception("Close: reading a runner's state failed")
+        return alive
+
+    def _maybe_finish_pending_close(self):
+        """الشغل وقف والقفل كان مستني: بيكمّل لوحده، من غير ضغطة X تانية."""
+        if not self._close_pending or self.busy or self._syncing or self._stopping_workers():
+            return
+        self._close_pending = False
+        self._close_timer.stop()
+        self.workspace.lines.status_message("")
+        self._request_quit()
+
+    def _close_wait_expired(self):
+        """الشغل طول: بنقطع الأمر اللي في إيد العامل وبنسأل «اقفل دلوقتي» مرة واحدة."""
+        if not self._close_pending:
+            return
+        if not self.busy and not self._syncing and not self._stopping_workers():
+            self._maybe_finish_pending_close()
+            return
+        # قطع الأمر هو اللي بيخلّي الإلغاء يتشاف في خطوة طويلة مش بتسأل عنه؛
+        # ده اللي كان في _stop_workers، بس من غير ما خيط الواجهة يستنى.
+        self._cut_the_running_command()
+        answer = self.ask_force_close()
+        if answer is False:
+            # المستخدم قال استنى: بنفضل مستنيين، وبنسأله تاني بعد المهلة
+            self.engine.log("Close: the user chose to keep waiting for the work to stop")
+            self._close_timer.start(self.CLOSE_GRACE_MS)
+            return
+        if answer is None:
+            self.engine.log("Close: nobody answered the question - closing anyway")
+            self.workspace.lines.status_message(tr("close_no_answer"))
+        else:
+            self.engine.log("Close: the user chose to close now")
+        self._force_close()
+
+    def ask_force_close(self):
+        """السؤال الواحد: «تقفل دلوقتي وتسيب الملف؟» - الاختبارات بتستبدله.
+
+        بيرجع True (اقفل)، False (استنى)، أو None لو محدش رد في CLOSE_ASK_MS.
+        السؤال اللي مالوش رد هو الحالة اللي بتعمل نسخة شبح: المستخدم مشي وساب
+        نافذة معلّقة على عامل متجمّد. فالسكوت بيتفسّر «اقفل» - والمهلة دي هي
+        اللي بتحمي النسخة، مش أدب السؤال.
+        """
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, UI_NAME,
+                                    tr("close_force_ask"),
+                                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                                    self)
+        box.setDefaultButton(QtWidgets.QMessageBox.No)
+        timer = QtCore.QTimer(box)
+        timer.setSingleShot(True)
+        timer.timeout.connect(box.reject)
+        timer.start(self.CLOSE_ASK_MS)
+        answer = box.exec()
+        if answer == QtWidgets.QMessageBox.Yes:
+            return True
+        if answer == QtWidgets.QMessageBox.No:
+            return False
+        return None
+
+    def _force_close(self):
+        """قفل اضطراري: بنوقف اللي شغال وبنخرج، بدل ما نسيب المستخدم عالق."""
+        self.engine.log("Close: forcing the exit while the work is still running")
+        self._close_pending = False
+        self._close_timer.stop()
+        self._force_closing = True
         stopped = True
-        for runner in (getattr(self, "_runner", None),
-                       getattr(self, "_burn_runner", None),
-                       getattr(self, "_sync_runner", None)):
-            if runner is not None and runner.is_running():
-                if not runner.wait(timeout_ms):
-                    stopped = False
-        return stopped
+        try:
+            self.cancel()
+            for runner in (self._burn_runner, self._runner, self._sync_runner):
+                try:
+                    if runner is not None and runner.is_running():
+                        runner.cancel()
+                except Exception:
+                    self.engine.log_exception("Close: cancelling a runner failed")
+            thread = self.thread
+            if thread is not None and thread.isRunning():
+                thread.quit()
+                if not thread.wait(2000):
+                    thread.terminate()
+                    stopped = thread.wait(2000)
+        finally:
+            if not stopped:
+                self.engine.log("Close: the worker would not stop - telling the process to exit")
+            self._request_quit()
+            # آخر ضمانة من ١٨٢: القفل الاضطراري معناه إن العملية بتخلص، مش إنها
+            # تفضل عايشة من غير نافذة - النسخة الشبح اللي بتمنع الفتح اللي بعده
+            self.engine.exit_now(0)
 
     def _release_lock(self):
         """فك القفل من مسار الخروج نفسه، مش بالاعتماد على atexit."""
