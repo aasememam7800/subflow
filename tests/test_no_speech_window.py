@@ -44,7 +44,10 @@ try:
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
 
-NO_SPEECH_TEXT = "No speech found in this file"
+# الشيب في الصف قصير، وده اللي 173 شحنه: الجملة الطويلة مكانها التفاصيل،
+# مش الشيب، لأنها بتاكل مكان اسم الملف.
+NO_SPEECH_TEXT = "No speech"
+NO_SPEECH_LONG = "No speech found in this file"
 DONE_TEXT = "Done"
 
 
@@ -84,6 +87,9 @@ class NoSpeechRowBehaviour(unittest.TestCase):
         self.assertEqual(NO_SPEECH_TEXT, row.chip.text(),
                          "the row said %r for a file with no speech" % row.chip.text())
         self.assertNotEqual(DONE_TEXT, row.chip.text())
+        # الجملة الطويلة لسه موجودة في النصوص، مكانها التفاصيل مش الشيب
+        from subflow_qt.strings import tr as ui_text
+        self.assertEqual(NO_SPEECH_LONG, ui_text("state_no_speech"))
 
         # ٢) عدّ السطور: صفر، ومفيش استثناء اتسجل
         self.assertEqual(0, entry.low)
