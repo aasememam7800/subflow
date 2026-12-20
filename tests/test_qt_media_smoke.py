@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from qt_teardown import destroy  # noqa: E402
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -121,7 +122,7 @@ class MediaSmoke(unittest.TestCase):
         self.assertTrue(media.HAVE_MEDIA)
         from PySide6.QtMultimedia import QMediaPlayer
         surface = media.VideoSurface()
-        self.addCleanup(surface.deleteLater)
+        self.addCleanup(destroy, surface)
 
         class FakePlayer(object):
             def __init__(self, state):
@@ -174,7 +175,7 @@ class MediaSmoke(unittest.TestCase):
         card = media.PlayerCard()
         card.resize(640, 360)
         card.show()
-        self.addCleanup(card.deleteLater)
+        self.addCleanup(destroy, card)
         self.assertTrue(card.load_video(clip))
         self.assertIsNone(card.surface.player.audioOutput())
         card.play_btn.click()

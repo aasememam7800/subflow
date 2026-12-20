@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import tkstub  # noqa: E402
+from qt_teardown import destroy  # noqa: E402
 
 tkstub.install()
 
@@ -44,7 +45,20 @@ def bright_share(widget):
     return (bright / float(samples)) if samples else 0.0
 
 
-def colour_share(widget, rgb, tolerance=70):
+def dominant_colour(widget):
+    """اللون اللي بيغطي أكتر بكسلات على السطح: القياس اللي بنضبط عليه السماحية."""
+    image = widget.grab().toImage()
+    counts = {}
+    for x in range(0, image.width(), 5):
+        for y in range(0, image.height(), 5):
+            name = image.pixelColor(x, y).name()
+            counts[name] = counts.get(name, 0) + 1
+    if not counts:
+        return "none"
+    return sorted(counts.items(), key=lambda item: -item[1])[0][0]
+
+
+def colour_share(widget, rgb, tolerance=12):
     """نسبة بكسلات قريبة من لون معيّن: بيفرّق بين كادر المقطع وكادر تاني."""
     image = widget.grab().toImage()
     want_r, want_g, want_b = rgb
@@ -112,15 +126,20 @@ class SurfacePosterTest(unittest.TestCase):
         card = media.PlayerCard()
         card.resize(440, 300)
         card.show()
-        self.addCleanup(card.deleteLater)
+        self.addCleanup(destroy, card)
         self.assertTrue(card.load_video(self._magenta_clip()))
         share = 0.0
         for _ in range(100):
             self.app.processEvents()
             time.sleep(0.05)
-            share = colour_share(card.surface, self.FIRST_FRAME_RGB)
+            share = colour_share(card.surface, self.FIRST_FRAME_RGB, tolerance=12)
             if share > 0.1:
                 break
+        # اللون السايد على السطح بيتطبع دايمًا، مش بس لما الاختبار يسقط:
+        # منه بنعرف إزاي x264320 بيرجّع الماجنتا بعد الترميز، وبالتالي إيه
+        # أضيق سماحية آمنة بدل ٧٠ اللي ممكن لون تاني قريب منها يعدّيها.
+        print("surface dominant colour: %s, position_ms: %d"
+              % (dominant_colour(card.surface), card.surface.position_ms()))
         self.assertGreater(
             share, 0.1,
             "the surface does not show the clip's own first frame (%.1f%% of it is magenta): "
@@ -144,7 +163,7 @@ class SurfacePosterTest(unittest.TestCase):
         card = media.PlayerCard()
         card.resize(440, 300)
         card.show()
-        self.addCleanup(card.deleteLater)
+        self.addCleanup(destroy, card)
         self.assertTrue(card.load_video(self._clip()))
         # الكادر بييجي بعد التشغيل/الإيقاف، فبنستنى الإطار مش اللحظة
         share = 0.0

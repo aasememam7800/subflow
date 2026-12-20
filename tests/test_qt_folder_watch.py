@@ -18,6 +18,7 @@ import i18n
 from subflow_qt import folder_watch, theme
 from subflow_qt.folder_watch import Fingerprint, History, Inbox, check_input, scan_directory
 from subflow_qt.window import MainWindow
+from qt_teardown import destroy  # noqa: E402
 
 
 class FolderWatchPolicyTest(unittest.TestCase):
@@ -238,7 +239,7 @@ class FolderWatchQtTest(unittest.TestCase):
 
         with patch.object(window_module, "WatchPanel", Probe):
             window = MainWindow(self.engine, self.engine.load_settings())
-            self.addCleanup(window.close)
+            self.addCleanup(destroy, window)
         self.assertTrue(seen.get("busy"),
                         "the watch panel is built before window.busy exists: a "
                         "scan landing in that window raises AttributeError out of "

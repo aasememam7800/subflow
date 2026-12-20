@@ -77,7 +77,7 @@ capability: ui-registry:nav[nav_check]
 replaced-by: ui-control:recheck_btn
 decision: replaced
 decided-by: Aasem Emam, 2026-12-18
-reason: the sidebar's Check button ran the delivery check on demand; the shell keeps that ability as the burn panel's recheck button, which runs the same delivery check on the last burn (window.recheck_last_burn -> _delivery_check), named by tests/test_qt.py::test_recheck_runs_the_delivery_check_on_the_last_burn and test_the_burn_panel_offers_a_recheck_and_subtitle_edit. The shell does not only show a verdict after a run: the check can be asked for.
+reason: the sidebar's Check button ran the delivery check on demand; the shell keeps that ability as the burn panel's recheck button, which runs the same delivery check on the last burn (window.recheck_last_burn -> _delivery_check), named by tests/test_qt_workspace_burn.py::test_recheck_runs_the_delivery_check_on_the_last_burn and test_the_burn_panel_offers_a_recheck_and_subtitle_edit. The shell does not only show a verdict after a run: the check can be asked for.
 
 capability: ui-control:list
 replaced-by: ui-control:area
