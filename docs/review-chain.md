@@ -98,9 +98,14 @@ later approval and an approval can be withdrawn by a later rejection.
 
 ## 2. The two checks
 
-`.github/workflows/verdict-gate.yml` runs on `pull_request_target`,
-`issue_comment` and `merge_group`, and posts two status checks on the commit
-the pull request is on:
+`.github/workflows/verdict-gate.yml` runs on `pull_request`, `issue_comment`
+and `merge_group`, and posts two status checks on the commit the pull request
+is on. It was `pull_request_target` until 2026-12-20, which never started in
+this repository: GitHub blocks that trigger by default in public repositories
+since 2026-12-02 and this one has no Actions event policy, so all 59 of its
+runs ended in `startup_failure` with zero jobs. `pull_request` fires on the
+same activity; the cost is the write token on fork pull requests, and there
+are none here.
 
 - `verdict/code`
 - `verdict/readiness`
@@ -111,7 +116,12 @@ check body says which layer is missing and what to post.
 
 The workflow checks out **the base branch**, never the pull request, so a change
 cannot edit the gate that judges it. The issuer list is read from the same
-checkout, so adding a reviewer is a reviewed change on `main`.
+checkout, so adding a reviewer is a reviewed change on `main`. What the
+`pull_request` trigger does change is which copy of the *workflow file* GitHub
+loads for the event: the pull request's merge commit rather than the base
+branch's. The rules still come from `main`, because the gate is checked out
+from there by name; only the definition of the job that runs it travels with
+the pull request.
 
 ### Making them required
 

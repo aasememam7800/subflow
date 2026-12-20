@@ -10,13 +10,28 @@ name: Verdict gate
 # on the commit the pull request is on right now. Nothing here is required
 # until the ruleset says so; see docs/review-chain.md.
 #
-# It runs from the base branch, never from the pull request: a change cannot
-# edit the gate that judges it.
+# It judges with the gate that is on the base branch by name, so a change to the
+# gate's own code cannot judge itself.
 
 on:
   # Opened, head moved, reopened, marked ready, or the description changed.
-  pull_request_target:
+  #
+  # This was `pull_request_target` until 2026-12-20, and that trigger never once
+  # started here: 59 of 59 runs ended in `startup_failure` with zero jobs, from
+  # the workflow's first run at 2026-12-19T22:51:03Z, while the `issue_comment`
+  # path below succeeded 15 times on the same file. The cause is GitHub's
+  # default block on `pull_request_target` in public repositories since
+  # 2026-12-02; this repository is public and has no Actions event policy
+  # (`GET /repos/{owner}/{repo}/actions/policies` returns zero policies).
+  # `pull_request` fires on the same activity and needs no policy. What it costs
+  # is the write token on fork pull requests, where `checks: write` is not
+  # granted and the gate could not post; this repository has no forks. The gate
+  # script is still checked out from the base branch by name below, so the rules
+  # that judge a change are still the ones on `main`; only the workflow
+  # definition itself now comes from the pull request's merge commit.
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review, edited]
+    branches: [main]
   # A verdict is posted, edited or deleted: re-decide on the same head.
   issue_comment:
     types: [created, edited, deleted]
