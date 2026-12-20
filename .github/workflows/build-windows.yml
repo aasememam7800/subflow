@@ -41,6 +41,12 @@ jobs:
           python-version: '3.11'
           architecture: 'x64'
 
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
+
       - name: Static release checks
         run: python check_release.py
 
@@ -88,10 +94,23 @@ jobs:
             requirements-qt.txt
             requirements-build.txt
 
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt -r requirements-build.txt
+
+      # البوّابة الساكنة بتحرس قواعد الـrunner بنسخة منها، والنسخة مش هي القاعدة.
+      # الخطوة دي بتشغّل build_suite الحقيقي على نفس الملفات اللي البوّابة
+      # بتمشي عليها، وبتفشل على أي فرق. على شارد واحد بس: النتيجة واحدة.
+      - name: Discovery parity against the real runner
+        if: matrix.shard == 1
+        run: python tools/discovery_parity.py
 
       - name: Put ffmpeg and ffprobe in build\tools
         shell: pwsh
@@ -290,6 +309,12 @@ jobs:
             requirements.txt
             requirements-qt.txt
             requirements-build.txt
+
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
 
       - name: Install dependencies
         run: |
