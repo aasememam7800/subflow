@@ -93,6 +93,15 @@ the log then says that is the whole claim. `--allow-single-parent` is accepted
 for compatibility and decides nothing: the identity says which shape the landing
 is.
 
+The exact-head rule applies to two-parent merges only. On a merge landing the
+recorded head must equal the landing's second parent, because an equal base and
+an equal tree do not identify the head — two different heads can produce the
+same tree. On a squash or rebase landing the landed commit is by design a
+different SHA from the head that was tested, so the claim there rests on the
+candidate, the base and the tree linkage instead, and no head equality is
+required or expected. Reading the head rule as covering squash would make a
+correct landing look broken.
+
 The parity gate prints its outcome as three separate counts — measured
 mismatches, problems in the gates or the runner itself, and files that could not
 be executed — plus how many files were compared by execution, and then one RED

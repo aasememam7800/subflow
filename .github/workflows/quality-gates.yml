@@ -109,8 +109,10 @@ jobs:
                 REFUSAL="no PR in the landing's subject: this push names no pull request, so there is no run to take a tested tree from"
               else
                 LANDED="$(git rev-parse HEAD)"
-                MERGED="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .merge_commit_sha || true)"
-                if [ -z "$MERGED" ] || [ "$MERGED" != "$LANDED" ]; then
+                if ! MERGED="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .merge_commit_sha)"; then
+                  # فشل الاستعلام مش عدم تطابق: التشخيص لازم يسمّي اللي حصل.
+                  REFUSAL="the lookup of PR #$PR failed, so its merge commit is unknown: this is a failed lookup, not a mismatch"
+                elif [ -z "$MERGED" ] || [ "$MERGED" != "$LANDED" ]; then
                   REFUSAL="the subject names PR #$PR but the API says its merge commit is ${MERGED:-unknown}, not $LANDED: the subject is not evidence for this landing"
                 else
                   PR_HEAD="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)"
