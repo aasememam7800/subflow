@@ -129,6 +129,9 @@ class LayoutFitTest(unittest.TestCase):
         values["ui_language"] = lang
         self.theme.apply(self.app, True, 100)
         window = MainWindow(engine, values)
+        # الحجم اللي التطبيق اختاره بنفسه، قبل ما النافذة تظهر: بعد show()
+        # ممكن مدير النوافذ يغيّره، والقراءة دي هي اختيار التطبيق.
+        window.chosen_size = (window.width(), window.height())
         window.show()
         self.app.processEvents()
         if queued:
@@ -150,45 +153,54 @@ class LayoutFitTest(unittest.TestCase):
     # ---------- الشاشة نفسها ----------
     def test_the_opening_size_fits_the_screen(self):
         """حجم البداية اللي التطبيق بيختاره بيسع الشاشة، والحد الأدنى اللي
-        بيعلنه بيسعها كمان.
+        بيعلنه بيسعها كمان، والتخطيط ما بيطلبش أكتر من مقاس التصميم.
 
-        الحجم بيتقاس قبل أي resize من الاختبار: ده الحجم اللي التطبيق اختاره
-        بنفسه، مش مقاس فرضناه إحنا. الأرقام التلاتة — المساحة المتاحة، الحد
-        الأدنى المعلن، حجم البداية — بتتطبع في اللوج.
+        الحجم بيتقاس مرتين: قبل show() — ده اختيار التطبيق — وبعدها، عشان لو
+        مدير النوافذ غيّر النافذة يبان الفرق في اللوج بدل ما يختلط بالاختيار.
 
-        اللي بيتحقق هنا الحجم بس. مفيش ادّعاء إن المحتوى السفلي قابل للوصول
-        ولا إن التخطيط بيتقلّص؛ ده موضوع تاني.
+        على offscreen الشاشة وهمية (٨٠٠×٨٠٠) ومش شاشة منتج، فالتحقق من ملاءمة
+        النافذة للشاشة بيتعمل على جوب الشاشة الحقيقية اللي بيشغّل نفس الملف.
         """
-        clamps = self.app.platformName() != "offscreen"
+        if self.app.platformName() == "offscreen":
+            raise unittest.SkipTest(
+                "the offscreen screen is a virtual 800x800, not a product screen: "
+                "the window-to-screen fit is checked on the real-display job, which "
+                "runs this same file")
         screen = self.app.primaryScreen()
         rect = screen.availableGeometry() if screen is not None else None
-        if rect is None:
-            print("no screen geometry on this platform: nothing to compare")
-            return
+        self.assertIsNotNone(rect, "no screen geometry to compare the window with")
         print("available screen: %dx%d" % (rect.width(), rect.height()))
         for lang in ("en", "ar"):
             window = self.make(lang, resize=False)
+            chosen = window.chosen_size
+            shown = (window.width(), window.height())
+            hint = window.minimumSizeHint()
             floor = window.minimumSize()
-            width, height = window.width(), window.height()
-            where = "%s: available %dx%d, minimumSize %dx%d, opening size %dx%d" % (
-                lang, rect.width(), rect.height(),
-                floor.width(), floor.height(), width, height)
+            where = ("%s: available %dx%d, chosen before show %dx%d, after show %dx%d, "
+                     "minimumSizeHint %dx%d, minimumSize %dx%d" % (
+                         lang, rect.width(), rect.height(),
+                         chosen[0], chosen[1], shown[0], shown[1],
+                         hint.width(), hint.height(), floor.width(), floor.height()))
             print(where)
 
-            # حجم البداية بيسع الشاشة: تطبيق بيفتح أكبر منها بيفشل هنا.
+            # التخطيط ما بيطلبش أكتر من مقاس التصميم: القص عند 1060 في
+            # minimumSize بيخفي تخطيط بيطلب أكتر، فالمقارنة بالـhint.
             self.assertLessEqual(
-                width, rect.width(),
-                "%s: it opens wider than the screen allows" % where)
+                hint.width(), WINDOW_W,
+                "%s: the layout demands more width than the design size" % where)
             self.assertLessEqual(
-                height, rect.height(),
-                "%s: it opens taller than the screen allows" % where)
+                hint.height(), WINDOW_H,
+                "%s: the layout demands more height than the design size" % where)
 
-            if not clamps:
-                # offscreen شاشة وهمية مالهاش مدير نوافذ؛ الحد الأدنى المعلن
-                # بيخص شاشة حقيقية، فمقارنته بالوهمية مش معنى.
-                print("%s: no window manager here, so the declared minimum is not "
-                      "compared to this screen" % lang)
-                continue
+            # الحجم اللي التطبيق اختاره بيسع الشاشة.
+            self.assertLessEqual(
+                chosen[0], rect.width(),
+                "%s: the app chooses a width wider than the screen allows" % where)
+            self.assertLessEqual(
+                chosen[1], rect.height(),
+                "%s: the app chooses a height taller than the screen allows" % where)
+
+            # والحد الأدنى اللي بيعلنه بيسع الشاشة، وإلا مش هيقدر يتصغّر لها.
             self.assertLessEqual(
                 floor.width(), rect.width(),
                 "%s: the minimum width it declares does not fit the screen" % where)
