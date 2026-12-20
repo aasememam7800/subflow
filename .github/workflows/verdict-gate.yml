@@ -269,12 +269,14 @@ jobs:
   # purpose, because turning every error into a warning would be a way of
   # saying the gate ran when it did not.
   #
-  # `workflow_dispatch` is excluded for the same reason as a comment, one step
-  # further: a dispatch runs on the default branch, so its two checks would be
-  # recorded against `main` and could never reach a pull request's head. A
-  # dispatch is a manual re-decision: it decides, prints the decision and its
-  # head and base, and reports no context. Nothing it produces can be read as
-  # an approval, or satisfy a pull request's required contexts.
+  # `workflow_dispatch` is excluded too, and that exclusion is the guard. A
+  # dispatch takes a `ref`, so it can be run on the pull request's own branch:
+  # its check suite would attach to that head and the two contexts would be
+  # published there, counting for the required contexts like any other check of
+  # those names. With the exclusion a dispatch decides, prints the decision with
+  # its head and base, and publishes neither name anywhere. What a given
+  # dispatch run recorded is read on the run, `skipped` included, not inferred
+  # from this condition.
   verdict-code:
     name: verdict/code
     needs: verdict
