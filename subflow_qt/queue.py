@@ -7,6 +7,8 @@
 """
 import os
 
+import filestate
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import bidi, theme
@@ -15,6 +17,9 @@ from .state import (DONE, FAILED, REVIEW, RUNNING, WAITING, MODE_TRANSCRIBE,
                     MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE)
 from .strings import tr
 from .widgets import button, label
+
+# الملف اللي خلص خلاص: البدء بيتخطاه، و«إعادة» بترجّعه مستني.
+FINISHED_STATES = tuple(state for state in filestate.ALL if state != filestate.FAILED)
 
 MODE_TEXT = {MODE_TRANSCRIBE: "mode_transcribe_short",
              MODE_TRANSCRIBE_TRANSLATE: "mode_transcribe_translate_short",
@@ -72,14 +77,20 @@ class _ChevronButton(QtWidgets.QPushButton):
         painter.drawPolyline(points)
 
 
-def _chip(text, state):
+def chip_style(state):
+    """لون الشارة بيتحسب من الحالة. مكان واحد، عشان التحديث في مكانه
+    يستخدم نفس اللي البناء استخدمه."""
     border, background, foreground = STATE_COLORS.get(state, STATE_COLORS[WAITING])
+    return ("QLabel#Chip { background: %s; color: %s; border: 1px solid %s;"
+            " border-radius: 7px; padding: 2px 8px; font-size: 13px;"
+            " font-weight: 600; }" % (background, foreground, border))
+
+
+def _chip(text, state):
     widget = QtWidgets.QLabel(text)
     widget.setObjectName("Chip")
     widget.setAlignment(QtCore.Qt.AlignCenter)
-    widget.setStyleSheet(
-        "QLabel#Chip { background: %s; color: %s; border: 1px solid %s; border-radius: 7px;"
-        " padding: 2px 8px; font-size: 13px; font-weight: 600; }" % (background, foreground, border))
+    widget.setStyleSheet(chip_style(state))
     widget.setFixedHeight(24)
     return widget
 
@@ -106,6 +117,7 @@ class QueueRow(QtWidgets.QFrame):
     clicked = QtCore.Signal(int)
     logRequested = QtCore.Signal(int)
     retryRequested = QtCore.Signal(int)
+    redoRequested = QtCore.Signal(int)
     expandedChanged = QtCore.Signal(int, bool)
     openRequested = QtCore.Signal(str)
 
@@ -115,10 +127,13 @@ class QueueRow(QtWidgets.QFrame):
         self.entry = entry
         self.setObjectName("QueueRow")
         self.setProperty("state", entry.state)
+        self._chip_state = entry.state
+        self._bar_state = entry.state
         self.setProperty("selected", "true" if selected else "false")
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.failed = entry.state == FAILED
         self.expanded = bool(expanded) and len(entry.pipeline) > 0
+        self._pipeline_len = len(entry.pipeline)
         self._in_texts = False
         self._build()
         self._texts()
@@ -184,12 +199,17 @@ class QueueRow(QtWidgets.QFrame):
         self.retry.setFixedHeight(20)
         self.retry.clicked.connect(lambda: self.retryRequested.emit(self.index))
         self.retry.hide()
+        self.redo = button("", "Mini")
+        self.redo.setFixedHeight(20)
+        self.redo.clicked.connect(lambda: self.redoRequested.emit(self.index))
+        self.redo.hide()
         self.expand_btn = _ChevronButton()
         self.expand_btn.setToolTip(tr("stages_word"))
         self.expand_btn.clicked.connect(self.toggle_expanded)
         self.expand_btn.setVisible(len(self.entry.pipeline) > 0)
         side.addWidget(self.chip, 0, QtCore.Qt.AlignTop)
         side.addWidget(self.retry, 0, QtCore.Qt.AlignTop)
+        side.addWidget(self.redo, 0, QtCore.Qt.AlignTop)
         side.addWidget(self.expand_btn, 0, QtCore.Qt.AlignTop)
         side.addStretch(1)
 
@@ -209,6 +229,47 @@ class QueueRow(QtWidgets.QFrame):
         column.addWidget(self.stage_holder)
 
     # ---------- نصوص ----------
+    def set_selected(self, selected):
+        """الاختيار سمة على الصف، والستايل بيقراها وقت الـpolish."""
+        value = "true" if selected else "false"
+        if self.property("selected") != value:
+            self.setProperty("selected", value)
+            style = self.style()
+            style.unpolish(self)
+            style.polish(self)
+
+    def update_from(self, entry, index=None):
+        """الصف بيتحدّث في مكانه، بنفس الـwidget وبنفس التوصيلات.
+
+        اللي بيتبني في __init__ ما بيتلمسش هنا: الليبلات والأزرار والإشارات
+        بتفضل زي ما هي. اللي بيتغيّر مع الحالة والتقدّم هو اللي بيتعاد:
+        الاسم والشارة وسطر الحالة والسبب والأرقام وشريط التقدّم ولونه
+        والارتفاع وأزرار الإعادة.
+        """
+        if index is not None:
+            self.index = index
+        self.entry = entry
+        if self.property("state") != entry.state:
+            self.setProperty("state", entry.state)
+            style = self.style()
+            style.unpolish(self)
+            style.polish(self)
+        self.failed = entry.state == FAILED
+        if not entry.pipeline:
+            self.expanded = False
+        # السهم وقايمة المراحل بيتبنوا كمان وقت البناء؛ لو المراحل اتغيّرت
+        # بعد كده بيتحدّثوا هنا، وإلا السهم بيفضل مخفي أو ظاهر غلط.
+        if len(entry.pipeline) != getattr(self, "_pipeline_len", 0):
+            self._pipeline_len = len(entry.pipeline)
+            self.refresh_stages(entry)
+        self._texts()          # وبيعيد معاه الارتفاع وشريط التقدّم ولونه
+
+    @staticmethod
+    def _set_text(widget, value):
+        """setText لما النص يتغيّر بس: نفس النص بيعمل relayout من غير داعي."""
+        if widget.text() != value:
+            widget.setText(value)
+
     def _texts(self):
         self._in_texts = True
         try:
@@ -218,11 +279,22 @@ class QueueRow(QtWidgets.QFrame):
 
     def _fill_texts(self):
         entry = self.entry
-        self.chip.setText(self._chip_text())
-        self.name.setText(bidi.filename(entry.name))
-        self.name.setToolTip(entry.path)
-        self._fit_name()
-        self.meta.setText(self._meta_text())
+        # كل سطر هنا بيشتغل مع كل تيك تقدّم، فالسؤال لكل واحد: بيتغيّر فعلًا
+        # في التيك ده؟ اللي بيتغيّر بس مع الحالة أو مع اسم الملف بيتحرس،
+        # واللي بيتغيّر كل تيك (شريط التقدّم، والـETA مرة في الثانية) بيمشي.
+        self._set_text(self.chip, self._chip_text())
+        # لون الشارة محسوب في الستايل وقت البناء، فلون حالة جديدة لازم يتعاد.
+        # إعادة الستايل مش رخيصة (Qt بيعيد تحليلها ويعيد الـpolish)، فبتتعاد
+        # لما الحالة تتغيّر بس.
+        if getattr(self, "_chip_state", None) != entry.state:
+            self._chip_state = entry.state
+            self.chip.setStyleSheet(chip_style(entry.state))
+        name = bidi.filename(entry.name)
+        if self.name.text() != name or self.name.toolTip() != entry.path:
+            self.name.setText(name)
+            self.name.setToolTip(entry.path)
+            self._fit_name()
+        self._set_text(self.meta, self._meta_text())
         self.meta.setTextFormat(QtCore.Qt.PlainText)
         self.meta.setToolTip("")
         failed = entry.state == FAILED
@@ -238,25 +310,34 @@ class QueueRow(QtWidgets.QFrame):
             self.reason.show()
             cues = str(getattr(entry, "delivery_cues", "") or "")
             if cues:
-                self.cues.setText(tr("dc_short_cues") % cues)
+                self._set_text(self.cues, tr("dc_short_cues") % cues)
                 self.cues.show()
             else:
                 self.cues.hide()
             self.meta.hide()
-            self.retry.setText(tr("retry"))
+            self._set_text(self.retry, tr("retry"))
             self.retry.setVisible(failed)
+            self.redo.hide()
         else:
             self.reason.hide()
             self.cues.hide()
             self.retry.hide()
+            self._set_text(self.redo, tr("redo"))
+            self.redo.setToolTip(tr("redo_tip"))
+            self.redo.setVisible(self.entry.state in FINISHED_STATES)
             self.meta.show()
         self._apply_height()          # سطر الأرقام بيزوّد طول الصف
         running = entry.state == RUNNING
         self.progress.setVisible(running)
         if running:
-            self.progress.setValue(max(0, min(100, int(entry.progress))))
-        self.bar.setStyleSheet("background: %s; border-radius: 2px;"
-                               % STATE_COLORS.get(entry.state, STATE_COLORS[WAITING])[0])
+            value = max(0, min(100, int(entry.progress)))
+            if self.progress.value() != value:
+                self.progress.setValue(value)
+        if getattr(self, "_bar_state", None) != entry.state:
+            self._bar_state = entry.state
+            self.bar.setStyleSheet("background: %s; border-radius: 2px;"
+                                   % STATE_COLORS.get(entry.state,
+                                                      STATE_COLORS[WAITING])[0])
 
     def _reason_room(self, reason):
         """السبب بيتقص بالنقط بدل ما يتقطع من الجناب: العرض بيتحدد من الليبل
@@ -420,10 +501,15 @@ class QueuePanel(QtWidgets.QWidget):
 
     addRequested = QtCore.Signal()
     clearRequested = QtCore.Signal()
+    # البدء والوقفة المؤقتة جنب القايمة نفسها: الزرار اللي بيبدأ لازم يبقى
+    # في المكان اللي الشخص بيبص عليه، مش في نافذة تانية يدور عليها.
+    startRequested = QtCore.Signal()
+    pauseRequested = QtCore.Signal()
     fileSelected = QtCore.Signal(int)
     openFileRequested = QtCore.Signal(str)
     logRequested = QtCore.Signal(int)
     retryRequested = QtCore.Signal(int)
+    redoRequested = QtCore.Signal(int)
 
     def __init__(self, batch, parent=None):
         super().__init__(parent)
@@ -443,6 +529,12 @@ class QueuePanel(QtWidgets.QWidget):
         head.setSpacing(4)
         self.title = label("", "PanelTitle")
         self.count = label("", "PanelCount")
+        self.start_btn = button("", "Primary")
+        self.start_btn.clicked.connect(self.startRequested.emit)
+        self.pause_btn = button("", "Mini")
+        self.pause_btn.clicked.connect(self.pauseRequested.emit)
+        self.pause_btn.hide()
+        self._busy = False
         self.add_btn = button("", "Mini")
         self.add_btn.clicked.connect(self.addRequested.emit)
         self.clear_btn = button("", "Mini")
@@ -453,6 +545,14 @@ class QueuePanel(QtWidgets.QWidget):
         head.addWidget(self.clear_btn)
         head.addWidget(self.add_btn)
         root.addLayout(head)
+
+        # البدء في سطر لوحده تحت رأس القايمة: بعرض العمود كله، فوق الملفات
+        # مباشرة. في نفس سطر العنوان كان بيزوّد الرأس عن عرضه فالعنوان بيتقص.
+        start_row = QtWidgets.QHBoxLayout()
+        start_row.setSpacing(4)
+        start_row.addWidget(self.start_btn, 1)
+        start_row.addWidget(self.pause_btn)
+        root.addLayout(start_row)
 
         self.summary = QtWidgets.QFrame()
         self.summary.setObjectName("Summary")
@@ -500,8 +600,34 @@ class QueuePanel(QtWidgets.QWidget):
         self.rebuild()
 
     # ---------- نصوص ----------
+    def set_busy(self, busy):
+        """البدء بيقف وهو شغال، والوقفة بتبان بس وهو شغال."""
+        self._busy = bool(busy)
+        self._apply_busy()
+
+    def _apply_busy(self):
+        files = len(self.batch.files)
+        busy = self._busy
+        done = bool(self.batch.files) and all(entry.state in FINISHED_STATES
+                                              for entry in self.batch.files)
+        self.start_btn.setEnabled(bool(files) and not busy and not done)
+        if busy:
+            self.start_btn.setToolTip(tr("why_start_busy"))
+        elif not files:
+            self.start_btn.setToolTip(tr("why_start_empty"))
+        elif done:
+            self.start_btn.setToolTip(tr("why_start_all_done"))
+        else:
+            self.start_btn.setToolTip(tr("start_tip"))
+        self.pause_btn.setVisible(busy)
+        self.pause_btn.setEnabled(busy)
+        self.add_btn.setEnabled(not busy)
+        self.clear_btn.setEnabled(not busy)
+
     def retranslate(self):
         self.title.setText(tr("queue_title"))
+        self.start_btn.setText(tr("start"))
+        self.pause_btn.setText(tr("pause"))
         self.add_btn.setText("+ " + tr("add_files"))
         self.clear_btn.setText(tr("queue_clear"))
         self.clear_btn.setToolTip(tr("queue_clear_tip"))
@@ -526,25 +652,26 @@ class QueuePanel(QtWidgets.QWidget):
         self.refresh_summary()
 
     def _refresh_one(self, index):
+        """صف واحد بيتغيّر: بيتحدّث في مكانه، ما بيتستبدلش.
+
+        الاستبدال كان بيفصل الصف القديم قبل ما الجديد يبان، فكان فيه فراغ
+        بيتشاف على الشاشة مع كل تحديث تقدّم، وكان كل تحديث بيتبني من الأول.
+        """
         if 0 <= index < len(self.rows):
-            old = self.rows[index]
             entry = self.batch.files[index] if index < len(self.batch.files) else None
             if entry is None:
                 self.rebuild()
                 return
-            row = QueueRow(index, entry, selected=(index == self._selected),
-                           expanded=(index == self._expanded), parent=self.holder)
-            self._wire(row)
-            self.rows_layout.insertWidget(index, row)
-            self.rows[index] = row
-            old.setParent(None)
-            old.deleteLater()
+            row = self.rows[index]
+            row.set_selected(index == self._selected)
+            row.update_from(entry, index=index)
             self.refresh_summary()
 
     def _wire(self, row):
         row.clicked.connect(self._on_clicked)
         row.logRequested.connect(self.logRequested.emit)
         row.retryRequested.connect(self.retryRequested.emit)
+        row.redoRequested.connect(self.redoRequested.emit)
         row.expandedChanged.connect(self._on_expanded)
         row.openRequested.connect(self._on_open)
 
@@ -580,6 +707,7 @@ class QueuePanel(QtWidgets.QWidget):
         files = self.batch.files
         word = tr("files_word") if len(files) != 1 else tr("file_word_one")
         self.count.setText(bidi.count("%d" % len(files), word) if files else "")
+        self._apply_busy()
         # الصندوق المستدير ما بيترسمش وهو فاضي: كان بيبان إطار ملهوش لازمة
         self.summary.setVisible(bool(files))
         if not files:

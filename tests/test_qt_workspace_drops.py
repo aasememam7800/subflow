@@ -228,13 +228,17 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
             self.assertFalse(window.burn_mp4(entry))
         self.assertEqual(entry.burned, "")
 
-    def test_a_handed_over_video_is_added_and_starts(self):
+    def test_a_handed_over_video_is_added_and_waits_for_the_start(self):
+        """كليك يمين بيضيف الملف ويقف: البدء قرار الشخص، مش خطوة مخفية."""
         engine, window = self.make({"slow.mp4": "slow"})
         _, (path,) = self.files("slow.mp4")
         window.open_paths([path])
         self.assertEqual([entry.path for entry in window.batch.files], [path])
+        self.assertEqual([], engine.calls,
+                         "a file handed over from Explorer started without being asked")
+        window.start_batch()
         self.assertTrue(wait_until(self.app, lambda: len(engine.calls) == 1),
-                        "a file handed over from Explorer did not start")
+                        "the start control did not start the handed-over file")
         window.cancel()
         self.assertTrue(wait_until(self.app, lambda: not window.is_busy()))
 

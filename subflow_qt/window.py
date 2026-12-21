@@ -24,6 +24,13 @@ from .strings import tr, language_name
 from .workspace import Workspace
 from .watch_panel import WatchPanel
 from . import frozen
+
+# الملف اللي خلص خلاص — بيتمنع إنه يتعمل تاني، وبيفضل في القايمة معلّم بحالته.
+_FINISHED_STATES = tuple(state for state in filestate.ALL
+                         if state != filestate.FAILED)
+
+# الرسم أثناء التشغيل: مرة كل كده على الأكثر، مهما وصل من تقدّم.
+PROGRESS_EMIT_MS = 100
 from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 
 # الخروج: قد إيه بنستنى الشغل يقف، وقد إيه بنستنى بعد ما نقطع الأمر الجاري.
@@ -169,6 +176,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self._runners = []
         self._burn_runner = None
         self._syncing = False
+        self._paused_at = None
+        # التقدّم بيوصل سطر ورا سطر من المحرك، وكل واحد كان بيرسم الصف من
+        # الأول. المؤقّت بيلمّهم: الحالة بتتحدّث كل مرة، والرسم مرة كل
+        # PROGRESS_EMIT_MS على الأكثر.
+        self._progress_index = None
+        self._progress_emit = QtCore.QTimer(self)
+        self._progress_emit.setSingleShot(True)
+        self._progress_emit.setInterval(PROGRESS_EMIT_MS)
+        self._progress_emit.timeout.connect(self._flush_progress)
+        # كمّل بعد وقفة مؤقتة: الملف اللي خلص ما بيتعملش تاني في التكميل.
+        # البدء العادي (من غير وقفة) بيعمل القايمة كلها زي ما كان.
+        self._resume_from_pause = False
         self._sync_runner = None
         self._setup_panel = None
         self._setup_shown = False
@@ -227,6 +246,8 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.addFilesRequested.connect(self.choose_files)
         ws.clearQueueRequested.connect(self.clear_queue)
         ws.startRequested.connect(self.start_batch)
+        ws.pauseRequested.connect(self.pause_batch)
+        ws.redoRequested.connect(self.redo_file)
         ws.cancelRequested.connect(self.cancel)
         ws.fileSelected.connect(self.show_file)
         ws.logRequested.connect(self.open_log)
@@ -681,9 +702,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def open_paths(self, paths):
         """ملف من قايمة كليك يمين: النافذة بترجع، والملف بياخد مساره.
 
-        الفيديو والصوت بيروحوا للطابور ويبدأ على طول، لأن ده كل الغرض من
-        اللفة دي. الترجمة والنص والمستند بيروحوا لمكانهم. النوع اللي التطبيق
-        ما بيعرفهوش بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش.
+        الفيديو والصوت بيروحوا للطابور وبيقفوا مستنيين: الضغط على كليك يمين
+        طلب فتح البرنامج بالملف، مش طلب تشغيله بالإعدادات اللي كانت متسابة من
+        مرة فاتت. اللي بيبدأ هو زرار البدء، زي أي ملف بيتضاف من الشاشة.
+        الترجمة والنص والمستند بيروحوا لمكانهم. النوع اللي التطبيق ما بيعرفهوش
+        بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش.
         """
         self._force_show("the files handed over from Explorer")
         groups = routing.split(paths, self.engine.INPUT_EXTS)
@@ -694,8 +717,11 @@ class MainWindow(QtWidgets.QMainWindow):
         # الطابور، مش الفولدر نفسه.
         folders = [p for p in paths if os.path.isdir(p)]
         added = self.add_paths(media + folders) if (media or folders) else 0
-        if added and not self.is_busy():
-            self.start_batch()
+        if added:
+            # مش بنبدأ من هنا: الملف جه من كليك يمين، وده طلب فتح البرنامج
+            # بالملف. اللي بيقرر يبدأ هو اللي بيشوف الطابور والإعدادات قدامه.
+            self.workspace.lines.status_message(
+                tr("explorer_ready") % (added, tr("start")))
         said = []
         others = [p for p in paths if p not in media and p not in folders]
         if others:
@@ -935,6 +961,27 @@ class MainWindow(QtWidgets.QMainWindow):
             self.start_batch([index])
 
     # ---------- قبل البدء ----------
+    def redo_file(self, index):
+        """«إعادة» على صف: الملف يرجع مستني، والبدء اللي بعده بيعمله تاني."""
+        try:
+            entry = self.batch.files[index]
+        except IndexError:
+            return
+        if self.busy:
+            self.workspace.lines.status_message(tr("why_start_busy"))
+            return
+        entry.state = WAITING
+        entry.error = ""
+        self.batch.changed.emit()
+        self.workspace.refresh_counts()
+
+    def pause_batch(self):
+        """وقفة مؤقتة عند حدود الملف: مش إلغاء، والباقي بيفضل في القايمة."""
+        if self.worker is None or not self.busy:
+            return
+        self.worker.pause()
+        self.workspace.lines.status_message(tr("pausing"))
+
     def open_preflight(self):
         if self.busy or not self.batch.files:
             return
@@ -995,6 +1042,14 @@ class MainWindow(QtWidgets.QMainWindow):
                                                        if 0 <= i < len(self.batch.files)]
         if not files:
             return False
+        # اللي خلص ما بيتعملش تاني - لا في التكميل بعد وقفة، ولا في بدء
+        # عادي. الطابور بيفضل يعرف ده بعد ما البرنامج يتقفل ويتفتح، لأن
+        # الحالة محفوظة مع الجلسة. اللي عايز ملف يتعمل تاني بيدوس «إعادة».
+        files = [entry for entry in files if entry.state not in _FINISHED_STATES]
+        if not files:
+            self.workspace.lines.status_message(tr("queue_all_done"))
+            return False
+        self._resume_from_pause = False
         self.lineset.flush()
         settings = dict(self.settings)
         preset = self.batch.preset
@@ -1037,6 +1092,7 @@ class MainWindow(QtWidgets.QMainWindow):
             entry.plan(settings, self.batch.mode, has_video)
         self.batch.changed.emit()
         self.busy = True
+        self._paused_at = None
         self._set_controls_busy()
         self._queue_paths = queue
         old_thread, old_worker = self.thread, self.worker
@@ -1061,6 +1117,7 @@ class MainWindow(QtWidgets.QMainWindow):
         worker_.file_failed.connect(self._on_file_failed)
         worker_.message.connect(self._on_stage_message)
         worker_.watch_deferred.connect(self.watch_host.watchedDeferred)
+        worker_.paused.connect(self._on_paused)
         worker_.all_done.connect(self._on_all_done)
         worker_.all_done.connect(thread.quit, QtCore.Qt.DirectConnection)
         thread.finished.connect(lambda t=thread, w=worker_: self._cleanup_thread(t, w))
@@ -1326,9 +1383,26 @@ class MainWindow(QtWidgets.QMainWindow):
         except (TypeError, ValueError):
             entry.eta = 0.0
         index = self.batch.files.index(entry)
-        self.batch.fileChanged.emit(index)
+        self._progress_index = index
+        if not self._progress_emit.isActive():
+            self._progress_emit.start()
         if self.batch.current() is entry:
             self.workspace.waveform.set_position(0)
+
+    def _flush_progress(self):
+        """آخر حالة اتجمعت بتوصل مرة واحدة. مفيش إسقاط: المؤقّت بيتقرأ من
+        الطابور دلوقتي، مش من لحظة أول إشارة."""
+        index = self._progress_index
+        self._progress_index = None
+        if index is None or not (0 <= index < len(self.batch.files)):
+            return
+        self.batch.fileChanged.emit(index)
+
+    def _flush_progress_now(self):
+        """قبل أي حالة نهائية: اللي اتجمع بيتكتب قبل ما الصف يتقفل."""
+        if self._progress_emit.isActive():
+            self._progress_emit.stop()
+        self._flush_progress()
 
     def _on_stage_message(self, video, value, rendered):
         """رسالة المحرك الحقيقية بتحرّك مرحلة الملف — مفيش تقدّم مخترع."""
@@ -1436,6 +1510,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.workspace.lines.select_source(index)
 
     def _on_file_done(self, video, srt, txt, rows, info=None):
+        self._flush_progress_now()
         entry, index = self._entry_for(video)
         if entry is None:
             return
@@ -1574,17 +1649,31 @@ class MainWindow(QtWidgets.QMainWindow):
         self.batch.changed.emit()
         self._record_watched(entry, FAILED, "", str(message)[:160], entry.srt or "")
 
+    def _on_paused(self, done, total, next_name):
+        self._paused_at = (done, total)
+        self._resume_from_pause = True
+
     def _on_all_done(self, cancelled, failures, successes):
+        self._flush_progress_now()
         self.busy = False
         self._maybe_finish_pending_close()
+        # الوقفة المؤقتة مش «تم»: الملف اللي ما اشتغلش بيفضل مستني، وإلا
+        # كان هيتخطى في المرة الجاية على إنه خلص وهو ما اتعملش.
+        paused = self._paused_at is not None
         for entry in self.batch.files:
             if entry.state == RUNNING:
-                entry.state = WAITING if cancelled else DONE
+                entry.state = WAITING if (cancelled or paused) else DONE
         self.batch.changed.emit()
         self.workspace.refresh_counts()
+        # الزراير ترجع لحالتها: البدء يقف لو كله خلص، والوقفة تختفي
+        self._set_controls_busy()
         # نهاية الدفعة بتتحكي: كلها فشلت، ولا فيه فشل مع نجاح. الرسالة
         # بتسمّي أول فشل وسببه، لأن «خلص» لوحدها بتوهم إن الملفات طلعت.
         self._say_batch_outcome(cancelled, failures, successes)
+        if self._paused_at:
+            done, total = self._paused_at
+            self._paused_at = None
+            self.workspace.lines.status_message(tr("paused_after") % (done, total))
 
     def _say_batch_outcome(self, cancelled, failures, successes):
         if cancelled:
@@ -1840,6 +1929,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.refresh_last_run()
         try:
             self.workspace.tools.set_job_busy(self.busy)
+        except Exception:
+            pass
+        try:
+            self.workspace.queue.set_busy(self.busy)
         except Exception:
             pass
 

@@ -2,6 +2,7 @@
 """Workspace queue, run lifecycle and progress."""
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -37,6 +38,29 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertFalse(window.start_batch())
         folder, (movie,) = self.files("movie.mp4")
         self.assertEqual(window.add_paths([movie]), 1)
+
+    def test_a_file_handed_over_from_explorer_fills_the_queue_and_starts_nothing(self):
+        """كليك يمين معناه «افتح البرنامج بالملف»، مش «شغّله بالإعدادات القديمة».
+
+        الملف لازم يوصل الطابور، والنافذة تبان، والشغل ما يبدأش لوحده: اللي
+        بيبدأ هو الزرار اللي قدام الشخص. الاختبار بيمسك الاتنين - إن الطابور
+        اتملى، وإن مفيش شغل بدأ - وبعدين إن الزرار نفسه لسه بيبدأ.
+        """
+        _engine, window = self.make(behavior={})
+        clip = make_video(None, "clip.mp4")
+        window.open_paths([clip])
+        self.assertEqual(1, len(window.batch.files), "the file did not reach the queue")
+        self.assertEqual("waiting", window.batch.files[0].state,
+                         "the explorer route started the file by itself: %r"
+                         % (window.batch.files[0].state,))
+        self.assertFalse(window.is_busy(), "the explorer route started a batch by itself")
+        said = window.workspace.lines.strip_text.text()
+        self.assertIn("1", said, "the window did not say how many files are ready: %r" % (said,))
+        # والزرار اللي بيبدأ، هو اللي بيبدأ
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state != "waiting",
+                                   timeout=10),
+                        "the start control did not start the queued file")
 
     def test_add_paths_filters_dedupes_and_expands_folders(self):
         engine, window = self.make()
@@ -342,8 +366,10 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         window.lineset.load(path)
         self.app.processEvents()
         self.assertTrue(window.start_batch())
-        # الشغل خلص: نشغّل تاني في نفس اللحظة
+        # الشغل خلص: نضيف ملف ونشغّل تاني في نفس اللحظة. (تشغيل نفس الملف
+        # التاني مرفوض بقصد: اللي خلص ما بيتعملش تاني.)
         self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        window.add_paths([make_video(os.path.dirname(path), "clip2.mp4")])
         self.assertTrue(window.start_batch())
         self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
         self.assertEqual(window.batch.files[0].state, "done")
@@ -411,3 +437,98 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
+    """التقدّم بيلف على الصف من غير ما يهدّه: مفيش استبدال، ومفيش طوفان."""
+
+    def _queue_with_two(self):
+        engine, window = self.make(behavior={"a.mp4": "normal", "b.mp4": "normal"},
+                                   lang="en")
+        folder, paths = self.files("a.mp4", "b.mp4")
+        window.add_paths(paths)
+        self.app.processEvents()
+        return engine, window, window.workspace.queue
+
+    def test_a_progress_storm_does_not_emit_one_refresh_per_tick(self):
+        from subflow_qt import window as window_mod
+        from subflow_qt.state import RUNNING
+        _engine, window, panel = self._queue_with_two()
+        window.batch.files[0].state = RUNNING
+        seen = []
+        window.batch.fileChanged.connect(seen.append)
+        ticks = 200
+        for step in range(ticks):
+            window._on_progress(step % 100, 12.0, "step", False)
+        # اللي اتجمع بيتكتب بعد المؤقّت، مش في كل تيك
+        end = time.time() + 1.0
+        while time.time() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertLessEqual(
+            len(seen), 3,
+            "a storm of %d progress ticks produced %d refreshes; the row is being "
+            "rebuilt per tick" % (ticks, len(seen)))
+        entry = window.batch.files[0]
+        self.assertEqual(199 % 100, entry.progress,
+                         "the coalescing lost the last tick instead of keeping it")
+
+    def test_the_row_is_updated_in_place_not_replaced(self):
+        from subflow_qt.state import DONE, RUNNING
+        _engine, window, panel = self._queue_with_two()
+        row = panel.rows[0]
+        before = id(row)
+        entry = window.batch.files[0]
+        entry.state = RUNNING
+        entry.progress = 40
+        window.batch.fileChanged.emit(0)
+        self.app.processEvents()
+        self.assertEqual(before, id(panel.rows[0]),
+                         "the queue replaced the row instead of updating it")
+        self.assertEqual(40, row.progress.value(),
+                         "the in-place update did not set the bar")
+        from subflow_qt.strings import tr
+        self.assertEqual(tr("state_running"), row.chip.text(),
+                         "the in-place update did not set the state chip")
+        entry.state = DONE
+        window.batch.fileChanged.emit(0)
+        self.app.processEvents()
+        self.assertEqual(before, id(panel.rows[0]),
+                         "the row was replaced when its state changed")
+        self.assertEqual(tr(entry.state_key()), row.chip.text(),
+                         "the chip kept the old state text")
+
+    def test_a_state_change_that_only_emits_file_changed_still_repaints_the_badge(self):
+        """ترجمة خلصت أو فشلت بتبعت fileChanged لوحدها، من غير rebuild."""
+        from subflow_qt.queue import STATE_COLORS
+        from subflow_qt.state import DONE, WAITING
+        _engine, window, panel = self._queue_with_two()
+        row = panel.rows[0]
+        entry = window.batch.files[0]
+        self.assertEqual(WAITING, entry.state)
+        self.assertIn(STATE_COLORS[WAITING][1], row.chip.styleSheet())
+        entry.state = DONE
+        window.batch.fileChanged.emit(0)     # اللي _translate_done بيعمله بالظبط
+        self.app.processEvents()
+        self.assertIs(row, panel.rows[0],
+                      "the row was rebuilt, so this test is not testing the in-place path")
+        self.assertIn(STATE_COLORS[DONE][1], row.chip.styleSheet(),
+                      "the badge kept the old state colour on a transition that only "
+                      "emits fileChanged, so the row shows a stale badge")
+        self.assertNotIn(STATE_COLORS[WAITING][1], row.chip.styleSheet())
+
+    def test_the_row_never_leaves_the_panel_during_progress(self):
+        _engine, window, panel = self._queue_with_two()
+        row = panel.rows[0]
+        misses = 0
+        for _ in range(50):
+            window.batch.fileChanged.emit(0)
+            if not row.isVisible():
+                misses += 1
+            self.app.processEvents()
+        self.assertEqual(0, misses,
+                         "the row was detached for %d of 50 refreshes, which is the "
+                         "gap a person sees as a missing row" % misses)
+        self.assertIs(panel.holder, row.parent(),
+                      "the row's parent changed, so it was rebuilt")

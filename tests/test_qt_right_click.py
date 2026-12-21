@@ -229,6 +229,9 @@ class WindowComesForwardTest(_WindowTest):
         clip = test_qt.make_video(folder, "slow.mp4")
         fake.behavior["slow.mp4"] = "slow"
         self.take(window, [clip], wait=False)
+        # كليك يمين ما بقاش بيبدأ لوحده: الشغل بيبدأ من الزرار، فالاختبار
+        # بيدوسه عشان يوصل للحالة اللي بيسأل عنها - نافذة بتشتغل وقت الإغلاق.
+        window.start_batch()
         self.assertTrue(window.is_busy(),
                         "the batch was not running, so the close never had to decide")
 
