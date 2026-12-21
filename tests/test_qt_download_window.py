@@ -1,0 +1,132 @@
+# -*- coding: utf-8 -*-
+"""نافذة التنزيل: النسبة بالبايت، والوقف، والقفل اللي ما بيلغيش الشغل."""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+
+from test_qt import HAVE_QT, WorkspaceFixture  # noqa: E402
+
+if HAVE_QT:
+    from test_qt import QtCore, QtWidgets
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class DownloadWindowTest(unittest.TestCase):
+    def setUp(self):
+        import i18n
+        i18n.load()
+        i18n.set_language("en")
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        from subflow_qt.download_window import DownloadWindow
+        self.window = DownloadWindow()
+        self.addCleanup(self.window.deleteLater)
+        self.stops = []
+        self.changes = []
+        self.window.stopRequested.connect(lambda: self.stops.append(1))
+        self.window.changeRequested.connect(lambda: self.changes.append(1))
+
+    def test_the_percentage_is_bytes_not_a_guess(self):
+        self.window.begin("C:/models/en-ar.part", total=80 * 1024 * 1024)
+        self.window.progress(20 * 1024 * 1024, 80 * 1024 * 1024)
+        self.assertIn("20.0 MB", self.window.bytes_line.text())
+        self.assertIn("80.0 MB", self.window.bytes_line.text())
+        self.assertIn("25%", self.window.bytes_line.text())
+        self.assertEqual(25, self.window.bar.value())
+
+    def test_it_shows_where_the_bytes_are_going(self):
+        self.window.begin("C:/models/en-ar.part", total=1000)
+        self.assertIn("en-ar.part", self.window.path.text())
+
+    def test_a_resumed_download_says_where_it_starts_from(self):
+        self.window.begin("C:/models/en-ar.part", total=80 * 1024 * 1024,
+                          already=40 * 1024 * 1024)
+        self.assertIn("40.0 MB", self.window.state.text())
+        self.assertIn("40.0 MB", self.window.bytes_line.text())
+
+    def test_closing_the_window_does_not_cancel_the_download(self):
+        self.window.begin("C:/models/en-ar.part", total=1000)
+        self.window.progress(500, 1000)
+        self.window.close()
+        self.assertEqual([], self.stops,
+                         "closing the window stopped the download")
+        self.assertFalse(self.window.isVisible(), "the window did not close")
+        self.assertIn("does not stop", self.window.state.text().lower(),
+                      "the window did not say the work carries on")
+
+    def test_the_stop_button_is_the_thing_that_stops(self):
+        self.window.begin("C:/models/en-ar.part", total=1000)
+        self.window.stop_btn.click()
+        self.assertEqual([1], self.stops, "the stop button did not ask for a stop")
+        self.assertFalse(self.window.stop_btn.isEnabled(),
+                         "stop stayed clickable after it was pressed")
+        self.assertIn("Stopping", self.window.state.text())
+
+    def test_change_is_offered_but_not_while_it_is_downloading(self):
+        self.window.begin("C:/models/en-ar.part", total=1000)
+        self.assertFalse(self.window.change_btn.isEnabled(),
+                         "change was offered mid-download")
+        self.window.finish()
+        self.assertTrue(self.window.change_btn.isEnabled(),
+                        "change was not offered once the download ended")
+        self.window.change_btn.click()
+        self.assertEqual([1], self.changes)
+
+    def test_finishing_fills_the_bar_and_says_done(self):
+        self.window.begin("C:/models/en-ar.part", total=1000)
+        self.window.progress(1000, 1000)
+        self.window.finish()
+        self.assertEqual(100, self.window.bar.value())
+        self.assertFalse(self.window.stop_btn.isEnabled())
+
+    def test_it_is_modeless(self):
+        self.window.begin("C:/models/en-ar.part", total=1000)
+        self.assertFalse(self.window.isModal(),
+                         "the download window is modal: it blocks the rest of the app")
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class WiringTest(WorkspaceFixture, unittest.TestCase):
+    """التنزيل بيفتح نافذته، وقفلها ما بيلغيش الشغل."""
+
+    class Runner(object):
+        def __init__(self):
+            self.cancelled = 0
+
+        def cancel(self):
+            self.cancelled += 1
+
+    def test_starting_a_download_opens_the_window_modeless(self):
+        _engine, window = self.make(behavior={}, lang="en")
+        runner = self.Runner()
+        window._download_start(["en-ar"], runner)
+        shown = window._download_window
+        self.assertIsNotNone(shown, "no download window was created")
+        self.assertTrue(shown.isVisible(), "the download window did not open")
+        self.assertFalse(shown.isModal(), "the download window is modal")
+        self.assertIn("en-ar", shown.path.text())
+
+    def test_closing_the_download_window_does_not_cancel_the_runner(self):
+        _engine, window = self.make(behavior={}, lang="en")
+        runner = self.Runner()
+        window._download_start(["en-ar"], runner)
+        shown = window._download_window
+        shown.close()
+        self.assertEqual(0, runner.cancelled,
+                         "closing the window cancelled the download")
+        self.assertFalse(shown.isVisible())
+
+    def test_the_stop_button_asks_the_runner_to_cancel(self):
+        _engine, window = self.make(behavior={}, lang="en")
+        runner = self.Runner()
+        window._download_start(["en-ar"], runner)
+        window._download_window.stop_btn.click()
+        self.assertEqual(1, runner.cancelled,
+                         "the stop button did not reach the runner")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

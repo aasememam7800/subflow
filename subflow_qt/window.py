@@ -22,6 +22,7 @@ from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, MIXED_SOURCE,
                     MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE, load_lines)
 from .strings import tr, language_name
 from .workspace import Workspace
+from .download_window import DownloadWindow
 from .watch_panel import WatchPanel
 from . import frozen
 
@@ -185,6 +186,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._progress_emit.setSingleShot(True)
         self._progress_emit.setInterval(PROGRESS_EMIT_MS)
         self._progress_emit.timeout.connect(self._flush_progress)
+        self._download_window = None
+        self._download_runner = None
         self._sync_runner = None
         self._setup_panel = None
         self._setup_shown = False
@@ -1811,21 +1814,72 @@ class MainWindow(QtWidgets.QMainWindow):
             for pair in pairs:
                 def progress(read, total, pair=pair):
                     percent = int(read * 100 / total) if total else 0
-                    if percent:
-                        ctx.progress(percent)
-                        ctx.status(tr("downloading") % (pair, percent))
+                    ctx.progress(percent)
+                    ctx.status(tr("downloading") % (pair, percent))
+                    self._download_progress(read, total)
                 self.engine.install_model(pair, progress, ctx.cancel)
             return pairs
 
         self.busy = True
         self._set_controls_busy()
         runner = self._spawn_runner()
+        self._download_start(pairs, runner)
         runner.result.connect(lambda _pairs: self._models_ready(dialog))
-        runner.failed.connect(lambda message: self.workspace.lines.status_message(
-            str(self.engine.download_reason(message))))
+        runner.failed.connect(lambda message: self._download_failed(message))
+        runner.cancelled.connect(self._download_stopped)
         runner.finished.connect(self._download_finished)
         runner.start(work, on_error=lambda error: self.engine.download_reason(error))
         return True
+
+    # ---------- نافذة التنزيل ----------
+    def _download_window_or_make(self):
+        window = self._download_window
+        if window is None:
+            window = DownloadWindow(self)
+            window.stopRequested.connect(self._download_stop)
+            window.changeRequested.connect(self._download_change)
+            self._download_window = window
+        return window
+
+    def _download_start(self, pairs, runner):
+        """النافذة بتفتح على المسار والحجم قبل أول بايت، مش بعد ما يخلص."""
+        window = self._download_window_or_make()
+        self._download_runner = runner
+        total = 0
+        try:
+            total = int(self.engine.translate_model_mb(pairs)) * 1024 * 1024
+        except Exception:
+            total = 0
+        window.begin(", ".join(pairs), total=total)
+
+    def _download_progress(self, read, total):
+        window = self._download_window
+        if window is not None:
+            window.progress(read, total)
+
+    def _download_stop(self):
+        runner = self._download_runner
+        if runner is not None:
+            runner.cancel()
+
+    def _download_stopped(self):
+        window = self._download_window
+        if window is not None:
+            window.stopped()
+        self.workspace.lines.status_message(tr("download_stopping"))
+
+    def _download_failed(self, message):
+        reason = str(self.engine.download_reason(message))
+        window = self._download_window
+        if window is not None:
+            window.finish(reason)
+        self.workspace.lines.status_message(reason)
+
+    def _download_change(self):
+        window = self._download_window
+        if window is not None:
+            window.hide()
+        self.open_preflight()
 
     def _models_ready(self, dialog=None):
         self.workspace.lines.status_message(tr("download_model_done"))
@@ -1836,6 +1890,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 pass
 
     def _download_finished(self):
+        window = self._download_window
+        if window is not None and window.isVisible():
+            window.finish()
+        self._download_runner = None
         self.busy = False
         self.set_sync_state()
         self.refresh_last_run()
