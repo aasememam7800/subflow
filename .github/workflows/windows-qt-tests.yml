@@ -68,15 +68,49 @@ jobs:
           # cannot be made") and the runner fails the run as an unexplained
           # skip - which is the correct behaviour, and exactly what the first
           # run of this job did.
+          #
+          # Two pinned sources, in order, like build-windows.yml and
+          # preview-pane.yml. The primary host returns 503 under load, and a
+          # job that fails because a third-party site is having a bad day is
+          # the flake that keeps this job out of the required set. A hash
+          # mismatch is never retried on the same bytes, so the fallback can
+          # only ever supply the same build.
           FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
           FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+          FFMPEG_FALLBACK_URL: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-16-13-58/ffmpeg-n9.1-53-gc00b149001-win64-gpl-9.1.zip'
+          FFMPEG_FALLBACK_SHA256: 'c678a19b29bf283f296604f8c0c2a03e948385fa0e1ebfcf7fb1b9d0b458f16f'
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip
-          $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
-          Write-Host "ffmpeg sha256 computed: $hash"
-          Write-Host "ffmpeg sha256 expected: $($env:FFMPEG_SHA256)"
-          if ($hash -ne $env:FFMPEG_SHA256) { Write-Error "ffmpeg hash mismatch: $hash"; exit 1 }
+          function Get-Pinned([string]$Url, [string]$Sha, [string]$Zip) {
+            try {
+              Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing -TimeoutSec 300
+            } catch {
+              Write-Host "ffmpeg download failed: $Url"
+              Write-Host $_.Exception.Message
+              return $false
+            }
+            $actual = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
+            Write-Host "ffmpeg sha256 computed: $actual"
+            if ($actual -ne $Sha.ToLower()) {
+              Write-Host "sha256 mismatch for $Url : expected $($Sha.ToLower())"
+              Remove-Item $Zip -Force
+              return $false
+            }
+            return $true
+          }
+          $sources = @(
+            @{ Name = 'primary'; Url = $env:FFMPEG_URL; Sha = $env:FFMPEG_SHA256 },
+            @{ Name = 'fallback'; Url = $env:FFMPEG_FALLBACK_URL; Sha = $env:FFMPEG_FALLBACK_SHA256 }
+          )
+          $got = $false
+          foreach ($source in $sources) {
+            Write-Host "trying the $($source.Name) ffmpeg source"
+            if (Get-Pinned $source.Url $source.Sha 'ffmpeg.zip') { $got = $true; break }
+          }
+          if (-not $got) {
+            Write-Error 'no ffmpeg source could be downloaded and verified; refusing to run without a verified binary'
+            exit 1
+          }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
           $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffprobe.exe | Select-Object -First 1
@@ -112,7 +146,16 @@ jobs:
             # The layout guard measures the window at the design size, which
             # needs a screen that can hold it. It is reported missing, not
             # fatal, on a branch that predates it.
-            'tests/test_layout_fit.py'
+            'tests/test_layout_fit.py',
+            # The surfaces this work actually touches. A rendering defect in
+            # the queue sat green through every offscreen check for a whole
+            # night; the fix is to run those files where the paint path is the
+            # real one. Each is reported missing rather than fatal, so this
+            # list can name a file that lands later.
+            'tests/test_qt_workspace_queue.py',
+            'tests/test_qt_workspace_drops.py',
+            'tests/test_qt_start_control.py',
+            'tests/test_qt_download_window.py'
           )
           $files = @($wanted | Where-Object { Test-Path $_ })
           $missing = @($wanted | Where-Object { -not (Test-Path $_) })
