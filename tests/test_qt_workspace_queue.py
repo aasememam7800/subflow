@@ -499,6 +499,30 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(tr(entry.state_key()), row.chip.text(),
                          "the chip kept the old state text")
 
+    def test_a_new_row_fits_its_name_once(self):
+        """الصف الجديد بيتقص مرة واحدة: الاسم الكامل بيتسجّل قبل مقارنة الشارة."""
+        from subflow_qt import queue as queue_mod
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        calls = []
+        original = queue_mod.QueueRow._fit_name
+
+        def counted(inner):
+            calls.append(1)
+            return original(inner)
+
+        queue_mod.QueueRow._fit_name = counted
+        try:
+            queue_mod.QueueRow(0, entry)
+        finally:
+            queue_mod.QueueRow._fit_name = original
+        self.assertEqual(1, len(calls),
+                         "a new row measured its name %d times" % len(calls))
+
     def test_a_long_name_is_not_remeasured_on_every_progress_tick(self):
         """القص بيتحسب لما الاسم يتغيّر، مش كل تيك.
 
@@ -533,55 +557,90 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
             "guard is comparing the elided label with the full name" % len(calls))
 
     def test_the_name_is_re_elided_when_the_badge_gets_narrower(self):
-        """الشارة بتقصر مع الحالة، والاسم لازم يتعاد قصه على عرضها الجديد.
+        """الشارة بتتغيّر عرضها من غير أي resize للصف، والاسم لازم يتعاد قصه.
 
-        العرض اللي القص بيتحسب عليه هو عرض الشارة، والشارة بتتغيّر عرضها مع نص
-        الحالة من غير أي resize للصف. من غير إعادة القص، الاسم بيفضل مقصوص على
-        عرض شارة مش موجودة، والحروف الزيادة تفضل مستخبية لآخر تحديث للاسم.
+        العرض اللي القص بيتحسب عليه هو عرض الشارة نفسه، فالتست بيدير عرضها
+        بنص معروف بدل ما يعتمد على فرق الطول بين نصين مترجمين: تغيير كلمة
+        إنجليزية ما يصحّش يفشّل تست بيوصف الميكانيزم.
         """
         from subflow_qt import queue as queue_mod
-        from subflow_qt.state import DONE, WAITING
         long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
         _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
         folder, paths = self.files(long_name)
         window.add_paths(paths)
         self.app.processEvents()
         row = window.workspace.queue.rows[0]
-        entry = window.batch.files[0]
-        self.assertEqual(WAITING, entry.state)
         self.assertNotEqual(long_name, row.name.text(),
                             "the label was not elided, so this test proves nothing")
 
-        # عرض الشارة في الحالتين، من الصف نفسه: نص الحالة هو اللي بيحدد العرض
+        badge = {"text": "a much wider badge text than the narrow one"}
+        row._chip_text = lambda: badge["text"]
+        row._texts()
         wide_chip = row.chip.sizeHint().width()
-        entry.state = DONE
+        wide_name = row.name.text()
+
+        badge["text"] = "x"
         row._texts()
         narrow_chip = row.chip.sizeHint().width()
-        entry.state = WAITING
-        row._texts()
         self.assertLess(narrow_chip, wide_chip,
-                        "the badge does not get narrower, so this test proves nothing")
+                        "the badge did not get narrower, so this test proves nothing")
 
-        calls = []
-        original = queue_mod.QueueRow._fit_name
-
-        def counted(inner):
-            calls.append(1)
-            return original(inner)
-
-        queue_mod.QueueRow._fit_name = counted
-        try:
-            entry.state = DONE
-            row._texts()
-        finally:
-            queue_mod.QueueRow._fit_name = original
-
-        self.assertTrue(calls, "the badge got narrower and the name was never re-elided")
         expected = row.name.fontMetrics().elidedText(
             row._name_full, QtCore.Qt.ElideMiddle,
-            row.width() - 22 - (row.chip.sizeHint().width() + 12))
+            queue_mod._name_room(row.width(), narrow_chip))
+        self.assertNotEqual(wide_name, row.name.text(),
+                            "the name kept the elision it had for the wider badge")
         self.assertEqual(expected, row.name.text(),
                          "the name is not showing the elision for the badge it has")
+
+    def test_a_font_change_re_elides_the_name(self):
+        """خط أكبر بيغيّر القياسات من غير resize، فالقص لازم يتعاد."""
+        from subflow_qt import queue as queue_mod
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        before = row.name.text()
+        self.assertNotEqual(long_name, before,
+                            "the label was not elided, so this test proves nothing")
+
+        font = row.name.font()
+        font.setPointSize(font.pointSize() + 8)
+        row.name.setFont(font)
+        self.app.processEvents()
+
+        wanted = row.name.fontMetrics().elidedText(
+            row._name_full, QtCore.Qt.ElideMiddle,
+            row.width() - queue_mod.BAR_WIDTH - 2 * queue_mod.BODY_MARGIN
+            - queue_mod.BODY_SPACING - row.chip.sizeHint().width())
+        self.assertEqual(wanted, row.name.text(),
+                         "the label kept the elision it measured with the old font")
+        self.assertNotEqual(before, row.name.text(),
+                            "the elision did not change with the font, so nothing was recomputed")
+
+    def test_a_narrow_row_never_keeps_an_elision_for_a_wider_one(self):
+        """صف ضيّق بيتقص على عرضه هو، مش على العرض اللي كان قبله."""
+        from subflow_qt import queue as queue_mod
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        wide = row.name.text()
+        self.assertNotEqual(long_name, wide,
+                            "the label was not elided, so this test proves nothing")
+
+        row.resize(60, row.height())
+        row._fit_name()
+        room = queue_mod._name_room(row.width(), row.chip.sizeHint().width())
+        self.assertLess(room, 40, "the row is not narrow enough for this test")
+        self.assertNotEqual(wide, row.name.text(),
+                            "a row too narrow for a name kept the elision of a wider row")
+        self.assertEqual("", row.name.text(),
+                         "a row with no room left a name on screen")
 
     def test_a_state_change_that_only_emits_file_changed_still_repaints_the_badge(self):
         """ترجمة خلصت أو فشلت بتبعت fileChanged لوحدها، من غير rebuild."""

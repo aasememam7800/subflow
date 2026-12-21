@@ -21,6 +21,18 @@ from .widgets import button, label
 # الملف اللي خلص خلاص: البدء بيتخطاه، و«إعادة» بترجّعه مستني.
 FINISHED_STATES = tuple(state for state in filestate.ALL if state != filestate.FAILED)
 
+# أرقام جسم الصف، مكتوبة مرة واحدة: _build بيبني بيها، و_fit_name بيحسب بيها
+# العرض اللي الاسم بياخده. لما كانت مكتوبة في الاتنين، أي تغيير في الهامش كان
+# بيسيب حساب القص غلط من غير ما حاجة تقول.
+BAR_WIDTH = 3          # شريط الحالة على أول الصف
+BODY_MARGIN = 8        # هامش جسم الصف يمين وشمال
+BODY_SPACING = 6       # المسافة بين عمود النص والشارة
+
+
+def _name_room(row_width, chip_width):
+    """العرض المتاح للاسم في صف بالعرض ده وشارة بالعرض ده."""
+    return row_width - BAR_WIDTH - 2 * BODY_MARGIN - BODY_SPACING - chip_width
+
 MODE_TEXT = {MODE_TRANSCRIBE: "mode_transcribe_short",
              MODE_TRANSCRIBE_TRANSLATE: "mode_transcribe_translate_short",
              MODE_TRANSLATE: "mode_translate_short"}
@@ -157,12 +169,12 @@ class QueueRow(QtWidgets.QFrame):
 
         self.bar = QtWidgets.QFrame()
         self.bar.setObjectName("QueueBar")
-        self.bar.setFixedWidth(3)
+        self.bar.setFixedWidth(BAR_WIDTH)
         outer.addWidget(self.bar)          # أول عنصر: على اليمين في العربي
 
         body = QtWidgets.QHBoxLayout()
-        body.setContentsMargins(8, 4, 8, 4)
-        body.setSpacing(6)
+        body.setContentsMargins(BODY_MARGIN, 4, BODY_MARGIN, 4)
+        body.setSpacing(BODY_SPACING)
 
         text = QtWidgets.QVBoxLayout()
         text.setContentsMargins(0, 0, 0, 0)
@@ -170,6 +182,10 @@ class QueueRow(QtWidgets.QFrame):
         self.name = label("", "QueueName")
         self.name.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         self.name.setFixedHeight(17)
+        # تغيير الخط (ثيم، مقاس واجهة، شاشة بمعدل تكبير مختلف) بيغيّر قياسات
+        # النص من غير أي resize للصف، فالقص القديم بيفضل على الشاشة. الفلتر
+        # ده بيوصل التغيير للي بيحسب القص.
+        self.name.installEventFilter(self)
         self.meta = label("", "QueueMeta")
         self.meta.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         self.meta.setFixedHeight(17)
@@ -298,14 +314,17 @@ class QueueRow(QtWidgets.QFrame):
             self.chip.setStyleSheet(chip_style(entry.state))
         # عرض الشارة بيتغيّر مع نص الحالة من غير resize، فالاسم بيتعاد قصه
         # لما العرض ده يتغيّر - مش لما الاسم يتغيّر بس.
-        chip_width = self.chip.sizeHint().width()
-        if chip_width != self._chip_width:
-            self._chip_width = chip_width
-            self._fit_name()
         name = bidi.filename(entry.name)
-        if self._name_full != name:
+        renamed = self._name_full != name
+        if renamed:
             self._name_full = name
             self.name.setText(name)
+        # عرض الشارة بيتغيّر مع نص الحالة من غير resize، فالاسم بيتعاد قصه لما
+        # العرض ده يتغيّر - مش لما الاسم يتغيّر بس. والاسم الكامل بيتسجّل قبل
+        # المقارنة، فالصف الجديد بيتقص مرة واحدة مش مرتين.
+        chip_width = self.chip.sizeHint().width()
+        if renamed or chip_width != self._chip_width:
+            self._chip_width = chip_width
             self._fit_name()
         if self.name.toolTip() != entry.path:
             self.name.setToolTip(entry.path)
@@ -463,14 +482,21 @@ class QueueRow(QtWidgets.QFrame):
     def _fit_name(self):
         """اسم الملف بيتقص بـ«…» عند عرضه: من غير كده كان بيمشي تحت شيب
         الحالة في عمود ضيق، فيبان الاتنين فوق بعض."""
-        room = self.width() - 22 - (self.chip.sizeHint().width() + 12)
-        if room <= 40:
+        if self.width() <= 0:
+            # الصف لسه ما اخدش عرضه من الليّ أوت، فمفيش عرض يتقص عليه. ده مش
+            # استثناء للصف الضيق: الضيق بيتقص برضه، والنص بيقصر لحد ما يختفي.
             return
+        room = _name_room(self.width(), self.chip.sizeHint().width())
         full = self._name_full or bidi.filename(self.entry.name)
         elided = self.name.fontMetrics().elidedText(
             full, QtCore.Qt.ElideMiddle, room)
         if elided != self.name.text():
             self.name.setText(elided)
+
+    def eventFilter(self, watched, event):
+        if watched is self.name and event.type() == QtCore.QEvent.FontChange:
+            self._fit_name()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
