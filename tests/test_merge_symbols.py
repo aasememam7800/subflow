@@ -280,3 +280,82 @@ def test_the_same_merge_is_judged_once_the_base_names_the_side_that_dropped_it()
     assert code == 0, text
     assert "result: OK" in text, text
     assert "blind" not in text, text
+
+def _ci_shape_repo(reverse=False):
+    """الدمج اللي بيحصل فعلًا في CI: main مشى بعد نقطة التفرّع، والفرع دمج main.
+
+    main عنده M1 (شال beta) وM2 بعده، والفرع دمج M1. الـbase في CI هو tip
+    origin/main، يعني M2 - أحدث من الأب اللي في الدمج. `reverse=True` بيعمل نفس
+    الدمج بعكس ترتيب الأبوين (main هو الأول)، عشان الحارس ما يعتمدش على الترتيب.
+    """
+    repo = _new_repo(tempfile.mkdtemp())
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n")
+    fork = _commit(repo, "fork")
+    _git(repo, "checkout", "-q", "-b", "feature", fork)
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n"
+                          "\n\ndef delta():\n    return 4\n")
+    _commit(repo, "feature adds delta()")
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef gamma():\n    return 3\n")
+    m1 = _commit(repo, "main drops beta and adds gamma()")
+    _write(repo, "README.txt", "main moved on\n")
+    m2 = _commit(repo, "main moves on")
+
+    resolved = "def alpha():\n    return 1\n\n\ndef gamma():\n    return 3\n\n\ndef delta():\n    return 4\n"
+    if reverse:
+        # main هو الأب الأول: الدمج اتعمل على M1 نفسه، والفرع هو الأب التاني
+        _git(repo, "checkout", "-q", m1)
+        head = _merge_resolving(repo, "feature", "lib.py", resolved, "main merges feature")
+    else:
+        _git(repo, "checkout", "-q", "feature")
+        head = _merge_resolving(repo, m1, "lib.py", resolved, "feature merges main")
+    return repo, fork, m1, m2, head
+
+
+def _run(repo, base, head):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(["--repo", repo, "--base", base, "--head", head])
+    return code, out.getvalue()
+
+
+def test_a_parent_that_is_exactly_the_base_is_attributed():
+    """الأب اللي في الدمج هو الـbase نفسه: الدمج بيتحكم فيه، والغياب الموروث ما بيتقالش."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    code, text = _run(repo, m1, head)
+    assert code == 0, text
+    assert "blind" not in text, text
+    assert "result: OK" in text, text
+
+
+def test_a_parent_that_is_an_ancestor_of_a_newer_base_is_attributed():
+    """شكل CI: الـbase هو tip origin/main، أحدث من الأب اللي في الدمج."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    code, text = _run(repo, m2, head)
+    assert code == 0, text
+    assert "blind" not in text, text
+    assert "result: OK" in text, text
+
+
+def test_the_guard_does_not_depend_on_the_parent_order():
+    """نفس الدمج بترتيب أبوين معكوس: الحارس بيتحكم، مش بيعمى."""
+    repo, fork, m1, m2, head = _ci_shape_repo(reverse=True)
+    code, text = _run(repo, m2, head)
+    assert code == 0, text
+    assert "blind" not in text, text
+    assert "result: OK" in text, text
+    assert _git(repo, "rev-parse", "%s^1" % head) == m1, "the merge was not built the other way round"
+
+
+def test_a_blind_merge_names_its_sha_and_both_parents_and_says_nothing_else():
+    """مفيش أب في تاريخ الـbase: بيتسمّى الدمج وأبواه، ومفيش LOST ولا OK."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    code, text = _run(repo, fork, head)
+    first = _git(repo, "rev-parse", "%s^1" % head)
+    second = _git(repo, "rev-parse", "%s^2" % head)
+    assert code == 1, text
+    assert "blind %s" % head[:7] in text, text
+    assert first[:7] in text and second[:7] in text, text
+    assert "--base" in text and "narrow the range" in text, text
+    assert "LOST" not in text, text
+    assert "result: OK" not in text, text
