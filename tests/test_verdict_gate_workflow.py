@@ -190,6 +190,18 @@ class TheCommentPath(unittest.TestCase):
                       "a write through an alias passed as if it had been checked: %r"
                       % (writes,))
 
+    def test_an_alias_declared_with_a_prefix_is_still_followed(self):
+        """export / readonly / local / declare، والاسم بين علامات: كلهم بيتتبعوا."""
+        for prefix in ("", "export ", "readonly ", "local ", "declare -x "):
+            sample = (
+                "          %sout=\"$GITHUB_OUTPUT\"\n"
+                "          echo \"a=b\" >> \"$out\"\n" % prefix)
+            writes = output_writes(sample)
+            kinds = [kind for _line, kind, _body in writes]
+            self.assertIn("unknown", kinds,
+                          "an alias declared with %r was not followed: %r"
+                          % (prefix or "no prefix", writes))
+
     def test_an_echo_line_is_checked_rather_than_skipped(self):
         """مفيش سطر echo بيتخطى: النص الحر بيترصد زي أي حاجة تانية."""
         for sample in ('          echo "just some text" >> "$GITHUB_OUTPUT"\n',
@@ -345,7 +357,9 @@ def output_writes(block, offset=0):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        assigned = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=[\"']?\$\{?GITHUB_OUTPUT", stripped)
+        assigned = re.match(r"^(?:(?:export|readonly|local|declare)(?:\s+-\w+)*\s+)?"
+                            r"[\"']?([A-Za-z_][A-Za-z0-9_]*)[\"']?=[\"']?\$\{?GITHUB_OUTPUT",
+                            stripped)
         if assigned:
             aliases.add(assigned.group(1))
             writes.append((number, "unknown", stripped))
