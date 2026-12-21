@@ -15,6 +15,15 @@
 
 بيخرج 0 لو مفيش غياب مش مكتوب، و1 لو فيه.
 
+**النطاق:** الدمجات اللي الفرع عملها، يعني `--base..--head`. نقطة البداية
+المسجّلة (`--since` أو الملف) بتحجب الدمجات اللي قبلها، ومش بتحل محل
+`--base`: لما كانت بتحل محله كان تاريخ main اللي بعد النقطة بيتحسب دمجات
+فرع، وفي #143 طلّع ٣٠ غياب منهم ٢٩ من دمجات main نفسها.
+
+**الغياب الموروث:** اسم كان موجود في نقطة تفرّع الناحيتين والناحية اللي جاية
+من main شالته قبل الدمج — الدمج نزّل غياب main، ما ضيّعش حاجة. الاسم اللي
+الفرع ضافه بعد التفرّع بيتقال دايمًا.
+
 **الحد اللي البوّابة دي مش بتقيسه، مكتوب هنا عشان محدش يفترض إنها بتقيسه:**
 البوّابة بتقارن أسماء عامة. مش بتشوف نداء على خاصية في صنف اتمسح. مثال من
 الشغل نفسه: main شال `DropZone`، والفرع لسه بينادي عليه، فالنتيجة ظهرت
@@ -78,24 +87,56 @@ def changed_paths(repo, sha, parent):
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
-def merge_commits(repo, base, head):
+def merge_base(repo, first, second):
+    out = subprocess.run(["git", "-C", repo, "merge-base", first, second],
+                         capture_output=True, text=True, encoding="utf-8",
+                         errors="replace")
+    return out.stdout.strip()
+
+
+def is_ancestor(repo, sha, ref):
+    """هل الكوميت ده جزء من تاريخ `ref`؟ (يعني ناحية الـbase)"""
+    if not (sha and ref):
+        return False
+    return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor",
+                           sha, ref], capture_output=True).returncode == 0
+
+
+def merge_commits(repo, base, head, since=""):
+    """الدمجات اللي الفرع عملها، مش اللي في تاريخ main.
+
+    `base..head` بيستثني كل حاجة main وصلها، فدمجات main نفسها ما بتدخلش.
+    `since` بتحجب اللي قبلها، مش بتحل محل `base`.
+    """
     out = git(repo, "rev-list", "--merges", "%s..%s" % (base, head))
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    merges = [line.strip() for line in out.splitlines() if line.strip()]
+    if not since:
+        return merges
+    return [sha for sha in merges if not is_ancestor(repo, sha, since)]
 
 
-def find_losses(repo, base, head):
+def find_losses(repo, base, head, since=""):
     """(module, name, merge sha) لكل اسم عام ضاع في دمج ولسه ضايع في النهاية.
 
     الاسم اللي ضاع في دمج ورجع بعدين مش غياب: البوّابة بتسأل عن اللي لسه
     ناقص على رأس الفرع، مش عن تاريخ الجروح.
+
+    والاسم اللي كان في نقطة التفرّع والناحية اللي جاية من main شالته قبل
+    الدمج مش ضياع: الدمج نزّل غياب main. الاسم اللي الفرع ضافه بعد التفرّع
+    مش في نقطة التفرّع، فبيفضل يتقال.
     """
     losses = []
     head_blobs = {}
-    for sha in merge_commits(repo, base, head):
+    for sha in merge_commits(repo, base, head, since):
         parents = git(repo, "rev-list", "--parents", "-n", "1", sha).split()[1:]
         if len(parents) < 2:
             continue
         first, second = parents[0], parents[1]
+        fork = merge_base(repo, first, second)
+        # ناحية main في الدمج ده: الأب اللي base وصله. في دمج على الفرع
+        # الأب التاني هو اللي base وصله، وفي إعادة رصف على main العكس.
+        base_sides = [parent for parent in (first, second)
+                      if is_ancestor(repo, parent, base)]
         touched = set(changed_paths(repo, sha, first)) | set(changed_paths(repo, sha, second))
         for path in sorted(touched):
             if not path.endswith(".py"):
@@ -105,11 +146,21 @@ def find_losses(repo, base, head):
             result = public_names(blob(repo, sha, path))
             if not (mine or theirs):
                 continue  # الملف نفسه مش موجود في الناحيتين
-            for name in sorted((mine | theirs) - result):
+            lost = (mine | theirs) - result
+            if not lost:
+                continue
+            before = public_names(blob(repo, fork, path))
+            on_base = set()
+            for parent, names in ((first, mine), (second, theirs)):
+                if parent in base_sides:
+                    on_base |= names
+            for name in sorted(lost):
                 if path not in head_blobs:
                     head_blobs[path] = public_names(blob(repo, head, path))
                 if name in head_blobs[path]:
                     continue  # اتشال في الدمج ده ورجع بعدين: مش غياب دلوقتي
+                if base_sides and name in before and name not in on_base:
+                    continue  # main شاله قبل الدمج: الغياب ده جاي من main
                 losses.append((path, name, sha))
     return losses
 
@@ -184,8 +235,16 @@ def main(argv=None):
               "no merges to check. Fetch the history (fetch-depth: 0) rather than "
               "letting the gate pass on an empty range." % since)
         return 1
-    base = since or args.base
-    losses = find_losses(args.repo, base, args.head)
+    # `--base` هو النطاق، ونقطة البداية بتحجب اللي قبلها بس. لو الـbase
+    # نفسه مش في تاريخ نقطة البداية، النطاق اللي كان زمان بيتحسب كان مختلف،
+    # وده يتقال بصوت عالي بدل ما يعدي.
+    if since and not is_ancestor(args.repo, since, args.base):
+        print("warning: the watermark %s is not in the history of --base %s; "
+              "the scope is still %s..%s, so nothing on main's side is counted "
+              "as a branch merge" % (since[:7], args.base, args.base, args.head))
+    checked = merge_commits(args.repo, args.base, args.head, since)
+    in_range = merge_commits(args.repo, args.base, args.head)
+    losses = find_losses(args.repo, args.base, args.head, since)
 
     unnamed, named = [], []
     for module, name, sha in losses:
@@ -199,15 +258,29 @@ def main(argv=None):
     if args.json:
         import json
         print(json.dumps({"unnamed": unnamed, "named": named,
-                          "ok": not unnamed}, ensure_ascii=False))
+                          "ok": not unnamed, "merges": checked,
+                          "merges_before_watermark": [sha for sha in in_range
+                                                      if sha not in checked]},
+                         ensure_ascii=False))
     else:
+        if since:
+            print("scope: %d of %d merge(s) in %s..%s; %d at or before the watermark %s "
+                  "not checked" % (len(checked), len(in_range), args.base, args.head,
+                                   len(in_range) - len(checked), since[:7]))
+        else:
+            print("scope: %d merge(s) in %s..%s"
+                  % (len(checked), args.base, args.head))
         for item in unnamed:
             print("LOST  %s:%s  (merge %s)" % (item["module"], item["name"], item["merge"][:7]))
         for item in named:
             print("named %s:%s  - %s" % (item["module"], item["name"], item["reason"]))
         if unnamed:
-            print("result: FAIL - %d public name(s) a merge parent defined are gone and "
-                  "nothing says why" % len(unnamed))
+            symbols = sorted({(item["module"], item["name"]) for item in unnamed})
+            merges_lost = sorted({item["merge"] for item in unnamed})
+            print("result: FAIL - %d symbol(s) lost across %d merge(s), %d occurrence(s), "
+                  "nothing says why:" % (len(symbols), len(merges_lost), len(unnamed)))
+            for module, name in symbols:
+                print("  %s:%s" % (module, name))
         else:
             print("result: OK - every public name a merge parent defined is still there, "
                   "or its absence is written down with a reason")
