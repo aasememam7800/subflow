@@ -32,11 +32,11 @@
 فالبوّابة بتمتنع. أي دمج من غير أب على الخط بيتسمّى `blind` والبوّابة بتمتنع
 عنه، والرسالة بتقول إيه اللي كان هيخليها تحكم.
 
-**`--main-parent` مش دليل:** استعماله الوحيد إنه يختار بين أبوين الاتنين على
-الخط، لما الخط ميقدريش يختار. بره الحالة دي بيترفض، ومابيتجاهلش: اسم مش أب
-في الدمج (`not-a-parent`)، أو اسم أب مش على الخط والدليل بيثبت التاني
-(`conflict`)، أو اسم أب والدليل مش بيثبت ولا واحد (`no-proof`). كل حالة ليها
-رسالتها، والاتنين ما بيتحكموش. الإعلان اللي يوافق الدليل ما بيغيّرش النتيجة.
+**`--main-parent` ما بيقررش حاجة:** ليه نتيجتين بس — يوافق الدليل فما
+بيغيّرش النتيجة، أو بيترفض. اسم مش أب في الدمج (`not-a-parent`)، أو اسم أب
+والدليل بيثبت التاني (`conflict`)، أو اسم أب والدليل مش بيثبت ولا واحد
+(`no-proof`). والأبوان الاتنين على الخط رفض (`both-main`) بالعلم ومن غير
+العلم: الدليل بيشاور على اتنين، والمنادي ما بيكسرش التعادل.
 
 ده تغيير في العقد: دمج كانت البوّابة بتحكم فيه زمان بقى مرفوض لما ناحية
 main فيه مش مثبتة، ومنهم الحالة اللي كانت مقبولة («أب في تاريخ base أحدث»)
@@ -64,6 +64,7 @@ AttributeError وقت التشغيل — مش اسم ضاع في الدمج. ا�
 """
 import argparse
 import ast
+import json
 import os
 import subprocess
 import sys
@@ -198,34 +199,29 @@ def base_side(base_sha, line, parents, main_parent=None):
     """(الأب، الحالة، الأبوان اللي على الخط).
 
     الحالة واحدة من: `exact` (الأب على خط المرجع وهو نفسه رأس المرجع)،
-    `chain` (على الخط، مش الرأس)، `declared` (الأبوان الاتنين على الخط
-    والمنادي اختار واحد منهم — اختيار بين دليلين، مش دليل)، `both-main`
-    (الأبوان الاتنين على الخط ومحدش اختار، يعني الدمج مش دمج بين ناحيتين
-    أصلاً)، `blind` (مفيش أب على الخط)، أو واحدة من حالات الرفض اللي
-    `--main-parent` بيعملها: `conflict` (الدليل بيثبت أب والمنادي سمّى التاني)،
-    `no-proof` (المنادي سمّى أب والدليل مش بيثبت ولا واحد)، و`not-a-parent`
-    (المنادي سمّى كوميت مش أب في الدمج).
+    `chain` (على الخط، مش الرأس)، `both-main` (الأبوان الاتنين على الخط،
+    يعني الدمج مش دمج بين ناحيتين أصلاً — والمنادي ما بيكسرش التعادل ده)،
+    `blind` (مفيش أب على الخط)، أو واحدة من حالات الرفض اللي `--main-parent`
+    بيعملها: `conflict` (الدليل بيثبت أب والمنادي سمّى التاني)، `no-proof`
+    (المنادي سمّى أب والدليل مش بيثبت ولا واحد)، و`not-a-parent` (المنادي
+    سمّى كوميت مش أب في الدمج).
 
     الخط بيتقرا من المرجع الموثوق، مش من الدمج اللي بنحكم عليه. ولما الأبوان
     الاتنين على الخط مفيش ناحية تانية، فالضياع مالوش معنى هناك.
     """
     on_line = [parent for parent in parents if parent in line]
-    if main_parent:
-        # الإعلان بيفتح حالة واحدة: الاتنين على الخط والمنادي اختار. أي حاجة
-        # تانية رفض، لأن الإعلان مابيخلقش دليل ومابيتجاهلش برضه.
-        if main_parent not in parents:
-            return None, "not-a-parent", on_line
-        if len(parents) > 1 and len(on_line) == len(parents):
-            return main_parent, "declared", on_line
-        if len(on_line) == 1:
-            if main_parent == on_line[0]:
-                return on_line[0], ("exact" if on_line[0] == base_sha else "chain"), on_line
-            return None, "conflict", on_line
-        return None, "no-proof", on_line
     if len(parents) > 1 and len(on_line) == len(parents):
+        # الدليل بيشاور على اتنين ومابيثبتش ولا واحد، والمنادي ما بيكسرش
+        # التعادل: نفس الرفض، بالعلم ومن غير العلم.
         return None, "both-main", on_line
+    if main_parent and main_parent not in parents:
+        return None, "not-a-parent", on_line
     if len(on_line) == 1:
+        if main_parent and main_parent != on_line[0]:
+            return None, "conflict", on_line
         return on_line[0], ("exact" if on_line[0] == base_sha else "chain"), on_line
+    if main_parent:
+        return None, "no-proof", on_line
     return None, "blind", on_line
 
 
@@ -361,8 +357,27 @@ def result_line(unnamed):
     return "\n".join(lines)
 
 
+class UsageError(Exception):
+    """خطأ في الوسائط: في وضع --json بيتقال كمستند على stdout، وغيره على stderr."""
+
+
+class Parser(argparse.ArgumentParser):
+    """مستخرِج الحجج اللي بيسيب الفشل لمين بيتصل، بدل ما يخرج هو بنفسه.
+
+    الـargparse الافتراضي بيكتب الاستخدام على stderr وبيخرج 2، وده معناه إن
+    stdout في وضع --json بيطلع فاضي: قارئ بيفكّ الـJSON ما بيلاقيش مستند
+    أصلًا. الفشل هنا بيرجع لمين بيتصل، عشان يطلع مستند بردو.
+    """
+
+    def error(self, message):
+        raise UsageError(message)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    # وضع --json بيتعرف من الحجج الخام: خطأ في الحجج بيحصل قبل ما args تتولد.
+    wants_json = "--json" in raw
+    parser = Parser(description=__doc__)
     parser.add_argument("--repo", default=".")
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--trusted-ref", default="origin/main",
@@ -374,11 +389,51 @@ def main(argv=None):
                         help="check merges after this commit only (default: the file below)")
     parser.add_argument("--since-file", default=None)
     parser.add_argument("--main-parent", default=None,
-                        help="the merge's main-side parent, when the trusted line proves two "
-                             "parents and the caller must choose between them; it narrows, it "
-                             "is not proof, and it is refused when it disagrees with the line")
+                        help="the merge's main-side parent; it never decides anything: it is "
+                             "either refused, or it agrees with the proof and changes nothing")
     parser.add_argument("--json", action="store_true")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(raw)
+    except UsageError as exc:
+        message = str(exc)
+        if wants_json:
+            print(json.dumps({"ok": False, "reason": "usage", "message": message},
+                             ensure_ascii=False))
+        else:
+            parser.print_usage(sys.stderr)
+            print("error: %s" % message, file=sys.stderr)
+        return 2
+
+    # وضع --json: stdout فيه مستند واحد بس، وكل كلام إنساني بيروح stderr.
+    human = sys.stderr if args.json else sys.stdout
+
+    def say(text):
+        print(text, file=human)
+
+    report = {
+        "ok": False,
+        "reason": None,
+        "judged": 0,
+        "not_judged": 0,
+        "empty_range": False,
+        "main_parent": args.main_parent,
+        "trusted": None,
+        "range": {"base": args.base, "head": args.head, "base_sha": None, "head_sha": None},
+        "merges": [],
+        "merges_before_watermark": [],
+        "unnamed": [],
+        "named": [],
+        "blind": [],
+        "both_main": [],
+        "octopus": [],
+        "conflict": [],
+        "no_proof": [],
+        "not_a_parent": [],
+    }
+
+    def emit():
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False))
 
     allowlist = args.allowlist or os.path.join(args.repo, DEFAULT_ALLOWLIST)
     entries = parse_allowlist(allowlist)
@@ -388,57 +443,79 @@ def main(argv=None):
                                 capture_output=True).returncode != 0:
         # مفيش نقطة بداية في المستودع ده: استنساخ سطحي، مثلًا. السكوت هنا
         # معناه إن البوّابة بتعدّي لأن معاها صفر دمجات، وده أسوأ من الفشل.
-        print("result: FAIL - the watermark commit %s is not in this clone, so there are "
-              "no merges to check. Fetch the history (fetch-depth: 0) rather than "
-              "letting the gate pass on an empty range." % since)
+        say("result: FAIL - the watermark commit %s is not in this clone, so there are "
+            "no merges to check. Fetch the history (fetch-depth: 0) rather than "
+            "letting the gate pass on an empty range." % since)
+        report["reason"] = "watermark_not_in_clone"
+        emit()
         return 1
     # `--base` هو النطاق، ونقطة البداية بتحجب اللي قبلها بس. لو الـbase
     # نفسه مش في تاريخ نقطة البداية، النطاق اللي كان زمان بيتحسب كان مختلف،
     # وده يتقال بصوت عالي بدل ما يعدي.
     if since and not is_ancestor(args.repo, since, args.base):
-        print("warning: the watermark %s is not in the history of --base %s; "
-              "the scope is still %s..%s, so nothing on main's side is counted "
-              "as a branch merge" % (since[:7], args.base, args.base, args.head))
+        say("warning: the watermark %s is not in the history of --base %s; "
+            "the scope is still %s..%s, so nothing on main's side is counted "
+            "as a branch merge" % (since[:7], args.base, args.base, args.head))
     # المرجع الموثوق (اللي بيقول مين main) والنطاق (اللي بيتحكم عليه) حاجتين
     # مختلفين: الخط بيتقرا من المرجع، والنطاق بيتحدد بالـbase والـhead.
     trusted_ref, trusted_sha = resolve_base(args.repo, args.trusted_ref)
+    report["trusted"] = {"ref": trusted_ref, "sha": trusted_sha}
     if trusted_sha is None:
-        print("result: FAIL - --trusted-ref %s does not resolve to a commit in this clone."
-              % args.trusted_ref)
+        say("result: FAIL - --trusted-ref %s does not resolve to a commit in this clone."
+            % args.trusted_ref)
+        report["reason"] = "trusted_ref_unresolved"
+        emit()
         return 1
     if trusted_ref is None:
         # الـsha العريان مش مرجع موثوق. المرجع هو اللي بنقرا منه الخط.
-        print("result: FAIL - --trusted-ref %s is a bare commit, not a ref. The main side is "
-              "established from a ref this tool can read the history of, so pass a branch "
-              "or a remote-tracking ref such as origin/main." % args.trusted_ref)
+        say("result: FAIL - --trusted-ref %s is a bare commit, not a ref. The main side is "
+            "established from a ref this tool can read the history of, so pass a branch "
+            "or a remote-tracking ref such as origin/main." % args.trusted_ref)
+        report["reason"] = "trusted_ref_not_a_ref"
+        emit()
         return 1
     _base_ref, base_sha = resolve_base(args.repo, args.base)
+    report["range"]["base_sha"] = base_sha
     if base_sha is None:
-        print("result: FAIL - --base %s does not resolve to a commit in this clone."
-              % args.base)
+        say("result: FAIL - --base %s does not resolve to a commit in this clone."
+            % args.base)
+        report["reason"] = "base_unresolved"
+        emit()
         return 1
     head_sha = git(args.repo, "rev-parse", "--verify", "%s^{commit}" % args.head,
                    check=False).strip()
+    report["range"]["head_sha"] = head_sha or None
+    if not head_sha:
+        say("result: FAIL - --head %s does not resolve to a commit in this clone."
+            % args.head)
+        report["reason"] = "head_unresolved"
+        emit()
+        return 1
     # الإعلان بيتحل لـsha زي الأبوان، عشان المقارنة تبقى بين نفس النوع. اللي
     # مش بيتحل بيفضل زي ما هو، والرسالة بتقوله.
     declared = args.main_parent
     if declared:
         declared = (git(args.repo, "rev-parse", "--verify", "%s^{commit}" % declared,
                         check=False).strip() or declared)
+    report["main_parent"] = declared
     # المرجع اللي اتسمّى والـsha اللي حل له بيتقالوا في كل تشغيل: القارئ
     # بيشوف أساس الثقة بدل ما ياخده على الإيمان. الأداة بتثبت الناحية
     # بالنسبة للمرجع ده، وما تقدرش تشهد إنه main.
-    print("trusted: %s -> %s (the caller supplies this ref; the side is proved relative to "
-          "it, and the tool cannot certify that it is main)" % (trusted_ref, trusted_sha[:7]))
-    print("range: %s..%s" % (args.base, args.head))
-    if head_sha and base_sha == head_sha:
-        print("result: FAIL - --base %s resolves to the audited head itself (%s), so there is "
-              "nothing to judge it against." % (args.base, base_sha[:7]))
+    say("trusted: %s -> %s (the caller supplies this ref; the side is proved relative to "
+        "it, and the tool cannot certify that it is main)" % (trusted_ref, trusted_sha[:7]))
+    say("range: %s..%s" % (args.base, args.head))
+    if base_sha == head_sha:
+        say("result: FAIL - --base %s resolves to the audited head itself (%s), so there is "
+            "nothing to judge it against." % (args.base, base_sha[:7]))
+        report["reason"] = "base_is_the_head"
+        emit()
         return 1
-    if head_sha and is_ancestor(args.repo, head_sha, base_sha):
-        print("result: FAIL - --base %s (%s) contains the audited head %s, so it is the branch "
-              "under review or ahead of it, not the base to judge against."
-              % (args.base, base_sha[:7], head_sha[:7]))
+    if is_ancestor(args.repo, head_sha, base_sha):
+        say("result: FAIL - --base %s (%s) contains the audited head %s, so it is the branch "
+            "under review or ahead of it, not the base to judge against."
+            % (args.base, base_sha[:7], head_sha[:7]))
+        report["reason"] = "base_contains_head"
+        emit()
         return 1
     line = first_parent_line(args.repo, trusted_ref)
     problems = unattributable(args.repo, base_sha, trusted_sha, line, args.head, since,
@@ -452,98 +529,84 @@ def main(argv=None):
         conflict = [item for item in problems if item[0] == "conflict"]
         no_proof = [item for item in problems if item[0] == "no-proof"]
         not_a_parent = [item for item in problems if item[0] == "not-a-parent"]
-        if not args.json:
-            for _kind, sha, parents, _amb in blind:
-                print("blind %s  (parents %s; neither is %s and neither is on its "
-                      "first-parent line)" % (sha[:7], " and ".join(p[:7] for p in parents),
-                                              trusted_ref))
-            for _kind, sha, parents, on_line in both_main:
-                print("both-main %s  (parents %s are both on %s's first-parent line, so both "
-                      "sides of this merge are main and a lost name is meaningless here; "
-                      "name one with --main-parent to declare a side)"
-                      % (sha[:7], " and ".join(p[:7] for p in on_line), trusted_ref))
-            for _kind, sha, parents, on_line in conflict:
-                print("conflict %s  (%s's first-parent line proves %s as this merge's main "
-                      "side, but --main-parent names %s; the declaration and the evidence "
-                      "disagree, so nothing is judged here)"
-                      % (sha[:7], trusted_ref, on_line[0][:7], (declared or "")[:7]))
-            for _kind, sha, parents, _amb in no_proof:
-                print("no-proof %s  (parents %s; neither is on %s's first-parent line, and "
-                      "--main-parent names %s, which is a parent but not on that line: the "
-                      "graph proves no side here, so nothing is judged)"
-                      % (sha[:7], " and ".join(p[:7] for p in parents), trusted_ref,
-                         (declared or "")[:7]))
-            for _kind, sha, parents, _amb in not_a_parent:
-                print("not-a-parent %s  (parents %s; --main-parent names %s, which is not a "
-                      "parent of this merge, so there is no side to declare)"
-                      % (sha[:7], " and ".join(p[:7] for p in parents), (declared or "")[:7]))
-            for _kind, sha, parents, _amb in octopus:
-                print("octopus %s  (%d parents: %s; this tool judges two-parent merges only)"
-                      % (sha[:7], len(parents), " ".join(p[:7] for p in parents)))
-            counted = []
-            for label, items in (
-                    ("blind", blind),
-                    ("with both parents on %s's first-parent line" % trusted_ref, both_main),
-                    ("with more than two parents", octopus),
-                    ("where the declaration and the evidence disagree", conflict),
-                    ("where a declaration was given but the graph proves no side", no_proof),
-                    ("where --main-parent names a commit that is not a parent", not_a_parent)):
-                if items:
-                    counted.append("%d %s" % (len(items), label))
-            print("result: FAIL - %d merge(s) in the range cannot be attributed: %s. "
-                  "The tool judges a merge when exactly one parent is on %s's "
-                  "first-parent line, or when --main-parent chooses between two that are. "
-                  "Nothing else is proof, so these are not judged."
-                  % (len(problems), ", ".join(counted), trusted_ref))
-        else:
-            import json
-            print(json.dumps({"blind": [{"merge": sha, "parents": parents}
-                                        for _k, sha, parents, _a in blind],
-                              "both_main": [{"merge": sha, "parents": parents,
-                                             "qualifying": on_line}
-                                            for _k, sha, parents, on_line in both_main],
-                              "octopus": [{"merge": sha, "parents": parents}
-                                          for _k, sha, parents, _a in octopus],
-                              "conflict": [{"merge": sha, "proved": on_line[0],
-                                            "declared": declared, "reason": "conflict"}
-                                           for _k, sha, parents, on_line in conflict],
-                              "no_proof": [{"merge": sha, "parents": parents,
-                                            "declared": declared, "reason": "no_proof"}
-                                           for _k, sha, parents, _a in no_proof],
-                              "not_a_parent": [{"merge": sha, "parents": parents,
-                                                "declared": declared,
-                                                "reason": "not_a_parent"}
-                                               for _k, sha, parents, _a in not_a_parent],
-                              "ok": False}, ensure_ascii=False))
+        report["blind"] = [{"merge": sha, "parents": parents, "reason": "blind"}
+                           for _k, sha, parents, _a in blind]
+        report["both_main"] = [{"merge": sha, "parents": parents, "qualifying": on_line,
+                                "reason": "both_main"}
+                               for _k, sha, parents, on_line in both_main]
+        report["octopus"] = [{"merge": sha, "parents": parents, "reason": "octopus"}
+                             for _k, sha, parents, _a in octopus]
+        report["conflict"] = [{"merge": sha, "proved": on_line[0], "declared": declared,
+                               "reason": "conflict"}
+                              for _k, sha, parents, on_line in conflict]
+        report["no_proof"] = [{"merge": sha, "parents": parents, "declared": declared,
+                               "reason": "no_proof"}
+                              for _k, sha, parents, _a in no_proof]
+        report["not_a_parent"] = [{"merge": sha, "parents": parents, "declared": declared,
+                                   "reason": "not_a_parent"}
+                                  for _k, sha, parents, _a in not_a_parent]
+        for _kind, sha, parents, _amb in blind:
+            say("blind %s  (parents %s; neither is %s and neither is on its "
+                "first-parent line)" % (sha[:7], " and ".join(p[:7] for p in parents),
+                                        trusted_ref))
+        for _kind, sha, parents, on_line in both_main:
+            say("both-main %s  (parents %s are both on %s's first-parent line, so both "
+                "sides of this merge are main and a lost name is meaningless here; the "
+                "evidence proves neither, and a declaration does not break the tie)"
+                % (sha[:7], " and ".join(p[:7] for p in on_line), trusted_ref))
+        for _kind, sha, parents, on_line in conflict:
+            say("conflict %s  (%s's first-parent line proves %s as this merge's main "
+                "side, but --main-parent names %s; the declaration and the evidence "
+                "disagree, so nothing is judged here)"
+                % (sha[:7], trusted_ref, on_line[0][:7], (declared or "")[:7]))
+        for _kind, sha, parents, _amb in no_proof:
+            say("no-proof %s  (parents %s; neither is on %s's first-parent line, and "
+                "--main-parent names %s, which is a parent but not on that line: the "
+                "graph proves no side here, so nothing is judged)"
+                % (sha[:7], " and ".join(p[:7] for p in parents), trusted_ref,
+                   (declared or "")[:7]))
+        for _kind, sha, parents, _amb in not_a_parent:
+            say("not-a-parent %s  (parents %s; --main-parent names %s, which is not a "
+                "parent of this merge, so there is no side to declare)"
+                % (sha[:7], " and ".join(p[:7] for p in parents), (declared or "")[:7]))
+        for _kind, sha, parents, _amb in octopus:
+            say("octopus %s  (%d parents: %s; this tool judges two-parent merges only)"
+                % (sha[:7], len(parents), " ".join(p[:7] for p in parents)))
+        counted = []
+        for label, items in (
+                ("blind", blind),
+                ("with both parents on %s's first-parent line" % trusted_ref, both_main),
+                ("with more than two parents", octopus),
+                ("where the declaration and the evidence disagree", conflict),
+                ("where a declaration was given but the graph proves no side", no_proof),
+                ("where --main-parent names a commit that is not a parent", not_a_parent)):
+            if items:
+                counted.append("%d %s" % (len(items), label))
+        say("result: FAIL - %d merge(s) in the range cannot be attributed: %s. "
+            "The tool judges a merge when exactly one parent is on %s's "
+            "first-parent line. Nothing else is proof, so these are not judged."
+            % (len(problems), ", ".join(counted), trusted_ref))
         # مفيش رجوع هنا: الدمج اللي مش مثبت مابيخفيش باقي النطاق. البوّابة
         # بتحكم على اللي تقدر تثبته، وبتفشل في الآخر عشان فيه دمج ماتحكمش.
-        print("the rest of the range is still judged; the run fails either way")
+        say("the rest of the range is still judged; the run fails either way")
+        report["reason"] = "unjudged_merges"
     checked = merge_commits(args.repo, base_sha, args.head, since)
-    if declared and checked and not args.json:
-        for sha in checked:
-            parents = git(args.repo, "rev-list", "--parents", "-n", "1", sha).split()[1:]
-            if (len(parents) > 1 and declared in parents
-                    and all(parent in line for parent in parents)):
-                # الاختيار بين دليلين بيتقال صريح: القارئ يشوف إن ده اختيار،
-                # مش إثبات.
-                print("declared: --main-parent %s chooses between two parents on %s's "
-                      "first-parent line; the choice narrows, it is not proof"
-                      % (declared[:7], trusted_ref))
-                break
+    report["merges"] = checked
     if not checked:
         # نطاق مفيهوش دمج مش نطاق نضيف: مفيش حكم اتعمل، وده لازم يتقال بدل
         # ما سطر OK يوحي إن حاجة اتفحصت.
-        if args.json:
-            import json
-            print(json.dumps({"empty_range": True, "judged": 0, "merges": [],
-                              "unnamed": [], "named": [], "ok": False}, ensure_ascii=False))
-        else:
-            print("scope: 0 merge(s) in %s..%s; nothing was judged"
-                  % (args.base, args.head))
-            print("result: FAIL - no merge in the range was judged, so nothing was checked")
+        report["empty_range"] = True
+        report["reason"] = "empty_range"
+        say("scope: 0 merge(s) in %s..%s; nothing was judged"
+            % (args.base, args.head))
+        say("result: FAIL - no merge in the range was judged, so nothing was checked")
+        emit()
         return 1
     in_range = merge_commits(args.repo, base_sha, args.head)
+    report["merges_before_watermark"] = [sha for sha in in_range if sha not in checked]
     judged = len(checked) - len(problems)
+    report["judged"] = judged
+    report["not_judged"] = len(problems)
     losses = find_losses(args.repo, base_sha, trusted_sha, line, args.head, since,
                          declared)
 
@@ -555,39 +618,34 @@ def main(argv=None):
         else:
             named.append({"module": module, "name": name, "merge": sha,
                           "reason": entry.get("reason", "")})
+    report["unnamed"] = unnamed
+    report["named"] = named
+    report["ok"] = not unnamed and not problems and bool(checked)
+    if unnamed:
+        report["reason"] = "unnamed_losses"
 
-    if args.json:
-        import json
-        print(json.dumps({"empty_range": not checked, "judged": judged,
-                          "not_judged": len(problems),
-                          "unnamed": unnamed, "named": named,
-                          "ok": (not unnamed and not problems and bool(checked)),
-                          "merges": checked,
-                          "merges_before_watermark": [sha for sha in in_range
-                                                      if sha not in checked]},
-                         ensure_ascii=False))
+    if since:
+        say("scope: %d of %d merge(s) in %s..%s; %d judged, %d not judged, %d at or "
+            "before the watermark %s not checked"
+            % (len(checked), len(in_range), args.base, args.head, judged,
+               len(problems), len(in_range) - len(checked), since[:7]))
     else:
-        if since:
-            print("scope: %d of %d merge(s) in %s..%s; %d judged, %d not judged, %d at or "
-                  "before the watermark %s not checked"
-                  % (len(checked), len(in_range), args.base, args.head, judged,
-                     len(problems), len(in_range) - len(checked), since[:7]))
-        else:
-            print("scope: %d merge(s) in %s..%s; %d judged, %d not judged"
-                  % (len(checked), args.base, args.head, judged, len(problems)))
-        for item in unnamed:
-            print("LOST  %s:%s  (merge %s)" % (item["module"], item["name"], item["merge"][:7]))
-        for item in named:
-            print("named %s:%s  - %s" % (item["module"], item["name"], item["reason"]))
-        if unnamed:
-            print(result_line(unnamed))
-        elif problems:
-            print("result: FAIL - %d merge(s) in the range were not judged, so the range was "
-                  "not fully checked" % len(problems))
-        else:
-            print("result: OK - every public name a merge parent defined is still there, "
-                  "or its absence is written down with a reason")
-    return 0 if (not unnamed and not problems and checked) else 1
+        say("scope: %d merge(s) in %s..%s; %d judged, %d not judged"
+            % (len(checked), args.base, args.head, judged, len(problems)))
+    for item in unnamed:
+        say("LOST  %s:%s  (merge %s)" % (item["module"], item["name"], item["merge"][:7]))
+    for item in named:
+        say("named %s:%s  - %s" % (item["module"], item["name"], item["reason"]))
+    if unnamed:
+        say(result_line(unnamed))
+    elif problems:
+        say("result: FAIL - %d merge(s) in the range were not judged, so the range was "
+            "not fully checked" % len(problems))
+    else:
+        say("result: OK - every public name a merge parent defined is still there, "
+            "or its absence is written down with a reason")
+    emit()
+    return 0 if report["ok"] else 1
 
 
 if __name__ == "__main__":

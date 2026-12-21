@@ -16,6 +16,7 @@
 """
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -413,7 +414,9 @@ def test_a_blind_merge_names_its_sha_and_both_parents_and_says_nothing_else():
     assert code == 1, text
     assert "blind %s" % head[:7] in text, text
     assert first[:7] in text and second[:7] in text, text
-    assert "--main-parent" in text, text
+    # الرسالة بتقول إيه اللي كان هيخليها تحكم، ومش بتوعد إن العلم يحلّها:
+    # العلم ما بيكسرش التعادل، فالحالة دي محتاجة أب واحد على الخط.
+    assert "exactly one parent is on" in text, text
     assert "LOST" not in text, text
     assert "result: OK" not in text, text
 
@@ -476,18 +479,36 @@ def test_two_eligible_parents_are_blind_and_both_shas_are_named():
     assert code == 1, text
     assert "both-main %s" % merge[:7] in text, text
     assert a[:7] in text and b[:7] in text, text
+    assert "1 with both parents on" in text, text
     assert "result: OK" not in text, text
     assert "LOST" not in text, text
+    # والسبب في الـJSON له اسمه هو: both_main، والأبوان المؤهلان الاتنين
+    # مكتوبين، ومفيش رفض تاني متلبّس عليه.
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        json_code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", "main",
+                                        "--head", "review", "--json"])
+    blob = [line for line in out.getvalue().splitlines()
+            if line.startswith("{") and "both_main" in line]
+    assert len(blob) == 1, out.getvalue()
+    data = json.loads(blob[0])
+    assert json_code == 1, data
+    assert data["ok"] is False, data
+    assert [entry["merge"] for entry in data["both_main"]] == [merge], data
+    assert set(data["both_main"][0]["qualifying"]) == {a, b}, data
+    assert data["blind"] == [] and data["conflict"] == [], data
+    assert data["no_proof"] == [] and data["not_a_parent"] == [], data
 
 
 def test_a_flag_that_is_not_a_parent_is_refused():
     """التسمية لكوميت مش أب في الدمج: رفض برسالته، مش صمت ومش both-main."""
-    repo, a, b, merge = _both_parents_on_the_line_repo()
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    merge = head
     outsider = _git(repo, "rev-parse", "main")
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", "main", "--head", "review",
-                                   "--main-parent", outsider])
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, m2),
+                                   "--head", head, "--main-parent", outsider])
     text = out.getvalue()
     assert code == 1, text
     assert "not-a-parent %s" % merge[:7] in text, text
@@ -498,20 +519,38 @@ def test_a_flag_that_is_not_a_parent_is_refused():
     assert "LOST" not in text, text
 
 
-def test_the_flag_narrows_between_two_proven_parents():
-    """الاستعمال الوحيد المسموح: الاتنين على الخط، والمنادي يختار واحد — والحكم يمشي."""
+def test_a_declaration_cannot_break_a_tie_between_two_proven_parents():
+    """الأبوان الاتنين على الخط: العلم ما بيكسرش التعادل، والرفض واحد في الحالتين."""
     repo, a, b, merge = _both_parents_on_the_line_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", "main", "--head", "review",
-                                   "--main-parent", b])
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", "main",
+                                   "--head", "review", "--main-parent", b])
     text = out.getvalue()
-    assert code == 0, text
-    assert "result: OK" in text, text
-    assert "1 judged" in text, text
-    assert "both-main" not in text, text
-    assert "declared: --main-parent %s" % b[:7] in text, text
-    assert "not proof" in text, text
+    assert code == 1, text
+    assert "both-main %s" % merge[:7] in text, text
+    assert "does not break the tie" in text, text
+    assert "result: OK" not in text, text
+    assert "LOST" not in text, text
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        json_code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", "main",
+                                        "--head", "review", "--main-parent", b, "--json"])
+    blob = [line for line in out.getvalue().splitlines()
+            if line.startswith("{") and "both_main" in line]
+    assert len(blob) == 1, out.getvalue()
+    data = json.loads(blob[0])
+    assert json_code == 1, data
+    assert data["ok"] is False, data
+    assert [entry["merge"] for entry in data["both_main"]] == [merge], data
+    assert data["blind"] == [] and data["conflict"] == [], data
+    assert data["no_proof"] == [] and data["not_a_parent"] == [], data
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        plain = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", "main",
+                                    "--head", "review"])
+    assert plain == 1, out.getvalue()
+    assert "both-main %s" % merge[:7] in out.getvalue(), out.getvalue()
 
 
 def test_a_declaration_that_contradicts_the_proof_is_refused_and_names_both():
@@ -572,7 +611,7 @@ def test_base_side_names_each_declaration_case():
     line = ["L2", "L1"]
     assert merge_symbols.base_side("L2", line, ["L2", "S"]) == ("L2", "exact", ["L2"])
     assert merge_symbols.base_side("L1", line, ["L2", "S"])[1] == "chain"
-    assert merge_symbols.base_side("L2", line, ["L1", "L2"], "L1") == ("L1", "declared", ["L1", "L2"])
+    assert merge_symbols.base_side("L2", line, ["L1", "L2"], "L1") == (None, "both-main", ["L1", "L2"])
     assert merge_symbols.base_side("L2", line, ["L1", "L2"])[1] == "both-main"
     assert merge_symbols.base_side("L2", line, ["S1", "S2"])[1] == "blind"
     assert merge_symbols.base_side("L2", line, ["L2", "S"], "S")[1] == "conflict"
@@ -814,3 +853,133 @@ def test_find_losses_judges_nothing_for_a_merge_with_no_proven_side():
     trusted_name, trusted_sha = merge_symbols.resolve_base(repo, "main")
     line = merge_symbols.first_parent_line(repo, trusted_name)
     assert merge_symbols.find_losses(repo, base_sha, trusted_sha, line, head) == []
+
+
+def _json_run(argv):
+    """تشغيل كامل: stdout و stderr منفصلين، عشان المستند يتفكّ كله مش جزء منه."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = merge_symbols.main(argv)
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_json_stdout_is_one_document_on_a_clean_run():
+    """stdout في وضع --json = مستند واحد، والكلام الإنساني على stderr."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    code, out, err = _json_run(["--repo", repo, "--trusted-ref", "main",
+                                "--base", _base_ref(repo, m2), "--head", head, "--json"])
+    data = json.loads(out)  # المستند كله: لو فيه بانر قبله أو تعليق بعده، ده بيقع
+    assert code == 0, out
+    assert data["ok"] is True, data
+    assert data["reason"] is None, data
+    assert data["judged"] == 1 and data["not_judged"] == 0, data
+    assert data["merges"] == [head], data
+    assert data["trusted"]["ref"] == "refs/heads/main", data
+    assert data["range"]["head_sha"] == head, data
+    assert "trusted:" not in out and "result:" not in out, out
+    assert "trusted:" in err and "result: OK" in err, err
+
+
+def test_json_refusals_are_one_document_each_with_their_own_reason():
+    """كل رفض: مستند واحد على stdout، وسبب باسمه، وok false، ورقم الحكم."""
+    cases = []
+
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    declared_other = _git(repo, "rev-parse", "%s^1" % head)
+    cases.append(("conflict",
+                  ["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, m2),
+                   "--head", head, "--main-parent", declared_other],
+                  "unjudged_merges", "conflict", 0))
+
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    _git(repo, "branch", "-f", "trusted-at-the-fork", fork)
+    cases.append(("no_proof",
+                  ["--repo", repo, "--trusted-ref", "trusted-at-the-fork",
+                   "--base", _base_ref(repo, fork), "--head", head, "--main-parent", m1],
+                  "unjudged_merges", "no_proof", 0))
+
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    cases.append(("not_a_parent",
+                  ["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, m2),
+                   "--head", head, "--main-parent", m2],
+                  "unjudged_merges", "not_a_parent", 0))
+
+    repo, a, b, merge = _both_parents_on_the_line_repo()
+    cases.append(("both_main declared",
+                  ["--repo", repo, "--trusted-ref", "main", "--base", "main",
+                   "--head", "review", "--main-parent", b],
+                  "unjudged_merges", "both_main", 0))
+    cases.append(("both_main undeclared",
+                  ["--repo", repo, "--trusted-ref", "main", "--base", "main",
+                   "--head", "review"],
+                  "unjudged_merges", "both_main", 0))
+
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    cases.append(("empty range",
+                  ["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, m1),
+                   "--head", m2],
+                  "empty_range", None, 0))
+
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    _git(repo, "branch", "-f", "trusted-at-the-fork", fork)
+    cases.append(("all blind",
+                  ["--repo", repo, "--trusted-ref", "trusted-at-the-fork",
+                   "--base", _base_ref(repo, fork), "--head", head],
+                  "unjudged_merges", "blind", 0))
+
+    repo, main_tip, merge = _lost_writer_repo()
+    cases.append(("unnamed losses",
+                  ["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, main_tip),
+                   "--head", merge],
+                  "unnamed_losses", "unnamed", 1))
+
+    for label, argv, reason, key, judged in cases:
+        code, out, err = _json_run(argv + ["--json"])
+        data = json.loads(out)
+        assert code == 1, (label, out)
+        assert data["ok"] is False, (label, data)
+        assert data["reason"] == reason, (label, data["reason"])
+        assert data["judged"] == judged, (label, data["judged"])
+        if key is not None:
+            assert data[key], (label, key, data)
+        # الكلام الإنساني مش على stdout
+        assert "trusted:" not in out and "result:" not in out, (label, out)
+        assert "trusted:" in err, (label, err)
+
+
+def test_json_usage_errors_also_emit_a_document():
+    """خطأ في الحجج: مستند بسبب usage وخروج 2، مش stdout فاضي واستخدام على stderr."""
+    code, out, err = _json_run(["--json", "--nope"])
+    data = json.loads(out)
+    assert code == 2, out
+    assert data["ok"] is False and data["reason"] == "usage", data
+    assert data["message"], data
+    # ومن غير --json مفيش مستند أصلًا: الاستخدام بيروح stderr زي المعتاد
+    code, out, err = _json_run(["--nope"])
+    assert code == 2, out
+    assert out == "", out
+    assert "usage" in err.lower(), err
+
+
+def test_json_resolution_failures_emit_a_document():
+    """--base أو --head أو --trusted-ref مش بيتحل: مستند بردو، وسبب باسمه."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    base = _base_ref(repo, m2)
+    checks = [
+        (["--repo", repo, "--trusted-ref", "main", "--base", "no-such-ref", "--head", head],
+         "base_unresolved"),
+        (["--repo", repo, "--trusted-ref", "main", "--base", base, "--head", "no-such-ref"],
+         "head_unresolved"),
+        (["--repo", repo, "--trusted-ref", "no-such-ref", "--base", base, "--head", head],
+         "trusted_ref_unresolved"),
+        (["--repo", repo, "--trusted-ref", head, "--base", base, "--head", head],
+         "trusted_ref_not_a_ref"),
+    ]
+    for argv, reason in checks:
+        code, out, err = _json_run(argv + ["--json"])
+        data = json.loads(out)
+        assert code == 1, (reason, out)
+        assert data["reason"] == reason, (reason, data)
+        assert data["ok"] is False, (reason, data)
+        assert "trusted:" not in out, (reason, out)
+        assert "result: FAIL" in err, (reason, err)
