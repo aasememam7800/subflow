@@ -304,6 +304,7 @@ def evaluate(candidates, ctx):
     """
     result = {"layers": {}, "same_person_dual": False,
               "independent_issuers": [], "records_seen": len(candidates)}
+    chosen_issued = {}
     for layer in LAYERS:
         valid = []
         refused = []
@@ -337,6 +338,7 @@ def evaluate(candidates, ctx):
             continue
         chosen = valid[-1]
         record = chosen["record"]
+        chosen_issued[layer] = record["_issued"]
         result["layers"][layer] = {
             "passed": record["verdict"] == "approve",
             "reason": ("%s verdict from %s at %s"
@@ -360,6 +362,33 @@ def evaluate(candidates, ctx):
             },
             "refused": refused,
         }
+
+    # The protocol says code first, then readiness: a readiness verdict answers
+    # "is this ready to land", and nothing is ready before the change itself has
+    # been approved. Until 2026-12-20 that order was a habit, not a rule - #223
+    # at 8cc31788 merged with readiness signed 58 seconds ahead of code and the
+    # pair went green. So it is a rule now, and it fails closed.
+    readiness = result["layers"]["readiness"]
+    if readiness["passed"]:
+        code = result["layers"]["code"]
+        if not code["passed"]:
+            readiness["passed"] = False
+            readiness["refused_by"] = "no_code_verdict"
+            readiness["reason"] = (
+                "no approved code verdict on head %s: a readiness verdict cannot "
+                "pass before the code verdict it is readying exists, so sign code "
+                "first and re-sign readiness on the same head"
+                % ctx["head_sha"][:7])
+        elif chosen_issued["code"] > chosen_issued["readiness"]:
+            readiness["passed"] = False
+            readiness["refused_by"] = "code_after_readiness"
+            readiness["reason"] = (
+                "the code verdict was issued at %s, later than the readiness "
+                "verdict at %s: readiness was signed against a change the code "
+                "layer had not approved yet, so both have to be re-signed in "
+                "order on this head"
+                % (code["chosen"]["issued_at"],
+                   readiness["chosen"]["issued_at"]))
 
     # Independence is reported, never manufactured. Two layers signed by one
     # login are one reviewer wearing two hats until the record says otherwise,

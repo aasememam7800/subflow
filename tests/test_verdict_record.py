@@ -287,6 +287,46 @@ class EvaluateTests(unittest.TestCase):
              candidate(record(layer="readiness"), 2)], ctx())
         self.assertTrue(result["passed"])
 
+    def test_a_readiness_verdict_signed_before_the_code_verdict_does_not_pass(self):
+        """#223 on 2026-12-20 merged exactly this way: readiness 58s ahead of code.
+
+        Both verdicts were valid, approved and on the same tuple, and the pair
+        went green. Order is part of the record: readiness answers "is this
+        ready to land", and nothing is ready before the change is approved.
+        """
+        later = NOW + datetime.timedelta(minutes=10)
+        result = vr.evaluate(
+            [candidate(record(layer="readiness",
+                              issued_at="2026-12-19T21:21:36Z"), 1, when=NOW),
+             candidate(record(issued_at="2026-12-19T21:31:36Z"), 2, when=later)],
+            ctx())
+        self.assertFalse(result["passed"])
+        self.assertTrue(result["layers"]["code"]["passed"])
+        self.assertFalse(result["layers"]["readiness"]["passed"])
+        self.assertEqual("code_after_readiness",
+                         result["layers"]["readiness"]["refused_by"])
+        self.assertIn("later than the readiness verdict",
+                      result["layers"]["readiness"]["reason"])
+
+    def test_code_then_readiness_in_that_order_passes(self):
+        """The inverse, so the rule cannot be satisfied by refusing everything."""
+        later = NOW + datetime.timedelta(minutes=10)
+        result = vr.evaluate(
+            [candidate(record(issued_at="2026-12-19T21:21:36Z"), 1, when=NOW),
+             candidate(record(layer="readiness",
+                              issued_at="2026-12-19T21:31:36Z"), 2, when=later)],
+            ctx())
+        self.assertTrue(result["passed"])
+        self.assertTrue(result["layers"]["readiness"]["passed"])
+
+    def test_a_readiness_verdict_with_no_code_verdict_does_not_pass(self):
+        result = vr.evaluate([candidate(record(layer="readiness"), 1)], ctx())
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["layers"]["readiness"]["passed"])
+        self.assertEqual("no_code_verdict",
+                         result["layers"]["readiness"]["refused_by"])
+        self.assertIn("sign code", result["layers"]["readiness"]["reason"])
+
     def test_a_readiness_reject_fails_even_with_a_code_approval(self):
         result = vr.evaluate(
             [candidate(record(), 1),
