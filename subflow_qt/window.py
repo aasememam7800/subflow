@@ -2630,7 +2630,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.app_activity_action is not None:
             self.app_activity_action.setText(tr("watch_activity"))
         self.app_quit_action.setText(tr("tray_quit"))
-        self.tray.setToolTip("SubFlow: " + tr("watch_title"))
+        self.tray.setToolTip("Mihbar: " + tr("watch_title"))
 
     def _sync_tray(self):
         active = bool(getattr(self.watch, "folder", "")) and \
@@ -2749,7 +2749,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.hide()
                 if not getattr(self, "_tray_close_shown", False):
                     self._tray_close_shown = True
-                    self.tray.showMessage("SubFlow", tr("watch_tray_hint"))
+                    self.tray.showMessage("Mihbar", tr("watch_tray_hint"))
                 return
         self._close_app(event)
 

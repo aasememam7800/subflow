@@ -54,6 +54,28 @@ class WindowTitleTest(WorkspaceFixture, unittest.TestCase):
         self.assertNotIn(OLD, window.windowTitle(),
                          "the window title still carries the old name")
 
+    def test_the_header_and_the_tray_name_the_new_brand(self):
+        # العنوان فوق، والهيدر جوه، والـtooltip على أيقونة الـtray: تلاتة بيقروا
+        # الاسم في نفس اللحظة. لو واحد منهم رجع، الشاشة بتقول اسمين.
+        _engine, window = self.make()
+        self.assertEqual(NEW, window.workspace.brand.text())
+        self.assertTrue(window.tray.toolTip().startswith(NEW + ": "),
+                        "the tray tooltip says %r" % (window.tray.toolTip(),))
+
+    def test_the_about_box_names_the_new_brand(self):
+        # صفحة الإعدادات الحقيقية، مش نسخة بتحاكيها: النص اللي بيتقري في «حول»
+        # هو اللي بيتأكد منه هنا.
+        import engine
+        from subflow_qt.pages import SettingsPage
+        page = SettingsPage(engine, {})
+        self.addCleanup(page.deleteLater)
+        text = page.about_text.text()
+        # السطر الأول هو الاسم والنسخة. السطر التاني مسار فولدر الشغل، وفولدر
+        # الشغل اسمه من ضمن الهوية اللي بتتغيّر في خطوة تانية، مش هنا.
+        first = text.splitlines()[0]
+        self.assertEqual("%s v%s" % (NEW, engine.APP_VERSION), first,
+                         "the About box says %r" % (text,))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
