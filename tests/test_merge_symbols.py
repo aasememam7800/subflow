@@ -629,3 +629,45 @@ def test_the_result_line_separates_names_merges_and_occurrences():
                {"module": "b.py", "name": "beta", "merge": "m1"}]
     line = merge_symbols.result_line(unnamed)
     assert "2 symbol(s) lost across 1 merge(s), 3 occurrence(s)" in line, line
+
+
+def _serial_history_repo():
+    """تاريخ متسلسل: main بيمشي، الفرع بيدمج، main بيمشي تاني، الفرع بيدمج تاني.
+
+    كل دمج وأبوه من ناحية main على خط الأب الأول للمرجع، فالاتنين بيتحكموا،
+    والغياب بيتعدّ عبر الدمجين مع بعض.
+    """
+    repo = _new_repo(tempfile.mkdtemp())
+    _write(repo, "a.py", "def alpha():\n    return 1\n")
+    _write(repo, "b.py", "def beta():\n    return 2\n")
+    m0 = _commit(repo, "M0 alpha and beta")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _write(repo, "feature.txt", "feature\n")
+    _commit(repo, "feature moves")
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "g.py", "def gamma():\n    return 3\n")
+    m1 = _commit(repo, "M1 adds gamma")
+    _git(repo, "checkout", "-q", "feature")
+    _merge_resolving(repo, m1, "a.py", "# alpha gone in the first merge\n",
+                     "first merge drops alpha")
+    _write(repo, "a.py", "def alpha():\n    return 1\n")
+    _commit(repo, "alpha comes back")
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "d.py", "def delta():\n    return 4\n")
+    m2 = _commit(repo, "M2 adds delta")
+    _git(repo, "checkout", "-q", "feature")
+    head = _merge_resolving(repo, m2, "a.py", "# alpha gone again\n",
+                            "second merge drops alpha and beta")
+    _write(repo, "b.py", "# beta gone in the second merge\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "--amend", "--no-edit")
+    head = _git(repo, "rev-parse", "HEAD")
+    return repo, m0, m1, m2, head
+
+
+def test_a_serial_history_judges_both_merges_and_counts_across_them():
+    """دمجين متحكم فيهم في نطاق واحد: ٢ أسماء، ٢ دمجات، ٣ وقائع."""
+    repo, m0, m1, m2, head = _serial_history_repo()
+    code, text = _run(repo, "main", head)
+    assert code == 1, text
+    assert "2 symbol(s) lost across 2 merge(s), 3 occurrence(s)" in text, text
