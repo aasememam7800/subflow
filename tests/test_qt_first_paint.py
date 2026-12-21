@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+from qt_teardown import destroy  # noqa: E402
 
 import tkstub  # noqa: E402
 
@@ -42,7 +43,7 @@ class FirstShowTest(unittest.TestCase):
         values["ui_language"] = "en"
         theme.apply(self.app, True, 100)
         window = MainWindow(engine, values)
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return engine, window
 
     def test_the_tool_check_runs_after_the_window_is_shown(self):
