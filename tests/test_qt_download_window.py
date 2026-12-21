@@ -144,7 +144,8 @@ class WiringTest(WorkspaceFixture, unittest.TestCase):
         self.assertIsNotNone(shown, "no download window was created")
         self.assertTrue(shown.isVisible(), "the download window did not open")
         self.assertFalse(shown.isModal(), "the download window is modal")
-        self.assertIn("en-ar", shown.path.text())
+        self.assertIn("en-ar", shown.package.text(),
+                      "the window does not name the package it is downloading")
 
     def test_closing_the_download_window_does_not_cancel_the_runner(self):
         _engine, window = self.make(behavior={}, lang="en")
@@ -189,6 +190,19 @@ class WiringTest(WorkspaceFixture, unittest.TestCase):
         self.assertLess(shown.bar.value(), 100,
                         "the bar still said the download had finished after a stop")
 
+    def test_the_caption_shows_the_models_directory_not_the_package(self):
+        """"بيتنزّل في" بيوعد بمكان: القيمة لازم تكون المكان، والاسم سطره لوحده."""
+        engine, window = self.make(behavior={}, lang="en")
+        engine.models_dir = lambda: "C:/Users/someone/AppData/Roaming/SubFlow/models"
+        window._download_start(["en-ar"], self.Runner())
+        shown = window._download_window
+        self.assertIn("models", shown.path.text(),
+                      "the caption promises a destination and the value is not one")
+        self.assertNotEqual("en-ar", shown.path.text(),
+                            "the package name is sitting under a caption about a path")
+        self.assertEqual("en-ar", shown.package.text(),
+                         "the package name is not in the line that names the package")
+
     def test_a_hidden_window_still_reports_success(self):
         """نافذة مقفولة ما بتاكلش رسالة النجاح ولا بتفضل على حالة «مكمل»."""
         _engine, window = self.make(behavior={}, lang="en")
@@ -214,7 +228,7 @@ class WiringTest(WorkspaceFixture, unittest.TestCase):
         self.app.processEvents()
         shown = window._download_window
         self.assertEqual(80, shown.bar.value())
-        self.assertEqual("en-ar", shown.path.text(),
+        self.assertEqual("en-ar", shown.package.text(),
                          "the window does not name the package it is counting")
         signals.emit("ar-en", 10 * 1024 * 1024, 50 * 1024 * 1024)
         self.app.processEvents()
@@ -222,7 +236,7 @@ class WiringTest(WorkspaceFixture, unittest.TestCase):
                          "the second package did not start its own count")
         self.assertEqual(10 * 1024 * 1024, shown._read,
                          "the counter kept the previous package's bytes")
-        self.assertEqual("ar-en", shown.path.text(),
+        self.assertEqual("ar-en", shown.package.text(),
                          "the window still names the package it finished")
 
     def test_the_window_opens_on_what_is_already_on_disk(self):
@@ -238,8 +252,9 @@ class WiringTest(WorkspaceFixture, unittest.TestCase):
     def test_progress_reaches_the_window_through_a_signal(self):
         import inspect
         _engine, window = self.make(behavior={}, lang="en")
-        window.download_translation_models(["en-ar"])
-        signals = getattr(window, "_download_bytes", None)
+        # من غير تشغيل عامل: التيك اللي بيوصل هنا هو اللي بنبعته، مش تيك المحرك
+        window._download_start(["en-ar"], self.Runner())
+        signals = getattr(window, "_download_bytes", None) or window._download_bytes_signals()
         self.assertIsNotNone(signals, "the byte counter is not routed through a signal")
         signals.read.emit("en-ar", 50 * 1024 * 1024, 100 * 1024 * 1024)
         self.app.processEvents()

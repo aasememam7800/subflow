@@ -1875,7 +1875,22 @@ class MainWindow(QtWidgets.QMainWindow):
             total = int(self.engine.translate_model_mb(pairs)) * 1024 * 1024
         except Exception:
             total = 0
-        window.begin(", ".join(pairs), total=total, already=self._download_already(pairs))
+        # اسم الحزمة بيتعرض من أول لحظة لو الحزمة واحدة؛ مع أكتر من واحدة
+        # النافذة بتسمّي كل حزمة أول ما تبدأ.
+        window.begin(self._download_target(), total=total,
+                     already=self._download_already(pairs),
+                     package=pairs[0] if len(pairs) == 1 else "")
+
+    def _download_target(self):
+        """المسار اللي الحزم بتتنزّل فيه، للعنوان «بيتنزّل في» في النافذة.
+
+        اسم الحزمة مش مسار: العنوان بيوعد بمكان، والقيمة لازم تقول المكان.
+        """
+        getter = getattr(self.engine, "models_dir", None)
+        try:
+            return str(getter()) if getter is not None else ""
+        except Exception:
+            return ""
 
     def _download_already(self, pairs):
         """اللي نزل قبل كده من الحزمة دي: بيفتح النافذة على «بيكمّل من».

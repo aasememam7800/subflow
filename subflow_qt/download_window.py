@@ -55,6 +55,9 @@ class DownloadWindow(QtWidgets.QWidget):
         self.path_caption = label("", "Muted")
         self.path = label("", "Muted")
         self.path.setWordWrap(True)
+        # اسم الحزمة سطر لوحده: العنوان فوق بيوعد بمسار، والاسم مش مسار.
+        self.package = label("", "Muted")
+        self.package.setWordWrap(True)
         self.bar = QtWidgets.QProgressBar()
         self.bar.setRange(0, 100)
         self.bar.setValue(0)
@@ -75,6 +78,7 @@ class DownloadWindow(QtWidgets.QWidget):
         root.addWidget(self.title)
         root.addWidget(self.path_caption)
         root.addWidget(self.path)
+        root.addWidget(self.package)
         root.addWidget(self.bar)
         root.addWidget(self.bytes_line)
         root.addWidget(self.state)
@@ -108,7 +112,7 @@ class DownloadWindow(QtWidgets.QWidget):
         self.bytes_line.setText(said)
 
     # ---------- الحالة ----------
-    def begin(self, path, total=0, already=0):
+    def begin(self, path, total=0, already=0, package=""):
         """بداية تنزيل: المسار اللي بيتكتب فيه، والحجم الكلي، واللي نزل قبل كده.
 
         الحجم اللي بييجي هنا تقدير من ميجات الموديل، مش مجموع بايتات التنزيل،
@@ -121,6 +125,7 @@ class DownloadWindow(QtWidgets.QWidget):
         self._total = 0
         self._read = int(already or 0)
         self.path.setText(str(path or ""))
+        self.package.setText(str(package or ""))
         self.bar.setValue(0)
         self.state.setText(tr("download_resuming") % format_bytes(self._read) if self._read else "")
         self.stop_btn.setEnabled(True)
@@ -141,7 +146,7 @@ class DownloadWindow(QtWidgets.QWidget):
         self._read = 0
         self._total = int(total or 0)
         self.bar.setValue(0)
-        self.path.setText(str(package or ""))
+        self.package.setText(str(package or ""))
         self.state.setText("")
         self._say_bytes()
 
