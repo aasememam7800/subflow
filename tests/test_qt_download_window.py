@@ -157,17 +157,73 @@ class WiringTest(WorkspaceFixture, unittest.TestCase):
         self.assertFalse(shown.isVisible())
 
     def test_a_stop_is_not_reported_as_a_finished_download(self):
+        """الوقفة ليها حالة نهائية بتقول اللي حصل للملف، ومش بتتقال «خلصت»."""
         _engine, window = self.make(behavior={}, lang="en")
         window._download_start(["en-ar"], self.Runner())
         shown = window._download_window
         shown.stop_btn.click()
+        self.assertIn("Stopping", shown.state.text(),
+                      "the window does not say it is stopping while it stops")
         window._download_stopped()
-        stopping = shown.state.text()
-        self.assertIn("Stopping", stopping)
+        stopped = shown.state.text()
+        self.assertNotIn("Stopping", stopped,
+                         "the in-progress text stayed after the download had stopped")
+        self.assertIn("next attempt", stopped.lower(),
+                      "the stopped state does not say what happened to the file: %r"
+                      % (stopped,))
+        self.assertNotIn("Done", stopped,
+                         "a stop was reported as a finished download")
         window._download_finished()
-        self.assertEqual(stopping, shown.state.text(),
+        self.assertEqual(stopped, shown.state.text(),
                          "finishing the runner wrote over the stop text and told the "
                          "user the model is ready when it is not")
+
+    def test_a_stop_does_not_leave_the_bar_saying_finished(self):
+        """شريط على ١٠٠٪ معناه خلص: الوقفة بتقفله قبل كده."""
+        _engine, window = self.make(behavior={}, lang="en")
+        window._download_start(["en-ar"], self.Runner())
+        shown = window._download_window
+        shown.progress(1000, 1000)
+        self.assertEqual(100, shown.bar.value())
+        window._download_stopped()
+        self.assertLess(shown.bar.value(), 100,
+                        "the bar still said the download had finished after a stop")
+
+    def test_a_hidden_window_still_reports_success(self):
+        """نافذة مقفولة ما بتاكلش رسالة النجاح ولا بتفضل على حالة «مكمل»."""
+        _engine, window = self.make(behavior={}, lang="en")
+        window._download_start(["en-ar"], self.Runner())
+        shown = window._download_window
+        shown.close()
+        self.assertFalse(shown.isVisible())
+        window._models_ready()
+        said = window.workspace.lines.strip_text.text()
+        self.assertIn("installed", said.lower(),
+                      "a hidden download window lost the success message: %r" % (said,))
+        window._download_finished()
+        self.assertTrue(shown.is_terminal(),
+                        "a hidden window was left saying the work carries on after it finished")
+
+    def test_each_package_counts_from_zero_and_the_window_names_it(self):
+        """العدّاد والشريط بيتكلموا عن الحزمة اللي بتتنزّل دلوقتي، مش عن مجموع."""
+        _engine, window = self.make(behavior={}, lang="en")
+        # من غير تشغيل عامل حقيقي: العدّاد هنا هو اللي بنبعته، مش تيك من المحرك
+        window._download_start(["en-ar", "ar-en"], self.Runner())
+        signals = window._download_bytes_signals().read
+        signals.emit("en-ar", 80 * 1024 * 1024, 100 * 1024 * 1024)
+        self.app.processEvents()
+        shown = window._download_window
+        self.assertEqual(80, shown.bar.value())
+        self.assertEqual("en-ar", shown.path.text(),
+                         "the window does not name the package it is counting")
+        signals.emit("ar-en", 10 * 1024 * 1024, 50 * 1024 * 1024)
+        self.app.processEvents()
+        self.assertEqual(20, shown.bar.value(),
+                         "the second package did not start its own count")
+        self.assertEqual(10 * 1024 * 1024, shown._read,
+                         "the counter kept the previous package's bytes")
+        self.assertEqual("ar-en", shown.path.text(),
+                         "the window still names the package it finished")
 
     def test_the_window_opens_on_what_is_already_on_disk(self):
         engine, window = self.make(behavior={}, lang="en")
@@ -185,7 +241,7 @@ class WiringTest(WorkspaceFixture, unittest.TestCase):
         window.download_translation_models(["en-ar"])
         signals = getattr(window, "_download_bytes", None)
         self.assertIsNotNone(signals, "the byte counter is not routed through a signal")
-        signals.read.emit(50 * 1024 * 1024, 100 * 1024 * 1024)
+        signals.read.emit("en-ar", 50 * 1024 * 1024, 100 * 1024 * 1024)
         self.app.processEvents()
         shown = window._download_window
         self.assertIn("50.0 MB", shown.bytes_line.text(),

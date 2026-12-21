@@ -131,6 +131,20 @@ class DownloadWindow(QtWidgets.QWidget):
         self.show()
         self.raise_()
 
+    def begin_package(self, package, total=0):
+        """حزمة جديدة في نفس الجلسة: العدّاد والشريط بيرجعوا من صفر معاها.
+
+        العدّاد بيتقاس لكل حزمة، مش مجموع، لأن المحرك بيبعت تقدّم كل حزمة
+        لوحدها. لو الشريط فضل مجمّع والعدّاد بيرجع من صفر، الاتنين بيقولوا
+        حاجتين مختلفين عن نفس التنزيل.
+        """
+        self._read = 0
+        self._total = int(total or 0)
+        self.bar.setValue(0)
+        self.path.setText(str(package or ""))
+        self.state.setText("")
+        self._say_bytes()
+
     def progress(self, read, total=0):
         self._read = int(read or 0)
         if total:
@@ -151,12 +165,22 @@ class DownloadWindow(QtWidgets.QWidget):
         self.state.setText(message or tr("download_window_done"))
 
     def stopped(self):
-        """الوقفة مش فشل: اللي نزل بيفضل، والزرار بيرجع يتاح."""
+        """الوقفة مش فشل: اللي نزل بيفضل، والزرار بيرجع يتاح.
+
+        النص هنا نهائي: «بنوقف...» بتاعة اللحظة اللي بين الضغط والوقفة الفعلية،
+        ولو فضلت على الشاشة بعد ما التنزيل وقف تبقى الواجهة بتقول إن فيه حاجة
+        لسه بتحصل وهي خلصت. اللي بيتقال بدالها: التنزيل وقف، واللي نزل في
+        مكانه، والمرة الجاية بتكمّل منه.
+        """
         self._stopping = False
         self._terminal = True
         self.stop_btn.setEnabled(False)
         self.change_btn.setEnabled(True)
-        self.state.setText(tr("download_stopping"))
+        # شريط على ١٠٠٪ معناه «خلص». الوقفة مش خلص، حتى لو آخر بايت وصل قبل
+        # ما الوقفة تلحق، فالشريط بيتقفل على ٩٩ والنص هو اللي بيقول الحقيقة.
+        if self.bar.value() >= 100:
+            self.bar.setValue(99)
+        self.state.setText(tr("download_stopped"))
 
     def _on_stop(self):
         if self._finished or self._stopping:

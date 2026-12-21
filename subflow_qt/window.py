@@ -138,7 +138,7 @@ class _DownloadBytes(QtCore.QObject):
     واجهة من خيط تاني.
     """
 
-    read = QtCore.Signal(int, int)
+    read = QtCore.Signal(str, int, int)
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -199,6 +199,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._progress_emit.timeout.connect(self._flush_progress)
         self._download_window = None
         self._download_runner = None
+        self._download_pair = None
         self._sync_runner = None
         self._setup_panel = None
         self._setup_shown = False
@@ -1830,7 +1831,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     ctx.progress(percent)
                     ctx.status(tr("downloading") % (pair, percent))
                     # إشارة، مش نداء: الإشارة بتوصل للواجهة في خيطها
-                    bytes_read.emit(int(read or 0), int(total or 0))
+                    bytes_read.emit(str(pair), int(read or 0), int(total or 0))
                 self.engine.install_model(pair, progress, ctx.cancel)
             return pairs
 
@@ -1868,6 +1869,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """النافذة بتفتح على المسار والحجم قبل أول بايت، مش بعد ما يخلص."""
         window = self._download_window_or_make()
         self._download_runner = runner
+        self._download_pair = None
         total = 0
         try:
             total = int(self.engine.translate_model_mb(pairs)) * 1024 * 1024
@@ -1893,10 +1895,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 pass
         return already
 
-    def _download_progress(self, read, total):
+    def _download_progress(self, pair, read, total):
         window = self._download_window
-        if window is not None:
-            window.progress(read, total)
+        if window is None:
+            return
+        # حزمة جديدة: العدّاد بيرجع من صفر معاها، عشان الشريط والعدّاد يبقوا
+        # عن نفس الحزمة اللي بتتنزّل دلوقتي.
+        if pair != self._download_pair:
+            self._download_pair = pair
+            window.begin_package(pair, total)
+        window.progress(read, total)
 
     def _download_stop(self):
         runner = self._download_runner
@@ -1907,7 +1915,7 @@ class MainWindow(QtWidgets.QMainWindow):
         window = self._download_window
         if window is not None:
             window.stopped()
-        self.workspace.lines.status_message(tr("download_stopping"))
+        self.workspace.lines.status_message(tr("download_stopped"))
 
     def _download_failed(self, message):
         reason = str(self.engine.download_reason(message))
@@ -1933,8 +1941,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _download_finished(self):
         window = self._download_window
         # الوقفة والفشل بيكتبوا النص الحقيقي؛ finish() هنا كان بيمسحه
-        # ويقول «الموديل جاهز» على تنزيل وقف نصه.
-        if window is not None and window.isVisible() and not window.is_terminal():
+        # ويقول «الموديل جاهز» على تنزيل وقف نصه. والشرط على isVisible كان
+        # بيسيب نافذة مقفولة على حالة «الشغل مكمل» بعد ما التنزيل خلص.
+        if window is not None and not window.is_terminal():
             window.finish()
         self._download_runner = None
         self.busy = False
