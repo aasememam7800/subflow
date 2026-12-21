@@ -137,6 +137,10 @@ class QueueRow(QtWidgets.QFrame):
         # الاسم الكامل، مش اللي على الشاشة: الليبل بيحمل نسخة مقصوصة، فمقارنة
         # نص الليبل بالاسم الكامل بتفضل صحيحة كل مرة والقص بيتحسب كل تيك.
         self._name_full = ""
+        # عرض الشارة اللي القص اتحسب عليه آخر مرة. الشارة بتتغيّر عرضها مع
+        # الحالة (نص أطول أو أقصر) من غير أي resize للصف، فلو القص اتحسب على
+        # العرض القديم الاسم بيفضل مقصوص بمقاس شارة مش موجودة.
+        self._chip_width = 0
         self._in_texts = False
         self._build()
         self._texts()
@@ -292,6 +296,12 @@ class QueueRow(QtWidgets.QFrame):
         if getattr(self, "_chip_state", None) != entry.state:
             self._chip_state = entry.state
             self.chip.setStyleSheet(chip_style(entry.state))
+        # عرض الشارة بيتغيّر مع نص الحالة من غير resize، فالاسم بيتعاد قصه
+        # لما العرض ده يتغيّر - مش لما الاسم يتغيّر بس.
+        chip_width = self.chip.sizeHint().width()
+        if chip_width != self._chip_width:
+            self._chip_width = chip_width
+            self._fit_name()
         name = bidi.filename(entry.name)
         if self._name_full != name:
             self._name_full = name

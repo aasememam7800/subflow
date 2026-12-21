@@ -532,6 +532,57 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
             "the elision was recomputed %d times over 50 progress refreshes; the "
             "guard is comparing the elided label with the full name" % len(calls))
 
+    def test_the_name_is_re_elided_when_the_badge_gets_narrower(self):
+        """الشارة بتقصر مع الحالة، والاسم لازم يتعاد قصه على عرضها الجديد.
+
+        العرض اللي القص بيتحسب عليه هو عرض الشارة، والشارة بتتغيّر عرضها مع نص
+        الحالة من غير أي resize للصف. من غير إعادة القص، الاسم بيفضل مقصوص على
+        عرض شارة مش موجودة، والحروف الزيادة تفضل مستخبية لآخر تحديث للاسم.
+        """
+        from subflow_qt import queue as queue_mod
+        from subflow_qt.state import DONE, WAITING
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        entry = window.batch.files[0]
+        self.assertEqual(WAITING, entry.state)
+        self.assertNotEqual(long_name, row.name.text(),
+                            "the label was not elided, so this test proves nothing")
+
+        # عرض الشارة في الحالتين، من الصف نفسه: نص الحالة هو اللي بيحدد العرض
+        wide_chip = row.chip.sizeHint().width()
+        entry.state = DONE
+        row._texts()
+        narrow_chip = row.chip.sizeHint().width()
+        entry.state = WAITING
+        row._texts()
+        self.assertLess(narrow_chip, wide_chip,
+                        "the badge does not get narrower, so this test proves nothing")
+
+        calls = []
+        original = queue_mod.QueueRow._fit_name
+
+        def counted(inner):
+            calls.append(1)
+            return original(inner)
+
+        queue_mod.QueueRow._fit_name = counted
+        try:
+            entry.state = DONE
+            row._texts()
+        finally:
+            queue_mod.QueueRow._fit_name = original
+
+        self.assertTrue(calls, "the badge got narrower and the name was never re-elided")
+        expected = row.name.fontMetrics().elidedText(
+            row._name_full, QtCore.Qt.ElideMiddle,
+            row.width() - 22 - (row.chip.sizeHint().width() + 12))
+        self.assertEqual(expected, row.name.text(),
+                         "the name is not showing the elision for the badge it has")
+
     def test_a_state_change_that_only_emits_file_changed_still_repaints_the_badge(self):
         """ترجمة خلصت أو فشلت بتبعت fileChanged لوحدها، من غير rebuild."""
         from subflow_qt.queue import STATE_COLORS
