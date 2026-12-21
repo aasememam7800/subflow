@@ -239,7 +239,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # النافذتين اللي السحب بيفتحهم: بيفضلوا مرجعين هنا عشان ما يتقفلوش
         self._drop_settings = None
         self._translate_dialog = None
-        self.setWindowTitle("SubFlow %s" % UI_VERSION)
+        self.setWindowTitle("Mihbar %s" % UI_VERSION)
         width, height = self._start_size()
         self.resize(width, height)
         # المقاس الأدنى بيتحسب من التخطيط في _apply_minimum_size، ومكانه
@@ -560,7 +560,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------- نصوص ومظهر ----------
     def retranslate(self):
-        self.setWindowTitle("SubFlow %s" % UI_VERSION)
+        self.setWindowTitle("Mihbar %s" % UI_VERSION)
         self.workspace.retranslate()
         # بانل المتابعة وقائمة الأيقونة نصوصهم من عندهم: من غير النداء ده
         # بيفضلوا بلغة البناء بعد ما الواجهة تتغيّر.
