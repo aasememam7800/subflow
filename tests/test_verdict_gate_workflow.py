@@ -164,6 +164,18 @@ class TheCommentPath(unittest.TestCase):
                                      "line %d writes %r into the job outputs, which is not "
                                      "name=value" % (line, produced))
 
+    def test_the_log_block_is_found_however_the_interpreter_is_spelled(self):
+        """نفس المسطرة الواسعة للبلوكات اللي مش بتكتب في الملف كمان."""
+        sample = ("      - name: log\n"
+                  "        run: |\n"
+                  "          python - <<'EOF'\n"
+                  "          print(\"evaluated: PR #1 head a base b -> pass\")\n"
+                  "          EOF\n")
+        found = python_blocks(sample)
+        self.assertEqual(1, len(found),
+                         "a log block written with another interpreter or delimiter was "
+                         "not found: %r" % (found,))
+
     def test_an_interpreter_named_python_or_another_delimiter_is_still_found(self):
         """المطابقة مش على «python3» ولا على «PY» بالظبط."""
         sample = (
@@ -210,8 +222,13 @@ class TheCommentPath(unittest.TestCase):
                          "the direct write line was not classified: %r" % (writes,))
         self.assertEqual("echo", at_write[0][0])
 
-    def test_an_alias_declared_with_a_prefix_is_still_followed(self):
-        """export / readonly / local / declare، والاسم بين علامات: كلهم بيتتبعوا."""
+    def test_an_alias_declared_with_a_prefix_is_still_caught(self):
+        """export / readonly / local / declare، والاسم بين علامات: كلهم بيترصدوا.
+
+        الحارس ما بيحلّش الاسم لعنوان الملف: بيمشي وراه لحد ما يشوف الكتابة،
+        وبعدين يقول «مش قادر أتحقق من السطر ده» فيقفل. الاسم القديم
+        ("is_still_followed") كان بيوعد بحل الاسم، والاختبار بيثبت العكس.
+        """
         for prefix in ("", "export ", "readonly ", "local ", "declare -x "):
             sample = ('%sout="$GITHUB_OUTPUT"\n'
                       'echo "a=b" >> "$out"\n' % prefix)
@@ -263,6 +280,8 @@ class TheCommentPath(unittest.TestCase):
         block = job_block(text, "verdict")
         self.assertIn('print("evaluated: PR #%s head %s base %s -> %s"', block)
         logged = [body for body in python_blocks(block) if "evaluated:" in body]
+        self.assertEqual(1, len(logged),
+                         "the log block was not found exactly once: %r" % (logged,))
         self.assertTrue(logged, "the summary line is gone from the job")
         for body in logged:
             self.assertNotIn('>> "$GITHUB_OUTPUT"', body)
@@ -342,11 +361,21 @@ def dedent(body):
 
 
 def python_blocks(block):
-    """كل بلوكات python3 في جوب، بمحتواها (من غير توجيه)."""
-    return [dedent(match.group(2))
-            for match in re.finditer(r"python3 -([^\n]*)<<'PY'\n(.*?)\n\s*PY\n",
-                                     block, re.DOTALL)
-            if "GITHUB_OUTPUT" not in match.group(1)]
+    """كل بلوكات python في جوب (من غير اللي بيتوجّه للملفات)، بمحتواها.
+
+    نفس مسطرة output_writes: أي مفسّر اسمه python بأي إصدار، وأي فاصل
+    heredoc. المسطرة الضيقة (python3 و 'PY') كانت بتخلي الاختبار اللي
+    بيستخدم الدالة دي أضيق من الحارس اللي بيوصفه.
+    """
+    found = []
+    pattern = re.compile(r"\bpython[0-9.]*\b[^\n]*<<-?\s*'?([A-Za-z_][A-Za-z0-9_]*)'?[^\n]*\n"
+                         r"(.*?)\n\s*\1\n", re.DOTALL)
+    for match in pattern.finditer(block):
+        command = match.group(0).split("\n", 1)[0]
+        if "GITHUB_OUTPUT" in command:
+            continue
+        found.append(dedent(match.group(2)))
+    return found
 
 
 def output_writes(block, offset=0):
@@ -356,9 +385,18 @@ def output_writes(block, offset=0):
     وأي فاصل heredoc، وheredoc بتاع cat أو tee، وأوامر echo وprintf.
     وبيقفل الباب على الطرق غير المباشرة: متغير بيتاخد من $GITHUB_OUTPUT، أو
     توجيه لمتغير مش $GITHUB_OUTPUT نفسه، بيرجعوا "unknown" عشان الاختبار
-    يفشل ويقول السطر. اللي مش بيغطيه: كتابة بتحصل من غير ما الكلمة تبان في
-    نص الـworkflow أصلاً (سكربت خارجي بياخد المسار كوسيط)، وده مذكور في
-    رسالة الاختبار نفسها بدل ما يعدي بصمت.
+    يفشل ويقول السطر. اللي مش بيغطيه، ومذكور هنا بدل ما يعدي بصمت:
+
+    * ``>`` الواحدة مش مميّزة عن ``>>``. الكتابة اللي بتقصّر الملف بتتسجّل
+      كتابة عادية، فمش بنقول إنها بتمسح اللي قبلها. اللي بيمنعها فعلاً إن
+      الشرط بيتقري من الملف بعد آخر خطوة بتكتب فيه، والخطوة اللي بتقصّر
+      هتضيّع المفاتيح اللي قبلها فيبان الفشل في مكانه.
+    * الملف بيتقري كنص، مش كـYAML. أي حاجة الـYAML بيحوّلها قبل ما توصل
+      للشل مش بنا شايفينها: ``\n`` جوّه نص مفتاح، أو سكربت خارجي بياخد
+      مسار الملف كوسيط، أو كتابة بتحصل من غير ما كلمة GITHUB_OUTPUT تبان
+      في نص الـworkflow. عشان كده الحارس ما بيدّعيش إنه بيثبت عدم وجود
+      كتابة تانية؛ بيثبت إن كل كتابة مكتوبة في الملف بشكل مباشر بتمشي على
+      المسطرة دي.
     """
     writes = []
     seen = set()

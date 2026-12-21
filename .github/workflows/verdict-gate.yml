@@ -253,9 +253,10 @@ jobs:
           with open("verdict-decision.json", encoding="utf-8") as handle:
               decision = json.load(handle)
           print("evaluated: PR #%s head %s base %s -> %s"
-                % (decision["pull_request"], decision["head_sha"],
+                % (decision.get("pull_request", "(none)"),
+                   decision.get("head_sha", "(none)"),
                    decision.get("base_sha") or "(unread)",
-                   "pass" if decision["passed"] else "blocked"))
+                   "pass" if decision.get("passed") else "blocked"))
           PY
 
   # The two required contexts. `if: always()` is the whole point: a skipped job
