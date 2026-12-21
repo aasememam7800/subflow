@@ -252,7 +252,9 @@ def find_losses(repo, base_sha, trusted_sha, line, head, since="", main_parent=N
         # ناحية main في الدمج ده: الأب اللي إحنا قادرين نثبته. أي دمج من
         # غير دليل بيتمنع في main() قبل ما نوصل هنا.
         side, _kind, _on_line = base_side(trusted_sha, line, parents, main_parent)
-        base_sides = [side] if side else []
+        if side is None:
+            continue  # دمج مش مثبت: بيتقال في problems، ومش بيتحكم عليه هنا
+        base_sides = [side]
         touched = set(changed_paths(repo, sha, first)) | set(changed_paths(repo, sha, second))
         for path in sorted(touched):
             if not path.endswith(".py"):
@@ -452,7 +454,9 @@ def main(argv=None):
                               "octopus": [{"merge": sha, "parents": parents}
                                           for _k, sha, parents, _a in octopus],
                               "ok": False}, ensure_ascii=False))
-        return 1
+        # مفيش رجوع هنا: الدمج اللي مش مثبت مابيخفيش باقي النطاق. البوّابة
+        # بتحكم على اللي تقدر تثبته، وبتفشل في الآخر عشان فيه دمج ماتحكمش.
+        print("the rest of the range is still judged; the run fails either way")
     checked = merge_commits(args.repo, base_sha, args.head, since)
     if not checked:
         # نطاق مفيهوش دمج مش نطاق نضيف: مفيش حكم اتعمل، وده لازم يتقال بدل
@@ -469,6 +473,7 @@ def main(argv=None):
             print("result: FAIL - no merge in the range was judged, so nothing was checked")
         return 1
     in_range = merge_commits(args.repo, base_sha, args.head)
+    judged = len(checked) - len(problems)
     losses = find_losses(args.repo, base_sha, trusted_sha, line, args.head, since,
                          args.main_parent)
 
@@ -483,30 +488,36 @@ def main(argv=None):
 
     if args.json:
         import json
-        print(json.dumps({"empty_range": not checked, "judged": len(checked),
+        print(json.dumps({"empty_range": not checked, "judged": judged,
+                          "not_judged": len(problems),
                           "unnamed": unnamed, "named": named,
-                          "ok": not unnamed, "merges": checked,
+                          "ok": (not unnamed and not problems and bool(checked)),
+                          "merges": checked,
                           "merges_before_watermark": [sha for sha in in_range
                                                       if sha not in checked]},
                          ensure_ascii=False))
     else:
         if since:
-            print("scope: %d of %d merge(s) in %s..%s; %d at or before the watermark %s "
-                  "not checked" % (len(checked), len(in_range), args.base, args.head,
-                                   len(in_range) - len(checked), since[:7]))
+            print("scope: %d of %d merge(s) in %s..%s; %d judged, %d not judged, %d at or "
+                  "before the watermark %s not checked"
+                  % (len(checked), len(in_range), args.base, args.head, judged,
+                     len(problems), len(in_range) - len(checked), since[:7]))
         else:
-            print("scope: %d merge(s) in %s..%s"
-                  % (len(checked), args.base, args.head))
+            print("scope: %d merge(s) in %s..%s; %d judged, %d not judged"
+                  % (len(checked), args.base, args.head, judged, len(problems)))
         for item in unnamed:
             print("LOST  %s:%s  (merge %s)" % (item["module"], item["name"], item["merge"][:7]))
         for item in named:
             print("named %s:%s  - %s" % (item["module"], item["name"], item["reason"]))
         if unnamed:
             print(result_line(unnamed))
+        elif problems:
+            print("result: FAIL - %d merge(s) in the range were not judged, so the range was "
+                  "not fully checked" % len(problems))
         else:
             print("result: OK - every public name a merge parent defined is still there, "
                   "or its absence is written down with a reason")
-    return 0 if not unnamed else 1
+    return 0 if (not unnamed and not problems and checked) else 1
 
 
 if __name__ == "__main__":

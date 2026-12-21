@@ -686,3 +686,21 @@ def test_a_range_with_no_merges_says_so_instead_of_reporting_ok():
     assert "nothing was judged" in text, text
     assert "result: OK" not in text, text
     assert "every public name a merge parent defined is still there" not in text, text
+
+
+def test_a_range_with_one_judged_and_one_blind_merge_fails_with_both_counted():
+    """دمج مثبت ودمج مش مثبت في نفس النطاق: الاتنين بيتعدّوا، والخروج فشل."""
+    repo, m0, m1, m2, head = _serial_history_repo()
+    _git(repo, "checkout", "-q", "-b", "unrelated", m0)
+    _write(repo, "u.py", "def upsilon():\n    return 5\n")
+    _commit(repo, "unrelated moves")
+    _git(repo, "checkout", "-q", "feature")
+    _merge_resolving(repo, "unrelated", "u.py", "def upsilon():\n    return 5\n",
+                     "feature merges an unrelated branch")
+    merged_head = _git(repo, "rev-parse", "HEAD")
+    code, text = _run(repo, "main", merged_head)
+    assert code == 1, text
+    assert "1 not judged" in text, text
+    assert "2 judged" in text, text
+    assert "blind" in text, text
+    assert "result: FAIL" in text, text
