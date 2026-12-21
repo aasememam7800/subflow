@@ -125,28 +125,68 @@ class TheCommentPath(unittest.TestCase):
         self.assertIn("any(.pull_requests[]?; .number == $number)", block,
                       "two pull requests sharing a head are not told apart")
 
-    def test_every_line_written_into_the_job_outputs_is_name_equals_value(self):
-        """$GITHUB_OUTPUT بياخد name=value وخلاص.
+    def test_every_write_into_the_job_outputs_is_name_equals_value(self):
+        """$GITHUB_OUTPUT بياخد name=value وخلاص، بأي شكل كتبته.
 
-        سطر حر واحد في الملف ده بيسقّط الخطوة كلها ("Invalid format")،
-        فالقرار ما بيوصلش للجوبين اللي بيعرضوه ويفضلوا queued. حصل على
-        head حقيقي، والاختبار ده بيقرا البلوكات اللي بتكتب في الملف وينفذها
-        على قرار محجوب - الحالة اللي بتحصل كل يوم.
+        سطر حر واحد بيسقّط الخطوة كلها ("Invalid format")، فالقرار ما بيوصلش
+        للجوبين اللي بيعرضوه ويفضلوا queued. حصل على head حقيقي، والاختبار
+        ده بيقرا كل شكل كتابة في الملف - مش البلوك اللي فشل بس.
         """
-        blocks = output_blocks(job_block(read(), "verdict"))
-        self.assertTrue(blocks, "no block writes into the job outputs any more")
-        for body in blocks:
+        text = read()
+        block = job_block(text, "verdict")
+        writes = output_writes(block)
+        self.assertTrue(writes, "nothing writes into the job outputs any more")
+        unknown = [(line, body) for line, kind, body in writes if kind == "unknown"]
+        self.assertFalse(unknown,
+                         "a write into $GITHUB_OUTPUT in a form this guard cannot check, "
+                         "at line(s) %r - look at it by hand and teach the guard the form: %r"
+                         % ([line for line, _body in unknown],
+                            [body for _line, body in unknown]))
+        for line, kind, body in writes:
+            if kind == "python":
+                written = run_heredoc(body, blocked_decision())
+                for produced in written.splitlines():
+                    self.assertRegex(produced, r"^[A-Za-z_][A-Za-z0-9_]*=",
+                                     "line %d writes %r into the job outputs, which is not "
+                                     "name=value" % (line, produced))
+                self.assertIn("code=fail", written)
+                self.assertIn("readiness=fail", written)
+            elif kind == "echo":
+                value = body.split(">>", 1)[0]
+                self.assertRegex(value.strip(), r"^(echo|printf)\b.*[A-Za-z_][A-Za-z0-9_]*=",
+                                 "line %d writes %r into the job outputs, which is not "
+                                 "name=value" % (line, body))
+            elif kind == "shell-heredoc":
+                for produced in body.splitlines():
+                    if not produced.strip():
+                        continue
+                    self.assertRegex(produced.strip(), r"^[A-Za-z_][A-Za-z0-9_]*=",
+                                     "line %d writes %r into the job outputs, which is not "
+                                     "name=value" % (line, produced))
+
+    def test_the_extraction_survives_a_reindented_workflow(self):
+        """الاستخراج بيعتمد على إزاحة البلوك نفسه، مش على عدد مسافات مفترض."""
+        text = read()
+        block = job_block(text, "verdict")
+        reindented = "\n".join(("  " + line) if line.strip() else line
+                               for line in block.splitlines())
+        before = [body for _line, kind, body in output_writes(block) if kind == "python"]
+        after = [body for _line, kind, body in output_writes(reindented) if kind == "python"]
+        self.assertEqual(len(before), len(after),
+                         "reindenting the workflow changed how many blocks are found")
+        self.assertEqual(before, after,
+                         "reindenting the workflow changed the extracted script")
+        for body in after:
             written = run_heredoc(body, blocked_decision())
-            for line in written.splitlines():
-                self.assertRegex(line, r"^[A-Za-z_][A-Za-z0-9_]*=",
-                                 "a line written into the job outputs is not "
-                                 "name=value, so Actions rejects the whole block: %r"
-                                 % (line,))
             self.assertIn("code=fail", written)
-            self.assertIn("readiness=fail", written)
 
     def test_the_summary_line_reaches_the_log_without_touching_the_outputs(self):
-        """سطر «evaluated: ...» بيتكتب على الشاشة، والقرار بيتكتب في الملف."""
+        """سطر «evaluated: ...» بيتكتب على الشاشة، والقرار بيتكتب في الملف.
+
+        ده تثبيت انحدار مش قانون عام: بيحمي مكان السطر اللي كان بيسقّط
+        الخطوة، ومش بيدّعي إنه بيغطي كل شكل كتابة في الملف - دول في
+        test_every_write_into_the_job_outputs_is_name_equals_value.
+        """
         text = read()
         block = job_block(text, "verdict")
         self.assertIn('print("evaluated: PR #%s head %s base %s -> %s"', block)
@@ -217,19 +257,61 @@ class TheConcurrencyGroup(unittest.TestCase):
 
 
 
+def dedent(body):
+    """الإزاحة المشتركة لأقل سطر، مش عدد مسافات مفترض.
+
+    القص بـline[10:] كان بيخرب النص بهدوء لو الـworkflow اتعاد تنسيقه:
+    الاختبار كان بيفشل لسبب غلط، أو أسوأ، بينفّذ نص تاني ويعدي.
+    """
+    lines = body.splitlines()
+    widths = [len(line) - len(line.lstrip(" ")) for line in lines if line.strip()]
+    cut = min(widths) if widths else 0
+    return "\n".join(line[cut:] if line.strip() else "" for line in lines)
+
 
 def python_blocks(block):
-    """كل بلوكات python3 في جوب، بمحتواها."""
-    return re.findall(r"python3 -[^\n]*<<'PY'\n(.*?)\n\s*PY\n", block, re.DOTALL)
+    """كل بلوكات python3 في جوب، بمحتواها (من غير توجيه)."""
+    return [dedent(match.group(2))
+            for match in re.finditer(r"python3 -([^\n]*)<<'PY'\n(.*?)\n\s*PY\n",
+                                     block, re.DOTALL)
+            if "GITHUB_OUTPUT" not in match.group(1)]
+
+
+def output_writes(block, offset=0):
+    """كل كتابة في $GITHUB_OUTPUT، بأي شكل، كقائمة (السطر، النوع، المحتوى).
+
+    الأنواع اللي بنعرفها: بلوك python3 متوجّه للملف، heredoc بتاع شل متوجّه
+    للملف، وأمر echo/printf متوجّه للملف. أي شكل تاني بيترجع بنوع
+    "unknown" عشان الاختبار يفشل ويقول السطر اللي محتاج بص.
+    """
+    writes = []
+    for match in re.finditer(r"python3 -[^\n]*<<'PY'\n(.*?)\n\s*PY\n", block, re.DOTALL):
+        if "GITHUB_OUTPUT" in match.group(0).split("\n", 1)[0]:
+            line = block[:match.start()].count("\n") + 1 + offset
+            writes.append((line, "python", dedent(match.group(1))))
+    for match in re.finditer(r"(?:cat|tee)[^\n]*<<'?([A-Z]+)'?[^\n]*GITHUB_OUTPUT[^\n]*\n(.*?)\n\s*\1\n",
+                             block, re.DOTALL):
+        line = block[:match.start()].count("\n") + 1 + offset
+        writes.append((line, "shell-heredoc", dedent(match.group(2))))
+    for number, line in enumerate(block.splitlines(), 1 + offset):
+        if "GITHUB_OUTPUT" not in line:
+            continue
+        stripped = line.strip()
+        if stripped.startswith("#") or stripped.startswith("if ") or stripped.startswith("echo \"name"):
+            continue
+        if "<<" in line or "python3 -" in line:
+            continue
+        if re.match(r'^(echo|printf)\b', stripped):
+            writes.append((number, "echo", stripped))
+            continue
+        if "GITHUB_OUTPUT" in line and (">" in line):
+            writes.append((number, "unknown", stripped))
+    return writes
 
 
 def output_blocks(block):
-    """البلوكات اللي بتكتب في $GITHUB_OUTPUT بس."""
-    found = []
-    for match in re.finditer(r"python3 -([^\n]*)<<'PY'\n(.*?)\n\s*PY\n", block, re.DOTALL):
-        if "GITHUB_OUTPUT" in match.group(1):
-            found.append(match.group(2))
-    return found
+    """البلوكات اللي بتكتب في $GITHUB_OUTPUT، جاهزة للتنفيذ."""
+    return [body for _line, kind, body in output_writes(block) if kind == "python"]
 
 
 def blocked_decision():
@@ -245,18 +327,17 @@ def blocked_decision():
 
 
 def run_heredoc(body, decision):
-    """بينفذ بلوك الـheredoc على قرار مكتوب في فولدر مؤقت، وبيرجّع اللي طبع."""
+    """بينفذ بلوك python على قرار مكتوب في فولدر مؤقت، وبيرجّع اللي طبع."""
     import json
     import subprocess
     import sys
     import tempfile
-    textwrap = "\n".join(line[10:] if line.startswith(" " * 10) else line
-                         for line in body.splitlines())
+    script = dedent(body)
     with tempfile.TemporaryDirectory() as folder:
         with open(os.path.join(folder, "verdict-decision.json"), "w",
                   encoding="utf-8") as handle:
             json.dump(decision, handle)
-        result = subprocess.run([sys.executable, "-c", textwrap], cwd=folder,
+        result = subprocess.run([sys.executable, "-c", script], cwd=folder,
                                 capture_output=True, text=True)
         if result.returncode != 0:
             raise AssertionError("the workflow block failed: %s" % result.stderr)
