@@ -180,27 +180,49 @@ class TheCommentPath(unittest.TestCase):
         self.assertIn("print", body)
 
     def test_a_write_through_an_alias_fails_closed(self):
-        """متغير بيتاخد من $GITHUB_OUTPUT: الحارس ما بيمشيش وراه، فبيقفل."""
-        sample = (
-            "          out=\"$GITHUB_OUTPUT\"\n"
-            "          echo \"a=b\" >> \"$out\"\n")
+        """متغير بيتاخد من $GITHUB_OUTPUT: الحارس ما بيمشيش وراه، فبيقفل.
+
+        التأكيد على سطر الكتابة نفسه مش على كلمة "unknown" في العيّنة:
+        سطر التعيين لوحده بيرجّع unknown، فالتأكيد القديم كان بيعدي والحارس
+        مش متبع الأسماء خالص.
+        """
+        sample = ('out="$GITHUB_OUTPUT"\n'
+                  'echo "a=b" >> "$out"\n')
         writes = output_writes(sample)
-        kinds = [kind for _line, kind, _body in writes]
-        self.assertIn("unknown", kinds,
-                      "a write through an alias passed as if it had been checked: %r"
-                      % (writes,))
+        at_write = [(kind, body) for line, kind, body in writes if line == 2]
+        self.assertEqual(1, len(at_write),
+                         "the line that writes through the alias was not classified at all: %r"
+                         % (writes,))
+        self.assertEqual("unknown", at_write[0][0],
+                         "the write through the alias was classified as %r, so the guard "
+                         "believed it had checked it: %r"
+                         % (at_write[0][0], writes))
+
+    def test_an_alias_that_is_followed_still_classifies_the_write_line(self):
+        """الاتجاه التاني: لما الحارس يتبع الاسم، سطر الكتابة نفسه يتصنّف.
+
+        من غير الاتجاه ده، اختبار سالب لوحده ممكن يعدي بحاجة غلط.
+        """
+        sample = ('echo "a=b" >> "$GITHUB_OUTPUT"\n')
+        writes = output_writes(sample)
+        at_write = [(kind, body) for line, kind, body in writes if line == 1]
+        self.assertEqual(1, len(at_write),
+                         "the direct write line was not classified: %r" % (writes,))
+        self.assertEqual("echo", at_write[0][0])
 
     def test_an_alias_declared_with_a_prefix_is_still_followed(self):
         """export / readonly / local / declare، والاسم بين علامات: كلهم بيتتبعوا."""
         for prefix in ("", "export ", "readonly ", "local ", "declare -x "):
-            sample = (
-                "          %sout=\"$GITHUB_OUTPUT\"\n"
-                "          echo \"a=b\" >> \"$out\"\n" % prefix)
+            sample = ('%sout="$GITHUB_OUTPUT"\n'
+                      'echo "a=b" >> "$out"\n' % prefix)
             writes = output_writes(sample)
-            kinds = [kind for _line, kind, _body in writes]
-            self.assertIn("unknown", kinds,
-                          "an alias declared with %r was not followed: %r"
-                          % (prefix or "no prefix", writes))
+            at_write = [(kind, body) for line, kind, body in writes if line == 2]
+            self.assertEqual(1, len(at_write),
+                             "an alias declared with %r was not followed: the write line "
+                             "was never classified: %r" % (prefix or "no prefix", writes))
+            self.assertEqual("unknown", at_write[0][0],
+                             "with %r the write line came back as %r: %r"
+                             % (prefix or "no prefix", at_write[0][0], writes))
 
     def test_an_echo_line_is_checked_rather_than_skipped(self):
         """مفيش سطر echo بيتخطى: النص الحر بيترصد زي أي حاجة تانية."""
