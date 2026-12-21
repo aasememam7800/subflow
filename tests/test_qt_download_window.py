@@ -82,6 +82,43 @@ class DownloadWindowTest(unittest.TestCase):
         self.assertEqual(100, self.window.bar.value())
         self.assertFalse(self.window.stop_btn.isEnabled())
 
+    def test_a_closed_window_keeps_updating(self):
+        """القفل بيخبي النافذة بس: الشغل والعدّاد بيكملوا عليها."""
+        self.window.begin("C:/models/en-ar.part", total=1000)
+        self.window.close()
+        self.assertFalse(self.window.isVisible())
+        self.window.progress(500, 1000)
+        self.assertIn("50%", self.window.bytes_line.text(),
+                      "a closed window stopped updating")
+        self.assertEqual(50, self.window.bar.value())
+
+    def test_the_percentage_waits_for_the_real_total(self):
+        """التقدير مش نسبة: النسبة بتظهر لما التنزيل يقول حجمه الحقيقي."""
+        self.window.begin("C:/models/en-ar.part", total=80 * 1024 * 1024,
+                          already=40 * 1024 * 1024)
+        self.assertIn("40.0 MB", self.window.bytes_line.text())
+        self.assertNotIn("%", self.window.bytes_line.text(),
+                         "a percentage was printed against the model-size estimate")
+        self.assertEqual(0, self.window.bar.value())
+        self.window.progress(41 * 1024 * 1024, 82 * 1024 * 1024)
+        self.assertIn("50%", self.window.bytes_line.text())
+
+    def test_the_percentage_never_passes_a_hundred(self):
+        self.window.begin("C:/models/en-ar.part", total=1000)
+        self.window.progress(1200, 1000)
+        self.assertIn("100%", self.window.bytes_line.text())
+        self.assertNotIn("120%", self.window.bytes_line.text())
+
+    def test_the_window_does_not_take_the_focus(self):
+        calls = []
+        original = self.window.activateWindow
+        self.window.activateWindow = lambda: calls.append(1)
+        self.addCleanup(setattr, self.window, "activateWindow", original)
+        self.window.begin("C:/models/en-ar.part", total=1000)
+        self.assertEqual([], calls,
+                         "starting a download pulls the focus out of whatever "
+                         "the user is typing in")
+
     def test_it_is_modeless(self):
         self.window.begin("C:/models/en-ar.part", total=1000)
         self.assertFalse(self.window.isModal(),
@@ -156,6 +193,17 @@ class WiringTest(WorkspaceFixture, unittest.TestCase):
         source = inspect.getsource(window.download_translation_models)
         self.assertNotIn("_download_progress(", source,
                          "the download thread still calls the widget directly")
+
+    def test_two_pairs_do_not_prime_the_counter_with_their_sum(self):
+        """العدّاد جاي لكل زوج لوحده: بدايته بمجموع الاتنين بتنط بيه لورا."""
+        engine, window = self.make(behavior={}, lang="en")
+        engine.model_download_state = lambda pair: {"bytes": 40 * 1024 * 1024,
+                                                     "total": 80 * 1024 * 1024}
+        window._download_start(["en-ar", "ar-en"], self.Runner())
+        shown = window._download_window
+        self.assertEqual(0, shown._read,
+                         "the counter started at the sum of both pairs' bytes")
+        self.assertNotIn("80.0 MB", shown.bytes_line.text())
 
     def test_the_stop_button_asks_the_runner_to_cancel(self):
         _engine, window = self.make(behavior={}, lang="en")

@@ -21,6 +21,12 @@ import zipfile
 import translate
 
 
+def blob_of(package):
+    """البلوب اللي جوّه الحزمة: للمقارنة بين اللي نزل والنسخة اللي السيرفر بعتها."""
+    with zipfile.ZipFile(io.BytesIO(package)) as archive:
+        return archive.read("model/blob.bin")
+
+
 def make_package(size=200000):
     """زيب فيه ملف بحجم معروف: نفس شكل .argosmodel من غير نت."""
     buffer = io.BytesIO()
@@ -33,12 +39,15 @@ def make_package(size=200000):
 
 
 class FakeResponse(object):
-    def __init__(self, payload, status=200, etag='"abc"', length=None):
+    def __init__(self, payload, status=200, etag='"abc"', length=None,
+                 content_range=None):
         self.payload = payload
         self.status = status
         self.headers = {"ETag": etag}
         if length is not None:
             self.headers["Content-Length"] = str(length)
+        if content_range is not None:
+            self.headers["Content-Range"] = content_range
 
     def read(self, size=-1):
         if size is None or size < 0:
@@ -58,11 +67,13 @@ class FakeResponse(object):
 
 
 class FakeServer(object):
-    """سيرفر بيحترم Range زي argos-net، وبيعرف يرفضه لو طلبنا منه."""
+    """سيرفر بيحترم Range زي argos-net، وبيعرف يرفضه أو يرد بنطاق غلط."""
 
-    def __init__(self, payload, honour_range=True):
+    def __init__(self, payload, honour_range=True, etag='"abc"', misaligned=False):
         self.payload = payload
         self.honour_range = honour_range
+        self.etag = etag
+        self.misaligned = misaligned
         self.requests = []
 
     def __call__(self, request, timeout=None):
@@ -70,13 +81,21 @@ class FakeServer(object):
         self.requests.append(headers)
         start = 0
         value = headers.get("Range") or headers.get("range")
+        tag = headers.get("If-Range") or headers.get("If-range") or headers.get("if-range")
+        if tag and tag != self.etag:
+            # النسخة اللي على العنوان مش اللي البايتات دي منها: الملف كله
+            return FakeResponse(self.payload, status=200, etag=self.etag,
+                                length=len(self.payload))
         if value and self.honour_range:
             start = int(value.split("=")[1].split("-")[0])
             body = self.payload[start:]
-            return FakeResponse(body, status=206,
-                                length=len(body))
+            reported = 0 if self.misaligned else start
+            return FakeResponse(body, status=206, etag=self.etag, length=len(body),
+                                content_range="bytes %d-%d/%d"
+                                % (reported, reported + len(body) - 1,
+                                   len(self.payload)))
         body = self.payload[start:]
-        return FakeResponse(body, status=200, length=len(body))
+        return FakeResponse(body, status=200, etag=self.etag, length=len(body))
 
 
 class DownloadTest(unittest.TestCase):
@@ -182,6 +201,63 @@ class DownloadTest(unittest.TestCase):
         translate.download("en-ar", self.target)
         self.assertNotIn("Range", server.requests[0],
                          "a marker written for another url was resumed into this one")
+
+    def test_a_package_that_changed_at_the_same_url_is_not_spliced(self):
+        """نفس العنوان، نسخة جديدة: البايتات القديمة ما تتلزقش في الجديدة.
+
+        العلامة فيها etag النسخة اللي البايتات دي منها، والاستكمال بيبعته في
+        If-Range. سيرفر النسخة القديمة بيرد 200 بالملف كله، والكود بيرجع من
+        الأول بدل ما يكمّل على نص من نسخة تانية.
+        """
+        part = self.target + ".part"
+        old = make_package()
+        with open(part, "wb") as handle:
+            handle.write(old[:5000])
+        with open(part + ".json", "w", encoding="utf-8") as handle:
+            json.dump({"url": translate.BASE_URL + "translate-en-ar-1.argosmodel",
+                       "total": len(old), "etag": '"old"'}, handle)
+        server = self.serve(FakeServer(self.payload, etag='"new"'))
+        translate.download("en-ar", self.target)
+        self.assertEqual('"old"', server.requests[0].get("If-range"),
+                         "the resume did not say which version its bytes came from")
+        with open(os.path.join(self.target, "model", "blob.bin"), "rb") as handle:
+            landed = handle.read()
+        self.assertEqual(blob_of(self.payload), landed,
+                         "the file on disk is a mix of two package versions")
+
+    def test_a_range_that_starts_somewhere_else_is_thrown_away(self):
+        """206 من بايت غير اللي طلبناه مش استكمال: الجسم بيترمي ونبدأ من الأول."""
+        part = self.target + ".part"
+        with open(part, "wb") as handle:
+            handle.write(b"x" * 1000)
+        with open(part + ".json", "w", encoding="utf-8") as handle:
+            json.dump({"url": translate.BASE_URL + "translate-en-ar-1.argosmodel",
+                       "total": len(self.payload), "etag": '"abc"'}, handle)
+        server = self.serve(FakeServer(self.payload, misaligned=True))
+        translate.download("en-ar", self.target)
+        self.assertEqual(2, len(server.requests),
+                         "a range that starts at another offset was accepted")
+        self.assertNotIn("Range", server.requests[1],
+                         "the restart after a misaligned range still asked for a range")
+        with open(os.path.join(self.target, "model", "blob.bin"), "rb") as handle:
+            self.assertEqual(blob_of(self.payload), handle.read(),
+                             "the bytes before the restart survived into the package")
+
+    def test_a_marker_without_a_strong_validator_is_not_resumed(self):
+        """من غير etag قوي مفيش حاجة تربط البايتات بالنسخة، فمفيش استكمال."""
+        part = self.target + ".part"
+        with open(part, "wb") as handle:
+            handle.write(b"bytes-with-no-version")
+        with open(part + ".json", "w", encoding="utf-8") as handle:
+            json.dump({"url": translate.BASE_URL + "translate-en-ar-1.argosmodel",
+                       "total": len(self.payload), "etag": 'W/"weak"'}, handle)
+        self.assertFalse(translate.download_state("en-ar", self.target)["resumable"],
+                         "a part file with only a weak validator was called resumable")
+        server = self.serve(FakeServer(self.payload))
+        translate.download("en-ar", self.target)
+        self.assertNotIn("Range", server.requests[0],
+                         "a marker with no strong validator was resumed")
+        self.assertTrue(os.path.isdir(os.path.join(self.target, "model")))
 
     def test_a_short_body_is_an_error_not_a_quiet_partial(self):
         payload = self.payload

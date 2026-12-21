@@ -1876,9 +1876,14 @@ class MainWindow(QtWidgets.QMainWindow):
         window.begin(", ".join(pairs), total=total, already=self._download_already(pairs))
 
     def _download_already(self, pairs):
-        """اللي نزل قبل كده من الحزم دي: بيفتح النافذة على «بيكمّل من»."""
+        """اللي نزل قبل كده من الحزمة دي: بيفتح النافذة على «بيكمّل من».
+
+        للزوج الواحد بس. عدّاد التقدّم اللي جاي من المحرك لكل زوج لوحده، فمع
+        أكتر من زوج بداية العدّاد بمجموعهم بتخليه ينط لورا أول ما أول زوج
+        يبعت أول رقم.
+        """
         state = getattr(self.engine, "model_download_state", None)
-        if state is None:
+        if state is None or len(pairs) != 1:
             return 0
         already = 0
         for pair in pairs:

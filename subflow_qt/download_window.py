@@ -94,22 +94,32 @@ class DownloadWindow(QtWidgets.QWidget):
         if not self._total and not self._read:
             self.bytes_line.setText("")
             return
+        if not self._total:
+            # قبل ما التنزيل يقول حجمه الحقيقي مفيش نسبة: الحجم اللي جاي من
+            # المحرك تقدير بالميجا، والنسبة عليه بتطلع غلط (وأحيانًا فوق ١٠٠٪).
+            self.bytes_line.setText(bidi.isolate(format_bytes(self._read)))
+            return
         # كل رقم بيعزل لوحده، والكلمة اللي بينهم (من) بتفضل بره العزل:
         # عزل السطر كله كان بيقلب ترتيب «من» في العربي.
         said = tr("download_bytes") % (bidi.isolate(format_bytes(self._read)),
                                        bidi.isolate(format_bytes(self._total)))
-        if self._total:
-            said += "  " + bidi.isolate(tr("download_percent")
-                                        % int(self._read * 100 / self._total))
+        percent = min(100, int(self._read * 100 / self._total))
+        said += "  " + bidi.isolate(tr("download_percent") % percent)
         self.bytes_line.setText(said)
 
     # ---------- الحالة ----------
     def begin(self, path, total=0, already=0):
-        """بداية تنزيل: المسار اللي بيتكتب فيه، والحجم الكلي، واللي نزل قبل كده."""
+        """بداية تنزيل: المسار اللي بيتكتب فيه، والحجم الكلي، واللي نزل قبل كده.
+
+        الحجم اللي بييجي هنا تقدير من ميجات الموديل، مش مجموع بايتات التنزيل،
+        فبيتخزن كتقدير ومش بتتحسب عليه نسبة ولا موضع للشريط: الاتنين بيبدأوا
+        من أول ما التنزيل يقول حجمه الحقيقي.
+        """
         self._finished = False
         self._stopping = False
         self._terminal = False
-        self._total = int(total or 0)
+        self._estimate = int(total or 0)
+        self._total = 0
         self._read = int(already or 0)
         self.path.setText(str(path or ""))
         self.bar.setValue(0)
@@ -117,9 +127,10 @@ class DownloadWindow(QtWidgets.QWidget):
         self.stop_btn.setEnabled(True)
         self.change_btn.setEnabled(False)
         self._say_bytes()
+        # من غير activateWindow: النافذة بتظهر وتطلع فوق البرنامج، بس مش
+        # بتسحب التركيز من اللي بيكتب في برنامج تاني عشان تنزيل بدأ.
         self.show()
         self.raise_()
-        self.activateWindow()
 
     def progress(self, read, total=0):
         self._read = int(read or 0)
