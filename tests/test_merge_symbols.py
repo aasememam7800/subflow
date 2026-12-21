@@ -350,7 +350,14 @@ def _run(repo, base, head, trusted="main"):
     with contextlib.redirect_stdout(out):
         code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, base),
                                    "--trusted-ref", trusted, "--head", head])
-    return code, out.getvalue()
+    text = out.getvalue()
+    # الحارس الميكانيكي: أي اختبار بيشوف خروج 0 لازم يكون النطاق فيه حكم فعلي.
+    # النطاق الفاضي مش نطاق نضيف، وأي اختبار بيفوت عليه بيبان هنا.
+    if code == 0:
+        assert "nothing was judged" not in text, text
+        assert " 0 judged" not in text, text
+        assert "result: OK" in text, text
+    return code, text
 
 
 def test_a_parent_that_is_exactly_the_base_is_attributed():
@@ -710,3 +717,13 @@ def test_a_range_with_one_judged_and_one_blind_merge_fails_with_both_counted():
     assert "2 judged" in text, text
     assert "blind" in text, text
     assert "result: FAIL" in text, text
+
+
+def test_find_losses_judges_nothing_for_a_merge_with_no_proven_side():
+    """المكتبة مش الـCLI: find_losses لوحدها لازم ترفض دمج مش مثبت."""
+    repo, m0, f_tip, m1, o_tip, head = _inversion_repo()
+    _git(repo, "branch", "-f", "base-at-main", m1)
+    base_sha = _git(repo, "rev-parse", "main")
+    trusted_name, trusted_sha = merge_symbols.resolve_base(repo, "main")
+    line = merge_symbols.first_parent_line(repo, trusted_name)
+    assert merge_symbols.find_losses(repo, base_sha, trusted_sha, line, head) == []
