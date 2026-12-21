@@ -44,6 +44,8 @@ class DownloadWindow(QtWidgets.QWidget):
         self._read = 0
         self._stopping = False
         self._finished = False
+        # حالة نهائية: خلص، وقف، أو فشل. بعدها ما ينفعش حد يكتب فوق النص
+        self._terminal = False
 
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
@@ -106,6 +108,7 @@ class DownloadWindow(QtWidgets.QWidget):
         """بداية تنزيل: المسار اللي بيتكتب فيه، والحجم الكلي، واللي نزل قبل كده."""
         self._finished = False
         self._stopping = False
+        self._terminal = False
         self._total = int(total or 0)
         self._read = int(already or 0)
         self.path.setText(str(path or ""))
@@ -125,16 +128,22 @@ class DownloadWindow(QtWidgets.QWidget):
         self.bar.setValue(int(self._read * 100 / self._total) if self._total else 0)
         self._say_bytes()
 
+    def is_terminal(self):
+        """خلص/وقف/فشل: النص اللي على الشاشة نهائي، مفيش حد يكتب فوقه."""
+        return self._terminal
+
     def finish(self, message=""):
         self._finished = True
+        self._terminal = True
         self.bar.setValue(100 if self._total and self._read >= self._total else self.bar.value())
         self.stop_btn.setEnabled(False)
         self.change_btn.setEnabled(True)
-        self.state.setText(message or tr("download_done"))
+        self.state.setText(message or tr("download_window_done"))
 
     def stopped(self):
         """الوقفة مش فشل: اللي نزل بيفضل، والزرار بيرجع يتاح."""
         self._stopping = False
+        self._terminal = True
         self.stop_btn.setEnabled(False)
         self.change_btn.setEnabled(True)
         self.state.setText(tr("download_stopping"))

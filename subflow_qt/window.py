@@ -130,6 +130,17 @@ def _run_language(preset):
     return str(preset.src or "")
 
 
+class _DownloadBytes(QtCore.QObject):
+    """عداد البايتات بيرجع للواجهة كإشارة، زي أي تحديث تاني في الملف ده.
+
+    دالة العمل بتشتغل في خيط (`worker._TaskObject.run`)، والنافذة QWidget
+    عايشة في خيط الواجهة. النداء المباشر عليها من خيط التنزيل كان بيحدّث
+    واجهة من خيط تاني.
+    """
+
+    read = QtCore.Signal(int, int)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     languageChanged = QtCore.Signal(str)
     folderDropped = QtCore.Signal(str)
@@ -1810,13 +1821,16 @@ class MainWindow(QtWidgets.QMainWindow):
         if not pairs or self.busy:
             return False
 
+        bytes_read = self._download_bytes_signals().read
+
         def work(ctx):
             for pair in pairs:
                 def progress(read, total, pair=pair):
                     percent = int(read * 100 / total) if total else 0
                     ctx.progress(percent)
                     ctx.status(tr("downloading") % (pair, percent))
-                    self._download_progress(read, total)
+                    # إشارة، مش نداء: الإشارة بتوصل للواجهة في خيطها
+                    bytes_read.emit(int(read or 0), int(total or 0))
                 self.engine.install_model(pair, progress, ctx.cancel)
             return pairs
 
@@ -1841,6 +1855,15 @@ class MainWindow(QtWidgets.QMainWindow):
             self._download_window = window
         return window
 
+    def _download_bytes_signals(self):
+        """الإشارة اللي البايتات بترجع بيها، مرة واحدة للكل."""
+        signals = getattr(self, "_download_bytes", None)
+        if signals is None:
+            signals = _DownloadBytes(self)
+            signals.read.connect(self._download_progress)
+            self._download_bytes = signals
+        return signals
+
     def _download_start(self, pairs, runner):
         """النافذة بتفتح على المسار والحجم قبل أول بايت، مش بعد ما يخلص."""
         window = self._download_window_or_make()
@@ -1850,7 +1873,20 @@ class MainWindow(QtWidgets.QMainWindow):
             total = int(self.engine.translate_model_mb(pairs)) * 1024 * 1024
         except Exception:
             total = 0
-        window.begin(", ".join(pairs), total=total)
+        window.begin(", ".join(pairs), total=total, already=self._download_already(pairs))
+
+    def _download_already(self, pairs):
+        """اللي نزل قبل كده من الحزم دي: بيفتح النافذة على «بيكمّل من»."""
+        state = getattr(self.engine, "model_download_state", None)
+        if state is None:
+            return 0
+        already = 0
+        for pair in pairs:
+            try:
+                already += int(state(pair).get("bytes") or 0)
+            except Exception:
+                pass
+        return already
 
     def _download_progress(self, read, total):
         window = self._download_window
@@ -1891,7 +1927,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _download_finished(self):
         window = self._download_window
-        if window is not None and window.isVisible():
+        # الوقفة والفشل بيكتبوا النص الحقيقي؛ finish() هنا كان بيمسحه
+        # ويقول «الموديل جاهز» على تنزيل وقف نصه.
+        if window is not None and window.isVisible() and not window.is_terminal():
             window.finish()
         self._download_runner = None
         self.busy = False

@@ -9,7 +9,6 @@
 عربي → إنجليزي → كوري.
 """
 
-import io
 import json
 import diag  # noqa: E402
 import os
@@ -194,13 +193,22 @@ def download_state(pair, target_path):
     return {"bytes": size if ok else 0, "total": total if ok else 0, "resumable": ok}
 
 
+def install_state(models_dir, pair):
+    """اللي نزل من الحزمة اللي لسه ما اتركبتش، لنافذة التنزيل."""
+    return download_state(pair, model_path(models_dir, pair) + ".tmp")
+
+
 def download(pair, target_path, progress=None, cancel=None):
     """بينزّل حزمة Argos ويفكها. بيرجع المسار.
 
     التنزيل بيتكتب على القرص جزء جزء، والجزء الناقص بيفضل في مكانه مع
-    علامة (url + الحجم الكلي + etag). الوقفة أو القفل مش بيرموا الشغل:
-    المرة الجاية بيكمّل من نفس البايت بـRange، ولو السيرفر رفض الاستكمال
-    أو العلامة ما طابقتش، بيبدأ من الأول بدل ما يلزق نصين.
+    علامة فيها الـurl والحجم الكلي والـetag. الوقفة أو القفل مش بيرموا
+    الشغل: المرة الجاية بيكمّل من نفس البايت بـRange، ولو السيرفر رفض
+    الاستكمال (مش 206) بيرجع من الأول بدل ما يلزق نصين.
+
+    اللي المقارنة بتشوفه هو الـurl بس: الحزمة اتغيّرت على نفس العنوان
+    هتكمّل على القديم. الـetag بيتكتب في العلامة وما بيتقارنش، فمش دليل
+    على إن الملف اللي نزل هو اللي على السيرفر دلوقتي.
     """
     version = PACKAGES.get(pair)
     if not version:

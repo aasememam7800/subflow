@@ -486,7 +486,7 @@ _TABLE = {
     "download_stop": ("وقف", "Stop"),
     "download_stopping": ("بنوقف... النزل بيفضل في مكانه", "Stopping... what downloaded stays"),
     "download_change": ("غيّر الحزمة", "Change package"),
-    "download_done": ("خلصت", "Done"),
+    "download_window_done": ("خلصت", "Done"),
     "download_keeps_running": ("الشغل مكمل. اقفل النافذة دي وقت ما تحب — مش بتوقف التنزيل.",
                                "Still running. Close this window whenever you like - it does not stop the download."),
     "online_note": ("خدمة أونلاين: كل سطور الترجمة بتتبعت لخدمة خارجية. دي مفعّلة باختيارك في الإعدادات.",

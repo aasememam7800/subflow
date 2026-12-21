@@ -119,6 +119,44 @@ class WiringTest(WorkspaceFixture, unittest.TestCase):
                          "closing the window cancelled the download")
         self.assertFalse(shown.isVisible())
 
+    def test_a_stop_is_not_reported_as_a_finished_download(self):
+        _engine, window = self.make(behavior={}, lang="en")
+        window._download_start(["en-ar"], self.Runner())
+        shown = window._download_window
+        shown.stop_btn.click()
+        window._download_stopped()
+        stopping = shown.state.text()
+        self.assertIn("Stopping", stopping)
+        window._download_finished()
+        self.assertEqual(stopping, shown.state.text(),
+                         "finishing the runner wrote over the stop text and told the "
+                         "user the model is ready when it is not")
+
+    def test_the_window_opens_on_what_is_already_on_disk(self):
+        engine, window = self.make(behavior={}, lang="en")
+        engine.model_download_state = lambda pair: {"bytes": 40 * 1024 * 1024,
+                                                     "total": 80 * 1024 * 1024}
+        window._download_start(["en-ar"], self.Runner())
+        shown = window._download_window
+        self.assertIn("40.0 MB", shown.state.text(),
+                      "the window did not say it is resuming from the bytes on disk")
+        self.assertIn("40.0 MB", shown.bytes_line.text())
+
+    def test_progress_reaches_the_window_through_a_signal(self):
+        import inspect
+        _engine, window = self.make(behavior={}, lang="en")
+        window.download_translation_models(["en-ar"])
+        signals = getattr(window, "_download_bytes", None)
+        self.assertIsNotNone(signals, "the byte counter is not routed through a signal")
+        signals.read.emit(50 * 1024 * 1024, 100 * 1024 * 1024)
+        self.app.processEvents()
+        shown = window._download_window
+        self.assertIn("50.0 MB", shown.bytes_line.text(),
+                      "a byte update emitted as a signal never reached the window")
+        source = inspect.getsource(window.download_translation_models)
+        self.assertNotIn("_download_progress(", source,
+                         "the download thread still calls the widget directly")
+
     def test_the_stop_button_asks_the_runner_to_cancel(self):
         _engine, window = self.make(behavior={}, lang="en")
         runner = self.Runner()
