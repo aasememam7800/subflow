@@ -14,6 +14,7 @@ import http.server
 import io
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -71,12 +72,17 @@ class _Server(object):
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
+        self._stopped = False
 
     @property
     def base(self):
         return "http://127.0.0.1:%d/" % self.httpd.server_address[1]
 
     def stop(self):
+        """مرة واحدة بس: التنظيف بينده بعد ما الاختبار بينده، والنداء التاني مابيضرش."""
+        if self._stopped:
+            return
+        self._stopped = True
         self.httpd.shutdown()
         self.httpd.server_close()
 
@@ -93,14 +99,24 @@ class DownloadFeedsTheWindowTest(unittest.TestCase):
         self.window = DownloadWindow()
         self.addCleanup(self.window.deleteLater)
         self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
         self.payload = package_bytes()
-        self.server = _Server(self.payload)
-        self.addCleanup(self.server.stop)
         self._base_url = translate.BASE_URL
         self._packages = dict(translate.PACKAGES)
-        translate.BASE_URL = self.server.base
+        self._start_server()
         translate.PACKAGES[PAIR] = "test"
         self.addCleanup(self._restore)
+
+    def _start_server(self, delay=0.0):
+        """سيرفر جديد، ومسجّل للتنظيف في اللحظة اللي بيتعمل فيها.
+
+        التسجيل في `setUp` بيخص أول سيرفر بس؛ اختبار الوقفة بيستبدله،
+        والسيرفر التاني كان بيفضل شغّال بسوكيت مفتوح.
+        """
+        self.server = _Server(self.payload, delay=delay)
+        self.addCleanup(self.server.stop)
+        translate.BASE_URL = self.server.base
+        return self.server
 
     def _restore(self):
         translate.BASE_URL = self._base_url
@@ -176,8 +192,7 @@ class DownloadFeedsTheWindowTest(unittest.TestCase):
                 errors.append(error)
 
         self.server.stop()
-        self.server = _Server(self.payload, delay=0.02)
-        translate.BASE_URL = self.server.base
+        self._start_server(delay=0.02)
         worker = threading.Thread(target=run, daemon=True)
         worker.start()
         deadline = time.time() + 20
