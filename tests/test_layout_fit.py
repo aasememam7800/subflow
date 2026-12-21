@@ -170,6 +170,54 @@ class LayoutFitTest(unittest.TestCase):
         return (self.make(lang, queued=False), self.make(lang, queued=True))
 
     # ---------- الشاشة نفسها ----------
+    def test_probe_scaled_screens_on_a_real_display(self):
+        """PROBE - numbers only, no assertion about the layout.
+
+        Printed so the real-display job's log carries them: the overlap pairs at
+        125 and 140 percent in both languages, and which widget in the workspace
+        is asking for the minimum height. Added on a throwaway branch.
+        """
+        import sys
+        for lang in ("en", "ar"):
+            for scale in (1.25, 1.40):
+                case = self
+                case.screen(1024, 768)
+                window = case.make(lang=lang)
+                avail_w = int(1024 / scale)
+                avail_h = int(768 / scale)
+                window.resize(avail_w, avail_h)
+                case.app.processEvents()
+                pairs = overlaps(window)
+                print("PROBE lang=%s scale=%.2f screen=1024x768 logical=%dx%d "
+                      "window=%dx%d overlaps=%d"
+                      % (lang, scale, avail_w, avail_h, window.width(),
+                         window.height(), len(pairs)))
+                for first, second, area in pairs[:10]:
+                    print("PROBE   overlap %r over %r = %d px"
+                          % (text_of(first) or first.objectName(),
+                             text_of(second) or second.objectName(), area))
+                need = window.workspace.minimumSizeHint()
+                print("PROBE   workspace minimumSizeHint=%dx%d short_by_height=%d"
+                      % (need.width(), need.height(),
+                         max(0, need.height() - avail_h)))
+                contributors = []
+                for widget in walk(window.workspace):
+                    try:
+                        hint = widget.minimumSizeHint().height()
+                    except Exception:
+                        continue
+                    if hint >= 20:
+                        contributors.append((hint, type(widget).__name__,
+                                             widget.objectName(), widget.width(),
+                                             widget.height(),
+                                             widget.sizeHint().height()))
+                contributors.sort(reverse=True)
+                for hint, kind, name, width, height, size_hint in contributors[:8]:
+                    print("PROBE   asks min_h=%4d  %-22s %-20s actual %dx%d sizeHint_h=%d"
+                          % (hint, kind, name or "(no name)", width, height, size_hint))
+                sys.stdout.flush()
+                case.doCleanups()
+
     def test_the_opening_size_fits_the_screen(self):
         """حجم البداية اللي التطبيق بيختاره بيسع الشاشة، والحد الأدنى اللي
         بيعلنه (الحارس) بيسعها كمان، والمحتوى بيسع عند الحارس.
