@@ -77,14 +77,20 @@ class _ChevronButton(QtWidgets.QPushButton):
         painter.drawPolyline(points)
 
 
-def _chip(text, state):
+def chip_style(state):
+    """لون الشارة بيتحسب من الحالة. مكان واحد، عشان التحديث في مكانه
+    يستخدم نفس اللي البناء استخدمه."""
     border, background, foreground = STATE_COLORS.get(state, STATE_COLORS[WAITING])
+    return ("QLabel#Chip { background: %s; color: %s; border: 1px solid %s;"
+            " border-radius: 7px; padding: 2px 8px; font-size: 13px;"
+            " font-weight: 600; }" % (background, foreground, border))
+
+
+def _chip(text, state):
     widget = QtWidgets.QLabel(text)
     widget.setObjectName("Chip")
     widget.setAlignment(QtCore.Qt.AlignCenter)
-    widget.setStyleSheet(
-        "QLabel#Chip { background: %s; color: %s; border: 1px solid %s; border-radius: 7px;"
-        " padding: 2px 8px; font-size: 13px; font-weight: 600; }" % (background, foreground, border))
+    widget.setStyleSheet(chip_style(state))
     widget.setFixedHeight(24)
     return widget
 
@@ -125,6 +131,7 @@ class QueueRow(QtWidgets.QFrame):
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.failed = entry.state == FAILED
         self.expanded = bool(expanded) and len(entry.pipeline) > 0
+        self._pipeline_len = len(entry.pipeline)
         self._in_texts = False
         self._build()
         self._texts()
@@ -246,8 +253,16 @@ class QueueRow(QtWidgets.QFrame):
             style.unpolish(self)
             style.polish(self)
         self.failed = entry.state == FAILED
+        # لون الشارة بيتحسب وقت البناء، فحالة بتوصل بـfileChanged لوحدها
+        # كانت بتغيّر الكلمة وتسيب اللون: «تم» رمادي جنب شريط أخضر.
+        self.chip.setStyleSheet(chip_style(entry.state))
         if not entry.pipeline:
             self.expanded = False
+        # السهم وقايمة المراحل بيتبنوا كمان وقت البناء؛ لو المراحل اتغيّرت
+        # بعد كده بيتحدّثوا هنا، وإلا السهم بيفضل مخفي أو ظاهر غلط.
+        if len(entry.pipeline) != getattr(self, "_pipeline_len", 0):
+            self._pipeline_len = len(entry.pipeline)
+            self.refresh_stages(entry)
         self._texts()          # وبيعيد معاه الارتفاع وشريط التقدّم ولونه
 
     def _texts(self):

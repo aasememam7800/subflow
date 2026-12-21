@@ -499,6 +499,25 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(tr(entry.state_key()), row.chip.text(),
                          "the chip kept the old state text")
 
+    def test_a_state_change_that_only_emits_file_changed_still_repaints_the_badge(self):
+        """ترجمة خلصت أو فشلت بتبعت fileChanged لوحدها، من غير rebuild."""
+        from subflow_qt.queue import STATE_COLORS
+        from subflow_qt.state import DONE, WAITING
+        _engine, window, panel = self._queue_with_two()
+        row = panel.rows[0]
+        entry = window.batch.files[0]
+        self.assertEqual(WAITING, entry.state)
+        self.assertIn(STATE_COLORS[WAITING][1], row.chip.styleSheet())
+        entry.state = DONE
+        window.batch.fileChanged.emit(0)     # اللي _translate_done بيعمله بالظبط
+        self.app.processEvents()
+        self.assertIs(row, panel.rows[0],
+                      "the row was rebuilt, so this test is not testing the in-place path")
+        self.assertIn(STATE_COLORS[DONE][1], row.chip.styleSheet(),
+                      "the badge kept the old state colour on a transition that only "
+                      "emits fileChanged, so the row shows a stale badge")
+        self.assertNotIn(STATE_COLORS[WAITING][1], row.chip.styleSheet())
+
     def test_the_row_never_leaves_the_panel_during_progress(self):
         _engine, window, panel = self._queue_with_two()
         row = panel.rows[0]
