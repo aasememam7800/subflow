@@ -185,9 +185,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self._progress_emit.setSingleShot(True)
         self._progress_emit.setInterval(PROGRESS_EMIT_MS)
         self._progress_emit.timeout.connect(self._flush_progress)
-        # كمّل بعد وقفة مؤقتة: الملف اللي خلص ما بيتعملش تاني في التكميل.
-        # البدء العادي (من غير وقفة) بيعمل القايمة كلها زي ما كان.
-        self._resume_from_pause = False
         self._sync_runner = None
         self._setup_panel = None
         self._setup_shown = False
@@ -1042,14 +1039,15 @@ class MainWindow(QtWidgets.QMainWindow):
                                                        if 0 <= i < len(self.batch.files)]
         if not files:
             return False
-        # اللي خلص ما بيتعملش تاني - لا في التكميل بعد وقفة، ولا في بدء
-        # عادي. الطابور بيفضل يعرف ده بعد ما البرنامج يتقفل ويتفتح، لأن
-        # الحالة محفوظة مع الجلسة. اللي عايز ملف يتعمل تاني بيدوس «إعادة».
+        # اللي خلص ما بيتعملش تاني، في التكميل بعد وقفة وفي البدء العادي
+        # زي بعض: مفيش فرق بين الاتنين هنا، والفلتر ده هو اللي بيمنع
+        # إعادة الملفات. الطابور بيفضل يعرف ده بعد ما البرنامج يتقفل
+        # ويتفتح، لأن الحالة محفوظة مع الجلسة. اللي عايز ملف يتعمل تاني
+        # بيدوس «إعادة».
         files = [entry for entry in files if entry.state not in _FINISHED_STATES]
         if not files:
             self.workspace.lines.status_message(tr("queue_all_done"))
             return False
-        self._resume_from_pause = False
         self.lineset.flush()
         settings = dict(self.settings)
         preset = self.batch.preset
@@ -1651,7 +1649,6 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_paused(self, done, total, next_name):
         self._paused_at = (done, total)
-        self._resume_from_pause = True
 
     def _on_all_done(self, cancelled, failures, successes):
         self._flush_progress_now()
