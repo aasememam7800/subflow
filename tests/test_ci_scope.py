@@ -205,9 +205,11 @@ def test_a_new_commit_cancels_the_old_run_on_the_same_pull_request():
         assert "pull_request" in cancel.group(1), (
             "%s: cancellation is not limited to pull requests; a cancelled "
             "merge-queue entry loses its checks" % name)
-        assert cancel.group(1).strip() != "true", (
-            "%s: cancel-in-progress is unconditional, so a merge-queue entry "
-            "cancels the run before it" % name)
+        assert re.sub(r"\s+", "", cancel.group(1)) == (
+            "${{github.event_name=='pull_request'}}"), (
+            "%s: cancel-in-progress is not the per-pull-request expression, it "
+            "is %r: anything else either cancels a merge-queue entry or never "
+            "cancels at all" % (name, cancel.group(1).strip()))
         # preview-pane.yml ما بيمشيش على merge_group، فالفرع ده في تعبيره
         # ما بيشتغلش عنده؛ الشرط بيفضل شغال لحظة ما الحدث ده يتضاف له.
         if "merge_group" in _triggers(text):
