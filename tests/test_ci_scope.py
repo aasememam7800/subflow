@@ -27,11 +27,41 @@ import ci_scope  # noqa: E402
 
 WORKFLOW = os.path.join(HERE, ".github", "workflows", "build-windows.yml")
 JOBS = ("static", "tests", "build")
+# الـworkflows اللي بتلغي التشغيل الأقدم على نفس الـPR.
+# verdict-gate.yml مش هنا: ده بيلغي بشكل مطلق عن قصد، ومجموعته مفتاحها نوع
+# الحدث كمان، فمش من الشكل اللي بيتحرس هنا.
+PER_PULL_REQUEST_WORKFLOWS = (
+    "build-windows.yml",
+    "capability-parity.yml",
+    "preview-pane.yml",
+)
 
 
 def _read():
     with open(WORKFLOW, "r", encoding="utf-8") as handle:
         return handle.read()
+
+
+def _read_workflow(name):
+    path = os.path.join(HERE, ".github", "workflows", name)
+    with open(path, "r", encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _concurrency_block(text):
+    """بلوك concurrency على مستوى الملف، أو None لو مفيش."""
+    if not re.search(r"^concurrency:", text, re.MULTILINE):
+        return None
+    return text.split("\nconcurrency:", 1)[1].split("\njobs:", 1)[0]
+
+
+def _triggers(text):
+    """أسماء الأحداث اللي الـworkflow بيشتغل عليها."""
+    head = text.split("\njobs:", 1)[0]
+    if "\non:" not in head:
+        return set()
+    block = head.split("\non:", 1)[1]
+    return {match.group(1) for match in re.finditer(r"^  ([a-z_]+):\s*$", block, re.MULTILINE)}
 
 
 def _job_block(text, name):
@@ -153,15 +183,39 @@ def test_the_workflow_does_not_filter_on_paths():
 
 
 def test_a_new_commit_cancels_the_old_run_on_the_same_pull_request():
-    text = _read()
-    assert re.search(r"^concurrency:", text, re.MULTILINE), "no concurrency block"
-    block = text.split("\nconcurrency:", 1)[1].split("\njobs:", 1)[0]
-    assert "pull_request.number" in block, "the group is not per pull request"
-    cancel = re.search(r"cancel-in-progress:\s*(.+)", block)
-    assert cancel, "no cancel-in-progress"
-    assert "pull_request" in cancel.group(1), (
-        "cancellation is not limited to pull requests; a cancelled merge-queue "
-        "entry loses its checks")
+    """كل workflow في المجموعة دي بيلغي التشغيل الأقدم على نفس الـPR.
+
+    وكل واحد لازم يكون في مجموعة باسمه هو: مجموعتين بنفس الاسم بيلغوا بعض.
+    والـmerge queue بياخد مجموعة بنفسه، لأن دخول متلغي = checks ضايعة.
+    """
+    for name in PER_PULL_REQUEST_WORKFLOWS:
+        text = _read_workflow(name)
+        block = _concurrency_block(text)
+        assert block is not None, "%s: no top-level concurrency block" % name
+        assert "pull_request.number" in block, (
+            "%s: the group is not per pull request" % name)
+        group = re.search(r"^\s+group:\s*(.+)$", block, re.MULTILINE)
+        assert group, "%s: no group" % name
+        value = group.group(1).strip()
+        assert value.startswith(name[:-len(".yml")] + "-"), (
+            "%s: the group is not namespaced to this workflow, so it would "
+            "cancel another workflow's run: %r" % (name, value))
+        cancel = re.search(r"cancel-in-progress:\s*(.+)", block)
+        assert cancel, "%s: no cancel-in-progress" % name
+        assert "pull_request" in cancel.group(1), (
+            "%s: cancellation is not limited to pull requests; a cancelled "
+            "merge-queue entry loses its checks" % name)
+        assert re.sub(r"\s+", "", cancel.group(1)) == (
+            "${{github.event_name=='pull_request'}}"), (
+            "%s: cancel-in-progress is not the per-pull-request expression, it "
+            "is %r: anything else either cancels a merge-queue entry or never "
+            "cancels at all" % (name, cancel.group(1).strip()))
+        # preview-pane.yml ما بيمشيش على merge_group، فالفرع ده في تعبيره
+        # ما بيشتغلش عنده؛ الشرط بيفضل شغال لحظة ما الحدث ده يتضاف له.
+        if "merge_group" in _triggers(text):
+            assert "merge_group.head_sha" in value, (
+                "%s: runs on merge_group, so the group has to separate queue "
+                "entries" % name)
 
 
 def test_every_job_decides_for_itself():

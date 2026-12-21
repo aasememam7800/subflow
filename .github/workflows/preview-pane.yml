@@ -21,6 +21,10 @@ on:
       - 'tools/preview_e2e.py'
       - '.github/workflows/preview-pane.yml'
 
+concurrency:
+  group: preview-pane-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   preview:
     runs-on: windows-latest
