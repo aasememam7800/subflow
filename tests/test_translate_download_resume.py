@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""تنزيل حزمة الترجمة: الكتابة على القرص، والاستكمال من نفس البايت.
+
+الحزمة ٨٠ ميجا. قبل كده كانت بتتجمع في الذاكرة (io.BytesIO) وتتكتب مرة
+واحدة، فلو النت قطع أو المستخدم وقّف، كل اللي نزل بيروح والمرة الجاية
+بتبدأ من الصفر. دلوقتي التنزيل بيتكتب جزء جزء على القرص، والجزء الناقص
+بيفضل في مكانه مع علامة (url + الحجم الكلي + etag)، والمرة الجاية بيكمّل
+بـRange من نفس البايت.
+
+الاختبارات هنا بتشتغل على سيرفر وهمي (urlopen مستبدل) عشان تشوف السلوك
+نفسه: كم بايت اتنزّل، هل الاستكمال طلب نفس البايت، وهل العلامة التالفة أو
+المختلفة بتبدأ من الأول بدل ما تلزق نصين.
+"""
+import io
+import json
+import os
+import tempfile
+import unittest
+import zipfile
+
+import translate
+
+
+def make_package(size=200000):
+    """زيب فيه ملف بحجم معروف: نفس شكل .argosmodel من غير نت."""
+    buffer = io.BytesIO()
+    # من غير ضغط: الحزمة الحقيقية ٨٠ ميجا، ولازم الحجم هنا يبقى كبير فعلًا
+    # عشان الإلغاء يحصل في نص التنزيل مش بعد ما خلص.
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("model/package.json", b'{"ok": true}')
+        archive.writestr("model/blob.bin", os.urandom(size))
+    return buffer.getvalue()
+
+
+class FakeResponse(object):
+    def __init__(self, payload, status=200, etag='"abc"', length=None):
+        self.payload = payload
+        self.status = status
+        self.headers = {"ETag": etag}
+        if length is not None:
+            self.headers["Content-Length"] = str(length)
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            chunk, self.payload = self.payload, b""
+            return chunk
+        chunk, self.payload = self.payload[:size], self.payload[size:]
+        return chunk
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class FakeServer(object):
+    """سيرفر بيحترم Range زي argos-net، وبيعرف يرفضه لو طلبنا منه."""
+
+    def __init__(self, payload, honour_range=True):
+        self.payload = payload
+        self.honour_range = honour_range
+        self.requests = []
+
+    def __call__(self, request, timeout=None):
+        headers = dict(request.header_items())
+        self.requests.append(headers)
+        start = 0
+        value = headers.get("Range") or headers.get("range")
+        if value and self.honour_range:
+            start = int(value.split("=")[1].split("-")[0])
+            body = self.payload[start:]
+            return FakeResponse(body, status=206,
+                                length=len(body))
+        body = self.payload[start:]
+        return FakeResponse(body, status=200, length=len(body))
+
+
+class DownloadTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.target = os.path.join(self.folder, "model.tmp")
+        self.payload = make_package()
+        self._real = translate.urllib.request.urlopen
+        translate.PACKAGES.setdefault("en-ar", "1")
+        translate.BASE_URL = "https://example.test/v1/"
+
+    def tearDown(self):
+        translate.urllib.request.urlopen = self._real
+
+    def serve(self, server):
+        translate.urllib.request.urlopen = server
+        return server
+
+    def test_it_writes_to_disk_and_extracts_the_package(self):
+        server = self.serve(FakeServer(self.payload))
+        seen = []
+        translate.download("en-ar", self.target, progress=lambda read, total: seen.append((read, total)))
+        self.assertEqual(1, len(server.requests), "the download made more than one request")
+        self.assertFalse(os.path.exists(self.target + ".part"),
+                         "the part file was left behind after a complete download")
+        self.assertTrue(os.path.isdir(os.path.join(self.target, "model")))
+        self.assertEqual(seen[-1][0], seen[-1][1], "progress did not reach the total")
+        self.assertEqual(len(self.payload), seen[-1][1])
+
+    def test_a_cancelled_download_keeps_what_it_got_and_resumes_from_there(self):
+        import threading
+        cancel = threading.Event()
+        payload = self.payload
+        part = self.target + ".part"
+
+        class CancelAfterTwoReads(FakeResponse):
+            def __init__(inner, response):
+                FakeResponse.__init__(inner, payload, status=response.status,
+                                      length=len(payload))
+                inner.reads = 0
+
+            def read(inner, size=-1):
+                chunk = FakeResponse.read(inner, size)
+                inner.reads += 1
+                if inner.reads >= 2:
+                    cancel.set()          # زي ما المستخدم دوس «وقف»
+                return chunk
+
+        inner = FakeServer(payload)
+        translate.urllib.request.urlopen = lambda request, timeout=None: CancelAfterTwoReads(
+            inner(request, timeout))
+        with self.assertRaises(RuntimeError):
+            translate.download("en-ar", self.target, cancel=cancel)
+        self.assertTrue(os.path.exists(part), "a cancelled download threw its work away")
+        kept = os.path.getsize(part)
+        self.assertGreater(kept, 0, "nothing was kept on disk after the cancel")
+        self.assertLess(kept, len(payload), "the download finished before it was cancelled")
+
+        state = translate.download_state("en-ar", self.target)
+        self.assertTrue(state["resumable"], "the part file is not resumable")
+        self.assertEqual(kept, state["bytes"])
+
+        server2 = self.serve(FakeServer(payload))
+        translate.download("en-ar", self.target)
+        self.assertIn("Range", server2.requests[0],
+                      "the resume did not ask for a byte range")
+        self.assertEqual("bytes=%d-" % kept, server2.requests[0]["Range"])
+        self.assertTrue(os.path.isdir(os.path.join(self.target, "model")))
+
+    def test_a_server_that_refuses_the_range_starts_clean_instead_of_splicing(self):
+        part = self.target + ".part"
+        with open(part, "wb") as handle:
+            handle.write(b"old-bytes")
+        with open(part + ".json", "w", encoding="utf-8") as handle:
+            json.dump({"url": translate.BASE_URL + "translate-en-ar-1.argosmodel",
+                       "total": len(self.payload), "etag": '"abc"'}, handle)
+        server = self.serve(FakeServer(self.payload, honour_range=False))
+        translate.download("en-ar", self.target)
+        self.assertIn("Range", server.requests[0])
+        self.assertTrue(os.path.isdir(os.path.join(self.target, "model")),
+                        "the package did not extract after the server refused the range")
+
+    def test_a_corrupt_marker_is_treated_as_absent(self):
+        part = self.target + ".part"
+        with open(part, "wb") as handle:
+            handle.write(b"half")
+        with open(part + ".json", "w", encoding="utf-8") as handle:
+            handle.write("{not json")
+        server = self.serve(FakeServer(self.payload))
+        translate.download("en-ar", self.target)
+        self.assertNotIn("Range", server.requests[0],
+                         "a corrupt marker was trusted and a range was requested")
+        self.assertTrue(os.path.isdir(os.path.join(self.target, "model")))
+
+    def test_a_marker_for_another_url_is_not_resumed(self):
+        part = self.target + ".part"
+        with open(part, "wb") as handle:
+            handle.write(b"bytes-from-another-file")
+        with open(part + ".json", "w", encoding="utf-8") as handle:
+            json.dump({"url": "https://example.test/v1/translate-en-ar-0.argosmodel",
+                       "total": len(self.payload), "etag": '"zzz"'}, handle)
+        server = self.serve(FakeServer(self.payload))
+        translate.download("en-ar", self.target)
+        self.assertNotIn("Range", server.requests[0],
+                         "a marker written for another url was resumed into this one")
+
+    def test_a_short_body_is_an_error_not_a_quiet_partial(self):
+        payload = self.payload
+        server = self.serve(FakeServer(payload))
+        real = server.__call__
+
+        def truncated(request, timeout=None):
+            response = real(request, timeout)
+            response.payload = response.payload[: len(payload) // 2]
+            return response
+
+        translate.urllib.request.urlopen = truncated
+        with self.assertRaises(RuntimeError):
+            translate.download("en-ar", self.target)
+        self.assertTrue(os.path.exists(self.target + ".part"),
+                        "a truncated download should stay on disk to resume")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

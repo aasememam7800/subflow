@@ -10,6 +10,7 @@
 """
 
 import io
+import json
 import diag  # noqa: E402
 import os
 
@@ -151,30 +152,110 @@ def missing(models_dir, src, dst):
     return [pair for pair in route(src, dst) if not is_installed(models_dir, pair)]
 
 
+def _sidecar(part):
+    return part + ".json"
+
+
+def _read_sidecar(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            value = json.load(handle)
+    except Exception:
+        # ماركر مقروءش أو نصه ناقص: يتعامل كأنه مش موجود. علامة تالفة ما
+        # توقفش تنزيل، الغرض إن الأعطال تتعالج مش إنها تبقى سبب عطل جديد.
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _write_sidecar(path, value):
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(value, handle)
+    except OSError:
+        pass
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def download_state(pair, target_path):
+    """اللي اتنزّل لحد دلوقتي: {"bytes": n, "total": n or 0, "resumable": bool}."""
+    version = PACKAGES.get(pair)
+    url = BASE_URL + "translate-%s-%s.argosmodel" % (pair, version) if version else ""
+    part = os.path.abspath(target_path) + ".part"
+    meta = _read_sidecar(_sidecar(part))
+    size = os.path.getsize(part) if os.path.exists(part) else 0
+    total = int(meta.get("total") or 0)
+    ok = bool(size) and bool(meta) and meta.get("url") == url
+    return {"bytes": size if ok else 0, "total": total if ok else 0, "resumable": ok}
+
+
 def download(pair, target_path, progress=None, cancel=None):
-    """بينزّل حزمة Argos ويفكها. بيرجع المسار."""
+    """بينزّل حزمة Argos ويفكها. بيرجع المسار.
+
+    التنزيل بيتكتب على القرص جزء جزء، والجزء الناقص بيفضل في مكانه مع
+    علامة (url + الحجم الكلي + etag). الوقفة أو القفل مش بيرموا الشغل:
+    المرة الجاية بيكمّل من نفس البايت بـRange، ولو السيرفر رفض الاستكمال
+    أو العلامة ما طابقتش، بيبدأ من الأول بدل ما يلزق نصين.
+    """
     version = PACKAGES.get(pair)
     if not version:
         raise RuntimeError(t("No package for this pair: ") + pair)
-    url = "%s%s/translate-%s-%s.argosmodel" % (BASE_URL, "v1", pair, version)
     url = BASE_URL + "translate-%s-%s.argosmodel" % (pair, version)
-    request = urllib.request.Request(url, headers={"User-Agent": "SubFlow"})
-    buffer = io.BytesIO()
-    with urllib.request.urlopen(request, timeout=60) as response:
+    part = os.path.abspath(target_path) + ".part"
+    sidecar = _sidecar(part)
+    meta = _read_sidecar(sidecar)
+    offset = 0
+    if meta.get("url") == url and os.path.exists(part):
+        offset = os.path.getsize(part)
+        total_known = int(meta.get("total") or 0)
+        if total_known and offset >= total_known:
+            # اكتمل مرة وما اتفكش: نبدأ من الأول بدل ما نفك ملف مش مضمون
+            offset = 0
+    if not offset:
+        _remove(part)
+        _remove(sidecar)
+
+    def open_at(start):
+        headers = {"User-Agent": "SubFlow"}
+        if start:
+            headers["Range"] = "bytes=%d-" % start
+        return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
+
+    response = open_at(offset)
+    if offset and getattr(response, "status", None) != 206:
+        # السيرفر رفض الاستكمال: نبدأ من الأول، مش نضيف على نص موجود
+        response.close()
+        _remove(part)
+        offset = 0
+        response = open_at(0)
+    with response:
         length = int(response.headers.get("Content-Length") or 0)
-        read = 0
-        while True:
-            if cancel is not None and cancel.is_set():
-                raise RuntimeError(t("Download cancelled"))
-            chunk = response.read(65536)
-            if not chunk:
-                break
-            buffer.write(chunk)
-            read += len(chunk)
-            if progress and length:
-                progress(read, length)
-    with zipfile.ZipFile(buffer) as archive:
+        total = length + offset
+        _write_sidecar(sidecar, {"url": url, "total": total,
+                                 "etag": response.headers.get("ETag") or ""})
+        read = offset
+        with open(part, "ab") as handle:
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise RuntimeError(t("Download cancelled"))
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                read += len(chunk)
+                if progress and total:
+                    progress(read, total)
+    if total and read < total:
+        raise RuntimeError(t("The download stopped before it finished: ") + pair)
+    with zipfile.ZipFile(part) as archive:
         archive.extractall(target_path)
+    _remove(part)
+    _remove(sidecar)
     return target_path
 
 
