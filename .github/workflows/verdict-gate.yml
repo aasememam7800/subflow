@@ -243,6 +243,15 @@ jobs:
               entry = decision["layers"][layer]
               print("%s=%s" % (layer, "pass" if entry["passed"] else "fail"))
               print("%s_reason=%s" % (layer, entry["reason"].replace("\n", " ")))
+          PY
+          # السطر اللي بيحكي القرار للوج بيتكتب على الشاشة، مش في
+          # $GITHUB_OUTPUT: الملف ده بياخد name=value وخلاص، والسطر الحر
+          # بيسقّط الخطوة كلها بـ"Invalid format" - فالقرار ما بيوصلش
+          # للجوبين اللي بيعرضوه، ويفضلوا queued من غير نتيجة.
+          python3 - <<'PY'
+          import json
+          with open("verdict-decision.json", encoding="utf-8") as handle:
+              decision = json.load(handle)
           print("evaluated: PR #%s head %s base %s -> %s"
                 % (decision["pull_request"], decision["head_sha"],
                    decision.get("base_sha") or "(unread)",

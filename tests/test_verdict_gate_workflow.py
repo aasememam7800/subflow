@@ -125,6 +125,151 @@ class TheCommentPath(unittest.TestCase):
         self.assertIn("any(.pull_requests[]?; .number == $number)", block,
                       "two pull requests sharing a head are not told apart")
 
+    def test_every_write_into_the_job_outputs_is_name_equals_value(self):
+        """$GITHUB_OUTPUT بياخد name=value وخلاص، بأي شكل كتبته.
+
+        سطر حر واحد بيسقّط الخطوة كلها ("Invalid format")، فالقرار ما بيوصلش
+        للجوبين اللي بيعرضوه ويفضلوا queued. حصل على head حقيقي، والاختبار
+        ده بيقرا كل شكل كتابة في الملف - مش البلوك اللي فشل بس.
+        """
+        text = read()
+        block = job_block(text, "verdict")
+        writes = output_writes(block)
+        self.assertTrue(writes, "nothing writes into the job outputs any more")
+        unknown = [(line, body) for line, kind, body in writes if kind == "unknown"]
+        self.assertFalse(unknown,
+                         "a write into $GITHUB_OUTPUT in a form this guard cannot check, "
+                         "at line(s) %r - look at it by hand and teach the guard the form: %r"
+                         % ([line for line, _body in unknown],
+                            [body for _line, body in unknown]))
+        for line, kind, body in writes:
+            if kind == "python":
+                written = run_heredoc(body, blocked_decision())
+                for produced in written.splitlines():
+                    self.assertRegex(produced, r"^[A-Za-z_][A-Za-z0-9_]*=",
+                                     "line %d writes %r into the job outputs, which is not "
+                                     "name=value" % (line, produced))
+                self.assertIn("code=fail", written)
+                self.assertIn("readiness=fail", written)
+            elif kind == "echo":
+                value = body.split(">>", 1)[0]
+                self.assertRegex(value.strip(), r"^(echo|printf)\b.*[A-Za-z_][A-Za-z0-9_]*=",
+                                 "line %d writes %r into the job outputs, which is not "
+                                 "name=value" % (line, body))
+            elif kind == "shell-heredoc":
+                for produced in body.splitlines():
+                    if not produced.strip():
+                        continue
+                    self.assertRegex(produced.strip(), r"^[A-Za-z_][A-Za-z0-9_]*=",
+                                     "line %d writes %r into the job outputs, which is not "
+                                     "name=value" % (line, produced))
+
+    def test_an_interpreter_named_python_or_another_delimiter_is_still_found(self):
+        """المطابقة مش على «python3» ولا على «PY» بالظبط."""
+        sample = (
+            "      - name: write\n"
+            "        run: |\n"
+            "          python - >> \"$GITHUB_OUTPUT\" <<'EOF'\n"
+            "          print(\"code=fail\")\n"
+            "          print(\"readiness=fail\")\n"
+            "          EOF\n")
+        writes = output_writes(sample)
+        self.assertEqual(1, len(writes), "a python block with another name or delimiter was missed: %r" % (writes,))
+        line, kind, body = writes[0]
+        self.assertEqual("python", kind)
+        self.assertIn("print", body)
+
+    def test_a_write_through_an_alias_fails_closed(self):
+        """متغير بيتاخد من $GITHUB_OUTPUT: الحارس ما بيمشيش وراه، فبيقفل.
+
+        التأكيد على سطر الكتابة نفسه مش على كلمة "unknown" في العيّنة:
+        سطر التعيين لوحده بيرجّع unknown، فالتأكيد القديم كان بيعدي والحارس
+        مش متبع الأسماء خالص.
+        """
+        sample = ('out="$GITHUB_OUTPUT"\n'
+                  'echo "a=b" >> "$out"\n')
+        writes = output_writes(sample)
+        at_write = [(kind, body) for line, kind, body in writes if line == 2]
+        self.assertEqual(1, len(at_write),
+                         "the line that writes through the alias was not classified at all: %r"
+                         % (writes,))
+        self.assertEqual("unknown", at_write[0][0],
+                         "the write through the alias was classified as %r, so the guard "
+                         "believed it had checked it: %r"
+                         % (at_write[0][0], writes))
+
+    def test_an_alias_that_is_followed_still_classifies_the_write_line(self):
+        """الاتجاه التاني: لما الحارس يتبع الاسم، سطر الكتابة نفسه يتصنّف.
+
+        من غير الاتجاه ده، اختبار سالب لوحده ممكن يعدي بحاجة غلط.
+        """
+        sample = ('echo "a=b" >> "$GITHUB_OUTPUT"\n')
+        writes = output_writes(sample)
+        at_write = [(kind, body) for line, kind, body in writes if line == 1]
+        self.assertEqual(1, len(at_write),
+                         "the direct write line was not classified: %r" % (writes,))
+        self.assertEqual("echo", at_write[0][0])
+
+    def test_an_alias_declared_with_a_prefix_is_still_followed(self):
+        """export / readonly / local / declare، والاسم بين علامات: كلهم بيتتبعوا."""
+        for prefix in ("", "export ", "readonly ", "local ", "declare -x "):
+            sample = ('%sout="$GITHUB_OUTPUT"\n'
+                      'echo "a=b" >> "$out"\n' % prefix)
+            writes = output_writes(sample)
+            at_write = [(kind, body) for line, kind, body in writes if line == 2]
+            self.assertEqual(1, len(at_write),
+                             "an alias declared with %r was not followed: the write line "
+                             "was never classified: %r" % (prefix or "no prefix", writes))
+            self.assertEqual("unknown", at_write[0][0],
+                             "with %r the write line came back as %r: %r"
+                             % (prefix or "no prefix", at_write[0][0], writes))
+
+    def test_an_echo_line_is_checked_rather_than_skipped(self):
+        """مفيش سطر echo بيتخطى: النص الحر بيترصد زي أي حاجة تانية."""
+        for sample in ('          echo "just some text" >> "$GITHUB_OUTPUT"\n',
+                       '          echo "name this file" >> "$GITHUB_OUTPUT"\n'):
+            writes = output_writes(sample)
+            self.assertEqual(1, len(writes), "the echo line was skipped: %r" % (writes,))
+            _line, kind, body = writes[0]
+            self.assertEqual("echo", kind)
+            self.assertNotRegex(body.split(">>", 1)[0].strip(),
+                                r"^(echo|printf)\b.*[A-Za-z_][A-Za-z0-9_]*=",
+                                "a free-text echo line was treated as name=value: %r" % (sample,))
+
+    def test_the_extraction_survives_a_reindented_workflow(self):
+        """الاستخراج بيعتمد على إزاحة البلوك نفسه، مش على عدد مسافات مفترض."""
+        text = read()
+        block = job_block(text, "verdict")
+        reindented = "\n".join(("  " + line) if line.strip() else line
+                               for line in block.splitlines())
+        before = [body for _line, kind, body in output_writes(block) if kind == "python"]
+        after = [body for _line, kind, body in output_writes(reindented) if kind == "python"]
+        self.assertEqual(len(before), len(after),
+                         "reindenting the workflow changed how many blocks are found")
+        self.assertEqual(before, after,
+                         "reindenting the workflow changed the extracted script")
+        for body in after:
+            written = run_heredoc(body, blocked_decision())
+            self.assertIn("code=fail", written)
+
+    def test_the_summary_line_reaches_the_log_without_touching_the_outputs(self):
+        """سطر «evaluated: ...» بيتكتب على الشاشة، والقرار بيتكتب في الملف.
+
+        ده تثبيت انحدار مش قانون عام: بيحمي مكان السطر اللي كان بيسقّط
+        الخطوة، ومش بيدّعي إنه بيغطي كل شكل كتابة في الملف - دول في
+        test_every_write_into_the_job_outputs_is_name_equals_value.
+        """
+        text = read()
+        block = job_block(text, "verdict")
+        self.assertIn('print("evaluated: PR #%s head %s base %s -> %s"', block)
+        logged = [body for body in python_blocks(block) if "evaluated:" in body]
+        self.assertTrue(logged, "the summary line is gone from the job")
+        for body in logged:
+            self.assertNotIn('>> "$GITHUB_OUTPUT"', body)
+        # والسطر نفسه بيتطبع فعلًا لما البلوك يشتغل
+        written = run_heredoc(logged[0], blocked_decision())
+        self.assertIn("-> blocked", written)
+
     def test_the_run_writes_its_own_result_to_the_summary(self):
         """نتيجة الـwrapper مكتوبة للآلة، مش مستنتجة من جوب أخضر."""
         block = self.comment_block()
@@ -181,6 +326,117 @@ class TheConcurrencyGroup(unittest.TestCase):
             return re.search(r"^  group: (.+)$", concurrency_block(text),
                              re.MULTILINE).group(1).strip()
         self.assertEqual(group_line(read()), group_line(read(REHEARSAL)))
+
+
+
+def dedent(body):
+    """الإزاحة المشتركة لأقل سطر، مش عدد مسافات مفترض.
+
+    القص بـline[10:] كان بيخرب النص بهدوء لو الـworkflow اتعاد تنسيقه:
+    الاختبار كان بيفشل لسبب غلط، أو أسوأ، بينفّذ نص تاني ويعدي.
+    """
+    lines = body.splitlines()
+    widths = [len(line) - len(line.lstrip(" ")) for line in lines if line.strip()]
+    cut = min(widths) if widths else 0
+    return "\n".join(line[cut:] if line.strip() else "" for line in lines)
+
+
+def python_blocks(block):
+    """كل بلوكات python3 في جوب، بمحتواها (من غير توجيه)."""
+    return [dedent(match.group(2))
+            for match in re.finditer(r"python3 -([^\n]*)<<'PY'\n(.*?)\n\s*PY\n",
+                                     block, re.DOTALL)
+            if "GITHUB_OUTPUT" not in match.group(1)]
+
+
+def output_writes(block, offset=0):
+    """كل كتابة في $GITHUB_OUTPUT، بأي شكل، كقائمة (السطر، النوع، المحتوى).
+
+    بيغطي: أي مفسّر اسمه python مع أي إصدار (python، python3، python3.11)،
+    وأي فاصل heredoc، وheredoc بتاع cat أو tee، وأوامر echo وprintf.
+    وبيقفل الباب على الطرق غير المباشرة: متغير بيتاخد من $GITHUB_OUTPUT، أو
+    توجيه لمتغير مش $GITHUB_OUTPUT نفسه، بيرجعوا "unknown" عشان الاختبار
+    يفشل ويقول السطر. اللي مش بيغطيه: كتابة بتحصل من غير ما الكلمة تبان في
+    نص الـworkflow أصلاً (سكربت خارجي بياخد المسار كوسيط)، وده مذكور في
+    رسالة الاختبار نفسها بدل ما يعدي بصمت.
+    """
+    writes = []
+    seen = set()
+    pattern = re.compile(r"\b(?:python[0-9.]*|cat|tee)\b[^\n]*<<-?\s*'?([A-Za-z_][A-Za-z0-9_]*)'?[^\n]*\n"
+                         r"(.*?)\n\s*\1\n", re.DOTALL)
+    for match in pattern.finditer(block):
+        command = match.group(0).split("\n", 1)[0]
+        if "GITHUB_OUTPUT" not in command:
+            continue
+        line = block[:match.start()].count("\n") + 1 + offset
+        seen.add(line)
+        kind = "python" if "python" in command.split("<<")[0] else "shell-heredoc"
+        writes.append((line, kind, dedent(match.group(2))))
+    aliases = set()
+    for number, line in enumerate(block.splitlines(), 1 + offset):
+        if number in seen:
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        assigned = re.match(r"^(?:(?:export|readonly|local|declare)(?:\s+-\w+)*\s+)?"
+                            r"[\"']?([A-Za-z_][A-Za-z0-9_]*)[\"']?=[\"']?\$\{?GITHUB_OUTPUT",
+                            stripped)
+        if assigned:
+            aliases.add(assigned.group(1))
+            writes.append((number, "unknown", stripped))
+            continue
+        target = re.search(r">>?\s*\"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\"?", stripped)
+        if target and target.group(1) != "GITHUB_OUTPUT":
+            if target.group(1) in aliases or "GITHUB_OUTPUT" in stripped:
+                writes.append((number, "unknown", stripped))
+            continue
+        if "GITHUB_OUTPUT" not in stripped:
+            continue
+        if "<<" in stripped:
+            writes.append((number, "unknown", stripped))
+            continue
+        if re.match(r"^(echo|printf)\b", stripped):
+            writes.append((number, "echo", stripped))
+            continue
+        if ">" in stripped:
+            writes.append((number, "unknown", stripped))
+    return writes
+
+
+def output_blocks(block):
+    """البلوكات اللي بتكتب في $GITHUB_OUTPUT، جاهزة للتنفيذ."""
+    return [body for _line, kind, body in output_writes(block) if kind == "python"]
+
+
+def blocked_decision():
+    """قرار محجوب زي اللي على head من غير توقيعين."""
+    return {"pull_request": 7,
+            "head_sha": "a" * 40,
+            "base_sha": "b" * 40,
+            "passed": False,
+            "layers": {"code": {"passed": False,
+                                "reason": "no valid code verdict for head aaaaaaa\nsecond line"},
+                       "readiness": {"passed": False,
+                                     "reason": "no valid readiness verdict for head aaaaaaa"}}}
+
+
+def run_heredoc(body, decision):
+    """بينفذ بلوك python على قرار مكتوب في فولدر مؤقت، وبيرجّع اللي طبع."""
+    import json
+    import subprocess
+    import sys
+    import tempfile
+    script = dedent(body)
+    with tempfile.TemporaryDirectory() as folder:
+        with open(os.path.join(folder, "verdict-decision.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump(decision, handle)
+        result = subprocess.run([sys.executable, "-c", script], cwd=folder,
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            raise AssertionError("the workflow block failed: %s" % result.stderr)
+        return result.stdout
 
 
 if __name__ == "__main__":
