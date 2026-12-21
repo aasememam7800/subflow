@@ -131,14 +131,15 @@ def test_the_scope_is_the_base_and_not_the_watermark():
     # النطاق الصح: من main، فدمج main ما بيتحسبش
     assert merge_symbols.merge_commits(repo, on_main, head) == [head]
     assert merge_symbols.merge_commits(repo, on_main, head, fork) == [head]
-    assert _losses(repo, on_main, head) == []
-    assert _losses(repo, on_main, head, fork) == []
+    _git(repo, "branch", "-f", "trusted-main", on_main)
+    assert _losses(repo, on_main, head, trusted="trusted-main") == []
+    assert _losses(repo, on_main, head, fork, trusted="trusted-main") == []
 
     # والنطاق القديم (نقطة البداية بدل main) كان بيعدّ دمج main دمج فرع،
     # وبكده بيعدّ نفس الاسم مرتين: مرة في دمج main ومرة في دمج الفرع اللي
     # نزّل نفس الغياب.
     assert on_main in merge_symbols.merge_commits(repo, fork, head)
-    old = _losses(repo, fork, head)
+    old = _losses(repo, fork, head, trusted="trusted-main")
     assert {item[1] for item in old} == {"x1"}, old
     assert len(old) == 2, old
 
@@ -329,20 +330,20 @@ def _ci_shape_repo(order="branch-first"):
     return repo, fork, m1, m2, head
 
 
-def _losses(repo, base, head, since=""):
+def _losses(repo, base, head, since="", trusted="main"):
     """find_losses بالسقف الجديد: المرجع بيتحل، والخط بيتقرا منه."""
     ref = _base_ref(repo, base)
     _name, base_sha = merge_symbols.resolve_base(repo, ref)
-    trusted_name, trusted_sha = merge_symbols.resolve_base(repo, "main")
+    trusted_name, trusted_sha = merge_symbols.resolve_base(repo, trusted)
     line = merge_symbols.first_parent_line(repo, trusted_name)
     return merge_symbols.find_losses(repo, base_sha, trusted_sha, line, head, since)
 
 
-def _run(repo, base, head):
+def _run(repo, base, head, trusted="main"):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, base),
-                                   "--trusted-ref", "main", "--head", head])
+                                   "--trusted-ref", trusted, "--head", head])
     return code, out.getvalue()
 
 
@@ -392,7 +393,8 @@ def test_the_guard_also_works_when_main_is_the_first_parent():
 def test_a_blind_merge_names_its_sha_and_both_parents_and_says_nothing_else():
     """مفيش أب في تاريخ الـbase: بيتسمّى الدمج وأبواه، ومفيش LOST ولا OK."""
     repo, fork, m1, m2, head = _ci_shape_repo()
-    code, text = _run(repo, fork, head)
+    _git(repo, "branch", "-f", "trusted-at-the-fork", fork)
+    code, text = _run(repo, fork, head, trusted="trusted-at-the-fork")
     first = _git(repo, "rev-parse", "%s^1" % head)
     second = _git(repo, "rev-parse", "%s^2" % head)
     assert code == 1, text
