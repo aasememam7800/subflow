@@ -480,8 +480,8 @@ def test_two_eligible_parents_are_blind_and_both_shas_are_named():
     assert "LOST" not in text, text
 
 
-def test_a_flag_outside_the_qualifying_set_stays_blind():
-    """التسمية بتضيّق من اللي على الخط، ومابتخلقش دليل: اسم بره المجموعة مش حكم."""
+def test_a_flag_that_is_not_a_parent_is_refused():
+    """التسمية لكوميت مش أب في الدمج: رفض برسالته، مش صمت ومش both-main."""
     repo, a, b, merge = _both_parents_on_the_line_repo()
     outsider = _git(repo, "rev-parse", "main")
     out = io.StringIO()
@@ -490,9 +490,96 @@ def test_a_flag_outside_the_qualifying_set_stays_blind():
                                    "--main-parent", outsider])
     text = out.getvalue()
     assert code == 1, text
-    assert "both-main %s" % merge[:7] in text, text
+    assert "not-a-parent %s" % merge[:7] in text, text
+    assert "is not a parent of this merge" in text, text
+    assert outsider[:7] in text, text
+    assert "both-main" not in text, text
     assert "result: OK" not in text, text
     assert "LOST" not in text, text
+
+
+def test_the_flag_narrows_between_two_proven_parents():
+    """الاستعمال الوحيد المسموح: الاتنين على الخط، والمنادي يختار واحد — والحكم يمشي."""
+    repo, a, b, merge = _both_parents_on_the_line_repo()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", "main", "--head", "review",
+                                   "--main-parent", b])
+    text = out.getvalue()
+    assert code == 0, text
+    assert "result: OK" in text, text
+    assert "1 judged" in text, text
+    assert "both-main" not in text, text
+    assert "declared: --main-parent %s" % b[:7] in text, text
+    assert "not proof" in text, text
+
+
+def test_a_declaration_that_contradicts_the_proof_is_refused_and_names_both():
+    """الدليل بيثبت أب والمنادي سمّى التاني: رفض، والرسالة بتسمّي الاتنين."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    declared = _git(repo, "rev-parse", "%s^1" % head)
+    assert declared != m1, "the fixture must prove a parent other than the declared one"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, m2),
+                                   "--head", head, "--main-parent", declared])
+    text = out.getvalue()
+    assert code == 1, text
+    assert "conflict %s" % head[:7] in text, text
+    assert "proves %s" % m1[:7] in text, text
+    assert "names %s" % declared[:7] in text, text
+    assert "disagree" in text, text
+    assert "result: OK" not in text, text
+    assert "LOST" not in text, text
+
+
+def test_a_declaration_with_no_proof_has_its_own_message():
+    """مفيش أب على الخط والمنادي سمّى أب: no-proof، رسالة تانية غير conflict."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    _git(repo, "branch", "-f", "trusted-at-the-fork", fork)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "trusted-at-the-fork",
+                                   "--base", _base_ref(repo, fork), "--head", head,
+                                   "--main-parent", m1])
+    text = out.getvalue()
+    assert code == 1, text
+    assert "no-proof %s" % head[:7] in text, text
+    assert "neither is on" in text, text
+    assert "conflict" not in text, text
+    assert "result: OK" not in text, text
+    assert "LOST" not in text, text
+
+
+def test_a_declaration_that_agrees_with_the_proof_leaves_the_result_alone():
+    """إعلان يوافق الدليل ما بيغيرش الحكم: نفس النتيجة زي من غير العلم."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    without, text_without = _run(repo, m2, head)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, m2),
+                                   "--head", head, "--main-parent", m1])
+    text = out.getvalue()
+    assert code == without == 0, text
+    assert "result: OK" in text, text
+    assert "1 judged" in text, text
+    assert "conflict" not in text and "no-proof" not in text, text
+    assert "declared:" not in text, text
+
+
+def test_base_side_names_each_declaration_case():
+    """المكتبة نفسها: كل حالة ليها اسمها، والقواعد مستقلة عن الـCLI."""
+    line = ["L2", "L1"]
+    assert merge_symbols.base_side("L2", line, ["L2", "S"]) == ("L2", "exact", ["L2"])
+    assert merge_symbols.base_side("L1", line, ["L2", "S"])[1] == "chain"
+    assert merge_symbols.base_side("L2", line, ["L1", "L2"], "L1") == ("L1", "declared", ["L1", "L2"])
+    assert merge_symbols.base_side("L2", line, ["L1", "L2"])[1] == "both-main"
+    assert merge_symbols.base_side("L2", line, ["S1", "S2"])[1] == "blind"
+    assert merge_symbols.base_side("L2", line, ["L2", "S"], "S")[1] == "conflict"
+    assert merge_symbols.base_side("L2", line, ["S1", "S2"], "S1")[1] == "no-proof"
+    assert merge_symbols.base_side("L2", line, ["L2", "S"], "Z")[1] == "not-a-parent"
+    # والإعلان اللي يوافق الدليل ما بيغيّرش الحالة
+    assert merge_symbols.base_side("L2", line, ["L2", "S"], "L2") == ("L2", "exact", ["L2"])
 
 
 def test_a_base_that_is_the_head_itself_is_refused():
