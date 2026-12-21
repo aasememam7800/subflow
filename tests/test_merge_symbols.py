@@ -45,6 +45,18 @@ def _new_repo(tmp):
     return repo
 
 
+def _is_sha(text):
+    return isinstance(text, str) and len(text) == 40 and all(c in "0123456789abcdef" for c in text)
+
+
+def _base_ref(repo, base, name="base"):
+    """الـbase بقى مرجع، مش sha عريان: بنعمل فرع عند الكوميت ونمرّر اسمه."""
+    if not _is_sha(base):
+        return base
+    _git(repo, "branch", "-f", name, base)
+    return name
+
+
 def _write(repo, name, text):
     path = os.path.join(repo, name)
     folder = os.path.dirname(path)
@@ -91,7 +103,7 @@ def _lost_writer_repo():
 
 def test_a_name_one_parent_had_and_the_merge_dropped_is_reported():
     repo, main_tip, merge = _lost_writer_repo()
-    losses = merge_symbols.find_losses(repo, main_tip, merge)
+    losses = _losses(repo, main_tip, merge)
     assert ("engine.py", "set_key_state", merge) in losses, losses
     assert [item[1] for item in losses] == ["set_key_state"], losses
 
@@ -119,21 +131,21 @@ def test_the_scope_is_the_base_and_not_the_watermark():
     # النطاق الصح: من main، فدمج main ما بيتحسبش
     assert merge_symbols.merge_commits(repo, on_main, head) == [head]
     assert merge_symbols.merge_commits(repo, on_main, head, fork) == [head]
-    assert merge_symbols.find_losses(repo, on_main, head) == []
-    assert merge_symbols.find_losses(repo, on_main, head, fork) == []
+    assert _losses(repo, on_main, head) == []
+    assert _losses(repo, on_main, head, fork) == []
 
     # والنطاق القديم (نقطة البداية بدل main) كان بيعدّ دمج main دمج فرع،
     # وبكده بيعدّ نفس الاسم مرتين: مرة في دمج main ومرة في دمج الفرع اللي
     # نزّل نفس الغياب.
     assert on_main in merge_symbols.merge_commits(repo, fork, head)
-    old = merge_symbols.find_losses(repo, fork, head)
+    old = _losses(repo, fork, head)
     assert {item[1] for item in old} == {"x1"}, old
     assert len(old) == 2, old
 
     # ونفس الحاجة من `main` نفسه: نقطة البداية بتحجب، مش بتحل محل --base
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", on_main,
+        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, on_main),
                                    "--head", head, "--since", fork])
     text = out.getvalue()
     assert code == 0, text
@@ -159,7 +171,7 @@ def test_a_name_the_base_side_deleted_before_the_merge_is_not_reported():
                              "def build():\n    return None\n\n\ndef new_thing():\n    return 1\n",
                              "feature restacks on main")
 
-    assert merge_symbols.find_losses(repo, main_tip, merge) == []
+    assert _losses(repo, main_tip, merge) == []
     # ونفس الدمج بيتقال لو main ما كانش شاله: الغياب اللي جاي من الفرع
     # ما بيتغطّاش، الغياب اللي جاي من main هو اللي بيتغطّى.
     without = _new_repo(tempfile.mkdtemp())
@@ -176,7 +188,7 @@ def test_a_name_the_base_side_deleted_before_the_merge_is_not_reported():
                                "def build():\n    return None\n\n\ndef new_thing():\n    return 1\n",
                                "merge drops both constants")
     reported = [(module, name) for module, name, _ in
-                merge_symbols.find_losses(without, without_tip, dropped)]
+                _losses(without, without_tip, dropped)]
     assert reported == [("subflow_qt/window.py", "SETTINGS_MIN_H"),
                         ("subflow_qt/window.py", "SETTINGS_MIN_W")], reported
     assert fork
@@ -194,7 +206,7 @@ def test_a_name_main_still_has_is_reported_even_though_it_is_old():
     _write(repo, "README.txt", "main moved\n")
     main_tip = _commit(repo, "main moved")
     merge = _merge_resolving(repo, "feature", "m.py", "def other():\n    return 2\n")
-    losses = merge_symbols.find_losses(repo, main_tip, merge)
+    losses = _losses(repo, main_tip, merge)
     assert ("m.py", "shared", merge) in losses, losses
 
 
@@ -202,7 +214,7 @@ def test_the_result_line_names_the_symbols_and_counts_them():
     repo, main_tip, merge = _lost_writer_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", main_tip,
+        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, main_tip),
                                    "--head", merge])
     text = out.getvalue()
     assert code == 1, text
@@ -216,7 +228,7 @@ def test_the_watermark_hides_older_merges_and_says_so():
     repo, main_tip, merge = _lost_writer_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", main_tip,
+        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, main_tip),
                                    "--head", merge, "--since", merge])
     text = out.getvalue()
     assert code == 0, text
@@ -230,7 +242,7 @@ def test_a_watermark_that_is_not_in_the_clone_still_fails():
     repo, main_tip, merge = _lost_writer_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", main_tip,
+        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, main_tip),
                                    "--head", merge, "--since", "0123456789abcdef"])
     text = out.getvalue()
     assert code == 1, text
@@ -261,11 +273,12 @@ def test_a_merge_with_no_parent_on_the_base_is_refused_not_judged():
     repo, fork, head = _two_branches_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", fork, "--head", head])
+        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, fork),
+                                   "--head", head])
     text = out.getvalue()
     assert code == 1, text
     assert "blind %s" % head[:7] in text, text
-    assert "no parent in the history of --base" in text, text
+    assert "neither is" in text and "first-parent line" in text, text
     assert "LOST" not in text, text
 
 
@@ -275,7 +288,8 @@ def test_the_same_merge_is_judged_once_the_base_names_the_side_that_dropped_it()
     dropping = _git(repo, "rev-parse", "%s^2" % head)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", dropping, "--head", head])
+        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, dropping),
+                                   "--head", head])
     text = out.getvalue()
     assert code == 0, text
     assert "result: OK" in text, text
@@ -313,10 +327,19 @@ def _ci_shape_repo(order="branch-first"):
     return repo, fork, m1, m2, head
 
 
+def _losses(repo, base, head, since=""):
+    """find_losses بالسقف الجديد: المرجع بيتحل، والخط بيتقرا منه."""
+    ref = _base_ref(repo, base)
+    ref_name, sha = merge_symbols.resolve_base(repo, ref)
+    line = merge_symbols.first_parent_line(repo, ref_name)
+    return merge_symbols.find_losses(repo, sha, line, head, since)
+
+
 def _run(repo, base, head):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", base, "--head", head])
+        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, base),
+                                   "--head", head])
     return code, out.getvalue()
 
 
@@ -372,6 +395,237 @@ def test_a_blind_merge_names_its_sha_and_both_parents_and_says_nothing_else():
     assert code == 1, text
     assert "blind %s" % head[:7] in text, text
     assert first[:7] in text and second[:7] in text, text
-    assert "--base" in text and "narrow the range" in text, text
+    assert "--main-parent" in text, text
     assert "LOST" not in text, text
     assert "result: OK" not in text, text
+
+
+def _inversion_repo():
+    """الشكل اللي طلّع OK واسم main لسه شايله: الفرع دمج فرع، وأبو الفرع ده
+    main كان دمجه قبله، فبقى «ناحية main» بالوصول وهو ناحية الفرع."""
+    repo = _new_repo(tempfile.mkdtemp())
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n")
+    m0 = _commit(repo, "M0 alpha and beta")
+    _git(repo, "checkout", "-q", "-b", "feature", m0)
+    _write(repo, "lib.py", "def alpha():\n    return 1\n")
+    f_tip = _commit(repo, "feature drops beta")
+    _git(repo, "checkout", "-q", "main")
+    m1 = _merge_resolving(repo, "feature", "lib.py",
+                          "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n",
+                          "main merges feature and keeps beta")
+    _git(repo, "checkout", "-q", "-b", "other", m0)
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n"
+                          "\n\ndef omicron():\n    return 3\n")
+    o_tip = _commit(repo, "other keeps beta and adds omicron")
+    _git(repo, "checkout", "-q", "feature")
+    head = _merge_resolving(repo, "other", "lib.py",
+                            "def alpha():\n    return 1\n\n\ndef omicron():\n    return 3\n",
+                            "feature merges other and drops beta")
+    return repo, m0, f_tip, m1, o_tip, head
+
+
+def test_the_false_ok_from_the_inversion_is_now_refused():
+    """الحالة اللي اتصلحت: اسم main لسه شايله والدمج شاله، والوصول كان بيقول OK."""
+    repo, m0, f_tip, m1, o_tip, head = _inversion_repo()
+    code, text = _run(repo, "main", head)
+    assert code == 1, text
+    assert "blind %s" % head[:7] in text, text
+    assert "result: OK" not in text, text
+    assert "LOST" not in text, text
+
+
+def _both_parents_on_the_line_repo():
+    """دمج أبواه الاتنين على خط الأب الأول: مفيش ناحية تانية، فالضياع مالوش معنى."""
+    repo = _new_repo(tempfile.mkdtemp())
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n")
+    a = _commit(repo, "A alpha and beta")
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n"
+                           "\n\ndef gamma():\n    return 3\n")
+    b = _commit(repo, "B adds gamma")
+    tree = _git(repo, "rev-parse", "%s^{tree}" % b)
+    merge = _git(repo, "commit-tree", tree, "-p", b, "-p", a,
+                 "-m", "a merge whose two parents are both main's")
+    _git(repo, "branch", "review", merge)
+    _write(repo, "README.txt", "main moved on\n")
+    _commit(repo, "main moves on")
+    return repo, a, b, merge
+
+
+def test_two_eligible_parents_are_blind_and_both_shas_are_named():
+    """الأبوان الاتنين على الخط: البوّابة بتقول كده، بتسمّي الاتنين، ومابتاخدش الأول."""
+    repo, a, b, merge = _both_parents_on_the_line_repo()
+    code, text = _run(repo, "main", "review")
+    assert code == 1, text
+    assert "both-main %s" % merge[:7] in text, text
+    assert a[:7] in text and b[:7] in text, text
+    assert "result: OK" not in text, text
+    assert "LOST" not in text, text
+
+
+def test_a_flag_outside_the_qualifying_set_stays_blind():
+    """التسمية بتضيّق من اللي على الخط، ومابتخلقش دليل: اسم بره المجموعة مش حكم."""
+    repo, a, b, merge = _both_parents_on_the_line_repo()
+    outsider = _git(repo, "rev-parse", "main")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(["--repo", repo, "--base", "main", "--head", "review",
+                                   "--main-parent", outsider])
+    text = out.getvalue()
+    assert code == 1, text
+    assert "both-main %s" % merge[:7] in text, text
+    assert "result: OK" not in text, text
+    assert "LOST" not in text, text
+
+
+def test_a_base_that_is_the_head_itself_is_refused():
+    """الـbase هو اللي بنحكم عليه: مفيش حكم، وبيتقول كده."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    _git(repo, "branch", "-f", "review", head)
+    code, text = _run(repo, "review", head)
+    assert code == 1, text
+    assert "audited head itself" in text, text
+    assert "result: OK" not in text, text
+
+
+def test_a_base_that_contains_the_head_is_refused():
+    """الـbase جوّاه الدمج اللي بنحكم عليه: ده الفرع نفسه، مش الأساس."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    _git(repo, "checkout", "-q", "-b", "ahead", head)
+    _write(repo, "README.txt", "ahead of the merge\n")
+    _commit(repo, "ahead of the merge")
+    code, text = _run(repo, "ahead", head)
+    assert code == 1, text
+    assert "contains the audited head" in text, text
+    assert "result: OK" not in text, text
+
+
+def test_an_octopus_merge_is_refused_with_its_sha_and_parent_count():
+    """دمج بتلات أبوين: بيتسمّى بعدد أبويه، ومفيش قراية لأول اتنين بس."""
+    repo = _new_repo(tempfile.mkdtemp())
+    _write(repo, "lib.py", "def alpha():\n    return 1\n")
+    base = _commit(repo, "base")
+    _git(repo, "branch", "root", base)
+    for name in ("one", "two"):
+        _git(repo, "checkout", "-q", "-b", name, base)
+        _write(repo, name + ".py", "def %s_name():\n    return 1\n" % name)
+        _commit(repo, name + " adds a name")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "octopus", "one", "two")
+    head = _git(repo, "rev-parse", "HEAD")
+    code, text = _run(repo, "root", head)
+    assert code == 1, text
+    assert "octopus %s" % head[:7] in text, text
+    assert "3 parents" in text, text
+    assert "LOST" not in text, text
+    assert "result: OK" not in text, text
+
+
+def _import_repo(before, after):
+    """main مشى، والفرع دمج main، والدمج كتب lib.py من جديد."""
+    repo = _new_repo(tempfile.mkdtemp())
+    _write(repo, "lib.py", before)
+    _commit(repo, "main has lib.py")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _write(repo, "feature.txt", "feature\n")
+    _commit(repo, "feature moves")
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "README.txt", "main moved on\n")
+    main_tip = _commit(repo, "main moves on")
+    _git(repo, "checkout", "-q", "feature")
+    head = _merge_resolving(repo, main_tip, "lib.py", after, "feature merges main")
+    return repo, main_tip, head
+
+
+def test_a_name_kept_only_as_an_import_is_not_reported_lost():
+    """الاسم اتحفظ باستيراد: مش ضايع، حتى لو مابقاش تعريف."""
+    repo, main_tip, head = _import_repo(
+        "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n",
+        "from other import alpha\n\n\ndef beta():\n    return 2\n")
+    code, text = _run(repo, main_tip, head)
+    assert code == 0, text
+    assert "alpha" not in text, text
+    assert "result: OK" in text, text
+
+
+def test_a_name_a_parent_reexported_by_import_and_the_merge_dropped_is_reported():
+    """الاسم كان بيتبعت من الوحدة باستيراد، والدمج شاله: ده ضياع."""
+    repo, main_tip, head = _import_repo(
+        "from other import beta\n\n\ndef alpha():\n    return 1\n",
+        "def alpha():\n    return 1\n")
+    code, text = _run(repo, main_tip, head)
+    assert code == 1, text
+    assert "lib.py:beta" in text, text
+
+
+def _counts_repo():
+    """دمج واحد بيضيّع اسمين في تلات ملفات: ٢ أسماء، ١ دمج، ٣ وقائع."""
+    repo = _new_repo(tempfile.mkdtemp())
+    for name in ("a.py", "b.py"):
+        _write(repo, name, "def alpha():\n    return 1\n")
+    _write(repo, "c.py", "def beta():\n    return 2\n")
+    _commit(repo, "main has the three files")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _write(repo, "feature.txt", "feature\n")
+    _commit(repo, "feature moves")
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "README.txt", "main moved on\n")
+    main_tip = _commit(repo, "main moves on")
+    _git(repo, "checkout", "-q", "feature")
+    subprocess.run(["git", "-C", repo, "merge", "--no-commit", "--no-ff", main_tip],
+                   capture_output=True, text=True)
+    _write(repo, "a.py", "# gone\n")
+    _write(repo, "b.py", "# gone\n")
+    _write(repo, "c.py", "# gone\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "feature merges main and drops both names")
+    head = _git(repo, "rev-parse", "HEAD")
+    return repo, main_tip, head
+
+
+def test_the_result_line_keeps_names_merges_and_occurrences_apart():
+    """٢ أسماء، ١ دمج، ٣ وقائع: التلات أرقام مختلفة، فتبديل الوسيطين بيفشل."""
+    repo, main_tip, head = _counts_repo()
+    code, text = _run(repo, main_tip, head)
+    assert code == 1, text
+    assert "3 symbol(s) lost across 1 merge(s), 3 occurrence(s)" in text, text
+
+
+def test_the_result_line_still_reads_when_the_three_counts_coincide():
+    """حالة زيادة مش مميزة: ١ و١ و١ — موجودة عشان الشكل يبان فيها كمان."""
+    repo, main_tip, head = _import_repo(
+        "from other import beta\n\n\ndef alpha():\n    return 1\n",
+        "def alpha():\n    return 1\n")
+    code, text = _run(repo, main_tip, head)
+    assert code == 1, text
+    assert "1 symbol(s) lost across 1 merge(s), 1 occurrence(s)" in text, text
+
+
+def test_a_name_dropped_and_later_restored_is_not_reported():
+    """الغياب بيتقاس على الرأس: اسم رجع بعد الدمج مش ناقص النهاردة."""
+    repo = _new_repo(tempfile.mkdtemp())
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n")
+    _commit(repo, "main has both names")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _write(repo, "feature.txt", "feature\n")
+    _commit(repo, "feature moves")
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "README.txt", "main moved on\n")
+    main_tip = _commit(repo, "main moves on")
+    _git(repo, "checkout", "-q", "feature")
+    _merge_resolving(repo, main_tip, "lib.py", "def alpha():\n    return 1\n",
+                     "feature merges main and drops beta")
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n")
+    head = _commit(repo, "beta comes back")
+    code, text = _run(repo, main_tip, head)
+    assert code == 0, text
+    assert "beta" not in text, text
+    assert "result: OK" in text, text
+
+
+def test_the_result_line_separates_names_merges_and_occurrences():
+    """الشكل نفسه: ٢ أسماء، ١ دمج، ٣ وقائع — تبديل أي وسيط في السطر بيفشل هنا."""
+    unnamed = [{"module": "a.py", "name": "alpha", "merge": "m1"},
+               {"module": "a.py", "name": "alpha", "merge": "m1"},
+               {"module": "b.py", "name": "beta", "merge": "m1"}]
+    line = merge_symbols.result_line(unnamed)
+    assert "2 symbol(s) lost across 1 merge(s), 3 occurrence(s)" in line, line
