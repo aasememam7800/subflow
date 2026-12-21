@@ -134,6 +134,9 @@ class QueueRow(QtWidgets.QFrame):
         self.failed = entry.state == FAILED
         self.expanded = bool(expanded) and len(entry.pipeline) > 0
         self._pipeline_len = len(entry.pipeline)
+        # الاسم الكامل، مش اللي على الشاشة: الليبل بيحمل نسخة مقصوصة، فمقارنة
+        # نص الليبل بالاسم الكامل بتفضل صحيحة كل مرة والقص بيتحسب كل تيك.
+        self._name_full = ""
         self._in_texts = False
         self._build()
         self._texts()
@@ -290,10 +293,12 @@ class QueueRow(QtWidgets.QFrame):
             self._chip_state = entry.state
             self.chip.setStyleSheet(chip_style(entry.state))
         name = bidi.filename(entry.name)
-        if self.name.text() != name or self.name.toolTip() != entry.path:
+        if self._name_full != name:
+            self._name_full = name
             self.name.setText(name)
-            self.name.setToolTip(entry.path)
             self._fit_name()
+        if self.name.toolTip() != entry.path:
+            self.name.setToolTip(entry.path)
         self._set_text(self.meta, self._meta_text())
         self.meta.setTextFormat(QtCore.Qt.PlainText)
         self.meta.setToolTip("")
@@ -451,7 +456,7 @@ class QueueRow(QtWidgets.QFrame):
         room = self.width() - 22 - (self.chip.sizeHint().width() + 12)
         if room <= 40:
             return
-        full = bidi.filename(self.entry.name)
+        full = self._name_full or bidi.filename(self.entry.name)
         elided = self.name.fontMetrics().elidedText(
             full, QtCore.Qt.ElideMiddle, room)
         if elided != self.name.text():

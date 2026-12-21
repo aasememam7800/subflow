@@ -499,6 +499,39 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(tr(entry.state_key()), row.chip.text(),
                          "the chip kept the old state text")
 
+    def test_a_long_name_is_not_remeasured_on_every_progress_tick(self):
+        """القص بيتحسب لما الاسم يتغيّر، مش كل تيك.
+
+        الليبل بيحمل الاسم المقصوص، فمقارنة نصه بالاسم الكامل بتفضل صحيحة،
+        و_fit_name بتتقاس (QFontMetrics) مع كل تيك تقدّم.
+        """
+        from subflow_qt import queue as queue_mod
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        panel = window.workspace.queue
+        row = panel.rows[0]
+        self.assertNotEqual(long_name, row.name.text(),
+                            "the label was not elided, so this test proves nothing")
+        calls = []
+        original = queue_mod.QueueRow._fit_name
+        def counted(inner):
+            calls.append(1)
+            return original(inner)
+        queue_mod.QueueRow._fit_name = counted
+        try:
+            for _ in range(50):
+                window.batch.fileChanged.emit(0)
+                self.app.processEvents()
+        finally:
+            queue_mod.QueueRow._fit_name = original
+        self.assertLessEqual(
+            len(calls), 2,
+            "the elision was recomputed %d times over 50 progress refreshes; the "
+            "guard is comparing the elided label with the full name" % len(calls))
+
     def test_a_state_change_that_only_emits_file_changed_still_repaints_the_badge(self):
         """ترجمة خلصت أو فشلت بتبعت fileChanged لوحدها، من غير rebuild."""
         from subflow_qt.queue import STATE_COLORS
