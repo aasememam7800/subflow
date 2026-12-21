@@ -2,6 +2,7 @@
 """Workspace file drops, subtitle-only inputs and Explorer handoff."""
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -240,6 +241,18 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
                          "a file handed over from Explorer started without being asked")
         self.assertEqual([], engine.calls,
                          "a file handed over from Explorer started without being asked")
+        # البدء المؤجل كمان: QTimer.singleShot(0, start_batch) مش بيبان في
+        # نفس اللحظة، فالـevent loop بيلف شوية قبل ما نقول «مفيش بدء».
+        end = time.time() + 0.4
+        while time.time() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertFalse(window.is_busy(),
+                         "a file handed over from Explorer started without being asked, "
+                         "once the event loop had run")
+        self.assertEqual([], engine.calls,
+                         "a file handed over from Explorer reached the engine without "
+                         "being asked, once the event loop had run")
         self.assertTrue(window.start_batch(),
                         "the start control refused to start a queue it was just handed")
         self.assertTrue(wait_until(self.app, lambda: len(engine.calls) == 1),
