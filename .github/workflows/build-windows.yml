@@ -156,7 +156,10 @@ jobs:
       # الخطوة دي بتشغّل build_suite الحقيقي على نفس الملفات اللي البوّابة
       # بتمشي عليها، وبتفشل على أي فرق. على شارد واحد بس: النتيجة واحدة.
       - name: Discovery parity against the real runner
-        if: matrix.shard == 1
+        # بيستورد ملفات الاختبارات، فمحتاج الاعتماديات زي أي خطوة تانية بتشغّل
+        # الـrunner. من غير الشرط ده، تغيير في الوثايق بس بيتخطى تثبيت
+        # الاعتماديات وبعدين الخطوة دي بتفشل بـ"19 ملف مش متحقق".
+        if: matrix.shard == 1 && steps.scope.outputs.docs_only != 'true'
         run: python tools/discovery_parity.py
 
       - name: Put ffmpeg and ffprobe in build\tools
