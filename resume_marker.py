@@ -16,9 +16,24 @@
 """
 import hashlib
 import json
+import logging
 import os
+import uuid
 
 SCHEMA = "subflow.resume/v1"
+
+LOGGER = logging.getLogger("subflow.resume_marker")
+
+
+def _same_path(path):
+    """المسار اللي بيتقارن وبيتكتب في اسم العلامة: مطلق، وبحروف موحّدة.
+
+    على ويندوز الملف واحد مهما اختلفت حالة الحروف، و`abspath` ما بتوحّدهاش،
+    فمسارين لنفس الملف كانوا بيتقروا كشغلين مختلفين والعلامة تتوه. على POSIX
+    `normcase` ما بتغيّرش حاجة.
+    """
+    return os.path.normcase(os.path.abspath(str(path)))
+
 
 # الإعدادات اللي بتغيّر النص نفسه. لو أي واحدة اتغيرت، الشغل ده مش نفس الشغل.
 FINGERPRINT_SETTINGS = ("language", "word_times", "timing", "denoise",
@@ -29,7 +44,7 @@ def fingerprint(source_path, output_path, settings=None):
     """هوية الشغل: المصدر (حجمه ووقته) + المخرج + الإعدادات اللي بتغيّر النص."""
     try:
         info = os.stat(source_path)
-        size, mtime = int(info.st_size), int(info.st_mtime)
+        size, mtime = int(info.st_size), int(info.st_mtime_ns)
     except OSError:
         size, mtime = -1, -1
     chosen = {}
@@ -39,15 +54,15 @@ def fingerprint(source_path, output_path, settings=None):
             chosen[key] = value
         else:
             chosen[key] = str(value)
-    return {"source": os.path.abspath(str(source_path)),
+    return {"source": _same_path(source_path),
             "size": size, "mtime": mtime,
-            "output": os.path.abspath(str(output_path)),
+            "output": _same_path(output_path),
             "settings": chosen}
 
 
 def key_for(output_path):
     """اسم العلامة من مسار المخرج نفسه: ملف واحد لكل مخرج."""
-    digest = hashlib.sha1(os.path.abspath(str(output_path)).encode("utf-8")).hexdigest()
+    digest = hashlib.sha1(_same_path(output_path).encode("utf-8")).hexdigest()
     return digest[:24] + ".json"
 
 
@@ -68,7 +83,7 @@ def write(state_dir, output_path, data):
     folder = os.path.dirname(target) or "."
     try:
         os.makedirs(folder, exist_ok=True)
-        temp = target + ".tmp"
+        temp = "%s.%d.%s.tmp" % (target, os.getpid(), uuid.uuid4().hex[:12])
         with open(temp, "w", encoding="utf-8") as handle:
             json.dump(dict(data, schema=SCHEMA), handle)
             handle.flush()
@@ -90,7 +105,8 @@ def read(state_dir, output_path):
         return {}
     if not isinstance(data.get("fingerprint"), dict):
         return {}
-    if not isinstance(data.get("cues"), int) or data["cues"] < 0:
+    cues = data.get("cues")
+    if isinstance(cues, bool) or not isinstance(cues, int) or cues < 0:
         return {}
     return data
 
@@ -100,7 +116,7 @@ def matches(marker, expected):
     return bool(marker) and marker.get("fingerprint") == expected
 
 
-def settle(state_dir, output_path, marker, actual_cues, expected=None):
+def settle(state_dir, output_path, marker, actual_cues, expected):
     """كم سطر نكمّل منه، بعد ما نخلّي العلامة تطابق المخرج.
 
     المخرج هو الحكم: لو العلامة ادّعت أكتر (٦٢ والملف فيه ٤٠) بترجع ٤٠
@@ -111,12 +127,14 @@ def settle(state_dir, output_path, marker, actual_cues, expected=None):
     if not marker:
         # مفيش علامة: السطور اللي في المخرج مصدرها مش معروف، فمش بنكمّل عليها
         return 0
-    if expected is not None and not matches(marker, expected):
+    if not matches(marker, expected):
         clear(state_dir, output_path)
         return 0
     claimed = int(marker.get("cues") or 0)
     if claimed != actual:
-        write(state_dir, output_path, dict(marker, cues=actual))
+        if not write(state_dir, output_path, dict(marker, cues=actual)):
+            LOGGER.warning("the resume marker could not be corrected for %s",
+                           output_path)
     return actual
 
 
