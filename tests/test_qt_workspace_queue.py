@@ -595,6 +595,130 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(expected, row.name.text(),
                          "the name is not showing the elision for the badge it has")
 
+    def test_a_font_change_from_the_style_re_elides_the_name(self):
+        """خط الليبل جاي من الستايل، فتغيير الستايل هو المسار اللي بيوصل له.
+
+        مش خط التطبيق: الليبل متستايل بـQueueName، وخط QApplication مش بيغلب
+        خط الستايل، فالتغيير هناك مش بيوصل للقياسات أصلًا (اتقاس: نفس النص
+        ونفس عرض الحرف بعد setFont على QApplication). اللي بيوصل هو إعادة
+        التستايل، وده اللي الثيمات وDPI والشاشات بتعمله.
+        """
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        before = row.name.text()
+        before_font = row.name.font().pixelSize()
+        self.assertNotEqual(long_name, before,
+                            "the label was not elided, so this test proves nothing")
+
+        row.name.setStyleSheet("font-size: 22px")
+        self.app.processEvents()
+
+        self.assertNotEqual(before_font, row.name.font().pixelSize(),
+                            "the style did not change the label's font, so nothing "
+                            "was measured")
+        after = row.name.text()
+        self.assertNotEqual(before, after,
+                            "the font changed and the name kept the elision it "
+                            "measured with the old one")
+        self.assertLess(len(after), len(before),
+                        "a bigger font kept the same number of characters: %r then %r"
+                        % (before, after))
+        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(after),
+                             row.name.width(),
+                             "the name is wider than the label it sits in: %r in %d px"
+                             % (after, row.name.width()))
+
+    def test_the_panel_elides_the_name_and_does_it_again_after_a_resize(self):
+        """في البانل نفسه، لا صف معزول: أول ليّ أوت، وبعدين resize حقيقي.
+
+        الصف المعزول بيوري إن الحساب صح على العرض اللي إديناه له؛ ده بيوري إن
+        الصف بياخد عرضه من البانل وبيتقص عليه، وبيتقص تاني لما البانل يتغيّر.
+        """
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        panel = window.workspace.queue
+        row = panel.rows[0]
+        first = row.name.text()
+        self.assertNotEqual(long_name, first,
+                            "the panel did not elide the name, so this test proves nothing")
+        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(first),
+                             row.name.width(),
+                             "the first layout left the name wider than its label: %r "
+                             "in %d px" % (first, row.name.width()))
+        label_before = row.name.width()
+
+        panel_before = panel.width()
+        window.resize(max(520, window.width() - 240), window.height())
+        self.app.processEvents()
+
+        mid = row.name.text()
+        self.assertLess(panel.width(), panel_before,
+                        "the window resize did not reach the panel, so nothing was measured")
+        self.assertLess(row.name.width(), label_before,
+                        "the panel got narrower and the label did not, so nothing "
+                        "was measured")
+        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(mid),
+                             row.name.width(),
+                             "after the resize the name is wider than its label: %r in "
+                             "%d px" % (mid, row.name.width()))
+
+        # النافذة مش بتضيق أكتر من كده في البيئة دي (الليّ أوت بيمنع)، فالقص
+        # بيفضل يناسب العرض الجديد من غير ما يتغيّر نصه - وده سلوك صح: Qt
+        # بيقصش أكتر لما النص لسه داخل. إن القص بيتعاد على مساحة أصغر مقاس
+        # في test_the_elided_text_never_exceeds_the_label (نفس صف البانل،
+        # بيتغيّر عرضه بكسل بكسل) وفي تست الشارة.
+        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(mid),
+                             row.name.width(),
+                             "after the resize the name is wider than its label: %r in "
+                             "%d px" % (mid, row.name.width()))
+
+    def test_the_elided_text_never_exceeds_the_label_in_a_right_to_left_layout(self):
+        """نفس مسح العرض، والتخطيط مقلوب: النص المقصوص مش أوسع من الليبل في أي عرض.
+
+        ده منتج عربي أولًا، والقص في تخطيط من اليمين للشمال ممكن ياخد الناحية
+        الغلط. المسح بيمشي على كل عرض من 200 لـ519 لأنه هو اللي بيمسك العرض
+        الواحد اللي بيسيب فيه حرف بره الليبل، ومش على عرض واحد مختار.
+        """
+        self.app.setLayoutDirection(QtCore.Qt.RightToLeft)
+        self.addCleanup(self.app.setLayoutDirection, QtCore.Qt.LeftToRight)
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="ar")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        self.assertEqual(QtCore.Qt.RightToLeft, self.app.layoutDirection(),
+                         "the layout is not right to left, so this test proves nothing")
+        row = window.workspace.queue.rows[0]
+        self.assertNotEqual(long_name, row.name.text(),
+                            "the name was not elided in a right-to-left layout")
+
+        wider = []
+        for width in range(200, 520):
+            row.resize(width, row.height())
+            self.app.processEvents()
+            text = row.name.text()
+            text_width = row.name.fontMetrics().horizontalAdvance(text)
+            if text_width > row.name.width():
+                wider.append((width, row.name.width(), text_width))
+        if wider:
+            self.fail("%d of 320 widths leave the text wider than the label in a "
+                      "right-to-left layout; the first is row %d, label %d, text %d"
+                      % (len(wider), wider[0][0], wider[0][1], wider[0][2]))
+
+        text = row.name.text()
+        self.assertTrue(row._name_full.startswith(text[:8]),
+                        "the kept head is not the start of the name: %r" % text)
+        self.assertTrue(row._name_full.endswith(text[-8:]),
+                        "the kept tail is not the end of the name (the extension is "
+                        "what a reader looks for): %r" % text)
+
     def row_in_a_box(self, width, height=120):
         """صف جوه حاوية عادية، بيتغيّر عرضه من الليّ أوت مش بـresize مباشر.
 
