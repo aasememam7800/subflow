@@ -13,6 +13,7 @@
 import http.server
 import io
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -25,7 +26,8 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 
 import translate  # noqa: E402
-from test_qt import HAVE_QT  # noqa: E402
+from test_qt import HAVE_QT, WorkspaceFixture  # noqa: E402
+from subflow_qt.download_window import format_bytes  # noqa: E402
 
 PAIR = "en-ar"
 
@@ -105,6 +107,13 @@ class DownloadFeedsTheWindowTest(unittest.TestCase):
         translate.PACKAGES.clear()
         translate.PACKAGES.update(self._packages)
 
+    @staticmethod
+    def _percent_in(label):
+        """الرقم اللي قبل % في السطر، بعد ما نشيل علامات العزل بتاعة الاتجاه."""
+        plain = label.replace("\u2066", "").replace("\u2069", "")
+        found = re.findall(r"(\d+)%", plain)
+        return int(found[-1]) if found else None
+
     def _target(self):
         return os.path.join(self.folder, "en-ar")
 
@@ -129,6 +138,23 @@ class DownloadFeedsTheWindowTest(unittest.TestCase):
         self.assertTrue(middle, "no intermediate percentage was ever shown: %r" % (states,))
         self.assertEqual(100, self.window.bar.value(),
                          "the bar did not reach 100 when the download finished")
+        # والشريط لوحده ما بيثبتش إن العدّاد بيتحرك: الشريط بيتحرك لوحده،
+        # فاختبار كان بيعدّي والنص فاضي. الأربعة دول بيمسكوا النص نفسه.
+        labels = [label for label, _value in states]
+        self.assertTrue(all(labels), "the bytes line stayed blank: %r" % (states,))
+        self.assertGreaterEqual(len(set(labels)), 2,
+                                "the bytes line never changed: %r" % (labels,))
+        for label, value in states:
+            self.assertEqual(value, self._percent_in(label),
+                             "the line and the bar disagree: %r" % ((label, value),))
+        # والحجم الكلي لازم يتقال في نص الطريق كمان، مش بس في الآخر: آخر
+        # قراية بتساوي الحجم الكلي، فـ«1.4 MB» في آخر سطر بتطلع صح حتى لو
+        # السطر مابقاش بيقول الحجم الكلي خالص.
+        middle_labels = [label for label, value in states if 0 < value < 100]
+        self.assertTrue(middle_labels, "no intermediate state to read the total from")
+        for label in middle_labels:
+            self.assertIn(format_bytes(len(self.payload)), label,
+                          "the line does not name the total size: %r" % (label,))
 
     def test_stopping_from_the_window_stops_the_download_itself(self):
         """الوقفة من الزرار بتوصل للتنزيل، والتنزيل بيسيب اللي نزل."""
@@ -167,3 +193,37 @@ class DownloadFeedsTheWindowTest(unittest.TestCase):
         self.assertTrue(os.path.exists(part), "the partial file was thrown away instead of kept")
         self.assertLess(os.path.getsize(part), len(self.payload),
                         "the download had finished before the stop landed")
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class DownloadBridgeTest(WorkspaceFixture, unittest.TestCase):
+    """المسار اللي التطبيق بيمشي فيه: التنزيل -> الإشارة -> النافذة.
+
+    الاختبار اللي فوق بينادي `window.progress` على طول، فالإشارة ووصلها -
+    و`_DownloadBytes` اللي بينقل البايتات من خيط التنزيل لخيط الواجهة -
+    كانوا بره أي اختبار. الاختبار ده بيدخل من نفس الباب.
+    """
+
+    def test_the_bytes_reach_the_window_through_the_signal_and_a_new_package_resets_it(self):
+        engine, window = self.make()
+        download = window._download_window_or_make()
+        download.begin("/tmp/en-ar", total=0, package="translate-en-ar-test.argosmodel")
+        signals = window._download_bytes_signals()
+
+        signals.read.emit("en-ar", 300000, 1500000)
+        first = download.bytes_line.text()
+        self.assertTrue(first, "the signal reached nothing: the line is blank")
+        self.assertEqual(20, download.bar.value(), "the bar did not follow the signal")
+
+        signals.read.emit("en-ar", 900000, 1500000)
+        self.assertNotEqual(first, download.bytes_line.text(),
+                            "the line did not move on the second signal")
+        self.assertEqual(60, download.bar.value())
+
+        # حزمة تانية: العدّاد والشريط بيرجعوا من صفر، والحجم بيتغير
+        signals.read.emit("ar-en", 100000, 900000)
+        self.assertEqual(11, download.bar.value(),
+                         "the bar did not restart for the new package")
+        self.assertIn(format_bytes(900000), download.bytes_line.text(),
+                      "the line still names the old package's size: %r"
+                      % (download.bytes_line.text(),))
