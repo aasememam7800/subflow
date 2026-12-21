@@ -281,12 +281,12 @@ def test_the_same_merge_is_judged_once_the_base_names_the_side_that_dropped_it()
     assert "result: OK" in text, text
     assert "blind" not in text, text
 
-def _ci_shape_repo(reverse=False):
+def _ci_shape_repo(order="branch-first"):
     """الدمج اللي بيحصل فعلًا في CI: main مشى بعد نقطة التفرّع، والفرع دمج main.
 
     main عنده M1 (شال beta) وM2 بعده، والفرع دمج M1. الـbase في CI هو tip
-    origin/main، يعني M2 - أحدث من الأب اللي في الدمج. `reverse=True` بيعمل نفس
-    الدمج بعكس ترتيب الأبوين (main هو الأول)، عشان الحارس ما يعتمدش على الترتيب.
+    origin/main، يعني M2 - أحدث من الأب اللي في الدمج. `order` بيحدد مين الأب
+    الأول في الدمج، عشان الحارس ما يعتمدش على الترتيب.
     """
     repo = _new_repo(tempfile.mkdtemp())
     _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n")
@@ -302,11 +302,12 @@ def _ci_shape_repo(reverse=False):
     m2 = _commit(repo, "main moves on")
 
     resolved = "def alpha():\n    return 1\n\n\ndef gamma():\n    return 3\n\n\ndef delta():\n    return 4\n"
-    if reverse:
-        # main هو الأب الأول: الدمج اتعمل على M1 نفسه، والفرع هو الأب التاني
+    if order == "main-first":
+        # الدمج اتعمل على M1: الأب الأول هو main، والتاني هو الفرع
         _git(repo, "checkout", "-q", m1)
         head = _merge_resolving(repo, "feature", "lib.py", resolved, "main merges feature")
     else:
+        # الدمج اتعمل على الفرع: الأب الأول هو الفرع، والتاني هو main
         _git(repo, "checkout", "-q", "feature")
         head = _merge_resolving(repo, m1, "lib.py", resolved, "feature merges main")
     return repo, fork, m1, m2, head
@@ -338,13 +339,28 @@ def test_a_parent_that_is_an_ancestor_of_a_newer_base_is_attributed():
 
 
 def test_the_guard_does_not_depend_on_the_parent_order():
-    """نفس الدمج بترتيب أبوين معكوس: الحارس بيتحكم، مش بيعمى."""
-    repo, fork, m1, m2, head = _ci_shape_repo(reverse=True)
+    """الفرع هو الأب الأول وmain هو التاني: الحارس بيتحكم، مش بيعمى.
+
+    الترتيب ده هو اللي بيمسك أي تنفيذ بيفترض إن الأب الأول هو main.
+    """
+    repo, fork, m1, m2, head = _ci_shape_repo()
     code, text = _run(repo, m2, head)
     assert code == 0, text
     assert "blind" not in text, text
     assert "result: OK" in text, text
-    assert _git(repo, "rev-parse", "%s^1" % head) == m1, "the merge was not built the other way round"
+    assert _git(repo, "rev-parse", "%s^2" % head) == m1, \
+        "the main-side parent is not the second one in this fixture"
+
+
+def test_the_guard_also_works_when_main_is_the_first_parent():
+    """main هو الأب الأول: نفس الحكم، فالترتيب مش اللي بيقرر."""
+    repo, fork, m1, m2, head = _ci_shape_repo(order="main-first")
+    code, text = _run(repo, m2, head)
+    assert code == 0, text
+    assert "blind" not in text, text
+    assert "result: OK" in text, text
+    assert _git(repo, "rev-parse", "%s^1" % head) == m1, \
+        "the main-side parent is not the first one in this fixture"
 
 
 def test_a_blind_merge_names_its_sha_and_both_parents_and_says_nothing_else():
