@@ -682,5 +682,7 @@ def test_a_range_with_no_merges_says_so_instead_of_reporting_ok():
     """نطاق مفيهوش دمج: البوّابة بتقول إن مفيش حكم، مش OK كأنها فحصت."""
     repo, fork, m1, m2, head = _ci_shape_repo()
     code, text = _run(repo, m1, m2)
-    assert "nothing was judged" in text or "there were no merges" in text, text
+    assert code != 0, text
+    assert "nothing was judged" in text, text
+    assert "result: OK" not in text, text
     assert "every public name a merge parent defined is still there" not in text, text
