@@ -29,9 +29,14 @@ BODY_MARGIN = 8        # هامش جسم الصف يمين وشمال
 BODY_SPACING = 6       # المسافة بين عمود النص والشارة
 
 
-def _name_room(row_width, chip_width):
-    """العرض المتاح للاسم في صف بالعرض ده وشارة بالعرض ده."""
-    return row_width - BAR_WIDTH - 2 * BODY_MARGIN - BODY_SPACING - chip_width
+def _name_room(content_width, chip_width):
+    """العرض المتاح للاسم: محتوى الصف ناقص شريط الحالة والهوامش والمسافة والشارة.
+
+    بتيجي بعرض المحتوى (contentsRect) مش بعرض الصف: الصف ليه إطار 1 بكسل من
+    الستايل، فالليبل بياخد 2 بكسل أقل من حساب عرض الصف، والقص على الرقم الأكبر
+    بيسيب آخر حرف مقصوص.
+    """
+    return content_width - BAR_WIDTH - 2 * BODY_MARGIN - BODY_SPACING - chip_width
 
 MODE_TEXT = {MODE_TRANSCRIBE: "mode_transcribe_short",
              MODE_TRANSCRIBE_TRANSLATE: "mode_transcribe_translate_short",
@@ -486,7 +491,8 @@ class QueueRow(QtWidgets.QFrame):
             # الصف لسه ما اخدش عرضه من الليّ أوت، فمفيش عرض يتقص عليه. ده مش
             # استثناء للصف الضيق: الضيق بيتقص برضه، والنص بيقصر لحد ما يختفي.
             return
-        room = _name_room(self.width(), self.chip.sizeHint().width())
+        room = _name_room(self.contentsRect().width(),
+                          self.chip.sizeHint().width())
         full = self._name_full or bidi.filename(self.entry.name)
         elided = self.name.fontMetrics().elidedText(
             full, QtCore.Qt.ElideMiddle, room)

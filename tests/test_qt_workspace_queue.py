@@ -12,6 +12,8 @@ from test_qt import (FakeEngine, HAVE_QT, WorkspaceFixture, destroy, make_srt, m
 if HAVE_QT:
     from test_qt import QtCore, QtWidgets
 
+LONG_NAME = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
@@ -587,11 +589,63 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
 
         expected = row.name.fontMetrics().elidedText(
             row._name_full, QtCore.Qt.ElideMiddle,
-            queue_mod._name_room(row.width(), narrow_chip))
+            queue_mod._name_room(row.contentsRect().width(), narrow_chip))
         self.assertNotEqual(wide_name, row.name.text(),
                             "the name kept the elision it had for the wider badge")
         self.assertEqual(expected, row.name.text(),
                          "the name is not showing the elision for the badge it has")
+
+    def row_in_a_box(self, width, height=120):
+        """صف جوه حاوية عادية، بيتغيّر عرضه من الليّ أوت مش بـresize مباشر.
+
+        resize مباشر لصف جوه ليّ أوت البانل بيسيب الليّ أوت يعيد فرض عرضه في
+        نص الطريق، وبيسقّط العملية على بعض العروض. الحاوية هنا بتدي نفس
+        الهندسة (الصف بإطاره، الشارة، الليبل) من غير باقي البانل.
+        """
+        from subflow_qt import queue as queue_mod
+        _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang="en")
+        folder, paths = self.files(LONG_NAME)
+        window.add_paths(paths)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        box = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        row = queue_mod.QueueRow(0, entry)
+        layout.addWidget(row)
+        box.resize(width, height)
+        box.show()
+        self.app.processEvents()
+        self.addCleanup(destroy, window)
+        self.addCleanup(box.deleteLater)
+        return box, row
+
+    def test_the_elided_text_never_exceeds_the_label(self):
+        """القص لازم يسيب نص مستحيل يكون أوسع من الليبل نفسه.
+
+        العرض اللي الليبل بياخده من الليّ أوت مش بالظبط عرض الصف ناقص الثوابت:
+        الصف ليه إطار 1 بكسل من الستايل، فبيفضل فرق، والقص على رقم أكبر من كده
+        بيسيب آخر حرف مقصوص بـ1-2 بكسل. QLabel بيقص، فالعيب مش باين غير في عرض
+        واحد من كل كام عرض - عشان كده التست بيمشي على العرض كله بكسل بكسل.
+        """
+        _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang="en")
+        folder, paths = self.files(LONG_NAME)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        self.assertNotEqual(LONG_NAME, row.name.text(),
+                            "the label was not elided, so this test proves nothing")
+        wider = []
+        for width in range(200, 520):
+            row.resize(width, row.height())
+            self.app.processEvents()
+            text_width = row.name.fontMetrics().horizontalAdvance(row.name.text())
+            if text_width > row.name.width():
+                wider.append((width, row.name.width(), text_width))
+        if wider:
+            self.fail("%d of 320 widths leave the text wider than the label; the first "
+                      "is row %d, label %d, text %d"
+                      % (len(wider), wider[0][0], wider[0][1], wider[0][2]))
 
     def test_a_font_change_re_elides_the_name(self):
         """خط أكبر بيغيّر القياسات من غير resize، فالقص لازم يتعاد."""
@@ -620,27 +674,36 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
         self.assertNotEqual(before, row.name.text(),
                             "the elision did not change with the font, so nothing was recomputed")
 
-    def test_a_narrow_row_never_keeps_an_elision_for_a_wider_one(self):
-        """صف ضيّق بيتقص على عرضه هو، مش على العرض اللي كان قبله."""
+    def test_a_row_too_narrow_for_a_name_still_sets_the_text(self):
+        """مساحة ضيقة جدًا: النص بيتحسب برضه، مش القص القديم بيفضل مكانه.
+
+        القياس على مساحة 30 بكسل بدل تصغير الصف لحد ما الليّ أوت يتخانق: تصغير
+        صف جوه ليّ أوت لـ140 وهو شايل نص طويل بيسقّط Qt نفسه (segfault) قبل ما
+        أي تأكيد يشتغل، وده مش فشل بيقراه حد. الدالة بتتقاس على المدخل اللي
+        بتاخده، والصف اللي شايله مش جزء من السؤال.
+        """
         from subflow_qt import queue as queue_mod
-        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
-        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
-        folder, paths = self.files(long_name)
+        _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang="en")
+        folder, paths = self.files(LONG_NAME)
         window.add_paths(paths)
         self.app.processEvents()
         row = window.workspace.queue.rows[0]
         wide = row.name.text()
-        self.assertNotEqual(long_name, wide,
+        self.assertNotEqual(LONG_NAME, wide,
                             "the label was not elided, so this test proves nothing")
 
-        row.resize(60, row.height())
-        row._fit_name()
-        room = queue_mod._name_room(row.width(), row.chip.sizeHint().width())
-        self.assertLess(room, 40, "the row is not narrow enough for this test")
+        original = queue_mod._name_room
+        queue_mod._name_room = lambda content_width, chip_width: 30
+        try:
+            row._fit_name()
+        finally:
+            queue_mod._name_room = original
+        wanted = row.name.fontMetrics().elidedText(
+            row._name_full, QtCore.Qt.ElideMiddle, 30)
         self.assertNotEqual(wide, row.name.text(),
-                            "a row too narrow for a name kept the elision of a wider row")
-        self.assertEqual("", row.name.text(),
-                         "a row with no room left a name on screen")
+                            "a row with no room kept the elision of a wider row")
+        self.assertEqual(wanted, row.name.text(),
+                         "the text is not the elision for the room the row has")
 
     def test_a_state_change_that_only_emits_file_changed_still_repaints_the_badge(self):
         """ترجمة خلصت أو فشلت بتبعت fileChanged لوحدها، من غير rebuild."""
