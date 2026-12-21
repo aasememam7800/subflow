@@ -91,14 +91,64 @@ class ThePlatformStep(unittest.TestCase):
                             "name is a claim nothing checks")
 
 
+def branch(lines, opener):
+    """(أول سطر، آخر سطر) للبلوك اللي بيفتحه السطر اللي فيه opener."""
+    start = None
+    for index, line in enumerate(lines):
+        if opener in line:
+            start = index
+            break
+    assert start is not None, "no line in the step contains %r" % opener
+    depth = lines[start].count("{")
+    assert depth > 0, "%r opens no block" % opener
+    for index in range(start + 1, len(lines)):
+        depth += lines[index].count("{") - lines[index].count("}")
+        if depth <= 0:
+            return start, index
+    raise AssertionError("the block opened by %r never closes" % opener)
+
+
+def text(lines, span):
+    return "\n".join(lines[span[0]:span[1] + 1])
+
+
 class TheFFmpegSources(unittest.TestCase):
-    def test_a_download_failure_is_not_a_hash_mismatch(self):
-        """الاتنين فشل، بس واحد منهم بيقول حاجة تانية عن الرانر."""
-        block = step(read(), FFMPEG_STEP)
-        self.assertIn("download-failed", block)
-        self.assertIn("hash-mismatch", block)
-        self.assertIn("ffmpeg sources:", block)
-        self.assertIn("$outcomes", block)
+    """الفشلين بيتسجلوا في الفرعين اللي بيولّدوهم، مش في نص الرسالة."""
+
+    def setUp(self):
+        self.lines = step(read(), FFMPEG_STEP).splitlines()
+
+    def test_a_fetch_that_never_completed_is_recorded_as_download_failed(self):
+        catch = text(self.lines, branch(self.lines, "} catch {"))
+        self.assertIn("$script:outcome = 'download-failed'", catch,
+                      "the catch branch does not record that the fetch failed")
+
+    def test_wrong_bytes_are_recorded_as_a_hash_mismatch(self):
+        mismatch = text(self.lines, branch(self.lines, "if ($actual -ne $Sha.ToLower()) {"))
+        self.assertIn("$script:outcome = 'hash-mismatch'", mismatch,
+                      "the mismatch branch does not record that the bytes were wrong")
+
+    def test_a_verified_source_is_recorded_before_it_is_returned(self):
+        _start, end = branch(self.lines, "if ($actual -ne $Sha.ToLower()) {")
+        tail = self.lines[end + 1:]
+        self.assertTrue(tail, "nothing follows the mismatch branch")
+        self.assertEqual("$script:outcome = 'verified'", tail[0].strip(),
+                         "a verified download is not recorded before it is returned")
+        self.assertEqual("return $true", tail[1].strip())
+
+    def test_the_outcome_is_collected_per_source_and_printed(self):
+        span = branch(self.lines, "foreach ($source in $sources) {")
+        loop = text(self.lines, span)
+        collected = '$outcomes += "$($source.Name)=$($script:outcome)"'
+        self.assertEqual(2, loop.count(collected),
+                         "the loop does not collect the outcome on both paths")
+        after = "\n".join(self.lines[span[1]:])
+        self.assertIn('Write-Host ("ffmpeg sources: " + ($outcomes -join \' \'))', after,
+                      "the collected outcomes are never printed")
+
+    def test_the_failure_message_names_each_source(self):
+        self.assertIn('"no ffmpeg source could be downloaded and verified ("', "\n".join(self.lines),
+                      "the failure message does not carry the per-source outcomes")
 
     def test_the_two_sources_are_named_as_different_distributions(self):
         block = step(read(), FFMPEG_STEP)
