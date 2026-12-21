@@ -648,8 +648,14 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
                       % (len(wider), wider[0][0], wider[0][1], wider[0][2]))
 
     def test_a_font_change_re_elides_the_name(self):
-        """خط أكبر بيغيّر القياسات من غير resize، فالقص لازم يتعاد."""
-        from subflow_qt import queue as queue_mod
+        """خط أكبر بيغيّر القياسات من غير resize، فالقص لازم يتعاد.
+
+        التأكيد على اللي القارئ بيشوفه، مش على صيغة الحساب: النص اتغيّر، بقى
+        أقصر، لسه من أول الاسم وآخره، ومش أوسع من الليبل. لو التست حسب النص
+        المتوقع بنفس الصيغة اللي الكود بيحسب بيها، كان بيشهد إن الكود متفق مع
+        نفسه؛ ولو حسبها بالصيغة القديمة، كان بيمسك فرق 2 بكسل ممكن ما يبانش
+        خالص عند حجم خط معين ويفضل يعدّي.
+        """
         long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
         _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
         folder, paths = self.files(long_name)
@@ -661,18 +667,32 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
                             "the label was not elided, so this test proves nothing")
 
         font = row.name.font()
-        font.setPointSize(font.pointSize() + 8)
+        # خط الليبل جاي من الستايل، ومفيش ليه حجم بالنقط (pointSize سالب)،
+        # فزيادة النقط كانت بتعمل خط أصغر مش أكبر. الزيادة بتتعمل على الوحدة
+        # اللي الخط متعرّف بيها فعلًا.
+        if font.pointSize() > 0:
+            font.setPointSize(font.pointSize() + 8)
+        else:
+            font.setPixelSize(max(font.pixelSize(), 1) + 10)
         row.name.setFont(font)
         self.app.processEvents()
 
-        wanted = row.name.fontMetrics().elidedText(
-            row._name_full, QtCore.Qt.ElideMiddle,
-            row.width() - queue_mod.BAR_WIDTH - 2 * queue_mod.BODY_MARGIN
-            - queue_mod.BODY_SPACING - row.chip.sizeHint().width())
-        self.assertEqual(wanted, row.name.text(),
-                         "the label kept the elision it measured with the old font")
-        self.assertNotEqual(before, row.name.text(),
+        after = row.name.text()
+        self.assertNotEqual(before, after,
                             "the elision did not change with the font, so nothing was recomputed")
+        self.assertLess(len(after), len(before),
+                        "a bigger font kept the same number of characters, so the room "
+                        "was not measured again: %r then %r" % (before, after))
+        self.assertLess(len(after), len(row._name_full),
+                        "the text is not shorter than the name at all: %r" % after)
+        self.assertTrue(row._name_full.startswith(after[:8]),
+                        "the kept head is not the start of the name: %r" % after)
+        self.assertTrue(row._name_full.endswith(after[-8:]),
+                        "the kept tail is not the end of the name: %r" % after)
+        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(after),
+                             row.name.width(),
+                             "the elided text is wider than the label it sits in: %r "
+                             "in %d px" % (after, row.name.width()))
 
     def test_a_row_too_narrow_for_a_name_still_sets_the_text(self):
         """مساحة ضيقة جدًا: النص بيتحسب برضه، مش القص القديم بيفضل مكانه.
