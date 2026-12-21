@@ -72,9 +72,17 @@ jobs:
           # Two pinned sources, in order, like build-windows.yml and
           # preview-pane.yml. The primary host returns 503 under load, and a
           # job that fails because a third-party site is having a bad day is
-          # the flake that keeps this job out of the required set. A hash
-          # mismatch is never retried on the same bytes, so the fallback can
-          # only ever supply the same build.
+          # the flake that keeps this job out of the required set.
+          #
+          # They are two different distributions of FFmpeg 9.1, not one build
+          # served twice: the primary is the gyan.dev "essentials" build, the
+          # fallback is an FFmpeg-Builds "gpl" build of the 9.1 branch. Their
+          # sizes differ - 119,467,219 against 204,451,910 bytes when this was
+          # written - their configuration differs, and each is pinned by its
+          # own hash. So this job may depend only on what both distributions
+          # carry, ffmpeg.exe and ffprobe.exe, and on nothing about the build's
+          # configuration. A test that passes on one and fails on the other
+          # depends on the distribution, not on the program.
           FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
           FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
           FFMPEG_FALLBACK_URL: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-16-13-58/ffmpeg-n9.1-53-gc00b149001-win64-gpl-9.1.zip'
@@ -85,8 +93,12 @@ jobs:
             try {
               Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing -TimeoutSec 300
             } catch {
+              # A fetch that never completed is a fact about the host and the
+              # runner. It is not the same fact as a file that arrived and was
+              # wrong, and the two must not read the same in the log.
               Write-Host "ffmpeg download failed: $Url"
               Write-Host $_.Exception.Message
+              $script:outcome = 'download-failed'
               return $false
             }
             $actual = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
@@ -94,8 +106,10 @@ jobs:
             if ($actual -ne $Sha.ToLower()) {
               Write-Host "sha256 mismatch for $Url : expected $($Sha.ToLower())"
               Remove-Item $Zip -Force
+              $script:outcome = 'hash-mismatch'
               return $false
             }
+            $script:outcome = 'verified'
             return $true
           }
           $sources = @(
@@ -103,12 +117,20 @@ jobs:
             @{ Name = 'fallback'; Url = $env:FFMPEG_FALLBACK_URL; Sha = $env:FFMPEG_FALLBACK_SHA256 }
           )
           $got = $false
+          $outcomes = @()
           foreach ($source in $sources) {
             Write-Host "trying the $($source.Name) ffmpeg source"
-            if (Get-Pinned $source.Url $source.Sha 'ffmpeg.zip') { $got = $true; break }
+            $script:outcome = 'not-tried'
+            if (Get-Pinned $source.Url $source.Sha 'ffmpeg.zip') {
+              $got = $true
+              $outcomes += "$($source.Name)=$($script:outcome)"
+              break
+            }
+            $outcomes += "$($source.Name)=$($script:outcome)"
           }
+          Write-Host ("ffmpeg sources: " + ($outcomes -join ' '))
           if (-not $got) {
-            Write-Error 'no ffmpeg source could be downloaded and verified; refusing to run without a verified binary'
+            Write-Error ("no ffmpeg source could be downloaded and verified (" + ($outcomes -join ' ') + "); download-failed means a host did not answer, hash-mismatch means a host answered with different bytes; refusing to run without a verified binary")
             exit 1
           }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
@@ -134,9 +156,15 @@ jobs:
           # prints the platform can quietly run offscreen if the variable ever
           # stops reaching the process, and then its name is a claim nothing
           # checks - the same class of defect as a check that cannot fail.
-          python -c "import sys; from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); name = app.platformName(); print('platformName:', name); print('screens:', len(app.screens())); sys.exit(0 if name == 'windows' else 1)"
+          #
+          # The platform name is not the whole claim either. A runner can hand
+          # Qt the windows plugin and still have no screen for it to paint on,
+          # and then every Qt test below passes while proving less than its
+          # name says. So the same step asserts that Qt sees at least one
+          # screen: the platform is the plugin, the screen is the display.
+          python -c "import sys; from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); name = app.platformName(); screens = len(app.screens()); print('platformName:', name); print('screens:', screens); sys.exit(0 if (name == 'windows' and screens > 0) else 1)"
           if ($LASTEXITCODE -ne 0) {
-            Write-Error "the tests would run on a platform that is not windows; this job is named for the real display and refuses to run as anything else"
+            Write-Error "the tests would run on a platform that is not windows, or on a runner where Qt sees no screen; this job is named for the real display and refuses to run as anything else"
             exit 1
           }
 
