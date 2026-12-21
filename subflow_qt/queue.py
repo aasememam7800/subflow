@@ -127,6 +127,8 @@ class QueueRow(QtWidgets.QFrame):
         self.entry = entry
         self.setObjectName("QueueRow")
         self.setProperty("state", entry.state)
+        self._chip_state = entry.state
+        self._bar_state = entry.state
         self.setProperty("selected", "true" if selected else "false")
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.failed = entry.state == FAILED
@@ -253,9 +255,6 @@ class QueueRow(QtWidgets.QFrame):
             style.unpolish(self)
             style.polish(self)
         self.failed = entry.state == FAILED
-        # لون الشارة بيتحسب وقت البناء، فحالة بتوصل بـfileChanged لوحدها
-        # كانت بتغيّر الكلمة وتسيب اللون: «تم» رمادي جنب شريط أخضر.
-        self.chip.setStyleSheet(chip_style(entry.state))
         if not entry.pipeline:
             self.expanded = False
         # السهم وقايمة المراحل بيتبنوا كمان وقت البناء؛ لو المراحل اتغيّرت
@@ -264,6 +263,12 @@ class QueueRow(QtWidgets.QFrame):
             self._pipeline_len = len(entry.pipeline)
             self.refresh_stages(entry)
         self._texts()          # وبيعيد معاه الارتفاع وشريط التقدّم ولونه
+
+    @staticmethod
+    def _set_text(widget, value):
+        """setText لما النص يتغيّر بس: نفس النص بيعمل relayout من غير داعي."""
+        if widget.text() != value:
+            widget.setText(value)
 
     def _texts(self):
         self._in_texts = True
@@ -274,11 +279,22 @@ class QueueRow(QtWidgets.QFrame):
 
     def _fill_texts(self):
         entry = self.entry
-        self.chip.setText(self._chip_text())
-        self.name.setText(bidi.filename(entry.name))
-        self.name.setToolTip(entry.path)
-        self._fit_name()
-        self.meta.setText(self._meta_text())
+        # كل سطر هنا بيشتغل مع كل تيك تقدّم، فالسؤال لكل واحد: بيتغيّر فعلًا
+        # في التيك ده؟ اللي بيتغيّر بس مع الحالة أو مع اسم الملف بيتحرس،
+        # واللي بيتغيّر كل تيك (شريط التقدّم، والـETA مرة في الثانية) بيمشي.
+        self._set_text(self.chip, self._chip_text())
+        # لون الشارة محسوب في الستايل وقت البناء، فلون حالة جديدة لازم يتعاد.
+        # إعادة الستايل مش رخيصة (Qt بيعيد تحليلها ويعيد الـpolish)، فبتتعاد
+        # لما الحالة تتغيّر بس.
+        if getattr(self, "_chip_state", None) != entry.state:
+            self._chip_state = entry.state
+            self.chip.setStyleSheet(chip_style(entry.state))
+        name = bidi.filename(entry.name)
+        if self.name.text() != name or self.name.toolTip() != entry.path:
+            self.name.setText(name)
+            self.name.setToolTip(entry.path)
+            self._fit_name()
+        self._set_text(self.meta, self._meta_text())
         self.meta.setTextFormat(QtCore.Qt.PlainText)
         self.meta.setToolTip("")
         failed = entry.state == FAILED
@@ -294,19 +310,19 @@ class QueueRow(QtWidgets.QFrame):
             self.reason.show()
             cues = str(getattr(entry, "delivery_cues", "") or "")
             if cues:
-                self.cues.setText(tr("dc_short_cues") % cues)
+                self._set_text(self.cues, tr("dc_short_cues") % cues)
                 self.cues.show()
             else:
                 self.cues.hide()
             self.meta.hide()
-            self.retry.setText(tr("retry"))
+            self._set_text(self.retry, tr("retry"))
             self.retry.setVisible(failed)
             self.redo.hide()
         else:
             self.reason.hide()
             self.cues.hide()
             self.retry.hide()
-            self.redo.setText(tr("redo"))
+            self._set_text(self.redo, tr("redo"))
             self.redo.setToolTip(tr("redo_tip"))
             self.redo.setVisible(self.entry.state in FINISHED_STATES)
             self.meta.show()
@@ -314,9 +330,14 @@ class QueueRow(QtWidgets.QFrame):
         running = entry.state == RUNNING
         self.progress.setVisible(running)
         if running:
-            self.progress.setValue(max(0, min(100, int(entry.progress))))
-        self.bar.setStyleSheet("background: %s; border-radius: 2px;"
-                               % STATE_COLORS.get(entry.state, STATE_COLORS[WAITING])[0])
+            value = max(0, min(100, int(entry.progress)))
+            if self.progress.value() != value:
+                self.progress.setValue(value)
+        if getattr(self, "_bar_state", None) != entry.state:
+            self._bar_state = entry.state
+            self.bar.setStyleSheet("background: %s; border-radius: 2px;"
+                                   % STATE_COLORS.get(entry.state,
+                                                      STATE_COLORS[WAITING])[0])
 
     def _reason_room(self, reason):
         """السبب بيتقص بالنقط بدل ما يتقطع من الجناب: العرض بيتحدد من الليبل
