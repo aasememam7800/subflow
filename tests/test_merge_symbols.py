@@ -273,8 +273,9 @@ def test_a_merge_with_no_parent_on_the_base_is_refused_not_judged():
     repo, fork, head = _two_branches_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, fork),
-                                   "--head", head])
+        _git(repo, "branch", "-f", "trusted-at-the-fork", fork)
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "trusted-at-the-fork",
+                                   "--base", _base_ref(repo, fork), "--head", head])
     text = out.getvalue()
     assert code == 1, text
     assert "blind %s" % head[:7] in text, text
@@ -288,8 +289,9 @@ def test_the_same_merge_is_judged_once_the_base_names_the_side_that_dropped_it()
     dropping = _git(repo, "rev-parse", "%s^2" % head)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, dropping),
-                                   "--head", head])
+        _git(repo, "branch", "-f", "trusted-at-the-dropper", dropping)
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "trusted-at-the-dropper",
+                                   "--base", _base_ref(repo, dropping), "--head", head])
     text = out.getvalue()
     assert code == 0, text
     assert "result: OK" in text, text
@@ -672,3 +674,11 @@ def test_a_serial_history_judges_both_merges_and_counts_across_them():
     code, text = _run(repo, "main", head)
     assert code == 1, text
     assert "2 symbol(s) lost across 2 merge(s), 3 occurrence(s)" in text, text
+
+
+def test_a_range_with_no_merges_says_so_instead_of_reporting_ok():
+    """نطاق مفيهوش دمج: البوّابة بتقول إن مفيش حكم، مش OK كأنها فحصت."""
+    repo, fork, m1, m2, head = _ci_shape_repo()
+    code, text = _run(repo, m1, m2)
+    assert "nothing was judged" in text or "there were no merges" in text, text
+    assert "every public name a merge parent defined is still there" not in text, text

@@ -454,6 +454,13 @@ def main(argv=None):
                               "ok": False}, ensure_ascii=False))
         return 1
     checked = merge_commits(args.repo, base_sha, args.head, since)
+    if not checked:
+        # نطاق مفيهوش دمج مش نطاق نضيف: مفيش حكم اتعمل، وده لازم يتقال بدل
+        # ما سطر OK يوحي إن حاجة اتفحصت.
+        print("scope: 0 merge(s) in %s..%s; nothing was judged"
+              % (args.base, args.head))
+        print("result: OK - there were no merges in the range, so nothing was checked")
+        return 0
     in_range = merge_commits(args.repo, base_sha, args.head)
     losses = find_losses(args.repo, base_sha, trusted_sha, line, args.head, since,
                          args.main_parent)
