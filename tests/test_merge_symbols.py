@@ -141,7 +141,9 @@ def test_the_scope_is_the_base_and_not_the_watermark():
     assert on_main in merge_symbols.merge_commits(repo, fork, head)
     old = _losses(repo, fork, head, trusted="trusted-main")
     assert {item[1] for item in old} == {"x1"}, old
-    assert len(old) == 2, old
+    # الدمج اللي على main والدمج اللي نزّل غيابه بيتقالوا مرة واحدة، مش مرتين:
+    # الغياب اللي جاي من ناحية main المثبتة موروث، فمفيش عدّ مزدوج.
+    assert len(old) == 1, old
 
     # ونفس الحاجة من `main` نفسه: نقطة البداية بتحجب، مش بتحل محل --base
     out = io.StringIO()
@@ -226,17 +228,21 @@ def test_the_result_line_names_the_symbols_and_counts_them():
 
 
 def test_the_watermark_hides_older_merges_and_says_so():
-    repo, main_tip, merge = _lost_writer_repo()
+    """دمج أقدم من النقطة ودمج أحدث: القديم بيتحجب ويتقال، والجديد بيتحكم."""
+    repo, m0, m1, m2, head = _serial_history_repo()
+    older = _git(repo, "rev-list", "--merges", "--reverse", "main..%s" % head).splitlines()[0]
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, main_tip),
-                                   "--head", merge, "--since", merge])
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main",
+                                   "--base", _base_ref(repo, m1), "--head", head,
+                                   "--since", older])
     text = out.getvalue()
-    assert code == 0, text
-    assert "0 of 1 merge(s)" in text, text
+    assert code == 1, text
+    assert "1 of 2 merge(s)" in text, text
     assert "1 at or before the watermark" in text, text
-    # نقطة البداية مش في تاريخ main: النطاق اللي كان زمان بيتحسب كان مختلف
-    assert "warning: the watermark" in text, text
+    assert "1 judged" in text, text
+    assert all(older[:7] not in line for line in text.splitlines()
+               if line.startswith("LOST")), text
 
 
 def test_a_watermark_that_is_not_in_the_clone_still_fails():
