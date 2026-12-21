@@ -164,6 +164,44 @@ class TheCommentPath(unittest.TestCase):
                                      "line %d writes %r into the job outputs, which is not "
                                      "name=value" % (line, produced))
 
+    def test_an_interpreter_named_python_or_another_delimiter_is_still_found(self):
+        """المطابقة مش على «python3» ولا على «PY» بالظبط."""
+        sample = (
+            "      - name: write\n"
+            "        run: |\n"
+            "          python - >> \"$GITHUB_OUTPUT\" <<'EOF'\n"
+            "          print(\"code=fail\")\n"
+            "          print(\"readiness=fail\")\n"
+            "          EOF\n")
+        writes = output_writes(sample)
+        self.assertEqual(1, len(writes), "a python block with another name or delimiter was missed: %r" % (writes,))
+        line, kind, body = writes[0]
+        self.assertEqual("python", kind)
+        self.assertIn("print", body)
+
+    def test_a_write_through_an_alias_fails_closed(self):
+        """متغير بيتاخد من $GITHUB_OUTPUT: الحارس ما بيمشيش وراه، فبيقفل."""
+        sample = (
+            "          out=\"$GITHUB_OUTPUT\"\n"
+            "          echo \"a=b\" >> \"$out\"\n")
+        writes = output_writes(sample)
+        kinds = [kind for _line, kind, _body in writes]
+        self.assertIn("unknown", kinds,
+                      "a write through an alias passed as if it had been checked: %r"
+                      % (writes,))
+
+    def test_an_echo_line_is_checked_rather_than_skipped(self):
+        """مفيش سطر echo بيتخطى: النص الحر بيترصد زي أي حاجة تانية."""
+        for sample in ('          echo "just some text" >> "$GITHUB_OUTPUT"\n',
+                       '          echo "name this file" >> "$GITHUB_OUTPUT"\n'):
+            writes = output_writes(sample)
+            self.assertEqual(1, len(writes), "the echo line was skipped: %r" % (writes,))
+            _line, kind, body = writes[0]
+            self.assertEqual("echo", kind)
+            self.assertNotRegex(body.split(">>", 1)[0].strip(),
+                                r"^(echo|printf)\b.*[A-Za-z_][A-Za-z0-9_]*=",
+                                "a free-text echo line was treated as name=value: %r" % (sample,))
+
     def test_the_extraction_survives_a_reindented_workflow(self):
         """الاستخراج بيعتمد على إزاحة البلوك نفسه، مش على عدد مسافات مفترض."""
         text = read()
@@ -280,31 +318,52 @@ def python_blocks(block):
 def output_writes(block, offset=0):
     """كل كتابة في $GITHUB_OUTPUT، بأي شكل، كقائمة (السطر، النوع، المحتوى).
 
-    الأنواع اللي بنعرفها: بلوك python3 متوجّه للملف، heredoc بتاع شل متوجّه
-    للملف، وأمر echo/printf متوجّه للملف. أي شكل تاني بيترجع بنوع
-    "unknown" عشان الاختبار يفشل ويقول السطر اللي محتاج بص.
+    بيغطي: أي مفسّر اسمه python مع أي إصدار (python، python3، python3.11)،
+    وأي فاصل heredoc، وheredoc بتاع cat أو tee، وأوامر echo وprintf.
+    وبيقفل الباب على الطرق غير المباشرة: متغير بيتاخد من $GITHUB_OUTPUT، أو
+    توجيه لمتغير مش $GITHUB_OUTPUT نفسه، بيرجعوا "unknown" عشان الاختبار
+    يفشل ويقول السطر. اللي مش بيغطيه: كتابة بتحصل من غير ما الكلمة تبان في
+    نص الـworkflow أصلاً (سكربت خارجي بياخد المسار كوسيط)، وده مذكور في
+    رسالة الاختبار نفسها بدل ما يعدي بصمت.
     """
     writes = []
-    for match in re.finditer(r"python3 -[^\n]*<<'PY'\n(.*?)\n\s*PY\n", block, re.DOTALL):
-        if "GITHUB_OUTPUT" in match.group(0).split("\n", 1)[0]:
-            line = block[:match.start()].count("\n") + 1 + offset
-            writes.append((line, "python", dedent(match.group(1))))
-    for match in re.finditer(r"(?:cat|tee)[^\n]*<<'?([A-Z]+)'?[^\n]*GITHUB_OUTPUT[^\n]*\n(.*?)\n\s*\1\n",
-                             block, re.DOTALL):
+    seen = set()
+    pattern = re.compile(r"\b(?:python[0-9.]*|cat|tee)\b[^\n]*<<-?\s*'?([A-Za-z_][A-Za-z0-9_]*)'?[^\n]*\n"
+                         r"(.*?)\n\s*\1\n", re.DOTALL)
+    for match in pattern.finditer(block):
+        command = match.group(0).split("\n", 1)[0]
+        if "GITHUB_OUTPUT" not in command:
+            continue
         line = block[:match.start()].count("\n") + 1 + offset
-        writes.append((line, "shell-heredoc", dedent(match.group(2))))
+        seen.add(line)
+        kind = "python" if "python" in command.split("<<")[0] else "shell-heredoc"
+        writes.append((line, kind, dedent(match.group(2))))
+    aliases = set()
     for number, line in enumerate(block.splitlines(), 1 + offset):
-        if "GITHUB_OUTPUT" not in line:
+        if number in seen:
             continue
         stripped = line.strip()
-        if stripped.startswith("#") or stripped.startswith("if ") or stripped.startswith("echo \"name"):
+        if not stripped or stripped.startswith("#"):
             continue
-        if "<<" in line or "python3 -" in line:
+        assigned = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=[\"']?\$\{?GITHUB_OUTPUT", stripped)
+        if assigned:
+            aliases.add(assigned.group(1))
+            writes.append((number, "unknown", stripped))
             continue
-        if re.match(r'^(echo|printf)\b', stripped):
+        target = re.search(r">>?\s*\"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\"?", stripped)
+        if target and target.group(1) != "GITHUB_OUTPUT":
+            if target.group(1) in aliases or "GITHUB_OUTPUT" in stripped:
+                writes.append((number, "unknown", stripped))
+            continue
+        if "GITHUB_OUTPUT" not in stripped:
+            continue
+        if "<<" in stripped:
+            writes.append((number, "unknown", stripped))
+            continue
+        if re.match(r"^(echo|printf)\b", stripped):
             writes.append((number, "echo", stripped))
             continue
-        if "GITHUB_OUTPUT" in line and (">" in line):
+        if ">" in stripped:
             writes.append((number, "unknown", stripped))
     return writes
 
