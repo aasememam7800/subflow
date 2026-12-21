@@ -473,6 +473,16 @@ def translate_model_mb(pairs):
     return _translate.total_size_mb(pairs)
 
 
+def models_dir():
+    """المجلد اللي حزم الترجمة بتتنزّل فيه - اللي نافذة التنزيل بتقوله للمستخدم."""
+    return _vc.MODELS_DIR
+
+
+def model_download_state(pair):
+    """بايتات الحزمة اللي نزلت لحد دلوقتي (صفر لو مفيش جزء محفوظ)."""
+    return _translate.install_state(_vc.MODELS_DIR, pair)
+
+
 def install_model(pair, progress, cancel):
     _translate.install(_vc.MODELS_DIR, pair, progress=progress, cancel=cancel)
 
