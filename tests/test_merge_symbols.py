@@ -235,3 +235,48 @@ def test_a_watermark_that_is_not_in_the_clone_still_fails():
     text = out.getvalue()
     assert code == 1, text
     assert "not in this clone" in text, text
+
+def _two_branches_repo():
+    """دمج فرعين في بعض، وmain مش أب فيه: الحالة اللي البوّابة ما تعرفش تحكم فيها."""
+    repo = _new_repo(tempfile.mkdtemp())
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n")
+    fork = _commit(repo, "fork")
+    _git(repo, "checkout", "-q", "-b", "one", fork)
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n"
+                          "\n\ndef one():\n    return 3\n")
+    _commit(repo, "one adds one()")
+    _git(repo, "checkout", "-q", "-b", "two", fork)
+    _write(repo, "lib.py", "def alpha():\n    return 1\n\n\ndef two():\n    return 4\n")
+    _commit(repo, "two drops beta and adds two()")
+    _git(repo, "checkout", "-q", "one")
+    head = _merge_resolving(repo, "two", "lib.py",
+                            "def alpha():\n    return 1\n\n\ndef one():\n    return 3\n"
+                            "\n\ndef two():\n    return 4\n",
+                            "one merges two, dropping beta")
+    return repo, fork, head
+
+
+def test_a_merge_with_no_parent_on_the_base_is_refused_not_judged():
+    """--base مش أب في الدمج: البوّابة بتقول إنها مش عارفة، وبتمتنع."""
+    repo, fork, head = _two_branches_repo()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(["--repo", repo, "--base", fork, "--head", head])
+    text = out.getvalue()
+    assert code == 1, text
+    assert "blind %s" % head[:7] in text, text
+    assert "no parent in the history of --base" in text, text
+    assert "LOST" not in text, text
+
+
+def test_the_same_merge_is_judged_once_the_base_names_the_side_that_dropped_it():
+    """نفس الدمج، والـbase هو الأب اللي شال الاسم: الغياب موروث ومش بيتقال."""
+    repo, fork, head = _two_branches_repo()
+    dropping = _git(repo, "rev-parse", "%s^2" % head)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(["--repo", repo, "--base", dropping, "--head", head])
+    text = out.getvalue()
+    assert code == 0, text
+    assert "result: OK" in text, text
+    assert "blind" not in text, text

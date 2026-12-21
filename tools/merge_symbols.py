@@ -115,6 +115,25 @@ def merge_commits(repo, base, head, since=""):
     return [sha for sha in merges if not is_ancestor(repo, sha, since)]
 
 
+def unattributable(repo, base, head, since=""):
+    """الدمجات اللي مفيش أب فيها من ناحية base: مش عارفين مين main فيها.
+
+    الحكم على غياب اسم في دمج بيحتاج نعرف أي أب جاي من main، وده بيتعرف من
+    `--base`. لو مفيش أب في تاريخ الـbase، البوّابة ما تقدرش تقول إذا كان
+    الغياب جاي من main ولا الفرع ضيّعه - فبتقول كده وتقف، بدل ما تعدّ الغياب
+    الموروث ضياع بسكوت.
+    """
+    blind = []
+    for sha in merge_commits(repo, base, head, since):
+        parents = git(repo, "rev-list", "--parents", "-n", "1", sha).split()[1:]
+        if len(parents) < 2:
+            continue
+        first, second = parents[0], parents[1]
+        if not (is_ancestor(repo, first, base) or is_ancestor(repo, second, base)):
+            blind.append((sha, first, second))
+    return blind
+
+
 def find_losses(repo, base, head, since=""):
     """(module, name, merge sha) لكل اسم عام ضاع في دمج ولسه ضايع في النهاية.
 
@@ -242,6 +261,24 @@ def main(argv=None):
         print("warning: the watermark %s is not in the history of --base %s; "
               "the scope is still %s..%s, so nothing on main's side is counted "
               "as a branch merge" % (since[:7], args.base, args.base, args.head))
+    blind = unattributable(args.repo, args.base, args.head, since)
+    if blind:
+        # مش بنحكم على دمج ما نعرفش فيه مين main: الغياب الموروث كان هيتحسب
+        # ضياع، والرقم اللي بيطلع من كده مش رقم.
+        if not args.json:
+            for sha, first, second in blind:
+                print("blind %s  (parents %s and %s, neither in the history of --base %s)"
+                      % (sha[:7], first[:7], second[:7], args.base))
+            print("result: FAIL - %d merge(s) in the range have no parent in the history of "
+                  "--base, so the gate cannot tell which side is main's and will not judge "
+                  "them. Name the main-side parent as --base, or narrow the range."
+                  % len(blind))
+        else:
+            import json
+            print(json.dumps({"blind": [{"merge": sha, "parents": [first, second]}
+                                        for sha, first, second in blind],
+                              "ok": False}, ensure_ascii=False))
+        return 1
     checked = merge_commits(args.repo, args.base, args.head, since)
     in_range = merge_commits(args.repo, args.base, args.head)
     losses = find_losses(args.repo, args.base, args.head, since)
