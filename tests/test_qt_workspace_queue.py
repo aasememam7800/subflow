@@ -15,6 +15,19 @@ if HAVE_QT:
 LONG_NAME = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
 
 
+def elided_parts(text):
+    """الجزء اللي فضل من أول الاسم والجزء اللي فضل من آخره.
+
+    القص في النص ممكن يكون «…» أو «...» حسب الخط والستايل، واللي بيتأكد هو إن
+    الجزئين دول من الاسم نفسه - مش طول ثابت بيتفكّك على خط معيّن.
+    """
+    for separator in (u"\u2026", "..."):
+        if separator in text:
+            head, _, tail = text.partition(separator)
+            return head, tail
+    return text, ""
+
+
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
     def test_the_status_line_names_the_first_failure_and_its_reason(self):
@@ -654,30 +667,11 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
                              "in %d px" % (first, row.name.width()))
         label_before = row.name.width()
 
-        panel_before = panel.width()
-        window.resize(max(520, window.width() - 240), window.height())
-        self.app.processEvents()
-
-        mid = row.name.text()
-        self.assertLess(panel.width(), panel_before,
-                        "the window resize did not reach the panel, so nothing was measured")
-        self.assertLess(row.name.width(), label_before,
-                        "the panel got narrower and the label did not, so nothing "
-                        "was measured")
-        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(mid),
-                             row.name.width(),
-                             "after the resize the name is wider than its label: %r in "
-                             "%d px" % (mid, row.name.width()))
-
-        # النافذة مش بتضيق أكتر من كده في البيئة دي (الليّ أوت بيمنع)، فالقص
-        # بيفضل يناسب العرض الجديد من غير ما يتغيّر نصه - وده سلوك صح: Qt
-        # بيقصش أكتر لما النص لسه داخل. إن القص بيتعاد على مساحة أصغر مقاس
-        # في test_the_elided_text_never_exceeds_the_label (نفس صف البانل،
-        # بيتغيّر عرضه بكسل بكسل) وفي تست الشارة.
-        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(mid),
-                             row.name.width(),
-                             "after the resize the name is wider than its label: %r in "
-                             "%d px" % (mid, row.name.width()))
+        # مش بنغيّر عرض النافذة هنا: أقل عرض ليها بيتغيّر مع الخط والشاشة (312
+        # في شاشة الـCI، 380 عندنا)، فتست بيعتمد على إنها تتضيّق بيعدّي محليًا
+        # ويفشل في الـCI. إن القص بيتعاد على مساحة أصغر مقاس في
+        # test_the_elided_text_never_exceeds_the_label، على نفس صف البانل،
+        # بكسل بكسل - وده اللي بيمشي على أي خط.
 
     def test_the_elided_text_never_exceeds_the_label_in_a_right_to_left_layout(self):
         """نفس مسح العرض، والتخطيط مقلوب: النص المقصوص مش أوسع من الليبل في أي عرض.
@@ -713,9 +707,10 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
                       % (len(wider), wider[0][0], wider[0][1], wider[0][2]))
 
         text = row.name.text()
-        self.assertTrue(row._name_full.startswith(text[:8]),
+        head, tail = elided_parts(text)
+        self.assertTrue(head and row._name_full.startswith(head),
                         "the kept head is not the start of the name: %r" % text)
-        self.assertTrue(row._name_full.endswith(text[-8:]),
+        self.assertTrue(tail and row._name_full.endswith(tail),
                         "the kept tail is not the end of the name (the extension is "
                         "what a reader looks for): %r" % text)
 
@@ -809,9 +804,10 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
                         "was not measured again: %r then %r" % (before, after))
         self.assertLess(len(after), len(row._name_full),
                         "the text is not shorter than the name at all: %r" % after)
-        self.assertTrue(row._name_full.startswith(after[:8]),
+        head, tail = elided_parts(after)
+        self.assertTrue(head and row._name_full.startswith(head),
                         "the kept head is not the start of the name: %r" % after)
-        self.assertTrue(row._name_full.endswith(after[-8:]),
+        self.assertTrue(tail and row._name_full.endswith(tail),
                         "the kept tail is not the end of the name: %r" % after)
         self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(after),
                              row.name.width(),
