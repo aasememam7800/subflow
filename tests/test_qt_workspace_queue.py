@@ -2,6 +2,7 @@
 """Workspace queue, run lifecycle and progress."""
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -436,3 +437,79 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
+    """التقدّم بيلف على الصف من غير ما يهدّه: مفيش استبدال، ومفيش طوفان."""
+
+    def _queue_with_two(self):
+        engine, window = self.make(behavior={"a.mp4": "normal", "b.mp4": "normal"},
+                                   lang="en")
+        folder, paths = self.files("a.mp4", "b.mp4")
+        window.add_paths(paths)
+        self.app.processEvents()
+        return engine, window, window.workspace.queue
+
+    def test_a_progress_storm_does_not_emit_one_refresh_per_tick(self):
+        from subflow_qt import window as window_mod
+        from subflow_qt.state import RUNNING
+        _engine, window, panel = self._queue_with_two()
+        window.batch.files[0].state = RUNNING
+        seen = []
+        window.batch.fileChanged.connect(seen.append)
+        ticks = 200
+        for step in range(ticks):
+            window._on_progress(step % 100, 12.0, "step", False)
+        # اللي اتجمع بيتكتب بعد المؤقّت، مش في كل تيك
+        end = time.time() + 1.0
+        while time.time() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertLessEqual(
+            len(seen), 3,
+            "a storm of %d progress ticks produced %d refreshes; the row is being "
+            "rebuilt per tick" % (ticks, len(seen)))
+        entry = window.batch.files[0]
+        self.assertEqual(199 % 100, entry.progress,
+                         "the coalescing lost the last tick instead of keeping it")
+
+    def test_the_row_is_updated_in_place_not_replaced(self):
+        from subflow_qt.state import DONE, RUNNING
+        _engine, window, panel = self._queue_with_two()
+        row = panel.rows[0]
+        before = id(row)
+        entry = window.batch.files[0]
+        entry.state = RUNNING
+        entry.progress = 40
+        window.batch.fileChanged.emit(0)
+        self.app.processEvents()
+        self.assertEqual(before, id(panel.rows[0]),
+                         "the queue replaced the row instead of updating it")
+        self.assertEqual(40, row.progress.value(),
+                         "the in-place update did not set the bar")
+        from subflow_qt.strings import tr
+        self.assertEqual(tr("state_running"), row.chip.text(),
+                         "the in-place update did not set the state chip")
+        entry.state = DONE
+        window.batch.fileChanged.emit(0)
+        self.app.processEvents()
+        self.assertEqual(before, id(panel.rows[0]),
+                         "the row was replaced when its state changed")
+        self.assertEqual(tr(entry.state_key()), row.chip.text(),
+                         "the chip kept the old state text")
+
+    def test_the_row_never_leaves_the_panel_during_progress(self):
+        _engine, window, panel = self._queue_with_two()
+        row = panel.rows[0]
+        misses = 0
+        for _ in range(50):
+            window.batch.fileChanged.emit(0)
+            if not row.isVisible():
+                misses += 1
+            self.app.processEvents()
+        self.assertEqual(0, misses,
+                         "the row was detached for %d of 50 refreshes, which is the "
+                         "gap a person sees as a missing row" % misses)
+        self.assertIs(panel.holder, row.parent(),
+                      "the row's parent changed, so it was rebuilt")

@@ -220,6 +220,36 @@ class QueueRow(QtWidgets.QFrame):
         column.addWidget(self.stage_holder)
 
     # ---------- نصوص ----------
+    def set_selected(self, selected):
+        """الاختيار سمة على الصف، والستايل بيقراها وقت الـpolish."""
+        value = "true" if selected else "false"
+        if self.property("selected") != value:
+            self.setProperty("selected", value)
+            style = self.style()
+            style.unpolish(self)
+            style.polish(self)
+
+    def update_from(self, entry, index=None):
+        """الصف بيتحدّث في مكانه، بنفس الـwidget وبنفس التوصيلات.
+
+        اللي بيتبني في __init__ ما بيتلمسش هنا: الليبلات والأزرار والإشارات
+        بتفضل زي ما هي. اللي بيتغيّر مع الحالة والتقدّم هو اللي بيتعاد:
+        الاسم والشارة وسطر الحالة والسبب والأرقام وشريط التقدّم ولونه
+        والارتفاع وأزرار الإعادة.
+        """
+        if index is not None:
+            self.index = index
+        self.entry = entry
+        if self.property("state") != entry.state:
+            self.setProperty("state", entry.state)
+            style = self.style()
+            style.unpolish(self)
+            style.polish(self)
+        self.failed = entry.state == FAILED
+        if not entry.pipeline:
+            self.expanded = False
+        self._texts()          # وبيعيد معاه الارتفاع وشريط التقدّم ولونه
+
     def _texts(self):
         self._in_texts = True
         try:
@@ -586,19 +616,19 @@ class QueuePanel(QtWidgets.QWidget):
         self.refresh_summary()
 
     def _refresh_one(self, index):
+        """صف واحد بيتغيّر: بيتحدّث في مكانه، ما بيتستبدلش.
+
+        الاستبدال كان بيفصل الصف القديم قبل ما الجديد يبان، فكان فيه فراغ
+        بيتشاف على الشاشة مع كل تحديث تقدّم، وكان كل تحديث بيتبني من الأول.
+        """
         if 0 <= index < len(self.rows):
-            old = self.rows[index]
             entry = self.batch.files[index] if index < len(self.batch.files) else None
             if entry is None:
                 self.rebuild()
                 return
-            row = QueueRow(index, entry, selected=(index == self._selected),
-                           expanded=(index == self._expanded), parent=self.holder)
-            self._wire(row)
-            self.rows_layout.insertWidget(index, row)
-            self.rows[index] = row
-            old.setParent(None)
-            old.deleteLater()
+            row = self.rows[index]
+            row.set_selected(index == self._selected)
+            row.update_from(entry, index=index)
             self.refresh_summary()
 
     def _wire(self, row):

@@ -28,6 +28,9 @@ from . import frozen
 # الملف اللي خلص خلاص — بيتمنع إنه يتعمل تاني، وبيفضل في القايمة معلّم بحالته.
 _FINISHED_STATES = tuple(state for state in filestate.ALL
                          if state != filestate.FAILED)
+
+# الرسم أثناء التشغيل: مرة كل كده على الأكثر، مهما وصل من تقدّم.
+PROGRESS_EMIT_MS = 100
 from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 
 # الخروج: قد إيه بنستنى الشغل يقف، وقد إيه بنستنى بعد ما نقطع الأمر الجاري.
@@ -174,6 +177,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._burn_runner = None
         self._syncing = False
         self._paused_at = None
+        # التقدّم بيوصل سطر ورا سطر من المحرك، وكل واحد كان بيرسم الصف من
+        # الأول. المؤقّت بيلمّهم: الحالة بتتحدّث كل مرة، والرسم مرة كل
+        # PROGRESS_EMIT_MS على الأكثر.
+        self._progress_index = None
+        self._progress_emit = QtCore.QTimer(self)
+        self._progress_emit.setSingleShot(True)
+        self._progress_emit.setInterval(PROGRESS_EMIT_MS)
+        self._progress_emit.timeout.connect(self._flush_progress)
         # كمّل بعد وقفة مؤقتة: الملف اللي خلص ما بيتعملش تاني في التكميل.
         # البدء العادي (من غير وقفة) بيعمل القايمة كلها زي ما كان.
         self._resume_from_pause = False
@@ -1372,9 +1383,26 @@ class MainWindow(QtWidgets.QMainWindow):
         except (TypeError, ValueError):
             entry.eta = 0.0
         index = self.batch.files.index(entry)
-        self.batch.fileChanged.emit(index)
+        self._progress_index = index
+        if not self._progress_emit.isActive():
+            self._progress_emit.start()
         if self.batch.current() is entry:
             self.workspace.waveform.set_position(0)
+
+    def _flush_progress(self):
+        """آخر حالة اتجمعت بتوصل مرة واحدة. مفيش إسقاط: المؤقّت بيتقرأ من
+        الطابور دلوقتي، مش من لحظة أول إشارة."""
+        index = self._progress_index
+        self._progress_index = None
+        if index is None or not (0 <= index < len(self.batch.files)):
+            return
+        self.batch.fileChanged.emit(index)
+
+    def _flush_progress_now(self):
+        """قبل أي حالة نهائية: اللي اتجمع بيتكتب قبل ما الصف يتقفل."""
+        if self._progress_emit.isActive():
+            self._progress_emit.stop()
+        self._flush_progress()
 
     def _on_stage_message(self, video, value, rendered):
         """رسالة المحرك الحقيقية بتحرّك مرحلة الملف — مفيش تقدّم مخترع."""
@@ -1482,6 +1510,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.workspace.lines.select_source(index)
 
     def _on_file_done(self, video, srt, txt, rows, info=None):
+        self._flush_progress_now()
         entry, index = self._entry_for(video)
         if entry is None:
             return
@@ -1625,6 +1654,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._resume_from_pause = True
 
     def _on_all_done(self, cancelled, failures, successes):
+        self._flush_progress_now()
         self.busy = False
         self._maybe_finish_pending_close()
         # الوقفة المؤقتة مش «تم»: الملف اللي ما اشتغلش بيفضل مستني، وإلا
