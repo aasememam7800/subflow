@@ -145,7 +145,7 @@ def test_the_scope_is_the_base_and_not_the_watermark():
     # ونفس الحاجة من `main` نفسه: نقطة البداية بتحجب، مش بتحل محل --base
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, on_main),
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, on_main),
                                    "--head", head, "--since", fork])
     text = out.getvalue()
     assert code == 0, text
@@ -214,7 +214,7 @@ def test_the_result_line_names_the_symbols_and_counts_them():
     repo, main_tip, merge = _lost_writer_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, main_tip),
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, main_tip),
                                    "--head", merge])
     text = out.getvalue()
     assert code == 1, text
@@ -228,7 +228,7 @@ def test_the_watermark_hides_older_merges_and_says_so():
     repo, main_tip, merge = _lost_writer_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, main_tip),
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, main_tip),
                                    "--head", merge, "--since", merge])
     text = out.getvalue()
     assert code == 0, text
@@ -242,7 +242,7 @@ def test_a_watermark_that_is_not_in_the_clone_still_fails():
     repo, main_tip, merge = _lost_writer_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, main_tip),
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, main_tip),
                                    "--head", merge, "--since", "0123456789abcdef"])
     text = out.getvalue()
     assert code == 1, text
@@ -273,7 +273,7 @@ def test_a_merge_with_no_parent_on_the_base_is_refused_not_judged():
     repo, fork, head = _two_branches_repo()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, fork),
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, fork),
                                    "--head", head])
     text = out.getvalue()
     assert code == 1, text
@@ -288,7 +288,7 @@ def test_the_same_merge_is_judged_once_the_base_names_the_side_that_dropped_it()
     dropping = _git(repo, "rev-parse", "%s^2" % head)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, dropping),
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, dropping),
                                    "--head", head])
     text = out.getvalue()
     assert code == 0, text
@@ -330,16 +330,17 @@ def _ci_shape_repo(order="branch-first"):
 def _losses(repo, base, head, since=""):
     """find_losses بالسقف الجديد: المرجع بيتحل، والخط بيتقرا منه."""
     ref = _base_ref(repo, base)
-    ref_name, sha = merge_symbols.resolve_base(repo, ref)
-    line = merge_symbols.first_parent_line(repo, ref_name)
-    return merge_symbols.find_losses(repo, sha, line, head, since)
+    _name, base_sha = merge_symbols.resolve_base(repo, ref)
+    trusted_name, trusted_sha = merge_symbols.resolve_base(repo, "main")
+    line = merge_symbols.first_parent_line(repo, trusted_name)
+    return merge_symbols.find_losses(repo, base_sha, trusted_sha, line, head, since)
 
 
 def _run(repo, base, head):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         code = merge_symbols.main(["--repo", repo, "--base", _base_ref(repo, base),
-                                   "--head", head])
+                                   "--trusted-ref", "main", "--head", head])
     return code, out.getvalue()
 
 
@@ -468,7 +469,7 @@ def test_a_flag_outside_the_qualifying_set_stays_blind():
     outsider = _git(repo, "rev-parse", "main")
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = merge_symbols.main(["--repo", repo, "--base", "main", "--head", "review",
+        code = merge_symbols.main(["--repo", repo, "--trusted-ref", "main", "--base", "main", "--head", "review",
                                    "--main-parent", outsider])
     text = out.getvalue()
     assert code == 1, text

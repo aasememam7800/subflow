@@ -211,7 +211,7 @@ def base_side(base_sha, line, parents, main_parent=None):
     return None, "blind", on_line
 
 
-def unattributable(repo, base_sha, line, head, since="", main_parent=None):
+def unattributable(repo, base_sha, trusted_sha, line, head, since="", main_parent=None):
     """الدمجات اللي البوّابة مش قادرة تثبت فيها ناحية main: بتسمّيها وبتمتنع.
 
     بترجع (kind, sha, parents): `blind` لما مفيش درجة من درجات الإثبات
@@ -225,13 +225,13 @@ def unattributable(repo, base_sha, line, head, since="", main_parent=None):
         if len(parents) > 2:
             problems.append(("octopus", sha, parents, []))
             continue
-        side, kind, on_line = base_side(base_sha, line, parents, main_parent)
+        side, kind, on_line = base_side(trusted_sha, line, parents, main_parent)
         if side is None:
             problems.append((kind, sha, parents, on_line))
     return problems
 
 
-def find_losses(repo, base_sha, line, head, since="", main_parent=None):
+def find_losses(repo, base_sha, trusted_sha, line, head, since="", main_parent=None):
     """(module, name, merge sha) لكل اسم عام ضاع في دمج ولسه ضايع في النهاية.
 
     الاسم اللي ضاع في دمج ورجع بعدين مش غياب: البوّابة بتسأل عن اللي لسه
@@ -251,7 +251,7 @@ def find_losses(repo, base_sha, line, head, since="", main_parent=None):
         fork = merge_base(repo, first, second)
         # ناحية main في الدمج ده: الأب اللي إحنا قادرين نثبته. أي دمج من
         # غير دليل بيتمنع في main() قبل ما نوصل هنا.
-        side, _kind, _on_line = base_side(base_sha, line, parents, main_parent)
+        side, _kind, _on_line = base_side(trusted_sha, line, parents, main_parent)
         base_sides = [side] if side else []
         touched = set(changed_paths(repo, sha, first)) | set(changed_paths(repo, sha, second))
         for path in sorted(touched):
@@ -345,6 +345,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=".")
     parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--trusted-ref", default="origin/main",
+                        help="the ref that identifies main; its first-parent line is what "
+                             "proves which parent is main's side")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--allowlist", default=None)
     parser.add_argument("--since", default=None,
@@ -375,36 +378,44 @@ def main(argv=None):
         print("warning: the watermark %s is not in the history of --base %s; "
               "the scope is still %s..%s, so nothing on main's side is counted "
               "as a branch merge" % (since[:7], args.base, args.base, args.head))
-    base_ref, base_sha = resolve_base(args.repo, args.base)
+    # المرجع الموثوق (اللي بيقول مين main) والنطاق (اللي بيتحكم عليه) حاجتين
+    # مختلفين: الخط بيتقرا من المرجع، والنطاق بيتحدد بالـbase والـhead.
+    trusted_ref, trusted_sha = resolve_base(args.repo, args.trusted_ref)
+    if trusted_sha is None:
+        print("result: FAIL - --trusted-ref %s does not resolve to a commit in this clone."
+              % args.trusted_ref)
+        return 1
+    if trusted_ref is None:
+        # الـsha العريان مش مرجع موثوق. المرجع هو اللي بنقرا منه الخط.
+        print("result: FAIL - --trusted-ref %s is a bare commit, not a ref. The main side is "
+              "established from a ref this tool can read the history of, so pass a branch "
+              "or a remote-tracking ref such as origin/main." % args.trusted_ref)
+        return 1
+    _base_ref, base_sha = resolve_base(args.repo, args.base)
     if base_sha is None:
         print("result: FAIL - --base %s does not resolve to a commit in this clone."
               % args.base)
-        return 1
-    if base_ref is None:
-        # الـsha العريان مش مرجع موثوق، ولو صادف إنه أب في الدمج. المرجع هو
-        # اللي بنقرا منه الخط، والخط هو الدليل.
-        print("result: FAIL - --base %s is a bare commit, not a ref. The main side is "
-              "established from a ref this tool can read the history of, so pass a branch "
-              "or a remote-tracking ref such as origin/main." % args.base)
         return 1
     head_sha = git(args.repo, "rev-parse", "--verify", "%s^{commit}" % args.head,
                    check=False).strip()
     # المرجع اللي اتسمّى والـsha اللي حل له بيتقالوا في كل تشغيل: القارئ
     # بيشوف أساس الثقة بدل ما ياخده على الإيمان. الأداة بتثبت الناحية
     # بالنسبة للمرجع ده، وما تقدرش تشهد إنه main.
-    print("base: %s -> %s (the caller supplies this ref; the side is proved relative to "
-          "it, and the tool cannot certify that it is main)" % (base_ref, base_sha[:7]))
+    print("trusted: %s -> %s (the caller supplies this ref; the side is proved relative to "
+          "it, and the tool cannot certify that it is main)" % (trusted_ref, trusted_sha[:7]))
+    print("range: %s..%s" % (args.base, args.head))
     if head_sha and base_sha == head_sha:
         print("result: FAIL - --base %s resolves to the audited head itself (%s), so there is "
-              "nothing to judge it against." % (base_ref, base_sha[:7]))
+              "nothing to judge it against." % (args.base, base_sha[:7]))
         return 1
     if head_sha and is_ancestor(args.repo, head_sha, base_sha):
         print("result: FAIL - --base %s (%s) contains the audited head %s, so it is the branch "
               "under review or ahead of it, not the base to judge against."
-              % (base_ref, base_sha[:7], head_sha[:7]))
+              % (args.base, base_sha[:7], head_sha[:7]))
         return 1
-    line = first_parent_line(args.repo, base_ref)
-    problems = unattributable(args.repo, base_sha, line, args.head, since, args.main_parent)
+    line = first_parent_line(args.repo, trusted_ref)
+    problems = unattributable(args.repo, base_sha, trusted_sha, line, args.head, since,
+                              args.main_parent)
     if problems:
         # مش بنحكم على دمج ما نعرفش فيه مين main: الغياب الموروث كان هيتحسب
         # ضياع، والرقم اللي بيطلع من كده مش رقم.
@@ -415,12 +426,12 @@ def main(argv=None):
             for _kind, sha, parents, _amb in blind:
                 print("blind %s  (parents %s; neither is %s and neither is on its "
                       "first-parent line)" % (sha[:7], " and ".join(p[:7] for p in parents),
-                                              base_ref))
+                                              trusted_ref))
             for _kind, sha, parents, on_line in both_main:
                 print("both-main %s  (parents %s are both on %s's first-parent line, so both "
                       "sides of this merge are main and a lost name is meaningless here; "
                       "name one with --main-parent to declare a side)"
-                      % (sha[:7], " and ".join(p[:7] for p in on_line), base_ref))
+                      % (sha[:7], " and ".join(p[:7] for p in on_line), trusted_ref))
             for _kind, sha, parents, _amb in octopus:
                 print("octopus %s  (%d parents: %s; this tool judges two-parent merges only)"
                       % (sha[:7], len(parents), " ".join(p[:7] for p in parents)))
@@ -429,8 +440,8 @@ def main(argv=None):
                   "parents. The tool judges a merge when exactly one parent is on %s's "
                   "first-parent line, or when --main-parent declares one of two that are. "
                   "Nothing else is proof, so these are not judged."
-                  % (len(problems), len(blind), len(both_main), base_ref, len(octopus),
-                     base_ref))
+                  % (len(problems), len(blind), len(both_main), trusted_ref, len(octopus),
+                     trusted_ref))
         else:
             import json
             print(json.dumps({"blind": [{"merge": sha, "parents": parents}
@@ -444,7 +455,8 @@ def main(argv=None):
         return 1
     checked = merge_commits(args.repo, base_sha, args.head, since)
     in_range = merge_commits(args.repo, base_sha, args.head)
-    losses = find_losses(args.repo, base_sha, line, args.head, since, args.main_parent)
+    losses = find_losses(args.repo, base_sha, trusted_sha, line, args.head, since,
+                         args.main_parent)
 
     unnamed, named = [], []
     for module, name, sha in losses:
