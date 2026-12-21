@@ -166,6 +166,12 @@ class DownloadTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(os.path.join(self.target, "model")))
 
     def test_a_server_that_refuses_the_range_starts_clean_instead_of_splicing(self):
+        """سيرفر بيرد الملف كله: التنزيل يبدأ من الأول، مش يضيف على اللي على القرص.
+
+        الفحص على الطلبات والبايتات، مش على إن الفك نجح: zipfile بيقرا الفهرس
+        من آخر الملف، فملف متلزوق قدامه بايتات زيادة بيتفك عادي - واختبار
+        بيعتمد على الفك كان بيعدّي والاستكمال لسه بيلزق نصين.
+        """
         part = self.target + ".part"
         with open(part, "wb") as handle:
             handle.write(b"old-bytes")
@@ -173,10 +179,30 @@ class DownloadTest(unittest.TestCase):
             json.dump({"url": translate.BASE_URL + "translate-en-ar-1.argosmodel",
                        "total": len(self.payload), "etag": '"abc"'}, handle)
         server = self.serve(FakeServer(self.payload, honour_range=False))
-        translate.download("en-ar", self.target)
-        self.assertIn("Range", server.requests[0])
-        self.assertTrue(os.path.isdir(os.path.join(self.target, "model")),
-                        "the package did not extract after the server refused the range")
+        # البايتات اللي على القرص لحظة الفك: لازم تبقى الحزمة نفسها بالظبط
+        seen = []
+        real_zip = translate.zipfile.ZipFile
+
+        def watching_zip(path, *args, **kwargs):
+            with open(path, "rb") as handle:
+                seen.append(handle.read())
+            return real_zip(path, *args, **kwargs)
+
+        translate.zipfile.ZipFile = watching_zip
+        try:
+            translate.download("en-ar", self.target)
+        finally:
+            translate.zipfile.ZipFile = real_zip
+
+        self.assertIn("Range", server.requests[0],
+                      "the resume did not ask for a range in the first place")
+        self.assertEqual(2, len(server.requests),
+                         "the refused range was not followed by a clean restart")
+        self.assertNotIn("Range", server.requests[1],
+                         "the restart asked for a range again")
+        self.assertEqual([self.payload], seen,
+                         "the bytes on disk were not the package: the refused body "
+                         "was appended to what was already there")
 
     def test_a_corrupt_marker_is_treated_as_absent(self):
         part = self.target + ".part"

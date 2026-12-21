@@ -112,13 +112,12 @@ class DownloadWindow(QtWidgets.QWidget):
         """بداية تنزيل: المسار اللي بيتكتب فيه، والحجم الكلي، واللي نزل قبل كده.
 
         الحجم اللي بييجي هنا تقدير من ميجات الموديل، مش مجموع بايتات التنزيل،
-        فبيتخزن كتقدير ومش بتتحسب عليه نسبة ولا موضع للشريط: الاتنين بيبدأوا
-        من أول ما التنزيل يقول حجمه الحقيقي.
+        فمش بتتحسب عليه نسبة ولا موضع للشريط: الاتنين بيبدأوا من أول ما التنزيل
+        يقول حجمه الحقيقي. عشان كده الوسيط `total` بيتقري وما بيتخزنش.
         """
         self._finished = False
         self._stopping = False
         self._terminal = False
-        self._estimate = int(total or 0)
         self._total = 0
         self._read = int(already or 0)
         self.path.setText(str(path or ""))
