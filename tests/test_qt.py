@@ -745,7 +745,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertFalse(hasattr(window, "nav"))
         # العنوان بيقول النسخة من 4.0.0 (قرار المستخدم)، فالتأكيد بقى على
         # الشكل نفسه بدل «مفيش رقم في الواجهة» اللي كان قبل القرار ده.
-        self.assertEqual(window.windowTitle(), "SubFlow 4.0.0")
+        self.assertEqual(window.windowTitle(), "Mihbar 4.0.0")
 
     def test_a_fade_runs_and_then_leaves_nothing_behind(self):
         from subflow_qt import motion

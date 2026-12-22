@@ -114,7 +114,7 @@ class UpdateNotice(QtCore.QObject):
         except Exception:
             saved = False
         if saved is False:
-            self.log("Could not save the last update check; SubFlow may check again on next launch.")
+            self.log("Could not save the last update check; Mihbar may check again on next launch.")
 
     def _stamp_check(self):
         record_check(self.settings, time.time())

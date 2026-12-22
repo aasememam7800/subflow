@@ -7039,7 +7039,7 @@ def main():
                 except Exception:
                     log("Session: cancel failed:\n" + traceback.format_exc())
                 try:
-                    message = t("Another copy of SubFlow took over, so this window will close to avoid a conflict.")
+                    message = t("Another copy of Mihbar took over, so this window will close to avoid a conflict.")
                     try:
                         # مفيش عندنا علامة «متعدل» في تاب Tk، فالجملة شرطية وبتفضل صح في الحالتين
                         if app.editor is not None and getattr(app.editor, "rows", None):
