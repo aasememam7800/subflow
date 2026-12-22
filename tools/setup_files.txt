@@ -69,3 +69,4 @@ e2e_smoke.py
 README.txt
 SubFlow4.bat
 subflow_qt_main.py
+resume_marker.py

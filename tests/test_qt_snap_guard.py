@@ -27,6 +27,7 @@ from subflow_qt.lines import LinesPanel  # noqa: E402
 from subflow_qt.state import LineSet  # noqa: E402
 from subflow_qt.window import MainWindow  # noqa: E402
 from test_qt import FakeEngine, make_srt, make_video  # noqa: E402
+from qt_teardown import destroy  # noqa: E402
 
 
 class SnapGuardTest(unittest.TestCase):
@@ -42,7 +43,7 @@ class SnapGuardTest(unittest.TestCase):
         values["ui_language"] = "en"
         theme.apply(self.app, True, 100)
         window = MainWindow(fake, values)
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return window, window.workspace.lines
 
     def test_the_snapshot_does_not_touch_a_deleted_view(self):
@@ -79,7 +80,7 @@ class RestoreSaysWhatItDroppedTest(unittest.TestCase):
         values["ui_language"] = "en"
         theme.apply(self.app, True, 100)
         window = MainWindow(fake, values)
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return fake, window
 
     def test_a_file_the_queue_refuses_is_named_and_counted(self):

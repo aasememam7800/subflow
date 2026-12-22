@@ -15,6 +15,41 @@
 
 بيخرج 0 لو مفيش غياب مش مكتوب، و1 لو فيه.
 
+**النطاق:** الدمجات اللي الفرع عملها، يعني `--base..--head`. نقطة البداية
+المسجّلة (`--since` أو الملف) بتحجب الدمجات اللي قبلها، ومش بتحل محل
+`--base`: لما كانت بتحل محله كان تاريخ main اللي بعد النقطة بيتحسب دمجات
+فرع، وفي #143 طلّع ٣٠ غياب منهم ٢٩ من دمجات main نفسها.
+
+**الغياب الموروث:** اسم كان موجود في نقطة تفرّع الناحيتين والناحية اللي جاية
+من main شالته قبل الدمج — الدمج نزّل غياب main، ما ضيّعش حاجة. الاسم اللي
+الفرع ضافه بعد التفرّع بيتقال دايمًا.
+
+**إثبات ناحية main:** الدمج بيتحكم فيه بس لما نعرف أي أب جاي من main بدليل،
+مش بحدس. الدليل حاجة واحدة: الأب على خط الأب الأول للمرجع اللي `--trusted-ref`
+بيسميه — يعني main عمله، مش استوعبه بدمج. لو الأب ده هو نفسه اللي `--base`
+بيحل له، الحالة بتتسمّى `exact`، وغير كده `chain`. `--trusted-ref` لازم يكون
+مرجع (فرع أو مرجع تتبّع)، مش sha عريان: الـsha العريان مش مرجع موثوق،
+فالبوّابة بتمتنع. أي دمج من غير أب على الخط بيتسمّى `blind` والبوّابة بتمتنع
+عنه، والرسالة بتقول إيه اللي كان هيخليها تحكم.
+
+**`--main-parent` ما بيقررش حاجة:** ليه نتيجتين بس — يوافق الدليل فما
+بيغيّرش النتيجة، أو بيترفض. اسم مش أب في الدمج (`not-a-parent`)، أو اسم أب
+والدليل بيثبت التاني (`conflict`)، أو اسم أب والدليل مش بيثبت ولا واحد
+(`no-proof`). والأبوان الاتنين على الخط رفض (`both-main`) بالعلم ومن غير
+العلم: الدليل بيشاور على اتنين، والمنادي ما بيكسرش التعادل.
+
+ده تغيير في العقد: دمج كانت البوّابة بتحكم فيه زمان بقى مرفوض لما ناحية
+main فيه مش مثبتة، ومنهم الحالة اللي كانت مقبولة («أب في تاريخ base أحدث»)
+لما الأب ده مش على خط الأب الأول. التكلفة دي مكتوبة هنا مش مكتشفة بعدين.
+
+**الاستيراد اسم:** الاسم اللي الوحدة بتستورده بيتحسب اسم بتعرّفه، في الاتجاهين:
+اسم اتصدّر بالاستيراد ودمج شاله بيتشاف، واسم اتحفظ بالاستيراد بس مش بيتقال
+عنه ضاع. الأسماء اللي بادئة بـ_ مستثناة زي العادة.
+
+**الدمج اللي أكتر من أبوين:** البوّابة بتحكم على دمج بأبوين. الدمج اللي له
+أكتر من أبوين بيتسمّى `octopus` وبتمتنع عنه، بدل ما تقرا أول أبوين وتسيب
+التالت من غير ما تقول.
+
 **الحد اللي البوّابة دي مش بتقيسه، مكتوب هنا عشان محدش يفترض إنها بتقيسه:**
 البوّابة بتقارن أسماء عامة. مش بتشوف نداء على خاصية في صنف اتمسح. مثال من
 الشغل نفسه: main شال `DropZone`، والفرع لسه بينادي عليه، فالنتيجة ظهرت
@@ -29,6 +64,7 @@ AttributeError وقت التشغيل — مش اسم ضاع في الدمج. ا�
 """
 import argparse
 import ast
+import json
 import os
 import subprocess
 import sys
@@ -66,6 +102,40 @@ def public_names(source):
     return {name for name in names if not name.startswith("_")}
 
 
+def imported_names(source):
+    """الأسماء اللي الوحدة بتستوردها: مش سطح عام، بس بتحسب في الضياع.
+
+    `public_names` بيعني «الأسماء اللي الوحدة بتعرّفها»، والاستيراد مش تعريف.
+    لكن اسم اتصدّر بالاستيراد ودمج شاله لازم يتشاف، فالمجموعة دي بتتقرا في
+    فحص الضياع لوحدها، وما بتنضمّش للسطح العام.
+
+    المدعوم: `import a.b` (بيدخل a)، `import a as x` (x)، `from m import a`
+    (a)، `from m import a as x` (x). مش مدعوم: `from m import *`، والاسم
+    المستعار داخل الاستيراد المتسلسل مش بيتفك.
+    """
+    if not (source or "").strip():
+        return set()
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    names = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name != "*":
+                    names.add(alias.asname or alias.name)
+    return {name for name in names if not name.startswith("_")}
+
+
+def module_names(source):
+    """كل اسم بيمثل سطح الوحدة في فحص الضياع: اللي بتعرّفه + اللي بتستورده."""
+    return public_names(source) | imported_names(source)
+
+
 def blob(repo, sha, path):
     out = subprocess.run(["git", "-C", repo, "show", "%s:%s" % (sha, path)],
                          capture_output=True, text=True, encoding="utf-8",
@@ -78,38 +148,151 @@ def changed_paths(repo, sha, parent):
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
-def merge_commits(repo, base, head):
+def merge_base(repo, first, second):
+    out = subprocess.run(["git", "-C", repo, "merge-base", first, second],
+                         capture_output=True, text=True, encoding="utf-8",
+                         errors="replace")
+    return out.stdout.strip()
+
+
+def is_ancestor(repo, sha, ref):
+    """هل الكوميت ده جزء من تاريخ `ref`؟ (يعني ناحية الـbase)"""
+    if not (sha and ref):
+        return False
+    return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor",
+                           sha, ref], capture_output=True).returncode == 0
+
+
+def merge_commits(repo, base, head, since=""):
+    """الدمجات اللي الفرع عملها، مش اللي في تاريخ main.
+
+    `base..head` بيستثني كل حاجة main وصلها، فدمجات main نفسها ما بتدخلش.
+    `since` بتحجب اللي قبلها، مش بتحل محل `base`.
+    """
     out = git(repo, "rev-list", "--merges", "%s..%s" % (base, head))
+    merges = [line.strip() for line in out.splitlines() if line.strip()]
+    if not since:
+        return merges
+    return [sha for sha in merges if not is_ancestor(repo, sha, since)]
+
+
+def resolve_base(repo, base):
+    """(المرجع، الـsha) للـbase. مرجع مش sha عريان: المرجع هو الموثوق."""
+    ref = git(repo, "rev-parse", "--symbolic-full-name", base, check=False).strip()
+    sha = git(repo, "rev-parse", "--verify", "%s^{commit}" % base,
+              check=False).strip()
+    return (ref or None), (sha or None)
+
+
+def first_parent_line(repo, ref):
+    """الكوميتات اللي main عملها بنفسه: خط الأب الأول للمرجع.
+
+    الكوميت اللي main استوعبه بدمج بيوصل من المرجع برضه، بس مش على الخط ده:
+    هو الأب التاني في الدمج اللي دخّل بيه. ده الفرق الحقيقي بين «main عمله»
+    و«main دمجه»، ومش موجود في الرسم البياني بغير كده.
+    """
+    out = git(repo, "rev-list", "--first-parent", ref)
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
-def find_losses(repo, base, head):
+def base_side(base_sha, line, parents, main_parent=None):
+    """(الأب، الحالة، الأبوان اللي على الخط).
+
+    الحالة واحدة من: `exact` (الأب على خط المرجع وهو نفسه رأس المرجع)،
+    `chain` (على الخط، مش الرأس)، `both-main` (الأبوان الاتنين على الخط،
+    يعني الدمج مش دمج بين ناحيتين أصلاً — والمنادي ما بيكسرش التعادل ده)،
+    `blind` (مفيش أب على الخط)، أو واحدة من حالات الرفض اللي `--main-parent`
+    بيعملها: `conflict` (الدليل بيثبت أب والمنادي سمّى التاني)، `no-proof`
+    (المنادي سمّى أب والدليل مش بيثبت ولا واحد)، و`not-a-parent` (المنادي
+    سمّى كوميت مش أب في الدمج).
+
+    الخط بيتقرا من المرجع الموثوق، مش من الدمج اللي بنحكم عليه. ولما الأبوان
+    الاتنين على الخط مفيش ناحية تانية، فالضياع مالوش معنى هناك.
+    """
+    on_line = [parent for parent in parents if parent in line]
+    if len(parents) > 1 and len(on_line) == len(parents):
+        # الدليل بيشاور على اتنين ومابيثبتش ولا واحد، والمنادي ما بيكسرش
+        # التعادل: نفس الرفض، بالعلم ومن غير العلم.
+        return None, "both-main", on_line
+    if main_parent and main_parent not in parents:
+        return None, "not-a-parent", on_line
+    if len(on_line) == 1:
+        if main_parent and main_parent != on_line[0]:
+            return None, "conflict", on_line
+        return on_line[0], ("exact" if on_line[0] == base_sha else "chain"), on_line
+    if main_parent:
+        return None, "no-proof", on_line
+    return None, "blind", on_line
+
+
+def unattributable(repo, base_sha, trusted_sha, line, head, since="", main_parent=None):
+    """الدمجات اللي البوّابة مش قادرة تثبت فيها ناحية main: بتسمّيها وبتمتنع.
+
+    بترجع (kind, sha, parents): `blind` لما مفيش درجة من درجات الإثبات
+    تنطبق، و`octopus` لما الدمج له أكتر من أبوين. مفيش حكم على أي واحد فيهم.
+    """
+    problems = []
+    for sha in merge_commits(repo, base_sha, head, since):
+        parents = git(repo, "rev-list", "--parents", "-n", "1", sha).split()[1:]
+        if len(parents) < 2:
+            continue
+        if len(parents) > 2:
+            problems.append(("octopus", sha, parents, []))
+            continue
+        side, kind, on_line = base_side(trusted_sha, line, parents, main_parent)
+        if side is None:
+            problems.append((kind, sha, parents, on_line))
+    return problems
+
+
+def find_losses(repo, base_sha, trusted_sha, line, head, since="", main_parent=None):
     """(module, name, merge sha) لكل اسم عام ضاع في دمج ولسه ضايع في النهاية.
 
     الاسم اللي ضاع في دمج ورجع بعدين مش غياب: البوّابة بتسأل عن اللي لسه
     ناقص على رأس الفرع، مش عن تاريخ الجروح.
+
+    والاسم اللي كان في نقطة التفرّع والناحية اللي جاية من main شالته قبل
+    الدمج مش ضياع: الدمج نزّل غياب main. الاسم اللي الفرع ضافه بعد التفرّع
+    مش في نقطة التفرّع، فبيفضل يتقال.
     """
     losses = []
     head_blobs = {}
-    for sha in merge_commits(repo, base, head):
+    for sha in merge_commits(repo, base_sha, head, since):
         parents = git(repo, "rev-list", "--parents", "-n", "1", sha).split()[1:]
-        if len(parents) < 2:
+        if len(parents) != 2:
             continue
         first, second = parents[0], parents[1]
+        fork = merge_base(repo, first, second)
+        # ناحية main في الدمج ده: الأب اللي إحنا قادرين نثبته. أي دمج من
+        # غير دليل بيتمنع في main() قبل ما نوصل هنا.
+        side, _kind, _on_line = base_side(trusted_sha, line, parents, main_parent)
+        if side is None:
+            continue  # دمج مش مثبت: بيتقال في problems، ومش بيتحكم عليه هنا
+        base_sides = [side]
         touched = set(changed_paths(repo, sha, first)) | set(changed_paths(repo, sha, second))
         for path in sorted(touched):
             if not path.endswith(".py"):
                 continue
-            mine = public_names(blob(repo, first, path))
-            theirs = public_names(blob(repo, second, path))
-            result = public_names(blob(repo, sha, path))
+            mine = module_names(blob(repo, first, path))
+            theirs = module_names(blob(repo, second, path))
+            result = module_names(blob(repo, sha, path))
             if not (mine or theirs):
                 continue  # الملف نفسه مش موجود في الناحيتين
-            for name in sorted((mine | theirs) - result):
+            lost = (mine | theirs) - result
+            if not lost:
+                continue
+            before = module_names(blob(repo, fork, path))
+            on_base = set()
+            for parent, names in ((first, mine), (second, theirs)):
+                if parent in base_sides:
+                    on_base |= names
+            for name in sorted(lost):
                 if path not in head_blobs:
-                    head_blobs[path] = public_names(blob(repo, head, path))
+                    head_blobs[path] = module_names(blob(repo, head, path))
                 if name in head_blobs[path]:
                     continue  # اتشال في الدمج ده ورجع بعدين: مش غياب دلوقتي
+                if base_sides and name in before and name not in on_base:
+                    continue  # main شاله قبل الدمج: الغياب ده جاي من main
                 losses.append((path, name, sha))
     return losses
 
@@ -160,17 +343,97 @@ def since_commit(repo, path):
     return ""
 
 
+def result_line(unnamed):
+    """سطر النتيجة: أسماء مميزة، دمجات، ووقائع — تلات أرقام مختلفة.
+
+    الوقائع بتتعدّ لكل (ملف، اسم، دمج)، فاسمين في دمج واحد في تلات ملفات
+    بيدّوا ٢ و١ و٣. الأرقام التلاتة بتتطبع منفصلة عشان أي تبديل بينهم يبان.
+    """
+    symbols = sorted({(item["module"], item["name"]) for item in unnamed})
+    merges_lost = sorted({item["merge"] for item in unnamed})
+    lines = ["result: FAIL - %d symbol(s) lost across %d merge(s), %d occurrence(s), "
+             "nothing says why:" % (len(symbols), len(merges_lost), len(unnamed))]
+    lines.extend("  %s:%s" % (module, name) for module, name in symbols)
+    return "\n".join(lines)
+
+
+class UsageError(Exception):
+    """خطأ في الوسائط: في وضع --json بيتقال كمستند على stdout، وغيره على stderr."""
+
+
+class Parser(argparse.ArgumentParser):
+    """مستخرِج الحجج اللي بيسيب الفشل لمين بيتصل، بدل ما يخرج هو بنفسه.
+
+    الـargparse الافتراضي بيكتب الاستخدام على stderr وبيخرج 2، وده معناه إن
+    stdout في وضع --json بيطلع فاضي: قارئ بيفكّ الـJSON ما بيلاقيش مستند
+    أصلًا. الفشل هنا بيرجع لمين بيتصل، عشان يطلع مستند بردو.
+    """
+
+    def error(self, message):
+        raise UsageError(message)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    # وضع --json بيتعرف من الحجج الخام: خطأ في الحجج بيحصل قبل ما args تتولد.
+    wants_json = "--json" in raw
+    parser = Parser(description=__doc__)
     parser.add_argument("--repo", default=".")
     parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--trusted-ref", default="origin/main",
+                        help="the ref that identifies main; its first-parent line is what "
+                             "proves which parent is main's side")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--allowlist", default=None)
     parser.add_argument("--since", default=None,
                         help="check merges after this commit only (default: the file below)")
     parser.add_argument("--since-file", default=None)
+    parser.add_argument("--main-parent", default=None,
+                        help="the merge's main-side parent; it never decides anything: it is "
+                             "either refused, or it agrees with the proof and changes nothing")
     parser.add_argument("--json", action="store_true")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(raw)
+    except UsageError as exc:
+        message = str(exc)
+        if wants_json:
+            print(json.dumps({"ok": False, "reason": "usage", "message": message},
+                             ensure_ascii=False))
+        else:
+            parser.print_usage(sys.stderr)
+            print("error: %s" % message, file=sys.stderr)
+        return 2
+
+    # وضع --json: stdout فيه مستند واحد بس، وكل كلام إنساني بيروح stderr.
+    human = sys.stderr if args.json else sys.stdout
+
+    def say(text):
+        print(text, file=human)
+
+    report = {
+        "ok": False,
+        "reason": None,
+        "judged": 0,
+        "not_judged": 0,
+        "empty_range": False,
+        "main_parent": args.main_parent,
+        "trusted": None,
+        "range": {"base": args.base, "head": args.head, "base_sha": None, "head_sha": None},
+        "merges": [],
+        "merges_before_watermark": [],
+        "unnamed": [],
+        "named": [],
+        "blind": [],
+        "both_main": [],
+        "octopus": [],
+        "conflict": [],
+        "no_proof": [],
+        "not_a_parent": [],
+    }
+
+    def emit():
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False))
 
     allowlist = args.allowlist or os.path.join(args.repo, DEFAULT_ALLOWLIST)
     entries = parse_allowlist(allowlist)
@@ -180,12 +443,172 @@ def main(argv=None):
                                 capture_output=True).returncode != 0:
         # مفيش نقطة بداية في المستودع ده: استنساخ سطحي، مثلًا. السكوت هنا
         # معناه إن البوّابة بتعدّي لأن معاها صفر دمجات، وده أسوأ من الفشل.
-        print("result: FAIL - the watermark commit %s is not in this clone, so there are "
-              "no merges to check. Fetch the history (fetch-depth: 0) rather than "
-              "letting the gate pass on an empty range." % since)
+        say("result: FAIL - the watermark commit %s is not in this clone, so there are "
+            "no merges to check. Fetch the history (fetch-depth: 0) rather than "
+            "letting the gate pass on an empty range." % since)
+        report["reason"] = "watermark_not_in_clone"
+        emit()
         return 1
-    base = since or args.base
-    losses = find_losses(args.repo, base, args.head)
+    # `--base` هو النطاق، ونقطة البداية بتحجب اللي قبلها بس. لو الـbase
+    # نفسه مش في تاريخ نقطة البداية، النطاق اللي كان زمان بيتحسب كان مختلف،
+    # وده يتقال بصوت عالي بدل ما يعدي.
+    if since and not is_ancestor(args.repo, since, args.base):
+        say("warning: the watermark %s is not in the history of --base %s; "
+            "the scope is still %s..%s, so nothing on main's side is counted "
+            "as a branch merge" % (since[:7], args.base, args.base, args.head))
+    # المرجع الموثوق (اللي بيقول مين main) والنطاق (اللي بيتحكم عليه) حاجتين
+    # مختلفين: الخط بيتقرا من المرجع، والنطاق بيتحدد بالـbase والـhead.
+    trusted_ref, trusted_sha = resolve_base(args.repo, args.trusted_ref)
+    report["trusted"] = {"ref": trusted_ref, "sha": trusted_sha}
+    if trusted_sha is None:
+        say("result: FAIL - --trusted-ref %s does not resolve to a commit in this clone."
+            % args.trusted_ref)
+        report["reason"] = "trusted_ref_unresolved"
+        emit()
+        return 1
+    if trusted_ref is None:
+        # الـsha العريان مش مرجع موثوق. المرجع هو اللي بنقرا منه الخط.
+        say("result: FAIL - --trusted-ref %s is a bare commit, not a ref. The main side is "
+            "established from a ref this tool can read the history of, so pass a branch "
+            "or a remote-tracking ref such as origin/main." % args.trusted_ref)
+        report["reason"] = "trusted_ref_not_a_ref"
+        emit()
+        return 1
+    _base_ref, base_sha = resolve_base(args.repo, args.base)
+    report["range"]["base_sha"] = base_sha
+    if base_sha is None:
+        say("result: FAIL - --base %s does not resolve to a commit in this clone."
+            % args.base)
+        report["reason"] = "base_unresolved"
+        emit()
+        return 1
+    head_sha = git(args.repo, "rev-parse", "--verify", "%s^{commit}" % args.head,
+                   check=False).strip()
+    report["range"]["head_sha"] = head_sha or None
+    if not head_sha:
+        say("result: FAIL - --head %s does not resolve to a commit in this clone."
+            % args.head)
+        report["reason"] = "head_unresolved"
+        emit()
+        return 1
+    # الإعلان بيتحل لـsha زي الأبوان، عشان المقارنة تبقى بين نفس النوع. اللي
+    # مش بيتحل بيفضل زي ما هو، والرسالة بتقوله.
+    declared = args.main_parent
+    if declared:
+        declared = (git(args.repo, "rev-parse", "--verify", "%s^{commit}" % declared,
+                        check=False).strip() or declared)
+    report["main_parent"] = declared
+    # المرجع اللي اتسمّى والـsha اللي حل له بيتقالوا في كل تشغيل: القارئ
+    # بيشوف أساس الثقة بدل ما ياخده على الإيمان. الأداة بتثبت الناحية
+    # بالنسبة للمرجع ده، وما تقدرش تشهد إنه main.
+    say("trusted: %s -> %s (the caller supplies this ref; the side is proved relative to "
+        "it, and the tool cannot certify that it is main)" % (trusted_ref, trusted_sha[:7]))
+    say("range: %s..%s" % (args.base, args.head))
+    if base_sha == head_sha:
+        say("result: FAIL - --base %s resolves to the audited head itself (%s), so there is "
+            "nothing to judge it against." % (args.base, base_sha[:7]))
+        report["reason"] = "base_is_the_head"
+        emit()
+        return 1
+    if is_ancestor(args.repo, head_sha, base_sha):
+        say("result: FAIL - --base %s (%s) contains the audited head %s, so it is the branch "
+            "under review or ahead of it, not the base to judge against."
+            % (args.base, base_sha[:7], head_sha[:7]))
+        report["reason"] = "base_contains_head"
+        emit()
+        return 1
+    line = first_parent_line(args.repo, trusted_ref)
+    problems = unattributable(args.repo, base_sha, trusted_sha, line, args.head, since,
+                              declared)
+    if problems:
+        # مش بنحكم على دمج ما نعرفش فيه مين main: الغياب الموروث كان هيتحسب
+        # ضياع، والرقم اللي بيطلع من كده مش رقم.
+        blind = [item for item in problems if item[0] == "blind"]
+        both_main = [item for item in problems if item[0] == "both-main"]
+        octopus = [item for item in problems if item[0] == "octopus"]
+        conflict = [item for item in problems if item[0] == "conflict"]
+        no_proof = [item for item in problems if item[0] == "no-proof"]
+        not_a_parent = [item for item in problems if item[0] == "not-a-parent"]
+        report["blind"] = [{"merge": sha, "parents": parents, "reason": "blind"}
+                           for _k, sha, parents, _a in blind]
+        report["both_main"] = [{"merge": sha, "parents": parents, "qualifying": on_line,
+                                "reason": "both_main"}
+                               for _k, sha, parents, on_line in both_main]
+        report["octopus"] = [{"merge": sha, "parents": parents, "reason": "octopus"}
+                             for _k, sha, parents, _a in octopus]
+        report["conflict"] = [{"merge": sha, "proved": on_line[0], "declared": declared,
+                               "reason": "conflict"}
+                              for _k, sha, parents, on_line in conflict]
+        report["no_proof"] = [{"merge": sha, "parents": parents, "declared": declared,
+                               "reason": "no_proof"}
+                              for _k, sha, parents, _a in no_proof]
+        report["not_a_parent"] = [{"merge": sha, "parents": parents, "declared": declared,
+                                   "reason": "not_a_parent"}
+                                  for _k, sha, parents, _a in not_a_parent]
+        for _kind, sha, parents, _amb in blind:
+            say("blind %s  (parents %s; neither is %s and neither is on its "
+                "first-parent line)" % (sha[:7], " and ".join(p[:7] for p in parents),
+                                        trusted_ref))
+        for _kind, sha, parents, on_line in both_main:
+            say("both-main %s  (parents %s are both on %s's first-parent line, so both "
+                "sides of this merge are main and a lost name is meaningless here; the "
+                "evidence proves neither, and a declaration does not break the tie)"
+                % (sha[:7], " and ".join(p[:7] for p in on_line), trusted_ref))
+        for _kind, sha, parents, on_line in conflict:
+            say("conflict %s  (%s's first-parent line proves %s as this merge's main "
+                "side, but --main-parent names %s; the declaration and the evidence "
+                "disagree, so nothing is judged here)"
+                % (sha[:7], trusted_ref, on_line[0][:7], (declared or "")[:7]))
+        for _kind, sha, parents, _amb in no_proof:
+            say("no-proof %s  (parents %s; neither is on %s's first-parent line, and "
+                "--main-parent names %s, which is a parent but not on that line: the "
+                "graph proves no side here, so nothing is judged)"
+                % (sha[:7], " and ".join(p[:7] for p in parents), trusted_ref,
+                   (declared or "")[:7]))
+        for _kind, sha, parents, _amb in not_a_parent:
+            say("not-a-parent %s  (parents %s; --main-parent names %s, which is not a "
+                "parent of this merge, so there is no side to declare)"
+                % (sha[:7], " and ".join(p[:7] for p in parents), (declared or "")[:7]))
+        for _kind, sha, parents, _amb in octopus:
+            say("octopus %s  (%d parents: %s; this tool judges two-parent merges only)"
+                % (sha[:7], len(parents), " ".join(p[:7] for p in parents)))
+        counted = []
+        for label, items in (
+                ("blind", blind),
+                ("with both parents on %s's first-parent line" % trusted_ref, both_main),
+                ("with more than two parents", octopus),
+                ("where the declaration and the evidence disagree", conflict),
+                ("where a declaration was given but the graph proves no side", no_proof),
+                ("where --main-parent names a commit that is not a parent", not_a_parent)):
+            if items:
+                counted.append("%d %s" % (len(items), label))
+        say("result: FAIL - %d merge(s) in the range cannot be attributed: %s. "
+            "The tool judges a merge when exactly one parent is on %s's "
+            "first-parent line. Nothing else is proof, so these are not judged."
+            % (len(problems), ", ".join(counted), trusted_ref))
+        # مفيش رجوع هنا: الدمج اللي مش مثبت مابيخفيش باقي النطاق. البوّابة
+        # بتحكم على اللي تقدر تثبته، وبتفشل في الآخر عشان فيه دمج ماتحكمش.
+        say("the rest of the range is still judged; the run fails either way")
+        report["reason"] = "unjudged_merges"
+    checked = merge_commits(args.repo, base_sha, args.head, since)
+    report["merges"] = checked
+    if not checked:
+        # نطاق مفيهوش دمج مش نطاق نضيف: مفيش حكم اتعمل، وده لازم يتقال بدل
+        # ما سطر OK يوحي إن حاجة اتفحصت.
+        report["empty_range"] = True
+        report["reason"] = "empty_range"
+        say("scope: 0 merge(s) in %s..%s; nothing was judged"
+            % (args.base, args.head))
+        say("result: FAIL - no merge in the range was judged, so nothing was checked")
+        emit()
+        return 1
+    in_range = merge_commits(args.repo, base_sha, args.head)
+    report["merges_before_watermark"] = [sha for sha in in_range if sha not in checked]
+    judged = len(checked) - len(problems)
+    report["judged"] = judged
+    report["not_judged"] = len(problems)
+    losses = find_losses(args.repo, base_sha, trusted_sha, line, args.head, since,
+                         declared)
 
     unnamed, named = [], []
     for module, name, sha in losses:
@@ -195,23 +618,34 @@ def main(argv=None):
         else:
             named.append({"module": module, "name": name, "merge": sha,
                           "reason": entry.get("reason", "")})
+    report["unnamed"] = unnamed
+    report["named"] = named
+    report["ok"] = not unnamed and not problems and bool(checked)
+    if unnamed:
+        report["reason"] = "unnamed_losses"
 
-    if args.json:
-        import json
-        print(json.dumps({"unnamed": unnamed, "named": named,
-                          "ok": not unnamed}, ensure_ascii=False))
+    if since:
+        say("scope: %d of %d merge(s) in %s..%s; %d judged, %d not judged, %d at or "
+            "before the watermark %s not checked"
+            % (len(checked), len(in_range), args.base, args.head, judged,
+               len(problems), len(in_range) - len(checked), since[:7]))
     else:
-        for item in unnamed:
-            print("LOST  %s:%s  (merge %s)" % (item["module"], item["name"], item["merge"][:7]))
-        for item in named:
-            print("named %s:%s  - %s" % (item["module"], item["name"], item["reason"]))
-        if unnamed:
-            print("result: FAIL - %d public name(s) a merge parent defined are gone and "
-                  "nothing says why" % len(unnamed))
-        else:
-            print("result: OK - every public name a merge parent defined is still there, "
-                  "or its absence is written down with a reason")
-    return 0 if not unnamed else 1
+        say("scope: %d merge(s) in %s..%s; %d judged, %d not judged"
+            % (len(checked), args.base, args.head, judged, len(problems)))
+    for item in unnamed:
+        say("LOST  %s:%s  (merge %s)" % (item["module"], item["name"], item["merge"][:7]))
+    for item in named:
+        say("named %s:%s  - %s" % (item["module"], item["name"], item["reason"]))
+    if unnamed:
+        say(result_line(unnamed))
+    elif problems:
+        say("result: FAIL - %d merge(s) in the range were not judged, so the range was "
+            "not fully checked" % len(problems))
+    else:
+        say("result: OK - every public name a merge parent defined is still there, "
+            "or its absence is written down with a reason")
+    emit()
+    return 0 if report["ok"] else 1
 
 
 if __name__ == "__main__":
