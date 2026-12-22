@@ -913,7 +913,7 @@ _TABLE = {
     'naming': ('تسمية الملفات', 'File naming'),
     'engine_local': ('محلي', 'On this PC'),
     'engine_cloud': ('سحابي', 'Online'),
-    'engine_note': ('Argos بيترجم على الجهاز، فالنص مابيتبعتش لأي مكان. لما Google يشتغل، الجمل بتتبعت لسيرفرات Google.', "Argos translates on this machine, so the text is not sent anywhere. When Google runs, the sentences are sent to Google's servers."),
+    'engine_note': ('المحرك Argos بيترجم على الجهاز، فالنص مابيتبعتش لأي مكان. ولما يشتغل Google، الجمل بتتبعت لسيرفرات Google.', "Argos translates on this machine, so the text is not sent anywhere. When Google runs, the sentences are sent to Google's servers."),
     'style_current': ('الأسلوب الحالي', 'Current style'),
     'preflight_title': ('جاهز للبدء', 'Ready to start'),
     'start_transcribe': ('ابدأ التفريغ', 'Start transcribing'),
