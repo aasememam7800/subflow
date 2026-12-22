@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The Explorer right-click entry: "Extract with SubFlow" on any file.
+"""The Explorer right-click entry: "Extract with Mihbar" on any file.
 
 Why this shape:
 
@@ -33,7 +33,7 @@ KEY_ROOT = "Software\\Classes"
 VERB = "SubFlow"
 # Every file, whatever its type: the app answers for a type it cannot use.
 KEY_PATH = KEY_ROOT + "\\*\\shell\\" + VERB
-LABEL = "Extract with SubFlow"
+LABEL = "Extract with Mihbar"
 OPEN_FLAG = "--open-paths"
 # A selection is a handful of files. The cap keeps one request inside a single
 # read on the lock port.

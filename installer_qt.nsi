@@ -1,19 +1,19 @@
-; SubFlow 4 installer (Qt UI) for the onedir build in dist\SubFlow4\*.
+; Mihbar 4 installer (Qt UI) for the onedir build in dist\Mihbar4\*.
 ; Build: makensis /DVERSION=4.0.0 installer_qt.nsi   (after build_qt_exe.bat)
 ;
 ; NOT VERIFIED ON WINDOWS. It is written to match installer.nsi (the Tk one) step for step,
 ; but nobody has run makensis on it yet, and the installer has never been installed on a
 ; clean Windows machine. Treat the first run as a test, not a release.
 ;
-; Separate install folder and separate uninstall key on purpose: SubFlow 4 and the stable
-; SubFlow (Tk) can sit side by side. Only one of them runs at a time, because the engine
+; Separate install folder and separate uninstall key on purpose: Mihbar 4 and the stable
+; Mihbar (Tk) can sit side by side. Only one of them runs at a time, because the engine
 ; takes the same single-instance lock.
 Unicode true
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
-!define APPNAME "SubFlow 4"
-!define EXENAME "SubFlow4.exe"
+!define APPNAME "Mihbar 4"
+!define EXENAME "Mihbar4.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow4"
 
 Name "${APPNAME} ${VERSION}"
@@ -50,7 +50,9 @@ FunctionEnd
 Section "Install"
   Call CheckRunning
   SetOutPath "$INSTDIR"
-  File /r "dist\SubFlow4\*.*"
+  ; the previous build's exe, in the same folder
+  Delete "$INSTDIR\SubFlow4.exe"
+  File /r "dist\Mihbar4\*.*"
 
   ; The right-click entry writes itself through the program, so the registry
   ; values live in one file (explorer_menu.py) and not in a second copy here.
@@ -71,11 +73,13 @@ SectionEnd
 
 Section "Uninstall"
   ExecWait '"$INSTDIR\${EXENAME}" --unregister-shell'
+  Delete "$DESKTOP\SubFlow 4.lnk"
   Delete "$DESKTOP\${APPNAME}.lnk"
+  Delete "$SMPROGRAMS\SubFlow 4.lnk"
   Delete "$SMPROGRAMS\${APPNAME}.lnk"
   DeleteRegKey HKCU "${UNINSTKEY}"
   RMDir /r "$INSTDIR"
   ; %LOCALAPPDATA%\SubFlow is NOT touched from here: it holds the Tk app's models, settings and
-  ; output too. Uninstalling SubFlow 4 must never offer to delete the other app's data.
+  ; output too. Uninstalling Mihbar 4 must never offer to delete the other app's data.
   ; The Tk uninstaller (uninstall.bat) asks about that folder; this one leaves it alone.
 SectionEnd

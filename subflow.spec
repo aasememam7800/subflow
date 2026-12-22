@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec for SubFlow (onedir). Build with:  pyinstaller --noconfirm subflow.spec
+# PyInstaller spec for Mihbar (onedir). Build with:  pyinstaller --noconfirm subflow.spec
 #
 # Why onedir and not onefile: onefile unpacks ~hundreds of MB to %TEMP% on every start
 # (slow launch, more antivirus false positives). The NSIS installer packs the onedir folder.
@@ -41,7 +41,7 @@ hiddenimports = ["ui", "i18n", "exports", "explorer_menu", "subtitles", "transla
                  "tkinter.messagebox", "tkinter.simpledialog"]
 
 # Packages with native libs / data files that plain import analysis misses.
-# "pip" is bundled so SubFlow.exe --pip can install the optional add-ons (run_cli_mode).
+# "pip" is bundled so Mihbar.exe --pip can install the optional add-ons (run_cli_mode).
 for package in ("faster_whisper", "ctranslate2", "tokenizers", "onnxruntime", "av",
                 "tkinterdnd2", "sentencepiece", "pysubs2", "fpdf", "arabic_reshaper",
                 "bidi", "uharfbuzz", "huggingface_hub", "certifi", "pip"):
@@ -74,9 +74,10 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
-    name="SubFlow",
+    name="Mihbar",
     console=False,            # no black window
     icon=os.path.join(HERE, "app.ico"),
+    version=os.path.join(HERE, "mihbar_version_info.txt"),    # what Explorer shows
     upx=False,                # UPX-packed exes are flagged by antivirus far more often
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="SubFlow", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="Mihbar", upx=False)

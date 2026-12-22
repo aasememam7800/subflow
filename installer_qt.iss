@@ -1,20 +1,42 @@
-; Inno Setup script for the SubFlow 4 (Qt UI) one-folder build in dist\SubFlow4.
+; Mihbar 4 installer (Qt UI) for the one-folder build in dist\Mihbar4.
 ; Build: ISCC.exe /DMyAppVersion=4.0.0 installer_qt.iss
+;
+; NOT VERIFIED ON WINDOWS. It is written to match installer.nsi (the Tk one) step for step,
+; but nobody has run makensis on it yet, and the installer has never been installed on a
+; clean Windows machine. Treat the first run as a test, not a release.
+;
+; Four values below keep the old name on purpose. Each one is what an existing installation
+; is recognised by, so changing it turns an upgrade into a second, separate installation:
+;
+;   AppId              Setup's identity for the installed product. A new GUID installs
+;                      beside the old copy instead of replacing it, and leaves two entries
+;                      in Settings > Apps.
+;   AppMutex           The mutex the running app holds (subflow_update.INSTALL_MUTEX). A
+;                      different name means Setup cannot see the app that is already open.
+;   DefaultDirName     Where the previous build already put the program files. Setup reuses
+;                      the existing folder on upgrade, so renaming this would only move new
+;                      installs away from upgraded ones.
+;   OutputBaseFilename The release asset the updater looks for by exact name
+;                      (subflow_update.parse_release). Renaming it strands every installed
+;                      copy still running the old updater.
+;
+; %LOCALAPPDATA%\SubFlow (settings, presets, models, output) is user data. This installer
+; never touches it, under either name.
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0"
 #endif
 
 [Setup]
 AppId={{9C1B4A2E-5D7F-4E3B-8A61-2F0C7D5B1E44}
-AppName=SubFlow 4
+AppName=Mihbar 4
 AppVersion={#MyAppVersion}
 DefaultDirName={localappdata}\Programs\SubFlow4
-DefaultGroupName=SubFlow 4
+DefaultGroupName=Mihbar 4
 PrivilegesRequired=lowest
 OutputDir=dist
 OutputBaseFilename=SubFlow4_Setup_v{#MyAppVersion}
 SetupIconFile=app.ico
-UninstallDisplayIcon={app}\SubFlow4.exe
+UninstallDisplayIcon={app}\Mihbar4.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -32,18 +54,24 @@ Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+; The build before this one installed SubFlow4.exe into the same folder. Setup's own
+; uninstall log removes it on upgrade; a machine whose log was lost would otherwise keep
+; the older exe next to the new one, and the Start Menu shortcut could point at either.
+Type: files; Name: "{app}\SubFlow4.exe"
+
 [Files]
-Source: "dist\SubFlow4\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\Mihbar4\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\SubFlow 4"; Filename: "{app}\SubFlow4.exe"
-Name: "{autodesktop}\SubFlow 4"; Filename: "{app}\SubFlow4.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Mihbar 4"; Filename: "{app}\Mihbar4.exe"
+Name: "{autodesktop}\Mihbar 4"; Filename: "{app}\Mihbar4.exe"; Tasks: desktopicon
 
 [Run]
 ; The right-click entry writes itself through the program, so the registry values
 ; live in one file (explorer_menu.py) and not in a second copy here.
-Filename: "{app}\SubFlow4.exe"; Parameters: "--register-shell"; Flags: runhidden
-Filename: "{app}\SubFlow4.exe"; Description: "{cm:LaunchProgram,SubFlow 4}"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\Mihbar4.exe"; Parameters: "--register-shell"; Flags: runhidden
+Filename: "{app}\Mihbar4.exe"; Description: "{cm:LaunchProgram,Mihbar 4}"; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
-Filename: "{app}\SubFlow4.exe"; Parameters: "--unregister-shell"; Flags: runhidden
+Filename: "{app}\Mihbar4.exe"; Parameters: "--unregister-shell"; Flags: runhidden

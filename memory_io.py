@@ -480,10 +480,10 @@ def _write_tmx(path, pairs, source_lang=TMX_UNDETERMINED,
                target_lang=TMX_UNDETERMINED):
     root = ElementTree.Element("tmx", {"version": TMX_VERSION})
     header = ElementTree.SubElement(root, "header", {
-        "creationtool": "SubFlow", "creationtoolversion": "4",
+        "creationtool": "Mihbar", "creationtoolversion": "4",
         "datatype": "PlainText", "segtype": "sentence",
         "adminlang": "en", "srclang": source_lang or TMX_UNDETERMINED,
-        "o-tmf": "SubFlow",
+        "o-tmf": "Mihbar",
     })
     header.text = "\n"
     body = ElementTree.SubElement(root, "body")

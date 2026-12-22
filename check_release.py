@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SubFlow release gate - static checks that run anywhere, no Windows needed.
+"""Mihbar release gate - static checks that run anywhere, no Windows needed.
 
     py -3.11 check_release.py            # static checks only
     py -3.11 check_release.py --selftest # static checks + the behaviour tests
@@ -34,9 +34,10 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
             "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py",
             "lastrun.py", "lang.json", "run.bat", "setup.bat", "uninstall.bat",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
+            "mihbar_version_info.txt", "mihbar4_version_info.txt",
             "engine.py", "diag.py", "explorer_menu.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "delivery_qa.py", "vertical_output.py", "glossary_tm.py", "memory_io.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "filestate.py", "THIRD_PARTY_LICENSES.md", "ffmpeg.json",
             "licenses/README.md", "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt",
-            "licenses/Apache-2.0.txt", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md"]
+            "licenses/Apache-2.0.txt", "Mihbar4.bat", "subflow_qt_main.py", "UNIFIED.md"]
 
 
 def read(name):
@@ -591,7 +592,7 @@ def rule_setup_lists():
 
 
 def main():
-    print("SubFlow release check - %s" % HERE)
+    print("Mihbar release check - %s" % HERE)
     print("=" * 62)
     rule_files()
     rule_compile()

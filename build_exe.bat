@@ -1,13 +1,13 @@
 @echo off
 setlocal EnableExtensions
-REM SubFlow - build a standalone SubFlow.exe + Setup installer. Run on Windows 10/11 (64-bit).
-REM Needs: Python 3.11 (64-bit). NSIS (makensis) is optional: without it you still get dist\SubFlow\SubFlow.exe.
+REM Mihbar - build a standalone Mihbar.exe + Setup installer. Run on Windows 10/11 (64-bit).
+REM Needs: Python 3.11 (64-bit). NSIS (makensis) is optional: without it you still get dist\Mihbar\Mihbar.exe.
 cd /d "%~dp0"
 
 set "VER="
 for /f "tokens=3" %%V in ('findstr /b /c:"APP_VERSION = " "video_clean.py" 2^>nul') do set "VER=%%~V"
 if not defined VER ( echo ERROR: APP_VERSION not found in video_clean.py & exit /b 1 )
-echo === SubFlow %VER% : building the exe ===
+echo === Mihbar %VER% : building the exe ===
 
 set "PY="
 py -3.11 -c "import sys" >nul 2>&1 && set "PY=py -3.11"
@@ -34,15 +34,15 @@ echo Running the unit tests...
 "%VPY%" -m unittest discover -s tests || ( echo ERROR: tests failed, not building. & exit /b 1 )
 
 "%VPY%" -m PyInstaller --noconfirm --clean subflow.spec || ( echo ERROR: PyInstaller failed & exit /b 1 )
-if not exist "dist\SubFlow\SubFlow.exe" ( echo ERROR: dist\SubFlow\SubFlow.exe was not produced & exit /b 1 )
+if not exist "dist\Mihbar\Mihbar.exe" ( echo ERROR: dist\Mihbar\Mihbar.exe was not produced & exit /b 1 )
 
 where makensis >nul 2>nul
 if errorlevel 1 (
-    echo NSIS not found: skipping the installer. The app folder is dist\SubFlow
+    echo NSIS not found: skipping the installer. The app folder is dist\Mihbar
     exit /b 0
 )
 makensis /DVERSION=%VER% installer.nsi || ( echo ERROR: makensis failed & exit /b 1 )
 echo.
-echo DONE: dist\SubFlow_Setup_v%VER%.exe
+echo DONE: dist\Mihbar_Setup_v%VER%.exe
 echo Next: sign it ^(signtool^), then test on a clean Windows VM with no Python installed.
 exit /b 0

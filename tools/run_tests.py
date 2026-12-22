@@ -901,7 +901,7 @@ def main(argv):
         problem = "the Python version could not be read"
     if problem:
         try:
-            print("SubFlow %s (%s). No tests were run."
+            print("Mihbar %s (%s). No tests were run."
                   % (problem, sys.executable), file=sys.stderr)
         except Exception:
             pass

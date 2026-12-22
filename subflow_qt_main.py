@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SubFlow 4.x (واجهة PySide6). تشغيل: python subflow_qt_main.py"""
+"""Mihbar 4.x (واجهة PySide6). تشغيل: python subflow_qt_main.py"""
 import sys
 import traceback
 
@@ -48,7 +48,7 @@ def main():
     if not engine.claim_session():
         # نسخة تانية ماسكة الجلسة: بنجيب نافذتها لو نقدر، ونقول للمستخدم بوضوح،
         # وبعدين نقفل من غير ما نلمس النسخة التانية ولا إعداداتها.
-        engine.log("Another SubFlow window is open - leaving this copy")
+        engine.log("Another Mihbar window is open - leaving this copy")
         from subflow_qt.strings import tr
         # النافذة مش بتبان أول ما العملية التانية تبدأ، فالرفع بيستنى لحد ما تظهر
         raised = engine.raise_other_window()
@@ -62,7 +62,7 @@ def main():
             return 0
         message = (tr("already_open_file_lost") % len(handed)) if raised \
             else tr("already_open_manual")
-        QtWidgets.QMessageBox.information(None, "SubFlow 4", message)
+        QtWidgets.QMessageBox.information(None, "Mihbar 4", message)
         return 0
     updates_enabled = sys.platform == "win32" and getattr(sys, "frozen", False)
     if updates_enabled:
