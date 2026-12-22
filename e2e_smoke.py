@@ -4,11 +4,18 @@
 بيتشغّل جوّه الـexe (جهاز المستخدم مفيهوش بايثون):
 
     SubFlow4.exe --e2e --media sample.mp4 --out out [--src en] [--dst ar]
-                 [--model small] [--engine auto] [--json]
+                 [--model small] [--engine auto] [--device cpu]
+                 [--demucs] [--denoise] [--clean-video] [--json]
 
 من غير `--model`/`--engine` الفحص بياخد إعدادات البرنامج الافتراضية نفسها
 (video_clean.default_settings)، مش إعداد مكتوب هنا: الفحص اللي بيشغّل
 tiny/argos مبيثبتش حاجة عن النسخة اللي المستخدم بياخدها.
+
+والإعدادات اللي المستخدم بيغيّرها (الجهاز، demucs، denoise، تنقية الفيديو)
+بتتطلب من هنا كمان: الفحص بيثبتها بقيمه هو، فأي قيمة تانية كانت بلا دليل من
+أوله لآخره. اللي مينفعش يتفحص في المكان اللي الفحص بيشتغل فيه (كارت CUDA،
+أو الخطوات الجاية مقفولة) بيتكتب في التقرير تحت "not covered here"، مش
+بيتحسب متفحص.
 
 ليه الفحص ده موجود: البناء في CI بيثبت إن المصدر بيتستورد وإن المثبّت
 بيتسطّب، ومفيش حاجة بتثبت إن الملف اللي المستخدم بياخده بيقدر يفرّغ
@@ -25,6 +32,29 @@ import os
 import subprocess
 import sys
 import traceback
+
+
+# ---------- الإعدادات اللي الفحص بيثبتها ----------
+
+# القيم اللي الفحص بيشغّل بيها لما محدش يطلب غيرها. كل واحدة منها المستخدم
+# بيغيّرها من الإعدادات، ولو الفحص فرض قيمة واحدة عليها تبقى القيمة التانية
+# بلا دليل من أوله لآخره. طلب قيمة تانية من سطر الأوامر (--device/--demucs/
+# --denoise/--clean-video) بيمشي على المسار الكامل ويقول "overridden".
+BASELINE_SETTINGS = {"device": "cpu", "demucs": False, "denoise": False,
+                     "clean_video": False, "auto_flow": True, "auto_burn": True}
+
+# اللي التشغيل ده مش دليل عليه، وليه. بيتكتب في التقرير عشان محدش يحسبه
+# متفحص: تشغيل بيفرض قيمة واحدة مش دليل على التانية.
+NOT_COVERED_HERE = {
+    "device=cuda": "there is no CUDA device where the e2e runs, so a GPU run "
+                   "cannot be proved here; asking for it fails the device check "
+                   "instead of quietly running on the processor",
+    "auto_flow=off": "auto_flow is the switch that makes the translate and burn "
+                     "steps run at all; with it off the run proves only the "
+                     "transcript",
+    "auto_burn=off": "with auto_burn off there is no burned video, so the burn "
+                     "checks would have nothing to read",
+}
 
 
 # ---------- أدوات صغيرة ----------
@@ -193,10 +223,91 @@ def resolve_settings(shipped, model=None, engine=None):
     return resolved_model, resolved_engine, source
 
 
+def requested_settings(args):
+    """الإعدادات اللي الفحص بيشغّل بيها: قيمة الفحص، إلا اللي اللي بيشغّله
+    طلبه صريح من سطر الأوامر.
+
+    الستة دول هما اللي المستخدم بيغيّرهم والفحص كان بيفرضهم كلهم، فمكان
+    الشكوى: التشغيل اللي بيطلب `--denoise` بقى بيثبت المسار ده فعلًا.
+    """
+    values = dict(BASELINE_SETTINGS)
+    for key in BASELINE_SETTINGS:
+        asked = getattr(args, key, None)
+        if asked is not None:
+            values[key] = asked
+    return values
+
+
+def changed_settings(values):
+    """أسماء الإعدادات اللي الفحص اتبنى بقيمة غير قيمته هو.
+
+    دي اللي بتخلّي التشغيل مش تشغيل الافتراضيات، حتى لو الموديل والمحرك
+    جايين من البرنامج.
+    """
+    return sorted(key for key in BASELINE_SETTINGS
+                  if (values or {}).get(key) != BASELINE_SETTINGS[key])
+
+
+def report_source(shipped_source, changed):
+    """سطر "settings:" في التقرير: تشغيل غيّر قيمة من إعدادات المستخدم مش
+    تشغيل افتراضي، وبوابة الـCI اللي بتطلب "shipped defaults" ما بتقبلوش."""
+    return "overridden" if changed else shipped_source
+
+
+def build_settings(loaded, model, engine_name, values, src="en", dst="ar"):
+    """الإعدادات اللي بتوصل للمحرك: المحفوظ على الجهاز، وفوقه اللي الفحص
+    بيثبته، وفوقهم القيم اللي اتطلبت."""
+    settings = dict(loaded or {})
+    settings.update({"quality": model, "language": src,
+                     "audio_only": False,
+                     "auto_translate_to": dst,
+                     "translate_engine": engine_name, "position": "Bottom",
+                     "word_times": True})
+    settings.update(values or {})
+    return settings
+
+
+def device_check(requested, used):
+    """(نجح؟، تفصيل): الجهاز اللي طلبناه هو اللي اشتغل فعلًا.
+
+    "auto" معناها اللي الجهاز يختاره، فمقبول لو طلع cpu أو cuda. "cuda" على
+    جهاز مفيهوش كارت بيرجع cpu من غير ما يقول - وده بالظبط اللي السطر ده
+    بيمنعه.
+    """
+    requested, used = str(requested or ""), str(used or "")
+    if not used:
+        return False, "could not tell which device ran (asked for %s)" % (requested or "nothing")
+    if requested == "auto":
+        return used in ("cpu", "cuda"), "auto chose %s" % used
+    return used == requested, "asked for %s, ran on %s" % (requested or "nothing", used)
+
+
+def describe_settings(values):
+    """سطر واحد يقول كل قيمة شغّل بيها الفحص."""
+    parts = []
+    for key in ("device", "demucs", "denoise", "clean_video", "auto_flow", "auto_burn"):
+        value = (values or {}).get(key)
+        if isinstance(value, bool):
+            value = "on" if value else "off"
+        parts.append("%s=%s" % (key, value))
+    return ", ".join(parts)
+
+
+def not_covered(device_used=""):
+    """اللي التشغيل ده مش دليل عليه. مش قايمة ثابتة: الجهاز اللي اشتغل فعلًا
+    هو اللي بيقول إذا كان cuda اتغطّى ولا لأ."""
+    missing = dict(NOT_COVERED_HERE)
+    if str(device_used) == "cuda":
+        missing.pop("device=cuda", None)
+    return missing
+
+
 def build_parser():
     """الوسائط: مفيش افتراضي مكتوب هنا للموديل أو المحرك.
 
     None معناها «اللي البرنامج بيبدأ بيه»، وبتتحوّل في `resolve_settings`.
+    نفس الشيء لإعدادات المستخدم: None معناها «قيمة الفحص» (BASELINE_SETTINGS)،
+    والتشغيل اللي بيطلب قيمة تانية بيتكتب "overridden".
     """
     parser = argparse.ArgumentParser(prog="SubFlow4.exe --e2e")
     parser.add_argument("--media", required=True, help="فيديو أو صوت قصير للفحص")
@@ -207,6 +318,18 @@ def build_parser():
                         help="حجم موديل التفريغ. الافتراضي: حجم البرنامج (مش tiny)")
     parser.add_argument("--engine", default=None,
                         help="محرك الترجمة. الافتراضي: محرك البرنامج (auto، مش argos)")
+    # إعدادات المستخدم اللي الفحص كان بيثبتها بنفسه. الافتراضي (None) هو قيمة
+    # الفحص نفسها، فتشغيل الـCI ما بيتغيّرش؛ واللي بيطلب قيمة تانية بيثبت إن
+    # المسار شغال بيها كمان.
+    parser.add_argument("--device", default=None, choices=("auto", "cpu", "cuda"),
+                        help="جهاز التشغيل (video_clean.DEVICES). الافتراضي: %s"
+                        % BASELINE_SETTINGS["device"])
+    parser.add_argument("--demucs", action=argparse.BooleanOptionalAction, default=None,
+                        help="فصل الموسيقى قبل التفريغ (محتاج حزمة demucs على الجهاز)")
+    parser.add_argument("--denoise", action=argparse.BooleanOptionalAction, default=None,
+                        help="تنقية الصوت قبل التفريغ")
+    parser.add_argument("--clean-video", action=argparse.BooleanOptionalAction, default=None,
+                        help="تنقية الفيديو قبل التفريغ")
     parser.add_argument("--media-source", default="unknown",
                         help="من فين الملف جه (المقطع الملتزم، أو SAPI) — بيتكتب في التقرير")
     parser.add_argument("--negative-control", default="",
@@ -275,13 +398,15 @@ def main(argv=None):
                     "shipped_engine": shipped.get("translate_engine"),
                     "settings_source": settings_source})
 
-    settings = vc.load_settings()
-    settings.update({"quality": model, "language": args.src,
-                     "demucs": False, "denoise": False, "clean_video": False,
-                     "audio_only": False, "device": "cpu", "auto_flow": True,
-                     "auto_translate_to": args.dst, "auto_burn": True,
-                     "translate_engine": engine_name, "position": "Bottom",
-                     "word_times": True})
+    # إعدادات المستخدم: اللي الفحص بيثبته، وأي قيمة طلبها اللي بيشغّل الفحص
+    # من سطر الأوامر. التشغيل اللي بيغيّر واحدة منهم بيتكتب "overridden"،
+    # فبوابة الـCI (اللي بتطلب سطر "shipped defaults") ما بتقبلوش.
+    values = requested_settings(args)
+    changed = changed_settings(values)
+    payload.update({"settings_source": report_source(settings_source, changed),
+                    "run_settings": values, "settings_changed": changed})
+    settings = build_settings(vc.load_settings(), model, engine_name, values,
+                              src=args.src, dst=args.dst)
 
     # Argos هو احتياطي auto المضمون (AUTO_ORDER)، فوجوده لازم في الحالتين:
     # محرك صريح argos، أو auto اللي ممكن ينزل عليه لو Hy-MT3 مش جاهز.
@@ -302,6 +427,17 @@ def main(argv=None):
     except Exception:
         hy_ready = False
     payload["hy_mt3_ready"] = hy_ready
+
+    # الجهاز اللي اشتغل فعلًا. "cuda" اللي بتنزل على المعالج بهدوء هي الفحص
+    # اللي بيقول إنه جرب الكارت وهو ما جربهوش.
+    try:
+        device_used = str(vc.model_args(settings).get("device") or "")
+    except Exception:
+        device_used = ""
+    payload["device_used"] = device_used
+    payload["not_covered"] = not_covered(device_used)
+    device_ok, device_detail = device_check(values.get("device"), device_used)
+    report.add("4b the device that ran is the one asked for", device_ok, device_detail)
 
     def status(text):
         # المحرك بيبعت الرسائل مؤجلة (مفتاح + معاملات) مش نص جاهز، و"%s" % tuple
@@ -490,6 +626,15 @@ def _finish(report, payload, out_dir, args):
             if payload.get("settings_source") != "shipped defaults":
                 handle.write("shipped settings: quality=%s, engine=%s\n" % (
                     payload.get("shipped_model"), payload.get("shipped_engine")))
+            # الإعدادات اللي المستخدم بيغيّرها: أي قيمة اشتغل بيها الفحص، واللي
+            # التشغيل ده مش دليل عليه. من غير السطرين دول اللي بيقرا التقرير
+            # ما يعرفش إذا كان denoise اتفحص ولا اتفرض مقفول.
+            handle.write("settings exercised: %s\n"
+                         % describe_settings(payload.get("run_settings")))
+            not_run = payload.get("not_covered") or {}
+            if not_run:
+                handle.write("not covered here: %s\n" % "; ".join(
+                    "%s (%s)" % (key, not_run[key]) for key in sorted(not_run)))
             handle.write("translation engine used: %s\n"
                          % (payload.get("engine_used") or "nothing"))
             handle.write("language by the model (auto): %s\n"
