@@ -7,6 +7,10 @@
 #   decision: dropped | renamed | deleted
 #   reason: <a sentence saying where the behaviour lives now, or why it is gone>
 #
+# A blank line above the first entry or below the last one is not a separator and
+# is read silently on purpose: a blank line only closes an entry that is open, so
+# the blank lines before the first `module:` are layout, not an empty decision.
+#
 # "Gone" is allowed. "Gone quietly" is not. The reader refuses a file it cannot
 # read as written decisions, with the path and the line:
 #

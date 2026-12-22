@@ -1045,6 +1045,59 @@ def test_a_deleted_blank_line_is_refused_and_names_both_module_lines():
     assert ":%d:" % second in message, message
 
 
+# الصفّين اللي تحت لنفس الوحدة، والتاني هو الأوسع: الأول بيحدّد اسم واحد
+# بـ`name:`، والتاني من غير `name:` فبيسمح بكل اسم في الوحدة.
+WIDENING_ENTRIES = (
+    "# الأول: اسم واحد بس في الوحدة دي مسموح إنه يغيب\n"
+    "module: engine.py\n"
+    "name: set_key_state\n"
+    "decision: renamed\n"
+    "reason: the stored key state moved to settings_io.py, which writes it now.\n"
+    "\n"
+    "# التاني: الوحدة كلها، يعني كل اسم فيها\n"
+    "module: engine.py\n"
+    "decision: deleted\n"
+    "reason: what was left of engine.py went with the one-workspace shell.\n"
+)
+
+
+def test_a_missing_blank_line_is_refused_when_the_later_entry_is_the_more_permissive():
+    """الاتجاه التاني: الصف التاني هو الأوسع، والقارئ بيرفض برضه ويسمّي السطرين.
+
+    الصفّين هنا لنفس الوحدة. الأول بيحدّد اسم واحد (`name:` بيقفل السماح على
+    الاسم ده)، والتاني من غير `name:` فبيسمح بكل اسم في الوحدة - يعني التاني
+    هو الأوسع، واللي الأول حدّده التاني بيسمح بيه. لو السطر الفاضي بينهم اتشال
+    وقارئ سكت، الاتنين بيتلخبطوا في صف واحد بياخد الوحدة والقرار والسبب من
+    التاني، و`name:` بتاع الأول بيفضل فيه: صف واحد بيقول `engine.py` /
+    `set_key_state` / `deleted`. يعني السماح اللي كان للوحدة كلها بيضيع، وقرار
+    الوحدة كلها بيلزق على اسم واحد - الملف بيقول حاجة محدش كتبها، وفي اتجاه
+    السماح الأوسع مش في اتجاه التشديد.
+
+    الاختبار اللي فوق بيغطي الاتجاه المضاد: هناك الصف اللي بيضيع هو اللي
+    بيشدّ الملف، والبوّابة بتفشل بصوت عالي، فقارئ بيرفض الشكل ده بس - أو
+    بيرفض لما الصف التاني يكون الأضيق - كان هيعدّي الاختبار ده. الاختبار ده
+    هو الضابط على الاتجاه التاني، فمش تكرار لللي فوق وما يتشالش.
+    """
+    lines = WIDENING_ENTRIES.split("\n")
+    # زي ما هما مكتوبين: صفّين، والتاني بيسمح باسم الأول ماسمحش بيه
+    entries = _parse_allowlist_text(WIDENING_ENTRIES)
+    assert len(entries) == 2, entries
+    narrow = merge_symbols.allowed(entries, "engine.py", "set_key_state")
+    assert narrow is not None and narrow["decision"] == "renamed", entries
+    wider = merge_symbols.allowed(entries, "engine.py", "engine_blocker")
+    assert wider is not None and wider["decision"] == "deleted", entries
+
+    blank = lines.index("")
+    without = lines[:blank] + lines[blank + 1:]
+    first, second = [number for number, line in enumerate(without, 1)
+                     if line.startswith("module: ")]
+    message = _refused("\n".join(without))
+    assert message is not None, "the missing blank line was read as one entry"
+    assert "`module:` is already set at line %d" % first in message, message
+    assert "missing blank line" in message, message
+    assert ":%d:" % second in message, message
+
+
 def test_every_malformed_shape_is_refused_with_its_line():
     """كل شكل مش مقروء: رفض بالمسار والسطر، مش صف بيتقري ناقص."""
     lines = _allowlist_text().split("\n")
