@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
 """حراس مشغّل الاختبارات نفسه، خصوصًا في وضع الشظايا.
 
-الشظايا بتشغّل `run_tests.py` بقايمة ملفات مختارة، وكانت المقارنة مع خط
-الأساس متجاهَلة تمامًا في الوضع ده (`elif not selected`)، يعني طريقة اتشالت
-من ملف لسه موجود بتعدّي، والشجرة كلها ما بتتقارنش. الاختبارات دي بتشغّل
-المشغّل كعملية على شجرة مؤقتة وبتتأكد إن الحراس بتمسك الحالات دي فعلًا:
+الحراس دي بتشغّل المشغّل كعملية على شجرة مؤقتة فيها git، لأن مرجع الجرد هو
+الـbase commit نفسه (مش ملف متعهّد به). اللي بتتأكد منه:
 
-1. تشغيل مختار (زي الشظية) بعدد طرق مختلف عن خط الأساس = فشل.
-2. ملف كامل من خط الأساس اتشال = --check-baseline بيفشل.
+1. تشغيل مختار (زي الشظية) بعدد اختبارات أقل من الـbase = فشل.
+2. ملف كامل كان في الـbase واتشال = --check-baseline بيفشل.
 3. شجرة مطابقة = --check-baseline بينجح.
-4. ملف باسم *_test.py (مش بيتجمع) = فشل، حتى في تشغيل مختار.
+4. اختبار جديد = بينجح من غير ما حد يلمس أي ملف (ده اللي بيشيل تكلفة
+   إعادة المزامنة: الـPR ما بيحملش جرد يخصه).
+5. اختبار اتشال بقصد ومسجّل بسببه في tools/test_removals.json = بينجح،
+   والمدخل اللي مابقاش بيوصف شيل حقيقي = فشل.
+6. شجرة من غير base (ولا commit) = فشل صريح، مش نجاح.
+7. ملف باسم *_test.py (مش بيتجمع) = فشل، حتى في تشغيل مختار.
 """
 import json
 import shutil
@@ -42,6 +45,11 @@ BETA = """def test_beta_only():
 """
 
 
+def git(root, *args):
+    return subprocess.run(["git"] + list(args), cwd=str(root),
+                          capture_output=True, text=True, timeout=120)
+
+
 class RunnerGuards(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -51,12 +59,27 @@ class RunnerGuards(unittest.TestCase):
         shutil.copyfile(RUNNER, self.root / "tools" / "run_tests.py")
         (self.root / "tests" / "test_alpha.py").write_text(ALPHA, encoding="utf-8")
         (self.root / "tests" / "test_beta.py").write_text(BETA, encoding="utf-8")
+        git(self.root, "init")
+        git(self.root, "config", "user.email", "runner-guards@example.invalid")
+        git(self.root, "config", "user.name", "runner guards")
+        git(self.root, "config", "commit.gpgsign", "false")
+        git(self.root, "add", "-A")
+        committed = git(self.root, "commit", "-m", "the tree the run starts from")
+        self.assertEqual(committed.returncode, 0, committed.stdout + committed.stderr)
+        self.base = git(self.root, "rev-parse", "HEAD").stdout.strip()
 
     def tearDown(self):
         self._tmp.cleanup()
 
-    def write_baseline(self, data):
-        (self.root / "tools" / "test_baseline.json").write_text(
+    def commit(self, message):
+        """A change on top of the base, the way a pull request is one commit."""
+        added = git(self.root, "add", "-A")
+        self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
+        made = git(self.root, "commit", "-m", message)
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+
+    def write_removals(self, data):
+        (self.root / "tools" / "test_removals.json").write_text(
             json.dumps(data, indent=1), encoding="utf-8")
 
     def run_runner(self, *args):
@@ -65,39 +88,177 @@ class RunnerGuards(unittest.TestCase):
                               cwd=str(self.root), capture_output=True,
                               text=True, timeout=180)
 
-    def correct_baseline(self):
-        return {"tests/test_alpha.py": {"methods": 1, "plain": 2},
-                "tests/test_beta.py": {"methods": 0, "plain": 1}}
-
-    def test_a_selected_run_still_enforces_the_baseline(self):
-        """الشظية بتشغّل ملفات مختارة: لازم تتقارن بخط الأساس برضه."""
-        baseline = self.correct_baseline()
-        baseline["tests/test_alpha.py"] = {"methods": 2, "plain": 2}
-        self.write_baseline(baseline)
-        result = self.run_runner("tests/test_alpha.py")
+    def test_a_selected_run_still_catches_a_test_that_went_missing(self):
+        """الشظية بتشغّل ملفات مختارة: الاختبار اللي وقع لازم يوقفها."""
+        alpha = (self.root / "tests" / "test_alpha.py").read_text(encoding="utf-8")
+        (self.root / "tests" / "test_alpha.py").write_text(
+            alpha.split("class AlphaCase")[0], encoding="utf-8")
+        self.commit("drop one test")
+        result = self.run_runner("tests/test_alpha.py", "--base", self.base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("BASELINE MISMATCH tests/test_alpha.py", result.stdout)
+        self.assertIn("LOST AlphaCase.test_three", result.stdout)
 
     def test_deleting_a_baselined_file_fails_the_full_check(self):
-        """ملف اتشال من الشجرة وهو في خط الأساس: --check-baseline يفشل."""
-        self.write_baseline(self.correct_baseline())
+        """ملف كان في الـbase واتشال: --check-baseline يفشل."""
         (self.root / "tests" / "test_beta.py").unlink()
-        result = self.run_runner("--check-baseline")
+        self.commit("delete a test file")
+        result = self.run_runner("--check-baseline", "--base", self.base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("tests/test_beta.py", result.stdout)
-        self.assertIn("BASELINE MISMATCH", result.stdout)
+        self.assertIn("LOST test_beta_only", result.stdout)
 
     def test_the_full_check_passes_when_the_tree_matches(self):
-        self.write_baseline(self.correct_baseline())
-        result = self.run_runner("--check-baseline")
+        # A commit that touches no test: the inventory is the base's, exactly.
+        (self.root / "README.txt").write_text("a change outside tests\n",
+                                              encoding="utf-8")
+        self.commit("change something that is not a test")
+        result = self.run_runner("--check-baseline", "--base", self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("matches the committed baseline", result.stdout)
+        self.assertIn("every test in the base commit is still in the tree",
+                      result.stdout)
+
+    def test_a_test_moved_to_another_file_is_not_a_removal(self):
+        """الجرد للشجرة كلها: نقل اختبار من ملف لملف مش شيل."""
+        beta = (self.root / "tests" / "test_beta.py").read_text(encoding="utf-8")
+        (self.root / "tests" / "test_beta.py").unlink()
+        with (self.root / "tests" / "test_alpha.py").open("a", encoding="utf-8") as handle:
+            handle.write("\n\n" + beta)
+        self.commit("move a test into another file")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("LOST", result.stdout)
+
+    def test_one_of_two_same_named_tests_going_missing_is_caught(self):
+        """اسم واحد في ملفين: شيل واحد بيتشاف، وشيل الاتنين بيتحسب مرتين."""
+        (self.root / "tests" / "test_gamma.py").write_text(BETA, encoding="utf-8")
+        self.commit("a second file with the same test name")
+        pair_base = git(self.root, "rev-parse", "HEAD").stdout.strip()
+
+        (self.root / "tests" / "test_beta.py").unlink()
+        self.commit("drop one of the pair")
+        result = self.run_runner("--check-baseline", "--base", pair_base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("LOST test_beta_only: 1 of them", result.stdout)
+
+        (self.root / "tests" / "test_gamma.py").unlink()
+        self.commit("drop the other one too")
+        result = self.run_runner("--check-baseline", "--base", pair_base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("LOST test_beta_only: 2 of them", result.stdout)
+
+    def test_a_new_test_passes_without_editing_any_file(self):
+        """الإضافة ما بتطلبش أي ملف: ده اللي بيشيل تعارض الجرد بين الـPRs."""
+        with (self.root / "tests" / "test_alpha.py").open("a", encoding="utf-8") as handle:
+            handle.write("\n\nclass AddedCase(unittest.TestCase):\n"
+                         "    def test_four(self):\n        assert True\n")
+        self.commit("add a test")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.root / "tools" / "test_removals.json").exists(),
+                         "an addition must not need a record")
+
+    def test_a_recorded_removal_passes_and_a_stale_record_fails(self):
+        """الشيل بقصد بيتسجل بسببه؛ والمدخل اللي مابقاش شيل حقيقي بيفشل."""
+        (self.root / "tests" / "test_beta.py").unlink()
+        self.write_removals({"tests/test_beta.py": "moved into test_alpha.py"})
+        self.commit("remove a test file and record why")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # الملف رجع والشجرة بقت مطابقة: المدخل بقى كدبة، لازم يفشل.
+        (self.root / "tests" / "test_beta.py").write_text(BETA, encoding="utf-8")
+        self.commit("put the file back without touching the record")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("STALE REMOVAL tests/test_beta.py", result.stdout)
+
+    def test_an_unmatched_removal_entry_cannot_cover_a_loss(self):
+        """مدخل شيل مش مطابق ما بيعفيش فقد: الرصيد من مطابقة، مش من سطر."""
+        alpha = (self.root / "tests" / "test_alpha.py").read_text(encoding="utf-8")
+        (self.root / "tests" / "test_alpha.py").write_text(
+            alpha.split("class AlphaCase")[0], encoding="utf-8")
+        # مدخل بالاسم الصح والمسار الغلط: الاسم لوحده ما بيعفيش، المطابقة
+        # (ملف + اسم) في جرد الـbase هي اللي بتعفي
+        self.write_removals({"tests/test_beta.py::AlphaCase.test_three":
+                             "names the right test in the wrong file"})
+        self.commit("drop a test and record the wrong name")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("LOST AlphaCase.test_three", result.stdout)
+
+        # ونفس الشيل بمدخل مطابق: بيعدّي
+        self.write_removals({"tests/test_alpha.py::AlphaCase.test_three":
+                             "removed on purpose in this change"})
+        self.commit("record the removal that really happened")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("LOST", result.stdout)
+
+    def test_a_new_removal_entry_that_names_nothing_fails(self):
+        """مدخل جديد مش مطابق لأي حاجة: سجل مابيقدرش يفشل، فبيفشل هنا."""
+        self.write_removals({"tests/test_alpha.py::test_never_existed":
+                             "a typo, and nothing else"})
+        self.commit("record a removal that never happened")
+        result = self.run_runner("--check-baseline", "--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("REMOVAL NAMES NOTHING", result.stdout)
+        self.assertIn("test_never_existed", result.stdout)
+
+    def test_a_removal_entry_the_base_already_carries_only_warns(self):
+        """مدخل قديم في الـbase: تاريخ، ما بيفشلش - وإلا كل PR بعد كده يفشل."""
+        self.write_removals({"tests/test_alpha.py::test_never_existed":
+                             "history: a removal recorded long ago"})
+        self.commit("the base carries the entry")
+        history_base = git(self.root, "rev-parse", "HEAD").stdout.strip()
+        (self.root / "README.txt").write_text("a change outside tests\n",
+                                              encoding="utf-8")
+        self.commit("a later change that touches no test")
+        result = self.run_runner("--check-baseline", "--base", history_base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARNING removal entry", result.stdout)
+        self.assertNotIn("REMOVAL NAMES NOTHING", result.stdout)
+
+    def test_a_base_with_no_tests_directory_is_an_error_not_an_empty_inventory(self):
+        """جرد صفر اختبار بيخلّي كل شيل مبرَّر: لازم يفشل بصراحة."""
+        bare = self.root / "notests"
+        shutil.copytree(str(self.root / "tools"), str(bare / "tools"))
+        (bare / "engine.py").write_text("x = 1\n", encoding="utf-8")
+        git(bare, "init")
+        git(bare, "config", "user.email", "runner-guards@example.invalid")
+        git(bare, "config", "user.name", "runner guards")
+        git(bare, "config", "commit.gpgsign", "false")
+        git(bare, "add", "-A")
+        git(bare, "commit", "-m", "a base with no tests")
+        base = git(bare, "rev-parse", "HEAD").stdout.strip()
+        (bare / "tests").mkdir()
+        (bare / "tests" / "test_one.py").write_text(
+            "def test_one():\n    assert True\n", encoding="utf-8")
+        git(bare, "add", "-A")
+        git(bare, "commit", "-m", "a commit that adds a test on top of it")
+        result = subprocess.run([sys.executable, str(bare / "tools" / "run_tests.py"),
+                                 "--check-baseline", "--base", base],
+                                cwd=str(bare), capture_output=True, text=True,
+                                timeout=180)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("has no tests/ directory", result.stdout)
+        self.assertIn("empty inventory", result.stdout)
+
+    def test_a_checkout_with_no_base_fails_rather_than_passing(self):
+        """مفيش commit نقارن بيه: فشل صريح، لأن الشجرة ضد نفسها بتنجح دايمًا."""
+        bare = self.root / "bare"
+        shutil.copytree(str(self.root / "tests"), str(bare / "tests"))
+        (bare / "tools").mkdir()
+        shutil.copyfile(RUNNER, bare / "tools" / "run_tests.py")
+        result = subprocess.run([sys.executable, str(bare / "tools" / "run_tests.py"),
+                                 "--check-baseline"],
+                                cwd=str(bare), capture_output=True, text=True,
+                                timeout=180)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("inventory check could not run", result.stdout)
 
     def test_a_stray_test_suffix_file_is_reported_even_for_a_selected_run(self):
         """*_test.py مش بيتجمع؛ التشغيل المختار كان بيتخطى الحارس ده."""
-        self.write_baseline(self.correct_baseline())
         (self.root / "tests" / "extra_test.py").write_text(BETA, encoding="utf-8")
-        result = self.run_runner("tests/test_alpha.py")
+        self.commit("add a file the runner does not collect")
+        result = self.run_runner("tests/test_alpha.py", "--base", self.base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("tests/extra_test.py", result.stdout)
         self.assertIn("never collected", result.stdout)
@@ -118,10 +279,22 @@ class CompletionMarker(unittest.TestCase):
         shutil.copyfile(RUNNER, self.root / "tools" / "run_tests.py")
         (self.root / "tests" / "test_alpha.py").write_text(ALPHA, encoding="utf-8")
         (self.root / "tests" / "test_beta.py").write_text(BETA, encoding="utf-8")
-        (self.root / "tools" / "test_baseline.json").write_text(
-            json.dumps({"tests/test_alpha.py": {"methods": 1, "plain": 2},
-                        "tests/test_beta.py": {"methods": 0, "plain": 1}},
-                       indent=1), encoding="utf-8")
+        # الجرد بقى من الـbase commit، فالـfixture لازم يبقى مستودع git له
+        # commit - وملف baseline متعهّد به مابقاش موجود أصلًا.
+        git(self.root, "init")
+        git(self.root, "config", "user.email", "runner-guards@example.invalid")
+        git(self.root, "config", "user.name", "runner guards")
+        git(self.root, "config", "commit.gpgsign", "false")
+        git(self.root, "add", "-A")
+        committed = git(self.root, "commit", "-m", "the tree the run starts from")
+        self.assertEqual(committed.returncode, 0, committed.stdout + committed.stderr)
+        # كوميت تاني: الجرد بيتقارن بالـbase، والـbase مش هو الـHEAD إلا على
+        # push على main. الـfixture هنا بيمثّل شغل عادي فوق الـbase.
+        with open(self.root / "tests" / "test_beta.py", "a", encoding="utf-8") as handle:
+            handle.write("\n\n# a change on top of the base\n")
+        git(self.root, "add", "-A")
+        ahead = git(self.root, "commit", "-m", "a change on top of the base")
+        self.assertEqual(ahead.returncode, 0, ahead.stdout + ahead.stderr)
         self.marker = self.root / "done.json"
 
     def tearDown(self):
@@ -147,10 +320,6 @@ class CompletionMarker(unittest.TestCase):
             "import unittest\n\n\nclass A(unittest.TestCase):\n"
             "    def test_boom(self):\n        self.assertTrue(False)\n",
             encoding="utf-8")
-        (self.root / "tools" / "test_baseline.json").write_text(
-            json.dumps({"tests/test_alpha.py": {"methods": 1, "plain": 0},
-                        "tests/test_beta.py": {"methods": 0, "plain": 1}},
-                       indent=1), encoding="utf-8")
         result = self.run_runner("--marker", str(self.marker))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertFalse(self.marker.exists(),
@@ -166,16 +335,18 @@ class CompletionMarker(unittest.TestCase):
         (self.root / "tests" / "test_alpha.py").write_text(
             "import os\n\n\ndef test_goes_away():\n    os._exit(0)\n",
             encoding="utf-8")
-        (self.root / "tools" / "test_baseline.json").write_text(
-            json.dumps({"tests/test_alpha.py": {"methods": 0, "plain": 1},
-                        "tests/test_beta.py": {"methods": 0, "plain": 1}},
-                       indent=1), encoding="utf-8")
         result = self.run_runner("--marker", str(self.marker))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # العملية اللي جوه اللفة مشيت بـ0، لكن الجولة نفسها ما خلصتش: الكود
+        # بيرجع غير صفر والعلامة ما بتتكتبش، فمافيش قارئ للكود ولا للعلامة
+        # بيشوف نجاح.
+        self.assertNotEqual(
+            result.returncode, 0,
+            "a run that lost a file to a clean-looking exit reported success: "
+            + result.stdout + result.stderr)
         self.assertFalse(
             self.marker.exists(),
-            "a run that exited 0 from inside the loop wrote a marker, so the "
-            "workflow would have accepted a shard that never finished")
+            "a run that lost a file to a clean-looking exit wrote a marker, "
+            "so the workflow would have accepted a shard that never finished")
 
     def test_an_early_exit_with_code_zero_writes_no_marker(self):
         result = self.run_runner("--check-baseline", "--marker", str(self.marker))

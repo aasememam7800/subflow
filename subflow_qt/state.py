@@ -632,6 +632,11 @@ class LineSet(QtCore.QObject):
         return self.save()
 
 
+# علامة «الملفات مش على لغة واحدة». بتتعرض في بطاقة القالب وبس: مش لغة، فمش
+# بتنزل في القالب ولا في الإعدادات ولا توصل للمحرك كلغة مصدر.
+MIXED_SOURCE = "\x00mixed"
+
+
 class Preset(object):
     """قالب العميل: الاسم، زوج اللغات، المحرك، الأسلوب، مجلد الإخراج، التسمية."""
 
@@ -668,6 +673,9 @@ class Preset(object):
 
 
 PHASE_KEYS = {
+    # الشيب بياخد الكلمة القصيرة، والجملة الكاملة (state_no_speech) هي اللي
+    # سطر الأعداد بيقولاها. الجملة في الشيب كانت بتتقص هي واسم الملف.
+    "no_speech": "state_no_speech_short",
     "done_without_translation": "state_without_translation",
     "done_without_burn": "state_without_burn",
     "done_without_translation_and_burn": "state_without_translation_and_burn",
@@ -781,6 +789,12 @@ class Batch(QtCore.QObject):
             return ""
 
     def save_preset(self):
+        # القالب بيتحفظ بلغة حقيقية. العلامة دي لو وصلت هنا (مسار المفروض ما
+        # يحصلش، و`_collect` بيمنعه) بترجع آخر لغة حقيقية محفوظة، ومفيش لغة
+        # محفوظة يعني "auto": «كل ملف بلغته» — مش نص بيشبه لغة.
+        if str(self.preset.src or "") == MIXED_SOURCE:
+            stored = str(self.settings.get("preset_src") or "")
+            self.preset.src = stored if stored and stored != MIXED_SOURCE else "auto"
         self.settings["client_preset"] = self.preset.as_dict()
         self.settings["preset_src"] = self.preset.src
         self.settings["preset_dst"] = self.preset.dst
