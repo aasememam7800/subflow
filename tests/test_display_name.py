@@ -70,6 +70,30 @@ def _version_resource(name):
 # the install part, never only the uninstall part. An upgrade installs over the old copy,
 # so anything the old build left that is only removed on uninstall outlives the exe it
 # points at: the shortcut stays and opens nothing.
+# The batch files print sentences and paths from the same line, and only the sentence is
+# the product's name. `echo "%DEST%\\SubFlow.vbs"` names a file that must keep its name, so a
+# check that greps for the word would either fail on it or have to allow it everywhere.
+_PATH_TOKEN = re.compile(r'"[^"]*"|\S*[\\/]\S*')
+PRINTED_FILES = ("setup.bat", "uninstall.bat", "run.bat", "fix-console-shortcut.bat",
+                 "check-release.bat", "check-tools.bat", "Mihbar4.bat")
+
+
+def printed_text(text):
+    """What a person reads from a batch file: its echo and title lines, minus any path."""
+    out = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        lowered = stripped.lower()
+        if lowered.startswith("echo"):
+            body = stripped[4:].strip()
+        elif lowered.startswith("title"):
+            body = stripped[5:].strip()
+        else:
+            continue
+        out.append(_PATH_TOKEN.sub("", body))
+    return out
+
+
 UPGRADE_CLEANUP = {
     "installer_qt.iss": (True, [
         'Type: files; Name: "{app}\\SubFlow4.exe"',
@@ -146,6 +170,47 @@ class VersionResourceTest(unittest.TestCase):
             self.assertIn('name="%s"' % exe, body, spec)
             self.assertIn('version=os.path.join(HERE, "%s")' % resource, body, spec)
             self.assertIn('name="%s", upx=False' % exe, body, spec)
+
+
+class PrintedNameTest(unittest.TestCase):
+    """الاسم اللي الشخص بيقراه في ملفات الدفعة والترجمة.
+
+    مش grep على الكلمة في الشجرة: فيه مسارات ومفاتيح لازم تفضل باسمها القديم،
+    والفحص ده بيسيبها ويقيس الجُمل اللي بتتطبع بس.
+    """
+
+    def test_no_script_prints_the_old_name(self):
+        for name in PRINTED_FILES:
+            for line in printed_text(_read(name)):
+                self.assertNotIn(OLD, line,
+                                 "%s prints the old name: %r" % (name, line))
+
+    def test_the_helper_keeps_a_sentence_and_drops_a_path(self):
+        """حارس الحارس: لو المساعد شال الجملة كمان، الاختبار اللي فوق بيبقى أعمى."""
+        sample = ('echo Close SubFlow and run setup.bat again.\r\n'
+                  'echo   "%DEST%\\SubFlow.vbs"\r\n'
+                  'REM SubFlow is mentioned here and is not printed\r\n')
+        self.assertEqual(["Close SubFlow and run setup.bat again.", ""],
+                         printed_text(sample))
+
+    def test_the_english_and_the_arabic_name_the_product_together(self):
+        """اللي الإنجليزي بيسمّي فيه البرنامج، العربي لازم يسمّيه كمان.
+
+        ساب فلو كانت بتتحوّل لـ«البرنامج» في العربي، فاللغتين بيقولوا حاجتين
+        مختلفين عن اللي عمل الحاجة.
+        """
+        import json
+        data = json.loads(_read("lang.json"))
+        missing = [key for key, value in data["en"].items()
+                   if NEW in str(value) and NEW not in str(data["ar"].get(key, ""))]
+        self.assertEqual([], missing, "the Arabic does not name the product where the English does")
+
+    def test_the_compatibility_names_are_still_the_old_ones(self):
+        """الحاجات اللي لازم تفضل قديمة، وهي سبب إن الفحص مش grep على الكلمة."""
+        self.assertIn(r"%LOCALAPPDATA%\SubFlow", _read("setup.bat"))
+        self.assertIn('"*.subflow *.db *.sqlite"', _read("video_clean.py"))
+        self.assertIn('LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe",)', _read("subflow_update.py"))
+        self.assertIn('Delete "$DESKTOP\\SubFlow.lnk"', _read("installer.nsi"))
 
 
 class InstallerNameTest(unittest.TestCase):
