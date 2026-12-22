@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from qt_teardown import destroy  # noqa: E402
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,7 +68,7 @@ class ModuleSmoke(unittest.TestCase):
         window = MainWindow(engine, values)
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         workspace = window.findChild(Workspace)
         self.assertIsNotNone(workspace)
         folder = tempfile.mkdtemp()

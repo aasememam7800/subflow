@@ -11,6 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+from qt_teardown import destroy  # noqa: E402
 
 import tkstub  # noqa: E402
 
@@ -144,7 +145,7 @@ class PlayerKeysTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         window.lineset.load(make_srt(None, "keys.srt", lines=3))
         return window
 
@@ -207,7 +208,7 @@ class ToolbarTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         window.lineset.load(make_srt(None, "toolbar.srt", lines=3))
         window.workspace.lines.select_source(0)
         return window, window.workspace.lines
@@ -285,7 +286,7 @@ class ShiftAndDeliveryTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         window.lineset.load(make_srt(None, "shift.srt", lines=3))
         return window
 
@@ -362,7 +363,7 @@ class ProtectionTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         window.lineset.load(make_srt(None, "protect.srt", lines=3))
         return window, window.workspace.lines
 
@@ -431,7 +432,7 @@ class EditorRulesTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         window.lineset.load(make_srt(None, "rules.srt", lines=3))
         window.workspace.lines.select_source(0)
         return window, window.workspace.lines
@@ -504,7 +505,7 @@ class RestoredEditorControlsTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         window.lineset.load(make_srt(None, "restored.srt", lines=3))
         window.workspace.lines.select_source(0)
         return window, window.workspace.lines
@@ -586,7 +587,7 @@ class CuePreviewPanelTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         video = make_video(None, "preview.mp4")
         window.add_paths([video])
         window.show_file(0)
@@ -665,7 +666,7 @@ class ProtectionUndoTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         window.lineset.load(make_srt(None, "undo-protect.srt", lines=3))
         return window, window.workspace.lines
 
