@@ -313,7 +313,9 @@ jobs:
             Write-Error "${marker} was there before the run and could not be removed"
             exit 1
           }
-          python -X faulthandler tools/run_tests.py --marker $marker --timings timings-shard-${{ matrix.shard }}.json @files
+          # مهلة كل ملف: ملف بيعلّق بيتقتل ويتسجل فشل باسمه ووقته، والشارد
+          # بيكمّل باقي الملفات بدل ما يقف لحد مهلة الـjob كلها.
+          python -X faulthandler tools/run_tests.py --marker $marker --file-timeout 300 --timings timings-shard-${{ matrix.shard }}.json @files
           $code = $LASTEXITCODE
           if (-not (Test-Path $marker)) {
             Write-Error "the runner exited ${code} without writing ${marker}: the shard did not finish, whatever the exit code says"

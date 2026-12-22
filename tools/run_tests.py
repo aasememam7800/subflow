@@ -51,6 +51,7 @@ import inspect
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tarfile
@@ -664,6 +665,9 @@ def build_suite(module, methods):
 
 
 REQUIRED_PYTHON = (3, 11)
+# مهلة كل ملف على حدة: ملف بيعلّق ما يوقفش الشارد، يتقتل ويتسجل
+# فشل صريح باسمه ووقته، والشغل يكمّل. 300 ثانية أكبر من أبطأ ملف في الشجرة.
+DEFAULT_FILE_TIMEOUT = 300
 
 
 def python_version_text(version_info=None):
@@ -696,6 +700,191 @@ def python_version_problem(version_info=None):
     return None
 
 
+
+def run_one(path, rel):
+    """Runs one test file here and returns everything the caller must know.
+
+    This is the only place a file is executed. main() calls it directly for a
+    normal run and, when a per-file deadline is set, calls it inside a child
+    process (--exec-one) so a file that never returns can be killed without
+    taking the rest of the shard down with it.
+    """
+    outcome = {"rel": rel, "problems": [], "totals": {}, "timings": {},
+               "executed": [], "skipped": {}, "baseline": None,
+               "parse_failed": False, "import_failed": False,
+               "executed_file": False, "issues": 0,
+               "discovered": 0, "plain": 0, "methods": 0}
+    try:
+        plain, methods, issues = discover_ast(path)
+    except Exception:
+        outcome["parse_failed"] = True
+        outcome["problems"].append("%s: AST parse failed (file NOT executed)\n%s"
+                                   % (rel, traceback.format_exc()))
+        print("FILE NOT EXECUTED %s (parse failed)" % rel)
+        return outcome
+    outcome["baseline"] = {"plain": len(plain), "methods": len(methods)}
+    outcome["discovered"] = len(plain) + len(methods)
+    outcome["plain"] = len(plain)
+    outcome["methods"] = len(methods)
+    outcome["issues"] = len(issues)
+    discovered = set(plain) | set(methods)
+    for issue in issues:
+        outcome["problems"].append("%s: %s" % (rel, issue))
+    executed = []
+
+    try:
+        module = load_module(path)
+    except Exception:
+        outcome["import_failed"] = True
+        outcome["problems"].append(
+            "%s: IMPORT FAILED (explicit failure, not a skip); "
+            "%d discovered test(s) NOT executed: %s\n%s"
+            % (rel, len(discovered), sorted(discovered),
+               traceback.format_exc()))
+        outcome["totals"]["error"] = outcome["totals"].get("error", 0) + 1
+        print("FILE NOT EXECUTED %s (import failed) "
+              "tests discovered=%d executed=0" % (rel, len(discovered)))
+        return outcome
+    outcome["executed_file"] = True
+
+    try:
+        suite, suite_problems = build_suite(module, methods)
+        for problem in suite_problems:
+            outcome["problems"].append("%s: %s" % (rel, problem))
+        runner = unittest.TextTestRunner(verbosity=1,
+                                         resultclass=RecordingResult)
+        result = runner.run(suite)
+    except Exception:
+        outcome["problems"].append("%s: TestCase suite failed to run\n%s"
+                                   % (rel, traceback.format_exc()))
+        outcome["totals"]["error"] = outcome["totals"].get("error", 0) + 1
+        result = None
+    if result is not None:
+        executed += result.executed
+        for tid, seconds in result.timings.items():
+            outcome["timings"][tid] = seconds
+        for status, count in result.counts.items():
+            outcome["totals"][status] = outcome["totals"].get(status, 0) + count
+        for test, detail in result.failures:
+            outcome["problems"].append("%s::%s FAIL\n%s"
+                                       % (rel, RecordingResult._tid(test), detail))
+        for test, detail in result.errors:
+            outcome["problems"].append("%s::%s ERROR\n%s"
+                                       % (rel, RecordingResult._tid(test), detail))
+        for test in result.unexpectedSuccesses:
+            outcome["problems"].append(
+                "%s::%s UNEXPECTED SUCCESS (expectedFailure "
+                "that now passes is a failure, not a pass)"
+                % (rel, RecordingResult._tid(test)))
+        for mid, reason in result.skipped_ids.items():
+            outcome["skipped"][mid] = reason
+
+    for name in plain:
+        plain_started = time.monotonic()
+        status, detail = run_plain(module, name)
+        outcome["timings"][name] = time.monotonic() - plain_started
+        executed.append(name)
+        outcome["totals"][status] = outcome["totals"].get(status, 0) + 1
+        if status == "skip":
+            outcome["skipped"][name] = detail
+        elif status in ("fail", "error"):
+            outcome["problems"].append("%s::%s %s\n%s"
+                                       % (rel, name, status.upper(), detail))
+        print("%s %s::%s" % (status.upper(), rel, name))
+
+    outcome["executed"] = executed
+    missing = discovered - set(executed)
+    extra = set(executed) - discovered
+    dupes = {x for x in executed if executed.count(x) > 1}
+    if missing:
+        outcome["problems"].append("%s: %d discovered but NOT executed: %s"
+                                   % (rel, len(missing), sorted(missing)))
+    if extra:
+        outcome["problems"].append("%s: executed but not in AST (inherited, "
+                                   "imported, or dynamic?): %s"
+                                   % (rel, sorted(extra)))
+    if dupes:
+        outcome["problems"].append("%s: executed more than once: %s"
+                                   % (rel, sorted(dupes)))
+    print("%s: tests discovered=%d executed=%d (plain=%d methods=%d)"
+          % (rel, len(plain) + len(methods), len(executed),
+             len(plain), len(methods)))
+    return outcome
+
+
+def kill_tree(process):
+    """Kills the per-file child and anything it started (ffmpeg, Qt helpers).
+
+    Killing only the direct child would leave a grandchild holding the pipe and
+    the shard would still hang, so the whole process tree goes.
+    """
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        else:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
+
+
+def run_one_in_child(rel, timeout):
+    """Runs one file in its own process with a deadline; never raises on hang.
+
+    Returns {"timed_out", "seconds", "stdout", "stdout_unread", "outcome",
+    "exit"}. A file that hits the deadline is reported as timed_out so the caller
+    can record it as an explicit timeout and keep going with the rest of the
+    shard. stdout_unread is true when the pipe never closed inside the grace, so
+    stdout holds nothing and its length says nothing about what was written.
+    """
+    handle, out_path = tempfile.mkstemp(prefix="one-file-", suffix=".json")
+    os.close(handle)
+    command = [sys.executable, "-X", "faulthandler", "-u",
+               str(Path(__file__).resolve()), "--exec-one", rel,
+               "--out", out_path]
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONFAULTHANDLER="1")
+    started = time.monotonic()
+    process = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        encoding="utf-8", errors="backslashreplace", env=env,
+        start_new_session=(os.name != "nt"),
+        creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP
+                       if os.name == "nt" else 0))
+    timed_out = False
+    output_unread = False
+    try:
+        output, _ = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_tree(process)
+        try:
+            output, _ = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            # شيء بدأه الطفل فضل ماسك الأنبوب بعد ما مات، فمش عارفين هو كتب
+            # إيه ولا قد إيه. بنقول كده بالكلام بدل ما نطبع صفر كأنه قياس.
+            output = ""
+            output_unread = True
+    seconds = time.monotonic() - started
+    outcome = None
+    if not timed_out:
+        try:
+            outcome = json.loads(Path(out_path).read_text(encoding="utf-8"))
+        except Exception:
+            outcome = None
+    try:
+        os.unlink(out_path)
+    except OSError:
+        pass
+    return {"timed_out": timed_out, "seconds": seconds,
+            "stdout": output or "", "stdout_unread": output_unread,
+            "outcome": outcome, "exit": process.returncode}
+
+
+
 def main(argv):
     # Windows CI: stdout بترميز charmap ينهار عند طباعة مشكلة فيها
     # عربي (UnicodeEncodeError) فيخفي بقية المشاكل. UTF-8 صريح.
@@ -719,6 +908,38 @@ def main(argv):
         return 2
     # --marker ياخد مسار، فالمسار نفسه ما يتحسبش خيار مجهول
     # --marker ياخد مسار، والمسار ما يتحسبش خيار مجهول
+    file_timeout = DEFAULT_FILE_TIMEOUT
+    if "--file-timeout" in argv:
+        index = argv.index("--file-timeout")
+        if index + 1 >= len(argv):
+            print("--file-timeout needs a number of seconds")
+            return 2
+        try:
+            file_timeout = int(argv[index + 1])
+        except ValueError:
+            print("--file-timeout needs a number of seconds, not %r"
+                  % argv[index + 1])
+            return 2
+        if file_timeout < 1:
+            print("--file-timeout must be at least 1 second")
+            return 2
+        argv = argv[:index] + argv[index + 2:]
+    exec_one = ""
+    if "--exec-one" in argv:
+        index = argv.index("--exec-one")
+        if index + 1 >= len(argv):
+            print("--exec-one needs a test file")
+            return 2
+        exec_one = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
+    exec_out = ""
+    if "--out" in argv:
+        index = argv.index("--out")
+        if index + 1 >= len(argv):
+            print("--out needs a path")
+            return 2
+        exec_out = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
     marker_path = ""
     if "--marker" in argv:
         index = argv.index("--marker")
@@ -733,6 +954,7 @@ def main(argv):
         print("unknown option(s): %s" % ", ".join(unknown))
         print("usage: python tools/run_tests.py [--check-baseline] "
               "[--base rev] [--timings out.json] [--marker out.json] "
+              "[--file-timeout SECONDS] "
               "[test files...]")
         return 2
     check_baseline = "--check-baseline" in argv
@@ -763,6 +985,23 @@ def main(argv):
     if str(TESTS_DIR) not in sys.path:
         sys.path.insert(0, str(TESTS_DIR))
 
+    # وضع الطفل: ملف واحد في عملية واحدة، والنتيجة في ملف JSON للأب.
+    # الأب هو اللي بيحدد المهلة ويقتل، فمفيش حاجة هنا بتستنى للأبد.
+    if exec_one:
+        if not exec_out:
+            print("--exec-one needs --out")
+            return 2
+        one_path = Path(exec_one) if os.path.isabs(exec_one) else ROOT / exec_one
+        one_rel = (one_path.relative_to(ROOT).as_posix()
+                   if one_path.is_relative_to(ROOT) else str(one_path))
+        outcome = run_one(one_path, one_rel)
+        try:
+            Path(exec_out).write_text(json.dumps(outcome), encoding="utf-8")
+        except OSError as error:
+            print("could not write the per-file result: %s" % error)
+            return 2
+        return 0
+
     problems = validate_explicit_skips()
     inventory = {}
     base_rev = ""
@@ -780,7 +1019,7 @@ def main(argv):
         except BaseUnavailable as error:
             base_error = str(error)
     totals = {"pass": 0, "fail": 0, "error": 0, "skip": 0,
-              "expected_failure": 0, "unexpected_success": 0}
+              "expected_failure": 0, "unexpected_success": 0, "timeout": 0}
     actually_skipped = {}
     files_discovered = len(files)
     files_executed = 0
@@ -857,6 +1096,7 @@ def main(argv):
     # والجولة اللي بتعدّي وهي ناقصة أسوأ من اللي بترجع حمراء.
     intended = []
     finished = set()
+    timeouts = {}
     for path in files:
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
             else str(path)
@@ -864,6 +1104,9 @@ def main(argv):
         # اسم الملف قبل تشغيله، ومفروش فورًا: لو العملية ماتت في نص الملف،
         # آخر سطر في السجل بيقول أنهي ملف، بدل ما السجل يبقى بلوكات OK وخلاص
         print("RUN %s" % rel, flush=True)
+        # 1) الجرد من الـAST في العملية الأب: بلا استيراد ولا تنفيذ. ده اللي
+        #    بيغذي حارس الضياع (inventory) في نفس التشغيل، مش في وظيفة منفصلة،
+        #    عشان الشظية ما تقدرش تخفي ملف اختفى.
         try:
             plain, methods, issues = discover_ast(path)
         except Exception:
@@ -874,97 +1117,92 @@ def main(argv):
             print("FILE NOT EXECUTED %s (parse failed)" % rel)
             continue
         inventory[rel] = set(plain) | set(methods)
-        discovered = set(plain) | set(methods)
-        tests_discovered += len(plain) + len(methods)
-        for issue in issues:
+        # مشاكل الاستكشاف بتتبلّغ مرة واحدة، من العملية اللي بتنفّذ الملف
+        # (run_one) — الأب بيقرا الـAST للجرد بس، فما بيكرّرش نفس السطر.
+        if issues:
             discovery_complete = False
-            problems.append("%s: %s" % (rel, issue))
-        executed = []
 
-        try:
-            module = load_module(path)
-        except Exception:
-            files_import_failed += 1
+        # 2) التنفيذ في عملية لوحده، بمهلة لكل ملف: ملف بيتعلّق بيتقتل لوحده
+        #    والشارد بيكمّل، ومافيش حالة بيئة بتتسرّب من ملف لملف.
+        child = run_one_in_child(rel, file_timeout)
+        if child["stdout"]:
+            print(child["stdout"], end="", flush=True)
+        if child["timed_out"]:
+            # تعليق = فشل صريح باسم الملف ووقته، مش skip، والشارد بيكمّل.
+            # الحقل "timeout" منفصل عن "tests" في ملف التوقيتات عشان فرق
+            # «فشل» و«مهلة» يبان في اللوج وفي البيانات.
+            totals["timeout"] = totals.get("timeout", 0) + 1
+            timeouts[rel] = round(child["seconds"], 1)
+            file_seconds[rel] = round(child["seconds"], 1)
+            # الملف اتكشفت اختباراته (الأب عنده الجرد) وما اتنفذتش، فبتتحسب
+            # في «discovered» زي أي ملف تاني: الصفر كان بيوهم إن الملف فاضي.
+            tests_discovered += len(plain) + len(methods)
+            # السطر ده بيقول اللي الكود يقدر يثبته وبس: عدد الاختبارات من
+            # جرد الأب، وإن الحارس ما اشتغلش، وحجم اللي الطفل كتبه. مش بيقول
+            # كام واحد خلص ولا مين نجح: الطفل المقتول ما بيكتبش نتيجة،
+            # وunittest بيطبع طرق الـTestCase نقط من غير أسماء.
+            if child.get("stdout_unread"):
+                written = ("The child's output could not be read after the "
+                           "kill: something it started kept the pipe open past "
+                           "the grace, so how much it had written is unknown")
+            else:
+                written = ("The child had written %d character(s) of output "
+                           "when it was killed" % len(child["stdout"] or ""))
             problems.append(
-                "%s: IMPORT FAILED (explicit failure, not a skip); "
-                "%d discovered test(s) NOT executed: %s\n%s"
-                % (rel, len(discovered), sorted(discovered),
-                   traceback.format_exc()))
-            totals["error"] += 1
-            print("FILE NOT EXECUTED %s (import failed) "
-                  "tests discovered=%d executed=0" % (rel, len(discovered)))
+                "TIMEOUT %s: killed after %.1f second(s); the configured "
+                "--file-timeout is %d. Recorded as an explicit timeout, not a "
+                "skip. The parent's AST discovery found %d test(s) in this "
+                "file; this line does not say how many of them ran, because a "
+                "killed child writes no result and unittest prints TestCase "
+                "methods as unnamed dots. The missing/extra/duplicate guard "
+                "never ran for this file. %s. The shard continued with the "
+                "remaining files."
+                % (rel, child["seconds"], file_timeout,
+                   len(plain) + len(methods), written))
+            print("TIMEOUT %s after %.1fs (killed; the shard continues)"
+                  % (rel, child["seconds"]), flush=True)
+            finished.add(rel)
             continue
-        files_executed += 1
+        outcome = child["outcome"]
+        if outcome is None:
+            # الملف مشي بكود 0 من جوّه العملية. ده بالظبط اللي كان بيحصل لما
+            # اللفة نفسها كانت بتشتغل في عملية الأب: العملية مشيت والشغل ما
+            # خلصش. بنعمل نفس الحاجة — وقفة هنا بلا علامة إتمام، فالشظية ما
+            # تتقبلش، وكود الخروج هو كود العملية اللي مشيت (0)، مش نجاح.
+            discovery_complete = False
+            problems.append(
+                "%s: the per-file runner exited %s without writing a result, "
+                "so this file's tests are NOT accounted for; the run stops "
+                "here as it did when the loop ran in this process"
+                % (rel, child["exit"]))
+            print("\n=== %d PROBLEM(S) ===" % len(problems))
+            for problem in problems:
+                print("-", problem)
+            # كود خروج العملية اللي مشيت (0 عادة) كان بيخلّي أي حد بيقرا
+            # الكود لوحده يشوف نجاح. بنرجع 1: الجولة ما خلصتش، والعلامة
+            # الغايبة هي نفسها اللي بتمنع الشظية من إنها تتقبل.
+            return 1
 
-        # TestCase عبر unittest (يحترم setUp/tearDown وskip decorators)،
-        # بالطرق المعرفة في هذا الملف فقط حتى لا تتكرر الدوال العادية
-        # عبر wrapper classes ولا تُجمع classes مستوردة/موروثة.
-        try:
-            suite, suite_problems = build_suite(module, methods)
-            for problem in suite_problems:
-                problems.append("%s: %s" % (rel, problem))
-            runner = unittest.TextTestRunner(verbosity=1,
-                                             resultclass=RecordingResult)
-            result = runner.run(suite)
-        except Exception:
-            problems.append("%s: TestCase suite failed to run\n%s"
-                            % (rel, traceback.format_exc()))
-            totals["error"] += 1
-            result = None
-        if result is not None:
-            executed += result.executed
-            for tid, seconds in result.timings.items():
-                test_timings["%s::%s" % (rel, tid)] = seconds
-                file_seconds[rel] = file_seconds.get(rel, 0.0) + seconds
-            for status, count in result.counts.items():
-                totals[status] += count
-            for test, detail in result.failures:
-                problems.append("%s::%s FAIL\n%s"
-                                % (rel, RecordingResult._tid(test), detail))
-            for test, detail in result.errors:
-                problems.append("%s::%s ERROR\n%s"
-                                % (rel, RecordingResult._tid(test), detail))
-            for test in result.unexpectedSuccesses:
-                problems.append("%s::%s UNEXPECTED SUCCESS (expectedFailure "
-                                "that now passes is a failure, not a pass)"
-                                % (rel, RecordingResult._tid(test)))
-            for mid, reason in result.skipped_ids.items():
-                actually_skipped["%s::%s" % (rel, mid)] = reason
-
-        # الدوال العادية مباشرة
-        for name in plain:
-            plain_started = time.monotonic()
-            status, detail = run_plain(module, name)
-            plain_seconds = time.monotonic() - plain_started
-            test_timings["%s::%s" % (rel, name)] = plain_seconds
-            file_seconds[rel] = file_seconds.get(rel, 0.0) + plain_seconds
-            executed.append(name)
-            totals[status] += 1
-            if status == "skip":
-                actually_skipped["%s::%s" % (rel, name)] = detail
-            elif status in ("fail", "error"):
-                problems.append("%s::%s %s\n%s" % (rel, name, status.upper(), detail))
-            print("%s %s::%s" % (status.upper(), rel, name))
-
-        # حارس التنفيذ: لا مفوّت، لا مكرر، لا غريب.
-        # ملحوظة: طرق class غير TestCase تظهر في AST ولا يجمعها unittest؛
-        # تُبلَّغ كمفوّتة عمدًا لتُحوَّل أو تُسمّى من جديد، لا لتُخفى.
-        tests_executed += len(executed)
-        missing = discovered - set(executed)
-        extra = set(executed) - discovered
-        dupes = {x for x in executed if executed.count(x) > 1}
-        if missing:
-            problems.append("%s: %d discovered but NOT executed: %s"
-                            % (rel, len(missing), sorted(missing)))
-        if extra:
-            problems.append("%s: executed but not in AST (inherited, "
-                            "imported, or dynamic?): %s" % (rel, sorted(extra)))
-        if dupes:
-            problems.append("%s: executed more than once: %s" % (rel, sorted(dupes)))
+        problems.extend(outcome["problems"])
+        if outcome["parse_failed"]:
+            files_parse_failed += 1
+            discovery_complete = False
+        if outcome["issues"]:
+            discovery_complete = False
+        if outcome["import_failed"]:
+            files_import_failed += 1
+        if outcome["executed_file"]:
+            files_executed += 1
+        tests_discovered += outcome.get("discovered", 0)
+        tests_executed += len(outcome["executed"])
+        for status, count in outcome["totals"].items():
+            totals[status] = totals.get(status, 0) + count
+        for tid, seconds in outcome["timings"].items():
+            test_timings["%s::%s" % (rel, tid)] = seconds
+            file_seconds[rel] = file_seconds.get(rel, 0.0) + seconds
+        for mid, reason in outcome["skipped"].items():
+            actually_skipped["%s::%s" % (rel, mid)] = reason
         finished.add(rel)
-        print("%s: tests discovered=%d executed=%d (plain=%d methods=%d)"
-              % (rel, len(plain) + len(methods), len(executed),
-                 len(plain), len(methods)))
 
     # حارس التخطي الصريح: الاسم الكامل فقط، لا أنماط.
     for test_id, reason in sorted(actually_skipped.items()):
@@ -1011,9 +1249,13 @@ def main(argv):
         problems.append(
             "scheduled but never finished, so this run did not cover what it "
             "said it would: %s" % ", ".join(unaccounted))
-    print("FILES discovered=%d executed=%d import_failed=%d parse_failed=%d"
-          % (files_discovered, files_executed,
-             files_import_failed, files_parse_failed))
+    print("FILES discovered=%d executed=%d import_failed=%d parse_failed=%d "
+          "timed_out=%d" % (files_discovered, files_executed,
+                            files_import_failed, files_parse_failed,
+                            len(timeouts)))
+    for rel, seconds in sorted(timeouts.items()):
+        print("TIMEOUT FILE %s after %.1fs (killed; shard continued)"
+              % (rel, seconds))
     print("TESTS discovered=%d executed=%d" % (tests_discovered, tests_executed))
     if timings_path:
         # أرقام حقيقية بدل التخمين: كل اختبار بوقته، وكل ملف بمجموعه.
@@ -1021,7 +1263,10 @@ def main(argv):
         try:
             with open(timings_path, "w", encoding="utf-8") as handle:
                 json.dump({"files": dict(sorted(file_seconds.items())),
-                           "tests": dict(sorted(test_timings.items()))},
+                           "tests": dict(sorted(test_timings.items())),
+                           # حقل مستقل: «مهلة» مش نوع فشل تاني، ومكانها
+                           # في البيانات غير مكان الفشل العادي.
+                           "timeouts": dict(sorted(timeouts.items()))},
                           handle, indent=1, sort_keys=False)
             print("timings written: %s" % timings_path)
         except OSError as error:
@@ -1036,7 +1281,8 @@ def main(argv):
             print("  %7.2fs %s" % (seconds, name))
     print("TOTAL pass=%(pass)d fail=%(fail)d error=%(error)d skip=%(skip)d "
           "expected_failure=%(expected_failure)d "
-          "unexpected_success=%(unexpected_success)d" % totals)
+          "unexpected_success=%(unexpected_success)d timeout=%(timeout)d"
+          % totals)
     if problems:
         print("\n=== %d PROBLEM(S) ===" % len(problems))
         for p in problems:
