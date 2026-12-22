@@ -57,10 +57,16 @@ Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [InstallDelete]
-; The build before this one installed SubFlow4.exe into the same folder. Setup's own
-; uninstall log removes it on upgrade; a machine whose log was lost would otherwise keep
-; the older exe next to the new one, and the Start Menu shortcut could point at either.
+; An upgrade installs in place (the AppId and the folder are unchanged), so anything the
+; previous build left has to be removed here or it outlives the exe it points at.
+;
+; Setup does replay the previous uninstall log, which removes what that log recorded. This
+; does not rely on it: a lost or partial log, or an installation made by the NSIS script,
+; would leave the old exe and both old shortcuts behind, and the shortcuts would open
+; nothing because the exe is deleted on the next line.
 Type: files; Name: "{app}\SubFlow4.exe"
+Type: files; Name: "{autoprograms}\SubFlow 4.lnk"
+Type: files; Name: "{autodesktop}\SubFlow 4.lnk"
 
 [Files]
 Source: "dist\Mihbar4\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

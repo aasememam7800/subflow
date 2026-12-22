@@ -92,11 +92,11 @@ if "%DELFAIL%"=="1" (
 )
 echo.
 if exist "%DEST%\output" (
-    echo Done. SubFlow was removed, and your output folder was kept here:
+    echo Done. Mihbar was removed, and your output folder was kept here:
     echo   "%DEST%\output"
     echo You can move it wherever you like and delete this folder yourself.
 ) else (
-    echo Done. SubFlow was removed.
+    echo Done. Mihbar was removed.
 )
 pause
 REM The script deletes itself last, after everything else is done

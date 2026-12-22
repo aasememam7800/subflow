@@ -540,6 +540,35 @@ jobs:
           "pe_header=$([System.Text.Encoding]::ASCII.GetString($bytes[0..1]))"
           if ($f.Length -lt 5MB) { Write-Error 'the installer is suspiciously small'; exit 1 }
 
+      # A copy installed before the rename runs an updater that only knows
+      # SubFlow4_Setup_vX.Y.Z.exe. A release published under the new name alone would
+      # leave every one of those copies finding no asset it recognises. Both names are
+      # produced here, from this one build, and compared byte for byte, so the transition
+      # release is something the build does rather than something a person has to remember.
+      - name: Produce the pre-rename installer name as well
+        if: steps.scope.outputs.docs_only != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $new = "dist\Mihbar4_Setup_v$env:APP_VERSION.exe"
+          $old = "dist\SubFlow4_Setup_v$env:APP_VERSION.exe"
+          if (-not (Test-Path $new)) { Write-Error "$new is missing"; exit 1 }
+          Copy-Item -LiteralPath $new -Destination $old -Force
+          $newHash = (Get-FileHash $new -Algorithm SHA256).Hash.ToLower()
+          $oldHash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()
+          $newSize = (Get-Item $new).Length
+          $oldSize = (Get-Item $old).Length
+          "mihbar_installer=$new"
+          "mihbar_sha256=$newHash"
+          "legacy_installer=$old"
+          "legacy_sha256=$oldHash"
+          "same_bytes=$($newHash -eq $oldHash -and $newSize -eq $oldSize)"
+          # The two names are only a transition if they are the same installer. Two
+          # different files under one version is the failure this check exists to catch,
+          # and it fails the build rather than leaving it for the updater to notice.
+          if ($newSize -ne $oldSize) { Write-Error 'the two installer names differ in size'; exit 1 }
+          if ($newHash -ne $oldHash) { Write-Error 'the two installer names are not the same bytes'; exit 1 }
+
       - name: Install the app from the installer (smoke test)
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
@@ -736,6 +765,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-setup
-          path: dist/Mihbar4_Setup_*.exe
+          path: dist/*_Setup_*.exe
           if-no-files-found: error
           retention-days: 3

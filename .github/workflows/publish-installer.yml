@@ -64,9 +64,18 @@ jobs:
         run: |
           set -euo pipefail
           ls -l /tmp/artifact
-          exe=$(ls /tmp/artifact/*.exe | head -1)
+          exe=$(ls /tmp/artifact/Mihbar4_Setup_*.exe | head -1)
+          legacy=$(ls /tmp/artifact/SubFlow4_Setup_*.exe | head -1)
           base=$(basename "$exe")
           echo "publishing $base"
+          echo "transition twin: $(basename "$legacy")"
+          # Installed copies that predate the rename only look for the old name. If the
+          # artifact carries one name and not the other, publishing it strands them, so
+          # this stops here instead of pushing a partial release.
+          if ! cmp -s "$exe" "$legacy"; then
+            echo "the two installer names are missing or not the same bytes: refusing to publish"
+            exit 1
+          fi
           ( cd /tmp/artifact && sha256sum "$base" > setup.sha256 && cat setup.sha256 && split -b 90M -d "$base" part_ )
           git config user.name "subflow-ci"
           git config user.email "ci@users.noreply.github.com"

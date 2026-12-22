@@ -57,8 +57,9 @@ Section "Install"
   ; values live in one file (explorer_menu.py) and not in a second copy here.
   ExecWait '"$INSTDIR\Mihbar.exe" --register-shell'
 
-  ; The previous build left SubFlow.exe in this folder and its shortcut on the desktop.
-  ; Both are deleted here, or the Start Menu would show two Mihbars and the folder two exes.
+  ; The previous build's exe is removed here. Its shortcuts were removed further up, with
+  ; the rest of the old install (Delete "$DESKTOP\SubFlow.lnk" and the Start Menu entry):
+  ; leaving either behind gives a folder with two exes, or a shortcut that opens nothing.
   Delete "$INSTDIR\SubFlow.exe"
   CreateShortcut "$DESKTOP\Mihbar.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
   CreateShortcut "$SMPROGRAMS\Mihbar.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0

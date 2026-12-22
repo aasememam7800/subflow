@@ -58,6 +58,10 @@ Section "Install"
   ; values live in one file (explorer_menu.py) and not in a second copy here.
   ExecWait '"$INSTDIR\${EXENAME}" --register-shell'
 
+  ; The previous build's shortcuts point at the exe deleted a few lines up. NSIS does not
+  ; track them across versions, so they are removed here rather than only in Uninstall.
+  Delete "$DESKTOP\SubFlow 4.lnk"
+  Delete "$SMPROGRAMS\SubFlow 4.lnk"
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
   CreateShortcut "$SMPROGRAMS\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
 

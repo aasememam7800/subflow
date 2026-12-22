@@ -65,7 +65,7 @@ for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py t
         )
     )
 )
-REM The Qt interface (SubFlow 4) is a folder of modules: copy it when it is there.
+REM The Qt interface (Mihbar 4) is a folder of modules: copy it when it is there.
 if exist "%SRC%subflow_qt" (
     if exist "%DEST%\subflow_qt" rmdir /s /q "%DEST%\subflow_qt"
     xcopy /y /i /e /q "%SRC%subflow_qt" "%DEST%\subflow_qt" >nul
@@ -77,7 +77,7 @@ if exist "%SRC%subflow_qt" (
 
 if "%COPYFAIL%"=="1" (
     echo.
-    echo ERROR: one or more files could not be copied. Close SubFlow and run setup.bat again.
+    echo ERROR: one or more files could not be copied. Close Mihbar and run setup.bat again.
     echo ERROR: one or more files could not be copied. >> "%INSTLOG%"
     pause
     exit /b 1
@@ -210,7 +210,7 @@ if defined PYFULL (
     echo python: %PYFULL% >> "%INSTLOG%"
 )
 
-REM قايمة كليك يمين: "استخراج بـ SubFlow" على أي ملف. HKCU بس، فمفيش سؤال أدمن.
+REM قايمة كليك يمين: "استخراج بـ Mihbar" على أي ملف. HKCU بس، فمفيش سؤال أدمن.
 REM الموديول هو اللي بيكتب القيم، عشان مكان واحد بس يعرف شكل الريجستري.
 "%PYEXE%" %PYARGS% "%DEST%\explorer_menu.py" --register-shell
 echo explorer menu exit code: %errorlevel%

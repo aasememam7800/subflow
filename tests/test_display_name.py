@@ -66,6 +66,53 @@ def _version_resource(name):
     return info, table
 
 
+# What an in-place upgrade must delete, per installer, and where it has to say it:
+# the install part, never only the uninstall part. An upgrade installs over the old copy,
+# so anything the old build left that is only removed on uninstall outlives the exe it
+# points at: the shortcut stays and opens nothing.
+UPGRADE_CLEANUP = {
+    "installer_qt.iss": (True, [
+        'Type: files; Name: "{app}\\SubFlow4.exe"',
+        'Type: files; Name: "{autoprograms}\\SubFlow 4.lnk"',
+        'Type: files; Name: "{autodesktop}\\SubFlow 4.lnk"',
+    ]),
+    "installer_qt.nsi": (False, [
+        'Delete "$INSTDIR\\SubFlow4.exe"',
+        'Delete "$DESKTOP\\SubFlow 4.lnk"',
+        'Delete "$SMPROGRAMS\\SubFlow 4.lnk"',
+    ]),
+    "installer.nsi": (False, [
+        'Delete "$INSTDIR\\SubFlow.exe"',
+        'Delete "$DESKTOP\\SubFlow.lnk"',
+        'Delete "$SMPROGRAMS\\SubFlow.lnk"',
+    ]),
+}
+
+
+def _nsi_section(text, name):
+    """The body of one NSIS Section, up to its SectionEnd."""
+    start = text.index('Section "%s"' % name)
+    return text[start:text.index("SectionEnd", start)]
+
+
+def _inno_block(text, name):
+    """The lines of one Inno [Section], up to the next section header."""
+    start = text.index("[%s]" % name)
+    rest = text[start + len(name) + 2:]
+    match = re.search(r"^\[", rest, re.M)
+    return rest[:match.start()] if match else rest
+
+
+def upgrade_cleanup_problems(text, inno, needles):
+    """The leftovers an upgrade must remove that this script does not remove at install.
+
+    Reads the install part only, so a deletion that lives in the uninstall part is
+    reported as missing rather than counted as present.
+    """
+    block = _inno_block(text, "InstallDelete") if inno else _nsi_section(text, "Install")
+    return [needle for needle in needles if needle not in block]
+
+
 class VersionResourceTest(unittest.TestCase):
     def test_the_qt_exe_carries_the_new_name_in_its_properties(self):
         info, table = _version_resource("mihbar4_version_info.txt")
@@ -137,15 +184,58 @@ class InstallerNameTest(unittest.TestCase):
         self.assertIn('CreateShortcut "$DESKTOP\\Mihbar.lnk"', tk)
         self.assertIn('OutFile "dist\\Mihbar_Setup_v${VERSION}.exe"', tk)
 
-    def test_the_old_exe_and_shortcut_are_cleared_on_upgrade(self):
-        # ترقية فوق نسخة قديمة لازم تشيل الـexe والاختصار القديمين، وإلا يبقى
-        # فيه برنامجين واختصارين وواحد منهم بيفتح النسخة القديمة.
-        qt = _read("installer_qt.iss")
-        self.assertIn('[InstallDelete]', qt)
-        self.assertIn('Name: "{app}\\SubFlow4.exe"', qt)
-        tk = _read("installer.nsi")
-        self.assertIn('Delete "$INSTDIR\\SubFlow.exe"', tk)
-        self.assertIn('Delete "$DESKTOP\\SubFlow.lnk"', tk)
+    def test_every_installer_clears_the_old_exe_and_shortcuts_at_install(self):
+        # ترقية فوق نسخة قديمة لازم تشيل الـexe والاختصارات القديمة في نفس التسطيب،
+        # مش عند الإزالة. الاختصار اللي بيفضل بيشاور على exe اتشال، فبيفتح ولا حاجة.
+        for name, (inno, needles) in sorted(UPGRADE_CLEANUP.items()):
+            with self.subTest(installer=name):
+                self.assertEqual([], upgrade_cleanup_problems(_read(name), inno, needles),
+                                 "%s does not clear the old leftovers at install" % name)
+
+    def test_that_check_fails_when_the_deletion_moves_back_to_uninstall(self):
+        """حارس الحارس: لو الحذف اتنقل لقسم الإزالة، الاختبار اللي فوق لازم يفشل.
+
+        من غير ده، الاختبار ممكن يبقى أخضر وهو بيقرا الملف كله بدل قسم التسطيب،
+        وده بالظبط اللي كان بيحصل قبل كده.
+        """
+        text = _read("installer_qt.nsi")
+        needles = UPGRADE_CLEANUP["installer_qt.nsi"][1]
+        install = _nsi_section(text, "Install")
+        uninstall = _nsi_section(text, "Uninstall")
+        moved = text.replace(install, install.replace(needles[1] + "\n", "")
+                             .replace(needles[2] + "\n", ""))
+        self.assertIn(needles[1], uninstall, "the fixture assumes Uninstall still has it")
+        self.assertEqual(sorted(needles[1:]),
+                         sorted(upgrade_cleanup_problems(moved, False, needles)),
+                         "moving the deletion to Uninstall was not reported")
+
+        inno = _read("installer_qt.iss")
+        needles = UPGRADE_CLEANUP["installer_qt.iss"][1]
+        block = _inno_block(inno, "InstallDelete")
+        emptied = inno.replace(block, block.replace(needles[1] + "\n", "")
+                               .replace(needles[2] + "\n", ""))
+        self.assertEqual(sorted(needles[1:]),
+                         sorted(upgrade_cleanup_problems(emptied, True, needles)),
+                         "dropping the shortcut entries from InstallDelete was not reported")
+
+    def test_the_build_produces_both_installer_names_and_compares_them(self):
+        """الإصدار الانتقالي لازم يتعمل، مش يتفتكر.
+
+        نسخة متسطّبة قبل التغيير بتدوّر على الاسم القديم بس. لو البناء ما طلّعش
+        الاسمين من نفس ملف التسطيب، ولا قارنهم، فالنسخة دي مش هتلاقي حاجة تنزّلها.
+        """
+        body = _read(os.path.join(".github", "workflows", "build-windows.yml"))
+        self.assertIn("Produce the pre-rename installer name as well", body)
+        self.assertIn('$old = "dist\\SubFlow4_Setup_v$env:APP_VERSION.exe"', body)
+        self.assertIn("$newHash = (Get-FileHash $new -Algorithm SHA256).Hash.ToLower()", body)
+        self.assertIn("$oldHash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()", body)
+        self.assertIn("the two installer names are not the same bytes", body)
+        self.assertIn("the two installer names differ in size", body)
+        # الـartifact لازم يشيل الاتنين، مش الاسم الجديد بس
+        self.assertIn("path: dist/*_Setup_*.exe", body)
+        publish = _read(os.path.join(".github", "workflows", "publish-installer.yml"))
+        self.assertIn('legacy=$(ls /tmp/artifact/SubFlow4_Setup_*.exe | head -1)', publish)
+        self.assertIn('cmp -s "$exe" "$legacy"', publish)
 
     def test_the_ci_installs_and_runs_the_renamed_exe(self):
         body = _read(os.path.join(".github", "workflows", "build-windows.yml"))
