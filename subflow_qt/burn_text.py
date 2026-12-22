@@ -18,7 +18,7 @@ import math
 
 from PySide6 import QtCore, QtGui
 
-from . import bidi
+from . import bidi, theme
 
 # الحرق بيلفّ على سطرين. أكتر من كده بياخد من الصورة.
 MAX_LINES = 2
@@ -31,9 +31,21 @@ GRID_HEIGHT = 288.0
 
 
 def font_for(style, pixel_size):
-    """خط الحرق: العيلة من الستايل، وDemiBold زي اللي الحرق بيرسمه."""
+    """خط الحرق: العيلة من الستايل، وDemiBold زي اللي الحرق بيرسمه.
+
+    الستايل اللي مالوش عيلة كان بياخد الخط الافتراضي بتاع Qt، وده مش خط
+    البرنامج: على ويندوز الـoffscreen الخط ده بيطلع من غير عيلة ومابيشكّلش
+    العربي، فسطر من ٧٣ حرف بيتقاس ١٨٢ بكسل بدل ٨٩٥ — يعني بيدخل في مساحة
+    ١٢٠ بكسل من غير ما يلفّ ولا يصغّر. القياس لازم يبقى بخط الواجهة نفسه،
+    اللي البرنامج شايله معاه في fonts/.
+    """
     family = str((style or {}).get("family") or "")
-    font = QtGui.QFont(family) if family else QtGui.QFont()
+    if family:
+        font = QtGui.QFont(family)
+    else:
+        theme.load_fonts()
+        font = QtGui.QFont()
+        font.setFamilies(theme.FONT_FAMILIES)
     font.setPixelSize(max(FLOOR_PX, int(pixel_size)))
     font.setWeight(QtGui.QFont.DemiBold)
     return font
