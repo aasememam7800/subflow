@@ -11,6 +11,8 @@ import i18n
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from subtitles import DEFAULT_OUTLINE
+
 from . import bidi
 from .state import (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE,
                     MODE_TRANSCRIBE_TRANSLATE_BURN, MIXED_SOURCE)
@@ -561,7 +563,7 @@ def _settings_style(settings):
     return {"font_size": settings.get("font_size", 28),
             "color": settings.get("font_color", "White"),
             "position": settings.get("position", "Bottom"),
-            "outline": settings.get("outline", 3),
+            "outline": settings.get("outline", DEFAULT_OUTLINE),
             "family": settings.get("font_name", "")}
 
 

@@ -6,6 +6,8 @@
 """
 from PySide6 import QtCore, QtWidgets
 
+from subtitles import DEFAULT_OUTLINE
+
 from . import bidi
 from .strings import tr
 from . import frozen
@@ -45,14 +47,6 @@ def preset_field(style, name, default):
     if name in style and (name in EMPTY_IS_A_VALUE or style[name] not in ("", None)):
         return style[name]
     return style.get(PRESET_LEGACY.get(name, name), default)
-
-
-def style_from_settings(settings, family=""):
-    return {"font_size": int(settings.get("font_size", 28) or 28),
-            "color_label": settings.get("font_color", "White"),
-            "position": settings.get("position", "Bottom"),
-            "outline": int(settings.get("outline", 3) or 0),
-            "family": family or settings.get("font_name", "")}
 
 
 class BurnSettings(QtWidgets.QFrame):
@@ -180,7 +174,7 @@ class BurnSettings(QtWidgets.QFrame):
         self._fill_fonts()
         self._fill_presets()
         self.outline.blockSignals(True)
-        self.outline.setCurrentIndex(max(0, self.outline.findData(int(self.settings.get("outline", 3) or 0))))
+        self.outline.setCurrentIndex(max(0, self.outline.findData(int(self.settings.get("outline", DEFAULT_OUTLINE) or 0))))
         self.outline.blockSignals(False)
         self.auto_font.setChecked(not bool(self.settings.get("font_name")))
 
@@ -287,7 +281,7 @@ class BurnSettings(QtWidgets.QFrame):
                 widget.blockSignals(True)
             try:
                 self.size.setCurrentIndex(max(0, self.size.findData(int(style.get("font_size", 28) or 28))))
-                self.outline.setCurrentIndex(max(0, self.outline.findData(int(style.get("outline", 3) or 0))))
+                self.outline.setCurrentIndex(max(0, self.outline.findData(int(style.get("outline", DEFAULT_OUTLINE) or 0))))
                 # القراءة بأسماء style() نفسها، مش بأسماء تانية بتتشابه معاها
                 self.color.setCurrentIndex(max(0, self.color.findData(
                     preset_field(style, "color_label", "White"))))

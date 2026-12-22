@@ -3170,7 +3170,7 @@ class App:
         return burn_style(self.settings.get("font_size", 22),
                           dict(COLORS).get(self.settings.get("font_color", "White"), "#FFFFFF"),
                           self.settings.get("position", "Bottom"),
-                          self.settings.get("outline", 2), font=font)
+                          self.settings.get("outline", subtitles.DEFAULT_OUTLINE), font=font)
 
     def start_auto_burn(self):
         """شريط التقدم يبقى مبهم أثناء الحرق بدل ما يفضل واقف على 100%."""
@@ -4083,10 +4083,10 @@ def write_ass_file(path, rows, settings):
     sample = " ".join(str(row[2]) for row in rows[:5])
     family = subtitles.family_from_text(sample) if sample.strip() else "arabic"
     font = settings.get("font_name") or subtitles.font_for(family)
-    # «بدون حدود» (0) اختيار حقيقي؛ الغياب لوحده معناه 2
-    outline = settings.get("outline", 2)
+    # «بدون حدود» (0) اختيار حقيقي؛ الغياب لوحده معناه الافتراضي
+    outline = settings.get("outline", subtitles.DEFAULT_OUTLINE)
     if outline in (None, ""):
-        outline = 2
+        outline = subtitles.DEFAULT_OUTLINE
     return subtitles.write_ass(path, rows, font=font,
                                size=int(settings.get("font_size", 22) or 22),
                                color=dict(COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
@@ -4664,7 +4664,7 @@ class BurnTab:
             lambda: fill_choices(self.position_box, POSITIONS, self.settings.get("position", "Bottom")))
         self.outline_box = cell(options, 1, 1, t("Outline width"),
                                 lambda p: ttk.Spinbox(p, from_=0, to=8, width=5))
-        self.outline_box.set(settings.get("outline", 2))
+        self.outline_box.set(settings.get("outline", subtitles.DEFAULT_OUTLINE))
 
         font_row = grid_row(tk.Frame(self.frame, bg="#ffffff"))
         font_row.pack(fill="x", pady=(8, 0))
@@ -4821,7 +4821,7 @@ class BurnTab:
             self.size_box.set(style.get("font_size", 22))
             self.color_box.set(t(style.get("font_color", "White")))
             self.position_box.set(t(style.get("position", "Bottom")))
-            self.outline_box.set(style.get("outline", 2))
+            self.outline_box.set(style.get("outline", subtitles.DEFAULT_OUTLINE))
             self.font_box.set(style.get("font_name") or t("Automatic (by language)"))
             self.save_options()
 
