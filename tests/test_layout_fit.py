@@ -107,6 +107,27 @@ def squeezed(widget):
     return ""
 
 
+def undo_look(button):
+    """شكل زرار «تراجع» اللي اترسم فعلًا، مش الستايل اللي مكتوب.
+
+    edge: عدد البكسلات المرسومة في أول عمود — يعني الحد بتاع الزرار.
+    bright: عدد بكسلات النص الفاتحة (فوق 600 من 765).
+
+    المقفول بيرسم نص خفيف ومن غير حد، والشغّال بيرسم حد ونص فاتح. الأرقام
+    المقاسة على 1060x760: مقفول 0 حد و0-4 فاتح، شغّال 29 حد و154-160 فاتح.
+    """
+    image = button.grab().toImage()
+    edge = sum(1 for y in range(image.height())
+               if image.pixelColor(0, y).alpha() > 0)
+    bright = 0
+    for x in range(image.width()):
+        for y in range(image.height()):
+            color = image.pixelColor(x, y)
+            if color.alpha() > 0 and color.red() + color.green() + color.blue() > 600:
+                bright += 1
+    return edge, bright
+
+
 def walk(widget):
     for child in direct_children(widget):
         yield child
@@ -996,6 +1017,42 @@ class LayoutFitTest(unittest.TestCase):
         bar.options.accept()
         self.assertEqual(len(asked), 1, "accepting the dialog emitted nothing")
         self.assertEqual(asked[0], bar.chosen())
+
+    def test_the_undo_button_looks_disabled_when_there_is_nothing_to_undo(self):
+        """«تراجع» مقفول فعلًا، وشكله بيقول كده كمان.
+
+        كان مقفول (isEnabled False) وباين شغّال: نفس الحد ونص مقروء 5.2:1،
+        فالسطر اللي جنبه بيقول «مفيش تعديل لسه» والزرار بيقول العكس. الفحص
+        بيقيس اللي اترسم: المقفول من غير حد ونصه خفيف، والشغّال بحد ونص فاتح.
+        """
+        from subflow_qt import strings
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            for _ in range(3):
+                self.app.processEvents()
+            undo = window.workspace.lines.strip_undo
+            self.assertFalse(undo.isEnabled(), "%s: Undo is enabled with no edits" % lang)
+            self.assertEqual(window.workspace.lines.strip_text.text(),
+                             strings.tr("no_edits"),
+                             "%s: the strip should say there is nothing to undo" % lang)
+            edge, bright = undo_look(undo)
+            self.assertEqual(edge, 0,
+                             "%s: the disabled Undo still draws a button border" % lang)
+            self.assertLessEqual(bright, 10,
+                                 "%s: the disabled Undo draws %d bright pixels - it reads as live"
+                                 % (lang, bright))
+
+            window.lineset.load(make_srt(None, "undo.srt", lines=3))
+            window.lineset.set_text(0, "edited for the undo test")
+            window.workspace.lines.refresh()
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertTrue(undo.isEnabled(), "%s: Undo stayed disabled after an edit" % lang)
+            edge, bright = undo_look(undo)
+            self.assertGreaterEqual(edge, 20,
+                                    "%s: the live Undo draws no border (%d px)" % (lang, edge))
+            self.assertGreaterEqual(bright, 100,
+                                    "%s: the live Undo draws only %d bright pixels" % (lang, bright))
 
     def test_the_edited_count_uses_the_right_number_form(self):
         """عدد السطور المعدّلة بيتقال بصيغته، مش بقالب جمع واحد.
