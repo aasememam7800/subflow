@@ -325,7 +325,9 @@ def parse_allowlist(path):
       بيوّسّع السماح من اسم واحد للوحدة كلها من غير ما حد يكتب حاجة؛
     - `scope: module` مع `name:`، أو `scope:` بره الاتنين؛
     - صف تاني لنفس الوحدة والاسم (أو نفس الوحدة مرتين `scope: module`): قرار
-      واحد لكل وحدة واسم، والرسالة بتسمّي سطرين الصفين.
+      واحد لكل وحدة واسم، والرسالة بتسمّي سطرين الصفين؛
+    - بايت بره UTF-8: الملف بيتقري UTF-8، وBOM واحد في أوله بيتشال، وأي بايت
+      تاني بيرفض الملف في نفس المسار - مش traceback من قراءة الملف.
 
     اللي القارئ ده ما بيشوفهوش، ومكتوب في الملف نفسه: صف اتشال خالص (الغياب
     بيرجع LOST في أول تشغيل بيحكم على الدمج).
@@ -333,35 +335,40 @@ def parse_allowlist(path):
     if not os.path.exists(path):
         return []
     entries, block, at, start = [], {}, {}, 0
-    with open(path, encoding="utf-8") as handle:
-        for number, raw in enumerate(handle, 1):
-            line = raw.rstrip("\n")
-            stripped = line.strip()
-            if not stripped:
-                if block:
-                    entries.append((start, block, at))
-                    block, at, start = {}, {}, 0
-                continue
-            if stripped.startswith("#"):
-                continue
-            if ":" not in stripped:
-                raise AllowlistError("%s:%d: expected `key: value`, got %r"
-                                     % (path, number, stripped))
-            key, value = stripped.split(":", 1)
-            key, value = key.strip(), value.strip()
-            if key in block:
-                raise AllowlistError(
-                    "%s:%d: `%s:` is already set at line %d of the same entry. An "
-                    "entry ends at a blank line, so this is a missing blank line: "
-                    "the entry that starts at line %d was folded into the one before it"
-                    % (path, number, key, at[key], start))
-            if key not in ALLOWLIST_KEYS:
-                raise AllowlistError("%s:%d: unknown key `%s:`; an entry's keys are %s"
-                                     % (path, number, key, ", ".join(ALLOWLIST_KEYS)))
-            if not block:
-                start = number
-            block[key] = value
-            at[key] = number
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read().decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise AllowlistError(
+            "%s: not valid UTF-8 at byte %d (%s); the file is read as UTF-8, and a "
+            "UTF-8 BOM at the start is dropped" % (path, exc.start, exc.reason))
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped:
+            if block:
+                entries.append((start, block, at))
+                block, at, start = {}, {}, 0
+            continue
+        if stripped.startswith("#"):
+            continue
+        if ":" not in stripped:
+            raise AllowlistError("%s:%d: expected `key: value`, got %r"
+                                 % (path, number, stripped))
+        key, value = stripped.split(":", 1)
+        key, value = key.strip(), value.strip()
+        if key in block:
+            raise AllowlistError(
+                "%s:%d: `%s:` is already set at line %d of the same entry. An "
+                "entry ends at a blank line, so this is a missing blank line: "
+                "the entry that starts at line %d was folded into the one before it"
+                % (path, number, key, at[key], start))
+        if key not in ALLOWLIST_KEYS:
+            raise AllowlistError("%s:%d: unknown key `%s:`; an entry's keys are %s"
+                                 % (path, number, key, ", ".join(ALLOWLIST_KEYS)))
+        if not block:
+            start = number
+        block[key] = value
+        at[key] = number
     if block:
         entries.append((start, block, at))
     out, written = [], {}

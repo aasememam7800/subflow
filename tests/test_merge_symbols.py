@@ -1249,6 +1249,61 @@ def test_the_same_module_with_two_symbols_or_a_whole_module_entry_is_not_a_dupli
     assert merge_symbols.allowed(entries, "engine.py", "engine_blocker") is entries[2], entries
 
 
+# ---- الترميز: UTF-8، وBOM مسموح، والباقي رفض عادي
+
+
+def test_a_bom_is_dropped_and_the_file_reads_the_same():
+    """BOM في أول الملف بيتشال: نفس الصفوف، مش مفتاح غريب في أول سطر."""
+    entries = _parse_allowlist_text("\ufeff" + _allowlist_text())
+    assert entries == merge_symbols.parse_allowlist(REAL_ALLOWLIST), entries
+
+
+def test_a_file_that_is_not_utf8_is_refused_not_raised_out_of_the_reader():
+    """بايت بره UTF-8: AllowlistError بمساره وبايته، مش UnicodeDecodeError."""
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, "allowlist.txt")
+    with open(path, "wb") as handle:
+        handle.write(b"module: engine.py\nscope: module\ndecision: deleted\n"
+                     b"reason: caf\xe9 - the module went with the shell.\n")
+    try:
+        merge_symbols.parse_allowlist(path)
+    except merge_symbols.AllowlistError as exc:
+        message = str(exc)
+    except UnicodeDecodeError as exc:  # the point of the test: this must not happen
+        raise AssertionError("an invalid byte escaped the reader as %r" % exc)
+    else:
+        raise AssertionError("a file that is not UTF-8 was read as entries")
+    assert "not valid UTF-8" in message, message
+    assert "byte" in message and path in message, message
+
+
+def test_the_gate_reports_a_file_that_is_not_utf8_like_any_malformed_one():
+    """البوّابة: نفس مسار الفشل، مستند JSON واحد، ومفيش حكم على نطاق."""
+    repo, main_tip, merge = _lost_writer_repo()
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, "allowlist.txt")
+    with open(path, "wb") as handle:
+        handle.write(b"module: engine.py\nscope: module\ndecision: deleted\n"
+                     b"reason: caf\xe9 - the module went with the shell.\n")
+    argv = ["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, main_tip),
+            "--head", merge, "--allowlist", path]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(argv)
+    text = out.getvalue()
+    assert code == 1, text
+    assert "result: FAIL" in text and "not valid UTF-8" in text, text
+    assert "LOST" not in text and "result: OK" not in text, text
+
+    code, doc, err = _json_run(argv + ["--json"])
+    data = json.loads(doc)
+    assert code == 1, doc
+    assert data["ok"] is False and data["reason"] == "allowlist_malformed", data
+    assert "not valid UTF-8" in data["allowlist_problem"], data
+    assert data["judged"] == 0 and data["unnamed"] == [], data
+    assert "result:" not in doc, doc
+
+
 def test_every_malformed_shape_is_refused_with_its_line():
     """كل شكل مش مقروء: رفض بالمسار والسطر، مش صف بيتقري ناقص."""
     lines = _allowlist_text().split("\n")

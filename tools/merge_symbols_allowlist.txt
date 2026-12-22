@@ -33,7 +33,12 @@
 #   - a second entry for the same module and symbol, or a second `scope: module`
 #     entry for the same module. One decision per module and symbol; two written
 #     entries for one pair is two people deciding, and the message names both
-#     entries' lines.
+#     entries' lines;
+#   - a byte that is not UTF-8 anywhere in the file. The file is read as UTF-8
+#     and one UTF-8 BOM at the start is dropped, so a file saved with a BOM
+#     reads exactly like the same file without one, and anything else that is
+#     not UTF-8 is refused with its byte offset rather than raising out of the
+#     reader.
 #
 # One thing that shape cannot see, and nothing else checks it: an entry deleted
 # outright (its loss comes back as LOST on the first run that judges that merge).
