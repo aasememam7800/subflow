@@ -1418,6 +1418,21 @@ def test_an_empty_decision_or_reason_is_refused_with_its_own_line():
         assert expected in message, (label, message)
 
 
+def test_an_empty_module_is_refused_with_its_line_and_a_missing_one_keeps_its_own():
+    """`module:` فاضي مش زي السطر اللي مش موجود: لكل واحد رسالته وسطره."""
+    lines = MODULE_WIDE_ENTRY.split("\n")
+    empty = ["module: " if line.startswith("module: ") else line for line in lines]
+    number = empty.index("module: ") + 1
+    message = _refused("\n".join(empty))
+    assert message is not None, "an empty module was read as an entry"
+    assert "`module:` at line %d is empty" % number in message, message
+
+    without = [line for line in lines if not line.startswith("module: ")]
+    message = _refused("\n".join(without))
+    assert message is not None, "an entry with no module was read"
+    assert "no `module:` line" in message, message
+
+
 def test_every_malformed_shape_is_refused_with_its_line():
     """كل شكل مش مقروء: رفض بالمسار والسطر، مش صف بيتقري ناقص."""
     lines = _allowlist_text().split("\n")

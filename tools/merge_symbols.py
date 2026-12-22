@@ -329,8 +329,8 @@ def parse_allowlist(path):
       بيوّسّع السماح من اسم واحد للوحدة كلها من غير ما حد يكتب حاجة؛
     - `scope: module` مع `name:`، أو `scope:` بره الاتنين، أو `scope:` مكتوب
       وفاضي - السكوت عن السطر هو الافتراضي (صف اسم)، والسطر الفاضي مش سكوت؛
-    - `decision:` أو `reason:` مكتوبين وفاضيين: ليهم رسالتهم بسطرهم، ومش زي
-      السطر اللي مش موجود؛
+    - `module:` أو `decision:` أو `reason:` مكتوبين وفاضيين: ليهم رسالتهم
+      بسطرهم، ومش زي السطر اللي مش موجود؛
     - صف تاني لنفس الوحدة والاسم (أو نفس الوحدة مرتين `scope: module`): قرار
       واحد لكل وحدة واسم، والرسالة بتسمّي سطرين الصفين؛
     - بايت بره UTF-8: الملف بيتقري UTF-8، وBOM واحد في أوله بيتشال، وأي بايت
@@ -381,8 +381,12 @@ def parse_allowlist(path):
     out, written = [], {}
     for start, entry, at in entries:
         where = "%s:%d" % (path, start)
-        if not entry.get("module"):
+        if "module" not in entry:
             raise AllowlistError("%s: the entry has no `module:` line" % where)
+        if not entry["module"]:
+            raise AllowlistError(
+                "%s: `module:` at line %d is empty; the entry names the module the "
+                "absence is in" % (where, at["module"]))
         if "reason" not in entry:
             raise AllowlistError("%s: the entry has no `reason:` line" % where)
         if not entry["reason"]:

@@ -33,8 +33,8 @@
 #     `scope:` written with nothing after it. Leaving the line out is the symbol
 #     default; an empty line is not the same thing as a missing one, and it is
 #     refused with its own line number;
-#   - a `decision:` or a `reason:` written with nothing after the colon: refused
-#     with that line, not read as a line that is not there;
+#   - a `module:`, a `decision:` or a `reason:` written with nothing after the
+#     colon: refused with that line, not read as a line that is not there;
 #   - a second entry for the same module and symbol, or a second `scope: module`
 #     entry for the same module. One decision per module and symbol; two written
 #     entries for one pair is two people deciding, and the message names both
