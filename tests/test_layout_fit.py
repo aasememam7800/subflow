@@ -1075,6 +1075,13 @@ class PreflightFitTest(unittest.TestCase):
         from subflow_qt.preflight import PreflightDialog
         from subflow_qt.state import Batch, BatchFile
         self.i18n.set_language(lang)
+        # الاتجاه على التطبيق كله زي window.apply_direction: من غيره النافذة
+        # بتتقاس بشاسيه LTR ونصها عربي، فالقياس مش هو اللي المستخدم بيشوفه —
+        # نفس الغلطة اللي طلّعت صور عربي مش متعكسة.
+        previous = QtWidgets.QApplication.layoutDirection()
+        QtWidgets.QApplication.setLayoutDirection(
+            QtCore.Qt.RightToLeft if lang == "ar" else QtCore.Qt.LeftToRight)
+        self.addCleanup(QtWidgets.QApplication.setLayoutDirection, previous)
         # نفس اللي بيحصل من صفحة الإعدادات: الخط بيتغيّر على التطبيق كله
         self.theme.apply(self.app, True, scale)
         self.addCleanup(self.theme.apply, self.app, True, 100)
