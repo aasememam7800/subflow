@@ -27,6 +27,24 @@ HANG_C = "tests/fixtures_timeout/hang_c.py"
 HEALTHY = "tests/test_bidi.py"
 
 
+def healthy_counts(stdout):
+    """(discovered, executed) from the runner's own line for the healthy file.
+
+    The point of the assertion is that the healthy file ran and that everything
+    it discovered also executed. The number itself belongs to that file, not to
+    this one, so it is read from the run rather than typed here: a test added to
+    the healthy file must not fail this file with a message about a count.
+    """
+    prefix = "%s: tests discovered=" % HEALTHY
+    for line in stdout.splitlines():
+        if line.startswith(prefix):
+            rest = line[len(prefix):].split()
+            discovered = int(rest[0])
+            executed = int(rest[1].split("=")[1])
+            return discovered, executed
+    return None
+
+
 def run_runner(files, timeout, marker=None, timings=None):
     """Runs the real runner on the named files, with a per-file deadline."""
     command = [sys.executable, "-X", "faulthandler", RUNNER,
@@ -60,10 +78,17 @@ class FileTimeoutTests(unittest.TestCase):
             result = run_runner([HANG_A, HEALTHY], 2, marker=shard_marker)
             self.assertIn("TIMEOUT %s after" % HANG_A, result.stdout)
             self.assertIn("RUN %s" % HEALTHY, result.stdout)
-            self.assertIn("%s: tests discovered=10 executed=10" % HEALTHY,
-                          result.stdout,
-                          "the file after the hang never ran to the end:\n%s"
-                          % result.stdout)
+            counts = healthy_counts(result.stdout)
+            self.assertIsNotNone(
+                counts,
+                "the file after the hang never ran to the end:\n%s"
+                % result.stdout)
+            self.assertGreater(counts[0], 0,
+                               "the healthy file reported no tests at all")
+            self.assertEqual(
+                counts[0], counts[1],
+                "the healthy file discovered %d test(s) and ran %d, so work "
+                "inside a healthy file was skipped" % counts)
             self.assertNotEqual(result.returncode, 0,
                                 "a shard with a timeout must fail")
             self.assertFalse(
@@ -76,9 +101,16 @@ class FileTimeoutTests(unittest.TestCase):
         self.assertIn("TIMEOUT %s after" % HANG_A, result.stdout)
         self.assertIn("TIMEOUT %s after" % HANG_C, result.stdout)
         self.assertIn("timed_out=2", result.stdout)
-        self.assertIn("%s: tests discovered=10 executed=10" % HEALTHY,
-                      result.stdout,
-                      "the healthy file between the two hangs never ran")
+        counts = healthy_counts(result.stdout)
+        self.assertIsNotNone(
+            counts, "the healthy file between the two hangs never ran:\n%s"
+            % result.stdout)
+        self.assertGreater(counts[0], 0,
+                           "the healthy file reported no tests at all")
+        self.assertEqual(
+            counts[0], counts[1],
+            "the healthy file discovered %d test(s) and ran %d, so work "
+            "inside a healthy file was skipped" % counts)
 
     def test_the_timeout_is_its_own_field_in_the_timings_file(self):
         with tempfile.TemporaryDirectory() as tmp:
