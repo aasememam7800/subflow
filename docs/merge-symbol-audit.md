@@ -223,10 +223,12 @@ reader who was not in the change.
   enabled, that `"timing"` is not on the bar, and that `earlier` and `later` are
   in neither place, since they are reached through it.
 
-`test_save_as_is_its_own_button_and_timing_holds_the_moves` became
-`test_save_as_is_on_the_bar_and_timing_lives_in_the_more_menu` and keeps the
+The controls test is now
+`test_save_as_is_on_the_bar_and_timing_lives_in_the_more_menu`, and it keeps the
 last two lines it always had: `nudge()` and `shift_all()` still run, so the
 moves are proven to work from where they now live rather than only to exist.
+The rename itself is recorded in `tools/test_removals.json`, with the reason,
+so the loss guard and the reader both see it.
 Save as's own behaviour is still covered end to end by
 `test_save_as_writes_a_new_file_and_leaves_the_original_alone`, which writes a
 file and checks the original is untouched. No capability was dropped and no
