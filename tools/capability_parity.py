@@ -1283,13 +1283,14 @@ def parse_allowlist(path):
         text = handle.read()
     blocks = []
     block = {}
+    key_line = {}
     first_line = 0
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             if block:
                 blocks.append((first_line, block))
-                block = {}
+                block, key_line = {}, {}
             continue
         if ":" not in stripped:
             problems.append("%s:%d: expected `key: value`, got %r" % (path, number, stripped))
@@ -1303,8 +1304,20 @@ def parse_allowlist(path):
             block.setdefault("capability", []).append(value)
         elif key == "replaced-by":
             block.setdefault("replaced-by", []).append(value)
+        elif key in block:
+            # One key is written once per block. A second `decision:` or
+            # `reason:` means the blank line between two blocks is missing: the
+            # second entry's keys land in the first, so one written decision is
+            # read under another capability's reason. Reported, and the first
+            # value is kept so the rest of the block is still judged.
+            problems.append(
+                "%s:%d: `%s:` is already set at line %d of the same block; a block "
+                "ends at a blank line, so this is a missing blank line between two "
+                "entries, and the second entry's keys are read as part of the first"
+                % (path, number, key, key_line[key]))
         else:
             block[key] = value
+            key_line[key] = number
     if block:
         blocks.append((first_line, block))
 
