@@ -31,7 +31,7 @@ try:
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
 
-from test_qt import FakeEngine  # noqa: E402
+from test_qt import FakeEngine, make_srt  # noqa: E402
 
 WINDOW_W = 1060
 WINDOW_H = 760
@@ -996,6 +996,42 @@ class LayoutFitTest(unittest.TestCase):
         bar.options.accept()
         self.assertEqual(len(asked), 1, "accepting the dialog emitted nothing")
         self.assertEqual(asked[0], bar.chosen())
+
+    def test_the_edited_count_uses_the_right_number_form(self):
+        """عدد السطور المعدّلة بيتقال بصيغته، مش بقالب جمع واحد.
+
+        العربي أربع حالات — واحد «سطر واحد»، اتنين «سطرين»، ٣-١٠ «سطور»،
+        ١١ وأكتر «سطر» — والإنجليزي حالتين. «عدّلت 1 سطور» كان بيظهر كل
+        مرة المستخدم يعدّل سطر واحد، وده أكتر نص بيتقري في الشريط.
+        """
+        from subflow_qt import strings
+        expected = {
+            "en": {1: "Edited 1 line", 2: "Edited 2 lines",
+                   3: "Edited 3 lines", 11: "Edited 11 lines"},
+            "ar": {1: "عدّلت سطر واحد", 2: "عدّلت سطرين",
+                   3: "عدّلت 3 سطور", 11: "عدّلت 11 سطر"},
+        }
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            for _ in range(3):
+                self.app.processEvents()
+            window.lineset.load(make_srt(None, "counts.srt", lines=12))
+            for count in (1, 2, 3, 11):
+                for index in range(count):
+                    window.lineset.set_text(index, "edited %d" % index)
+                window.workspace.lines.refresh()
+                for _ in range(3):
+                    self.app.processEvents()
+                self.assertEqual(window.lineset.edits, count,
+                                 "%s: expected %d edits" % (lang, count))
+                strip = window.workspace.lines.strip_text.text()
+                wanted = expected[lang][count]
+                self.assertTrue(strip.startswith(wanted),
+                                "%s: %d edits read %r, wanted %r"
+                                % (lang, count, strip, wanted))
+                self.assertEqual(strings.edited_count(count), wanted,
+                                 "%s: the formatter says %r for %d"
+                                 % (lang, strings.edited_count(count), count))
 
     # ---------- الشاشة كلها ----------
     def test_no_two_visible_widgets_overlap_anywhere(self):

@@ -87,7 +87,7 @@ class OneSourceTest(unittest.TestCase):
 
     def test_the_detail_line_reads_the_burn_value(self):
         text = open(os.path.join(ROOT, "subflow_qt", "media.py"), encoding="utf-8").read()
-        self.assertIn('bidi.percent(self.style.get("outline", 3))', text)
+        self.assertIn('bidi.percent(self.style.get("outline", DEFAULT_OUTLINE))', text)
 
 
 if __name__ == "__main__":

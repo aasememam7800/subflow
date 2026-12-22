@@ -8,6 +8,8 @@ import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from subtitles import DEFAULT_OUTLINE
+
 from . import cue_preview
 from .strings import tr
 from .widgets import ElidedLabel, button, label
@@ -244,10 +246,10 @@ class CuePreviewPanel(QtWidgets.QFrame):
             except Exception:
                 self.engine.log_exception("burn style for the preview failed")
         family = self.engine.font_for_srt(self.lineset.path) if self.lineset.path else ""
-        # «بدون حدود» (0) اختيار حقيقي في بانل الحرق؛ الغياب لوحده معناه 2.
-        outline = self.settings.get("outline", 2)
+        # «بدون حدود» (0) اختيار حقيقي في بانل الحرق؛ الغياب لوحده معناه الافتراضي.
+        outline = self.settings.get("outline", DEFAULT_OUTLINE)
         if outline in (None, ""):
-            outline = 2
+            outline = DEFAULT_OUTLINE
         style = self.engine.burn_style(int(self.settings.get("font_size", 22) or 22),
                                        self.settings.get("font_color", "White"),
                                        self.settings.get("position", "Bottom"),
