@@ -25,6 +25,15 @@ on:
         default: false
         type: boolean
 
+# One run per pull request: a new commit cancels the run still working on the
+# old head, so two pushes no longer queue two full pipelines. Only pull
+# requests cancel. A merge_group entry must keep its checks - a cancelled one
+# is not a result, and the queue rejects the entry - and a push to main is the
+# record of what landed on main, so neither is cancelled.
+concurrency:
+  group: build-windows-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Fast, dependency-free gate: the static checks and the proof that the shards
   # below cover every test file exactly once.
@@ -34,6 +43,10 @@ jobs:
     steps:
       - name: Check out the code
         uses: actions/checkout@v4
+        with:
+          # Full history: the inventory check compares the tree with the commit
+          # it was built on, and that commit is not in a shallow checkout.
+          fetch-depth: 0
 
       - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
@@ -41,21 +54,48 @@ jobs:
           python-version: '3.11'
           architecture: 'x64'
 
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
+      # A documentation-only change still runs every job, so each required
+      # check reports its own conclusion; only the heavy steps are skipped.
+      # It is deliberately not `on.pull_request.paths`: six of the seven
+      # required contexts come from this workflow, and a workflow that never
+      # starts leaves its checks "Expected - waiting for status", which blocks
+      # the pull request forever. It is also not a job-level `if`: GitHub
+      # reports a skipped job as "Success", so a job skipped because a job
+      # before it failed would turn a red pipeline green.
+      - name: Decide whether this change can affect the program
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: python tools/ci_scope.py --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
+
       - name: Static release checks
+        if: steps.scope.outputs.docs_only != 'true'
         run: python check_release.py
 
       # The shards run selected files, and a selected run compares only the
-      # files it was given. This checks the whole tree against the committed
-      # baseline from the AST alone, so a method deleted from a file that is
-      # still assigned, or a whole baselined file that disappeared, fails here
-      # even though every shard would have been green on its own slice.
-      - name: Baseline check over the whole tree
+      # files it was given. This checks the whole tree against the base commit
+      # from the AST alone, so a test deleted from a file that is still
+      # assigned, or a whole test file that disappeared, fails here even though
+      # every shard would have been green on its own slice. The reference is the
+      # base commit, not a committed file: a pull request carries no inventory
+      # of its own, so a merge cannot make the next pull request's baseline
+      # stale. An intended removal goes in tools/test_removals.json with its
+      # reason; anything else that went missing fails.
+      - name: Inventory check over the whole tree
+        if: steps.scope.outputs.docs_only != 'true'
         run: python tools/run_tests.py --check-baseline
 
       # A shard that silently dropped a file would make CI faster and worthless
       # at the same time. This fails unless the union of the shards is exactly
       # the set of files tools/run_tests.py discovers, each of them once.
       - name: Shard coverage check
+        if: steps.scope.outputs.docs_only != 'true'
         run: python tools/shard_plan.py --check --of 4
 
   # The suite used to be one 27-minute step. It is four parallel shards now,
@@ -76,6 +116,10 @@ jobs:
     steps:
       - name: Check out the code
         uses: actions/checkout@v4
+        with:
+          # Full history: a shard runs the same inventory check as the static
+          # job, scoped to its own files, and the base commit has to be here.
+          fetch-depth: 0
 
       - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
@@ -88,12 +132,38 @@ jobs:
             requirements-qt.txt
             requirements-build.txt
 
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
+      # نفس قرار الـstatic: خطوات ثقيلة بس هي اللي بتتخطى، والوظيفة نفسها
+      # بتشتغل وبتخلص بنجاح حقيقي، فالـcheck بيتبلّغ فعلًا.
+      - name: Decide whether this change can affect the program
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: python tools/ci_scope.py --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
+
       - name: Install dependencies
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt -r requirements-build.txt
 
+      # البوّابة الساكنة بتحرس قواعد الـrunner بنسخة منها، والنسخة مش هي القاعدة.
+      # الخطوة دي بتشغّل build_suite الحقيقي على نفس الملفات اللي البوّابة
+      # بتمشي عليها، وبتفشل على أي فرق. على شارد واحد بس: النتيجة واحدة.
+      - name: Discovery parity against the real runner
+        # بيستورد ملفات الاختبارات، فمحتاج الاعتماديات زي أي خطوة تانية بتشغّل
+        # الـrunner. من غير الشرط ده، تغيير في الوثايق بس بيتخطى تثبيت
+        # الاعتماديات وبعدين الخطوة دي بتفشل بـ"19 ملف مش متحقق".
+        if: matrix.shard == 1 && steps.scope.outputs.docs_only != 'true'
+        run: python tools/discovery_parity.py
+
       - name: Put ffmpeg and ffprobe in build\tools
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         env:
           # Two different builds of the same FFmpeg line, each pinned by URL and
@@ -199,6 +269,7 @@ jobs:
           Remove-Item ffmpeg-tmp -Recurse -Force
 
       - name: Put build\tools on PATH
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $tools = Join-Path $env:GITHUB_WORKSPACE 'build\tools'
@@ -206,6 +277,7 @@ jobs:
           & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
 
       - name: Plan shard ${{ matrix.shard }} of 4
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -215,6 +287,7 @@ jobs:
           Get-Content shard.txt
 
       - name: Unit tests (shard ${{ matrix.shard }} of 4)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
@@ -240,7 +313,9 @@ jobs:
             Write-Error "${marker} was there before the run and could not be removed"
             exit 1
           }
-          python -X faulthandler tools/run_tests.py --marker $marker --timings timings-shard-${{ matrix.shard }}.json @files
+          # مهلة كل ملف: ملف بيعلّق بيتقتل ويتسجل فشل باسمه ووقته، والشارد
+          # بيكمّل باقي الملفات بدل ما يقف لحد مهلة الـjob كلها.
+          python -X faulthandler tools/run_tests.py --marker $marker --file-timeout 300 --timings timings-shard-${{ matrix.shard }}.json @files
           $code = $LASTEXITCODE
           if (-not (Test-Path $marker)) {
             Write-Error "the runner exited ${code} without writing ${marker}: the shard did not finish, whatever the exit code says"
@@ -259,14 +334,30 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   build:
-    # Every shard and the static job must pass before anything is built:
-    # a green pipeline still means every test ran and passed.
-    needs: [static, tests]
+    # The build needs the checkout and the cheap static gate, not the tests.
+    #
+    # The old policy (needs: [static, tests]) made the build wait for the
+    # slowest shard, about five and a half minutes of a run that then took
+    # eleven: on 2026-12-20's run the last shard ended 00:25:22Z and the build
+    # started 00:25:24Z, so the six-minute build was serialised behind the
+    # tests for nothing it needed. It bought no gate either: the seven required
+    # checks still gate the merge, and a green build never stood in for a test
+    # result. A built artifact cannot be published from an untested commit
+    # either - publish-installer.yml only publishes a run dispatched on main
+    # whose whole workflow concluded success.
+    #
+    # static stays: it is twenty seconds, and it is what refuses to build code
+    # that already fails the release checks.
+    needs: [static]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
       - name: Check out the code
         uses: actions/checkout@v4
+        with:
+          # The same checkout as the jobs above: one shape for every job, so
+          # check_release.py can require full history wherever a job checks out.
+          fetch-depth: 0
 
       - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
@@ -279,12 +370,28 @@ jobs:
             requirements-qt.txt
             requirements-build.txt
 
+      # الهوية قبل أي شغل: اللوج بيقول أي commit وأي شجرة الـrun ده بيقيسها،
+      # فحكم جاهزية بعد كده يتقارن بالـSHA ده، مش بذاكرة حد. السكربت بيفشل لو
+      # الـcheckout مش هو الـSHA اللي الـrun متسجل عليه.
+      - name: Record the run identity
+        run: python tools/ci_identity.py
+      # نفس قرار الـstatic: خطوات ثقيلة بس هي اللي بتتخطى، والوظيفة نفسها
+      # بتشتغل وبتخلص بنجاح حقيقي، فالـcheck بيتبلّغ فعلًا.
+      - name: Decide whether this change can affect the program
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: python tools/ci_scope.py --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
+
       - name: Install dependencies
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-qt.txt -r requirements-build.txt
 
       - name: Put ffmpeg and ffprobe in build\tools
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         env:
           # Two different builds of the same FFmpeg line, each pinned by URL and
@@ -390,6 +497,7 @@ jobs:
           Remove-Item ffmpeg-tmp -Recurse -Force
 
       - name: Put build\tools on PATH
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $tools = Join-Path $env:GITHUB_WORKSPACE 'build\tools'
@@ -397,15 +505,18 @@ jobs:
           & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
 
       - name: Build the exe (PyInstaller, one folder)
+        if: steps.scope.outputs.docs_only != 'true'
         run: python -m PyInstaller --noconfirm --clean subflow_qt.spec
 
       - name: Make sure the exe was produced
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           if (-not (Test-Path 'dist\SubFlow4\SubFlow4.exe')) { Write-Error 'dist\SubFlow4\SubFlow4.exe was not produced'; exit 1 }
           Get-Item 'dist\SubFlow4\SubFlow4.exe' | Select-Object FullName, Length
 
       - name: Build the installer (Inno Setup)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $match = Select-String -Path 'video_clean.py' -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
@@ -416,6 +527,7 @@ jobs:
           & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" installer_qt.iss
 
       - name: Check the installer file
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $setup = "dist\SubFlow4_Setup_v$env:APP_VERSION.exe"
@@ -429,6 +541,7 @@ jobs:
           if ($f.Length -lt 5MB) { Write-Error 'the installer is suspiciously small'; exit 1 }
 
       - name: Install the app from the installer (smoke test)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $setup = (Resolve-Path "dist\SubFlow4_Setup_v$env:APP_VERSION.exe").Path
@@ -447,6 +560,7 @@ jobs:
       # input from one place, so a real Arabic recording can replace e2e\sample.mp4
       # without touching the job.
       - name: Make the speech sample for the end-to-end run
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -488,17 +602,22 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_MEDIA_SOURCE=committed e2e/arabic-sample.mp3 (real Arabic speech)'
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=ar'
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=en'
-          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=16'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=17'
 
       - name: Cache the models the end-to-end run needs
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/cache@v4
         with:
           path: |
             ${{ runner.temp }}\subflow-e2e-data\SubFlow\models
             ~/.cache/huggingface
-          key: subflow-e2e-models-${{ runner.os }}-tiny-argos-ar-en-v2
+          # Keyed on the configuration the run uses, which is now the shipped one
+          # (small + auto, so the Argos fallback models plus the whisper small
+          # weights). A change to either default belongs in this key.
+          key: subflow-e2e-models-${{ runner.os }}-shipped-small-auto-ar-en-v3
 
       - name: End-to-end on the installed app (transcribe, translate, burn)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -526,7 +645,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $media = (Resolve-Path 'e2e\sample.mp4').Path
           $control = (Resolve-Path 'e2e\control.mp4').Path
-          $argline = '--e2e --media "{0}" --out "{1}" --src {2} --dst {3} --model tiny --engine argos --media-source "{4}" --negative-control "{5}"' -f $media, $out, $env:E2E_SRC, $env:E2E_DST, $env:E2E_MEDIA_SOURCE, $control
+          # مفيش تجاوز للموديل أو المحرك هنا: الفحص بياخد إعدادات البرنامج
+          # الافتراضية (small + auto) من video_clean.default_settings. التجاوز
+          # من هنا هو اللي خلّى الـCI يثبت إعدادات مفيش مستخدم بياخدها، ومسار
+          # Hy-MT3 ما اتجربش ولا مرة. تشغيل محلي أرخص يمرّر التجاوز بنفسه على
+          # سطر الأوامر؛ التقرير هيسجّله كـ"overridden"، والسطر اللي تحت بيفشل
+          # هنا في الحالة دي.
+          $argline = '--e2e --media "{0}" --out "{1}" --src {2} --dst {3} --media-source "{4}" --negative-control "{5}"' -f $media, $out, $env:E2E_SRC, $env:E2E_DST, $env:E2E_MEDIA_SOURCE, $control
           # The exe is built console=False, so it is a Windows-subsystem program:
           # the call operator returns the moment it starts and leaves $LASTEXITCODE
           # empty, which is how the first version of this step went green without
@@ -542,6 +667,16 @@ jobs:
           if (-not (Test-Path $report)) { Write-Error 'the e2e run wrote no report, so it did not finish'; exit 1 }
           '--- e2e report'
           Get-Content $report
+          # The label has to name what the run actually exercised: the shipped
+          # model and engine. Everything else in the run is forced, and the
+          # report says so on its "settings forced by the run" line. A run that
+          # overrides the model or the engine writes "overridden" instead and
+          # does not match here, so the gate cannot pass on a run that did not
+          # exercise the shipped model and engine.
+          if (-not (Select-String -Path $report -Pattern '^settings: shipped model and engine only \(' -Quiet)) {
+            Write-Error 'the e2e run did not use the shipped model and engine (see the settings: line in the report)'
+            exit 1
+          }
           if (-not (Select-String -Path $report -Pattern '^result: PASS' -Quiet)) { Write-Error 'the e2e report does not say PASS'; exit 1 }
           # A run that skips work returns early and writes fewer checks, so the
           # count is the honest floor here. Wall-clock time is not: with the
@@ -555,28 +690,45 @@ jobs:
           if ($checks -lt [int]$env:E2E_EXPECTED_CHECKS) { Write-Error "the e2e run reported $checks checks, expected at least $($env:E2E_EXPECTED_CHECKS): it skipped work"; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Error "the e2e run exited $($p.ExitCode)"; exit 1 }
 
-      # Gates the moment a signing credential appears in the repository, and
-      # stays out of the way (green, with a line in the log) until then.
-      - name: Verify the Authenticode signature when a signing credential exists
+      # Nothing in this workflow signs anything: no step imports a certificate
+      # and no step runs signtool. So there is no signature to verify, and the
+      # old version of this step was either vacuous (no credential: "skipped",
+      # green) or impossible (credential present: it looked for a valid
+      # signature over unsigned files and could only fail). It now reports the
+      # state it can actually see, and fails if that state changes into one it
+      # cannot explain.
+      - name: Report the signing status of the artefacts (signing is not implemented)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         env:
           SIGNING_PFX_BASE64: ${{ secrets.SUBFLOW_SIGNING_PFX_BASE64 }}
         run: |
-          if (-not $env:SIGNING_PFX_BASE64) {
-            Write-Host 'no signing credential in this repository yet: signature check skipped'
-            exit 0
-          }
           $targets = @(
             (Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\SubFlow4.exe'),
             (Resolve-Path "dist\SubFlow4_Setup_v$env:APP_VERSION.exe").Path
           )
-          $bad = 0
+          if ($env:SIGNING_PFX_BASE64) {
+            Write-Error 'SUBFLOW_SIGNING_PFX_BASE64 is set, but signing is not implemented in this workflow: no step imports the certificate or runs signtool, so these artefacts are unsigned and this check cannot pass. Remove the secret, or add a signing step before this one.'
+            exit 1
+          }
+          Write-Host 'this workflow applies no signature: no step imports a certificate or runs signtool. Reporting what the platform returns for each artefact, not a verification:'
+          $not_measured_as_unsigned = 0
           foreach ($target in $targets) {
             $sig = Get-AuthenticodeSignature -FilePath $target
-            "signature: $target -> $($sig.Status) $($sig.SignerCertificate.Subject)"
-            if ($sig.Status -ne 'Valid') { $bad++ }
+            # The signer note is a finding about this file, so it is printed
+            # only when the status is the one it describes. Printing it before
+            # the check would read as a finding for a status nobody has read.
+            $note = ''
+            if ($sig.Status -eq 'NotSigned') { $note = ', no signer observed' }
+            "measured: $target -> Authenticode status $($sig.Status)$note"
+            if ($sig.Status -ne 'NotSigned') { $not_measured_as_unsigned++ }
           }
-          if ($bad -gt 0) { Write-Error "$bad file(s) are not validly signed"; exit 1 }
+          if ($not_measured_as_unsigned -gt 0) {
+            Write-Error "$not_measured_as_unsigned artefact(s) did not report 'NotSigned'. That is not a pass: this step does not verify a signature, and it only knows how to describe files the platform reports as NotSigned."
+            exit 1
+          }
+          Write-Host 'what this measured, and what it did not: NotSigned is the status the platform returned for these two files. It is not Valid, and the absence of a signature is not a verified good state. This step does not confirm that a file is signed, and it does not prove that no signature exists in another form. For a user it means Windows may warn that the publisher is unrecognized (SmartScreen) or block execution under its settings, and no publisher is identified. The release checklist (docs/windows-updates.md) asks for this status to be reported, and for the warning to be stated.'
+          exit 0
 
       - name: Upload the end-to-end output
         if: always()
@@ -592,7 +744,7 @@ jobs:
       # and the installer, and installs from it - it just leaves no downloadable
       # artifact behind. Nothing about the build itself depends on this flag.
       - name: Upload the app folder
-        if: ${{ inputs.publish_binaries == true }}
+        if: ${{ inputs.publish_binaries == true && steps.scope.outputs.docs_only != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-onedir
@@ -600,7 +752,7 @@ jobs:
           retention-days: 3
 
       - name: Upload the installer
-        if: ${{ inputs.publish_binaries == true }}
+        if: ${{ inputs.publish_binaries == true && steps.scope.outputs.docs_only != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-setup

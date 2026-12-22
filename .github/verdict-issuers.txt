@@ -1,0 +1,11 @@
+# Logins allowed to issue a code or readiness verdict on this repository.
+#
+# One login per line. `#` starts a comment. tools/verdict_gate.py reads this
+# file from the base branch, so adding a reviewer is a reviewed change rather
+# than a settings edit, and a pull request cannot add itself.
+#
+# This list answers "who may issue a verdict". It does not answer whether the
+# two layers were reviewed by two different people: both layers post from the
+# account below today, which the gate reports as same-person dual coverage.
+# See docs/review-chain.md, "The independence question".
+aasememam7800

@@ -21,6 +21,7 @@ import i18n
 from subflow_qt import theme
 from subflow_qt.window import MainWindow
 from test_qt import FakeEngine
+from qt_teardown import destroy  # noqa: E402
 
 
 class SessionStandDownTest(unittest.TestCase):
@@ -36,7 +37,7 @@ class SessionStandDownTest(unittest.TestCase):
         window = MainWindow(engine, engine.load_settings())
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return engine, window
 
     def _catch_messages(self):
@@ -73,7 +74,7 @@ class SessionStandDownTest(unittest.TestCase):
         self.assertTrue(window._standing_down)
         self.assertFalse(window.session_timer.isActive())
         self.assertEqual(len(shown), 1, shown)
-        self.assertIn("Another copy of SubFlow took over", shown[0])
+        self.assertIn("Another copy of Mihbar took over", shown[0])
         self.assertIn("files on the disk were not changed", shown[0])
         self.assertFalse(window.isVisible())
 

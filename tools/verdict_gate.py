@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Turn the verdict comments on a pull request into two status checks.
+
+`verdict_record.py` decides what a valid verdict is. This file is the part that
+talks to GitHub: it reads the event that woke the workflow, fetches the
+comments, runs the rules, and reports `verdict/code` and `verdict/readiness`
+for the commit the pull request is on right now.
+
+It does not post those two as check runs through the API any more. A check run
+created that way was not counted by a required status check even when its name,
+its app and its head all matched the ruleset, so the verdicts never blocked
+anything. `--decision` writes the two results where the workflow's own jobs can
+read them, and the workflow reports them as job checks named exactly
+`verdict/code` and `verdict/readiness`. This file no longer publishes anything:
+a comment on a pull request re-runs the pull_request_target run instead, so the
+check that carries the verdict is always a job check.
+
+Why two checks and not one: the two layers are separate questions, and the
+failure that prompted this was one of them silently missing. Two names make
+"code approved, readiness absent" visible in the checks list instead of buried
+in prose.
+
+Why the checks are posted on the head and not on the merge ref: a verdict
+governs a head. When the head moves the checks are posted again against the new
+head and the old verdict no longer binds, which is the behaviour rule 25 of the
+constitution asks for and the behaviour the audit found missing.
+
+Nothing here runs code from the pull request. The workflow checks out the base
+branch, so a change cannot edit the gate that judges it.
+
+Usage (the workflow passes the event through the environment):
+
+    python tools/verdict_gate.py --event "$GITHUB_EVENT_PATH" \\
+        --event-name "$GITHUB_EVENT_NAME" --repo "$GITHUB_REPOSITORY"
+
+Exit codes: 0 when a decision was reached (whatever its conclusion), 1 when the
+gate could not reach one at all — the workflow then reports both verdicts as
+failed with that reason rather than leaving a required check missing.
+"""
+import argparse
+import datetime
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import verdict_record as vr  # noqa: E402
+
+API = "https://api.github.com"
+CHECK_NAMES = {"code": "verdict/code", "readiness": "verdict/readiness"}
+ISSUER_FILE = ".github/verdict-issuers.txt"
+LAYER_TITLE = {"code": "Code verdict", "readiness": "Readiness verdict"}
+
+
+class ApiError(RuntimeError):
+    pass
+
+
+class Api(object):
+    def __init__(self, repo, token, base_url=API):
+        self.repo = repo
+        self.token = token
+        self.base_url = base_url
+        self._commit_cache = {}
+
+    def _request(self, method, path, payload=None):
+        url = path if path.startswith("http") else self.base_url + path
+        data = None
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": "Bearer %s" % self.token,
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "subflow-verdict-gate",
+        }
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=data, headers=headers,
+                                         method=method)
+        # One retry on a 5xx: GitHub returns 500 from the check-runs endpoint
+        # now and then, and a gate that gives up leaves a required check
+        # missing, which reads to the pull request as a stuck merge.
+        for attempt in (1, 2):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    body = response.read().decode("utf-8")
+                break
+            except urllib.error.HTTPError as error:
+                detail = error.read().decode("utf-8", "replace")[:400]
+                if error.code >= 500 and attempt == 1:
+                    time.sleep(2)
+                    continue
+                raise ApiError("%s %s -> HTTP %s: %s"
+                               % (method, url, error.code, detail))
+            except urllib.error.URLError as error:
+                if attempt == 1:
+                    time.sleep(2)
+                    continue
+                raise ApiError("%s %s -> %s" % (method, url, error))
+        return json.loads(body) if body.strip() else None
+
+    def get(self, path):
+        return self._request("GET", path)
+
+    def post(self, path, payload):
+        return self._request("POST", path, payload)
+
+    def pull(self, number):
+        return self.get("/repos/%s/pulls/%d" % (self.repo, number))
+
+    def issue_comments(self, number):
+        comments = []
+        page = 1
+        while page <= 10:
+            batch = self.get("/repos/%s/issues/%d/comments?per_page=100&page=%d"
+                             % (self.repo, number, page))
+            comments.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
+        return comments
+
+    def commit_parents(self, sha):
+        if sha not in self._commit_cache:
+            info = self.get("/repos/%s/commits/%s" % (self.repo, sha))
+            self._commit_cache[sha] = [p["sha"] for p in info.get("parents", [])]
+        return self._commit_cache[sha]
+
+    def pulls_for_commit(self, sha):
+        data = self.get("/repos/%s/commits/%s/pulls" % (self.repo, sha))
+        return data or []
+
+def read_issuers(path=ISSUER_FILE):
+    if not os.path.exists(path):
+        raise ApiError("%s is missing, so the gate cannot tell who may issue a "
+                       "verdict" % path)
+    issuers = set()
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.split("#", 1)[0].strip()
+            if line:
+                issuers.add(line)
+    if not issuers:
+        raise ApiError("%s lists no issuers" % path)
+    return issuers
+
+
+def aware(text):
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    return datetime.datetime.fromisoformat(text)
+
+
+def collect(api, number, head_sha, issuers, comments=None):
+    """The validated, bound decision for one pull request."""
+    pull = api.pull(number)
+    # The tip of the base branch now, and only that. The sha frozen onto the
+    # pull request when it was opened is not the base any more once main moves,
+    # and a verdict is bound to one exact composition: this head on this base.
+    # When the tip cannot be read the gate says so instead of falling back to a
+    # stale sha, because a stale sha would make an old verdict look current.
+    base_ref = (pull.get("base") or {}).get("ref") or "main"
+    try:
+        base_tip = api.get("/repos/%s/git/ref/heads/%s"
+                           % (api.repo, base_ref))["object"]["sha"]
+    except (ApiError, KeyError, TypeError) as error:
+        raise ApiError("could not read the tip of %s, so no verdict can be "
+                       "bound to a composition: %s" % (base_ref, error))
+    if comments is None:
+        comments = api.issue_comments(number)
+    candidates = []
+    problems = []
+    for comment in comments:
+        body = comment.get("body") or ""
+        if vr.BEGIN not in body:
+            continue
+        try:
+            records = vr.parse_body(body)
+        except vr.VerdictError as error:
+            problems.append("comment %s: %s" % (comment.get("id"), error))
+            continue
+        for raw in records:
+            try:
+                validated = vr.validate(raw)
+            except vr.VerdictError as error:
+                problems.append("comment %s: %s" % (comment.get("id"), error))
+                continue
+            candidates.append({
+                "record": validated,
+                "comment_id": comment.get("id"),
+                "author": (comment.get("user") or {}).get("login", ""),
+                "comment_at": aware(comment.get("created_at")),
+                "url": comment.get("html_url"),
+            })
+    ctx = {
+        "pr": number,
+        "head_sha": head_sha,
+        "base_tip": base_tip,
+        "merge_parents": _MergeParents(api, candidates),
+        "author": "",
+        "comment_at": aware(pull.get("created_at")),
+        "issuers": issuers,
+    }
+    result = vr.evaluate(candidates, ctx)
+    if problems:
+        # A block that exists and cannot be read is not the same as no verdict.
+        # Without this the check says "no valid verdict" and the reviewer posts
+        # the same block again, which the parser refuses for the same reason.
+        for layer in vr.LAYERS:
+            entry = result["layers"][layer]
+            if not entry["passed"]:
+                entry["reason"] = (
+                    "%s; %d verdict block(s) on this pull request could not be "
+                    "read, first: %s" % (entry["reason"], len(problems),
+                                         problems[0]))
+    result["problems"] = problems
+    result["pr"] = number
+    result["head_sha"] = head_sha
+    # The tuple the decision was reached on. The head is the one the caller
+    # asked about; the base is the tip read above, which is the one every
+    # verdict had to name exactly to bind at all.
+    result["base_sha"] = base_tip
+    return result
+
+
+class _MergeParents(dict):
+    """Lazily answers "what are this commit's parents" for tested_merge_sha.
+
+    A dict subclass so the pure evaluator keeps its plain mapping contract,
+    and a missing commit answers with None, which the evaluator refuses.
+    """
+
+    def __init__(self, api, candidates):
+        dict.__init__(self)
+        self._api = api
+        self._shas = {c["record"].get("tested_merge_sha") for c in candidates
+                      if c["record"].get("tested_merge_sha")}
+
+    def get(self, sha, default=None):
+        if sha not in self._shas:
+            return default
+        if sha not in self:
+            try:
+                dict.__setitem__(self, sha, self._api.commit_parents(sha))
+            except ApiError:
+                dict.__setitem__(self, sha, [])
+        return dict.get(self, sha, default)
+
+
+def merge_group_targets(api, event):
+    """Every pull request the queue put into this merge commit.
+
+    The queue builds one commit on top of the base; for a group of entries that
+    commit is a chain of merges. Walking the first-parent chain and taking the
+    second parent of each merge recovers the heads that are about to land, and
+    each of them has to carry its own verdicts.
+    """
+    group = event.get("merge_group") or {}
+    head = group.get("head_sha")
+    base = group.get("base_sha")
+    if not head or not base:
+        raise ApiError("the merge_group event carries no head_sha/base_sha")
+    targets = []
+    current = head
+    seen = set()
+    while current and current != base and current not in seen:
+        seen.add(current)
+        parents = api.commit_parents(current)
+        if len(parents) < 2:
+            # Not a merge commit: nothing queued on top of the base can be
+            # recovered from it, so say so instead of passing on an empty set.
+            raise ApiError("commit %s has %d parent(s), so the queued pull "
+                           "requests cannot be recovered from it"
+                           % (current[:7], len(parents)))
+        queued_head = parents[1]
+        pulls = api.pulls_for_commit(queued_head)
+        match = [p for p in pulls
+                 if (p.get("head") or {}).get("sha") == queued_head]
+        if not match:
+            raise ApiError("head %s in the merge group resolves to no pull "
+                           "request" % queued_head[:7])
+        targets.append((match[0]["number"], queued_head))
+        current = parents[0]
+    if current != base:
+        raise ApiError("the merge group's first-parent chain did not reach the "
+                       "base %s" % base[:7])
+    if not targets:
+        raise ApiError("the merge group contains no pull request")
+    return targets
+
+
+def summary_markdown(result, layer):
+    entry = result["layers"][layer]
+    lines = []
+    if entry["chosen"]:
+        chosen = entry["chosen"]
+        lines.append("**%s** from `%s` at %s"
+                     % (chosen["verdict"], chosen["issuer"], chosen["issued_at"]))
+        lines.append("")
+        lines.append("- head `%s` (the pull request's current head)"
+                     % chosen["head_sha"])
+        lines.append("- scope: %s" % chosen["scope"])
+        lines.append("- evidence seen: %s" % "; ".join(chosen["evidence"]))
+        lines.append("- not tested: %s"
+                     % ("; ".join(chosen["not_tested"]) or "(nothing declared)"))
+        if chosen["url"]:
+            lines.append("- comment: %s" % chosen["url"])
+        if chosen.get("attestation"):
+            lines.append("- attestation: %s `%s` at %s"
+                         % (chosen["attestation"].get("channel", "?"),
+                            chosen["attestation"]["ref"],
+                            chosen["attestation"]["at"]))
+    else:
+        lines.append("**No %s verdict binds PR #%s at head `%s`.**"
+                     % (layer, result["pr"], result["head_sha"]))
+        lines.append("")
+        lines.append("Post a comment on this pull request carrying a "
+                     "`subflow-verdict` block for this exact head. The shape "
+                     "is in `docs/review-chain.md`.")
+    if entry["refused"]:
+        lines.append("")
+        lines.append("Refused verdicts on this pull request:")
+        for item in entry["refused"]:
+            lines.append("- comment %s (%s): %s"
+                         % (item["comment_id"], item["verdict"], item["reason"]))
+    if result.get("problems"):
+        lines.append("")
+        lines.append("Unreadable verdict blocks:")
+        for problem in result["problems"]:
+            lines.append("- %s" % problem)
+    return "\n".join(lines)
+
+
+def independence_line(result):
+    if not result["independent_issuers"]:
+        return ("Independence: no verdict to attribute yet, so this is zero "
+                "reviewers rather than one or two.")
+    if result["same_person_dual"]:
+        return ("Independence: **same-person dual coverage**. The layers above "
+                "come from %s, which is one reviewer, not two."
+                % (", ".join("`%s`" % i for i in result["independent_issuers"])
+                   or "no login"))
+    return ("Independence: %d distinct issuer(s): %s."
+            % (result["independent_reviewers"],
+               ", ".join("`%s`" % i for i in result["independent_issuers"])))
+
+
+def write_decision(path, number, head_sha, result):
+    """Write the two verdicts where the workflow's job checks can read them.
+
+    The gate used to publish the verdicts as check runs created through the
+    API. A check run made that way is not counted by a required status check
+    even when the name, the app and the head all match, so the verdicts never
+    blocked anything. The workflow now runs one job per verdict and the job's
+    own check carries the decision; this file is the hand-off between the job
+    that decides and the jobs that report.
+    """
+    decision = {
+        "pull_request": number,
+        "head_sha": head_sha,
+        "base_sha": result.get("base_sha"),
+        "passed": bool(result["passed"]),
+        "layers": {},
+    }
+    for layer in vr.LAYERS:
+        entry = result["layers"][layer]
+        decision["layers"][layer] = {
+            "check": CHECK_NAMES[layer],
+            "passed": bool(entry["passed"]),
+            "reason": entry["reason"],
+        }
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(decision, handle, indent=1, ensure_ascii=False)
+    print("  decision written: %s" % path)
+    return decision
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--event", required=True,
+                        help="path to the event payload JSON")
+    parser.add_argument("--event-name", required=True,
+                        help="GITHUB_EVENT_NAME")
+    parser.add_argument("--repo", required=True, help="owner/name")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="decide and print, post nothing")
+    parser.add_argument("--decision", default="",
+                        help="write the decision as JSON to this path "
+                             "(used by the workflow's job checks)")
+    parser.add_argument("--issuers", default=ISSUER_FILE)
+    parser.add_argument("--pr", type=int,
+                        help="pull request to evaluate, for workflow_dispatch")
+    args = parser.parse_args(argv)
+
+    with open(args.event, encoding="utf-8") as handle:
+        event = json.load(handle)
+
+    if args.event_name == "issue_comment" and not event.get("issue", {}).get(
+            "pull_request"):
+        print("not a pull request comment; nothing to gate")
+        return 0
+
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    api = Api(args.repo, token)
+    issuers = read_issuers(args.issuers)
+    details = "https://github.com/%s/blob/%s/docs/review-chain.md" % (
+        args.repo, os.environ.get("GITHUB_BASE_REF") or "main")
+
+    if args.event_name == "merge_group":
+        targets = merge_group_targets(api, event)
+    elif args.event_name == "issue_comment":
+        number = event["issue"]["number"]
+        targets = [(number, api.pull(number)["head"]["sha"])]
+    elif args.event_name in ("pull_request_target", "pull_request"):
+        pull = event["pull_request"]
+        targets = [(pull["number"], pull["head"]["sha"])]
+    elif args.event_name == "workflow_dispatch":
+        number = args.pr or (event.get("inputs") or {}).get("pr")
+        if not number:
+            raise ApiError("workflow_dispatch needs --pr or an inputs.pr")
+        number = int(number)
+        targets = [(number, api.pull(number)["head"]["sha"])]
+    else:
+        raise ApiError("unsupported event %r" % args.event_name)
+
+    failures = 0
+    for number, head_sha in targets:
+        result = collect(api, number, head_sha, issuers)
+        print("PR #%s head %s -> %s" % (number, head_sha,
+                                        "PASS" if result["passed"] else "BLOCKED"))
+        for layer in vr.LAYERS:
+            entry = result["layers"][layer]
+            print("  %-18s %-8s %s" % (CHECK_NAMES[layer],
+                                       "pass" if entry["passed"] else "fail",
+                                       entry["reason"]))
+        print("  %s" % independence_line(result))
+        if args.decision:
+            write_decision(args.decision, number, head_sha, result)
+        if args.dry_run:
+            print(summary_markdown(result, "code"))
+        else:
+            print("  decision only: the workflow reports it as the job checks "
+                  "%s and %s" % (CHECK_NAMES["code"], CHECK_NAMES["readiness"]))
+        if not result["passed"]:
+            failures += 1
+    # Exit 0 either way: the check runs carry the decision, and a blocked pull
+    # request is a red check, not a crashed workflow. A crash here would leave
+    # a required check missing, which is a different and worse failure.
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ApiError as error:
+        print("verdict gate could not reach a decision: %s" % error,
+              file=sys.stderr)
+        sys.exit(1)

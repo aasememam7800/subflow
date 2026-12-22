@@ -10,7 +10,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import bidi, theme
 from .state import LOW_CONFIDENCE
-from .strings import tr
+from .strings import edited_count, tr
 from .widgets import button, label
 
 ROW_HEIGHT = 46
@@ -780,7 +780,8 @@ class LinesPanel(QtWidgets.QWidget):
             self.strip_text.setText(tr("no_edits"))
             self.strip_undo.setEnabled(False)
             return
-        text = tr("edited_lines") % int(edits)
+        # الصيغة بتيجي من عدّاد بيعرف حالات العربي الأربعة، مش من قالب جمع واحد
+        text = edited_count(edits)
         if self.lineset.last_edit:
             text += "  —  " + tr("last_edit_line") % int(self.lineset.last_edit)
         self.strip_text.setText(text)

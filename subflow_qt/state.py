@@ -8,6 +8,8 @@ import os
 
 from PySide6 import QtCore
 
+import langs
+
 from . import bidi, stages
 
 WAITING = "waiting"
@@ -630,6 +632,11 @@ class LineSet(QtCore.QObject):
         return self.save()
 
 
+# علامة «الملفات مش على لغة واحدة». بتتعرض في بطاقة القالب وبس: مش لغة، فمش
+# بتنزل في القالب ولا في الإعدادات ولا توصل للمحرك كلغة مصدر.
+MIXED_SOURCE = "\x00mixed"
+
+
 class Preset(object):
     """قالب العميل: الاسم، زوج اللغات، المحرك، الأسلوب، مجلد الإخراج، التسمية."""
 
@@ -666,6 +673,9 @@ class Preset(object):
 
 
 PHASE_KEYS = {
+    # الشيب بياخد الكلمة القصيرة، والجملة الكاملة (state_no_speech) هي اللي
+    # سطر الأعداد بيقولاها. الجملة في الشيب كانت بتتقص هي واسم الملف.
+    "no_speech": "state_no_speech_short",
     "done_without_translation": "state_without_translation",
     "done_without_burn": "state_without_burn",
     "done_without_translation_and_burn": "state_without_translation_and_burn",
@@ -752,13 +762,15 @@ class Batch(QtCore.QObject):
 
     # ---------- القالب ----------
     def _load_preset(self):
+        # الاتجاه مكان واحد: القالب. المفاتيح القديمة بتتشال عند التحميل كمان
+        # مش عند الحفظ بس، فأول حفظ بعد الترقية بيمسحها من الملف.
+        langs.forget_stale_pair(self.settings)
         saved = self.settings.get("client_preset")
         if isinstance(saved, dict) and saved:
             return Preset.from_dict(saved)
         preset = Preset(name=self.settings.get("client_name", "") or "",
                         out_dir=self.settings.get("out_dir") or self._default_out())
-        preset.src = self.settings.get("preset_src", "ar")
-        preset.dst = self.settings.get("preset_dst", "en")
+        preset.src, preset.dst = langs.preset_pair(self.settings)
         preset.engine_name = self.settings.get("preset_engine") or self.default_engine()
         preset.naming = self.settings.get("preset_naming") or "{name}_{lang}"
         return preset
@@ -777,12 +789,19 @@ class Batch(QtCore.QObject):
             return ""
 
     def save_preset(self):
+        # القالب بيتحفظ بلغة حقيقية. العلامة دي لو وصلت هنا (مسار المفروض ما
+        # يحصلش، و`_collect` بيمنعه) بترجع آخر لغة حقيقية محفوظة، ومفيش لغة
+        # محفوظة يعني "auto": «كل ملف بلغته» — مش نص بيشبه لغة.
+        if str(self.preset.src or "") == MIXED_SOURCE:
+            stored = str(self.settings.get("preset_src") or "")
+            self.preset.src = stored if stored and stored != MIXED_SOURCE else "auto"
         self.settings["client_preset"] = self.preset.as_dict()
         self.settings["preset_src"] = self.preset.src
         self.settings["preset_dst"] = self.preset.dst
         self.settings["preset_engine"] = self.preset.engine_name
         self.settings["preset_naming"] = self.preset.naming
         self.settings["client_name"] = self.preset.name
+        langs.forget_stale_pair(self.settings)
         try:
             self.engine.save_settings(self.settings)
         except Exception:

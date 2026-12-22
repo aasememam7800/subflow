@@ -21,17 +21,52 @@ jobs:
     # no longer uploads artifacts, so an automatic publish triggered by one would
     # have nothing to copy - and a pull request's build must never become the
     # public download.
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main') }}
+    #
+    # github.ref is the third door, and it is not the same question as the run
+    # being named. A dispatch can pick any branch in the UI, and the workflow
+    # file that then runs is that branch's copy of this one, with contents:
+    # write. Requiring refs/heads/main here means the job only ever runs from
+    # main's own copy of this file.
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main')) }}
     runs-on: ubuntu-latest
+    # Two limits this workflow cannot remove, written down so the checks below
+    # are not read as more than they are:
+    #
+    # 1. Which revision of this workflow runs is repository policy, not something
+    #    a workflow file can enforce. The ref condition above stops a dispatch
+    #    from a branch; it cannot stop someone who can write to main from editing
+    #    this file and dispatching it. That is branch protection and access, not
+    #    YAML.
+    # 2. Publishing replaces the builds branch with a fresh orphan commit and
+    #    force-pushes it. That is deliberate - the branch carries one part set
+    #    and nothing else - but the consequence is that a previously published
+    #    part set disappears when a new one lands, and a download already running
+    #    against the old set cannot finish. An older build lives in that run's
+    #    artifacts, not in this branch.
     steps:
       - name: Work out which run to copy from
         id: pick
+        env:
+          # The dispatch input is passed as an environment value and read as
+          # data: what a person types into that box is compared, never run as
+          # part of this script.
+          DISPATCH_RUN_ID: ${{ github.event.inputs.run_id }}
+          TRIGGERING_RUN_ID: ${{ github.event.workflow_run.id }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "run_id=${{ github.event.inputs.run_id }}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            run_id="$DISPATCH_RUN_ID"
           else
-            echo "run_id=${{ github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
+            run_id="$TRIGGERING_RUN_ID"
           fi
+          case "$run_id" in
+            ''|*[!0-9]*)
+              echo "::error::That is not a run id: '$run_id'. Give the number of a finished Build Windows exe run."
+              exit 1
+              ;;
+          esac
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
 
       - name: Check the build has binaries to publish
         id: check
@@ -40,6 +75,38 @@ jobs:
           RUN_ID: ${{ steps.pick.outputs.run_id }}
         run: |
           set -euo pipefail
+          # A run id can be named by hand, and a pull request's build is a run
+          # like any other. The automatic trigger above already refuses anything
+          # that was not a dispatched build of main; the manual one took whatever
+          # run it was given, so the same questions are asked of the named run
+          # here, and each one that fails says which it was.
+          #
+          # The artifact is not the whole answer. The build job does not wait for
+          # the test job, so a green artifact can come from a run whose tests
+          # failed: the presence of an artifact does not prove the tests passed,
+          # and conclusion=success does.
+          run=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID")
+          branch=$(printf '%s' "$run" | jq -r '.head_branch // ""')
+          event=$(printf '%s' "$run" | jq -r '.event // ""')
+          workflow=$(printf '%s' "$run" | jq -r '.path // ""')
+          workflow_name=$(printf '%s' "$run" | jq -r '.name // ""')
+          conclusion=$(printf '%s' "$run" | jq -r '.conclusion // ""')
+          if [ "$branch" != "main" ]; then
+            echo "::error::Run $RUN_ID was built from branch '$branch', not main; only a build of main is published."
+            exit 1
+          fi
+          if [ "$event" != "workflow_dispatch" ]; then
+            echo "::error::Run $RUN_ID was started by '$event', not workflow_dispatch; a build nobody asked to publish is not published."
+            exit 1
+          fi
+          if [ "$workflow" != ".github/workflows/build-windows.yml" ] || [ "$workflow_name" != "Build Windows exe" ]; then
+            echo "::error::Run $RUN_ID is '$workflow_name' from '$workflow', not 'Build Windows exe' from .github/workflows/build-windows.yml; only that build is published."
+            exit 1
+          fi
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::Run $RUN_ID finished '$conclusion', not success; a run that did not pass does not publish."
+            exit 1
+          fi
           count=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID/artifacts" \
                     --jq '[.artifacts[] | select(.name == "SubFlow4-setup")] | length')
           if [ "$count" = "0" ]; then
@@ -61,6 +128,9 @@ jobs:
 
       - name: Split into parts and push to the builds branch
         if: ${{ steps.check.outputs.found == 'yes' }}
+        env:
+          # Same rule as the input: the id reaches the commit message as a value.
+          RUN_ID: ${{ steps.pick.outputs.run_id }}
         run: |
           set -euo pipefail
           ls -l /tmp/artifact
@@ -77,5 +147,5 @@ jobs:
           cp /tmp/artifact/part_* /tmp/artifact/setup.sha256 builds/
           ls -l builds
           git add -A builds
-          git commit -q -m "Installer parts for run ${{ steps.pick.outputs.run_id }}"
+          git commit -q -m "Installer parts for run $RUN_ID"
           git push --force origin builds

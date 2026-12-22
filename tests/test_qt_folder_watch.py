@@ -18,6 +18,7 @@ import i18n
 from subflow_qt import folder_watch, theme
 from subflow_qt.folder_watch import Fingerprint, History, Inbox, check_input, scan_directory
 from subflow_qt.window import MainWindow
+from qt_teardown import destroy  # noqa: E402
 
 
 class FolderWatchPolicyTest(unittest.TestCase):
@@ -238,7 +239,7 @@ class FolderWatchQtTest(unittest.TestCase):
 
         with patch.object(window_module, "WatchPanel", Probe):
             window = MainWindow(self.engine, self.engine.load_settings())
-            self.addCleanup(window.close)
+            self.addCleanup(destroy, window)
         self.assertTrue(seen.get("busy"),
                         "the watch panel is built before window.busy exists: a "
                         "scan landing in that window raises AttributeError out of "
@@ -339,7 +340,11 @@ class FolderWatchQtTest(unittest.TestCase):
             path.write_bytes(b"slow")
             self.wait_state(path, "running")
             self.assertTrue(wait_until(self.app, lambda: bool(self.engine.calls), 2))
-            self.assertTrue(self.window.close())
+            # القفل بقى مؤجّل: الضغطة بترجّع False والنافذة بتكمّل لوحدها لما
+            # الشغل يقف. اللي بيمسكه الاختبار: السجل بيسجّل «cancelled».
+            self.assertFalse(self.window.close(), "the close was accepted synchronously")
+            self.assertTrue(wait_until(self.app, lambda: not self.window._close_pending, 15),
+                            "the window never finished closing")
         rows = History(self.watch.history_path).recent(10)
         self.assertEqual([row["state"] for row in rows], ["cancelled"])
         Path(self.watch.history_path).unlink()
