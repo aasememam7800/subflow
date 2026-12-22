@@ -667,10 +667,14 @@ jobs:
           if (-not (Test-Path $report)) { Write-Error 'the e2e run wrote no report, so it did not finish'; exit 1 }
           '--- e2e report'
           Get-Content $report
-          # الإعدادات اللي اتفحصت لازم تكون إعدادات البرنامج، مش إعداد أرخص
-          # مكتوب في الـworkflow. الفحص نفسه بيقول أي إعداد شغّل.
-          if (-not (Select-String -Path $report -Pattern '^settings: shipped defaults \(' -Quiet)) {
-            Write-Error 'the e2e run did not use the shipped settings (see the settings: line in the report)'
+          # The label has to name what the run actually exercised: the shipped
+          # model and engine. Everything else in the run is forced, and the
+          # report says so on its "settings forced by the run" line. A run that
+          # overrides the model or the engine writes "overridden" instead and
+          # does not match here, so the gate cannot pass on a run that did not
+          # exercise the shipped model and engine.
+          if (-not (Select-String -Path $report -Pattern '^settings: shipped model and engine only \(' -Quiet)) {
+            Write-Error 'the e2e run did not use the shipped model and engine (see the settings: line in the report)'
             exit 1
           }
           if (-not (Select-String -Path $report -Pattern '^result: PASS' -Quiet)) { Write-Error 'the e2e report does not say PASS'; exit 1 }
