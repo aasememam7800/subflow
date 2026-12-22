@@ -306,3 +306,137 @@ decide. This document records the state of the platform, not the decision:
   reference and time. It is recorded and shown in the check output; it is not
   treated as a second identity, because a reference inside a comment is still
   written by whoever holds the account.
+
+## 5. The gate that protects the gate
+
+A ruleset is a settings page, and a settings page can be changed by anyone with
+admin and leave no record anywhere. `tools/ruleset_guard.py` reads the live
+ruleset for `main` on a schedule and on any change under `.github/`, and fails
+when the `pull_request` rule is gone, when the required contexts no longer match
+the baseline in `.github/ruleset-baseline.json`, when "branches must be up to
+date" is switched off, when the ruleset has been edited at all since that
+baseline was written, or when any of the last twenty commits on `main` did not
+arrive as a pull request merge committed by GitHub.
+
+That last check is the one that would catch a bypass after the fact. A merge
+made on someone's laptop and pushed looks exactly like a real merge in its
+message, but its committer is the person, not GitHub.
+
+## 6. Not stacking merges onto a red main
+
+`tools/main_red.py` answers one question: is a required check on the tip of
+`main` known to have failed. Pending is not red and missing is not red, because
+every merge leaves `main` pending for half an hour and a gate that cries wolf
+gets ignored. `plan` names the commit that introduced the red tip and the
+revert command, including the `-m 1` a merge commit needs.
+
+## 7. A cancelled check is red, and a re-run is not a first attempt
+
+The main-is-red detector treats `cancelled` as red, on purpose. A required
+context that was cancelled did not pass; nobody knows what it would have done,
+and the one thing that is certain is that the merge commit was never tested by
+it. The same goes for `timed_out`, `startup_failure` and `action_required`.
+
+A re-run is not a green first attempt either. If a shard is cancelled halfway
+and the run is re-run, the re-run can be green and the first attempt is still a
+thing that happened to main. Rule 23 of the constitution says a flaky test is
+fixed rather than re-run; a cancelled test is the same argument one step
+earlier, and cancelling a slow job to free capacity is how a suite stops being
+evidence.
+
+So when the detector says main is red because a context was cancelled, it is
+not being wrong about the branch. It is reporting that the branch was left in a
+state nobody measured, and the fix is to run it again properly rather than to
+teach the detector that cancellation counts as success.
+
+## 8. Who may re-run a required check, and why a shard looks hung
+
+**A cancelled required check is evidence, not noise.** Only the owner of the
+review may re-run it. A re-run is allowed for a runner failure that the run
+itself reports; it is not allowed because a shard has been running longer than
+someone expected. When a required context is cancelled, the merge commit was
+never tested, and the record of that must survive rather than be replaced by a
+green re-run an hour later.
+
+**A cancelled shard and a failed shard are different facts, and the gate says
+which.** Both are red to the detector, because neither one tested the commit,
+but the check output names the conclusion: `failure` means the code failed,
+`cancelled` means nobody found out. Collapsing the two into "red" is how a
+cancelled run becomes a rerun becomes a green that proves nothing.
+
+**The temptation is real and it is a defect on our side.** Shard weights come
+from `tools/test_timings.json`, and that file's measured source is run
+50452825686 from #176, taken before the Qt workspace files were split out. So
+four files on `main` today are costed at the 5-second default while they are
+minutes of work each: `tests/test_qt_close_lock.py`,
+`tests/test_qt_right_click.py`, `tests/test_qt_teardown.py`, and
+`tests/test_verdict_record.py`, which arrived with #199 and is both the newest
+and the largest of them at 41 cases. Two more arrive with #202
+(`test_qt_burn_colour_survives_restart`, `test_qt_burn_preset`). Any shard
+holding them looks hung at the estimate (8.6 minutes) while it is merely
+mis-weighted. Regenerating the timings from a
+real full Windows run removes the trigger. Until then, a shard that runs long
+is a known defect in the planner, not a reason to cancel it.
+
+## 9. What a wedged shard costs, measured
+
+Section 8 reads a shard that runs long as a mis-weighted planner. On 19 December
+that was only half the story: `tests/test_qt_right_click.py` did not merely cost
+more than its weight, it wedged, and the price of a wedge is now measured rather
+than estimated.
+
+Four `tests (shard 2 of 4)` jobs reached the job's sixty-minute ceiling on four
+different commits that evening:
+
+| job | started | completed | conclusion |
+| --- | --- | --- | --- |
+| 155962722710 | 22:04:38Z | 23:04:43Z | `cancelled` |
+| 155964921518 | 22:13:35Z | 23:13:40Z | `cancelled` |
+| 155965625694 | 22:18:50Z | 23:18:54Z | `cancelled` |
+| 155965912873 | 22:20:25Z | 23:20:29Z | `cancelled` |
+
+A fifth was still running when this was written. The four are not one branch's
+bad luck either: they are on `feat/capability-manifest` and `ci/quality-gates`,
+across four different commits, and the run on `main` is the fifth. A defect that
+follows the shard rather than a branch is a defect in how the shard runs, not in
+what any one branch changed.
+
+**The comparison this rests on.** Shard 2 plans the same 31 files in the same
+order on `a2183b5e` (main, without the fix) and on `e43930b8` (with it), and so
+do shards 1, 3 and 4 - checked by running `tools/shard_plan.py` against both
+trees rather than by eye. Same shard, same files, same order: `a2183b5e` reaches
+the sixty-minute ceiling, and the first fixed head `685dfce6` finishes the same
+shard in 4m10s with `tests/test_qt_right_click.py` passing its ten tests in
+8.128s. The only difference between those trees is that file and the baseline
+entry that moves with it.
+
+**What that does not establish.** The mechanism. The file alone on Windows at
+the pre-fix base passes in 7.012s (run 50555266567, nine tests), so whatever
+wedges needs the shard's context rather than the file by itself; the guard
+removes an unbounded wait that is the only difference in that shard, and nobody
+has seen the dialog. The inference is strong and it is still an inference, so a
+stall returning after this fix is a live possibility and should be read as new
+information rather than as the fix having been wrong.
+
+Three things follow from those rows, and each one argues for a per-test timeout
+rather than for a longer job timeout.
+
+**A timeout does not record as a failure.** All four are `conclusion: cancelled`
+at the job, at the running step and at the check run. The timeout survives only
+as an annotation on the check run: "The job has exceeded the maximum execution
+time of 1h0m0s", next to "The operation was canceled." A rule that accepts only
+a final failing conclusion cannot see this as a failure, although an hour of CI
+was spent to learn nothing.
+
+**A timeout takes the evidence with it.** The upload step warns "No files were
+found with the provided path: timings-shard-2.json". Per-test timings are
+written only when the runner finishes, so a wedge leaves `tools/test_timings.json`
+exactly as stale as it was, and the file that wedged is costed at the
+five-second default again on the next run. The measurement that would have
+re-weighted it is the first thing the timeout destroys.
+
+**The silence is the expensive part.** The log stops mid-file without naming a
+test, so the hour yields neither a red line to fix nor a number to re-weight.
+On the same commit, `tests/test_qt_right_click.py` ran its ten tests in 8.128s
+once the modal in its cleanup was removed (#207). A per-test timeout would have
+named the test in minutes; the job timeout named nothing in an hour.
