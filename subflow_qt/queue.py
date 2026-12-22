@@ -345,11 +345,7 @@ class QueueRow(QtWidgets.QFrame):
         renamed = self._name_full != name
         if renamed:
             self._name_full = name
-            self.name.setText(self._leading_mark() + name)
-        # الشيب ما بيتقصّش: التخطيط كان بيزنقه لما اسم الملف يطول، فالنص
-        # العربي كان بيتقطع من أوله. الحد الأدنى بيسيب اسم الملف هو اللي
-        # يتقصّ (هو اللي فيه التلميح بالاسم الكامل).
-        self.chip.setMinimumWidth(self.chip.sizeHint().width())
+            self.name.setText(name)
         # عرض الشارة بيتغيّر مع نص الحالة من غير resize، فالاسم بيتعاد قصه لما
         # العرض ده يتغيّر - مش لما الاسم يتغيّر بس. والاسم الكامل بيتسجّل قبل
         # المقارنة، فالصف الجديد بيتقص مرة واحدة مش مرتين.
@@ -556,17 +552,11 @@ class QueueRow(QtWidgets.QFrame):
             return
         room = _name_room(self.contentsRect().width(),
                           self.chip.sizeHint().width())
-        full = self._leading_mark() + (self._name_full
-                                       or bidi.filename(self.entry.name))
+        full = self._name_full or bidi.filename(self.entry.name)
         elided = self.name.fontMetrics().elidedText(
             full, QtCore.Qt.ElideMiddle, room)
         if elided != self.name.text():
             self.name.setText(elided)
-
-    def eventFilter(self, watched, event):
-        if watched is self.name and event.type() == QtCore.QEvent.FontChange:
-            self._fit_name()
-        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -580,7 +570,14 @@ class QueueRow(QtWidgets.QFrame):
             self._texts()
 
     def eventFilter(self, watched, event):
-        """ظهور سطر التقدّم واختفاؤه بيغيّروا ارتفاع الكارت في نفس اللحظة."""
+        """تغيير الخط بيعيد القص، وظهور سطر التقدّم واختفاؤه بيغيّر الارتفاع.
+
+        الاتنين كانوا نسختين من نفس الدالة قبل الدمج: نسخة main بتراقب خط
+        الاسم، ونسخة الفرع بتراقب سطر المرحلة. لو سبناها مكررة، واحدة بس
+        اللي بتتنفّذ، فالدمج بيجمعهم هنا.
+        """
+        if watched is self.name and event.type() == QtCore.QEvent.FontChange:
+            self._fit_name()
         if watched is self.stage_line and event.type() in (QtCore.QEvent.Show,
                                                            QtCore.QEvent.Hide):
             self._apply_height()
