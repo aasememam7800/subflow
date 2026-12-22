@@ -248,7 +248,7 @@ class FrozenClaimsTest(WindowTest):
     def test_the_tray_tooltip_does_not_claim_a_folder_watch(self):
         _engine, window = self.make()
         self.assertFalse(frozen.enabled("folder_watch"))
-        self.assertEqual(window.tray.toolTip(), "SubFlow")
+        self.assertEqual(window.tray.toolTip(), "Mihbar")
 
     def test_the_readme_does_not_advertise_the_frozen_vertical_export(self):
         with open(os.path.join(ROOT, "README.txt"), encoding="utf-8") as handle:

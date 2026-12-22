@@ -2705,7 +2705,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.app_quit_action.setText(tr("tray_quit"))
         if self.update_check_action is not None:
             self.update_check_action.setText(tr("update_check_now"))
-        self.tray.setToolTip("Mihbar: " + tr("watch_title"))
+        self.tray.setToolTip(("Mihbar: " + tr("watch_title"))
+                             if frozen.enabled("folder_watch") else "Mihbar")
 
     def _sync_tray(self):
         active = bool(getattr(self.watch, "folder", "")) and \
