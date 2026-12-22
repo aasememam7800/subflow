@@ -205,11 +205,13 @@ class FakeEngine(object):
             return "key_missing"
         return "keyed" if self.engine_needs_key(name) else "online"
 
-    def translate_engine_paid(self, name):
-        return name in ("deepl", "google_cloud", "google")
+    # مفيش translate_engine_paid هنا: المنتج مش عنده الدالة دي، ووجودها في
+    # البديل كان بيخفي إن الشريحتين مش بتشتغل. البديل بيشبه المنتج.
 
     def online_engine(self, name):
-        return str(name or "").lower() in ("google", "mymemory", "deepl", "google_cloud")
+        # السؤال بيتسأل من المنتج نفسه: القوايم في translate.py، مش نسخة هنا.
+        import translate
+        return bool(translate.is_online_engine(name))
 
     def engine_blocker(self, name, settings=None, src="", dst=""):
         # صفحة الترجمة بتسأل قبل ما تشتغل، والرد "" معناه المحرك قادر

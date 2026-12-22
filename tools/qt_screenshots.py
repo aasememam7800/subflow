@@ -158,8 +158,8 @@ class DemoEngine(object):
     def translate_engines(self, _settings=None):
         return [("Argos (offline)", "argos"), ("Google (online)", "google")]
 
-    def translate_engine_paid(self, name):
-        return name in ("google", "deepl")
+    def online_engine(self, name):
+        return str(name or "").lower() in ("google", "mymemory", "deepl", "google_cloud")
 
     def translate_languages(self):
         return [("Arabic", "ar"), ("English", "en")]

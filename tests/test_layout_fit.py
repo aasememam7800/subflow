@@ -1069,7 +1069,7 @@ class PreflightFitTest(unittest.TestCase):
             self.addCleanup(setattr, PreflightDialog, "_available", original)
         return rect
 
-    def dialog(self, lang="en", scale=100, files=3):
+    def dialog(self, lang="en", scale=100, files=3, engine=None):
         """نافذة «قبل البدء» على طابور فيه عدد ملفات، بنفس اللي المستخدم بيعمله."""
         import tempfile
         from subflow_qt.preflight import PreflightDialog
@@ -1085,7 +1085,7 @@ class PreflightFitTest(unittest.TestCase):
         # نفس اللي بيحصل من صفحة الإعدادات: الخط بيتغيّر على التطبيق كله
         self.theme.apply(self.app, True, scale)
         self.addCleanup(self.theme.apply, self.app, True, 100)
-        engine = FakeEngine()
+        engine = engine if engine is not None else FakeEngine()
         batch = Batch(engine, engine.load_settings())
         folder = tempfile.mkdtemp()
         for index in range(files):
@@ -1252,6 +1252,76 @@ class PreflightFitTest(unittest.TestCase):
                         cut, [],
                         "%s %d%% %d files: text is cut in a %d px dialog: %s"
                         % (lang, scale, files, dialog.width(), "; ".join(cut)))
+
+    # ---------- الشريحتان ----------
+    def test_the_two_chips_follow_the_engine_that_is_selected(self):
+        """«محلي» و«أونلاين» بيقولوا فين بيتعالج النص، لكل محرك في قايمة المنتج.
+
+        مفيش بديل في الطريق ده: النافذة بتتبني على المحرك الحقيقي، والتصنيف
+        بيتسأل من `engine.online_engine` اللي الواجهة بتناديها. البديل اللي كان
+        هنا هو اللي خبّى العيب: كان معرّف `translate_engine_paid`، وهي دالة
+        المنتج مش عنده، فكل نداء كان بينجح في الاختبار وبيفشل في النسخة.
+
+        الحالة بتتحدد قبل كل ضغطة، والضغطة على الزرار نفسه (click)، مش على
+        المعالج: شريحة بتغلط لما تبدأ من حالة معينة بس لازم تتلقط.
+        """
+        import translate
+
+        try:
+            import engine as product
+        except Exception as error:  # pragma: no cover - زي test_qt_real_engine
+            self.skipTest("needs the real engine: %s" % error)
+
+        self.screen(*self.SMALL)
+        listed = [str(name) for _label, name in product.translate_engines({})]
+        self.assertEqual(len(listed), 7,
+                         "the product list should be seven names, not %s" % listed)
+        # دالة المنتج والطبقة اللي تحتها لازم يتفقوا على كل اسم
+        for name in listed:
+            self.assertEqual(
+                bool(product.online_engine(name)),
+                bool(translate.is_online_engine(name)),
+                "%s: engine.online_engine and translate disagree" % name)
+
+        dialog = self.dialog("en", 100, 3, engine=product)
+        card = dialog.preset_card
+        self.assertEqual(
+            [str(card.engine.itemData(index) or "") for index in range(card.engine.count())],
+            listed, "the dialog does not offer the product's engine list")
+        for name in listed:
+            online = bool(product.online_engine(name))
+            for side, chip in (("cloud", card.cloud_chip), ("local", card.local_chip)):
+                # المحرك بيتختار من القايمة زي ما المستخدم بيعمله، والشريحتين
+                # لازم يتبعوه من غير ما حد يضغط عليهما
+                card.engine.setCurrentIndex(card.engine.findData(name))
+                self.assertEqual(
+                    card.cloud_chip.isChecked(), online,
+                    "%s: the cloud chip is %s and the engine is %s"
+                    % (name, card.cloud_chip.isChecked(),
+                       "online" if online else "local"))
+                self.assertEqual(card.local_chip.isChecked(), not online,
+                                 "%s: the local chip disagrees with the cloud chip" % name)
+                chip.click()
+                chosen = str(card.engine.currentData() or "")
+                if side == "cloud":
+                    self.assertTrue(product.online_engine(chosen),
+                                    "%s: Online selected %r, which is not online"
+                                    % (name, chosen))
+                else:
+                    self.assertFalse(product.online_engine(chosen),
+                                     "%s: Local selected %r, which is online"
+                                     % (name, chosen))
+                    self.assertNotEqual(chosen, "auto",
+                                        "%s: Local selected auto, which is a chain" % name)
+                # وبعد الضغط الشريحتين بيوصفوا اللي اتختار فعلًا
+                self.assertEqual(card.cloud_chip.isChecked(),
+                                 bool(product.online_engine(chosen)),
+                                 "%s: after %s the cloud chip disagrees with %r"
+                                 % (name, side, chosen))
+                self.assertEqual(card.local_chip.isChecked(),
+                                 not bool(product.online_engine(chosen)),
+                                 "%s: after %s the local chip disagrees with %r"
+                                 % (name, side, chosen))
 
     # ---------- اتجاه النص ----------
     def test_the_arabic_engine_note_starts_right_to_left(self):

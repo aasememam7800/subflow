@@ -187,6 +187,10 @@ class PresetCard(QtWidgets.QFrame):
         self.cloud_chip.setCheckable(True)
         self.local_chip.clicked.connect(lambda: self._pick_side("local"))
         self.cloud_chip.clicked.connect(lambda: self._pick_side("cloud"))
+        # اختيار محرك من القايمة بيغيّر الشريحتين على طول: من غير الربط ده
+        # الشريحة بتفضل على حالها لحد ما حد يضغط عليها، فتقول «محلي» عن محرك
+        # أونلاين. و«_fill_engines» بيقفل الإشارات وقت التعبئة، فمفيش نداء زايد.
+        self.engine.currentIndexChanged.connect(self._sync_side)
         engine_row.addWidget(self.engine, 1)
         engine_row.addWidget(self.local_chip)
         engine_row.addWidget(self.cloud_chip)
@@ -408,24 +412,37 @@ class PresetCard(QtWidgets.QFrame):
         else:
             self.device_hint.setText(tr("device_no_gpu"))
 
-    def _sync_side(self):
-        paid = False
+    def _online(self, name):
+        """المحرك ده بيبعت النص بره الجهاز؟ السؤال اللي الشريحتين بيسألوه.
+
+        بيتسأل من `engine.online_engine` اللي بيقرا قوايم المحركات في
+        translate.py، مش من نسخة تانية من القوايم هنا. والسؤال مش «مدفوع»:
+        MyMemory أونلاين ومجاني، فالاتنين مش نفس الحاجة.
+
+        "auto" مش محرك: سلسلة على المحركين المحليين (translate.py:869-870،
+        «Hy-MT3 عند الجاهزية وArgos fallback فقط، بلا أونلاين صامت»)، فمكانها
+        مع المحلي.
+        """
+        if str(name or "") == "auto":
+            return False
         try:
-            paid = bool(self.batch.engine.translate_engine_paid(self.engine.currentData() or ""))
+            return bool(self.batch.engine.online_engine(name))
         except Exception:
-            paid = False
-        self.cloud_chip.setChecked(paid)
-        self.local_chip.setChecked(not paid)
+            return False
+
+    def _sync_side(self):
+        online = self._online(self.engine.currentData() or "")
+        self.cloud_chip.setChecked(online)
+        self.local_chip.setChecked(not online)
 
     def _pick_side(self, side):
-        want_paid = side == "cloud"
+        """«محلي» بتختار أول محرك محلي (مش auto)، و«أونلاين» أول محرك أونلاين."""
+        want_online = side == "cloud"
         for index in range(self.engine.count()):
-            data = self.engine.itemData(index)
-            try:
-                paid = bool(self.batch.engine.translate_engine_paid(data))
-            except Exception:
-                paid = False
-            if paid == want_paid:
+            data = str(self.engine.itemData(index) or "")
+            if not want_online and data == "auto":
+                continue
+            if self._online(data) == want_online:
                 self.engine.setCurrentIndex(index)
                 break
         self._sync_side()
@@ -542,12 +559,11 @@ def _fill_engines(box, batch, current):
             engines = []
     index = 0
     for position, (name, value) in enumerate(engines):
-        try:
-            paid = bool(batch.engine.translate_engine_paid(value))
-        except Exception:
-            paid = False
+        # مفيش علامة «مدفوع» هنا: مصدرها الوحيد اللي كان موجود كان دالة مش في
+        # المنتج، وعلامة غلط أسوأ من مفيش علامة. اللي بيفرق في الشاشة دي هو
+        # فين بيتعالج النص، وده اللي الشريحتين بيقولوه.
         clean = str(name).replace(" (offline)", "").replace(" (online)", "")
-        label_text = clean if not paid else "%s \u00b7 %s" % (clean, tr("optional_paid"))
+        label_text = clean
         box.addItem(label_text, value)
         if value == current:
             index = position
