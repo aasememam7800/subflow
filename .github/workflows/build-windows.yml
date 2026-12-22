@@ -338,7 +338,9 @@ jobs:
     # tests/test_qt.py cost 3.56 s while Windows measures 1354.7 s, so a 22-minute
     # file was placed inside a shard as if it were free, and the shard hung for 34
     # minutes without naming anything. A table nobody checks rots silently; this
-    # job compares it with what the shards just measured and fails past 1.5x.
+    # job compares it with what the shards just measured and fails when a file is
+    # committed at a fifth or less of what it measured and the measured cost is
+    # over 300 s.
     name: Timings table matches the run
     needs: [tests]
     runs-on: windows-latest
@@ -346,6 +348,9 @@ jobs:
     steps:
       - name: Check out the code
         uses: actions/checkout@v4
+        with:
+          # Full history: this job runs the same inventory check as the shards.
+          fetch-depth: 0
 
       - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
