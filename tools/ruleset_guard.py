@@ -12,7 +12,7 @@ everyone believed the gate was still there.
 So this reads two things and fails on either:
 
 1. **The live ruleset for main.** It must still require a pull request, must
-   still list exactly the seven contexts plus the two verdict checks, and must
+   still list exactly the nine contexts the code requires, and must
    have an empty bypass list. If the token cannot see the bypass list, that is
    said out loud rather than passed over: an unreadable guard is not a passing
    guard.
@@ -88,19 +88,26 @@ class Api(object):
     def ruleset(self, number):
         return self.get("/repos/%s/rulesets/%d" % (self.repo, number))
 
-    def commits(self, branch, count=100):
-        """Enough commits to walk the first-parent line `count` steps.
+    def commits(self, branch, count=100, page=1):
+        """One page of commits, newest first.
 
-        The commits list is in topological order, not first-parent order, so a
-        plain slice of it contains pull-request *interior* commits and every
-        one of them looks like a bypass. The walk below is the fix.
+        The list is in topological order, not first-parent order, so a page
+        contains pull-request *interior* commits and every one of them looks
+        like a bypass. `walk_first_parent` below is what turns pages into the
+        line a merge actually lands on.
         """
-        return self.get("/repos/%s/commits?sha=%s&per_page=%d"
-                        % (self.repo, branch, count)) or []
+        return self.get("/repos/%s/commits?sha=%s&per_page=%d&page=%d"
+                        % (self.repo, branch, count, page)) or []
 
 
-def main_ruleset(api, branch="main"):
-    """The active branch ruleset that targets the default branch."""
+def main_rulesets(api, branch="main"):
+    """Every active branch ruleset that targets the default branch.
+
+    Every one of them, not the first: a second ruleset can add a bypass actor,
+    drop a required context or turn off up-to-date, and a guard that reads only
+    the first match cannot see any of that.
+    """
+    found = []
     for entry in api.rulesets():
         if entry.get("target") != "branch":
             continue
@@ -110,8 +117,48 @@ def main_ruleset(api, branch="main"):
         include = (full.get("conditions", {}).get("ref_name", {})
                    .get("include") or [])
         if "~DEFAULT_BRANCH" in include or ("refs/heads/%s" % branch) in include:
-            return full
-    return None
+            found.append(full)
+    return found
+
+
+def main_ruleset(api, branch="main"):
+    """The first of them, for callers that want one ruleset."""
+    found = main_rulesets(api, branch)
+    return found[0] if found else None
+
+
+def _label(ruleset):
+    return "ruleset %s (%s)" % (ruleset.get("id"), ruleset.get("name"))
+
+
+def evaluate_rulesets(rulesets, expected=EXPECTED_CONTEXTS, require_bypass=True):
+    """What is wrong with the set of rulesets that gate main.
+
+    Each one is evaluated on its own, and when more than one applies, any
+    difference between them is reported as well: two rulesets that disagree
+    about the gate are a gate nobody can read off the settings page.
+    """
+    if not rulesets:
+        return ["no active ruleset targets main: the required checks gate nothing"]
+    problems = []
+    for ruleset in rulesets:
+        for problem in evaluate_ruleset(ruleset, expected, require_bypass):
+            problems.append("%s: %s" % (_label(ruleset), problem))
+    if len(rulesets) > 1:
+        shapes = [fingerprint(ruleset) for ruleset in rulesets]
+        first = shapes[0]
+        for other in shapes[1:]:
+            differing = sorted(
+                key for key in set(first) | set(other)
+                if key not in ("id", "name", "updated_at")
+                and first.get(key) != other.get(key))
+            if differing:
+                problems.append(
+                    "more than one active ruleset targets main and they "
+                    "disagree on %s: %s"
+                    % (", ".join(differing),
+                       ", ".join(_label(ruleset) for ruleset in rulesets)))
+    return problems
 
 
 def evaluate_ruleset(ruleset, expected=EXPECTED_CONTEXTS, require_bypass=True):
@@ -181,6 +228,37 @@ def first_parent(commits, count):
         parents = commit.get("parents") or []
         current = parents[0]["sha"] if parents else None
     return line
+
+
+def walk_first_parent(api, branch, count, page_size=100):
+    """The first-parent line, paged until it is `count` long or runs out.
+
+    Returns (line, ran_out). `ran_out` is True when the repository had no more
+    commits before `count` were walked, so the caller can report what it
+    actually inspected instead of claiming the window it asked for.
+    """
+    line = []
+    current = None
+    page = 1
+    while len(line) < count:
+        commits = api.commits(branch, count=page_size, page=page)
+        if not commits:
+            return line, True
+        by_sha = {commit.get("sha"): commit for commit in commits}
+        if current is None:
+            current = commits[0].get("sha")
+        while current and len(line) < count:
+            commit = by_sha.get(current)
+            if commit is None:
+                break
+            line.append(commit)
+            parents = commit.get("parents") or []
+            current = parents[0]["sha"] if parents else None
+        if current is None:
+            return line, True
+        if current not in by_sha:
+            page += 1
+    return line, False
 
 
 def canonical_time(text):
@@ -295,8 +373,8 @@ def main(argv=None):
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     api = Api(args.repo, token)
 
-    ruleset = main_ruleset(api, args.branch)
-    live = fingerprint(ruleset)
+    rulesets = main_rulesets(api, args.branch)
+    live = fingerprint(rulesets[0] if rulesets else None)
     if args.write_baseline:
         with open(args.baseline, "w", encoding="utf-8") as handle:
             json.dump(live, handle, indent=1, sort_keys=True)
@@ -308,31 +386,44 @@ def main(argv=None):
     if os.path.exists(args.baseline):
         with open(args.baseline, encoding="utf-8") as handle:
             baseline = json.load(handle)
-    # The baseline is the reviewed shape, so it also says which contexts are
-    # expected. The hardcoded list is the fallback for a repository that has
-    # not been baselined yet, and it is the stricter of the two on purpose.
-    expected = tuple(baseline["contexts"]) if baseline else EXPECTED_CONTEXTS
+    # The hardcoded list is what the gate depends on, and a baseline may not
+    # narrow it: a baseline that omits a context would otherwise turn the
+    # check for that context off, which is how a guard stops seeing the two
+    # verdict checks go missing.
+    expected = EXPECTED_CONTEXTS
     # An Actions token cannot read the bypass list on every plan, but a bypass
     # can only be added by editing the ruleset, and an edit moves updated_at.
     # So the list needs reading only when the ruleset has changed since review.
     untouched = bool(baseline) and live.get("updated_at") == baseline.get("updated_at")
-    problems = evaluate_ruleset(ruleset, expected,
-                               require_bypass=not untouched)
+    problems = evaluate_rulesets(rulesets, expected,
+                                require_bypass=not untouched)
     if baseline:
+        missing_known = [name for name in EXPECTED_CONTEXTS
+                         if name not in (baseline.get("contexts") or [])]
+        if missing_known:
+            problems.append(
+                "the baseline at %s does not list contexts the code requires "
+                "(%s): a baseline records the ruleset, it cannot narrow the guard"
+                % (args.baseline, ", ".join(missing_known)))
         problems += compare_to_baseline(live, baseline)
     else:
         problems.append("no baseline at %s, so nothing records what the gate "
                         "looked like when it was last reviewed" % args.baseline)
+    walked = []
+    ran_out = False
     if args.history:
-        problems += evaluate_history(
-            first_parent(api.commits(args.branch), args.history))
+        walked, ran_out = walk_first_parent(api, args.branch, args.history)
+        problems += evaluate_history(walked)
 
     report = {
         "repo": args.repo,
         "required": list(expected),
         "branch": args.branch,
-        "ruleset": (ruleset or {}).get("name"),
-        "ruleset_id": (ruleset or {}).get("id"),
+        "ruleset": (rulesets[0] or {}).get("name") if rulesets else None,
+        "ruleset_id": (rulesets[0] or {}).get("id") if rulesets else None,
+        "rulesets": [_label(ruleset) for ruleset in rulesets],
+        "history": {"requested": args.history, "walked": len(walked),
+                    "ran_out": ran_out},
         "ok": not problems,
         "problems": problems,
     }
@@ -345,10 +436,14 @@ def main(argv=None):
                 print(" - %s" % problem)
         else:
             print("ruleset %r on %s still requires a pull request, %d "
-                  "contexts, an up-to-date branch and no bypass; the last %d "
-                  "commits all arrived as pull request merges"
-                  % (report["ruleset"], args.branch, len(report.get("required", []))
-                     or len(EXPECTED_CONTEXTS), args.history))
+                  "contexts, an up-to-date branch and no bypass; the %d "
+                  "first-parent commit(s) that were walked all arrived as "
+                  "pull request merges%s"
+                  % (report["ruleset"], args.branch, len(report["required"]),
+                     len(walked),
+                     "" if not ran_out else
+                     " (the repository had no more: %d of the requested %d "
+                     "were available)" % (len(walked), args.history)))
     return 0 if report["ok"] else 1
 
 

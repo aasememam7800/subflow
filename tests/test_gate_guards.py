@@ -168,6 +168,141 @@ class FirstParentTests(unittest.TestCase):
         self.assertEqual(["s0", "s1"], [c["sha"] for c in line])
 
 
+class FakeApi(object):
+    """A GitHub that answers from memory, so the walk can be exercised."""
+
+    def __init__(self, pages, rulesets=()):
+        self.pages = pages
+        self._rulesets = list(rulesets)
+
+    def commits(self, branch, count=100, page=1):
+        if 1 <= page <= len(self.pages):
+            return self.pages[page - 1]
+        return []
+
+    def rulesets(self):
+        return [{"id": entry["id"], "target": "branch",
+                 "enforcement": "active"} for entry in self._rulesets]
+
+    def ruleset(self, number):
+        for entry in self._rulesets:
+            if entry["id"] == number:
+                return entry
+        return None
+
+
+def merge_chain(length, start=0):
+    """A first-parent chain, newest first, with an interior commit after each."""
+    commits = []
+    for index in range(length):
+        sha = "c%d" % (start + index)
+        parent = "c%d" % (start + index + 1)
+        commits.append({"sha": sha,
+                        "commit": {"message": "Merge pull request #%d from a/b"
+                                               % (900 - index),
+                                   "committer": {"email": "noreply@github.com"}},
+                        "parents": [{"sha": parent}, {"sha": "b%d" % index}]})
+        commits.append({"sha": "b%d" % index,
+                        "commit": {"message": "interior",
+                                   "committer": {"email": "a@b"}},
+                        "parents": [{"sha": "c%d" % (start + index + 1)}]})
+    return commits
+
+
+class WalkTests(unittest.TestCase):
+    def test_a_page_that_runs_out_reports_how_far_it_walked(self):
+        api = FakeApi([merge_chain(5)])
+        line, ran_out = ruleset_guard.walk_first_parent(api, "main", 20)
+        self.assertEqual(5, len(line))
+        self.assertTrue(ran_out)
+
+    def test_a_second_page_is_fetched_rather_than_stopping_early(self):
+        first = merge_chain(3, start=0)
+        second = merge_chain(3, start=3)
+        api = FakeApi([first, second])
+        line, ran_out = ruleset_guard.walk_first_parent(api, "main", 6)
+        self.assertEqual(6, len(line))
+        self.assertFalse(ran_out)
+
+    def test_the_report_says_how_many_were_walked_not_how_many_were_asked(self):
+        import contextlib
+        import io
+        import tempfile
+        import json as jsonlib
+        api = FakeApi([merge_chain(5)], rulesets=[ruleset()])
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        jsonlib.dump(ruleset_guard.fingerprint(ruleset()), handle)
+        handle.close()
+        original = ruleset_guard.Api
+        ruleset_guard.Api = lambda *a, **k: api
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ruleset_guard.main(["--repo", "x", "--baseline", handle.name,
+                                    "--history", "20"])
+            text = out.getvalue()
+        finally:
+            ruleset_guard.Api = original
+            os.unlink(handle.name)
+        self.assertIn("5 first-parent commit(s)", text)
+        self.assertNotIn("20 first-parent commit(s)", text)
+        self.assertIn("no more", text)
+
+
+class ManyRulesetsTests(unittest.TestCase):
+    def test_a_second_active_ruleset_is_evaluated_too(self):
+        first = ruleset()
+        second = ruleset(id=29845999, name="a second gate")
+        for rule in second["rules"]:
+            if rule["type"] == "required_status_checks":
+                rule["parameters"]["required_status_checks"] = [{"context": "static"}]
+        problems = ruleset_guard.evaluate_rulesets([first, second])
+        self.assertTrue(any("29845999" in problem for problem in problems),
+                        problems)
+        self.assertTrue(any("required contexts missing" in problem
+                            for problem in problems), problems)
+
+    def test_two_rulesets_that_disagree_are_named(self):
+        first = ruleset()
+        second = ruleset(id=29845999, name="a second gate")
+        for rule in second["rules"]:
+            if rule["type"] == "required_status_checks":
+                rule["parameters"]["strict_required_status_checks_policy"] = False
+        problems = ruleset_guard.evaluate_rulesets([first, second])
+        self.assertTrue(any("more than one active ruleset" in problem
+                            for problem in problems), problems)
+
+
+class BaselineTests(unittest.TestCase):
+    def test_a_baseline_missing_a_known_context_is_a_problem(self):
+        import contextlib
+        import io
+        import tempfile
+        import json as jsonlib
+        api = FakeApi([merge_chain(2)], rulesets=[ruleset()])
+        narrow = ruleset_guard.fingerprint(ruleset())
+        narrow["contexts"] = [name for name in narrow["contexts"]
+                              if name != "verdict/code"]
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        jsonlib.dump(narrow, handle)
+        handle.close()
+        original = ruleset_guard.Api
+        ruleset_guard.Api = lambda *a, **k: api
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ruleset_guard.main(["--repo", "x", "--baseline", handle.name,
+                                    "--json", "--history", "0"])
+            report = jsonlib.loads(out.getvalue())
+        finally:
+            ruleset_guard.Api = original
+            os.unlink(handle.name)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("does not list contexts the code requires" in problem
+                            for problem in report["problems"]), report["problems"])
+        self.assertEqual(list(ruleset_guard.EXPECTED_CONTEXTS), report["required"])
+
+
 class MainRedTests(unittest.TestCase):
     def runs(self, *entries):
         return [{"name": name, "conclusion": conclusion,

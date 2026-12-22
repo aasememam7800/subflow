@@ -7,7 +7,9 @@
   "tests (shard 1 of 4)",
   "tests (shard 2 of 4)",
   "tests (shard 3 of 4)",
-  "tests (shard 4 of 4)"
+  "tests (shard 4 of 4)",
+  "verdict/code",
+  "verdict/readiness"
  ],
  "enforcement": "active",
  "id": 29845570,
@@ -20,5 +22,5 @@
   "required_status_checks"
  ],
  "strict": true,
- "updated_at": "2026-12-18T18:31:33Z"
+ "updated_at": "2026-12-20T19:38:35Z"
 }
