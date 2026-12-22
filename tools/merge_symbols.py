@@ -323,7 +323,9 @@ def parse_allowlist(path):
     - صف من غير `name:` أو بـ`name:` فاضي: الصف ده صف اسم، والنطاق الأوسع
       بيتكتب `scope: module`، وما بيتستنتجش من غياب الاسم - الغياب ده كان
       بيوّسّع السماح من اسم واحد للوحدة كلها من غير ما حد يكتب حاجة؛
-    - `scope: module` مع `name:`، أو `scope:` بره الاتنين.
+    - `scope: module` مع `name:`، أو `scope:` بره الاتنين؛
+    - صف تاني لنفس الوحدة والاسم (أو نفس الوحدة مرتين `scope: module`): قرار
+      واحد لكل وحدة واسم، والرسالة بتسمّي سطرين الصفين.
 
     اللي القارئ ده ما بيشوفهوش، ومكتوب في الملف نفسه: صف اتشال خالص (الغياب
     بيرجع LOST في أول تشغيل بيحكم على الدمج).
@@ -362,7 +364,7 @@ def parse_allowlist(path):
             at[key] = number
     if block:
         entries.append((start, block, at))
-    out = []
+    out, written = [], {}
     for start, entry, at in entries:
         where = "%s:%d" % (path, start)
         for key in ("module", "reason"):
@@ -391,6 +393,15 @@ def parse_allowlist(path):
                 "%s: `name:` at line %d is empty; a symbol entry names the symbol it "
                 "covers, and a whole-module entry is written as `scope: module`"
                 % (where, at["name"]))
+        key = (entry["module"], None if scope == "module" else entry["name"])
+        if key in written:
+            raise AllowlistError(
+                "%s: this entry repeats `module: %s` %s, already written at line %d; "
+                "one decision per module and symbol"
+                % (where, entry["module"],
+                   "(whole module)" if scope == "module"
+                   else "with `name: %s`" % entry["name"], written[key]))
+        written[key] = start
         out.append(entry)
     return out
 

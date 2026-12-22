@@ -1184,6 +1184,71 @@ def test_the_real_allowlist_writes_every_module_wide_entry_out():
     assert all("name" not in entry for entry in wide), wide
 
 
+# ---- صف واحد لكل (وحدة، اسم)
+
+
+# نفس الوحدة والاسم مرتين: قرار واحد مكتوب مرتين، وده رفض.
+DOUBLE_ENTRY = (
+    "module: engine.py\n"
+    "name: set_key_state\n"
+    "decision: renamed\n"
+    "reason: the stored key state moved to settings_io.py, which writes it now.\n"
+    "\n"
+    "module: engine.py\n"
+    "name: set_key_state\n"
+    "decision: deleted\n"
+    "reason: and the module went after it, which is a second decision on the same name.\n"
+)
+
+# نفس الوحدة تلات مرات بقرارات مختلفة: ده مش تكرار، وبيتقرا.
+SAME_MODULE_ENTRIES = (
+    "module: engine.py\n"
+    "name: set_key_state\n"
+    "decision: renamed\n"
+    "reason: the stored key state moved to settings_io.py, which writes it now.\n"
+    "\n"
+    "module: engine.py\n"
+    "name: KEY_STATE\n"
+    "decision: renamed\n"
+    "reason: the same move, written under the constant's own name this time.\n"
+    "\n"
+    "module: engine.py\n"
+    "scope: module\n"
+    "decision: deleted\n"
+    "reason: what was left of the module went with the one-workspace shell.\n"
+)
+
+
+def test_a_repeated_entry_is_refused_and_both_lines_are_named():
+    """صفين لنفس (وحدة، اسم): رفض، والرسالة بتسمّي سطرين الصفين.
+
+    التكرار ما بيتسابش لاختبار على الملف الحقيقي: القارئ نفسه بيرفضه، عشان
+    ملف فيه قرارين متعارضين على نفس الاسم ما يتقريش واحد منهم على مزاجه.
+    """
+    cases = [
+        ("the same symbol twice", DOUBLE_ENTRY, "with `name: set_key_state`"),
+        ("the same module twice as a whole module",
+         MODULE_WIDE_ENTRY + "\n" + MODULE_WIDE_ENTRY, "(whole module)"),
+    ]
+    for label, text, expected in cases:
+        lines = text.split("\n")
+        first, second = [number for number, line in enumerate(lines, 1)
+                         if line.startswith("module: ")][:2]
+        message = _refused(text)
+        assert message is not None, "%s was read as two entries" % label
+        assert ":%d:" % second in message, (label, message)
+        assert "already written at line %d" % first in message, (label, message)
+        assert expected in message, (label, message)
+
+
+def test_the_same_module_with_two_symbols_or_a_whole_module_entry_is_not_a_duplicate():
+    """نفس الوحدة مسموحة طول ما الصفين مش نفس الحاجة: تلات صفوف، تلات قرارات."""
+    entries = _parse_allowlist_text(SAME_MODULE_ENTRIES)
+    assert len(entries) == 3, entries
+    assert [entry.get("name") for entry in entries] == ["set_key_state", "KEY_STATE", None], entries
+    assert merge_symbols.allowed(entries, "engine.py", "engine_blocker") is entries[2], entries
+
+
 def test_every_malformed_shape_is_refused_with_its_line():
     """كل شكل مش مقروء: رفض بالمسار والسطر، مش صف بيتقري ناقص."""
     lines = _allowlist_text().split("\n")

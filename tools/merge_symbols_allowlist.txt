@@ -29,7 +29,11 @@
 #   - an entry with no `module:` or no `reason:`;
 #   - a `decision:` outside the three above;
 #   - a symbol entry with no `name:`, or one whose `name:` is empty;
-#   - `scope: module` together with a `name:`, or a `scope:` outside the two.
+#   - `scope: module` together with a `name:`, or a `scope:` outside the two;
+#   - a second entry for the same module and symbol, or a second `scope: module`
+#     entry for the same module. One decision per module and symbol; two written
+#     entries for one pair is two people deciding, and the message names both
+#     entries' lines.
 #
 # One thing that shape cannot see, and nothing else checks it: an entry deleted
 # outright (its loss comes back as LOST on the first run that judges that merge).
