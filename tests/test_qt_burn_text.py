@@ -133,6 +133,47 @@ class BurnTextTest(unittest.TestCase):
         joined = " ".join(" ".join(rows).split())
         self.assertEqual(joined, LONG, "characters went missing when the line was laid out")
 
+    def test_a_word_that_must_break_mid_word_loses_no_letters(self):
+        """كلمة أطول من المساحة: التخطيط بيقطعها في نصها، ومفيش حرف بيضيع.
+
+        من #171، بنفس التوقع: القطع في نص الكلمة مقبول، وضياع حرف مش مقبول.
+        """
+        word = "كلمهواحدةطويلةجدالدرجةانهامشهتتقطعفيالنص" * 2
+        font = self.burn.font_for(self.style(), 26)
+        rows, laid = self.burn.lines(word, font, 90.0)
+        self.assertGreater(len(rows), 1, "a word three times the room stayed on one row")
+        self.assertEqual("".join(rows).replace(" ", ""), word,
+                         "letters went missing when the word was broken")
+        # الأرضية: الخط بينزل لحد FLOOR_PX وبس. لو حتى بأصغر خط الكلمة محتاجة
+        # أكتر من سطرين، السطور الزيادة بتترجع كلها - سطر زيادة أهون من حرف
+        # ناقص، وده اللي lines() بتعمله بالتصميم.
+        self.assertGreaterEqual(laid.pixelSize(), self.burn.FLOOR_PX)
+
+    def test_a_line_far_wider_than_the_room_shrinks_to_fit_and_keeps_every_letter(self):
+        """سطر أوسع من مساحته بكتير: بيتصغّر لحد سطرين، والنص كله موجود.
+
+        ده مش توقع #171. الاختبار هناك كان بيقول «ما يتصغّرش أبدًا، يلفّ
+        بس»، والتصميم هنا عكسه عن قصد: سطرين بحد أقصى، والخط بيصغّر لحد
+        أرضية معروفة عشان الكلام يدخل. اللي بيتحقق هنا هو اللي اتنفّذ فعلًا:
+        مفيش سطر تالت، الخط صغر، وما نزلش تحت الأرضية، ومفيش حرف ضاع.
+        """
+        font = self.burn.font_for(self.style(), 26)
+        rows, laid = self.burn.lines(LONG, font, 120.0)
+        self.assertGreater(len(rows), 1, "a line far wider than the room stayed one row")
+        self.assertLess(laid.pixelSize(), font.pixelSize(),
+                        "a line far wider than the room did not shrink at all")
+        if len(rows) > self.burn.MAX_LINES:
+            # السطور الزيادة مسموحة، بس شرطها إن الخط وصل الأرضية: لو لسه
+            # فيه مجال يصغّر أكتر، السطور الزيادة كانت هتكون تصغير ناقص.
+            self.assertEqual(laid.pixelSize(), self.burn.FLOOR_PX,
+                             "%d rows came back while the font was still %d px, "
+                             "above the %d px floor"
+                             % (len(rows), laid.pixelSize(), self.burn.FLOOR_PX))
+        self.assertGreaterEqual(laid.pixelSize(), self.burn.FLOOR_PX,
+                                "the font went below the floor to make the line fit")
+        self.assertEqual(" ".join(" ".join(rows).split()), LONG,
+                         "characters went missing when the line was fitted")
+
     def test_a_long_line_is_not_ended_with_an_ellipsis(self):
         """مفيش (…) في آخر السطر: القصّ كان بياكل آخر الجملة."""
         rows, _font = self.burn.lines(LONG, self.burn.font_for(self.style(), 26), 300)
