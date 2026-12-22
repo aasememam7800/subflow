@@ -15,6 +15,9 @@ test_mihbar_name.py بيحرس النصوص اللي جوه البرنامج. ا
 import io
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -73,24 +76,51 @@ def _version_resource(name):
 # The batch files print sentences and paths from the same line, and only the sentence is
 # the product's name. `echo "%DEST%\\SubFlow.vbs"` names a file that must keep its name, so a
 # check that greps for the word would either fail on it or have to allow it everywhere.
-_PATH_TOKEN = re.compile(r'"[^"]*"|\S*[\\/]\S*')
+_PATH_MARK = re.compile(r'^(?:[A-Za-z]:|[%$~.]|\\\\|//)')
+_EXTENSION = re.compile(r'\.[A-Za-z0-9]{1,5}$')
 PRINTED_FILES = ("setup.bat", "uninstall.bat", "run.bat", "fix-console-shortcut.bat",
                  "check-release.bat", "check-tools.bat", "Mihbar4.bat")
 
 
+def _is_path(token):
+    """A token that names a file rather than saying something.
+
+    A separator alone is not enough: `echo Mihbar/SubFlow` prints a name, and stripping
+    every token with a slash in it would hide exactly what this check is looking for. A
+    path also carries a drive letter, a variable, a relative marker, a leading separator
+    or an extension.
+    """
+    if "\\" not in token and "/" not in token:
+        return False
+    return bool(_PATH_MARK.match(token) or _EXTENSION.search(token) or "%" in token)
+
+
+def _without_paths(body):
+    body = re.sub(r'"[^"]*"', "", body)
+    return " ".join(token for token in body.split() if not _is_path(token))
+
+
 def printed_text(text):
-    """What a person reads from a batch file: its echo and title lines, minus any path."""
+    """What a person reads from a batch file: its echo and title lines, minus any path.
+
+    `@echo` is scanned too: the `@` only stops the command being echoed, and the line
+    prints exactly like `echo`. `@echo off` and `echo on` are directives, not output.
+    """
     out = []
     for line in text.splitlines():
         stripped = line.strip()
+        if stripped.startswith("@"):
+            stripped = stripped[1:].lstrip()
         lowered = stripped.lower()
         if lowered.startswith("echo"):
             body = stripped[4:].strip()
+            if body.lower() in ("off", "on"):
+                continue
         elif lowered.startswith("title"):
             body = stripped[5:].strip()
         else:
             continue
-        out.append(_PATH_TOKEN.sub("", body))
+        out.append(_without_paths(body))
     return out
 
 
@@ -180,8 +210,14 @@ class PrintedNameTest(unittest.TestCase):
     """
 
     def test_no_script_prints_the_old_name(self):
+        """A file the check can read nothing from fails, instead of passing quietly."""
         for name in PRINTED_FILES:
-            for line in printed_text(_read(name)):
+            lines = printed_text(_read(name))
+            visible = [line for line in lines if line.strip()]
+            self.assertTrue(visible,
+                            "%s: the check read no printed line from it, so passing on it "
+                            "means nothing" % name)
+            for line in lines:
                 self.assertNotIn(OLD, line,
                                  "%s prints the old name: %r" % (name, line))
 
@@ -191,6 +227,17 @@ class PrintedNameTest(unittest.TestCase):
                   'echo   "%DEST%\\SubFlow.vbs"\r\n'
                   'REM SubFlow is mentioned here and is not printed\r\n')
         self.assertEqual(["Close SubFlow and run setup.bat again.", ""],
+                         printed_text(sample))
+
+    def test_the_helper_scans_an_at_echo_and_keeps_a_name_with_a_slash(self):
+        """`@` does not stop a line printing, and a slash alone does not make a path."""
+        sample = ('@echo off\r\n'
+                  '@echo Close SubFlow and try again.\r\n'
+                  'echo Mihbar/SubFlow is what it is called\r\n'
+                  'echo "%LOCALAPPDATA%\\SubFlow\\output"\r\n')
+        self.assertEqual(["Close SubFlow and try again.",
+                          "Mihbar/SubFlow is what it is called",
+                          ""],
                          printed_text(sample))
 
     def test_the_english_and_the_arabic_name_the_product_together(self):
@@ -297,10 +344,14 @@ class InstallerNameTest(unittest.TestCase):
         self.assertIn("the two installer names are not the same bytes", body)
         self.assertIn("the two installer names differ in size", body)
         # الـartifact لازم يشيل الاتنين، مش الاسم الجديد بس
-        self.assertIn("path: dist/*_Setup_*.exe", body)
+        self.assertIn("dist/*_Setup_*.exe", body)
+        self.assertIn("dist/installer_version.txt", body)
+        # والنشر بيطلب الاسمين بالظبط للنسخة اللي بينشرها، مش أي ملف لقيَه
         publish = _read(os.path.join(".github", "workflows", "publish-installer.yml"))
-        self.assertIn('legacy=$(ls /tmp/artifact/SubFlow4_Setup_*.exe | head -1)', publish)
-        self.assertIn('cmp -s "$exe" "$legacy"', publish)
+        self.assertIn('new_name="Mihbar4_Setup_v${version}.exe"', publish)
+        self.assertIn('old_name="SubFlow4_Setup_v${version}.exe"', publish)
+        self.assertIn('cmp -s "$new" "$old"', publish)
+        self.assertNotIn("Setup_v*", publish)
 
     def test_the_ci_installs_and_runs_the_renamed_exe(self):
         body = _read(os.path.join(".github", "workflows", "build-windows.yml"))
@@ -353,6 +404,176 @@ class IdentityStaysTest(unittest.TestCase):
                 self.assertNotIn(OLD, str(value), "%s: %s" % (lang, key))
                 self.assertNotIn("ساب فلو", str(value), "%s: %s" % (lang, key))
 
+
+STEP = "The artifact carries both names, for this exact version"
+VERSION_FILE = "installer_version.txt"
+WORKFLOW = os.path.join(ROOT, ".github", "workflows", "publish-installer.yml")
+
+
+def workflow_step_script(text, step_name):
+    """One step's shell, lifted out of the workflow as it is written there."""
+    lines = text.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        if line.strip() == "- name: " + step_name:
+            start = i
+            break
+    if start is None:
+        raise AssertionError("the step %r is gone from %s" % (step_name, WORKFLOW))
+    run = None
+    for i in range(start + 1, len(lines)):
+        if lines[i].strip() == "run: |":
+            run = i + 1
+            break
+        if lines[i].strip().startswith("- name: "):
+            break
+    if run is None:
+        raise AssertionError("the step %r has no run: | block" % step_name)
+    indent = len(lines[run]) - len(lines[run].lstrip())
+    body = []
+    for line in lines[run:]:
+        if line.strip() and (len(line) - len(line.lstrip())) < indent:
+            break
+        body.append(line[indent:])
+    return "\n".join(body) + "\n"
+
+
+def publish_step_script():
+    with io.open(WORKFLOW, encoding="utf-8", newline="") as handle:
+        return workflow_step_script(handle.read(), STEP)
+
+
+class PublishSelectionTest(unittest.TestCase):
+    """Runs the publish step's own shell against a fake artifact directory.
+
+    Both names are pinned to the version being published, and the version comes from
+    the commit the published run built. These cases execute the workflow's script
+    itself, not a copy of its logic: the version is the only thing the test supplies,
+    through PUBLISH_VERSION, exactly as the step before it does.
+    """
+
+    VERSION = "4.0.0"
+
+    def run_step(self, files, version=VERSION):
+        directory = tempfile.mkdtemp(prefix="artifact-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        if version is not None:
+            files = dict(files)
+            files[VERSION_FILE] = version.encode("ascii")
+        for name, payload in files.items():
+            with io.open(os.path.join(directory, name), "wb") as handle:
+                handle.write(payload)
+        script = os.path.join(directory, "step.sh")
+        with io.open(script, "w", encoding="utf-8", newline="") as handle:
+            handle.write(publish_step_script())
+        environ = dict(os.environ)
+        environ["ARTIFACT_DIR"] = directory
+        environ["GITHUB_ENV"] = os.path.join(directory, "env")
+        environ.pop("PUBLISH_VERSION", None)
+        result = subprocess.run(
+            ["bash", script], cwd=directory, env=environ,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+        )
+        return result.returncode, result.stdout.decode("utf-8", "replace")
+
+    def test_the_pair_for_this_version_passes(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+        })
+        self.assertEqual(code, 0, out)
+        self.assertIn("same_bytes=true", out)
+
+    def test_another_version_beside_it_does_not_interfere(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+            "Mihbar4_Setup_v3.9.0.exe": b"older bytes",
+            "SubFlow4_Setup_v3.9.0.exe": b"older bytes",
+        })
+        self.assertEqual(code, 0, out)
+        self.assertIn("same_bytes=true", out)
+
+    def test_the_missing_legacy_name_fails_as_itself(self):
+        code, out = self.run_step({"Mihbar4_Setup_v4.0.0.exe": b"installer bytes"})
+        self.assertEqual(code, 1, out)
+        self.assertIn("no SubFlow4_Setup_v4.0.0.exe", out)
+
+    def test_the_missing_new_name_fails_as_itself(self):
+        code, out = self.run_step({"SubFlow4_Setup_v4.0.0.exe": b"installer bytes"})
+        self.assertEqual(code, 1, out)
+        self.assertIn("no Mihbar4_Setup_v4.0.0.exe", out)
+
+    def test_a_stale_file_from_an_earlier_build_does_not_stand_in(self):
+        # The trap a first-match selection fell into: one file under the old name is
+        # there, it is not this version's, and it would have been compared, matched,
+        # and published as if it were the twin.
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v3.9.0.exe": b"installer bytes",
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("no SubFlow4_Setup_v4.0.0.exe", out)
+
+    def test_another_version_pair_that_is_internally_consistent_still_fails(self):
+        # The stale-alias case: v3.9.0 is a perfect pair, equal to itself, and it is not
+        # the version being published. An equality check alone would pass it.
+        code, out = self.run_step({
+            "Mihbar4_Setup_v3.9.0.exe": b"older bytes",
+            "SubFlow4_Setup_v3.9.0.exe": b"older bytes",
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("no Mihbar4_Setup_v4.0.0.exe", out)
+        self.assertIn("no SubFlow4_Setup_v4.0.0.exe", out)
+
+    def test_different_bytes_fail(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"other bytes",
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("not the same bytes", out)
+
+    def test_a_missing_version_file_fails_rather_than_guessing(self):
+        code, out = self.run_step({"Mihbar4_Setup_v4.0.0.exe": b"installer bytes"}, version=None)
+        self.assertEqual(code, 1, out)
+        self.assertIn("no installer_version.txt", out)
+
+    def test_a_version_file_that_is_not_x_y_z_fails(self):
+        code, out = self.run_step({"Mihbar4_Setup_v4.0.0.exe": b"installer bytes"}, version="4.0")
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not hold a stable X.Y.Z version", out)
+
+    def test_the_version_file_decides_not_the_file_names(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v3.9.0.exe": b"older bytes",
+            "SubFlow4_Setup_v3.9.0.exe": b"older bytes",
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("Mihbar4_Setup_v4.0.0.exe", out)
+
+    def test_both_names_come_from_the_version_and_nothing_is_globbed(self):
+        # Belt and braces on top of the cases above: no pattern anywhere in the step,
+        # and the two names built from the one version rather than from the directory.
+        script = publish_step_script()
+        self.assertNotIn("Setup_v*", script)
+        self.assertNotIn("head -1", script)
+        self.assertNotIn(" ls ", script)
+        self.assertIn('new_name="Mihbar4_Setup_v${version}.exe"', script)
+        self.assertIn('old_name="SubFlow4_Setup_v${version}.exe"', script)
+
+    def test_the_version_comes_from_the_builds_own_file(self):
+        """Deleting the version file, or its producer, fails this, not just the cases."""
+        script = publish_step_script()
+        self.assertIn('version_file="$artifact/installer_version.txt"', script)
+        self.assertIn('[ ! -f "$version_file" ]', script)
+        self.assertIn("version=$(tr -d", script)
+        for forbidden in ("gh api", "head_sha", "git fetch", "git show", "ls "):
+            self.assertNotIn(forbidden, script)
+        build = _read(os.path.join(".github", "workflows", "build-windows.yml"))
+        self.assertIn('Set-Content -LiteralPath "dist\\installer_version.txt"', build)
+        self.assertIn("-Value $env:APP_VERSION", build)
+        self.assertIn("dist/installer_version.txt", build)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

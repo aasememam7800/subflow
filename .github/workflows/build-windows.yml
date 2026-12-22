@@ -554,6 +554,10 @@ jobs:
           $old = "dist\SubFlow4_Setup_v$env:APP_VERSION.exe"
           if (-not (Test-Path $new)) { Write-Error "$new is missing"; exit 1 }
           Copy-Item -LiteralPath $new -Destination $old -Force
+          # The version goes into the artifact with the pair, so publishing reads it
+          # from the build instead of resolving it again: one line, the same APP_VERSION
+          # that named both files.
+          Set-Content -LiteralPath "dist\installer_version.txt" -Value $env:APP_VERSION -NoNewline -Encoding ascii
           $newHash = (Get-FileHash $new -Algorithm SHA256).Hash.ToLower()
           $oldHash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()
           $newSize = (Get-Item $new).Length
@@ -765,6 +769,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-setup
-          path: dist/*_Setup_*.exe
+          path: |
+            dist/*_Setup_*.exe
+            dist/installer_version.txt
           if-no-files-found: error
           retention-days: 3
