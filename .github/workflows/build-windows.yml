@@ -519,6 +519,7 @@ jobs:
       # file we actually ship. Building the resource and Windows being able to see
       # it are two different claims, and only this step checks the second one.
       - name: Read the version back out of the built exe
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $exe = (Resolve-Path 'dist\SubFlow4\SubFlow4.exe').Path
