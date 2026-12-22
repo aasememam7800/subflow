@@ -11,11 +11,13 @@ carries on with the files after it.
 The two hanging fixtures are deliberately not named test_*.py, so a normal run
 never collects them; only these tests point the runner at them by name.
 """
+import ast
 import json
 import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,6 +45,20 @@ def healthy_counts(stdout):
             executed = int(rest[1].split("=")[1])
             return discovered, executed
     return None
+
+
+def healthy_expected():
+    """How many tests the healthy file holds, read from the file itself.
+
+    The assertion below must not take the runner's word for both sides of the
+    comparison: a run that reported 1 discovered and 1 executed would agree with
+    itself while the file holds ten. The expected number comes from the file's
+    own AST, so an undercount fails.
+    """
+    tree = ast.parse(Path(HEALTHY).read_text(encoding="utf-8"))
+    return sum(1 for node in ast.walk(tree)
+               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and node.name.startswith("test_"))
 
 
 def run_runner(files, timeout, marker=None, timings=None):
@@ -86,6 +102,11 @@ class FileTimeoutTests(unittest.TestCase):
             self.assertGreater(counts[0], 0,
                                "the healthy file reported no tests at all")
             self.assertEqual(
+                counts[0], healthy_expected(),
+                "the healthy file holds %d test(s) and the run reported %d, "
+                "so the count is not the file's"
+                % (healthy_expected(), counts[0]))
+            self.assertEqual(
                 counts[0], counts[1],
                 "the healthy file discovered %d test(s) and ran %d, so work "
                 "inside a healthy file was skipped" % counts)
@@ -107,6 +128,11 @@ class FileTimeoutTests(unittest.TestCase):
             % result.stdout)
         self.assertGreater(counts[0], 0,
                            "the healthy file reported no tests at all")
+        self.assertEqual(
+            counts[0], healthy_expected(),
+            "the healthy file holds %d test(s) and the run reported %d, "
+            "so the count is not the file's"
+            % (healthy_expected(), counts[0]))
         self.assertEqual(
             counts[0], counts[1],
             "the healthy file discovered %d test(s) and ran %d, so work "
