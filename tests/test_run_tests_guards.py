@@ -336,11 +336,17 @@ class CompletionMarker(unittest.TestCase):
             "import os\n\n\ndef test_goes_away():\n    os._exit(0)\n",
             encoding="utf-8")
         result = self.run_runner("--marker", str(self.marker))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # العملية اللي جوه اللفة مشيت بـ0، لكن الجولة نفسها ما خلصتش: الكود
+        # بيرجع غير صفر والعلامة ما بتتكتبش، فمافيش قارئ للكود ولا للعلامة
+        # بيشوف نجاح.
+        self.assertNotEqual(
+            result.returncode, 0,
+            "a run that lost a file to a clean-looking exit reported success: "
+            + result.stdout + result.stderr)
         self.assertFalse(
             self.marker.exists(),
-            "a run that exited 0 from inside the loop wrote a marker, so the "
-            "workflow would have accepted a shard that never finished")
+            "a run that lost a file to a clean-looking exit wrote a marker, "
+            "so the workflow would have accepted a shard that never finished")
 
     def test_an_early_exit_with_code_zero_writes_no_marker(self):
         result = self.run_runner("--check-baseline", "--marker", str(self.marker))

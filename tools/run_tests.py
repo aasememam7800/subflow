@@ -835,9 +835,11 @@ def kill_tree(process):
 def run_one_in_child(rel, timeout):
     """Runs one file in its own process with a deadline; never raises on hang.
 
-    Returns {"timed_out", "seconds", "stdout", "outcome", "exit"}. A file that
-    hits the deadline is reported as timed_out so the caller can record it as an
-    explicit timeout and keep going with the rest of the shard.
+    Returns {"timed_out", "seconds", "stdout", "stdout_unread", "outcome",
+    "exit"}. A file that hits the deadline is reported as timed_out so the caller
+    can record it as an explicit timeout and keep going with the rest of the
+    shard. stdout_unread is true when the pipe never closed inside the grace, so
+    stdout holds nothing and its length says nothing about what was written.
     """
     handle, out_path = tempfile.mkstemp(prefix="one-file-", suffix=".json")
     os.close(handle)
@@ -853,6 +855,7 @@ def run_one_in_child(rel, timeout):
         creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP
                        if os.name == "nt" else 0))
     timed_out = False
+    output_unread = False
     try:
         output, _ = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -861,7 +864,10 @@ def run_one_in_child(rel, timeout):
         try:
             output, _ = process.communicate(timeout=30)
         except subprocess.TimeoutExpired:
+            # شيء بدأه الطفل فضل ماسك الأنبوب بعد ما مات، فمش عارفين هو كتب
+            # إيه ولا قد إيه. بنقول كده بالكلام بدل ما نطبع صفر كأنه قياس.
             output = ""
+            output_unread = True
     seconds = time.monotonic() - started
     outcome = None
     if not timed_out:
@@ -874,8 +880,8 @@ def run_one_in_child(rel, timeout):
     except OSError:
         pass
     return {"timed_out": timed_out, "seconds": seconds,
-            "stdout": output or "", "outcome": outcome,
-            "exit": process.returncode}
+            "stdout": output or "", "stdout_unread": output_unread,
+            "outcome": outcome, "exit": process.returncode}
 
 
 
@@ -1111,9 +1117,10 @@ def main(argv):
             print("FILE NOT EXECUTED %s (parse failed)" % rel)
             continue
         inventory[rel] = set(plain) | set(methods)
-        for issue in issues:
+        # مشاكل الاستكشاف بتتبلّغ مرة واحدة، من العملية اللي بتنفّذ الملف
+        # (run_one) — الأب بيقرا الـAST للجرد بس، فما بيكرّرش نفس السطر.
+        if issues:
             discovery_complete = False
-            problems.append("%s: %s" % (rel, issue))
 
         # 2) التنفيذ في عملية لوحده، بمهلة لكل ملف: ملف بيتعلّق بيتقتل لوحده
         #    والشارد بيكمّل، ومافيش حالة بيئة بتتسرّب من ملف لملف.
@@ -1127,13 +1134,33 @@ def main(argv):
             totals["timeout"] = totals.get("timeout", 0) + 1
             timeouts[rel] = round(child["seconds"], 1)
             file_seconds[rel] = round(child["seconds"], 1)
+            # الملف اتكشفت اختباراته (الأب عنده الجرد) وما اتنفذتش، فبتتحسب
+            # في «discovered» زي أي ملف تاني: الصفر كان بيوهم إن الملف فاضي.
+            tests_discovered += len(plain) + len(methods)
+            # السطر ده بيقول اللي الكود يقدر يثبته وبس: عدد الاختبارات من
+            # جرد الأب، وإن الحارس ما اشتغلش، وحجم اللي الطفل كتبه. مش بيقول
+            # كام واحد خلص ولا مين نجح: الطفل المقتول ما بيكتبش نتيجة،
+            # وunittest بيطبع طرق الـTestCase نقط من غير أسماء.
+            if child.get("stdout_unread"):
+                written = ("The child's output could not be read after the "
+                           "kill: something it started kept the pipe open past "
+                           "the grace, so how much it had written is unknown")
+            else:
+                written = ("The child had written %d character(s) of output "
+                           "when it was killed" % len(child["stdout"] or ""))
             problems.append(
-                "TIMEOUT %s: killed after %d second(s) of its own "
-                "(--file-timeout %d); recorded as an explicit timeout, "
-                "not a skip. The shard continued with the remaining files."
-                % (rel, file_timeout, file_timeout))
-            print("TIMEOUT %s after %ds (killed; the shard continues)"
-                  % (rel, file_timeout), flush=True)
+                "TIMEOUT %s: killed after %.1f second(s); the configured "
+                "--file-timeout is %d. Recorded as an explicit timeout, not a "
+                "skip. The parent's AST discovery found %d test(s) in this "
+                "file; this line does not say how many of them ran, because a "
+                "killed child writes no result and unittest prints TestCase "
+                "methods as unnamed dots. The missing/extra/duplicate guard "
+                "never ran for this file. %s. The shard continued with the "
+                "remaining files."
+                % (rel, child["seconds"], file_timeout,
+                   len(plain) + len(methods), written))
+            print("TIMEOUT %s after %.1fs (killed; the shard continues)"
+                  % (rel, child["seconds"]), flush=True)
             finished.add(rel)
             continue
         outcome = child["outcome"]
@@ -1151,7 +1178,10 @@ def main(argv):
             print("\n=== %d PROBLEM(S) ===" % len(problems))
             for problem in problems:
                 print("-", problem)
-            return child["exit"]
+            # كود خروج العملية اللي مشيت (0 عادة) كان بيخلّي أي حد بيقرا
+            # الكود لوحده يشوف نجاح. بنرجع 1: الجولة ما خلصتش، والعلامة
+            # الغايبة هي نفسها اللي بتمنع الشظية من إنها تتقبل.
+            return 1
 
         problems.extend(outcome["problems"])
         if outcome["parse_failed"]:
@@ -1160,7 +1190,6 @@ def main(argv):
         if outcome["issues"]:
             discovery_complete = False
         if outcome["import_failed"]:
-            files_import_failed += 1
             files_import_failed += 1
         if outcome["executed_file"]:
             files_executed += 1
@@ -1252,7 +1281,8 @@ def main(argv):
             print("  %7.2fs %s" % (seconds, name))
     print("TOTAL pass=%(pass)d fail=%(fail)d error=%(error)d skip=%(skip)d "
           "expected_failure=%(expected_failure)d "
-          "unexpected_success=%(unexpected_success)d" % totals)
+          "unexpected_success=%(unexpected_success)d timeout=%(timeout)d"
+          % totals)
     if problems:
         print("\n=== %d PROBLEM(S) ===" % len(problems))
         for p in problems:
