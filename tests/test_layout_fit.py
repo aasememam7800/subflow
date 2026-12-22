@@ -1246,6 +1246,61 @@ class PreflightFitTest(unittest.TestCase):
                         "%s %d%% %d files: text is cut in a %d px dialog: %s"
                         % (lang, scale, files, dialog.width(), "; ".join(cut)))
 
+    # ---------- العرض والوصول ----------
+    def test_the_body_is_never_wider_than_its_viewport_and_every_control_opens(self):
+        """مفيش سكرول أفقي، وكل عنصر في بطاقة القالب بيوصل بالتمرير.
+
+        ده سؤال تالت غير «النص مش مقصوص»: جسم أعرض من الـviewport بيفتح شريط
+        أفقي، وعنصر تحت في البطاقة مش معناه إنه بيوصل. الحالتين بيتقاسوا هنا
+        في نفس اللفة، وكل واحدة بتفشل لوحدها.
+        """
+        self.screen(*self.SMALL)
+        for lang in ("en", "ar"):
+            for scale in self.SCALES:
+                for files in (3, 20):
+                    dialog = self.dialog(lang, scale, files)
+                    port = dialog.scroll.viewport()
+                    body = dialog.body
+                    where = "%s %d%% %d files" % (lang, scale, files)
+                    self.assertLessEqual(
+                        body.width(), port.width(),
+                        "%s: the body is %d px in a %d px viewport, so the body "
+                        "scrolls sideways" % (where, body.width(), port.width()))
+                    self.assertEqual(
+                        dialog.scroll.horizontalScrollBar().maximum(), 0,
+                        "%s: the body has a horizontal scroll range" % where)
+                    card = dialog.preset_card
+                    controls = [w for w in card.findChildren(QtWidgets.QWidget)
+                                if isinstance(w, (QtWidgets.QComboBox,
+                                                  QtWidgets.QLineEdit,
+                                                  QtWidgets.QPushButton,
+                                                  QtWidgets.QCheckBox))
+                                and w.isVisible()]
+                    bar = dialog.scroll.verticalScrollBar()
+                    reachable = 0
+                    for widget in controls:
+                        top = widget.mapTo(body, QtCore.QPoint(0, 0)).y()
+                        bottom = top + widget.height()
+                        for value in (max(0, min(bar.maximum(), top - 8)),
+                                      max(0, min(bar.maximum(),
+                                                 bottom + 8 - port.height()))):
+                            bar.setValue(value)
+                            for _ in range(2):
+                                self.app.processEvents()
+                            if (top - bar.value() >= 0
+                                    and bottom - bar.value() < port.height()):
+                                reachable += 1
+                                break
+                    bar.setValue(0)
+                    print("\npreflight body: %s body=%d viewport=%d card controls %d/%d"
+                          % (where, body.width(), port.width(), reachable,
+                             len(controls)))
+                    self.assertEqual(
+                        reachable, len(controls),
+                        "%s: %d of the preset card's %d controls cannot be brought "
+                        "into view" % (where, len(controls) - reachable,
+                                       len(controls)))
+
     # ---------- الطابور الطويل ----------
     def test_every_row_of_a_long_queue_can_be_brought_into_view(self):
         """عشرين ملف: كل صف بيوصل، والجدول ما بيكبرش عن سبع صفوف.
