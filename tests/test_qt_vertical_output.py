@@ -14,8 +14,10 @@ from subflow_qt import frozen
 
 # الخرج الرأسي مقفول للمستخدم دلوقتي (subflow_qt/frozen.py). الاختبارات دي
 # بتختبر السلوك اللي ورا القفل، فبتفتحه لنفسها؛ الغياب نفسه بيتأكد في
-# tests/test_frozen_features.py.
-frozen.UNLOCKED.add("vertical_output")
+# tests/test_frozen_features.py. الفتح هنا في setUp مش على مستوى الموديول:
+# اللي بيتفتح وقت الاستيراد بيفضل مفتوح لباقي الاختبارات في نفس العملية،
+# وأي اختبار بعد كده بيتأكد إن القفل مقفول بيسقط - مش عشان هو غلط، عشان
+# جاره سابه مفتوح.
 
 import delivery_qa
 import engine as real_engine
@@ -27,6 +29,12 @@ import video_clean
 
 
 class QtVerticalOutputTest(unittest.TestCase):
+    def setUp(self):
+        frozen.UNLOCKED.add("vertical_output")
+
+    def tearDown(self):
+        frozen.UNLOCKED.discard("vertical_output")
+
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import textwrap
 import time
 import unittest
@@ -269,6 +270,56 @@ class LockTest(unittest.TestCase):
     def _restore_beat(self):
         video_clean.SESSION_HEARTBEAT, video_clean.SESSION_STALE_SECONDS = self._old_beat
 
+    def test_taking_the_session_twice_in_one_process_keeps_one_heartbeat(self):
+        """جلسة بتتاخد وتتفك وتتاخد تاني في نفس العملية: نبض واحد، مش اتنين."""
+        self._fast_beat()
+        video_clean._stop_heartbeat()
+        self.addCleanup(video_clean._stop_heartbeat)
+        self.assertTrue(video_clean.acquire_single_instance())
+        video_clean._release_session()          # زي ما التطبيق بيفك الجلسة وهو بيقفل
+        self.assertTrue(video_clean.acquire_single_instance())
+        beats = [thread for thread in threading.enumerate()
+                 if thread.name == "subflow-session-heartbeat" and thread.is_alive()]
+        self.assertEqual(len(beats), 1,
+                         "a second claim in the same process must reuse the running heartbeat")
+
+    def test_releasing_the_session_stops_the_heartbeat(self):
+        """الفك بيمشي قبل الخروج: مفيش نبض بيفضل شغال بعد ما الجلسة تتقفل."""
+        self._fast_beat()
+        video_clean._stop_heartbeat()
+        self.addCleanup(video_clean._stop_heartbeat)
+        self.assertTrue(video_clean.acquire_single_instance())
+        video_clean._release_session()
+        beats = [thread for thread in threading.enumerate()
+                 if thread.name == "subflow-session-heartbeat" and thread.is_alive()]
+        self.assertEqual(beats, [],
+                         "releasing the session must stop the heartbeat, not leave it running")
+
+    def test_a_beat_waiting_on_a_slow_interval_picks_up_a_fast_one(self):
+        """نبض مستني على 30 ثانية ما يمنعش الالتقاط السريع لما المدة تبقى 0.05.
+
+        ده الشكل اللي سقّط الشارد التاني على ويندوز: الاختبار بيقصّر المدة،
+        والخيط كان لسه نايم على المدة القديمة، فما لاحظش إن الجلسة بقت باسم
+        pid تاني داخل الوقت اللي الاختبار مستنيه.
+        """
+        video_clean._stop_heartbeat()
+        self.addCleanup(video_clean._stop_heartbeat)
+        self._fast_beat(0.05)
+        self.assertTrue(video_clean.acquire_single_instance())
+        # المدة ترجع لـ30 (زي ما cleanup بيعمل بين الاختبارات) والخيط بيدخل يستنى
+        # عليها، وبعدين ترجع 0.05 تاني: الخيط لسه نايم على 30 والمدة المسجّلة 0.05.
+        video_clean.SESSION_HEARTBEAT = 30.0
+        time.sleep(0.15)
+        video_clean.SESSION_HEARTBEAT = 0.05
+        video_clean._start_heartbeat()          # الطالب بقى مستعجل تاني
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("424242 999")
+        deadline = time.time() + 3
+        while time.time() < deadline and not video_clean.session_lost():
+            time.sleep(0.02)
+        self.assertTrue(video_clean.session_lost(),
+                        "a beat left waiting on the old interval never noticed the new owner")
+
     def test_the_heartbeat_keeps_touching_the_file(self):
         self._fast_beat()
         self.assertTrue(video_clean.acquire_single_instance())
@@ -329,6 +380,89 @@ class LockTest(unittest.TestCase):
         """مفيش مسار بيقفل نسخة تانية: الدالة القديمة اتشالت خلاص."""
         self.assertFalse(hasattr(video_clean, "_kill_pid"))
 
+    # ---------------------------------------------------------------- الخروج
+    def test_release_lock_removes_our_own_file(self):
+        """الخروج بيفك القفل بنفسه: atexit مش بيشتغل على os._exit."""
+        self.assertTrue(video_clean.acquire_single_instance())
+        self.assertTrue(video_clean.release_lock())
+        self.assertFalse(os.path.exists(video_clean.LOCK_FILE),
+                         "the lock file survived a release")
+
+    def test_release_lock_leaves_another_copys_file_alone(self):
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write(str(sleeper.pid))
+        self.assertFalse(video_clean.release_lock())
+        self.assertTrue(os.path.exists(video_clean.LOCK_FILE),
+                        "a copy removed a lock that was not its own")
+
+    def test_stop_child_cuts_the_running_command(self):
+        """قطع الأمر الجاري: ده اللي بيخلي الخروج ما يستناش خطوة طويلة."""
+        stopped = []
+
+        class Proc(object):
+            def terminate(self):
+                stopped.append("terminate")
+
+        self.assertTrue(video_clean.stop_child({"cancel": None, "proc": Proc()}))
+        self.assertEqual(["terminate"], stopped)
+        self.assertFalse(video_clean.stop_child({"cancel": None, "proc": None}))
+
+    def test_a_wedged_holder_does_not_lock_him_out(self):
+        """نسخة عايشة ومتجمّدة: ملفها ما اتلمسش من SESSION_STALE_SECONDS ومحدش بيرد.
+
+        ده الشكل اللي المستخدم بيسميه «نسخة شبح»: العملية موجودة، النافذة مش
+        موجودة، والقفل بيمنع الفتح للأبد. صاحب الجلسة بيمسح الملف كل نبضة،
+        فالعمر هو الدليل إن النبض وقف.
+        """
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("%d %s" % (sleeper.pid,
+                                    video_clean._process_start_marker(sleeper.pid)))
+        self._age_the_file(200)
+        self.assertTrue(video_clean.acquire_single_instance())
+
+    def test_a_live_holder_with_a_fresh_file_still_blocks(self):
+        """نفس الحالة بس الملف لسه طازج: النبض شغال، فالنسخة شغالة - بنرفض."""
+        sleeper = self._sleeping_pid()
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("%d %s" % (sleeper.pid,
+                                    video_clean._process_start_marker(sleeper.pid)))
+        self.assertFalse(video_clean.acquire_single_instance())
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OneHeartbeatTest(unittest.TestCase):
+    """نبض واحد للعملية، ومفيش نبض بيفضل شغال بعد ما الجلسة تتقفل.
+
+    العيب اللي الاختبارات دي بتحرسه: كل نداء حجز كان بيفتح خيط نبض جديد وما
+    بيقفلوش. الشارد اللي بيشغّل كذا ملف بيحرق فيديو في نفس العملية كان بيخلص
+    بستة خيوط نايمة بتشتغل وهي بتتقفل، والعملية بتقع على ويندوز بفساد في
+    الـheap (0xc0000374) من غير أي استثناء - الشارد التاني مات كده مرتين.
+    """
+
+    NAME = "subflow-session-heartbeat"
+
+    def setUp(self):
+        video_clean._stop_heartbeat()
+        self.addCleanup(video_clean._stop_heartbeat)
+
+    def beats(self):
+        return [t for t in threading.enumerate()
+                if t.name == self.NAME and t.is_alive()]
+
+    def test_two_burns_in_one_process_keep_exactly_one_heartbeat(self):
+        video_clean._start_heartbeat()
+        video_clean._start_heartbeat()
+        self.assertEqual(len(self.beats()), 1,
+                         "a second claim must reuse the running heartbeat, not start another")
+
+    def test_teardown_stops_the_heartbeat_and_waits_for_it(self):
+        video_clean._start_heartbeat()
+        self.assertTrue(video_clean._stop_heartbeat(),
+                        "the heartbeat has to be gone before the process exits")
+        self.assertEqual(self.beats(), [],
+                         "no heartbeat thread may survive the session teardown")

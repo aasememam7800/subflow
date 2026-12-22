@@ -24,8 +24,10 @@
 3. حارس تنفيذ: المكتشف = المنفَّذ بالضبط (ناجح/فاشل/خطأ/متخطَّى
    معلن/expected-failure) — مفوّت أو مكرر أو غريب يفشل الكل.
    فشل أو خطأ أي TestCase مشكلة صريحة في رمز الخروج، لا طباعة فقط.
-4. حارس عدد: خط أساس لكل ملف في `tools/test_baseline.json`
-   (plain + methods). أي انحراف يفشل حتى يُحدَّث في نفس الـPR بسبب.
+4. حارس الجرد: كل اختبار موجود في الـbase commit لازم يكون موجود في
+   الشجرة بنفس الاسم وفي نفس الملف. المرجع بيتقري من git وقت التشغيل
+   (`--base`)، مش ملف متعهّد به، فالـPR ما بيحملش جرد يخصه. أي اختبار
+   بيتشال لازم يتكتب في `tools/test_removals.json` بسببه، وإلا يفشل.
 5. تخطٍّ صريح فقط: كل skip فعلي يجب أن يكون اسمه الكامل في
    EXPLICIT_SKIPS بسبب مكتوب. مدخل لم يتخطَّ في هذه البيئة تحذير
    ظاهر لا فشل: الاختبار اشتغل فعلًا (Qt/ffmpeg حاضر في CI وغائب
@@ -34,20 +36,25 @@
 
 الاستخدام:
     python tools/run_tests.py                 # تشغيل + حراس
-    python tools/run_tests.py --write-baseline  # توليد خط الأساس (مراجعة بشرية بعده)
+    python tools/run_tests.py --check-baseline --base origin/main  # الجرد وحده، بلا تنفيذ
     python tools/run_tests.py tests/test_tm.py  # ملفات محددة (الحراس على المحدد فقط)
 
 رمز الخروج 0 فقط لو: صفر فشل/خطأ، صفر مفوّت، صفر تخطٍّ غير مفسر،
-وخط الأساس مطابق. وسيط غير معروف = خروج 2 بلا تشغيل.
+ومافيش اختبار موجود في الـbase وضاع من الشجرة. وسيط غير معروف =
+خروج 2 بلا تشغيل.
 """
 import ast
 import asyncio
 import collections
 import importlib.util
 import inspect
+import io
 import json
 import os
+import signal
+import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import traceback
@@ -56,7 +63,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS_DIR = ROOT / "tests"
-BASELINE_PATH = Path(__file__).resolve().parent / "test_baseline.json"
+# الاختبارات اللي اتشالت بقصد، بسبب مكتوب. الملف بيتلمس وقت الشيل بس،
+# مش وقت الإضافة، فما بيسببش تعارض بين الـPRs اللي بتضيف اختبارات.
+REMOVALS_PATH = Path(__file__).resolve().parent / "test_removals.json"
 
 # تخطٍّ معلن فقط، بالاسم الكامل حصرًا:
 #   "tests/test_x.py::test_name": "سبب"
@@ -65,22 +74,19 @@ BASELINE_PATH = Path(__file__).resolve().parent / "test_baseline.json"
 # طريقةً طريقة. فارغة الآن عمدًا: أول تشغيل على رأس main الحالي
 # يكشف أي skip فعلي في CI، فيُضاف اسمه هنا بسبب أو يُصلح الاختبار.
 EXPLICIT_SKIPS = {
+    # The offscreen platform is a virtual 800x800 screen with no window manager,
+    # not a product screen: a window sized for a real screen has no reason to fit
+    # that one. The real-display job runs this same file on a real screen, and
+    # that is where the window-to-screen fit is checked.
+    "tests/test_layout_fit.py::LayoutFitTest.test_the_opening_size_fits_the_screen":
+        "the offscreen screen is a virtual 800x800, not a product screen; the fit "
+        "is checked on the real-display job, which runs the same file",
     # The Explorer registration writes HKCU on Windows and refuses everywhere
     # else. This test asserts the refusal, so on Windows there is nothing for it
     # to check; the Windows side is covered by the registration tests above it.
     "tests/test_explorer_menu.py::RegisterAndRemove."
     "test_off_windows_nothing_is_written_and_nothing_raises":
         "checks the non-Windows answer; on Windows the refusal cannot happen",
-    # The gate needs a main ref to compare against, and it needs that ref to be
-    # a different surface: on a push to main origin/main is the commit under
-    # test, so the gate compares a tree with itself, nothing can be lost, and no
-    # row can be missing from a surface that does not exist. The missing-row rule
-    # itself is covered by the unit tests in the same file, which build a
-    # synthetic surface and run everywhere.
-    "tests/test_capability_mapping.py::TheRealGate."
-    "test_the_gate_fails_and_names_the_capability_with_no_row":
-        "needs an origin/main that is a different surface; on a push to main it "
-        "is the same commit, so the gate compares a tree with itself",
     # The reference-set tests compare run_main's build_srt against the app's own
     # byte for byte, so the test can only run where the app imports. The app
     # needs the Qt stack, so on a platform without it the comparison is not
@@ -93,6 +99,20 @@ EXPLICIT_SKIPS = {
         "imports where Qt is installed, so the behaviour it protects (the copy "
         "drifting from the original) is checked on Windows CI and cannot be "
         "checked where video_clean does not import",
+    # The no-speech row test builds a real MainWindow, so it needs the Qt stack.
+    # Where that stack is absent the window cannot be built at all: the row it
+    # checks is the row the window builds, and the behaviour behind it (an empty
+    # srt is no rows) is covered on every platform by test_no_speech_row.py.
+    "tests/test_no_speech_window.py::NoSpeechRowBehaviour."
+    "test_a_no_speech_file_says_so_on_its_row_and_the_count_does_not_error":
+        "builds a real MainWindow; PySide6 is present on Windows CI and absent "
+        "where the Qt stack is not installed, and the engine rule behind it is "
+        "covered on every platform by test_no_speech_row.py",
+    "tests/test_no_speech_window.py::NoSpeechRowBehaviour."
+    "test_a_file_with_lines_still_says_done":
+        "builds a real MainWindow; PySide6 is present on Windows CI and absent "
+        "where the Qt stack is not installed, and it exists to stop the "
+        "no-speech case matching any row",
     # The PDF text layer is checked by tests/test_pdf_actual_text.py on every
     # platform. This one entry cross-checks it against poppler's pdftotext,
     # which the Windows runner does not have; where poppler is installed the
@@ -147,7 +167,12 @@ class MonkeyPatch:
 
 def discover_ast(path):
     """(plain, methods, issues) من النص فقط، بلا تنفيذ أي كود."""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return discover_source(path.read_text(encoding="utf-8"), str(path))
+
+
+def discover_source(text, filename):
+    """(plain, methods, issues) من نص الاختبار وحده، بلا تنفيذ أي كود."""
+    tree = ast.parse(text, filename=filename)
     plain, methods, issues, allowed = [], [], [], set()
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
@@ -178,6 +203,298 @@ def discover_ast(path):
                           "so it would never be collected"
                           % (node.name, node.lineno))
     return plain, methods, issues
+
+
+class BaseUnavailable(Exception):
+    """There is no commit to compare the tree against, so the check cannot run.
+
+    A check that cannot be made is a problem, not a pass: a tree compared with
+    itself matches by construction and would read as coverage.
+    """
+
+
+def _git(*args):
+    return subprocess.run(["git"] + list(args), cwd=str(ROOT),
+                          capture_output=True, check=False)
+
+
+def is_test_file(rel):
+    """True for the files the runner discovers: tests/**/test_*.py."""
+    parts = rel.split("/")
+    return (len(parts) >= 2 and parts[0] == "tests"
+            and parts[-1].startswith("test_") and parts[-1].endswith(".py")
+            and "__pycache__" not in parts)
+
+
+def resolve_base(explicit=""):
+    """The commit the tree is compared against.
+
+    An explicit --base wins. In CI the base is the commit before the checkout:
+    on a pull request and in the merge queue the checkout is the merge commit,
+    whose first parent is the tree it was merged into, and on a push it is the
+    main that was there before. Locally it is the fork point with origin/main,
+    so a loss anywhere on the branch is caught rather than only the last commit's.
+
+    A base that is this checkout is refused rather than used: a tree compared
+    with itself can only match, and a check that cannot fail is worse than none.
+    """
+    head = _git("rev-parse", "--verify", "HEAD")
+    if head.returncode != 0:
+        raise BaseUnavailable(
+            "this checkout has no git commit (git rev-parse HEAD: %s)"
+            % head.stderr.decode("utf-8", "replace").strip())
+    head_sha = head.stdout.decode().strip()
+
+    def commit_of(rev):
+        wanted = _git("rev-parse", "--verify", rev + "^{commit}")
+        if wanted.returncode != 0:
+            return None
+        found = wanted.stdout.decode().strip()
+        return found if found and found != head_sha else None
+
+    if explicit:
+        rev = commit_of(explicit)
+        if rev is None:
+            raise BaseUnavailable(
+                "--base %s is not a commit in this checkout, or it is this "
+                "checkout itself; a tree compared with itself can only match"
+                % explicit)
+        return rev
+    # CI first: a run in Actions has the base commit in the object store and
+    # that is the tree the merge was actually built on.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        rev = commit_of("HEAD^")
+        if rev is not None:
+            return rev
+        raise BaseUnavailable(
+            "this Actions checkout has no parent commit, so there is no base "
+            "to compare against; check out with full history (fetch-depth: 0)"
+            " and pass --base if the base is a different ref")
+    fork = _git("merge-base", "HEAD", "origin/main")
+    if fork.returncode == 0:
+        rev = fork.stdout.decode().strip()
+        if rev and rev != head_sha:
+            return rev
+    rev = commit_of("HEAD^")
+    if rev is not None:
+        return rev
+    raise BaseUnavailable(
+        "no base commit: origin/main is absent or is this commit, and this "
+        "checkout has no parent commit; pass --base <rev>")
+
+
+def base_sources(rev):
+    """{rel: text} for every test file in rev, read from the object store.
+
+    One git process for the whole tree: the inventory is built from the base
+    commit itself, so no file in the working tree stands in for it.
+    """
+    archive = _git("archive", "--format=tar", rev, "--", "tests")
+    if archive.returncode != 0:
+        message = archive.stderr.decode("utf-8", "replace").strip()
+        if "did not match" in message:
+            # جرد صفر اختبار بيخلّي كل شيل «مبرَّر» وكل فقد غير مرئي، فغياب
+            # tests/ في الـbase خطأ صريح مش جرد فاضي.
+            raise BaseUnavailable(
+                "the base commit %s has no tests/ directory: an inventory of "
+                "zero tests would justify every removal and hide every loss, "
+                "so this is an error rather than an empty inventory" % rev[:12])
+        raise BaseUnavailable("git archive %s failed: %s" % (rev, message))
+    sources = {}
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        for member in tar.getmembers():
+            if not member.isfile() or not is_test_file(member.name):
+                continue
+            handle = tar.extractfile(member)
+            if handle is None:
+                continue
+            sources[member.name] = handle.read().decode("utf-8", "replace")
+    if not sources:
+        raise BaseUnavailable(
+            "the base commit %s has tests/ but no test file in it: an empty "
+            "inventory would justify every removal and hide every loss, so "
+            "this is an error rather than an empty inventory" % rev[:12])
+    return sources
+
+
+def inventory_from_sources(sources):
+    """{rel: set(test names)} from {rel: text}, AST only."""
+    inventory = {}
+    for rel, text in sources.items():
+        plain, methods, _ = discover_source(text, rel)
+        inventory[rel] = set(plain) | set(methods)
+    return inventory
+
+
+def name_counts(inventory):
+    """{test name: count} over the whole tree, not per file.
+
+    The inventory is of the tree, so a test moved from one file to another is
+    the same test and a move is not a removal. A name alone is still not an
+    identifier - two files can each define `test_x` - so the count is part of
+    it: deleting one of a pair leaves the count one lower and is caught, and
+    deleting both is caught as two.
+    """
+    counts = collections.Counter()
+    for rel in inventory:
+        for name in inventory[rel]:
+            counts[name] += 1
+    return counts
+
+
+def lost_tests(tree_inventory, base_inventory, scope=None):
+    """{name: {"count": n, "files": [...]}} in the base commit, missing from the tree.
+
+    Compared as counts over the whole tree, so a move between files is not a
+    loss and one of two same-named tests going missing is. `scope` limits the
+    base side to those files, for a selected run that only judges what it ran.
+    """
+    base_counts = collections.Counter()
+    files = {}
+    for rel in sorted(base_inventory):
+        if scope is not None and rel not in scope:
+            continue
+        for name in base_inventory[rel]:
+            base_counts[name] += 1
+            files.setdefault(name, []).append(rel)
+    tree_counts = name_counts(tree_inventory)
+    lost = {}
+    for name in sorted(base_counts):
+        missing = base_counts[name] - tree_counts.get(name, 0)
+        if missing > 0:
+            lost[name] = {"count": missing, "files": files[name]}
+    return lost
+
+
+def load_removals(path=None):
+    """{key: reason} of tests removed on purpose.
+
+    A key is `tests/test_x.py` for a whole file, or
+    `tests/test_x.py::test_name` (and `::Class.test_name`) for one test.
+    """
+    path = REMOVALS_PATH if path is None else path
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        raise ValueError("%s is not valid JSON\n%s"
+                         % (path, traceback.format_exc()))
+    if not isinstance(data, dict):
+        raise ValueError("%s is not a JSON object" % path)
+    for key, reason in data.items():
+        if not isinstance(key, str) or not isinstance(reason, str):
+            raise ValueError("%s has a non-string key or reason: %r"
+                             % (path, key))
+    return data
+
+
+def base_removals(rev):
+    """{key: reason} as the base commit has it, so a new entry can be judged.
+
+    An entry the base already carries is history: the test it names is gone from
+    the base too, so nothing can match it there, and failing it would fail every
+    later pull request. An entry added in this change is a claim that a removal
+    is happening now, and a claim that names nothing is a record that cannot
+    fail - so it is judged here, and it can.
+    """
+    if not rev:
+        return {}
+    rel = REMOVALS_PATH.relative_to(ROOT).as_posix()
+    shown = _git("show", "%s:%s" % (rev, rel))
+    if shown.returncode != 0:
+        return {}
+    try:
+        data = json.loads(shown.stdout.decode("utf-8", "replace"))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def loss_problems(lost, removals, base_inventory, tree_inventory, scope=None,
+                  inherited=None):
+    """(problems, warnings) for tests that went missing without a reason.
+
+    A loss with no entry fails, and an entry whose test is back in the tree
+    fails too, so the record cannot rot into a list of sentences nobody
+    rereads. An entry is history: once a removal has landed, later commits no
+    longer see it in the base, so an entry is not judged against the base.
+
+    An entry the base does not have is new in this change, and a new entry that
+    matches nothing anywhere fails: it names a removal that did not happen, and
+    a record that can never match is a note pretending to be a check. An entry
+    the base already carries keeps the warning, because a two-year-old removal
+    looks exactly like a typo from here.
+    """
+    inherited = set(inherited or ())
+    problems = []
+    warnings = []
+    covered = collections.Counter()
+    for key in sorted(removals):
+        reason = removals[key].strip()
+        rel, name = key.split("::", 1) if "::" in key else (key, "")
+        if not reason:
+            problems.append("REMOVAL WITHOUT A REASON %s: %s names it and does "
+                            "not say why" % (key, REMOVALS_PATH.name))
+            continue
+        if scope is not None and rel not in scope:
+            continue          # a selected run only judges the files it ran
+        if name:
+            if name in tree_inventory.get(rel, set()):
+                problems.append("STALE REMOVAL %s: the test is in the tree, so "
+                                "the entry records a removal that did not "
+                                "happen; delete the entry or remove the test"
+                                % key)
+                continue
+            if rel not in base_inventory or name not in base_inventory[rel]:
+                # مدخل مش مطابق ما بيعفيش حاجة: الرصيد بيتحسب من مطابقة حقيقية
+                # في جرد الـbase، مش من وجود سطر في الملف.
+                if key in inherited:
+                    warnings.append("removal entry %s matches no test in the "
+                                    "tree or in %s, so it covers nothing; it is "
+                                    "either history or a typo"
+                                    % (key, "the base commit"))
+                else:
+                    problems.append(
+                        "REMOVAL NAMES NOTHING %s: the entry is new in this "
+                        "change and names no test in the tree or in %s, so it "
+                        "records a removal that did not happen and can never "
+                        "fail; name the test it removed or delete the entry"
+                        % (key, "the base commit"))
+                continue
+            covered[name] += 1
+        else:
+            if rel in tree_inventory:
+                problems.append("STALE REMOVAL %s: the file is in the tree, so "
+                                "the entry records a removal that did not "
+                                "happen; delete the entry or remove the file"
+                                % key)
+                continue
+            if rel not in base_inventory:
+                if key in inherited:
+                    warnings.append("removal entry %s matches no file in the tree "
+                                    "or in the base commit; it is either history "
+                                    "or a typo" % key)
+                else:
+                    problems.append(
+                        "REMOVAL NAMES NOTHING %s: the entry is new in this "
+                        "change and names no file in the tree or in the base "
+                        "commit, so it records a removal that did not happen "
+                        "and can never fail; name the file it removed or delete "
+                        "the entry" % key)
+            for missing in base_inventory.get(rel, set()):
+                covered[missing] += 1
+    for name in sorted(lost):
+        remaining = lost[name]["count"] - covered[name]
+        if remaining <= 0:
+            continue
+        problems.append(
+            "LOST %s: %d of them in the base commit and not in the tree "
+            "(the base has it in %s); put it back, or record the removal with "
+            "its reason in %s"
+            % (name, remaining, ", ".join(lost[name]["files"]),
+               REMOVALS_PATH.name))
+    return problems, warnings
 
 
 def load_module(path):
@@ -348,6 +665,9 @@ def build_suite(module, methods):
 
 
 REQUIRED_PYTHON = (3, 11)
+# مهلة كل ملف على حدة: ملف بيعلّق ما يوقفش الشارد، يتقتل ويتسجل
+# فشل صريح باسمه ووقته، والشغل يكمّل. 300 ثانية أكبر من أبطأ ملف في الشجرة.
+DEFAULT_FILE_TIMEOUT = 300
 
 
 def python_version_text(version_info=None):
@@ -380,6 +700,191 @@ def python_version_problem(version_info=None):
     return None
 
 
+
+def run_one(path, rel):
+    """Runs one test file here and returns everything the caller must know.
+
+    This is the only place a file is executed. main() calls it directly for a
+    normal run and, when a per-file deadline is set, calls it inside a child
+    process (--exec-one) so a file that never returns can be killed without
+    taking the rest of the shard down with it.
+    """
+    outcome = {"rel": rel, "problems": [], "totals": {}, "timings": {},
+               "executed": [], "skipped": {}, "baseline": None,
+               "parse_failed": False, "import_failed": False,
+               "executed_file": False, "issues": 0,
+               "discovered": 0, "plain": 0, "methods": 0}
+    try:
+        plain, methods, issues = discover_ast(path)
+    except Exception:
+        outcome["parse_failed"] = True
+        outcome["problems"].append("%s: AST parse failed (file NOT executed)\n%s"
+                                   % (rel, traceback.format_exc()))
+        print("FILE NOT EXECUTED %s (parse failed)" % rel)
+        return outcome
+    outcome["baseline"] = {"plain": len(plain), "methods": len(methods)}
+    outcome["discovered"] = len(plain) + len(methods)
+    outcome["plain"] = len(plain)
+    outcome["methods"] = len(methods)
+    outcome["issues"] = len(issues)
+    discovered = set(plain) | set(methods)
+    for issue in issues:
+        outcome["problems"].append("%s: %s" % (rel, issue))
+    executed = []
+
+    try:
+        module = load_module(path)
+    except Exception:
+        outcome["import_failed"] = True
+        outcome["problems"].append(
+            "%s: IMPORT FAILED (explicit failure, not a skip); "
+            "%d discovered test(s) NOT executed: %s\n%s"
+            % (rel, len(discovered), sorted(discovered),
+               traceback.format_exc()))
+        outcome["totals"]["error"] = outcome["totals"].get("error", 0) + 1
+        print("FILE NOT EXECUTED %s (import failed) "
+              "tests discovered=%d executed=0" % (rel, len(discovered)))
+        return outcome
+    outcome["executed_file"] = True
+
+    try:
+        suite, suite_problems = build_suite(module, methods)
+        for problem in suite_problems:
+            outcome["problems"].append("%s: %s" % (rel, problem))
+        runner = unittest.TextTestRunner(verbosity=1,
+                                         resultclass=RecordingResult)
+        result = runner.run(suite)
+    except Exception:
+        outcome["problems"].append("%s: TestCase suite failed to run\n%s"
+                                   % (rel, traceback.format_exc()))
+        outcome["totals"]["error"] = outcome["totals"].get("error", 0) + 1
+        result = None
+    if result is not None:
+        executed += result.executed
+        for tid, seconds in result.timings.items():
+            outcome["timings"][tid] = seconds
+        for status, count in result.counts.items():
+            outcome["totals"][status] = outcome["totals"].get(status, 0) + count
+        for test, detail in result.failures:
+            outcome["problems"].append("%s::%s FAIL\n%s"
+                                       % (rel, RecordingResult._tid(test), detail))
+        for test, detail in result.errors:
+            outcome["problems"].append("%s::%s ERROR\n%s"
+                                       % (rel, RecordingResult._tid(test), detail))
+        for test in result.unexpectedSuccesses:
+            outcome["problems"].append(
+                "%s::%s UNEXPECTED SUCCESS (expectedFailure "
+                "that now passes is a failure, not a pass)"
+                % (rel, RecordingResult._tid(test)))
+        for mid, reason in result.skipped_ids.items():
+            outcome["skipped"][mid] = reason
+
+    for name in plain:
+        plain_started = time.monotonic()
+        status, detail = run_plain(module, name)
+        outcome["timings"][name] = time.monotonic() - plain_started
+        executed.append(name)
+        outcome["totals"][status] = outcome["totals"].get(status, 0) + 1
+        if status == "skip":
+            outcome["skipped"][name] = detail
+        elif status in ("fail", "error"):
+            outcome["problems"].append("%s::%s %s\n%s"
+                                       % (rel, name, status.upper(), detail))
+        print("%s %s::%s" % (status.upper(), rel, name))
+
+    outcome["executed"] = executed
+    missing = discovered - set(executed)
+    extra = set(executed) - discovered
+    dupes = {x for x in executed if executed.count(x) > 1}
+    if missing:
+        outcome["problems"].append("%s: %d discovered but NOT executed: %s"
+                                   % (rel, len(missing), sorted(missing)))
+    if extra:
+        outcome["problems"].append("%s: executed but not in AST (inherited, "
+                                   "imported, or dynamic?): %s"
+                                   % (rel, sorted(extra)))
+    if dupes:
+        outcome["problems"].append("%s: executed more than once: %s"
+                                   % (rel, sorted(dupes)))
+    print("%s: tests discovered=%d executed=%d (plain=%d methods=%d)"
+          % (rel, len(plain) + len(methods), len(executed),
+             len(plain), len(methods)))
+    return outcome
+
+
+def kill_tree(process):
+    """Kills the per-file child and anything it started (ffmpeg, Qt helpers).
+
+    Killing only the direct child would leave a grandchild holding the pipe and
+    the shard would still hang, so the whole process tree goes.
+    """
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        else:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
+
+
+def run_one_in_child(rel, timeout):
+    """Runs one file in its own process with a deadline; never raises on hang.
+
+    Returns {"timed_out", "seconds", "stdout", "stdout_unread", "outcome",
+    "exit"}. A file that hits the deadline is reported as timed_out so the caller
+    can record it as an explicit timeout and keep going with the rest of the
+    shard. stdout_unread is true when the pipe never closed inside the grace, so
+    stdout holds nothing and its length says nothing about what was written.
+    """
+    handle, out_path = tempfile.mkstemp(prefix="one-file-", suffix=".json")
+    os.close(handle)
+    command = [sys.executable, "-X", "faulthandler", "-u",
+               str(Path(__file__).resolve()), "--exec-one", rel,
+               "--out", out_path]
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONFAULTHANDLER="1")
+    started = time.monotonic()
+    process = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        encoding="utf-8", errors="backslashreplace", env=env,
+        start_new_session=(os.name != "nt"),
+        creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP
+                       if os.name == "nt" else 0))
+    timed_out = False
+    output_unread = False
+    try:
+        output, _ = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_tree(process)
+        try:
+            output, _ = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            # شيء بدأه الطفل فضل ماسك الأنبوب بعد ما مات، فمش عارفين هو كتب
+            # إيه ولا قد إيه. بنقول كده بالكلام بدل ما نطبع صفر كأنه قياس.
+            output = ""
+            output_unread = True
+    seconds = time.monotonic() - started
+    outcome = None
+    if not timed_out:
+        try:
+            outcome = json.loads(Path(out_path).read_text(encoding="utf-8"))
+        except Exception:
+            outcome = None
+    try:
+        os.unlink(out_path)
+    except OSError:
+        pass
+    return {"timed_out": timed_out, "seconds": seconds,
+            "stdout": output or "", "stdout_unread": output_unread,
+            "outcome": outcome, "exit": process.returncode}
+
+
+
 def main(argv):
     # Windows CI: stdout بترميز charmap ينهار عند طباعة مشكلة فيها
     # عربي (UnicodeEncodeError) فيخفي بقية المشاكل. UTF-8 صريح.
@@ -401,15 +906,66 @@ def main(argv):
         except Exception:
             pass
         return 2
+    # --marker ياخد مسار، فالمسار نفسه ما يتحسبش خيار مجهول
+    # --marker ياخد مسار، والمسار ما يتحسبش خيار مجهول
+    file_timeout = DEFAULT_FILE_TIMEOUT
+    if "--file-timeout" in argv:
+        index = argv.index("--file-timeout")
+        if index + 1 >= len(argv):
+            print("--file-timeout needs a number of seconds")
+            return 2
+        try:
+            file_timeout = int(argv[index + 1])
+        except ValueError:
+            print("--file-timeout needs a number of seconds, not %r"
+                  % argv[index + 1])
+            return 2
+        if file_timeout < 1:
+            print("--file-timeout must be at least 1 second")
+            return 2
+        argv = argv[:index] + argv[index + 2:]
+    exec_one = ""
+    if "--exec-one" in argv:
+        index = argv.index("--exec-one")
+        if index + 1 >= len(argv):
+            print("--exec-one needs a test file")
+            return 2
+        exec_one = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
+    exec_out = ""
+    if "--out" in argv:
+        index = argv.index("--out")
+        if index + 1 >= len(argv):
+            print("--out needs a path")
+            return 2
+        exec_out = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
+    marker_path = ""
+    if "--marker" in argv:
+        index = argv.index("--marker")
+        if index + 1 >= len(argv):
+            print("--marker needs a path")
+            return 2
+        marker_path = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
     unknown = [a for a in argv if a.startswith("--")
-               and a not in ("--write-baseline", "--timings", "--check-baseline")]
+               and a not in ("--base", "--timings", "--check-baseline")]
     if unknown:
         print("unknown option(s): %s" % ", ".join(unknown))
-        print("usage: python tools/run_tests.py [--write-baseline] "
-              "[--check-baseline] [--timings out.json] [test files...]")
+        print("usage: python tools/run_tests.py [--check-baseline] "
+              "[--base rev] [--timings out.json] [--marker out.json] "
+              "[--file-timeout SECONDS] "
+              "[test files...]")
         return 2
-    write_baseline = "--write-baseline" in argv
     check_baseline = "--check-baseline" in argv
+    base_option = ""
+    if "--base" in argv:
+        index = argv.index("--base")
+        if index + 1 >= len(argv):
+            print("--base needs a commit")
+            return 2
+        base_option = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
     timings_path = ""
     if "--timings" in argv:
         index = argv.index("--timings")
@@ -429,10 +985,41 @@ def main(argv):
     if str(TESTS_DIR) not in sys.path:
         sys.path.insert(0, str(TESTS_DIR))
 
+    # وضع الطفل: ملف واحد في عملية واحدة، والنتيجة في ملف JSON للأب.
+    # الأب هو اللي بيحدد المهلة ويقتل، فمفيش حاجة هنا بتستنى للأبد.
+    if exec_one:
+        if not exec_out:
+            print("--exec-one needs --out")
+            return 2
+        one_path = Path(exec_one) if os.path.isabs(exec_one) else ROOT / exec_one
+        one_rel = (one_path.relative_to(ROOT).as_posix()
+                   if one_path.is_relative_to(ROOT) else str(one_path))
+        outcome = run_one(one_path, one_rel)
+        try:
+            Path(exec_out).write_text(json.dumps(outcome), encoding="utf-8")
+        except OSError as error:
+            print("could not write the per-file result: %s" % error)
+            return 2
+        return 0
+
     problems = validate_explicit_skips()
-    baseline = {}
+    inventory = {}
+    base_rev = ""
+    base_error = ""
+    try:
+        base_rev = resolve_base(base_option)
+    except BaseUnavailable as error:
+        base_error = str(error)
+    base_inventory = {}
+    inherited_removals = set()
+    if base_rev:
+        try:
+            base_inventory = inventory_from_sources(base_sources(base_rev))
+            inherited_removals = set(base_removals(base_rev))
+        except BaseUnavailable as error:
+            base_error = str(error)
     totals = {"pass": 0, "fail": 0, "error": 0, "skip": 0,
-              "expected_failure": 0, "unexpected_success": 0}
+              "expected_failure": 0, "unexpected_success": 0, "timeout": 0}
     actually_skipped = {}
     files_discovered = len(files)
     files_executed = 0
@@ -440,13 +1027,13 @@ def main(argv):
     files_parse_failed = 0
     tests_discovered = 0
     tests_executed = 0
-    baseline_complete = True
+    discovery_complete = True
     test_timings = {}          # "file::Test.method" -> ثواني
     file_seconds = {}          # file -> مجموع ثواني الاختبارات فيه
 
     if not files:
         problems.append("no test files discovered under %s" % TESTS_DIR)
-        baseline_complete = False
+        discovery_complete = False
     # حارس *_test.py المنسي: في كل الأوضاع، بما فيها التشغيل المختار. التشغيل
     # المختار كان بيتخطّاه، فالشظية ما كانتش هتشوف ملف اتحاد في اسمه.
     if TESTS_DIR.is_dir():
@@ -458,21 +1045,10 @@ def main(argv):
                                 % stray.relative_to(ROOT).as_posix())
 
     if check_baseline:
-        # مقارنة الشجرة كلها من الـAST فقط: بلا استيراد ولا تنفيذ. دي اللي
-        # بتشتغل في وظيفة static، واللي بتضمن إن الشظايا — اللي بتقارن ملفاتها
-        # المختارة بس — ما بتخفيش ملف اختفى أو طريقة اتشالت من ملف لسه موجود.
-        expected = {}
-        if not BASELINE_PATH.exists():
-            problems.append("baseline missing: run --write-baseline and review it")
-        else:
-            try:
-                expected = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-                if not isinstance(expected, dict):
-                    raise ValueError("baseline is not a JSON object")
-            except Exception:
-                problems.append("baseline unreadable: %s\n%s"
-                                % (BASELINE_PATH, traceback.format_exc()))
-                expected = {}
+        # مقارنة الشجرة كلها بالـbase commit من الـAST فقط: بلا استيراد ولا
+        # تنفيذ. دي اللي بتشتغل في وظيفة static، واللي بتضمن إن الشظايا — اللي
+        # بتقارن ملفاتها المختارة بس — ما بتخفيش ملف اختفى أو طريقة اتشالت من
+        # ملف لسه موجود. المرجع هو الـcommit نفسه، فمافيش ملف جرد في الـPR.
         found = {}
         for path in files:
             rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
@@ -485,125 +1061,148 @@ def main(argv):
                 continue
             for issue in issues:
                 problems.append("%s: %s" % (rel, issue))
-            found[rel] = {"methods": len(methods), "plain": len(plain)}
-        for rel in sorted(set(expected) | set(found)):
-            if expected.get(rel) != found.get(rel):
-                problems.append("BASELINE MISMATCH %s: expected %s, found %s "
-                                "(update baseline in the same PR, with reason)"
-                                % (rel, expected.get(rel), found.get(rel)))
-        print("baseline check (AST only, no test executed): %d file(s) in the "
-              "tree, %d in the baseline" % (len(found), len(expected)))
+            found[rel] = set(plain) | set(methods)
+        if base_error:
+            problems.append("inventory check could not run: %s" % base_error)
+        else:
+            try:
+                removals = load_removals()
+            except ValueError as error:
+                problems.append(str(error))
+                removals = {}
+            lost = lost_tests(found, base_inventory)
+            found_problems, warnings = loss_problems(lost, removals,
+                                                      base_inventory, found,
+                                                      inherited=inherited_removals)
+            problems.extend(found_problems)
+            for warning in warnings:
+                print("WARNING %s" % warning)
+        print("inventory check (AST only, no test executed): %d file(s), "
+              "%d test(s) in the tree, %d file(s), %d test(s) in %s"
+              % (len(found), sum(len(names) for names in found.values()),
+                 len(base_inventory),
+                 sum(len(names) for names in base_inventory.values()),
+                 base_rev[:12] if base_rev else "the base (none)"))
         if problems:
             print("\n=== %d PROBLEM(S) ===" % len(problems))
             for problem in problems:
                 print("-", problem)
             return 1
-        print("OK: the tree matches the committed baseline exactly.")
+        print("OK: every test in the base commit is still in the tree.")
         return 0
 
+    # كل ملف اتحط في الخطة، وكل ملف خلّص. الاتنين بيتقارنوا في الآخر: ملف دخل
+    # القايمة وما خرجش منها معناه إن الجولة دي ما غطّتش الشغل اللي قالته،
+    # والجولة اللي بتعدّي وهي ناقصة أسوأ من اللي بترجع حمراء.
+    intended = []
+    finished = set()
+    timeouts = {}
     for path in files:
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) \
             else str(path)
+        intended.append(rel)
+        # اسم الملف قبل تشغيله، ومفروش فورًا: لو العملية ماتت في نص الملف،
+        # آخر سطر في السجل بيقول أنهي ملف، بدل ما السجل يبقى بلوكات OK وخلاص
+        print("RUN %s" % rel, flush=True)
+        # 1) الجرد من الـAST في العملية الأب: بلا استيراد ولا تنفيذ. ده اللي
+        #    بيغذي حارس الضياع (inventory) في نفس التشغيل، مش في وظيفة منفصلة،
+        #    عشان الشظية ما تقدرش تخفي ملف اختفى.
         try:
             plain, methods, issues = discover_ast(path)
         except Exception:
             files_parse_failed += 1
-            baseline_complete = False
+            discovery_complete = False
             problems.append("%s: AST parse failed (file NOT executed)\n%s"
                             % (rel, traceback.format_exc()))
             print("FILE NOT EXECUTED %s (parse failed)" % rel)
             continue
-        baseline[rel] = {"plain": len(plain), "methods": len(methods)}
-        discovered = set(plain) | set(methods)
-        tests_discovered += len(plain) + len(methods)
-        for issue in issues:
-            baseline_complete = False
-            problems.append("%s: %s" % (rel, issue))
-        executed = []
+        inventory[rel] = set(plain) | set(methods)
+        # مشاكل الاستكشاف بتتبلّغ مرة واحدة، من العملية اللي بتنفّذ الملف
+        # (run_one) — الأب بيقرا الـAST للجرد بس، فما بيكرّرش نفس السطر.
+        if issues:
+            discovery_complete = False
 
-        try:
-            module = load_module(path)
-        except Exception:
-            files_import_failed += 1
+        # 2) التنفيذ في عملية لوحده، بمهلة لكل ملف: ملف بيتعلّق بيتقتل لوحده
+        #    والشارد بيكمّل، ومافيش حالة بيئة بتتسرّب من ملف لملف.
+        child = run_one_in_child(rel, file_timeout)
+        if child["stdout"]:
+            print(child["stdout"], end="", flush=True)
+        if child["timed_out"]:
+            # تعليق = فشل صريح باسم الملف ووقته، مش skip، والشارد بيكمّل.
+            # الحقل "timeout" منفصل عن "tests" في ملف التوقيتات عشان فرق
+            # «فشل» و«مهلة» يبان في اللوج وفي البيانات.
+            totals["timeout"] = totals.get("timeout", 0) + 1
+            timeouts[rel] = round(child["seconds"], 1)
+            file_seconds[rel] = round(child["seconds"], 1)
+            # الملف اتكشفت اختباراته (الأب عنده الجرد) وما اتنفذتش، فبتتحسب
+            # في «discovered» زي أي ملف تاني: الصفر كان بيوهم إن الملف فاضي.
+            tests_discovered += len(plain) + len(methods)
+            # السطر ده بيقول اللي الكود يقدر يثبته وبس: عدد الاختبارات من
+            # جرد الأب، وإن الحارس ما اشتغلش، وحجم اللي الطفل كتبه. مش بيقول
+            # كام واحد خلص ولا مين نجح: الطفل المقتول ما بيكتبش نتيجة،
+            # وunittest بيطبع طرق الـTestCase نقط من غير أسماء.
+            if child.get("stdout_unread"):
+                written = ("The child's output could not be read after the "
+                           "kill: something it started kept the pipe open past "
+                           "the grace, so how much it had written is unknown")
+            else:
+                written = ("The child had written %d character(s) of output "
+                           "when it was killed" % len(child["stdout"] or ""))
             problems.append(
-                "%s: IMPORT FAILED (explicit failure, not a skip); "
-                "%d discovered test(s) NOT executed: %s\n%s"
-                % (rel, len(discovered), sorted(discovered),
-                   traceback.format_exc()))
-            totals["error"] += 1
-            print("FILE NOT EXECUTED %s (import failed) "
-                  "tests discovered=%d executed=0" % (rel, len(discovered)))
+                "TIMEOUT %s: killed after %.1f second(s); the configured "
+                "--file-timeout is %d. Recorded as an explicit timeout, not a "
+                "skip. The parent's AST discovery found %d test(s) in this "
+                "file; this line does not say how many of them ran, because a "
+                "killed child writes no result and unittest prints TestCase "
+                "methods as unnamed dots. The missing/extra/duplicate guard "
+                "never ran for this file. %s. The shard continued with the "
+                "remaining files."
+                % (rel, child["seconds"], file_timeout,
+                   len(plain) + len(methods), written))
+            print("TIMEOUT %s after %.1fs (killed; the shard continues)"
+                  % (rel, child["seconds"]), flush=True)
+            finished.add(rel)
             continue
-        files_executed += 1
+        outcome = child["outcome"]
+        if outcome is None:
+            # الملف مشي بكود 0 من جوّه العملية. ده بالظبط اللي كان بيحصل لما
+            # اللفة نفسها كانت بتشتغل في عملية الأب: العملية مشيت والشغل ما
+            # خلصش. بنعمل نفس الحاجة — وقفة هنا بلا علامة إتمام، فالشظية ما
+            # تتقبلش، وكود الخروج هو كود العملية اللي مشيت (0)، مش نجاح.
+            discovery_complete = False
+            problems.append(
+                "%s: the per-file runner exited %s without writing a result, "
+                "so this file's tests are NOT accounted for; the run stops "
+                "here as it did when the loop ran in this process"
+                % (rel, child["exit"]))
+            print("\n=== %d PROBLEM(S) ===" % len(problems))
+            for problem in problems:
+                print("-", problem)
+            # كود خروج العملية اللي مشيت (0 عادة) كان بيخلّي أي حد بيقرا
+            # الكود لوحده يشوف نجاح. بنرجع 1: الجولة ما خلصتش، والعلامة
+            # الغايبة هي نفسها اللي بتمنع الشظية من إنها تتقبل.
+            return 1
 
-        # TestCase عبر unittest (يحترم setUp/tearDown وskip decorators)،
-        # بالطرق المعرفة في هذا الملف فقط حتى لا تتكرر الدوال العادية
-        # عبر wrapper classes ولا تُجمع classes مستوردة/موروثة.
-        try:
-            suite, suite_problems = build_suite(module, methods)
-            for problem in suite_problems:
-                problems.append("%s: %s" % (rel, problem))
-            runner = unittest.TextTestRunner(verbosity=1,
-                                             resultclass=RecordingResult)
-            result = runner.run(suite)
-        except Exception:
-            problems.append("%s: TestCase suite failed to run\n%s"
-                            % (rel, traceback.format_exc()))
-            totals["error"] += 1
-            result = None
-        if result is not None:
-            executed += result.executed
-            for tid, seconds in result.timings.items():
-                test_timings["%s::%s" % (rel, tid)] = seconds
-                file_seconds[rel] = file_seconds.get(rel, 0.0) + seconds
-            for status, count in result.counts.items():
-                totals[status] += count
-            for test, detail in result.failures:
-                problems.append("%s::%s FAIL\n%s"
-                                % (rel, RecordingResult._tid(test), detail))
-            for test, detail in result.errors:
-                problems.append("%s::%s ERROR\n%s"
-                                % (rel, RecordingResult._tid(test), detail))
-            for test in result.unexpectedSuccesses:
-                problems.append("%s::%s UNEXPECTED SUCCESS (expectedFailure "
-                                "that now passes is a failure, not a pass)"
-                                % (rel, RecordingResult._tid(test)))
-            for mid, reason in result.skipped_ids.items():
-                actually_skipped["%s::%s" % (rel, mid)] = reason
-
-        # الدوال العادية مباشرة
-        for name in plain:
-            plain_started = time.monotonic()
-            status, detail = run_plain(module, name)
-            plain_seconds = time.monotonic() - plain_started
-            test_timings["%s::%s" % (rel, name)] = plain_seconds
-            file_seconds[rel] = file_seconds.get(rel, 0.0) + plain_seconds
-            executed.append(name)
-            totals[status] += 1
-            if status == "skip":
-                actually_skipped["%s::%s" % (rel, name)] = detail
-            elif status in ("fail", "error"):
-                problems.append("%s::%s %s\n%s" % (rel, name, status.upper(), detail))
-            print("%s %s::%s" % (status.upper(), rel, name))
-
-        # حارس التنفيذ: لا مفوّت، لا مكرر، لا غريب.
-        # ملحوظة: طرق class غير TestCase تظهر في AST ولا يجمعها unittest؛
-        # تُبلَّغ كمفوّتة عمدًا لتُحوَّل أو تُسمّى من جديد، لا لتُخفى.
-        tests_executed += len(executed)
-        missing = discovered - set(executed)
-        extra = set(executed) - discovered
-        dupes = {x for x in executed if executed.count(x) > 1}
-        if missing:
-            problems.append("%s: %d discovered but NOT executed: %s"
-                            % (rel, len(missing), sorted(missing)))
-        if extra:
-            problems.append("%s: executed but not in AST (inherited, "
-                            "imported, or dynamic?): %s" % (rel, sorted(extra)))
-        if dupes:
-            problems.append("%s: executed more than once: %s" % (rel, sorted(dupes)))
-        print("%s: tests discovered=%d executed=%d (plain=%d methods=%d)"
-              % (rel, len(plain) + len(methods), len(executed),
-                 len(plain), len(methods)))
+        problems.extend(outcome["problems"])
+        if outcome["parse_failed"]:
+            files_parse_failed += 1
+            discovery_complete = False
+        if outcome["issues"]:
+            discovery_complete = False
+        if outcome["import_failed"]:
+            files_import_failed += 1
+        if outcome["executed_file"]:
+            files_executed += 1
+        tests_discovered += outcome.get("discovered", 0)
+        tests_executed += len(outcome["executed"])
+        for status, count in outcome["totals"].items():
+            totals[status] = totals.get(status, 0) + count
+        for tid, seconds in outcome["timings"].items():
+            test_timings["%s::%s" % (rel, tid)] = seconds
+            file_seconds[rel] = file_seconds.get(rel, 0.0) + seconds
+        for mid, reason in outcome["skipped"].items():
+            actually_skipped["%s::%s" % (rel, mid)] = reason
+        finished.add(rel)
 
     # حارس التخطي الصريح: الاسم الكامل فقط، لا أنماط.
     for test_id, reason in sorted(actually_skipped.items()):
@@ -620,46 +1219,43 @@ def main(argv):
                   "(test ran; review whether the entry is still needed)"
                   % test_id)
 
-    # حارس خط الأساس
-    if write_baseline:
-        if not baseline_complete:
-            problems.append("baseline NOT written: discovery was incomplete "
-                            "(parse failure, duplicate, nested, or async "
-                            "test definition above)")
-        else:
-            BASELINE_PATH.write_text(
-                json.dumps(baseline, indent=1, sort_keys=True) + "\n",
-                encoding="utf-8")
-            print("baseline written to %s — review the diff before committing"
-                  % BASELINE_PATH)
+    # حارس الجرد: نفس الحارس في التشغيل الكامل وفي التشغيل المختار، بس
+    # مرجعه الـbase commit مش ملف متعهّد به. الشظية بتقارن الملفات اللي
+    # شغلتها بس؛ اللي مش في نطاقها بيتغطى بـ--check-baseline في وظيفة
+    # static على الشجرة كلها، واللي بيفشل لو مالوش base (مش بيعتبره نجاح).
+    if base_error:
+        print("NO BASE: the inventory check did not run in this process (%s). "
+              "The static job runs it over the whole tree with "
+              "--check-baseline, where a missing base is a failure. A green "
+              "here is not inventory evidence: this process compared nothing, "
+              "so nothing about the inventory is proved by it." % base_error)
     else:
-        if not BASELINE_PATH.exists():
-            problems.append("baseline missing: run --write-baseline and review it")
-        else:
-            try:
-                expected = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-                if not isinstance(expected, dict):
-                    raise ValueError("baseline is not a JSON object")
-            except Exception:
-                problems.append("baseline unreadable: %s\n%s"
-                                % (BASELINE_PATH, traceback.format_exc()))
-                expected = None
-            if expected is not None:
-                # نفس الحارس في التشغيل الكامل وفي التشغيل المختار. الشظية
-                # بتقارن الملفات اللي شغلتها بس؛ اللي مش في نطاقها بيتغطى
-                # بـ--check-baseline في وظيفة static على الشجرة كلها.
-                scope = (sorted(baseline) if selected
-                         else sorted(set(expected) | set(baseline)))
-                for rel in scope:
-                    if expected.get(rel) != baseline.get(rel):
-                        problems.append(
-                            "BASELINE MISMATCH %s: expected %s, found %s "
-                            "(update baseline in the same PR, with reason)"
-                            % (rel, expected.get(rel), baseline.get(rel)))
+        scope = set(inventory) if selected else None
+        try:
+            removals = load_removals()
+        except ValueError as error:
+            problems.append(str(error))
+            removals = {}
+        lost = lost_tests(inventory, base_inventory, scope)
+        found_problems, warnings = loss_problems(lost, removals, base_inventory,
+                                                 inventory, scope,
+                                                 inherited=inherited_removals)
+        problems.extend(found_problems)
+        for warning in warnings:
+            print("WARNING %s" % warning)
 
-    print("FILES discovered=%d executed=%d import_failed=%d parse_failed=%d"
-          % (files_discovered, files_executed,
-             files_import_failed, files_parse_failed))
+    unaccounted = [rel for rel in intended if rel not in finished]
+    if unaccounted:
+        problems.append(
+            "scheduled but never finished, so this run did not cover what it "
+            "said it would: %s" % ", ".join(unaccounted))
+    print("FILES discovered=%d executed=%d import_failed=%d parse_failed=%d "
+          "timed_out=%d" % (files_discovered, files_executed,
+                            files_import_failed, files_parse_failed,
+                            len(timeouts)))
+    for rel, seconds in sorted(timeouts.items()):
+        print("TIMEOUT FILE %s after %.1fs (killed; shard continued)"
+              % (rel, seconds))
     print("TESTS discovered=%d executed=%d" % (tests_discovered, tests_executed))
     if timings_path:
         # أرقام حقيقية بدل التخمين: كل اختبار بوقته، وكل ملف بمجموعه.
@@ -667,7 +1263,10 @@ def main(argv):
         try:
             with open(timings_path, "w", encoding="utf-8") as handle:
                 json.dump({"files": dict(sorted(file_seconds.items())),
-                           "tests": dict(sorted(test_timings.items()))},
+                           "tests": dict(sorted(test_timings.items())),
+                           # حقل مستقل: «مهلة» مش نوع فشل تاني، ومكانها
+                           # في البيانات غير مكان الفشل العادي.
+                           "timeouts": dict(sorted(timeouts.items()))},
                           handle, indent=1, sort_keys=False)
             print("timings written: %s" % timings_path)
         except OSError as error:
@@ -682,14 +1281,27 @@ def main(argv):
             print("  %7.2fs %s" % (seconds, name))
     print("TOTAL pass=%(pass)d fail=%(fail)d error=%(error)d skip=%(skip)d "
           "expected_failure=%(expected_failure)d "
-          "unexpected_success=%(unexpected_success)d" % totals)
+          "unexpected_success=%(unexpected_success)d timeout=%(timeout)d"
+          % totals)
     if problems:
         print("\n=== %d PROBLEM(S) ===" % len(problems))
         for p in problems:
             print("-", p)
         return 1
+    # آخر حاجة بيعملها الrunner: علامة إن الجولة دي وصلت لآخرها وعدّت. الملف
+    # بيتكتب بعد كل الفحوصات، فغيابه معناه إن العملية ماتت في النص - وساعتها
+    # كود خروج 0 ما ينفعش يعدّي، لأن الشغل اللي قال إنه عمله ما اتعملش.
+    if marker_path:
+        try:
+            with open(marker_path, "w", encoding="utf-8") as out:
+                json.dump({"scheduled": len(intended),
+                           "finished": len(finished),
+                           "files": intended}, out, ensure_ascii=False, indent=1)
+        except Exception as error:
+            print("could not write the completion marker: %s" % error)
+            return 1
     print("OK: every discovered file and test executed; no unexplained "
-          "skip; baseline matches.")
+          "skip; every test in the base commit is still in the tree.")
     return 0
 
 

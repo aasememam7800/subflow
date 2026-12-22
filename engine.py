@@ -202,8 +202,11 @@ def other_window_pid():
         return 0
 
 
-def raise_other_window():
+def raise_other_window(wait=None):
     """بيحاول يجيب نافذة النسخة التانية قدام المستخدم. بيرجّع True لو نجح.
+
+    النافذة بتبان بعد ما الواجهة تتبني، فمحاولة واحدة في لحظة الإقلاع بترجع
+    False وهي حيّة. بنستنى لحد ما تظهر (wait بالثواني، والافتراضي من المحرك).
 
     على غير ويندوز بيرجّع False من غير ما يرمي أي استثناء.
     """
@@ -211,23 +214,54 @@ def raise_other_window():
         pid = other_window_pid()
         if not pid:
             return False
-        hwnd = _vc._find_window_for_pid(pid)
-        return bool(hwnd) and bool(_vc._raise_window(hwnd))
+        return bool(_vc.raise_running_copy(pid, wait=wait))
     except Exception:
         log_exception("raise_other_window failed")
         return False
 
 
-def open_in_running_copy(paths):
+def open_in_running_copy(paths, wait=None):
     """ملفات من قايمة كليك يمين: بنديها للنسخة اللي ماسكة الجلسة.
 
     بيرجّع True لو نسخة شغالة خدتها، والنسخة دي بعدها بتقفل من غير نافذة.
     """
     try:
-        return bool(_vc.open_in_running_copy(paths))
+        return bool(_vc.open_in_running_copy(paths, wait=wait))
     except Exception:
         log_exception("open_in_running_copy failed")
         return False
+
+
+def stop_child(job):
+    """بيقطع الأمر الجاري (ffmpeg) حالًا: الخروج ما بيستناش خطوة طويلة تخلص."""
+    try:
+        return bool(_vc.stop_child(job))
+    except Exception:
+        log_exception("stop_child failed")
+        return False
+
+
+def release_lock():
+    """فك القفل بنداء صريح من مسار الخروج، مش بالاعتماد على atexit."""
+    try:
+        return bool(_vc.release_lock())
+    except Exception:
+        log_exception("release_lock failed")
+        return False
+
+
+def exit_now(code=0):
+    """خروج صريح: بعد ما الملفات اتكتبت والقفل اتنضف، العملية ما تفضلش عايشة.
+
+    النسخة اللي بتفضل عايشة من غير نافذة هي «النسخة الشبح» اللي بتمنع الفتح
+    بعد كده: ملف الجلسة باسمها وعملية حية، فالقفل بيتعبر حي للأبد.
+    """
+    os._exit(int(code))
+
+
+def describe_argv(argv):
+    """سطر الإقلاع للسجل: الخيارات زي ما هي، والمسارات باسم الملف بس."""
+    return _vc.describe_argv(argv)
 
 
 def take_open_paths():
@@ -437,6 +471,16 @@ def translate_missing(src, dst):
 
 def translate_model_mb(pairs):
     return _translate.total_size_mb(pairs)
+
+
+def models_dir():
+    """المجلد اللي حزم الترجمة بتتنزّل فيه - اللي نافذة التنزيل بتقوله للمستخدم."""
+    return _vc.MODELS_DIR
+
+
+def model_download_state(pair):
+    """بايتات الحزمة اللي نزلت لحد دلوقتي (صفر لو مفيش جزء محفوظ)."""
+    return _translate.install_state(_vc.MODELS_DIR, pair)
 
 
 def install_model(pair, progress, cancel):
@@ -928,6 +972,7 @@ AUTO_NOTE_TRANSLATE = _filestate.NOTE_TRANSLATE
 AUTO_NOTE_MODEL = _filestate.NOTE_MODEL
 AUTO_NOTE_NO_VIDEO = "no_video"
 AUTO_NOTE_BURN = _filestate.NOTE_BURN
+AUTO_NOTE_ALREADY = _filestate.NOTE_ALREADY
 
 
 _LAST_MERGE = {}
@@ -1010,7 +1055,8 @@ def merge_kept_edits(machine, source, target_lang):
         return machine
 
 
-def auto_after(video, srt, settings, on_status, job=None, progress=None):
+def auto_after(video, srt, settings, on_status, job=None, progress=None,
+               on_engine=None):
     """الخطوات اللي بعد التفريغ لما «الخطوات الجاية» شغالة: ترتيب السطور، ترجمة، حرق.
 
     نفس ترتيب تاب التفريغ في Tk: الترتيب بيحصل دايمًا، والترجمة والحرق بس لو
@@ -1018,10 +1064,16 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
     ورسالة الخطأ الحقيقية لكل خطوة فشلت، وحالة الملف:
 
     {"srt", "lines", "translated", "burned", "notes": [...],
-     "errors": [{"step": "translate", "message": "..."}], "state": "done"}
+     "errors": [{"step": "translate", "message": "..."}], "state": "done",
+     "already_in": "", "engine": ""}
 
     الحالة من filestate: تم / تم من غير ترجمة / تم من غير حرق / تم من غير
     ترجمة ولا حرق. الفشل ما بيتدفنش في notes بس، لأن الملف كان بيتحسب ناجح.
+    "already_in" بتتحط لما اللغة المطلوبة تطلع هي نفس لغة الملف: الحالة تفضل
+    «تم»، والسبب بيمشي للواجهة بدل ما الترجمة تتخطّى من غير كلمة.
+
+    "engine" هو المحرك اللي ترجم فعلًا (مفيد مع auto اللي بيختار)، و"on_engine"
+    بيتبعت له نفس الاسم: الفحص الشامل بيسجّل بيه أي محرك اشتغل بدل ما يفترض.
     """
     settings = settings or {}
     job = job or new_job()
@@ -1029,7 +1081,7 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
     on_status = on_status or (lambda text: None)
     progress = progress or (lambda *args: None)
     out = {"srt": srt, "lines": 0, "translated": "", "burned": "", "notes": [],
-           "errors": [], "state": _filestate.DONE}
+           "errors": [], "state": _filestate.DONE, "already_in": "", "engine": ""}
 
     def note(code, step=None, error=None):
         """تسجيل خطوة اتخطّت أو فشلت: رمز في notes، ورسالة الخطأ لو فيه."""
@@ -1062,27 +1114,58 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
         return finish()
 
     target = str(settings.get("auto_translate_to") or "off")
-    source = detected_language() or str(settings.get("language") or "ar")
-    if source == "auto":
-        source = detected_language() or "ar"
+    # اللغة اللي الملف بيها فعلًا: المكتشفة من التفريغ، أو اللي المستخدم حددها.
+    # "auto" مش لغة، والـ"ar" الافتراضية مش اكتشاف — فلو مفيش واحدة منهم، اللغة
+    # مش معروفة، والكود ما بيدّعيش إنه عارفها.
+    chosen = str(settings.get("language") or "")
+    if chosen == "auto":
+        chosen = ""
+    established = detected_language() or chosen
+    source = established or "ar"
     engine_name = settings.get("translate_engine") or _translate.DEFAULT_ENGINE
-    if target and target != "off" and target != source:
+    if target and target != "off" and established and target == established:
+        # الملف أصلًا باللغة المطلوبة: مفيش ترجمة تتعمل، وده مش فشل ومش تخطّي
+        # صامت. الحالة تفضل «تم» (المخرج فعلًا باللغة المطلوبة)، والسبب
+        # بيتكتب في السجل وفي ملاحظات الملف عشان صف الترجمة يقول ليه.
+        _vc.log("Automatic translation not needed: the transcript is already %s" % target)
+        note(AUTO_NOTE_ALREADY, step=AUTO_NOTE_TRANSLATE)
+        out["already_in"] = target
+    elif target and target != "off":
         configure_keys(settings)
         pairs = _translate.route(source, target) if engine_name == "argos" else ["direct"]
         missing = _translate.missing(_vc.MODELS_DIR, source, target) if engine_name == "argos" else []
         if not pairs or missing:
-            _vc.log("Automatic translation skipped, missing models: "
-                    + ", ".join(missing or ["none"]))
-            note(AUTO_NOTE_MODEL, step=AUTO_NOTE_TRANSLATE,
-                 error="missing models: " + ", ".join(missing or ["none"]))
+            if not established and not pairs:
+                # مفيش لغة معروفة ومفيش مسار: السبب إن اللغة مااتعرفتش، مش إن
+                # موديل ناقص. «missing models: none» هنا كلام مش حقيقي.
+                _vc.log("Automatic translation skipped: the source language was not detected")
+                note(AUTO_NOTE_TRANSLATE, step=AUTO_NOTE_TRANSLATE,
+                     error="the source language was not detected")
+            else:
+                _vc.log("Automatic translation skipped, missing models: "
+                        + ", ".join(missing or ["none"]))
+                note(AUTO_NOTE_MODEL, step=AUTO_NOTE_TRANSLATE,
+                     error="missing models: " + ", ".join(missing or ["none"]))
         else:
             on_status(_i18n.t("Translating..."))
+
+            def note_engine(name):
+                """المحرك اللي ترجم فعلًا: في out، ولللي طلبه (الفحص الشامل)."""
+                out["engine"] = str(name or "")
+                if on_engine is None:
+                    return
+                try:
+                    on_engine(name)
+                except Exception:
+                    log_exception("on_engine failed")
+
             try:
                 # نفس اللي الترجمة التفاعلية بتبعته: القاموس والتصحيحات من
                 # الإعدادات. الشغل التلقائي كان بيترجم من غيرهم، فالملف نفسه
                 # بيطلع مختلف حسب مين اللي بدأ الترجمة.
                 translated, _count, _blocked = translate_file(
                     srt, source, target, engine_name, progress, cancel,
+                    on_engine=note_engine,
                     glossary=parse_glossary(settings.get("glossary_text")),
                     corrections=parse_corrections(settings.get("corrections_text")),
                     quality=bool(settings.get("reading_pass")))
@@ -1091,6 +1174,10 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None):
                 srt = translated
                 out["srt"] = translated
                 out["translated"] = translated
+                if not out["engine"]:
+                    # محرك صريح: translate_file بيندي on_engine في مسار auto
+                    # بس، والاسم هنا هو اللي اشتغل فعلًا في الحالتين.
+                    note_engine(engine_name)
             except _vc.Cancelled:
                 raise
             except Exception as error:
@@ -1343,7 +1430,16 @@ def musicpack_failure(detail):
 
 # ---------- محرر الترجمة ----------
 def read_subs(path):
-    """srt/ass → [[بداية، نهاية، نص], ...]"""
+    """srt/ass → [[بداية، نهاية، نص], ...]
+
+    مسار فاضي معناه «مفيش ترجمة اتكتبت»، مش ملف مفقود: الملف اللي مافيهوش
+    كلام بيرجع من التفريغ بـsrt فاضي، وقرايته كانت بترمي FileNotFoundError
+    على '' في subtitles._subtitle_bytes، والواجهة كانت بتسجّلها كأنها عطل في
+    عدّ السطور («counting low confidence lines failed») والملف يتحسب «تم».
+    مسار مش موجود فعلًا بيفضل يرمي زي الأول، عشان الخطأ الحقيقي ما يتدفنش.
+    """
+    if not path:
+        return []
     return _subtitles.read_subs(path)
 
 

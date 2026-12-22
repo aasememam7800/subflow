@@ -13,7 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import bidi
 from .state import (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE,
-                    MODE_TRANSCRIBE_TRANSLATE_BURN)
+                    MODE_TRANSCRIBE_TRANSLATE_BURN, MIXED_SOURCE)
 from .lines import FlowLayout
 from .strings import tr
 from .widgets import button, label
@@ -174,6 +174,7 @@ class PresetCard(QtWidgets.QFrame):
             box.setSizeAdjustPolicy(
                 QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             box.setMinimumContentsLength(8)
+        self.src.currentIndexChanged.connect(self._source_chosen)
 
         for box in (self.name, self.out, self.naming):
             box.editingFinished.connect(self._collect)
@@ -268,7 +269,7 @@ class PresetCard(QtWidgets.QFrame):
     def refresh(self):
         preset = self.batch.preset
         self.name.setText(preset.name)
-        _fill_languages(self.src, preset.src)
+        self.refresh_source()
         # لغة الهدف: الأربعة اللي main كان بيعرضها (ar, en, ko, ja). القايمة
         # الأوسع ادعاء لسه مش مقاس، فمش بنوسّعها في دمج.
         _fill_target_languages(self.dst, preset.dst)
@@ -278,6 +279,45 @@ class PresetCard(QtWidgets.QFrame):
         _fill_styles(self.style, self.batch, preset.style)
         self._sync_side()
         self._refresh_engine_reason()
+
+    def refresh_source(self):
+        """المصدر اللي في البطاقة هو اللي هيتنفّذ، مش اللي في القالب.
+
+        الملف اللي لغته «تلقائي» بيتفرّغ باللغة اللي الموديل بيكتشفها، فالقالب
+        مش بيحكمه. البطاقة كانت بتعرض مصدر القالب (عربي افتراضي) والتشغيل
+        بيمشي بـAutomatic، فيبان زوج عربي/إنجليزي وانت أصلًا بتترجم إنجليزي
+        لإنجليزي.
+        """
+        fallback = self.batch.preset.src or "auto"
+        code = _effective_source(self.batch.files)
+        if code is None:
+            code = fallback
+        _fill_languages(self.src, fallback if code == MIXED_SOURCE else code)
+        if code == MIXED_SOURCE:
+            # ملفات بلغات مختلفة: مفيش لغة واحدة تصف التشغيل، فبنقول كده
+            self.src.blockSignals(True)
+            self.src.addItem(tr("pair_mixed"), MIXED_SOURCE)
+            self.src.setCurrentIndex(self.src.count() - 1)
+            model = self.src.model()
+            item = model.item(self.src.count() - 1) if hasattr(model, "item") else None
+            if item is not None:
+                item.setEnabled(False)          # عرض مش اختيار
+            self.src.blockSignals(False)
+
+    def _source_chosen(self, _index):
+        """اختيار المصدر في البطاقة بيتطبّق على الطابور، وإلا البطاقة بتوعد بحاجة مش هتحصل."""
+        code = self.src.currentData() or ""
+        if not code or code == MIXED_SOURCE:
+            return
+        self.batch.preset.src = code
+        for entry in self.batch.files:
+            if str(entry.language or "auto") in ("auto", code):
+                entry.language = code
+        self.batch.changed.emit()
+        self.changed.emit()
+        # لو فيه ملف بلغة تانية متختارة بنفسه، البطاقة تقول «مختلف» بدل ما
+        # تفضل معلقة على اختيار مش بيوصف الطابور كله
+        self.refresh_source()
 
     _REASON_KEYS = {"no_route": "engine_no_route",
                     "online_off": "engine_online_off",
@@ -437,7 +477,11 @@ class PresetCard(QtWidgets.QFrame):
     def _collect(self):
         preset = self.batch.preset
         preset.name = self.name.text().strip()
-        preset.src = self.src.currentData() or preset.src
+        # «مختلف» عرض مش اختيار: النص بتاعه حقيقي، فلو اتقرا هنا كان بيتحفظ في
+        # القالب والإعدادات ويوصل للمحرك كلغة مصدر، والترجمة تتخطى للأبد.
+        chosen = self.src.currentData() or ""
+        if chosen and chosen != MIXED_SOURCE:
+            preset.src = chosen
         preset.dst = self.dst.currentData() or preset.dst
         preset.engine_name = self.engine.currentData() or preset.engine_name
         preset.out_dir = self.out.text().strip()
@@ -466,6 +510,22 @@ def _fill_target_languages(box, code):
     index = box.findData(code)
     box.setCurrentIndex(index if index >= 0 else 0)
     box.blockSignals(False)
+
+
+def _effective_source(files):
+    """لغة المصدر اللي هتتنفّذ فعلًا: من الملفات نفسها، مش من القالب.
+
+    بترجع None لو مفيش ملفات (مفيش حاجة هتتنفّذ)، وMIXED_SOURCE لو الملفات
+    مش على لغة واحدة، وغير كده اللغة المشتركة.
+    """
+    codes = []
+    for entry in files or ():
+        code = str(getattr(entry, "language", "") or "auto")
+        if code not in codes:
+            codes.append(code)
+    if not codes:
+        return None
+    return codes[0] if len(codes) == 1 else MIXED_SOURCE
 
 
 def _fill_languages(box, code):
@@ -694,6 +754,8 @@ class PreflightDialog(QtWidgets.QDialog):
             return
         self.batch.files[int(row)].language = box.currentData()
         self._refresh_totals()
+        # لغة الملف جزء من الزوج اللي هيظهر في البطاقة
+        self.preset_card.refresh_source()
 
     def _drop_orphan_combos(self):
         """قوايم قديمة اتعلّقت في الـ viewport من غير خلية بتترسم فوق الجدول."""
