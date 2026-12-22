@@ -1,0 +1,226 @@
+name: Upgrade over an old install
+
+# A clean install is not a test of an upgrade, and two upgrade-path defects reached main in
+# one morning without any check seeing them: a rename left the previous build's shortcuts
+# pointing at an exe the new Setup deleted, and a registry key moved under an installed copy.
+# Both pass every job that installs onto an empty runner.
+#
+# This job builds the installer from the base commit, installs it, changes what a person
+# would have changed, installs this branch's installer over it, and looks at what is left.
+# The base commit is built rather than downloaded because there is no published release to
+# download, and the base is exactly the "before" state that matters.
+#
+# It is deliberately not a required check: it builds twice and takes far longer than the
+# rest, and a slow job must not hold up an unrelated change. It reports on the pull request
+# and on a dispatch, and nothing else waits for it.
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'installer*.iss'
+      - 'installer*.nsi'
+      - 'subflow_qt.spec'
+      - 'subflow.spec'
+      - '.github/workflows/upgrade-over-old-install.yml'
+      - 'tools/check_upgrade.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          # The base commit has to be here: this job builds it.
+          fetch-depth: 0
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qt.txt -r requirements-build.txt
+
+      # The two specs refuse to build without ffmpeg in build\tools. The pins come from
+      # ffmpeg.json rather than a second copy of the hashes here, so there is one place to
+      # bump them.
+      - name: Put ffmpeg and ffprobe in build\tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path build\tools | Out-Null
+          $manifest = Get-Content ffmpeg.json -Raw | ConvertFrom-Json
+          $sources = @(
+            @{ Url = $manifest.url; Sha = $manifest.sha256 },
+            @{ Url = $manifest.fallback.url; Sha = $manifest.fallback.sha256 }
+          )
+          $used = $null
+          foreach ($source in $sources) {
+            if (-not $source.Url) { continue }
+            try {
+              Invoke-WebRequest -Uri $source.Url -OutFile ffmpeg.zip -UseBasicParsing -TimeoutSec 300
+            } catch {
+              Write-Host "download failed: $($source.Url)"
+              continue
+            }
+            $actual = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $source.Sha.ToLower()) {
+              Write-Host "sha256 mismatch for $($source.Url): $actual"
+              Remove-Item ffmpeg.zip -Force
+              continue
+            }
+            $used = $source
+            break
+          }
+          if (-not $used) { Write-Error 'no pinned ffmpeg source could be downloaded and verified'; exit 1 }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
+          foreach ($name in @('ffmpeg.exe', 'ffprobe.exe')) {
+            $file = Get-ChildItem ffmpeg-tmp -Recurse -File -Filter $name | Select-Object -First 1
+            if (-not $file) { Write-Error "the archive has no $name"; exit 1 }
+            Copy-Item $file.FullName "build\tools\$name" -Force
+          }
+          $license = Get-ChildItem ffmpeg-tmp -Recurse -File |
+            Where-Object { $_.Name -in @('LICENSE', 'LICENSE.txt') } | Select-Object -First 1
+          if (-not $license) { Write-Error 'the archive carries no license text'; exit 1 }
+          Copy-Item $license.FullName build\tools\LICENSE -Force
+          "provenance: $($used.Url) sha256 $($used.Sha.ToLower())" | Set-Content build\tools\README.txt -Encoding utf8
+          Remove-Item ffmpeg.zip -Force
+          Remove-Item ffmpeg-tmp -Recurse -Force
+
+      # ---- the "before" state: the installer this branch would replace ----
+      - name: Build the base commit's installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '${{ github.event.pull_request.base.sha }}'
+          if (-not $base) { $base = (git rev-parse origin/main) }
+          "base_commit=$base"
+          git worktree add --detach base $base
+          if (-not (Test-Path 'base\installer_qt.iss')) { Write-Error 'the base commit has no Qt installer'; exit 1 }
+          $tools = Join-Path $PWD 'build\tools'
+          New-Item -ItemType Directory -Force -Path 'base\build\tools' | Out-Null
+          Copy-Item "$tools\*" 'base\build\tools' -Force
+          Push-Location base
+          python -m PyInstaller --noconfirm --clean subflow_qt.spec
+          if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error 'the base exe did not build'; exit 1 }
+          $match = Select-String -Path 'video_clean.py' -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $baseVersion = $match.Matches[0].Groups[1].Value
+          Add-Content -Path $env:GITHUB_ENV -Value "BASE_VERSION=$baseVersion"
+          "base_version=$baseVersion"
+          choco install innosetup --no-progress -y
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$baseVersion" installer_qt.iss
+          if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error 'the base installer did not build'; exit 1 }
+          Pop-Location
+          $setup = Resolve-Path "base\dist\SubFlow4_Setup_v$baseVersion.exe"
+          "base_setup=$setup"
+          Add-Content -Path $env:GITHUB_ENV -Value "BASE_SETUP=$setup"
+
+      # ---- this branch's installer ----
+      - name: Build this branch's installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m PyInstaller --noconfirm --clean subflow_qt.spec
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the new exe did not build'; exit 1 }
+          $match = Select-String -Path 'video_clean.py' -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $version = $match.Matches[0].Groups[1].Value
+          Add-Content -Path $env:GITHUB_ENV -Value "APP_VERSION=$version"
+          "app_version=$version"
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup --no-progress -y
+          }
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" installer_qt.iss
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the new installer did not build'; exit 1 }
+          $setup = Resolve-Path "dist\Mihbar4_Setup_v$version.exe"
+          "new_setup=$setup"
+          Add-Content -Path $env:GITHUB_ENV -Value "NEW_SETUP=$setup"
+
+      # ---- install the old build, and leave something of the user's in place ----
+      - name: Install the base build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -FilePath $env:BASE_SETUP -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=desktopicon','/LOG=old-install.log' -Wait -PassThru
+          "old_installer_exit_code=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { Get-Content old-install.log -Tail 40; exit 1 }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\SubFlow4.exe'
+          if (-not (Test-Path $exe)) { Get-Content old-install.log -Tail 40; Write-Error "the old exe is not at $exe"; exit 1 }
+          $shortcuts = @(
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow 4.lnk')
+          )
+          foreach ($lnk in $shortcuts) { if (-not (Test-Path $lnk)) { Write-Error "the old install wrote no shortcut at $lnk"; exit 1 } }
+
+      - name: Leave a settings file and an output file, as a user would have
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $data = Join-Path $env:LOCALAPPDATA 'SubFlow'
+          New-Item -ItemType Directory -Force -Path (Join-Path $data 'output') | Out-Null
+          # Stands in for what the old build writes: the assertion is that Setup leaves the
+          # data folder alone, not that this is the app's exact schema.
+          '{"update_check_enabled": false, "ui_language": "ar"}' | Set-Content (Join-Path $data 'settings.json') -Encoding utf8 -NoNewline
+          "1`r`n00:00:01,000 --> 00:00:02,000`r`nhello`r`n" | Set-Content (Join-Path $data 'output\upgrade-probe.srt') -Encoding utf8 -NoNewline
+          "settings and output written under $data"
+
+      - name: Record what the old install left
+        shell: pwsh
+        run: |
+          $data = Join-Path $env:LOCALAPPDATA 'SubFlow'
+          $before = Join-Path $env:RUNNER_TEMP 'before.json'
+          Add-Content -Path $env:GITHUB_ENV -Value "BEFORE_JSON=$before"
+          python tools/check_upgrade.py record --before "$before" `
+            --old-shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk') `
+            --old-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow 4.lnk') `
+            --new-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'Mihbar 4.lnk') `
+            --data (Join-Path $data 'settings.json') `
+            --data (Join-Path $data 'output\upgrade-probe.srt')
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the before-snapshot could not be written'; exit 1 }
+
+      # ---- the upgrade itself ----
+      - name: Install this branch's build over it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -FilePath $env:NEW_SETUP -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=desktopicon','/LOG=new-install.log' -Wait -PassThru
+          "new_installer_exit_code=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { Get-Content new-install.log -Tail 60; exit 1 }
+
+      - name: The upgrade left the shortcuts and the data as expected
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/check_upgrade.py verify --before "$env:BEFORE_JSON"
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the upgrade did not behave'; exit 1 }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\Mihbar4.exe'
+          if (-not (Test-Path $exe)) { Write-Error "the upgraded install has no $exe"; exit 1 }
+          "upgraded_exe=$exe"
+          "upgraded_exe_sha256=$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())"
+          "built_exe_sha256=$((Get-FileHash 'dist\Mihbar4\Mihbar4.exe' -Algorithm SHA256).Hash.ToLower())"
+
+      # The log of both installs, kept whether or not the job passed: an upgrade that fails
+      # is only diagnosable from what Setup said at the time.
+      - name: Keep both install logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-install-logs
+          path: |
+            old-install.log
+            new-install.log
+          if-no-files-found: warn
+          retention-days: 7
