@@ -1046,7 +1046,7 @@ def test_a_deleted_blank_line_is_refused_and_names_both_module_lines():
 
 
 # الصفّين اللي تحت لنفس الوحدة، والتاني هو الأوسع: الأول بيحدّد اسم واحد
-# بـ`name:`، والتاني من غير `name:` فبيسمح بكل اسم في الوحدة.
+# بـ`name:`، والتاني `scope: module` فبيسمح بكل اسم في الوحدة.
 WIDENING_ENTRIES = (
     "# الأول: اسم واحد بس في الوحدة دي مسموح إنه يغيب\n"
     "module: engine.py\n"
@@ -1056,8 +1056,18 @@ WIDENING_ENTRIES = (
     "\n"
     "# التاني: الوحدة كلها، يعني كل اسم فيها\n"
     "module: engine.py\n"
+    "scope: module\n"
     "decision: deleted\n"
     "reason: what was left of engine.py went with the one-workspace shell.\n"
+)
+
+# صف واحد للوحدة كلها، مكتوب بالنطاق صريح: ده الشكل اللي الملف الحقيقي بقى
+# فيه ١٣ صف.
+MODULE_WIDE_ENTRY = (
+    "module: engine.py\n"
+    "scope: module\n"
+    "decision: deleted\n"
+    "reason: the module went with the one-workspace shell, and every name in it.\n"
 )
 
 
@@ -1096,6 +1106,82 @@ def test_a_missing_blank_line_is_refused_when_the_later_entry_is_the_more_permis
     assert "`module:` is already set at line %d" % first in message, message
     assert "missing blank line" in message, message
     assert ":%d:" % second in message, message
+
+
+# ---- النطاق: صف اسم أو صف وحدة، والوحدة بتتكتب صريح
+
+
+def test_a_symbol_entry_with_no_name_is_refused_not_read_as_the_whole_module():
+    """الصف من غير `name:` مش صف للوحدة: رفض، والرسالة بتقول البديل المكتوب.
+
+    ده الشكل اللي كان بيوسّع السماح في صمت: صف اسم بيتشال منه `name:` كان
+    بيتقري صف للوحدة كلها.
+    """
+    lines = WIDENING_ENTRIES.split("\n")
+    without_name = [line for line in lines if not line.startswith("name: ")]
+    message = _refused("\n".join(without_name))
+    assert message is not None, "a symbol entry with no name was read as the whole module"
+    assert "needs a `name:` line" in message, message
+    assert "`scope: module`" in message, message
+
+
+def test_an_empty_name_is_refused_and_names_its_line():
+    """`name:` فاضي مش معناها الوحدة كلها: رفض، والرسالة بتسمّي السطر."""
+    lines = WIDENING_ENTRIES.split("\n")
+    empty = ["name:   " if line.startswith("name: ") else line for line in lines]
+    number = empty.index("name:   ") + 1
+    message = _refused("\n".join(empty))
+    assert message is not None, "an empty name was read as the whole module"
+    assert "`name:` at line %d is empty" % number in message, message
+
+
+def test_a_module_wide_entry_says_so_and_still_covers_every_name():
+    """`scope: module` بيتقرا، وبيعمل اللي الصف القديم من غير اسم كان بيعمله."""
+    entries = _parse_allowlist_text(MODULE_WIDE_ENTRY)
+    assert len(entries) == 1, entries
+    assert entries[0]["scope"] == "module", entries
+    assert "name" not in entries[0], entries
+    for name in ("engine_blocker", "KEY_STATE", "a name nobody wrote down"):
+        assert merge_symbols.allowed(entries, "engine.py", name) is entries[0], name
+    assert merge_symbols.allowed(entries, "other.py", "engine_blocker") is None
+
+
+def test_a_module_entry_that_names_a_symbol_is_refused():
+    """صف وحدة بيسمّي اسم: النطاقين متعارضين، والرفض بيسمّي سطر الاسم."""
+    text = MODULE_WIDE_ENTRY.replace("scope: module\n", "scope: module\nname: KEY_STATE\n")
+    number = text.split("\n").index("name: KEY_STATE") + 1
+    message = _refused(text)
+    assert message is not None, "a whole-module entry named a symbol and was read anyway"
+    assert "names no symbol" in message, message
+    assert "line %d" % number in message, message
+
+
+def test_a_scope_outside_the_two_is_refused():
+    """`scope:` تالت: رفض، مش قراءة على مزاج القارئ."""
+    message = _refused(MODULE_WIDE_ENTRY.replace("scope: module", "scope: everything"))
+    assert message is not None, "an unknown scope was read as an entry"
+    assert "`scope:` must be one of" in message, message
+
+
+def test_the_real_allowlist_writes_every_module_wide_entry_out():
+    """الملف الحقيقي: ١٩ صف، ١٣ منهم `scope: module`، والستة التانية بأسماء.
+
+    العدد ١٣ هو الترحيل نفسه: الصفوف اللي كانت من غير `name:` بقت مكتوبة
+    بالنطاق صريح، وما اتغيرش فيها حاجة تانية.
+    """
+    entries = merge_symbols.parse_allowlist(REAL_ALLOWLIST)
+    assert len(entries) == 19, len(entries)
+    wide = [entry for entry in entries if entry.get("scope") == "module"]
+    named = [entry for entry in entries if "name" in entry]
+    assert len(wide) == 13, [entry["module"] for entry in wide]
+    assert len(named) == 6, [entry["module"] for entry in named]
+    def scope_of(entry):
+        return entry.get("scope") or "symbol"
+
+    assert all(scope_of(entry) in merge_symbols.ALLOWLIST_SCOPES
+               for entry in entries), entries
+    assert all(scope_of(entry) == "symbol" for entry in named), named
+    assert all("name" not in entry for entry in wide), wide
 
 
 def test_every_malformed_shape_is_refused_with_its_line():

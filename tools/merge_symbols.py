@@ -297,8 +297,9 @@ def find_losses(repo, base_sha, trusted_sha, line, head, since="", main_parent=N
     return losses
 
 
-ALLOWLIST_KEYS = ("module", "name", "decision", "reason")
+ALLOWLIST_KEYS = ("module", "name", "scope", "decision", "reason")
 ALLOWLIST_DECISIONS = ("dropped", "renamed", "deleted")
+ALLOWLIST_SCOPES = ("symbol", "module")
 
 
 class AllowlistError(Exception):
@@ -315,13 +316,16 @@ def parse_allowlist(path):
     الصف اللي مش مقروء بيترفض بمساره وسطره، ومش بيتقرا ناقص:
 
     - سطر مش فاضي ومش تعليق ومن غير `:`؛
-    - مفتاح مش من الأربعة اللي فوق، زي `reasn:` - السبب كان هيضيع في صمت؛
+    - مفتاح مش من الخمسة اللي فوق، زي `reasn:` - السبب كان هيضيع في صمت؛
     - مفتاح اتكرر في نفس الصف: ده شكل السطر الفاضي اللي اتشال، لأن كل صف
       بيكتب `module:` مرة، فالصف اللي بعده بيتطبق على اللي قبله؛
-    - صف من غير `module:` أو من غير `reason:`، أو `decision:` بره التلاتة.
+    - صف من غير `module:` أو من غير `reason:`، أو `decision:` بره التلاتة؛
+    - صف من غير `name:` أو بـ`name:` فاضي: الصف ده صف اسم، والنطاق الأوسع
+      بيتكتب `scope: module`، وما بيتستنتجش من غياب الاسم - الغياب ده كان
+      بيوّسّع السماح من اسم واحد للوحدة كلها من غير ما حد يكتب حاجة؛
+    - `scope: module` مع `name:`، أو `scope:` بره الاتنين.
 
-    اللي القارئ ده ما بيشوفهوش، ومكتوب في الملف نفسه: صف اتشال منه `name:`
-    (بيقري صف للوحدة كلها، وده شرعي لوحدة اتشالت)، وصف اتشال خالص (الغياب
+    اللي القارئ ده ما بيشوفهوش، ومكتوب في الملف نفسه: صف اتشال خالص (الغياب
     بيرجع LOST في أول تشغيل بيحكم على الدمج).
     """
     if not os.path.exists(path):
@@ -333,7 +337,7 @@ def parse_allowlist(path):
             stripped = line.strip()
             if not stripped:
                 if block:
-                    entries.append((start, block))
+                    entries.append((start, block, at))
                     block, at, start = {}, {}, 0
                 continue
             if stripped.startswith("#"):
@@ -357,9 +361,9 @@ def parse_allowlist(path):
             block[key] = value
             at[key] = number
     if block:
-        entries.append((start, block))
+        entries.append((start, block, at))
     out = []
-    for start, entry in entries:
+    for start, entry, at in entries:
         where = "%s:%d" % (path, start)
         for key in ("module", "reason"):
             if not entry.get(key):
@@ -368,20 +372,43 @@ def parse_allowlist(path):
             raise AllowlistError("%s: `decision:` must be one of %s, got %r"
                                  % (where, ", ".join(ALLOWLIST_DECISIONS),
                                     entry.get("decision") or "(none)"))
+        scope = entry.get("scope") or "symbol"
+        if scope not in ALLOWLIST_SCOPES:
+            raise AllowlistError("%s: `scope:` must be one of %s, got %r"
+                                 % (where, ", ".join(ALLOWLIST_SCOPES),
+                                    entry.get("scope")))
+        if scope == "module":
+            if "name" in entry:
+                raise AllowlistError(
+                    "%s: a `scope: module` entry covers the whole module and names no "
+                    "symbol, but `name:` is set at line %d" % (where, at["name"]))
+        elif "name" not in entry:
+            raise AllowlistError(
+                "%s: a symbol entry needs a `name:` line, and this one has none; a "
+                "whole-module entry is written as `scope: module`" % where)
+        elif not entry["name"]:
+            raise AllowlistError(
+                "%s: `name:` at line %d is empty; a symbol entry names the symbol it "
+                "covers, and a whole-module entry is written as `scope: module`"
+                % (where, at["name"]))
         out.append(entry)
     return out
 
 
 def allowed(entries, module, name):
-    """الغياب المتسجل: صف بالاسم، أو صف للوحدة كلها لما الملف نفسه اتشال.
+    """الغياب المتسجل: صف للاسم ده، أو صف `scope: module` للوحدة كلها.
 
-    الصف من غير `name:` معناه «الوحدة دي اتشالت»: كل اسم فيها ليه نفس السبب،
-    وكتابة سبب واحد لكل اسم في ملف محذوف بتعمل مية سطر ماحدش بيقراها.
+    صف الوحدة معناه «الوحدة دي اتشالت»: كل اسم فيها ليه نفس السبب، وكتابة سبب
+    واحد لكل اسم في ملف محذوف بتعمل مية سطر ماحدش بيقراها. والنطاق ما
+    بيتستنتجش من غياب `name:`: الصف من غير `scope: module` صف اسم، والاسم لازم
+    يكون مكتوب (القارئ بيرفض غيابه).
     """
     for entry in entries:
         if entry.get("module") != module:
             continue
-        if entry.get("name") in (None, "", name):
+        if entry.get("scope") == "module":
+            return entry
+        if entry.get("name") == name:
             return entry
     return None
 
