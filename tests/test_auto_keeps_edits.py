@@ -246,6 +246,40 @@ class AutoAfterTest(unittest.TestCase):
         self.assertFalse(any("already" in line for line in lines), lines)
         self.assertEqual(calls, [])
 
+    def test_an_unknown_source_is_not_translated_as_arabic(self):
+        """الاكتشاف رجع فاضي مع محرك مش argos: مفيش تخمين إن الملف عربي.
+
+        الاحتياطي `established or "ar"` كان بيخلّي أي محرك يترجم الملف من
+        العربي، والملاحظة «اللغة مااتعرفتش» كانت بتتكتب في مسار argos بس.
+        """
+        import filestate
+        self.addCleanup(setattr, engine, "detected_language", engine.detected_language)
+        engine.detected_language = lambda: ""
+        lines = []
+        real_log = engine._vc.log
+        self.addCleanup(setattr, engine._vc, "log", real_log)
+        engine._vc.log = lambda message: lines.append(str(message))
+        calls = []
+        self.addCleanup(setattr, engine, "translate_file", self.real)
+        engine.translate_file = lambda *args, **kwargs: calls.append(args) or (args[0], 0, 0)
+        settings = {"auto_flow": True, "auto_translate_to": "en",
+                    "translate_engine": "google", "auto_burn": False, "language": "auto"}
+        result = engine.auto_after(os.path.join(self.folder, "movie.mp4"), self.source,
+                                   settings, lambda text: None)
+        # مفيش ترجمة من لغة متخمّنة، والملف اللي بيتسلّم هو التفريغ نفسه
+        self.assertEqual(calls, [], "the file was translated from a guessed language")
+        self.assertEqual(result["translated"], "")
+        self.assertEqual(os.path.abspath(result["srt"]), os.path.abspath(self.source))
+        self.assertEqual(result["already_in"], "")
+        self.assertNotIn(filestate.NOTE_ALREADY, result["notes"])
+        self.assertIn(filestate.NOTE_TRANSLATE, result["notes"])
+        self.assertEqual(result["state"], filestate.DONE_WITHOUT_TRANSLATION)
+        self.assertTrue(any("not detected" in line for line in lines), lines)
+        # والسبب المنشور للمستخدم بيقول اللي حصل بدل التخمين
+        messages = [error.get("message") for error in result["errors"]]
+        self.assertTrue(any("stay as transcribed" in (message or "")
+                            for message in messages), messages)
+
 
 if __name__ == "__main__":
     unittest.main()
