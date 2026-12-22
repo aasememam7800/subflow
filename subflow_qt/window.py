@@ -1688,9 +1688,12 @@ class MainWindow(QtWidgets.QMainWindow):
             if auto.get("translated"):
                 # المحرك اللي ترجم فعلًا بيبان في صف الترجمة، مش في السجل بس:
                 # «تلقائي» بيختار، واللي اختار مش بالضرورة اللي المستخدم شافه.
+                # «auto» سلسلة مش محرك: لو السلسلة ما قالتش مين اللي ترجم
+                # فعلًا، الصف بيقول «جاهز» بدل ما يكتب auto كأنه هو اللي ترجم.
                 ran = str(auto.get("engine") or "")
+                named = bool(ran) and ran.lower() != "auto"
                 translated.result = (tr("stage_result_ready_engine") % self._engine_label_for(ran, short=True)
-                                     if ran else tr("stage_result_ready"))
+                                     if named else tr("stage_result_ready"))
             elif auto.get("already_in"):
                 # الترجمة مش محتاجة: الملف أصلًا باللغة المطلوبة. الصف بيقول
                 # السبب بدل شرطة ساكتة زي ما كان.
@@ -1726,7 +1729,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if partial:
             entry.srt = partial
         running = entry.pipeline.running_id() or stage_defs.TRANSCRIBE
-        entry.pipeline.fail(running, str(message)[:80])
+        # محرك ما اشتغلش: المرحلة تقول كده. اسم المحرك المطلوب مكانه رسالة
+        # الصف (وفيها إنه هو اللي اتختار)، مش المرحلة، لأن المرحلة بتحكي اللي
+        # حصل فعلًا.
+        reason = (tr("stage_result_no_engine")
+                  if dict(info or {}).get("engine_stopped") else str(message)[:80])
+        entry.pipeline.fail(running, reason)
         entry.pipeline.finish_all(failed=True)
         entry.progress = 0
         self.batch.fileChanged.emit(index)

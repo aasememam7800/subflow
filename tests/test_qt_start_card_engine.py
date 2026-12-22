@@ -39,7 +39,7 @@ class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
         card._collect()
         self.assertEqual(card.engine.currentData(), code)
 
-    def run_copy_and_translate(self, mode, pick="argos"):
+    def run_copy_and_translate(self, mode, pick="argos", ran=None):
         """بطاقة تختار محرك، وصفحة الأدوات على محرك تاني، وتشغيل حقيقي."""
         from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
         engine, window = self.make(lang="en", settings={"translate_engine": "google"})
@@ -57,7 +57,7 @@ class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
             seen.append(dict(settings))
             return {"srt": srt, "lines": 0, "translated": srt, "burned": "",
                     "notes": [], "errors": [], "state": "done",
-                    "already_in": "", "engine": pick}
+                    "already_in": "", "engine": ran if ran is not None else pick}
 
         engine.auto_after = watch
         self.addCleanup(setattr, engine, "auto_after", real_auto)
@@ -102,6 +102,29 @@ class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
                       "the finished file does not say which engine translated it: %r"
                       % (stage.result,))
 
+    def test_auto_shows_the_engine_the_chain_landed_on(self):
+        """«auto» سلسلة: الصف بيقول المحرك اللي السلسلة وقفت عنده، مش auto."""
+        from subflow_qt import stages as stage_defs
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        _engine, window, seen = self.run_copy_and_translate(
+            MODE_TRANSCRIBE_TRANSLATE, pick="auto", ran="argos")
+        self.assertEqual(seen[0].get("translate_engine"), "auto")
+        stage = window.batch.files[0].pipeline.get(stage_defs.TRANSLATE)
+        self.assertIn("Argos", stage.result)
+        self.assertNotIn("Auto", stage.result,
+                         "the chain was shown as if it were the engine that ran")
+
+    def test_auto_without_a_reported_engine_does_not_claim_auto_ran(self):
+        """السلسلة ما قالتش مين اشتغل: الصف ما بيدّعيش إن auto هو اللي ترجم."""
+        from subflow_qt import stages as stage_defs
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        from subflow_qt.strings import tr
+        _engine, window, seen = self.run_copy_and_translate(
+            MODE_TRANSCRIBE_TRANSLATE, pick="auto", ran="auto")
+        self.assertEqual(seen[0].get("translate_engine"), "auto")
+        stage = window.batch.files[0].pipeline.get(stage_defs.TRANSLATE)
+        self.assertEqual(stage.result, tr("stage_result_ready"))
+
     def test_a_run_stops_and_says_so_when_the_chosen_engine_cannot_run(self):
         """المحرك مش قادر يشتغل: الملف بيفشل بالسبب، والدفعة بتقف مش بتكمّل."""
         import engine as engine_module
@@ -112,7 +135,10 @@ class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
         window.add_paths([make_video(folder, "a.mp4"), make_video(folder, "b.mp4")])
         window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
 
-        def stop(*args, **kwargs):
+        def stop(video_path, srt, settings, on_status, job=None, progress=None):
+            # زي المحرك الحقيقي: التشغيل بيوصل خطوة الترجمة الأول، وبعدها
+            # بيكتشف إن المحرك مش قادر، فالمفروض المرحلة اللي تفشل هي الترجمة
+            on_status("Translating...")
             raise engine_module.EngineNotAvailable(
                 "Argos was chosen for this run and cannot run here")
 
@@ -125,6 +151,13 @@ class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(second.state, "waiting",
                          "the queue kept going after the engine refused")
         self.assertEqual(len(engine.calls), 1, "a second file was transcribed")
+        # المرحلة تقول إن مفيش محرك اشتغل، والاسم المطلوب مكانه رسالة الصف
+        from subflow_qt.strings import tr
+        stage = first.pipeline.get(stage_defs.TRANSLATE)
+        self.assertIsNotNone(stage)
+        self.assertEqual(stage.result, tr("stage_result_no_engine"))
+        self.assertNotIn("Argos", stage.result,
+                         "the requested engine was shown as if it had run")
 
     def test_the_card_blocks_the_start_for_an_engine_the_run_would_refuse(self):
         """البطاقة بتمنع البدء لما التشغيل نفسه هيتوقف: نفس السؤال عن نفس المحرك."""

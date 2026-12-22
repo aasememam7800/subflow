@@ -876,6 +876,7 @@ _TABLE = {
     'stage_result_lines': ('%d سطور', '%d lines'),
     'stage_result_ready': ('جاهز', 'ready'),
     'stage_result_ready_engine': ('جاهز · %s', 'ready · %s'),
+    'stage_result_no_engine': ('مفيش محرك اشتغل', 'no engine ran'),
     'stage_result_separated': ('طلع %s و %s', 'made %s and %s'),
     'stage_result_skipped': ('اتخطّى', 'skipped'),
     'stage_result_already': ('أصلًا %s', 'already %s'),

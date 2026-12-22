@@ -279,7 +279,8 @@ class TranscribeWorker(QtCore.QObject):
                             # هيفشل بنفس السبب، والاستبدال الصامت بمحرك تاني
                             # هو نفس الضرر اللي الفتحة دي كانت بتعمله.
                             failures += 1
-                            self.file_failed.emit(video, str(error)[:300], {})
+                            self.file_failed.emit(video, str(error)[:300],
+                                                {"engine_stopped": True})
                             # «اتلغى» هنا معناه إن الدفعة ما كملتش: الملفات اللي
                             # ما اشتغلتش تفضل مستنية، مش «تم» — كلها بتتحسب
                             # RUNNING من أول الدفعة.
