@@ -21,7 +21,7 @@
 module: subflow_qt/widgets.py
 name: DropZone
 decision: dropped
-reason: the class went when the one-window shell made the whole window a drop target. The window's own drag and drop path draws the hover frame and the notices: tests/test_drop_routing.py drives every drop destination, and tests/test_qt_workspace_drops.py's test_dropping_files_on_the_window_fills_the_queue asserts a dropped file lands in the queue.
+reason: the class went when the one-window shell made the whole window a drop target. The window's own drag and drop path draws the hover frame and the notices: tests/test_drop_routing.py drives every drop destination - the queue, the editor, the glossary, text fields, another window - and tests/test_qt_workspace_drops.py's test_dropping_files_on_the_window_fills_the_queue asserts a dropped file lands in the queue.
 
 module: memory_io.py
 name: ARABIC_RANGE
