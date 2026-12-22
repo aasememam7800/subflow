@@ -4083,10 +4083,14 @@ def write_ass_file(path, rows, settings):
     sample = " ".join(str(row[2]) for row in rows[:5])
     family = subtitles.family_from_text(sample) if sample.strip() else "arabic"
     font = settings.get("font_name") or subtitles.font_for(family)
+    # «بدون حدود» (0) اختيار حقيقي؛ الغياب لوحده معناه 2
+    outline = settings.get("outline", 2)
+    if outline in (None, ""):
+        outline = 2
     return subtitles.write_ass(path, rows, font=font,
                                size=int(settings.get("font_size", 22) or 22),
                                color=dict(COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
-                               outline=int(settings.get("outline", 2) or 2),
+                               outline=int(outline),
                                position=settings.get("position", "Bottom"))
 
 
