@@ -19,6 +19,7 @@ from PySide6 import QtWidgets  # noqa: E402
 import i18n  # noqa: E402
 from subflow_qt import stages  # noqa: E402
 from subflow_qt.state import BatchFile, MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE  # noqa: E402
+from qt_teardown import destroy  # noqa: E402
 
 
 class MappingTest(unittest.TestCase):
@@ -138,7 +139,7 @@ class AutoFlowTest(unittest.TestCase):
         window = MainWindow(engine, settings)
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         window.add_paths([make_video(None, "a.mp4")])
         window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
         window.batch.preset.dst = "en"
@@ -198,7 +199,7 @@ class StageUiTest(unittest.TestCase):
         window = MainWindow(engine, settings)
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         folder = __import__("tempfile").mkdtemp()
         window.add_paths([make_video(folder, "clip.mp4")])
         entry = window.batch.files[0]
@@ -224,7 +225,7 @@ class StageUiTest(unittest.TestCase):
         window = MainWindow(engine, settings)
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         window.add_paths([make_video(None, "clip.mp4")])
         entry = window.batch.files[0]
         entry.plan({}, MODE_TRANSCRIBE)

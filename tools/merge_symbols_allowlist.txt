@@ -3,12 +3,72 @@
 # Format - one block per decision, blank line between blocks:
 #
 #   module: translate.py
-#   name: set_key_state          (omit it to cover a whole deleted module)
+#   name: set_key_state          (a symbol entry: the symbol it covers)
+#   scope: module                (a whole-module entry says so, and names no symbol)
 #   decision: dropped | renamed | deleted
 #   reason: <a sentence saying where the behaviour lives now, or why it is gone>
 #
-# "Gone" is allowed. "Gone quietly" is not: an entry with no reason fails the
-# gate, and so does an entry naming a module or a name the gate never saw go.
+# A blank line above the first entry or below the last one is not a separator and
+# is read silently on purpose: a blank line only closes an entry that is open, so
+# the blank lines before the first `module:` are layout, not an empty decision.
+#
+# A `name:` is never shorthand for the whole module. A symbol entry names the
+# symbol; a whole-module entry writes `scope: module` and no `name:`; and a
+# missing, empty or whitespace-only `name:` is refused rather than read as the
+# wider scope - that reading turned deleting a line into widening an allowance.
+# `scope: symbol` is the default and may be written out.
+#
+# "Gone" is allowed. "Gone quietly" is not. The reader refuses a file it cannot
+# read as written decisions, with the path and the line:
+#
+#   - a line that is not `key: value` (a reason that wrapped, say);
+#   - a key it does not know (`reasn:` would lose the reason in silence);
+#   - a key that appears twice in one entry - which is what a deleted blank
+#     line looks like, because every entry writes `module:` once, so the entry
+#     after the missing blank line lands in the entry before it;
+#   - an entry with no `module:`, no `decision:` or no `reason:`;
+#   - a `decision:` outside the three above;
+#   - a symbol entry with no `name:`, or one whose `name:` is empty;
+#   - `scope: module` together with a `name:`, a `scope:` outside the two, or a
+#     `scope:` written with nothing after it. Leaving the line out is the symbol
+#     default; an empty line is not the same thing as a missing one, and it is
+#     refused with its own line number;
+#   - a `module:`, a `decision:` or a `reason:` written with nothing after the
+#     colon: refused with that line, not read as a line that is not there;
+#   - a second entry for the same module and symbol, or a second `scope: module`
+#     entry for the same module. One decision per module and symbol; two written
+#     entries for one pair is two people deciding, and the message names both
+#     entries' lines;
+#   - a byte that is not UTF-8 anywhere in the file. The file is read as UTF-8
+#     and one UTF-8 BOM at the start is dropped, so a file saved with a BOM
+#     reads exactly like the same file without one, and anything else that is
+#     not UTF-8 is refused with its byte offset rather than raising out of the
+#     reader.
+#
+# One thing that shape cannot see, and nothing else checks it: an entry deleted
+# outright (its loss comes back as LOST on the first run that judges that merge).
+# And an entry naming a module or a name the gate never saw go is NOT refused:
+# the watermark below hides older merges, so an unused entry is not wrong on its
+# own. That rule waits for a re-derived range (#243); until it lands, this
+# paragraph is the whole of what the file claims.
+#
+# What reads this file: tools/merge_symbols.py, run by hand. No workflow runs
+# it - the merge-symbol gate is a developer tool today, not a check on any
+# merge - and what runs in CI is tests/test_merge_symbols.py, which reads this
+# file.
+#
+# The capability-parity allowlist is read by a different reader, and the rules
+# above are not its rules:
+#
+#   - keys here are case-sensitive, so `Module:` is an unknown key; there a key
+#     is lowercased before it is matched;
+#   - a key written twice in one entry refuses this whole file; there it is
+#     reported and the first value is kept, because a pull request should still
+#     hear its other findings;
+#   - a key this reader does not know refuses the file; there an unknown key is
+#     kept in the block and never read;
+#   - in both, a trailing `#` is part of the value, so `decision: dropped # x`
+#     is not `dropped` in either reader.
 
 # ---- The frozen audit for the one-workspace branch (see docs/merge-symbol-audit.md)
 #
@@ -21,7 +81,7 @@
 module: subflow_qt/widgets.py
 name: DropZone
 decision: dropped
-reason: the class went when the one-window shell made the whole window a drop target. The window's own drag and drop path draws the hover frame and the notices, and tests/test_window_drop.py asserts the old DropZone frame is not built any more.
+reason: the class went when the one-window shell made the whole window a drop target. The window's own drag and drop path draws the hover frame and the notices: tests/test_drop_routing.py drives every drop destination - the queue, the editor, the glossary, text fields, another window - and tests/test_qt_workspace_drops.py's test_dropping_files_on_the_window_fills_the_queue asserts a dropped file lands in the queue.
 
 module: memory_io.py
 name: ARABIC_RANGE
@@ -34,6 +94,7 @@ decision: renamed
 reason: same as ARABIC_RANGE - the Latin side is inline in the same function; the detection behaves as before.
 
 module: tests/stress_qt.py
+scope: module
 decision: dropped
 reason: a script run by hand, not an API. The gate reads its module-level variables (app, eng, vids, ...) as public names; they are locals of a script and nothing imports them.
 
@@ -48,16 +109,19 @@ decision: dropped
 reason: a local helper that parsed a minimal SRT for the page tests; the shell's tests read subtitles through the engine's own read_subs, so the helper had no caller.
 
 module: tests/test_qt_auto.py
+scope: module
 decision: deleted
 reason: the auto-flow tests moved with the behaviour to tests/test_auto_keeps_edits.py, which drives the automatic translation through the shell and checks the glossary and the corrections reach it.
 
 module: tests/test_qt_burn_check.py
+scope: module
 decision: deleted
 reason: the burn and delivery-verdict tests are in tests/test_burn_isolation.py (a cancelled burn leaves nothing under the finished name) and in tests/test_qt.py, where the delivery check runs through the shell's verdict line.
 
 module: tests/test_qt_check.py
+scope: module
 decision: deleted
-reason: the check page's tests are tests/test_qt.py's quality tests (test_check_quality_counts_the_problems, test_check_quality_says_when_there_is_nothing_wrong) plus the delivery verdict tests; the page itself is gone with the page suite.
+reason: the check page's tests are tests/test_qt_workspace_editor_rows.py's quality tests (test_check_quality_counts_the_problems, test_check_quality_says_when_there_is_nothing_wrong) plus the delivery verdict tests in tests/test_qt.py; the page itself is gone with the page suite.
 
 module: tests/test_qt_cue_preview.py
 name: CuePreviewPage
@@ -65,37 +129,46 @@ decision: renamed
 reason: the class split into CuePreviewRules and CuePreviewFrames in the same file, because the preview is a panel in the shell rather than a page.
 
 module: tests/test_qt_editor.py
+scope: module
 decision: deleted
 reason: the editor tests moved to tests/test_editor_rows.py (a shift moves every cue and undo puts it back; the largest negative shift that fits is accepted) and tests/test_editor_document.py.
 
 module: tests/test_qt_editor_protection.py
+scope: module
 decision: deleted
 reason: protection tests are tests/test_editor_document.py's (an edit made outside the app is protected too; undo restores the protection that was there), which test the same sidecar through the shell's line table.
 
 module: tests/test_qt_export.py
+scope: module
 decision: deleted
-reason: the export bar is tested in tests/test_qt.py (test_the_export_row_offers_every_format_main_had) and the PDF path in tests/test_pdf_export.py; the export page itself is gone.
+reason: the export bar is tested in tests/test_qt_workspace_export.py (test_the_export_row_offers_every_format_main_had) and the PDF path in tests/test_pdf_export.py; the export page itself is gone.
 
 module: tests/test_qt_lastrun.py
+scope: module
 decision: deleted
-reason: the last-run control is tested in tests/test_qt.py (test_the_last_run_control_opens_the_burned_video, test_the_last_run_memory_survives_a_restart, test_a_new_run_clears_the_previous_last_run_list).
+reason: the last-run control is tested in tests/test_qt_workspace_export.py (test_the_last_run_control_opens_the_burned_video, test_the_last_run_memory_survives_a_restart, test_a_new_run_clears_the_previous_last_run_list).
 
 module: tests/test_qt_music.py
+scope: module
 decision: deleted
 reason: the music pack is a dialog in the shell; tests/test_qt.py covers the way in (test_the_music_page_has_a_way_in_from_the_pre_flight) and tests/test_qt_panels.py covers the dialog itself.
 
 module: tests/test_qt_phase2.py
+scope: module
 decision: deleted
 reason: the phase-2 page tests moved to tests/test_qt_stages.py and tests/test_qt_panels.py, which drive the same stages through the shell's queue rows.
 
 module: tests/test_qt_precheck.py
+scope: module
 decision: deleted
 reason: the pre-flight panel is tested in tests/test_qt_panels.py, which drives the panel in the shell instead of on its own page.
 
 module: tests/test_window_drop.py
+scope: module
 decision: deleted
-reason: the drop tests were written against the old shell's four pages; the behaviours they protected are driven in the one-workspace shell by tests/test_qt.py - test_dropping_files_on_the_window_fills_the_queue, test_a_dropped_subtitle_opens_in_the_lines_panel_and_other_kinds_say_why, test_dropping_while_busy_adds_nothing_and_says_so, and the five test_a_dropped_* classifiers - and docs/merge-symbol-audit.md carries the row-per-behaviour table naming what replaced each one.
+reason: the drop tests were written against the old shell's four pages; the behaviours they protected are driven in the one-workspace shell by tests/test_qt_workspace_drops.py - test_dropping_files_on_the_window_fills_the_queue, test_a_dropped_subtitle_opens_in_the_lines_panel_and_other_kinds_say_why, test_dropping_while_busy_adds_nothing_and_says_so, and the five test_a_dropped_* classifiers - and docs/merge-symbol-audit.md carries the row-per-behaviour table naming what replaced each one.
 
 module: tests/test_qt_cue_preview.py
+scope: module
 decision: deleted
 reason: main's CuePreviewPage drove the old editor page (its picker, its table, its preview button); the one-workspace shell has no such page, so the class cannot run there. The rendering it covered is still covered in this file by CuePreviewRules and CuePreviewFrames, which were kept unchanged, and the panel's wiring - the status lines, the cancelled render, the missing video - is driven in tests/test_editor_rows.py.

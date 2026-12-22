@@ -467,18 +467,28 @@ def fill_choices(box, pairs, code):
         box.set(t(pairs[0][0]))
 
 
+def default_settings():
+    """الإعدادات اللي البرنامج بيبدأ بيها على جهاز جديد، نسخة جديدة كل مرة.
+
+    مصدر واحد للحقيقة: `load_settings` بيبني عليها فوق الملف المحفوظ،
+    والفحص الشامل (e2e_smoke) بياخد منها الموديل والمحرك، فمستحيل الفحص
+    يشغّل إعداد والمستخدم ياخد إعداد تاني.
+    """
+    return {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
+            "timing": "fast", "word_times": True,
+            "clean_video": False, "audio_only": False, "denoise": False,
+            # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
+            "ui_language": "en", "position": "Bottom", "font_color": "White",
+            "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
+            "open_output_after": False, "open_output_after_user": False,
+            # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
+            "reading_pass": False, "skip_silence": False, "model_by_language": False,
+            # ربط ملف المشروع بـTk: تجريبي ومعطّل افتراضيًا، وSRT هو الرجوع
+            "project_file_experimental": False}
+
+
 def load_settings():
-    defaults = {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
-                "timing": "fast", "word_times": True,
-                "clean_video": False, "audio_only": False, "denoise": False,
-                # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
-                "ui_language": "en", "position": "Bottom", "font_color": "White",
-                "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
-                "open_output_after": False, "open_output_after_user": False,
-                # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
-                "reading_pass": False, "skip_silence": False, "model_by_language": False,
-                # ربط ملف المشروع بـTk: تجريبي ومعطّل افتراضيًا، وSRT هو الرجوع
-                "project_file_experimental": False}
+    defaults = default_settings()
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as handle:
             saved = json.load(handle)
@@ -3194,11 +3204,22 @@ class App:
         if not self.settings.get("auto_flow"):
             return srt_path
         target = self.settings.get("auto_translate_to", "off")
-        source = LAST_DETECTED or self.settings.get("language") or "ar"
-        if source == "auto":
-            source = LAST_DETECTED or "ar"
+        # «auto» مش لغة، والـ"ar" الافتراضية مش اكتشاف. كان الكود بيحسب اللغة
+        # «ar» لما مفيش اكتشاف، فبيترجم عربي (ولو الهدف عربي كان بيتخطّى بـ
+        # target != source من غير أي كلمة للمستخدم). دلوقتي الحالة دي بتتقال.
+        chosen = str(self.settings.get("language") or "")
+        if chosen == "auto":
+            chosen = ""
+        source = LAST_DETECTED or chosen
         engine = self.settings.get("translate_engine", "google")
-        if target and target != "off" and target != source:
+        if target and target != "off" and not source:
+            log("Automatic translation skipped: the source language was not detected, "
+                "so the subtitles stay as transcribed and are not translated")
+            self.translation_skipped_language = True
+            self.ui(lambda: self.set_status(msg(
+                'Translation skipped: the language of the file was not detected.'),
+                "#ed313e"))
+        elif target and target != "off" and target != source:
             pairs = translate.route(source, target) if engine == "argos" else ["direct"]
             missing = translate.missing(MODELS_DIR, source, target) if engine == "argos" else []
             if not pairs or missing:
@@ -3611,6 +3632,7 @@ class App:
         self.burn_skipped_audio = False
         self.burned_any = False
         self.burn_failed = False
+        self.translation_skipped_language = False
         missing = [m for m in check_environment() if m.startswith("ffmpeg")]
         if missing:
             self.set_status(msg('Cannot start: ffmpeg is not in PATH.'), "#ed313e")
@@ -3917,6 +3939,18 @@ class App:
                         "The log has the reason."))
                 except Exception:
                     diag.swallowed()
+            elif getattr(self, "translation_skipped_language", False):
+                # اللغة مااتعرفتش: الملفات جاهزة زي ما اتفشّرت، وآخر سطر في
+                # التشغيل بيقول اللي حصل بدل ما يقول «تم» وخلاص
+                self.reset_panel(msg('Done. The files are ready in the output folder. '
+                                     'Translation was skipped: the language of the file '
+                                     'was not detected.'), "#73a89a")
+                try:
+                    self.detail.configure(text=t(
+                        "The subtitles stay as transcribed and are not translated: "
+                        "the language of the file could not be detected."))
+                except Exception:
+                    diag.swallowed()
             elif (getattr(self, "burn_skipped_audio", False)
                   and not getattr(self, "burned_any", False)):
                 # الجملة دي بس لو مفيش أي حرق حصل في التشغيل ده
@@ -4049,10 +4083,14 @@ def write_ass_file(path, rows, settings):
     sample = " ".join(str(row[2]) for row in rows[:5])
     family = subtitles.family_from_text(sample) if sample.strip() else "arabic"
     font = settings.get("font_name") or subtitles.font_for(family)
+    # «بدون حدود» (0) اختيار حقيقي؛ الغياب لوحده معناه 2
+    outline = settings.get("outline", 2)
+    if outline in (None, ""):
+        outline = 2
     return subtitles.write_ass(path, rows, font=font,
                                size=int(settings.get("font_size", 22) or 22),
                                color=dict(COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
-                               outline=int(settings.get("outline", 2) or 2),
+                               outline=int(outline),
                                position=settings.get("position", "Bottom"))
 
 
@@ -5223,6 +5261,11 @@ def open_in_running_copy(paths, timeout=1.5, wait=None):
     while True:
         handed, pid = _try_open_ports(line, timeout)
         if handed:
+            # العملية دي لسه جايّة من ضغطة المستخدم على الملف، فمعاها حق المقدمة
+            # دلوقتي. النسخة اللي خدت الملف محتاجاه عشان تقدر تجيب نافذتها
+            # قدامه: من غير النداء ده SetForegroundWindow عندها بيرجع False
+            # بصمت، والنافذة تفضل ورا باقي النوافذ والملف في الطابور.
+            _allow_foreground(pid)
             log("Explorer: handed %d file(s) to the copy that owns the session (pid %s)"
                 % (len(paths), pid or "?"))
             return True
@@ -5590,6 +5633,47 @@ def shutdown():
         log("Could not release the session:\n" + traceback.format_exc())
 
 
+def release_lock():
+    """فك القفل بنداء صريح من مسار الخروج. True لو الملف كان بتاعنا واتشال.
+
+    atexit بيكفي للخروج العادي، وما بينفّذش أصلًا على os._exit. مسار القفل
+    بينادي الدالة دي بنفسه قبل ما يخرج، فالملف ما بيفضلش ورا العملية ويبقى
+    قفل شبح يمنع الفتح بعد كده.
+    """
+    try:
+        ours = _session_file_pid() == os.getpid()
+        _release_session()
+        return ours
+    except Exception:
+        log("Could not release the lock:\n" + traceback.format_exc())
+        return False
+
+
+def stop_child(job):
+    """بيقطع الأمر الجاري (ffmpeg) حالًا بدل ما يستنى الإلغاء يوصله.
+
+    الإلغاء بيتشاف بين خطوات الشغل، وفي عملية شغالة بيوصل في أقل من نص ثانية.
+    بس المحرك ممكن يكون في خطوة طويلة في البايثون نفسه مش بتسأل عن الإلغاء؛
+    قطع العملية اللي في إيده بيخلي الخيط يطلع من الانتظار ويسيب القفل.
+    """
+    proc = None
+    try:
+        proc = (job or {}).get("proc")
+    except Exception:
+        proc = None
+    if proc is None:
+        return False
+    try:
+        proc.terminate()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            return False
+    log("Exit: stopped the running command")
+    return True
+
+
 def _live_subflow_pid():
     """pid لنسخة SubFlow بترد على بورتات القفل (0 لو مفيش حد بيرد)."""
     for port in LOCK_PORTS:
@@ -5661,6 +5745,17 @@ def acquire_single_instance():
                     return False
                 log("Lock: session file untouched for %.0fs and nobody answers the ports "
                     "- taking it" % age)
+                _drop_session_file()
+                continue
+            if _session_file_age() >= SESSION_STALE_SECONDS:
+                # العملية عايشة، بس ملفها ما اتلمسش من SESSION_STALE_SECONDS ومفيش
+                # بورت بيرد: دي نسخة متجمّدة، مش نسخة شغالة. صاحب الجلسة بيلمس
+                # الملف كل نبضة، فالعمر هو الدليل إن النبض وقف. القفل في الحالة دي
+                # بيمنع المستخدم من الفتح للأبد، وده أسوأ من إن النسخة المتجمّدة
+                # تصحى وتلاقي الملف باسم حد تاني وتنسحب (session_lost).
+                log("Lock: pid %d is alive but its session file has not been touched for "
+                    "%.0fs and nobody answers the ports - taking the wedged session"
+                    % (pid, _session_file_age()))
                 _drop_session_file()
                 continue
             log("Lock: session file names pid %d and it is still alive - not starting" % pid)
@@ -6972,7 +7067,7 @@ def main():
                 except Exception:
                     log("Session: cancel failed:\n" + traceback.format_exc())
                 try:
-                    message = t("Another copy of SubFlow took over, so this window will close to avoid a conflict.")
+                    message = t("Another copy of Mihbar took over, so this window will close to avoid a conflict.")
                     try:
                         # مفيش عندنا علامة «متعدل» في تاب Tk، فالجملة شرطية وبتفضل صح في الحالتين
                         if app.editor is not None and getattr(app.editor, "rows", None):
