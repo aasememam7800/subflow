@@ -56,6 +56,14 @@ NOT_COVERED_HERE = {
                      "checks would have nothing to read",
 }
 
+# اللي الفحص بيفرضه على إعدادات الترجمة والحرق: مصدر وهدف وموضع وكلمات
+# موقوتة. دي مش إعدادات البرنامج الافتراضية، والجهاز اللي بيشغّل الفحص
+# مالوش إعداد محفوظ، فالتقرير بيسميها صريح بدل ما يسمّي التشغيل كله
+# «افتراضيات».
+FORCED_SETTINGS = {"language": "en", "audio_only": False,
+                   "auto_translate_to": "ar", "position": "Bottom",
+                   "word_times": True}
+
 
 # ---------- أدوات صغيرة ----------
 
@@ -211,13 +219,17 @@ def resolve_settings(shipped, model=None, engine=None):
 
     التجاوز (`--model`/`--engine`) مسموح لتشغيل محلي أرخص، وبيتسجل في
     التقرير كـ"overridden" عشان ما يعدّيش على إنه الفحص اللي في الـCI.
+
+    الاسم "shipped model and engine only" بيقول اللي التشغيل بيثبته فعلًا:
+    الموديل والمحرك من إعدادات البرنامج. باقي الإعدادات مفروضة في
+    `forced_settings`، والتقرير بيسميها بدل ما يسمّي التشغيل كله «افتراضيات».
     """
     shipped = shipped or {}
     shipped_model = str(shipped.get("quality") or "")
     shipped_engine = str(shipped.get("translate_engine") or "")
     resolved_model = str(model or shipped_model)
     resolved_engine = str(engine or shipped_engine)
-    source = ("shipped defaults"
+    source = ("shipped model and engine only"
               if (resolved_model, resolved_engine) == (shipped_model, shipped_engine)
               else "overridden")
     return resolved_model, resolved_engine, source
@@ -250,19 +262,29 @@ def changed_settings(values):
 
 def report_source(shipped_source, changed):
     """سطر "settings:" في التقرير: تشغيل غيّر قيمة من إعدادات المستخدم مش
-    تشغيل افتراضي، وبوابة الـCI اللي بتطلب "shipped defaults" ما بتقبلوش."""
+    تشغيل افتراضي، وبوابة الـCI اللي بتطلب "shipped model and engine only"
+    ما بتقبلوش."""
     return "overridden" if changed else shipped_source
+
+
+def forced_settings(src="en", dst="ar"):
+    """الإعدادات اللي الفحص بيفرضها عشان الترجمة والحرق يشتغلوا أصلًا.
+
+    مصدر وهدف وموضع وكلمات موقوتة، وaudio_only مقفول. المستخدم بيغيّر كل
+    واحدة منهم من الإعدادات، والفحص مش بيقرا إعداداته، فالقيم دي بلا دليل
+    على قيمته. التقرير بيسميها عشان سطر "settings:" يقول بالظبط اللي اشتغل.
+    """
+    values = dict(FORCED_SETTINGS)
+    values.update({"language": src, "auto_translate_to": dst})
+    return values
 
 
 def build_settings(loaded, model, engine_name, values, src="en", dst="ar"):
     """الإعدادات اللي بتوصل للمحرك: المحفوظ على الجهاز، وفوقه اللي الفحص
     بيثبته، وفوقهم القيم اللي اتطلبت."""
     settings = dict(loaded or {})
-    settings.update({"quality": model, "language": src,
-                     "audio_only": False,
-                     "auto_translate_to": dst,
-                     "translate_engine": engine_name, "position": "Bottom",
-                     "word_times": True})
+    settings.update({"quality": model, "translate_engine": engine_name})
+    settings.update(forced_settings(src, dst))
     settings.update(values or {})
     return settings
 
@@ -287,6 +309,16 @@ def describe_settings(values):
     parts = []
     for key in ("device", "demucs", "denoise", "clean_video", "auto_flow", "auto_burn"):
         value = (values or {}).get(key)
+        if isinstance(value, bool):
+            value = "on" if value else "off"
+        parts.append("%s=%s" % (key, value))
+    return ", ".join(parts)
+
+
+def describe_values(values):
+    """نفس الشكل، لأي قاموس: مفتاح=قيمة بترتيبه هو، والمفتاح المنطقي on/off."""
+    parts = []
+    for key, value in (values or {}).items():
         if isinstance(value, bool):
             value = "on" if value else "off"
         parts.append("%s=%s" % (key, value))
@@ -400,11 +432,12 @@ def main(argv=None):
 
     # إعدادات المستخدم: اللي الفحص بيثبته، وأي قيمة طلبها اللي بيشغّل الفحص
     # من سطر الأوامر. التشغيل اللي بيغيّر واحدة منهم بيتكتب "overridden"،
-    # فبوابة الـCI (اللي بتطلب سطر "shipped defaults") ما بتقبلوش.
+    # فبوابة الـCI (اللي بتطلب سطر "shipped model and engine only") ما بتقبلوش.
     values = requested_settings(args)
     changed = changed_settings(values)
     payload.update({"settings_source": report_source(settings_source, changed),
-                    "run_settings": values, "settings_changed": changed})
+                    "run_settings": values, "settings_changed": changed,
+                    "forced_settings": forced_settings(args.src, args.dst)})
     settings = build_settings(vc.load_settings(), model, engine_name, values,
                               src=args.src, dst=args.dst)
 
@@ -620,12 +653,22 @@ def _finish(report, payload, out_dir, args):
             handle.write("media source: %s\n" % payload.get("media_source", "unknown"))
             # إعدادات الفحص: السطر ده هو اللي الـworkflow بيتأكد منه، لأن
             # فحص بيشغّل tiny/argos مبيثبتش حاجة عن النسخة اللي المستخدم بياخدها.
+            # السطر بيسمي بالظبط اللي اشتغل: الموديل والمحرك من إعدادات
+            # البرنامج. باقي الإعدادات مفروضة، وبتتسمّى تحت صريح.
             handle.write("settings: %s (quality=%s, engine=%s)\n" % (
                 payload.get("settings_source", "unknown"),
                 payload.get("model", ""), payload.get("engine", "")))
-            if payload.get("settings_source") != "shipped defaults":
+            if payload.get("settings_source") != "shipped model and engine only":
                 handle.write("shipped settings: quality=%s, engine=%s\n" % (
                     payload.get("shipped_model"), payload.get("shipped_engine")))
+            # الإعدادات اللي الفحص بيفرضها على إعدادات المستخدم: الترجمة
+            # والحرق محتاجينها، وهي مش إعدادات البرنامج. من غير السطر ده
+            # "shipped model and engine only" بيسيب القارئ يخمّن اللغة
+            # والموضع والكلمات الموقوتة.
+            forced = payload.get("forced_settings") or {}
+            if forced:
+                handle.write("settings forced by the run: %s\n"
+                             % describe_values(forced))
             # الإعدادات اللي المستخدم بيغيّرها: أي قيمة اشتغل بيها الفحص، واللي
             # التشغيل ده مش دليل عليه. من غير السطرين دول اللي بيقرا التقرير
             # ما يعرفش إذا كان denoise اتفحص ولا اتفرض مقفول.

@@ -983,3 +983,512 @@ def test_json_resolution_failures_emit_a_document():
         assert data["ok"] is False, (reason, data)
         assert "trusted:" not in out, (reason, out)
         assert "result: FAIL" in err, (reason, err)
+
+
+# ---- ملف الغياب: قارئ بيرفض الصف اللي مش مقروء
+
+REAL_ALLOWLIST = os.path.join(HERE, "tools", "merge_symbols_allowlist.txt")
+
+
+def _allowlist_text():
+    with open(REAL_ALLOWLIST, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _parse_allowlist_text(text, name="allowlist.txt"):
+    """نفس القارئ على نص، في ملف مؤقت: الرفض بيقول مسار ورقم سطر."""
+    folder = tempfile.mkdtemp()
+    _write(folder, name, text)
+    return merge_symbols.parse_allowlist(os.path.join(folder, name))
+
+
+def _refused(text):
+    """رسالة الرفض للنص ده، أو None لو اتقرا."""
+    try:
+        _parse_allowlist_text(text)
+    except merge_symbols.AllowlistError as exc:
+        return str(exc)
+    return None
+
+
+def _allowlist_without_the_first_blank_line():
+    """(السطور بعد حذف أول سطر فاضي بين صفين، رقم سطرين module في اللي اتقرا)"""
+    lines = _allowlist_text().split("\n")
+    first = next(i for i, line in enumerate(lines) if line.startswith("module: "))
+    blank = next(i for i in range(first, len(lines)) if not lines[i].strip())
+    second = next(i for i in range(blank, len(lines)) if lines[i].startswith("module: "))
+    # أرقام السطور في الملف بعد الحذف: الأول زي ما هو، والتاني بيقدم سطر
+    return lines[:blank] + lines[blank + 1:], (first + 1, second)
+
+
+def test_the_real_allowlist_parses_into_one_entry_per_decision():
+    """الملف الحقيقي بيتقرا: ١٩ صف، وكل صف ليه وحدة وسبب، ومفيش صف مكرر."""
+    entries = merge_symbols.parse_allowlist(REAL_ALLOWLIST)
+    assert len(entries) == 19, len(entries)
+    assert all(entry.get("module") and entry.get("reason") for entry in entries), entries
+    assert all(entry.get("decision") in merge_symbols.ALLOWLIST_DECISIONS
+               for entry in entries), entries
+    pairs = [(entry["module"], entry.get("name")) for entry in entries]
+    assert len(pairs) == len(set(pairs)), pairs
+    drop_zone = merge_symbols.allowed(entries, "subflow_qt/widgets.py", "DropZone")
+    assert drop_zone is not None and drop_zone["decision"] == "dropped", entries
+
+
+def test_a_deleted_blank_line_is_refused_and_names_both_module_lines():
+    """السطر الفاضي اللي اتشال: رفض، والرسالة بتسمّي السطرين - مش صف اتقرا ناقص."""
+    lines, (first, second) = _allowlist_without_the_first_blank_line()
+    message = _refused("\n".join(lines))
+    assert message is not None, "the missing blank line was read as one entry"
+    assert "`module:` is already set at line %d" % first in message, message
+    assert "missing blank line" in message, message
+    # والسطر اللي فيه التكرار هو التاني، مش الأول
+    assert ":%d:" % second in message, message
+
+
+# الصفّين اللي تحت لنفس الوحدة، والتاني هو الأوسع: الأول بيحدّد اسم واحد
+# بـ`name:`، والتاني `scope: module` فبيسمح بكل اسم في الوحدة.
+WIDENING_ENTRIES = (
+    "# الأول: اسم واحد بس في الوحدة دي مسموح إنه يغيب\n"
+    "module: engine.py\n"
+    "name: set_key_state\n"
+    "decision: renamed\n"
+    "reason: the stored key state moved to settings_io.py, which writes it now.\n"
+    "\n"
+    "# التاني: الوحدة كلها، يعني كل اسم فيها\n"
+    "module: engine.py\n"
+    "scope: module\n"
+    "decision: deleted\n"
+    "reason: what was left of engine.py went with the one-workspace shell.\n"
+)
+
+# صف واحد للوحدة كلها، مكتوب بالنطاق صريح: ده الشكل اللي الملف الحقيقي بقى
+# فيه ١٣ صف.
+MODULE_WIDE_ENTRY = (
+    "module: engine.py\n"
+    "scope: module\n"
+    "decision: deleted\n"
+    "reason: the module went with the one-workspace shell, and every name in it.\n"
+)
+
+
+def test_a_missing_blank_line_is_refused_when_the_later_entry_is_the_more_permissive():
+    """الاتجاه التاني: الصف التاني هو الأوسع، والقارئ بيرفض برضه ويسمّي السطرين.
+
+    الصفّين هنا لنفس الوحدة. الأول بيحدّد اسم واحد (`name:` بيقفل السماح على
+    الاسم ده)، والتاني من غير `name:` فبيسمح بكل اسم في الوحدة - يعني التاني
+    هو الأوسع، واللي الأول حدّده التاني بيسمح بيه. لو السطر الفاضي بينهم اتشال
+    وقارئ سكت، الاتنين بيتلخبطوا في صف واحد بياخد الوحدة والقرار والسبب من
+    التاني، و`name:` بتاع الأول بيفضل فيه: صف واحد بيقول `engine.py` /
+    `set_key_state` / `deleted`. يعني السماح اللي كان للوحدة كلها بيضيع، وقرار
+    الوحدة كلها بيلزق على اسم واحد - الملف بيقول حاجة محدش كتبها، وفي اتجاه
+    السماح الأوسع مش في اتجاه التشديد.
+
+    الاختبار اللي فوق بيغطي الاتجاه المضاد: هناك الصف اللي بيضيع هو اللي
+    بيشدّ الملف، والبوّابة بتفشل بصوت عالي، فقارئ بيرفض الشكل ده بس - أو
+    بيرفض لما الصف التاني يكون الأضيق - كان هيعدّي الاختبار ده. الاختبار ده
+    هو الضابط على الاتجاه التاني، فمش تكرار لللي فوق وما يتشالش.
+    """
+    lines = WIDENING_ENTRIES.split("\n")
+    # زي ما هما مكتوبين: صفّين، والتاني بيسمح باسم الأول ماسمحش بيه
+    entries = _parse_allowlist_text(WIDENING_ENTRIES)
+    assert len(entries) == 2, entries
+    narrow = merge_symbols.allowed(entries, "engine.py", "set_key_state")
+    assert narrow is not None and narrow["decision"] == "renamed", entries
+    wider = merge_symbols.allowed(entries, "engine.py", "engine_blocker")
+    assert wider is not None and wider["decision"] == "deleted", entries
+
+    blank = lines.index("")
+    without = lines[:blank] + lines[blank + 1:]
+    first, second = [number for number, line in enumerate(without, 1)
+                     if line.startswith("module: ")]
+    message = _refused("\n".join(without))
+    assert message is not None, "the missing blank line was read as one entry"
+    assert "`module:` is already set at line %d" % first in message, message
+    assert "missing blank line" in message, message
+    assert ":%d:" % second in message, message
+
+
+# ---- النطاق: صف اسم أو صف وحدة، والوحدة بتتكتب صريح
+
+
+def test_a_symbol_entry_with_no_name_is_refused_not_read_as_the_whole_module():
+    """الصف من غير `name:` مش صف للوحدة: رفض، والرسالة بتقول البديل المكتوب.
+
+    ده الشكل اللي كان بيوسّع السماح في صمت: صف اسم بيتشال منه `name:` كان
+    بيتقري صف للوحدة كلها.
+    """
+    lines = WIDENING_ENTRIES.split("\n")
+    without_name = [line for line in lines if not line.startswith("name: ")]
+    message = _refused("\n".join(without_name))
+    assert message is not None, "a symbol entry with no name was read as the whole module"
+    assert "needs a `name:` line" in message, message
+    assert "`scope: module`" in message, message
+
+
+def test_an_empty_name_is_refused_and_names_its_line():
+    """`name:` فاضي مش معناها الوحدة كلها: رفض، والرسالة بتسمّي السطر."""
+    lines = WIDENING_ENTRIES.split("\n")
+    empty = ["name:   " if line.startswith("name: ") else line for line in lines]
+    number = empty.index("name:   ") + 1
+    message = _refused("\n".join(empty))
+    assert message is not None, "an empty name was read as the whole module"
+    assert "`name:` at line %d is empty" % number in message, message
+
+
+def test_a_module_wide_entry_says_so_and_still_covers_every_name():
+    """`scope: module` بيتقرا، وبيعمل اللي الصف القديم من غير اسم كان بيعمله."""
+    entries = _parse_allowlist_text(MODULE_WIDE_ENTRY)
+    assert len(entries) == 1, entries
+    assert entries[0]["scope"] == "module", entries
+    assert "name" not in entries[0], entries
+    for name in ("engine_blocker", "KEY_STATE", "a name nobody wrote down"):
+        assert merge_symbols.allowed(entries, "engine.py", name) is entries[0], name
+    assert merge_symbols.allowed(entries, "other.py", "engine_blocker") is None
+
+
+def test_a_module_entry_that_names_a_symbol_is_refused():
+    """صف وحدة بيسمّي اسم: النطاقين متعارضين، والرفض بيسمّي سطر الاسم."""
+    text = MODULE_WIDE_ENTRY.replace("scope: module\n", "scope: module\nname: KEY_STATE\n")
+    number = text.split("\n").index("name: KEY_STATE") + 1
+    message = _refused(text)
+    assert message is not None, "a whole-module entry named a symbol and was read anyway"
+    assert "names no symbol" in message, message
+    assert "line %d" % number in message, message
+
+
+def test_a_scope_outside_the_two_is_refused():
+    """`scope:` تالت: رفض، مش قراءة على مزاج القارئ."""
+    message = _refused(MODULE_WIDE_ENTRY.replace("scope: module", "scope: everything"))
+    assert message is not None, "an unknown scope was read as an entry"
+    assert "`scope:` must be one of" in message, message
+
+
+def test_the_real_allowlist_writes_every_module_wide_entry_out():
+    """الملف الحقيقي: ١٩ صف، ١٣ منهم `scope: module`، والستة التانية بأسماء.
+
+    العدد ١٣ هو الترحيل نفسه: الصفوف اللي كانت من غير `name:` بقت مكتوبة
+    بالنطاق صريح، وما اتغيرش فيها حاجة تانية.
+    """
+    entries = merge_symbols.parse_allowlist(REAL_ALLOWLIST)
+    assert len(entries) == 19, len(entries)
+    wide = [entry for entry in entries if entry.get("scope") == "module"]
+    named = [entry for entry in entries if "name" in entry]
+    assert len(wide) == 13, [entry["module"] for entry in wide]
+    assert len(named) == 6, [entry["module"] for entry in named]
+    def scope_of(entry):
+        return entry.get("scope") or "symbol"
+
+    assert all(scope_of(entry) in merge_symbols.ALLOWLIST_SCOPES
+               for entry in entries), entries
+    assert all(scope_of(entry) == "symbol" for entry in named), named
+    assert all("name" not in entry for entry in wide), wide
+
+
+# ---- صف واحد لكل (وحدة، اسم)
+
+
+# نفس الوحدة والاسم مرتين: قرار واحد مكتوب مرتين، وده رفض.
+DOUBLE_ENTRY = (
+    "module: engine.py\n"
+    "name: set_key_state\n"
+    "decision: renamed\n"
+    "reason: the stored key state moved to settings_io.py, which writes it now.\n"
+    "\n"
+    "module: engine.py\n"
+    "name: set_key_state\n"
+    "decision: deleted\n"
+    "reason: and the module went after it, which is a second decision on the same name.\n"
+)
+
+# نفس الوحدة تلات مرات بقرارات مختلفة: ده مش تكرار، وبيتقرا.
+SAME_MODULE_ENTRIES = (
+    "module: engine.py\n"
+    "name: set_key_state\n"
+    "decision: renamed\n"
+    "reason: the stored key state moved to settings_io.py, which writes it now.\n"
+    "\n"
+    "module: engine.py\n"
+    "name: KEY_STATE\n"
+    "decision: renamed\n"
+    "reason: the same move, written under the constant's own name this time.\n"
+    "\n"
+    "module: engine.py\n"
+    "scope: module\n"
+    "decision: deleted\n"
+    "reason: what was left of the module went with the one-workspace shell.\n"
+)
+
+
+def test_a_repeated_entry_is_refused_and_both_lines_are_named():
+    """صفين لنفس (وحدة، اسم): رفض، والرسالة بتسمّي سطرين الصفين.
+
+    التكرار ما بيتسابش لاختبار على الملف الحقيقي: القارئ نفسه بيرفضه، عشان
+    ملف فيه قرارين متعارضين على نفس الاسم ما يتقريش واحد منهم على مزاجه.
+    """
+    cases = [
+        ("the same symbol twice", DOUBLE_ENTRY, "with `name: set_key_state`"),
+        ("the same module twice as a whole module",
+         MODULE_WIDE_ENTRY + "\n" + MODULE_WIDE_ENTRY, "(whole module)"),
+    ]
+    for label, text, expected in cases:
+        lines = text.split("\n")
+        first, second = [number for number, line in enumerate(lines, 1)
+                         if line.startswith("module: ")][:2]
+        message = _refused(text)
+        assert message is not None, "%s was read as two entries" % label
+        assert ":%d:" % second in message, (label, message)
+        assert "already written at line %d" % first in message, (label, message)
+        assert expected in message, (label, message)
+
+
+def test_the_same_module_with_two_symbols_or_a_whole_module_entry_is_not_a_duplicate():
+    """نفس الوحدة مسموحة طول ما الصفين مش نفس الحاجة: تلات صفوف، تلات قرارات."""
+    entries = _parse_allowlist_text(SAME_MODULE_ENTRIES)
+    assert len(entries) == 3, entries
+    assert [entry.get("name") for entry in entries] == ["set_key_state", "KEY_STATE", None], entries
+    assert merge_symbols.allowed(entries, "engine.py", "engine_blocker") is entries[2], entries
+
+
+# ---- الترميز: UTF-8، وBOM مسموح، والباقي رفض عادي
+
+
+def test_a_bom_is_dropped_and_the_file_reads_the_same():
+    """BOM في أول الملف بيتشال: نفس الصفوف، مش مفتاح غريب في أول سطر."""
+    entries = _parse_allowlist_text("\ufeff" + _allowlist_text())
+    assert entries == merge_symbols.parse_allowlist(REAL_ALLOWLIST), entries
+
+
+def test_a_file_that_is_not_utf8_is_refused_not_raised_out_of_the_reader():
+    """بايت بره UTF-8: AllowlistError بمساره وبايته، مش UnicodeDecodeError."""
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, "allowlist.txt")
+    with open(path, "wb") as handle:
+        handle.write(b"module: engine.py\nscope: module\ndecision: deleted\n"
+                     b"reason: caf\xe9 - the module went with the shell.\n")
+    try:
+        merge_symbols.parse_allowlist(path)
+    except merge_symbols.AllowlistError as exc:
+        message = str(exc)
+    except UnicodeDecodeError as exc:  # the point of the test: this must not happen
+        raise AssertionError("an invalid byte escaped the reader as %r" % exc)
+    else:
+        raise AssertionError("a file that is not UTF-8 was read as entries")
+    assert "not valid UTF-8" in message, message
+    assert "byte" in message and path in message, message
+
+
+def test_the_gate_reports_a_file_that_is_not_utf8_like_any_malformed_one():
+    """البوّابة: نفس مسار الفشل، مستند JSON واحد، ومفيش حكم على نطاق."""
+    repo, main_tip, merge = _lost_writer_repo()
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, "allowlist.txt")
+    with open(path, "wb") as handle:
+        handle.write(b"module: engine.py\nscope: module\ndecision: deleted\n"
+                     b"reason: caf\xe9 - the module went with the shell.\n")
+    argv = ["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, main_tip),
+            "--head", merge, "--allowlist", path]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(argv)
+    text = out.getvalue()
+    assert code == 1, text
+    assert "result: FAIL" in text and "not valid UTF-8" in text, text
+    assert "LOST" not in text and "result: OK" not in text, text
+
+    code, doc, err = _json_run(argv + ["--json"])
+    data = json.loads(doc)
+    assert code == 1, doc
+    assert data["ok"] is False and data["reason"] == "allowlist_malformed", data
+    assert "not valid UTF-8" in data["allowlist_problem"], data
+    assert data["judged"] == 0 and data["unnamed"] == [], data
+    assert "result:" not in doc, doc
+
+
+# ---- القارئين: الفرق بينهم مكتوب في الهيدر
+
+
+# صف من ملف القدرات، عشان الفرق يتقاس على القارئ التاني نفسه.
+PARITY_BLOCK = (
+    "capability: ui-control:save_btn\n"
+    "decision: replaced\n"
+    "decided-by: a person\n"
+    "replaced-by: ui-control:other\n"
+    "reason: one two three four five\n"
+)
+
+
+def _parity_parse(text):
+    """قارئ ملف القدرات على نص: (الصفوف، المشاكل)."""
+    import capability_parity
+
+    folder = tempfile.mkdtemp()
+    _write(folder, "parity_allowlist.txt", text)
+    return capability_parity.parse_allowlist(os.path.join(folder, "parity_allowlist.txt"))
+
+
+def test_the_two_allowlist_readers_differ_only_where_the_header_says_they_do():
+    """التلات فروق اللي في الهيدر، والرابع اللي متساوي: كل واحد ليه سطر هنا.
+
+    القارئين بيقروا شكلين متشابهين، واللي بيقرا ملف الغياب ده لازم يعرف إن
+    قواعد ملف القدرات مش قواعده. الاختبار ده بيثبت إن المكتوب هو اللي بيحصل،
+    فلو حد غيّر قاعدة في قارئ وما غيّرش الهيدر، يبان هنا.
+    """
+    # ١. الحروف: هنا المفتاح حساس لحالة الحرف، وهناك بيتحوّل لصغير
+    message = _refused(MODULE_WIDE_ENTRY.replace("module:", "Module:"))
+    assert message is not None and "unknown key `Module:`" in message, message
+    entries, problems = _parity_parse(PARITY_BLOCK.replace("capability:", "Capability:"))
+    assert problems == [] and len(entries) == 1, problems
+
+    # ٢. المفتاح المتكرر: هنا بيرفض الملف كله، وهناك بيتقال وبيتحفظ الأول
+    message = _refused(MODULE_WIDE_ENTRY + "decision: deleted\n")
+    assert message is not None and "already set at line" in message, message
+    entries, problems = _parity_parse(PARITY_BLOCK + "decision: replaced\n")
+    assert len(entries) == 1, entries
+    assert any("already set at line" in problem for problem in problems), problems
+
+    # ٣. المفتاح اللي القارئ ما يعرفهوش: هنا رفض، وهناك بيتحفظ وما بيتقراش
+    message = _refused(MODULE_WIDE_ENTRY + "owner: nobody\n")
+    assert message is not None and "unknown key `owner:`" in message, message
+    entries, problems = _parity_parse(PARITY_BLOCK + "owner: nobody\n")
+    assert problems == [] and len(entries) == 1, problems
+
+    # ٤. النص بعد `#` جزء من القيمة في الاتنين: `#` مش تعليق في آخر السطر
+    message = _refused(MODULE_WIDE_ENTRY.replace("decision: deleted",
+                                                 "decision: deleted # not a comment"))
+    assert message is not None and "must be one of" in message, message
+    entries, problems = _parity_parse(PARITY_BLOCK.replace("decision: replaced",
+                                                           "decision: replaced # not a comment"))
+    assert any("decision must be one of" in problem for problem in problems), problems
+
+
+# صف اسم بـ`scope:` مكتوب وفاضي: الشكل اللي كان بيعدي على إنه صف اسم عادي.
+EMPTY_SCOPE_ENTRY = (
+    "module: engine.py\n"
+    "scope: \n"
+    "name: set_key_state\n"
+    "decision: renamed\n"
+    "reason: the stored key state moved to settings_io.py, which writes it now.\n"
+)
+
+
+def test_an_explicit_empty_scope_is_refused_not_read_as_the_symbol_default():
+    """`scope:` فاضي مش زي ما يكون مش مكتوب: رفض بسطره، والسكوت لوحده هو الافتراضي.
+
+    السكوت عن `scope:` معناه صف اسم وده مقصود؛ إنما سطر مكتوب وفاضي ده غلطة،
+    وقراءته على إنه السكوت بتحوّل الغلطة لنطاق محدش اختاره. الصف ده ليه `name:`
+    عشان الغلطة تبان لوحدها: من غير اسم، قاعدة الاسم نفسها بتمسك الصف وبتقول
+    رسالة تانية، والغلطة الحقيقية بتفضل مستخبية ورا رسالة مش بتاعتها.
+    """
+    number = EMPTY_SCOPE_ENTRY.split("\n").index("scope: ") + 1
+    message = _refused(EMPTY_SCOPE_ENTRY)
+    assert message is not None, "an empty scope was read as the symbol default"
+    assert "`scope:` at line %d is empty" % number in message, message
+
+    # والسكوت نفسه بيفضل صف اسم
+    entries = _parse_allowlist_text(WIDENING_ENTRIES.split("\n\n")[0] + "\n")
+    assert len(entries) == 1, entries
+    assert (entries[0].get("scope") or "symbol") == "symbol", entries
+
+
+def test_an_empty_decision_or_reason_is_refused_with_its_own_line():
+    """`decision:` أو `reason:` فاضيين: رفض بسطرهم، ومش زي السطر اللي مش موجود."""
+    reason = ("reason: the module went with the one-workspace shell, and every name "
+              "in it.")
+    cases = [
+        ("decision", MODULE_WIDE_ENTRY.replace("decision: deleted", "decision: "),
+         "`decision:` at line %d is empty", "decision:"),
+        ("reason", MODULE_WIDE_ENTRY.replace(reason, "reason: "),
+         "`reason:` at line %d is empty", "reason:"),
+    ]
+    for label, text, expected, written in cases:
+        number = next(position for position, line in enumerate(text.split("\n"), 1)
+                      if line.strip() == written)
+        message = _refused(text)
+        assert message is not None, "an empty %s was read as an entry" % label
+        assert expected % number in message, (label, message)
+
+    # والسطر اللي مش موجود خالص ليه رسالته التانية
+    for label, lines, expected in [
+            ("decision", [line for line in MODULE_WIDE_ENTRY.split("\n")
+                          if not line.startswith("decision: ")], "no `decision:` line"),
+            ("reason", [line for line in MODULE_WIDE_ENTRY.split("\n")
+                        if not line.startswith("reason: ")], "no `reason:` line")]:
+        message = _refused("\n".join(lines))
+        assert message is not None, "an entry with no %s was read" % label
+        assert expected in message, (label, message)
+
+
+def test_an_empty_module_is_refused_with_its_line_and_a_missing_one_keeps_its_own():
+    """`module:` فاضي مش زي السطر اللي مش موجود: لكل واحد رسالته وسطره."""
+    lines = MODULE_WIDE_ENTRY.split("\n")
+    empty = ["module: " if line.startswith("module: ") else line for line in lines]
+    number = empty.index("module: ") + 1
+    message = _refused("\n".join(empty))
+    assert message is not None, "an empty module was read as an entry"
+    assert "`module:` at line %d is empty" % number in message, message
+
+    without = [line for line in lines if not line.startswith("module: ")]
+    message = _refused("\n".join(without))
+    assert message is not None, "an entry with no module was read"
+    assert "no `module:` line" in message, message
+
+
+def test_every_malformed_shape_is_refused_with_its_line():
+    """كل شكل مش مقروء: رفض بالمسار والسطر، مش صف بيتقري ناقص."""
+    lines = _allowlist_text().split("\n")
+    module_at = next(i for i, line in enumerate(lines) if line.startswith("module: "))
+    reason_at = next(i for i, line in enumerate(lines) if line.startswith("reason: "))
+    cases = [
+        ("a line with no colon",
+         lines[:reason_at] + ["see docs/merge-symbol-audit.md row 4"] + lines[reason_at:],
+         "expected `key: value`"),
+        ("a wrapped reason that happens to carry a colon",
+         lines[:reason_at] + ["see docs/merge-symbol-audit.md: row 4"] + lines[reason_at:],
+         "unknown key"),
+        ("an entry with no reason",
+         lines[:reason_at] + lines[reason_at + 1:],
+         "no `reason:` line"),
+        ("an entry with no module",
+         lines[:module_at] + lines[module_at + 1:],
+         "no `module:` line"),
+        ("a key that is a typo",
+         [line.replace("reason:", "reasn:", 1) if line.startswith("reason:") else line
+          for line in lines],
+         "unknown key `reasn:`"),
+        ("a decision outside the three",
+         [line.replace("decision: dropped", "decision: gone", 1)
+          if line.startswith("decision:") else line for line in lines],
+         "must be one of"),
+    ]
+    for label, mutated, expected in cases:
+        message = _refused("\n".join(mutated))
+        assert message is not None, "%s was read as an entry" % label
+        assert expected in message, (label, message)
+        assert "allowlist.txt:" in message, (label, message)
+
+
+def test_the_gate_refuses_a_malformed_allowlist_before_it_judges_anything():
+    """البوّابة بتفشل على الملف نفسه، وما بتحكمش على نطاق، والمستند بيقول السبب."""
+    repo, main_tip, merge = _lost_writer_repo()
+    lines, (first, _second) = _allowlist_without_the_first_blank_line()
+    folder = tempfile.mkdtemp()
+    _write(folder, "allowlist.txt", "\n".join(lines))
+    allowlist = os.path.join(folder, "allowlist.txt")
+    argv = ["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, main_tip),
+            "--head", merge, "--allowlist", allowlist]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(argv)
+    text = out.getvalue()
+    assert code == 1, text
+    assert "result: FAIL" in text, text
+    assert "`module:` is already set at line %d" % first in text, text
+    assert "LOST" not in text and "result: OK" not in text, text
+
+    code, doc, err = _json_run(argv + ["--json"])
+    data = json.loads(doc)
+    assert code == 1, doc
+    assert data["ok"] is False and data["reason"] == "allowlist_malformed", data
+    assert data["judged"] == 0 and data["unnamed"] == [], data
+    assert "already set at line %d" % first in data["allowlist_problem"], data
+    assert "result:" not in doc, doc

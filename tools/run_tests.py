@@ -78,6 +78,13 @@ EXPLICIT_SKIPS = {
     # not a product screen: a window sized for a real screen has no reason to fit
     # that one. The real-display job runs this same file on a real screen, and
     # that is where the window-to-screen fit is checked.
+    # A child killed by a signal before it writes a result: POSIX delivers
+    # that as a negative code, and Windows has no signal death to observe
+    # (os.kill there ends the process with the number as an exit code), so
+    # there is nothing for this test to check on Windows.
+    "tests/test_run_tests_guards.py::CompletionMarker."
+    "test_a_signal_before_a_result_is_named":
+        "POSIX signal deaths only; Windows has no signal exit to observe",
     "tests/test_layout_fit.py::LayoutFitTest.test_the_opening_size_fits_the_screen":
         "the offscreen screen is a virtual 800x800, not a product screen; the fit "
         "is checked on the real-display job, which runs the same file",
@@ -884,6 +891,62 @@ def run_one_in_child(rel, timeout):
             "outcome": outcome, "exit": process.returncode}
 
 
+# أكواد استثناءات ويندوز اللي بتوصل ككود خروج للعملية. الرقم لوحده مش
+# بيقول إن العملية انهارت؛ الاسم هو اللي بيقول.
+WINDOWS_EXCEPTION_CODES = {
+    0xC0000005: "access violation",
+    0xC000001D: "illegal instruction",
+    0xC00000FD: "stack overflow",
+    0xC000013A: "control-C / interrupted",
+    0xC0000409: "fail fast (stack buffer overrun or a corrupted state)",
+    0x80000003: "breakpoint",
+}
+
+
+def exit_explanation(code, windows=None):
+    """الشكل اللي الكود بيوصل بيه، لما يكون موت عملية مش خروج عادي.
+
+    POSIX بيوصّل قتل الإشارة سالب (-11 يعني SIGSEGV)، وويندوز بيوصّل كود
+    استثناء زي 0xC0000005. الاتنين مش زي «الملف خرج بـ3»: القارئ بيحاول
+    يفرّق انهيار من فشل، والرقم لوحده ما بيساعدهش. بترجع "" للكود العادي،
+    فالرسالة بتفضل زي ما هي.
+    """
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        return ""
+    if windows is None:
+        windows = os.name == "nt"
+    if code < 0:
+        number = -code
+        try:
+            name = signal.Signals(number).name
+        except Exception:
+            name = "signal %d" % number
+        return " (killed by signal %d, %s)" % (number, name)
+    unsigned = code & 0xFFFFFFFF
+    if windows and unsigned >= 0x80000000:
+        name = WINDOWS_EXCEPTION_CODES.get(unsigned)
+        if name:
+            return " (0x%08X, a Windows exception code: %s)" % (unsigned, name)
+        # رقم كبير لوحده مش دليل على انهيار: ممكن يكون كود خروج عادي كبير.
+        # بنقول إننا مش عارفين الكود بدل ما نسميه استثناء.
+        return (" (0x%08X, not a known exception code; the number alone does not "
+                "say whether the process crashed or exited with this code)"
+                % unsigned)
+    return ""
+
+
+def output_tail(text, max_lines=20, max_chars=2000):
+    """آخر أسطر الطفل، عشان سبب الانهيار يفضل مع الخبر بدل ما يضيع.
+
+    عملية بتموت في Qt teardown أو في إنهاء المفسّر بتطبع سببها في آخر سطر
+    وبتخرج بكود غير صفر. من غير الأسطر دي الفشل بيقول «خرج بـ9» وبس، واللي
+    بيقرا اللوج ما يعرفش ليه.
+    """
+    lines = [line for line in (text or "").splitlines() if line.strip()]
+    return "\n".join(lines[-max_lines:])[-max_chars:]
+
 
 def main(argv):
     # Windows CI: stdout بترميز charmap ينهار عند طباعة مشكلة فيها
@@ -1171,10 +1234,10 @@ def main(argv):
             # تتقبلش، وكود الخروج هو كود العملية اللي مشيت (0)، مش نجاح.
             discovery_complete = False
             problems.append(
-                "%s: the per-file runner exited %s without writing a result, "
+                "%s: the per-file runner exited %s%s without writing a result, "
                 "so this file's tests are NOT accounted for; the run stops "
                 "here as it did when the loop ran in this process"
-                % (rel, child["exit"]))
+                % (rel, child["exit"], exit_explanation(child["exit"])))
             print("\n=== %d PROBLEM(S) ===" % len(problems))
             for problem in problems:
                 print("-", problem)
@@ -1182,6 +1245,31 @@ def main(argv):
             # الكود لوحده يشوف نجاح. بنرجع 1: الجولة ما خلصتش، والعلامة
             # الغايبة هي نفسها اللي بتمنع الشظية من إنها تتقبل.
             return 1
+
+        if child["exit"] != 0:
+            # الملف كتب نتيجته وبعدين العملية مشيت بكود غير صفر. ملف النتيجة
+            # بيوصف اللي خلص، مش إزاي العملية انتهت: اختبار بيعدّي وبعدين
+            # بيموت في الإغلاق (Qt teardown، إنهاء المفسّر، خطأ فادح) بيسيب
+            # pass في الملف، والمشغّل كان بيطبع TOTAL أخضر ويكتب العلامة،
+            # فالشظية كانت بتقبل تشغيل فيه عملية ماتت. النتيجة بتتحسب زي ما
+            # هي، والملف ما يعدّيش.
+            tail = output_tail(child["stdout"])
+            shape = exit_explanation(child["exit"])
+            problems.append(
+                "%s: the per-file runner wrote a result (pass=%d) and then "
+                "exited %s%s. A file that passes and then dies during "
+                "shutdown - Qt teardown, interpreter shutdown, a fatal error "
+                "- leaves its passes in the result file, so the result says "
+                "what had finished, not how the process ended. This file is "
+                "not a pass, and the shard does not finish. A plain number "
+                "here is the file's own exit code; a signal or an exception "
+                "code means the process was killed, which is not a test "
+                "failing.%s"
+                % (rel, outcome["totals"].get("pass", 0), child["exit"], shape,
+                   ("\nlast output from the child:\n%s" % tail) if tail
+                   else "\nthe child wrote no output"))
+            print("CHILD EXIT %s%s after writing a result for %s (not a pass)"
+                  % (child["exit"], shape, rel), flush=True)
 
         problems.extend(outcome["problems"])
         if outcome["parse_failed"]:
