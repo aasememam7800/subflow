@@ -243,7 +243,8 @@ def test_the_heavy_steps_are_the_ones_skipped():
     heavy = {
         "static": ["python check_release.py", "python tools/run_tests.py --check-baseline",
                    "python tools/shard_plan.py"],
-        "tests": ["tools/run_tests.py --marker", "python -m pip install"],
+        "tests": ["tools/run_tests.py --marker", "python -m pip install",
+                  "python tools/discovery_parity.py"],
         "build": ["python -m PyInstaller", "End-to-end on the installed app"],
     }
     for job, markers in heavy.items():
