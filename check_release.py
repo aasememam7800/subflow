@@ -410,8 +410,9 @@ def ci_honesty_problems(root=HERE):
     """CI must run every discovered test, not unittest discover's subset.
 
     Pure-ish: reads files under root only. No workflow (packaged tree)
-    means nothing to guard; a workflow that reverts to discover, or a
-    missing runner/baseline, is a release-blocking problem.
+    means nothing to guard; a workflow that reverts to discover, that runs the
+    inventory check without the history it compares against, or that carries a
+    committed inventory again, is a release-blocking problem.
     """
     workflow_path = os.path.join(root, ".github", "workflows",
                                  "build-windows.yml")
@@ -427,18 +428,44 @@ def ci_honesty_problems(root=HERE):
                         "which silently skips plain test_* functions")
     if not os.path.exists(os.path.join(root, "tools", "run_tests.py")):
         problems.append("tools/run_tests.py missing")
-    baseline_path = os.path.join(root, "tools", "test_baseline.json")
-    if not os.path.exists(baseline_path):
-        problems.append("tools/test_baseline.json missing")
-    else:
+    # The inventory check compares the tree with the base commit, so a
+    # checkout without the history has nothing to compare against. A shallow
+    # checkout does not fail that check, it fails it closed: every run would
+    # report no base. Requiring it here keeps the two in step.
+    checkouts = workflow.count("actions/checkout@")
+    full = workflow.count("fetch-depth: 0")
+    if full != checkouts:
+        problems.append("build-windows.yml checks out %d time(s) and asks for "
+                        "full history %d time(s); the inventory check needs "
+                        "the base commit in every job that runs it"
+                        % (checkouts, full))
+    if "--check-baseline" not in workflow:
+        problems.append("build-windows.yml never runs the inventory check "
+                        "(tools/run_tests.py --check-baseline)")
+    # A committed inventory is what this rule used to require. It is a problem
+    # now: the reference is the base commit, so a file here would be a file
+    # nothing reads that every pull request still has to carry.
+    if os.path.exists(os.path.join(root, "tools", "test_baseline.json")):
+        problems.append("tools/test_baseline.json is back: the inventory is "
+                        "read from the base commit now, so this file would "
+                        "only be a merge conflict with a number in it")
+    removals_path = os.path.join(root, "tools", "test_removals.json")
+    if os.path.exists(removals_path):
         try:
-            with open(baseline_path, encoding="utf-8") as handle:
-                baseline = json.load(handle)
-            if not isinstance(baseline, dict) or not baseline:
-                problems.append("tools/test_baseline.json is empty or not "
-                                "an object")
+            with open(removals_path, encoding="utf-8") as handle:
+                removals = json.load(handle)
         except ValueError:
-            problems.append("tools/test_baseline.json is not valid JSON")
+            problems.append("tools/test_removals.json is not valid JSON")
+        else:
+            if not isinstance(removals, dict):
+                problems.append("tools/test_removals.json is not an object")
+            else:
+                for key in sorted(removals):
+                    reason = removals[key]
+                    if not isinstance(key, str) or not isinstance(reason, str) \
+                            or not reason.strip():
+                        problems.append("tools/test_removals.json records %r "
+                                        "with no reason" % (key,))
     return problems
 
 
@@ -546,7 +573,8 @@ def rule_ci_honesty():
     if problems:
         bad("14 CI runs every discovered test", "; ".join(problems))
     else:
-        ok("14 CI runs every discovered test", "tools/run_tests.py + baseline")
+        ok("14 CI runs every discovered test",
+           "tools/run_tests.py + the base commit")
 
 
 def setup_list_problems(root=HERE):

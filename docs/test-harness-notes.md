@@ -67,11 +67,21 @@ What that costs, so it is planned for and not complained about later:
 
 ## Shard 3 is the slow one
 
-`tests/test_qt.py` carries 136 tests that open a window and probe media through
-ffmpeg, and it lands in shard 3. Ten to twelve minutes is normal for that shard;
-silence for that long in the middle of the file is not. The rule of thumb: dots
-with gaps of ten or twelve seconds are progress, and no new dot for several
-minutes is a hang worth reading the log for.
+`tests/test_qt.py` used to carry 136 tests that open a window and probe media
+through ffmpeg, and it landed in shard 3. After the split it carries 18, and the
+window tests it used to hold live in the eight area files instead: burn, drops,
+editor rows, export, language settings, manifest, queue, and sync/translation.
+Shard 3 holds `tests/test_qt.py` together with
+`tests/test_qt_workspace_drops.py`, `tests/test_qt_workspace_editor_rows.py`,
+`tests/test_qt_folder_watch.py` and `tests/test_qt_media_smoke.py`.
+
+Ask the planner rather than remembering a number:
+`python tools/shard_plan.py --check --of 4`. At this head it models every shard
+at 511.0 s (8.5 min) of test work out of 2044.1 s in total. A shard that runs
+well past its modeled time is the one to read; a shard that prints nothing is a
+hang whatever its model says. The rule of thumb stands: dots with gaps of ten or
+twelve seconds are progress, and no new dot for several minutes is a hang worth
+reading the log for.
 
 ## A count assertion is a coincidence of the current implementation
 
@@ -86,3 +96,38 @@ This is the same error as the shared-state finding above, from the other side: a
 test that asserts a coincidence of the current implementation breaks the moment
 anything upstream moves, and it teaches the next reader that the count was the
 point.
+
+## The inventory check has no file of its own
+
+The runner compares the tree's test inventory with the base commit's: every
+test that exists in the base, by name and by file, must still be in the tree.
+The reference is read from git at run time, so a pull request carries no
+inventory of its own.
+
+It used to be a committed JSON inventory of the whole tree, generated with
+`--write-baseline` and committed. Six of the nine open pull requests touched that file on 18 December,
+and the reviewer's fifth merge condition - no PR-touched file changed in base
+since review - made every merge invalidate the other five: fifteen re-syncs and
+re-reviews for a file with no code in it, at twenty-five to thirty minutes of CI
+each.
+
+Two things this rules out, both worth keeping:
+
+- **Generating the baseline during the run from the working tree.** That
+  compares a tree with itself, which can only match: rule 2, a check that cannot
+  fail. What makes the old file work is that it was written before the change
+  and reviewed with it, not that it was a file.
+- **Comparing counts.** A name set catches two removals cancelled by two
+  additions, which counts never did, so the guard is stronger than the one it
+  replaces. Counts also proved nothing about coverage (rule 31): a test that
+  keeps its name and stops asserting still counts.
+
+An intended removal goes in `tools/test_removals.json` as a key of the form
+`<test file>::<test name>` with the reason as its value, or just `<test file>`
+with the reason when a whole file went. An entry whose test is back in the tree fails, so the record cannot rot.
+An entry that matches nothing anywhere is a warning rather than a failure,
+because a removal from two years ago and a typo look the same from here.
+
+Additions need nothing. That is the point: the file is touched by a removal,
+which is rare and deserves a reviewer, and never by an addition, which is what
+six open pull requests were each paying for.
