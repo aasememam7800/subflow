@@ -1304,6 +1304,63 @@ def test_the_gate_reports_a_file_that_is_not_utf8_like_any_malformed_one():
     assert "result:" not in doc, doc
 
 
+# ---- القارئين: الفرق بينهم مكتوب في الهيدر
+
+
+# صف من ملف القدرات، عشان الفرق يتقاس على القارئ التاني نفسه.
+PARITY_BLOCK = (
+    "capability: ui-control:save_btn\n"
+    "decision: replaced\n"
+    "decided-by: a person\n"
+    "replaced-by: ui-control:other\n"
+    "reason: one two three four five\n"
+)
+
+
+def _parity_parse(text):
+    """قارئ ملف القدرات على نص: (الصفوف، المشاكل)."""
+    import capability_parity
+
+    folder = tempfile.mkdtemp()
+    _write(folder, "parity_allowlist.txt", text)
+    return capability_parity.parse_allowlist(os.path.join(folder, "parity_allowlist.txt"))
+
+
+def test_the_two_allowlist_readers_differ_only_where_the_header_says_they_do():
+    """التلات فروق اللي في الهيدر، والرابع اللي متساوي: كل واحد ليه سطر هنا.
+
+    القارئين بيقروا شكلين متشابهين، واللي بيقرا ملف الغياب ده لازم يعرف إن
+    قواعد ملف القدرات مش قواعده. الاختبار ده بيثبت إن المكتوب هو اللي بيحصل،
+    فلو حد غيّر قاعدة في قارئ وما غيّرش الهيدر، يبان هنا.
+    """
+    # ١. الحروف: هنا المفتاح حساس لحالة الحرف، وهناك بيتحوّل لصغير
+    message = _refused(MODULE_WIDE_ENTRY.replace("module:", "Module:"))
+    assert message is not None and "unknown key `Module:`" in message, message
+    entries, problems = _parity_parse(PARITY_BLOCK.replace("capability:", "Capability:"))
+    assert problems == [] and len(entries) == 1, problems
+
+    # ٢. المفتاح المتكرر: هنا بيرفض الملف كله، وهناك بيتقال وبيتحفظ الأول
+    message = _refused(MODULE_WIDE_ENTRY + "decision: deleted\n")
+    assert message is not None and "already set at line" in message, message
+    entries, problems = _parity_parse(PARITY_BLOCK + "decision: replaced\n")
+    assert len(entries) == 1, entries
+    assert any("already set at line" in problem for problem in problems), problems
+
+    # ٣. المفتاح اللي القارئ ما يعرفهوش: هنا رفض، وهناك بيتحفظ وما بيتقراش
+    message = _refused(MODULE_WIDE_ENTRY + "owner: nobody\n")
+    assert message is not None and "unknown key `owner:`" in message, message
+    entries, problems = _parity_parse(PARITY_BLOCK + "owner: nobody\n")
+    assert problems == [] and len(entries) == 1, problems
+
+    # ٤. النص بعد `#` جزء من القيمة في الاتنين: `#` مش تعليق في آخر السطر
+    message = _refused(MODULE_WIDE_ENTRY.replace("decision: deleted",
+                                                 "decision: deleted # not a comment"))
+    assert message is not None and "must be one of" in message, message
+    entries, problems = _parity_parse(PARITY_BLOCK.replace("decision: replaced",
+                                                           "decision: replaced # not a comment"))
+    assert any("decision must be one of" in problem for problem in problems), problems
+
+
 def test_every_malformed_shape_is_refused_with_its_line():
     """كل شكل مش مقروء: رفض بالمسار والسطر، مش صف بيتقري ناقص."""
     lines = _allowlist_text().split("\n")

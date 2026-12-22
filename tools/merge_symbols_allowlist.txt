@@ -46,6 +46,24 @@
 # the watermark below hides older merges, so an unused entry is not wrong on its
 # own. That rule waits for a re-derived range (#243); until it lands, this
 # paragraph is the whole of what the file claims.
+#
+# What reads this file: tools/merge_symbols.py, run by hand. No workflow runs
+# it - the merge-symbol gate is a developer tool today, not a check on any
+# merge - and what runs in CI is tests/test_merge_symbols.py, which reads this
+# file.
+#
+# The capability-parity allowlist is read by a different reader, and the rules
+# above are not its rules:
+#
+#   - keys here are case-sensitive, so `Module:` is an unknown key; there a key
+#     is lowercased before it is matched;
+#   - a key written twice in one entry refuses this whole file; there it is
+#     reported and the first value is kept, because a pull request should still
+#     hear its other findings;
+#   - a key this reader does not know refuses the file; there an unknown key is
+#     kept in the block and never read;
+#   - in both, a trailing `#` is part of the value, so `decision: dropped # x`
+#     is not `dropped` in either reader.
 
 # ---- The frozen audit for the one-workspace branch (see docs/merge-symbol-audit.md)
 #
