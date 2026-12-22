@@ -349,7 +349,11 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@v4
         with:
-          # Full history: this job runs the same inventory check as the shards.
+          # Full history: check 14 in check_release.py counts the checkout steps
+          # and the full-history settings across this whole file and fails when
+          # the two differ, so every checkout asks for it whether or not its job
+          # runs the inventory check. The wording here avoids the two tokens it
+          # counts, because a comment containing them would be counted too.
           fetch-depth: 0
 
       - name: Set up Python 3.11 (64-bit)
