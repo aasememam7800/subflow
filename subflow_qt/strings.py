@@ -883,7 +883,13 @@ _TABLE = {
     'redo_short': ('إعادة', 'Redo'),
     'undo_button': ('تراجع', 'Undo'),
     'no_edits': ('مفيش تعديل لسه', 'No changes yet'),
-    'edited_lines': ('عدّلت %d سطور', 'Edited %d lines'),
+    # عدد السطور المعدّلة: العربي فيه أربع حالات، والإنجليزي حالتين.
+    # «عدّلت 1 سطور» و«عدّلت 2 سطور» غلط في اللغتين، و«عدّلت 11 سطور» غلط
+    # كمان: من ١١ لفوق العربي بيرجع للمفرد المنصوب.
+    'edited_lines_one': ('عدّلت سطر واحد', 'Edited 1 line'),
+    'edited_lines_two': ('عدّلت سطرين', 'Edited 2 lines'),
+    'edited_lines_few': ('عدّلت %d سطور', 'Edited %d lines'),
+    'edited_lines_many': ('عدّلت %d سطر', 'Edited %d lines'),
     'last_edit_line': ('آخر تعديل على السطر %d', 'last change on line %d'),
     'burn_preview_badge': ('معاينة بأسلوب الحرق', 'Preview with the burn style'),
     'follow_line': ('الڤيديو يتبع السطر', 'Video follows the line'),
@@ -989,6 +995,26 @@ _TABLE = {
 def tr(key):
     pair = _TABLE[key]
     return pair[0] if i18n.language() == "ar" else pair[1]
+
+
+def edited_count(count):
+    """عدد السطور المعدّلة بصيغته الصح في اللغة الحالية.
+
+    العربي أربع حالات: واحد «سطر واحد»، اتنين «سطرين»، ٣-١٠ جمع «سطور»،
+    و١١ وأكتر مفرد منصوب «سطر». الإنجليزي حالتين: واحد مفرد والباقي جمع.
+    """
+    count = int(count)
+    if i18n.language() == "ar":
+        if count == 1:
+            return tr("edited_lines_one")
+        if count == 2:
+            return tr("edited_lines_two")
+        if 3 <= count <= 10:
+            return tr("edited_lines_few") % count
+        return tr("edited_lines_many") % count
+    if count == 1:
+        return tr("edited_lines_one")
+    return tr("edited_lines_few") % count
 
 
 def language_label(code):
