@@ -341,7 +341,10 @@ class QueueRow(QtWidgets.QFrame):
             self.chip.setStyleSheet(chip_style(entry.state))
         # عرض الشارة بيتغيّر مع نص الحالة من غير resize، فالاسم بيتعاد قصه
         # لما العرض ده يتغيّر - مش لما الاسم يتغيّر بس.
-        name = bidi.filename(entry.name)
+        # علامة الاتجاه جزء من الاسم المخزَّن: سطر البيانات العربي جنبه لازم
+        # يبدأ من نفس الحافة، والقص بيتحسب على النص بالعلامة عشان المقارنة في
+        # اختبار القص تفضل على نفس الأساس.
+        name = self._leading_mark() + bidi.filename(entry.name)
         renamed = self._name_full != name
         if renamed:
             self._name_full = name
@@ -552,7 +555,8 @@ class QueueRow(QtWidgets.QFrame):
             return
         room = _name_room(self.contentsRect().width(),
                           self.chip.sizeHint().width())
-        full = self._name_full or bidi.filename(self.entry.name)
+        full = self._name_full or (self._leading_mark()
+                                   + bidi.filename(self.entry.name))
         elided = self.name.fontMetrics().elidedText(
             full, QtCore.Qt.ElideMiddle, room)
         if elided != self.name.text():
