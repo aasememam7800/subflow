@@ -816,7 +816,7 @@ def _time_box():
     frame = QtWidgets.QFrame()
     frame.setObjectName("TimeBox")
     layout = QtWidgets.QVBoxLayout(frame)
-    layout.setContentsMargins(10, 4, 10, 6)
+    layout.setContentsMargins(8, 4, 8, 6)
     layout.setSpacing(2)
     caption = label("", "TimeCaption")
     caption.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
@@ -866,6 +866,11 @@ class LineDetail(QtWidgets.QWidget):
 
         times = QtWidgets.QHBoxLayout()
         times.setSpacing(8)
+        # الصف ده جوه QWidget، والتخطيط اللي جوه ويدجت بياخد هوامش الستايل
+        # الافتراضية، فالكارت بقى بيطلب ١٨ بكسل عرض و١٨ بكسل ارتفاع زيادة على
+        # أي منصة قياسها ضيق. الصف مش محتاج الهوامش دي: الكارت هو اللي بيحط
+        # الحواف، وده اللي main بيعمله.
+        times.setContentsMargins(0, 0, 0, 0)
         self.from_box, self.from_label, self.from_edit = _time_box()
         self.to_box, self.to_label, self.to_edit = _time_box()
         self.from_edit.editingFinished.connect(lambda: self._commit("start"))
