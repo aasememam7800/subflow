@@ -104,6 +104,13 @@ class FakeEngine(object):
                     raise self.Cancelled()
                 on_progress(step % 90, "0:10", "step", False)
                 time.sleep(0.01)
+        if mode == "stubborn":
+            # خطوة واحدة طويلة بتتجاهل الإلغاء لحد ما تخلص (زي ffmpeg طويل)
+            deadline = time.time() + float(self.behavior.get("stubborn_seconds", 1.5))
+            while time.time() < deadline:
+                on_progress(50, "0:10", "step", False)
+                time.sleep(0.01)
+            raise self.Cancelled()
         on_progress(50, "0:01", "half", False)
         on_progress(100, None, "", False)
         srt = os.path.join(self.tmp, os.path.splitext(os.path.basename(video))[0] + ".srt")
@@ -340,6 +347,11 @@ class FakeEngine(object):
             on_status("syncing")
         if self.behavior.get("sync") == "fail":
             raise RuntimeError("ffsubsync is not here")
+        if self.behavior.get("sync") == "slow":
+            # ffsubsync طويل: بياخد وقته قبل ما يرد، ومش بيقف على طول
+            deadline = time.time() + float(self.behavior.get("sync_seconds", 1.5))
+            while time.time() < deadline:
+                time.sleep(0.01)
         target = os.path.join(self.tmp, "synced.srt")
         with open(target, "w", encoding="utf-8") as handle:
             handle.write("1\n00:00:00,500 --> 00:00:02,000\nsynced line\n")
@@ -733,7 +745,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertFalse(hasattr(window, "nav"))
         # العنوان بيقول النسخة من 4.0.0 (قرار المستخدم)، فالتأكيد بقى على
         # الشكل نفسه بدل «مفيش رقم في الواجهة» اللي كان قبل القرار ده.
-        self.assertEqual(window.windowTitle(), "SubFlow 4.0.0")
+        self.assertEqual(window.windowTitle(), "Mihbar 4.0.0")
 
     def test_a_fade_runs_and_then_leaves_nothing_behind(self):
         from subflow_qt import motion

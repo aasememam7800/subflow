@@ -123,6 +123,9 @@ class TranscribeWorker(QtCore.QObject):
     message = QtCore.Signal(str, object, str)
     watch_deferred = QtCore.Signal(str, str)
     all_done = QtCore.Signal(bool, int, int)           # اتلغى؟، عدد الفاشل، عدد الناجح
+    # وقفة مؤقتة: الرقم اللي وقف عنده (1-based)، العدد الكلي، اسم الملف اللي بعده.
+    # الوقفة مش إلغاء: اللي خلص خلص، والباقي مستني في القايمة.
+    paused = QtCore.Signal(int, int, str)
 
     def __init__(self, engine, queue, settings, *, watch_signature=None):
         super().__init__()
@@ -133,6 +136,7 @@ class TranscribeWorker(QtCore.QObject):
         # منطق التفريغ نفسه: بنبعت قاموس إعدادات مكمّل لـprocess_one.
         self.per_file = {}
         self.job = engine.new_job()
+        self._pause = threading.Event()
         self.watch_signature = watch_signature
         self._pending = {}
         self._pending_at = {}
@@ -157,6 +161,10 @@ class TranscribeWorker(QtCore.QObject):
     def cancel(self):
         self.job["cancel"].set()
 
+    def pause(self):
+        """وقفة عند حدود الملف، مش في نصه: الملف الجاري بيكمّل، واللي بعده ما يبدأش."""
+        self._pause.set()
+
     def _still_ready(self, path):
         try:
             if check_input(path, self.watch_signature):
@@ -176,6 +184,11 @@ class TranscribeWorker(QtCore.QObject):
             for index, video in enumerate(self.queue, 1):
                 if self.job["cancel"].is_set():
                     cancelled = True
+                    break
+                if self._pause.is_set():
+                    # الوقفة بتتحسب قبل ما الملف يبدأ: مفيش ملف اتبهدل،
+                    # ومفيش ملف اتشال من القايمة.
+                    self.paused.emit(index - 1, total, os.path.basename(video))
                     break
                 name = os.path.basename(video)
                 self.file_started.emit(index, total, name)

@@ -467,18 +467,28 @@ def fill_choices(box, pairs, code):
         box.set(t(pairs[0][0]))
 
 
+def default_settings():
+    """الإعدادات اللي البرنامج بيبدأ بيها على جهاز جديد، نسخة جديدة كل مرة.
+
+    مصدر واحد للحقيقة: `load_settings` بيبني عليها فوق الملف المحفوظ،
+    والفحص الشامل (e2e_smoke) بياخد منها الموديل والمحرك، فمستحيل الفحص
+    يشغّل إعداد والمستخدم ياخد إعداد تاني.
+    """
+    return {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
+            "timing": "fast", "word_times": True,
+            "clean_video": False, "audio_only": False, "denoise": False,
+            # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
+            "ui_language": "en", "position": "Bottom", "font_color": "White",
+            "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
+            "open_output_after": False, "open_output_after_user": False,
+            # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
+            "reading_pass": False, "skip_silence": False, "model_by_language": False,
+            # ربط ملف المشروع بـTk: تجريبي ومعطّل افتراضيًا، وSRT هو الرجوع
+            "project_file_experimental": False}
+
+
 def load_settings():
-    defaults = {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
-                "timing": "fast", "word_times": True,
-                "clean_video": False, "audio_only": False, "denoise": False,
-                # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
-                "ui_language": "en", "position": "Bottom", "font_color": "White",
-                "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
-                "open_output_after": False, "open_output_after_user": False,
-                # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
-                "reading_pass": False, "skip_silence": False, "model_by_language": False,
-                # ربط ملف المشروع بـTk: تجريبي ومعطّل افتراضيًا، وSRT هو الرجوع
-                "project_file_experimental": False}
+    defaults = default_settings()
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as handle:
             saved = json.load(handle)
@@ -3194,11 +3204,22 @@ class App:
         if not self.settings.get("auto_flow"):
             return srt_path
         target = self.settings.get("auto_translate_to", "off")
-        source = LAST_DETECTED or self.settings.get("language") or "ar"
-        if source == "auto":
-            source = LAST_DETECTED or "ar"
+        # «auto» مش لغة، والـ"ar" الافتراضية مش اكتشاف. كان الكود بيحسب اللغة
+        # «ar» لما مفيش اكتشاف، فبيترجم عربي (ولو الهدف عربي كان بيتخطّى بـ
+        # target != source من غير أي كلمة للمستخدم). دلوقتي الحالة دي بتتقال.
+        chosen = str(self.settings.get("language") or "")
+        if chosen == "auto":
+            chosen = ""
+        source = LAST_DETECTED or chosen
         engine = self.settings.get("translate_engine", "google")
-        if target and target != "off" and target != source:
+        if target and target != "off" and not source:
+            log("Automatic translation skipped: the source language was not detected, "
+                "so the subtitles stay as transcribed and are not translated")
+            self.translation_skipped_language = True
+            self.ui(lambda: self.set_status(msg(
+                'Translation skipped: the language of the file was not detected.'),
+                "#ed313e"))
+        elif target and target != "off" and target != source:
             pairs = translate.route(source, target) if engine == "argos" else ["direct"]
             missing = translate.missing(MODELS_DIR, source, target) if engine == "argos" else []
             if not pairs or missing:
@@ -3611,6 +3632,7 @@ class App:
         self.burn_skipped_audio = False
         self.burned_any = False
         self.burn_failed = False
+        self.translation_skipped_language = False
         missing = [m for m in check_environment() if m.startswith("ffmpeg")]
         if missing:
             self.set_status(msg('Cannot start: ffmpeg is not in PATH.'), "#ed313e")
@@ -3917,6 +3939,18 @@ class App:
                         "The log has the reason."))
                 except Exception:
                     diag.swallowed()
+            elif getattr(self, "translation_skipped_language", False):
+                # اللغة مااتعرفتش: الملفات جاهزة زي ما اتفشّرت، وآخر سطر في
+                # التشغيل بيقول اللي حصل بدل ما يقول «تم» وخلاص
+                self.reset_panel(msg('Done. The files are ready in the output folder. '
+                                     'Translation was skipped: the language of the file '
+                                     'was not detected.'), "#73a89a")
+                try:
+                    self.detail.configure(text=t(
+                        "The subtitles stay as transcribed and are not translated: "
+                        "the language of the file could not be detected."))
+                except Exception:
+                    diag.swallowed()
             elif (getattr(self, "burn_skipped_audio", False)
                   and not getattr(self, "burned_any", False)):
                 # الجملة دي بس لو مفيش أي حرق حصل في التشغيل ده
@@ -4049,10 +4083,14 @@ def write_ass_file(path, rows, settings):
     sample = " ".join(str(row[2]) for row in rows[:5])
     family = subtitles.family_from_text(sample) if sample.strip() else "arabic"
     font = settings.get("font_name") or subtitles.font_for(family)
+    # «بدون حدود» (0) اختيار حقيقي؛ الغياب لوحده معناه 2
+    outline = settings.get("outline", 2)
+    if outline in (None, ""):
+        outline = 2
     return subtitles.write_ass(path, rows, font=font,
                                size=int(settings.get("font_size", 22) or 22),
                                color=dict(COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
-                               outline=int(settings.get("outline", 2) or 2),
+                               outline=int(outline),
                                position=settings.get("position", "Bottom"))
 
 
@@ -7029,7 +7067,7 @@ def main():
                 except Exception:
                     log("Session: cancel failed:\n" + traceback.format_exc())
                 try:
-                    message = t("Another copy of SubFlow took over, so this window will close to avoid a conflict.")
+                    message = t("Another copy of Mihbar took over, so this window will close to avoid a conflict.")
                     try:
                         # مفيش عندنا علامة «متعدل» في تاب Tk، فالجملة شرطية وبتفضل صح في الحالتين
                         if app.editor is not None and getattr(app.editor, "rows", None):
