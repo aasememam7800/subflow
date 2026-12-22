@@ -3216,9 +3216,9 @@ class App:
             log("Automatic translation skipped: the source language was not detected, "
                 "so the subtitles stay as transcribed and are not translated")
             self.translation_skipped_language = True
-            self.ui(lambda: self.set_status(
-                'Translation skipped: the language of the file was not detected, so the '
-                'subtitles stay as transcribed and are not translated.', "#ed313e"))
+            self.ui(lambda: self.set_status(msg(
+                'Translation skipped: the language of the file was not detected.'),
+                "#ed313e"))
         elif target and target != "off" and target != source:
             pairs = translate.route(source, target) if engine == "argos" else ["direct"]
             missing = translate.missing(MODELS_DIR, source, target) if engine == "argos" else []

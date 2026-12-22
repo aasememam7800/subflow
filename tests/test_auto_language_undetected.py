@@ -37,6 +37,29 @@ class _Detail(object):
         self.sink.append(str(text))
 
 
+class _Widget(object):
+    """ودجت وهمي بيسجّل النص اللي اتحط عليه، عشان مسار set_status الحقيقي يتنفّذ."""
+
+    def __init__(self):
+        self.text = None
+        self.fg = None
+
+    def configure(self, **options):
+        self.text = options.get("text", self.text)
+        self.fg = options.get("fg", self.fg)
+
+
+class _StatusBar(object):
+    """بيسدّ مكان التطبيق في App.set_status من غير نافذة."""
+
+    root = None
+    render_status = vc.App.render_status
+
+    def __init__(self):
+        self.status = _Widget()
+        self.statusbar = _Widget()
+
+
 class _NoWindow(object):
     """اللي after_transcribe وfinish بيقروا من التطبيق، من غير نافذة Tk."""
 
@@ -49,6 +72,7 @@ class _NoWindow(object):
         self.job = {"cancel": threading.Event()}
         self.root = None
         self.statuses = []
+        self.raw_statuses = []
         self.panels = []
         self.details = []
         self.detail = _Detail(self.details)
@@ -64,6 +88,7 @@ class _NoWindow(object):
 
     def set_status(self, text, color=None):
         self.statuses.append(str(text))
+        self.raw_statuses.append(text)
 
     def sync_translate_pair(self, language):
         pass
@@ -115,12 +140,40 @@ class TkUndetectedLanguageTest(unittest.TestCase):
         self.assertEqual(calls, [], "the file was translated from a guessed language")
         self.assertEqual(os.path.abspath(returned), os.path.abspath(self.srt))
         # واللي المستخدم بيشوفه بيقول اللي حصل، مش «تم» وخلاص
-        self.assertTrue(any("language of the file was not detected" in text
-                            for text in app.statuses),
+        # الحالة ليها جملة مترجمة بتقول إن الترجمة اتخطّت وليه، من غير ما تدّعي إن
+        # التشغيل خلص: الجملة اللي بتقول إن السطور فضلت زي ما هي مكانها البانل.
+        key = "Translation skipped: the language of the file was not detected."
+        self.assertTrue(any(key in text for text in app.statuses),
                         "the user was told nothing: %r" % (app.statuses,))
-        self.assertTrue(any("stay as transcribed" in text for text in app.statuses),
-                        "the message does not say what happened instead: %r" % (app.statuses,))
+        self.assertTrue(vc.i18n.is_key(key),
+                        "the status sentence is not a translated key, so an Arabic "
+                        "interface would show it in English")
         self.assertTrue(any("not detected" in line for line in self.logs), self.logs)
+        # المفتاح لازم يترجم فعلا: لو ناقص من العربي بيرجع إنجليزي في صمت
+        previous = vc.i18n.language()
+        self.addCleanup(vc.i18n.set_language, previous)
+        vc.i18n.load()
+        vc.i18n.set_language("ar")
+        arabic = vc.render(vc.msg(key))
+        self.assertTrue(arabic and arabic != key,
+                        "the Arabic render fell back to English: %r" % (arabic,))
+
+    def test_the_status_the_branch_sends_is_arabic_on_an_arabic_interface(self):
+        """اللي الواجهة العربية بتستقبله فعلا، من مسار set_status الحقيقي."""
+        app = self.app()
+        previous = vc.i18n.language()
+        self.addCleanup(vc.i18n.set_language, previous)
+        vc.i18n.load()
+        vc.i18n.set_language("ar")
+        with mock.patch.object(vc.translate, "translate_rows", lambda *a, **k: []):
+            app.after_transcribe(os.path.join(self.folder, "clip.mp4"), self.srt)
+        bar = _StatusBar()
+        vc.App.set_status(bar, app.raw_statuses[-1])
+        self.assertEqual(bar.status.text, vc.i18n.t(
+            "Translation skipped: the language of the file was not detected."),
+            "the status bar did not receive the Arabic sentence: %r" % (bar.status.text,))
+        self.assertNotEqual(bar.status.text,
+                            "Translation skipped: the language of the file was not detected.")
 
     def test_an_undetected_language_is_not_translated_into_another_language(self):
         """ومع هدف مش عربي، الملف ما بيترجمش من «عربي» متخمّن."""
