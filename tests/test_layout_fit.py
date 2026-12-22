@@ -1203,6 +1203,49 @@ class PreflightFitTest(unittest.TestCase):
             self.assert_inside(self.box(dialog.start_btn, dialog), dialog,
                                "%s: the start button after scrolling" % lang)
 
+    # ---------- النص المقصوص ----------
+    def test_no_text_in_the_dialog_is_cut_at_any_scale(self):
+        """مفيش نص بيتقصّ في النافذة: أوضاع الدفعة، شرحها، خانات القالب، والسطر اللي تحت.
+
+        النافذة كانت بتفتح على تلتي الشاشة (٩١٠ على ١٣٦٦) والمحتوى بيطلب
+        ١١٤٩، فعناوين أوضاع الدفعة كانت بتتقصّ من نص الكلمة («e only — no
+        tr») عند كل المقاسات، والشرح الملفوف جنبها كان بياخد عمود ضيق
+        ويزوّد ارتفاع السطر.
+
+        القياس: كل عنصر ظاهر بيحمل نص، وعرضه أقل من `minimumSizeHint` بتاعه.
+        القوايم مستثناة: طلبها الأدنى بيتحسب من أطول عنصر جواها مش من اللي
+        ظاهر، فبتتقصّ عن قصد والتلميح هو المسار للنص الكامل.
+        """
+        self.screen(*self.SMALL)
+        for lang in ("en", "ar"):
+            for scale in self.SCALES:
+                for files in (3, 20):
+                    dialog = self.dialog(lang, scale, files)
+                    cut = []
+                    for widget in dialog.findChildren(QtWidgets.QWidget):
+                        if not widget.isVisible():
+                            continue
+                        if isinstance(widget, (QtWidgets.QComboBox, QtWidgets.QAbstractScrollArea)):
+                            continue
+                        if isinstance(widget, QtWidgets.QLabel) and widget.wordWrap():
+                            continue
+                        text = widget.text() if hasattr(widget, "text") else ""
+                        if not isinstance(text, str) or not text.strip():
+                            continue
+                        need = widget.minimumSizeHint().width()
+                        if need and widget.width() < need:
+                            cut.append("%s %r is %d px wide, needs %d"
+                                       % (widget.objectName() or
+                                          widget.metaObject().className(),
+                                          text[:28], widget.width(), need))
+                    print("\npreflight text: %s %d%% %d files dialog=%d cut=%d %s"
+                          % (lang, scale, files, dialog.width(), len(cut),
+                             "; ".join(cut[:4])))
+                    self.assertEqual(
+                        cut, [],
+                        "%s %d%% %d files: text is cut in a %d px dialog: %s"
+                        % (lang, scale, files, dialog.width(), "; ".join(cut)))
+
     # ---------- الطابور الطويل ----------
     def test_every_row_of_a_long_queue_can_be_brought_into_view(self):
         """عشرين ملف: كل صف بيوصل، والجدول ما بيكبرش عن سبع صفوف.

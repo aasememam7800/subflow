@@ -30,23 +30,31 @@ class ModeRow(QtWidgets.QWidget):
         super().__init__(parent)
         self.mode = MODE_TRANSCRIBE
         self.blocked_reason = ""
-        layout = QtWidgets.QHBoxLayout(self)
+        # الأوضاع في سطر، والشرح تحتها مش جنبها: الشرح الملفوف جنب الشيبس كان
+        # بياخد عمود ضيق (١٣٠ بكسل عرض و٣٤٢ طول عند ١٤٠٪) وبيزوّد ارتفاع
+        # السطر، والشيبس نفسها بتتقصّ لأنها بتتقسم معاه على نفس العرض.
+        layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(6)
+        row = QtWidgets.QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
         self.title = label("", "Hint")
         self.buttons = {}
-        layout.addWidget(self.title)
+        row.addWidget(self.title)
         for key in MODES:
             chip = QtWidgets.QPushButton()
             chip.setObjectName("ModeChip")
             chip.setCheckable(True)
             chip.setCursor(QtCore.Qt.PointingHandCursor)
             chip.clicked.connect(lambda _c=False, k=key: self.select(k))
-            layout.addWidget(chip)
+            row.addWidget(chip)
             self.buttons[key] = chip
+        row.addStretch(1)
+        layout.addLayout(row)
         self.hint = label("", "Hint")
         self.hint.setWordWrap(True)
-        layout.addWidget(self.hint, 1)
+        layout.addWidget(self.hint)
         self.buttons[MODE_TRANSCRIBE].setChecked(True)
 
     def select(self, mode):
@@ -147,7 +155,9 @@ class PresetCard(QtWidgets.QFrame):
         self.quality.setObjectName("Small")
         self.quality.currentIndexChanged.connect(lambda _i: self._quality_changed())
         self.quality_note = label("", "Hint", wrap=True)
-        self.device_hint = label("", "Hint")
+        # بيتلفّ: الجملة اللي بتقول إن الكارت مش موجود أطول من عمودها، وكانت
+        # بتتقصّ عند كل المقاسات ("No usable NVIDIA GPU on tr…")
+        self.device_hint = label("", "Hint", wrap=True)
         self.device.currentIndexChanged.connect(lambda _i: self._device_changed())
         for box in (self.src, self.dst, self.engine):
             box.currentIndexChanged.connect(lambda _i: self._refresh_engine_reason())
@@ -781,17 +791,24 @@ class PreflightDialog(QtWidgets.QDialog):
                    layout.totalMinimumSize().height())
 
     def _fit_to_screen(self):
-        """الجسم بياخد الأصغر من طلبه والمساحة اللي الشاشة بتديها.
+        """النافذة بتاخد اللي المحتوى بيطلبه، أو اللي الشاشة بتديه، الأصغر.
 
         النافذة بلا إطار: مفيش سحب ولا تصغير، فالجسم اللي بيطلب أكتر من
         الشاشة كان بيطلّع سطر «إلغاء / ابدأ النسخ» منها من غير أي طريق ليه.
+
+        والعرض كمان: Qt بتفتح النافذة على تلتي الشاشة، فكانت ٩١٠ على شاشة
+        ١٣٦٦ والمحتوى بيطلب ١١٤٩ — وعناوين أوضاع الدفعة كانت بتتقصّ عند كل
+        المقاسات مش عند ١٤٠٪ بس. العرض بقى طلب المحتوى بسقف الشاشة.
         """
         self._fit_table()
-        hint = self._body_height()
         rect = self._available()
         if rect is None:
-            self.scroll.setFixedHeight(hint)
+            self.scroll.setFixedHeight(self._body_height())
             return
+        width = min(self.sizeHint().width(), rect.width() - self.SCREEN_MARGIN)
+        if width > self.width():
+            self.resize(width, self.height())
+        hint = self._body_height()
         room = rect.height() - self._chrome_height() - self.SCREEN_MARGIN
         self.scroll.setFixedHeight(max(1, min(hint, room)))
 
@@ -813,6 +830,15 @@ class PreflightDialog(QtWidgets.QDialog):
         self.cancel_btn.setText(tr("cancel"))
         self.table.setHorizontalHeaderLabels([tr("file_word"), tr("duration_word"),
                                               tr("language"), tr("expected_word")])
+        # عرض الأعمدة الثابت اتظبط عند ١٠٠٪، وعند ١٤٠٪ عنوان «Spoken language»
+        # أطول منه فكان بيتقصّ في رأس الجدول. العمود بياخد الأوسع: الرقم
+        # القديم أو عنوانه + هامش — وعند ١٠٠٪ الرقم القديم هو الأوسع، فمفيش
+        # تغيير في الحالة اللي أكثر الناس بتشوفها.
+        metrics = self.table.horizontalHeader().fontMetrics()
+        for column, width in ((1, 96), (2, 152), (3, 122)):
+            header = self.table.horizontalHeaderItem(column)
+            title = header.text() if header is not None else ""
+            self.table.setColumnWidth(column, max(width, metrics.horizontalAdvance(title) + 28))
         self.modes.retranslate()
         self.preset_card.retranslate()
         self.refresh()
@@ -847,7 +873,9 @@ class PreflightDialog(QtWidgets.QDialog):
                 # عرض ثابت للقايمة: من غير سقف بتتمدّ بره عمودها وتغطي
                 # «الوقت المتوقع»، ومن غير حد أدنى العمود بيسحقها
                 box.setMinimumWidth(88)
-                box.setMaximumWidth(112)
+                # سقف القايمة عرض عمودها مش ١١٢ ثابتة: عند ١٤٠٪ «Automatic»
+                # أطول من ١١٢ فكانت بتظهر «Automa…» في كل صف
+                box.setMaximumWidth(max(112, self.table.columnWidth(2) - 10))
                 box.setLayoutDirection(QtCore.Qt.RightToLeft)
                 box.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed,
                                   QtWidgets.QSizePolicy.Policy.Fixed)
