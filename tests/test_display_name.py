@@ -337,20 +337,17 @@ class InstallerNameTest(unittest.TestCase):
         الاسمين من نفس ملف التسطيب، ولا قارنهم، فالنسخة دي مش هتلاقي حاجة تنزّلها.
         """
         body = _read(os.path.join(".github", "workflows", "build-windows.yml"))
-        self.assertIn("Produce the pre-rename installer name as well", body)
-        self.assertIn('$old = "dist\\SubFlow4_Setup_v$env:APP_VERSION.exe"', body)
-        self.assertIn("$newHash = (Get-FileHash $new -Algorithm SHA256).Hash.ToLower()", body)
-        self.assertIn("$oldHash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()", body)
-        self.assertIn("the two installer names are not the same bytes", body)
-        self.assertIn("the two installer names differ in size", body)
+        # الاسم القديم بيتعمل من نفس الملف، والأداة اللي بتعمله هي اللي بتفحصه
+        self.assertIn("python tools/installer_pair.py --produce dist --version $env:APP_VERSION", body)
         # الـartifact لازم يشيل الاتنين، مش الاسم الجديد بس
         self.assertIn("dist/*_Setup_*.exe", body)
         self.assertIn("dist/installer_version.txt", body)
         # والنشر بيطلب الاسمين بالظبط للنسخة اللي بينشرها، مش أي ملف لقيَه
         publish = _read(os.path.join(".github", "workflows", "publish-installer.yml"))
-        self.assertIn('new_name="Mihbar4_Setup_v${version}.exe"', publish)
-        self.assertIn('old_name="SubFlow4_Setup_v${version}.exe"', publish)
-        self.assertIn('cmp -s "$new" "$old"', publish)
+        self.assertIn('tools/installer_pair.py --verify "$artifact" --version "$version"', publish)
+        tool = _read(os.path.join("tools", "installer_pair.py"))
+        self.assertIn('NEW_TEMPLATE = "Mihbar4_Setup_v%s.exe"', tool)
+        self.assertIn('OLD_TEMPLATE = "SubFlow4_Setup_v%s.exe"', tool)
         self.assertNotIn("Setup_v*", publish)
 
     def test_the_ci_installs_and_runs_the_renamed_exe(self):
@@ -471,7 +468,7 @@ class PublishSelectionTest(unittest.TestCase):
         environ["GITHUB_ENV"] = os.path.join(directory, "env")
         environ.pop("PUBLISH_VERSION", None)
         result = subprocess.run(
-            ["bash", script], cwd=directory, env=environ,
+            ["bash", script], cwd=ROOT, env=environ,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
         )
         return result.returncode, result.stdout.decode("utf-8", "replace")
@@ -482,7 +479,9 @@ class PublishSelectionTest(unittest.TestCase):
             "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
         })
         self.assertEqual(code, 0, out)
-        self.assertIn("same_bytes=true", out)
+        self.assertIn("ok: ", out)
+        self.assertIn("Mihbar4_Setup_v4.0.0.exe", out)
+        self.assertIn("SubFlow4_Setup_v4.0.0.exe", out)
 
     def test_another_version_beside_it_does_not_interfere(self):
         code, out = self.run_step({
@@ -492,17 +491,19 @@ class PublishSelectionTest(unittest.TestCase):
             "SubFlow4_Setup_v3.9.0.exe": b"older bytes",
         })
         self.assertEqual(code, 0, out)
-        self.assertIn("same_bytes=true", out)
+        self.assertIn("ok: ", out)
+        self.assertIn("Mihbar4_Setup_v4.0.0.exe", out)
+        self.assertIn("SubFlow4_Setup_v4.0.0.exe", out)
 
     def test_the_missing_legacy_name_fails_as_itself(self):
         code, out = self.run_step({"Mihbar4_Setup_v4.0.0.exe": b"installer bytes"})
         self.assertEqual(code, 1, out)
-        self.assertIn("no SubFlow4_Setup_v4.0.0.exe", out)
+        self.assertIn("SubFlow4_Setup_v4.0.0.exe", out)
 
     def test_the_missing_new_name_fails_as_itself(self):
         code, out = self.run_step({"SubFlow4_Setup_v4.0.0.exe": b"installer bytes"})
         self.assertEqual(code, 1, out)
-        self.assertIn("no Mihbar4_Setup_v4.0.0.exe", out)
+        self.assertIn("Mihbar4_Setup_v4.0.0.exe", out)
 
     def test_a_stale_file_from_an_earlier_build_does_not_stand_in(self):
         # The trap a first-match selection fell into: one file under the old name is
@@ -513,7 +514,7 @@ class PublishSelectionTest(unittest.TestCase):
             "SubFlow4_Setup_v3.9.0.exe": b"installer bytes",
         })
         self.assertEqual(code, 1, out)
-        self.assertIn("no SubFlow4_Setup_v4.0.0.exe", out)
+        self.assertIn("SubFlow4_Setup_v4.0.0.exe", out)
 
     def test_another_version_pair_that_is_internally_consistent_still_fails(self):
         # The stale-alias case: v3.9.0 is a perfect pair, equal to itself, and it is not
@@ -523,8 +524,8 @@ class PublishSelectionTest(unittest.TestCase):
             "SubFlow4_Setup_v3.9.0.exe": b"older bytes",
         })
         self.assertEqual(code, 1, out)
-        self.assertIn("no Mihbar4_Setup_v4.0.0.exe", out)
-        self.assertIn("no SubFlow4_Setup_v4.0.0.exe", out)
+        self.assertIn("Mihbar4_Setup_v4.0.0.exe", out)
+        self.assertIn("SubFlow4_Setup_v4.0.0.exe", out)
 
     def test_different_bytes_fail(self):
         code, out = self.run_step({
@@ -532,7 +533,7 @@ class PublishSelectionTest(unittest.TestCase):
             "SubFlow4_Setup_v4.0.0.exe": b"other bytes",
         })
         self.assertEqual(code, 1, out)
-        self.assertIn("not the same bytes", out)
+        self.assertIn("not the same installer", out)
 
     def test_a_missing_version_file_fails_rather_than_guessing(self):
         code, out = self.run_step({"Mihbar4_Setup_v4.0.0.exe": b"installer bytes"}, version=None)
@@ -542,7 +543,7 @@ class PublishSelectionTest(unittest.TestCase):
     def test_a_version_file_that_is_not_x_y_z_fails(self):
         code, out = self.run_step({"Mihbar4_Setup_v4.0.0.exe": b"installer bytes"}, version="4.0")
         self.assertEqual(code, 1, out)
-        self.assertIn("does not hold a stable X.Y.Z version", out)
+        self.assertIn("not a stable X.Y.Z", out)
 
     def test_the_version_file_decides_not_the_file_names(self):
         code, out = self.run_step({
@@ -559,8 +560,8 @@ class PublishSelectionTest(unittest.TestCase):
         self.assertNotIn("Setup_v*", script)
         self.assertNotIn("head -1", script)
         self.assertNotIn(" ls ", script)
-        self.assertIn('new_name="Mihbar4_Setup_v${version}.exe"', script)
-        self.assertIn('old_name="SubFlow4_Setup_v${version}.exe"', script)
+        self.assertIn('tools/installer_pair.py --verify "$artifact" --version "$version"', script)
+        self.assertEqual(1, script.count("installer_pair.py"))
 
     def test_the_version_comes_from_the_builds_own_file(self):
         """Deleting the version file, or its producer, fails this, not just the cases."""
@@ -568,6 +569,7 @@ class PublishSelectionTest(unittest.TestCase):
         self.assertIn('version_file="$artifact/installer_version.txt"', script)
         self.assertIn('[ ! -f "$version_file" ]', script)
         self.assertIn("version=$(tr -d", script)
+        self.assertIn('tools/installer_pair.py --verify "$artifact" --version "$version"', script)
         for forbidden in ("gh api", "head_sha", "git fetch", "git show", "ls "):
             self.assertNotIn(forbidden, script)
         build = _read(os.path.join(".github", "workflows", "build-windows.yml"))

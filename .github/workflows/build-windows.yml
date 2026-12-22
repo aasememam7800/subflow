@@ -549,29 +549,14 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $new = "dist\Mihbar4_Setup_v$env:APP_VERSION.exe"
-          $old = "dist\SubFlow4_Setup_v$env:APP_VERSION.exe"
-          if (-not (Test-Path $new)) { Write-Error "$new is missing"; exit 1 }
-          Copy-Item -LiteralPath $new -Destination $old -Force
-          # The version goes into the artifact with the pair, so publishing reads it
-          # from the build instead of resolving it again: one line, the same APP_VERSION
-          # that named both files.
+          # The version goes into the artifact with the pair, so publishing reads it from
+          # the build instead of resolving it again: one line, the same APP_VERSION that
+          # named both files.
           Set-Content -LiteralPath "dist\installer_version.txt" -Value $env:APP_VERSION -NoNewline -Encoding ascii
-          $newHash = (Get-FileHash $new -Algorithm SHA256).Hash.ToLower()
-          $oldHash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()
-          $newSize = (Get-Item $new).Length
-          $oldSize = (Get-Item $old).Length
-          "mihbar_installer=$new"
-          "mihbar_sha256=$newHash"
-          "legacy_installer=$old"
-          "legacy_sha256=$oldHash"
-          "same_bytes=$($newHash -eq $oldHash -and $newSize -eq $oldSize)"
-          # The two names are only a transition if they are the same installer. Two
-          # different files under one version is the failure this check exists to catch,
-          # and it fails the build rather than leaving it for the updater to notice.
-          if ($newSize -ne $oldSize) { Write-Error 'the two installer names differ in size'; exit 1 }
-          if ($newHash -ne $oldHash) { Write-Error 'the two installer names are not the same bytes'; exit 1 }
+          # Both names come from this one installer, and the tool fails the build if the
+          # sizes or the hashes differ. A copy installed before the rename only looks for
+          # the old name, so a release without it leaves those copies with no update path.
+          python tools/installer_pair.py --produce dist --version $env:APP_VERSION
 
       - name: Install the app from the installer (smoke test)
         if: steps.scope.outputs.docs_only != 'true'

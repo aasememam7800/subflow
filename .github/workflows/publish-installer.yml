@@ -74,41 +74,17 @@ jobs:
         run: |
           set -euo pipefail
           artifact="${ARTIFACT_DIR:-/tmp/artifact}"
-          env_file="${GITHUB_ENV:-/dev/null}"
           version_file="$artifact/installer_version.txt"
           if [ ! -f "$version_file" ]; then
             echo "no $(basename "$version_file") in the artifact: nothing in it says which version this build is, and reading that off the file names is how a stale pair gets published. Refusing to publish."
             exit 1
           fi
           version=$(tr -d '\r\n' < "$version_file")
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "$(basename "$version_file") does not hold a stable X.Y.Z version: $(cat "$version_file"). Refusing to publish."
-            exit 1
-          fi
-          new_name="Mihbar4_Setup_v${version}.exe"
-          old_name="SubFlow4_Setup_v${version}.exe"
-          new="$artifact/$new_name"
-          old="$artifact/$old_name"
-          echo "publishing version $version"
-          missing=0
-          for path in "$new" "$old"; do
-            if [ ! -f "$path" ]; then
-              echo "no $(basename "$path") in the artifact: version $version is not there under that name, so this release could not reach either new or existing copies. Refusing to publish."
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
-            exit 1
-          fi
-          if ! cmp -s "$new" "$old"; then
-            echo "the two installers for $version are not the same bytes: $new_name and $old_name. Refusing to publish."
-            exit 1
-          fi
-          echo "same_bytes=true"
-          {
-            echo "INSTALLER_PATH=$new"
-            echo "INSTALLER_NAME=$new_name"
-          } >> "$env_file"
+          # The tool builds both names from this version and never reads a version out of
+          # the folder. It exits nonzero naming the file for a missing name, a name from
+          # another build, or a pair whose bytes differ.
+          python3 tools/installer_pair.py --verify "$artifact" --version "$version"
+          echo "INSTALLER_NAME=Mihbar4_Setup_v${version}.exe" >> "${GITHUB_ENV:-/dev/null}"
 
       - name: Split into parts and push to the builds branch
         if: ${{ steps.check.outputs.found == 'yes' }}
