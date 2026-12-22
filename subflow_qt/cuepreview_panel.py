@@ -244,10 +244,14 @@ class CuePreviewPanel(QtWidgets.QFrame):
             except Exception:
                 self.engine.log_exception("burn style for the preview failed")
         family = self.engine.font_for_srt(self.lineset.path) if self.lineset.path else ""
+        # «بدون حدود» (0) اختيار حقيقي في بانل الحرق؛ الغياب لوحده معناه 2.
+        outline = self.settings.get("outline", 2)
+        if outline in (None, ""):
+            outline = 2
         style = self.engine.burn_style(int(self.settings.get("font_size", 22) or 22),
                                        self.settings.get("font_color", "White"),
                                        self.settings.get("position", "Bottom"),
-                                       int(self.settings.get("outline", 2) or 2), family)
+                                       int(outline), family)
         return {"style": style,
                 "top": str(self.settings.get("position", "Bottom")).lower() == "top"}
 
