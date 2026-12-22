@@ -1121,9 +1121,17 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
     if chosen == "auto":
         chosen = ""
     established = detected_language() or chosen
-    source = established or "ar"
+    source = established
     engine_name = settings.get("translate_engine") or _translate.DEFAULT_ENGINE
-    if target and target != "off" and established and target == established:
+    if target and target != "off" and not established:
+        # مفيش لغة معروفة: الترجمة بتتخطّى والسبب بيتقال. التخمين بالـ"ar" كان
+        # بيخلّي أي محرك يترجم الملف عربي، ولو الهدف عربي كان بيدّعي إن الملف
+        # أصلًا عربي ويسكته. الملف بيفضل زي ما اتفشّر، والحرق بيكمل على النص ده.
+        _vc.log("Automatic translation skipped: the source language was not detected")
+        note(AUTO_NOTE_TRANSLATE, step=AUTO_NOTE_TRANSLATE,
+             error="the source language was not detected, so the subtitles stay as "
+                   "transcribed and are not translated")
+    elif target and target != "off" and target == established:
         # الملف أصلًا باللغة المطلوبة: مفيش ترجمة تتعمل، وده مش فشل ومش تخطّي
         # صامت. الحالة تفضل «تم» (المخرج فعلًا باللغة المطلوبة)، والسبب
         # بيتكتب في السجل وفي ملاحظات الملف عشان صف الترجمة يقول ليه.
@@ -1135,17 +1143,10 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
         pairs = _translate.route(source, target) if engine_name == "argos" else ["direct"]
         missing = _translate.missing(_vc.MODELS_DIR, source, target) if engine_name == "argos" else []
         if not pairs or missing:
-            if not established and not pairs:
-                # مفيش لغة معروفة ومفيش مسار: السبب إن اللغة مااتعرفتش، مش إن
-                # موديل ناقص. «missing models: none» هنا كلام مش حقيقي.
-                _vc.log("Automatic translation skipped: the source language was not detected")
-                note(AUTO_NOTE_TRANSLATE, step=AUTO_NOTE_TRANSLATE,
-                     error="the source language was not detected")
-            else:
-                _vc.log("Automatic translation skipped, missing models: "
-                        + ", ".join(missing or ["none"]))
-                note(AUTO_NOTE_MODEL, step=AUTO_NOTE_TRANSLATE,
-                     error="missing models: " + ", ".join(missing or ["none"]))
+            _vc.log("Automatic translation skipped, missing models: "
+                    + ", ".join(missing or ["none"]))
+            note(AUTO_NOTE_MODEL, step=AUTO_NOTE_TRANSLATE,
+                 error="missing models: " + ", ".join(missing or ["none"]))
         else:
             on_status(_i18n.t("Translating..."))
 
