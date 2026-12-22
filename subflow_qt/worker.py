@@ -9,6 +9,9 @@ from PySide6 import QtCore
 
 import events
 import filestate
+# محرك المستخدم مش قادر يشتغل: النوع من translate نفسها، مش من الكائن اللي
+# بيوصل هنا — الكائن ده ممكن يكون الموديول أو بديل في الاختبارات.
+from translate import EngineNotAvailable
 
 from .folder_watch import check_input
 from .strings import tr
@@ -269,6 +272,18 @@ class TranscribeWorker(QtCore.QObject):
                         except engine.Cancelled:
                             cancelled = True
                             engine.log("Cancelled: " + video)
+                            break
+                        except EngineNotAvailable as error:
+                            # المحرك اللي المستخدم اختاره مش قادر يشتغل: الملف
+                            # بيفشل ويقول السبب، والدفعة بتقف — كل ملف جاي
+                            # هيفشل بنفس السبب، والاستبدال الصامت بمحرك تاني
+                            # هو نفس الضرر اللي الفتحة دي كانت بتعمله.
+                            failures += 1
+                            self.file_failed.emit(video, str(error)[:300], {})
+                            # «اتلغى» هنا معناه إن الدفعة ما كملتش: الملفات اللي
+                            # ما اشتغلتش تفضل مستنية، مش «تم» — كلها بتتحسب
+                            # RUNNING من أول الدفعة.
+                            cancelled = True
                             break
                         except Exception as error:
                             # السلسلة وقعت في النص: التفريغ سليم، والخطوات اللي

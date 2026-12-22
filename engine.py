@@ -33,6 +33,8 @@ import editor_document as _edoc
 APP_VERSION = _vc.APP_VERSION
 ENGINE_VERSION = _vc.ENGINE_VERSION
 Cancelled = _vc.Cancelled
+# محرك المستخدم مش قادر يشتغل: التشغيل بيوقف، ومش بيستبدله بمحرك تاني
+EngineNotAvailable = _translate.EngineNotAvailable
 QUALITIES = list(_vc.QUALITIES)
 DEVICES = list(_vc.DEVICES)
 
@@ -941,6 +943,25 @@ def engine_note(name, settings=None, src="", dst=""):
     return _translate.engine_note(name, settings, src, dst)
 
 
+def engine_run_problem(name, settings=None, src="", dst=""):
+    """سبب إن التشغيل مش هينفع يمشي بالمحرك ده (كود)، أو "" لو ينفع.
+
+    أوسع من engine_blocker: بيشمل محرك النسخة دي مش فيه، وموديل Argos الناقص
+    للزوج المطلوب. التشغيل بيسأل السؤال ده قبل ما يترجم، والبطاقة بتسأله قبل ما
+    تسمح بالبدء — نفس السؤال، فالنص اللي جنب المحرك واللي بيحصل ما يختلفوش.
+    """
+    _ensure_keys(settings)
+    return _translate.run_problem(_vc.MODELS_DIR, name, settings, src, dst)
+
+
+def engine_label(name, short=False):
+    """اسم المحرك للعرض: اللي في القايمة، وإلا الاسم اللي جاي زي ما هو."""
+    label = str(_translate.ENGINE_LABEL.get(str(name or "").strip().lower()) or name or "")
+    if short and " (" in label:
+        label = label.split(" (", 1)[0]
+    return label
+
+
 def download_reason(error):
     return _vc.download_reason(error)
 
@@ -1031,7 +1052,6 @@ def auto_style(settings, srt_path=""):
 
 AUTO_NOTE_TIDY = "tidy"
 AUTO_NOTE_TRANSLATE = _filestate.NOTE_TRANSLATE
-AUTO_NOTE_MODEL = _filestate.NOTE_MODEL
 AUTO_NOTE_NO_VIDEO = "no_video"
 AUTO_NOTE_BURN = _filestate.NOTE_BURN
 AUTO_NOTE_BLOCKED = "blocked_cues"
@@ -1237,6 +1257,29 @@ def _write_translation_document(source_path, source_rows, rows, target_lang, tar
         log_exception("Translation document not written")
 
 
+_ENGINE_PROBLEM_TEXT = {
+    "engine_missing": "this build has no engine with that name",
+    "models_missing": "its offline models are not installed",
+    "key_missing": "no API key is saved for it",
+    "key_vault_failed": "its saved API key could not be read",
+    "online_off": "online engines are off",
+    "no_route": "it has no offline route for this language pair",
+}
+
+
+def _engine_stop_message(chosen, problem):
+    """سبب وقوف التشغيل: المحرك اللي المستخدم اختاره، واللي كان هيشتغل مكانه.
+
+    الاتنين بالاسم في نفس الرسالة، لأن «محرك تاني اشتغل» و«مفيش ترجمة» هما
+    الضرر اللي الفتحة دي بتقفله؛ الرسالة بتقول اللي حصل واللي كان ممكن يحصل.
+    """
+    reason = _i18n.t(_ENGINE_PROBLEM_TEXT.get(problem) or problem)
+    return _i18n.t("%s was chosen for this run and cannot run here: %s. "
+                   "It stopped instead of switching to %s.") % (
+        engine_label(chosen, short=True), reason,
+        engine_label(_translate.DEFAULT_ENGINE))
+
+
 def auto_after(video, srt, settings, on_status, job=None, progress=None,
                on_engine=None):
     """الخطوات اللي بعد التفريغ لما «الخطوات الجاية» شغالة: ترتيب السطور، ترجمة، حرق.
@@ -1321,7 +1364,10 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
         chosen = ""
     established = detected_language() or chosen
     source = established
-    engine_name = settings.get("translate_engine") or _translate.DEFAULT_ENGINE
+    # المحرك اللي المستخدم اختاره للتشغيل ده. الاسم الفاضي معناه إنه مااختارش،
+    # وساعتها الافتراضي هو اللي بيشتغل - ده مش استبدال لاختيار.
+    chosen_engine = str(settings.get("translate_engine") or "")
+    engine_name = chosen_engine or _translate.DEFAULT_ENGINE
     if target and target != "off" and not established:
         # مفيش لغة معروفة: الترجمة بتتخطّى والسبب بيتقال. التخمين بالـ"ar" كان
         # بيخلّي أي محرك يترجم الملف عربي، ولو الهدف عربي كان بيدّعي إن الملف
@@ -1339,13 +1385,16 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
         out["already_in"] = target
     elif target and target != "off":
         configure_keys(settings)
-        pairs = _translate.route(source, target) if engine_name == "argos" else ["direct"]
-        missing = _translate.missing(_vc.MODELS_DIR, source, target) if engine_name == "argos" else []
-        if not pairs or missing:
-            _vc.log("Automatic translation skipped, missing models: "
-                    + ", ".join(missing or ["none"]))
-            note(AUTO_NOTE_MODEL, step=AUTO_NOTE_TRANSLATE,
-                 error="missing models: " + ", ".join(missing or ["none"]))
+        # الاختيار ما بيتستبدلش بصامت: محرك النسخة دي مش فيه، أو موديل Argos
+        # ناقص، أو مفتاح ناقص، أو الأونلاين مقفول — الملف بيوقف ويقول السبب،
+        # بدل ما يترجم بمحرك تاني أو يتخطى الترجمة ويسيبه «تم من غير ترجمة».
+        problem = _translate.run_problem(_vc.MODELS_DIR, engine_name, settings,
+                                         source, target)
+        # الحالة اللي مفيش فيها لغة معروفة اتخطّت فوق قبل ما نوصل هنا، فمفيش
+        # فرع تاني للمحرك في الحالة دي: أي مشكلة هنا وقف بيقول سببه.
+        if problem:
+            raise _translate.EngineNotAvailable(
+                _engine_stop_message(chosen_engine or engine_name, problem))
         else:
             on_status(_i18n.t("Translating..."))
 

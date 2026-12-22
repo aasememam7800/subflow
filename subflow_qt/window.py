@@ -1124,6 +1124,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._space_is_enough(queue_paths=[entry.path for entry in files], settings=settings):
             return False
         self.engine.save_settings(settings)
+        # المحرك اللي في بطاقة «قبل البدء» هو اللي بيحكم التشغيل ده. بيتحط بعد
+        # الحفظ عن قصد: صفحة الأدوات ليها اختيارها المستقل، والتشغيل مش بيكتب
+        # فوقه. قبل كده المفتاح ده ما كانش بيتحط خالص، والترجمة التلقائية كانت
+        # بتقرا اختيار صفحة الأدوات وتتجاهل اختيار البطاقة.
+        settings["translate_engine"] = (preset.engine_name
+                                        or self.engine.default_engine())
         # تشغيل جديد بيمسح ذاكرة آخر تشغيل الأول، وإلا الزر كان بيفضل يفتح
         # ملفات التشغيل القديم لحد ما أول فيديو يتحرق في الجديد
         try:
@@ -1326,6 +1332,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.batch.fileChanged.emit(self.batch.files.index(entry))
         if self.batch.current() is entry:
             self.show_file(self.batch.files.index(entry))
+
+    def _engine_label_for(self, name, short=False):
+        """اسم المحرك زي ما هو في القايمة، وإلا الكود اللي جاي زي ما هو.
+
+        short بيشيل الشرح اللي بين قوسين: «Argos (offline)» ← «Argos»، لأن
+        المكان اللي بيتكتب فيه (نتيجة مرحلة) مش واسع.
+        """
+        label = str(name or "")
+        try:
+            for text, key in self.engine.translate_engines(self.settings):
+                if str(key) == label:
+                    label = str(text)
+                    break
+        except Exception:
+            self.engine.log_exception("translate_engines failed")
+        if short and " (" in label:
+            label = label.split(" (", 1)[0]
+        return label
 
     def _translate_engine_label(self):
         """اسم محرك الترجمة كما يراه المستخدم، من المحرك مش من قايمة مكتوبة هنا."""
@@ -1662,7 +1686,11 @@ class MainWindow(QtWidgets.QMainWindow):
         translated = pipeline.get(stage_defs.TRANSLATE)
         if translated is not None:
             if auto.get("translated"):
-                translated.result = tr("stage_result_ready")
+                # المحرك اللي ترجم فعلًا بيبان في صف الترجمة، مش في السجل بس:
+                # «تلقائي» بيختار، واللي اختار مش بالضرورة اللي المستخدم شافه.
+                ran = str(auto.get("engine") or "")
+                translated.result = (tr("stage_result_ready_engine") % self._engine_label_for(ran, short=True)
+                                     if ran else tr("stage_result_ready"))
             elif auto.get("already_in"):
                 # الترجمة مش محتاجة: الملف أصلًا باللغة المطلوبة. الصف بيقول
                 # السبب بدل شرطة ساكتة زي ما كان.

@@ -1,0 +1,159 @@
+# -*- coding: utf-8 -*-
+"""The engine on the before-you-start card is the engine the run uses.
+
+Aasem picked an offline engine on the card and the run translated with the one
+on the Tools page: `PresetCard._collect` saved the pick into the preset,
+`state.save_preset` stored it as `preset_engine`, and `window.start_batch`
+built the run's settings without ever writing `translate_engine`, so
+`engine.auto_after` read the Tools page value instead.
+
+These tests enter through the path the defect lives on - the card's value is
+collected, the queue runs copy-and-translate, the worker hands settings to the
+engine layer - and assert what the engine layer received. The engine is the
+substitute from test_qt, so nothing is transcribed and nothing is translated.
+"""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+
+from test_qt import (HAVE_QT, WorkspaceFixture, destroy, make_video,  # noqa: E402
+                     wait_until)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
+    def card_for(self, window):
+        from subflow_qt.preflight import PreflightDialog
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(destroy, dialog)
+        return dialog, dialog.preset_card
+
+    def pick(self, card, code):
+        index = card.engine.findData(code)
+        self.assertGreaterEqual(index, 0, "the card does not list the %r engine" % code)
+        card.engine.setCurrentIndex(index)
+        card._collect()
+        self.assertEqual(card.engine.currentData(), code)
+
+    def run_copy_and_translate(self, mode, pick="argos"):
+        """بطاقة تختار محرك، وصفحة الأدوات على محرك تاني، وتشغيل حقيقي."""
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        engine, window = self.make(lang="en", settings={"translate_engine": "google"})
+        folder, (video,) = self.files("clip.mp4")
+        window.add_paths([video])
+        window.batch.mode = mode
+        dialog, card = self.card_for(window)
+        self.pick(card, pick)
+        # المحرك اللي بيوصل لطبقة المحرك: نفس القاموس اللي worker بيبعته
+        # لـauto_after، وده اللي بيوصل منه اسم المحرك لـtranslate_file.
+        seen = []
+        real_auto = engine.auto_after
+
+        def watch(video_path, srt, settings, on_status, job=None, progress=None):
+            seen.append(dict(settings))
+            return {"srt": srt, "lines": 0, "translated": srt, "burned": "",
+                    "notes": [], "errors": [], "state": "done",
+                    "already_in": "", "engine": pick}
+
+        engine.auto_after = watch
+        self.addCleanup(setattr, engine, "auto_after", real_auto)
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        return engine, window, seen
+
+    def test_the_cards_engine_reaches_the_engine_layer_in_copy_and_translate(self):
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        engine, _window, seen = self.run_copy_and_translate(MODE_TRANSCRIBE_TRANSLATE)
+        self.assertTrue(seen, "the run never reached the engine layer")
+        self.assertEqual(seen[0].get("translate_engine"), "argos",
+                         "the run carried the Tools page engine, not the card's: %r"
+                         % (seen[0].get("translate_engine"),))
+        self.assertEqual(engine.calls[0][1].get("translate_engine"), "argos")
+
+    def test_the_cards_engine_reaches_the_engine_layer_in_copy_translate_and_burn(self):
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE_BURN
+        engine, _window, seen = self.run_copy_and_translate(MODE_TRANSCRIBE_TRANSLATE_BURN)
+        self.assertTrue(seen, "the run never reached the engine layer")
+        self.assertEqual(seen[0].get("translate_engine"), "argos")
+        self.assertTrue(seen[0].get("auto_burn"))
+        self.assertEqual(engine.calls[0][1].get("translate_engine"), "argos")
+
+    def test_the_run_does_not_write_the_cards_engine_into_the_tools_page_setting(self):
+        """اختيار البطاقة بيحكم التشغيل ده، مش بيغيّر اختيار صفحة الأدوات."""
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        engine, _window, seen = self.run_copy_and_translate(MODE_TRANSCRIBE_TRANSLATE)
+        self.assertEqual(seen[0].get("translate_engine"), "argos")
+        self.assertEqual(engine.settings_saved.get("translate_engine"), "google",
+                         "the run overwrote the engine the Tools page shows")
+
+    def test_the_engine_that_ran_is_on_the_finished_file(self):
+        """المحرك اللي ترجم فعلًا بيبان في صف الترجمة، مش في السجل بس."""
+        from subflow_qt import stages as stage_defs
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        engine, window, seen = self.run_copy_and_translate(MODE_TRANSCRIBE_TRANSLATE)
+        self.assertEqual(seen[0].get("translate_engine"), "argos")
+        stage = window.batch.files[0].pipeline.get(stage_defs.TRANSLATE)
+        self.assertIsNotNone(stage, "the file has no translate stage")
+        self.assertIn("Argos", stage.result,
+                      "the finished file does not say which engine translated it: %r"
+                      % (stage.result,))
+
+    def test_a_run_stops_and_says_so_when_the_chosen_engine_cannot_run(self):
+        """المحرك مش قادر يشتغل: الملف بيفشل بالسبب، والدفعة بتقف مش بتكمّل."""
+        import engine as engine_module
+        from subflow_qt import stages as stage_defs
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        engine, window = self.make(lang="en")
+        folder = os.path.dirname(make_video(None, "a.mp4"))
+        window.add_paths([make_video(folder, "a.mp4"), make_video(folder, "b.mp4")])
+        window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
+
+        def stop(*args, **kwargs):
+            raise engine_module.EngineNotAvailable(
+                "Argos was chosen for this run and cannot run here")
+
+        engine.auto_after = stop
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        first, second = window.batch.files
+        self.assertEqual(first.state, "failed")
+        self.assertIn("Argos", first.error)
+        self.assertEqual(second.state, "waiting",
+                         "the queue kept going after the engine refused")
+        self.assertEqual(len(engine.calls), 1, "a second file was transcribed")
+
+    def test_the_card_blocks_the_start_for_an_engine_the_run_would_refuse(self):
+        """البطاقة بتمنع البدء لما التشغيل نفسه هيتوقف: نفس السؤال عن نفس المحرك."""
+        from subflow_qt.state import MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE
+        engine, window = self.make(lang="en")
+        folder, (video,) = self.files("clip.mp4")
+        window.add_paths([video])
+        engine.engine_run_problem = lambda name, settings, src, dst: (
+            "models_missing" if str(name) == "argos" else "")
+        window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
+        dialog, card = self.card_for(window)
+        self.pick(card, "argos")
+        card._refresh_engine_reason()
+        self.assertFalse(dialog._sync_start_state(),
+                         "start stayed enabled for an engine the run would stop on")
+        self.assertIn("models", dialog.start_btn.toolTip().lower())
+        started = []
+        dialog.startRequested.connect(lambda: started.append(1))
+        dialog._start()
+        self.assertEqual(started, [], "the card started a run it said it would refuse")
+        # نسخ فقط: مفيش ترجمة في التشغيل ده، فمحرك الترجمة مش شرط للبدء
+        window.batch.mode = MODE_TRANSCRIBE
+        self.assertTrue(dialog._sync_start_state(),
+                        "a copy-only run was blocked for a translation engine")
+        # ومحرك قادر: البدء مفتوح تاني في وضع الترجمة
+        window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
+        self.pick(card, "auto")
+        self.assertTrue(dialog._sync_start_state())
+
+
+if __name__ == "__main__":
+    unittest.main()

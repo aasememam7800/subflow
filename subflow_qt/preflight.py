@@ -326,7 +326,9 @@ class PresetCard(QtWidgets.QFrame):
                     "key_missing": "engine_key_missing",
                     "key_vault_failed": "engine_key_vault_failed",
                     "keyed": "engine_keyed",
-                    "online": "engine_online"}
+                    "online": "engine_online",
+                    "engine_missing": "engine_missing",
+                    "models_missing": "engine_models_missing"}
 
     def _reason_text(self, which="note"):
         """النص من المحرك: السبب (blocker) أو الإفصاح (note)، أو "" لو مفيش."""
@@ -349,6 +351,31 @@ class PresetCard(QtWidgets.QFrame):
             text = tr("auto_note")
         self.engine_reason.setText(text)
         self.engine_reason.setVisible(bool(text))
+
+    def _blocked_reason(self):
+        """سبب منع البدء: نفس السؤال اللي التشغيل بيسأله، عن نفس المحرك.
+
+        التشغيل بيمشي بمحرك البطاقة، فالسؤال بيتسأل عنه هو: محرك النسخة دي
+        مش فيه، أو موديل Argos ناقص، أو مفتاح ناقص، أو الأونلاين مقفول، أو
+        مفيش مسار محلي للزوج ده. السؤال التاني (engine_blocker) مش بيسأل عن
+        الموديل الناقص، فالبطاقة كانت بتسمح بالبدء والملف يتوقف بعدها.
+        """
+        ask = getattr(self.batch.engine, "engine_run_problem", None)
+        if not callable(ask):
+            return self._reason_text("blocker")
+        try:
+            code = ask(self.engine.currentData() or "", self.batch.settings,
+                       self.src.currentData() or "", self.dst.currentData() or "")
+        except Exception:
+            self.batch.engine.log_exception("engine run problem failed")
+            return ""
+        key = self._REASON_KEYS.get(str(code or ""))
+        if (str(code or "") in ("engine_missing", "models_missing")
+                and self.batch.mode == MODE_TRANSCRIBE):
+            # نسخ فقط: التشغيل ده مش بيترجم، فمحرك الترجمة مش شرط للبدء.
+            # قفله هنا كان هيقفل شغل مالهوش علاقة بالترجمة.
+            return ""
+        return tr(key) if key else ""
 
     def _blocked_pairs(self):
         """حزم الترجمة الناقصة للزوج المختار، لو المحرك محلي."""
@@ -830,7 +857,7 @@ class PreflightDialog(QtWidgets.QDialog):
             reason = tr("start_no_files")
         else:
             try:
-                reason = self.preset_card._reason_text("blocker") or ""
+                reason = self.preset_card._blocked_reason() or ""
             except Exception:
                 reason = ""
         self.start_btn.setEnabled(not reason)
@@ -838,7 +865,7 @@ class PreflightDialog(QtWidgets.QDialog):
         return not reason
 
     def _start(self):
-        blocker = self.preset_card._reason_text("blocker")
+        blocker = self.preset_card._blocked_reason()
         if blocker:
             # نفس الجملة اللي جنب المحرك: مفيش سببين لحالة واحدة، ومفيش
             # تشغيل بيقرا الملف وبعدين يعتذر

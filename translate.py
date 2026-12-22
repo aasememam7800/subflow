@@ -976,6 +976,38 @@ def engine_note(name, settings=None, src="", dst=""):
     return "keyed" if engine_needs_key(name) else "online"
 
 
+def run_problem(models_dir, name, settings=None, src="", dst=""):
+    """ليه التشغيل بالمحرك ده مش هينفع دلوقتي (كود)، أو "" لو ينفع.
+
+    أوسع من engine_blocker في حاجتين: محرك النسخة دي مش فيه، وموديل Argos
+    الناقص للزوج المطلوب. الاتنين معناهم إن المحرك المختار مش قادر يشتغل،
+    والتشغيل بيوقف عندهم بدل ما يستبدل الاختيار بمحرك تاني أو يتخطى الترجمة
+    ويسيب الملف «تم من غير ترجمة». البطاقة بتسأل نفس السؤال قبل البدء،
+    فالنص اللي جنب المحرك واللي بيحصل في التشغيل ما يختلفوش.
+    """
+    name = str(name or "").strip().lower()
+    if not name:
+        return ""
+    if name not in engine_ids():
+        return "engine_missing"
+    if name == "auto":
+        # السلسلة المحلية بتختار بنفسها من اللي متاح، ومش بتستبدل اختيار حد
+        return ""
+    blocker = engine_blocker(name, settings, src, dst)
+    if blocker:
+        return blocker
+    if name in ("argos", "hy-mt3", "hymt3") and not engine_ready(name, models_dir, src, dst):
+        # موديل Argos للزوج ده، أو نموذج Hy-MT3/خادمه: الاتنين «الموديل مش جاهز»
+        return "models_missing"
+    return ""
+
+
+def engine_ids():
+    """أسماء المحركات اللي النسخة دي فيها، بنفس ترتيب القايمة."""
+    names = ["auto"] + list(OFFLINE_ENGINES) + list(ONLINE_ENGINES) + list(CLOUD_ENGINES)
+    return [name for name in dict.fromkeys(names) if name in ENGINE_LABEL]
+
+
 def engine_choices(settings=None):
     """كل محركات النسخة دي: (الاسم, الكود) من غير أي تكرار.
 
@@ -984,14 +1016,7 @@ def engine_choices(settings=None):
     أونلاين، وبيخفي DeepL عن اللي مفتاحه محفوظ في Credential Manager (الإعداد
     بيفضل فاضي في الحالة دي). السبب بيظهر جنب الاختيار من engine_blocker.
     """
-    names = ["auto"] + list(OFFLINE_ENGINES) + list(ONLINE_ENGINES) + list(CLOUD_ENGINES)
-    choices, seen = [], set()
-    for name in names:
-        if name in seen or name not in ENGINE_LABEL:
-            continue
-        seen.add(name)
-        choices.append((ENGINE_LABEL[name], name))
-    return choices
+    return [(ENGINE_LABEL[name], name) for name in engine_ids()]
 
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -1010,6 +1035,11 @@ MAX_FAILED_LINES = 5
 
 
 class EngineError(RuntimeError):
+    pass
+
+
+class EngineNotAvailable(EngineError):
+    """المحرك اللي المستخدم اختاره مش قادر يشتغل: التشغيل بيوقف ومش بيستبدله."""
     pass
 
 
