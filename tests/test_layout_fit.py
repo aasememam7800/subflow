@@ -8,6 +8,12 @@
 
 اللي هنا بيقيس الهندسة نفسها: الشاشة لازم تقدر تكون 1060x760 فعلًا، مفيش عنصرين
 ظاهرين بيغطي بعض، ومفيش عنصر نصه أوسع من المساحة اللي التخطيط إدّاها له.
+
+ونافذة «قبل البدء» ليها نفس الحارس هنا كمان: هي نافذة بلا إطار، مش بتتحرك
+ومش بتتكبر، فمحتواها اللي أطول من الشاشة كان بيطلّع سطر «إلغاء / ابدأ النسخ»
+منها من غير أي طريق ليه — والطابور الأطول من سبع صفوف كان بيتقصّ في جدول
+بارتفاع ثابت وشريط مقفول. الاختبارات اللي تحت بتقيس الاتنين على شاشة
+1366x768، بالماوس وبالكيبورد.
 """
 import os
 import sys
@@ -26,7 +32,7 @@ import tkstub  # noqa: E402
 tkstub.install()
 
 try:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtTest, QtWidgets
     HAVE_QT = True
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
@@ -1013,6 +1019,334 @@ class LayoutFitTest(unittest.TestCase):
                          (squeezed(widget) for widget in walk(window.workspace))
                          if complaint]
                 self.assertEqual(found, [], "%s: %s" % (lang, "; ".join(found)))
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class PreflightFitTest(unittest.TestCase):
+    """نافذة «قبل البدء» على شاشة 1366x768: كل زر وكل صف بيوصل.
+
+    العيب اللي الاختبار ده بيمسكه اتقاس على الكود اللي قبله: النافذة كانت
+    بتفتح ٩١٠×٨١٢ عند ١٤٠٪ على شاشة ٧٦٨ بكسل ارتفاع، وسطر «إلغاء / ابدأ
+    النسخ» كان آخره عند ٧٩٨ — أي ٣٠ بكسل تحت الشاشة، والنافذة بلا إطار ومفيش
+    فيها سكرول. والجدول كان ٢٣٨ بكسل ثابت وشريطه الرأسي مقفول، فعشرين ملف
+    كانوا بيسيبوا تلاتاشر صف مش باينين ولا فيهم حاجة بتقول إنهم موجودين.
+
+    المقاسات هنا متقاسين مش محسوبين: النافذة بتتفتح فعلًا، والمستطيلات
+    بتتقري من الويدجت بعد التخطيط، والشاشة بتتسمّى صريح (`screen`).
+    """
+
+    # الشاشة اللي البند بيتكلم عنها: لابتوب 1366×768، وهي أصغر شاشة في
+    # أدوات المشروع نفسها (tools/audit_shots.py بترسم عليها).
+    SMALL = (1366, 768)
+    # مقاسات الخط اللي الإعدادات بتعرضها، من أولها لآخرها
+    SCALES = (90, 100, 125, 140)
+    # أقصى عدد صفوف بيبان في الجدول: سبعة، وده اللي البند بيقوله
+    TABLE_ROWS = 7
+
+    @classmethod
+    def setUpClass(cls):
+        import i18n
+        from subflow_qt import theme
+        cls.i18n, cls.theme = i18n, theme
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def screen(self, width, height):
+        """الشاشة اللي الاختبار بيقيس عليها، مسمّاة ومثبّتة.
+
+        شاشة الـoffscreen وهمية ٨٠٠×٨٠٠، وأي قياس عليها بيقيس سقفها مش
+        الشاشة اللي البند بيتكلم عنها. النافذة بتسأل `_available` عن الشاشة،
+        فالاختبار بيحطها في مكان الشاشة الحقيقية.
+        """
+        from subflow_qt.preflight import PreflightDialog
+        rect = QtCore.QRect(0, 0, width, height)
+        original = PreflightDialog.__dict__.get("_available")
+        PreflightDialog._available = staticmethod(lambda: QtCore.QRect(rect))
+        if original is None:
+            # النسخة اللي ما بتسألش عن الشاشة خالص: الحاجة اللي بتتضاف بتتشال
+            self.addCleanup(delattr, PreflightDialog, "_available")
+        else:
+            self.addCleanup(setattr, PreflightDialog, "_available", original)
+        return rect
+
+    def dialog(self, lang="en", scale=100, files=3):
+        """نافذة «قبل البدء» على طابور فيه عدد ملفات، بنفس اللي المستخدم بيعمله."""
+        import tempfile
+        from subflow_qt.preflight import PreflightDialog
+        from subflow_qt.state import Batch, BatchFile
+        self.i18n.set_language(lang)
+        # نفس اللي بيحصل من صفحة الإعدادات: الخط بيتغيّر على التطبيق كله
+        self.theme.apply(self.app, True, scale)
+        self.addCleanup(self.theme.apply, self.app, True, 100)
+        engine = FakeEngine()
+        batch = Batch(engine, engine.load_settings())
+        folder = tempfile.mkdtemp()
+        for index in range(files):
+            path = os.path.join(folder, "interview_take_%02d.mp4" % (index + 1))
+            with open(path, "wb") as handle:
+                handle.write(b"v" * 1024)
+            entry = BatchFile(path)
+            entry.duration = 760.0
+            entry.expected = 950.0
+            batch.files.append(entry)
+        dialog = PreflightDialog(batch, None)
+        dialog.move(0, 0)
+        dialog.show()
+        for _ in range(8):
+            self.app.processEvents()
+        self.addCleanup(destroy, dialog)
+        return dialog
+
+    @staticmethod
+    def box(widget, parent):
+        return QtCore.QRect(widget.mapTo(parent, QtCore.QPoint(0, 0)), widget.size())
+
+    def assert_inside(self, box, holder, where):
+        self.assertGreater(box.width(), 0, "%s has no width: %s" % (where, box))
+        self.assertGreater(box.height(), 0, "%s has no height: %s" % (where, box))
+        self.assertGreaterEqual(box.top(), 0, "%s starts above the top: %s" % (where, box))
+        self.assertGreaterEqual(box.left(), 0, "%s starts left of the edge: %s" % (where, box))
+        self.assertLess(box.bottom(), holder.height(),
+                        "%s ends at %d in %d px: %s"
+                        % (where, box.bottom(), holder.height(), box))
+        self.assertLess(box.right(), holder.width(),
+                        "%s ends at %d in %d px: %s"
+                        % (where, box.right(), holder.width(), box))
+
+    # ---------- النافذة بتسع الشاشة ----------
+    def test_the_start_row_is_inside_the_screen_at_every_scale(self):
+        """«إلغاء» و«ابدأ النسخ» جوّه الشاشة عند ٩٠ و١٠٠ و١٢٥ و١٤٠٪، بالعربي والإنجليزي.
+
+        الرقم اللي بيتأكد عليه هو المقاس الفعلي للنافذة بعد ما تظهر، مش طلب
+        المحتوى: الطلب أكبر من الشاشة عند ١٤٠٪ (٩١٠×٨١٢) والجسم هو اللي
+        بيسكرول جوّه النافذة. اللي بيوصل للمستخدم هو النافذة والأزرار.
+        """
+        rect = self.screen(*self.SMALL)
+        for lang in ("en", "ar"):
+            for scale in self.SCALES:
+                for files in (3, 20):
+                    dialog = self.dialog(lang, scale, files)
+                    where = ("%s %d%% %d files: dialog %dx%d at %d,%d, screen %dx%d"
+                             % (lang, scale, files, dialog.width(), dialog.height(),
+                                dialog.x(), dialog.y(), rect.width(), rect.height()))
+                    print("\npreflight fit: " + where)
+                    # النافذة نفسها جوّه الشاشة: بلا إطار ومش بتتحرك، فمقاسها
+                    # هو اللي بيحدد إذا كان سطر الأزرار بيوصل ولا لأ
+                    self.assertLessEqual(
+                        dialog.width(), rect.width(),
+                        "%s: the dialog is wider than the screen" % where)
+                    self.assertLessEqual(
+                        dialog.height(), rect.height(),
+                        "%s: the dialog is taller than the screen" % where)
+                    # والمستطيلات مقاسة على النافذة اللي ظهرت فعلًا، ومنها
+                    # على الشاشة: نافذة بيسعها الشاشة وأزرار جوّه النافذة
+                    # معناها أزرار بيسعها الشاشة
+                    for name, widget in (("Cancel", dialog.cancel_btn),
+                                         ("Start", dialog.start_btn)):
+                        box = self.box(widget, dialog)
+                        self.assert_inside(box, dialog, "%s %s" % (where, name))
+                        print("    %s at %d..%d in a %d px dialog"
+                              % (name, box.top(), box.bottom(), dialog.height()))
+
+    def test_the_bottom_of_the_body_can_be_scrolled_to_while_the_footer_stays(self):
+        """على 140% الشاشة أقصر من المحتوى: النص اللي تحت بيوصل، وسطر الأزرار ثابت.
+
+        الحالة اللي البند بيوصفها: سطر «إلغاء / ابدأ النسخ» كان آخره تحت
+        الشاشة. دلوقتي السطر ثابت جوّه النافذة، والجسم هو اللي بيتحرك.
+        """
+        self.screen(*self.SMALL)
+        for lang in ("en", "ar"):
+            dialog = self.dialog(lang, 140, 3)
+            self.assertIsInstance(
+                getattr(dialog, "scroll", None), QtWidgets.QAbstractScrollArea,
+                "%s 140%%: the dialog has no scroll area at all, so there is no "
+                "way to reach what does not fit" % lang)
+            bar = dialog.scroll.verticalScrollBar()
+            port = dialog.scroll.viewport()
+            self.assertGreater(
+                bar.maximum(), 0,
+                "%s 140%%: the body fits the dialog, so the scroll path is not "
+                "exercised here" % lang)
+            card = dialog.preset_card
+            bar.setValue(0)
+            for _ in range(6):
+                self.app.processEvents()
+            before = self.box(card, port)
+            footer_before = self.box(dialog.start_btn, dialog)
+            self.assertGreater(
+                before.bottom(), port.height() - 1,
+                "%s: the last card already fits at the top of the body (%s in a "
+                "%dx%d viewport), so scrolling to it proves nothing"
+                % (lang, before, port.width(), port.height()))
+            bar.setValue(bar.maximum())
+            for _ in range(6):
+                self.app.processEvents()
+            after = self.box(card, port)
+            print("\npreflight scroll: %s 140%% range=%d card before=%s after=%s "
+                  "viewport=%dx%d footer before=%s after=%s"
+                  % (lang, bar.maximum(), before, after, port.width(), port.height(),
+                     footer_before, self.box(dialog.start_btn, dialog)))
+            self.assertGreaterEqual(
+                after.top(), 0,
+                "%s: after scrolling to the end the card starts at %d in the "
+                "viewport" % (lang, after.top()))
+            self.assertLessEqual(
+                after.bottom(), port.height(),
+                "%s: after scrolling to the end the card ends at %d in a %d px "
+                "viewport" % (lang, after.bottom(), port.height()))
+            # وسطر الأزرار ما اتحركش: هو برّه المساحة اللي بتسكرول
+            self.assertEqual(
+                (footer_before.x(), footer_before.y()),
+                (self.box(dialog.start_btn, dialog).x(),
+                 self.box(dialog.start_btn, dialog).y()),
+                "%s: the start button moved with the body" % lang)
+            self.assert_inside(self.box(dialog.start_btn, dialog), dialog,
+                               "%s: the start button after scrolling" % lang)
+
+    # ---------- الطابور الطويل ----------
+    def test_every_row_of_a_long_queue_can_be_brought_into_view(self):
+        """عشرين ملف: كل صف بيوصل، والجدول ما بيكبرش عن سبع صفوف.
+
+        قبل كده الجدول كان ٢٣٨ بكسل ثابت والشريط الرأسي مقفول، فالصفوف من
+        التامن لالعشرين كانت بتترسم بره الـviewport ومفيش حاجة توصلها.
+        """
+        self.screen(*self.SMALL)
+        for lang in ("en", "ar"):
+            for scale in (100, 140):
+                dialog = self.dialog(lang, scale, 20)
+                table = dialog.table
+                rows = table.rowCount()
+                row = table.verticalHeader().defaultSectionSize()
+                cap = 26 + self.TABLE_ROWS * row + 2
+                where = "%s %d%% 20 files" % (lang, scale)
+                print("\npreflight rows: %s table=%dx%d rows=%d row_height=%d cap=%d "
+                      "scroll_range=%d" % (where, table.width(), table.height(),
+                                           rows, row, cap,
+                                           table.verticalScrollBar().maximum()))
+                self.assertEqual(rows, 20, "%s: the table lost rows" % where)
+                self.assertLessEqual(
+                    table.height(), cap + PIXELS,
+                    "%s: the table is %d px for a %d px seven-row maximum"
+                    % (where, table.height(), cap))
+                self.assertGreater(
+                    table.verticalScrollBar().maximum(), 0,
+                    "%s: twenty rows in a seven-row table and the bar has no range"
+                    % where)
+                # الشريط نفسه لازم يبان: المدى المخفي مش طريق للمستخدم،
+                # والجدول اللي بيسيب ١٣ صف برّه من غير شريط بيقول إنه كله هنا
+                self.assertTrue(
+                    table.verticalScrollBar().isVisible(),
+                    "%s: the table scrolls to row 20 but shows no scrollbar, so "
+                    "nothing tells the user there are rows below" % where)
+                for index in range(rows):
+                    table.scrollToItem(table.item(index, 0),
+                                       QtWidgets.QAbstractItemView.PositionAtCenter)
+                    for _ in range(3):
+                        self.app.processEvents()
+                    box = table.visualRect(table.model().index(index, 0))
+                    self.assertGreaterEqual(
+                        box.top(), 0,
+                        "%s: row %d starts at %d in the viewport"
+                        % (where, index, box.top()))
+                    self.assertLess(
+                        box.bottom(), table.viewport().height(),
+                        "%s: row %d ends at %d in a %d px viewport"
+                        % (where, index, box.bottom(), table.viewport().height()))
+                    self.assertGreaterEqual(
+                        box.height(), row - 1,
+                        "%s: row %d is %d px for a %d px row"
+                        % (where, index, box.height(), row))
+
+    # ---------- الكيبورد ----------
+    def test_both_buttons_can_be_tabbed_to_and_used_from_the_keyboard(self):
+        """الوصول الحقيقي: Tab بيوصل للزرارين، والمسافة بتضغطهم، من الطرفين.
+
+        «جوّه مستطيل الشاشة» مش وصول لو مفيش طريق بالكيبورد: النافذة بلا
+        إطار ومفيش فيها شريط عنوان، فالكيبورد هو المسار الوحيد للي مش بيستخدم
+        الماوس. اللي بيتقاس هنا: أول عنصر في النافذة (زرار القفل فوق) وآخرها
+        (سطر الأزرار تحت) الاتنين في سلسلة الـTab، وكل عنصر جوّه الجسم بيتسحب
+        له السكرول لما ياخد التركيز، والمسافة بتضغط الزرار فعلًا.
+        """
+        self.screen(*self.SMALL)
+        for lang in ("en", "ar"):
+            for scale in (90, 140):
+                dialog = self.dialog(lang, scale, 20)
+                self.assertIsInstance(
+                    getattr(dialog, "scroll", None), QtWidgets.QAbstractScrollArea,
+                    "%s %d%%: the dialog has no scroll area, so a control that "
+                    "does not fit cannot be brought into view"
+                    % (lang, scale))
+                port = dialog.scroll.viewport()
+                reached = []
+                body_focus = 0
+                for _ in range(120):
+                    QtTest.QTest.keyClick(dialog, QtCore.Qt.Key_Tab)
+                    for _ in range(2):
+                        self.app.processEvents()
+                    widget = dialog.focusWidget()
+                    if widget is None:
+                        continue
+                    reached.append(widget)
+                    if dialog.scroll.isAncestorOf(widget) and widget is not dialog.scroll:
+                        body_focus += 1
+                        box = self.box(widget, port)
+                        self.assert_inside(
+                            box, port,
+                            "%s %d%%: the focused %s is not scrolled into view"
+                            % (lang, scale, widget.metaObject().className()))
+                    if widget is dialog.start_btn or widget is dialog.cancel_btn:
+                        self.assert_inside(
+                            self.box(widget, dialog), dialog,
+                            "%s %d%%: the focused button" % (lang, scale))
+                self.assertIn(dialog.start_btn, reached,
+                              "%s %d%%: Tab never reached Start"
+                              % (lang, scale))
+                self.assertIn(dialog.cancel_btn, reached,
+                              "%s %d%%: Tab never reached Cancel"
+                              % (lang, scale))
+                # الطرف التاني: زرار القفل فوق، بالرجوع بالكيبورد
+                back = 0
+                for _ in range(120):
+                    QtTest.QTest.keyClick(dialog, QtCore.Qt.Key_Tab,
+                                          QtCore.Qt.KeyboardModifier.ShiftModifier)
+                    for _ in range(2):
+                        self.app.processEvents()
+                    if dialog.focusWidget() is dialog.close_btn:
+                        back = 1
+                        break
+                self.assertEqual(back, 1,
+                                 "%s %d%%: Shift+Tab never reached the close button"
+                                 % (lang, scale))
+                print("\npreflight keys: %s %d%% reached=%d body_stops=%d"
+                      % (lang, scale, len(reached), body_focus))
+
+                # والضغط فعلًا: زرار في نافذة، وزرار في نافذة تانية، عشان
+                # «ابدأ» ممكن يقفل النافذة و«إلغاء» بيقفلها أكيد.
+                pressed = []
+                starter = self.dialog(lang, scale, 3)
+                starter.start_btn.clicked.connect(lambda: pressed.append("start"))
+                starter.start_btn.setFocus()
+                for _ in range(3):
+                    self.app.processEvents()
+                QtTest.QTest.keyClick(starter.start_btn, QtCore.Qt.Key_Space)
+                for _ in range(3):
+                    self.app.processEvents()
+                self.assertEqual(pressed, ["start"],
+                                 "%s %d%%: Space on Start did nothing"
+                                 % (lang, scale))
+
+                pressed = []
+                closer = self.dialog(lang, scale, 3)
+                closer.cancel_btn.clicked.connect(lambda: pressed.append("cancel"))
+                closer.cancel_btn.setFocus()
+                for _ in range(3):
+                    self.app.processEvents()
+                QtTest.QTest.keyClick(closer.cancel_btn, QtCore.Qt.Key_Space)
+                for _ in range(3):
+                    self.app.processEvents()
+                self.assertEqual(pressed, ["cancel"],
+                                 "%s %d%%: Space on Cancel did nothing"
+                                 % (lang, scale))
 
 
 if __name__ == "__main__":

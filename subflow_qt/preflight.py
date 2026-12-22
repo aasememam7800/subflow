@@ -585,6 +585,7 @@ class PreflightDialog(QtWidgets.QDialog):
         root.setSpacing(10)
 
         head = QtWidgets.QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
         self.title = label("", "PanelTitle")
         self.total = label("", "PanelCount")
         self.close_btn = button("\u00d7", "Mini")
@@ -593,7 +594,23 @@ class PreflightDialog(QtWidgets.QDialog):
         head.addWidget(self.title)
         head.addWidget(self.total)
         head.addStretch(1)
-        root.addLayout(head)
+        # العنوان وسطر الأزرار برّه المساحة اللي بتسكرول: النافذة بلا إطار،
+        # فلو المحتوى طلب أكتر من الشاشة لازم يبقى فيه حاجة ثابتة توصل.
+        self.head = QtWidgets.QWidget()
+        self.head.setObjectName("PreflightHead")
+        self.head.setLayout(head)
+        root.addWidget(self.head)
+
+        self.body = QtWidgets.QWidget()
+        self.body.setObjectName("PreflightBody")
+        # العرض زي ما كان بالظبط: الجسم بيتضغط على عرض النافذة. سياسة Ignored
+        # بتمنع عرضه الأدنى من إنه يفرض سكرول أفقي على شاشة عادية (بطاقة
+        # القالب بتطلب ١٥٠٠ بكسل عند ١٤٠٪)، واللي بيتحدد بالشاشة هو الارتفاع.
+        self.body.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                QtWidgets.QSizePolicy.Preferred)
+        body = QtWidgets.QVBoxLayout(self.body)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(10)
 
         self.table = QtWidgets.QTableWidget(0, 4)
         self.table.setObjectName("PreflightTable")
@@ -602,6 +619,11 @@ class PreflightDialog(QtWidgets.QDialog):
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        # أقل عرض للعمود: الافتراضي بيتحسب من الخط (١٣١ عند ١٠٠٪ و١٩٠ عند ١٤٠٪)،
+        # فالعمود الممدود ما يقدرش ينزل تحته ويسيب فرق بكسل واحد بين عرض
+        # الأعمدة والـviewport — والفرق ده بيفتح شريطين: أفقي بياخد ١٤ بكسل من
+        # الارتفاع، فرأسي بيطلع معاه على صفوف مش محتاجاه.
+        self.table.horizontalHeader().setMinimumSectionSize(40)
         # أعمدة ثابتة: ResizeToContents مش بيحسب ويدجت الخلية (قايمة اللغة)،
         # فكانت بتطلع بره عمودها وتغطي الوقت المتوقع
         # عمود اللغة: ١١٨ كانت أقل من العنوان الإنجليزي، فالعنوان كان
@@ -611,33 +633,55 @@ class PreflightDialog(QtWidgets.QDialog):
             self.table.setColumnWidth(column, width)
         self.table.verticalHeader().setDefaultSectionSize(30)
         self.table.horizontalHeader().setFixedHeight(26)
-        self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.table.setFixedHeight(238)
-        root.addWidget(self.table)
+        # الشريط مسموح: الطابور الأطول من سبع صفوف كان بيتقصّ في ارتفاع ثابت
+        # ومفيش شريط، فمحدش يقدر يشوف اللي بعده. والارتفاع بيتبع الصفوف
+        # لحد السبعة (_fit_table)، فالصف اللي مش موجود مش بيسيب فراغ.
+        self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self._fit_table()
+        body.addWidget(self.table)
 
         self.modes = ModeRow()
         self.modes.changed.connect(self._on_mode)
-        root.addWidget(self.modes)
+        body.addWidget(self.modes)
 
         # قبل ما الترجمة تبدأ: لو الترجمة المفتوحة فيها سطور معدّلة، المستخدم
         # لازم يعرف إنها بتتحمي — قبل التشغيل مش بعده
         self.kept_note = label("", "Hint", wrap=True)
         self.kept_note.hide()
         self.protected_lines = (0, "")
-        root.addWidget(self.kept_note)
+        body.addWidget(self.kept_note)
 
         # سطر المساحة: بيبان لما يكون فيه ملفات في الطابور، وبس
         self.space_line = label("", "Muted")
         self.space_line.hide()
-        root.addWidget(self.space_line)
+        body.addWidget(self.space_line)
 
         self.preset_card = PresetCard(batch)
         self.preset_card.changed.connect(self._refresh_totals)
         self.preset_card.musicRequested.connect(self.musicRequested.emit)
         self.preset_card.downloadRequested.connect(self.downloadRequested.emit)
-        root.addWidget(self.preset_card)
+        body.addWidget(self.preset_card)
+
+        # الجسم كله بيسكرول جوه مساحة ارتفاعها الأصغر من طلبه ومن المساحة
+        # اللي الشاشة بتديها. النافذة بلا إطار ومش بتتحرك ولا بتتكبر، فقبل كده
+        # كان سطر «إلغاء / ابدأ النسخ» بيطلع من الشاشة على 140% ومفيش طريق ليه.
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setObjectName("PreflightScroll")
+        self.scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.scroll.setWidget(self.body)
+        root.addWidget(self.scroll, 1)
+        # التركيز بيجيب السكرول معاه: QScrollArea بتعمل ده لأولادها المباشرين،
+        # وخانات بطاقة القالب أعمق من كده، فاللي بيتمرر بالـTab لخانة تحت كان
+        # بياخد التركيز وهو بره المساحة — مفيش فرق بين «مقصوص» و«مش موجود».
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.focusChanged.connect(self._scroll_to_focus)
 
         foot = QtWidgets.QHBoxLayout()
+        foot.setContentsMargins(0, 0, 0, 0)
         self.start_btn = button("", "PrimaryBlue")
         self.cancel_btn = button("", "Mini")
         self.start_btn.clicked.connect(self._start)
@@ -647,10 +691,120 @@ class PreflightDialog(QtWidgets.QDialog):
         foot.addWidget(self.start_btn)
         foot.addStretch(1)
         foot.addWidget(self.foot_note)
-        root.addLayout(foot)
+        self.foot = QtWidgets.QWidget()
+        self.foot.setObjectName("PreflightFoot")
+        self.foot.setLayout(foot)
+        root.addWidget(self.foot)
 
         self.retranslate()
         self.refresh()
+        self._fit_to_screen()
+
+    # ---------- المقاس ----------
+    # أقصى عدد صفوف في الجدول: سبعة، وهو اللي كان ارتفاعه الثابت ٢٣٨ بكسل
+    # بيعرضه بالظبط عند ١٠٠٪. الأقل من كده بيسيب فراغ، والأكتر بيسكرول.
+    TABLE_ROWS = 7
+    # اللي بيفضل من الشاشة حوالين النافذة، عشان ما تبقاش ملزوقة في الحرف
+    SCREEN_MARGIN = 24
+
+    @staticmethod
+    def _available():
+        """المساحة المتاحة على الشاشة، أو None لما مفيش شاشة نقيس عليها."""
+        screen = QtWidgets.QApplication.primaryScreen()
+        if screen is None:
+            return None
+        try:
+            return screen.availableGeometry()
+        except Exception:
+            return None
+
+    def _scroll_to_focus(self, _old, now):
+        """العنصر اللي خد التركيز جوه الجسم بيتسحب له السكرول.
+
+        `ensureWidgetVisible` مش بتنفع هنا: العنصر اللي واخد التركيز بترجّع
+        السكرول زي ما كان (الجدول بيفضل ٢٢ بكسل فوق الـviewport)، فالحساب
+        مكتوب هنا من مكان العنصر نفسه.
+        """
+        if now is None or now is self.scroll or not self.scroll.isAncestorOf(now):
+            return
+        port = self.scroll.viewport()
+        top = now.mapTo(self.body, QtCore.QPoint(0, 0)).y()
+        bottom = top + now.height()
+        bar = self.scroll.verticalScrollBar()
+        if top - 8 < bar.value():
+            bar.setValue(max(bar.minimum(), top - 8))
+        elif bottom + 8 > bar.value() + port.height():
+            bar.setValue(min(bar.maximum(), bottom + 8 - port.height()))
+
+    def _chrome_height(self):
+        """اللي حوالين الجسم: هامش النافذة والعنوان وسطر الأزرار."""
+        root = self.layout()
+        if root is None:
+            return 0
+        margins = root.contentsMargins()
+        return (margins.top() + margins.bottom()
+                + self.head.sizeHint().height()
+                + self.foot.sizeHint().height()
+                + 2 * root.spacing())
+
+    def _fit_table(self):
+        """الجدول بارتفاع صفوفه لحد سبعة، وشريط للباقي.
+
+        الارتفاع الثابت ٢٣٨ مع شريط مقفول كان بيسيب الطابور الطويل مقصوص:
+        عشرين ملف بيسيبوا تلاتاشر صف مش باينين ومفيش حاجة بتقول إنهم موجودين.
+        """
+        rows = min(max(1, self.table.rowCount()), self.TABLE_ROWS)
+        row = self.table.verticalHeader().defaultSectionSize() or 30
+        header = self.table.horizontalHeader().height() or 26
+        # +2 هو إطار الجدول بكسل من كل ناحية: نفس اللي كان في ٢٣٨ = ٢٦ + ٧×٣٠ + ٢
+        self.table.setFixedHeight(header + rows * row + 2)
+
+    def _body_height(self):
+        """اللي الجسم محتاجه فعلًا عند العرض اللي هو هياخده.
+
+        `sizeHint` لوحده مش كفاية: بيرجّع ٤٧٦ بكسل والجسم بياخد ٥٦٠ عند نفس
+        العرض، لأن صفوف القالب بتتلفّ مع العرض. الحاجة الحقيقية بتتسأل من
+        التخطيط نفسه بـ`totalHeightForWidth` عند العرض المتاح، وسمك الشريط
+        بيتشال منه عشان الرقم يفضل صح لو الشريط ظهر.
+        """
+        layout = self.body.layout()
+        if layout is None:
+            return self.body.sizeHint().height()
+        root = self.layout()
+        margins = root.contentsMargins() if root is not None else QtCore.QMargins()
+        width = self.width() - margins.left() - margins.right()
+        if layout.hasHeightForWidth():
+            width -= self.scroll.style().pixelMetric(
+                QtWidgets.QStyle.PM_ScrollBarExtent, None, self.scroll)
+            return layout.totalHeightForWidth(max(1, width))
+        return max(layout.totalSizeHint().height(),
+                   layout.totalMinimumSize().height())
+
+    def _fit_to_screen(self):
+        """الجسم بياخد الأصغر من طلبه والمساحة اللي الشاشة بتديها.
+
+        النافذة بلا إطار: مفيش سحب ولا تصغير، فالجسم اللي بيطلب أكتر من
+        الشاشة كان بيطلّع سطر «إلغاء / ابدأ النسخ» منها من غير أي طريق ليه.
+        """
+        self._fit_table()
+        hint = self._body_height()
+        rect = self._available()
+        if rect is None:
+            self.scroll.setFixedHeight(hint)
+            return
+        room = rect.height() - self._chrome_height() - self.SCREEN_MARGIN
+        self.scroll.setFixedHeight(max(1, min(hint, room)))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit_to_screen()
+        # أمان أخير: لو النافذة طلعت أوسع من الشاشة (محتوى أوسع من المساحة)
+        # بتتقصّر على الشاشة، والباقي بيتسكرول جوه الجسم.
+        rect = self._available()
+        if rect is not None and (self.width() > rect.width()
+                                 or self.height() > rect.height()):
+            self.resize(min(self.width(), rect.width()),
+                        min(self.height(), rect.height()))
 
     # ---------- نصوص ----------
     def retranslate(self):
@@ -717,6 +871,9 @@ class PreflightDialog(QtWidgets.QDialog):
         self._drop_orphan_combos()
         self._refresh_totals()
         self._sync_modes()
+        # عدد الصفوف اتغيّر: ارتفاع الجدول والجسم بيتحسبوا من جديد، وإلا
+        # طابور طويل بيوصل بعد ما النافذة ظهرت بيفضل على مقاس الطابور القديم
+        self._fit_to_screen()
 
     def _language_changed(self, box):
         row = box.property("entry_index")
