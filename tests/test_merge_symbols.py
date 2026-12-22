@@ -1361,6 +1361,63 @@ def test_the_two_allowlist_readers_differ_only_where_the_header_says_they_do():
     assert any("decision must be one of" in problem for problem in problems), problems
 
 
+# صف اسم بـ`scope:` مكتوب وفاضي: الشكل اللي كان بيعدي على إنه صف اسم عادي.
+EMPTY_SCOPE_ENTRY = (
+    "module: engine.py\n"
+    "scope: \n"
+    "name: set_key_state\n"
+    "decision: renamed\n"
+    "reason: the stored key state moved to settings_io.py, which writes it now.\n"
+)
+
+
+def test_an_explicit_empty_scope_is_refused_not_read_as_the_symbol_default():
+    """`scope:` فاضي مش زي ما يكون مش مكتوب: رفض بسطره، والسكوت لوحده هو الافتراضي.
+
+    السكوت عن `scope:` معناه صف اسم وده مقصود؛ إنما سطر مكتوب وفاضي ده غلطة،
+    وقراءته على إنه السكوت بتحوّل الغلطة لنطاق محدش اختاره. الصف ده ليه `name:`
+    عشان الغلطة تبان لوحدها: من غير اسم، قاعدة الاسم نفسها بتمسك الصف وبتقول
+    رسالة تانية، والغلطة الحقيقية بتفضل مستخبية ورا رسالة مش بتاعتها.
+    """
+    number = EMPTY_SCOPE_ENTRY.split("\n").index("scope: ") + 1
+    message = _refused(EMPTY_SCOPE_ENTRY)
+    assert message is not None, "an empty scope was read as the symbol default"
+    assert "`scope:` at line %d is empty" % number in message, message
+
+    # والسكوت نفسه بيفضل صف اسم
+    entries = _parse_allowlist_text(WIDENING_ENTRIES.split("\n\n")[0] + "\n")
+    assert len(entries) == 1, entries
+    assert (entries[0].get("scope") or "symbol") == "symbol", entries
+
+
+def test_an_empty_decision_or_reason_is_refused_with_its_own_line():
+    """`decision:` أو `reason:` فاضيين: رفض بسطرهم، ومش زي السطر اللي مش موجود."""
+    reason = ("reason: the module went with the one-workspace shell, and every name "
+              "in it.")
+    cases = [
+        ("decision", MODULE_WIDE_ENTRY.replace("decision: deleted", "decision: "),
+         "`decision:` at line %d is empty", "decision:"),
+        ("reason", MODULE_WIDE_ENTRY.replace(reason, "reason: "),
+         "`reason:` at line %d is empty", "reason:"),
+    ]
+    for label, text, expected, written in cases:
+        number = next(position for position, line in enumerate(text.split("\n"), 1)
+                      if line.strip() == written)
+        message = _refused(text)
+        assert message is not None, "an empty %s was read as an entry" % label
+        assert expected % number in message, (label, message)
+
+    # والسطر اللي مش موجود خالص ليه رسالته التانية
+    for label, lines, expected in [
+            ("decision", [line for line in MODULE_WIDE_ENTRY.split("\n")
+                          if not line.startswith("decision: ")], "no `decision:` line"),
+            ("reason", [line for line in MODULE_WIDE_ENTRY.split("\n")
+                        if not line.startswith("reason: ")], "no `reason:` line")]:
+        message = _refused("\n".join(lines))
+        assert message is not None, "an entry with no %s was read" % label
+        assert expected in message, (label, message)
+
+
 def test_every_malformed_shape_is_refused_with_its_line():
     """كل شكل مش مقروء: رفض بالمسار والسطر، مش صف بيتقري ناقص."""
     lines = _allowlist_text().split("\n")

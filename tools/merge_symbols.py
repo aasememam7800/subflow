@@ -327,7 +327,10 @@ def parse_allowlist(path):
     - صف من غير `name:` أو بـ`name:` فاضي: الصف ده صف اسم، والنطاق الأوسع
       بيتكتب `scope: module`، وما بيتستنتجش من غياب الاسم - الغياب ده كان
       بيوّسّع السماح من اسم واحد للوحدة كلها من غير ما حد يكتب حاجة؛
-    - `scope: module` مع `name:`، أو `scope:` بره الاتنين؛
+    - `scope: module` مع `name:`، أو `scope:` بره الاتنين، أو `scope:` مكتوب
+      وفاضي - السكوت عن السطر هو الافتراضي (صف اسم)، والسطر الفاضي مش سكوت؛
+    - `decision:` أو `reason:` مكتوبين وفاضيين: ليهم رسالتهم بسطرهم، ومش زي
+      السطر اللي مش موجود؛
     - صف تاني لنفس الوحدة والاسم (أو نفس الوحدة مرتين `scope: module`): قرار
       واحد لكل وحدة واسم، والرسالة بتسمّي سطرين الصفين؛
     - بايت بره UTF-8: الملف بيتقري UTF-8، وBOM واحد في أوله بيتشال، وأي بايت
@@ -378,14 +381,29 @@ def parse_allowlist(path):
     out, written = [], {}
     for start, entry, at in entries:
         where = "%s:%d" % (path, start)
-        for key in ("module", "reason"):
-            if not entry.get(key):
-                raise AllowlistError("%s: the entry has no `%s:` line" % (where, key))
-        if entry.get("decision") not in ALLOWLIST_DECISIONS:
+        if not entry.get("module"):
+            raise AllowlistError("%s: the entry has no `module:` line" % where)
+        if "reason" not in entry:
+            raise AllowlistError("%s: the entry has no `reason:` line" % where)
+        if not entry["reason"]:
+            raise AllowlistError(
+                "%s: `reason:` at line %d is empty; the entry says where the behaviour "
+                "lives now, or why it is gone" % (where, at["reason"]))
+        if "decision" not in entry:
+            raise AllowlistError("%s: the entry has no `decision:` line" % where)
+        if not entry["decision"]:
+            raise AllowlistError(
+                "%s: `decision:` at line %d is empty; it must be one of %s"
+                % (where, at["decision"], ", ".join(ALLOWLIST_DECISIONS)))
+        if entry["decision"] not in ALLOWLIST_DECISIONS:
             raise AllowlistError("%s: `decision:` must be one of %s, got %r"
                                  % (where, ", ".join(ALLOWLIST_DECISIONS),
-                                    entry.get("decision") or "(none)"))
+                                    entry["decision"]))
         scope = entry.get("scope") or "symbol"
+        if "scope" in entry and not entry["scope"]:
+            raise AllowlistError(
+                "%s: `scope:` at line %d is empty; write `symbol` or `module`, or leave "
+                "the line out for a symbol entry" % (where, at["scope"]))
         if scope not in ALLOWLIST_SCOPES:
             raise AllowlistError("%s: `scope:` must be one of %s, got %r"
                                  % (where, ", ".join(ALLOWLIST_SCOPES),
