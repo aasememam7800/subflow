@@ -333,6 +333,49 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertEqual(report["allowlist"]["stale"], ["ui-control:save_btn"])
 
+    def test_a_missing_blank_line_between_two_entries_fails_the_build(self):
+        # A block ends at a blank line. Without it the second entry's
+        # `decision:` and `reason:` are read as part of the first, so one written
+        # decision is judged under another capability's reason.
+        self.write_allowlist(
+            "capability: ui-control:sync_btn\n"
+            "decision: restore\n"
+            "decided-by: the person who owns the app\n"
+            "expires: 2099-01-01\n"
+            "reason: the sync button comes back on the shell\n"
+            "capability: engine:save_things\n"
+            "capability: engine:sync_with_video\n"
+            "decision: restore\n"
+            "decided-by: the person who owns the app\n"
+            "expires: 2099-01-01\n"
+            "reason: the engine calls come back with it\n")
+        out, report = self.report()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        problems = "\n".join(report["allowlist"]["problems"])
+        self.assertIn("already set at line", problems)
+        self.assertIn("missing blank line", problems)
+        self.assertIn("decision:", problems)
+
+    def test_the_same_two_entries_with_their_blank_line_pass(self):
+        # The control for the test above: same text, one blank line, green.
+        self.write_allowlist(
+            "capability: ui-control:sync_btn\n"
+            "decision: restore\n"
+            "decided-by: the person who owns the app\n"
+            "expires: 2099-01-01\n"
+            "reason: the sync button comes back on the shell\n"
+            "\n"
+            "capability: engine:save_things\n"
+            "capability: engine:sync_with_video\n"
+            "decision: restore\n"
+            "decided-by: the person who owns the app\n"
+            "expires: 2099-01-01\n"
+            "reason: the engine calls come back with it\n")
+        out, report = self.report()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(report["allowlist"]["entries"], 3)
+        self.assertEqual(report["allowlist"]["problems"], [])
+
     # ---- replaced: a decision, but only while the replacement is real and reached
     def test_a_replaced_entry_holds_while_its_replacement_is_reached(self):
         self.write_allowlist(

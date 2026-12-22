@@ -7,8 +7,25 @@
 #   decision: dropped | renamed | deleted
 #   reason: <a sentence saying where the behaviour lives now, or why it is gone>
 #
-# "Gone" is allowed. "Gone quietly" is not: an entry with no reason fails the
-# gate, and so does an entry naming a module or a name the gate never saw go.
+# "Gone" is allowed. "Gone quietly" is not. The reader refuses a file it cannot
+# read as written decisions, with the path and the line:
+#
+#   - a line that is not `key: value` (a reason that wrapped, say);
+#   - a key it does not know (`reasn:` would lose the reason in silence);
+#   - a key that appears twice in one entry - which is what a deleted blank
+#     line looks like, because every entry writes `module:` once, so the entry
+#     after the missing blank line lands in the entry before it;
+#   - an entry with no `module:` or no `reason:`;
+#   - a `decision:` outside the three above.
+#
+# Two things that shape cannot see, and nothing else checks them: an entry that
+# lost its `name:` line (it reads as a whole-module entry, which is legitimate
+# for a module that is gone), and an entry deleted outright (its loss comes back
+# as LOST on the first run that judges that merge). And an entry naming a module
+# or a name the gate never saw go is NOT refused: the watermark below hides
+# older merges, so an unused entry is not wrong on its own. That rule waits for
+# a re-derived range (#243); until it lands, this paragraph is the whole of what
+# the file claims.
 
 # ---- The frozen audit for the one-workspace branch (see docs/merge-symbol-audit.md)
 #

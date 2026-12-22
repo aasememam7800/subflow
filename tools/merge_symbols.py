@@ -297,25 +297,79 @@ def find_losses(repo, base_sha, trusted_sha, line, head, since="", main_parent=N
     return losses
 
 
+ALLOWLIST_KEYS = ("module", "name", "decision", "reason")
+ALLOWLIST_DECISIONS = ("dropped", "renamed", "deleted")
+
+
+class AllowlistError(Exception):
+    """صف في ملف الغياب مش مقروء زي ما هو مكتوب، والرسالة بتقول مساره وسطره.
+
+    الفشل هنا مقصود: قارئ بيسكت على صف مش فاهمه بيسمح بغياب محدش كتب سببه،
+    وده بالظبط اللي البوّابة دي موجودة عشانه.
+    """
+
+
 def parse_allowlist(path):
+    """صفوف الغياب المتسجّلة: `key: value`، والسطر الفاضي بيقفل الصف.
+
+    الصف اللي مش مقروء بيترفض بمساره وسطره، ومش بيتقرا ناقص:
+
+    - سطر مش فاضي ومش تعليق ومن غير `:`؛
+    - مفتاح مش من الأربعة اللي فوق، زي `reasn:` - السبب كان هيضيع في صمت؛
+    - مفتاح اتكرر في نفس الصف: ده شكل السطر الفاضي اللي اتشال، لأن كل صف
+      بيكتب `module:` مرة، فالصف اللي بعده بيتطبق على اللي قبله؛
+    - صف من غير `module:` أو من غير `reason:`، أو `decision:` بره التلاتة.
+
+    اللي القارئ ده ما بيشوفهوش، ومكتوب في الملف نفسه: صف اتشال منه `name:`
+    (بيقري صف للوحدة كلها، وده شرعي لوحدة اتشالت)، وصف اتشال خالص (الغياب
+    بيرجع LOST في أول تشغيل بيحكم على الدمج).
+    """
     if not os.path.exists(path):
         return []
-    entries, block = [], {}
-    for raw in open(path, encoding="utf-8"):
-        line = raw.rstrip("\n")
-        if not line.strip():
-            if block:
-                entries.append(block)
-                block = {}
-            continue
-        if line.lstrip().startswith("#"):
-            continue
-        if ":" in line:
-            key, value = line.split(":", 1)
-            block[key.strip()] = value.strip()
+    entries, block, at, start = [], {}, {}, 0
+    with open(path, encoding="utf-8") as handle:
+        for number, raw in enumerate(handle, 1):
+            line = raw.rstrip("\n")
+            stripped = line.strip()
+            if not stripped:
+                if block:
+                    entries.append((start, block))
+                    block, at, start = {}, {}, 0
+                continue
+            if stripped.startswith("#"):
+                continue
+            if ":" not in stripped:
+                raise AllowlistError("%s:%d: expected `key: value`, got %r"
+                                     % (path, number, stripped))
+            key, value = stripped.split(":", 1)
+            key, value = key.strip(), value.strip()
+            if key in block:
+                raise AllowlistError(
+                    "%s:%d: `%s:` is already set at line %d of the same entry. An "
+                    "entry ends at a blank line, so this is a missing blank line: "
+                    "the entry that starts at line %d was folded into the one before it"
+                    % (path, number, key, at[key], start))
+            if key not in ALLOWLIST_KEYS:
+                raise AllowlistError("%s:%d: unknown key `%s:`; an entry's keys are %s"
+                                     % (path, number, key, ", ".join(ALLOWLIST_KEYS)))
+            if not block:
+                start = number
+            block[key] = value
+            at[key] = number
     if block:
-        entries.append(block)
-    return entries
+        entries.append((start, block))
+    out = []
+    for start, entry in entries:
+        where = "%s:%d" % (path, start)
+        for key in ("module", "reason"):
+            if not entry.get(key):
+                raise AllowlistError("%s: the entry has no `%s:` line" % (where, key))
+        if entry.get("decision") not in ALLOWLIST_DECISIONS:
+            raise AllowlistError("%s: `decision:` must be one of %s, got %r"
+                                 % (where, ", ".join(ALLOWLIST_DECISIONS),
+                                    entry.get("decision") or "(none)"))
+        out.append(entry)
+    return out
 
 
 def allowed(entries, module, name):
@@ -436,7 +490,18 @@ def main(argv=None):
             print(json.dumps(report, ensure_ascii=False))
 
     allowlist = args.allowlist or os.path.join(args.repo, DEFAULT_ALLOWLIST)
-    entries = parse_allowlist(allowlist)
+    try:
+        entries = parse_allowlist(allowlist)
+    except AllowlistError as exc:
+        # الملف نفسه مش مقروء: ده مش غياب اتسجّل، ومفيش نطاق اتحكم عليه لسه.
+        say("result: FAIL - %s" % exc)
+        say("the allowlist is read as entries of `key: value` separated by blank "
+            "lines; a file that does not read that way is refused rather than read "
+            "as a decision nobody wrote")
+        report["reason"] = "allowlist_malformed"
+        report["allowlist_problem"] = str(exc)
+        emit()
+        return 1
     since = args.since or since_commit(args.repo, args.since_file or
                                        os.path.join(args.repo, DEFAULT_SINCE))
     if since and subprocess.run(["git", "-C", args.repo, "cat-file", "-e", since],

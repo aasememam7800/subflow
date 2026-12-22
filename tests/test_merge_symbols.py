@@ -983,3 +983,124 @@ def test_json_resolution_failures_emit_a_document():
         assert data["ok"] is False, (reason, data)
         assert "trusted:" not in out, (reason, out)
         assert "result: FAIL" in err, (reason, err)
+
+
+# ---- ملف الغياب: قارئ بيرفض الصف اللي مش مقروء
+
+REAL_ALLOWLIST = os.path.join(HERE, "tools", "merge_symbols_allowlist.txt")
+
+
+def _allowlist_text():
+    with open(REAL_ALLOWLIST, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _parse_allowlist_text(text, name="allowlist.txt"):
+    """نفس القارئ على نص، في ملف مؤقت: الرفض بيقول مسار ورقم سطر."""
+    folder = tempfile.mkdtemp()
+    _write(folder, name, text)
+    return merge_symbols.parse_allowlist(os.path.join(folder, name))
+
+
+def _refused(text):
+    """رسالة الرفض للنص ده، أو None لو اتقرا."""
+    try:
+        _parse_allowlist_text(text)
+    except merge_symbols.AllowlistError as exc:
+        return str(exc)
+    return None
+
+
+def _allowlist_without_the_first_blank_line():
+    """(السطور بعد حذف أول سطر فاضي بين صفين، رقم سطرين module في اللي اتقرا)"""
+    lines = _allowlist_text().split("\n")
+    first = next(i for i, line in enumerate(lines) if line.startswith("module: "))
+    blank = next(i for i in range(first, len(lines)) if not lines[i].strip())
+    second = next(i for i in range(blank, len(lines)) if lines[i].startswith("module: "))
+    # أرقام السطور في الملف بعد الحذف: الأول زي ما هو، والتاني بيقدم سطر
+    return lines[:blank] + lines[blank + 1:], (first + 1, second)
+
+
+def test_the_real_allowlist_parses_into_one_entry_per_decision():
+    """الملف الحقيقي بيتقرا: ١٩ صف، وكل صف ليه وحدة وسبب، ومفيش صف مكرر."""
+    entries = merge_symbols.parse_allowlist(REAL_ALLOWLIST)
+    assert len(entries) == 19, len(entries)
+    assert all(entry.get("module") and entry.get("reason") for entry in entries), entries
+    assert all(entry.get("decision") in merge_symbols.ALLOWLIST_DECISIONS
+               for entry in entries), entries
+    pairs = [(entry["module"], entry.get("name")) for entry in entries]
+    assert len(pairs) == len(set(pairs)), pairs
+    drop_zone = merge_symbols.allowed(entries, "subflow_qt/widgets.py", "DropZone")
+    assert drop_zone is not None and drop_zone["decision"] == "dropped", entries
+
+
+def test_a_deleted_blank_line_is_refused_and_names_both_module_lines():
+    """السطر الفاضي اللي اتشال: رفض، والرسالة بتسمّي السطرين - مش صف اتقرا ناقص."""
+    lines, (first, second) = _allowlist_without_the_first_blank_line()
+    message = _refused("\n".join(lines))
+    assert message is not None, "the missing blank line was read as one entry"
+    assert "`module:` is already set at line %d" % first in message, message
+    assert "missing blank line" in message, message
+    # والسطر اللي فيه التكرار هو التاني، مش الأول
+    assert ":%d:" % second in message, message
+
+
+def test_every_malformed_shape_is_refused_with_its_line():
+    """كل شكل مش مقروء: رفض بالمسار والسطر، مش صف بيتقري ناقص."""
+    lines = _allowlist_text().split("\n")
+    module_at = next(i for i, line in enumerate(lines) if line.startswith("module: "))
+    reason_at = next(i for i, line in enumerate(lines) if line.startswith("reason: "))
+    cases = [
+        ("a line with no colon",
+         lines[:reason_at] + ["see docs/merge-symbol-audit.md row 4"] + lines[reason_at:],
+         "expected `key: value`"),
+        ("a wrapped reason that happens to carry a colon",
+         lines[:reason_at] + ["see docs/merge-symbol-audit.md: row 4"] + lines[reason_at:],
+         "unknown key"),
+        ("an entry with no reason",
+         lines[:reason_at] + lines[reason_at + 1:],
+         "no `reason:` line"),
+        ("an entry with no module",
+         lines[:module_at] + lines[module_at + 1:],
+         "no `module:` line"),
+        ("a key that is a typo",
+         [line.replace("reason:", "reasn:", 1) if line.startswith("reason:") else line
+          for line in lines],
+         "unknown key `reasn:`"),
+        ("a decision outside the three",
+         [line.replace("decision: dropped", "decision: gone", 1)
+          if line.startswith("decision:") else line for line in lines],
+         "must be one of"),
+    ]
+    for label, mutated, expected in cases:
+        message = _refused("\n".join(mutated))
+        assert message is not None, "%s was read as an entry" % label
+        assert expected in message, (label, message)
+        assert "allowlist.txt:" in message, (label, message)
+
+
+def test_the_gate_refuses_a_malformed_allowlist_before_it_judges_anything():
+    """البوّابة بتفشل على الملف نفسه، وما بتحكمش على نطاق، والمستند بيقول السبب."""
+    repo, main_tip, merge = _lost_writer_repo()
+    lines, (first, _second) = _allowlist_without_the_first_blank_line()
+    folder = tempfile.mkdtemp()
+    _write(folder, "allowlist.txt", "\n".join(lines))
+    allowlist = os.path.join(folder, "allowlist.txt")
+    argv = ["--repo", repo, "--trusted-ref", "main", "--base", _base_ref(repo, main_tip),
+            "--head", merge, "--allowlist", allowlist]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge_symbols.main(argv)
+    text = out.getvalue()
+    assert code == 1, text
+    assert "result: FAIL" in text, text
+    assert "`module:` is already set at line %d" % first in text, text
+    assert "LOST" not in text and "result: OK" not in text, text
+
+    code, doc, err = _json_run(argv + ["--json"])
+    data = json.loads(doc)
+    assert code == 1, doc
+    assert data["ok"] is False and data["reason"] == "allowlist_malformed", data
+    assert data["judged"] == 0 and data["unnamed"] == [], data
+    assert "already set at line %d" % first in data["allowlist_problem"], data
+    assert "result:" not in doc, doc
