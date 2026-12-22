@@ -26,6 +26,16 @@ _STATE_LABEL = {"settling": "watch_waiting", "ready": "watch_ready", "running": 
                 filestate.FAILED: "state_failed"}
 
 
+def is_current(request, request_id):
+    """نتيجة المسح اللي وصلت بتخصّ الطلب الحالي؟
+
+    `request_id` علامة هوية وبس: `object()` جديد لكل مسح، وبيتقارن بالهوية عشان
+    نتيجة مسح قديم (مجلد اتغيّر، أو مسح بطيء رجع متأخر) تتشال بدل ما تتقرا على
+    إنها الحالة الحالية. مش سر ولا رمز دخول.
+    """
+    return request is not None and request[0] is request_id
+
+
 class WatchPanel(QtWidgets.QWidget):
     configured = QtCore.Signal()
     notice = QtCore.Signal(str)
@@ -172,12 +182,13 @@ class WatchPanel(QtWidgets.QWidget):
         if not self.folder or not self.history or self.journal_error or self.stopping or self.closing:
             return
         if self.request is not None:
-            _token, _inbox, started = self.request
+            _request_id, _inbox, started = self.request
             if time.monotonic() - started > max(15, self.interval * 2):
                 self._set_scan_error("watch_slow", "")
             return  # Never pile up reads on a blocked share.
-        token = object()
-        self.request = (token, self.inbox, time.monotonic())
+        # علامة هوية للمسح الجاري (مش سر): نتيجة أي مسح تاني بتتشال في _scan_result.
+        request_id = object()
+        self.request = (request_id, self.inbox, time.monotonic())
         excluded = [self.engine.output_dir()]
         if hasattr(self.engine, "work_dir"):
             excluded.append(self.engine.work_dir())
@@ -188,11 +199,11 @@ class WatchPanel(QtWidgets.QWidget):
             try:
                 files = scan_directory(*args)
             except UnsafeFolder:
-                result = (token, None, "watch_unsafe", "", time.monotonic())
+                result = (request_id, None, "watch_unsafe", "", time.monotonic())
             except Exception as error:
-                result = (token, None, "watch_folder_error", str(error), time.monotonic())
+                result = (request_id, None, "watch_folder_error", str(error), time.monotonic())
             else:
-                result = (token, files, "", "", time.monotonic())
+                result = (request_id, files, "", "", time.monotonic())
             try:
                 deliver(result)
             except RuntimeError:
@@ -206,8 +217,8 @@ class WatchPanel(QtWidgets.QWidget):
 
     @QtCore.Slot(object)
     def _scan_result(self, result):
-        token, files, error, detail, sampled_at = result
-        if self.request is None or token is not self.request[0]:
+        request_id, files, error, detail, sampled_at = result
+        if not is_current(self.request, request_id):
             return
         source = self.request[1]
         self.request = None

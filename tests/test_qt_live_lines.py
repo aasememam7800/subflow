@@ -27,6 +27,7 @@ from subflow_qt import theme  # noqa: E402
 from subflow_qt.state import RUNNING, LineSet  # noqa: E402
 from subflow_qt.window import MainWindow  # noqa: E402
 from test_qt import FakeEngine, make_video  # noqa: E402
+from qt_teardown import destroy  # noqa: E402
 
 
 class LiveLinesTest(unittest.TestCase):
@@ -42,7 +43,7 @@ class LiveLinesTest(unittest.TestCase):
         values["ui_language"] = "en"
         theme.apply(self.app, True, 100)
         window = MainWindow(fake, values)
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return fake, window
 
     def test_a_cue_reaches_the_editor_while_the_file_is_still_running(self):

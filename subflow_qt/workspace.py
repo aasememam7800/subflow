@@ -271,6 +271,8 @@ class Workspace(QtWidgets.QWidget):
     addFilesRequested = QtCore.Signal()
     clearQueueRequested = QtCore.Signal()
     startRequested = QtCore.Signal()
+    pauseRequested = QtCore.Signal()
+    redoRequested = QtCore.Signal(int)
     cancelRequested = QtCore.Signal()
     fileSelected = QtCore.Signal(int)
     logRequested = QtCore.Signal(int)
@@ -319,6 +321,11 @@ class Workspace(QtWidgets.QWidget):
         body_layout.setContentsMargins(10, 6, 10, 6)
         body_layout.setSpacing(10)
         self.queue = QueuePanel(batch)
+        # البدء من جنب القايمة بيبدأ على طول. الوضع والقالب متسابين في
+        # الشرائح فوق لو الشخص عايز يغيّرهم قبل ما يدوس.
+        self.queue.startRequested.connect(self.startRequested.emit)
+        self.queue.pauseRequested.connect(self.pauseRequested.emit)
+        self.queue.redoRequested.connect(self.redoRequested.emit)
         self.queue.addRequested.connect(self.addFilesRequested.emit)
         self.queue.clearRequested.connect(self.clearQueueRequested.emit)
         self.queue.fileSelected.connect(self.fileSelected.emit)
@@ -387,7 +394,7 @@ class Workspace(QtWidgets.QWidget):
         layout = QtWidgets.QHBoxLayout(header)
         layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(8)
-        self.brand = label("SubFlow", "Brand")
+        self.brand = label("Mihbar", "Brand")
         self.preset_chip = QtWidgets.QPushButton()
         self.preset_chip.setObjectName("HeaderChip")
         self.preset_chip.setCursor(QtCore.Qt.PointingHandCursor)
@@ -605,8 +612,11 @@ class Workspace(QtWidgets.QWidget):
         # الأدنى اللي بقى ٣٧٠.
         queue = max(312, min(380, int(width * 0.28)))
         media = max(320, min(480, int(width * 0.32)))
-        self.queue.setFixedWidth(queue)
-        self.media.setFixedWidth(media)
+        # النسبة مش حكم على المحتوى: زراير الطابور والعمود اللي جنبه بتكبر مع
+        # حجم الخط، وsetFixedWidth بتخفي الحد الحقيقي بتاعهم عن التخطيط، فمهما
+        # وسّعت النافذة العمود بيفضل على ٣٨٠ واللي جواه بيتقصّ.
+        self.queue.setFixedWidth(max(queue, self.queue.minimumSizeHint().width()))
+        self.media.setFixedWidth(max(media, self.media.minimumSizeHint().width()))
         # سطح الفيديو بياخد نسبته، وبينزل مع نافذة قصيرة بدل ما يزق اللي تحته
         height = int(max(120, min(180, (media - 20) * 9 / 16.0)))
         self.player.surface.setMinimumHeight(120)

@@ -11,7 +11,40 @@ from .strings import tr
 from . import frozen
 from .widgets import button, label
 
-STYLE_KEYS = ("font_size", "font_color", "position", "outline", "font_name")
+# الستايل بيتكتب بمفاتيحه (color_label، family)، والإعدادات بتتخزن بمفاتيحها
+# (font_color، font_name). الخريطة دي هي المكان الوحيد اللي الاتنين بيتقابلوا
+# فيه: من غيرها color_label كان بيتحسب على STYLE_KEYS فمايتخزنش خالص، واللون
+# اللي المستخدم اختاره كان بيرجع للقيمة القديمة بعد ما يقفل البرنامج ويفتحه.
+# STYLE_KEYS مش مكتوبة بالإيد: هي قيم الخريطة، فأي مفتاح جديد في style()
+# من غير سطر في الخريطة بيبان في الاختبار بدل ما يتشال في صمت
+STYLE_SETTINGS = {"font_size": "font_size", "color_label": "font_color",
+                  "position": "position", "outline": "outline",
+                  "family": "font_name"}
+STYLE_KEYS = tuple(STYLE_SETTINGS.values())
+# نفس الخريطة، ونفس الاتجاه، بس من غير الأسماء اللي الاسم فيها هو المفتاح
+# (font_size، position، outline): اللي فاضل هو الأسماء اللي القوالب القديمة
+# اتخزنت بمفاتيحها، color_label←font_color و family←font_name. دي مش خريطة
+# تانية ولا اتجاه تاني، فهي مش محتاجة تتكتب بالإيد تاني.
+PRESET_LEGACY = {name: key for name, key in STYLE_SETTINGS.items() if name != key}
+
+# الحقول اللي الفاضي فيها قيمة حقيقية مش غياب: family فاضية معناها خط تلقائي،
+# ودي قيمة المستخدم ممكن يختارها. أي حقل تاني، وجود الاسم بقيمة فاضية أو None
+# معناه إن القالب مش حامل قيمة، فبيرجع للاسم القديم. من غير التفريق ده، قالب
+# فيه color_label: "" وجنبه font_color حقيقي كان بيقرا الفاضي، البانل يرجع
+# White، و_changed يكتب White فوق اللون اللي الشخص حفظه.
+EMPTY_IS_A_VALUE = ("family",)
+
+
+def preset_field(style, name, default):
+    """حقل من قالب محفوظ: الاسم الحالي لو حامل قيمة، وإلا الاسم القديم.
+
+    "الاسم موجود" مش زي "الاسم حامل قيمة": اللون والفونت بيقبلوا الفاضي على
+    إنه غياب، وfamily بتقبله على إنه خط تلقائي.
+    """
+    style = style or {}
+    if name in style and (name in EMPTY_IS_A_VALUE or style[name] not in ("", None)):
+        return style[name]
+    return style.get(PRESET_LEGACY.get(name, name), default)
 
 
 def style_from_settings(settings, family=""):
@@ -223,18 +256,20 @@ class BurnSettings(QtWidgets.QFrame):
 
     def _changed(self):
         style = self.style()
-        for key in STYLE_KEYS:
-            if key in style:
-                self.settings[key] = style[key]
-        self.settings["font_name"] = style["family"]
+        for name, key in STYLE_SETTINGS.items():
+            if name in style:
+                self.settings[key] = style[name]
         try:
             self.engine.save_settings(self.settings)
         except Exception:
             self.engine.log_exception("saving the burn style failed")
         self.styleChanged.emit(style)
 
+    def _sync_font_enabled(self):
+        self.font.setEnabled(not self.auto_font.isChecked())
+
     def _on_auto_font(self, checked):
-        self.font.setEnabled(not checked)
+        self._sync_font_enabled()
         self._changed()
 
     # ---------- القوالب ----------
@@ -244,13 +279,29 @@ class BurnSettings(QtWidgets.QFrame):
         self.preset_delete.setEnabled(bool(name) and name in presets)
         if name in presets:
             style = presets[name]
-            self.size.setCurrentIndex(max(0, self.size.findData(int(style.get("font_size", 28) or 28))))
-            self.outline.setCurrentIndex(max(0, self.outline.findData(int(style.get("outline", 3) or 0))))
-            self.color.setCurrentIndex(max(0, self.color.findData(style.get("font_color", "White"))))
-            self.pos.setCurrentIndex(max(0, self.pos.findData(style.get("position", "Bottom"))))
-            family = style.get("font_name") or ""
-            self.auto_font.setChecked(not family)
-            self.font.setCurrentIndex(max(0, self.font.findData(family)))
+            # الإشارات مقفولة والقالب بيتطبق: كل خيار بيغيّر كان بيحفظ نسخة
+            # بالافتراضي في النص، فأول حفظين كانوا بيحملوا White و''. الحفظ
+            # واحد، بعد ما القالب كله يبقى على الشاشة.
+            widgets = (self.size, self.outline, self.color, self.pos, self.font, self.auto_font)
+            for widget in widgets:
+                widget.blockSignals(True)
+            try:
+                self.size.setCurrentIndex(max(0, self.size.findData(int(style.get("font_size", 28) or 28))))
+                self.outline.setCurrentIndex(max(0, self.outline.findData(int(style.get("outline", 3) or 0))))
+                # القراءة بأسماء style() نفسها، مش بأسماء تانية بتتشابه معاها
+                self.color.setCurrentIndex(max(0, self.color.findData(
+                    preset_field(style, "color_label", "White"))))
+                self.pos.setCurrentIndex(max(0, self.pos.findData(style.get("position", "Bottom"))))
+                family = preset_field(style, "family", "") or ""
+                self.auto_font.setChecked(not family)
+                self.font.setCurrentIndex(max(0, self.font.findData(family)))
+            finally:
+                for widget in widgets:
+                    widget.blockSignals(False)
+            # الإشارات المقفولة بتقفل _on_auto_font كمان، وهو المكان الوحيد اللي
+            # بيفعّل/بيعطّل صندوق الخط. من غير السطر ده، قالب بخط حقيقي بيتطبق
+            # وصندوق الخط بيفضل مقفول، وقالب بخط تلقائي بيسيبه مفتوح.
+            self._sync_font_enabled()
             self._changed()
 
     def save_preset(self):

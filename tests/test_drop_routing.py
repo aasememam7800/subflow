@@ -21,6 +21,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, HERE)
+from qt_teardown import destroy  # noqa: E402
 
 import tkstub  # noqa: E402
 
@@ -60,10 +61,20 @@ def cue_file(folder, name):
         body = ("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello\n\n"
                 "00:00:02.000 --> 00:00:03.000\nworld\n")
     elif name.endswith((".ass", ".ssa")):
-        body = ("[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
-                "Format: Layer, Start, End, Style, Text\n"
-                "Dialogue: 0,0:00:00.00,0:00:01.00,Default,hello\n"
-                "Dialogue: 0,0:00:02.00,0:00:03.00,Default,world\n")
+        # ملف ASS حقيقي: الشكل القديم هنا كان ناقص قسم الأنماط وصف الـFormat
+        # الصح، والمحرك ما كانش بيقراه أصلًا - والاختبار كان بيعدّي لأن
+        # القراءة الفاشلة كانت بتتبلع والمحرر بيفضل فاضي.
+        body = ("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n"
+                "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+                "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, "
+                "ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+                "MarginL, MarginR, MarginV, Encoding\n"
+                "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,"
+                "0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n[Events]\n"
+                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+                "Effect, Text\n"
+                "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,hello\n"
+                "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,world\n")
     return write(folder, name, body)
 
 
@@ -92,7 +103,7 @@ class DropRoutingTest(unittest.TestCase):
         window.resize(1440, 900)
         window.show()
         self.app.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(destroy, window)
         return engine, window
 
     def drop(self, target, paths):
@@ -326,6 +337,79 @@ class DropRoutingTest(unittest.TestCase):
             arabic, english = _TABLE[key]
             self.assertTrue(arabic.strip() and english.strip(), "empty string: %s" % key)
             self.assertNotEqual(arabic, english, "untranslated string: %s" % key)
+
+    # ---------- الترجمة: تدخل المحرر أو تترفض بسبب ----------
+    def test_a_dropped_subtitle_with_unsaved_edits_is_refused(self):
+        """تعديلات مش محفوظة: الملف ما بيدخلش فوقها. قبل كده كان بيتسأل عن اسم
+        مش موجود (dirty)، فالجواب دايمًا False والتعديلات بتضيع من غير كلمة."""
+        _engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        first = cue_file(folder, "first.srt")
+        second = cue_file(folder, "second.srt")
+        self.drop(window, [first])
+        window.lineset.set_text(0, "edited by hand")
+        self.assertTrue(window.lineset.has_unsaved(), "the edit was not recorded as unsaved")
+
+        self.drop(window, [second])
+
+        self.assertEqual(os.path.abspath(first), os.path.abspath(window.lineset.path),
+                         "the unsaved file was replaced")
+        self.assertEqual("edited by hand", window.lineset.at(0).text,
+                         "the hand edit was lost")
+        self.assertIn("second.srt", self.notice(window))
+        self.assertIn(tr("route_subtitle_unsaved") % "second.srt", self.notice(window))
+
+    def test_a_subtitle_that_is_not_readable_is_refused_with_its_reason(self):
+        """ملف مش مقروء: «مش مقروء كترجمة» مش «فتحت الترجمة في المحرر»."""
+        _engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        broken = write(folder, "broken.srt", "this is not a subtitle\nneither is this\n")
+
+        self.drop(window, [broken])
+
+        self.assertEqual("", window.lineset.path, "a broken file was taken as a subtitle")
+        self.assertIn(tr("editor_broken_file") % "broken.srt", self.notice(window))
+        self.assertNotIn(tr("route_subtitle") % "broken.srt", self.notice(window))
+
+    def test_a_refused_subtitle_keeps_the_lines_that_were_there(self):
+        _engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        good = cue_file(folder, "good.srt")
+        broken = write(folder, "broken.srt", "not a subtitle\n")
+        self.drop(window, [good])
+        self.assertEqual(2, len(window.lineset))
+
+        self.drop(window, [broken])
+
+        self.assertEqual(os.path.abspath(good), os.path.abspath(window.lineset.path))
+        self.assertEqual(2, len(window.lineset), "the refused drop emptied the editor")
+
+    def test_an_empty_subtitle_is_refused_rather_than_opened_empty(self):
+        _engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        empty = write(folder, "empty.srt", "")
+
+        self.drop(window, [empty])
+
+        self.assertEqual("", window.lineset.path)
+        self.assertIn("empty.srt", self.notice(window))
+        self.assertIn(tr("editor_broken_file") % "empty.srt", self.notice(window))
+
+    def test_video_and_subtitle_in_one_drop_both_land(self):
+        """السحب الواحد بياخد الاتنين: الفيديو للطابور والترجمة للمحرر."""
+        _engine, window = self.make()
+        folder = tempfile.mkdtemp()
+        clip = test_qt.make_video(folder, "clip.mp4")
+        subtitle = cue_file(folder, "lines.srt")
+
+        self.drop(window, [clip, subtitle])
+
+        self.assertEqual([os.path.basename(clip)],
+                         [os.path.basename(entry.path) for entry in window.batch.files])
+        self.assertEqual(os.path.abspath(subtitle), os.path.abspath(window.lineset.path))
+        self.assertEqual(2, len(window.lineset))
+        self.assertIn("clip.mp4", self.notice(window))
+        self.assertIn("lines.srt", self.notice(window))
 
 
 if __name__ == "__main__":                            # pragma: no cover

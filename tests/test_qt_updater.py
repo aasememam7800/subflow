@@ -16,6 +16,7 @@ from PySide6 import QtCore, QtWidgets
 
 from subflow_qt import updater
 from subflow_update import CHECKED_AT_SETTING, CHECK_INTERVAL_SECONDS, GH_REPO
+from qt_teardown import destroy  # noqa: E402
 
 BODY = b"installer test data" * 1000
 VERSION = "3.4.99"
@@ -86,7 +87,7 @@ class QtUpdaterTests(unittest.TestCase):
         self.window = QtWidgets.QMainWindow()
         self.window.prefs = Preferences(self.window)
         self.window.show()
-        self.addCleanup(self.window.close)
+        self.addCleanup(destroy, self.window)
         self.log = []
 
     def start(self, settings=None):
@@ -111,6 +112,21 @@ class QtUpdaterTests(unittest.TestCase):
     def begin_download(self):
         self.notice.update = replace(self.notice.update, url=self.base + "/installer")
         self.click(QtWidgets.QMessageBox.StandardButton.Yes)
+
+    def test_the_filter_survives_a_wrapper_with_no_state(self):
+        """الفلتر بيفضل مركّب في Qt بعد ما وبرة بايثون بتتقفل.
+
+        شوفناه مرة على ويندوز: Qt نادى الفلتر والوبرة كانت اتعملت من جديد فاضية
+        من غير __init__، فـself.window رمى AttributeError من جوه الحدث نفسه.
+        هنا بنعمل نفس الشكل بالظبط: كائن من غير حالة، والفلتر لازم يعدّي.
+        """
+        from PySide6 import QtGui
+        self.start()
+        bare = updater.UpdateNotice.__new__(updater.UpdateNotice)
+        self.assertFalse(hasattr(bare, "window"))
+        self.assertFalse(bare.eventFilter(self.window, QtGui.QShowEvent()))
+        # والنافذة بتمسك مرجع قوي للكائن، فالوبرة ما بتتقفلش من تحت الفلتر
+        self.assertIs(getattr(self.window, "_update_notice_keepalive", None), self.notice)
 
     def test_discovery_and_decline_never_request_installer(self):
         self.start()
@@ -191,7 +207,7 @@ class QtUpdaterTests(unittest.TestCase):
         from subflow_qt.pages import SettingsPage
         self.window.prefs = SettingsPage(engine, settings)
         self.window.show()
-        self.addCleanup(self.window.deleteLater)
+        self.addCleanup(destroy, self.window)
         self.server.asset_part_sent = threading.Event()
         self.server.send_rest = threading.Event()
         self.addCleanup(self.server.send_rest.set)

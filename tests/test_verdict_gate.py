@@ -1,0 +1,146 @@
+# -*- coding: utf-8 -*-
+"""حراسة تسليم الحكم: الملف اللي الجوبات بتقرا منه لازم يقول الحقيقة.
+
+الحكمين بقوا job checks، والجوب اللي بيقرر بيسلّم نتيجته في ملف JSON. الملف ده
+هو الحد الوحيد بين «الحكم اتحسب» و«الفحص اللي الناس بتشوفه». لو اتصاغ غلط —
+طبقة مقلوبة، أو `passed` مأخوذة من الطبقة التانية، أو مفتاح ناقص — الفحص هيبقى
+أخضر على حكم فاشل، وده أسوأ من فحص فاشل.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import verdict_gate  # noqa: E402
+
+
+def result(code_passed, readiness_passed):
+    return {
+        "head_sha": "3630aa55f46ca2ca811d187fe0067ad7511b80ce",
+        "passed": bool(code_passed and readiness_passed),
+        "layers": {
+            "code": {"passed": code_passed, "reason": "code reason"},
+            "readiness": {"passed": readiness_passed, "reason": "readiness reason"},
+        },
+    }
+
+
+class DecisionFile(unittest.TestCase):
+    def write(self, code_passed, readiness_passed):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "verdict-decision.json")
+        verdict_gate.write_decision(path, 220, "3630aa55f46c", result(code_passed, readiness_passed))
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def test_each_layer_keeps_its_own_result(self):
+        """الطبقتين مختلفتين: الكود عدّى والجاهزية لأ — والملف لازم يقول كده."""
+        decision = self.write(True, False)
+        self.assertTrue(decision["layers"]["code"]["passed"])
+        self.assertFalse(decision["layers"]["readiness"]["passed"])
+        self.assertFalse(decision["passed"])
+
+    def test_the_check_names_are_the_ones_the_ruleset_requires(self):
+        """الاسم في الملف هو اللي بيتحط في الـruleset، فلازم يكون بالحرف."""
+        decision = self.write(True, True)
+        self.assertEqual(decision["layers"]["code"]["check"], "verdict/code")
+        self.assertEqual(decision["layers"]["readiness"]["check"], "verdict/readiness")
+
+    def test_the_head_is_carried_so_a_stale_decision_is_visible(self):
+        decision = self.write(True, True)
+        self.assertEqual(decision["head_sha"], "3630aa55f46c")
+        self.assertEqual(decision["pull_request"], 220)
+
+    def test_the_tuple_the_decision_was_reached_on_is_written(self):
+        """الرأس والقاعدة اللي اتحكم عليهم لازم يبقوا في الملف، مش في اللوج بس."""
+        res = result(True, True)
+        res["base_sha"] = "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6"
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "verdict-decision.json")
+        verdict_gate.write_decision(path, 220, "3630aa55f46c", res)
+        with open(path, encoding="utf-8") as handle:
+            decision = json.load(handle)
+        self.assertEqual("3630aa55f46c", decision["head_sha"])
+        self.assertEqual("7dd8fe87258b8b79c9e80b0875e59d739bb7fac6",
+                         decision["base_sha"])
+
+    def test_the_reasons_survive_the_hand_off(self):
+        decision = self.write(False, False)
+        self.assertEqual(decision["layers"]["code"]["reason"], "code reason")
+        self.assertEqual(decision["layers"]["readiness"]["reason"], "readiness reason")
+
+
+HEAD = "34c5d8807f5f05012d29bb523316c5e1b99f9f01"
+BASE = "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6"
+
+
+class FakeApi(object):
+    """The three reads collect() makes, answered without a network."""
+
+    repo = "aasememam7800/subflow"
+
+    def __init__(self, comments):
+        self._comments = comments
+
+    def pull(self, number):
+        return {"number": number, "base": {"ref": "main", "sha": BASE},
+                "created_at": "2026-12-19T21:00:00Z"}
+
+    def get(self, path):
+        if path.endswith("/git/ref/heads/main"):
+            return {"object": {"sha": BASE}}
+        raise AssertionError("unexpected read: %s" % path)
+
+    def issue_comments(self, number):
+        return self._comments
+
+
+def comment(body, comment_id=7):
+    return {"id": comment_id, "body": body,
+            "user": {"login": "aasememam7800"},
+            "created_at": "2026-12-19T21:10:00Z",
+            "html_url": "https://github.com/aasememam7800/subflow/pull/173#c%d"
+                        % comment_id}
+
+
+class UnreadableBlocks(unittest.TestCase):
+    """بلوك موجود ومش مقروء مش زي بلوك مش موجود: الفحص لازم يقول السبب."""
+
+    def test_a_block_that_is_not_json_is_named_in_the_failure(self):
+        api = FakeApi([comment("<!-- subflow-verdict v1\n{not json}\n-->")])
+        result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"})
+        reason = result["layers"]["code"]["reason"]
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertIn("could not be read", reason)
+        self.assertIn("not JSON", reason)
+
+    def test_a_block_that_never_closes_is_named_in_the_failure(self):
+        api = FakeApi([comment("<!-- subflow-verdict v1\n{}")])
+        result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"})
+        reason = result["layers"]["readiness"]["reason"]
+        self.assertIn("never closes", reason)
+
+    def test_a_verdict_issued_on_another_base_does_not_bind(self):
+        rec = {
+            "schema": "subflow.verdict/v1", "pr": 173, "layer": "code",
+            "verdict": "approve", "issuer": "aasememam7800",
+            "issued_at": "2026-12-19T21:09:00Z", "head_sha": HEAD,
+            "base_sha": "11684516eb1e28fd5b4bd7db620d66defad88f0e",
+            "scope": "engine.py", "evidence": ["7/7 checks"],
+            "not_tested": [],
+        }
+        api = FakeApi([comment("<!-- subflow-verdict v1\n%s\n-->"
+                               % json.dumps(rec))])
+        result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"})
+        entry = result["layers"]["code"]
+        self.assertFalse(entry["passed"])
+        self.assertEqual(1, len(entry["refused"]))
+        self.assertIn("binds the exact base", entry["refused"][0]["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()
