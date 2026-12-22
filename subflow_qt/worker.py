@@ -281,10 +281,6 @@ class TranscribeWorker(QtCore.QObject):
                             failures += 1
                             self.file_failed.emit(video, str(error)[:300],
                                                 {"engine_stopped": True})
-                            # «اتلغى» هنا معناه إن الدفعة ما كملتش: الملفات اللي
-                            # ما اشتغلتش تفضل مستنية، مش «تم» — كلها بتتحسب
-                            # RUNNING من أول الدفعة.
-                            cancelled = True
                             break
                         except Exception as error:
                             # السلسلة وقعت في النص: التفريغ سليم، والخطوات اللي

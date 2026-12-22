@@ -110,7 +110,7 @@ class AutoEngineChoiceTest(unittest.TestCase):
             self.run_auto_after(self.settings(translate_engine="bing"))
         message = str(caught.exception)
         self.assertIn("bing", message)          # اللي اتختار
-        self.assertIn("Auto", message)          # واللي كان هيشتغل مكانه
+        self.assertNotIn("Auto", message)       # ومفيش بديل بيتقال من غير دليل
         self.assertEqual(self.calls, [], "a substituted engine was used")
 
     def test_a_missing_argos_model_stops_the_run(self):
@@ -118,7 +118,7 @@ class AutoEngineChoiceTest(unittest.TestCase):
             self.run_auto_after(self.settings(translate_engine="argos"))
         message = str(caught.exception)
         self.assertIn("Argos", message)
-        self.assertIn("Auto", message)
+        self.assertNotIn("Auto", message)
         self.assertEqual(self.calls, [])
 
     def test_a_missing_key_stops_the_run(self):
@@ -127,7 +127,7 @@ class AutoEngineChoiceTest(unittest.TestCase):
                                               online_engines=True))
         message = str(caught.exception)
         self.assertIn("DeepL", message)
-        self.assertIn("Auto", message)
+        self.assertNotIn("Auto", message)
         self.assertEqual(self.calls, [])
 
     def test_an_online_engine_that_is_off_stops_the_run(self):
@@ -135,8 +135,34 @@ class AutoEngineChoiceTest(unittest.TestCase):
             self.run_auto_after(self.settings(translate_engine="google"))
         message = str(caught.exception)
         self.assertIn("Google", message)
-        self.assertIn("Auto", message)
+        self.assertNotIn("Auto", message)
         self.assertEqual(self.calls, [])
+
+    def test_the_stop_does_not_claim_a_fallback_that_would_not_have_run(self):
+        """الرسالة بتسمي بديل بس لو فيه بديل كان هيتشغّل فعلًا."""
+        with self.assertRaises(engine.EngineNotAvailable) as caught:
+            self.run_auto_after(self.settings(translate_engine="bing"))
+        message = str(caught.exception)
+        self.assertIn("bing", message)
+        self.assertNotIn("Auto", message)
+
+    def test_the_stop_names_the_fallback_the_run_would_have_used(self):
+        with self.assertRaises(engine.EngineNotAvailable) as caught:
+            self.run_auto_after(self.settings(translate_engine="bing",
+                                              translate_engine_fallback="google"))
+        message = str(caught.exception)
+        self.assertIn("bing", message)
+        self.assertIn("Google", message)
+
+    def test_the_stop_does_not_name_the_chain_as_the_engine_that_would_run(self):
+        """البديل «auto» سلسلة مش محرك: اسمه مش اسم اللي كان هيشتغل فعلًا."""
+        with self.assertRaises(engine.EngineNotAvailable) as caught:
+            self.run_auto_after(self.settings(translate_engine="bing",
+                                              translate_engine_fallback="auto"))
+        message = str(caught.exception)
+        self.assertIn("bing", message)
+        self.assertNotIn("Auto", message,
+                         "the chain was named as the engine that would have run")
 
     def test_the_stop_does_not_translate_with_the_default_engine(self):
         """الوقوف مش تخطّي: الملف ما بيكملش «تم من غير ترجمة» بمحرك تاني."""

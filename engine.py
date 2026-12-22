@@ -1267,17 +1267,26 @@ _ENGINE_PROBLEM_TEXT = {
 }
 
 
-def _engine_stop_message(chosen, problem):
+def _engine_stop_message(chosen, problem, fallback=""):
     """سبب وقوف التشغيل: المحرك اللي المستخدم اختاره، واللي كان هيشتغل مكانه.
 
     الاتنين بالاسم في نفس الرسالة، لأن «محرك تاني اشتغل» و«مفيش ترجمة» هما
     الضرر اللي الفتحة دي بتقفله؛ الرسالة بتقول اللي حصل واللي كان ممكن يحصل.
     """
     reason = _i18n.t(_ENGINE_PROBLEM_TEXT.get(problem) or problem)
-    return _i18n.t("%s was chosen for this run and cannot run here: %s. "
-                   "It stopped instead of switching to %s.") % (
-        engine_label(chosen, short=True), reason,
-        engine_label(_translate.DEFAULT_ENGINE))
+    chosen_label = engine_label(chosen, short=True)
+    # البديل بيتسمّى لو كان محرك حقيقي غير اللي اتختار. «auto» سلسلة مش محرك:
+    # اللي كانت هتشتغل منها مش معروف قبل ما تشتغل، فاسمها مش اسم اللي كان
+    # هيشتغل، وقول «Auto» هنا ادعاء عن حاجة ما حصلتش.
+    nameable = str(fallback or "").lower()
+    if (nameable and nameable != str(chosen).lower()
+            and nameable in _translate.engine_ids() and nameable != "auto"):
+        return _i18n.t("%s was chosen for this run and cannot run here: %s. "
+                       "It stopped instead of switching to %s.") % (
+            chosen_label, reason, engine_label(fallback, short=True))
+    # مفيش بديل مسمّى كان هيتشغّل: ما بنقولش إن فيه واحد كان مستني
+    return _i18n.t("%s cannot run here: %s. Nothing was translated, and no "
+                   "other engine was used.") % (chosen_label, reason)
 
 
 def auto_after(video, srt, settings, on_status, job=None, progress=None,
@@ -1394,7 +1403,8 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
         # فرع تاني للمحرك في الحالة دي: أي مشكلة هنا وقف بيقول سببه.
         if problem:
             raise _translate.EngineNotAvailable(
-                _engine_stop_message(chosen_engine or engine_name, problem))
+                _engine_stop_message(chosen_engine or engine_name, problem,
+                                     str(settings.get("translate_engine_fallback") or "")))
         else:
             on_status(_i18n.t("Translating..."))
 

@@ -1128,8 +1128,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # الحفظ عن قصد: صفحة الأدوات ليها اختيارها المستقل، والتشغيل مش بيكتب
         # فوقه. قبل كده المفتاح ده ما كانش بيتحط خالص، والترجمة التلقائية كانت
         # بتقرا اختيار صفحة الأدوات وتتجاهل اختيار البطاقة.
-        settings["translate_engine"] = (preset.engine_name
-                                        or self.engine.default_engine())
+        settings["translate_engine"] = self.batch.run_engine()
+        # اللي كان هيشتغل لو البطاقة مااختارتش: رسالة الوقوف بتقوله، ومش
+        # بتقول الافتراضي وهو مش اللي كان هيشتغل.
+        settings["translate_engine_fallback"] = (
+            str(self.settings.get("translate_engine") or "")
+            or self.engine.default_engine())
         # تشغيل جديد بيمسح ذاكرة آخر تشغيل الأول، وإلا الزر كان بيفضل يفتح
         # ملفات التشغيل القديم لحد ما أول فيديو يتحرق في الجديد
         try:
@@ -1213,7 +1217,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self._translate_next()
             return
         preset = self.batch.preset
-        engine_name = preset.engine_name or self.engine.default_engine()
+        # نفس الجواب اللي البطاقة سألت عنه قبل البدء: المحرك اللي التشغيل
+        # بيمشي بيه (اختيار البطاقة، وإلا صفحة الأدوات، وإلا الافتراضي)، مش
+        # افتراضي القالب. قبل كده «ترجمة فقط» كانت تاخد preset.engine_name،
+        # فالبطاقة تسأل عن Google وتسمح بالبدء والتشغيل يمشي Argos: سؤالين
+        # وجوابين على نفس السؤال.
+        engine_name = str(self._translate_settings.get("translate_engine") or "")
 
         def work(ctx):
             translated = self.engine.translate_file(
@@ -1732,6 +1741,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # محرك ما اشتغلش: المرحلة تقول كده. اسم المحرك المطلوب مكانه رسالة
         # الصف (وفيها إنه هو اللي اتختار)، مش المرحلة، لأن المرحلة بتحكي اللي
         # حصل فعلًا.
+        if dict(info or {}).get("engine_stopped"):
+            self._engine_stopped = True
         reason = (tr("stage_result_no_engine")
                   if dict(info or {}).get("engine_stopped") else str(message)[:80])
         entry.pipeline.fail(running, reason)
@@ -1751,9 +1762,13 @@ class MainWindow(QtWidgets.QMainWindow):
         # الوقفة المؤقتة مش «تم»: الملف اللي ما اشتغلش بيفضل مستني، وإلا
         # كان هيتخطى في المرة الجاية على إنه خلص وهو ما اتعملش.
         paused = self._paused_at is not None
+        # وقفة بسبب محرك مش قادر يشتغل: الملفات اللي ما اشتغلتش تفضل مستنية،
+        # ومش «تم». السبب بيتقال تحت في سطر الدفعة، مش بس في صف الملف.
+        stopped = bool(getattr(self, "_engine_stopped", False))
+        self._engine_stopped = False
         for entry in self.batch.files:
             if entry.state == RUNNING:
-                entry.state = WAITING if (cancelled or paused) else DONE
+                entry.state = WAITING if (cancelled or paused or stopped) else DONE
         self.batch.changed.emit()
         self.workspace.refresh_counts()
         # الزراير ترجع لحالتها: البدء يقف لو كله خلص، والوقفة تختفي

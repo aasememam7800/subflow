@@ -90,6 +90,33 @@ class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(engine.settings_saved.get("translate_engine"), "google",
                          "the run overwrote the engine the Tools page shows")
 
+    def test_translate_only_runs_the_engine_the_card_resolved(self):
+        """«ترجمة فقط» بتمشي بنفس جواب البطاقة، مش بافتراضي القالب.
+
+        البطاقة كانت تسأل عن المحرك اللي التشغيل هيمشي بيه وتسمح بالبدء،
+        و«ترجمة فقط» كانت تاخد preset.engine_name: Tools على Google والقالب
+        على Argos، فالبطاقة تسأل عن واحد والتشغيل يمشي بالتاني.
+        """
+        from subflow_qt.state import MODE_TRANSLATE
+        engine, window = self.make(lang="en", settings={"translate_engine": "google"})
+        folder, (video,) = self.files("clip.mp4")
+        with open(os.path.join(folder, "clip.srt"), "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
+        window.add_paths([video])
+        window.batch.mode = MODE_TRANSLATE
+        _dialog, card = self.card_for(window)
+        # البطاقة ما اتلمستش: بتعرض المحرك اللي التشغيل هيمشي بيه، وبتسمح بالبدء
+        self.assertFalse(window.batch.preset.engine_chosen)
+        self.assertEqual(card.engine.currentData(), "google")
+        self.assertEqual(card._blocked_reason(), "",
+                         "the card blocks a run it would have allowed")
+        window.start_batch()      # «ترجمة فقط» بترجع من غير قيمة، زي ما هي
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        self.assertTrue(engine.translate_calls, "translate-only never translated")
+        self.assertEqual(engine.translate_calls[0][3], "google",
+                         "translate-only ran the preset default, not the engine the "
+                         "card resolved and the gate checked")
+
     def test_the_engine_that_ran_is_on_the_finished_file(self):
         """المحرك اللي ترجم فعلًا بيبان في صف الترجمة، مش في السجل بس."""
         from subflow_qt import stages as stage_defs
@@ -101,6 +128,35 @@ class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
         self.assertIn("Argos", stage.result,
                       "the finished file does not say which engine translated it: %r"
                       % (stage.result,))
+
+    def test_a_card_the_user_never_touched_keeps_the_tools_page_engine(self):
+        """البطاقة اللي حد ما لمسهاش ما بتكتبش افتراضيها فوق اختيار المستخدم."""
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        engine, window = self.make(lang="en", settings={"translate_engine": "google"})
+        folder, (video,) = self.files("clip.mp4")
+        window.add_paths([video])
+        window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
+        dialog, card = self.card_for(window)
+        self.assertEqual(window.batch.preset.engine_name, "argos")
+        self.assertFalse(window.batch.preset.engine_chosen)
+        self.assertEqual(card.engine.currentData(), "google",
+                         "the card shows an engine the run will not use")
+        seen = []
+        engine.auto_after = lambda v, s, settings, status, job=None, progress=None: (
+            seen.append(dict(settings)) or
+            {"srt": s, "lines": 0, "translated": s, "burned": "", "notes": [],
+             "errors": [], "state": "done", "already_in": "", "engine": "google"})
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        self.assertEqual(seen[0].get("translate_engine"), "google",
+                         "an untouched card overrode the saved engine")
+
+    def test_a_card_choice_beats_the_tools_page_engine(self):
+        """واختيار حقيقي في البطاقة بيكسب المحفوظ."""
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        engine, window, seen = self.run_copy_and_translate(MODE_TRANSCRIBE_TRANSLATE)
+        self.assertTrue(window.batch.preset.engine_chosen)
+        self.assertEqual(seen[0].get("translate_engine"), "argos")
 
     def test_auto_shows_the_engine_the_chain_landed_on(self):
         """«auto» سلسلة: الصف بيقول المحرك اللي السلسلة وقفت عنده، مش auto."""

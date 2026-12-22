@@ -176,6 +176,10 @@ class PresetCard(QtWidgets.QFrame):
             box.setSizeAdjustPolicy(
                 QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             box.setMinimumContentsLength(8)
+
+        # اللمسة على القايمة هي اللي بتخلي القيمة اختيار: التعبئة البرمجية
+        # بتحصل والإشارات مقفولة، فما بتحسبش اختيار.
+        self.engine.currentIndexChanged.connect(lambda _i: self._engine_chosen())
         self.src.currentIndexChanged.connect(self._source_chosen)
 
         for box in (self.name, self.out, self.naming):
@@ -275,7 +279,8 @@ class PresetCard(QtWidgets.QFrame):
         # لغة الهدف: الأربعة اللي main كان بيعرضها (ar, en, ko, ja). القايمة
         # الأوسع ادعاء لسه مش مقاس، فمش بنوسّعها في دمج.
         _fill_target_languages(self.dst, preset.dst)
-        _fill_engines(self.engine, self.batch, preset.engine_name)
+        # القايمة بتعرض المحرك اللي التشغيل هيمشي بيه فعلًا، مش افتراضي القالب
+        _fill_engines(self.engine, self.batch, self.batch.run_engine())
         self.out.setText(preset.out_dir)
         self.naming.setText(preset.naming)
         _fill_styles(self.style, self.batch, preset.style)
@@ -336,7 +341,7 @@ class PresetCard(QtWidgets.QFrame):
         if not callable(ask):
             return ""
         try:
-            code = ask(self.engine.currentData() or "", self.batch.settings,
+            code = ask(self.batch.run_engine(), self.batch.settings,
                        self.src.currentData() or "", self.dst.currentData() or "")
         except Exception:
             self.batch.engine.log_exception("engine %s failed" % which)
@@ -364,7 +369,7 @@ class PresetCard(QtWidgets.QFrame):
         if not callable(ask):
             return self._reason_text("blocker")
         try:
-            code = ask(self.engine.currentData() or "", self.batch.settings,
+            code = ask(self.batch.run_engine(), self.batch.settings,
                        self.src.currentData() or "", self.dst.currentData() or "")
         except Exception:
             self.batch.engine.log_exception("engine run problem failed")
@@ -490,6 +495,11 @@ class PresetCard(QtWidgets.QFrame):
         box.setCurrentIndex(index if index >= 0 else box.findData("small"))
         box.blockSignals(False)
         self._quality_changed()
+
+    def _engine_chosen(self):
+        """المستخدم لمس اختيار المحرك: ده اختيار، مش القيمة الافتراضية."""
+        self.batch.preset.engine_chosen = True
+        self._collect()
 
     def _quality_changed(self):
         value = self.quality.currentData() or "small"

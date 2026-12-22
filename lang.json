@@ -529,14 +529,15 @@
   "Music separation is not installed, so this file is transcribed without it": "فصل الموسيقى مش متسطّب، فالملف ده هيتفرّغ من غير فصل",
   "That engine needs an API key and none is saved. Add it in Settings; nothing was sent anywhere.": "المحرك ده بيشتغل بمفتاح API، ومفيش مفتاح متسجل. حطه في الإعدادات ← المفاتيح. مفيش أي نص اتبعت لحد الآن.",
   "This file can be read as %s. Choose one, or save it as UTF-8.": "الملف ده بيتقرا بأكتر من ترميز (%s). اختار واحد، أو احفظه UTF-8 وجرّب تاني.",
-  "this build has no engine with that name": "النسخة دي مفيهاش محرك بالاسم ده.",
-  "no API key is saved for it": "مفيش مفتاح API محفوظ له.",
-  "its saved API key could not be read": "المفتاح المحفوظ بتاعه ما اتقراش.",
-  "online engines are off": "المحركات الأونلاين مقفولة.",
-  "it has no offline route for this language pair": "مفيش مسار محلي للزوج اللغوي ده.",
+  "this build has no engine with that name": "النسخة دي مفيهاش محرك بالاسم ده",
+  "no API key is saved for it": "مفيش مفتاح API محفوظ له",
+  "its saved API key could not be read": "المفتاح المحفوظ بتاعه ما اتقراش",
+  "online engines are off": "المحركات الأونلاين مقفولة",
+  "it has no offline route for this language pair": "مفيش مسار محلي للزوج اللغوي ده",
   "the source language was not detected": "لغة الملف مااتعرفتش.",
   "%s was chosen for this run and cannot run here: %s. It stopped instead of switching to %s.": "%s هو اللي اتختار للتشغيل ده، ومش قادر يشتغل هنا: %s. وقف بدل ما يحوّل على %s.",
-  "its offline models are not installed": "موديلاته للزوج اللغوي ده مش منزّلة."
+  "its offline models are not installed": "موديلاته للزوج اللغوي ده مش منزّلة",
+  "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s مش قادر يشتغل هنا: %s. مفيش حاجة اتترجمت، ومفيش محرك تاني اشتغل."
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1075,6 +1076,7 @@
   "it has no offline route for this language pair": "it has no offline route for this language pair",
   "the source language was not detected": "the source language was not detected",
   "%s was chosen for this run and cannot run here: %s. It stopped instead of switching to %s.": "%s was chosen for this run and cannot run here: %s. It stopped instead of switching to %s.",
-  "its offline models are not installed": "its models for this language pair are not installed"
+  "its offline models are not installed": "its models for this language pair are not installed",
+  "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s cannot run here: %s. Nothing was translated, and no other engine was used."
  }
 }
