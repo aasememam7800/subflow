@@ -3204,11 +3204,22 @@ class App:
         if not self.settings.get("auto_flow"):
             return srt_path
         target = self.settings.get("auto_translate_to", "off")
-        source = LAST_DETECTED or self.settings.get("language") or "ar"
-        if source == "auto":
-            source = LAST_DETECTED or "ar"
+        # «auto» مش لغة، والـ"ar" الافتراضية مش اكتشاف. كان الكود بيحسب اللغة
+        # «ar» لما مفيش اكتشاف، فبيترجم عربي (ولو الهدف عربي كان بيتخطّى بـ
+        # target != source من غير أي كلمة للمستخدم). دلوقتي الحالة دي بتتقال.
+        chosen = str(self.settings.get("language") or "")
+        if chosen == "auto":
+            chosen = ""
+        source = LAST_DETECTED or chosen
         engine = self.settings.get("translate_engine", "google")
-        if target and target != "off" and target != source:
+        if target and target != "off" and not source:
+            log("Automatic translation skipped: the source language was not detected, "
+                "so the subtitles stay as transcribed and are not translated")
+            self.translation_skipped_language = True
+            self.ui(lambda: self.set_status(
+                'Translation skipped: the language of the file was not detected, so the '
+                'subtitles stay as transcribed and are not translated.', "#ed313e"))
+        elif target and target != "off" and target != source:
             pairs = translate.route(source, target) if engine == "argos" else ["direct"]
             missing = translate.missing(MODELS_DIR, source, target) if engine == "argos" else []
             if not pairs or missing:
@@ -3621,6 +3632,7 @@ class App:
         self.burn_skipped_audio = False
         self.burned_any = False
         self.burn_failed = False
+        self.translation_skipped_language = False
         missing = [m for m in check_environment() if m.startswith("ffmpeg")]
         if missing:
             self.set_status(msg('Cannot start: ffmpeg is not in PATH.'), "#ed313e")
@@ -3925,6 +3937,18 @@ class App:
                     self.detail.configure(text=t(
                         "The subtitles are in the output folder; the burn did not finish. "
                         "The log has the reason."))
+                except Exception:
+                    diag.swallowed()
+            elif getattr(self, "translation_skipped_language", False):
+                # اللغة مااتعرفتش: الملفات جاهزة زي ما اتفشّرت، وآخر سطر في
+                # التشغيل بيقول اللي حصل بدل ما يقول «تم» وخلاص
+                self.reset_panel(msg('Done. The files are ready in the output folder. '
+                                     'Translation was skipped: the language of the file '
+                                     'was not detected.'), "#73a89a")
+                try:
+                    self.detail.configure(text=t(
+                        "The subtitles stay as transcribed and are not translated: "
+                        "the language of the file could not be detected."))
                 except Exception:
                     diag.swallowed()
             elif (getattr(self, "burn_skipped_audio", False)
