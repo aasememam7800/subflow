@@ -29,6 +29,22 @@ HANG_C = "tests/fixtures_timeout/hang_c.py"
 HEALTHY = "tests/test_bidi.py"
 
 
+def read_text(value, name="stdout"):
+    """نص للرسالة، أو جملة تقول إن التيار ما اتقراش.
+
+    قارئ الـsubprocess بيموت على بايت مش ماب لترميز اللغة المحلية، والـstdout
+    بيرجع None. الرسالة لازم تقول كده بدل ما ترمي TypeError تاني على None.
+    """
+    if value is None:
+        return "<%s unreadable: the child's reader thread failed>" % name
+    return value
+
+
+def output(result):
+    """stdout + stderr للرسالة، الاتنين بأمان."""
+    return read_text(result.stdout) + read_text(result.stderr, "stderr")
+
+
 def healthy_counts(stdout):
     """(discovered, executed) from the runner's own line for the healthy file.
 
@@ -38,7 +54,7 @@ def healthy_counts(stdout):
     the healthy file must not fail this file with a message about a count.
     """
     prefix = "%s: tests discovered=" % HEALTHY
-    for line in stdout.splitlines():
+    for line in read_text(stdout).splitlines():
         if line.startswith(prefix):
             rest = line[len(prefix):].split()
             discovered = int(rest[0])
@@ -71,8 +87,10 @@ def run_runner(files, timeout, marker=None, timings=None):
         command += ["--timings", timings]
     command += list(files)
     env = dict(os.environ, PYTHONUNBUFFERED="1")
+    # UTF-8 صريح: من غير كده ويندوز بيقرا مخرجات الطفل بترميز اللغة المحلية
+    # (cp1252)، وقارئ الـsubprocess بيموت على بايت مش ماب فيها.
     return subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
-                          timeout=300, env=env)
+                          timeout=300, env=env, encoding="utf-8", errors="replace")
 
 
 class FileTimeoutTests(unittest.TestCase):
@@ -80,25 +98,25 @@ class FileTimeoutTests(unittest.TestCase):
     def test_a_hanging_file_is_killed_and_named(self):
         result = run_runner([HANG_A], 2)
         self.assertNotEqual(result.returncode, 0,
-                            "a timeout must never look green:\n%s\n%s"
-                            % (result.stdout, result.stderr))
-        self.assertIn("TIMEOUT %s after" % HANG_A, result.stdout)
-        self.assertIn("TIMEOUT FILE %s after" % HANG_A, result.stdout)
-        self.assertIn("timed_out=1", result.stdout)
+                            "a timeout must never look green:\n%s"
+                            % output(result))
+        self.assertIn("TIMEOUT %s after" % HANG_A, read_text(result.stdout))
+        self.assertIn("TIMEOUT FILE %s after" % HANG_A, read_text(result.stdout))
+        self.assertIn("timed_out=1", read_text(result.stdout))
         # فشل صريح مش skip: الفرق بينهم هو اللي السجل لازم يقوله
-        self.assertNotIn("SKIP %s" % HANG_A, result.stdout)
+        self.assertNotIn("SKIP %s" % HANG_A, read_text(result.stdout))
 
     def test_a_hanging_file_does_not_stop_the_files_after_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             shard_marker = os.path.join(tmp, "shard.json")
             result = run_runner([HANG_A, HEALTHY], 2, marker=shard_marker)
-            self.assertIn("TIMEOUT %s after" % HANG_A, result.stdout)
-            self.assertIn("RUN %s" % HEALTHY, result.stdout)
+            self.assertIn("TIMEOUT %s after" % HANG_A, read_text(result.stdout))
+            self.assertIn("RUN %s" % HEALTHY, read_text(result.stdout))
             counts = healthy_counts(result.stdout)
             self.assertIsNotNone(
                 counts,
                 "the file after the hang never ran to the end:\n%s"
-                % result.stdout)
+                % read_text(result.stdout))
             self.assertGreater(counts[0], 0,
                                "the healthy file reported no tests at all")
             self.assertEqual(
@@ -119,13 +137,13 @@ class FileTimeoutTests(unittest.TestCase):
 
     def test_two_hanging_files_are_both_recorded(self):
         result = run_runner([HANG_A, HEALTHY, HANG_C], 2)
-        self.assertIn("TIMEOUT %s after" % HANG_A, result.stdout)
-        self.assertIn("TIMEOUT %s after" % HANG_C, result.stdout)
-        self.assertIn("timed_out=2", result.stdout)
+        self.assertIn("TIMEOUT %s after" % HANG_A, read_text(result.stdout))
+        self.assertIn("TIMEOUT %s after" % HANG_C, read_text(result.stdout))
+        self.assertIn("timed_out=2", read_text(result.stdout))
         counts = healthy_counts(result.stdout)
         self.assertIsNotNone(
             counts, "the healthy file between the two hangs never ran:\n%s"
-            % result.stdout)
+            % read_text(result.stdout))
         self.assertGreater(counts[0], 0,
                            "the healthy file reported no tests at all")
         self.assertEqual(
@@ -156,9 +174,9 @@ class FileTimeoutTests(unittest.TestCase):
     def test_a_healthy_file_still_passes_under_the_deadline(self):
         result = run_runner([HEALTHY], 60)
         self.assertEqual(result.returncode, 0,
-                         "a healthy file must still pass:\n%s\n%s"
-                         % (result.stdout, result.stderr))
-        self.assertIn("timed_out=0", result.stdout)
+                         "a healthy file must still pass:\n%s"
+                         % output(result))
+        self.assertIn("timed_out=0", read_text(result.stdout))
 
 
 if __name__ == "__main__":
