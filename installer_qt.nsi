@@ -17,7 +17,7 @@ Unicode true
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow4"
 
 Name "${APPNAME} ${VERSION}"
-OutFile "dist\SubFlow4_Setup_v${VERSION}.exe"
+OutFile "dist\Mihbar4_Setup_v${VERSION}.exe"
 ; Per-user install: no admin prompt, and the folder is fixed on purpose (no directory page),
 ; so the uninstaller can never be pointed at a folder that is not ours.
 InstallDir "$LOCALAPPDATA\Programs\SubFlow4"

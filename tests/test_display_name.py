@@ -109,6 +109,8 @@ class InstallerNameTest(unittest.TestCase):
         self.assertIn('Name: "{autoprograms}\\Mihbar 4"', body)
         self.assertIn('Name: "{autodesktop}\\Mihbar 4"', body)
         self.assertIn("UninstallDisplayIcon={app}\\Mihbar4.exe", body)
+        # ملف التسطيب نفسه: أول حاجة الشخص بيشوفها قبل ما ينزّل
+        self.assertIn("OutputBaseFilename=Mihbar4_Setup_v{#MyAppVersion}", body)
         self.assertIn('Source: "dist\\Mihbar4\\*"', body)
         self.assertIn("{cm:LaunchProgram,Mihbar 4}", body)
         # ما فيش سطر عرض لسه بيقول الاسم القديم. الأسطر اللي هوية التسطيب بتتعرف
@@ -160,13 +162,18 @@ class IdentityStaysTest(unittest.TestCase):
         self.assertIn("AppId={{9C1B4A2E-5D7F-4E3B-8A61-2F0C7D5B1E44}", body)
         self.assertIn("AppMutex=SubFlow4_Running_9C1B4A2E", body)
         self.assertIn(r"DefaultDirName={localappdata}\Programs\SubFlow4", body)
-        # ملف التسطيب هو الأصل اللي التحديث الذاتي بيدوّر عليه بالاسم بالظبط
-        self.assertIn("OutputBaseFilename=SubFlow4_Setup_v{#MyAppVersion}", body)
 
-    def test_the_updater_still_looks_for_the_same_asset(self):
+
+    def test_the_updater_accepts_the_new_asset_name_and_the_old_one(self):
+        """الاسم الجديد هو اللي بيتنزّل، والقديم لسه مقبول.
+
+        نسخة متسطّبة من قبل التغيير بتشغّل كود قديم بيدوّر على الاسم القديم بس.
+        لو الإصدار نزل بالاسم الجديد لوحده، النسخة دي مش هتلاقي حاجة تنزّلها.
+        """
         body = _read("subflow_update.py")
         self.assertIn('INSTALL_MUTEX = "SubFlow4_Running_9C1B4A2E"', body)
-        self.assertIn('name = f"SubFlow4_Setup_v{version}.exe"', body)
+        self.assertIn('ASSET_NAME = "Mihbar4_Setup_v%s.exe"', body)
+        self.assertIn('LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe",)', body)
 
     def test_the_user_data_folder_is_still_where_it_was(self):
         body = _read("video_clean.py")

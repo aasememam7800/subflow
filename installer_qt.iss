@@ -16,9 +16,11 @@
 ;   DefaultDirName     Where the previous build already put the program files. Setup reuses
 ;                      the existing folder on upgrade, so renaming this would only move new
 ;                      installs away from upgraded ones.
-;   OutputBaseFilename The release asset the updater looks for by exact name
-;                      (subflow_update.parse_release). Renaming it strands every installed
-;                      copy still running the old updater.
+;   OutputBaseFilename is NOT kept: the installer's file name is the first thing a
+;                      person sees, so it carries the new name. An existing copy's
+;                      updater only knows the old one, so the transition release also
+;                      ships the same bytes as SubFlow4_Setup_vX.Y.Z.exe (see
+;                      subflow_update.LEGACY_ASSET_NAMES and docs/windows-updates.md).
 ;
 ; %LOCALAPPDATA%\SubFlow (settings, presets, models, output) is user data. This installer
 ; never touches it, under either name.
@@ -34,7 +36,7 @@ DefaultDirName={localappdata}\Programs\SubFlow4
 DefaultGroupName=Mihbar 4
 PrivilegesRequired=lowest
 OutputDir=dist
-OutputBaseFilename=SubFlow4_Setup_v{#MyAppVersion}
+OutputBaseFilename=Mihbar4_Setup_v{#MyAppVersion}
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\Mihbar4.exe
 Compression=lzma2

@@ -44,7 +44,22 @@ Sources: [GitHub latest-release API](https://docs.github.com/en/rest/releases/re
    mirrored in `bootstrap.py` and used by the README check). `UI_VERSION` is a
    separate label today; it is not used for update comparison. Pick a stable
    `X.Y.Z`; make the GitHub tag `vX.Y.Z` and attach one exact x64 installer
-   named `SubFlow4_Setup_vX.Y.Z.exe`. No parts or optional tools match the feed.
+   named `Mihbar4_Setup_vX.Y.Z.exe`. No parts or optional tools match the feed.
+
+   **The rename transition.** The installer carries the product name now. A copy
+   installed from a build before the rename runs an updater that only knows
+   `SubFlow4_Setup_vX.Y.Z.exe`, so a release published under the new name alone
+   would leave every existing installation unable to find anything to install,
+   with no error the person could act on. So the first release after the rename
+   ships the same bytes twice: as `Mihbar4_Setup_vX.Y.Z.exe` and as
+   `SubFlow4_Setup_vX.Y.Z.exe`. `subflow_update.parse_release` prefers the new
+   name and falls back to the old one, so new copies download the new name and
+   old copies still update. The two assets must be byte-identical; the digest is
+   checked per asset, so a copy that differs fails verification rather than
+   installing something else. Once the installed base has moved, a later release
+   drops the old name, and `LEGACY_ASSET_NAMES` can be emptied with it. A copy
+   that skips the transition release and only then asks for an update finds no
+   asset it recognises; it needs one manual install to get the current updater.
 2. Build the approved revision with the Windows workflow. Get the complete
    installer from that exact successful run's setup artifact, not a `builds`
    branch or an older CI artifact. `Publish installer parts` targets a Git

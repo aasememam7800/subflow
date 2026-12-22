@@ -530,7 +530,7 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
-          $setup = "dist\SubFlow4_Setup_v$env:APP_VERSION.exe"
+          $setup = "dist\Mihbar4_Setup_v$env:APP_VERSION.exe"
           if (-not (Test-Path $setup)) { Write-Error "$setup was not produced"; exit 1 }
           $f = Get-Item $setup
           "setup_path=$($f.FullName)"
@@ -544,7 +544,7 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
-          $setup = (Resolve-Path "dist\SubFlow4_Setup_v$env:APP_VERSION.exe").Path
+          $setup = (Resolve-Path "dist\Mihbar4_Setup_v$env:APP_VERSION.exe").Path
           $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait -PassThru
           "installer_exit_code=$($p.ExitCode)"
           $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\Mihbar4.exe'
@@ -700,7 +700,7 @@ jobs:
           }
           $targets = @(
             (Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\Mihbar4.exe'),
-            (Resolve-Path "dist\SubFlow4_Setup_v$env:APP_VERSION.exe").Path
+            (Resolve-Path "dist\Mihbar4_Setup_v$env:APP_VERSION.exe").Path
           )
           $bad = 0
           foreach ($target in $targets) {
@@ -736,6 +736,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-setup
-          path: dist/SubFlow4_Setup_*.exe
+          path: dist/Mihbar4_Setup_*.exe
           if-no-files-found: error
           retention-days: 3
