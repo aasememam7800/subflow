@@ -52,11 +52,13 @@ class FakeRegistry:
     HKEY_CURRENT_USER = "HKCU"
     REG_SZ = 1
 
-    def __init__(self, fail=None):
+    def __init__(self, fail=None, refuse=()):
         self.values = {}
         self.created = []
         self.deleted = []
         self.fail = fail
+        # المسارات اللي الصلاحية بتمنع حذفها، زي مفتاح عليه ACL.
+        self.refuse = tuple(refuse)
 
     def CreateKey(self, parent, path):
         if self.fail:
@@ -72,6 +74,10 @@ class FakeRegistry:
     def DeleteKey(self, parent, path):
         if path not in self.values:
             raise FileNotFoundError(2, "not found", path)
+        # winreg بيرفض المفتاح اللي ليه مفاتيح تحته، وبيرفض اللي الصلاحية بتمنعه.
+        # فاكي بيحذف أي حاجة بيعدّي الموديول على مسار ويندوز كان بيرفضه.
+        if path in self.refuse or any(k.startswith(path + "\\") for k in self.values):
+            raise PermissionError(5, "access denied", path)
         self.deleted.append(path)
         del self.values[path]
 
@@ -282,6 +288,75 @@ class ProductOwnership(unittest.TestCase):
         self.assertTrue(explorer_menu.unregister(registry=registry, product="subflow4",
                                                  launcher=self.QT)[0])
         self.assertEqual(registry.values, {})
+
+
+class UpgradePath(unittest.TestCase):
+    """الترقية من مفتاح قديم: التسجيل هو المطلوب، والتنضيف بيجي بعده.
+
+    المفتاح القديم ممكن يكون مبني بشكل مختلف (امتداد شيل جوّاه) أو صلاحيته
+    بتمنع الحذف. في الحالتين المستخدم لازم يطلع بالعنصر الجديد، ومش لازم يطلع
+    بمدخل ليه ليبل ومفيش وراه أمر.
+    """
+
+    QT = r"C:\Users\A B\AppData\Local\Programs\SubFlow4\SubFlow4.exe"
+
+    def seed_old_key(self, registry, extra_subkey=None):
+        """المفتاح اللي نسخة أقدم سابته: أمر بيشغّل نفس البرنامج ده."""
+        old = explorer_menu.key_path("subflow")
+        command = explorer_menu.command_line(self.QT)
+        registry.values[old] = {"": explorer_menu.product_label("subflow"),
+                                "MultiSelectModel": "Player"}
+        registry.values[old + "\\command"] = {"": command}
+        if extra_subkey:
+            registry.values[old + "\\" + extra_subkey] = {"": "a shell extension"}
+        return old, command
+
+    def test_a_stale_key_with_a_shell_extension_does_not_cost_the_new_entry(self):
+        registry = FakeRegistry()
+        old, command = self.seed_old_key(registry, extra_subkey="ContextMenuHandlers")
+        ok, detail = explorer_menu.register(self.QT, None, registry=registry,
+                                           product="subflow4")
+        self.assertTrue(ok, detail)
+        new = explorer_menu.key_path("subflow4")
+        self.assertIn(new, registry.values)
+        self.assertIn(self.QT, registry.values[new + "\\command"][""])
+        # المفتاح القديم مش راضي يطلع، فقعد زي ما كان: أمره معاه، مش ليبل فاضي
+        self.assertIn(old, registry.values)
+        self.assertEqual(registry.values[old + "\\command"][""], command)
+
+    def test_a_stale_key_that_refuses_deletion_leaves_no_dead_entry(self):
+        old = explorer_menu.key_path("subflow")
+        registry = FakeRegistry(refuse=[old])
+        old, command = self.seed_old_key(registry)
+        ok, detail = explorer_menu.register(self.QT, None, registry=registry,
+                                           product="subflow4")
+        self.assertTrue(ok, detail)
+        new = explorer_menu.key_path("subflow4")
+        self.assertIn(self.QT, registry.values[new + "\\command"][""])
+        self.assertEqual(registry.values[old + "\\command"][""], command)
+
+    def test_unregister_does_not_escape_when_the_stale_key_has_structure(self):
+        registry = FakeRegistry()
+        old, command = self.seed_old_key(registry, extra_subkey="ContextMenuHandlers")
+        ok, detail = explorer_menu.unregister(registry=registry, product="subflow4",
+                                             launcher=self.QT)
+        self.assertFalse(ok)
+        self.assertIn(old, detail)
+        self.assertIn("PermissionError", detail)
+        self.assertEqual(registry.values[old + "\\command"][""], command)
+
+    def test_our_own_key_with_structure_is_not_left_as_a_label_alone(self):
+        registry = FakeRegistry()
+        self.assertTrue(explorer_menu.register(self.QT, None, registry=registry,
+                                               product="subflow4")[0])
+        new = explorer_menu.key_path("subflow4")
+        command = registry.values[new + "\\command"][""]
+        registry.values[new + "\\SomeExtension"] = {"": "not ours"}
+        ok, detail = explorer_menu.unregister(registry=registry, product="subflow4")
+        self.assertFalse(ok)
+        self.assertIn(new, detail)
+        self.assertIn("PermissionError", detail)
+        self.assertEqual(registry.values[new + "\\command"][""], command)
 
 
 class InstallersAgree(unittest.TestCase):

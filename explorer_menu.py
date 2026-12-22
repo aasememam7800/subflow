@@ -162,19 +162,61 @@ def stale_copies(registry, launcher, product):
     return found
 
 
-def drop_stale_copies(registry, launcher, product):
+def _command_text(registry, key):
+    """The command under `key`, or "" when there is nothing to read there."""
+    try:
+        with registry.OpenKey(registry.HKEY_CURRENT_USER, key + "\\command") as command:
+            return str(registry.QueryValueEx(command, "")[0])
+    except OSError:
+        return ""
+
+
+def _write_command(registry, key, text):
+    with registry.CreateKey(registry.HKEY_CURRENT_USER, key + "\\command") as command:
+        registry.SetValueEx(command, "", 0, registry.REG_SZ, text)
+
+
+def _note(problems, path, error):
+    if problems is not None:
+        problems.append("%s: %s: %s" % (path, type(error).__name__, error))
+
+
+def drop_stale_copies(registry, launcher, product, problems=None):
     """Remove this program's verb from another product's key. Returns the keys removed.
 
     Only a key whose command runs `launcher` is touched: that is this program's
     own entry under a name we no longer write, not the other program's entry.
+
+    A key that will not come out whole - it has a subkey we did not write, or
+    its permissions refuse the delete - is put back the way it was found, the
+    command included. A label with no command behind it is a dead entry the
+    user can see, so a half-done removal is not something to leave behind. The
+    keys that could not be removed are named in `problems` when the caller
+    passes a list.
     """
     removed = []
     for key in stale_copies(registry, launcher, product):
-        for path in (key + "\\command", key):
-            try:
-                registry.DeleteKey(registry.HKEY_CURRENT_USER, path)
-            except FileNotFoundError:
-                pass
+        text = _command_text(registry, key)
+        try:
+            registry.DeleteKey(registry.HKEY_CURRENT_USER, key + "\\command")
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            _note(problems, key, error)
+            continue
+        try:
+            registry.DeleteKey(registry.HKEY_CURRENT_USER, key)
+        except FileNotFoundError:
+            removed.append(key)
+            continue
+        except OSError as error:
+            if text:
+                try:
+                    _write_command(registry, key, text)
+                except OSError as restore_error:
+                    _note(problems, key, restore_error)
+            _note(problems, key, error)
+            continue
         removed.append(key)
     return removed
 
@@ -242,7 +284,6 @@ def register(launcher, script=None, icon="", registry=None, product=DEFAULT_PROD
         return False, "the Explorer entry is a Windows feature; nothing was written"
     key = key_path(product)
     try:
-        drop_stale_copies(registry, launcher, product)
         with registry.CreateKey(registry.HKEY_CURRENT_USER, key) as verb:
             for name, value in verb_values(icon, product):
                 registry.SetValueEx(verb, name, 0, registry.REG_SZ, value)
@@ -251,6 +292,16 @@ def register(launcher, script=None, icon="", registry=None, product=DEFAULT_PROD
                                     command_line(launcher, script))
     except Exception as error:
         return False, "%s: %s" % (type(error).__name__, error)
+    # The entry exists now, and only then is the old name cleared. Housekeeping
+    # that fails leaves a duplicate entry, which is the smaller thing to leave:
+    # a registration that never happened costs the user the menu item itself.
+    problems = []
+    try:
+        drop_stale_copies(registry, launcher, product, problems)
+    except Exception as error:
+        problems.append("%s: %s" % (type(error).__name__, error))
+    if problems:
+        return True, "%s (the old key was left in place: %s)" % (key, "; ".join(problems))
     return True, key
 
 
@@ -266,15 +317,30 @@ def unregister(registry=None, product=DEFAULT_PRODUCT, launcher=""):
     if registry is None:
         return False, "the Explorer entry is a Windows feature; nothing was removed"
     key = key_path(product)
+    problems = []
+    text = _command_text(registry, key)
     for path in (key + "\\command", key):
         try:
             registry.DeleteKey(registry.HKEY_CURRENT_USER, path)
         except FileNotFoundError:
             pass
         except OSError as error:
-            return False, "%s: %s" % (path, error)
+            _note(problems, path, error)
+            if path == key and text:
+                # Something we did not write keeps the key alive. Give the
+                # command back rather than leave a label with nothing behind it,
+                # and say what could not be removed.
+                try:
+                    _write_command(registry, key, text)
+                except OSError as restore_error:
+                    _note(problems, path, restore_error)
     if launcher:
-        drop_stale_copies(registry, launcher, product)
+        try:
+            drop_stale_copies(registry, launcher, product, problems)
+        except Exception as error:
+            _note(problems, key, error)
+    if problems:
+        return False, "; ".join(problems)
     return True, key
 
 
