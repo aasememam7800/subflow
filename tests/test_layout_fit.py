@@ -1253,6 +1253,34 @@ class PreflightFitTest(unittest.TestCase):
                         "%s %d%% %d files: text is cut in a %d px dialog: %s"
                         % (lang, scale, files, dialog.width(), "; ".join(cut)))
 
+    # ---------- اتجاه النص ----------
+    def test_the_arabic_engine_note_starts_right_to_left(self):
+        """أول حرف قوي في شرح المحرك العربي لازم يكون عربي.
+
+        الشرح كان بيبدأ بـ«Argos»، وهو مقطع لاتيني، فاتجاه الفقرة كان بيتحل
+        LTR والنص بيتترسم بترتيب منطقي من الشمال: القارئ العربي بيقابل آخر
+        الجملة الأول. الكلمات كانت صح والاتجاه غلط، وده حاجة مش بتتشاف في
+        الكود ولا في لقطة إلا لو حد قرا السطر من اليمين.
+
+        الاختبار بيمشي على النص ويطنّش الحروف المحايدة، وأول حرف قوي لازم
+        يكون عربي — فأي إعادة كتابة تبدأ باسم مزوّد لاتيني بترجّع العيب.
+        """
+        import unicodedata
+        self.screen(*self.SMALL)
+        dialog = self.dialog("ar", 100, 3)
+        text = dialog.preset_card.note.text()
+        self.assertTrue(text.strip(), "the engine note is empty in Arabic")
+        strong = [(ch, unicodedata.bidirectional(ch)) for ch in text
+                  if unicodedata.bidirectional(ch) in ("L", "R", "AL")]
+        self.assertTrue(strong, "the note has no strong-directional character")
+        print("\npreflight direction: ar note starts %r (%s)"
+              % (strong[0][0], strong[0][1]))
+        self.assertIn(
+            strong[0][1], ("R", "AL"),
+            "the Arabic note starts with %r (%s), a left-to-right character, so "
+            "the paragraph resolves left to right and the sentence reads "
+            "backwards for an Arabic reader" % (strong[0][0], strong[0][1]))
+
     # ---------- العرض والوصول ----------
     def test_the_body_is_never_wider_than_its_viewport_and_every_control_opens(self):
         """مفيش سكرول أفقي، وكل عنصر في بطاقة القالب بيوصل بالتمرير.
