@@ -10,6 +10,8 @@ import random
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from subtitles import DEFAULT_OUTLINE
+
 from . import bidi, theme
 from .strings import tr
 from .widgets import label
@@ -62,7 +64,7 @@ class VideoSurface(QtWidgets.QGraphicsView):
         self.video_item = None
         self.text = ""
         self.style = {"font_size": 28, "color": "#FFFFFF", "position": "Bottom",
-                      "outline": 3, "family": ""}
+                      "outline": DEFAULT_OUTLINE, "family": ""}
         self._picture = None
         self.player = None
         # أول كادر: Qt مابيرسمش أي إطار على QGraphicsVideoItem قبل التشغيل،
@@ -281,7 +283,7 @@ class VideoSurface(QtWidgets.QGraphicsView):
             y = rect.bottom() - rect.height() * 0.08
         path = QtGui.QPainterPath()
         path.addText(x, y, font, shown)
-        outline = int(self.style.get("outline", 3) or 0)
+        outline = int(self.style.get("outline", DEFAULT_OUTLINE) or 0)
         if outline:
             pen = QtGui.QPen(QtGui.QColor("#000000"), outline, QtCore.Qt.SolidLine,
                              QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
@@ -706,7 +708,7 @@ class LineDetail(QtWidgets.QWidget):
             return
         family = self.style.get("family") or tr("lang_auto")
         bits = ["%s %s" % (family, bidi.number(self.style.get("font_size", 28))),
-                tr("outline_line") % bidi.percent(self.style.get("outline", 3))]
+                tr("outline_line") % bidi.percent(self.style.get("outline", DEFAULT_OUTLINE))]
         self.style_line.setText("  ·  ".join(str(bit) for bit in bits if str(bit).strip()))
 
     def _commit(self, field):
@@ -763,7 +765,7 @@ class _StylePreview(QtWidgets.QWidget):
         y = rect.bottom() - rect.height() * 0.18
         text_path = QtGui.QPainterPath()
         text_path.addText(x, y, font, shown)
-        outline = int(self.style.get("outline", 3) or 0)
+        outline = int(self.style.get("outline", DEFAULT_OUTLINE) or 0)
         if outline:
             painter.strokePath(text_path, QtGui.QPen(QtGui.QColor("#000000"), max(1.0, outline * 0.7),
                                                      QtCore.Qt.SolidLine, QtCore.Qt.RoundCap,
