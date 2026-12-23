@@ -52,11 +52,13 @@ class FakeRegistry:
     HKEY_CURRENT_USER = "HKCU"
     REG_SZ = 1
 
-    def __init__(self, fail=None):
+    def __init__(self, fail=None, refuse=()):
         self.values = {}
         self.created = []
         self.deleted = []
         self.fail = fail
+        # المسارات اللي الصلاحية بتمنع حذفها، زي مفتاح عليه ACL.
+        self.refuse = tuple(refuse)
 
     def CreateKey(self, parent, path):
         if self.fail:
@@ -72,6 +74,10 @@ class FakeRegistry:
     def DeleteKey(self, parent, path):
         if path not in self.values:
             raise FileNotFoundError(2, "not found", path)
+        # winreg بيرفض المفتاح اللي ليه مفاتيح تحته، وبيرفض اللي الصلاحية بتمنعه.
+        # فاكي بيحذف أي حاجة بيعدّي الموديول على مسار ويندوز كان بيرفضه.
+        if path in self.refuse or any(k.startswith(path + "\\") for k in self.values):
+            raise PermissionError(5, "access denied", path)
         self.deleted.append(path)
         del self.values[path]
 
@@ -93,7 +99,7 @@ class RegistrationValues(unittest.TestCase):
         self.assertTrue(explorer_menu.KEY_PATH.endswith("\\" + explorer_menu.VERB))
 
     def test_the_menu_line_is_the_one_he_was_told(self):
-        self.assertEqual(explorer_menu.LABEL, "Extract with SubFlow")
+        self.assertEqual(explorer_menu.LABEL, "Extract with Mihbar")
 
     def test_multi_select_runs_once_for_the_whole_selection(self):
         values = dict(explorer_menu.verb_values())
@@ -201,6 +207,158 @@ class RegisterAndRemove(unittest.TestCase):
         self.assertEqual(explorer_menu.installed_command(), "")
 
 
+class ProductOwnership(unittest.TestCase):
+    """برنامجين، مفتاحين: شيل واحد مايشيلش قايمة التاني.
+
+    النسخة اللي اتجرّبت على ويندوز كان فيها مفتاح واحد للاتنين، فأي uninstaller
+    كان بيمسح قايمة البرنامج التاني معاه. الاختبارات دي بتفشل على الكود القديم.
+    """
+
+    TK = r"C:\Users\A B\AppData\Local\SubFlow\SubFlow.exe"
+    QT = r"C:\Users\A B\AppData\Local\Programs\SubFlow4\SubFlow4.exe"
+
+    def test_the_two_programs_do_not_share_a_key(self):
+        tk = explorer_menu.key_path("subflow")
+        qt = explorer_menu.key_path("subflow4")
+        self.assertNotEqual(tk, qt)
+        self.assertEqual(tk, explorer_menu.KEY_PATH)
+        for key in (tk, qt):
+            self.assertTrue(key.startswith("Software\\Classes\\*\\shell\\"), key)
+
+    def test_the_two_menu_lines_say_which_program_they_are(self):
+        # مفتاحين بنفس الليبل = عنصرين مش متفرّقين في القايمة لما الاتنين مسطّبين
+        self.assertNotEqual(explorer_menu.product_label("subflow"),
+                            explorer_menu.product_label("subflow4"))
+        self.assertEqual(dict(explorer_menu.verb_values(product="subflow4"))[""],
+                         explorer_menu.product_label("subflow4"))
+
+    def test_the_qt_exe_is_its_own_product(self):
+        self.assertEqual(explorer_menu.product_for_exe(self.QT), "subflow4")
+        self.assertEqual(explorer_menu.product_for_exe(self.TK), "subflow")
+        # من الكود المصدري مفيش اسم exe يقول، فالافتراضي هو برنامج Tk
+        self.assertEqual(explorer_menu.product_for_exe(r"C:\Python311\pythonw.exe"),
+                         explorer_menu.DEFAULT_PRODUCT)
+
+    def test_the_product_flag_is_read_and_a_wrong_name_is_refused(self):
+        self.assertEqual(explorer_menu.split_product(["--register-shell", "--product", "subflow4"]),
+                         ("subflow4", ["--register-shell"]))
+        self.assertEqual(explorer_menu.split_product(["--register-shell"])[1],
+                         ["--register-shell"])
+        with self.assertRaises(ValueError):
+            explorer_menu.split_product(["--register-shell", "--product", "subflow5"])
+        with self.assertRaises(ValueError):
+            explorer_menu.split_product(["--register-shell", "--product"])
+
+    def test_uninstalling_one_program_keeps_the_other_menu_entry(self):
+        registry = FakeRegistry()
+        self.assertTrue(explorer_menu.register(self.TK, None, registry=registry,
+                                               product="subflow")[0])
+        self.assertTrue(explorer_menu.register(self.QT, None, registry=registry,
+                                               product="subflow4")[0])
+        self.assertTrue(explorer_menu.unregister(registry=registry, product="subflow4",
+                                                 launcher=self.QT)[0])
+        tk_key = explorer_menu.key_path("subflow")
+        self.assertIn(tk_key, registry.values)
+        self.assertIn(self.TK, registry.values[tk_key + "\\command"][""])
+        self.assertNotIn(explorer_menu.key_path("subflow4"), registry.values)
+
+    def test_a_verb_left_under_the_old_shared_name_is_adopted(self):
+        # النسخة اللي على الجهاز دلوقتي: SubFlow4 كتب المفتاح المشترك
+        registry = FakeRegistry()
+        explorer_menu.register(self.QT, None, registry=registry, product="subflow")
+        self.assertIn(explorer_menu.key_path("subflow"), registry.values)
+        self.assertTrue(explorer_menu.register(self.QT, None, registry=registry,
+                                               product="subflow4")[0])
+        # المفتاح القديم كان للبرنامج ده نفسه، فبيتشال: مفيش عنصر ميت ولا مكرر
+        self.assertNotIn(explorer_menu.key_path("subflow"), registry.values)
+        self.assertIn(explorer_menu.key_path("subflow4"), registry.values)
+
+    def test_a_key_that_runs_the_other_program_is_left_alone(self):
+        registry = FakeRegistry()
+        explorer_menu.register(self.TK, None, registry=registry, product="subflow")
+        explorer_menu.register(self.QT, None, registry=registry, product="subflow4")
+        tk_key = explorer_menu.key_path("subflow")
+        self.assertIn(tk_key, registry.values)
+        self.assertIn(self.TK, registry.values[tk_key + "\\command"][""])
+
+    def test_uninstalling_removes_the_stale_copy_of_this_program(self):
+        # نسخة قديمة كتبت الاسم المشترك، والبرنامج بيتشال قبل ما حد يستخدمه تاني
+        registry = FakeRegistry()
+        explorer_menu.register(self.QT, None, registry=registry, product="subflow")
+        self.assertTrue(explorer_menu.unregister(registry=registry, product="subflow4",
+                                                 launcher=self.QT)[0])
+        self.assertEqual(registry.values, {})
+
+
+class UpgradePath(unittest.TestCase):
+    """الترقية من مفتاح قديم: التسجيل هو المطلوب، والتنضيف بيجي بعده.
+
+    المفتاح القديم ممكن يكون مبني بشكل مختلف (امتداد شيل جوّاه) أو صلاحيته
+    بتمنع الحذف. في الحالتين المستخدم لازم يطلع بالعنصر الجديد، ومش لازم يطلع
+    بمدخل ليه ليبل ومفيش وراه أمر.
+    """
+
+    QT = r"C:\Users\A B\AppData\Local\Programs\SubFlow4\SubFlow4.exe"
+
+    def seed_old_key(self, registry, extra_subkey=None):
+        """المفتاح اللي نسخة أقدم سابته: أمر بيشغّل نفس البرنامج ده."""
+        old = explorer_menu.key_path("subflow")
+        command = explorer_menu.command_line(self.QT)
+        registry.values[old] = {"": explorer_menu.product_label("subflow"),
+                                "MultiSelectModel": "Player"}
+        registry.values[old + "\\command"] = {"": command}
+        if extra_subkey:
+            registry.values[old + "\\" + extra_subkey] = {"": "a shell extension"}
+        return old, command
+
+    def test_a_stale_key_with_a_shell_extension_does_not_cost_the_new_entry(self):
+        registry = FakeRegistry()
+        old, command = self.seed_old_key(registry, extra_subkey="ContextMenuHandlers")
+        ok, detail = explorer_menu.register(self.QT, None, registry=registry,
+                                           product="subflow4")
+        self.assertTrue(ok, detail)
+        new = explorer_menu.key_path("subflow4")
+        self.assertIn(new, registry.values)
+        self.assertIn(self.QT, registry.values[new + "\\command"][""])
+        # المفتاح القديم مش راضي يطلع، فقعد زي ما كان: أمره معاه، مش ليبل فاضي
+        self.assertIn(old, registry.values)
+        self.assertEqual(registry.values[old + "\\command"][""], command)
+
+    def test_a_stale_key_that_refuses_deletion_leaves_no_dead_entry(self):
+        old = explorer_menu.key_path("subflow")
+        registry = FakeRegistry(refuse=[old])
+        old, command = self.seed_old_key(registry)
+        ok, detail = explorer_menu.register(self.QT, None, registry=registry,
+                                           product="subflow4")
+        self.assertTrue(ok, detail)
+        new = explorer_menu.key_path("subflow4")
+        self.assertIn(self.QT, registry.values[new + "\\command"][""])
+        self.assertEqual(registry.values[old + "\\command"][""], command)
+
+    def test_unregister_does_not_escape_when_the_stale_key_has_structure(self):
+        registry = FakeRegistry()
+        old, command = self.seed_old_key(registry, extra_subkey="ContextMenuHandlers")
+        ok, detail = explorer_menu.unregister(registry=registry, product="subflow4",
+                                             launcher=self.QT)
+        self.assertFalse(ok)
+        self.assertIn(old, detail)
+        self.assertIn("PermissionError", detail)
+        self.assertEqual(registry.values[old + "\\command"][""], command)
+
+    def test_our_own_key_with_structure_is_not_left_as_a_label_alone(self):
+        registry = FakeRegistry()
+        self.assertTrue(explorer_menu.register(self.QT, None, registry=registry,
+                                               product="subflow4")[0])
+        new = explorer_menu.key_path("subflow4")
+        command = registry.values[new + "\\command"][""]
+        registry.values[new + "\\SomeExtension"] = {"": "not ours"}
+        ok, detail = explorer_menu.unregister(registry=registry, product="subflow4")
+        self.assertFalse(ok)
+        self.assertIn(new, detail)
+        self.assertIn("PermissionError", detail)
+        self.assertEqual(registry.values[new + "\\command"][""], command)
+
+
 class InstallersAgree(unittest.TestCase):
     """اللي بيسطّب هو اللي بيشيل: نفس المفتاح، ومفيش نسخة تانية من القيم."""
 
@@ -223,8 +381,20 @@ class InstallersAgree(unittest.TestCase):
     def test_the_inno_installer_registers_and_unregisters(self):
         text = _read("installer_qt.iss")
         self.assertIn('[UninstallRun]', text)
-        self.assertIn('Parameters: "--register-shell"', text)
-        self.assertIn('Parameters: "--unregister-shell"', text)
+        self.assertIn('Parameters: "--register-shell --product subflow4"', text)
+        self.assertIn('Parameters: "--unregister-shell --product subflow4"', text)
+
+    def test_the_qt_installers_name_the_key_they_own(self):
+        # الاسم الصريح مش بس اسم الـexe: لو الـexe اتغيّر، الملكية تفضل هي هي
+        for name in ("installer_qt.nsi", "installer_qt.iss"):
+            text = _read(name)
+            self.assertIn("--register-shell --product subflow4", text, name)
+            self.assertIn("--unregister-shell --product subflow4", text, name)
+
+    def test_the_tk_uninstaller_deletes_only_the_tk_key(self):
+        text = _read("uninstall.bat")
+        self.assertIn('reg delete "HKCU\\%s" /f' % explorer_menu.key_path("subflow"), text)
+        self.assertNotIn("shell\\SubFlow4", text)
 
 
 CHILD = """
@@ -402,6 +572,118 @@ class Handover(unittest.TestCase):
         self.assertEqual(video_clean.take_open_paths(),
                          [r"C:\a.mp4", r"C:\b.srt", r"C:\c.mp3"])
         self.assertEqual(video_clean.take_open_paths(), [])
+
+
+class RenameUpgrade(unittest.TestCase):
+    """الترقية بعد تغيير اسم الـexe: المفتاح القديم بيشاور على ملف اتشال.
+
+    النسخة القديمة كتبت الأمر باسم الـexe اللي كان وقتها. النسخة الجديدة
+    بتنزّل اسم تاني وبتمسح القديم، فالمفتاح القديم بيفضل عنصر في القايمة بيفتح
+    حاجة مش موجودة - نفس عيب الاختصار القديم، بس في الريجستري. الاختبارات دي
+    بتثبت التنضيف، وبتحده: مفتاح برنامج لسه مسطّب أو في مجلد تاني ما بيتلمسش.
+    """
+
+    OLD_QT = r"C:\Users\A B\AppData\Local\Programs\SubFlow4\SubFlow4.exe"
+    NEW_QT = r"C:\Users\A B\AppData\Local\Programs\SubFlow4\Mihbar4.exe"
+    OLD_TK = r"C:\Users\A B\AppData\Local\SubFlow\SubFlow.exe"
+    NEW_TK = r"C:\Users\A B\AppData\Local\SubFlow\Mihbar.exe"
+    ELSEWHERE = r"D:\Somewhere\Else\SubFlow4.exe"
+
+    def exists_only(self, *names):
+        wanted = tuple(name.lower() for name in names)
+        return lambda path: str(path).replace("\\", "/").rsplit("/", 1)[-1].lower() in wanted
+
+    def commands(self, registry):
+        return {key: value.get("") for key, value in registry.values.items()
+                if key.endswith("\\command")}
+
+    def test_an_old_install_under_the_shared_key_leaves_no_dead_entry_after_the_rename(self):
+        """القاعدة: بعد الترقية مفيش مفتاح أمره بيشاور على ملف غير اللي اتسجّل.
+
+        مش بنقول إن الملف موجود على القرص - بنقول إن الأمر بيسمّي البرنامج اللي
+        اتسجّل دلوقتي، وده اللي بيتحقق منه.
+        """
+        registry = FakeRegistry()
+        # النسخة اللي قبل #149 كتبت برنامج Qt تحت الاسم المشترك
+        explorer_menu.register(self.OLD_QT, None, registry=registry, product="subflow")
+        explorer_menu.register(self.NEW_QT, None, registry=registry, product="subflow4",
+                               exists=self.exists_only("Mihbar4.exe"))
+        commands = self.commands(registry)
+        self.assertEqual(list(commands), [explorer_menu.key_path("subflow4") + "\\command"],
+                         commands)
+        self.assertIn("Mihbar4.exe", commands[explorer_menu.key_path("subflow4") + "\\command"])
+
+    def test_the_adopted_key_carries_the_new_label_not_the_old_one(self):
+        registry = FakeRegistry()
+        explorer_menu.register(self.OLD_QT, None, registry=registry, product="subflow")
+        explorer_menu.register(self.NEW_QT, None, registry=registry, product="subflow4",
+                               exists=self.exists_only("Mihbar4.exe"))
+        key = explorer_menu.key_path("subflow4")
+        self.assertEqual(registry.values[key][""], explorer_menu.product_label("subflow4"))
+        self.assertNotIn("SubFlow 4", registry.values[key][""])
+
+    def test_uninstalling_one_product_leaves_the_other_in_the_same_folder(self):
+        for first, second in (("subflow", "subflow4"), ("subflow4", "subflow")):
+            registry = FakeRegistry()
+            explorer_menu.register(self.NEW_TK, None, registry=registry, product="subflow",
+                                   exists=lambda path: True)
+            explorer_menu.register(self.NEW_QT, None, registry=registry, product="subflow4",
+                                   exists=lambda path: True)
+            explorer_menu.unregister(registry=registry, product=first,
+                                     launcher=self.NEW_TK if first == "subflow" else self.NEW_QT)
+            self.assertIn(explorer_menu.key_path(second), registry.values,
+                          "uninstalling %s took %s with it" % (first, second))
+
+    def test_a_stale_copy_of_the_same_product_is_still_removed_after_the_rename(self):
+        registry = FakeRegistry()
+        explorer_menu.register(self.OLD_QT, None, registry=registry, product="subflow4")
+        explorer_menu.register(self.NEW_QT, None, registry=registry, product="subflow4",
+                               exists=self.exists_only("Mihbar4.exe"))
+        self.assertEqual(list(self.commands(registry)),
+                         [explorer_menu.key_path("subflow4") + "\\command"])
+
+    def test_a_copy_in_another_folder_is_not_adopted_or_removed(self):
+        registry = FakeRegistry()
+        explorer_menu.register(self.ELSEWHERE, None, registry=registry, product="subflow4")
+        explorer_menu.register(self.NEW_QT, None, registry=registry, product="subflow4",
+                               exists=self.exists_only("Mihbar4.exe"))
+        commands = self.commands(registry)
+        self.assertIn(explorer_menu.key_path("subflow4") + "\\command", commands)
+        self.assertIn("Mihbar4.exe", commands[explorer_menu.key_path("subflow4") + "\\command"])
+
+    def test_the_four_exe_names_map_to_two_products(self):
+        self.assertEqual(explorer_menu.product_for_exe("Mihbar.exe"), "subflow")
+        self.assertEqual(explorer_menu.product_for_exe("Mihbar4.exe"), "subflow4")
+        self.assertEqual(explorer_menu.product_for_exe("SubFlow.exe"), "subflow")
+        self.assertEqual(explorer_menu.product_for_exe("SubFlow4.exe"), "subflow4")
+        # من غير --product، البرنامج الشغّال هو اللي بيقول
+        original = sys.executable
+        try:
+            sys.executable = r"C:\App\Mihbar4.exe"
+            self.assertEqual(explorer_menu.split_product(["--register-shell"]),
+                             ("subflow4", ["--register-shell"]))
+        finally:
+            sys.executable = original
+
+    def test_a_launcher_in_the_same_folder_with_a_different_product_is_never_treated_as_the_same_program(self):
+        self.assertFalse(explorer_menu._same_program(
+            '"%s" --open-paths "%%1"' % self.OLD_TK, self.NEW_QT))
+        self.assertTrue(explorer_menu._same_program(
+            '"%s" --open-paths "%%1"' % self.OLD_QT, self.NEW_QT))
+
+    def test_the_legacy_shared_key_is_kept_when_the_old_executable_still_exists(self):
+        """الضابط السالب للتنضيف: برنامج لسه مسطّب ما بيتشالش.
+
+        النسخة القديمة من Tk لسه على الجهاز باسمها القديم، فمفتاحها وأمره
+        بيفضلوا زي ما هما.
+        """
+        registry = FakeRegistry()
+        explorer_menu.register(self.OLD_TK, None, registry=registry, product="subflow")
+        explorer_menu.register(self.NEW_QT, None, registry=registry, product="subflow4",
+                               exists=lambda path: True)
+        tk_key = explorer_menu.key_path("subflow")
+        self.assertIn(tk_key, registry.values)
+        self.assertIn("SubFlow.exe", registry.values[tk_key + "\\command"][""])
 
 
 if __name__ == "__main__":

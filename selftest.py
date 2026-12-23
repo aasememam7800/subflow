@@ -303,7 +303,7 @@ def t_tool_mode():
 
 
 def main():
-    print("SubFlow self-test")
+    print("Mihbar self-test")
     print("=" * 60)
     try:
         build_media()

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SubFlow release gate - static checks that run anywhere, no Windows needed.
+"""Mihbar release gate - static checks that run anywhere, no Windows needed.
 
     py -3.11 check_release.py            # static checks only
     py -3.11 check_release.py --selftest # static checks + the behaviour tests
@@ -36,7 +36,7 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
             "engine.py", "diag.py", "events.py", "explorer_menu.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "delivery_qa.py", "vertical_output.py", "glossary_tm.py", "memory_io.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "filestate.py", "THIRD_PARTY_LICENSES.md", "ffmpeg.json",
             "licenses/README.md", "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt",
-            "licenses/Apache-2.0.txt", "SubFlow4.bat", "subflow_qt_main.py", "UNIFIED.md"]
+            "licenses/Apache-2.0.txt", "Mihbar4.bat", "subflow_qt_main.py", "UNIFIED.md"]
 
 
 def read(name):
@@ -410,8 +410,9 @@ def ci_honesty_problems(root=HERE):
     """CI must run every discovered test, not unittest discover's subset.
 
     Pure-ish: reads files under root only. No workflow (packaged tree)
-    means nothing to guard; a workflow that reverts to discover, or a
-    missing runner/baseline, is a release-blocking problem.
+    means nothing to guard; a workflow that reverts to discover, that runs the
+    inventory check without the history it compares against, or that carries a
+    committed inventory again, is a release-blocking problem.
     """
     workflow_path = os.path.join(root, ".github", "workflows",
                                  "build-windows.yml")
@@ -427,18 +428,44 @@ def ci_honesty_problems(root=HERE):
                         "which silently skips plain test_* functions")
     if not os.path.exists(os.path.join(root, "tools", "run_tests.py")):
         problems.append("tools/run_tests.py missing")
-    baseline_path = os.path.join(root, "tools", "test_baseline.json")
-    if not os.path.exists(baseline_path):
-        problems.append("tools/test_baseline.json missing")
-    else:
+    # The inventory check compares the tree with the base commit, so a
+    # checkout without the history has nothing to compare against. A shallow
+    # checkout does not fail that check, it fails it closed: every run would
+    # report no base. Requiring it here keeps the two in step.
+    checkouts = workflow.count("actions/checkout@")
+    full = workflow.count("fetch-depth: 0")
+    if full != checkouts:
+        problems.append("build-windows.yml checks out %d time(s) and asks for "
+                        "full history %d time(s); the inventory check needs "
+                        "the base commit in every job that runs it"
+                        % (checkouts, full))
+    if "--check-baseline" not in workflow:
+        problems.append("build-windows.yml never runs the inventory check "
+                        "(tools/run_tests.py --check-baseline)")
+    # A committed inventory is what this rule used to require. It is a problem
+    # now: the reference is the base commit, so a file here would be a file
+    # nothing reads that every pull request still has to carry.
+    if os.path.exists(os.path.join(root, "tools", "test_baseline.json")):
+        problems.append("tools/test_baseline.json is back: the inventory is "
+                        "read from the base commit now, so this file would "
+                        "only be a merge conflict with a number in it")
+    removals_path = os.path.join(root, "tools", "test_removals.json")
+    if os.path.exists(removals_path):
         try:
-            with open(baseline_path, encoding="utf-8") as handle:
-                baseline = json.load(handle)
-            if not isinstance(baseline, dict) or not baseline:
-                problems.append("tools/test_baseline.json is empty or not "
-                                "an object")
+            with open(removals_path, encoding="utf-8") as handle:
+                removals = json.load(handle)
         except ValueError:
-            problems.append("tools/test_baseline.json is not valid JSON")
+            problems.append("tools/test_removals.json is not valid JSON")
+        else:
+            if not isinstance(removals, dict):
+                problems.append("tools/test_removals.json is not an object")
+            else:
+                for key in sorted(removals):
+                    reason = removals[key]
+                    if not isinstance(key, str) or not isinstance(reason, str) \
+                            or not reason.strip():
+                        problems.append("tools/test_removals.json records %r "
+                                        "with no reason" % (key,))
     return problems
 
 
@@ -508,6 +535,32 @@ def unreachable_problems():
     return problems
 
 
+def rule_version_readback():
+    """الرقم اللي جوّه الـexe لازم يتقرا من الملف المبني نفسه.
+
+    tools/version_stamp.py بيكتب المورد، لكن «المورد مكتوب» و«ويندوز بيقراه من
+    الملف اللي بنشحنه» ادعاءين مختلفين. القاعدة دي بتتأكد إن خط CI بيفتح الـexe
+    المبني ويقرا منه VersionInfo، مش إنه بيقرا الرقم من المصدر.
+    """
+    workflow = os.path.join(HERE, ".github", "workflows", "build-windows.yml")
+    if not os.path.exists(workflow):
+        ok("18 version read back from the exe", "no workflow (packaged tree)")
+        return
+    sys.path.insert(0, os.path.join(HERE, "tools"))
+    try:
+        import version_stamp
+    except Exception as error:
+        bad("18 version read back from the exe",
+            "tools/version_stamp.py cannot be imported: %s" % error)
+        return
+    with open(workflow, encoding="utf-8") as handle:
+        problems = version_stamp.readback_problems(handle.read())
+    if problems:
+        bad("18 version read back from the exe", "; ".join(problems))
+    else:
+        ok("18 version read back from the exe", "build-windows.yml reads VersionInfo")
+
+
 def rule_unreachable():
     problems = unreachable_problems()
     if problems:
@@ -520,7 +573,66 @@ def rule_ci_honesty():
     if problems:
         bad("14 CI runs every discovered test", "; ".join(problems))
     else:
-        ok("14 CI runs every discovered test", "tools/run_tests.py + baseline")
+        ok("14 CI runs every discovered test",
+           "tools/run_tests.py + the base commit")
+
+
+def shard_count_problems(root=HERE):
+    """The tests job's shard matrix and the timings job's expectation must agree.
+
+    How many shards exist is a literal in the tests job (`shard: [1, 2, 3, 4]`).
+    How many the comparator waits for is a separate literal in the timings job
+    (`check_timings.py --expect 4`). Adding a fifth shard means changing both,
+    and nothing else notices when only one of them changes: the comparator would
+    then wait for a shard that never runs, or accept a set that is short of the
+    matrix - which is the hole the comparator was fixed to close, reopened from
+    the other side.
+    """
+    workflow_path = os.path.join(root, ".github", "workflows",
+                                 "build-windows.yml")
+    if not os.path.exists(workflow_path):
+        return []
+    with open(workflow_path, encoding="utf-8") as handle:
+        workflow = handle.read()
+    matrix = re.search(r"^\s*shard:\s*\[([^\]]*)\]", workflow, re.MULTILINE)
+    expect = re.search(r"check_timings\.py\s+--expect\s+(\d+)", workflow)
+    problems = []
+    if matrix is None:
+        problems.append("build-windows.yml declares no shard matrix "
+                        "(`shard: [1, 2, ...]`) for the timings job to agree with")
+    if expect is None:
+        problems.append("build-windows.yml never tells tools/check_timings.py "
+                        "how many shards to expect (`--expect N`)")
+    if problems:
+        return problems
+    entries = [piece.strip() for piece in matrix.group(1).split(",")
+               if piece.strip()]
+    try:
+        numbers = [int(piece) for piece in entries]
+    except ValueError:
+        return ["build-windows.yml's shard matrix is not a list of numbers: [%s]"
+                % matrix.group(1).strip()]
+    wanted = int(expect.group(1))
+    if numbers == list(range(1, wanted + 1)):
+        return []
+    matrix_line = workflow.count("\n", 0, matrix.start()) + 1
+    expect_line = workflow.count("\n", 0, expect.start()) + 1
+    return ["build-windows.yml line %d declares %d shard(s) (%s) and line %d "
+            "tells check_timings.py to expect %d; a shard added or removed in "
+            "one place has to be added or removed in the other, or the "
+            "comparator waits for a shard that never runs or reads a set that "
+            "is short of the matrix as the whole run"
+            % (matrix_line, len(numbers), ", ".join(str(number) for number in numbers),
+               expect_line, wanted)]
+
+
+def rule_shard_count():
+    problems = shard_count_problems()
+    if problems:
+        bad("18 shard count matches the timings job", "; ".join(problems))
+    else:
+        ok("18 shard count matches the timings job",
+           "the tests matrix and check_timings.py --expect")
 
 
 def setup_list_problems(root=HERE):
@@ -562,8 +674,46 @@ def rule_setup_lists():
         ok("15 setup.bat lists come from one list", "tools/setup_files.txt")
 
 
+def rule_stamp():
+    """الـexe لازم يقول نسخته، والرقم من APP_VERSION ومطابق لتاج الإصدار.
+
+    البناء المثبت كان FileVersion/ProductVersion فاضيين، فمفيش طريقة تعرف أي
+    نسخة شغالة على جهاز حد. القاعدة دي بتمنع الرقم يرجع يتفرّق: الـspecs لازم
+    تاخده من tools/version_stamp.py، والرقم لازم يطابق التاج لو الكوميت متاج.
+    """
+    sys.path.insert(0, os.path.join(HERE, "tools"))
+    try:
+        import version_stamp
+    except Exception as error:
+        bad("17 exe version stamp",
+            "tools/version_stamp.py cannot be imported: %s" % error)
+        return
+    problems = []
+    for name in ("subflow_qt.spec", "subflow.spec"):
+        path = os.path.join(HERE, name)
+        if not os.path.exists(path):
+            problems.append("%s is missing" % name)
+            continue
+        with open(path, encoding="utf-8") as handle:
+            problems.extend(version_stamp.spec_problems(handle.read(), name))
+    version = None
+    try:
+        version = version_stamp.app_version(HERE)
+        version_stamp.version_tuple(version)
+    except SystemExit as error:
+        problems.append(str(error))
+    if version:
+        mismatch = version_stamp.tag_problem(version, version_stamp.tags_at_head(HERE))
+        if mismatch:
+            problems.append(mismatch)
+    if problems:
+        bad("17 exe version stamp", "; ".join(problems))
+    else:
+        ok("17 exe version stamp", "both specs, from APP_VERSION %s" % version)
+
+
 def main():
-    print("SubFlow release check - %s" % HERE)
+    print("Mihbar release check - %s" % HERE)
     print("=" * 62)
     rule_files()
     rule_compile()
@@ -578,7 +728,10 @@ def main():
     rule_licenses()
     rule_ci_honesty()
     rule_setup_lists()
+    rule_stamp()
+    rule_version_readback()
     rule_unreachable()
+    rule_shard_count()
     if "--selftest" in sys.argv:
         rule_selftest()
     print("=" * 62)

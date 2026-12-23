@@ -1,0 +1,309 @@
+# -*- coding: utf-8 -*-
+"""فحص الترقية: اللقط قبل الترقية، والتأكد بعدها.
+
+الفحص ده هو النص اللي بيتأكد إن الترقية فوق نسخة مسطّبة عملت الصح: اختصارات
+النسخة القديمة راحت، اختصار النسخة الجديدة موجود، والملفات اللي كتبتها النسخة
+القديمة لسه زي ما هي.
+
+بيتشغّل هنا على مجلدات مؤقتة بدل ويندوز: الاختصار ملف، فالمجلد المؤقت يكفي
+لاختبار المنطق. اللي مش بيتختبر هنا هو التسطيب الحقيقي نفسه.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOL = os.path.join(ROOT, "tools", "check_upgrade.py")
+
+
+def run(*args):
+    return subprocess.run([sys.executable, TOOL] + list(args),
+                          capture_output=True, text=True)
+
+
+class UpgradeCheckTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.desktop = self.path("Desktop")
+        self.programs = self.path("Programs")
+        self.data = self.path("SubFlow")
+        os.makedirs(self.desktop)
+        os.makedirs(self.programs)
+        os.makedirs(os.path.join(self.data, "output"))
+        self.settings = self.path("SubFlow", "settings.json")
+        self.output = self.path("SubFlow", "output", "probe.srt")
+        self.old_desktop = self.path("Desktop", "SubFlow 4.lnk")
+        self.old_start = self.path("Programs", "SubFlow 4.lnk")
+        self.new_start = self.path("Programs", "Mihbar 4.lnk")
+        self.before = self.path("before.json")
+
+    def path(self, *parts):
+        return os.path.join(self.root, *parts)
+
+    def write(self, path, body):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(body)
+
+    def record(self):
+        return run("record", "--before", self.before,
+                   "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                   "--new-shortcut", self.new_start,
+                   "--data", self.settings, "--data", self.output)
+
+    def install_old(self):
+        self.write(self.old_desktop, "shortcut")
+        self.write(self.old_start, "shortcut")
+        self.write(self.settings, '{"update_check_enabled": false}')
+        self.write(self.output, "1\n00:00:01,000 --> 00:00:02,000\nhello\n")
+
+    def test_a_good_upgrade_passes(self):
+        self.install_old()
+        self.assertEqual(0, self.record().returncode)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_a_surviving_old_shortcut_fails_and_names_it(self):
+        # ده بالظبط العيب اللي النهارده: الاختصار القديم بيفضل بيشاور على exe اتشال
+        self.install_old()
+        self.assertEqual(0, self.record().returncode)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before)
+        self.assertEqual(1, result.returncode)
+        self.assertIn(self.old_desktop, result.stderr)
+        self.assertIn(self.old_start, result.stderr)
+
+    def test_a_missing_new_shortcut_fails_and_names_it(self):
+        self.install_old()
+        self.assertEqual(0, self.record().returncode)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        result = run("verify", "--before", self.before)
+        self.assertEqual(1, result.returncode)
+        self.assertIn(self.new_start, result.stderr)
+
+    def test_a_deleted_data_file_fails_and_names_it(self):
+        self.install_old()
+        self.assertEqual(0, self.record().returncode)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        os.remove(self.output)
+        result = run("verify", "--before", self.before)
+        self.assertEqual(1, result.returncode)
+        self.assertIn(self.output, result.stderr)
+
+    def test_a_rewritten_settings_file_fails_even_though_it_still_exists(self):
+        """الملف اللي بيتحوّل لشكل جديد بيفضل موجود وبيضيّع الإعداد.
+
+        الوجود لوحده مش دليل، فبنقارن المحتوى.
+        """
+        self.install_old()
+        self.assertEqual(0, self.record().returncode)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        self.write(self.settings, '{"update_check_enabled": true}')
+        result = run("verify", "--before", self.before)
+        self.assertEqual(1, result.returncode)
+        self.assertIn(self.settings, result.stderr)
+
+    def test_a_file_the_new_build_does_not_ship_is_a_leftover(self):
+        """الملف اللي النسخة القديمة حطته والجديدة ما بتنزّلوش: Setup سابه، مش استبدلته.
+
+        الـexe القديم هو الحالة اللي بتهم - ده اللي الاختصار القديم بيشاور عليه -
+        بس أي موديول قديم بيعدّ بنفس القاعدة.
+        """
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "SubFlow4.exe"), "old exe")
+        self.write(os.path.join(installed, "_internal", "app.ico"), "icon")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(shipped, "_internal", "app.ico"), "icon")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(1, result.returncode)
+        self.assertIn(os.path.join(installed, "SubFlow4.exe"), result.stderr)
+        self.assertNotIn("app.ico", result.stderr)
+
+    def test_the_same_file_shipped_by_both_builds_is_not_a_leftover(self):
+        """الملف اللي النسختين بتنزّلهوش واحد: مش leftover، هو الملف نفسه اتبدّل."""
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "_internal", "app.ico"), "icon")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(shipped, "_internal", "app.ico"), "icon")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_the_uninstaller_setup_writes_itself_is_not_a_leftover(self):
+        """unins000.exe و unins000.dat بيكتبهم Setup نفسه في كل تسطيب.
+
+        القديم حطهم، فبيلاقوا في اللقطة، ومفيش بيلد بينزّلهم، والجديد بيكتبهم فوق
+        القديم في نفس المكان. لو حسبناهم leftover كل ترقية هتفشل.
+        """
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "unins000.exe"), "old uninstaller")
+        self.write(os.path.join(installed, "unins000.dat"), "old log")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_a_stale_module_is_still_a_leftover_beside_setup_s_own_files(self):
+        """الاستثناء للـuninstaller بس: أي ملف قديم تاني لسه بيتحسب."""
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "unins000.exe"), "old uninstaller")
+        self.write(os.path.join(installed, "old_helper.py"), "stale module")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("old_helper.py", result.stderr)
+        self.assertNotIn("unins000", result.stderr)
+
+    def test_record_does_not_claim_the_upgrade_behaved(self):
+        """الـrecord بيسجّل اللي موجود، ومش بيقول حاجة عن ترقية لسه ما حصلتش.
+
+        الشكل اللي اتشال: الاتنين كانوا بيطبعوا نفس سطر النجاح، فاللوج كان بيقول
+        "الترقية سابت الاختصارات والبيانات زي ما هي" قبل ما أي ترقية تحصل.
+        """
+        self.install_old()
+        result = self.record()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("recorded 2 old shortcut(s)", result.stdout)
+        self.assertNotIn("the upgrade left", result.stdout)
+
+    def test_a_pass_says_what_it_compared(self):
+        """النجاح بيقول عدّد إيه: كام ملف قديم، كام منهم البيلد مش بينزّلهم، وكام لسه موجود.
+
+        "ok" لوحده بيطلب من القارئ يثق؛ التلات أرقام دي هو اللي يقدر يتأكد منهم.
+        """
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "SubFlow4.exe"), "old exe")
+        self.write(os.path.join(installed, "_internal", "app.ico"), "icon")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(shipped, "_internal", "app.ico"), "icon")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        os.remove(os.path.join(installed, "SubFlow4.exe"))
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("compared 3 installed file(s); 1 not shipped by this build; "
+                      "0 of those still present", result.stdout)
+
+    def test_record_refuses_an_install_folder_that_is_empty(self):
+        """مجلد التسطيب اللي فيه صفر ملفات مش لقطة: معناها إن المسار غلط."""
+        empty = self.path("Programs", "SubFlow4")
+        os.makedirs(empty)
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", empty,
+                     "--old-shortcut", self.old_desktop,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("put no files there", result.stderr)
+
+    def test_the_job_asserts_the_old_exe_is_gone(self):
+        path = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
+        with open(path, encoding="utf-8") as handle:
+            body = handle.read()
+        self.assertIn("SubFlow4.exe", body)
+        self.assertIn("is still there after the upgrade", body)
+        self.assertIn("--shipped-dir", body)
+
+    def test_record_refuses_to_snapshot_a_file_that_is_not_there(self):
+        self.assertEqual(1, self.record().returncode)
+        self.assertFalse(os.path.exists(self.before), "a failed record must not write a snapshot")
+
+
+class WorkflowWiringTest(unittest.TestCase):
+    def test_the_before_build_is_a_pinned_pre_rename_commit(self):
+        """الـ"قبل" مثبّت على كوميت قديم، ومش base الـpull request.
+
+        أول تشغيل للجوب فشل لأن الـbase بقى Mihbar خلاص: البي-build اللي قبله بقى
+        بيطلع Mihbar4_Setup، والجوب بيدوّر على SubFlow4_Setup. التثبيت ده هو اللي
+        بيمنع التكرار، والتأكيد جوه الستيب بيمنع حد إنه "يصلّحه" ويرجّعه للـbase.
+        """
+        path = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
+        with open(path, encoding="utf-8") as handle:
+            body = handle.read()
+        self.assertIn("364f4084c5878d3f0c176537ba6185ce53f4e44f", body)
+        self.assertNotIn("github.event.pull_request.base.sha", body)
+        self.assertIn("the before-tree is not an old install", body)
+        self.assertIn("OutputBaseFilename=SubFlow4_Setup_v", body)
+
+    def test_the_upgrade_job_runs_the_checker_around_a_real_install(self):
+        path = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
+        with open(path, encoding="utf-8") as handle:
+            body = handle.read()
+        self.assertIn("tools/check_upgrade.py record", body)
+        self.assertIn("tools/check_upgrade.py verify", body)
+        # بينسطّب القديم، وبيغيّر حاجة، وبعدين الجديد فوقه
+        self.assertIn("installer_qt.iss", body)
+        self.assertIn("/VERYSILENT", body)
+        self.assertEqual(2, body.count("/VERYSILENT"), "it must install twice: old, then new")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

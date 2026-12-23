@@ -1,13 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec for SubFlow (onedir). Build with:  pyinstaller --noconfirm subflow.spec
+# PyInstaller spec for Mihbar (onedir). Build with:  pyinstaller --noconfirm subflow.spec
 #
 # Why onedir and not onefile: onefile unpacks ~hundreds of MB to %TEMP% on every start
 # (slow launch, more antivirus false positives). The NSIS installer packs the onedir folder.
 import os
+import sys
 from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 HERE = os.path.abspath(SPECPATH)
 TOOLS = os.path.join(HERE, "build", "tools")
+
+# The version resource. An installed exe has to say which build it is, and the
+# number comes from APP_VERSION in video_clean.py so it cannot drift from the
+# release tag (tools/version_stamp.py refuses a tag that disagrees).
+sys.path.insert(0, os.path.join(HERE, "tools"))
+import version_stamp
+VERSION_FILE = version_stamp.build(os.path.join(HERE, "build", "version_info_tk.txt"),
+                                   exe_name="Mihbar", product_name="Mihbar",
+                                   description="Mihbar", root=HERE)
 
 # ffmpeg / ffprobe must ship inside the app (video_clean.tool_path looks in tools/).
 for needed in ("ffmpeg.exe", "ffprobe.exe", "LICENSE", "README.txt"):
@@ -41,7 +51,7 @@ hiddenimports = ["ui", "i18n", "exports", "explorer_menu", "subtitles", "transla
                  "tkinter.messagebox", "tkinter.simpledialog"]
 
 # Packages with native libs / data files that plain import analysis misses.
-# "pip" is bundled so SubFlow.exe --pip can install the optional add-ons (run_cli_mode).
+# "pip" is bundled so Mihbar.exe --pip can install the optional add-ons (run_cli_mode).
 for package in ("faster_whisper", "ctranslate2", "tokenizers", "onnxruntime", "av",
                 "tkinterdnd2", "sentencepiece", "pysubs2", "fpdf", "arabic_reshaper",
                 "bidi", "uharfbuzz", "huggingface_hub", "certifi", "pip"):
@@ -74,9 +84,10 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
-    name="SubFlow",
+    name="Mihbar",
     console=False,            # no black window
     icon=os.path.join(HERE, "app.ico"),
+    version=VERSION_FILE,    # FileVersion/ProductVersion inside the exe
     upx=False,                # UPX-packed exes are flagged by antivirus far more often
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="SubFlow", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="Mihbar", upx=False)

@@ -85,6 +85,7 @@ class ExportBar(QtWidgets.QWidget):
         self.last_run_btn.clicked.connect(self.lastRunRequested.emit)
         self.last_run_btn.setEnabled(False)
         self._last_run_kind = "none"
+        self._last_run_reason = ""
         self.setup_btn = button("", "Mini")
         self.setup_btn.clicked.connect(self.setupRequested.emit)
         self.log_btn = button("", "Mini")
@@ -139,15 +140,24 @@ class ExportBar(QtWidgets.QWidget):
         self.style_btn.setToolTip(tr("burn_style"))
         self.last_run_btn.setText(tr("last_run_folder") if self._last_run_kind == "folder"
                                   else tr("last_run_open"))
+        self.last_run_btn.setToolTip(self._last_run_reason or
+                                     ("" if self.last_run_btn.isEnabled()
+                                      else tr("why_last_run_disabled")))
         self.options.retranslate()
         self._refresh_label()
 
-    def set_last_run(self, kind, enabled):
-        """آخر حرق: الزرار بيقول «فيديو» أو «فولدر»، ومقفول لما مفيش حاجة."""
+    def set_last_run(self, kind, enabled, reason=""):
+        """آخر حرق: الزرار بيقول «فيديو» أو «فولدر»، ومقفول لما مفيش حاجة.
+
+        والمقفول بيقول سببه في التلميح: زرار موجود وميت من غير سبب هو نفسه
+        العيب اللي في التقرير، والمستخدم مش عارف ينطره إيه.
+        """
         self._last_run_kind = str(kind or "none")
+        self._last_run_reason = "" if enabled else str(reason or tr("why_last_run_disabled"))
         self.last_run_btn.setText(tr("last_run_folder") if kind == "folder"
                                   else tr("last_run_open"))
         self.last_run_btn.setEnabled(bool(enabled))
+        self.last_run_btn.setToolTip(self._last_run_reason)
 
     def set_path(self, path):
         self._full = str(path or "")
@@ -261,6 +271,8 @@ class Workspace(QtWidgets.QWidget):
     addFilesRequested = QtCore.Signal()
     clearQueueRequested = QtCore.Signal()
     startRequested = QtCore.Signal()
+    pauseRequested = QtCore.Signal()
+    redoRequested = QtCore.Signal(int)
     cancelRequested = QtCore.Signal()
     fileSelected = QtCore.Signal(int)
     logRequested = QtCore.Signal(int)
@@ -273,6 +285,11 @@ class Workspace(QtWidgets.QWidget):
     seekRequested = QtCore.Signal(float)
     settingsRequested = QtCore.Signal()
     presetRequested = QtCore.Signal()
+    # قالب العميل: الشيب في شريط العنوان بيفتح قايمة القوالب المحفوظة.
+    # قبل كده كان بيفتح حوار «قبل البدء» - يعني زرار اسمه قالب بيفتح نافذة
+    # قبل ما الشغل يبدأ، ومفيش مكان تختار منه قالب وأنت شايف اللي عندك.
+    presetPicked = QtCore.Signal(str)
+    presetSaveRequested = QtCore.Signal()
     pathRequested = QtCore.Signal()
     lastRunRequested = QtCore.Signal()
     openFileRequested = QtCore.Signal(str)
@@ -304,6 +321,11 @@ class Workspace(QtWidgets.QWidget):
         body_layout.setContentsMargins(10, 6, 10, 6)
         body_layout.setSpacing(10)
         self.queue = QueuePanel(batch)
+        # البدء من جنب القايمة بيبدأ على طول. الوضع والقالب متسابين في
+        # الشرائح فوق لو الشخص عايز يغيّرهم قبل ما يدوس.
+        self.queue.startRequested.connect(self.startRequested.emit)
+        self.queue.pauseRequested.connect(self.pauseRequested.emit)
+        self.queue.redoRequested.connect(self.redoRequested.emit)
         self.queue.addRequested.connect(self.addFilesRequested.emit)
         self.queue.clearRequested.connect(self.clearQueueRequested.emit)
         self.queue.fileSelected.connect(self.fileSelected.emit)
@@ -312,8 +334,7 @@ class Workspace(QtWidgets.QWidget):
         self.queue.retryRequested.connect(self.retryRequested.emit)
         self.lines = LinesPanel(lineset)
         self.pipeline_strip = PipelineStrip()
-        self.pipeline_strip.openRequested.connect(self.openFileRequested.emit)
-        self.lines.add_header_widget(self.pipeline_strip)
+        self.queue.add_progress(self.pipeline_strip)
         self.lines.seekRequested.connect(self.seekRequested.emit)
         self.lines.undoRequested.connect(self._undo)
         self.lines.redoRequested.connect(self._redo)
@@ -372,11 +393,15 @@ class Workspace(QtWidgets.QWidget):
         layout = QtWidgets.QHBoxLayout(header)
         layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(8)
-        self.brand = label("SubFlow", "Brand")
+        self.brand = label("Mihbar", "Brand")
         self.preset_chip = QtWidgets.QPushButton()
         self.preset_chip.setObjectName("HeaderChip")
         self.preset_chip.setCursor(QtCore.Qt.PointingHandCursor)
-        self.preset_chip.clicked.connect(self.presetRequested.emit)
+        self.preset_menu = QtWidgets.QMenu(self.preset_chip)
+        self.preset_menu.setObjectName("PresetMenu")
+        self.preset_menu.aboutToShow.connect(self.fill_preset_menu)
+        self.preset_chip.setMenu(self.preset_menu)
+        self.preset_pick_actions = []
         self.mode_chip = QtWidgets.QPushButton()
         self.mode_chip.setObjectName("HeaderChip")
         self.mode_chip.setProperty("mode", "true")
@@ -401,8 +426,13 @@ class Workspace(QtWidgets.QWidget):
         layout.setSpacing(8)
         self.player = PlayerCard()
         self.player.followChanged.connect(self._follow_changed)
+        # الصورة بتتبع الوقت: كل ما المشغّل يتقدّم، السطر اللي تحت المؤشر
+        # بيتعرض على الصورة، والقايمة بتتعلّم عليه، والموجة بتتحرك.
+        self.player.set_cue_lookup(self.cue_at)
+        self.player.cueFollowed.connect(self._on_cue_followed)
         layout.addWidget(self.player)
         self.waveform = Waveform()
+        self.player.positionMoved.connect(self.waveform.set_position)
         self.waveform.seekRequested.connect(self.seekRequested.emit)
         self.waveform.lineClicked.connect(self.lines.select_source)
         layout.addWidget(self.waveform)
@@ -428,9 +458,52 @@ class Workspace(QtWidgets.QWidget):
         self.settings_btn.setToolTip(tr("nav_settings"))
         self.refresh()
 
+    def fill_preset_menu(self):
+        """قايمة الشيب: القوالب المحفوظة، والقالب الحالي، ومدخل تعديله.
+
+        الشيب بيدّعي إنه قايمة (الاسم + ▾)، فبيبقى قايمة فعلًا: كل قالب
+        محفوظ بيتبدّل من هنا على طول، من غير أي نافذة. الحوار بيفضل للحاجة
+        اللي محتاجة كتابة: اسم قالب جديد، أو تعديل القالب نفسه.
+        """
+        menu = self.preset_menu
+        menu.clear()
+        self.preset_pick_actions = []
+        current = self.batch.preset.name
+        try:
+            saved = sorted(self.batch.presets())
+        except Exception:
+            saved = []
+        if current and current not in saved:
+            # القالب اللي شغال مش محفوظ باسم: يبان في القايمة علامة على اللي
+            # هو شغال بيه، من غير ما يبقى اختيار بيعمل حاجة
+            live = menu.addAction(current)
+            live.setCheckable(True)
+            live.setChecked(True)
+            live.setEnabled(False)
+            self.preset_pick_actions.append(live)
+        for name in saved:
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == current)
+            action.setData(name)
+            action.triggered.connect(lambda _checked=False, picked=name: self.presetPicked.emit(picked))
+            self.preset_pick_actions.append(action)
+        if not saved and not current:
+            empty = menu.addAction(tr("preset_none"))
+            empty.setEnabled(False)
+        menu.addSeparator()
+        save = menu.addAction(tr("preset_menu_save"))
+        save.triggered.connect(lambda _checked=False: self.presetSaveRequested.emit())
+        edit = menu.addAction(tr("preset_menu_edit"))
+        edit.triggered.connect(lambda _checked=False: self.presetRequested.emit())
+        return menu
+
     def refresh(self):
         preset = self.batch.preset
-        self.preset_chip.setText((preset.name or tr("preset_none")) + "  \u25be")
+        # السهم مش في النص: الزرار اللي ليه قايمة بيرسم سهمه بنفسه، والاتنين
+        # مع بعض بيبقوا سهمين ورا بعض
+        self.preset_chip.setText(preset.name or tr("preset_none"))
+        self.preset_chip.setToolTip(tr("preset_chip_hint"))
         self.mode_chip.setText(tr(MODE_KEYS.get(self.batch.mode, "mode_transcribe_chip")))
         self.export_bar.set_path(preset.out_dir or self._default_out())
         self.refresh_counts()
@@ -482,15 +555,54 @@ class Workspace(QtWidgets.QWidget):
         if follow:
             self._selection(self.lineset.selected)
 
+    def cue_at(self, seconds):
+        """السطر اللي بيغطي اللحظة دي: (فهرسه، السطر) أو لا شيء.
+
+        السطور مرتبة بالبداية، فبنقف على آخر سطر بدايته ≤ اللحظة بدل ما نمشي
+        على الملف كله مع كل إطار (ملف ٢٣ دقيقة فيه ١٣١ سطر).
+        """
+        rows = self.lineset.lines
+        if not rows:
+            return None
+        moment = float(seconds or 0.0)
+        low, high = 0, len(rows) - 1
+        found = -1
+        while low <= high:
+            middle = (low + high) // 2
+            if float(rows[middle].start) <= moment:
+                found = middle
+                low = middle + 1
+            else:
+                high = middle - 1
+        for index in range(max(0, found), -1, -1):
+            row = rows[index]
+            if float(row.start) <= moment <= float(row.end):
+                return index, row
+            if found - index > 40:
+                break
+        return None
+
+    def _on_cue_followed(self, index):
+        """القايمة بتتعلّم على السطر اللي الفيديو واقف عنده، من غير ما ترجّعه."""
+        if not (0 <= int(index) < len(self.lineset.lines)):
+            return
+        self._from_playback = True
+        try:
+            self.lines.select_source(int(index), seek=False)
+        finally:
+            self._from_playback = False
+
     def _selection(self, index):
         line = self.lineset.at(index)
         self.detail.show_line(index, line, self._style())
         self.detail.set_style(self._style())
         self.waveform.set_selected(index + 1)
         if line is not None:
-            self.player.set_text(line.text)
+            self.player.show_cue(index, line.text)
             self.waveform.set_position(line.start)
-            if self.player.follow:
+            # السطر اللي المستخدم اختاره بإيده هو اللي بيرجّع المشغّل.
+            # الاختيار اللي جاي من الفيديو نفسه ما بيرجّعوش.
+            if self.player.follow and not getattr(self, "_from_playback", False):
                 self.player.seek(line.start)
 
     def refresh_pipeline(self, entry):
@@ -519,14 +631,17 @@ class Workspace(QtWidgets.QWidget):
         self.player.set_position(0)
         # المحروق لو موجود: المستخدم يشوف اللي هيشحنه، مش الأصل بس
         burned = str(getattr(entry, "burned", "") or "")
-        if not (burned and os.path.isfile(burned) and self.player.load_burned(burned)):
-            self.player.load_video(entry.path)
+        loaded = bool(burned and os.path.isfile(burned) and self.player.load_burned(burned))
+        if not loaded:
+            loaded = self.player.load_video(entry.path)
+        # الفيديو بقى على السطح وبيحرق السطر حي: المعاينة الصغيرة بتتنازل
+        self.detail.set_has_video(bool(loaded))
         if rows:
             self.lines.select_source(0)
             self._selection(0)
         else:
             self.detail.show_line(-1, None, self._style())
-            self.player.set_text("")
+            self.player.show_cue(None, "")
         self.refresh_counts()
         self.pipeline_strip.refresh(entry)
 
@@ -543,9 +658,15 @@ class Workspace(QtWidgets.QWidget):
         # الأدنى اللي بقى ٣٧٠.
         queue = max(312, min(380, int(width * 0.28)))
         media = max(320, min(480, int(width * 0.32)))
-        self.queue.setFixedWidth(queue)
-        self.media.setFixedWidth(media)
+        # النسبة مش حكم على المحتوى: زراير الطابور والعمود اللي جنبه بتكبر مع
+        # حجم الخط، وsetFixedWidth بتخفي الحد الحقيقي بتاعهم عن التخطيط، فمهما
+        # وسّعت النافذة العمود بيفضل على ٣٨٠ واللي جواه بيتقصّ.
+        self.queue.setFixedWidth(max(queue, self.queue.minimumSizeHint().width()))
+        self.media.setFixedWidth(max(media, self.media.minimumSizeHint().width()))
         # سطح الفيديو بياخد نسبته، وبينزل مع نافذة قصيرة بدل ما يزق اللي تحته
         height = int(max(120, min(180, (media - 20) * 9 / 16.0)))
         self.player.surface.setMinimumHeight(120)
         self.player.surface.setMaximumHeight(height)
+        # الفيديو بياخد مساحته من sizeHint بتاعه (16:9)، والتفاصيل بتاخد
+        # الباقي. من غير setMaximumHeight هنا: تغيير حدّ جوه resizeEvent
+        # بيعمل دورة تخطيط تانية ويرجّع resize من الأول.

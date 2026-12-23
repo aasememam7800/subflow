@@ -297,7 +297,7 @@ class PdfFontCoverageError(RuntimeError):
         listed = _join_names(self.scripts)
         super().__init__(
             "PDF not written: %s has no %s glyphs, so those lines would be "
-            "missing from the page. No font SubFlow can use on this PC covers %s."
+            "missing from the page. No font Mihbar can use on this PC covers %s."
             % (font_name, listed, listed))
 
 
