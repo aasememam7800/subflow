@@ -142,7 +142,13 @@ def draw(painter, rect, text, style=None, anchor=None):
         top = rect.bottom() - rect.height() * 0.08 - total
     # سُمك الحافة بيتحجّم مع الخط: ٣ على grid الـ288 مش ٣ بكسل على شاشة صغيرة
     scale = max(0.35, rect.height() / GRID_HEIGHT)
-    outline = int(round(int(style.get("outline", DEFAULT_OUTLINE) or 0) * scale))
+    wanted = int(style.get("outline", DEFAULT_OUTLINE) or 0)
+    # الستايل اللي طالب حافة لازم تطلع حافة: على سطح صغير (المعاينة بتوصل ٤٨
+    # بكسل) القيمة ١ بتتحوّل لـ٠ بالتقريب، فتختفي الحافة وتبقى القيمة في
+    # الإعدادات من غير أثر على الشاشة.
+    outline = int(round(wanted * scale))
+    if wanted and outline < 1:
+        outline = 1
     color = QtGui.QColor(str(style.get("color") or "#FFFFFF"))
     painter.save()
     painter.setRenderHint(QtGui.QPainter.Antialiasing)
