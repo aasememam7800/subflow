@@ -346,35 +346,38 @@ def step_script(text, name, number=259):
 
 
 def run_step(script, mode, number=259):
-    """Run a step's shell with a fake `gh`, and report what it did."""
+    """Run a step's shell with a fake `gh`, and report what it did.
+
+    The fake is a POSIX sh script, not a Python one with a shebang: the step
+    already runs under bash, so sh is the one interpreter that is certainly
+    there, and on Windows a chmod does not make a Python file executable - the
+    first version of this shim passed on Linux and could not be run on the
+    Windows runner at all.
+    """
     folder = tempfile.mkdtemp(prefix="gate-step-")
     calls = os.path.join(folder, "calls.txt")
     gh = os.path.join(folder, "gh")
-    with io.open(gh, "w", encoding="utf-8") as handle:
+    with io.open(gh, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(
-        "#!%s\n"
-        "import os, sys\n"
-        "args = sys.argv[1:]\n"
-        "path = args[1] if len(args) > 1 else ''\n"
-        "open(%r, 'a').write(path + '\\n')\n"
-        "mode = os.environ['FAKE_MODE']\n"
-        "if '/issues/' in path:\n"
-        "    print('none' if mode == 'issue' else '{\"url\": \"x\"}')\n"
-        "    raise SystemExit(0)\n"
-        "if '/pulls/' in path:\n"
-        "    if mode == 'issue':\n"
-        "        sys.stderr.write('gh: Not Found (HTTP 404)\\n')\n"
-        "        raise SystemExit(1)\n"
-        "    print('main')\n"
-        "    raise SystemExit(0)\n"
-        "raise SystemExit(1)\n" % (sys.executable, calls))
+            "#!/bin/sh\n"
+            "echo \"$*\" >> \"%s\"\n"
+            "case \"$*\" in\n"
+            "  *'/issues/'*)\n"
+            "    if [ \"$FAKE_MODE\" = \"issue\" ]; then echo none; else echo '{\"url\": \"x\"}'; fi\n"
+            "    exit 0 ;;\n"
+            "  *'/pulls/'*)\n"
+            "    if [ \"$FAKE_MODE\" = \"issue\" ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi\n"
+            "    echo main\n"
+            "    exit 0 ;;\n"
+            "esac\n"
+            "exit 1\n" % calls)
     os.chmod(gh, 0o755)
     out = os.path.join(folder, "out.txt")
     env = dict(os.environ)
     env.update({"GITHUB_EVENT_NAME": "issue_comment", "GITHUB_REPOSITORY": "owner/repo",
                 "GITHUB_OUTPUT": out, "FAKE_MODE": mode, "PATH": folder + os.pathsep + env["PATH"]})
     script_path = os.path.join(folder, "step.sh")
-    with io.open(script_path, "w", encoding="utf-8") as handle:
+    with io.open(script_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(script)
     result = subprocess.run(["bash", script_path], env=env, capture_output=True, text=True)
     written = ""
