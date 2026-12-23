@@ -254,6 +254,42 @@ class QtUpdaterTests(unittest.TestCase):
             self.assertFalse(self.notice.button.isVisible())
         self.assertEqual(self.server.requests, ["/feed"])
 
+    def test_a_manual_check_asks_now_even_after_todays_automatic_check(self):
+        """المدخل اليدوي بيسأل دلوقتي: الختم اليومي بيخص الفحص التلقائي بس."""
+        settings = {CHECKED_AT_SETTING: int(time.time())}
+        self.notice = updater.UpdateNotice(self.window, "3.4.36", self.dir,
+                                          self.log.append, settings)
+        self.addCleanup(self.notice.stop)
+        self.app.processEvents()
+        self.assertEqual(self.server.requests, [], "the daily stamp was ignored")
+        self.assertTrue(self.notice.check(force=True))
+        self.assertEqual(self.notice.notice.text(), updater.tr("update_checking"),
+                         "a manual check has to say it is running")
+        self.wait_until(lambda: self.notice.mode == "offer")
+        self.assertEqual(self.server.requests, ["/feed"])
+        self.assertIn(VERSION, self.notice.notice.text())
+
+    def test_a_manual_check_with_nothing_new_says_so_and_stops_saying_it(self):
+        settings = {CHECKED_AT_SETTING: int(time.time())}
+        self.notice = updater.UpdateNotice(self.window, "9.9.9", self.dir,
+                                          self.log.append, settings)
+        self.addCleanup(self.notice.stop)
+        self.app.processEvents()
+        self.assertTrue(self.notice.check(force=True))
+        self.wait_until(lambda: self.notice.mode == "offer")
+        self.assertTrue(self.notice.notice.isVisible())
+        self.assertEqual(self.notice.notice.text(), updater.tr("update_up_to_date"))
+        self.assertFalse(self.notice.button.isVisible(), "nothing to download")
+        self.notice._clear_note()
+        self.assertFalse(self.notice.notice.isVisible(),
+                         "the line has to go, not sit there forever")
+
+    def test_the_automatic_check_still_says_nothing_while_it_runs(self):
+        self.start()
+        self.assertFalse(self.notice.manual)
+        self.assertFalse(self.notice.notice.isVisible() and
+                         self.notice.notice.text() == updater.tr("update_checking"))
+
     def test_showing_the_window_refreshes_once_only_when_due_and_enabled(self):
         now = int(time.time())
         settings = {}

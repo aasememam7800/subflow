@@ -214,24 +214,36 @@ class ToolbarTest(unittest.TestCase):
         return window, window.workspace.lines
 
     def test_the_row_actions_are_visible_buttons(self):
-        """أزرار السطر الثمانية زي ما هي، ومعاها أزرار على مستوى الملف.
+        """الشريط: أربع عمليات على السطر و«دوّر». والباقي في قايمة «المزيد».
 
-        الشريط زاد عليه زامن/رتّب/افحص، ودول مش عمليات على سطر واحد،
-        فبنتحقق إن الثمانية الأول زي ما هم وإن التلاتة الجداد موجودين.
+        الأربعة اللي بتتعدّل بيهم السطور (سطر جديد، مسح، دمج، تقسيم) بيتستخدموا
+        كل شوية، و«دوّر» بعدهم. التمانية الباقيين كانوا بيدفعوا الشريط لأربع
+        صفوف وياخدوا المكان ده من قايمة السطور، فبقوا في قايمة واحدة بنفس
+        الأفعال ونفس الاختصارات.
         """
         window, panel = self.make()
-        names = ["add", "delete", "merge", "split", "find", "replace", "protect", "unlock"]
-        self.assertEqual(list(panel.tool_buttons)[:len(names)], names)
-        self.assertTrue({"sync", "quality"} <= set(panel.tool_buttons))
+        # «حفظ باسم» رجع للشريط: عملية ملف بيدوّر عليها بالاسم، و«دوّر/استبدال»
+        # إدخال واحد. «سطر جديد» هو اللي اتنقل للقايمة.
+        names = ["add", "merge", "split", "find", "saveas"]
+        self.assertEqual(list(panel.tool_buttons), names)
         for name, (widget, _key) in panel.tool_buttons.items():
             self.assertTrue(widget.isVisible(), name)
             self.assertTrue(widget.text().strip(), name)
+        self.assertEqual(sorted(panel.menu_actions),
+                         sorted(["delete", "protect", "unlock", "timing", "sync", "quality"]))
+        for name, (action, _key) in panel.menu_actions.items():
+            self.assertTrue(action.text().strip(), name)
+            self.assertTrue(action.isEnabled(), name)
 
     def test_each_button_carries_its_shortcut_in_the_tooltip(self):
         window, panel = self.make()
         for name, (widget, _key) in panel.tool_buttons.items():
             if panel.SHORTCUTS[name]:
                 self.assertIn(panel.SHORTCUTS[name], widget.toolTip(), name)
+        for name, (action, _key) in panel.menu_actions.items():
+            if panel.SHORTCUTS[name]:
+                self.assertIn(panel.SHORTCUTS[name], action.toolTip(), name)
+                self.assertIn(panel.SHORTCUTS[name], action.text(), name)
 
     def test_the_buttons_do_what_the_editor_page_does(self):
         window, panel = self.make()
@@ -510,17 +522,24 @@ class RestoredEditorControlsTest(unittest.TestCase):
         window.workspace.lines.select_source(0)
         return window, window.workspace.lines
 
-    def test_save_as_is_its_own_button_and_timing_holds_the_moves(self):
-        """«حفظ باسم» ظاهر بنفسه (عملية ملف بيدوّر عليها بالاسم)، والتحريك
-        والتأخير والإزاحة تحت زر «التوقيت» لأنهم كلهم تحريك وقت."""
+    def test_save_as_is_on_the_bar_and_timing_lives_in_the_more_menu(self):
+        """«حفظ باسم» ظاهر على الشريط، و«التوقيت» في «المزيد».
+
+        التحرير نفسه ما اتغيرش: «التوقيت» بتفتح التقديم/التأخير/الإزاحة.
+        """
         window, panel = self.make()
-        for name in ("saveas", "timing"):
-            self.assertIn(name, panel.tool_buttons)
-            widget = panel.tool_buttons[name][0]
-            self.assertTrue(widget.isVisible(), name)
-            self.assertTrue(widget.text().strip(), name)
+        self.assertIn("saveas", panel.tool_buttons)
+        self.assertTrue(panel.tool_buttons["saveas"][0].isVisible())
+        self.assertNotIn("saveas", panel.menu_actions)
+        self.assertIn("timing", panel.menu_actions)
+        action = panel.menu_actions["timing"][0]
+        self.assertTrue(action.text().strip())
+        self.assertTrue(action.isEnabled())
+        self.assertNotIn("timing", panel.tool_buttons)
         self.assertNotIn("earlier", panel.tool_buttons)
         self.assertNotIn("later", panel.tool_buttons)
+        self.assertNotIn("earlier", panel.menu_actions)
+        self.assertNotIn("later", panel.menu_actions)
         # والعمليات نفسها لسه بتشتغل من مكانها
         self.assertTrue(panel.nudge(0.1))
         self.assertTrue(panel.shift_all() is False or True)
@@ -704,3 +723,63 @@ class ProtectionUndoTest(unittest.TestCase):
         editor_document.merge_translation(
             document, machine, source, write=lambda rows: written.append(list(rows)) or "x")
         self.assertEqual([row[2] for row in written[-1]][1], "new two")
+
+
+class _NoLines(object):
+    """lineset فاضي: المعاينة بتقرا منه المسار والسطور بس."""
+
+    path = ""
+    lines = []
+    selected = None
+
+
+class OutlineZeroTest(unittest.TestCase):
+    """سمك الحدود 0 («بدون حدود») اختيار حقيقي في بانل الحرق.
+
+    الحرق بيسيبه 0 (engine.auto_style بيمرّر القيمة زي ما هي)، لكن المعاينة
+    كانت بتقراها بـ`or 2`، فالكادر اللي المستخدم بيشوفه كان بحدود واللي
+    بيتحرق من غيرها.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def seen_outline(self, engine):
+        """سمك الحدود اللي burn_style استلمه فعلًا."""
+        seen = {}
+
+        def burn_style(size, color, position, outline, font=""):
+            seen["outline"] = outline
+            return ""
+
+        engine.burn_style = burn_style
+        return seen
+
+    def test_a_zero_outline_reaches_the_editor_preview(self):
+        from subflow_qt import pages_editor
+        engine = FakeEngine()
+        page = pages_editor.EditorPage(engine, {"outline": 0})
+        self.addCleanup(destroy, page)
+        seen = self.seen_outline(engine)
+        page._style_for_preview()
+        self.assertEqual(seen.get("outline"), 0,
+                         "the preview drew an outline the burn does not use")
+        # والغياب لسه معناه الافتراضي، مش صفر
+        missing_engine = FakeEngine()
+        missing_page = pages_editor.EditorPage(missing_engine, {})
+        self.addCleanup(destroy, missing_page)
+        missing_seen = self.seen_outline(missing_engine)
+        missing_page._style_for_preview()
+        self.assertEqual(missing_seen.get("outline"), 2)
+
+    def test_a_zero_outline_reaches_the_cue_preview(self):
+        from subflow_qt.cuepreview_panel import CuePreviewPanel
+        engine = FakeEngine()
+        panel = CuePreviewPanel(engine, _NoLines(), {"outline": 0})
+        self.addCleanup(destroy, panel)
+        seen = self.seen_outline(engine)
+        panel._style()
+        self.assertEqual(seen.get("outline"), 0,
+                         "the cue preview drew an outline the burn does not use")

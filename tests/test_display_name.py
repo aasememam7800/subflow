@@ -392,8 +392,12 @@ class IdentityStaysTest(unittest.TestCase):
         # مفتاح الـkeyring: تغييره = مفاتيح المستخدم المحفوظة تبقى مش موجودة.
         # ومفتاح كليك يمين: تغييره = خيارين في القايمة، واحد منهم ميت.
         self.assertIn('KEYRING_SERVICE = "SubFlow"', _read("engine.py"))
-        self.assertIn('VERB = "SubFlow"', _read("explorer_menu.py"))
-        self.assertIn('LABEL = "Extract with Mihbar"', _read("explorer_menu.py"))
+        # القيم مش شكل السطور: main قسّم الـverbs على منتجين، فالسطر الحرفي مش موجود
+        # وهو مش اللي بيحمي الحاجة - اللي بيحميها إن الـverb والـlabel نفس القيمتين.
+        import explorer_menu
+        self.assertEqual(explorer_menu.VERB, "SubFlow")
+        self.assertEqual(explorer_menu.product_verb("subflow4"), "SubFlow4")
+        self.assertEqual(explorer_menu.LABEL, "Extract with Mihbar")
 
     def test_the_interface_strings_carry_no_old_name(self):
         import json

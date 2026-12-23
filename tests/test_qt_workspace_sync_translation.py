@@ -10,13 +10,13 @@ from test_qt import HAVE_QT, WorkspaceFixture, make_srt, make_video, wait_until
 class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
     def test_the_sync_button_is_disabled_with_the_reason_when_the_tool_is_missing(self):
         engine, window = self.make(behavior={"sync": False})
-        widget = window.workspace.lines.tool_buttons["sync"][0]
+        widget = window.workspace.lines.menu_actions["sync"][0]
         self.assertFalse(widget.isEnabled())
         self.assertIn("ffsubsync", widget.toolTip())
 
     def test_the_sync_button_is_enabled_when_the_tool_is_there(self):
         engine, window = self.make(behavior={"sync": True})
-        widget = window.workspace.lines.tool_buttons["sync"][0]
+        widget = window.workspace.lines.menu_actions["sync"][0]
         self.assertTrue(widget.isEnabled())
         self.assertNotIn("ffsubsync", widget.toolTip())
 
@@ -59,7 +59,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
     def test_the_sync_control_is_disabled_while_a_job_runs(self):
         engine, window = self.make(behavior={"sync": True})
-        widget = window.workspace.lines.tool_buttons["sync"][0]
+        widget = window.workspace.lines.menu_actions["sync"][0]
         self.assertTrue(widget.isEnabled())
         window.busy = True
         window.set_sync_state()

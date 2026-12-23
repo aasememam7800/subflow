@@ -4,7 +4,7 @@ import os
 
 from PySide6 import QtCore, QtWidgets
 
-from subtitles import SUBTITLE_FORMATS
+from subtitles import DEFAULT_OUTLINE, SUBTITLE_FORMATS
 
 import documents
 import i18n
@@ -288,14 +288,15 @@ class TranslatePage(_ToolPage):
         return extension in documents.SUPPORTED
 
     def _fill_all(self, keep=None):
-        langs = self.engine.translate_languages()
-        codes = [c for _k, c in langs]
-        src = (keep or {}).get("src") or self.settings.get("translate_from") or (
-            self.settings.get("language") if self.settings.get("language") in codes else "en")
-        dst = (keep or {}).get("dst") or self.settings.get("translate_to") or ("ar" if src != "ar" else "en")
+        choices = self.engine.translate_languages()
+        codes = [c for _k, c in choices]
+        # الاتجاه من القالب وبس: صفحة الترجمة مش بتحفظ زوج تاني ممكن يخالفه
+        src, dst = langs.translate_pair(self.settings, codes)
+        src = (keep or {}).get("src") or src
+        dst = (keep or {}).get("dst") or dst
         eng = (keep or {}).get("engine") or self.settings.get("translate_engine") or self.engine.default_engine()
-        _fill(self.from_box, langs, src)
-        _fill(self.to_box, langs, dst)
+        _fill(self.from_box, choices, src)
+        _fill(self.to_box, choices, dst)
         _fill(self.engine_box, self.engine.translate_engines(self.settings), eng)
 
     def refresh_engines(self):
@@ -517,8 +518,11 @@ class TranslatePage(_ToolPage):
             self.edit_note.setText("")
 
     def _remember(self):
-        self.settings["translate_from"] = self.from_box.currentData()
-        self.settings["translate_to"] = self.to_box.currentData()
+        """بتحفظ المحرك بس. الزوج مكانه القالب، فمفيش نسخة تانية تتفرّق عنه.
+
+        لو المستخدم غيّر الزوج هنا، التغيير بيسري على التشغيل ده زي ما هو في
+        القايمة، وبيتحسب من القالب تاني المرة الجاية.
+        """
         self.settings["translate_engine"] = self.engine_box.currentData()
 
     def start(self):
@@ -843,7 +847,8 @@ class BurnPage(_ToolPage):
 
         s = settings
         self.size_box.setValue(int(s.get("font_size", 22) or 22))
-        self.outline_box.setValue(int(s.get("outline", 2) if s.get("outline") is not None else 2))
+        self.outline_box.setValue(int(s.get("outline", DEFAULT_OUTLINE)
+                                      if s.get("outline") is not None else DEFAULT_OUTLINE))
         self._fill_style(s.get("font_color", "White"), s.get("position", "Bottom"), s.get("font_name", ""))
         for widget in (self.size_box, self.outline_box, self.line_box):
             widget.valueChanged.connect(lambda _v: self._update_preview())
@@ -992,8 +997,8 @@ class BurnPage(_ToolPage):
 
     def _set_style(self, style):
         self.size_box.setValue(int(style.get("font_size", 22) or 22))
-        outline = style.get("outline", 2)
-        self.outline_box.setValue(int(2 if outline is None else outline))
+        outline = style.get("outline", DEFAULT_OUTLINE)
+        self.outline_box.setValue(int(DEFAULT_OUTLINE if outline is None else outline))
         self._fill_style(style.get("font_color", "White"), style.get("position", "Bottom"),
                          style.get("font_name", ""))
         self._update_preview()

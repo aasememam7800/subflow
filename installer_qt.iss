@@ -78,8 +78,10 @@ Name: "{autodesktop}\Mihbar 4"; Filename: "{app}\Mihbar4.exe"; Tasks: desktopico
 [Run]
 ; The right-click entry writes itself through the program, so the registry values
 ; live in one file (explorer_menu.py) and not in a second copy here.
-Filename: "{app}\Mihbar4.exe"; Parameters: "--register-shell"; Flags: runhidden
+; --product subflow4: this program owns its own key, so the Tk SubFlow uninstaller
+; cannot remove this menu entry and this uninstaller cannot remove the Tk one.
+Filename: "{app}\Mihbar4.exe"; Parameters: "--register-shell --product subflow4"; Flags: runhidden
 Filename: "{app}\Mihbar4.exe"; Description: "{cm:LaunchProgram,Mihbar 4}"; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
-Filename: "{app}\Mihbar4.exe"; Parameters: "--unregister-shell"; Flags: runhidden
+Filename: "{app}\Mihbar4.exe"; Parameters: "--unregister-shell --product subflow4"; Flags: runhidden

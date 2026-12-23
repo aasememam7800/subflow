@@ -56,7 +56,9 @@ Section "Install"
 
   ; The right-click entry writes itself through the program, so the registry
   ; values live in one file (explorer_menu.py) and not in a second copy here.
-  ExecWait '"$INSTDIR\${EXENAME}" --register-shell'
+  ; --product subflow4: this program owns its own key, so uninstalling the Tk
+  ; SubFlow never removes this menu entry and the other way round.
+  ExecWait '"$INSTDIR\${EXENAME}" --register-shell --product subflow4'
 
   ; The previous build's shortcuts point at the exe deleted a few lines up. NSIS does not
   ; track them across versions, so they are removed here rather than only in Uninstall.
@@ -76,7 +78,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  ExecWait '"$INSTDIR\${EXENAME}" --unregister-shell'
+  ExecWait '"$INSTDIR\${EXENAME}" --unregister-shell --product subflow4'
   Delete "$DESKTOP\SubFlow 4.lnk"
   Delete "$DESKTOP\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\SubFlow 4.lnk"

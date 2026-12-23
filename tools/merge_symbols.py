@@ -15,6 +15,10 @@
 
 بيخرج 0 لو مفيش غياب مش مكتوب، و1 لو فيه.
 
+**مين بيشغّلها:** مفيش workflow بيشغّل الأداة دي. هي أداة للمطوّر، بتتشغّل
+بالإيد قبل الدمج، واللي بيتشغّل في CI هو `tests/test_merge_symbols.py` اللي
+بيقرا ملف الغياب ده: الاختبارات في CI، والبوّابة لأ.
+
 **النطاق:** الدمجات اللي الفرع عملها، يعني `--base..--head`. نقطة البداية
 المسجّلة (`--since` أو الملف) بتحجب الدمجات اللي قبلها، ومش بتحل محل
 `--base`: لما كانت بتحل محله كان تاريخ main اللي بعد النقطة بيتحسب دمجات
@@ -297,37 +301,158 @@ def find_losses(repo, base_sha, trusted_sha, line, head, since="", main_parent=N
     return losses
 
 
+ALLOWLIST_KEYS = ("module", "name", "scope", "decision", "reason")
+ALLOWLIST_DECISIONS = ("dropped", "renamed", "deleted")
+ALLOWLIST_SCOPES = ("symbol", "module")
+
+
+class AllowlistError(Exception):
+    """صف في ملف الغياب مش مقروء زي ما هو مكتوب، والرسالة بتقول مساره وسطره.
+
+    الفشل هنا مقصود: قارئ بيسكت على صف مش فاهمه بيسمح بغياب محدش كتب سببه،
+    وده بالظبط اللي البوّابة دي موجودة عشانه.
+    """
+
+
 def parse_allowlist(path):
+    """صفوف الغياب المتسجّلة: `key: value`، والسطر الفاضي بيقفل الصف.
+
+    الصف اللي مش مقروء بيترفض بمساره وسطره، ومش بيتقرا ناقص:
+
+    - سطر مش فاضي ومش تعليق ومن غير `:`؛
+    - مفتاح مش من الخمسة اللي فوق، زي `reasn:` - السبب كان هيضيع في صمت؛
+    - مفتاح اتكرر في نفس الصف: ده شكل السطر الفاضي اللي اتشال، لأن كل صف
+      بيكتب `module:` مرة، فالصف اللي بعده بيتطبق على اللي قبله؛
+    - صف من غير `module:` أو من غير `reason:`، أو `decision:` بره التلاتة؛
+    - صف من غير `name:` أو بـ`name:` فاضي: الصف ده صف اسم، والنطاق الأوسع
+      بيتكتب `scope: module`، وما بيتستنتجش من غياب الاسم - الغياب ده كان
+      بيوّسّع السماح من اسم واحد للوحدة كلها من غير ما حد يكتب حاجة؛
+    - `scope: module` مع `name:`، أو `scope:` بره الاتنين، أو `scope:` مكتوب
+      وفاضي - السكوت عن السطر هو الافتراضي (صف اسم)، والسطر الفاضي مش سكوت؛
+    - `module:` أو `decision:` أو `reason:` مكتوبين وفاضيين: ليهم رسالتهم
+      بسطرهم، ومش زي السطر اللي مش موجود؛
+    - صف تاني لنفس الوحدة والاسم (أو نفس الوحدة مرتين `scope: module`): قرار
+      واحد لكل وحدة واسم، والرسالة بتسمّي سطرين الصفين؛
+    - بايت بره UTF-8: الملف بيتقري UTF-8، وBOM واحد في أوله بيتشال، وأي بايت
+      تاني بيرفض الملف في نفس المسار - مش traceback من قراءة الملف.
+
+    اللي القارئ ده ما بيشوفهوش، ومكتوب في الملف نفسه: صف اتشال خالص (الغياب
+    بيرجع LOST في أول تشغيل بيحكم على الدمج).
+    """
     if not os.path.exists(path):
         return []
-    entries, block = [], {}
-    for raw in open(path, encoding="utf-8"):
-        line = raw.rstrip("\n")
-        if not line.strip():
+    entries, block, at, start = [], {}, {}, 0
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read().decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise AllowlistError(
+            "%s: not valid UTF-8 at byte %d (%s); the file is read as UTF-8, and a "
+            "UTF-8 BOM at the start is dropped" % (path, exc.start, exc.reason))
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped:
             if block:
-                entries.append(block)
-                block = {}
+                entries.append((start, block, at))
+                block, at, start = {}, {}, 0
             continue
-        if line.lstrip().startswith("#"):
+        if stripped.startswith("#"):
             continue
-        if ":" in line:
-            key, value = line.split(":", 1)
-            block[key.strip()] = value.strip()
+        if ":" not in stripped:
+            raise AllowlistError("%s:%d: expected `key: value`, got %r"
+                                 % (path, number, stripped))
+        key, value = stripped.split(":", 1)
+        key, value = key.strip(), value.strip()
+        if key in block:
+            raise AllowlistError(
+                "%s:%d: `%s:` is already set at line %d of the same entry. An "
+                "entry ends at a blank line, so this is a missing blank line: "
+                "the entry that starts at line %d was folded into the one before it"
+                % (path, number, key, at[key], start))
+        if key not in ALLOWLIST_KEYS:
+            raise AllowlistError("%s:%d: unknown key `%s:`; an entry's keys are %s"
+                                 % (path, number, key, ", ".join(ALLOWLIST_KEYS)))
+        if not block:
+            start = number
+        block[key] = value
+        at[key] = number
     if block:
-        entries.append(block)
-    return entries
+        entries.append((start, block, at))
+    out, written = [], {}
+    for start, entry, at in entries:
+        where = "%s:%d" % (path, start)
+        if "module" not in entry:
+            raise AllowlistError("%s: the entry has no `module:` line" % where)
+        if not entry["module"]:
+            raise AllowlistError(
+                "%s: `module:` at line %d is empty; the entry names the module the "
+                "absence is in" % (where, at["module"]))
+        if "reason" not in entry:
+            raise AllowlistError("%s: the entry has no `reason:` line" % where)
+        if not entry["reason"]:
+            raise AllowlistError(
+                "%s: `reason:` at line %d is empty; the entry says where the behaviour "
+                "lives now, or why it is gone" % (where, at["reason"]))
+        if "decision" not in entry:
+            raise AllowlistError("%s: the entry has no `decision:` line" % where)
+        if not entry["decision"]:
+            raise AllowlistError(
+                "%s: `decision:` at line %d is empty; it must be one of %s"
+                % (where, at["decision"], ", ".join(ALLOWLIST_DECISIONS)))
+        if entry["decision"] not in ALLOWLIST_DECISIONS:
+            raise AllowlistError("%s: `decision:` must be one of %s, got %r"
+                                 % (where, ", ".join(ALLOWLIST_DECISIONS),
+                                    entry["decision"]))
+        scope = entry.get("scope") or "symbol"
+        if "scope" in entry and not entry["scope"]:
+            raise AllowlistError(
+                "%s: `scope:` at line %d is empty; write `symbol` or `module`, or leave "
+                "the line out for a symbol entry" % (where, at["scope"]))
+        if scope not in ALLOWLIST_SCOPES:
+            raise AllowlistError("%s: `scope:` must be one of %s, got %r"
+                                 % (where, ", ".join(ALLOWLIST_SCOPES),
+                                    entry.get("scope")))
+        if scope == "module":
+            if "name" in entry:
+                raise AllowlistError(
+                    "%s: a `scope: module` entry covers the whole module and names no "
+                    "symbol, but `name:` is set at line %d" % (where, at["name"]))
+        elif "name" not in entry:
+            raise AllowlistError(
+                "%s: a symbol entry needs a `name:` line, and this one has none; a "
+                "whole-module entry is written as `scope: module`" % where)
+        elif not entry["name"]:
+            raise AllowlistError(
+                "%s: `name:` at line %d is empty; a symbol entry names the symbol it "
+                "covers, and a whole-module entry is written as `scope: module`"
+                % (where, at["name"]))
+        key = (entry["module"], None if scope == "module" else entry["name"])
+        if key in written:
+            raise AllowlistError(
+                "%s: this entry repeats `module: %s` %s, already written at line %d; "
+                "one decision per module and symbol"
+                % (where, entry["module"],
+                   "(whole module)" if scope == "module"
+                   else "with `name: %s`" % entry["name"], written[key]))
+        written[key] = start
+        out.append(entry)
+    return out
 
 
 def allowed(entries, module, name):
-    """الغياب المتسجل: صف بالاسم، أو صف للوحدة كلها لما الملف نفسه اتشال.
+    """الغياب المتسجل: صف للاسم ده، أو صف `scope: module` للوحدة كلها.
 
-    الصف من غير `name:` معناه «الوحدة دي اتشالت»: كل اسم فيها ليه نفس السبب،
-    وكتابة سبب واحد لكل اسم في ملف محذوف بتعمل مية سطر ماحدش بيقراها.
+    صف الوحدة معناه «الوحدة دي اتشالت»: كل اسم فيها ليه نفس السبب، وكتابة سبب
+    واحد لكل اسم في ملف محذوف بتعمل مية سطر ماحدش بيقراها. والنطاق ما
+    بيتستنتجش من غياب `name:`: الصف من غير `scope: module` صف اسم، والاسم لازم
+    يكون مكتوب (القارئ بيرفض غيابه).
     """
     for entry in entries:
         if entry.get("module") != module:
             continue
-        if entry.get("name") in (None, "", name):
+        if entry.get("scope") == "module":
+            return entry
+        if entry.get("name") == name:
             return entry
     return None
 
@@ -436,7 +561,18 @@ def main(argv=None):
             print(json.dumps(report, ensure_ascii=False))
 
     allowlist = args.allowlist or os.path.join(args.repo, DEFAULT_ALLOWLIST)
-    entries = parse_allowlist(allowlist)
+    try:
+        entries = parse_allowlist(allowlist)
+    except AllowlistError as exc:
+        # الملف نفسه مش مقروء: ده مش غياب اتسجّل، ومفيش نطاق اتحكم عليه لسه.
+        say("result: FAIL - %s" % exc)
+        say("the allowlist is read as entries of `key: value` separated by blank "
+            "lines; a file that does not read that way is refused rather than read "
+            "as a decision nobody wrote")
+        report["reason"] = "allowlist_malformed"
+        report["allowlist_problem"] = str(exc)
+        emit()
+        return 1
     since = args.since or since_commit(args.repo, args.since_file or
                                        os.path.join(args.repo, DEFAULT_SINCE))
     if since and subprocess.run(["git", "-C", args.repo, "cat-file", "-e", since],

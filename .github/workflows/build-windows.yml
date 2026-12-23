@@ -326,13 +326,73 @@ jobs:
       # Per-test seconds, not a guess: this is what says which test is slow and
       # feeds the next balance of tools/test_timings.json.
       - name: Upload test timings
-        if: always()
+        # always(), so a failed shard still uploads what it measured - but not
+        # on a docs-only change, where no test ran and no timings file exists.
+        # Without the second half, if-no-files-found: error would fail a build
+        # that had nothing to measure.
+        if: always() && steps.scope.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: test-timings-shard-${{ matrix.shard }}
           path: timings-shard-${{ matrix.shard }}.json
-          if-no-files-found: warn
+          # A shard that measured nothing must fail here. With warn it uploads
+          # nothing and says nothing, and the timings job then compares the
+          # shards that happened to arrive as if that were the whole run.
+          if-no-files-found: error
           retention-days: 7
+  timings:
+    # The shard planner weighs files by tools/test_timings.json. That table said
+    # tests/test_qt.py cost 3.56 s while Windows measures 1354.7 s, so a 22-minute
+    # file was placed inside a shard as if it were free, and the shard hung for 34
+    # minutes without naming anything. A table nobody checks rots silently; this
+    # job compares it with what the shards just measured and fails when a file is
+    # committed at a fifth or less of what it measured and the measured cost is
+    # over 300 s.
+    name: Timings table matches the run
+    needs: [tests]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          # Full history: check 14 in check_release.py counts the checkout steps
+          # and the full-history settings across this whole file and fails when
+          # the two differ, so every checkout asks for it whether or not its job
+          # runs the inventory check. The wording here avoids the two tokens it
+          # counts, because a comment containing them would be counted too.
+          fetch-depth: 0
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+
+      - name: Is this a docs-only change?
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: python tools/ci_scope.py --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
+
+      - name: Download the four shards' timings
+        if: steps.scope.outputs.docs_only != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: test-timings-shard-*
+          merge-multiple: true
+
+      - name: Compare the committed table with this run
+        if: steps.scope.outputs.docs_only != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem -Filter 'timings-shard-*.json' | ForEach-Object { $_.FullName })
+          if (-not $files) { Write-Error 'no timings artifacts were downloaded'; exit 1 }
+          python tools/check_timings.py --expect 4 @files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   build:
     # The build needs the checkout and the cheap static gate, not the tests.
     #
@@ -700,10 +760,14 @@ jobs:
           if (-not (Test-Path $report)) { Write-Error 'the e2e run wrote no report, so it did not finish'; exit 1 }
           '--- e2e report'
           Get-Content $report
-          # الإعدادات اللي اتفحصت لازم تكون إعدادات البرنامج، مش إعداد أرخص
-          # مكتوب في الـworkflow. الفحص نفسه بيقول أي إعداد شغّل.
-          if (-not (Select-String -Path $report -Pattern '^settings: shipped defaults \(' -Quiet)) {
-            Write-Error 'the e2e run did not use the shipped settings (see the settings: line in the report)'
+          # The label has to name what the run actually exercised: the shipped
+          # model and engine. Everything else in the run is forced, and the
+          # report says so on its "settings forced by the run" line. A run that
+          # overrides the model or the engine writes "overridden" instead and
+          # does not match here, so the gate cannot pass on a run that did not
+          # exercise the shipped model and engine.
+          if (-not (Select-String -Path $report -Pattern '^settings: shipped model and engine only \(' -Quiet)) {
+            Write-Error 'the e2e run did not use the shipped model and engine (see the settings: line in the report)'
             exit 1
           }
           if (-not (Select-String -Path $report -Pattern '^result: PASS' -Quiet)) { Write-Error 'the e2e report does not say PASS'; exit 1 }
@@ -719,29 +783,45 @@ jobs:
           if ($checks -lt [int]$env:E2E_EXPECTED_CHECKS) { Write-Error "the e2e run reported $checks checks, expected at least $($env:E2E_EXPECTED_CHECKS): it skipped work"; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Error "the e2e run exited $($p.ExitCode)"; exit 1 }
 
-      # Gates the moment a signing credential appears in the repository, and
-      # stays out of the way (green, with a line in the log) until then.
-      - name: Verify the Authenticode signature when a signing credential exists
+      # Nothing in this workflow signs anything: no step imports a certificate
+      # and no step runs signtool. So there is no signature to verify, and the
+      # old version of this step was either vacuous (no credential: "skipped",
+      # green) or impossible (credential present: it looked for a valid
+      # signature over unsigned files and could only fail). It now reports the
+      # state it can actually see, and fails if that state changes into one it
+      # cannot explain.
+      - name: Report the signing status of the artefacts (signing is not implemented)
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         env:
           SIGNING_PFX_BASE64: ${{ secrets.SUBFLOW_SIGNING_PFX_BASE64 }}
         run: |
-          if (-not $env:SIGNING_PFX_BASE64) {
-            Write-Host 'no signing credential in this repository yet: signature check skipped'
-            exit 0
-          }
           $targets = @(
             (Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\Mihbar4.exe'),
             (Resolve-Path "dist\Mihbar4_Setup_v$env:APP_VERSION.exe").Path
           )
-          $bad = 0
+          if ($env:SIGNING_PFX_BASE64) {
+            Write-Error 'SUBFLOW_SIGNING_PFX_BASE64 is set, but signing is not implemented in this workflow: no step imports the certificate or runs signtool, so these artefacts are unsigned and this check cannot pass. Remove the secret, or add a signing step before this one.'
+            exit 1
+          }
+          Write-Host 'this workflow applies no signature: no step imports a certificate or runs signtool. Reporting what the platform returns for each artefact, not a verification:'
+          $not_measured_as_unsigned = 0
           foreach ($target in $targets) {
             $sig = Get-AuthenticodeSignature -FilePath $target
-            "signature: $target -> $($sig.Status) $($sig.SignerCertificate.Subject)"
-            if ($sig.Status -ne 'Valid') { $bad++ }
+            # The signer note is a finding about this file, so it is printed
+            # only when the status is the one it describes. Printing it before
+            # the check would read as a finding for a status nobody has read.
+            $note = ''
+            if ($sig.Status -eq 'NotSigned') { $note = ', no signer observed' }
+            "measured: $target -> Authenticode status $($sig.Status)$note"
+            if ($sig.Status -ne 'NotSigned') { $not_measured_as_unsigned++ }
           }
-          if ($bad -gt 0) { Write-Error "$bad file(s) are not validly signed"; exit 1 }
+          if ($not_measured_as_unsigned -gt 0) {
+            Write-Error "$not_measured_as_unsigned artefact(s) did not report 'NotSigned'. That is not a pass: this step does not verify a signature, and it only knows how to describe files the platform reports as NotSigned."
+            exit 1
+          }
+          Write-Host 'what this measured, and what it did not: NotSigned is the status the platform returned for these two files. It is not Valid, and the absence of a signature is not a verified good state. This step does not confirm that a file is signed, and it does not prove that no signature exists in another form. For a user it means Windows may warn that the publisher is unrecognized (SmartScreen) or block execution under its settings, and no publisher is identified. The release checklist (docs/windows-updates.md) asks for this status to be reported, and for the warning to be stated.'
+          exit 0
 
       - name: Upload the end-to-end output
         if: always()
