@@ -43,11 +43,15 @@ class TheOrderTests(unittest.TestCase):
         atomic_write.os.fsync = fsync
         atomic_write.os.replace = replace
 
+    # ويندوز ما بيفتحش مجلد عشان يفلشه، فمزامنة المجلد there أفضل جهد. الاختبار
+    # بيقول الترتيب اللي المنصة بتضمنه فعلًا، بدل ما يفشل على فرق موثّق.
+    ORDER = ["file", "replace"] if os.name == "nt" else ["file", "replace", "dir"]
+
     def test_the_file_is_flushed_before_the_replace_and_the_folder_after(self):
         self.record()
         with atomic_write.atomic_write(self.path) as handle:
             handle.write("hello\n")
-        self.assertEqual(self.events[:3], ["file", "replace", "dir"],
+        self.assertEqual(self.events, self.ORDER,
                          "the write, the replace and the directory sync are not in "
                          "the order the guarantee needs: %r" % (self.events,))
         with open(self.path, encoding="utf-8") as handle:
@@ -59,7 +63,7 @@ class TheOrderTests(unittest.TestCase):
         with atomic_write.atomic_path(target) as temp:
             with open(temp, "w", encoding="utf-8") as handle:
                 handle.write("zip bytes")
-        self.assertEqual(self.events[:3], ["file", "replace", "dir"],
+        self.assertEqual(self.events, self.ORDER,
                          "the path variant does not flush its temp before replacing: %r"
                          % (self.events,))
         with open(target, encoding="utf-8") as handle:
