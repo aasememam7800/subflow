@@ -12,6 +12,7 @@ import unittest
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
+import translate  # noqa: E402
 from subflow_qt import strings  # noqa: E402
 
 
@@ -28,6 +29,26 @@ class TheChipNote(unittest.TestCase):
             self.assertIn("Argos", text, "the %s note does not name Argos" % language)
             self.assertNotIn("سحابي = جوجل", text)
             self.assertNotIn("Online = Google,", text)
+    def test_the_note_names_the_first_engine_in_the_auto_order(self):
+        """الجملة تتبع AUTO_ORDER، مش تكرّرها.
+
+        النص بيقول «Hy-MT3 الأول وبعده Argos» لأن ده اللي auto بتعمله النهارده:
+        translate.AUTO_ORDER = ("hy-mt3", "index", "argos"). لو الترتيب اتغيّر،
+        الاختبار ده بيفشل والجملة لازم تتغيّر معاه - وإلا الشاشة هتفضل تقول
+        حاجة والبرنامج بيعمل حاجة تانية، وده أسوأ جملة تتغلط.
+        """
+        labels = {"hy-mt3": "Hy-MT3", "argos": "Argos", "index": "Index"}
+        first = translate.AUTO_ORDER[0]
+        expected = labels.get(first, first)
+        # الجملة بتقول مين الأول، مش بس بتسمّي المحركين: «X الأول» / «X first».
+        # من غير الجزء ده، ملاحظة بتسمّي الاتنين بتعدّي مهما كان الترتيب.
+        phrase = {0: "%s الأول", 1: "%s first"}
+        for index, language in ((0, "arabic"), (1, "english")):
+            text = self.note(index)
+            self.assertIn(phrase[index] % expected, text,
+                          "auto starts with %r and the %s note does not say it comes "
+                          "first" % (first, language))
+
 
 
 if __name__ == "__main__":
