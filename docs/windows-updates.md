@@ -43,8 +43,39 @@ Sources: [GitHub latest-release API](https://docs.github.com/en/rest/releases/re
    Current installer version comes from `video_clean.py` (`APP_VERSION`, also
    mirrored in `bootstrap.py` and used by the README check). `UI_VERSION` is a
    separate label today; it is not used for update comparison. Pick a stable
-   `X.Y.Z`; make the GitHub tag `vX.Y.Z` and attach one exact x64 installer
-   named `SubFlow4_Setup_vX.Y.Z.exe`. No parts or optional tools match the feed.
+   `X.Y.Z`; make the GitHub tag `vX.Y.Z` and attach the x64 installer under both
+   names the build produces, `Mihbar4_Setup_vX.Y.Z.exe` and
+   `SubFlow4_Setup_vX.Y.Z.exe`, from one build's artifact. No parts or optional
+   tools match the feed.
+
+   **The rename transition.** The installer carries the product name now. A copy
+   installed from a build before the rename runs an updater that only knows
+   `SubFlow4_Setup_vX.Y.Z.exe`, so a release published under the new name alone
+   would leave every existing installation unable to find anything to install,
+   with no error the person could act on. So the build produces both names from
+   one installer: `Mihbar4_Setup_vX.Y.Z.exe` and `SubFlow4_Setup_vX.Y.Z.exe`.
+   That is the `Produce the pre-rename installer name as well` step in
+   `build-windows.yml`: it copies the built installer, hashes both files, and
+   fails the build if the sizes or the SHA-256 values differ. The uploaded
+   artifact carries both, and `publish-installer.yml` refuses an artifact whose
+   two names are not the same bytes. `subflow_update.parse_release` prefers the
+   new name and falls back to the old one, so new copies download the new name
+   and old copies still update.
+
+   What that proves, and what it does not. The two files a release attaches are
+   the same bytes as they leave CI, so a release assembled from one build's
+   artifact is safe for old and new copies alike. The client does not compare the
+   two names against each other: it verifies the file it downloaded against that
+   asset's own digest in the release JSON, which proves the bytes are the ones
+   GitHub recorded for that asset, not that both assets came from the same build.
+   A release assembled by hand from two different builds would pass the client's
+   check and still be wrong, which is why both files are attached from a single
+   artifact.
+
+   Once the installed base has moved, a later release drops the old name, and
+   `LEGACY_ASSET_NAMES` can be emptied with it. A copy that skips the transition
+   release and only then asks for an update finds no asset it recognises; it
+   needs one manual install to get the current updater.
 2. Build the approved revision with the Windows workflow. Get the complete
    installer from that exact successful run's setup artifact, not a `builds`
    branch or an older CI artifact. `Publish installer parts` targets a Git

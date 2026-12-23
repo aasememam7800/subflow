@@ -126,6 +126,57 @@ jobs:
           run-id: ${{ steps.pick.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # The pair has to be this build's pair, for the version this build published. Two
+      # ways to get that wrong, and both are blocked here: picking the first file under a
+      # name (a stale one from an earlier build then stands in for this build's, and the
+      # byte comparison proves the wrong two files equal), and resolving the version from
+      # what is in the folder (a matching pair from another version then passes an
+      # equality check and is still not this release). So the version comes from the file
+      # the build wrote into this artifact, and both names are built from it: no wildcard,
+      # no first match, no fallback, and nothing here reaches the network.
+      - name: The artifact carries both names, for this exact version
+        if: ${{ steps.check.outputs.found == 'yes' }}
+        env:
+          ARTIFACT_DIR: /tmp/artifact
+        run: |
+          set -euo pipefail
+          artifact="${ARTIFACT_DIR:-/tmp/artifact}"
+          env_file="${GITHUB_ENV:-/dev/null}"
+          version_file="$artifact/installer_version.txt"
+          if [ ! -f "$version_file" ]; then
+            echo "no $(basename "$version_file") in the artifact: nothing in it says which version this build is, and reading that off the file names is how a stale pair gets published. Refusing to publish."
+            exit 1
+          fi
+          version=$(tr -d '\r\n' < "$version_file")
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "$(basename "$version_file") does not hold a stable X.Y.Z version: $(cat "$version_file"). Refusing to publish."
+            exit 1
+          fi
+          new_name="Mihbar4_Setup_v${version}.exe"
+          old_name="SubFlow4_Setup_v${version}.exe"
+          new="$artifact/$new_name"
+          old="$artifact/$old_name"
+          echo "publishing version $version"
+          missing=0
+          for path in "$new" "$old"; do
+            if [ ! -f "$path" ]; then
+              echo "no $(basename "$path") in the artifact: version $version is not there under that name, so this release could not reach either new or existing copies. Refusing to publish."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          if ! cmp -s "$new" "$old"; then
+            echo "the two installers for $version are not the same bytes: $new_name and $old_name. Refusing to publish."
+            exit 1
+          fi
+          echo "same_bytes=true"
+          {
+            echo "INSTALLER_PATH=$new"
+            echo "INSTALLER_NAME=$new_name"
+          } >> "$env_file"
+
       - name: Split into parts and push to the builds branch
         if: ${{ steps.check.outputs.found == 'yes' }}
         env:
@@ -134,8 +185,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l /tmp/artifact
-          exe=$(ls /tmp/artifact/*.exe | head -1)
-          base=$(basename "$exe")
+          base="$INSTALLER_NAME"
           echo "publishing $base"
           ( cd /tmp/artifact && sha256sum "$base" > setup.sha256 && cat setup.sha256 && split -b 90M -d "$base" part_ )
           git config user.name "subflow-ci"

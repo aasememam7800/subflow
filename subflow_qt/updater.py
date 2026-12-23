@@ -295,7 +295,7 @@ class UpdateNotice(QtCore.QObject):
     def _download(self):
         try:
             self.download_dir.mkdir(parents=True, exist_ok=True)
-            target_dir = Path(tempfile.mkdtemp(prefix="SubFlow-", dir=self.download_dir))
+            target_dir = Path(tempfile.mkdtemp(prefix="Mihbar-", dir=self.download_dir))
             self.target = target_dir / self.update.name
             self.staged = target_dir / "installer.verified"
             self.output = QtCore.QSaveFile(str(self.staged))
