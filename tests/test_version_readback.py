@@ -309,9 +309,15 @@ class TheReleaseConditions(unittest.TestCase):
 
     NAMES = ["Mihbar4_Setup_v4.0.0.exe", "SubFlow4_Setup_v4.0.0.exe"]
 
+    def asset(self, name):
+        return {"name": name, "state": "uploaded", "size": 182104549,
+                "digest": "sha256:" + "ab" * 32,
+                "browser_download_url": ("https://github.com/aasememam7800/subflow/"
+                                         "releases/download/v4.0.0/%s" % name)}
+
     def release(self, **overrides):
         base = {"tag_name": "v4.0.0", "draft": False, "prerelease": False,
-                "assets": [{"name": name} for name in self.NAMES]}
+                "assets": [self.asset(name) for name in self.NAMES]}
         base.update(overrides)
         return base
 
@@ -344,6 +350,55 @@ class TheReleaseConditions(unittest.TestCase):
         problems = version_stamp.release_problems(
             self.release(prerelease="false"), "4.0.0", self.NAMES)
         self.assertTrue(any("does not say" in p for p in problems), problems)
+
+    REAL_ASSET = {
+        "name": "SubFlow4_Setup_v4.0.0.exe",
+        "state": "uploaded",
+        "size": 182104549,
+        "digest": "sha256:6ce619dc9acd366c6acfe6c7873b0496152b0d32767b7c2bbb03301634316218",
+        "browser_download_url": ("https://github.com/aasememam7800/subflow/releases/"
+                                 "download/v4.0.0/SubFlow4_Setup_v4.0.0.exe"),
+    }
+
+    def real_release(self, **asset_overrides):
+        asset = dict(self.REAL_ASSET)
+        asset.update(asset_overrides)
+        return {"tag_name": "v4.0.0", "draft": False, "prerelease": False,
+                "assets": [asset]}
+
+    def test_the_asset_metadata_the_client_requires_passes(self):
+        problems = version_stamp.release_problems(
+            self.real_release(), "4.0.0", [self.REAL_ASSET["name"]])
+        self.assertEqual(problems, [])
+
+    def test_an_asset_that_is_not_uploaded_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.real_release(state="starter"), "4.0.0", [self.REAL_ASSET["name"]])
+        self.assertTrue(any("state" in p for p in problems), problems)
+
+    def test_an_asset_with_a_url_the_updater_does_not_build_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.real_release(browser_download_url="https://example.invalid/x.exe"),
+            "4.0.0", [self.REAL_ASSET["name"]])
+        self.assertTrue(any("points at" in p for p in problems), problems)
+
+    def test_an_asset_without_a_digest_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.real_release(digest=None), "4.0.0", [self.REAL_ASSET["name"]])
+        self.assertTrue(any("digest" in p for p in problems), problems)
+
+    def test_a_digest_that_is_not_this_builds_checksum_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.real_release(), "4.0.0", [self.REAL_ASSET["name"]],
+            hashes={self.REAL_ASSET["name"]: "0" * 64})
+        self.assertTrue(any("this build recorded" in p for p in problems), problems)
+
+    def test_a_readback_that_stops_checking_the_asset_state_is_refused(self):
+        text = _read(PUBLISH)
+        needle = 'got_state=$(printf ' + "'%s'" + ' "$info" | jq -r ' + "'" + '.state // ""' + "'" + ')'
+        mutated = text.replace(needle, 'got_state="uploaded"')
+        self.assertNotEqual(mutated, text)
+        self.assertTrue(any(".state" in p for p in version_stamp.publish_problems(mutated)))
 
     def test_the_workflow_checks_the_release_conditions(self):
         self.assertEqual(version_stamp.publish_problems(_read(PUBLISH)), [])

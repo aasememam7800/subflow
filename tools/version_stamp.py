@@ -389,9 +389,10 @@ def iss_problems(text, name="installer_qt.iss"):
 
 
 RELEASE_FLAGS = ("draft", "prerelease")
+DIGEST = re.compile(r"sha256:[0-9a-fA-F]{64}")
 
 
-def release_problems(release, version, names):
+def release_problems(release, version, names, hashes=None):
     """What is wrong with a release an installed copy has to be able to find.
 
     The updater reads releases/latest, and GitHub never returns a draft or a
@@ -401,7 +402,14 @@ def release_problems(release, version, names):
     copy check, fail and stay silent. All four are checked here because each one
     alone leaves a release that exists and cannot be reached.
 
-    This is the rule; the workflow checks the same four in bash because it
+    The asset metadata is checked the way the client checks it
+    (subflow_update.py:144-150): state "uploaded", a browser_download_url equal
+    to the URL the updater builds itself, a sha256 digest present, and - when
+    `hashes` maps a name to the sha256 this build recorded - a digest equal to
+    it. A release can pass names, sizes and our own checksum and still be
+    refused by every installed copy for any of those three.
+
+    This is the rule; the workflow checks the same things in bash because it
     cannot call this module, and publish_problems refuses a workflow that has
     stopped checking them.
     """
@@ -431,6 +439,31 @@ def release_problems(release, version, names):
         if found != wanted:
             problems.append("the release carries %s where this build made %s"
                             % (found or "no installer", wanted))
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            name = str(asset.get("name") or "")
+            if name not in wanted:
+                continue
+            if asset.get("state") != "uploaded":
+                problems.append("%s on the release is in state %r, not 'uploaded': an "
+                                "installed copy refuses metadata in any other state"
+                                % (name, asset.get("state")))
+            want_url = ("https://github.com/aasememam7800/subflow/releases/download/"
+                        "%s/%s" % (want, name))
+            if asset.get("browser_download_url") != want_url:
+                problems.append("%s on the release points at %r where the updater builds "
+                                "%r itself and compares"
+                                % (name, asset.get("browser_download_url"), want_url))
+            digest = asset.get("digest")
+            if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+                problems.append("%s on the release has no sha256 digest: the updater "
+                                "requires one and refuses the asset without it" % name)
+            elif hashes is not None:
+                want_hash = str(hashes.get(name) or "").lower()
+                if want_hash and digest.lower() != "sha256:" + want_hash:
+                    problems.append("%s on the release has digest %s, this build recorded "
+                                    "sha256:%s" % (name, digest, want_hash))
     return problems
 
 
@@ -495,6 +528,10 @@ def publish_problems(workflow):
             if needle not in readback:
                 problems.append("the read-back step does not assert %s, so a release that "
                                 "exists and cannot be reached passes" % needle)
+        for needle in (".state", "browser_download_url", ".digest"):
+            if needle not in readback:
+                problems.append("the read-back step does not assert %s, which the updater "
+                                "requires before it will download anything" % needle)
         if ".assets" not in readback:
             problems.append("the read-back step does not read the release's asset list")
         if '"$artifact/setup.sha256"' not in readback:

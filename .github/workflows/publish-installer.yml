@@ -351,19 +351,29 @@ jobs:
               echo "$name on the release is $got_size bytes, this build made $want_size. The asset is not the file this run built. Refusing."
               exit 1
             fi
-            got_hash=$(printf '%s' "$info" | jq -r '.digest // ""')
-            if [ -n "$got_hash" ]; then
-              got_hash=${got_hash#sha256:}
-            else
-              # الـAPI مش بيرجّع بصمة دايمًا: الملف بيتنزّل ويتحسب، لأن الحجم لوحده
-              # مش دليل على نفس البايتات.
-              asset_id=$(printf '%s' "$info" | jq -r '.id')
-              curl -sSL -H "Authorization: token $GH_TOKEN" -H "Accept: application/octet-stream" \
-                "https://api.github.com/repos/$REPO/releases/assets/$asset_id" -o "/tmp/$name"
-              got_hash=$(sha256sum "/tmp/$name" | awk '{print $1}')
+            # نفس الحاجات اللي التحديث بيتحقق منها قبل ما ينزّل بايت واحد
+            # (subflow_update.py:144-150): الحالة uploaded، والرابط بالظبط اللي
+            # التحديث بيبنيه بنفسه ويقارن بيه، وبصمة sha256 موجودة ومطابقة
+            # للـchecksum بتاعنا. الحجم لوحده مش دليل، وملف بحالة تانية أو
+            # برابط تاني معناه كل النسخ المتسطّبة بتفشل وهي ساكتة وإحنا خضرا.
+            got_state=$(printf '%s' "$info" | jq -r '.state // ""')
+            if [ "$got_state" != "uploaded" ]; then
+              echo "$name on the release is in state '$got_state', not 'uploaded': an installed copy refuses metadata in any other state. Refusing."
+              exit 1
             fi
-            if [ "$got_hash" != "$want_hash" ]; then
-              echo "$name on the release hashes $got_hash, this build's own checksum is $want_hash. The asset is not the bytes this run built. Refusing."
+            want_url="https://github.com/$REPO/releases/download/$tag/$name"
+            got_url=$(printf '%s' "$info" | jq -r '.browser_download_url // ""')
+            if [ "$got_url" != "$want_url" ]; then
+              echo "$name on the release points at '$got_url' where the updater builds '$want_url' itself and compares. An asset attached another way has no matching entry. Refusing."
+              exit 1
+            fi
+            got_digest=$(printf '%s' "$info" | jq -r '.digest // ""')
+            if [ -z "$got_digest" ]; then
+              echo "$name on the release has no digest: the updater requires sha256:<64 hex> and refuses the asset without it. Refusing."
+              exit 1
+            fi
+            if [ "$got_digest" != "sha256:$want_hash" ]; then
+              echo "$name on the release has digest $got_digest, this build's own checksum is sha256:$want_hash. The asset is not the bytes this run built. Refusing."
               exit 1
             fi
           done
