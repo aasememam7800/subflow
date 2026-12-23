@@ -74,8 +74,11 @@ jobs:
           from huggingface_hub import snapshot_download
           snapshot_download("Systran/faster-whisper-" + os.environ["MODEL"],
                             revision=os.environ["REVISION"],
+                            # large-v3 ships vocabulary.json, not vocabulary.txt;
+                            # without it ctranslate2 refuses to load the model.
                             allow_patterns=["config.json", "tokenizer.json",
-                                            "vocabulary.txt", "model.bin"],
+                                            "vocabulary.txt", "vocabulary.json",
+                                            "model.bin"],
                             local_dir=os.environ["RUNNER_TEMP"] + "/whisper-" + os.environ["MODEL"])
           PY
 

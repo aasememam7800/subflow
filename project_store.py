@@ -209,7 +209,7 @@ class ProjectStore:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             raise ProjectStoreError(
-                "ملف المشروع من إصدار أحدث (%d)؛ حدّث SubFlow" % version)
+                "ملف المشروع من إصدار أحدث (%d)؛ حدّث Mihbar" % version)
         if existed and version < SCHEMA_VERSION:
             # نسخة .bak قبل أي ترحيل، دائمًا.
             self._db.commit()

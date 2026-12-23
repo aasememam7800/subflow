@@ -16,10 +16,11 @@ from PySide6 import QtCore, QtWidgets
 
 from subflow_qt import updater
 from subflow_update import CHECKED_AT_SETTING, CHECK_INTERVAL_SECONDS, GH_REPO
+from qt_teardown import destroy  # noqa: E402
 
 BODY = b"installer test data" * 1000
 VERSION = "3.4.99"
-NAME = f"SubFlow4_Setup_v{VERSION}.exe"
+NAME = f"Mihbar4_Setup_v{VERSION}.exe"
 
 
 class Preferences(QtCore.QObject):
@@ -86,7 +87,7 @@ class QtUpdaterTests(unittest.TestCase):
         self.window = QtWidgets.QMainWindow()
         self.window.prefs = Preferences(self.window)
         self.window.show()
-        self.addCleanup(self.window.close)
+        self.addCleanup(destroy, self.window)
         self.log = []
 
     def start(self, settings=None):
@@ -111,6 +112,21 @@ class QtUpdaterTests(unittest.TestCase):
     def begin_download(self):
         self.notice.update = replace(self.notice.update, url=self.base + "/installer")
         self.click(QtWidgets.QMessageBox.StandardButton.Yes)
+
+    def test_the_filter_survives_a_wrapper_with_no_state(self):
+        """الفلتر بيفضل مركّب في Qt بعد ما وبرة بايثون بتتقفل.
+
+        شوفناه مرة على ويندوز: Qt نادى الفلتر والوبرة كانت اتعملت من جديد فاضية
+        من غير __init__، فـself.window رمى AttributeError من جوه الحدث نفسه.
+        هنا بنعمل نفس الشكل بالظبط: كائن من غير حالة، والفلتر لازم يعدّي.
+        """
+        from PySide6 import QtGui
+        self.start()
+        bare = updater.UpdateNotice.__new__(updater.UpdateNotice)
+        self.assertFalse(hasattr(bare, "window"))
+        self.assertFalse(bare.eventFilter(self.window, QtGui.QShowEvent()))
+        # والنافذة بتمسك مرجع قوي للكائن، فالوبرة ما بتتقفلش من تحت الفلتر
+        self.assertIs(getattr(self.window, "_update_notice_keepalive", None), self.notice)
 
     def test_discovery_and_decline_never_request_installer(self):
         self.start()
@@ -191,7 +207,7 @@ class QtUpdaterTests(unittest.TestCase):
         from subflow_qt.pages import SettingsPage
         self.window.prefs = SettingsPage(engine, settings)
         self.window.show()
-        self.addCleanup(self.window.deleteLater)
+        self.addCleanup(destroy, self.window)
         self.server.asset_part_sent = threading.Event()
         self.server.send_rest = threading.Event()
         self.addCleanup(self.server.send_rest.set)
@@ -237,6 +253,42 @@ class QtUpdaterTests(unittest.TestCase):
             self.assertFalse(self.window.statusBar().isVisible(), "disabled offer was shown again")
             self.assertFalse(self.notice.button.isVisible())
         self.assertEqual(self.server.requests, ["/feed"])
+
+    def test_a_manual_check_asks_now_even_after_todays_automatic_check(self):
+        """المدخل اليدوي بيسأل دلوقتي: الختم اليومي بيخص الفحص التلقائي بس."""
+        settings = {CHECKED_AT_SETTING: int(time.time())}
+        self.notice = updater.UpdateNotice(self.window, "3.4.36", self.dir,
+                                          self.log.append, settings)
+        self.addCleanup(self.notice.stop)
+        self.app.processEvents()
+        self.assertEqual(self.server.requests, [], "the daily stamp was ignored")
+        self.assertTrue(self.notice.check(force=True))
+        self.assertEqual(self.notice.notice.text(), updater.tr("update_checking"),
+                         "a manual check has to say it is running")
+        self.wait_until(lambda: self.notice.mode == "offer")
+        self.assertEqual(self.server.requests, ["/feed"])
+        self.assertIn(VERSION, self.notice.notice.text())
+
+    def test_a_manual_check_with_nothing_new_says_so_and_stops_saying_it(self):
+        settings = {CHECKED_AT_SETTING: int(time.time())}
+        self.notice = updater.UpdateNotice(self.window, "9.9.9", self.dir,
+                                          self.log.append, settings)
+        self.addCleanup(self.notice.stop)
+        self.app.processEvents()
+        self.assertTrue(self.notice.check(force=True))
+        self.wait_until(lambda: self.notice.mode == "offer")
+        self.assertTrue(self.notice.notice.isVisible())
+        self.assertEqual(self.notice.notice.text(), updater.tr("update_up_to_date"))
+        self.assertFalse(self.notice.button.isVisible(), "nothing to download")
+        self.notice._clear_note()
+        self.assertFalse(self.notice.notice.isVisible(),
+                         "the line has to go, not sit there forever")
+
+    def test_the_automatic_check_still_says_nothing_while_it_runs(self):
+        self.start()
+        self.assertFalse(self.notice.manual)
+        self.assertFalse(self.notice.notice.isVisible() and
+                         self.notice.notice.text() == updater.tr("update_checking"))
 
     def test_showing_the_window_refreshes_once_only_when_due_and_enabled(self):
         now = int(time.time())

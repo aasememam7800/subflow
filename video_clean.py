@@ -20,7 +20,7 @@ def _startup_error(message):
     r"""يكتب سبب الوقوف في مكان المستخدم يلاقيه، ويعرضه لو إحنا جوّه الحزمة.
 
     في نسخة الاختصار SubFlow.vbs هو اللي بيعرض الملف ده، فبنعرض الديالوج هنا
-    بس لما sys.frozen (الحزمة اللي بتتشغّل من SubFlow.exe على طول) عشان ما يطلعش
+    بس لما sys.frozen (الحزمة اللي بتتشغّل من Mihbar.exe على طول) عشان ما يطلعش
     ديالوجين. المكان واحد للاتنين: %LOCALAPPDATA%\SubFlow\logs\startup-error.txt
     """
     folder = _os.path.join(_os.environ.get("LOCALAPPDATA") or _os.path.expanduser("~"),
@@ -36,7 +36,7 @@ def _startup_error(message):
     if getattr(_sys, "frozen", False):
         try:
             import ctypes
-            ctypes.windll.user32.MessageBoxW(None, message, "SubFlow", 0x10)
+            ctypes.windll.user32.MessageBoxW(None, message, "Mihbar", 0x10)
             shown = True
         except Exception:
             shown = False
@@ -61,7 +61,7 @@ _APP_DIR = _os.path.dirname(_os.path.abspath(__file__))
 _missing_files = [] if getattr(_sys, "frozen", False) else [
     name for name in _APP_FILES if not _os.path.exists(_os.path.join(_APP_DIR, name))]
 if _missing_files:
-    _startup_error("SubFlow is missing these files:\n\n  "
+    _startup_error("Mihbar is missing these files:\n\n  "
                    + "\n  ".join(_missing_files)
                    + "\n\nFolder: " + _APP_DIR
                    + "\n\nRun the installer again.")
@@ -80,7 +80,7 @@ try:
     import explorer_menu  # noqa: E402
     from i18n import t, sep  # noqa: E402
 except Exception:
-    _startup_error("SubFlow could not load its own files.\n\n"
+    _startup_error("Mihbar could not load its own files.\n\n"
                    + _traceback.format_exc()
                    + "\nFolder: " + _APP_DIR)
     raise SystemExit(1)
@@ -467,18 +467,28 @@ def fill_choices(box, pairs, code):
         box.set(t(pairs[0][0]))
 
 
+def default_settings():
+    """الإعدادات اللي البرنامج بيبدأ بيها على جهاز جديد، نسخة جديدة كل مرة.
+
+    مصدر واحد للحقيقة: `load_settings` بيبني عليها فوق الملف المحفوظ،
+    والفحص الشامل (e2e_smoke) بياخد منها الموديل والمحرك، فمستحيل الفحص
+    يشغّل إعداد والمستخدم ياخد إعداد تاني.
+    """
+    return {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
+            "timing": "fast", "word_times": True,
+            "clean_video": False, "audio_only": False, "denoise": False,
+            # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
+            "ui_language": "en", "position": "Bottom", "font_color": "White",
+            "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
+            "open_output_after": False, "open_output_after_user": False,
+            # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
+            "reading_pass": False, "skip_silence": False, "model_by_language": False,
+            # ربط ملف المشروع بـTk: تجريبي ومعطّل افتراضيًا، وSRT هو الرجوع
+            "project_file_experimental": False}
+
+
 def load_settings():
-    defaults = {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
-                "timing": "fast", "word_times": True,
-                "clean_video": False, "audio_only": False, "denoise": False,
-                # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
-                "ui_language": "en", "position": "Bottom", "font_color": "White",
-                "translate_engine": translate.DEFAULT_ENGINE, "auto_translate_to": "off",
-                "open_output_after": False, "open_output_after_user": False,
-                # مفاتيح تجريبية: الافتراضي مقفول، فالسلوك زي ما هو
-                "reading_pass": False, "skip_silence": False, "model_by_language": False,
-                # ربط ملف المشروع بـTk: تجريبي ومعطّل افتراضيًا، وSRT هو الرجوع
-                "project_file_experimental": False}
+    defaults = default_settings()
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as handle:
             saved = json.load(handle)
@@ -558,8 +568,8 @@ def save_settings(settings):
     settings.pop("_loaded_from", None)
     if not _OWNS_SETTINGS[0]:
         # نسخة تانية هي اللي شغالة، فما نكتبش فوق إعداداتها
-        log("Settings: not saving, another SubFlow copy owns this session")
-        _refuse_save("another SubFlow copy owns this session")
+        log("Settings: not saving, another Mihbar copy owns this session")
+        _refuse_save("another Mihbar copy owns this session")
         return False
     if os.path.exists(SETTINGS_PATH) and str(_LAST_LOAD[0] or "") != str(SETTINGS_PATH):
         log("Settings: not saving, the file exists and was not read in this run (%s)"
@@ -2122,7 +2132,7 @@ def pack_failure(detail):
     if detail == "disk":
         return t("Not enough disk space for the music separation tool: it needs about 900 MB free.")
     if detail == "busy":
-        return t("Another SubFlow window is installing it now. Wait for it to finish.")
+        return t("Another Mihbar window is installing it now. Wait for it to finish.")
     if detail == "no-pip":
         return t("This copy cannot install it by itself. Run the Setup version once, then try again.")
     if detail == "wrong-version":
@@ -2157,7 +2167,7 @@ class App:
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.report_callback_exception = self.report_exception
-        root.title("SubFlow v" + APP_VERSION)
+        root.title("Mihbar v" + APP_VERSION)
         if sys.platform.startswith("win"):
             try:
                 icon = os.path.join(RES_DIR, "app.ico")
@@ -2207,7 +2217,7 @@ class App:
                                        command=self.toggle_language, width=10)
         self.language_btn.pack(side="right", padx=(0, 14))
 
-        self.statusbar = tk.Label(root, text="SubFlow v" + APP_VERSION, bg="#f4efec",
+        self.statusbar = tk.Label(root, text="Mihbar v" + APP_VERSION, bg="#f4efec",
                                   fg="#585254", font=("Segoe UI", 10), anchor="e",
                                   padx=10, pady=5, relief="flat")
         self.statusbar.pack(fill="x", side="bottom")
@@ -2608,7 +2618,7 @@ class App:
         """رسالة واحدة واضحة بدل سطر في اللوج، وبعدها المستخدم يعرف إن الاختيار مؤقت."""
         try:
             messagebox.showwarning(
-                "SubFlow",
+                "Mihbar",
                 t("The settings were not saved: the settings file exists but could not "
                   "be read in this run, so writing over it would wipe it. What you see "
                   "on this screen is in effect now and will not survive closing the app."))
@@ -2734,8 +2744,8 @@ class App:
         if self.project_adapter is None:
             return
         path = filedialog.askopenfilename(
-            title="Open SubFlow project (experimental)",
-            filetypes=[("SubFlow project", "*.subflow *.db *.sqlite"),
+            title="Open Mihbar project (experimental)",
+            filetypes=[("Mihbar project", "*.subflow *.db *.sqlite"),
                        ("All files", "*.*")])
         if not path:
             return
@@ -2743,7 +2753,7 @@ class App:
             self.project_adapter.open_project(path)
         except Exception as error:
             log("Experimental project open failed:\n" + traceback.format_exc())
-            messagebox.showerror("SubFlow", str(error))
+            messagebox.showerror("Mihbar", str(error))
 
     def on_close(self):
         if self.project_adapter is not None and self.project_adapter.is_open:
@@ -2754,7 +2764,7 @@ class App:
                 log("Experimental project close failed:\n"
                     + traceback.format_exc())
                 if not messagebox.askyesno(
-                        "SubFlow",
+                        "Mihbar",
                         "Project save failed: %s\nClose anyway?" % error):
                     return
         if self.busy or getattr(self.burn_tab, "busy", False):
@@ -3036,7 +3046,7 @@ class App:
         except Exception:
             diag.swallowed()
         try:
-            self.statusbar.configure(text="%s   |   SubFlow v%s" % (text, APP_VERSION), fg=color)
+            self.statusbar.configure(text="%s   |   Mihbar v%s" % (text, APP_VERSION), fg=color)
         except Exception:
             diag.swallowed()
 
@@ -3160,7 +3170,7 @@ class App:
         return burn_style(self.settings.get("font_size", 22),
                           dict(COLORS).get(self.settings.get("font_color", "White"), "#FFFFFF"),
                           self.settings.get("position", "Bottom"),
-                          self.settings.get("outline", 2), font=font)
+                          self.settings.get("outline", subtitles.DEFAULT_OUTLINE), font=font)
 
     def start_auto_burn(self):
         """شريط التقدم يبقى مبهم أثناء الحرق بدل ما يفضل واقف على 100%."""
@@ -3194,11 +3204,22 @@ class App:
         if not self.settings.get("auto_flow"):
             return srt_path
         target = self.settings.get("auto_translate_to", "off")
-        source = LAST_DETECTED or self.settings.get("language") or "ar"
-        if source == "auto":
-            source = LAST_DETECTED or "ar"
+        # «auto» مش لغة، والـ"ar" الافتراضية مش اكتشاف. كان الكود بيحسب اللغة
+        # «ar» لما مفيش اكتشاف، فبيترجم عربي (ولو الهدف عربي كان بيتخطّى بـ
+        # target != source من غير أي كلمة للمستخدم). دلوقتي الحالة دي بتتقال.
+        chosen = str(self.settings.get("language") or "")
+        if chosen == "auto":
+            chosen = ""
+        source = LAST_DETECTED or chosen
         engine = self.settings.get("translate_engine", "google")
-        if target and target != "off" and target != source:
+        if target and target != "off" and not source:
+            log("Automatic translation skipped: the source language was not detected, "
+                "so the subtitles stay as transcribed and are not translated")
+            self.translation_skipped_language = True
+            self.ui(lambda: self.set_status(msg(
+                'Translation skipped: the language of the file was not detected.'),
+                "#ed313e"))
+        elif target and target != "off" and target != source:
             pairs = translate.route(source, target) if engine == "argos" else ["direct"]
             missing = translate.missing(MODELS_DIR, source, target) if engine == "argos" else []
             if not pairs or missing:
@@ -3611,6 +3632,7 @@ class App:
         self.burn_skipped_audio = False
         self.burned_any = False
         self.burn_failed = False
+        self.translation_skipped_language = False
         missing = [m for m in check_environment() if m.startswith("ffmpeg")]
         if missing:
             self.set_status(msg('Cannot start: ffmpeg is not in PATH.'), "#ed313e")
@@ -3917,6 +3939,18 @@ class App:
                         "The log has the reason."))
                 except Exception:
                     diag.swallowed()
+            elif getattr(self, "translation_skipped_language", False):
+                # اللغة مااتعرفتش: الملفات جاهزة زي ما اتفشّرت، وآخر سطر في
+                # التشغيل بيقول اللي حصل بدل ما يقول «تم» وخلاص
+                self.reset_panel(msg('Done. The files are ready in the output folder. '
+                                     'Translation was skipped: the language of the file '
+                                     'was not detected.'), "#73a89a")
+                try:
+                    self.detail.configure(text=t(
+                        "The subtitles stay as transcribed and are not translated: "
+                        "the language of the file could not be detected."))
+                except Exception:
+                    diag.swallowed()
             elif (getattr(self, "burn_skipped_audio", False)
                   and not getattr(self, "burned_any", False)):
                 # الجملة دي بس لو مفيش أي حرق حصل في التشغيل ده
@@ -4049,10 +4083,14 @@ def write_ass_file(path, rows, settings):
     sample = " ".join(str(row[2]) for row in rows[:5])
     family = subtitles.family_from_text(sample) if sample.strip() else "arabic"
     font = settings.get("font_name") or subtitles.font_for(family)
+    # «بدون حدود» (0) اختيار حقيقي؛ الغياب لوحده معناه الافتراضي
+    outline = settings.get("outline", subtitles.DEFAULT_OUTLINE)
+    if outline in (None, ""):
+        outline = subtitles.DEFAULT_OUTLINE
     return subtitles.write_ass(path, rows, font=font,
                                size=int(settings.get("font_size", 22) or 22),
                                color=dict(COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
-                               outline=int(settings.get("outline", 2) or 2),
+                               outline=int(outline),
                                position=settings.get("position", "Bottom"))
 
 
@@ -4272,7 +4310,7 @@ class EditorTab:
             self.log("No subtitle lines found in: " + str(path))
             messagebox.showwarning(
                 t("Could not open the subtitles"),
-                t("This file has no subtitle lines that SubFlow can read, so it was not opened."))
+                t("This file has no subtitle lines that Mihbar can read, so it was not opened."))
             return
         self.rows = rows
         self.history = []
@@ -4296,7 +4334,7 @@ class EditorTab:
                 self.log("Refused to write an empty file over: " + self.path)
                 messagebox.showwarning(
                     t("Nothing was saved"),
-                    t("SubFlow will not overwrite %s with an empty file.")
+                    t("Mihbar will not overwrite %s with an empty file.")
                     % os.path.basename(self.path))
                 return
         except Exception:
@@ -4626,7 +4664,7 @@ class BurnTab:
             lambda: fill_choices(self.position_box, POSITIONS, self.settings.get("position", "Bottom")))
         self.outline_box = cell(options, 1, 1, t("Outline width"),
                                 lambda p: ttk.Spinbox(p, from_=0, to=8, width=5))
-        self.outline_box.set(settings.get("outline", 2))
+        self.outline_box.set(settings.get("outline", subtitles.DEFAULT_OUTLINE))
 
         font_row = grid_row(tk.Frame(self.frame, bg="#ffffff"))
         font_row.pack(fill="x", pady=(8, 0))
@@ -4783,7 +4821,7 @@ class BurnTab:
             self.size_box.set(style.get("font_size", 22))
             self.color_box.set(t(style.get("font_color", "White")))
             self.position_box.set(t(style.get("position", "Bottom")))
-            self.outline_box.set(style.get("outline", 2))
+            self.outline_box.set(style.get("outline", subtitles.DEFAULT_OUTLINE))
             self.font_box.set(style.get("font_name") or t("Automatic (by language)"))
             self.save_options()
 
@@ -5223,6 +5261,11 @@ def open_in_running_copy(paths, timeout=1.5, wait=None):
     while True:
         handed, pid = _try_open_ports(line, timeout)
         if handed:
+            # العملية دي لسه جايّة من ضغطة المستخدم على الملف، فمعاها حق المقدمة
+            # دلوقتي. النسخة اللي خدت الملف محتاجاه عشان تقدر تجيب نافذتها
+            # قدامه: من غير النداء ده SetForegroundWindow عندها بيرجع False
+            # بصمت، والنافذة تفضل ورا باقي النوافذ والملف في الطابور.
+            _allow_foreground(pid)
             log("Explorer: handed %d file(s) to the copy that owns the session (pid %s)"
                 % (len(paths), pid or "?"))
             return True
@@ -5590,6 +5633,47 @@ def shutdown():
         log("Could not release the session:\n" + traceback.format_exc())
 
 
+def release_lock():
+    """فك القفل بنداء صريح من مسار الخروج. True لو الملف كان بتاعنا واتشال.
+
+    atexit بيكفي للخروج العادي، وما بينفّذش أصلًا على os._exit. مسار القفل
+    بينادي الدالة دي بنفسه قبل ما يخرج، فالملف ما بيفضلش ورا العملية ويبقى
+    قفل شبح يمنع الفتح بعد كده.
+    """
+    try:
+        ours = _session_file_pid() == os.getpid()
+        _release_session()
+        return ours
+    except Exception:
+        log("Could not release the lock:\n" + traceback.format_exc())
+        return False
+
+
+def stop_child(job):
+    """بيقطع الأمر الجاري (ffmpeg) حالًا بدل ما يستنى الإلغاء يوصله.
+
+    الإلغاء بيتشاف بين خطوات الشغل، وفي عملية شغالة بيوصل في أقل من نص ثانية.
+    بس المحرك ممكن يكون في خطوة طويلة في البايثون نفسه مش بتسأل عن الإلغاء؛
+    قطع العملية اللي في إيده بيخلي الخيط يطلع من الانتظار ويسيب القفل.
+    """
+    proc = None
+    try:
+        proc = (job or {}).get("proc")
+    except Exception:
+        proc = None
+    if proc is None:
+        return False
+    try:
+        proc.terminate()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            return False
+    log("Exit: stopped the running command")
+    return True
+
+
 def _live_subflow_pid():
     """pid لنسخة SubFlow بترد على بورتات القفل (0 لو مفيش حد بيرد)."""
     for port in LOCK_PORTS:
@@ -5618,7 +5702,7 @@ def acquire_single_instance():
             stored = _session_file_marker()
             live = _live_subflow_pid()
             if live and live != os.getpid():
-                log("Lock: another SubFlow owns the session (pid %d) - not starting" % live)
+                log("Lock: another Mihbar owns the session (pid %d) - not starting" % live)
                 return False
             if not pid:
                 # ملف من غير pid: لو لسه طازة ممكن يكون نسخة بتكتبه دلوقتي، فبنستنى؛
@@ -5661,6 +5745,17 @@ def acquire_single_instance():
                     return False
                 log("Lock: session file untouched for %.0fs and nobody answers the ports "
                     "- taking it" % age)
+                _drop_session_file()
+                continue
+            if _session_file_age() >= SESSION_STALE_SECONDS:
+                # العملية عايشة، بس ملفها ما اتلمسش من SESSION_STALE_SECONDS ومفيش
+                # بورت بيرد: دي نسخة متجمّدة، مش نسخة شغالة. صاحب الجلسة بيلمس
+                # الملف كل نبضة، فالعمر هو الدليل إن النبض وقف. القفل في الحالة دي
+                # بيمنع المستخدم من الفتح للأبد، وده أسوأ من إن النسخة المتجمّدة
+                # تصحى وتلاقي الملف باسم حد تاني وتنسحب (session_lost).
+                log("Lock: pid %d is alive but its session file has not been touched for "
+                    "%.0fs and nobody answers the ports - taking the wedged session"
+                    % (pid, _session_file_age()))
                 _drop_session_file()
                 continue
             log("Lock: session file names pid %d and it is still alive - not starting" % pid)
@@ -6142,7 +6237,7 @@ class CheckTab:
 
     def render_subtitle(self):
         try:
-            self.subtitle.configure(text="SubFlow v" + APP_VERSION
+            self.subtitle.configure(text="Mihbar v" + APP_VERSION
                                     + t(" - tools status on this PC"))
         except Exception:
             diag.swallowed()
@@ -6555,7 +6650,7 @@ class PackagesPanel:
         names, blocked = self.split_bundled(picked)
         if blocked and not names:
             self.say(msg("This package is part of the program itself and cannot be updated from here. "
-                         "Install the next SubFlow version instead."), "#b4791a")
+                         "Install the next Mihbar version instead."), "#b4791a")
             return
         self.update_packages(names, "")
 
@@ -6576,7 +6671,7 @@ class PackagesPanel:
             self.log("Update all skipped core packages: " + " ".join(protected))
         if not names:
             self.say(msg("This package is part of the program itself and cannot be updated from here. "
-                         "Install the next SubFlow version instead.") if blocked else
+                         "Install the next Mihbar version instead.") if blocked else
                      msg("Only core packages have updates. Select them yourself to update them."), "#b4791a")
             return
         self.update_packages(names, "")
@@ -6702,7 +6797,7 @@ def show_splash(root):
                 splash.iconbitmap(icon)
         except Exception:
             diag.swallowed()
-        tk.Label(splash, text="SubFlow", bg=colors["bg"], fg=colors["fg"],
+        tk.Label(splash, text="Mihbar", bg=colors["bg"], fg=colors["fg"],
                  font=("Segoe UI", 24, "bold")).pack(pady=(48, 4))
         tk.Label(splash, text="v" + APP_VERSION, bg=colors["bg"], fg=colors["dim"],
                  font=("Segoe UI", 11)).pack()
@@ -6744,7 +6839,7 @@ def run_selftest():
     """فحص الحزمة نفسها: كل المكتبات والأدوات المدمجة بتتفتح؟ بيكتب النتيجة في
     %LOCALAPPDATA%\\SubFlow\\logs\\selftest.txt (الـexe من غير كونسول) وبيرجّع 0 لو كله تمام."""
     problems = []
-    lines = ["SubFlow %s selftest" % APP_VERSION]
+    lines = ["Mihbar %s selftest" % APP_VERSION]
     for module in ("faster_whisper", "ctranslate2", "av", "tokenizers", "onnxruntime",
                    "sentencepiece", "pysubs2", "fpdf", "arabic_reshaper", "bidi",
                    "huggingface_hub", "tkinter", "pip"):
@@ -6788,10 +6883,10 @@ def run_selftest():
 def run_cli_mode(argv):
     """جوّه الـexe مفيش python.exe، فالبرنامج نفسه بيشتغل كأداة بالأوضاع دي:
 
-        SubFlow.exe --pip ...        pip (تثبيت الإضافات في فولدر المستخدم)
-        SubFlow.exe --demucs ...     فصل الموسيقى
-        SubFlow.exe --ffsubsync ...  مزامنة الترجمة
-        SubFlow.exe --e2e ...        فحص شامل للنسخة المثبتة (للاختبار فقط)
+        Mihbar.exe --pip ...        pip (تثبيت الإضافات في فولدر المستخدم)
+        Mihbar.exe --demucs ...     فصل الموسيقى
+        Mihbar.exe --ffsubsync ...  مزامنة الترجمة
+        Mihbar.exe --e2e ...        فحص شامل للنسخة المثبتة (للاختبار فقط)
 
     الأوضاع دي كان مكتوب إنها موجودة (pip_command وdemucs_command وزرار المزامنة)
     بس مفيش كود بيستقبلها، فكل واحدة منهم كانت بتفتح نافذة SubFlow تانية.
@@ -6880,7 +6975,7 @@ def main():
     except Exception:
         log("Building the window failed:\n" + traceback.format_exc())
         try:
-            messagebox.showwarning("SubFlow",
+            messagebox.showwarning("Mihbar",
                                    t("Something went wrong while starting. Details are in the log."))
         except Exception:
             diag.swallowed()
@@ -6917,12 +7012,12 @@ def main():
             raised = raise_running_copy()
             log("Raised the other window: %s" % raised)
             if raised:
-                log("Another SubFlow window was brought forward - leaving this copy")
+                log("Another Mihbar window was brought forward - leaving this copy")
             else:
-                log("Another SubFlow owns the session - leaving this copy")
+                log("Another Mihbar owns the session - leaving this copy")
             _OWNS_SETTINGS[0] = False
             try:
-                messagebox.showinfo("SubFlow", t("The other SubFlow window is open now."))
+                messagebox.showinfo("Mihbar", t("The other Mihbar window is open now."))
             except Exception:
                 diag.swallowed()
             try:
@@ -6972,7 +7067,7 @@ def main():
                 except Exception:
                     log("Session: cancel failed:\n" + traceback.format_exc())
                 try:
-                    message = t("Another copy of SubFlow took over, so this window will close to avoid a conflict.")
+                    message = t("Another copy of Mihbar took over, so this window will close to avoid a conflict.")
                     try:
                         # مفيش عندنا علامة «متعدل» في تاب Tk، فالجملة شرطية وبتفضل صح في الحالتين
                         if app.editor is not None and getattr(app.editor, "rows", None):
@@ -6981,7 +7076,7 @@ def main():
                             message += "\n" + t("The files on the disk were not changed.")
                     except Exception:
                         diag.swallowed()
-                    messagebox.showinfo("SubFlow", message)
+                    messagebox.showinfo("Mihbar", message)
                 except Exception:
                     diag.swallowed()
                 try:

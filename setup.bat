@@ -12,7 +12,7 @@ set "VER="
 for /f "tokens=3" %%V in ('findstr /b /c:"APP_VERSION = " "%SRC%video_clean.py" 2^>nul') do set "VER=%%~V"
 
 echo ==============================================
-echo   SubFlow v%VER% - installer
+echo   Mihbar v%VER% - installer
 echo ==============================================
 echo Source: "%SRC%"
 echo Target: "%DEST%"
@@ -39,8 +39,8 @@ if not exist "%SRC%video_clean.py" (
 REM If the app is running, the copy can fail and leave old files behind
 tasklist /fi "imagename eq pythonw.exe" 2>nul | find /i "pythonw.exe" >nul
 if not errorlevel 1 (
-    echo WARNING: a Python program is running, and it may be SubFlow ^(pythonw.exe^).
-    echo If SubFlow is open, close it, otherwise the files may not be replaced.
+    echo WARNING: a Python program is running, and it may be Mihbar ^(pythonw.exe^).
+    echo If Mihbar is open, close it, otherwise the files may not be replaced.
     choice /c yn /n /m "Continue anyway? [y/n] "
     if errorlevel 2 exit /b 1
 )
@@ -51,12 +51,12 @@ if not exist "%DEST%" (
     pause
     exit /b 1
 )
-echo SubFlow v%VER% setup started %DATE% %TIME% > "%INSTLOG%"
+echo Mihbar v%VER% setup started %DATE% %TIME% > "%INSTLOG%"
 echo source: %SRC% >> "%INSTLOG%"
 echo target: %DEST% >> "%INSTLOG%"
 
 set "COPYFAIL=0"
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py) do (
     if exist "%SRC%%%F" (
         copy /y "%SRC%%%F" "%DEST%\%%F" >nul
         if errorlevel 1 (
@@ -65,7 +65,7 @@ for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py t
         )
     )
 )
-REM The Qt interface (SubFlow 4) is a folder of modules: copy it when it is there.
+REM The Qt interface (Mihbar 4) is a folder of modules: copy it when it is there.
 if exist "%SRC%subflow_qt" (
     if exist "%DEST%\subflow_qt" rmdir /s /q "%DEST%\subflow_qt"
     xcopy /y /i /e /q "%SRC%subflow_qt" "%DEST%\subflow_qt" >nul
@@ -77,7 +77,7 @@ if exist "%SRC%subflow_qt" (
 
 if "%COPYFAIL%"=="1" (
     echo.
-    echo ERROR: one or more files could not be copied. Close SubFlow and run setup.bat again.
+    echo ERROR: one or more files could not be copied. Close Mihbar and run setup.bat again.
     echo ERROR: one or more files could not be copied. >> "%INSTLOG%"
     pause
     exit /b 1
@@ -90,7 +90,7 @@ echo.
 echo Checking copied files:
 set "COUNT=0"
 set "TOTAL=0"
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py) do (
     set /a TOTAL+=1
     if exist "%DEST%\%%F" (
         set /a COUNT+=1
@@ -115,11 +115,11 @@ REM name, passes the check above and leaves the app broken. Compare the bytes.
 echo.
 echo Checking the copied files match the package:
 set "BADCOPY="
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do for %%D in ("%DEST%\%%F") do if exist "%%~fD" if "%%~zD"=="0" (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py) do for %%D in ("%DEST%\%%F") do if exist "%%~fD" if "%%~zD"=="0" (
     echo   EMPTY      %%F
     set "BADCOPY=1"
 )
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do for %%S in ("%SRC%%%F") do for %%D in ("%DEST%\%%F") do if exist "%%~fS" if exist "%%~fD" if not "%%~zS"=="%%~zD" (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py) do for %%S in ("%SRC%%%F") do for %%D in ("%DEST%\%%F") do if exist "%%~fS" if exist "%%~fD" if not "%%~zS"=="%%~zD" (
     echo   DIFFERENT  %%F  - %%~zS bytes in the package, %%~zD installed
     set "BADCOPY=1"
 )
@@ -137,7 +137,7 @@ REM own. Report a module this version does not ship; never delete anything.
 echo.
 echo Checking for modules this version does not ship:
 > "%TEMP%\subflow-known.txt" (
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt SubFlow4.bat subflow_qt_main.py) do (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py) do (
     echo %%F
 )
 )
@@ -210,7 +210,7 @@ if defined PYFULL (
     echo python: %PYFULL% >> "%INSTLOG%"
 )
 
-REM قايمة كليك يمين: "استخراج بـ SubFlow" على أي ملف. HKCU بس، فمفيش سؤال أدمن.
+REM قايمة كليك يمين: "استخراج بـ Mihbar" على أي ملف. HKCU بس، فمفيش سؤال أدمن.
 REM الموديول هو اللي بيكتب القيم، عشان مكان واحد بس يعرف شكل الريجستري.
 "%PYEXE%" %PYARGS% "%DEST%\explorer_menu.py" --register-shell
 echo explorer menu exit code: %errorlevel%
@@ -234,17 +234,19 @@ if not "%BOOTCODE%"=="0" (
 
 echo.
 echo Removing old shortcuts and creating new ones...
-REM The old shortcuts lived inside a SubFlow folder, so remove that folder too
+REM The old shortcuts lived inside a SubFlow folder, so remove that folder too.
 REM Only our own shortcut and our own Start Menu folder. A folder the user
-REM happens to have named SubFlow on the Desktop is not ours to delete.
+REM happens to have named SubFlow on the Desktop is not ours to delete. The
+REM folder name stays because it is where an installed copy already keeps its
+REM settings, models and output.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); if($d){ $l=Join-Path $d 'SubFlow.lnk'; if(Test-Path $l){ Remove-Item $l -Force -ErrorAction SilentlyContinue; Write-Host ('Removed old shortcut: ' + $l) } }; $s=[Environment]::GetFolderPath('Programs'); if($s){ $sub=Join-Path $s 'SubFlow'; if(Test-Path $sub){ Remove-Item $sub -Recurse -Force -ErrorAction SilentlyContinue; Write-Host ('Removed old start-menu folder: ' + $sub) } }"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$w=New-Object -ComObject WScript.Shell; $dest=Join-Path $env:LOCALAPPDATA 'SubFlow'; $vbs=Join-Path $dest 'SubFlow.vbs'; $dirs=@([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')); foreach($p in $dirs){ if($p){ Get-ChildItem -LiteralPath $p -Filter *.lnk -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { try { $sc=$w.CreateShortcut($_.FullName); $t=$sc.TargetPath; $a=$sc.Arguments; if(($t -and ($t -like '*SubFlow*' -or $t -like '*VideoClean*')) -or ($a -and $a -like '*SubFlow*')){ Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue } } catch {} } } }; foreach($p in $dirs){ if($p){ $sc=$w.CreateShortcut((Join-Path $p 'SubFlow.lnk')); if (Test-Path $vbs) { $sc.TargetPath=(Join-Path $env:SystemRoot 'System32\wscript.exe'); $sc.Arguments='"' + $vbs + '"' } else { $sc.TargetPath=(Join-Path $dest 'run.bat') }; $sc.WorkingDirectory=$dest; $icon=Join-Path $dest 'app.ico'; if(Test-Path $icon){ $sc.IconLocation=$icon } else { $sc.IconLocation='%SystemRoot%\System32\shell32.dll,137' }; $sc.Save(); Write-Host ('Shortcut: ' + (Join-Path $p 'SubFlow.lnk') + ' -> ' + $sc.TargetPath) } }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$w=New-Object -ComObject WScript.Shell; $dest=Join-Path $env:LOCALAPPDATA 'SubFlow'; $vbs=Join-Path $dest 'SubFlow.vbs'; $dirs=@([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')); foreach($p in $dirs){ if($p){ Get-ChildItem -LiteralPath $p -Filter *.lnk -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { try { $sc=$w.CreateShortcut($_.FullName); $t=$sc.TargetPath; $a=$sc.Arguments; if(($t -and ($t -like '*SubFlow*' -or $t -like '*VideoClean*')) -or ($a -and $a -like '*SubFlow*')){ Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue } } catch {} } } }; foreach($p in $dirs){ if($p){ $sc=$w.CreateShortcut((Join-Path $p 'Mihbar.lnk')); if (Test-Path $vbs) { $sc.TargetPath=(Join-Path $env:SystemRoot 'System32\wscript.exe'); $sc.Arguments='"' + $vbs + '"' } else { $sc.TargetPath=(Join-Path $dest 'run.bat') }; $sc.WorkingDirectory=$dest; $icon=Join-Path $dest 'app.ico'; if(Test-Path $icon){ $sc.IconLocation=$icon } else { $sc.IconLocation='%SystemRoot%\System32\shell32.dll,137' }; $sc.Save(); Write-Host ('Shortcut: ' + (Join-Path $p 'Mihbar.lnk') + ' -> ' + $sc.TargetPath) } }"
 
 echo.
 echo ==============================================
 echo   Done
 echo ==============================================
-echo SubFlow v%VER% is installed in:
+echo Mihbar v%VER% is installed in:
 echo   "%DEST%"
 echo The shortcut runs this file (no black window):
 echo   "%DEST%\SubFlow.vbs"
