@@ -732,5 +732,116 @@ class TheRemovalRecord(unittest.TestCase):
                          "the record says this change gained a test that main already has")
 
 
+class HowTheStepReadsADecision(unittest.TestCase):
+    """الخطوة نفسها بتتشغّل، واللي بتكتبه بيتقارن حرفيًا.
+
+    حذف بلوك الطباعة بيفشّل اختبار في الملف ده، لكن تغيير طريقة قراءته
+    لمفتاح مش موجود ما بيفشّلش حاجة: الاختبارات كانت بتدور على وجود السطر،
+    مش على اللي السطر بيقوله. الاختبارين دول بيشغّلوا خطوة القرار بمحرك
+    وهمي بيكتب قرار معروف، مرة بقرار كامل ومرة بقرار ناقص المفاتيح،
+    وبيتقارن اللي وصل لـ`GITHUB_OUTPUT` واللي اتطبع، حرف بحرف.
+    """
+
+    def decide_script(self):
+        """الـ`run: |` بتاع خطوة القرار لحد آخر سطر فيها، من غير اللي بعدها.
+
+        `step_script` بتاخد لحد أول `- name:` بعمق ٦، والخطوة دي آخر خطوة في
+        جوبها، فأول `- name:` بعدها بتاع جوب تاني وبيتجاب معاها. الحد هنا
+        هو المسافة البادئة: أول سطر أقل من مسافة جسم الـrun بيقفل الجسم.
+        """
+        block = step_block(read(), "Decide the two verdicts")
+        lines = block.splitlines()
+        start = None
+        for index, line in enumerate(lines):
+            if line.strip() == "run: |":
+                start = index + 1
+                break
+        assert start is not None, "no run: | in the deciding step"
+        indent = len(lines[start]) - len(lines[start].lstrip())
+        body = []
+        for line in lines[start:]:
+            if line.strip() and (len(line) - len(line.lstrip())) < indent:
+                break
+            body.append(line[indent:] if line.strip() else "")
+        return "\n".join(body).replace("${{ github.event.issue.number }}", "259")
+
+    def run_decide(self, decision):
+        import json
+        script = self.decide_script()
+        folder = tempfile.mkdtemp(prefix="gate-decide-")
+        os.makedirs(os.path.join(folder, "tools"))
+        with io.open(os.path.join(folder, "tools", "verdict_gate.py"),
+                     "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(
+                "import json, os\n"
+                "with open(os.environ['FAKE_DECISION'], encoding='utf-8') as src:\n"
+                "    decision = json.load(src)\n"
+                "with open('verdict-decision.json', 'w', encoding='utf-8') as out:\n"
+                "    json.dump(decision, out)\n")
+        target = os.path.join(folder, "decision.json")
+        with io.open(target, "w", encoding="utf-8") as handle:
+            json.dump(decision, handle)
+        event = os.path.join(folder, "event.json")
+        with io.open(event, "w", encoding="utf-8") as handle:
+            handle.write("{}")
+        out = os.path.join(folder, "out.txt")
+        summary = os.path.join(folder, "summary.txt")
+        path = os.path.join(folder, "step.sh")
+        with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(script)
+        env = dict(os.environ)
+        env.update({"GITHUB_EVENT_NAME": "pull_request_target",
+                    "GITHUB_REPOSITORY": "owner/repo", "GITHUB_EVENT_PATH": event,
+                    "GITHUB_OUTPUT": out, "GITHUB_STEP_SUMMARY": summary,
+                    "FAKE_DECISION": target})
+        shell = bash_that_works()
+        if not shell:
+            raise unittest.SkipTest(
+                "no bash on this machine can run the step: on Windows `bash` on PATH "
+                "is the WSL launcher, and no Git Bash was found at the standard paths")
+        result = subprocess.run([shell, path], env=env, cwd=folder,
+                                capture_output=True, text=True)
+        written = ""
+        if os.path.exists(out):
+            with io.open(out, encoding="utf-8") as handle:
+                written = handle.read()
+        return result, written
+
+    def test_a_complete_decision_writes_both_layers_and_one_readable_line(self):
+        head, base = "a" * 40, "b" * 40
+        result, written = self.run_decide({
+            "pull_request": 259, "head_sha": head, "base_sha": base,
+            "passed": False,
+            "layers": {"code": {"passed": True,
+                                "reason": "the code record is on the head"},
+                       "readiness": {"passed": False,
+                                     "reason": "no readiness record\nfor this head"}}})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            written,
+            "code=pass\ncode_reason=the code record is on the head\n"
+            "readiness=fail\nreadiness_reason=no readiness record for this head\n",
+            "the step wrote something other than the two layers and their reasons")
+        self.assertIn("evaluated: PR #259 head %s base %s -> blocked" % (head, base),
+                      result.stdout)
+
+    def test_a_decision_missing_its_keys_says_so_instead_of_dying(self):
+        """قرار من غير مفاتيح: السطر بيقول (none) و(unread)، والخطوة ما بتموتش."""
+        result, written = self.run_decide({
+            "passed": False,
+            "layers": {"code": {"passed": False, "reason": "no code record"},
+                       "readiness": {"passed": False, "reason": "no readiness record"}}})
+        self.assertEqual(result.returncode, 0,
+                         "a decision without its keys took the step down: "
+                         + result.stdout + result.stderr)
+        self.assertIn("evaluated: PR #(none) head (none) base (unread) -> blocked",
+                      result.stdout,
+                      "the log line does not say which fields it could not read")
+        self.assertEqual(
+            written,
+            "code=fail\ncode_reason=no code record\n"
+            "readiness=fail\nreadiness_reason=no readiness record\n")
+
+
 if __name__ == "__main__":
     unittest.main()
