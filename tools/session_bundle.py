@@ -141,7 +141,7 @@ def _classify(name):
     return ""
 
 
-def _collect(folder, prefix, found):
+def _collect(folder, prefix, found, with_stacks=True):
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
         if not os.path.isfile(path):
@@ -153,8 +153,11 @@ def _collect(folder, prefix, found):
         if not _classify(name):
             raise BundleRefused(path, "not a file this bundle knows how to classify")
         found.append((prefix + name, path))
+    # السجل بيكتب stacks جوا مجلد الجلسة، مش جنب المجلدات. المسار اللي فوق
+    # بينده بـwith_stacks=False عن قصد: مجلد stacks جنب الجلسات مش من اللي
+    # السجل بيكتبه، وضمّه كان هيدخّل ملفات من مكان مش جزء من العقد بتاع الحزمة.
     stacks = os.path.join(folder, "stacks")
-    if os.path.isdir(stacks):
+    if with_stacks and os.path.isdir(stacks):
         for name in sorted(os.listdir(stacks)):
             path = os.path.join(stacks, name)
             if os.path.isfile(path):
@@ -178,7 +181,7 @@ def _session_files(folder):
             _collect(session, os.path.basename(session) + "/", found)
         # نفس الدالة اللي بتقرا مجلد الجلسة، عن قصد: استثناء events.key لازم
         # يكون في مكان واحد، وإلا أول حد يعيد ترتيب المسار التاني بيفتح ثغرة
-        _collect(folder, "root/", found)
+        _collect(folder, "root/", found, with_stacks=False)
         return found
     return _collect(folder, "", found)
 

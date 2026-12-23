@@ -174,6 +174,39 @@ class BundleTests(unittest.TestCase):
         self.assertFalse(any(name.endswith("events.key") for name in names),
                          "the key is a member of the bundle: %s" % names)
 
+    def test_a_stacks_folder_beside_the_sessions_is_not_collected(self):
+        """السجل بيكتب stacks جوا مجلد الجلسة، مش جنبه.
+
+        المسار اللي فوق بينده نفس الدالة اللي بتقرا الجلسة، فلو الفرق ده مش
+        مذكور في النداء، مجلد stacks جنب الجلسات بيتضمّن من غير ما حد يقرر.
+        """
+        folder = self.session()
+        outside = os.path.join(folder, "stacks")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "outside.txt"), "w", encoding="utf-8") as handle:
+            handle.write("not written by the logger\n")
+        out = os.path.join(self.root, "bundle.zip")
+        session_bundle.build(folder, out)
+        with zipfile.ZipFile(out) as bundle:
+            names = bundle.namelist()
+        self.assertFalse(any("stacks/outside.txt" in name for name in names),
+                         "a stacks folder beside the sessions joined the bundle: %s" % names)
+
+    def test_a_stacks_folder_inside_a_session_is_collected(self):
+        folder = self.session()
+        session = [os.path.join(folder, name) for name in os.listdir(folder)
+                   if os.path.isdir(os.path.join(folder, name))][0]
+        inner = os.path.join(session, "stacks")
+        os.makedirs(inner)
+        with open(os.path.join(inner, "inside.txt"), "w", encoding="utf-8") as handle:
+            handle.write("frame at /var/lib/subflow/x.py:1\n")
+        out = os.path.join(self.root, "bundle.zip")
+        session_bundle.build(folder, out)
+        with zipfile.ZipFile(out) as bundle:
+            names = bundle.namelist()
+        self.assertTrue(any(name.endswith("stacks/inside.txt") for name in names),
+                        "a stacks file inside the session is missing: %s" % names)
+
     def test_the_manifest_says_how_many_lines_lost_more_than_a_path(self):
         folder = self.session()
         session = [os.path.join(folder, name) for name in os.listdir(folder)][0]
