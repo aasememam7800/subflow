@@ -264,33 +264,19 @@ class LandsAsRead(object):
             self._cache[key] = self._answer(head_sha, base_tip)
         return self._cache[key]
 
-    def _merge_in_a_temp_index(self, base_tip, head_sha):
-        """The same question on a git without `merge-tree --write-tree`."""
-        import tempfile
-        handle, index = tempfile.mkstemp(prefix="verdict-index-")
-        os.close(handle)
-        os.unlink(index)
-        env = dict(os.environ, GIT_INDEX_FILE=index)
+    MIN_GIT = (2, 38)
+
+    def _git_version(self):
+        """(version, the text git printed). The text is what a refusal names."""
+        code, out, _err = self._git("--version")
+        text = (out or "").strip()
+        if code != 0 or not text:
+            return None, text or "an unreadable git version"
+        pieces = text.split()[-1].split(".")
         try:
-            # The merge base, not the tip: merging the tip into the head is a
-            # three-way merge from where the two actually forked. Passing the
-            # tip as both base and remote would make it a no-op and answer
-            # "nothing changes" for every head.
-            code, out, err = self._git("merge-base", base_tip, head_sha)
-            base = (out or "").strip()
-            if code != 0 or not base:
-                return (code or 1), "", (err or "no merge base")
-            code, _out, err = self._git("read-tree", head_sha, env=env)
-            if code != 0:
-                return code, "", err
-            code, _out, err = self._git("merge-recursive", base, "--",
-                                        head_sha, base_tip, env=env)
-            if code != 0:
-                return code, "", err
-            return self._git("write-tree", env=env)
-        finally:
-            if os.path.exists(index):
-                os.unlink(index)
+            return (int(pieces[0]), int(pieces[1])), text
+        except (IndexError, ValueError):
+            return None, text
 
     def _answer(self, head_sha, base_tip):
         code, _out, err = self._git("fetch", "--no-tags", "--quiet", "origin",
@@ -298,16 +284,23 @@ class LandsAsRead(object):
         if code != 0:
             last = ((err or "").strip().splitlines() or ["no message"])[-1]
             return False, "the two commits could not be fetched (%s)" % last
+        # The measurement is `merge-tree --write-tree` or nothing. A fallback
+        # would be a second implementation of the very thing this gate exists to
+        # measure, and when the two disagree the gate would approve a tree it
+        # did not compute with nothing in the output saying which one ran. A
+        # refusal that names the missing capability is a fact; a quieter
+        # approximation is a guess.
+        version, version_text = self._git_version()
+        if version is None or version < self.MIN_GIT:
+            return False, ("this git cannot answer the question: the gate needs "
+                           "`merge-tree --write-tree`, which git added in 2.38, and "
+                           "this is %s" % version_text)
         code, out, err = self._git("merge-tree", "--write-tree", base_tip, head_sha)
         tree = (out or "").strip().splitlines()[:1]
         if code != 0 or not tree:
-            if "unknown rev" in (err or "") or "usage:" in (err or "").lower():
-                # git older than 2.38 has no --write-tree; the merge is done in
-                # a throwaway index instead, which every git can do.
-                code, out, err = self._merge_in_a_temp_index(base_tip, head_sha)
-                tree = (out or "").strip().splitlines()[:1]
-            if code != 0 or not tree:
-                return False, "merging the current tip into the head does not land cleanly"
+            last = ((err or "").strip().splitlines() or [""])[-1]
+            return False, ("merging the current tip into the head does not land cleanly"
+                           + (" (%s)" % last if last else ""))
         code, out, _err = self._git("rev-parse", head_sha + "^{tree}")
         head_tree = (out or "").strip()
         if code != 0 or not head_tree:

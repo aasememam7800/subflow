@@ -166,6 +166,7 @@ class LandsAsReadTests(unittest.TestCase):
 
     def test_an_ancestor_that_merges_into_its_own_tree_is_accepted(self):
         reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (0, "git version 2.39.2\n", ""),
                                      "merge-base": (0, "", ""),
                                      "merge-tree": (0, "t" * 40 + "\n", ""),
                                      "rev-parse": (0, "t" * 40 + "\n", "")})
@@ -174,6 +175,7 @@ class LandsAsReadTests(unittest.TestCase):
     def test_a_head_that_does_not_contain_the_tip_is_refused(self):
         """الشجرة اللي هتنزل مختلفة: الرأس مالوش علاقة بالقمة، والسبب بيتقال."""
         reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (0, "git version 2.39.2\n", ""),
                                      "merge-tree": (0, "1" * 40 + "\n", ""),
                                      "rev-parse": (0, "2" * 40 + "\n", ""),
                                      "merge-base": (1, "", "")})
@@ -183,6 +185,7 @@ class LandsAsReadTests(unittest.TestCase):
 
     def test_a_merge_that_conflicts_is_refused(self):
         reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (0, "git version 2.39.2\n", ""),
                                      "merge-base": (0, "", ""),
                                      "merge-tree": (1, "", "CONFLICT")})
         ok, why = reader(self.HEAD, self.TIP)
@@ -191,6 +194,7 @@ class LandsAsReadTests(unittest.TestCase):
 
     def test_a_merge_tree_that_differs_from_the_head_tree_is_refused(self):
         reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (0, "git version 2.39.2\n", ""),
                                      "merge-base": (0, "", ""),
                                      "merge-tree": (0, "1" * 40 + "\n", ""),
                                      "rev-parse": (0, "2" * 40 + "\n", "")})
@@ -206,12 +210,35 @@ class LandsAsReadTests(unittest.TestCase):
 
     def test_the_answer_is_asked_once_per_pair(self):
         reader, calls = self.lands({"fetch": (0, "", ""),
+                                    "--version": (0, "git version 2.39.2\n", ""),
                                     "merge-base": (0, "", ""),
                                     "merge-tree": (0, "t" * 40 + "\n", ""),
                                     "rev-parse": (0, "t" * 40 + "\n", "")})
         reader(self.HEAD, self.TIP)
         reader(self.HEAD, self.TIP)
-        self.assertEqual(len(calls), 3, "the same pair was asked twice: %r" % (calls,))
+        # fetch, the version question, merge-tree and rev-parse: one round of
+        # questions per pair, and the second call is the cached answer.
+        self.assertEqual(len(calls), 4, "the same pair was asked twice: %r" % (calls,))
+
+    def test_an_old_git_is_refused_and_the_refusal_names_its_version(self):
+        """مفيش بديل: القياس إما merge-tree أو رفض بيقول النسخة اللي لقاها."""
+        reader, calls = self.lands({"fetch": (0, "", ""),
+                                    "--version": (0, "git version 2.37.1\n", "")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("2.37.1", why)
+        self.assertIn("2.38", why)
+        self.assertEqual([call[0] for call in calls], ["fetch", "--version"],
+                         "an old git still ran a merge instead of being refused: %r"
+                         % (calls,))
+
+    def test_an_unreadable_git_version_is_refused_and_quotes_what_it_got(self):
+        reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (1, "", "fatal: not a git")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("2.38", why)
+        self.assertIn("unreadable git version", why)
 
 
 if __name__ == "__main__":

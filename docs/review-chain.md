@@ -99,6 +99,17 @@ request being merged, right now:
    that does not contain the tip at all is refused the same way, because the
    result would be something nobody read. If the base tip cannot be read, or no
    merge tree could be computed, the gate fails rather than guessing.
+
+   The gate requires git 2.38, the version that added
+   `merge-tree --write-tree`, and refuses with the version it found when it is
+   older. It used to fall back to a merge in a throwaway index on older gits,
+   and that is gone on purpose: a fallback is a second implementation of the
+   very measurement this rule exists to make, so when the two disagree the gate
+   approves a tree it did not compute and nothing in the output says which one
+   ran. A refusal that names the missing capability is a fact; a quieter
+   approximation is a guess. The workflow already fetches full history for the
+   same reason, so requiring a modern git costs nothing that is not already
+   being paid.
    This rule is the reviewer's: he approved the ancestry proposal on the
    condition that the tree that will land is exactly the tree that was read.
 6. **`tested_merge_sha`, when present, must be a commit in this repository and
