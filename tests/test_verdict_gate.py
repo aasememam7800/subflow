@@ -232,6 +232,28 @@ class LandsAsReadTests(unittest.TestCase):
                          "an old git still ran a merge instead of being refused: %r"
                          % (calls,))
 
+    def test_a_vendor_suffixed_version_parses_and_the_merge_still_runs(self):
+        """Apple git prints `git version 2.39.3 (Apple Git-148)`, and it works."""
+        reader, calls = self.lands({"fetch": (0, "", ""),
+                                    "--version": (0, "git version 2.39.3 (Apple Git-148)\n", ""),
+                                    "merge-tree": (0, "t" * 40 + "\n", ""),
+                                    "rev-parse": (0, "t" * 40 + "\n", "")})
+        self.assertEqual(reader(self.HEAD, self.TIP), (True, ""))
+        self.assertIn("merge-tree", [call[0] for call in calls],
+                      "a supported suffixed git was refused instead of measured: %r"
+                      % (calls,))
+
+    def test_a_version_line_with_no_numbers_is_still_refused(self):
+        """The negative control: the fix must not turn an unknown into a pass."""
+        reader, calls = self.lands({"fetch": (0, "", ""),
+                                    "--version": (0, "git version unknown\n", "")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("2.38", why)
+        self.assertIn("git version unknown", why)
+        self.assertEqual([call[0] for call in calls], ["fetch", "--version"],
+                         "an unparseable version still ran a merge: %r" % (calls,))
+
     def test_an_unreadable_git_version_is_refused_and_quotes_what_it_got(self):
         reader, _calls = self.lands({"fetch": (0, "", ""),
                                      "--version": (1, "", "fatal: not a git")})

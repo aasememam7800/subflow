@@ -42,6 +42,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -265,6 +266,13 @@ class LandsAsRead(object):
         return self._cache[key]
 
     MIN_GIT = (2, 38)
+    # The major and minor, anchored on the prefix git itself prints. The last
+    # token is not the version on every git: Apple's ends in "(Apple Git-148)"
+    # and some vendors append their own build, so reading the last token refused
+    # supported builds for a reason that had nothing to do with the code being
+    # judged. Anchored at the start, a suffix cannot reach the numbers, and a
+    # line that is not git's version line still parses to nothing.
+    VERSION = re.compile(r"^git version (\d+)\.(\d+)")
 
     def _git_version(self):
         """(version, the text git printed). The text is what a refusal names."""
@@ -272,11 +280,10 @@ class LandsAsRead(object):
         text = (out or "").strip()
         if code != 0 or not text:
             return None, text or "an unreadable git version"
-        pieces = text.split()[-1].split(".")
-        try:
-            return (int(pieces[0]), int(pieces[1])), text
-        except (IndexError, ValueError):
+        found = self.VERSION.match(text)
+        if not found:
             return None, text
+        return (int(found.group(1)), int(found.group(2))), text
 
     def _answer(self, head_sha, base_tip):
         code, _out, err = self._git("fetch", "--no-tags", "--quiet", "origin",
