@@ -84,25 +84,25 @@ class TheFooterSaysTheEngineTheRunUses(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(queue._engine_place(), "online",
                          "Tools chose an online engine and the footer says on device")
 
-    def test_an_empty_engine_name_resolves_the_way_the_worker_resolves_it(self):
-        """الاسم الفاضي: العامل بيمشي الافتراضي (engine.py:1394)، والفوتر لازم يقول نفس الحاجة.
+    def test_an_empty_engine_name_leaves_the_footer_unable_to_tell(self):
+        """الاسم الفاضي: حتى الافتراضي ما اتسمّاش، فالفوتر بيقول إنه مش عارف.
 
-        الفوتر كان بيرجع للقالب في الحالة دي، فالقالب Argos والتشغيل auto -
-        نفس الغلط اللي الفحص ده موجود عشانه، بس في الفرع اللي بيحصل لما
-        run_engine ترجّع فاضي.
+        ده مش نص فاضي محطوط بالإيد: الحالة الحقيقية اللي الاسم فيها بيطلع فاضي
+        هي إن المحرك نفسه مش متاح، والفحص اللي تحت بيمشي عليها من
+        `run_engine`. الفوتر كان بيرجع للقالب في الحالة دي فيسمّي Argos.
         """
-        import translate
+        from subflow_qt.strings import tr
         window = self._conflicting_state()
         queue = window.workspace.queue
         window.batch.run_engine = lambda: ""
         window.workspace.queue.refresh_summary()
-        self.assertEqual(queue._engine_place(), "on_device")
+        self.assertEqual(queue._engine_place(), "unknown",
+                         "an empty engine name was placed on a side anyway")
         text = queue.footer.text()
         self.assertNotIn("Argos", text,
-                         "the run resolves an empty engine name to %r, and the footer "
-                         "names the preset instead: %r" % (translate.DEFAULT_ENGINE, text))
-        self.assertIn(translate.DEFAULT_ENGINE.capitalize(), text,
-                      "the footer does not name the engine an empty setting resolves to: %r" % text)
+                         "the footer names the preset when the engine name is empty: %r" % text)
+        self.assertNotIn(tr("on_device"), text)
+        self.assertNotIn(tr("no_internet"), text)
 
     def test_a_run_engine_that_raises_leaves_the_footer_unable_to_tell(self):
         """run_engine اللي بيرمي: الفوتر بيقول إنه مش عارف، مش بيسمّي محرك."""
@@ -125,6 +125,45 @@ class TheFooterSaysTheEngineTheRunUses(WorkspaceFixture, unittest.TestCase):
                          "the footer says no internet is needed for an engine it could "
                          "not establish: %r" % text)
         self.assertNotIn("Argos", text)
+
+    def test_an_engine_module_that_is_not_there_leaves_the_footer_unable_to_tell(self):
+        """المحرك نفسه مش موجود (تحديث وحش أو مكتبة ناقصة): الفوتر بيقول إنه مش عارف.
+
+        ده الحالة الحقيقية اللي الاسم فيها بيطلع فاضي: `state.default_engine`
+        بينادي `engine.default_engine()` جوه try، ولما الوحدة تكون مش موجودة
+        بيرجّع "" - فـ`run_engine` بترجّع "" كمان. الفحص بيمشي من
+        `run_engine` نفسها، مش من نص فاضي محطوط بالإيد.
+        """
+        from unittest.mock import patch
+        from subflow_qt.strings import tr
+
+        window = self._conflicting_state()
+        window.settings["translate_engine"] = ""
+        window.batch.settings["translate_engine"] = ""
+        window.batch.preset.engine_name = ""
+        window.batch.preset.engine_chosen = False
+        queue = window.workspace.queue
+
+        # الوحدة مش موجودة: الدالة نفسها مش هناك، مش بترجّع فاضي
+        with patch.object(type(window.batch.engine), "default_engine",
+                          side_effect=AttributeError("engine module unavailable")):
+            self.assertEqual(
+                window.batch.run_engine(), "",
+                "the state was not built: run_engine still names an engine")
+            window.workspace.queue.refresh_summary()
+            text = queue.footer.text()
+            self.assertEqual(queue._engine_place(), "unknown",
+                             "the footer placed an engine it could not establish: %r" % text)
+            self.assertIn(tr("engine_not_known"), text,
+                          "the footer does not say the engine is unknown: %r" % text)
+            self.assertIn(tr("engine_place_unknown"), text,
+                          "the footer does not say the place is unknown: %r" % text)
+            self.assertNotIn(tr("on_device"), text,
+                             "the footer says on this PC with the engine module missing: %r" % text)
+            self.assertNotIn(tr("no_internet"), text,
+                             "the footer says no internet is needed with the engine module "
+                             "missing: %r" % text)
+            self.assertNotIn("Argos", text)
 
 
 if __name__ == "__main__":
