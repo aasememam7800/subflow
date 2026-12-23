@@ -12,9 +12,12 @@
 الملف ده بيقرا الـworkflow كنص، زي `test_ci_scope.py`، عشان ما يحتاجش YAML
 parser ولا شبكة.
 """
+import io
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -317,6 +320,187 @@ class TheCommentPath(unittest.TestCase):
         self.assertIn('if after="$(read_state)"', block)
         self.assertIn("$after_base", block, "a move of the base is not named")
         self.assertIn("whether it still holds is unknown", block)
+
+
+def step_block(text, name):
+    """One step's YAML block, from `- name: <name>` to the next `- name:`."""
+    start = text.index("- name: " + name)
+    rest = text[start + len("- name: " + name):]
+    match = re.search(r"\n      - name: ", rest)
+    return text[start:start + len("- name: " + name) + (match.start() if match else len(rest))]
+
+
+def step_script(text, name, number=259):
+    """The step's `run: |` body, dedented, with the event expression filled in."""
+    block = step_block(text, name)
+    lines = block.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip() == "run: |":
+            start = index + 1
+            break
+    assert start is not None, "no run: | in step %r" % name
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    body = "\n".join(line[indent:] if line.strip() else "" for line in lines[start:])
+    return body.replace("${{ github.event.issue.number }}", str(number))
+
+
+class ResolverUnavailable(Exception):
+    """The repo's bash resolver could not be imported. That is a broken test."""
+
+
+def bash_that_works():
+    """The bash this machine can actually run a script with, or "".
+
+    The workflow's own shell on the Windows runner is Git Bash - the job log
+    shows `C:\Program Files\Git\bin\bash.EXE` - but `bash` on that runner's
+    PATH is the WSL launcher, which exits with "no installed distributions"
+    before running anything. So a test that calls "bash" inherits the wrong one.
+
+    This is the resolver tests/test_display_name.py already carries for the
+    publish step, imported rather than copied: it tries PATH bash, then Git
+    Bash at the two standard paths, and probes each with `echo ok` before
+    trusting it. One resolver in this repo, not a second.
+    """
+    try:
+        from test_display_name import publish_shell
+    except Exception as error:
+        # A resolver that cannot be imported is a broken test, not a machine
+        # without bash. Returning "" here would turn it into a skip that says
+        # "no usable bash", which is a lie about the cause and hides the break.
+        raise ResolverUnavailable(
+            "the bash resolver could not be imported from tests/test_display_name.py: "
+            "%s: %s" % (type(error).__name__, error))
+    return publish_shell()
+
+
+def run_step(script, mode, number=259):
+    """Run a step's shell with a fake `gh`, and report what it did.
+
+    The fake is a POSIX sh script, not a Python one with a shebang: the step
+    already runs under bash, so sh is the one interpreter that is certainly
+    there, and on Windows a chmod does not make a Python file executable - the
+    first version of this shim passed on Linux and could not be run on the
+    Windows runner at all.
+    """
+    folder = tempfile.mkdtemp(prefix="gate-step-")
+    calls = os.path.join(folder, "calls.txt")
+    gh = os.path.join(folder, "gh")
+    with io.open(gh, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(
+            "#!/bin/sh\n"
+            "echo \"$*\" >> \"%s\"\n"
+            "case \"$*\" in\n"
+            "  *'/issues/'*)\n"
+            "    if [ \"$FAKE_MODE\" = \"issue\" ]; then echo none; else echo '{\"url\": \"x\"}'; fi\n"
+            "    exit 0 ;;\n"
+            "  *'/pulls/'*)\n"
+            "    if [ \"$FAKE_MODE\" = \"issue\" ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi\n"
+            "    echo main\n"
+            "    exit 0 ;;\n"
+            "esac\n"
+            "exit 1\n" % calls)
+    os.chmod(gh, 0o755)
+    out = os.path.join(folder, "out.txt")
+    env = dict(os.environ)
+    env.update({"GITHUB_EVENT_NAME": "issue_comment", "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_OUTPUT": out, "FAKE_MODE": mode, "PATH": folder + os.pathsep + env["PATH"]})
+    script_path = os.path.join(folder, "step.sh")
+    with io.open(script_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(script)
+    shell = bash_that_works()
+    if not shell:
+        raise unittest.SkipTest(
+            "no bash on this machine can run the step: on Windows `bash` on PATH is the "
+            "WSL launcher, which exits with 'no installed distributions' before running "
+            "anything, and no Git Bash was found at the standard paths")
+    result = subprocess.run([shell, script_path], env=env, capture_output=True, text=True)
+    written = ""
+    if os.path.exists(out):
+        with io.open(out, encoding="utf-8") as handle:
+            written = handle.read()
+    asked = []
+    if os.path.exists(calls):
+        with io.open(calls, encoding="utf-8") as handle:
+            asked = handle.read().split()
+    return result, written, asked
+
+
+class ACommentOnAPlainIssue(unittest.TestCase):
+    """The gate used to fail on main every time a comment landed on an issue.
+
+    pulls/<n> is a 404 for an issue, the base ref came back empty and the first
+    step exited 1 - a red on the default branch for a question nobody asked.
+    """
+
+    def test_a_comment_on_an_issue_ends_green_and_decides_nothing(self):
+        text = read()
+        script = step_script(text, "Resolve the base ref this gate must run from", number=259)
+        result, written, asked = run_step(script, "issue", number=259)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("skip=true", written)
+        self.assertIn("not a pull request", result.stdout)
+        # And it never asked the question it cannot answer.
+        self.assertFalse([path for path in asked if "/pulls/" in path], asked)
+        self.assertNotIn("::error::", result.stdout + result.stderr)
+
+    def test_a_comment_on_a_pull_request_still_resolves_its_base(self):
+        text = read()
+        script = step_script(text, "Resolve the base ref this gate must run from", number=150)
+        result, written, asked = run_step(script, "pull", number=150)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ref=main", written)
+        self.assertNotIn("skip=true", written)
+        self.assertTrue([path for path in asked if "/pulls/150" in path], asked)
+
+    def test_the_question_is_asked_before_the_pull_request_is_read(self):
+        block = step_block(read(), "Resolve the base ref this gate must run from")
+        asked = block.index(".pull_request")
+        pulled = block.index("/pulls/")
+        self.assertLess(asked, pulled,
+                        "the step reads pulls/<n> before asking whether it is a pull request")
+
+    def test_the_steps_after_it_are_gated_on_the_skip(self):
+        text = read()
+        for name in ("Check out the gate from that commit", "Decide the two verdicts"):
+            block = step_block(text, name)
+            self.assertIn("steps.base.outputs.skip != 'true'", block,
+                          "%s runs even when the gate was asked about a plain issue" % name)
+
+    def test_the_old_step_fails_on_the_same_bash(self):
+        """التحكم السالب: على نفس الـbash، الخطوة القديمة لازم تفشل مش تتخطى.
+
+        الاختبارات اللي فوق بتتخطى لو مفيش bash يشتغل. ده صح في ذاته، بس لو
+        ده الطريق الوحيد، فإصلاح ممكن يبان شغال وهو بيتخطى. الاختبار ده بياخد
+        شكل الخطوة القديمة - قراية pulls/<n> على طول - وبيشغّلها بنفس المساعد
+        ونفس gh المزيف، وبيتأكد إنها بترجع 1. يعني لما الـbash موجود، الفرق
+        بين القديم والجديد بيتقاس؛ ولما مش موجود، الاتنين بيتخطوا مع بعض
+        والسبب مكتوب، فمفيش نجاح كاذب في الحالتين.
+        """
+        old_step = (
+            "set -euo pipefail\n"
+            'number=259\n'
+            'ref="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .base.ref)"\n'
+            'if [ -z "$ref" ] || [ "$ref" = "null" ]; then\n'
+            '  echo "::error::could not resolve the base ref for $GITHUB_EVENT_NAME"\n'
+            "  exit 1\n"
+            "fi\n"
+            'echo "ref=$ref" >> "$GITHUB_OUTPUT"\n')
+        result, written, asked = run_step(old_step + "", "issue", number=259)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        # The read fails under set -e, so the step dies before its own message:
+        # what proves the old shape failed is the 404 and the non-zero exit.
+        self.assertIn("Not Found", result.stderr)
+        self.assertNotIn("ref=main", written)
+        # ونفس السؤال اللي الخطوة الجديدة بتسأله قبل كده: هي issue ولا PR
+        self.assertFalse([path for path in asked if "/issues/" in path], asked)
+
+    def test_an_unreadable_issue_does_not_take_the_quiet_path(self):
+        """A failed read is not the same answer as "not a pull request"."""
+        block = step_block(read(), "Resolve the base ref this gate must run from")
+        self.assertIn("unreadable", block)
+        # the fall-through to the pull request read is what makes it loud
+        self.assertLess(block.index("unreadable"), block.index("ref=\"$(gh api"))
 
 
 class TheConcurrencyGroup(unittest.TestCase):

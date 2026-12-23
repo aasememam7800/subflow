@@ -82,7 +82,22 @@ jobs:
           set -euo pipefail
           case "$GITHUB_EVENT_NAME" in
             issue_comment)
-              ref="$(gh api "repos/$GITHUB_REPOSITORY/pulls/${{ github.event.issue.number }}" --jq .base.ref)"
+              # A comment can land on a plain issue, not only on a pull request.
+              # Asked blind, pulls/<n> is a 404 for an issue, the ref came back
+              # empty, and this step failed on the default branch - a gate that
+              # was never asked to decide anything, recorded as a red. So the
+              # question is asked first: is this issue a pull request at all?
+              number="${{ github.event.issue.number }}"
+              kind="$(gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq '.pull_request // "none"' 2>/dev/null || echo unreadable)"
+              if [ "$kind" = "none" ]; then
+                echo "::notice::issue #$number is not a pull request; there is no verdict to decide for it, and this run decides nothing"
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              # Unreadable is not the same answer as "not a pull request": it
+              # falls through to the read below, which fails loudly, because a
+              # broken action must not look like a quiet no-op.
+              ref="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .base.ref)"
               ;;
             merge_group)
               ref="$(jq -r .merge_group.base_ref "$GITHUB_EVENT_PATH" | sed 's|^refs/heads/||')"
@@ -105,6 +120,7 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - name: Check out the gate from that commit
+        if: steps.base.outputs.skip != 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.base.outputs.ref }}
@@ -116,6 +132,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Decide the two verdicts
+        if: steps.base.outputs.skip != 'true'
         id: decide
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
