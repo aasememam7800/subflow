@@ -76,14 +76,28 @@ Shard 3 holds `tests/test_qt.py` together with
 `tests/test_qt_folder_watch.py` and `tests/test_qt_media_smoke.py`.
 
 Ask the planner rather than remembering a number:
-`python tools/shard_plan.py --check --of 4`. At this head it models every shard
-at 655.5 s (10.9 min) of test work out of 2622.0 s in total, and 28 files carry
-the 5 s default because the table has no measurement for them - a balanced model
-over unmeasured files is balanced, not accurate. A shard that runs
-well past its modeled time is the one to read; a shard that prints nothing is a
-hang whatever its model says. The rule of thumb stands: dots with gaps of ten or
-twelve seconds are progress, and no new dot for several minutes is a hang worth
-reading the log for.
+`python tools/shard_plan.py --check --of 4`. It prints each shard's modeled
+seconds, the sum across shards, and the files it has no weight for. Do not copy
+those figures into a document, this one included: they are the model's answer for
+one head, and the sentence this replaces was right when it was written and wrong
+a commit later. A shard that runs well past its modeled time is the one to read; a
+shard that prints nothing is a hang whatever its model says. The rule of thumb
+stands: dots with gaps of ten or twelve seconds are progress, and no new dot for
+several minutes is a hang worth reading the log for.
+
+Two states look the same and are not. A file listed in `_unmeasured` was never
+measured at all. A file in `_zero_measured` was measured at 0.0 s, which cannot be
+told apart from a file that ran nothing, so it is weighted at `_default_seconds`
+like an unmeasured one. The planner prints only the first list by name, so read the
+second out of the table before calling a shard's model accurate.
+
+Regenerating the table needs a fresh shard run. The four artifacts it was last
+built from are not in the repository, and a run's artifacts expire on GitHub's
+retention, so nothing committed here can rebuild it: run
+`python tools/run_tests.py --timings out.json` per shard on the Windows runner,
+merge the four `files` maps into `tools/test_timings.json`, and update its
+`_source`. `python tools/check_timings.py --print-ceiling` reads the ceiling the
+committed table implies, which is what the workflow passes as `--file-timeout`.
 
 ## A count assertion is a coincidence of the current implementation
 
