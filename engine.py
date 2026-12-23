@@ -770,10 +770,11 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         try:
             pending = []
             for index, row in enumerate(rows):
-                known = memory.get(row[2], engine)
+                known = memory.get(row[2], engine, source_lang=src, target_lang=dst)
                 if not known:
-                    # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي: بيتستخدم زي
-                    # أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما بيفيدش.
+                    # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي وبزوج لغة فاضي:
+                    # بيتستخدم زي أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما
+                    # بيفيدش. البحث التاني ده هو اللي بيلقطه.
                     known = memory.get(row[2], "")
                 if known and _qa.is_untranslated_cue(row[2], known, src, dst):
                     # صف قديم في الذاكرة ترجمته هي نفسه: مش دليل ترجمة،
@@ -863,7 +864,8 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                         # حتى بعد ما المستخدم يصلّحه بإيده.
                         skipped += 1
                         continue
-                    if memory.put(rows[index][2], translated[2], used):
+                    if memory.put(rows[index][2], translated[2], used,
+                                  source_lang=src, target_lang=dst):
                         stored += 1
                 if skipped:
                     _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)

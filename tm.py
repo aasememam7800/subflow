@@ -40,9 +40,15 @@ def normalize(text):
     return value.casefold()
 
 
-def key_for(source, engine, formality="", content=""):
+def key_for(source, engine, formality="", content="", source_lang="", target_lang=""):
+    """المفتاح: النص المطبّع + المحرك + الصيغة + نوع المحتوى + زوج اللغة.
+
+    زوج اللغة كان ناقص، فترجمة عربية محفوظة كانت بترجع لطلب كوري: نفس الجملة
+    ونفس المحرك ونفس الصيغة = نفس المفتاح، واللغة اللي اتطلب بيها مش في الحساب.
+    """
     raw = "\x1f".join([normalize(source), str(engine or "").lower(),
-                       str(formality or ""), str(content or "")])
+                       str(formality or ""), str(content or ""),
+                       str(source_lang or "").lower(), str(target_lang or "").lower()])
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -80,13 +86,15 @@ class Memory(object):
             self.conn.executescript(SCHEMA)
             self.conn.commit()
 
-    def get(self, source, engine, formality="", content=""):
+    def get(self, source, engine, formality="", content="", source_lang="", target_lang=""):
         with self._lock:
-            row = self.conn.execute("SELECT target FROM tm WHERE key = ?",
-                                    (key_for(source, engine, formality, content),)).fetchone()
+            row = self.conn.execute(
+                "SELECT target FROM tm WHERE key = ?",
+                (key_for(source, engine, formality, content, source_lang, target_lang),)).fetchone()
         return row[0] if row else None
 
-    def put(self, source, target, engine, formality="", content=""):
+    def put(self, source, target, engine, formality="", content="",
+            source_lang="", target_lang=""):
         if not str(source or "").strip() or not str(target or "").strip():
             return False
         with self._lock:
@@ -96,13 +104,13 @@ class Memory(object):
                 # المفتاح من النص المطبّع، لكن العمود بيحفظ النص زي ما المستخدم
                 # كتبه: التصدير لملف TMX بيمشي على العمود ده، والتطبيع بيضيّع
                 # حالة الحروف والتشكيل.
-                (key_for(source, engine, formality, content),
+                (key_for(source, engine, formality, content, source_lang, target_lang),
                  " ".join(str(source).split()), str(target),
                  str(engine or "").lower(), str(formality or ""), str(content or "")))
             self.conn.commit()
         return True
 
-    def put_many(self, rows, engine=""):
+    def put_many(self, rows, engine="", source_lang="", target_lang=""):
         """كتابة دفعة في معاملة واحدة: إما كلها تتكتب أو ولا صف يتكتب.
 
         rows: [(أصل، ترجمة)] أو [(أصل، ترجمة، صيغة، نوع محتوى)].
@@ -124,7 +132,8 @@ class Memory(object):
                         "VALUES (?,?,?,?,?,?) "
                         "ON CONFLICT(key) DO UPDATE SET target=excluded.target, "
                         "updated=CURRENT_TIMESTAMP",
-                        (key_for(source, engine, formality, content),
+                        (key_for(source, engine, formality, content,
+                                 source_lang, target_lang),
                          " ".join(str(source).split()), str(target),
                          str(engine or "").lower(), str(formality or ""),
                          str(content or "")))
