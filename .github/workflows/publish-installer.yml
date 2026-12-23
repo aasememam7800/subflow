@@ -391,4 +391,12 @@ jobs:
               exit 1
             fi
           done
+          # القاعدة نفسها اللي الاختبارات بتمتحنها، بتتنادى هنا كمان: قبل كده كانت
+          # version_stamp.release_problems متغطية بالاختبارات وبلا نداء في الإنتاج،
+          # فاللي كان بيشتغل وقت النشر هو الـshell، واللي كان بيتختبر هو الموديول.
+          python3 tools/version_stamp.py --check-release \
+            --release /tmp/release.json --latest /tmp/latest.json \
+            --version "$INSTALLER_VERSION" \
+            --name "$INSTALLER_NAME" --name "$INSTALLER_LEGACY_NAME" \
+            --hashes "$artifact/setup.sha256"
           echo "the release for $tag carries $INSTALLER_NAME and $INSTALLER_LEGACY_NAME, at the sizes and hashes this build recorded"

@@ -524,7 +524,6 @@ def main(argv=None):
     else:
         raise ApiError("unsupported event %r" % args.event_name)
 
-    failures = 0
     for number, head_sha in targets:
         result = collect(api, number, head_sha, issuers)
         print("PR #%s head %s -> %s" % (number, head_sha,
@@ -542,11 +541,13 @@ def main(argv=None):
         else:
             print("  decision only: the workflow reports it as the job checks "
                   "%s and %s" % (CHECK_NAMES["code"], CHECK_NAMES["readiness"]))
-        if not result["passed"]:
-            failures += 1
     # Exit 0 either way: the check runs carry the decision, and a blocked pull
     # request is a red check, not a crashed workflow. A crash here would leave
     # a required check missing, which is a different and worse failure.
+    #
+    # ومفيش عدّاد فشل هنا عن قصد: كان بيتحسب وما بيتقراش، ولو خرجته اتعلقت
+    # بعدد الفشل كان حكم محجوب بقى workflow واقع — وده اللي السطور اللي فوق
+    # بتقول إنه أسوأ.
     return 0
 
 

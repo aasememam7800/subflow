@@ -94,6 +94,25 @@ class DocsReferenceTests(unittest.TestCase):
     def test_the_docs_in_this_tree_resolve(self):
         self.assertEqual(quiet_report(docs_refs.report, ROOT), 0)
 
+    def test_a_tree_with_nothing_to_check_is_not_a_pass(self):
+        """شجرة مفيش فيها ولا إحالة مش شجرة سليمة: البوّابة ما شافتش حاجة.
+
+        من غير الحالة دي، `every reference resolves` بتتطبع على شجرة صفر
+        إحالات، ومفيش حاجة بتفرّق بين «مفيش حاجة تتفحص» و«كل حاجة اتفحصت
+        وسليمة» — وهي بالظبط الحالة اللي البوّابة تكون فيها مكسورة.
+        """
+        write(self.folder, "docs/guide.md", "نص مفيش فيه أي إحالة.\n")
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = docs_refs.report(self.folder, stream=stream)
+        self.assertEqual(code, 1, "a tree with no reference in it passed")
+        self.assertIn("NOTHING CHECKED", stream.getvalue())
+        self.assertNotIn("every reference resolves", stream.getvalue(),
+                         "the gate still says every reference resolves")
+        # ووجود إحالة واحدة سليمة بيرجّعها للنجاح، فالفرق هو اللي بيتقاس
+        write(self.folder, "docs/guide.md", "see `tests/test_live.py`\n")
+        self.assertEqual(quiet_report(docs_refs.report, self.folder), 0)
+
 
 class IdentityJudgeTests(unittest.TestCase):
     """شهادة run على commit تاني مش دليل على الـcommit اللي بيتحكم عليه."""

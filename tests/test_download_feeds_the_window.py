@@ -43,24 +43,79 @@ def package_bytes(size=1500000):
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
+    """سيرفر محلي بيفهم Range، زي أي سيرفر تنزيل حقيقي.
+
+    قبل كده كان بيرد 200 بالجسم كله على أي طلب: الاستكمال كان بيتبعت، ويتجاهل،
+    ويتنزّل من الأول، والاختبار كان بيوصل لملف كامل ويطلع أخضر. يعني الفحص
+    كان بيقول إن حاجة اتحققت وهو ما شافش الطلب أصلًا.
+
+    الطلب من غير Range بيمشي زي الأول بالظبط (200 والجسم كله)، فالاختبارات
+    التلاتة اللي كانت هنا ما بتتغيّرش. الطلب اللي فيه Range من بايت غير الصفر
+    بيرد 206 وContent-Range، وIf-Range بيترد عليه 200 لو الـetag اتغيّر.
+    """
+
     payload = b""
     delay = 0.0
+    requests = []
+    ETAG = '"test-package"'
+
+    def _range_start(self):
+        """بايت البداية المطلوب، أو 0 لما الطلب مفيش فيه Range صالح."""
+        header = self.headers.get("Range") or ""
+        if not header.startswith("bytes="):
+            return 0
+        wanted = header[len("bytes="):].split(",")[0].strip()
+        if not wanted.endswith("-"):
+            return 0
+        try:
+            return int(wanted[:-1])
+        except ValueError:
+            return 0
 
     def do_GET(self):
         body = self.payload
-        self.send_response(200)
+        self.requests.append(self.headers.get("Range") or "")
+        start = self._range_start()
+        if start:
+            if_range = self.headers.get("If-Range")
+            if if_range and if_range != self.ETAG:
+                start = 0
+            elif start >= len(body):
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % len(body))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        if start:
+            chunk = body[start:]
+            self.send_response(206)
+            self.send_header("Content-Range",
+                             "bytes %d-%d/%d" % (start, len(body) - 1, len(body)))
+        else:
+            chunk = body
+            self.send_response(200)
         self.send_header("Content-Type", "application/zip")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("ETag", '"test-package"')
+        self.send_header("Content-Length", str(len(chunk)))
+        self.send_header("ETag", self.ETAG)
         self.end_headers()
         try:
-            for start in range(0, len(body), 65536):
-                self.wfile.write(body[start:start + 65536])
+            for offset in range(0, len(chunk), 65536):
+                self.wfile.write(chunk[offset:offset + 65536])
                 self.wfile.flush()
                 if self.delay:
                     time.sleep(self.delay)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # التنزيل اللي الاختبار بيقطعه عن قصد بيوصل هنا كإغلاق اتصال.
+            # على ويندوز الشكل اللي بيطلع هو ConnectionAbortedError
+            # (WinError 10053)؛ من غير ما يتمسك بيه بيهرب لـsocketserver،
+            # اللي بيطبع traceback في اللوج والوظيفة نفسها بتفضل OK.
+            # ده ضجيج في لوج أخضر، مش نجاح كاذب: نتيجة الاختبار ما بتتأثرش.
             pass
+        except OSError as error:
+            # أي OSError تاني مش إغلاق اتصال بيتقال، مش بيتخفي.
+            if not isinstance(error, (BrokenPipeError, ConnectionResetError,
+                                      ConnectionAbortedError)):
+                raise
 
     def log_message(self, *args):
         pass
@@ -68,11 +123,23 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
 class _Server(object):
     def __init__(self, payload, delay=0.0):
-        handler = type("_Bound", (_Handler,), {"payload": payload, "delay": delay})
+        handler = type("_Bound", (_Handler,),
+                       {"payload": payload, "delay": delay, "requests": []})
+        self.requests = handler.requests
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
         self._stopped = False
+
+    def quiet(self):
+        """بلا تأخير وبسجل طلبات نضيف: الساق التانية تتحسب لوحدها.
+
+        السيرفر نفسه، مش سيرفر جديد: البورت بيدخل في الـURL، والـURL بيدخل في
+        شرط الاستكمال، فسيرفر على بورت تاني معناه تنزيل من الأول - والاختبار
+        كان هيعدّي على استكمال مش حاصل.
+        """
+        self.httpd.RequestHandlerClass.delay = 0.0
+        self.requests.clear()
 
     @property
     def base(self):
@@ -208,6 +275,68 @@ class DownloadFeedsTheWindowTest(unittest.TestCase):
         self.assertTrue(os.path.exists(part), "the partial file was thrown away instead of kept")
         self.assertLess(os.path.getsize(part), len(self.payload),
                         "the download had finished before the stop landed")
+
+
+    def test_a_stopped_download_resumes_from_the_byte_it_kept(self):
+        """الوقفة بتسيب بايت، والاستكمال بيطلب من نفس البايت بـRange، مرة واحدة.
+
+        الاختبار ده كان مستحيل يعدّي قبل ما السيرفر يفهم Range: كان بيرد 200
+        بالجسم كله على كل طلب، فالتنزيل كان بيتبعت له bytes=N-، يتجاهله،
+        ويبدأ من الأول، والاختبار يوصل لملف كامل ويطلع أخضر - الفحص كان بيثبت
+        إن الملف اكتمل، مش إن الاستكمال اشتغل.
+        """
+        cancel = threading.Event()
+        self.window.stopRequested.connect(lambda: (cancel.set(), self.window.stopped()))
+        seen = []
+        target = self._target()
+
+        def watched(read, total):
+            self.window.progress(read, total)
+            seen.append(read)
+
+        errors = []
+
+        def first_leg():
+            try:
+                translate.download(PAIR, target, progress=watched, cancel=cancel)
+            except Exception as error:      # noqa: BLE001 - the test asserts on it
+                errors.append(error)
+
+        self.server.stop()
+        self._start_server(delay=0.02)
+        worker = threading.Thread(target=first_leg, daemon=True)
+        worker.start()
+        deadline = time.time() + 20
+        while not seen and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(seen, "the first leg never reported a byte")
+        self.window.stop_btn.click()
+        worker.join(20)
+        self.assertFalse(worker.is_alive(), "the first leg kept running after Stop")
+        self.assertTrue(errors, "the first leg finished instead of stopping")
+
+        part = target + ".part"
+        self.assertTrue(os.path.exists(part), "the partial file was thrown away")
+        kept = os.path.getsize(part)
+        self.assertGreater(kept, 0, "the first leg kept no byte at all")
+        self.assertLess(kept, len(self.payload), "the first leg had finished before Stop")
+
+        self.server.quiet()
+        self.window.begin(target, total=0, package="translate-en-ar-test.argosmodel")
+        translate.download(PAIR, target, progress=watched)
+
+        self.assertEqual(["bytes=%d-" % kept], self.server.requests,
+                         "the resume did not ask from the byte it kept, or asked more "
+                         "than once: %r (kept %d of %d)"
+                         % (self.server.requests, kept, len(self.payload)))
+        self.assertFalse(os.path.exists(part), "the .part was left behind after the resume")
+        self.assertEqual(100, self.window.bar.value(),
+                         "the window did not reach 100 after the resumed download")
+        with zipfile.ZipFile(io.BytesIO(self.payload)) as archive:
+            expected = archive.read("model/blob.bin")
+        with open(os.path.join(target, "model", "blob.bin"), "rb") as handle:
+            self.assertEqual(expected, handle.read(),
+                             "the resumed download did not produce the package's bytes")
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")

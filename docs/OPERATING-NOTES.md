@@ -103,3 +103,19 @@ passing quietly.
 
 The rule for the message itself: a variable followed by a colon in a PowerShell
 string is `${name}`, never `$name:`.
+
+## Published text is read back from where it is published
+
+A record, a comment, a pull request body, a release note: after writing one, the
+text that gets reported is the text read back from the API, never the text we
+sent. On 23 December a pull request body was reported as updated when only the
+local file had been changed; the published body still carried the pre-rebase
+shas, a sentence claiming the branch needed no records, and a red-before claim
+that had since been shown false. The write succeeded and nothing was published,
+and the correction had to be made an hour later by someone reading the live
+page rather than the write.
+
+The read-back is one request. What it prevents is a false statement about our
+own work, on the surface a reviewer reads first, which is the same reason the
+records rule exists: a write is a claim about what we did, and only the
+published copy can confirm it. Written 23 December 2026.

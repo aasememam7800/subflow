@@ -66,6 +66,12 @@ jobs:
   # verdicts could never block a merge. The verdict now travels as the check of
   # a job whose name is exactly the context the ruleset requires.
   verdict:
+    # الاسم بيتكتب صريح. من غيره الـcontext هو معرّف الجوب `verdict`، والاسم
+    # ده بيتقري كأن الجوب ده هو الحكم — وعلى main الجوب ده بيبقى أخضر وتحته
+    # verdict/code وverdict/readiness الاتنين skipped، لأن ولاد الاتنين
+    # مقصورين على غير التعليقات عن قصد، والتعليق مايفشلش على main. فالاسم
+    # بيقول اللي الجوب بيعمله: بيسلّم الطبقتين، ومش بيدّعي إنه حكم.
+    name: verdict gate (hands the two layers over)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:

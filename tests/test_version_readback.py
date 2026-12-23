@@ -416,6 +416,55 @@ class TheReleaseConditions(unittest.TestCase):
         self.assertNotEqual(mutated, text)
         self.assertTrue(any(".state" in p for p in version_stamp.publish_problems(mutated)))
 
+    def test_every_release_comparison_is_still_made(self):
+        # أربع مقارنات كانت ممكن تتشال والاختبارات تفضل خضرا، لأنها كانت بتدور
+        # على اسم الحقل مش على المقارنة.
+        text = _read(PUBLISH)
+        for label, needle in version_stamp.REQUIRED_COMPARISONS.items():
+            self.assertIn(needle, text, label)
+
+    def test_dropping_any_one_comparison_is_refused(self):
+        text = _read(PUBLISH)
+        for label, needle in version_stamp.REQUIRED_COMPARISONS.items():
+            mutated = text.replace(needle, "# removed")
+            self.assertNotEqual(mutated, text, label)
+            self.assertTrue(version_stamp.publish_problems(mutated), label)
+
+    def test_a_workflow_that_does_not_call_the_tested_rule_is_refused(self):
+        text = _read(PUBLISH)
+        mutated = text.replace("--check-release", "--no-such-thing")
+        self.assertNotEqual(mutated, text)
+        self.assertTrue(any("--check-release" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_the_tested_rule_runs_as_a_command(self):
+        import json as _json
+        import tempfile as _tempfile
+        folder = _tempfile.mkdtemp()
+        release = os.path.join(folder, "release.json")
+        latest = os.path.join(folder, "latest.json")
+        hashes = os.path.join(folder, "setup.sha256")
+        name = "SubFlow4_Setup_v4.0.0.exe"
+        digest = "ab" * 32
+        with open(release, "w", encoding="utf-8") as handle:
+            _json.dump({"tag_name": "v4.0.0", "draft": False, "prerelease": False,
+                        "assets": [{"name": name, "state": "uploaded", "size": 10,
+                                    "digest": "sha256:" + digest,
+                                    "browser_download_url": (
+                                        "https://github.com/aasememam7800/subflow/"
+                                        "releases/download/v4.0.0/" + name)}]}, handle)
+        with open(latest, "w", encoding="utf-8") as handle:
+            _json.dump({"tag_name": "v4.0.0"}, handle)
+        with open(hashes, "w", encoding="utf-8") as handle:
+            handle.write("%s  %s\n" % (digest, name))
+        args = ["--check-release", "--release", release, "--latest", latest,
+                "--version", "4.0.0", "--name", name, "--hashes", hashes]
+        self.assertEqual(version_stamp.main(args), 0, "a good release was refused")
+        with open(release, "w", encoding="utf-8") as handle:
+            _json.dump({"tag_name": "v4.0.0", "draft": False, "prerelease": True,
+                        "assets": []}, handle)
+        self.assertEqual(version_stamp.main(args), 1, "a prerelease was accepted")
+
     def test_the_workflow_checks_the_release_conditions(self):
         self.assertEqual(version_stamp.publish_problems(_read(PUBLISH)), [])
 

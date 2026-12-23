@@ -265,3 +265,37 @@ class LandsAsReadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheExitCodeIsNotTheDecision(unittest.TestCase):
+    """الحكم المحجوب بيطلع exit 0، لأن الـcheck هو اللي بيحمل الأحمر.
+
+    العدد اللي كان بيتحسب في `main` ماكانش بيتقرا: الخروج لازم يفضل صفر في
+    الحالتين، لأن جوب انهار بيسيب check مطلوب ناقص، وده فشل مختلف وأسوأ من
+    check أحمر. الاختبار ده بيثبت العقد ده صريح بدل ما يسيب العدد الميت.
+    """
+
+    def test_a_blocked_pull_request_still_exits_zero(self):
+        import contextlib
+        import io
+        from unittest import mock
+        event = {"pull_request": {"number": 259, "head": {"sha": "a" * 40}}}
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        try:
+            json.dump(event, handle)
+            handle.close()
+            blocked = result(False, False)
+            blocked["independent_issuers"] = False
+            with mock.patch.object(verdict_gate, "Api", lambda *a, **k: object()), \
+                    mock.patch.object(verdict_gate, "collect",
+                                      lambda *a, **k: blocked), \
+                    mock.patch.object(verdict_gate, "read_issuers",
+                                      lambda *a, **k: set()):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    code = verdict_gate.main(["--event", handle.name,
+                                              "--event-name", "pull_request_target",
+                                              "--repo", "owner/repo"])
+        finally:
+            os.unlink(handle.name)
+        self.assertEqual(code, 0,
+                         "a blocked decision turned into a crashed workflow")

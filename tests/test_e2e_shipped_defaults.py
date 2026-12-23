@@ -163,3 +163,135 @@ def test_every_setting_the_run_forces_is_named_in_the_report():
     assert not unnamed, "the run forces settings the report never names: %s" % unnamed
     assert set(e2e_smoke.forced_settings()) == {
         "language", "audio_only", "auto_translate_to", "position", "word_times"}
+
+
+def test_the_engine_the_report_expects_is_the_first_ready_one_in_the_auto_order():
+    """«auto» بتاخد أول محرك جاهز، مش أي عضو في السلسلة.
+
+    الفحص كان بيقبل أي عضو في AUTO_ORDER، فتشغيل اختار Argos وساب Hy-MT3
+    جاهز كان بيعدّي، والتقرير يقول «auto» كأن السلسلة عملت اللي المفروض.
+    """
+    import types
+    module = types.SimpleNamespace(AUTO_ORDER=("hy-mt3", "index", "argos"),
+                                   engine_ready=lambda name, *rest: name == "argos")
+    expected, ready = e2e_smoke.expected_auto_engine(module, "models", "en", "ar")
+    assert (expected, ready) == ("argos", ["argos"]), (expected, ready)
+
+    module.engine_ready = lambda name, *rest: name in ("hy-mt3", "argos")
+    expected, ready = e2e_smoke.expected_auto_engine(module, "models", "en", "ar")
+    assert expected == "hy-mt3", "the first ready engine is not what the report expects"
+    assert ready == ["hy-mt3", "argos"], ready
+
+    def explode(*_args):
+        raise RuntimeError("the engine check is broken")
+
+    module.engine_ready = explode
+    assert e2e_smoke.expected_auto_engine(module, "models", "en", "ar") == ("", [])
+
+
+def test_a_machine_value_that_is_not_the_default_is_the_only_thing_named_from_the_machine():
+    """من ملف الجهاز: قيمة مختلفة عن الافتراضي، ومفاتيح الافتراضي بس."""
+    import video_clean as vc
+    defaults = vc.default_settings()
+    loaded = {"timing": "precise", "quality": defaults["quality"],
+              "keys": {"google": "a-key-that-must-not-be-printed"},
+              "presets": {"client": {"src": "ar"}}}
+    found = e2e_smoke.machine_profile_settings(loaded, defaults)
+    assert found == {"timing": "precise"}, found
+
+
+def test_every_setting_that_differs_from_the_default_is_named_somewhere():
+    """إعداد قيمته مش الافتراضي لازم التقرير يقول جت منين.
+
+    التشغيل بياخد الإعدادات من تلات مصادر: البرنامج، والفحص، والجهاز. اللي
+    قيمته مختلفة عن الافتراضي ومش مسمّى في التقرير هو إعداد اشتغل ومحدش
+    عارف إنه اشتغل.
+    """
+    import video_clean as vc
+    defaults = vc.default_settings()
+    parser = e2e_smoke.build_parser()
+    values = e2e_smoke.requested_settings(parser.parse_args(["--media", "m.mp4"]))
+    settings = e2e_smoke.build_settings({"timing": "precise"}, "small", "auto", values)
+    payload = {"media": "m.mp4", "media_source": "committed",
+               "settings_source": "shipped model and engine only",
+               "model": "small", "engine": "auto", "engine_used": "argos",
+               "detected_language": "ar", "run_settings": values,
+               "forced_settings": e2e_smoke.forced_settings(),
+               "machine_settings": {"timing": "precise"}}
+    text = _report_text(payload, [])
+    unnamed = []
+    for key, default in defaults.items():
+        used = settings.get(key, default)
+        if used != default and ("%s=" % key) not in text:
+            unnamed.append(key)
+    assert not unnamed, "the run used settings the report never names: %s" % unnamed
+
+
+def test_the_report_says_which_settings_came_from_the_machine_profile():
+    payload = {"media": "m.mp4", "media_source": "committed",
+               "settings_source": "shipped model and engine only",
+               "model": "small", "engine": "auto", "engine_used": "argos",
+               "detected_language": "ar",
+               "forced_settings": e2e_smoke.forced_settings(),
+               "machine_settings": {"timing": "precise"}}
+    text = _report_text(payload, [])
+    assert "settings from the machine profile: timing=precise" in text, text
+
+    payload["machine_settings"] = {}
+    assert "settings from the machine profile: none" in _report_text(payload, [])
+
+
+def test_ci_also_runs_the_configuration_a_user_actually_gets():
+    """الفحص المفروض بيثبت المسار، مش الإعداد اللي المستخدم بياخده."""
+    step = _e2e_step(_read(WORKFLOW))
+    assert "--defaults-run" in step, "CI never runs the shipped configuration"
+    parser = e2e_smoke.build_parser()
+    assert parser.parse_args(["--media", "m.mp4"]).defaults_run is False, (
+        "a local run pays for the second pass without asking for it")
+    assert parser.parse_args(["--media", "m.mp4", "--defaults-run"]).defaults_run is True
+
+
+def test_the_second_run_starts_from_the_shipped_defaults_and_forces_nothing():
+    """التشغيل التاني بيتقرا من الكود: مفيش build_settings ولا forced_settings فيه."""
+    source = _read(os.path.join(HERE, "e2e_smoke.py"))
+    end = source.index('report.add("10 shipped defaults run"')
+    start = source.rindex("if args.defaults_run:", 0, end)
+    block = source[start:end]
+    assert "vc.default_settings()" in block, (
+        "the second run does not start from the shipped defaults")
+    assert "build_settings(" not in block, (
+        "the second run is built from something other than the defaults")
+    assert "forced_settings(" not in block, (
+        "the second run forces settings, so it is not the configuration a user gets")
+
+
+def test_the_engine_check_is_decided_by_the_auto_order_not_by_a_constant():
+    """سطر 7d لازم يتحسب من AUTO_ORDER وقت التشغيل، مش من ثابت.
+
+    الاختبار كان بيدّي `_report_text` حمولة مصطنعة، و`expected_auto_engine`
+    كان بيتختبر لوحده. فاستبدال النداء بثابت (expected="argos") كان بيسيب
+    الأربعتاشر كلهم خضرا، والحساب اللي بيقرر لو التشغيل راح لمحرك تاني كان
+    من غير فحص خالص. هنا النداء اللي مسار التشغيل بينده عليه هو اللي بيتنفذ:
+    محرك واحد جاهز (hy-mt3)، والتشغيل استخدم argos، فلازم السطر يفشل.
+    """
+    module = types.SimpleNamespace(AUTO_ORDER=("hy-mt3", "index", "argos"),
+                                   engine_ready=lambda name, *rest: name == "hy-mt3")
+
+    report = e2e_smoke.Report()
+    e2e_smoke.add_engine_check(report, module, {"engine_used": "argos"},
+                               "auto", "models", "en", "ar")
+    entry = next(item for item in report.checks if item["check"].startswith("7d "))
+    assert entry["ok"] is False, entry
+    assert "expected hy-mt3" in entry["detail"], entry
+    assert "argos" in entry["check"] or "first ready engine" in entry["check"], entry
+
+    report = e2e_smoke.Report()
+    e2e_smoke.add_engine_check(report, module, {"engine_used": "hy-mt3"},
+                               "auto", "models", "en", "ar")
+    assert report.checks[0]["ok"] is True, report.checks[0]
+
+    # إعداد محرك صريح: التشغيل بيتقاس على المحرك اللي اتقال له، مش على السلسلة.
+    report = e2e_smoke.Report()
+    e2e_smoke.add_engine_check(report, module, {"engine_used": "argos"},
+                               "argos", "models", "en", "ar")
+    assert report.checks[0]["ok"] is True, report.checks[0]
