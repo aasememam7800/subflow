@@ -273,6 +273,8 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.seekRequested.connect(self._seek)
         ws.settingsRequested.connect(self.open_settings)
         ws.presetRequested.connect(self.open_preflight)
+        ws.presetPicked.connect(self.pick_preset)
+        ws.presetSaveRequested.connect(self.save_template_as)
         ws.pathRequested.connect(self.choose_output)
         ws.openFileRequested.connect(self.open_output)
 
@@ -390,6 +392,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.batch.changed.emit()
             self.show_file(max(0, min(int(index), added - 1)))
             self.workspace.refresh()
+            # صف رجع من الجلسة وفيه فيديو محروق: الزرار بيبقى حيّ بسببه، مش
+            # بذاكرة آخر تشغيل اللي ممكن تكون اتفضّت
+            self.refresh_last_run()
             self.engine.log("Session: %d file(s) restored" % added)
         if missing:
             self.engine.log("Session: %d file(s) from the last session are no longer "
@@ -996,6 +1001,39 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.worker.pause()
         self.workspace.lines.status_message(tr("pausing"))
+
+    def pick_preset(self, name):
+        """قالب من قايمة الشيب: بيتبدّل على طول، من غير حوار."""
+        try:
+            switched = bool(self.batch.switch_preset(str(name or "")))
+        except Exception:
+            self.engine.log_exception("switching the client preset failed")
+            switched = False
+        if not switched:
+            self.workspace.lines.status_message(tr("preset_missing") % str(name))
+            return False
+        self.workspace.refresh()
+        self.workspace.lines.status_message(tr("preset_switched") % str(name))
+        return True
+
+    def save_template_as(self):
+        """حفظ القالب الحالي باسم: القايمة بتكبر من نفس الشيب، مش من الإعدادات."""
+        from .state import Preset
+        current = self.batch.preset
+        name, accepted = QtWidgets.QInputDialog.getText(
+            self, tr("preset_save"), tr("preset_name"),
+            QtWidgets.QLineEdit.Normal, current.name or "")
+        name = str(name or "").strip()
+        if not accepted or not name:
+            self.workspace.lines.status_message(tr("preset_save_no_name"))
+            return False
+        saved = Preset(name=name, src=current.src, dst=current.dst,
+                       engine_name=current.engine_name, style=current.style,
+                       out_dir=current.out_dir, naming=current.naming)
+        self.batch.store_preset(saved)
+        self.workspace.refresh()
+        self.workspace.lines.status_message(tr("preset_saved"))
+        return True
 
     def open_preflight(self):
         if self.busy or not self.batch.files:
@@ -2018,21 +2056,53 @@ class MainWindow(QtWidgets.QMainWindow):
             self.engine.log_exception("opening the output folder failed")
             return False
 
+    def burned_on_disk(self):
+        """الفيديوهات المحروقة اللي لسه على الجهاز: ذاكرة آخر تشغيل + الطابور.
+
+        الذاكرة لوحدها مش كفاية. الطابور بيرجع بعد ما البرنامج يتقفل وفيه
+        صفوف محروقة، وذاكرة آخر تشغيل ممكن تكون اتفضّت (تشغيل جديد بيمسحها
+        الأول) أو الملف اتشال. ساعتها الزرار كان بيفضل مقفول والملف المحروق
+        قدام المستخدم في الطابور - «معطل رغم وجوده» بالحرف.
+        """
+        items = []
+        try:
+            items.extend(str(path) for path in (self.engine.last_run() or []) if path)
+        except Exception:
+            self.engine.log_exception("last_run failed")
+        for entry in self.batch.files:
+            path = str(getattr(entry, "burned", "") or "")
+            if not path or path in items:
+                continue
+            if os.path.exists(path):
+                items.append(path)
+        return items
+
+    def last_run_action(self):
+        """("open", ملف) أو ("folder", None) أو ("none", None) من اللي على الجهاز."""
+        items = self.burned_on_disk()
+        try:
+            return self.engine.last_run_action(items)
+        except Exception:
+            self.engine.log_exception("last_run_action failed")
+            return ("none", None)
+
     def refresh_last_run(self):
         """زر آخر تشغيل: بيبان لما يكون فيه فيديو محروق، ومقفول طول ما فيه شغل."""
-        try:
-            kind, _target = self.engine.last_run_action()
-        except Exception:
-            self.engine.log_exception("last_run_action failed")
-            kind = "none"
-        self.workspace.export_bar.set_last_run(kind, kind != "none" and not self.busy)
+        kind, _target = self.last_run_action()
+        reason = ""
+        if kind == "none":
+            reason = tr("why_last_run_disabled")
+        elif self.busy:
+            reason = tr("why_last_run_busy")
+        self.workspace.export_bar.set_last_run(kind, kind != "none" and not self.busy, reason)
 
     def open_last_run(self):
-        try:
-            kind, target = self.engine.last_run_action()
-        except Exception:
-            self.engine.log_exception("last_run_action failed")
-            return
+        """واحد: بيفتح الفيديو نفسه. أكتر: بيفتح فولدر الإخراج زي ما كان.
+
+        الفولدر مش بيتغيّر هنا: الزرار ده بيفتح نفس الفولدر اللي الحرق بيكتب
+        فيه، وقرار «فولدر مين» مالوش علاقة بعيب المدخل ده.
+        """
+        kind, target = self.last_run_action()
         if kind == "open":
             self.engine.reveal(target)
         elif kind == "folder":
@@ -2619,7 +2689,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.app_menu = self.menuBar().addMenu("")
         if frozen.enabled("folder_watch"):
             self.app_activity_action = self.app_menu.addAction("", self._open_watch_activity)
-        self.app_menu.addSeparator()
+        # مدخل فحص التحديث بيتحط قبل الفاصل ده لما يكون فيه محدّث فعلًا.
+        # مفيش محدّث = مفيش مدخل، مش مدخل رمادي بيدّعي حاجة مش موجودة.
+        self.app_menu_separator = self.app_menu.addSeparator()
+        self.update_check_action = None
         self.app_quit_action = self.app_menu.addAction("", self._request_quit)
         self.app_quit_action.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
         self.retranslate_tray()
@@ -2633,7 +2706,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.app_activity_action is not None:
             self.app_activity_action.setText(tr("watch_activity"))
         self.app_quit_action.setText(tr("tray_quit"))
-        self.tray.setToolTip("Mihbar: " + tr("watch_title"))
+        if self.update_check_action is not None:
+            self.update_check_action.setText(tr("update_check_now"))
+        self.tray.setToolTip(("Mihbar: " + tr("watch_title"))
+                             if frozen.enabled("folder_watch") else "Mihbar")
 
     def _sync_tray(self):
         active = bool(getattr(self.watch, "folder", "")) and \
@@ -2707,6 +2783,37 @@ class MainWindow(QtWidgets.QMainWindow):
         notice = getattr(self, "update_notice", None)
         if notice is not None:
             notice.set_enabled(bool(enabled))
+
+    def attach_update_notice(self, notice):
+        """المحدّث بيتوصّل بالنافذة، ومعاه مدخله الظاهر في قايمة البرنامج.
+
+        المحدّث بيتعمل بعد بناء النافذة (لأنه بيتولد في النسخة المثبتة بس)،
+        فالمدخل بيتحط ساعتها. النافذة اللي ملهاش محدّث ملهاش مدخل تحديث.
+        """
+        self.update_notice = notice
+        if self.update_check_action is None:
+            action = QtGui.QAction(tr("update_check_now"), self)
+            action.setObjectName("UpdateCheckAction")
+            action.triggered.connect(lambda _checked=False: self.check_for_updates())
+            separator = getattr(self, "app_menu_separator", None)
+            if separator is not None:
+                self.app_menu.insertAction(separator, action)
+            else:
+                self.app_menu.addAction(action)
+            self.update_check_action = action
+        self.update_check_action.setText(tr("update_check_now"))
+        return self.update_check_action
+
+    def check_for_updates(self):
+        """«اتأكد من التحديث دلوقتي»: بيسأل دلوقتي، من غير ما يستنى بكرة."""
+        notice = getattr(self, "update_notice", None)
+        if notice is None:
+            return False
+        try:
+            return bool(notice.check(force=True))
+        except Exception:
+            self.engine.log_exception("manual update check failed")
+            return False
 
     def _ask_quit(self):
         answer = QtWidgets.QMessageBox.question(self, UI_NAME, tr("confirm_quit"))

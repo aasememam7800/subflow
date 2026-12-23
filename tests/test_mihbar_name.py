@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 from test_qt import HAVE_QT, WorkspaceFixture  # noqa: E402
 
-from subflow_qt import UI_NAME, UI_VERSION, strings  # noqa: E402
+from subflow_qt import UI_NAME, UI_VERSION, frozen, strings  # noqa: E402
 
 OLD = "SubFlow"
 NEW = "Mihbar"
@@ -57,6 +57,12 @@ class WindowTitleTest(WorkspaceFixture, unittest.TestCase):
     def test_the_header_and_the_tray_name_the_new_brand(self):
         # العنوان فوق، والهيدر جوه، والـtooltip على أيقونة الـtray: تلاتة بيقروا
         # الاسم في نفس اللحظة. لو واحد منهم رجع، الشاشة بتقول اسمين.
+        #
+        # التلميح بيسمّي المراقبة بس لما المراقبة مفتوحة، فالاختبار بيفتحها
+        # الأول: الحالة اللي بيسأل عنها هي اللي فيها الاسم الكامل. مقفولة،
+        # الاسم لوحده هو الصح - وده اللي test_visible_entries بيتأكد منه.
+        frozen.UNLOCKED.add("folder_watch")
+        self.addCleanup(frozen.UNLOCKED.discard, "folder_watch")
         _engine, window = self.make()
         self.assertEqual(NEW, window.workspace.brand.text())
         self.assertTrue(window.tray.toolTip().startswith(NEW + ": "),

@@ -91,8 +91,11 @@ def main():
         # A private location under the existing app data tree keeps downloads
         # out of the install directory and normally on a volume with MOTW.
         download_dir = Path(engine.logs_dir()).parent / "updates"
-        window.update_notice = UpdateNotice(window, engine.APP_VERSION, download_dir,
-                                            engine.log, settings)
+        # attach_update_notice puts the visible "check now" entry in the app
+        # menu at the same moment the updater exists, so the entry and the
+        # thing it drives cannot drift apart.
+        window.attach_update_notice(UpdateNotice(window, engine.APP_VERSION, download_dir,
+                                                 engine.log, settings))
     return app.exec()
 
 
