@@ -13,6 +13,7 @@
 وبيتجمع، وبعدين بيتقارن بالملف الملتزم `tools/test_timings.json`.
 """
 import json
+import math
 import os
 import re
 import sys
@@ -57,12 +58,96 @@ def measured(paths):
 
 
 SHARD_FILE = re.compile(r"timings-shard-(\d+)\.json$")
+WORKFLOW = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        ".github", "workflows", "build-windows.yml")
+FILE_TIMEOUT = re.compile(r"--file-timeout\s+(\d+)")
+CEILING_HEADROOM = 1.5   # السقف لازم يعدّي أغلى ملف متسجّل بمرة ونص
+CEILING_STEP = 10        # بيتقرّب لفوق لعشرة، عشان الرقم يبقى مقروء
+
+
+
+def workflow_text():
+    """نص الـworkflow اللي بيشغّل الـshards، أو "" لو مش موجود."""
+    try:
+        with open(WORKFLOW, "r", encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return ""
 
 
 def shard_number(path):
     """The shard a timing file belongs to, or None if the name says nothing."""
     match = SHARD_FILE.search(os.path.basename(path))
     return int(match.group(1)) if match else None
+
+
+def derive_ceiling(committed):
+    """السقف اللي بيتحسب من الجدول: أغلى ملف × ١.٥، مقرّب لفوق لعشرة.
+
+    السقف مش رقم ثابت: رقم ثابت جانب جدول بيتغيّر هو نفس العيب اللي الملف ده
+    موجود عشانه. الرقم بيتحسب من الأغلى، فملف كبر بيحرّك السقف معاه - ولو
+    الجدول اتغيّر والسقف المكتوب فيه ما اتحرّكش، الدالة اللي تحت بتقول كده.
+    """
+    heaviest = max([float(value or 0.0) for value in committed.values()] or [0.0])
+    if heaviest <= 0:
+        return 0
+    needed = heaviest * CEILING_HEADROOM
+    return int(math.ceil(needed / CEILING_STEP) * CEILING_STEP)
+
+
+def ceiling_problems(committed, ceiling, workflow_text):
+    """مشاكل السقف: رقم في الجدول فوق السقف، أو سقف مش معدّي أغلى ملف، أو رقمين.
+
+    السقف اللي بيكسر ملف هو `--file-timeout` في الـworkflow. لو الجدول بيسعّر
+    ملف فوقه، الملف ده بيتقتل بالاسم كل تشغيل - والاسم في اللوج بيقول «timeout»
+    فبيتقري كاختبار متذبذب مش كإعداد غلط. والجدول والسقف لازم يكونوا رقم واحد:
+    رقمين لنفس الحاجة هو العيب اللي الملف ده موجود عشانه.
+    """
+    problems = []
+    if ceiling is None or ceiling <= 0:
+        problems.append("the committed table names no usable _file_ceiling_seconds "
+                        "(%r), so no cost can be checked against the ceiling that "
+                        "kills a file" % (ceiling,))
+        return problems
+    heaviest = max([float(value or 0.0) for value in committed.values()] or [0.0])
+    derived = derive_ceiling(committed)
+    if derived and int(ceiling) != int(derived):
+        problems.append(
+            "the table names a %d s ceiling and its own heaviest cost (%.1f s) "
+            "gives %d s at %.1fx headroom rounded up; a ceiling that does not move "
+            "with the table is the flat number this check exists to replace"
+            % (int(ceiling), heaviest, derived, CEILING_HEADROOM))
+    over = sorted(name for name, seconds in committed.items()
+                  if float(seconds or 0.0) > ceiling)
+    if over:
+        problems.append(
+            "%d committed cost(s) sit above the %d s file ceiling, so the runner "
+            "would kill them by name every run: %s"
+            % (len(over), ceiling,
+               ", ".join("%s (%.1f s)" % (name, float(committed[name]))
+                         for name in over[:5])))
+    needed = heaviest * CEILING_HEADROOM
+    if heaviest and ceiling < needed:
+        problems.append(
+            "the file ceiling is %d s and the heaviest committed cost is %.1f s, "
+            "which leaves less than %.1fx headroom (%.1f s needed); a run a little "
+            "slower than the measured one is killed by name"
+            % (ceiling, heaviest, CEILING_HEADROOM, needed))
+    text = workflow_text or ""
+    reads_table = "--print-ceiling" in text and "--file-timeout $" in text
+    literals = FILE_TIMEOUT.findall(text)
+    if literals:
+        problems.append(
+            "the workflow passes --file-timeout %s as a literal; a ceiling typed "
+            "into the workflow is a second number that goes stale the moment the "
+            "table changes. Read it from the table instead: "
+            "python tools/check_timings.py --print-ceiling"
+            % "/".join(sorted(set(literals))))
+    elif not reads_table:
+        problems.append(
+            "the workflow passes no --file-timeout read from the table, so the "
+            "ceiling that kills a file is not the ceiling this check verifies")
+    return problems
 
 
 def main(argv):
@@ -75,11 +160,18 @@ def main(argv):
             print("--expect needs a number, got %r" % (argv[index + 1:index + 2],))
             return 2
         argv = argv[:index] + argv[index + 2:]
-    if not argv:
-        print("usage: python tools/check_timings.py [--expect N] timings-shard-N.json ...")
-        return 2
     with open(COMMITTED, "r", encoding="utf-8") as handle:
-        committed = (json.load(handle).get("files") or {})
+        table = json.load(handle)
+    committed = (table.get("files") or {})
+    if "--print-ceiling" in argv:
+        # الـworkflow بياخد الرقم من هنا، فالجدول هو المصدر الوحيد للسقف.
+        ceiling = table.get("_file_ceiling_seconds") or derive_ceiling(committed)
+        print(int(ceiling))
+        return 0
+    if not argv:
+        print("usage: python tools/check_timings.py [--expect N] timings-shard-N.json ...\n"
+              "       python tools/check_timings.py --print-ceiling")
+        return 2
     seen, hollow = measured(argv)
     if not seen:
         print("no measured timings were read from %r - the check has nothing to compare" % (argv,))
@@ -148,7 +240,15 @@ def main(argv):
         for line in problems:
             print("- " + line)
         print(REGENERATE)
-    if arrivals or problems:
+    ceiling_notes = ceiling_problems(committed, table.get("_file_ceiling_seconds"),
+                                     workflow_text())
+    if ceiling_notes:
+        print("=== %d problem(s) with the file ceiling the table is priced against ==="
+              % len(ceiling_notes))
+        for line in ceiling_notes:
+            print("- " + line)
+        print(REGENERATE)
+    if arrivals or problems or ceiling_notes:
         return 1
     print("no file is priced cheap and measured over %.0f s at more than %.0fx: "
           "%d file(s) compared" % (EXPENSIVE_SECONDS, EXPENSIVE_FACTOR, len(seen)))

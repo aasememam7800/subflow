@@ -315,7 +315,17 @@ jobs:
           }
           # مهلة كل ملف: ملف بيعلّق بيتقتل ويتسجل فشل باسمه ووقته، والشارد
           # بيكمّل باقي الملفات بدل ما يقف لحد مهلة الـjob كلها.
-          python -X faulthandler tools/run_tests.py --marker $marker --file-timeout 300 --timings timings-shard-${{ matrix.shard }}.json @files
+          #
+          # السقف بيتقرا من جدول التوقيتات، مش مكتوب هنا: رقم مكتوب في الـworkflow
+          # بيفضل زي ما هو لما الجدول يتغيّر، فيوم ما ملف يكبر بجدية بيتقتل باسمه
+          # كل تشغيل، واللوج يقول «timeout» فيتقري كاختبار متذبذب مش كإعداد غلط.
+          $ceiling = python tools/check_timings.py --print-ceiling
+          if ($LASTEXITCODE -ne 0 -or -not $ceiling) {
+            Write-Error 'the timings table names no usable file ceiling'
+            exit 1
+          }
+          Write-Host "per-file ceiling from the timings table: $ceiling s"
+          python -X faulthandler tools/run_tests.py --marker $marker --file-timeout $ceiling --timings timings-shard-${{ matrix.shard }}.json @files
           $code = $LASTEXITCODE
           if (-not (Test-Path $marker)) {
             Write-Error "the runner exited ${code} without writing ${marker}: the shard did not finish, whatever the exit code says"
