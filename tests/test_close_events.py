@@ -53,7 +53,7 @@ class CloseLogTests(unittest.TestCase):
         closelog.modal(True, "Yes,No")
         closelog.answer(False)
         answered_at = time.time()
-        closelog.worker_stop(True, int(answered_at * 1000), stop_at=answered_at + 0.25)
+        closelog.worker_stop(int(answered_at * 1000), stop_at=answered_at + 0.25)
         closelog.state_after_loop(3)
         lines = [line for line in records(events.session_dir())
                  if line["ev"].startswith("close.")]
@@ -64,10 +64,15 @@ class CloseLogTests(unittest.TestCase):
         self.assertEqual(lines[1]["data"], {"shown": True, "buttons": "Yes,No"})
         self.assertEqual(lines[2]["data"], {"yes": False})
         worker = lines[3]["data"]
-        self.assertTrue(worker["asked"], "the close asked the workers to stop")
+        self.assertEqual(sorted(worker), ["clock_backwards", "requested_at_ms",
+                                          "since_answer_ms", "stopped_at_ms",
+                                          "waited_ms"])
         self.assertEqual(worker["waited_ms"], 250,
                          "waited_ms is the time between the request and the stop")
-        self.assertEqual(worker["stop_after_ms"] - worker["at_ms"], worker["waited_ms"])
+        self.assertEqual(worker["stopped_at_ms"] - worker["requested_at_ms"],
+                         worker["waited_ms"],
+                         "the two times and the one duration have to agree")
+        self.assertFalse(worker["clock_backwards"], "this clock did not move backwards")
         self.assertGreaterEqual(worker["since_answer_ms"], 0,
                                 "since_answer_ms counts from the same answer as ms_since_answer")
         self.assertLessEqual(worker["since_answer_ms"], 250 + 50)
@@ -149,10 +154,29 @@ class CloseLogTests(unittest.TestCase):
         self.assertFalse(closelog.report_previous(os.path.dirname(folder),
                                                   os.path.basename(events.session_dir())))
 
+    def test_a_clock_that_went_backwards_is_written_as_it_is(self):
+        """الساعة رجعت: السالب بيتكتب زي ما هو، ومعاه سطر بيقول إنها رجعت.
+
+        تصفيره كان هيخلي قفل طويل يبان سريع، والرقم الغلط المخفي أسوأ من
+        السالب الظاهر.
+        """
+        self.start()
+        now = time.time()
+        closelog.worker_stop(int((now + 2.0) * 1000), stop_at=now)
+        line = [item for item in records(events.session_dir())
+                if item["ev"] == "close.worker_stop"][-1]
+        self.assertEqual(line["data"]["waited_ms"], -2000)
+        self.assertTrue(line["data"]["clock_backwards"],
+                        "a negative wait has to say the clock moved, not look like an error")
+        self.assertEqual(line["data"]["stopped_at_ms"] - line["data"]["requested_at_ms"],
+                         line["data"]["waited_ms"])
+
     def test_nothing_is_written_when_no_session_is_open(self):
         # البرنامج شغال عادي من غير جلسة: السطور دي مايظهرش منها حاجة
         self.assertFalse(closelog.requested("window_control"))
         self.assertFalse(closelog.answer(True))
+        self.assertFalse(closelog.worker_stop(0))
+        self.assertFalse(closelog.forced("user", 0))
         self.assertEqual(records(events.session_dir()), [])
 
     def test_a_close_line_never_raises_on_a_broken_session(self):
@@ -200,20 +224,21 @@ class CloseWiringTests(WorkspaceFixture, unittest.TestCase):
         self.assertEqual([line["data"]["control"] for line in lines], ["LogDialog"])
 
 
-    def test_a_close_with_nothing_to_stop_says_so(self):
-        """قفل مالقاش شغل مش قفل استنى: asked=false وwaited_ms صفر."""
-        events.start_session(self.folder)
-        self.addCleanup(events.stop_session)
-        now = time.time()
-        closelog.requested("window_control")
-        closelog.worker_stop(False, int(now * 1000), stop_at=now + 2.0)
+    def test_the_forced_close_says_why(self):
+        """غياب سطر العامل مش دليل على قفل اضطراري: السطر ده هو الدليل."""
+        engine, window = self.make()
+        asked = []
+        window._request_quit = lambda: asked.append(True)
+        window._close_wait_started = time.time()
+        window._force_close("nobody_to_ask")
         line = [item for item in records(events.session_dir())
-                if item["ev"] == "close.worker_stop"][-1]
-        self.assertFalse(line["data"]["asked"])
-        self.assertEqual(line["data"]["waited_ms"], 0,
-                         "nothing was stopped, so nothing was waited for")
+                if item["ev"] == "close.forced"][-1]
+        self.assertEqual(line["data"]["reason"], "nobody_to_ask")
+        self.assertGreaterEqual(line["data"]["waited_ms"], 0)
         self.assertEqual(line["data"]["since_answer_ms"], -1,
-                         "there was no answer, so the answer-relative field is -1")
+                         "no answer was recorded, so the answer-relative field is -1")
+        self.assertEqual(engine.exited, 0, "a forced close still ends the process")
+        self.assertTrue(asked, "a forced close still asks the window to quit")
 
 
 if __name__ == "__main__":

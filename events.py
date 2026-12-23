@@ -75,8 +75,10 @@ CATALOGUE = {
     "close.previous_unclean": (("session", "last_ev"), ()),
     "close.modal": (("shown", "buttons"), ()),
     "close.answer": (("yes",), ()),
-    "close.worker_stop": (("asked", "at_ms", "stop_after_ms", "waited_ms",
-                           "since_answer_ms"), ()),
+    "close.worker_stop": (("requested_at_ms", "stopped_at_ms", "waited_ms",
+                           "clock_backwards", "since_answer_ms"), ()),
+    "close.forced": (("reason", "requested_at_ms", "stopped_at_ms", "waited_ms",
+                      "clock_backwards", "since_answer_ms"), ()),
     "close.state_after_loop": (("exit_code", "ms_since_answer"), ()),
 }
 
@@ -88,7 +90,7 @@ ALWAYS = ("span.start", "span.end", "action.start", "action.end", "run.start",
           "run.end", "session.end", "app.crash", "ui.stalled", "watchdog.on",
           "watchdog.absent", "log.stopped", "close.requested", "close.modal",
           "close.answer", "close.worker_stop", "close.state_after_loop",
-          "close.dialog", "close.previous_unclean")
+          "close.forced", "close.dialog", "close.previous_unclean")
 EXEMPT_BYTES = 1 * 1024 * 1024
 PAIR_RESERVE = 400                  # سطر البداية محجوز له سطر النهاية
 START_EVENTS = ("span.start", "action.start", "run.start")

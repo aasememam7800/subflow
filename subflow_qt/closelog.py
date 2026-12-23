@@ -57,30 +57,58 @@ def answer(yes):
     return _emit("close.answer", {"yes": bool(yes)})
 
 
-def worker_stop(asked, at_ms, stop_at=None):
+def worker_stop(requested_at_ms, stop_at=None):
     """العامل وقف: امتى اتطلب، وامتى وقف، وكام استنى، وبكام من الجواب.
 
-    - asked: فيه حاجة كانت شغالة واتطلب منها تقف؟ قفل ومالقاش حاجة يوقّفها
-      مش نفس الحدث، فبيتسجل بـFalse وwaited_ms صفر.
-    - at_ms: الوقت اللي اتطلب فيه القفل (مش مدة).
-    - stop_after_ms: الوقت اللي العامل وقف فيه فعلًا (مش مدة).
-    - waited_ms: اللي بين الاتنين - المدة اللي القفل استناها والشغل لسه شغال.
+    - requested_at_ms: الوقت اللي اتطلب فيه القفل. وقت، مش مدة.
+    - stopped_at_ms: الوقت اللي العامل وقف فيه فعلًا. وقت، مش مدة.
+    - waited_ms: اللي بين الاتنين، وهو المكان الوحيد اللي فيه مدة. لو ساعة
+      الجهاز رجعت لورا بيطلع بالسالب، والسالب هو اللي بيتكتب: تصفيره كان
+      هيخلي قفل طويل يبان سريع، والغلط المخفي أسوأ من الغلط الظاهر.
+    - clock_backwards: الساعة رجعت في الفترة دي، عشان اللي بيقرا السالب يعرف
+      إنه ساعة رجعت، مش حساب غلط.
     - since_answer_ms: من الجواب لحد ما وقفوا، بنفس مرجع ms_since_answer في
       close.state_after_loop، فالرقمين بيتقارنوا على طول. -1 يعني مفيش جواب
       (قفل من غير سؤال)، زي نفس الحالة في السطر التاني.
     """
     stop_at = time.time() if stop_at is None else float(stop_at)
-    asked = bool(asked)
-    at_ms = int(at_ms)
-    stop_after_ms = int(stop_at * 1000)
-    waited_ms = max(0, stop_after_ms - at_ms) if asked else 0
+    requested_at_ms = int(requested_at_ms)
+    stopped_at_ms = int(stop_at * 1000)
+    waited_ms = stopped_at_ms - requested_at_ms
     answered = _ANSWERED_AT[0]
     since_answer = int((stop_at - answered) * 1000) if answered else -1
-    return _emit("close.worker_stop", {"asked": asked,
-                                       "at_ms": at_ms,
-                                       "stop_after_ms": stop_after_ms,
+    return _emit("close.worker_stop", {"requested_at_ms": requested_at_ms,
+                                       "stopped_at_ms": stopped_at_ms,
                                        "waited_ms": waited_ms,
+                                       "clock_backwards": waited_ms < 0,
                                        "since_answer_ms": since_answer})
+
+
+def forced(reason, requested_at_ms, stop_at=None):
+    """قفل اضطراري: العملية بتخرج والشغل لسه شغال، والسطر بيقول ليه.
+
+    غياب close.worker_stop مش دليل على قفل اضطراري: اللي بيقرا السجل مش عارف
+    يفرّق بين «اتقفل غصب» و«السطر مااتكتبش». فالحالة دي ليها سطرها، وبيتكتب
+    قبل الخروج عشان يبقى على القرص.
+
+    - reason: مين اللي اضطر يقفل - "user" (ضغط «اقفل دلوقتي»)، "no_answer"
+      (السؤال مالوش رد)، "nobody_to_ask" (قفل مالوش حد يجاوبه، زي قفل برمجي
+      أو من التاب). كلهم معناهم واحد: مفيش جواب «استنى» واخدناه.
+    - requested_at_ms / stopped_at_ms / waited_ms / clock_backwards /
+      since_answer_ms: نفس معانيها في close.worker_stop.
+    """
+    stop_at = time.time() if stop_at is None else float(stop_at)
+    requested_at_ms = int(requested_at_ms)
+    stopped_at_ms = int(stop_at * 1000)
+    waited_ms = stopped_at_ms - requested_at_ms
+    answered = _ANSWERED_AT[0]
+    since_answer = int((stop_at - answered) * 1000) if answered else -1
+    return _emit("close.forced", {"reason": str(reason or ""),
+                                  "requested_at_ms": requested_at_ms,
+                                  "stopped_at_ms": stopped_at_ms,
+                                  "waited_ms": waited_ms,
+                                  "clock_backwards": waited_ms < 0,
+                                  "since_answer_ms": since_answer})
 
 
 def state_after_loop(exit_code=0):

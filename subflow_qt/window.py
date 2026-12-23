@@ -214,6 +214,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # قفل بيستنى الشغل يقف من غير ما يجمّد الواجهة: الحالة دي بتخلي
         # الواجهة بتترسم، والمؤقت بيسأل «اقفل دلوقتي» لو الشغل طول
         self._close_pending = False
+        # وقت ما القفل اتطلب: منه بيتقاس waited_ms، وبيتصفّر مع الحالة
+        self._close_wait_started = None
         self._force_closing = False
         # مين طلب القفل اللي مستني: بني آدم ولا كود. بيحدد إذا كان في سؤال
         # عند انتهاء المهلة، لأن اللي مالوش حد يجاوب مايتسألش.
@@ -3021,11 +3023,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._close_pending = False
         self._close_asked_by_a_person = False
-        # asked معناه: كان فيه شغل واتطلب منه يقف؟ قفل مالقاش حاجة يوقّفها
-        # حدث تاني، وبيتسجل بـFalse وwaited_ms صفر بدل ما يتسجل كأنه استنى
-        started = getattr(self, "_close_wait_started", None)
+        # الوقت اللي القفل اتطلب فيه، مش مدة: المدة اللي بينه وبين الوقوف
+        # هي waited_ms، والاتنين بيتقروا من السطر نفسه
+        started = self._close_wait_started
         now = time.time()
-        closelog.worker_stop(bool(started), int((started or now) * 1000), stop_at=now)
+        closelog.worker_stop(int((started or now) * 1000), stop_at=now)
         self._close_wait_started = None
         self._close_timer.stop()
         self.workspace.lines.status_message("")
@@ -3045,7 +3047,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # القفل ده مش من حد يقدر يجاوب: مفيش سؤال، ونفس مسار «اقفل» اللي
             # المستخدم بيختاره - بعد المهلة، مش بدل ما الشغل ياخد وقته.
             self.engine.log("Close: no question at the timeout - nobody asked for this close")
-            self._force_close()
+            self._force_close("nobody_to_ask")
             return
         answer = self.ask_force_close()
         if answer is False:
@@ -3056,9 +3058,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if answer is None:
             self.engine.log("Close: nobody answered the question - closing anyway")
             self.workspace.lines.status_message(tr("close_no_answer"))
+            reason = "no_answer"
         else:
             self.engine.log("Close: the user chose to close now")
-        self._force_close()
+            reason = "user"
+        self._force_close(reason)
 
     def ask_force_close(self):
         """السؤال الواحد: «تقفل دلوقتي وتسيب الملف؟» - الاختبارات بتستبدله.
@@ -3084,9 +3088,17 @@ class MainWindow(QtWidgets.QMainWindow):
             return False
         return None
 
-    def _force_close(self):
-        """قفل اضطراري: بنوقف اللي شغال وبنخرج، بدل ما نسيب المستخدم عالق."""
+    def _force_close(self, reason):
+        """قفل اضطراري: بنوقف اللي شغال وبنخرج، بدل ما نسيب المستخدم عالق.
+
+        `reason` بيتكتب في السجل: غياب close.worker_stop لوحده مش بيقول إن
+        القفل كان اضطراري ولا إن السطر ضاع، فالحالة دي بتقول نفسها بنفسها.
+        """
         self.engine.log("Close: forcing the exit while the work is still running")
+        started = self._close_wait_started
+        now = time.time()
+        closelog.forced(reason, int((started or now) * 1000), stop_at=now)
+        self._close_wait_started = None
         self._close_pending = False
         self._close_asked_by_a_person = False
         self._close_timer.stop()
