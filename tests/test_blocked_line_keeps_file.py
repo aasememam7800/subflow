@@ -168,10 +168,14 @@ class BlockedLineKeepsTheFileTests(unittest.TestCase):
 
         # 4. السطر المحجوب ما وصلش لذاكرة الترجمة، والباقي وصل
         memory = engine.tm_memory()
-        self.assertIsNone(memory.get(source_text, "argos"))
-        self.assertEqual(memory.get(self.rows[0][2], "argos"),
+        # القراءة بزوج: الصفوف الجديدة مفتاحها بيحمل الزوج
+        self.assertIsNone(memory.get(source_text, "argos",
+                                     source_lang=SRC, target_lang=DST))
+        self.assertEqual(memory.get(self.rows[0][2], "argos",
+                                    source_lang=SRC, target_lang=DST),
                          synthetic_translation(0))
-        self.assertEqual(memory.get(self.rows[BLOCKED_INDEX + 1][2], "argos"),
+        self.assertEqual(memory.get(self.rows[BLOCKED_INDEX + 1][2], "argos",
+                                    source_lang=SRC, target_lang=DST),
                          synthetic_translation(BLOCKED_INDEX + 1))
 
     def test_auto_does_not_store_a_nonempty_blocked_cue_under_any_engine_key(self):

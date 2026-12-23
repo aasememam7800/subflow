@@ -193,7 +193,7 @@ class TestTranslationMemorySurvivesFaults(unittest.TestCase):
     def test_a_failed_memory_read_is_logged_and_skipped(self):
         source = read("engine.py")
         self.assertIn("translation memory read failed", source)
-        call = source.index("known = memory.get(row[2], engine)")
+        call = source.index("known = memory.get(row[2], engine")
         before = source[:call]
         # النداء لازم يكون جوه try: أقرب try قبل السطر هو اللي بيحميه
         self.assertGreater(before.rindex("try:"), before.rindex("def translate_file("))

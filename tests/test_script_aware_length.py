@@ -137,7 +137,8 @@ class ScriptAwareLengthTests(unittest.TestCase):
 
             descriptor = translate.engine_resilience.EngineDescriptor("hy-mt3")
             memory = Mock()
-            memory.get.side_effect = lambda text, *_args: cached.get(text)
+            # الذاكرة بقت بتتسأل بالزوج كمان، فالمزدوج لازم يقبل الكلمات المفتاحية
+            memory.get.side_effect = lambda text, *_args, **_kwargs: cached.get(text)
             memory.put.return_value = True
             with patch.object(engine._vc, "OUT_DIR", output), \
                     patch.object(engine, "tm_memory", return_value=memory), \
