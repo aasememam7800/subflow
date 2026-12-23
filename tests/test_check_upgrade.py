@@ -116,6 +116,74 @@ class UpgradeCheckTest(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn(self.settings, result.stderr)
 
+    def test_a_file_the_new_build_does_not_ship_is_a_leftover(self):
+        """الملف اللي النسخة القديمة حطته والجديدة ما بتنزّلوش: Setup سابه، مش استبدلته.
+
+        الـexe القديم هو الحالة اللي بتهم - ده اللي الاختصار القديم بيشاور عليه -
+        بس أي موديول قديم بيعدّ بنفس القاعدة.
+        """
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "SubFlow4.exe"), "old exe")
+        self.write(os.path.join(installed, "_internal", "app.ico"), "icon")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(shipped, "_internal", "app.ico"), "icon")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(1, result.returncode)
+        self.assertIn(os.path.join(installed, "SubFlow4.exe"), result.stderr)
+        self.assertNotIn("app.ico", result.stderr)
+
+    def test_the_same_file_shipped_by_both_builds_is_not_a_leftover(self):
+        """الملف اللي النسختين بتنزّلهوش واحد: مش leftover، هو الملف نفسه اتبدّل."""
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "_internal", "app.ico"), "icon")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(shipped, "_internal", "app.ico"), "icon")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_record_refuses_an_install_folder_that_is_empty(self):
+        """مجلد التسطيب اللي فيه صفر ملفات مش لقطة: معناها إن المسار غلط."""
+        empty = self.path("Programs", "SubFlow4")
+        os.makedirs(empty)
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", empty,
+                     "--old-shortcut", self.old_desktop,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("put no files there", result.stderr)
+
+    def test_the_job_asserts_the_old_exe_is_gone(self):
+        path = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
+        with open(path, encoding="utf-8") as handle:
+            body = handle.read()
+        self.assertIn("SubFlow4.exe", body)
+        self.assertIn("is still there after the upgrade", body)
+        self.assertIn("--shipped-dir", body)
+
     def test_record_refuses_to_snapshot_a_file_that_is_not_there(self):
         self.assertEqual(1, self.record().returncode)
         self.assertFalse(os.path.exists(self.before), "a failed record must not write a snapshot")

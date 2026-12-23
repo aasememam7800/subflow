@@ -183,7 +183,10 @@ jobs:
           $data = Join-Path $env:LOCALAPPDATA 'SubFlow'
           $before = Join-Path $env:RUNNER_TEMP 'before.json'
           Add-Content -Path $env:GITHUB_ENV -Value "BEFORE_JSON=$before"
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4'
+          Add-Content -Path $env:GITHUB_ENV -Value "INSTALLED_DIR=$installed"
           python tools/check_upgrade.py record --before "$before" `
+            --installed-dir "$installed" `
             --old-shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk') `
             --old-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow 4.lnk') `
             --new-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'Mihbar 4.lnk') `
@@ -204,9 +207,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python tools/check_upgrade.py verify --before "$env:BEFORE_JSON"
+          # The old exe, by name: a leftover shortcut points at it, and a Setup
+          # that leaves it behind has upgraded nothing a person can see.
+          $old = Join-Path $env:INSTALLED_DIR 'SubFlow4.exe'
+          if (Test-Path $old) {
+            Write-Error "the previous build's exe is still there after the upgrade: $old"
+            exit 1
+          }
+          # And the whole folder: every file the old install put there that this
+          # build does not ship is a leftover, whatever it is called.
+          python tools/check_upgrade.py verify --before "$env:BEFORE_JSON" `
+            --installed-dir "$env:INSTALLED_DIR" --shipped-dir 'dist\Mihbar4'
           if ($LASTEXITCODE -ne 0) { Write-Error 'the upgrade did not behave'; exit 1 }
-          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\Mihbar4.exe'
+          $exe = Join-Path $env:INSTALLED_DIR 'Mihbar4.exe'
           if (-not (Test-Path $exe)) { Write-Error "the upgraded install has no $exe"; exit 1 }
           "upgraded_exe=$exe"
           "upgraded_exe_sha256=$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())"

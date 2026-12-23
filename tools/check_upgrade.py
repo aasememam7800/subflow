@@ -33,12 +33,23 @@ def _digest(path):
     return digest.hexdigest()
 
 
-def record(old_shortcuts, new_shortcuts, data_files, out):
+def _tree(root):
+    """Every file under `root`, as paths relative to it, sorted."""
+    found = []
+    for folder, _dirs, names in os.walk(root):
+        for name in names:
+            full = os.path.join(folder, name)
+            found.append(os.path.relpath(full, root).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def record(old_shortcuts, new_shortcuts, data_files, out, installed_dir=""):
     """Write what the machine looks like before the upgrade."""
     snapshot = {
         "old_shortcuts": list(old_shortcuts),
         "new_shortcuts": list(new_shortcuts),
         "data": {},
+        "installed": _tree(installed_dir) if installed_dir else [],
     }
     problems = []
     for path in data_files:
@@ -46,17 +57,20 @@ def record(old_shortcuts, new_shortcuts, data_files, out):
             problems.append("nothing to record at %s: the old install did not write it" % path)
             continue
         snapshot["data"][path] = _digest(path)
+    if installed_dir and not snapshot["installed"]:
+        problems.append("nothing to record under %s: the old install put no files there"
+                        % installed_dir)
     if problems:
         return problems
     with open(out, "w", encoding="utf-8") as handle:
         json.dump(snapshot, handle, indent=1, sort_keys=True)
-    print("recorded %d old shortcut(s), %d new, %d data file(s) to %s"
+    print("recorded %d old shortcut(s), %d new, %d data file(s), %d installed file(s) to %s"
           % (len(snapshot["old_shortcuts"]), len(snapshot["new_shortcuts"]),
-             len(snapshot["data"]), out))
+             len(snapshot["data"]), len(snapshot["installed"]), out))
     return []
 
 
-def verify(before_path):
+def verify(before_path, installed_dir="", shipped_dir=""):
     """Everything wrong after the upgrade. Empty means the upgrade behaved."""
     with open(before_path, encoding="utf-8") as handle:
         snapshot = json.load(handle)
@@ -74,6 +88,20 @@ def verify(before_path):
             problems.append("a file the old install wrote is gone after the upgrade: %s" % path)
         elif _digest(path) != digest:
             problems.append("a file the old install wrote was changed by the upgrade: %s" % path)
+    # A file the previous build put in the install folder, still there after the
+    # upgrade, and not part of what this build ships: the new Setup did not
+    # replace it, it abandoned it. The renamed exe is the case that matters -
+    # it is what a leftover shortcut points at - but any stale module counts.
+    old_files = snapshot.get("installed") or []
+    if old_files and installed_dir and shipped_dir:
+        shipped = set(_tree(shipped_dir))
+        for relative in old_files:
+            if relative in shipped:
+                continue
+            if os.path.exists(os.path.join(installed_dir, relative.replace("/", os.sep))):
+                problems.append("a file from the previous install is still in the install "
+                                "folder and this build does not ship it: %s"
+                                % os.path.join(installed_dir, relative.replace("/", os.sep)))
     return problems
 
 
@@ -86,15 +114,22 @@ def main(argv=None):
     rec.add_argument("--old-shortcut", action="append", default=[])
     rec.add_argument("--new-shortcut", action="append", default=[])
     rec.add_argument("--data", action="append", default=[])
+    rec.add_argument("--installed-dir", default="",
+                     help="the old install's folder, listed so leftovers can be found")
 
     ver = action.add_parser("verify", help="check the machine after the upgrade")
     ver.add_argument("--before", required=True)
+    ver.add_argument("--installed-dir", default="")
+    ver.add_argument("--shipped-dir", default="",
+                     help="what this build installs; anything else left behind is a leftover")
 
     args = parser.parse_args(argv)
     if args.action == "record":
-        problems = record(args.old_shortcut, args.new_shortcut, args.data, args.before)
+        problems = record(args.old_shortcut, args.new_shortcut, args.data, args.before,
+                          installed_dir=args.installed_dir)
     else:
-        problems = verify(args.before)
+        problems = verify(args.before, installed_dir=args.installed_dir,
+                          shipped_dir=args.shipped_dir)
 
     if problems:
         for line in problems:
