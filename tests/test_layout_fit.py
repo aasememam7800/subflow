@@ -1072,9 +1072,11 @@ class LayoutFitTest(unittest.TestCase):
         """
         from subflow_qt import lines as lines_module
         # «replace» اتدمج مع «find» في إدخال واحد بيفتح نفس السطر، فبقية
-        # الاثناشر هي اللي لازم تتلاقى على الشريط أو في القايمة.
+        # الاثناشر هي اللي لازم تتلاقى على الشريط أو في القايمة. و«accept»
+        # (السطر ده صح زي ما هو) زاد مع الحجب: بيشيل الحجب من غير ما يكتب حرف.
         eleven = {"add", "delete", "merge", "split", "find",
-                  "protect", "unlock", "saveas", "timing", "sync", "quality"}
+                  "protect", "unlock", "saveas", "timing", "sync", "quality",
+                  "accept"}
         for lang in ("en", "ar"):
             for window in self.states(lang):
                 panel = window.workspace.lines

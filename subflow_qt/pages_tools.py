@@ -700,7 +700,7 @@ class TranslatePage(_ToolPage):
             document, machine_rows, source_rows,
             write=lambda rows: self.engine.save_subs(document.target_file, rows),
             translate_edited=self._translate_edited,
-            source_file=source, target_lang=dst)
+            source_file=source, target_lang=dst, machine_file=machine)
         if not report.aligned:
             # مش بنخمّن مين يقابل مين: ملف المستخدم زي ما هو، والترجمة الجديدة
             # بتفضل في ملف لوحدها، والمستخدم بيتقال له كده.

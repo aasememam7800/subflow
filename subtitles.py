@@ -397,16 +397,19 @@ def reflow(rows, family, max_chars=None, extend=True, max_seconds=None):
     return _reflow(rows, family, max_chars, extend, max_seconds)[0]
 
 
-def reflow_with_source(rows, family, max_chars=None, extend=True, max_seconds=None):
+def reflow_with_source(rows, family, max_chars=None, extend=True, max_seconds=None,
+                       hard_breaks=None):
     """زي reflow، وبيرجّع كمان فهرس الصف الأصلي لكل كارت ناتج.
 
     محتاجينها عشان تقرير الثقة يتكتب على نفس كروت الـSRT النهائي: كل كارت
-    جديد بياخد إشارات الصف اللي اتقسم منه.
+    جديد بياخد إشارات الصف اللي اتقسم منه. وhard_breaks صفوف ما تتلمش مع
+    اللي جنبها، فالسطر المحجوب يفضل كارت لوحده ومكانه معروف.
     """
-    return _reflow(rows, family, max_chars, extend, max_seconds)
+    return _reflow(rows, family, max_chars, extend, max_seconds, hard_breaks)
 
 
-def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None):
+def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None,
+            hard_breaks=None):
     info = limits_for(family)
     limit = int(max_chars or info["max_chars"])
     per_card = limit * info["max_lines"]
@@ -430,9 +433,9 @@ def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None):
         total = sum(max(1, text_length(piece)) for piece in pieces) or 1
         cursor = float(start)
         span = available
-        for position, piece in enumerate(pieces):
+        for piece_index, piece in enumerate(pieces):
             share = max(1, text_length(piece)) / float(total)
-            if position == len(pieces) - 1:
+            if piece_index == len(pieces) - 1:
                 piece_end = float(end)
             else:
                 piece_end = cursor + span * share
@@ -443,14 +446,15 @@ def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None):
             sources.append(position)
             cursor = piece_end
     if extend:
-        result, sources = balance(result, family, sources)
+        result, sources = balance(result, family, sources, hard_breaks=hard_breaks)
     return _enforce_duration(result, family, max_seconds, sources)
 
 
-def balance(rows, family, sources=None):
+def balance(rows, family, sources=None, hard_breaks=None):
     """يوسّع الكروت القصيرة في حدود المساحة الفاضية، ويلم الكروت المتقطعة.
 
     sources اختياري: فهرس الصف الأصلي لكل كارت، بيتلم مع الكروت المدمجة.
+    hard_breaks اختياري: صفوف ما تتلمش مع اللي جنبها في أي اتجاه.
     """
     info = limits_for(family)
     per_card = info["max_chars"] * info["max_lines"]
@@ -467,6 +471,16 @@ def balance(rows, family, sources=None):
     for position, row in enumerate(rows):
         if merged:
             previous = merged[-1]
+            # السطر المحجوب حد فاصل: لمّه بيدوّب نص المصدر جوه كارت مترجم،
+            # وبعد كده مفيش فهرس ولا توقيت يقول إن السطر ده كان محجوب.
+            source = (kept_sources[position] if kept_sources is not None
+                      and position < len(kept_sources) else position)
+            previous_source = merged_sources[-1] if merged_sources else None
+            if hard_breaks and (source in hard_breaks or previous_source in hard_breaks):
+                merged.append(list(row))
+                if kept_sources is not None:
+                    merged_sources.append(source)
+                continue
             combined = clean_text(previous[2] + " " + row[2])
             short = (row[1] - row[0]) < info["min_seconds"]
             fits = text_length(combined) <= per_card
