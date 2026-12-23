@@ -331,7 +331,10 @@ jobs:
         with:
           name: test-timings-shard-${{ matrix.shard }}
           path: timings-shard-${{ matrix.shard }}.json
-          if-no-files-found: warn
+          # A shard that measured nothing must fail here. With warn it uploads
+          # nothing and says nothing, and the timings job then compares the
+          # shards that happened to arrive as if that were the whole run.
+          if-no-files-found: error
           retention-days: 7
   timings:
     # The shard planner weighs files by tools/test_timings.json. That table said
@@ -374,7 +377,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $files = @(Get-ChildItem -Filter 'timings-shard-*.json' | ForEach-Object { $_.FullName })
           if (-not $files) { Write-Error 'no timings artifacts were downloaded'; exit 1 }
-          python tools/check_timings.py @files
+          python tools/check_timings.py --expect 4 @files
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   build:

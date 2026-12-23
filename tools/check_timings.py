@@ -14,6 +14,7 @@
 """
 import json
 import os
+import re
 import sys
 
 COMMITTED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_timings.json")
@@ -42,9 +43,27 @@ def measured(paths):
     return out
 
 
+SHARD_FILE = re.compile(r"timings-shard-(\d+)\.json$")
+
+
+def shard_number(path):
+    """The shard a timing file belongs to, or None if the name says nothing."""
+    match = SHARD_FILE.search(os.path.basename(path))
+    return int(match.group(1)) if match else None
+
+
 def main(argv):
+    expect = 0
+    if "--expect" in argv:
+        index = argv.index("--expect")
+        try:
+            expect = int(argv[index + 1])
+        except (IndexError, ValueError):
+            print("--expect needs a number, got %r" % (argv[index + 1:index + 2],))
+            return 2
+        argv = argv[:index] + argv[index + 2:]
     if not argv:
-        print("usage: python tools/check_timings.py timings-shard-N.json ...")
+        print("usage: python tools/check_timings.py [--expect N] timings-shard-N.json ...")
         return 2
     with open(COMMITTED, "r", encoding="utf-8") as handle:
         committed = (json.load(handle).get("files") or {})
@@ -53,6 +72,18 @@ def main(argv):
         print("no measured timings were read from %r - the check has nothing to compare" % (argv,))
         return 2
     problems = []
+    if expect:
+        arrived = sorted(number for number in
+                         (shard_number(path) for path in argv)
+                         if number is not None)
+        missing = [number for number in range(1, expect + 1)
+                   if number not in arrived]
+        if missing:
+            problems.append(
+                "only %d of %d shard timing files arrived (shards %s); a shard "
+                "that uploads nothing must not be read as a shard that matched"
+                % (len(arrived), expect,
+                   ", ".join(str(number) for number in missing)))
     zeros = []
     spread = []
     unweighed = []
