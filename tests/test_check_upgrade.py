@@ -213,6 +213,46 @@ class UpgradeCheckTest(unittest.TestCase):
         self.assertIn("old_helper.py", result.stderr)
         self.assertNotIn("unins000", result.stderr)
 
+    def test_record_does_not_claim_the_upgrade_behaved(self):
+        """الـrecord بيسجّل اللي موجود، ومش بيقول حاجة عن ترقية لسه ما حصلتش.
+
+        الشكل اللي اتشال: الاتنين كانوا بيطبعوا نفس سطر النجاح، فاللوج كان بيقول
+        "الترقية سابت الاختصارات والبيانات زي ما هي" قبل ما أي ترقية تحصل.
+        """
+        self.install_old()
+        result = self.record()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("recorded 2 old shortcut(s)", result.stdout)
+        self.assertNotIn("the upgrade left", result.stdout)
+
+    def test_a_pass_says_what_it_compared(self):
+        """النجاح بيقول عدّد إيه: كام ملف قديم، كام منهم البيلد مش بينزّلهم، وكام لسه موجود.
+
+        "ok" لوحده بيطلب من القارئ يثق؛ التلات أرقام دي هو اللي يقدر يتأكد منهم.
+        """
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "SubFlow4.exe"), "old exe")
+        self.write(os.path.join(installed, "_internal", "app.ico"), "icon")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(shipped, "_internal", "app.ico"), "icon")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        os.remove(os.path.join(installed, "SubFlow4.exe"))
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("compared 3 installed file(s); 1 not shipped by this build; "
+                      "0 of those still present", result.stdout)
+
     def test_record_refuses_an_install_folder_that_is_empty(self):
         """مجلد التسطيب اللي فيه صفر ملفات مش لقطة: معناها إن المسار غلط."""
         empty = self.path("Programs", "SubFlow4")

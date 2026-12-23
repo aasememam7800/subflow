@@ -85,7 +85,13 @@ def record(old_shortcuts, new_shortcuts, data_files, out, installed_dir=""):
 
 
 def verify(before_path, installed_dir="", shipped_dir=""):
-    """Everything wrong after the upgrade. Empty means the upgrade behaved."""
+    """Everything wrong after the upgrade, and what was compared. Empty means it behaved.
+
+    The second return value says what the leftover rule looked at: how many files the old
+    install left, how many of them this build does not ship, and how many of those were
+    still there. A pass that only says "ok" asks the reader to believe it; these three
+    numbers are what a reader can check.
+    """
     with open(before_path, encoding="utf-8") as handle:
         snapshot = json.load(handle)
     problems = []
@@ -107,16 +113,19 @@ def verify(before_path, installed_dir="", shipped_dir=""):
     # replace it, it abandoned it. The renamed exe is the case that matters -
     # it is what a leftover shortcut points at - but any stale module counts.
     old_files = snapshot.get("installed") or []
+    compared = {"installed": len(old_files), "not_shipped": 0, "still_present": 0}
     if old_files and installed_dir and shipped_dir:
         shipped = set(_tree(shipped_dir))
         for relative in old_files:
             if relative in shipped or _is_setup_own(relative):
                 continue
+            compared["not_shipped"] += 1
             if os.path.exists(os.path.join(installed_dir, relative.replace("/", os.sep))):
+                compared["still_present"] += 1
                 problems.append("a file from the previous install is still in the install "
                                 "folder and this build does not ship it: %s"
                                 % os.path.join(installed_dir, relative.replace("/", os.sep)))
-    return problems
+    return problems, compared
 
 
 def main(argv=None):
@@ -141,15 +150,23 @@ def main(argv=None):
     if args.action == "record":
         problems = record(args.old_shortcut, args.new_shortcut, args.data, args.before,
                           installed_dir=args.installed_dir)
+        # Deliberately not the verify line: recording says what it recorded, and nothing
+        # about an upgrade that has not happened yet.
+        ok_line = "ok: recorded what the machine looked like before the upgrade"
     else:
-        problems = verify(args.before, installed_dir=args.installed_dir,
-                          shipped_dir=args.shipped_dir)
+        problems, compared = verify(args.before, installed_dir=args.installed_dir,
+                                    shipped_dir=args.shipped_dir)
+        ok_line = ("ok: the upgrade left the shortcuts and the data as expected "
+                   "(compared %d installed file(s); %d not shipped by this build; "
+                   "%d of those still present)"
+                   % (compared["installed"], compared["not_shipped"],
+                      compared["still_present"]))
 
     if problems:
         for line in problems:
             print("FAILED: " + line, file=sys.stderr)
         return 1
-    print("ok: the upgrade left the shortcuts and the data as expected")
+    print(ok_line)
     return 0
 
 
