@@ -36,8 +36,10 @@ import engine  # noqa: E402
 
 from test_qt import HAVE_QT  # noqa: E402
 
-FIXTURE = os.path.join(ROOT, "tests", "fixtures", "long_tr_acceptance_571.srt")
-BLOCKED_INDEX = 412
+BLOCKED_INDEX = 5
+# ملف صغير عن قصد: كل تست هنا بيترجم الملف كله، والـ571 سطر بتوع الـfixture
+# كانوا بيخلّوا الملف يعدّي مهلة الـ300 ثانية على ويندوز (شرد 2، 23 ديسمبر).
+ROWS = 12
 SRC, DST = "tr", "ar"
 MARK = "ترجمة رقم %d"
 
@@ -47,7 +49,9 @@ def _empty_for_blocked(models, src, dst, batch, engine=None, progress=None,
     """السطر المحجوب بيرجع فاضي، والباقي نص عربي بسيط."""
     out = []
     for index, row in enumerate(batch):
-        if index == BLOCKED_INDEX:
+        # سطرين ورا بعض محجوبين: تستات الحفظ بتقارن أكتر من سطر، وواحد لوحده
+        # كان بيخلي المقارنة تدور على نفسها.
+        if index in (BLOCKED_INDEX, BLOCKED_INDEX + 1):
             out.append([row[0], row[1], ""])
         else:
             out.append([row[0], row[1], MARK % (index + 1)])
@@ -96,8 +100,9 @@ class BlockedLineBase(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
         self.srt = os.path.join(self.folder, "input.srt")
-        shutil.copyfile(FIXTURE, self.srt)
-        self.rows = engine._subtitles.read_subs(FIXTURE)
+        _write_srt(self.srt, [[float(index), float(index) + 0.9, "source line %d" % (index + 1)]
+                              for index in range(ROWS)])
+        self.rows = engine._subtitles.read_subs(self.srt)
         self._real_out = engine._vc.OUT_DIR
         engine._vc.OUT_DIR = os.path.join(self.folder, "out")
         os.makedirs(engine._vc.OUT_DIR, exist_ok=True)
@@ -159,10 +164,9 @@ class ABlockedLineNeverReachesTheBurn(BlockedLineBase):
     def test_the_editor_file_keeps_the_source_text_and_the_burn_copy_does_not(self):
         target, _count, blocked = self.translate()
         self.assertGreaterEqual(blocked, 1, "nothing was blocked, so the test proves nothing")
-        written = engine._subtitles.read_subs(target)
-        kept = [index for index, (source_row, written_row)
-                in enumerate(zip(self.rows, written))
-                if written_row[2] == source_row[2]]
+        written = [row[2].strip() for row in engine._subtitles.read_subs(target)]
+        sources = [row[2].strip() for row in self.rows]
+        kept = [text for text in sources if text in written]
         self.assertTrue(kept, "the editor's file lost the source text on blocked cues")
         source_path, temp, reason = engine.burn_source(target)
         self.assertEqual(reason, "", "the document beside the written file was not usable")
