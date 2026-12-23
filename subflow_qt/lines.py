@@ -10,7 +10,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import bidi, theme
 from .state import LOW_CONFIDENCE
-from .strings import tr
+from .strings import edited_count, tr
 from .widgets import button, label
 
 ROW_HEIGHT = 46
@@ -546,6 +546,9 @@ class LinesPanel(QtWidgets.QWidget):
         strip_layout.setSpacing(10)
         self.strip_text = label("", "UndoText")
         self.strip_undo = button("", "Mini")
+        # «تراجع» في الشريط كان مقفول فعلًا وباين شغّال: نفس اللون ونفس الحد.
+        # الدور ده بيخلّي الستايل يقدر يفرّق بينهم.
+        self.strip_undo.setProperty("role", "undo")
         self.strip_undo.clicked.connect(self.undoRequested.emit)
         strip_layout.addWidget(self.strip_text, 1)
         strip_layout.addWidget(self.strip_undo)
@@ -777,7 +780,8 @@ class LinesPanel(QtWidgets.QWidget):
             self.strip_text.setText(tr("no_edits"))
             self.strip_undo.setEnabled(False)
             return
-        text = tr("edited_lines") % int(edits)
+        # الصيغة بتيجي من عدّاد بيعرف حالات العربي الأربعة، مش من قالب جمع واحد
+        text = edited_count(edits)
         if self.lineset.last_edit:
             text += "  —  " + tr("last_edit_line") % int(self.lineset.last_edit)
         self.strip_text.setText(text)

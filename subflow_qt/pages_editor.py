@@ -9,7 +9,7 @@ import os
 
 from PySide6 import QtCore, QtGui, QtGui as _QtGui, QtWidgets
 
-from subtitles import SUBTITLE_FORMATS
+from subtitles import DEFAULT_OUTLINE, SUBTITLE_FORMATS
 
 import editor_document
 from .pages import _scroll
@@ -621,10 +621,14 @@ class EditorPage(QtWidgets.QWidget):
             except Exception:
                 self.engine.log_exception("burn style for the preview failed")
         family = self.engine.font_for_srt(self.path) if self.path else ""
+        # «بدون حدود» (0) اختيار حقيقي في بانل الحرق؛ الغياب لوحده معناه الافتراضي.
+        outline = self.settings.get("outline", DEFAULT_OUTLINE)
+        if outline in (None, ""):
+            outline = DEFAULT_OUTLINE
         style = self.engine.burn_style(int(self.settings.get("font_size", 22) or 22),
                                       self.settings.get("font_color", "White"),
                                       self.settings.get("position", "Bottom"),
-                                      int(self.settings.get("outline", 2) or 2), family)
+                                      int(outline), family)
         return {"style": style,
                 "top": str(self.settings.get("position", "Bottom")).lower() == "top"}
 

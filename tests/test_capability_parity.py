@@ -333,6 +333,49 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertEqual(report["allowlist"]["stale"], ["ui-control:save_btn"])
 
+    def test_a_missing_blank_line_between_two_entries_fails_the_build(self):
+        # A block ends at a blank line. Without it the second entry's
+        # `decision:` and `reason:` are read as part of the first, so one written
+        # decision is judged under another capability's reason.
+        self.write_allowlist(
+            "capability: ui-control:sync_btn\n"
+            "decision: restore\n"
+            "decided-by: the person who owns the app\n"
+            "expires: 2099-01-01\n"
+            "reason: the sync button comes back on the shell\n"
+            "capability: engine:save_things\n"
+            "capability: engine:sync_with_video\n"
+            "decision: restore\n"
+            "decided-by: the person who owns the app\n"
+            "expires: 2099-01-01\n"
+            "reason: the engine calls come back with it\n")
+        out, report = self.report()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        problems = "\n".join(report["allowlist"]["problems"])
+        self.assertIn("already set at line", problems)
+        self.assertIn("missing blank line", problems)
+        self.assertIn("decision:", problems)
+
+    def test_the_same_two_entries_with_their_blank_line_pass(self):
+        # The control for the test above: same text, one blank line, green.
+        self.write_allowlist(
+            "capability: ui-control:sync_btn\n"
+            "decision: restore\n"
+            "decided-by: the person who owns the app\n"
+            "expires: 2099-01-01\n"
+            "reason: the sync button comes back on the shell\n"
+            "\n"
+            "capability: engine:save_things\n"
+            "capability: engine:sync_with_video\n"
+            "decision: restore\n"
+            "decided-by: the person who owns the app\n"
+            "expires: 2099-01-01\n"
+            "reason: the engine calls come back with it\n")
+        out, report = self.report()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(report["allowlist"]["entries"], 3)
+        self.assertEqual(report["allowlist"]["problems"], [])
+
     # ---- replaced: a decision, but only while the replacement is real and reached
     def test_a_replaced_entry_holds_while_its_replacement_is_reached(self):
         self.write_allowlist(
@@ -381,6 +424,55 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertTrue(any("replaced-by" in problem
                             for problem in report["allowlist"]["problems"]))
+
+    # ---- an allowlist entry may record a surface main lost, but not point at nothing
+    def _notes_branch(self):
+        """فرع بيغيّر ملف مش من ملفات الـdigest: الشجرتين متطابقتين بايتيًا."""
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "checkout", "-q", "-b", "notes")
+        with open(os.path.join(self.repo, "NOTES.md"), "w", encoding="utf-8") as handle:
+            handle.write("a commit that changes nothing the gate reads\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "notes only")
+
+    def test_an_allowlist_entry_for_a_surface_main_lost_does_not_fail(self):
+        # القدرة نفسها مش في main (السطح اتغيّر)، لكن الحاجة اللي بتعمل الشغل
+        # موجودة: ده سجل قرار، وما بيفشلش. الشجرتين متطابقتين، فمفيش سبب فشل
+        # تاني، والنتيجة بتقيس المدخل وحده.
+        self._notes_branch()
+        self.write_allowlist(
+            "capability: ui-registry:nav[gone]\n"
+            "replaced-by: ui-control:save_btn\n"
+            "decision: replaced\n"
+            "decided-by: someone, 2026-12-17\n"
+            "reason: the shell replaced the page; save_btn does the job now\n")
+        out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
+                       "--allowlist", self.allowlist, "--json")
+        report = json.loads(out.stdout) if out.stdout.strip() else None
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(report["outcome"], "unchanged-validated")
+        self.assertFalse(any("points at nothing" in problem
+                             for problem in report["allowlist"]["problems"]),
+                         report["allowlist"]["problems"])
+
+    def test_an_allowlist_entry_whose_replacement_does_not_exist_fails(self):
+        # نفس الشكل، بس الحاجة البديلة مش موجودة في main ولا بيوصّلها الفرع:
+        # المدخل بيشاور على ولا حاجة، وده بيفشل - حتى والشجرتين متطابقتين.
+        self._notes_branch()
+        self.write_allowlist(
+            "capability: ui-registry:nav[gone]\n"
+            "replaced-by: ui-control:a_control_that_never_existed\n"
+            "decision: replaced\n"
+            "decided-by: someone, 2026-12-17\n"
+            "reason: a record that points at nothing\n")
+        out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
+                       "--allowlist", self.allowlist, "--json")
+        report = json.loads(out.stdout) if out.stdout.strip() else None
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual(report["outcome"], "invalid")
+        self.assertTrue(any("points at nothing" in problem
+                            for problem in report["allowlist"]["problems"]),
+                        report["allowlist"]["problems"])
 
     # ---- an empty derivation fails on its own, allowlist or not
     def test_an_empty_derivation_fails_even_with_an_empty_allowlist(self):
@@ -444,8 +536,8 @@ class CapabilityParityTest(unittest.TestCase):
         self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
         self.assertIn("no operable controls", out.stderr)
 
-    # ---- two commits, same inputs: a pass that says it compared nothing
-    def test_two_commits_with_identical_inputs_pass_and_say_nothing_was_compared(self):
+    # ---- two commits, same inputs: validated, not "nothing to compare"
+    def test_two_commits_with_identical_inputs_are_validated_not_skipped(self):
         # a second branch off main that changes only a file the gate never reads
         git(self.repo, "checkout", "-q", "main")
         git(self.repo, "checkout", "-q", "-b", "notes")
@@ -456,20 +548,109 @@ class CapabilityParityTest(unittest.TestCase):
         out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
                        "--allowlist", self.allowlist, "--json")
         report = json.loads(out.stdout) if out.stdout.strip() else None
-        # القرار: مدخلات متطابقة تعدّي، لأن مفيش عيب يتبلّغ عنه، بس التقرير
-        # لازم يقول بصوت عالي إن مفيش حاجة اتقارنت ويطبع الهاشين.
+        # المدخلات المتطابقة بقت حالة مسمّاة: التحقق من الجدول والاستثناءات
+        # والانتهاء بيحصل في كل الأحوال، والنتيجة بتقول إن ده تحقق من السجلات
+        # مش مقارنة تغيير.
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertEqual(report["outcome"], "nothing-to-compare")
-        self.assertFalse(report["ok"], "identical inputs must not read as a proven pass")
+        self.assertEqual(report["outcome"], "unchanged-validated")
+        self.assertTrue(report["ok"], "a validated unchanged tree is a pass")
         self.assertTrue(report["inputs"]["identical"])
         text = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
                         "--allowlist", self.allowlist)
         self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
-        self.assertIn("PASS", text.stdout)
-        self.assertIn("NOTHING WAS COMPARED", text.stdout)
+        self.assertIn("UNCHANGED AND VALIDATED", text.stdout)
+        self.assertIn("no code difference was compared", text.stdout)
         self.assertIn(report["inputs"]["main_digest"], text.stdout)
         self.assertIn(report["inputs"]["target_digest"], text.stdout)
-        self.assertNotIn("result: OK", text.stdout)
+        self.assertNotIn("NOTHING WAS COMPARED", text.stdout)
+
+    # ---- identical inputs do not exempt the records from validation
+    def test_identical_inputs_still_fail_when_a_mapping_row_is_wrong(self):
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "checkout", "-q", "-b", "notes")
+        with open(os.path.join(self.repo, "NOTES.md"), "w", encoding="utf-8") as handle:
+            handle.write("a commit that changes nothing the gate reads\n")
+        # صف في الجدول بيدّعي إنه وصّل القدرة باختبار مش موجود: التحقق لازم
+        # يمسكه حتى والتطابق البايتي بين الشجرتين قايم. الجدول مش من ملفات
+        # الـdigest، فكتابته مش بتغيّر التطابق.
+        os.makedirs(os.path.join(self.repo, "docs"), exist_ok=True)
+        mapping = os.path.join(self.repo, "docs", "parity-mapping.md")
+        with open(mapping, "w", encoding="utf-8") as handle:
+            handle.write(
+                "## The mapping the gate reads\n"
+                "\n"
+                "| capability | status | where | test |\n"
+                "|---|---|---|---|\n"
+                "| `ui-control:save_btn` | reached | subflow_qt/widgets.py:button | "
+                "tests/test_ui.py::test_a_test_that_was_never_written |\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "notes only, and a broken mapping row")
+        out = run_tool(self.repo, "--main-ref", "main", "--target-ref", "notes",
+                       "--allowlist", self.allowlist, "--json")
+        report = json.loads(out.stdout) if out.stdout.strip() else None
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual(report["outcome"], "invalid")
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("test_a_test_that_was_never_written" in problem
+                            for problem in report["mapping"]["problems"]),
+                        report["mapping"]["problems"])
+
+    # ---- an empty surface on the target side is a broken extraction
+    def test_an_empty_target_surface_is_rejected_rather_than_compared(self):
+        # سطح فاضي على ناحية الهدف: استخراج مكسور، مش فرع مالوش حاجة تتقارن.
+        # شجرة فيها الحزمة بس من غير أي عنصر يشتغل عليه.
+        empty = os.path.join(self.tmp, "empty-target")
+        write_tree(empty, {
+            "subflow_qt_main.py": (
+                "from subflow_qt.window import MainWindow\n"
+                "\n"
+                "\n"
+                "def main():\n"
+                "    return MainWindow()\n"
+            ),
+            "subflow_qt/__init__.py": "",
+            "subflow_qt/widgets.py": (
+                "from PySide6 import QtWidgets\n"
+                "\n"
+                "\n"
+                "def label(text='', name=None):\n"
+                "    return QtWidgets.QLabel(text)\n"
+            ),
+            "subflow_qt/window.py": (
+                "from PySide6 import QtWidgets\n"
+                "from .pages import Page\n"
+                "\n"
+                "\n"
+                "class MainWindow(QtWidgets.QMainWindow):\n"
+                "    def __init__(self):\n"
+                "        super().__init__()\n"
+                "        self.page = Page()\n"
+                "        QtWidgets.QVBoxLayout().addWidget(self.page)\n"
+            ),
+            "subflow_qt/pages.py": (
+                "from PySide6 import QtWidgets\n"
+                "from .widgets import label\n"
+                "\n"
+                "\n"
+                "class Page(QtWidgets.QWidget):\n"
+                "    def __init__(self):\n"
+                "        super().__init__()\n"
+                "        self.title = label('nothing to operate here')\n"
+                "        QtWidgets.QVBoxLayout(self).addWidget(self.title)\n"
+            ),
+            "engine.py": "def save_things():\n    return 1\n",
+            "tests/test_ui.py": (
+                "from subflow_qt.window import MainWindow\n"
+                "\n"
+                "\n"
+                "def test_nothing():\n"
+                "    MainWindow(FakeEngine())\n"
+            ),
+        })
+        out = run_tool(self.repo, "--main-ref", "main", "--target", empty,
+                       "--allowlist", self.allowlist)
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("no operable controls in the target", out.stderr)
 
     # ---- a check that cannot compare says so instead of passing
     def test_an_unknown_ref_is_an_error_not_a_pass(self):
