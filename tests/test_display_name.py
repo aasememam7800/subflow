@@ -502,6 +502,75 @@ def publish_shell():
     return ""
 
 
+class ThePublishStepCarriesBothNames(unittest.TestCase):
+    """الاسمين بيتنشروا، مش الجديد بس.
+
+    الخطوة اللي بعد الفحص بتقسّم الملفات وترفعها. لو نشرت الاسم الجديد بس،
+    فالوعد بأن نسخة متسطّبة قبل التغيير تلاقي تحديث بيتنفّذ بخطوة يدوية - وده
+    مش وعد، ده احتمال. الاختبار بيشغّل الخطوة نفسها بـgit مزيّف.
+    """
+
+    STEP_NAME = "Split into parts and push to the builds branch"
+
+    def run_split(self, files):
+        directory = tempfile.mkdtemp(prefix="publish-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        # الـartifact بره مجلد التشغيل: الخطوة بتمسح كل حاجة في الـcwd (find
+        # -exec rm -rf)، وده في الـworkflow بيبقى الـcheckout مش /tmp/artifact.
+        artifact = tempfile.mkdtemp(prefix="artifact-")
+        self.addCleanup(shutil.rmtree, artifact, True)
+        for name, payload in files.items():
+            with io.open(os.path.join(artifact, name), "wb") as handle:
+                handle.write(payload)
+        # git مزيّف: الخطوة بتعمل config وcheckout وadd وcommit وpush، ومحتاجين
+        # نشوف الملفات اللي طلعت مش نعمل commit حقيقي.
+        shim = tempfile.mkdtemp(prefix="shim-")
+        self.addCleanup(shutil.rmtree, shim, True)
+        fake = os.path.join(shim, "git")
+        with io.open(fake, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+        os.chmod(fake, 0o755)
+        script = os.path.join(directory, "split.sh")
+        with io.open(script, "w", encoding="utf-8", newline="") as handle:
+            with io.open(WORKFLOW, encoding="utf-8", newline="") as source:
+                handle.write(workflow_step_script(source.read(), self.STEP_NAME))
+        environ = dict(os.environ)
+        environ["ARTIFACT_DIR"] = artifact
+        environ["INSTALLER_NAME"] = "Mihbar4_Setup_v4.0.0.exe"
+        environ["INSTALLER_LEGACY_NAME"] = "SubFlow4_Setup_v4.0.0.exe"
+        environ["RUN_ID"] = "158503293891"
+        environ["PATH"] = shim + os.pathsep + environ.get("PATH", "")
+        shell = publish_shell()
+        if not shell:
+            self.skipTest("no bash on this machine can run the publish step")
+        result = subprocess.run([shell, script], cwd=directory, env=environ,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                timeout=120)
+        produced = sorted(os.listdir(os.path.join(directory, "builds"))) \
+            if os.path.isdir(os.path.join(directory, "builds")) else []
+        return result.returncode, result.stdout.decode("utf-8", "replace"), produced
+
+    def test_both_names_are_split_and_checksummed(self):
+        code, out, produced = self.run_split({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+        })
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any(n.startswith("part_new_") for n in produced),
+                        "the new name was not split: %r" % (produced,))
+        self.assertTrue(any(n.startswith("part_legacy_") for n in produced),
+                        "the legacy name was not split: %r" % (produced,))
+        self.assertIn("setup.sha256", produced)
+
+    def test_publishing_one_name_alone_is_refused(self):
+        code, out, produced = self.run_split({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+        })
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("Refusing to publish", out)
+        self.assertIn("SubFlow4_Setup_v4.0.0.exe", out)
+
+
 class PublishSelectionTest(unittest.TestCase):
     """Runs the publish step's own shell against a fake artifact directory.
 
