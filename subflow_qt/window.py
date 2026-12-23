@@ -22,8 +22,16 @@ from .state import (Batch, DONE, FAILED, REVIEW, RUNNING, WAITING, MIXED_SOURCE,
                     MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE, load_lines)
 from .strings import tr, language_name
 from .workspace import Workspace
+from .download_window import DownloadWindow
 from .watch_panel import WatchPanel
 from . import frozen
+
+# الملف اللي خلص خلاص — بيتمنع إنه يتعمل تاني، وبيفضل في القايمة معلّم بحالته.
+_FINISHED_STATES = tuple(state for state in filestate.ALL
+                         if state != filestate.FAILED)
+
+# الرسم أثناء التشغيل: مرة كل كده على الأكثر، مهما وصل من تقدّم.
+PROGRESS_EMIT_MS = 100
 from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 
 # الخروج: قد إيه بنستنى الشغل يقف، وقد إيه بنستنى بعد ما نقطع الأمر الجاري.
@@ -122,6 +130,17 @@ def _run_language(preset):
     return str(preset.src or "")
 
 
+class _DownloadBytes(QtCore.QObject):
+    """عداد البايتات بيرجع للواجهة كإشارة، زي أي تحديث تاني في الملف ده.
+
+    دالة العمل بتشتغل في خيط (`worker._TaskObject.run`)، والنافذة QWidget
+    عايشة في خيط الواجهة. النداء المباشر عليها من خيط التنزيل كان بيحدّث
+    واجهة من خيط تاني.
+    """
+
+    read = QtCore.Signal(str, int, int)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     languageChanged = QtCore.Signal(str)
     folderDropped = QtCore.Signal(str)
@@ -169,6 +188,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self._runners = []
         self._burn_runner = None
         self._syncing = False
+        self._paused_at = None
+        # التقدّم بيوصل سطر ورا سطر من المحرك، وكل واحد كان بيرسم الصف من
+        # الأول. المؤقّت بيلمّهم: الحالة بتتحدّث كل مرة، والرسم مرة كل
+        # PROGRESS_EMIT_MS على الأكثر.
+        self._progress_index = None
+        self._progress_emit = QtCore.QTimer(self)
+        self._progress_emit.setSingleShot(True)
+        self._progress_emit.setInterval(PROGRESS_EMIT_MS)
+        self._progress_emit.timeout.connect(self._flush_progress)
+        self._download_window = None
+        self._download_runner = None
+        self._download_pair = None
         self._sync_runner = None
         self._setup_panel = None
         self._setup_shown = False
@@ -184,6 +215,9 @@ class MainWindow(QtWidgets.QMainWindow):
         # الواجهة بتترسم، والمؤقت بيسأل «اقفل دلوقتي» لو الشغل طول
         self._close_pending = False
         self._force_closing = False
+        # مين طلب القفل اللي مستني: بني آدم ولا كود. بيحدد إذا كان في سؤال
+        # عند انتهاء المهلة، لأن اللي مالوش حد يجاوب مايتسألش.
+        self._close_asked_by_a_person = False
         self._close_saved = False
         self._close_timer = QtCore.QTimer(self)
         self._close_timer.setSingleShot(True)
@@ -205,7 +239,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # النافذتين اللي السحب بيفتحهم: بيفضلوا مرجعين هنا عشان ما يتقفلوش
         self._drop_settings = None
         self._translate_dialog = None
-        self.setWindowTitle("SubFlow %s" % UI_VERSION)
+        self.setWindowTitle("Mihbar %s" % UI_VERSION)
         width, height = self._start_size()
         self.resize(width, height)
         # المقاس الأدنى بيتحسب من التخطيط في _apply_minimum_size، ومكانه
@@ -224,6 +258,8 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.addFilesRequested.connect(self.choose_files)
         ws.clearQueueRequested.connect(self.clear_queue)
         ws.startRequested.connect(self.start_batch)
+        ws.pauseRequested.connect(self.pause_batch)
+        ws.redoRequested.connect(self.redo_file)
         ws.cancelRequested.connect(self.cancel)
         ws.fileSelected.connect(self.show_file)
         ws.logRequested.connect(self.open_log)
@@ -237,12 +273,17 @@ class MainWindow(QtWidgets.QMainWindow):
         ws.seekRequested.connect(self._seek)
         ws.settingsRequested.connect(self.open_settings)
         ws.presetRequested.connect(self.open_preflight)
+        ws.presetPicked.connect(self.pick_preset)
+        ws.presetSaveRequested.connect(self.save_template_as)
         ws.pathRequested.connect(self.choose_output)
         ws.openFileRequested.connect(self.open_output)
 
         self.workspace.lines.saveAsRequested.connect(self.save_subtitles_as)
         # معاينة الكارت: الستايل من بانل الحرق، والفيديو من الملف المعروض
         self.workspace.lines.preview.set_style_provider(self._preview_burn_style)
+        # «اختار فيديو» في رأس المعاينة بيفتح نفس اختيار الفيديو بتاع البرنامج،
+        # فالفيديو اللي بيتضاف هو اللي بيتعرض في المحرر والمعاينة.
+        self.workspace.lines.preview.pickRequested.connect(self.choose_files)
         self.workspace.lines.syncRequested.connect(self.sync_with_video)
         self.workspace.lines.tidyRequested.connect(self.tidy_lines)
         self.workspace.lines.checkRequested.connect(self.check_quality)
@@ -351,6 +392,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.batch.changed.emit()
             self.show_file(max(0, min(int(index), added - 1)))
             self.workspace.refresh()
+            # صف رجع من الجلسة وفيه فيديو محروق: الزرار بيبقى حيّ بسببه، مش
+            # بذاكرة آخر تشغيل اللي ممكن تكون اتفضّت
+            self.refresh_last_run()
             self.engine.log("Session: %d file(s) restored" % added)
         if missing:
             self.engine.log("Session: %d file(s) from the last session are no longer "
@@ -524,7 +568,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------- نصوص ومظهر ----------
     def retranslate(self):
-        self.setWindowTitle("SubFlow %s" % UI_VERSION)
+        self.setWindowTitle("Mihbar %s" % UI_VERSION)
         self.workspace.retranslate()
         # بانل المتابعة وقائمة الأيقونة نصوصهم من عندهم: من غير النداء ده
         # بيفضلوا بلغة البناء بعد ما الواجهة تتغيّر.
@@ -678,9 +722,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def open_paths(self, paths):
         """ملف من قايمة كليك يمين: النافذة بترجع، والملف بياخد مساره.
 
-        الفيديو والصوت بيروحوا للطابور ويبدأ على طول، لأن ده كل الغرض من
-        اللفة دي. الترجمة والنص والمستند بيروحوا لمكانهم. النوع اللي التطبيق
-        ما بيعرفهوش بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش.
+        الفيديو والصوت بيروحوا للطابور وبيقفوا مستنيين: الضغط على كليك يمين
+        طلب فتح البرنامج بالملف، مش طلب تشغيله بالإعدادات اللي كانت متسابة من
+        مرة فاتت. اللي بيبدأ هو زرار البدء، زي أي ملف بيتضاف من الشاشة.
+        الترجمة والنص والمستند بيروحوا لمكانهم. النوع اللي التطبيق ما بيعرفهوش
+        بيتقال في رسالة، مش في سطر حالة ممكن ما يتشافش.
         """
         self._force_show("the files handed over from Explorer")
         groups = routing.split(paths, self.engine.INPUT_EXTS)
@@ -691,8 +737,11 @@ class MainWindow(QtWidgets.QMainWindow):
         # الطابور، مش الفولدر نفسه.
         folders = [p for p in paths if os.path.isdir(p)]
         added = self.add_paths(media + folders) if (media or folders) else 0
-        if added and not self.is_busy():
-            self.start_batch()
+        if added:
+            # مش بنبدأ من هنا: الملف جه من كليك يمين، وده طلب فتح البرنامج
+            # بالملف. اللي بيقرر يبدأ هو اللي بيشوف الطابور والإعدادات قدامه.
+            self.workspace.lines.status_message(
+                tr("explorer_ready") % (added, tr("start")))
         said = []
         others = [p for p in paths if p not in media and p not in folders]
         if others:
@@ -932,6 +981,60 @@ class MainWindow(QtWidgets.QMainWindow):
             self.start_batch([index])
 
     # ---------- قبل البدء ----------
+    def redo_file(self, index):
+        """«إعادة» على صف: الملف يرجع مستني، والبدء اللي بعده بيعمله تاني."""
+        try:
+            entry = self.batch.files[index]
+        except IndexError:
+            return
+        if self.busy:
+            self.workspace.lines.status_message(tr("why_start_busy"))
+            return
+        entry.state = WAITING
+        entry.error = ""
+        self.batch.changed.emit()
+        self.workspace.refresh_counts()
+
+    def pause_batch(self):
+        """وقفة مؤقتة عند حدود الملف: مش إلغاء، والباقي بيفضل في القايمة."""
+        if self.worker is None or not self.busy:
+            return
+        self.worker.pause()
+        self.workspace.lines.status_message(tr("pausing"))
+
+    def pick_preset(self, name):
+        """قالب من قايمة الشيب: بيتبدّل على طول، من غير حوار."""
+        try:
+            switched = bool(self.batch.switch_preset(str(name or "")))
+        except Exception:
+            self.engine.log_exception("switching the client preset failed")
+            switched = False
+        if not switched:
+            self.workspace.lines.status_message(tr("preset_missing") % str(name))
+            return False
+        self.workspace.refresh()
+        self.workspace.lines.status_message(tr("preset_switched") % str(name))
+        return True
+
+    def save_template_as(self):
+        """حفظ القالب الحالي باسم: القايمة بتكبر من نفس الشيب، مش من الإعدادات."""
+        from .state import Preset
+        current = self.batch.preset
+        name, accepted = QtWidgets.QInputDialog.getText(
+            self, tr("preset_save"), tr("preset_name"),
+            QtWidgets.QLineEdit.Normal, current.name or "")
+        name = str(name or "").strip()
+        if not accepted or not name:
+            self.workspace.lines.status_message(tr("preset_save_no_name"))
+            return False
+        saved = Preset(name=name, src=current.src, dst=current.dst,
+                       engine_name=current.engine_name, style=current.style,
+                       out_dir=current.out_dir, naming=current.naming)
+        self.batch.store_preset(saved)
+        self.workspace.refresh()
+        self.workspace.lines.status_message(tr("preset_saved"))
+        return True
+
     def open_preflight(self):
         if self.busy or not self.batch.files:
             return
@@ -992,6 +1095,15 @@ class MainWindow(QtWidgets.QMainWindow):
                                                        if 0 <= i < len(self.batch.files)]
         if not files:
             return False
+        # اللي خلص ما بيتعملش تاني، في التكميل بعد وقفة وفي البدء العادي
+        # زي بعض: مفيش فرق بين الاتنين هنا، والفلتر ده هو اللي بيمنع
+        # إعادة الملفات. الطابور بيفضل يعرف ده بعد ما البرنامج يتقفل
+        # ويتفتح، لأن الحالة محفوظة مع الجلسة. اللي عايز ملف يتعمل تاني
+        # بيدوس «إعادة».
+        files = [entry for entry in files if entry.state not in _FINISHED_STATES]
+        if not files:
+            self.workspace.lines.status_message(tr("queue_all_done"))
+            return False
         self.lineset.flush()
         settings = dict(self.settings)
         preset = self.batch.preset
@@ -1034,6 +1146,7 @@ class MainWindow(QtWidgets.QMainWindow):
             entry.plan(settings, self.batch.mode, has_video)
         self.batch.changed.emit()
         self.busy = True
+        self._paused_at = None
         self._set_controls_busy()
         self._queue_paths = queue
         old_thread, old_worker = self.thread, self.worker
@@ -1058,6 +1171,7 @@ class MainWindow(QtWidgets.QMainWindow):
         worker_.file_failed.connect(self._on_file_failed)
         worker_.message.connect(self._on_stage_message)
         worker_.watch_deferred.connect(self.watch_host.watchedDeferred)
+        worker_.paused.connect(self._on_paused)
         worker_.all_done.connect(self._on_all_done)
         worker_.all_done.connect(thread.quit, QtCore.Qt.DirectConnection)
         thread.finished.connect(lambda t=thread, w=worker_: self._cleanup_thread(t, w))
@@ -1323,9 +1437,26 @@ class MainWindow(QtWidgets.QMainWindow):
         except (TypeError, ValueError):
             entry.eta = 0.0
         index = self.batch.files.index(entry)
-        self.batch.fileChanged.emit(index)
+        self._progress_index = index
+        if not self._progress_emit.isActive():
+            self._progress_emit.start()
         if self.batch.current() is entry:
             self.workspace.waveform.set_position(0)
+
+    def _flush_progress(self):
+        """آخر حالة اتجمعت بتوصل مرة واحدة. مفيش إسقاط: المؤقّت بيتقرأ من
+        الطابور دلوقتي، مش من لحظة أول إشارة."""
+        index = self._progress_index
+        self._progress_index = None
+        if index is None or not (0 <= index < len(self.batch.files)):
+            return
+        self.batch.fileChanged.emit(index)
+
+    def _flush_progress_now(self):
+        """قبل أي حالة نهائية: اللي اتجمع بيتكتب قبل ما الصف يتقفل."""
+        if self._progress_emit.isActive():
+            self._progress_emit.stop()
+        self._flush_progress()
 
     def _on_stage_message(self, video, value, rendered):
         """رسالة المحرك الحقيقية بتحرّك مرحلة الملف — مفيش تقدّم مخترع."""
@@ -1433,6 +1564,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.workspace.lines.select_source(index)
 
     def _on_file_done(self, video, srt, txt, rows, info=None):
+        self._flush_progress_now()
         entry, index = self._entry_for(video)
         if entry is None:
             return
@@ -1571,17 +1703,30 @@ class MainWindow(QtWidgets.QMainWindow):
         self.batch.changed.emit()
         self._record_watched(entry, FAILED, "", str(message)[:160], entry.srt or "")
 
+    def _on_paused(self, done, total, next_name):
+        self._paused_at = (done, total)
+
     def _on_all_done(self, cancelled, failures, successes):
+        self._flush_progress_now()
         self.busy = False
         self._maybe_finish_pending_close()
+        # الوقفة المؤقتة مش «تم»: الملف اللي ما اشتغلش بيفضل مستني، وإلا
+        # كان هيتخطى في المرة الجاية على إنه خلص وهو ما اتعملش.
+        paused = self._paused_at is not None
         for entry in self.batch.files:
             if entry.state == RUNNING:
-                entry.state = WAITING if cancelled else DONE
+                entry.state = WAITING if (cancelled or paused) else DONE
         self.batch.changed.emit()
         self.workspace.refresh_counts()
+        # الزراير ترجع لحالتها: البدء يقف لو كله خلص، والوقفة تختفي
+        self._set_controls_busy()
         # نهاية الدفعة بتتحكي: كلها فشلت، ولا فيه فشل مع نجاح. الرسالة
         # بتسمّي أول فشل وسببه، لأن «خلص» لوحدها بتوهم إن الملفات طلعت.
         self._say_batch_outcome(cancelled, failures, successes)
+        if self._paused_at:
+            done, total = self._paused_at
+            self._paused_at = None
+            self.workspace.lines.status_message(tr("paused_after") % (done, total))
 
     def _say_batch_outcome(self, cancelled, failures, successes):
         if cancelled:
@@ -1718,25 +1863,128 @@ class MainWindow(QtWidgets.QMainWindow):
         if not pairs or self.busy:
             return False
 
+        bytes_read = self._download_bytes_signals().read
+
         def work(ctx):
             for pair in pairs:
                 def progress(read, total, pair=pair):
                     percent = int(read * 100 / total) if total else 0
-                    if percent:
-                        ctx.progress(percent)
-                        ctx.status(tr("downloading") % (pair, percent))
+                    ctx.progress(percent)
+                    ctx.status(tr("downloading") % (pair, percent))
+                    # إشارة، مش نداء: الإشارة بتوصل للواجهة في خيطها
+                    bytes_read.emit(str(pair), int(read or 0), int(total or 0))
                 self.engine.install_model(pair, progress, ctx.cancel)
             return pairs
 
         self.busy = True
         self._set_controls_busy()
         runner = self._spawn_runner()
+        self._download_start(pairs, runner)
         runner.result.connect(lambda _pairs: self._models_ready(dialog))
-        runner.failed.connect(lambda message: self.workspace.lines.status_message(
-            str(self.engine.download_reason(message))))
+        runner.failed.connect(lambda message: self._download_failed(message))
+        runner.cancelled.connect(self._download_stopped)
         runner.finished.connect(self._download_finished)
         runner.start(work, on_error=lambda error: self.engine.download_reason(error))
         return True
+
+    # ---------- نافذة التنزيل ----------
+    def _download_window_or_make(self):
+        window = self._download_window
+        if window is None:
+            window = DownloadWindow(self)
+            window.stopRequested.connect(self._download_stop)
+            window.changeRequested.connect(self._download_change)
+            self._download_window = window
+        return window
+
+    def _download_bytes_signals(self):
+        """الإشارة اللي البايتات بترجع بيها، مرة واحدة للكل."""
+        signals = getattr(self, "_download_bytes", None)
+        if signals is None:
+            signals = _DownloadBytes(self)
+            signals.read.connect(self._download_progress)
+            self._download_bytes = signals
+        return signals
+
+    def _download_start(self, pairs, runner):
+        """النافذة بتفتح على المسار والحجم قبل أول بايت، مش بعد ما يخلص."""
+        window = self._download_window_or_make()
+        self._download_runner = runner
+        self._download_pair = None
+        total = 0
+        try:
+            total = int(self.engine.translate_model_mb(pairs)) * 1024 * 1024
+        except Exception:
+            total = 0
+        # اسم الحزمة بيتعرض من أول لحظة لو الحزمة واحدة؛ مع أكتر من واحدة
+        # النافذة بتسمّي كل حزمة أول ما تبدأ.
+        window.begin(self._download_target(), total=total,
+                     already=self._download_already(pairs),
+                     package=pairs[0] if len(pairs) == 1 else "")
+
+    def _download_target(self):
+        """المسار اللي الحزم بتتنزّل فيه، للعنوان «بيتنزّل في» في النافذة.
+
+        اسم الحزمة مش مسار: العنوان بيوعد بمكان، والقيمة لازم تقول المكان.
+        """
+        getter = getattr(self.engine, "models_dir", None)
+        try:
+            return str(getter()) if getter is not None else ""
+        except Exception:
+            return ""
+
+    def _download_already(self, pairs):
+        """اللي نزل قبل كده من الحزمة دي: بيفتح النافذة على «بيكمّل من».
+
+        للزوج الواحد بس. عدّاد التقدّم اللي جاي من المحرك لكل زوج لوحده، فمع
+        أكتر من زوج بداية العدّاد بمجموعهم بتخليه ينط لورا أول ما أول زوج
+        يبعت أول رقم.
+        """
+        state = getattr(self.engine, "model_download_state", None)
+        if state is None or len(pairs) != 1:
+            return 0
+        already = 0
+        for pair in pairs:
+            try:
+                already += int(state(pair).get("bytes") or 0)
+            except Exception:
+                pass
+        return already
+
+    def _download_progress(self, pair, read, total):
+        window = self._download_window
+        if window is None:
+            return
+        # حزمة جديدة: العدّاد بيرجع من صفر معاها، عشان الشريط والعدّاد يبقوا
+        # عن نفس الحزمة اللي بتتنزّل دلوقتي.
+        if pair != self._download_pair:
+            self._download_pair = pair
+            window.begin_package(pair, total)
+        window.progress(read, total)
+
+    def _download_stop(self):
+        runner = self._download_runner
+        if runner is not None:
+            runner.cancel()
+
+    def _download_stopped(self):
+        window = self._download_window
+        if window is not None:
+            window.stopped()
+        self.workspace.lines.status_message(tr("download_stopped"))
+
+    def _download_failed(self, message):
+        reason = str(self.engine.download_reason(message))
+        window = self._download_window
+        if window is not None:
+            window.finish(reason)
+        self.workspace.lines.status_message(reason)
+
+    def _download_change(self):
+        window = self._download_window
+        if window is not None:
+            window.hide()
+        self.open_preflight()
 
     def _models_ready(self, dialog=None):
         self.workspace.lines.status_message(tr("download_model_done"))
@@ -1747,6 +1995,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 pass
 
     def _download_finished(self):
+        window = self._download_window
+        # الوقفة والفشل بيكتبوا النص الحقيقي؛ finish() هنا كان بيمسحه
+        # ويقول «الموديل جاهز» على تنزيل وقف نصه. والشرط على isVisible كان
+        # بيسيب نافذة مقفولة على حالة «الشغل مكمل» بعد ما التنزيل خلص.
+        if window is not None and not window.is_terminal():
+            window.finish()
+        self._download_runner = None
         self.busy = False
         self.set_sync_state()
         self.refresh_last_run()
@@ -1801,21 +2056,53 @@ class MainWindow(QtWidgets.QMainWindow):
             self.engine.log_exception("opening the output folder failed")
             return False
 
+    def burned_on_disk(self):
+        """الفيديوهات المحروقة اللي لسه على الجهاز: ذاكرة آخر تشغيل + الطابور.
+
+        الذاكرة لوحدها مش كفاية. الطابور بيرجع بعد ما البرنامج يتقفل وفيه
+        صفوف محروقة، وذاكرة آخر تشغيل ممكن تكون اتفضّت (تشغيل جديد بيمسحها
+        الأول) أو الملف اتشال. ساعتها الزرار كان بيفضل مقفول والملف المحروق
+        قدام المستخدم في الطابور - «معطل رغم وجوده» بالحرف.
+        """
+        items = []
+        try:
+            items.extend(str(path) for path in (self.engine.last_run() or []) if path)
+        except Exception:
+            self.engine.log_exception("last_run failed")
+        for entry in self.batch.files:
+            path = str(getattr(entry, "burned", "") or "")
+            if not path or path in items:
+                continue
+            if os.path.exists(path):
+                items.append(path)
+        return items
+
+    def last_run_action(self):
+        """("open", ملف) أو ("folder", None) أو ("none", None) من اللي على الجهاز."""
+        items = self.burned_on_disk()
+        try:
+            return self.engine.last_run_action(items)
+        except Exception:
+            self.engine.log_exception("last_run_action failed")
+            return ("none", None)
+
     def refresh_last_run(self):
         """زر آخر تشغيل: بيبان لما يكون فيه فيديو محروق، ومقفول طول ما فيه شغل."""
-        try:
-            kind, _target = self.engine.last_run_action()
-        except Exception:
-            self.engine.log_exception("last_run_action failed")
-            kind = "none"
-        self.workspace.export_bar.set_last_run(kind, kind != "none" and not self.busy)
+        kind, _target = self.last_run_action()
+        reason = ""
+        if kind == "none":
+            reason = tr("why_last_run_disabled")
+        elif self.busy:
+            reason = tr("why_last_run_busy")
+        self.workspace.export_bar.set_last_run(kind, kind != "none" and not self.busy, reason)
 
     def open_last_run(self):
-        try:
-            kind, target = self.engine.last_run_action()
-        except Exception:
-            self.engine.log_exception("last_run_action failed")
-            return
+        """واحد: بيفتح الفيديو نفسه. أكتر: بيفتح فولدر الإخراج زي ما كان.
+
+        الفولدر مش بيتغيّر هنا: الزرار ده بيفتح نفس الفولدر اللي الحرق بيكتب
+        فيه، وقرار «فولدر مين» مالوش علاقة بعيب المدخل ده.
+        """
+        kind, target = self.last_run_action()
         if kind == "open":
             self.engine.reveal(target)
         elif kind == "folder":
@@ -1837,6 +2124,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.refresh_last_run()
         try:
             self.workspace.tools.set_job_busy(self.busy)
+        except Exception:
+            pass
+        try:
+            self.workspace.queue.set_busy(self.busy)
         except Exception:
             pass
 
@@ -2398,7 +2689,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.app_menu = self.menuBar().addMenu("")
         if frozen.enabled("folder_watch"):
             self.app_activity_action = self.app_menu.addAction("", self._open_watch_activity)
-        self.app_menu.addSeparator()
+        # مدخل فحص التحديث بيتحط قبل الفاصل ده لما يكون فيه محدّث فعلًا.
+        # مفيش محدّث = مفيش مدخل، مش مدخل رمادي بيدّعي حاجة مش موجودة.
+        self.app_menu_separator = self.app_menu.addSeparator()
+        self.update_check_action = None
         self.app_quit_action = self.app_menu.addAction("", self._request_quit)
         self.app_quit_action.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
         self.retranslate_tray()
@@ -2412,7 +2706,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.app_activity_action is not None:
             self.app_activity_action.setText(tr("watch_activity"))
         self.app_quit_action.setText(tr("tray_quit"))
-        self.tray.setToolTip("SubFlow: " + tr("watch_title"))
+        if self.update_check_action is not None:
+            self.update_check_action.setText(tr("update_check_now"))
+        self.tray.setToolTip(("Mihbar: " + tr("watch_title"))
+                             if frozen.enabled("folder_watch") else "Mihbar")
 
     def _sync_tray(self):
         active = bool(getattr(self.watch, "folder", "")) and \
@@ -2487,6 +2784,37 @@ class MainWindow(QtWidgets.QMainWindow):
         if notice is not None:
             notice.set_enabled(bool(enabled))
 
+    def attach_update_notice(self, notice):
+        """المحدّث بيتوصّل بالنافذة، ومعاه مدخله الظاهر في قايمة البرنامج.
+
+        المحدّث بيتعمل بعد بناء النافذة (لأنه بيتولد في النسخة المثبتة بس)،
+        فالمدخل بيتحط ساعتها. النافذة اللي ملهاش محدّث ملهاش مدخل تحديث.
+        """
+        self.update_notice = notice
+        if self.update_check_action is None:
+            action = QtGui.QAction(tr("update_check_now"), self)
+            action.setObjectName("UpdateCheckAction")
+            action.triggered.connect(lambda _checked=False: self.check_for_updates())
+            separator = getattr(self, "app_menu_separator", None)
+            if separator is not None:
+                self.app_menu.insertAction(separator, action)
+            else:
+                self.app_menu.addAction(action)
+            self.update_check_action = action
+        self.update_check_action.setText(tr("update_check_now"))
+        return self.update_check_action
+
+    def check_for_updates(self):
+        """«اتأكد من التحديث دلوقتي»: بيسأل دلوقتي، من غير ما يستنى بكرة."""
+        notice = getattr(self, "update_notice", None)
+        if notice is None:
+            return False
+        try:
+            return bool(notice.check(force=True))
+        except Exception:
+            self.engine.log_exception("manual update check failed")
+            return False
+
     def _ask_quit(self):
         answer = QtWidgets.QMessageBox.question(self, UI_NAME, tr("confirm_quit"))
         return answer == QtWidgets.QMessageBox.Yes
@@ -2531,7 +2859,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.hide()
                 if not getattr(self, "_tray_close_shown", False):
                     self._tray_close_shown = True
-                    self.tray.showMessage("SubFlow", tr("watch_tray_hint"))
+                    self.tray.showMessage("Mihbar", tr("watch_tray_hint"))
                 return
         self._close_app(event)
 
@@ -2553,10 +2881,20 @@ class MainWindow(QtWidgets.QMainWindow):
                 # وضغطة تانية على X ما تفتحش سؤال تاني ولا تستنى من جديد
                 event.ignore()
                 return
-            if not self._standing_down and not self.ask_quit():
+            # السؤال للي طلبه بني آدم: إغلاق من نظام النوافذ (X)، أو Quit من
+            # القائمة أو Ctrl+Q اللي `_request_quit` بيعلّم عليه بـ`_quitting`.
+            # الإغلاق البرمجي المجرّد (اختبار، استعادة جلسة، أي إغلاق آلي) مالوش
+            # حد يجاوب `QMessageBox`، فالسؤال فيه بيتحوّل لتعليق أبدي بدل فشل -
+            # شظية #173 قعدت 53 دقيقة جوه `_ask_quit`. الباقي زي ما هو: القفل
+            # المؤجّل بيكمّل بنفس المسار تحت.
+            asked_by_a_person = event.spontaneous() or self._quitting
+            if asked_by_a_person and not self._standing_down and not self.ask_quit():
                 self._close_saved = False    # القفل اتلغى: الضغطة الجاية بتحفظ من جديد
                 event.ignore()
                 return
+            # المصدر بيمشي مع القفل المؤجّل: السؤال بيتأجّل للمهلة، فلو المصدر
+            # برمجي لازم يفضل برمجي عند المهلة كمان.
+            self._close_asked_by_a_person = asked_by_a_person
             # مش بنستنى على خيط الواجهة: بنلغي، وبنقول على إيه مستنيين، والقفل
             # بيكمّل لوحده لما الشغل يقف. لو الشغل ما وقفش، _close_wait_expired
             # بيقطع الأمر اللي في إيد العامل وبيسأل المستخدم مرة واحدة.
@@ -2658,6 +2996,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._close_pending or self.busy or self._syncing or self._stopping_workers():
             return
         self._close_pending = False
+        self._close_asked_by_a_person = False
         self._close_timer.stop()
         self.workspace.lines.status_message("")
         self._request_quit()
@@ -2672,6 +3011,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # قطع الأمر هو اللي بيخلّي الإلغاء يتشاف في خطوة طويلة مش بتسأل عنه؛
         # ده اللي كان في _stop_workers، بس من غير ما خيط الواجهة يستنى.
         self._cut_the_running_command()
+        if not self._close_asked_by_a_person:
+            # القفل ده مش من حد يقدر يجاوب: مفيش سؤال، ونفس مسار «اقفل» اللي
+            # المستخدم بيختاره - بعد المهلة، مش بدل ما الشغل ياخد وقته.
+            self.engine.log("Close: no question at the timeout - nobody asked for this close")
+            self._force_close()
+            return
         answer = self.ask_force_close()
         if answer is False:
             # المستخدم قال استنى: بنفضل مستنيين، وبنسأله تاني بعد المهلة
@@ -2713,6 +3058,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """قفل اضطراري: بنوقف اللي شغال وبنخرج، بدل ما نسيب المستخدم عالق."""
         self.engine.log("Close: forcing the exit while the work is still running")
         self._close_pending = False
+        self._close_asked_by_a_person = False
         self._close_timer.stop()
         self._force_closing = True
         stopped = True

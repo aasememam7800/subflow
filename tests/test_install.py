@@ -53,7 +53,7 @@ def _list_parity_problems(copied, verified):
 
 def _launcher_files():
     """كل ملف بيشغّله SubFlow4.bat."""
-    text = _read("SubFlow4.bat")
+    text = _read("Mihbar4.bat")
     return sorted(set(re.findall(r"([A-Za-z0-9_.]+\.py)", text)))
 
 

@@ -68,15 +68,71 @@ jobs:
           # cannot be made") and the runner fails the run as an unexplained
           # skip - which is the correct behaviour, and exactly what the first
           # run of this job did.
+          #
+          # Two pinned sources, in order, like build-windows.yml and
+          # preview-pane.yml. The primary host returns 503 under load, and a
+          # job that fails because a third-party site is having a bad day is
+          # the flake that keeps this job out of the required set.
+          #
+          # They are two different distributions of FFmpeg 9.1, not one build
+          # served twice: the primary is the gyan.dev "essentials" build, the
+          # fallback is an FFmpeg-Builds "gpl" build of the 9.1 branch. Their
+          # sizes differ - 119,467,219 against 204,451,910 bytes when this was
+          # written - their configuration differs, and each is pinned by its
+          # own hash. So this job may depend only on what both distributions
+          # carry, ffmpeg.exe and ffprobe.exe, and on nothing about the build's
+          # configuration. A test that passes on one and fails on the other
+          # depends on the distribution, not on the program.
           FFMPEG_URL: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
           FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+          FFMPEG_FALLBACK_URL: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-16-13-58/ffmpeg-n9.1-53-gc00b149001-win64-gpl-9.1.zip'
+          FFMPEG_FALLBACK_SHA256: 'c678a19b29bf283f296604f8c0c2a03e948385fa0e1ebfcf7fb1b9d0b458f16f'
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile ffmpeg.zip
-          $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
-          Write-Host "ffmpeg sha256 computed: $hash"
-          Write-Host "ffmpeg sha256 expected: $($env:FFMPEG_SHA256)"
-          if ($hash -ne $env:FFMPEG_SHA256) { Write-Error "ffmpeg hash mismatch: $hash"; exit 1 }
+          function Get-Pinned([string]$Url, [string]$Sha, [string]$Zip) {
+            try {
+              Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing -TimeoutSec 300
+            } catch {
+              # A fetch that never completed is a fact about the host and the
+              # runner. It is not the same fact as a file that arrived and was
+              # wrong, and the two must not read the same in the log.
+              Write-Host "ffmpeg download failed: $Url"
+              Write-Host $_.Exception.Message
+              $script:outcome = 'download-failed'
+              return $false
+            }
+            $actual = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
+            Write-Host "ffmpeg sha256 computed: $actual"
+            if ($actual -ne $Sha.ToLower()) {
+              Write-Host "sha256 mismatch for $Url : expected $($Sha.ToLower())"
+              Remove-Item $Zip -Force
+              $script:outcome = 'hash-mismatch'
+              return $false
+            }
+            $script:outcome = 'verified'
+            return $true
+          }
+          $sources = @(
+            @{ Name = 'primary'; Url = $env:FFMPEG_URL; Sha = $env:FFMPEG_SHA256 },
+            @{ Name = 'fallback'; Url = $env:FFMPEG_FALLBACK_URL; Sha = $env:FFMPEG_FALLBACK_SHA256 }
+          )
+          $got = $false
+          $outcomes = @()
+          foreach ($source in $sources) {
+            Write-Host "trying the $($source.Name) ffmpeg source"
+            $script:outcome = 'not-tried'
+            if (Get-Pinned $source.Url $source.Sha 'ffmpeg.zip') {
+              $got = $true
+              $outcomes += "$($source.Name)=$($script:outcome)"
+              break
+            }
+            $outcomes += "$($source.Name)=$($script:outcome)"
+          }
+          Write-Host ("ffmpeg sources: " + ($outcomes -join ' '))
+          if (-not $got) {
+            Write-Error ("no ffmpeg source could be downloaded and verified (" + ($outcomes -join ' ') + "); download-failed means a host did not answer, hash-mismatch means a host answered with different bytes; refusing to run without a verified binary")
+            exit 1
+          }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp -Force
           $ffmpeg = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           $ffprobe = Get-ChildItem -Path ffmpeg-tmp -Recurse -File -Filter ffprobe.exe | Select-Object -First 1
@@ -95,8 +151,22 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Write-Host ("head: " + $env:GITHUB_SHA)
           python -c "import PySide6; print('PySide6:', PySide6.__version__)"
-          python -c "from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); print('platformName:', app.platformName()); print('screens:', len(app.screens()))"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Printed and asserted. A job named for the real display that only
+          # prints the platform can quietly run offscreen if the variable ever
+          # stops reaching the process, and then its name is a claim nothing
+          # checks - the same class of defect as a check that cannot fail.
+          #
+          # The platform name is not the whole claim either. A runner can hand
+          # Qt the windows plugin and still have no screen for it to paint on,
+          # and then every Qt test below passes while proving less than its
+          # name says. So the same step asserts that Qt sees at least one
+          # screen: the platform is the plugin, the screen is the display.
+          python -c "import sys; from PySide6 import QtWidgets; app = QtWidgets.QApplication([]); name = app.platformName(); screens = len(app.screens()); print('platformName:', name); print('screens:', screens); sys.exit(0 if (name == 'windows' and screens > 0) else 1)"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "the tests would run on a platform that is not windows, or on a runner where Qt sees no screen; this job is named for the real display and refuses to run as anything else"
+            exit 1
+          }
 
       - name: Qt tests on the real display
         shell: pwsh
@@ -112,11 +182,41 @@ jobs:
             # The layout guard measures the window at the design size, which
             # needs a screen that can hold it. It is reported missing, not
             # fatal, on a branch that predates it.
-            'tests/test_layout_fit.py'
+            'tests/test_layout_fit.py',
+            # The surfaces this work actually touches, so the paint path they
+            # exercise is the real one and not the offscreen plugin.
+            #
+            # Worth being exact about what that buys, because the wrong lesson
+            # is easy to draw here. A queue row that disappeared during a run
+            # did not go unnoticed because these checks were offscreen: it went
+            # unnoticed because no test asserted the row stays attached, and
+            # that assertion catches it offscreen just as well. This job is for
+            # what an offscreen plugin genuinely cannot show - the platform
+            # plugin itself, a real screen geometry, a grab that returns a
+            # painted frame - and those are a different thing from a missing
+            # assertion.
+            #
+            # Each is reported missing rather than fatal, because two of these
+            # files land after this list does. The last of them is
+            # tests/test_qt_download_window.py, which arrives with the
+            # download-window work; once it is on main the exception ends and a
+            # missing file fails the push-to-main run (see the check below).
+            'tests/test_qt_workspace_queue.py',
+            'tests/test_qt_workspace_drops.py',
+            'tests/test_qt_start_control.py',
+            'tests/test_qt_download_window.py'
           )
           $files = @($wanted | Where-Object { Test-Path $_ })
           $missing = @($wanted | Where-Object { -not (Test-Path $_) })
           foreach ($name in $missing) { Write-Host "not on this branch yet: $name" }
+          # A file that is missing on main is a rename, a deletion or a typo in
+          # this list, not a branch that predates it. The exception for files
+          # that land later is for pull requests only; it ends on main, which is
+          # where the last of these files arrives.
+          if ($missing -and "${{ github.event_name }}" -eq 'push') {
+            Write-Error ("this job names files that are missing on main: " + ($missing -join ', ') + ". Fix the list or restore the files; the missing-file exception is for pull requests only.")
+            exit 1
+          }
           if (-not $files) { Write-Error 'none of the real-display files are here'; exit 1 }
           Write-Host ("running: " + ($files -join ' '))
           # tools/run_tests.py prints per-file discovered/executed and a TOTAL

@@ -26,12 +26,12 @@ import tkstub  # noqa: E402
 tkstub.install()
 
 try:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
     HAVE_QT = True
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
 
-from test_qt import FakeEngine  # noqa: E402
+from test_qt import FakeEngine, make_srt  # noqa: E402
 
 WINDOW_W = 1060
 WINDOW_H = 760
@@ -105,6 +105,73 @@ def squeezed(widget):
         return "%s %r is %d px wide, needs %d" % (
             widget.metaObject().className(), text_of(widget)[:32], widget.width(), needed)
     return ""
+
+
+def text_box(widget):
+    """حدود النص اللي اترسم جوه الليبل: (أول عمود، آخر عمود، عرض الليبل)."""
+    image = widget.grab().toImage()
+    left = right = None
+    for x in range(image.width()):
+        for y in range(image.height()):
+            color = image.pixelColor(x, y)
+            if color.alpha() > 0 and (color.red() + color.green() + color.blue()) > 90:
+                left = x if left is None else left
+                right = x
+                break
+    return left, right, image.width()
+
+
+def chevron_ink(button):
+    """بكسلات السهم المرسومة في زرار الفتح، عمود بعمود.
+
+    الخلفية بتتاخد من أكتر لون موجود في الزرار، والحبر هو اللي مش خلفية،
+    فالسهم والنص بيتقاسوا من اللي اترسم فعلًا مش من الإعدادات.
+    """
+    image = button.grab().toImage()
+    seen = {}
+    for x in range(image.width()):
+        for y in range(image.height()):
+            value = image.pixelColor(x, y).rgba()
+            seen[value] = seen.get(value, 0) + 1
+    background = QtGui.QColor.fromRgba(max(seen, key=seen.get))
+    level = background.red() + background.green() + background.blue()
+    rect = button.chevron_rect()
+
+    def column(x, top, bottom):
+        count = 0
+        for y in range(top, bottom):
+            color = image.pixelColor(x, y)
+            if abs(color.red() + color.green() + color.blue() - level) > 90:
+                count += 1
+        return count
+
+    inside = [column(x, rect.top(), rect.bottom() + 1)
+              for x in range(rect.left(), rect.right() + 1)]
+    # برّه السهم: النص بس. الإطار نفسه حبر برضه، فبنسيبه من الطرفين.
+    frame = 6
+    outside = [column(x, 0, image.height())
+               for x in range(frame, image.width() - frame)
+               if not (rect.left() <= x <= rect.right())]
+    return inside, outside, rect
+def undo_look(button):
+    """شكل زرار «تراجع» اللي اترسم فعلًا، مش الستايل اللي مكتوب.
+
+    edge: عدد البكسلات المرسومة في أول عمود — يعني الحد بتاع الزرار.
+    bright: عدد بكسلات النص الفاتحة (فوق 600 من 765).
+
+    المقفول بيرسم نص خفيف ومن غير حد، والشغّال بيرسم حد ونص فاتح. الأرقام
+    المقاسة على 1060x760: مقفول 0 حد و0-4 فاتح، شغّال 29 حد و154-160 فاتح.
+    """
+    image = button.grab().toImage()
+    edge = sum(1 for y in range(image.height())
+               if image.pixelColor(0, y).alpha() > 0)
+    bright = 0
+    for x in range(image.width()):
+        for y in range(image.height()):
+            color = image.pixelColor(x, y)
+            if color.alpha() > 0 and color.red() + color.green() + color.blue() > 600:
+                bright += 1
+    return edge, bright
 
 
 def walk(widget):
@@ -996,6 +1063,465 @@ class LayoutFitTest(unittest.TestCase):
         bar.options.accept()
         self.assertEqual(len(asked), 1, "accepting the dialog emitted nothing")
         self.assertEqual(asked[0], bar.chosen())
+    def test_every_editor_action_is_still_reachable_from_the_toolbar(self):
+        """خمسة أزرار على الشريط والباقي في «المزيد»: الاثناشر كلهم لسه شغالين.
+
+        الشريط كان ١٢ زرار في أربع صفوف على ١٠٦٠ (وفي العربي أكتر)، وكل صف
+        بياخده من قايمة السطور. الزرار اللي بيتشال من الشريط لازم يتلاقى في
+        القايمة بنفس الفعل، مش يتشال من التطبيق.
+        """
+        from subflow_qt import lines as lines_module
+        # «replace» اتدمج مع «find» في إدخال واحد بيفتح نفس السطر، فبقية
+        # الاثناشر هي اللي لازم تتلاقى على الشريط أو في القايمة.
+        eleven = {"add", "delete", "merge", "split", "find",
+                  "protect", "unlock", "saveas", "timing", "sync", "quality"}
+        for lang in ("en", "ar"):
+            for window in self.states(lang):
+                panel = window.workspace.lines
+                on_bar = [name for name, (widget, _key) in panel.tool_buttons.items()
+                          if shown(widget)]
+                self.assertEqual(sorted(on_bar),
+                                 sorted(name for name, _key in lines_module
+                                        .LinesPanel.BAR_ACTIONS),
+                                 "%s: the bar shows %s" % (lang, on_bar))
+                self.assertEqual(len(on_bar), 5, "%s: %d buttons on the bar" % (lang, len(on_bar)))
+                in_menu = sorted(panel.menu_actions)
+                self.assertEqual(in_menu, sorted(name for name, _key in lines_module
+                                                 .LinesPanel.MENU_ACTIONS),
+                                 "%s: the More menu holds %s" % (lang, in_menu))
+                self.assertEqual(set(on_bar) | set(in_menu), eleven,
+                                 "%s: lost actions %s" % (lang, eleven - (set(on_bar) | set(in_menu))))
+                # «استبدال» لسه في متناول اليد: نفس السطر اللي «دوّر» بيفتحه
+                panel.run_editor_action("find")
+                self.app.processEvents()
+                self.assertTrue(panel.find_row.isVisible(), "%s: no find row" % lang)
+                self.assertTrue(panel.replace_one_btn.isVisible(), "%s: no replace" % lang)
+                self.assertTrue(panel.replace_all_btn.isVisible(), "%s: no replace all" % lang)
+                from subflow_qt.strings import tr
+                menu_labels = [action.text().split("\t")[0] for action in panel.build_menu().actions()]
+                self.assertIn(tr("editor_replace_open"), menu_labels,
+                              "%s: the context menu lost Replace: %s" % (lang, menu_labels))
+                self.assertTrue(panel.more_btn.isVisible(), "%s: no More button" % lang)
+                self.assertEqual(panel.more_btn.menu(), panel.more_menu)
+                # «المزيد» بلون وخلفية الأزرار اللي جنبه: السهم هو اللي بيقول
+                # إنه قايمة، مش شكل تاني يخلّيه يبان مقفول
+                self.assertEqual(panel.more_btn.objectName(), "Mini", lang)
+                self.assertTrue(isinstance(panel.more_btn, QtWidgets.QPushButton),
+                                "%s: the More button does not take the Mini button style" % lang)
+                for widget, _key in panel.tool_buttons.values():
+                    self.assertEqual(widget.objectName(), panel.more_btn.objectName(), lang)
+                # كل إدخال في القايمة بينادي نفس الفعل اللي الزرار كان بيناديه
+                seen = []
+                original = panel.run_editor_action
+                panel.run_editor_action = lambda name: seen.append(name) or True
+                try:
+                    for name, (action, _key) in panel.menu_actions.items():
+                        self.assertTrue(action.text(), "%s: %s has no text" % (lang, name))
+                        action.trigger()
+                finally:
+                    panel.run_editor_action = original
+                self.assertEqual(sorted(seen), in_menu,
+                                 "%s: menu triggered %s" % (lang, seen))
+
+    def test_the_toolbar_takes_two_rows_and_the_list_keeps_its_height(self):
+        """الشريط مابيزحفش على قايمة السطور: صفين بالكتير، والقايمة مش أقل من ٢٨٠.
+
+        قبل التغيير ده كانت القايمة ٢٢٤ بكسل على ١٠٦٠ (و٢٠٥ والشريط مفتوح)
+        والزرار ١٢ في أربع صفوف. الأرقام هنا أرضية، مش قياس بالضبط.
+        """
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            panel = window.workspace.lines
+            rows = sorted({widget.mapTo(panel, QtCore.QPoint(0, 0)).y()
+                           for widget, _key in panel.tool_buttons.values()
+                           if shown(widget)} | {panel.more_btn.mapTo(panel, QtCore.QPoint(0, 0)).y()})
+            self.assertLessEqual(len(rows), 2,
+                                 "%s: the toolbar takes %d rows" % (lang, len(rows)))
+            self.assertGreaterEqual(panel.view.height(), 280,
+                                    "%s: the line list is %d px tall" % (lang, panel.view.height()))
+            window.workspace._toggle_burn_panel(True)
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertGreaterEqual(panel.view.height(), 260,
+                                    "%s: the line list is %d px tall with the burn bar open"
+                                    % (lang, panel.view.height()))
+            window.workspace._toggle_burn_panel(False)
+            self.app.processEvents()
+
+    def test_the_progress_line_sits_inside_the_file_it_belongs_to(self):
+        """سطر التقدّم جوه كارت الملف الشغّال، تحت اسمه — مش فوق الكروت.
+
+        فوق الكروت كان بيتقري على إنه بتاع ملخص الدفعة، وده بيغلط لما الطابور
+        فيه أكتر من ملف: السطر بيبقى عن ملف واحد والكروت تحته كلها.
+        """
+        from subflow_qt import pipeline_view
+        from subflow_qt.state import MODE_TRANSCRIBE
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            strip = window.workspace.pipeline_strip
+            self.assertFalse(strip.isVisible(), "%s: shown with no snapshot" % lang)
+            # تاني ملف هو الشغّال، وفيه ملف قبله وفيه ملف بعده
+            folder = tempfile.mkdtemp()
+            extra = []
+            for name in ("second.mp4", "third.mp4"):
+                path = os.path.join(folder, name)
+                with open(path, "wb") as handle:
+                    handle.write(b"v" * 1024)
+                extra.append(path)
+            window.add_paths(extra)
+            self.app.processEvents()
+            entry = window.batch.files[1]
+            entry.plan({}, MODE_TRANSCRIBE)
+            entry.stage_message(("Transcribing", ()))
+            window.show_file(1)              # الملف النشط هو التاني
+            window.workspace.refresh_pipeline(entry)
+            for _ in range(3):
+                self.app.processEvents()
+            rows = window.workspace.queue.rows
+            self.assertEqual(len(rows), 3)
+            self.assertIs(rows[1].stage_line, strip,
+                          "%s: the progress line is not in the running file's card" % lang)
+            self.assertIsNone(rows[0].stage_line, "%s: the first card holds the line" % lang)
+            self.assertIsNone(rows[2].stage_line, "%s: the last card holds the line" % lang)
+            self.assertTrue(strip.isVisible(), "%s: hidden with a running file" % lang)
+            snapshot = entry.pipeline.snapshot()
+            current, index = pipeline_view.current_stage(snapshot)
+            text = strip.line.text()
+            self.assertIn(current["title"], text)
+            present = [stage["title"] for stage in snapshot if stage["title"] in text]
+            self.assertEqual(len(set(present)), 1, "%s: the line shows %s" % (lang, present))
+            self.assertIn("%d" % (index + 1), text)
+            self.assertIn(str(len(snapshot)), text)
+            # والكارت بيطول قد السطر، مش بياكله
+            self.assertGreater(rows[1].height(), rows[0].height(),
+                               "%s: the running card did not grow for the line" % lang)
+            self.assertGreaterEqual(window.workspace.lines.view.height(), 280,
+                                    "%s: the line list is %d px while running"
+                                    % (lang, window.workspace.lines.view.height()))
+            # ولما السطر يسيب الكارت، الكارت بيرجع لطوله في نفس اللحظة مش مع
+            # أول تحديث بعده: كان بيفضل بطول السطر (٢٢ بكسل) لحد refresh.
+            grown, line_height = rows[1].height(), strip.height()
+            self.assertIs(rows[1].release_stage_line(), strip)
+            self.app.processEvents()
+            self.assertEqual(rows[1].height(), grown - line_height - 2,
+                             "%s: the card stayed %d px after the line left it"
+                             % (lang, rows[1].height()))
+
+    def test_the_queue_badge_stays_inside_the_card_at_its_narrowest(self):
+        """الشارة جوه الكارت في أضيق عرض بياخده العمود، في اللغتين.
+
+        عمود الطابور مثبّت على ٣١٢ بكسل (workspace.resizeEvent)، فالكارت ٢٩٦
+        على أي نافذة من ١٠٦٠ لغاية أقل مقاس مسموح. الشارة مش بتتقصّ والاسم
+        هو اللي بيتقصّ لو المساحة ضاقت.
+        """
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            window.resize(1056, 713)          # أقل مقاس مسموح للنافذة
+            for _ in range(3):
+                self.app.processEvents()
+            row = window.workspace.queue.rows[0]
+            chip = row.chip
+            self.assertTrue(chip.isVisible(), "%s: no badge" % lang)
+            self.assertLessEqual(chip.geometry().right(), row.width() - 2,
+                                 "%s: the badge ends at %d, the card is %d wide"
+                                 % (lang, chip.geometry().right(), row.width()))
+            self.assertFalse(chip.geometry().intersects(row.name.geometry()),
+                             "%s: the badge sits on the name" % lang)
+            self.assertGreaterEqual(chip.width(), chip.minimumSizeHint().width(),
+                                    "%s: the badge is narrower than its own text" % lang)
+
+    def test_the_queue_name_and_its_metadata_start_on_the_same_edge(self):
+        """اسم الملف وسطر البيانات بيبدأوا من نفس جهة السطر، في اللغتين.
+
+        Qt بتقلب محاذاة السطر العربي لوحدها: اسم لاتيني معزول والسطر العربي
+        جنبه كانوا بيقعدوا على جنبين مختلفين على نفس المحاذاة. المقارنة هنا
+        بين الليبلين نفسيهما مش مع رقم ثابت، عشان ما يقلبوش تاني في صمت.
+        """
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            window.resize(1056, 713)
+            for _ in range(3):
+                self.app.processEvents()
+            row = window.workspace.queue.rows[0]
+            name = text_box(row.name)
+            meta = text_box(row.meta)
+            self.assertIsNotNone(name[0], "%s: the name drew nothing" % lang)
+            self.assertIsNotNone(meta[0], "%s: the metadata drew nothing" % lang)
+            same_left = abs(name[0] - meta[0]) <= 4
+            same_right = abs(name[1] - meta[1]) <= 4
+            self.assertTrue(
+                same_left or same_right,
+                "%s: the name runs %d-%d and the metadata %d-%d in a %d px label"
+                % (lang, name[0], name[1], meta[0], meta[1], name[2]))
+
+    def test_the_cue_preview_header_shows_the_next_step_without_cutting_it(self):
+        """رأس معاينة الكادر: خطوة قصيرة ظاهرة، والشرح كامل في التلميح.
+
+        الرأس بيعرض الحالة في ١١٧ بكسل في الإنجليزي (عرض أضيق نافذة مسموحة)،
+        فالشرح الكامل اللي كان فيه بيتقصّ. كل حالة قصيرة لازم تدخل في العرض
+        ده في اللغتين — أطولها مش أقصاها — والخطوة نفسها تبان من غير hover.
+        """
+        from subflow_qt.strings import tr
+        keys = ("cue_preview_state_pick", "cue_preview_state_idle",
+                "cue_preview_state_rendering", "cue_preview_state_cleared",
+                "cue_preview_state_ok", "cue_preview_state_cancelled",
+                "cue_preview_state_no_cue", "cue_preview_state_failed")
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=False)
+            window.resize(1056, 713)                 # أضيق عرض مسموح
+            for _ in range(3):
+                self.app.processEvents()
+            preview = window.workspace.lines.preview
+            summary = preview.summary
+            # من غير فيديو: الخطوة اللي بعدها زرار، والشرح في تلميحه
+            self.assertTrue(preview.pick_btn.isVisible(),
+                            "%s: the pick step is not a button" % lang)
+            self.assertEqual(preview.pick_btn.text(), tr("cue_preview_state_pick"),
+                             "%s: the picker says %r" % (lang, preview.pick_btn.text()))
+            self.assertEqual(preview.pick_btn.toolTip(), tr("cue_preview_idle"),
+                             "%s: the instruction is not in the tooltip" % lang)
+            # وبعد اختيار فيديو: الخطوة اللي بعدها بقت «اضغط اعرض»
+            preview.set_video(os.path.join(tempfile.mkdtemp(), "clip.mp4"))
+            for _ in range(2):
+                self.app.processEvents()
+            self.assertEqual(summary.fullText(), tr("cue_preview_state_idle"),
+                             "%s: with a video the header says %r" % (lang, summary.fullText()))
+            metrics = summary.fontMetrics()
+            for key in keys:
+                needed = metrics.horizontalAdvance(tr(key))
+                self.assertLessEqual(
+                    needed, summary.width(),
+                    "%s: %s needs %d px, the header gives %d"
+                    % (lang, key, needed, summary.width()))
+
+    def test_the_preview_header_row_follows_the_language_direction(self):
+        """سطر الرأس بيتقلب مع اللغة، والسهم معاه.
+
+        السطر كان مبني بترتيب ثابت (إنجليزي) في اللغتين: زرار الفتح على
+        الشمال في العربي برضه. الفحص هنا بيقيس الترتيب النسبي في اللغتين —
+        زرار الفتح في الطرف اللي بيبدأ منه السطر، الحالة جنبه، والفعل في
+        الطرف التاني — والسهم على الجانب اللي بيبدأ منه نص الفتح وبيشاور
+        جوّه البانل.
+        """
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=False)
+            window.resize(1056, 713)
+            for _ in range(3):
+                self.app.processEvents()
+            preview = window.workspace.lines.preview
+            header, summary, action = preview.header_btn, preview.summary, preview.pick_btn
+            self.assertTrue(header.isVisible() and summary.isVisible() and action.isVisible())
+            if lang == "ar":
+                order = [action.x(), summary.x(), header.x()]
+                self.assertEqual(order, sorted(order),
+                                 "%s: the row is still laid out left to right: %s"
+                                 % (lang, order))
+            else:
+                order = [header.x(), summary.x(), action.x()]
+                self.assertEqual(order, sorted(order),
+                                 "%s: the row is not laid out left to right: %s"
+                                 % (lang, order))
+            inside, outside, rect = chevron_ink(header)
+            self.assertGreater(sum(inside), 0, "%s: no chevron was drawn" % lang)
+            drawn = [x for x, count in enumerate(outside) if count]
+            self.assertTrue(drawn, "%s: the expander text did not draw" % lang)
+            text_center = (drawn[0] + drawn[-1]) / 2.0
+            chevron_center = (rect.left() + rect.right()) / 2.0
+            if lang == "ar":
+                self.assertGreater(chevron_center, text_center,
+                                   "%s: the chevron is not on the trailing side of the text" % lang)
+            else:
+                self.assertLess(chevron_center, text_center,
+                                "%s: the chevron is not on the leading side of the text" % lang)
+            # أوسع عمود في السهم هو قاعدته: الراس ناحية البانل
+            base = inside.index(max(inside))
+            middle = (len(inside) - 1) / 2.0
+            if lang == "ar":
+                self.assertGreater(base, middle,
+                                   "%s: the chevron points away from the panel" % lang)
+            else:
+                self.assertLess(base, middle,
+                                "%s: the chevron points away from the panel" % lang)
+            # مفتوح: السهم لتحت والبانل ظاهر
+            preview.set_open(True)
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertTrue(preview.body.isVisible(), "%s: the panel did not open" % lang)
+            inside, outside, rect = chevron_ink(header)
+            self.assertGreater(sum(inside), 0, "%s: the open chevron is missing" % lang)
+
+    def test_the_pick_state_offers_a_button_not_a_line_of_text(self):
+        """«اختار فيديو» زرار حقيقي، زي «جرّب تاني» وفي نفس المكان.
+
+        الطرفين كانوا مختلفين: الفشل جنبه زرار، واللي مفيهوش فيديو جنبه سطر
+        ثابت بيقول للمستخدم يعمل إيه. دلوقتي الاتنين فعل: نفس نوع الكنترول،
+        نفس الارتفاع، ونفس السطر — والزرار بيفتح اختيار الفيديو.
+        """
+        from subflow_qt.strings import tr
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=False)
+            window.resize(1056, 713)
+            for _ in range(3):
+                self.app.processEvents()
+            preview = window.workspace.lines.preview
+            pick, retry = preview.pick_btn, preview.retry_btn
+            self.assertEqual(preview.video, "", "%s: a video exists without one" % lang)
+            self.assertTrue(pick.isVisible(), "%s: no picker with no video" % lang)
+            self.assertFalse(retry.isVisible(), "%s: Retry shows with no failure" % lang)
+            self.assertTrue(isinstance(pick, QtWidgets.QPushButton),
+                            "%s: the picker is not a button" % lang)
+            self.assertEqual(pick.text(), tr("cue_preview_state_pick"), lang)
+            # مش سطر ثابت: الرأس مبقاش يكرر اللي الزرار بيقوله
+            self.assertEqual(preview.summary.fullText(), "",
+                             "%s: the header still prints the pick line" % lang)
+            # نفس شكل «جرّب تاني»: نفس الكلاس ونفس الارتفاع
+            self.assertEqual(pick.metaObject().className(),
+                             retry.metaObject().className(),
+                             "%s: the picker is a different kind of control than Retry" % lang)
+            self.assertEqual(pick.sizeHint().height(), retry.sizeHint().height(),
+                             "%s: the picker is %d px tall, Retry is %d"
+                             % (lang, pick.sizeHint().height(), retry.sizeHint().height()))
+            # الزرار موصّل باختيار الفيديو بتاع البرنامج: الضغط بيفتحه.
+            # (الحوار نفسه بيتقفل هنا بدل ما يفتح مودال جوه الاختبار.)
+            opened = []
+            original = QtWidgets.QFileDialog.getOpenFileNames
+            QtWidgets.QFileDialog.getOpenFileNames = staticmethod(
+                lambda *args, **kwargs: (opened.append(1), ([], ""))[1])
+            try:
+                pick.click()
+            finally:
+                QtWidgets.QFileDialog.getOpenFileNames = original
+            self.assertEqual(opened, [1],
+                             "%s: the picker does not open the video chooser" % lang)
+            # وبعد ما يبقى فيه فيديو: الزرار يمشي والحالة تفضل سطر
+            preview.set_video(os.path.join(tempfile.mkdtemp(), "clip.mp4"))
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertFalse(pick.isVisible(), "%s: the picker stayed after a video" % lang)
+            self.assertEqual(preview.summary.fullText(), tr("cue_preview_state_idle"),
+                             "%s: with a video the header says %r"
+                             % (lang, preview.summary.fullText()))
+
+    def test_a_failed_cue_preview_shows_a_state_and_a_retry_button(self):
+        """الفشل حالة بلون، وجنبه زرار «جرّب تاني» حقيقي — مش كلام.
+
+        نص الحالة لوحده كان بيخلّي الفشل شبه «اختار فيديو»، والاتنين نص عادي:
+        واحد حالة وواحد خطوة. الزرار هنا لازم يبان زرار (QPushButton)، ويشتغل،
+        ويختفي في الحالات اللي مش فشل.
+        """
+        from subflow_qt.strings import tr
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=False)
+            window.resize(1056, 713)
+            for _ in range(3):
+                self.app.processEvents()
+            preview = window.workspace.lines.preview
+            self.assertFalse(preview.retry_btn.isVisible(),
+                             "%s: Retry is showing before any failure" % lang)
+            preview.clear("cue_preview_failed", ("ffmpeg said no",))
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertEqual(preview.summary.fullText(), tr("cue_preview_state_failed"),
+                             "%s: the header says %r" % (lang, preview.summary.fullText()))
+            retry = preview.retry_btn
+            self.assertTrue(retry.isVisible(), "%s: no Retry beside the failure" % lang)
+            self.assertTrue(isinstance(retry, QtWidgets.QPushButton),
+                            "%s: Retry is not a button" % lang)
+            self.assertTrue(retry.isEnabled(), "%s: Retry is disabled" % lang)
+            self.assertEqual(retry.text(), tr("cue_preview_retry"), lang)
+            asked = []
+            original = preview.render
+            preview.render = lambda: asked.append(1) or False
+            try:
+                retry.click()
+            finally:
+                preview.render = original
+            self.assertEqual(asked, [1], "%s: Retry did not ask for a render" % lang)
+            # الحالة والفشل ما بياخدوش نفس اللون
+            from subflow_qt import theme
+            colors = theme.palette(bool(theme.current_dark()))
+            failed_color = preview.summary.palette().color(QtGui.QPalette.WindowText).name()
+            preview.clear("")
+            preview.set_video(os.path.join(tempfile.mkdtemp(), "clip.mp4"))
+            for _ in range(3):
+                self.app.processEvents()
+            normal_color = preview.summary.palette().color(QtGui.QPalette.WindowText).name()
+            self.assertNotEqual(failed_color.lower(), normal_color.lower(),
+                                "%s: failure and normal states share a colour" % lang)
+            self.assertEqual(failed_color.lower(), QtGui.QColor(colors["danger"]).name().lower())
+            self.assertFalse(retry.isVisible(), "%s: Retry stayed after recovery" % lang)
+
+    def test_the_undo_button_looks_disabled_when_there_is_nothing_to_undo(self):
+        """«تراجع» مقفول فعلًا، وشكله بيقول كده كمان.
+
+        كان مقفول (isEnabled False) وباين شغّال: نفس الحد ونص مقروء 5.2:1،
+        فالسطر اللي جنبه بيقول «مفيش تعديل لسه» والزرار بيقول العكس. الفحص
+        بيقيس اللي اترسم: المقفول من غير حد ونصه خفيف، والشغّال بحد ونص فاتح.
+        """
+        from subflow_qt import strings
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            for _ in range(3):
+                self.app.processEvents()
+            undo = window.workspace.lines.strip_undo
+            self.assertFalse(undo.isEnabled(), "%s: Undo is enabled with no edits" % lang)
+            self.assertEqual(window.workspace.lines.strip_text.text(),
+                             strings.tr("no_edits"),
+                             "%s: the strip should say there is nothing to undo" % lang)
+            edge, bright = undo_look(undo)
+            self.assertEqual(edge, 0,
+                             "%s: the disabled Undo still draws a button border" % lang)
+            self.assertLessEqual(bright, 10,
+                                 "%s: the disabled Undo draws %d bright pixels - it reads as live"
+                                 % (lang, bright))
+
+            window.lineset.load(make_srt(None, "undo.srt", lines=3))
+            window.lineset.set_text(0, "edited for the undo test")
+            window.workspace.lines.refresh()
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertTrue(undo.isEnabled(), "%s: Undo stayed disabled after an edit" % lang)
+            edge, bright = undo_look(undo)
+            self.assertGreaterEqual(edge, 20,
+                                    "%s: the live Undo draws no border (%d px)" % (lang, edge))
+            self.assertGreaterEqual(bright, 100,
+                                    "%s: the live Undo draws only %d bright pixels" % (lang, bright))
+
+    def test_the_edited_count_uses_the_right_number_form(self):
+        """عدد السطور المعدّلة بيتقال بصيغته، مش بقالب جمع واحد.
+
+        العربي أربع حالات — واحد «سطر واحد»، اتنين «سطرين»، ٣-١٠ «سطور»،
+        ١١ وأكتر «سطر» — والإنجليزي حالتين. «عدّلت 1 سطور» كان بيظهر كل
+        مرة المستخدم يعدّل سطر واحد، وده أكتر نص بيتقري في الشريط.
+        """
+        from subflow_qt import strings
+        expected = {
+            "en": {1: "Edited 1 line", 2: "Edited 2 lines",
+                   3: "Edited 3 lines", 11: "Edited 11 lines"},
+            "ar": {1: "عدّلت سطر واحد", 2: "عدّلت سطرين",
+                   3: "عدّلت 3 سطور", 11: "عدّلت 11 سطر"},
+        }
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            for _ in range(3):
+                self.app.processEvents()
+            window.lineset.load(make_srt(None, "counts.srt", lines=12))
+            for count in (1, 2, 3, 11):
+                for index in range(count):
+                    window.lineset.set_text(index, "edited %d" % index)
+                window.workspace.lines.refresh()
+                for _ in range(3):
+                    self.app.processEvents()
+                self.assertEqual(window.lineset.edits, count,
+                                 "%s: expected %d edits" % (lang, count))
+                strip = window.workspace.lines.strip_text.text()
+                wanted = expected[lang][count]
+                self.assertTrue(strip.startswith(wanted),
+                                "%s: %d edits read %r, wanted %r"
+                                % (lang, count, strip, wanted))
+                self.assertEqual(strings.edited_count(count), wanted,
+                                 "%s: the formatter says %r for %d"
+                                 % (lang, strings.edited_count(count), count))
 
     # ---------- الشاشة كلها ----------
     def test_no_two_visible_widgets_overlap_anywhere(self):

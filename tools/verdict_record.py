@@ -60,10 +60,9 @@ _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 FUTURE_SKEW_SECONDS = 300
 
 REQUIRED = ("schema", "pr", "layer", "verdict", "issuer", "issued_at",
-            "head_sha", "scope", "evidence", "not_tested")
+            "head_sha", "base_sha", "scope", "evidence", "not_tested")
 
-OPTIONAL = ("base_sha", "tested_merge_sha", "dual_coverage", "attestation",
-            "notes")
+OPTIONAL = ("tested_merge_sha", "dual_coverage", "attestation", "notes")
 
 
 class VerdictError(ValueError):
@@ -236,8 +235,8 @@ def bind(record, ctx):
     ctx keys:
       pr            the pull request the comment was posted on
       head_sha      the pull request's current head
-      base_tip      the base branch tip (or None when unknown)
-      is_ancestor   callable(base_sha, tip) -> bool, used for base_sha
+      base_tip      the tip of the base branch right now, or None when it
+                    could not be read; a record must name it exactly
       merge_parents map tested_merge_sha -> list of parent shas (or absent)
       author        the login that posted the comment
       comment_at    aware datetime of the comment
@@ -263,11 +262,19 @@ def bind(record, ctx):
     if (issued - ctx["comment_at"]).total_seconds() > FUTURE_SKEW_SECONDS:
         return _reject("issued_at %s is later than the comment that carries it"
                        % record["issued_at"])
-    base_sha = record.get("base_sha")
-    if base_sha and ctx.get("base_tip"):
-        if not ctx["is_ancestor"](base_sha, ctx["base_tip"]):
-            return _reject("names base %s, which is not an ancestor of the "
-                           "base tip %s" % (base_sha[:7], ctx["base_tip"][:7]))
+    # The base is matched exactly, not by ancestry. A verdict governs one
+    # composition: this head on this base. An ancestor check passes a verdict
+    # issued on an older base, so "main moved forward" would read as "the
+    # verdict still holds" and the composition nobody reviewed would merge.
+    base_sha = record["base_sha"]
+    base_tip = ctx.get("base_tip")
+    if not base_tip:
+        return _reject("the base tip could not be read, so the composition "
+                       "this verdict names cannot be confirmed")
+    if base_sha != base_tip:
+        return _reject("names base %s, but the base tip is %s; a verdict "
+                       "binds the exact base it was issued on"
+                       % (base_sha[:7], base_tip[:7]))
     tested = record.get("tested_merge_sha")
     if tested:
         # Not `ctx.get(...) or {}`: a lazy mapping is empty until its first
@@ -297,6 +304,7 @@ def evaluate(candidates, ctx):
     """
     result = {"layers": {}, "same_person_dual": False,
               "independent_issuers": [], "records_seen": len(candidates)}
+    chosen_issued = {}
     for layer in LAYERS:
         valid = []
         refused = []
@@ -330,6 +338,7 @@ def evaluate(candidates, ctx):
             continue
         chosen = valid[-1]
         record = chosen["record"]
+        chosen_issued[layer] = record["_issued"]
         result["layers"][layer] = {
             "passed": record["verdict"] == "approve",
             "reason": ("%s verdict from %s at %s"
@@ -353,6 +362,33 @@ def evaluate(candidates, ctx):
             },
             "refused": refused,
         }
+
+    # The protocol says code first, then readiness: a readiness verdict answers
+    # "is this ready to land", and nothing is ready before the change itself has
+    # been approved. Until 2026-12-20 that order was a habit, not a rule - #223
+    # at 8cc31788 merged with readiness signed 58 seconds ahead of code and the
+    # pair went green. So it is a rule now, and it fails closed.
+    readiness = result["layers"]["readiness"]
+    if readiness["passed"]:
+        code = result["layers"]["code"]
+        if not code["passed"]:
+            readiness["passed"] = False
+            readiness["refused_by"] = "no_code_verdict"
+            readiness["reason"] = (
+                "no approved code verdict on head %s: a readiness verdict cannot "
+                "pass before the code verdict it is readying exists, so sign code "
+                "first and re-sign readiness on the same head"
+                % ctx["head_sha"][:7])
+        elif chosen_issued["code"] > chosen_issued["readiness"]:
+            readiness["passed"] = False
+            readiness["refused_by"] = "code_after_readiness"
+            readiness["reason"] = (
+                "the code verdict was issued at %s, later than the readiness "
+                "verdict at %s: readiness was signed against a change the code "
+                "layer had not approved yet, so both have to be re-signed in "
+                "order on this head"
+                % (code["chosen"]["issued_at"],
+                   readiness["chosen"]["issued_at"]))
 
     # Independence is reported, never manufactured. Two layers signed by one
     # login are one reviewer wearing two hats until the record says otherwise,

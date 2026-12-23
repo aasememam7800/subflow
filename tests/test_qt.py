@@ -745,7 +745,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertFalse(hasattr(window, "nav"))
         # العنوان بيقول النسخة من 4.0.0 (قرار المستخدم)، فالتأكيد بقى على
         # الشكل نفسه بدل «مفيش رقم في الواجهة» اللي كان قبل القرار ده.
-        self.assertEqual(window.windowTitle(), "SubFlow 4.0.0")
+        self.assertEqual(window.windowTitle(), "Mihbar 4.0.0")
 
     def test_a_fade_runs_and_then_leaves_nothing_behind(self):
         from subflow_qt import motion
@@ -756,7 +756,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
             _engine, window = self.make()
             # الشاشة الواحدة ملهاش «سطر حالة» في صفحة التفريغ؛ العنوان اللي
             # في رأس السطور هو الودجت اللي الحركة بتشتغل عليه هنا.
-            label = window.workspace.lines.header_widget.title
+            label = window.workspace.pipeline_strip.line
             animation = motion.fade_in(label)
             self.assertIsNotNone(animation)
             self.assertEqual(animation.duration(), motion.BASE)

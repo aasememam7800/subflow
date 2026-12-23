@@ -170,8 +170,14 @@ QPushButton#Mini { background: transparent; border: 1px solid $border_soft; bord
 QPushButton#Mini:hover { background: $row_hover; }
 QPushButton#Mini:pressed { background: $selection; padding-top: 4px; padding-bottom: 2px; }
 QPushButton#Mini:disabled { color: $chip_text; border-color: $border_soft; }
-QProgressBar#RowProgress { background: #0f1418; border: none; border-radius: 2px;
-                           height: 4px; font-size: 1px; color: transparent; }
+QToolButton#Mini { background: transparent; border: 1px solid $border_soft; border-radius: 7px;
+                   padding: 3px 9px; font-size: 13px; color: $text; }
+QToolButton#Mini:hover { background: $row_hover; }
+QToolButton#Mini:pressed { background: $selection; padding-top: 4px; padding-bottom: 2px; }
+QToolButton#Mini:disabled { color: $chip_text; border-color: $border_soft; }
+QPushButton#Mini[role="undo"]:disabled { color: $chip_text; border-color: transparent; background: transparent; }
+QProgressBar#RowProgress { background: #101418; border: 1px solid #2f363d; border-radius: 3px;
+                           height: 6px; font-size: 1px; color: transparent; }
 QProgressBar#RowProgress::chunk { background: $blue; border-radius: 2px; }
 QListView#LinesView { background: transparent; border: none; outline: 0; }
 QPushButton#FilterChip { background: transparent; border: 1px solid $border_soft; border-radius: 8px;
