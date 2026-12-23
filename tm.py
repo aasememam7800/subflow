@@ -46,9 +46,14 @@ def key_for(source, engine, formality="", content="", source_lang="", target_lan
     زوج اللغة كان ناقص، فترجمة عربية محفوظة كانت بترجع لطلب كوري: نفس الجملة
     ونفس المحرك ونفس الصيغة = نفس المفتاح، واللغة اللي اتطلب بيها مش في الحساب.
     """
-    raw = "\x1f".join([normalize(source), str(engine or "").lower(),
-                       str(formality or ""), str(content or ""),
-                       str(source_lang or "").lower(), str(target_lang or "").lower()])
+    parts = [normalize(source), str(engine or "").lower(),
+             str(formality or ""), str(content or "")]
+    src, dst = str(source_lang or "").lower(), str(target_lang or "").lower()
+    if src or dst:
+        parts.extend([src, dst])
+    # من غير زوج، المفتاح لازم يطلع نفس بايتات مفتاح 4.0.0: أربعة أجزاء بفاصل
+    # واحد. زيادة فاصلين فاضيين بتخلي كل صف في ذاكرة موجودة مش موجود.
+    raw = "\x1f".join(parts)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -87,11 +92,22 @@ class Memory(object):
             self.conn.commit()
 
     def get(self, source, engine, formality="", content="", source_lang="", target_lang=""):
+        """الترجمة المحفوظة، وبعدين صف 4.0.0 اللي من غير زوج.
+
+        القراءة بزوج بتجرّب مفتاح الزوج الأول. لو ملقاتش، بتجرّب المفتاح القديم
+        من غير زوج، لأن كل صف كتبته 4.0.0 (وكل صف جاي من TMX) مكتوب بيه.
+        من غير المحاولة التانية الذاكرة القديمة بتفضل موجودة ومش بتُقرأ.
+        """
+        keys = [key_for(source, engine, formality, content, source_lang, target_lang)]
+        if source_lang or target_lang:
+            keys.append(key_for(source, engine, formality, content))
         with self._lock:
-            row = self.conn.execute(
-                "SELECT target FROM tm WHERE key = ?",
-                (key_for(source, engine, formality, content, source_lang, target_lang),)).fetchone()
-        return row[0] if row else None
+            for key in keys:
+                row = self.conn.execute("SELECT target FROM tm WHERE key = ?",
+                                        (key,)).fetchone()
+                if row:
+                    return row[0]
+        return None
 
     def put(self, source, target, engine, formality="", content="",
             source_lang="", target_lang=""):

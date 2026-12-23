@@ -145,9 +145,13 @@ class EngineMemoryTests(unittest.TestCase):
             result = engine.translate_file(source, "en", "ar", "argos", lambda *a: None, lambda: False)
         self.assertTrue(os.path.isfile(result[0]), "the usable mixed translation must be written")
         memory = engine.tm_memory()
+        # القراءة بزوج: اللي بيتكتب دلوقتي مفتاحه بيحمل الزوج، والقراءة من غير
+        # زوج بترجع للمفتاح القديم ومش بتلقط صف جديد. اللي بيسأل هنا هو نفس
+        # الزوج اللي التشغيل كتب بيه.
         for original, target in neighbours:
-            self.assertEqual(memory.get(original, "argos"), target)
-        self.assertIsNone(memory.get(line, "argos"))
+            self.assertEqual(memory.get(original, "argos",
+                                        source_lang="en", target_lang="ar"), target)
+        self.assertIsNone(memory.get(line, "argos", source_lang="en", target_lang="ar"))
 
     def test_a_stored_row_that_equals_its_source_is_not_served(self):
         # صفوف قديمة موجودة عند المستخدمين فعلًا: تجاهلها مش كفاية

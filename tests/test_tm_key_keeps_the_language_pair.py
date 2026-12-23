@@ -8,6 +8,7 @@
 الاختبار بيدخل من الباب اللي العيب بيدخل منه: `Memory.put` و`Memory.get` نفسهم،
 وبعدهم `engine.translate_file` اللي بيقرا ويكتب الذاكرة.
 """
+import hashlib
 import os
 import sys
 import tempfile
@@ -53,10 +54,80 @@ class KeyCarriesThePairTests(unittest.TestCase):
         self.memory.put_many([("Good morning", "صباح الخير")], "")
         self.assertEqual(self.memory.get("Good morning", ""), "صباح الخير")
 
-    def test_a_row_with_no_pair_is_not_served_to_a_real_pair(self):
+    def test_a_pair_less_row_answers_across_languages_and_that_is_the_limit(self):
+        """صف من غير زوج بيرد على أي زوج: ده الحد المسمّى، مش سلوك بنبطله.
+
+        الذاكرة اللي عند المستخدم من 4.0.0 كلها من غير زوج، ولو ما ردّتش
+        الترجمة القديمة بتختفي. التمن إن صف TMX مستورد بيوم من غير زوج بيرد
+        على اللغتين، ولحد ما يتحل بنقل الزوج في التصدير، ده مكتوب في الطلب.
+        """
         self.memory.put_many([("Good morning", "صباح الخير")], "")
-        self.assertIsNone(
-            self.memory.get("Good morning", "argos", source_lang="en", target_lang="ko"))
+        self.assertEqual(
+            self.memory.get("Good morning", "", source_lang="en", target_lang="ko"),
+            "صباح الخير",
+            "a memory row with no pair stopped answering, so an old memory goes quiet")
+
+
+class TheOldMemoryStillAnswersTests(unittest.TestCase):
+    """ذاكرة 4.0.0: المفتاح القديم أربعة أجزاء، والصفوف مكتوبة بيه.
+
+    الاختبار بيكتب الصف بالمفتاح اللي 4.0.0 كانت بتحسبه - الأربعة أجزاء
+    بفاصل واحد - مش بينادي الدالة الجديدة بوسايط فاضية ويسمّي الناتج «القديم».
+    """
+
+    OLD_SEPARATOR = "\x1f"
+
+    def legacy_key(self, source, engine, formality="", content=""):
+        """المفتاح زي ما tm.py في 50d0c354 بيحسبه، مكتوب هنا بالنص."""
+        raw = self.OLD_SEPARATOR.join([tm.normalize(source), str(engine or "").lower(),
+                                       str(formality or ""), str(content or "")])
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.memory = tm.Memory(os.path.join(self.folder, "tm.sqlite"))
+        self.addCleanup(self.memory.close)
+
+    def seed_as_v4_wrote_it(self, source, target, engine):
+        """INSERT بنفس الأعمدة اللي 4.0.0 كانت بتكتبها، بالمفتاح القديم."""
+        self.memory.conn.execute(
+            "INSERT INTO tm (key, source, target, engine, formality, content) "
+            "VALUES (?,?,?,?,?,?)",
+            (self.legacy_key(source, engine), " ".join(source.split()), target,
+             engine, "", ""))
+        self.memory.conn.commit()
+
+    def test_the_key_without_a_pair_is_the_old_key_byte_for_byte(self):
+        for source, engine in [("Good morning", "argos"),
+                               ("صباح الخير", "Argos"),
+                               ("Line one\nline two", "argos")]:
+            self.assertEqual(
+                tm.key_for(source, engine), self.legacy_key(source, engine),
+                "the pair-less key is not the key 4.0.0 wrote, so every row in "
+                "an existing memory becomes unreachable")
+            self.assertEqual(
+                tm.key_for(source, engine, "", "", "", ""), self.legacy_key(source, engine),
+                "an explicit empty pair changed the key")
+
+    def test_a_pair_carrying_lookup_finds_a_row_v4_wrote(self):
+        self.seed_as_v4_wrote_it("Good morning", "صباح الخير", "argos")
+        self.assertEqual(
+            self.memory.get("Good morning", "argos", source_lang="en", target_lang="ar"),
+            "صباح الخير",
+            "a translation saved by 4.0.0 was not found by a pair-carrying lookup")
+        self.assertEqual(
+            self.memory.get("Good morning", "argos", source_lang="en", target_lang="de"),
+            "صباح الخير",
+            "the old row answers one pair and not another, which is not what an "
+            "unpaired row can promise")
+
+    def test_a_pair_carrying_write_does_not_land_on_the_old_key(self):
+        self.seed_as_v4_wrote_it("Good morning", "صباح الخير", "argos")
+        self.memory.put("Good morning", "Guten Tag", "argos",
+                        source_lang="en", target_lang="de")
+        self.assertEqual(
+            self.memory.get("Good morning", "argos", source_lang="en", target_lang="ar"),
+            "صباح الخير", "a German write overwrote the Arabic row 4.0.0 saved")
 
 
 class TheEngineAsksForThePairTests(unittest.TestCase):
