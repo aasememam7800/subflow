@@ -5,6 +5,7 @@
 شكل المحرك الداخلي (أو اتنقل لملف تاني) بنعدّل هنا بس وما نلمسش الواجهة.
 المحرك نفسه (process_one وغيره) مش بيتغيّر: بنناديه زي ما تاب التفريغ في Tk بيناديه.
 """
+import hashlib
 import json
 import os
 import subprocess as _subprocess
@@ -879,37 +880,31 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     for index in blocked:
         if 0 <= index < len(result):
             result[index][2] = rows[index][2]
-    _LAST_TRANSLATE.pop("blocked", None)
-    _LAST_TRANSLATE.pop("burn_copy", None)
-    _LAST_TRANSLATE.pop("all_blocked", None)
     if blocked:
         _vc.log("Translation: %d line(s) stayed blocked and keep their source text: %s"
                 % (len(blocked), ",".join(str(i + 1) for i in blocked[:5])))
-    # الفهارس بتتسجل عشان الحرق يقدر يبني نسخة من غير نص المصدر. الملف اللي
-    # المستخدم بيفتحه بيفضل فيه النص الأصلي: ده اللي بيوريه إيه اللي محتاج تصليح.
-    _LAST_TRANSLATE["blocked"] = list(blocked)
-    if blocked:
-        # نسخة الحرق بتتبني هنا، حيث الفهرس معناه معروف: نفس السطور اللي اتكتبت
-        # في الملف اللي المستخدم بيفتحه. بناءها بعدين من قراءة الملف تاني بيخلط
-        # الفهارس بعد ما الترتيب بيتغيّر.
-        _LAST_TRANSLATE["all_blocked"] = len(blocked) >= len(result)
-        if not _LAST_TRANSLATE["all_blocked"]:
-            handle, burn_copy = tempfile.mkstemp(prefix="burn-", suffix=".srt")
-            os.close(handle)
-            _subtitles.write_srt(burn_copy, burn_copy_rows(result, blocked))
-            _LAST_TRANSLATE["burn_copy"] = burn_copy
-            _LAST_TRANSLATE["blocked_cues"] = [
-                {"index": index + 1, "start": result[index][0], "end": result[index][1]}
-                for index in blocked if index < len(result)]
 
     family = _subtitles.family_for(dst)
-    result = _subtitles.reflow(_subtitles.fix_timings(result), family)
+    # السطر المحجوب بيتعرف بالمنشأ، مش بالمطابقة: الترتيب بيرتّب، وإعادة
+    # التقطيع بتقسّم، والتوازن بيلم - فالفهرس بيتحرك والتوقيت بيتغيّر. الصف
+    # النهائي بيعرف من أي صف أصلي جه، فالسطر المحجوب بيفضل معروف.
+    blocked_set = {index for index in blocked if 0 <= index < len(result)}
+    order = sorted(range(len(result)), key=lambda place: float(result[place][0]))
+    ordered = [result[place] for place in order]
+    blocked_ordered = {place for place, index in enumerate(order) if index in blocked_set}
+    result, sources = _subtitles.reflow_with_source(
+        _subtitles.fix_timings(ordered), family, hard_breaks=blocked_ordered)
+    blocked_places = [(place, round(float(result[place][0]), 3),
+                       round(float(result[place][1]), 3))
+                      for place, source in enumerate(sources) if source in blocked_ordered]
     name = os.path.splitext(os.path.basename(path))[0]
     target = _vc.unique_path(os.path.join(_vc.OUT_DIR, "%s_%s.srt" % (name, dst)))
     os.makedirs(_vc.OUT_DIR, exist_ok=True)
     if quality:
         result, _report = quality_pass(result, family, {"reading_pass": True}, target)
     _subtitles.write_srt(target, result)
+    if blocked_places:
+        _write_blocked_record(target, result, blocked_places)
     try:
         gate = _translate.last_qa()
     except Exception:
@@ -971,8 +966,16 @@ def burn_style(font_size, color_label, position, outline, font=""):
 
 
 def burn(video, srt, job, on_status, style, top=False):
-    """top=True بتحط الترجمة فوق: المحرك بيعملها بعلامة {\an8} جوه كل سطر."""
-    return _vc.burn_subs(video, srt, job, on_status, style, top=bool(top))
+    """top=True بتحط الترجمة فوق: المحرك بيعملها بعلامة {\an8} جوه كل سطر.
+
+    النسخة اللي السطور المحجوبة فيها فاضية بتتعمل هنا وبتتمسح هنا في finally:
+    مكان واحد بيملك عمرها، فالنجاح والإلغاء والاستثناء كلهم بيمسحوها.
+    """
+    source, temp, _reason = burn_source(srt)
+    try:
+        return _vc.burn_subs(video, source, job, on_status, style, top=bool(top))
+    finally:
+        _discard(temp)
 
 def burn_vertical(video, srt, job, on_status, style):
     return _vc.burn_vertical(video, srt, job, on_status, style)
@@ -1123,6 +1126,160 @@ def burn_copy_rows(rows, blocked_indexes):
     return blanked
 
 
+BLOCKED_RECORD_SUFFIX = ".blocked.json"
+
+
+def blocked_record_path(srt):
+    """سجل السطور المحجوبة: جنب الملف اللي بيوصفه، بنفس اسمه."""
+    return str(srt) + BLOCKED_RECORD_SUFFIX
+
+
+def _file_fingerprint(path):
+    """بصمة الملف اللي اتكتب: الحجم والبصمة. السجل بيخص الملف ده بعينه."""
+    digest = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            size += len(chunk)
+            digest.update(chunk)
+    return {"sha256": digest.hexdigest(), "bytes": size}
+
+
+def _write_blocked_record(srt, rows, places):
+    """بيسجّل السطور المحجوبة في الملف اللي اتكتب: مكانها وتوقيتها وبصمة الملف.
+
+    بيتكتب بعد الكتابة من نفس الصفوف، وبيتأكد إن المكان لسه بيوصف نفس السطر:
+    لو مرحلة الجودة غيّرت الصفوف بعد ما السجل اتبنى، السجل بيتشال بدل ما يوصف
+    سطر تاني ويخلّي الحرق يفضّي سطر مترجم.
+    """
+    entries = []
+    for place, start, end in places:
+        if not (0 <= place < len(rows)):
+            _vc.log("Blocked-cue record not written: a recorded line is outside the file")
+            return ""
+        if (abs(float(rows[place][0]) - start) > 0.001
+                or abs(float(rows[place][1]) - end) > 0.001):
+            _vc.log("Blocked-cue record not written: the lines moved after the record was built")
+            return ""
+        entries.append({"index": place + 1, "start": start, "end": end})
+    try:
+        fingerprint = _file_fingerprint(srt)
+    except OSError:
+        log_exception("Blocked-cue record not written: the file could not be read back")
+        return ""
+    record = {"version": 1, "file": os.path.basename(str(srt)),
+              "all_blocked": bool(entries) and len(entries) >= len(rows),
+              "sha256": fingerprint["sha256"], "bytes": fingerprint["bytes"],
+              "cues": entries}
+    try:
+        with open(blocked_record_path(srt), "w", encoding="utf-8") as handle:
+            json.dump(record, handle, ensure_ascii=False)
+    except OSError:
+        log_exception("Could not write the blocked-cue record")
+        return ""
+    return blocked_record_path(srt)
+
+
+def read_blocked_record(srt):
+    """السجل اللي جنب الملف: (السجل، سبب عدم استخدامه).
+
+    بيرجّع السجل من غير ما يقارنه بالملف - المقارنة في burn_source، عشان اللي
+    بيقرا الملف هو اللي يحكم. السبب مكتوب لما السجل نفسه مش مفهوم.
+    """
+    path = blocked_record_path(srt)
+    if not os.path.exists(path):
+        return None, ""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+    except Exception:
+        return None, "the record beside the file is unreadable"
+    if not isinstance(record, dict) or record.get("version") != 1:
+        return None, "the record beside the file was not written by this version"
+    if not isinstance(record.get("sha256"), str) or not record.get("sha256"):
+        return None, "the record beside the file does not say which file it describes"
+    cues = record.get("cues")
+    if not isinstance(cues, list) or not cues:
+        return None, "the record beside the file names no lines"
+    clean = []
+    for item in cues:
+        try:
+            index = int(item.get("index"))
+            start = float(item.get("start"))
+            end = float(item.get("end"))
+        except Exception:
+            return None, "the record beside the file has a line it cannot describe"
+        if index < 1 or end <= start:
+            return None, "the record beside the file has a line it cannot describe"
+        clean.append({"index": index, "start": start, "end": end})
+    return {"all_blocked": bool(record.get("all_blocked")),
+            "sha256": record["sha256"], "cues": clean}, ""
+
+
+def _discard(path):
+    """مسح ملف مؤقت: ملف مش موجود مايوقفش التنضيف."""
+    if not path:
+        return
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def burn_source(srt):
+    """اللي الحرق بيقراه فعلًا: نسخة السطور المحجوبة فيها مسافة، أو الملف زي ما هو.
+
+    بيرجّع (المسار، المؤقت اللي لازم يتمسح، السبب). السبب بيتكتب في سجل التشغيل
+    لما السجل موجود ومش مستخدم، وبيسكت خالص لما مفيش سجل: ملف قديم أو ملف من
+    مكان تاني ما كانش ليه الحماية دي أصلًا، والكلام عنه إنذار عن حاجة ماحصلتش.
+    """
+    record, why = read_blocked_record(srt)
+    if record is None:
+        if why:
+            _vc.log("Burn: the blocked set could not be applied - %s; the file is burned as it is"
+                    % why)
+        return str(srt), "", why
+    if record["all_blocked"]:
+        raise RuntimeError(
+            "Every line in this subtitle file was blocked, so burning it would produce "
+            "an empty subtitle track. Repair one line and burn again.")
+    try:
+        fingerprint = _file_fingerprint(srt)
+    except OSError:
+        return str(srt), "", "the file could not be read back, so its record was not used"
+    if fingerprint["sha256"] != record["sha256"]:
+        why = "the file changed since the blocked set was recorded"
+        _vc.log("Burn: the blocked set could not be applied - %s; the file is burned as it is"
+                % why)
+        return str(srt), "", why
+    try:
+        rows = _subtitles.read_subs(srt)
+    except Exception:
+        return str(srt), "", "the subtitle file could not be read"
+    places = []
+    for item in record["cues"]:
+        place = item["index"] - 1
+        if not (0 <= place < len(rows)):
+            why = "the record names a line this file does not have"
+            _vc.log("Burn: the blocked set could not be applied - %s; the file is burned as it is"
+                    % why)
+            return str(srt), "", why
+        places.append(place)
+    handle, temp = tempfile.mkstemp(prefix="burn-", suffix=".srt")
+    os.close(handle)
+    try:
+        _subtitles.write_srt(temp, burn_copy_rows(rows, places))
+    except BaseException:
+        _discard(temp)
+        raise
+    _vc.log("Burn: %d blocked line(s) blanked in the burned copy: %s"
+            % (len(places), ",".join(str(place + 1) for place in places[:5])))
+    return temp, temp, ""
+
+
 def auto_after(video, srt, settings, on_status, job=None, progress=None,
                on_engine=None):
     """الخطوات اللي بعد التفريغ لما «الخطوات الجاية» شغالة: ترتيب السطور، ترجمة، حرق.
@@ -1262,28 +1419,21 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
     # الملف اللي المستخدم بيفتحه بيفضل زي ما هو (النص الأصلي على السطر المحجوب،
     # عشان يشوف إيه اللي محتاج تصليح)، والحرق بياخد نسخة السطور المحجوبة فيها
     # فاضية: صمت على السطر بدل سطر مش مقروء.
-    blocked_cues = list(_LAST_TRANSLATE.get("blocked") or [])
-    burn_source = srt
-    burn_copy = str(_LAST_TRANSLATE.get("burn_copy") or "")
-    if blocked_cues:
-        out["blocked_cues"] = list(_LAST_TRANSLATE.get("blocked_cues") or [])
-        if _LAST_TRANSLATE.get("all_blocked"):
+    record, _why = read_blocked_record(srt)
+    if record:
+        out["blocked_cues"] = list(record["cues"])
+        if record["all_blocked"]:
             # كل السطور محجوبة: دي ترجمة فشلت، مش ترجمة فيها فراغات
             note(AUTO_NOTE_BLOCKED, step=AUTO_NOTE_TRANSLATE,
                  error="all %d cues were blocked, so there is nothing to burn; "
-                       "the subtitle file is kept for repair" % len(blocked_cues))
+                       "the subtitle file is kept for repair" % len(record["cues"]))
             return finish()
-        if burn_copy:
-            burn_source = burn_copy
-            out["notes"].append(AUTO_NOTE_BLOCKED)
-            out["state"] = _filestate.state_for(out["notes"])
-            _vc.log("Burn: %d blocked cue(s) blanked in the burned copy: %s"
-                    % (len(blocked_cues),
-                       ",".join(str(item["index"]) for item in out["blocked_cues"][:5])))
+        out["notes"].append(AUTO_NOTE_BLOCKED)
+        out["state"] = _filestate.state_for(out["notes"])
     if settings.get("auto_burn", True):
         on_status(_i18n.t("Burning the subtitles into the video (re-encode, takes time)"))
         try:
-            out["burned"] = burn(video, burn_source, job, on_status, auto_style(settings, srt),
+            out["burned"] = burn(video, srt, job, on_status, auto_style(settings, srt),
                                  top=str(settings.get("position", "Bottom")).lower() == "top")
             _vc.log("Burning finished: " + out["burned"])
         except _vc.Cancelled:
@@ -1291,14 +1441,6 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
         except Exception as error:
             log_exception("Automatic burning failed")
             note(AUTO_NOTE_BURN, error=error)
-        finally:
-            if burn_copy:
-                try:
-                    os.remove(burn_copy)
-                except OSError:
-                    pass
-    elif burn_copy:
-        os.remove(burn_copy)
     return finish()
 
 
@@ -1807,8 +1949,17 @@ def preview_burn(video, srt, job, on_status, style, top=False, seconds=30):
     """بيحرق أول 30 ثانية بس. نفس أسلوب burn_subs بالظبط، بس بـ-t.
 
     الحرق الكامل في video_clean.burn_subs ومش بيتغيّر؛ ده مدخل زيادة للواجهة
-    عشان المستخدم يشوف الشكل قبل ما يستنى حرق الملف كله.
+    عشان المستخدم يشوف الشكل قبل ما يستنى حرق الملف كله. والمعاينة بتقرا نفس
+    اللي الحرق الكامل بيقراه: السطور المحجوبة بتطلع فاضية فيها كمان.
     """
+    source, temp, _reason = burn_source(srt)
+    try:
+        return _preview_burn_source(video, source, job, on_status, style, top, seconds)
+    finally:
+        _discard(temp)
+
+
+def _preview_burn_source(video, srt, job, on_status, style, top, seconds):
     import shutil
     ffmpeg = _vc.tool_path("ffmpeg")
     if not ffmpeg:
