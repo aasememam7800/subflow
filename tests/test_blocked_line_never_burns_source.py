@@ -28,6 +28,8 @@ sys.path.insert(0, ROOT)
 
 import engine  # noqa: E402
 
+from test_qt import HAVE_QT  # noqa: E402
+
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "long_tr_acceptance_571.srt")
 BLOCKED_INDEX = 412
 SRC, DST = "tr", "ar"
@@ -357,54 +359,106 @@ class TheRecordDescribesTheFileItBelongsTo(BlockedLineBase):
                          "the blocked line lost its source text in the editor's file")
 
 
-class TheEditorSaveKeepsTheRecordHonest(BlockedLineBase):
-    """الحفظ في المحرر بيغيّر بصمة الملف: السجل بيتعاد بناؤه من صفوف المحرر."""
-
-    def test_saving_keeps_the_record_for_the_lines_that_did_not_change(self):
+class TheRecordNamesRowsThatAreGone(BlockedLineBase):
+    def test_a_record_that_names_a_line_the_file_no_longer_has_is_rejected_whole(self):
+        """سطر واحد مش موجود = السجل كله مش صالح: مفيش تفضيض جزئي ولا ثقة جزئية."""
         target, _count, blocked = self.translate()
         self.assertGreaterEqual(blocked, 1)
-        record = self.record(target)
-        rows = engine._subtitles.read_subs(target)
-        edited = [index for index in range(len(rows))
-                  if not rows[index][2].startswith("ترجمة رقم")][0]
-        rows[0 if edited != 0 else 1][2] = "سطر المستخدم"
-        engine.save_subs(target, rows)
-        self.assertTrue(os.path.exists(engine.blocked_record_path(target)),
-                        "the save dropped the record for lines nobody touched")
-        source, temp, reason = engine.burn_source(target)
-        try:
-            self.assertEqual(reason, "")
-            self.assertTrue(temp, "the burn lost the blocked set after an editor save")
-        finally:
-            engine._discard(temp)
-        self.assertEqual(len(self.record(target)["cues"]), len(record["cues"]))
-
-    def test_fixing_a_blocked_line_takes_it_out_of_the_record(self):
-        target, _count, blocked = self.translate()
-        self.assertGreaterEqual(blocked, 1)
-        record = self.record(target)
-        rows = engine._subtitles.read_subs(target)
-        fixed = record["cues"][0]["index"] - 1
-        rows[fixed][2] = "ترجمة صلّحها المستخدم"
-        engine.save_subs(target, rows)
-        left = self.record(target)["cues"]
-        self.assertEqual([cue["index"] - 1 for cue in left],
-                         [cue["index"] - 1 for cue in record["cues"] if cue["index"] - 1 != fixed],
-                         "the line the user repaired is still recorded as blocked")
-
-    def test_a_record_with_no_text_hashes_is_not_carried_but_is_not_used_either(self):
-        target, _count, _blocked = self.translate()
         path = engine.blocked_record_path(target)
         with open(path, encoding="utf-8") as handle:
             record = json.load(handle)
-        for cue in record["cues"]:
-            cue.pop("text_sha256", None)
+        record["cues"].append({"index": len(engine._subtitles.read_subs(target)) + 5,
+                               "start": 1.0, "end": 2.0})
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(record, handle)
-        rows = engine._subtitles.read_subs(target)
-        engine.save_subs(target, rows)
-        self.assertFalse(os.path.exists(path),
-                         "a record with no text identity survived a save it cannot follow")
+        self.lines[:] = []
+        source, temp, reason = engine.burn_source(target)
+        self.assertEqual(source, target, "a partial record was used to blank lines")
+        self.assertEqual(temp, "")
+        self.assertIn("does not have", reason)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class TheEditorCarriesTheBlockOnTheRow(BlockedLineBase):
+    """الحجب حقيقة على السطر: بيتشال بالكتابة أو بفعل صريح، مش بمقارنة نص."""
+
+    def _recorded(self):
+        target, _count, blocked = self.translate()
+        self.assertGreaterEqual(blocked, 1)
+        return target
+
+    def lineset(self, target):
+        from subflow_qt.state import LineSet
+        lines = LineSet(engine, target)
+        lines.load(target)
+        return lines
+
+    def blanked(self, target):
+        """أرقام السطور اللي طلعت فاضية في النسخة اللي الحرق بيقراها (من 1)."""
+        source, temp, reason = engine.burn_source(target)
+        try:
+            self.assertEqual(reason, "", "the record was not usable: %s" % reason)
+            self.assertTrue(temp)
+            return {index for index, text in enumerate(_cues_in_order(temp), start=1)
+                    if not text.strip()}
+        finally:
+            engine._discard(temp)
+
+    def test_a_timing_edit_keeps_the_block(self):
+        """تحريك الوقت مش تغيير في الترجمة: الحجب بيفضل."""
+        target = self._recorded()
+        lines = self.lineset(target)
+        blocked = lines.blocked_indexes()
+        first = blocked[0]
+        # بداية بعد النهاية بتحرّك النهاية معاها، فالصفوف بتتعاد بناؤها: ده
+        # المسار اللي بيفقد الحجب لو الحجب مش محمول على السطر نفسه.
+        lines.set_time(first, "start", lines.at(first).end - 0.1)
+        self.assertTrue(lines.at(first).blocked,
+                        "moving the time dropped the block before the save")
+        self.assertTrue(lines.save())
+        self.assertIn(first + 1, self.blanked(target),
+                      "a blocked line stopped being blanked after a timing edit")
+
+    def test_typing_a_translation_clears_the_block(self):
+        """اللي بيكتب ترجمة بنفسه معناه إن السطر مش محجوب خلاص."""
+        target = self._recorded()
+        lines = self.lineset(target)
+        first = lines.blocked_indexes()[0]
+        lines.set_text(first, "ترجمة كتبها المستخدم")
+        self.assertTrue(lines.save())
+        self.assertNotIn(first + 1, self.blanked(target),
+                         "a line the person translated was still blanked in the burn")
+
+    def test_accepting_the_line_clears_the_block_without_touching_the_text(self):
+        """الترجمة الصح اللي هي نفس نص المصدر: فعل واحد بيقول إنها سليمة."""
+        target = self._recorded()
+        lines = self.lineset(target)
+        first = lines.blocked_indexes()[0]
+        before = lines.at(first).text
+        self.assertEqual(lines.accept_rows([first]), 1)
+        self.assertEqual(lines.at(first).text, before,
+                         "accepting a line changed its text")
+        self.assertTrue(lines.save())
+        self.assertNotIn(first + 1, self.blanked(target),
+                         "a line the person accepted was still blanked")
+
+    def test_the_save_writes_the_record_the_burn_reads(self):
+        """المسار كامل: ترجمة، تعديل، حفظ، حرق - والسجل اللي الحرق بيقراه هو بتاع الحفظ."""
+        target = self._recorded()
+        lines = self.lineset(target)
+        blocked = lines.blocked_indexes()
+        self.assertGreaterEqual(len(blocked), 2, "not enough blocked lines to prove anything")
+        lines.set_text(blocked[0], "ترجمة المستخدم")
+        lines.set_time(blocked[1], "start", lines.at(blocked[1]).start + 0.3)
+        self.assertTrue(lines.save())
+        record = self.record(target)
+        fingerprint = engine._file_fingerprint(target)
+        self.assertEqual(record["sha256"], fingerprint["sha256"],
+                         "the record the save wrote does not describe the file it saved")
+        blanked = self.blanked(target)
+        self.assertNotIn(blocked[0] + 1, blanked)
+        self.assertIn(blocked[1] + 1, blanked,
+                      "a line whose timing moved lost its block")
 
 
 class TheSplitLineKeepsItsOwnSourceRow(unittest.TestCase):

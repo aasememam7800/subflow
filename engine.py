@@ -1148,11 +1148,6 @@ def _file_fingerprint(path):
     return {"sha256": digest.hexdigest(), "bytes": size}
 
 
-def _text_digest(text):
-    """بصمة نص السطر: بتميّز السطر اللي المستخدم صلّحه عن اللي ما اتلمسش."""
-    return hashlib.sha256(" ".join(str(text).split()).encode("utf-8")).hexdigest()
-
-
 def _write_blocked_record(srt, rows, places):
     """بيسجّل السطور المحجوبة في الملف اللي اتكتب: مكانها وتوقيتها وبصمة الملف.
 
@@ -1169,8 +1164,7 @@ def _write_blocked_record(srt, rows, places):
                 or abs(float(rows[place][1]) - end) > 0.001):
             _vc.log("Blocked-cue record not written: the lines moved after the record was built")
             return ""
-        entries.append({"index": place + 1, "start": start, "end": end,
-                        "text_sha256": _text_digest(rows[place][2])})
+        entries.append({"index": place + 1, "start": start, "end": end})
     try:
         fingerprint = _file_fingerprint(srt)
     except OSError:
@@ -1220,35 +1214,34 @@ def read_blocked_record(srt):
             return None, "the record beside the file has a line it cannot describe"
         if index < 1 or end <= start:
             return None, "the record beside the file has a line it cannot describe"
-        clean.append({"index": index, "start": start, "end": end,
-                      "text_sha256": str(item.get("text_sha256") or "")})
+        clean.append({"index": index, "start": start, "end": end})
     return {"all_blocked": bool(record.get("all_blocked")),
             "sha256": record["sha256"], "cues": clean}, ""
 
 
-def _carry_blocked_record(srt, rows):
-    """بعد ما المحرر يحفظ: السجل بيتكتب من جديد للملف اللي اتكتب.
+def _record_after_save(srt, rows, blocked):
+    """السجل بعد الحفظ: الحجب حقيقة على السطر، مش استنتاج من النص.
 
-    الحفظ بيغيّر بصمة الملف، فالسجل القديم ما يبقاش يوصف الملف الجديد. السطور
-    المحجوبة بتتعرف بتوقيتها ونصّها زي ما اتسجلوا وقت الترجمة: اللي المستخدم
-    صلّحه اتغيّر نصه فبيطلع من السجل (ومش هيتفضّى في الحرق)، واللي ما اتلمسش
-    بيفضل محمي. ده مش تخمين على ملف جاي من بره: دي صفوف المحرر نفسها اللي
-    اتكتبت للتو، والسجل بيعاد بناؤه منها.
+    المحرر بيعرف أي سطور محجوبة، فبيقولهم للحفظ صريح. من غير القايمة دي
+    (مسار تاني بيحفظ) السجل بيفضل بس لو الملف اللي اتكتب هو نفسه اللي السجل
+    بيوصفه - وإلا بيتشال، لأن سجل بيوصف ملف تاني مش دليل على حاجة.
     """
-    record, _why = read_blocked_record(srt)
-    if record is None:
+    if blocked is None:
+        record, _why = read_blocked_record(srt)
+        if record is None:
+            return ""
+        try:
+            fingerprint = _file_fingerprint(srt)
+        except OSError:
+            _discard(blocked_record_path(srt))
+            return ""
+        if fingerprint["sha256"] == record["sha256"]:
+            return blocked_record_path(srt)
+        _discard(blocked_record_path(srt))
         return ""
-    places = []
-    for cue in record["cues"]:
-        digest = cue.get("text_sha256")
-        if not digest:
-            continue
-        for position, row in enumerate(rows):
-            if (abs(float(row[0]) - cue["start"]) <= 0.001
-                    and abs(float(row[1]) - cue["end"]) <= 0.001
-                    and _text_digest(row[2]) == digest):
-                places.append((position, round(float(row[0]), 3), round(float(row[1]), 3)))
-                break
+    places = [(index, round(float(rows[index][0]), 3), round(float(rows[index][1]), 3))
+              for index in sorted({int(index) for index in blocked})
+              if 0 <= index < len(rows)]
     if not places:
         _discard(blocked_record_path(srt))
         return ""
@@ -1720,7 +1713,7 @@ def read_subs(path):
     return _subtitles.read_subs(path)
 
 
-def save_subs(path, rows):
+def save_subs(path, rows, blocked=None):
     """Save the real subtitle format, with a backup before atomic replacement."""
     import shutil
     import tempfile
@@ -1753,9 +1746,9 @@ def save_subs(path, rows):
         if os.path.exists(temporary):
             os.unlink(temporary)
     try:
-        _carry_blocked_record(target, rows)
+        _record_after_save(target, rows, blocked)
     except Exception:
-        log_exception("Blocked-cue record not carried across the save")
+        log_exception("Blocked-cue record not written after the save")
     _vc.log("Saved: " + target)
     return target
 
