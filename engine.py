@@ -8,6 +8,7 @@
 import json
 import os
 import subprocess as _subprocess
+import tempfile
 import threading
 import traceback
 
@@ -878,9 +879,28 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     for index in blocked:
         if 0 <= index < len(result):
             result[index][2] = rows[index][2]
+    _LAST_TRANSLATE.pop("blocked", None)
+    _LAST_TRANSLATE.pop("burn_copy", None)
+    _LAST_TRANSLATE.pop("all_blocked", None)
     if blocked:
         _vc.log("Translation: %d line(s) stayed blocked and keep their source text: %s"
                 % (len(blocked), ",".join(str(i + 1) for i in blocked[:5])))
+    # الفهارس بتتسجل عشان الحرق يقدر يبني نسخة من غير نص المصدر. الملف اللي
+    # المستخدم بيفتحه بيفضل فيه النص الأصلي: ده اللي بيوريه إيه اللي محتاج تصليح.
+    _LAST_TRANSLATE["blocked"] = list(blocked)
+    if blocked:
+        # نسخة الحرق بتتبني هنا، حيث الفهرس معناه معروف: نفس السطور اللي اتكتبت
+        # في الملف اللي المستخدم بيفتحه. بناءها بعدين من قراءة الملف تاني بيخلط
+        # الفهارس بعد ما الترتيب بيتغيّر.
+        _LAST_TRANSLATE["all_blocked"] = len(blocked) >= len(result)
+        if not _LAST_TRANSLATE["all_blocked"]:
+            handle, burn_copy = tempfile.mkstemp(prefix="burn-", suffix=".srt")
+            os.close(handle)
+            _subtitles.write_srt(burn_copy, burn_copy_rows(result, blocked))
+            _LAST_TRANSLATE["burn_copy"] = burn_copy
+            _LAST_TRANSLATE["blocked_cues"] = [
+                {"index": index + 1, "start": result[index][0], "end": result[index][1]}
+                for index in blocked if index < len(result)]
 
     family = _subtitles.family_for(dst)
     result = _subtitles.reflow(_subtitles.fix_timings(result), family)
@@ -1003,6 +1023,7 @@ AUTO_NOTE_TRANSLATE = _filestate.NOTE_TRANSLATE
 AUTO_NOTE_MODEL = _filestate.NOTE_MODEL
 AUTO_NOTE_NO_VIDEO = "no_video"
 AUTO_NOTE_BURN = _filestate.NOTE_BURN
+AUTO_NOTE_BLOCKED = "blocked_cues"
 AUTO_NOTE_ALREADY = _filestate.NOTE_ALREADY
 
 
@@ -1084,6 +1105,22 @@ def merge_kept_edits(machine, source, target_lang):
                             "machine": str(machine)})
         log_exception("Could not merge the kept edits, keeping the new translation")
         return machine
+
+
+def burn_copy_rows(rows, blocked_indexes):
+    """نسخة للحرق: السطور المحجوبة فيها فاضية، وتوقيتها زي ما هو.
+
+    الملف اللي المستخدم بيفتحه بيفضل فيه نص المصدر على السطر المحجوب، عشان يشوف
+    إيه اللي محتاج تصليح. المشاهد ما ينفعش يشوف النص ده: لو السطر مش مترجم،
+    الأحسن يعدي صامت بدل ما يعدي بلغة مش لغته.
+    """
+    blanked = [list(row) for row in rows]
+    for index in blocked_indexes:
+        if 0 <= index < len(blanked):
+            # مسافة مش نص فاضي: القارئ بيسيب الكارت الفاضي بره، والمسافة بتتحفظ
+            # وتتعرض زي مفيش حاجة. التوقيت بيفضل مكانه في الحالتين.
+            blanked[index][2] = " "
+    return blanked
 
 
 def auto_after(video, srt, settings, on_status, job=None, progress=None,
@@ -1221,10 +1258,32 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
         # ملف صوت: مفيش حرق أصلاً، فالحالة تفضل «تم» والملاحظة للشرح بس
         out["notes"].append(AUTO_NOTE_NO_VIDEO)
         return finish()
+    # سطر محجوب في الملف اللي بيتحرق معناها المشاهد بيشوف نص بلغة مش بلغته.
+    # الملف اللي المستخدم بيفتحه بيفضل زي ما هو (النص الأصلي على السطر المحجوب،
+    # عشان يشوف إيه اللي محتاج تصليح)، والحرق بياخد نسخة السطور المحجوبة فيها
+    # فاضية: صمت على السطر بدل سطر مش مقروء.
+    blocked_cues = list(_LAST_TRANSLATE.get("blocked") or [])
+    burn_source = srt
+    burn_copy = str(_LAST_TRANSLATE.get("burn_copy") or "")
+    if blocked_cues:
+        out["blocked_cues"] = list(_LAST_TRANSLATE.get("blocked_cues") or [])
+        if _LAST_TRANSLATE.get("all_blocked"):
+            # كل السطور محجوبة: دي ترجمة فشلت، مش ترجمة فيها فراغات
+            note(AUTO_NOTE_BLOCKED, step=AUTO_NOTE_TRANSLATE,
+                 error="all %d cues were blocked, so there is nothing to burn; "
+                       "the subtitle file is kept for repair" % len(blocked_cues))
+            return finish()
+        if burn_copy:
+            burn_source = burn_copy
+            out["notes"].append(AUTO_NOTE_BLOCKED)
+            out["state"] = _filestate.state_for(out["notes"])
+            _vc.log("Burn: %d blocked cue(s) blanked in the burned copy: %s"
+                    % (len(blocked_cues),
+                       ",".join(str(item["index"]) for item in out["blocked_cues"][:5])))
     if settings.get("auto_burn", True):
         on_status(_i18n.t("Burning the subtitles into the video (re-encode, takes time)"))
         try:
-            out["burned"] = burn(video, srt, job, on_status, auto_style(settings, srt),
+            out["burned"] = burn(video, burn_source, job, on_status, auto_style(settings, srt),
                                  top=str(settings.get("position", "Bottom")).lower() == "top")
             _vc.log("Burning finished: " + out["burned"])
         except _vc.Cancelled:
@@ -1232,6 +1291,14 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
         except Exception as error:
             log_exception("Automatic burning failed")
             note(AUTO_NOTE_BURN, error=error)
+        finally:
+            if burn_copy:
+                try:
+                    os.remove(burn_copy)
+                except OSError:
+                    pass
+    elif burn_copy:
+        os.remove(burn_copy)
     return finish()
 
 
