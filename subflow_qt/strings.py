@@ -287,6 +287,11 @@ _TABLE = {
     "editor_shift_open": ("إزاحة…", "Shift…"),
     "editor_timing": ("التوقيت", "Timing"),
     "editor_quality": ("الجودة", "Quality"),
+    "editor_more": ("المزيد", "More"),
+    "editor_find_replace": ("دوّر / استبدال", "Find / Replace"),
+    "stage_position": ("مرحلة %d من %d", "stage %d of %d"),
+    "editor_more_hint": ("باقي أدوات المحرر: استبدال، قفل السطر، شيل كل الأقفال، حفظ باسم، التوقيت، المزامنة، الجودة — والاختصار مكتوب جنب كل واحدة.",
+                        "The rest of the editor actions: replace, lock line, clear all locks, save as, timing, sync, quality — each with its shortcut."),
     "run_after_title": ("بعد التشغيل", "After a run"),
     "transcribe_options": ("التفريغ", "Transcription"),
     "transcribe_options_hint": ("الموديل والجودة وطريقة التعامل مع الصوت. بتتحفظ فورًا.",
@@ -542,6 +547,9 @@ _TABLE = {
     "position": ("المكان", "Position"),
     "outline": ("سمك الحدود", "Outline"),
     "font": ("الخط", "Font"),
+    "device_auto": ("تلقائي", "Automatic"),
+    "device_auto_hint": ("بيستخدم كارت الشاشة لو شغال، وإلا المعالج.",
+                        "Uses the GPU if it works, otherwise the CPU."),
     "auto_font": ("تلقائي (حسب اللغة)", "Automatic (by language)"),
     "preview": ("معاينة", "Preview"),
     "preview_text": ("هذا مثال لشكل الترجمة", "This is how subtitles will look"),
@@ -741,9 +749,19 @@ _TABLE = {
     "pre_missing": ("ناقص: %s. صفحة «الفحص» بتثبتهم.",
                     "Missing: %s. The Check page installs them."),
     "cue_preview": ("معاينة الكادر من الحرق", "Cue preview from the burn"),
+    "cue_preview_header": ("معاينة الكادر", "Cue preview"),
+    "cue_preview_retry": ("جرّب تاني", "Retry"),
     "cue_preview_hint": ("بنفس خط الحرق وستايله وتقسيم سطوره.",
                          "The burn's own font, style and line breaks."),
     "cue_preview_render": ("اعرض الكادرين", "Show both frames"),
+    "cue_preview_state_pick": ("اختار فيديو", "Pick a video"),
+    "cue_preview_state_idle": ("اضغط اعرض", "Press Show"),
+    "cue_preview_state_rendering": ("بعرضهم...", "Rendering..."),
+    "cue_preview_state_cleared": ("اعرضهم تاني", "Render again"),
+    "cue_preview_state_ok": ("جاهزين", "Ready"),
+    "cue_preview_state_cancelled": ("جرّب تاني", "Try again"),
+    "cue_preview_state_no_cue": ("اختار سطر", "Select a line"),
+    "cue_preview_state_failed": ("العرض فشل", "Render failed"),
     "cue_preview_idle": ("لسه ما اتعرضوش. اختار الفيديو واضغط «اعرض الكادرين».",
                          "Not rendered yet. Choose the video and press Show both frames."),
     "cue_preview_rendering": ("بعرض الكادرين...", "Rendering the frames..."),
@@ -895,13 +913,21 @@ _TABLE = {
     'redo_short': ('إعادة', 'Redo'),
     'undo_button': ('تراجع', 'Undo'),
     'no_edits': ('مفيش تعديل لسه', 'No changes yet'),
-    'edited_lines': ('عدّلت %d سطور', 'Edited %d lines'),
+    # عدد السطور المعدّلة: العربي فيه أربع حالات، والإنجليزي حالتين.
+    # «عدّلت 1 سطور» و«عدّلت 2 سطور» غلط في اللغتين، و«عدّلت 11 سطور» غلط
+    # كمان: من ١١ لفوق العربي بيرجع للمفرد المنصوب.
+    'edited_lines_one': ('عدّلت سطر واحد', 'Edited 1 line'),
+    'edited_lines_two': ('عدّلت سطرين', 'Edited 2 lines'),
+    'edited_lines_few': ('عدّلت %d سطور', 'Edited %d lines'),
+    'edited_lines_many': ('عدّلت %d سطر', 'Edited %d lines'),
     'last_edit_line': ('آخر تعديل على السطر %d', 'last change on line %d'),
     'burn_preview_badge': ('معاينة بأسلوب الحرق', 'Preview with the burn style'),
     'follow_line': ('الڤيديو يتبع السطر', 'Video follows the line'),
     'flag_line': ('علّم', 'Flag'),
     'style_preview_title': ('معاينة الأسلوب على الفيديو', 'Style preview on the video'),
     'no_line_selected': ('مفيش سطر مختار', 'No line selected'),
+    'no_line_selected_hint': ('اختار سطر من القايمة عشان تعدّل توقيته أو تشوف شكله على الفيديو.',
+                              'Pick a line in the list to edit its timing or see it on the video.'),
     'line_word': ('السطر %d', 'Line %d'),
     'reading_speed': ('سرعة القراءة %s', 'Reading speed %s'),
     'chars_second': ('حرف/ث', 'chars/s'),
@@ -1001,6 +1027,26 @@ _TABLE = {
 def tr(key):
     pair = _TABLE[key]
     return pair[0] if i18n.language() == "ar" else pair[1]
+
+
+def edited_count(count):
+    """عدد السطور المعدّلة بصيغته الصح في اللغة الحالية.
+
+    العربي أربع حالات: واحد «سطر واحد»، اتنين «سطرين»، ٣-١٠ جمع «سطور»،
+    و١١ وأكتر مفرد منصوب «سطر». الإنجليزي حالتين: واحد مفرد والباقي جمع.
+    """
+    count = int(count)
+    if i18n.language() == "ar":
+        if count == 1:
+            return tr("edited_lines_one")
+        if count == 2:
+            return tr("edited_lines_two")
+        if 3 <= count <= 10:
+            return tr("edited_lines_few") % count
+        return tr("edited_lines_many") % count
+    if count == 1:
+        return tr("edited_lines_one")
+    return tr("edited_lines_few") % count
 
 
 def language_label(code):

@@ -230,5 +230,92 @@ class EngineExportKindsTest(unittest.TestCase):
             self.assertIn("ScriptType: v4.00", handle.read())
 
 
+class SsaOutlineTest(unittest.TestCase):
+    """سمك الحدود 0 («بدون حدود») لازم يوصل للستايل في SSA زي ما الحرق بيعمله."""
+
+    def ssa_outline(self, text):
+        """خانة Outline من سطر Style في SSA (ترتيب [V4 Styles])."""
+        line = next(row for row in text.splitlines() if row.startswith("Style:"))
+        return line.split(",")[10]
+
+    def test_a_zero_outline_survives_to_the_ssa_style(self):
+        engine = load_engine()
+        if engine is None:
+            self.skipTest("the engine needs Tk, not installed here")
+        folder = tempfile.mkdtemp()
+        srt = os.path.join(folder, "clip.srt")
+        with io.open(srt, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:01,000 --> 00:00:02,500\nمرحبا بالعالم\n")
+        saved_out = engine._vc.OUT_DIR
+        real_settings = engine._vc.load_settings
+        engine._vc.OUT_DIR = os.path.join(folder, "out")
+        try:
+            engine._vc.load_settings = lambda: {"outline": 0, "font_size": 24,
+                                               "font_color": "White", "position": "Bottom"}
+            zero_path, _ = engine.export_subs(srt, "ssa")
+            with io.open(zero_path, encoding="utf-8-sig") as handle:
+                zero = handle.read()
+            # الغياب لسه معناه الافتراضي، مش صفر
+            engine._vc.load_settings = lambda: {"font_size": 24}
+            default_path, _ = engine.export_subs(srt, "ssa")
+            with io.open(default_path, encoding="utf-8-sig") as handle:
+                default = handle.read()
+        finally:
+            engine._vc.OUT_DIR = saved_out
+            engine._vc.load_settings = real_settings
+        self.assertEqual(self.ssa_outline(zero), "0",
+                         "the export style has an outline the burn does not use")
+        self.assertEqual(self.ssa_outline(default), "2")
+
+
+class AssOutlineTest(unittest.TestCase):
+    """سمك الحدود 0 لازم يوصل لملف ass كمان، مش لـssa بس.
+
+    الخانة بتتقري من سطر Format نفسه: ترتيب خانات ass مش هو ترتيب ssa، ورقم
+    ثابت كان هيعدّي على خانة غلط من غير ما حد ياخد باله.
+    """
+
+    def ass_style(self, text):
+        """ستايل الملف كقاموس باسم الخانة، من سطر Format بتاع [V4+ Styles]."""
+        format_line = next(row for row in text.splitlines()
+                           if row.startswith("Format:") and "Outline" in row)
+        names = [name.strip() for name in format_line.split(":", 1)[1].split(",")]
+        style_line = next(row for row in text.splitlines()
+                          if row.startswith("Style: Default,"))
+        values = [value.strip() for value in style_line.split(":", 1)[1].split(",")]
+        return dict(zip(names, values))
+
+    def export_with(self, engine, srt, settings):
+        saved = engine._vc.load_settings
+        engine._vc.load_settings = lambda: settings
+        try:
+            path, _count = engine.export_subs(srt, "ass")
+        finally:
+            engine._vc.load_settings = saved
+        with io.open(path, encoding="utf-8-sig") as handle:
+            return self.ass_style(handle.read())
+
+    def test_a_zero_outline_survives_to_the_ass_style(self):
+        engine = load_engine()
+        if engine is None:
+            self.skipTest("the engine needs Tk, not installed here")
+        folder = tempfile.mkdtemp()
+        srt = os.path.join(folder, "clip.srt")
+        with io.open(srt, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:01,000 --> 00:00:02,500\nمرحبا بالعالم\n")
+        saved_out = engine._vc.OUT_DIR
+        engine._vc.OUT_DIR = os.path.join(folder, "out")
+        try:
+            zero = self.export_with(engine, srt, {"outline": 0, "font_size": 24,
+                                                 "font_color": "White", "position": "Bottom"})
+            # والغياب لسه معناه الافتراضي، مش صفر
+            default = self.export_with(engine, srt, {"font_size": 24})
+        finally:
+            engine._vc.OUT_DIR = saved_out
+        self.assertEqual(zero["Outline"], "0",
+                         "the exported ass has an outline the burn does not use")
+        self.assertEqual(default["Outline"], "2")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -54,7 +54,9 @@ Section "Install"
 
   ; The right-click entry writes itself through the program, so the registry
   ; values live in one file (explorer_menu.py) and not in a second copy here.
-  ExecWait '"$INSTDIR\${EXENAME}" --register-shell'
+  ; --product subflow4: this program owns its own key, so uninstalling the Tk
+  ; SubFlow never removes this menu entry and the other way round.
+  ExecWait '"$INSTDIR\${EXENAME}" --register-shell --product subflow4'
 
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
   CreateShortcut "$SMPROGRAMS\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
@@ -70,7 +72,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  ExecWait '"$INSTDIR\${EXENAME}" --unregister-shell'
+  ExecWait '"$INSTDIR\${EXENAME}" --unregister-shell --product subflow4'
   Delete "$DESKTOP\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}.lnk"
   DeleteRegKey HKCU "${UNINSTKEY}"

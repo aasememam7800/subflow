@@ -281,6 +281,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.workspace.lines.saveAsRequested.connect(self.save_subtitles_as)
         # معاينة الكارت: الستايل من بانل الحرق، والفيديو من الملف المعروض
         self.workspace.lines.preview.set_style_provider(self._preview_burn_style)
+        # «اختار فيديو» في رأس المعاينة بيفتح نفس اختيار الفيديو بتاع البرنامج،
+        # فالفيديو اللي بيتضاف هو اللي بيتعرض في المحرر والمعاينة.
+        self.workspace.lines.preview.pickRequested.connect(self.choose_files)
         self.workspace.lines.syncRequested.connect(self.sync_with_video)
         self.workspace.lines.tidyRequested.connect(self.tidy_lines)
         self.workspace.lines.checkRequested.connect(self.check_quality)

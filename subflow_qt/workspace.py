@@ -334,8 +334,7 @@ class Workspace(QtWidgets.QWidget):
         self.queue.retryRequested.connect(self.retryRequested.emit)
         self.lines = LinesPanel(lineset)
         self.pipeline_strip = PipelineStrip()
-        self.pipeline_strip.openRequested.connect(self.openFileRequested.emit)
-        self.lines.add_header_widget(self.pipeline_strip)
+        self.queue.add_progress(self.pipeline_strip)
         self.lines.seekRequested.connect(self.seekRequested.emit)
         self.lines.undoRequested.connect(self._undo)
         self.lines.redoRequested.connect(self._redo)
@@ -427,8 +426,13 @@ class Workspace(QtWidgets.QWidget):
         layout.setSpacing(8)
         self.player = PlayerCard()
         self.player.followChanged.connect(self._follow_changed)
+        # الصورة بتتبع الوقت: كل ما المشغّل يتقدّم، السطر اللي تحت المؤشر
+        # بيتعرض على الصورة، والقايمة بتتعلّم عليه، والموجة بتتحرك.
+        self.player.set_cue_lookup(self.cue_at)
+        self.player.cueFollowed.connect(self._on_cue_followed)
         layout.addWidget(self.player)
         self.waveform = Waveform()
+        self.player.positionMoved.connect(self.waveform.set_position)
         self.waveform.seekRequested.connect(self.seekRequested.emit)
         self.waveform.lineClicked.connect(self.lines.select_source)
         layout.addWidget(self.waveform)
@@ -551,15 +555,54 @@ class Workspace(QtWidgets.QWidget):
         if follow:
             self._selection(self.lineset.selected)
 
+    def cue_at(self, seconds):
+        """السطر اللي بيغطي اللحظة دي: (فهرسه، السطر) أو لا شيء.
+
+        السطور مرتبة بالبداية، فبنقف على آخر سطر بدايته ≤ اللحظة بدل ما نمشي
+        على الملف كله مع كل إطار (ملف ٢٣ دقيقة فيه ١٣١ سطر).
+        """
+        rows = self.lineset.lines
+        if not rows:
+            return None
+        moment = float(seconds or 0.0)
+        low, high = 0, len(rows) - 1
+        found = -1
+        while low <= high:
+            middle = (low + high) // 2
+            if float(rows[middle].start) <= moment:
+                found = middle
+                low = middle + 1
+            else:
+                high = middle - 1
+        for index in range(max(0, found), -1, -1):
+            row = rows[index]
+            if float(row.start) <= moment <= float(row.end):
+                return index, row
+            if found - index > 40:
+                break
+        return None
+
+    def _on_cue_followed(self, index):
+        """القايمة بتتعلّم على السطر اللي الفيديو واقف عنده، من غير ما ترجّعه."""
+        if not (0 <= int(index) < len(self.lineset.lines)):
+            return
+        self._from_playback = True
+        try:
+            self.lines.select_source(int(index), seek=False)
+        finally:
+            self._from_playback = False
+
     def _selection(self, index):
         line = self.lineset.at(index)
         self.detail.show_line(index, line, self._style())
         self.detail.set_style(self._style())
         self.waveform.set_selected(index + 1)
         if line is not None:
-            self.player.set_text(line.text)
+            self.player.show_cue(index, line.text)
             self.waveform.set_position(line.start)
-            if self.player.follow:
+            # السطر اللي المستخدم اختاره بإيده هو اللي بيرجّع المشغّل.
+            # الاختيار اللي جاي من الفيديو نفسه ما بيرجّعوش.
+            if self.player.follow and not getattr(self, "_from_playback", False):
                 self.player.seek(line.start)
 
     def refresh_pipeline(self, entry):
@@ -588,14 +631,17 @@ class Workspace(QtWidgets.QWidget):
         self.player.set_position(0)
         # المحروق لو موجود: المستخدم يشوف اللي هيشحنه، مش الأصل بس
         burned = str(getattr(entry, "burned", "") or "")
-        if not (burned and os.path.isfile(burned) and self.player.load_burned(burned)):
-            self.player.load_video(entry.path)
+        loaded = bool(burned and os.path.isfile(burned) and self.player.load_burned(burned))
+        if not loaded:
+            loaded = self.player.load_video(entry.path)
+        # الفيديو بقى على السطح وبيحرق السطر حي: المعاينة الصغيرة بتتنازل
+        self.detail.set_has_video(bool(loaded))
         if rows:
             self.lines.select_source(0)
             self._selection(0)
         else:
             self.detail.show_line(-1, None, self._style())
-            self.player.set_text("")
+            self.player.show_cue(None, "")
         self.refresh_counts()
         self.pipeline_strip.refresh(entry)
 
@@ -621,3 +667,6 @@ class Workspace(QtWidgets.QWidget):
         height = int(max(120, min(180, (media - 20) * 9 / 16.0)))
         self.player.surface.setMinimumHeight(120)
         self.player.surface.setMaximumHeight(height)
+        # الفيديو بياخد مساحته من sizeHint بتاعه (16:9)، والتفاصيل بتاخد
+        # الباقي. من غير setMaximumHeight هنا: تغيير حدّ جوه resizeEvent
+        # بيعمل دورة تخطيط تانية ويرجّع resize من الأول.
