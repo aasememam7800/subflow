@@ -712,9 +712,8 @@ def rule_stamp():
         ok("17 exe version stamp", "both specs, from APP_VERSION %s" % version)
 
 
-def main():
-    print("Mihbar release check - %s" % HERE)
-    print("=" * 62)
+def run_rules():
+    """كل القواعد، بالترتيب اللي في main."""
     rule_files()
     rule_compile()
     version = rule_version()
@@ -734,6 +733,18 @@ def main():
     rule_shard_count()
     if "--selftest" in sys.argv:
         rule_selftest()
+
+
+def main():
+    print("Mihbar release check - %s" % HERE)
+    print("=" * 62)
+    try:
+        run_rules()
+    except Exception as error:
+        # قاعدة وقعت مش معناه إن الشجرة سليمة: من غير السطر ده الملف بيتقفل
+        # بـtraceback وقاعدة مش مسمّاة، فالسطر الأخير اللي بيتقري هو استثناء
+        # مش «NOT READY». الاسم بيقول أي نوع وقع، والشجرة بتبقى NOT READY.
+        bad("rule crashed", "%s: %s" % (type(error).__name__, error))
     print("=" * 62)
     print("%d checks, %d failed" % (CHECKS[0], len(FAILS)))
     if FAILS:
