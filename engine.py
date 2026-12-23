@@ -17,6 +17,7 @@ import threading
 import exports as _exports
 import i18n as _i18n
 import video_clean as _vc
+import events  # noqa: E402
 import subtitles as _subtitles
 import langs as _langs
 import memory_io as _memory_io
@@ -84,6 +85,36 @@ def render(value):
 
 def log(text):
     _vc.log(text)
+
+
+def beat():
+    """النبض من الخيط الرئيسي: غيابه هو اللي الشاهد بيقيسه."""
+    events.beat()
+
+
+def end_session(exit_code=0):
+    return events.end_session(exit_code)
+
+
+def watch(reason=""):
+    return events.watch(reason)
+
+
+def bind(**ids):
+    return events.bind(**ids)
+
+
+def unbind(before):
+    events.unbind(before)
+
+
+def token(path):
+    """مرجع مسار من غير المسار نفسه، للحدث المنظّم."""
+    return events.token(path)
+
+
+def event(name, data=None, lvl="info"):
+    return events.emit(name, data, lvl)
 
 
 def log_exception(note):

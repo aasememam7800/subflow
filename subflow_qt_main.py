@@ -49,6 +49,15 @@ def main():
     # مفتوحة بنطلّع رسالة هنا، والرسالة اللي بتطلع قبل الثيم بتبان مستطيل أبيض
     # على برنامج غامق. الثيم على QApplication كله، فمش محتاج نافذة.
     theme.apply(app, bool(settings.get("dark")), settings.get("font_scale", 100))
+    # النبض: الشاهد بيدوّر على غيابه. الخيط الرئيسي بينبّض كل ثانية، وأول ما
+    # يقف، الشاهد بيكتب اسم الدالة اللي وقف فيها بدل ما نسيبها تخمين.
+    try:
+        from PySide6 import QtCore as _QtCore
+        heartbeat = _QtCore.QTimer(app)
+        heartbeat.timeout.connect(engine.beat)
+        heartbeat.start(1000)
+    except Exception:
+        engine.log_exception("heartbeat timer could not start")
     if not engine.claim_session():
         # نسخة تانية ماسكة الجلسة: بنجيب نافذتها لو نقدر، ونقول للمستخدم بوضوح،
         # وبعدين نقفل من غير ما نلمس النسخة التانية ولا إعداداتها.
@@ -99,7 +108,12 @@ def main():
         # thing it drives cannot drift apart.
         window.attach_update_notice(UpdateNotice(window, engine.APP_VERSION, download_dir,
                                                  engine.log, settings))
-    return app.exec()
+    # الشاهد بيبدأ هنا بس، بعد كل مسار بيرجع بدري: جلسة بتشوف «on» من غير
+    # نبض بتقرأ كأن فيه تغطية مش موجودة
+    engine.watch("Qt beat timer")
+    code = app.exec()
+    engine.end_session(code)
+    return code
 
 
 if __name__ == "__main__":

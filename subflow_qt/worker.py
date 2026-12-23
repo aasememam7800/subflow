@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """شغل التفريغ في خيط لوحده. كل التواصل مع الواجهة بإشارات (thread-safe)."""
 import os
+import secrets
 import threading
 import time
 
 from PySide6 import QtCore
 
+import events
 import filestate
 
 from .folder_watch import check_input
@@ -320,12 +322,27 @@ class _TaskObject(QtCore.QObject):
     cancelled = QtCore.Signal()
     finished_all = QtCore.Signal()
 
-    def __init__(self, func, cancel_event, on_error):
+    def __init__(self, func, cancel_event, on_error, run_id=None):
         super().__init__()
         self.func, self.cancel_event, self.on_error = func, cancel_event, on_error
+        # السياق بيتاخد هنا (الخيط الرئيسي) ويتحط في الخيط التاني وقت التشغيل:
+        # من غير كده السبب بيتقطع عند حدود الخيط، وسؤال «الصف مش ظهر» يبقى بلا إجابة
+        self.context = events.context()
+        self.run_id = run_id or secrets.token_hex(4)
+        self.kind = getattr(func, "__name__", "task")
 
     @QtCore.Slot()
     def run(self):
+        events.adopt(self.context)
+        events.bind(run=self.run_id)
+        started = time.monotonic()
+        try:
+            events.emit("run.start", {"kind": self.kind})
+            step = events.span(self.kind)
+            step.__enter__()
+        except Exception:
+            step = None
+        ok = False
         ctx = _TaskContext(self.cancel_event, self.status, self.progress)
         try:
             value = self.func(ctx)
@@ -339,8 +356,20 @@ class _TaskObject(QtCore.QObject):
                     message = str(error)
                 self.failed.emit(str(message)[:300])
         else:
+            ok = True
             self.result.emit(value)
         finally:
+            # الحدث في finally ما ينفعش يمنع finished_all: خيط بيتقفل من غير
+            # الإشارة دي بيسيب الـrunner معلّق للأبد
+            try:
+                if step is not None:
+                    step.__exit__(None, None, None)
+                events.emit("run.end", {"ok": ok,
+                                        "ms": int((time.monotonic() - started) * 1000)})
+                events.emit("action.end", {"kind": self.kind, "ok": ok,
+                                           "ms": int((time.monotonic() - started) * 1000)})
+            except Exception:
+                pass
             self.finished_all.emit()
 
 
@@ -363,12 +392,22 @@ class TaskRunner(QtCore.QObject):
     def is_running(self):
         return self._thread is not None
 
-    def start(self, func, on_error=None):
+    def start(self, func, on_error=None, run_id=None):
+        """run_id هو attempt_id بتاع الطابور لما يكون معروف؛ من غيره واحد بيتولّد."""
         if self._thread is not None:
             return False
         self.cancel_event = threading.Event()
         self._thread = track_thread(QtCore.QThread())
-        self._task = _TaskObject(func, self.cancel_event, on_error)
+        # لفتة المستخدم: معرّف واحد بيربط كل حدث بيحصل بسببها، والـrun بيتولد منه
+        before = events.bind(action=secrets.token_hex(4))
+        try:
+            events.emit("action.start", {"kind": getattr(func, "__name__", "task")})
+        except Exception:
+            pass      # سجل واقع ما يمنعش تشغيل
+        try:
+            self._task = _TaskObject(func, self.cancel_event, on_error, run_id=run_id)
+        finally:
+            events.unbind(before)
         self._task.moveToThread(self._thread)
         self._thread.started.connect(self._task.run)
         self._task.status.connect(self.status)
