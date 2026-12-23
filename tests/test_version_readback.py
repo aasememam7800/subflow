@@ -232,3 +232,68 @@ class TheZeroVersion(unittest.TestCase):
 
     def test_a_version_that_is_not_a_number_is_refused(self):
         self.assertIsNotNone(version_stamp.built_version_problem("four"))
+
+
+class ThePublishLastMile(unittest.TestCase):
+    """الرفع والفحص اللي بعده: الاسم القديم مايتسابش لخطوة بإيد حد."""
+
+    def setUp(self):
+        self.text = _read(PUBLISH)
+
+    def test_the_publish_workflow_passes_on_this_tree(self):
+        self.assertEqual(version_stamp.publish_problems(self.text), [])
+
+    def test_a_missing_zero_refusal_is_refused(self):
+        mutated = re.sub(r"\n *if printf '%s' \"\$built\" \| grep -Eq[^\n]*", "",
+                         self.text)
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("zeros" in p for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_missing_version_export_is_refused(self):
+        mutated = self.text.replace('            echo "INSTALLER_VERSION=$version"\n', "")
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("INSTALLER_VERSION" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_missing_legacy_export_is_refused(self):
+        mutated = self.text.replace(
+            '            echo "INSTALLER_LEGACY_NAME=$old_name"\n', "")
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("INSTALLER_LEGACY_NAME" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_the_legacy_hash_dropped_from_the_checksum_is_refused(self):
+        mutated = self.text.replace('sha256sum "$base" "$legacy"', 'sha256sum "$base"')
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("checksum" in p or "both installer names" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_an_unguarded_legacy_read_is_refused(self):
+        # من غير الحماية الملف بيموت بـunbound variable في الـsplit، ومش بيقول
+        # إن التصدير هو الناقص.
+        mutated = self.text.replace('legacy="${INSTALLER_LEGACY_NAME:-}"',
+                                    'legacy="$INSTALLER_LEGACY_NAME"')
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("unbound variable" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_workflow_without_the_upload_is_refused(self):
+        mutated = self.text.replace(
+            "      - name: Put both installers on the release for this version",
+            "      - name: Renamed away")
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("by hand" in p for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_workflow_without_the_release_readback_is_refused(self):
+        mutated = self.text.replace(
+            "      - name: Read the release back and refuse if it is not the pair this build made",
+            "      - name: Renamed away")
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("what the release actually carries" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_readback_that_does_not_compare_the_checksums_is_refused(self):
+        mutated = self.text.replace('"$artifact/setup.sha256"', '"$artifact/other.txt"')
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("checksums" in p
+                            for p in version_stamp.publish_problems(mutated)))

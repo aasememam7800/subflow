@@ -309,12 +309,16 @@ def readback_problems(workflow):
     return problems
 
 
-
+BUILT_VERSION_STEP = "The artifact carries both names, for this exact version"
+SPLIT_STEP = "Split into parts and push to the builds branch"
+UPLOAD_STEP = "Put both installers on the release for this version"
+RELEASE_READBACK_STEP = ("Read the release back and refuse if it is not the pair "
+                         "this build made")
 ZEROS = re.compile(r"^0+(?:\.0+){1,3}$")
 # الشكل اللي الفحص بيتكتب بيه في الـworkflow، عشان الاختبار يشوف نفس اللي بيشتغل.
 ZERO_REFUSAL = re.compile(r"\^0\+\(\\\.0\+\)\{1,3\}")
-
-
+SHA_BOTH = re.compile(r'sha256sum\s+"\$base"\s+"\$legacy"')
+GUARDED_LEGACY = re.compile(r'legacy="\$\{INSTALLER_LEGACY_NAME:-\}"')
 ISS_VERSION_KEYS = ("VersionInfoVersion", "VersionInfoProductVersion")
 
 
@@ -381,6 +385,68 @@ def iss_problems(text, name="installer_qt.iss"):
     if not re.search(r'^\s*#define\s+MyAppVersion\s+"', str(text or ""), re.M):
         problems.append("%s: no #define MyAppVersion default, so the value has nothing "
                         "to fall back to when it is not passed on the command line" % name)
+    return problems
+
+
+def publish_problems(workflow):
+    """What is missing from the publish workflow's own guarantees, as sentences.
+
+    Three claims live here and each one is checked as text, because this module
+    cannot run a GitHub workflow: the built version is refused when it is zeros,
+    the pair that was checked is the pair that is exported and hashed, and the
+    installers reach the release without a hand doing it. The last one has two
+    halves - the upload, and reading the release back afterwards - because an
+    upload that returned success is not the same claim as the release carrying
+    the bytes this build made.
+    """
+    problems = []
+    built = step_block(workflow, BUILT_VERSION_STEP)
+    if not built:
+        problems.append("publish-installer.yml has no step named %r" % BUILT_VERSION_STEP)
+    else:
+        if not ZERO_REFUSAL.search(built):
+            problems.append("the publish step refuses an empty built version but not one "
+                            "written as zeros, so 0.0.0.0 passes as a version and every "
+                            "release is refused forever")
+        for name in ("INSTALLER_LEGACY_PATH", "INSTALLER_LEGACY_NAME", "INSTALLER_VERSION"):
+            if "%s=" % name not in built:
+                problems.append("the publish step does not export %s, so a later step "
+                                "reads nothing where the pair or its tag should be" % name)
+    split = step_block(workflow, SPLIT_STEP)
+    if not split:
+        problems.append("publish-installer.yml has no step named %r" % SPLIT_STEP)
+    else:
+        if not SHA_BOTH.search(split):
+            problems.append("setup.sha256 does not cover both installer names, so the "
+                            "legacy asset is published with no checksum to verify it by")
+        if not GUARDED_LEGACY.search(split):
+            problems.append("the split step reads INSTALLER_LEGACY_NAME without checking "
+                            "it, so a missing export dies as an unbound variable under "
+                            "set -u instead of naming what is missing")
+    upload = step_block(workflow, UPLOAD_STEP)
+    if not upload:
+        problems.append("publish-installer.yml has no step named %r, so the installers "
+                        "reach the release by hand or not at all" % UPLOAD_STEP)
+    else:
+        if "gh release upload" not in upload:
+            problems.append("the upload step does not upload a release asset")
+        if "--clobber" not in upload:
+            problems.append("the upload step does not replace an asset of the same name, "
+                            "so a second publish of one version fails instead of "
+                            "correcting it")
+    readback = step_block(workflow, RELEASE_READBACK_STEP)
+    if not readback:
+        problems.append("publish-installer.yml has no step named %r, so nothing checks "
+                        "what the release actually carries" % RELEASE_READBACK_STEP)
+    else:
+        if ".assets" not in readback:
+            problems.append("the read-back step does not read the release's asset list")
+        if '"$artifact/setup.sha256"' not in readback:
+            problems.append("the read-back step does not compare against the checksums "
+                            "the same build wrote")
+        if "size" not in readback:
+            problems.append("the read-back step does not compare the asset size against "
+                            "the file this build made")
     return problems
 
 
