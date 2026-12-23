@@ -197,6 +197,34 @@ class TheEngineAsksForThePairTests(unittest.TestCase):
                          "the German run reused the French translation from the memory")
         self.assertIn("Guten Tag ", produced, "the German run did not translate at all")
 
+    def imported(self, source, target):
+        """صف زي اللي بييجي من TMX: محرك فاضي وزوج فاضي."""
+        self.memory.put_many([(source, target)], "")
+
+    def test_an_imported_row_in_another_script_is_skipped_and_the_line_is_translated(self):
+        """الحماية على باب الاستيراد كمان: الصف بيتخطى قبل ما النص يتاخد."""
+        self.imported("Good morning", "صباح الخير")
+        source = self.srt("import.srt", ["Good morning"])
+        result = self.engine.translate_file(source, "en", "de", "argos", None, None)
+        with open(result[0], encoding="utf-8") as handle:
+            produced = handle.read()
+        self.assertNotIn("صباح", produced,
+                         "an Arabic imported row was published into a German file")
+        self.assertIn("Guten Tag Good morning", produced,
+                      "the line was not translated afresh; a later check left it as it was")
+        self.assertEqual([batch for _src, _dst, batch in self.asked], [["Good morning"]],
+                         "the Arabic row answered the lookup before the guard could run")
+
+    def test_an_imported_row_in_the_same_script_is_used(self):
+        self.imported("Good morning", "Guten Tag aus der Datei")
+        source = self.srt("import2.srt", ["Good morning"])
+        result = self.engine.translate_file(source, "en", "de", "argos", None, None)
+        with open(result[0], encoding="utf-8") as handle:
+            produced = handle.read()
+        self.assertIn("Guten Tag aus der Datei", produced,
+                      "a matching imported row was not used")
+        self.assertEqual(self.asked, [], "the model was asked for a line the memory had")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
