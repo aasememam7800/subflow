@@ -556,6 +556,63 @@ class TheEditorPageSaveCarriesTheBlock(BlockedLineBase):
                          "the line the person translated was still blanked in the burn")
 
 
+class TheAutomaticTidyKeepsTheBlock(BlockedLineBase):
+    """الترتيب التلقائي بيعيد بناء الصفوف: الحجب لازم يفضل على السطر اللي طلع منه.
+
+    من غير كده المستند ما بقاش يوصف الملف، والحرق بيرفضه كله ويمشي بنص المصدر -
+    نفس العيب الأولاني، على المسار اللي محدش بيبص له.
+    """
+
+    LONG = ("Hello there this is a long source line that has to be split into more than "
+            "one card because it cannot be read in the time it has on screen at all")
+
+    def _file_with_a_blocked_long_line(self):
+        path = os.path.join(self.folder, "tidy.srt")
+        rows = [[0.0, 9.0, self.LONG], [9.1, 9.8, "ترجمة رقم 2"]]
+        _write_srt(path, rows)
+        document = editor_document.record_translation(
+            rows, [[0.0, 9.0, "source one"], [9.1, 9.8, "source two"]],
+            source_file=os.path.join(self.folder, "tidy_source.srt"),
+            target_lang=DST, target_file=path)
+        document.set_blocked([0])
+        self.assertTrue(editor_document.save_sidecar(document, path))
+        return path
+
+    def test_the_automatic_flow_tidies_the_file_and_the_burn_still_hides_the_blocked_line(self):
+        target = self._file_with_a_blocked_long_line()
+        before = engine._subtitles.read_subs(target)
+        self.assertEqual(len(before), 2, "the file did not start with two lines: %r" % (before,))
+        self.assertEqual(self.blocked(target), [0])
+
+        seen = []
+
+        def fake_burn(video, srt, job, on_status, style, top=False):
+            with open(srt, encoding="utf-8") as handle:
+                seen.append(handle.read())
+            return "out.mp4"
+
+        with patch.object(engine, "translate_file", return_value=(target, len(before), 1)), \
+             patch.object(engine, "has_video_stream", return_value=True), \
+             patch.object(engine, "detected_language", return_value=SRC), \
+             patch.object(engine._vc, "burn_subs", side_effect=fake_burn):
+            engine.auto_after("video.mp4", target,
+                              {"auto_flow": True, "auto_translate_to": DST,
+                               "language": SRC, "auto_burn": True},
+                              lambda *a: None)
+
+        after = engine._subtitles.read_subs(target)
+        self.assertGreater(len(after), len(before),
+                           "the automatic tidy did not reflow the file: %r" % (after,))
+        self.assertTrue(self.blocked(target),
+                        "the tidy lost the block when it rebuilt the lines: %r" % (after,))
+        with open(target, encoding="utf-8") as handle:
+            self.assertIn("Hello there", handle.read(),
+                          "the file the person opens lost the source text on the blocked line")
+        self.assertEqual(len(seen), 1, "the burn did not run: %r" % (seen,))
+        self.assertNotIn("Hello there", seen[0],
+                         "the automatic flow burned the source text of the blocked line")
+
+
 class AReTranslationCarriesTheNewVerdict(unittest.TestCase):
     """إعادة الترجمة على ملف المستخدم: حكم البوابة الجديد بيسافر مع الدمج.
 

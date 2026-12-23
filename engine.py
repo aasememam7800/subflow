@@ -1193,6 +1193,22 @@ def burn_source(srt):
     return temp, temp, ""
 
 
+def _write_tidy_document(srt, document, rows, sources, blocked):
+    """مستند الترجمة بعد الترتيب التلقائي: نفس الحجب على السطور اللي طلعت منه.
+
+    sources: فهرس الصف الأصلي لكل سطر نهائي (من reflow_with_source)، فالسطر
+    المحجوب وقطعته بيفضلوا محجوبين، والباقي زي ما هو.
+    """
+    wanted = {place for place, source in enumerate(sources) if source in blocked}
+    document.sync(rows)
+    for index, cue in enumerate(document.cues):
+        cue.blocked = index in wanted
+    document.target_file = str(srt)
+    if not _edoc.save_sidecar(document, srt):
+        _vc.log("Automatic tidy: the translation document was not written, so the "
+                "blocked lines are not recorded beside the file")
+
+
 def _write_translation_document(source_path, source_rows, rows, target_lang, target, blocked_places):
     """مستند الترجمة اللي جنب الملف: مصدر كل سطر، والحجب على السطور المحجوبة.
 
@@ -1254,12 +1270,29 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
     family = current_family(settings, srt)
     try:
         rows = _subtitles.read_subs(srt)
-        fixed = _subtitles.reflow(_subtitles.fix_timings(rows), family)
+        # الحجب حقيقة على السطر في المستند اللي جنب الملف. الترتيب بيعيد بناء
+        # الصفوف، فبيتنقل مع السطر اللي طلع منه - ومن غير كده المستند ما بقاش
+        # يوصف الملف، والحرق كان يرفضه كله ويمشي بنص المصدر.
+        document = _edoc.attach(srt, rows)
+        blocked = set(document.blocked())
+        fixed, sources = _subtitles.reflow_with_source(
+            _subtitles.fix_timings(rows), family, hard_breaks=blocked)
         # بعد التفريغ: تمريرة جودة القراءة (مقفولة افتراضيًا)
         fixed, _report = quality_pass(fixed, family, settings, srt)
-        _subtitles.write_srt(srt, fixed)
-        out["lines"] = len(fixed)
-        _vc.log("Automatic tidy: %d lines" % len(fixed))
+        if blocked and len(sources) != len(fixed):
+            # مش قادرين نعرف أي سطر نهائي جه من السطر المحجوب، فمفيش ترتيب:
+            # ملف بيتبني من غير ما نعرف حكم الحجب عليه أسوأ من ملف ما اترتبش.
+            _vc.log("Automatic tidy skipped: the reading pass changed the number of "
+                    "lines, so the blocked lines could not be carried to the new ones")
+            note(AUTO_NOTE_TIDY, step=AUTO_NOTE_TIDY,
+                 error="the reading pass changed the number of lines, so the tidy was "
+                       "skipped to keep the blocked lines recorded")
+        else:
+            _subtitles.write_srt(srt, fixed)
+            if blocked:
+                _write_tidy_document(srt, document, fixed, sources, blocked)
+            out["lines"] = len(fixed)
+            _vc.log("Automatic tidy: %d lines" % len(fixed))
     except _vc.Cancelled:
         raise
     except Exception as error:
