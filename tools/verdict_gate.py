@@ -42,6 +42,8 @@ import argparse
 import datetime
 import json
 import os
+import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -159,7 +161,7 @@ def aware(text):
     return datetime.datetime.fromisoformat(text)
 
 
-def collect(api, number, head_sha, issuers, comments=None):
+def collect(api, number, head_sha, issuers, comments=None, lands=None):
     """The validated, bound decision for one pull request."""
     pull = api.pull(number)
     # The tip of the base branch now, and only that. The sha frozen onto the
@@ -204,6 +206,7 @@ def collect(api, number, head_sha, issuers, comments=None):
         "pr": number,
         "head_sha": head_sha,
         "base_tip": base_tip,
+        "lands": lands if lands is not None else LandsAsRead(os.getcwd()),
         "merge_parents": _MergeParents(api, candidates),
         "author": "",
         "comment_at": aware(pull.get("created_at")),
@@ -229,6 +232,96 @@ def collect(api, number, head_sha, issuers, comments=None):
     # verdict had to name exactly to bind at all.
     result["base_sha"] = base_tip
     return result
+
+
+class LandsAsRead(object):
+    """Does this head still land on the current tip as the tree that was read?
+
+    Two questions, both measured in git rather than inferred from the graph:
+    is the tip an ancestor of the head, and does merging the tip into the head
+    produce the head's own tree. The second is what makes the rule safe - a
+    head can contain the tip and still have been changed after the review, and
+    then the merge tree is not the head tree and the verdict is void.
+    """
+
+    def __init__(self, root, git=None):
+        self._root = root
+        self._git = git or self._run_git
+        self._cache = {}
+
+    def _run_git(self, *args, **kwargs):
+        env = kwargs.get("env")
+        try:
+            proc = subprocess.run(("git",) + args, cwd=self._root, env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as error:
+            return 1, "", str(error)
+        return (proc.returncode, proc.stdout.decode("utf-8", "replace"),
+                proc.stderr.decode("utf-8", "replace"))
+
+    def __call__(self, head_sha, base_tip):
+        key = (head_sha, base_tip)
+        if key not in self._cache:
+            self._cache[key] = self._answer(head_sha, base_tip)
+        return self._cache[key]
+
+    MIN_GIT = (2, 38)
+    # The major and minor, anchored on the prefix git itself prints. The last
+    # token is not the version on every git: Apple's ends in "(Apple Git-148)"
+    # and some vendors append their own build, so reading the last token refused
+    # supported builds for a reason that had nothing to do with the code being
+    # judged. Anchored at the start, a suffix cannot reach the numbers, and a
+    # line that is not git's version line still parses to nothing.
+    VERSION = re.compile(r"^git version (\d+)\.(\d+)")
+
+    def _git_version(self):
+        """(version, the text git printed). The text is what a refusal names."""
+        code, out, _err = self._git("--version")
+        text = (out or "").strip()
+        if code != 0 or not text:
+            return None, text or "an unreadable git version"
+        found = self.VERSION.match(text)
+        if not found:
+            return None, text
+        return (int(found.group(1)), int(found.group(2))), text
+
+    def _answer(self, head_sha, base_tip):
+        code, _out, err = self._git("fetch", "--no-tags", "--quiet", "origin",
+                                    base_tip, head_sha)
+        if code != 0:
+            last = ((err or "").strip().splitlines() or ["no message"])[-1]
+            return False, "the two commits could not be fetched (%s)" % last
+        # The measurement is `merge-tree --write-tree` or nothing. A fallback
+        # would be a second implementation of the very thing this gate exists to
+        # measure, and when the two disagree the gate would approve a tree it
+        # did not compute with nothing in the output saying which one ran. A
+        # refusal that names the missing capability is a fact; a quieter
+        # approximation is a guess.
+        version, version_text = self._git_version()
+        if version is None or version < self.MIN_GIT:
+            return False, ("this git cannot answer the question: the gate needs "
+                           "`merge-tree --write-tree`, which git added in 2.38, and "
+                           "this is %s" % version_text)
+        code, out, err = self._git("merge-tree", "--write-tree", base_tip, head_sha)
+        tree = (out or "").strip().splitlines()[:1]
+        if code != 0 or not tree:
+            last = ((err or "").strip().splitlines() or [""])[-1]
+            return False, ("merging the current tip into the head does not land cleanly"
+                           + (" (%s)" % last if last else ""))
+        code, out, _err = self._git("rev-parse", head_sha + "^{tree}")
+        head_tree = (out or "").strip()
+        if code != 0 or not head_tree:
+            return False, "the head tree could not be read"
+        if tree[0] == head_tree:
+            return True, ""
+        # The rule has already decided: what would land is not what was read.
+        # The ancestry question only explains why, in words a person can act on.
+        code, _out, _err = self._git("merge-base", "--is-ancestor", base_tip, head_sha)
+        if code != 0:
+            return False, ("the head does not contain the current tip, so the merge "
+                           "would land as a tree nobody read")
+        return False, ("the merge tree %s is not the head tree %s"
+                       % (tree[0][:7], head_tree[:7]))
 
 
 class _MergeParents(dict):

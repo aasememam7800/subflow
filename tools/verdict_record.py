@@ -236,7 +236,11 @@ def bind(record, ctx):
       pr            the pull request the comment was posted on
       head_sha      the pull request's current head
       base_tip      the tip of the base branch right now, or None when it
-                    could not be read; a record must name it exactly
+                    could not be read; a record names the base it was issued
+                    on, and an older base is accepted only when the head still
+                    lands on the tip as the same tree
+      lands         callable(head_sha, base_tip) -> (bool, reason): does the
+                    head contain the tip and merge into its own tree
       merge_parents map tested_merge_sha -> list of parent shas (or absent)
       author        the login that posted the comment
       comment_at    aware datetime of the comment
@@ -262,19 +266,30 @@ def bind(record, ctx):
     if (issued - ctx["comment_at"]).total_seconds() > FUTURE_SKEW_SECONDS:
         return _reject("issued_at %s is later than the comment that carries it"
                        % record["issued_at"])
-    # The base is matched exactly, not by ancestry. A verdict governs one
-    # composition: this head on this base. An ancestor check passes a verdict
-    # issued on an older base, so "main moved forward" would read as "the
-    # verdict still holds" and the composition nobody reviewed would merge.
+    # A verdict names one composition: this head on this base. The base moves
+    # under it as the queue merges, so the question is not whether the base
+    # still has the same sha but whether the composition still lands the way it
+    # was read. The rule, set by the reviewer: the verdict holds when the head
+    # contains the current tip and the merge tree equals the head tree, and any
+    # content change voids it. Ancestry alone is not enough - a head can
+    # contain the tip and still have been changed after the review - so the
+    # equality is measured by `lands` rather than inferred from the graph.
     base_sha = record["base_sha"]
     base_tip = ctx.get("base_tip")
     if not base_tip:
         return _reject("the base tip could not be read, so the composition "
                        "this verdict names cannot be confirmed")
     if base_sha != base_tip:
-        return _reject("names base %s, but the base tip is %s; a verdict "
-                       "binds the exact base it was issued on"
-                       % (base_sha[:7], base_tip[:7]))
+        lands = ctx.get("lands")
+        if lands is None:
+            return _reject("names base %s, but the base tip is %s, and no merge "
+                           "tree was supplied to show it still lands as read"
+                           % (base_sha[:7], base_tip[:7]))
+        unchanged, why = lands(record["head_sha"], base_tip)
+        if not unchanged:
+            return _reject("names base %s, but the base tip is %s and the merge "
+                           "does not land as read: %s"
+                           % (base_sha[:7], base_tip[:7], why or "no reason given"))
     tested = record.get("tested_merge_sha")
     if tested:
         # Not `ctx.get(...) or {}`: a lazy mapping is empty until its first
