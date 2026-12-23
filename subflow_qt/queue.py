@@ -938,21 +938,20 @@ class QueuePanel(QtWidgets.QWidget):
         مسافر، فالسؤال بيتسأل مرة واحدة من المكان اللي بيجاوب عليه التشغيل.
         """
         try:
-            name = str(self.batch.run_engine() or "")
+            chosen = str(self.batch.run_engine() or "")
         except Exception:
-            name = ""
-        if name:
-            return name
-        # الفشل مش إجابة: بنرجع للقالب أو الافتراضي بدل ما الفوتر يفضل فاضي
-        try:
-            return str(self.batch.preset.engine_name
-                       or self.batch.engine.default_engine() or "")
-        except Exception:
+            # مش عارفين: ما بنخمّنش اسم محرك. الفوتر بيقول «مش معروف» بدل ما
+            # يسمّي القالب ويسيب الشخص يفتكر إنه عارف.
             return ""
+        # نفس قاعدة العامل بالحرف (engine.py:1394): الاسم الفاضي معناه الافتراضي،
+        # مش القالب. القالب ما بيدخلش في قرار التشغيل لما الاسم يطلع فاضي.
+        return chosen or str(translate.DEFAULT_ENGINE or "")
 
     def _engine_label(self):
         """اسم المحرك من قايمة المحرك نفسها — مفيش اسم محرك مكتوب هنا."""
         wanted = self._engine_that_will_run()
+        if not wanted:
+            return tr("engine_not_known")
         try:
             for label_text, code in self.batch.engine.translate_engines(self.batch.settings) or []:
                 if code == wanted:
@@ -962,4 +961,7 @@ class QueuePanel(QtWidgets.QWidget):
         return str(wanted).capitalize()
 
     def _engine_place(self):
-        return engine_place(self._engine_that_will_run())
+        wanted = self._engine_that_will_run()
+        if not wanted:
+            return "unknown"
+        return engine_place(wanted)

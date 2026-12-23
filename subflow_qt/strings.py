@@ -962,6 +962,8 @@ _TABLE = {
     'engine_note': ('محلي = Auto: Hy-MT3 الأول وبعده Argos، والاتنين على الجهاز - النص ما يطلعش منه. سحابي = المحركات اللي بتبعت النص بره: MyMemory وGoogle وDeepL وGoogle Cloud لو مفعّلين.',
                     'On this PC = Auto: Hy-MT3 first, then Argos, all on your machine and the text never leaves it. Online = the engines that send the text out: MyMemory, Google, and DeepL or Google Cloud when they are set up.'),
     'engine_place_unknown': ('مكان غير معروف', 'place unknown'),
+    # المحرك نفسه اللي مش معروف: الفوتر بيقول كده بدل ما يسمّي محرك ما اتأكدش منه
+    'engine_not_known': ('مش معروف', 'not known'),
     'engine_side_unknown': ('مش عارفين إذا كان النص بيطلع من الجهاز ولا لأ، فالشريحة مش بتقول «على الجهاز».',
                             'Could not tell whether the text leaves this machine, so the chip does not claim it stays on the PC.'),
     'style_current': ('الأسلوب الحالي', 'Current style'),

@@ -84,6 +84,48 @@ class TheFooterSaysTheEngineTheRunUses(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(queue._engine_place(), "online",
                          "Tools chose an online engine and the footer says on device")
 
+    def test_an_empty_engine_name_resolves_the_way_the_worker_resolves_it(self):
+        """الاسم الفاضي: العامل بيمشي الافتراضي (engine.py:1394)، والفوتر لازم يقول نفس الحاجة.
+
+        الفوتر كان بيرجع للقالب في الحالة دي، فالقالب Argos والتشغيل auto -
+        نفس الغلط اللي الفحص ده موجود عشانه، بس في الفرع اللي بيحصل لما
+        run_engine ترجّع فاضي.
+        """
+        import translate
+        window = self._conflicting_state()
+        queue = window.workspace.queue
+        window.batch.run_engine = lambda: ""
+        window.workspace.queue.refresh_summary()
+        self.assertEqual(queue._engine_place(), "on_device")
+        text = queue.footer.text()
+        self.assertNotIn("Argos", text,
+                         "the run resolves an empty engine name to %r, and the footer "
+                         "names the preset instead: %r" % (translate.DEFAULT_ENGINE, text))
+        self.assertIn(translate.DEFAULT_ENGINE.capitalize(), text,
+                      "the footer does not name the engine an empty setting resolves to: %r" % text)
+
+    def test_a_run_engine_that_raises_leaves_the_footer_unable_to_tell(self):
+        """run_engine اللي بيرمي: الفوتر بيقول إنه مش عارف، مش بيسمّي محرك."""
+        from subflow_qt.strings import tr
+
+        window = self._conflicting_state()
+        queue = window.workspace.queue
+
+        def boom():
+            raise RuntimeError("no answer")
+
+        window.batch.run_engine = boom
+        window.workspace.queue.refresh_summary()
+        text = queue.footer.text()
+        self.assertEqual(queue._engine_place(), "unknown",
+                         "the footer placed an engine nobody could establish: %r" % text)
+        self.assertNotIn(tr("on_device"), text,
+                         "the footer says on this PC for an engine it could not establish: %r" % text)
+        self.assertNotIn(tr("no_internet"), text,
+                         "the footer says no internet is needed for an engine it could "
+                         "not establish: %r" % text)
+        self.assertNotIn("Argos", text)
+
 
 if __name__ == "__main__":
     unittest.main()
