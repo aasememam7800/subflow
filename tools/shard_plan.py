@@ -48,7 +48,8 @@ def load_timings():
         data = {}
     files = data.get("files") or {}
     default = float(data.get("_default_seconds", 10.0))
-    return files, default
+    declared = data.get("_unmeasured")
+    return files, default, (list(declared) if isinstance(declared, list) else None)
 
 
 def weights(files, table, default):
@@ -62,6 +63,30 @@ def weights(files, table, default):
             out.append((path, default))
             unmeasured.append(name)
     return out, unmeasured
+
+
+def unmeasured_problems(unmeasured, declared, table):
+    """قايمة «مش مقاس» في الجدول لازم تطابق الشجرة.
+
+    من غير ده الجدول بيحمل قايمة حد كتبها بإيد مرة، والشجرة بتمشي: ملف جديد
+    بيدخل بوزن افتراضي ومحدش بيعرف، وملف قديم بيفضل في القايمة وهو اتقاس.
+    """
+    if declared is None:
+        return ["the timings table has no _unmeasured list, so a file with no "
+                "weight cannot be told apart from one nobody listed"]
+    problems = []
+    measured_now = set(unmeasured)
+    listed = set(declared)
+    for name in sorted(measured_now - listed):
+        problems.append("%s has no weight and is not in _unmeasured" % name)
+    for name in sorted(listed - measured_now):
+        if name in table:
+            problems.append("%s is in _unmeasured but the table gives it a weight"
+                            % name)
+        else:
+            problems.append("%s is in _unmeasured but is not a file the runner "
+                            "discovers" % name)
+    return problems
 
 
 def plan(files, table, default, of):
@@ -99,7 +124,7 @@ def main(argv=None):
     if not files:
         print("no test files discovered under %s" % TESTS_DIR)
         return 1
-    table, default = load_timings()
+    table, default, declared = load_timings()
     shards, load, unmeasured = plan(files, table, default, args.of)
 
     if args.check:
@@ -119,6 +144,7 @@ def main(argv=None):
             print("  unmeasured files (default %.1f s each): %s"
                   % (default, ", ".join(unmeasured)))
         problems = []
+        problems.extend(unmeasured_problems(unmeasured, declared, table))
         if missing:
             problems.append("never runs: " + ", ".join(missing))
         if duplicates:

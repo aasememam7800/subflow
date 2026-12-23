@@ -65,7 +65,7 @@ What that costs, so it is planned for and not complained about later:
   stops printing is not the same as a shard that is slow: check the timestamps
   between dots before calling it a hang.
 
-## Shard 3 is the slow one
+## No shard is slower by construction, and what that hides
 
 `tests/test_qt.py` used to carry 136 tests that open a window and probe media
 through ffmpeg, and it landed in shard 3. After the split it carries 18, and the
@@ -77,7 +77,9 @@ Shard 3 holds `tests/test_qt.py` together with
 
 Ask the planner rather than remembering a number:
 `python tools/shard_plan.py --check --of 4`. At this head it models every shard
-at 511.0 s (8.5 min) of test work out of 2044.1 s in total. A shard that runs
+at 655.5 s (10.9 min) of test work out of 2622.0 s in total, and 28 files carry
+the 5 s default because the table has no measurement for them - a balanced model
+over unmeasured files is balanced, not accurate. A shard that runs
 well past its modeled time is the one to read; a shard that prints nothing is a
 hang whatever its model says. The rule of thumb stands: dots with gaps of ten or
 twelve seconds are progress, and no new dot for several minutes is a hang worth
