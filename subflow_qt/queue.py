@@ -928,13 +928,31 @@ class QueuePanel(QtWidgets.QWidget):
             parts.append(bidi.count("%d" % partial, tr("state_partial")))
         return "  |  ".join(parts)
 
+    def _engine_that_will_run(self):
+        """المحرك اللي التشغيل هيمشي بيه فعلًا، من نفس الدالة اللي التشغيل بيستخدمها.
+
+        قبل كده الفوتر كان بيقرا اسم المحرك من القالب، والتشغيل بيقراه من
+        إعدادات صفحة الأدوات الأول: صفحة الأدوات على Google والبطاقة ما
+        اتلمستش = النص بيروح Google، والفوتر بيقول Argos و«على الجهاز» و«مش
+        محتاج إنترنت». السطر ده كان بيطمّن المستخدم إن نصه ما سابش الجهاز وهو
+        مسافر، فالسؤال بيتسأل مرة واحدة من المكان اللي بيجاوب عليه التشغيل.
+        """
+        try:
+            name = str(self.batch.run_engine() or "")
+        except Exception:
+            name = ""
+        if name:
+            return name
+        # الفشل مش إجابة: بنرجع للقالب أو الافتراضي بدل ما الفوتر يفضل فاضي
+        try:
+            return str(self.batch.preset.engine_name
+                       or self.batch.engine.default_engine() or "")
+        except Exception:
+            return ""
+
     def _engine_label(self):
         """اسم المحرك من قايمة المحرك نفسها — مفيش اسم محرك مكتوب هنا."""
-        preset = self.batch.preset
-        try:
-            wanted = preset.engine_name or self.batch.engine.default_engine()
-        except Exception:
-            wanted = preset.engine_name or ""
+        wanted = self._engine_that_will_run()
         try:
             for label_text, code in self.batch.engine.translate_engines(self.batch.settings) or []:
                 if code == wanted:
@@ -944,8 +962,4 @@ class QueuePanel(QtWidgets.QWidget):
         return str(wanted).capitalize()
 
     def _engine_place(self):
-        try:
-            name = self.batch.preset.engine_name or self.batch.engine.default_engine()
-        except Exception:
-            name = ""
-        return engine_place(name)
+        return engine_place(self._engine_that_will_run())
