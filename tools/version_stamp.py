@@ -223,6 +223,39 @@ def stamp_mismatch(expected, file_version, product_version, raw_file_version):
 VERIFY_OPTIONS = ("--file-version", "--product-version", "--raw-file-version")
 
 
+def check_release_file(release_path, latest_path, version, names, hashes_path=None):
+    """--check-release: the same rule the read-back runs, called from the workflow.
+
+    release_problems was exercised by tests and called by nothing, so the rule that
+    ran at publish time was the shell and the rule that was tested was this module.
+    Now the workflow calls this, and the shell checks stay as the sentences a
+    failure prints.
+    """
+    import json
+    with open(release_path, encoding="utf-8") as handle:
+        release = json.load(handle)
+    latest_tag = None
+    if latest_path:
+        try:
+            with open(latest_path, encoding="utf-8") as handle:
+                latest_tag = json.load(handle).get("tag_name")
+        except (OSError, ValueError):
+            latest_tag = ""
+    hashes = None
+    if hashes_path:
+        hashes = {}
+        with open(hashes_path, encoding="utf-8") as handle:
+            for line in handle:
+                parts = line.split()
+                if len(parts) == 2:
+                    hashes[parts[1].lstrip("*")] = parts[0].lower()
+    problems = release_problems(release, version, names, hashes=hashes,
+                               latest_tag=latest_tag)
+    for problem in problems:
+        print(problem)
+    return 1 if problems else 0
+
+
 def main(argv=None):
     """--verify-stamp: compare what a built exe reports against APP_VERSION.
 
@@ -235,6 +268,32 @@ def main(argv=None):
     that can be told a different constant is not a check on what was built.
     """
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--check-release"]:
+        rest = list(args[1:])
+        values = {"--release": None, "--latest": None, "--version": None,
+                  "--hashes": None}
+        names = []
+        while rest:
+            key = rest.pop(0)
+            if key == "--name":
+                if not rest:
+                    print("--name needs a value")
+                    return 2
+                names.append(rest.pop(0))
+                continue
+            if key not in values:
+                print("unknown option: %s" % key)
+                return 2
+            if not rest:
+                print("%s needs a value" % key)
+                return 2
+            values[key] = rest.pop(0)
+        if not values["--release"] or not values["--version"] or not names:
+            print("usage: version_stamp.py --check-release --release FILE "
+                  "[--latest FILE] --version X --name NAME [--name NAME] [--hashes FILE]")
+            return 2
+        return check_release_file(values["--release"], values["--latest"],
+                                  values["--version"], names, values["--hashes"])
     if args[:1] != ["--verify-stamp"]:
         print("usage: version_stamp.py --verify-stamp --file-version X "
               "--product-version X --raw-file-version X")
@@ -320,6 +379,17 @@ ZERO_REFUSAL = re.compile(r"\^0\+\(\\\.0\+\)\{1,3\}")
 SHA_BOTH = re.compile(r'sha256sum\s+"\$base"\s+"\$legacy"')
 GUARDED_LEGACY = re.compile(r'legacy="\$\{INSTALLER_LEGACY_NAME:-\}"')
 ISS_VERSION_KEYS = ("VersionInfoVersion", "VersionInfoProductVersion")
+# المقارنات نفسها، مش الحقول: أربع مقارنات في خطوات النشر كان ممكن تتشال
+# والاختبارات كلها تفضل خضرا لأنها كانت بتدور على اسم الحقل مش على المقارنة.
+REQUIRED_COMPARISONS = {
+    "the digest compared to this build's checksum":
+        '[ "$got_digest" != "sha256:$want_hash" ]',
+    "releases/latest compared to this tag": '[ "$latest_tag" != "$tag" ]',
+    "the exact asset set compared to this build's names":
+        '[ "${on_release[*]:-}" != "${wanted[*]:-}" ]',
+    "both names uploaded, not the new one only":
+        'for name in "$INSTALLER_NAME" "$INSTALLER_LEGACY_NAME"; do',
+}
 
 
 def built_version_problem(value):
@@ -512,6 +582,9 @@ def publish_problems(workflow):
                             "it, so a missing export dies as an unbound variable under "
                             "set -u instead of naming what is missing")
     upload = step_block(workflow, UPLOAD_STEP)
+    if upload and REQUIRED_COMPARISONS["both names uploaded, not the new one only"] not in upload:
+        problems.append("the upload step does not loop over both installer names, so the "
+                        "legacy asset can be dropped without a test noticing")
     if not upload:
         problems.append("publish-installer.yml has no step named %r, so the installers "
                         "reach the release by hand or not at all" % UPLOAD_STEP)
@@ -533,6 +606,10 @@ def publish_problems(workflow):
         problems.append("publish-installer.yml has no step named %r, so nothing checks "
                         "what the release actually carries" % RELEASE_READBACK_STEP)
     else:
+        if "--check-release" not in readback:
+            problems.append("the read-back step does not call version_stamp.py "
+                            "--check-release, so the tested rule has no production caller "
+                            "and only the shell decides")
         if "repos/$REPO/releases/latest" not in readback:
             problems.append("the read-back step does not ask releases/latest, which is the "
                             "endpoint every installed copy reads")
@@ -544,6 +621,12 @@ def publish_problems(workflow):
             if needle not in readback:
                 problems.append("the read-back step does not assert %s, which the updater "
                                 "requires before it will download anything" % needle)
+        for label in ("the digest compared to this build's checksum",
+                      "releases/latest compared to this tag",
+                      "the exact asset set compared to this build's names"):
+            if REQUIRED_COMPARISONS[label] not in readback:
+                problems.append("the read-back step no longer makes the comparison for %s; "
+                                "reading the field is not checking it" % label)
         if ".assets" not in readback:
             problems.append("the read-back step does not read the release's asset list")
         if '"$artifact/setup.sha256"' not in readback:
