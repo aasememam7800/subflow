@@ -179,12 +179,14 @@ def test_a_run_with_a_user_setting_cannot_pass_as_the_shipped_defaults_run():
     parser = e2e_smoke.build_parser()
     plain = parser.parse_args(["--media", "m.mp4"])
     assert e2e_smoke.changed_settings(e2e_smoke.requested_settings(plain)) == []
-    assert e2e_smoke.report_source("shipped defaults", []) == "shipped defaults"
+    assert (e2e_smoke.report_source("shipped model and engine only", [])
+            == "shipped model and engine only")
 
     asked = parser.parse_args(["--media", "m.mp4", "--denoise"])
     changed = e2e_smoke.changed_settings(e2e_smoke.requested_settings(asked))
     assert changed == ["denoise"], changed
-    assert e2e_smoke.report_source("shipped defaults", changed) == "overridden"
+    assert (e2e_smoke.report_source("shipped model and engine only", changed)
+            == "overridden")
 
     text = _report_text({"media": "m.mp4", "media_source": "committed",
                          "settings_source": "overridden", "model": "small",
@@ -193,7 +195,7 @@ def test_a_run_with_a_user_setting_cannot_pass_as_the_shipped_defaults_run():
                          "run_settings": dict(e2e_smoke.BASELINE_SETTINGS,
                                               denoise=True)},
                         [("1 media exists", True, "m.mp4")])
-    assert not any(line.startswith("settings: shipped defaults (")
+    assert not any(line.startswith("settings: shipped model and engine only (")
                    for line in text.splitlines()), text
 
 
@@ -207,7 +209,7 @@ def test_a_cuda_run_that_fell_back_to_the_processor_fails_the_check():
 
 def test_the_report_says_which_settings_ran_and_what_was_not_covered():
     payload = {"media": "m.mp4", "media_source": "committed",
-               "settings_source": "shipped defaults", "model": "small",
+               "settings_source": "shipped model and engine only", "model": "small",
                "engine": "auto", "run_settings": dict(e2e_smoke.BASELINE_SETTINGS),
                "not_covered": e2e_smoke.not_covered("cpu")}
     text = _report_text(payload, [("1 media exists", True, "m.mp4")])

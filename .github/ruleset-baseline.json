@@ -1,0 +1,26 @@
+{
+ "bypass": 0,
+ "contexts": [
+  "build",
+  "parity",
+  "static",
+  "tests (shard 1 of 4)",
+  "tests (shard 2 of 4)",
+  "tests (shard 3 of 4)",
+  "tests (shard 4 of 4)",
+  "verdict/code",
+  "verdict/readiness"
+ ],
+ "enforcement": "active",
+ "id": 29845570,
+ "name": "main: pull request, required checks, up to date",
+ "present": true,
+ "rule_types": [
+  "deletion",
+  "non_fast_forward",
+  "pull_request",
+  "required_status_checks"
+ ],
+ "strict": true,
+ "updated_at": "2026-12-20T19:38:35Z"
+}

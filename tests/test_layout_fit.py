@@ -31,7 +31,7 @@ try:
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
 
-from test_qt import FakeEngine  # noqa: E402
+from test_qt import FakeEngine, make_srt  # noqa: E402
 
 WINDOW_W = 1060
 WINDOW_H = 760
@@ -153,6 +153,25 @@ def chevron_ink(button):
                for x in range(frame, image.width() - frame)
                if not (rect.left() <= x <= rect.right())]
     return inside, outside, rect
+def undo_look(button):
+    """شكل زرار «تراجع» اللي اترسم فعلًا، مش الستايل اللي مكتوب.
+
+    edge: عدد البكسلات المرسومة في أول عمود — يعني الحد بتاع الزرار.
+    bright: عدد بكسلات النص الفاتحة (فوق 600 من 765).
+
+    المقفول بيرسم نص خفيف ومن غير حد، والشغّال بيرسم حد ونص فاتح. الأرقام
+    المقاسة على 1060x760: مقفول 0 حد و0-4 فاتح، شغّال 29 حد و154-160 فاتح.
+    """
+    image = button.grab().toImage()
+    edge = sum(1 for y in range(image.height())
+               if image.pixelColor(0, y).alpha() > 0)
+    bright = 0
+    for x in range(image.width()):
+        for y in range(image.height()):
+            color = image.pixelColor(x, y)
+            if color.alpha() > 0 and color.red() + color.green() + color.blue() > 600:
+                bright += 1
+    return edge, bright
 
 
 def walk(widget):
@@ -1431,6 +1450,78 @@ class LayoutFitTest(unittest.TestCase):
                                 "%s: failure and normal states share a colour" % lang)
             self.assertEqual(failed_color.lower(), QtGui.QColor(colors["danger"]).name().lower())
             self.assertFalse(retry.isVisible(), "%s: Retry stayed after recovery" % lang)
+
+    def test_the_undo_button_looks_disabled_when_there_is_nothing_to_undo(self):
+        """«تراجع» مقفول فعلًا، وشكله بيقول كده كمان.
+
+        كان مقفول (isEnabled False) وباين شغّال: نفس الحد ونص مقروء 5.2:1،
+        فالسطر اللي جنبه بيقول «مفيش تعديل لسه» والزرار بيقول العكس. الفحص
+        بيقيس اللي اترسم: المقفول من غير حد ونصه خفيف، والشغّال بحد ونص فاتح.
+        """
+        from subflow_qt import strings
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            for _ in range(3):
+                self.app.processEvents()
+            undo = window.workspace.lines.strip_undo
+            self.assertFalse(undo.isEnabled(), "%s: Undo is enabled with no edits" % lang)
+            self.assertEqual(window.workspace.lines.strip_text.text(),
+                             strings.tr("no_edits"),
+                             "%s: the strip should say there is nothing to undo" % lang)
+            edge, bright = undo_look(undo)
+            self.assertEqual(edge, 0,
+                             "%s: the disabled Undo still draws a button border" % lang)
+            self.assertLessEqual(bright, 10,
+                                 "%s: the disabled Undo draws %d bright pixels - it reads as live"
+                                 % (lang, bright))
+
+            window.lineset.load(make_srt(None, "undo.srt", lines=3))
+            window.lineset.set_text(0, "edited for the undo test")
+            window.workspace.lines.refresh()
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertTrue(undo.isEnabled(), "%s: Undo stayed disabled after an edit" % lang)
+            edge, bright = undo_look(undo)
+            self.assertGreaterEqual(edge, 20,
+                                    "%s: the live Undo draws no border (%d px)" % (lang, edge))
+            self.assertGreaterEqual(bright, 100,
+                                    "%s: the live Undo draws only %d bright pixels" % (lang, bright))
+
+    def test_the_edited_count_uses_the_right_number_form(self):
+        """عدد السطور المعدّلة بيتقال بصيغته، مش بقالب جمع واحد.
+
+        العربي أربع حالات — واحد «سطر واحد»، اتنين «سطرين»، ٣-١٠ «سطور»،
+        ١١ وأكتر «سطر» — والإنجليزي حالتين. «عدّلت 1 سطور» كان بيظهر كل
+        مرة المستخدم يعدّل سطر واحد، وده أكتر نص بيتقري في الشريط.
+        """
+        from subflow_qt import strings
+        expected = {
+            "en": {1: "Edited 1 line", 2: "Edited 2 lines",
+                   3: "Edited 3 lines", 11: "Edited 11 lines"},
+            "ar": {1: "عدّلت سطر واحد", 2: "عدّلت سطرين",
+                   3: "عدّلت 3 سطور", 11: "عدّلت 11 سطر"},
+        }
+        for lang in ("en", "ar"):
+            window = self.make(lang, queued=True)
+            for _ in range(3):
+                self.app.processEvents()
+            window.lineset.load(make_srt(None, "counts.srt", lines=12))
+            for count in (1, 2, 3, 11):
+                for index in range(count):
+                    window.lineset.set_text(index, "edited %d" % index)
+                window.workspace.lines.refresh()
+                for _ in range(3):
+                    self.app.processEvents()
+                self.assertEqual(window.lineset.edits, count,
+                                 "%s: expected %d edits" % (lang, count))
+                strip = window.workspace.lines.strip_text.text()
+                wanted = expected[lang][count]
+                self.assertTrue(strip.startswith(wanted),
+                                "%s: %d edits read %r, wanted %r"
+                                % (lang, count, strip, wanted))
+                self.assertEqual(strings.edited_count(count), wanted,
+                                 "%s: the formatter says %r for %d"
+                                 % (lang, strings.edited_count(count), count))
 
     # ---------- الشاشة كلها ----------
     def test_no_two_visible_widgets_overlap_anywhere(self):

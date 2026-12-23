@@ -723,3 +723,63 @@ class ProtectionUndoTest(unittest.TestCase):
         editor_document.merge_translation(
             document, machine, source, write=lambda rows: written.append(list(rows)) or "x")
         self.assertEqual([row[2] for row in written[-1]][1], "new two")
+
+
+class _NoLines(object):
+    """lineset فاضي: المعاينة بتقرا منه المسار والسطور بس."""
+
+    path = ""
+    lines = []
+    selected = None
+
+
+class OutlineZeroTest(unittest.TestCase):
+    """سمك الحدود 0 («بدون حدود») اختيار حقيقي في بانل الحرق.
+
+    الحرق بيسيبه 0 (engine.auto_style بيمرّر القيمة زي ما هي)، لكن المعاينة
+    كانت بتقراها بـ`or 2`، فالكادر اللي المستخدم بيشوفه كان بحدود واللي
+    بيتحرق من غيرها.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def seen_outline(self, engine):
+        """سمك الحدود اللي burn_style استلمه فعلًا."""
+        seen = {}
+
+        def burn_style(size, color, position, outline, font=""):
+            seen["outline"] = outline
+            return ""
+
+        engine.burn_style = burn_style
+        return seen
+
+    def test_a_zero_outline_reaches_the_editor_preview(self):
+        from subflow_qt import pages_editor
+        engine = FakeEngine()
+        page = pages_editor.EditorPage(engine, {"outline": 0})
+        self.addCleanup(destroy, page)
+        seen = self.seen_outline(engine)
+        page._style_for_preview()
+        self.assertEqual(seen.get("outline"), 0,
+                         "the preview drew an outline the burn does not use")
+        # والغياب لسه معناه الافتراضي، مش صفر
+        missing_engine = FakeEngine()
+        missing_page = pages_editor.EditorPage(missing_engine, {})
+        self.addCleanup(destroy, missing_page)
+        missing_seen = self.seen_outline(missing_engine)
+        missing_page._style_for_preview()
+        self.assertEqual(missing_seen.get("outline"), 2)
+
+    def test_a_zero_outline_reaches_the_cue_preview(self):
+        from subflow_qt.cuepreview_panel import CuePreviewPanel
+        engine = FakeEngine()
+        panel = CuePreviewPanel(engine, _NoLines(), {"outline": 0})
+        self.addCleanup(destroy, panel)
+        seen = self.seen_outline(engine)
+        panel._style()
+        self.assertEqual(seen.get("outline"), 0,
+                         "the cue preview drew an outline the burn does not use")

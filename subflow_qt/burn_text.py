@@ -17,6 +17,7 @@
 import math
 
 from PySide6 import QtCore, QtGui
+from subtitles import DEFAULT_OUTLINE
 
 from . import bidi, theme
 
@@ -141,7 +142,7 @@ def draw(painter, rect, text, style=None, anchor=None):
         top = rect.bottom() - rect.height() * 0.08 - total
     # سُمك الحافة بيتحجّم مع الخط: ٣ على grid الـ288 مش ٣ بكسل على شاشة صغيرة
     scale = max(0.35, rect.height() / GRID_HEIGHT)
-    outline = int(round(int(style.get("outline", 3) or 0) * scale))
+    outline = int(round(int(style.get("outline", DEFAULT_OUTLINE) or 0) * scale))
     color = QtGui.QColor(str(style.get("color") or "#FFFFFF"))
     painter.save()
     painter.setRenderHint(QtGui.QPainter.Antialiasing)

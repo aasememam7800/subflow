@@ -10,6 +10,8 @@ import random
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from subtitles import DEFAULT_OUTLINE
+
 from . import bidi, burn_text, theme
 from .strings import tr
 from .widgets import label
@@ -68,7 +70,7 @@ class VideoSurface(QtWidgets.QGraphicsView):
         self.video_item = None
         self.text = ""
         self.style = {"font_size": 28, "color": "#FFFFFF", "position": "Bottom",
-                      "outline": 3, "family": ""}
+                      "outline": DEFAULT_OUTLINE, "family": ""}
         self._picture = None
         self.player = None
         # مستطيل الصورة جوه السطح (16:9 جوّه المساحة المتاحة)، ومكانه هو اللي
@@ -1018,7 +1020,7 @@ class LineDetail(QtWidgets.QWidget):
             return
         family = self.style.get("family") or tr("lang_auto")
         bits = ["%s %s" % (family, bidi.number(self.style.get("font_size", 28))),
-                tr("outline_line") % bidi.percent(self.style.get("outline", 3))]
+                tr("outline_line") % bidi.percent(self.style.get("outline", DEFAULT_OUTLINE))]
         self.style_line.setText("  ·  ".join(str(bit) for bit in bits if str(bit).strip()))
 
     def _commit(self, field):
