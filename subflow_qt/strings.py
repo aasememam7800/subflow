@@ -53,6 +53,8 @@ _TABLE = {
     "watch_quit_app": ("اخرج من Mihbar", "Quit Mihbar"),
     "watch_tray_hint": ("قفل النافذة بيسيب Mihbar شغّال جنب الساعة. عشان توقفه اختار «اخرج من Mihbar».",
                         "Closing the window keeps Mihbar running in the system tray. Choose Quit Mihbar to stop it."),
+    "close_page_still_running": ("فيه شغل لسه شغّال في النافذة دي وما وقفش. تستنى لحد ما يخلص، ولا تقفل على الشغل اللي فيه؟",
+                                 "Work is still running in this window and has not stopped. Wait for it, or close over it?"),
     "watch_no_tray": ("أيقونة جنب الساعة مش متاحة. سيب النافذة مفتوحة؛ قفلها بيوقّف المراقبة.",
                       "The system tray is unavailable. Keep the window open; closing it stops the watch."),
     "watch_activity": ("سجل المراقبة", "Watch activity"),
