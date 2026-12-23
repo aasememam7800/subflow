@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SubFlow 4.x (واجهة PySide6). تشغيل: python subflow_qt_main.py"""
+"""Mihbar 4.x (واجهة PySide6). تشغيل: python subflow_qt_main.py"""
 import sys
 import traceback
 
@@ -45,10 +45,14 @@ def main():
         engine.log_exception("high-DPI rounding policy failed")
 
     app = QtWidgets.QApplication(sys.argv)
+    # الثيم قبل أي نافذة، مش بعد ما نتأكد إننا صاحبين الجلسة: في نسخة تانية
+    # مفتوحة بنطلّع رسالة هنا، والرسالة اللي بتطلع قبل الثيم بتبان مستطيل أبيض
+    # على برنامج غامق. الثيم على QApplication كله، فمش محتاج نافذة.
+    theme.apply(app, bool(settings.get("dark")), settings.get("font_scale", 100))
     if not engine.claim_session():
         # نسخة تانية ماسكة الجلسة: بنجيب نافذتها لو نقدر، ونقول للمستخدم بوضوح،
         # وبعدين نقفل من غير ما نلمس النسخة التانية ولا إعداداتها.
-        engine.log("Another SubFlow window is open - leaving this copy")
+        engine.log("Another Mihbar window is open - leaving this copy")
         from subflow_qt.strings import tr
         # النافذة مش بتبان أول ما العملية التانية تبدأ، فالرفع بيستنى لحد ما تظهر
         raised = engine.raise_other_window()
@@ -62,7 +66,7 @@ def main():
             return 0
         message = (tr("already_open_file_lost") % len(handed)) if raised \
             else tr("already_open_manual")
-        QtWidgets.QMessageBox.information(None, "SubFlow 4", message)
+        QtWidgets.QMessageBox.information(None, "Mihbar 4", message)
         return 0
     updates_enabled = sys.platform == "win32" and getattr(sys, "frozen", False)
     if updates_enabled:
@@ -79,7 +83,6 @@ def main():
         except OSError:
             engine.log_exception("Could not create installer safety mutex")
             updates_enabled = False
-    theme.apply(app, bool(settings.get("dark")), settings.get("font_scale", 100))
     window = MainWindow(engine, settings)
     window.apply_direction()
     window.show()
@@ -91,8 +94,11 @@ def main():
         # A private location under the existing app data tree keeps downloads
         # out of the install directory and normally on a volume with MOTW.
         download_dir = Path(engine.logs_dir()).parent / "updates"
-        window.update_notice = UpdateNotice(window, engine.APP_VERSION, download_dir,
-                                            engine.log, settings)
+        # attach_update_notice puts the visible "check now" entry in the app
+        # menu at the same moment the updater exists, so the entry and the
+        # thing it drives cannot drift apart.
+        window.attach_update_notice(UpdateNotice(window, engine.APP_VERSION, download_dir,
+                                                 engine.log, settings))
     return app.exec()
 
 

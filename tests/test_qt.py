@@ -756,7 +756,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
             _engine, window = self.make()
             # الشاشة الواحدة ملهاش «سطر حالة» في صفحة التفريغ؛ العنوان اللي
             # في رأس السطور هو الودجت اللي الحركة بتشتغل عليه هنا.
-            label = window.workspace.lines.header_widget.title
+            label = window.workspace.pipeline_strip.line
             animation = motion.fade_in(label)
             self.assertIsNotNone(animation)
             self.assertEqual(animation.duration(), motion.BASE)
