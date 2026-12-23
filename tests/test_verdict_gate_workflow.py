@@ -461,6 +461,34 @@ class ACommentOnAPlainIssue(unittest.TestCase):
             self.assertIn("steps.base.outputs.skip != 'true'", block,
                           "%s runs even when the gate was asked about a plain issue" % name)
 
+    def test_the_old_step_fails_on_the_same_bash(self):
+        """التحكم السالب: على نفس الـbash، الخطوة القديمة لازم تفشل مش تتخطى.
+
+        الاختبارات اللي فوق بتتخطى لو مفيش bash يشتغل. ده صح في ذاته، بس لو
+        ده الطريق الوحيد، فإصلاح ممكن يبان شغال وهو بيتخطى. الاختبار ده بياخد
+        شكل الخطوة القديمة - قراية pulls/<n> على طول - وبيشغّلها بنفس المساعد
+        ونفس gh المزيف، وبيتأكد إنها بترجع 1. يعني لما الـbash موجود، الفرق
+        بين القديم والجديد بيتقاس؛ ولما مش موجود، الاتنين بيتخطوا مع بعض
+        والسبب مكتوب، فمفيش نجاح كاذب في الحالتين.
+        """
+        old_step = (
+            "set -euo pipefail\n"
+            'number=259\n'
+            'ref="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .base.ref)"\n'
+            'if [ -z "$ref" ] || [ "$ref" = "null" ]; then\n'
+            '  echo "::error::could not resolve the base ref for $GITHUB_EVENT_NAME"\n'
+            "  exit 1\n"
+            "fi\n"
+            'echo "ref=$ref" >> "$GITHUB_OUTPUT"\n')
+        result, written, asked = run_step(old_step + "", "issue", number=259)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        # The read fails under set -e, so the step dies before its own message:
+        # what proves the old shape failed is the 404 and the non-zero exit.
+        self.assertIn("Not Found", result.stderr)
+        self.assertNotIn("ref=main", written)
+        # ونفس السؤال اللي الخطوة الجديدة بتسأله قبل كده: هي issue ولا PR
+        self.assertFalse([path for path in asked if "/issues/" in path], asked)
+
     def test_an_unreadable_issue_does_not_take_the_quiet_path(self):
         """A failed read is not the same answer as "not a pull request"."""
         block = step_block(read(), "Resolve the base ref this gate must run from")
