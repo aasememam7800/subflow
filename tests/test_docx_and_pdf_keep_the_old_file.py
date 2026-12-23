@@ -69,13 +69,18 @@ class DocxKeepsTheOldFileTests(unittest.TestCase):
 
 
 class PdfKeepsTheOldFileTests(unittest.TestCase):
+    """fpdf2 و python-bidi من requirements.txt: التصدير لـPDF مش بيشتغل من غيرهم،
+    فالاختبار بيفشل لو مش موجودين بدل ما يعدّي من غير ما يجرّب حاجة."""
+
     def setUp(self):
         try:
             import fpdf  # noqa: F401
-        except Exception:
-            self.skipTest("fpdf2 not installed")
-        if not exports._find_font()[0]:
-            self.skipTest("no font with Arabic support on this machine")
+        except Exception as error:
+            self.fail("fpdf2 is a release dependency (requirements.txt) and the PDF "
+                      "export cannot run without it: %s" % error)
+        self.assertTrue(exports._find_font()[0],
+                        "no Arabic-capable font on this machine, so the PDF export "
+                        "cannot produce a file and this test would prove nothing")
         self.folder = tempfile.mkdtemp()
         self.path = os.path.join(self.folder, "subs.pdf")
         with open(self.path, "wb") as handle:

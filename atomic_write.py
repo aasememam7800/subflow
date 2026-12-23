@@ -107,14 +107,31 @@ def _remove_quietly(path):
         pass
 
 
+def _sync_file(path):
+    """Push the temp file's own bytes to the device before it is renamed."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 @contextmanager
 def atomic_path(path):
     """A temp path beside the destination that becomes it only if the block completes.
 
     For writers that take a path rather than a handle - zipfile and fpdf both
-    do - so they get the same guarantee as atomic_write: the destination is
-    replaced after the write finishes, and a failure leaves the old file
-    exactly as it was.
+    do. This is the one implementation of the rule: atomic_write is written on
+    top of it, so there is a single place where a file is flushed, fsynced and
+    renamed.
+
+    What it guarantees: a process that dies inside the block leaves the
+    destination exactly as it was, and a completed block leaves the destination
+    replaced by the temp file's bytes, flushed and fsynced.
+
+    What it does not guarantee: that the rename itself survives a power cut on
+    every platform. The directory is fsynced where the platform allows it, and
+    that is best effort on Windows, which cannot open a directory to fsync it.
     """
     folder = os.path.dirname(os.path.abspath(path)) or "."
     os.makedirs(folder, exist_ok=True)
@@ -123,6 +140,7 @@ def atomic_path(path):
     os.close(descriptor)
     try:
         yield temp
+        _sync_file(temp)
         if os.path.exists(path):
             _keep_mode(path, temp)
         _replace(temp, path)
@@ -132,33 +150,17 @@ def atomic_path(path):
         raise
 
 
+@contextmanager
 def atomic_write(path, encoding="utf-8", newline=None, errors=None):
     """Open a text handle whose contents reach path only if the block completes.
 
     The handle is a normal text file object: write to it as you would to the
     destination. Do not close it yourself; leaving the block closes it after the
-    flush and fsync.
+    flush and fsync, and the file is renamed into place by atomic_path.
     """
-    folder = os.path.dirname(os.path.abspath(path)) or "."
-    os.makedirs(folder, exist_ok=True)
-    descriptor, temp = tempfile.mkstemp(
-        prefix="." + os.path.basename(path) + ".", suffix=".part", dir=folder)
-    try:
-        with os.fdopen(descriptor, "w", encoding=encoding, newline=newline,
-                       errors=errors) as handle:
-            descriptor = None  # the file object owns it now
+    with atomic_path(path) as temp:
+        with open(temp, "w", encoding=encoding, newline=newline,
+                  errors=errors) as handle:
             yield handle
             handle.flush()
             os.fsync(handle.fileno())
-        if os.path.exists(path):
-            _keep_mode(path, temp)
-        _replace(temp, path)
-        _sync_folder(folder)
-    except BaseException:
-        if descriptor is not None:
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
-        _remove_quietly(temp)
-        raise
