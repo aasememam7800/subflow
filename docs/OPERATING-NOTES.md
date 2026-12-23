@@ -27,6 +27,20 @@ one pair of eyes, not two, and the label says so.
 general case in Rule 36 does not depend on them and stands unchanged; the
 section that named them is then deleted rather than left pointing at nothing.
 
+## Green where, on what
+
+A test that runs a shell, resolves an executable, depends on a path separator, on
+where a temporary directory lands, or on an interpreter version is not proven until
+it has run on the Windows runner. Three cases on 23 December made the point in one
+day: the runner guards needed Python 3.11 and failed everywhere else for the wrong
+reason; a git read raced a repack in another worktree and reported a pack as
+damaged; and a control that put a fake `git` on `PATH` reached the real git on the
+runner, because bash there resolves its own first.
+
+So "the tests pass" is an incomplete sentence. A branch body says which of its
+tests have only run on Linux, and a reviewer is entitled to ask "green where, on
+what" about any claim of green that does not say.
+
 ## Which evidence lines a check emits today
 
 The runner prints no executed or excluded counts, and the workflow token cannot
