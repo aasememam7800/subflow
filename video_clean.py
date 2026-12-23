@@ -5203,6 +5203,21 @@ def file_label(path):
     return text
 
 
+def engine_note_keys(engine):
+    """مفاتيح الملاحظات اللي تتعرض تحت اختيار المحرك.
+
+    auto وhy-mt3 وargos بيشتغلوا على الجهاز، فمفيش ملاحظة إنترنت ليهم. قبل كده
+    أي محرك مش argos كان بياخد «MyMemory محتاج إنترنت وله حد يومي»، فـauto
+    وhy-mt3 - وهما على الجهاز - كانوا بيقولوا للمستخدم إنهم محتاجين نت.
+    """
+    name = str(engine or "").strip().lower()
+    if name == "google":
+        return ["Google needs an internet connection. Argos works offline."]
+    if name in ("mymemory", "deepl", "google_cloud"):
+        return ["MyMemory needs an internet connection and has a daily limit."]
+    return []
+
+
 def describe_argv(argv):
     """سطر للسجل: الخيارات زي ما هي، والمسارات باسم الملف بس.
 
@@ -5972,9 +5987,7 @@ class TranslateTab:
         engine = self.engine()
         if engine != "argos":
             self.download_btn.state(["disabled"])
-            notes = [t("Google needs an internet connection. Argos works offline.")
-                     if engine == "google"
-                     else t("MyMemory needs an internet connection and has a daily limit.")]
+            notes = [t(key) for key in engine_note_keys(engine)]
             notes.append(t("Automatic translation of Egyptian dialect is rough. Read it before you use it."))
             self.info.configure(text="\n".join(notes),
                                 fg=theme_color(self.info.winfo_toplevel(),
