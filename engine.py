@@ -976,7 +976,17 @@ def burn(video, srt, job, on_status, style, top=False):
         _discard(temp)
 
 def burn_vertical(video, srt, job, on_status, style):
-    return _vc.burn_vertical(video, srt, job, on_status, style)
+    """حرق عمودي: نفس قاعدة الحجب، لأن دي طريق تانية للحرق.
+
+    الحرق العمودي بيرسم الكابشن بنفسه (vertical_output) فمش بيعدي على
+    burn_subs؛ القاعدة بتتطبق هنا على الملف اللي بيقراه فعلًا، من نفس القارئ
+    الواحد اللي الحرق الأفقي والمعاينة بيقروا منه.
+    """
+    source, temp, _reason = burn_source(srt)
+    try:
+        return _vc.burn_vertical(video, source, job, on_status, style)
+    finally:
+        _discard(temp)
 
 
 def has_video_stream(video):

@@ -113,9 +113,11 @@ def load_lines(path):
     except Exception:
         blocked = set()
     lines = []
+    # المستند بيرقّم من صفر والثقة من واحد: الحجب بيتقارن بصفر، وإلا السطر
+    # اللي قبل المحجوب هو اللي بيتعلّم.
     for index, row in enumerate(rows, 1):
         lines.append(Line(row[0], row[1], row[2], scores.get(index),
-                          blocked=index in blocked))
+                          blocked=(index - 1) in blocked))
     return lines
 
 

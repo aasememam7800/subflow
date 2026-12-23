@@ -556,6 +556,66 @@ class TheEditorPageSaveCarriesTheBlock(BlockedLineBase):
                          "the line the person translated was still blanked in the burn")
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class TwoAdjacentRowsOneBlocked(BlockedLineBase):
+    """الحجب على السطر الصح: المستند بيرقّم من صفر والواجهة من واحد.
+
+    سطر محجوب لوحده في الملف بيخفي الغلطة: لو الرقم بيتزح، السطر اللي قبله هو
+    اللي بيتعلّم، والسطر المحجوب بيتحرق بنص المصدر. سطرين ورا بعض بيوضحوها.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6 import QtWidgets
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _two_rows_second_blocked(self):
+        path = os.path.join(self.folder, "adjacent.srt")
+        rows = [[0.0, 1.0, "ترجمة واحدة"], [1.1, 2.0, "Source two"]]
+        _write_srt(path, rows)
+        document = editor_document.record_translation(
+            rows, [[0.0, 1.0, "one"], [1.1, 2.0, "two"]],
+            source_file=os.path.join(self.folder, "adjacent_source.srt"),
+            target_lang=DST, target_file=path)
+        document.set_blocked([1])
+        self.assertTrue(editor_document.save_sidecar(document, path))
+        return path
+
+    def test_the_burn_blanks_the_second_row_and_leaves_the_first(self):
+        target = self._two_rows_second_blocked()
+        self.assertEqual(self.blanked(target), {2},
+                         "the burn blanked the wrong row of two adjacent rows")
+
+    def test_the_editor_marks_the_second_row_and_not_the_first(self):
+        from subflow_qt.state import LineSet
+        target = self._two_rows_second_blocked()
+        lines = LineSet(engine, target)
+        lines.load(target)
+        self.assertEqual(lines.blocked_indexes(), [1],
+                         "the editor marked the row before the blocked one")
+        self.assertFalse(lines.at(0).blocked)
+
+    def test_the_vertical_burn_reads_the_blanked_copy(self):
+        """الحرق العمودي طريق تانية للحرق: لازم يقرا نفس القارئ الواحد."""
+        target = self._two_rows_second_blocked()
+        seen = []
+
+        def fake_vertical(video, srt, job, on_status, style):
+            with open(srt, encoding="utf-8") as handle:
+                seen.append(handle.read())
+            return "out.mp4", [], {}
+
+        with patch.object(engine._vc, "burn_vertical", side_effect=fake_vertical):
+            engine.burn_vertical("video.mp4", target, None, lambda *a: None,
+                                 {"vertical_platform": "reels"})
+        self.assertEqual(len(seen), 1, "the vertical burn did not run: %r" % (seen,))
+        self.assertNotIn("Source two", seen[0],
+                         "the vertical burn read the source text of the blocked row")
+        self.assertIn("ترجمة واحدة", seen[0],
+                      "the vertical burn lost the row that was not blocked")
+        self.assertEqual(self.temp_files(), [], "the vertical burn left its copy behind")
+
+
 class TheAutomaticTidyKeepsTheBlock(BlockedLineBase):
     """الترتيب التلقائي بيعيد بناء الصفوف: الحجب لازم يفضل على السطر اللي طلع منه.
 
