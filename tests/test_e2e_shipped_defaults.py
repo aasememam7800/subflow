@@ -263,3 +263,35 @@ def test_the_second_run_starts_from_the_shipped_defaults_and_forces_nothing():
         "the second run is built from something other than the defaults")
     assert "forced_settings(" not in block, (
         "the second run forces settings, so it is not the configuration a user gets")
+
+
+def test_the_engine_check_is_decided_by_the_auto_order_not_by_a_constant():
+    """سطر 7d لازم يتحسب من AUTO_ORDER وقت التشغيل، مش من ثابت.
+
+    الاختبار كان بيدّي `_report_text` حمولة مصطنعة، و`expected_auto_engine`
+    كان بيتختبر لوحده. فاستبدال النداء بثابت (expected="argos") كان بيسيب
+    الأربعتاشر كلهم خضرا، والحساب اللي بيقرر لو التشغيل راح لمحرك تاني كان
+    من غير فحص خالص. هنا النداء اللي مسار التشغيل بينده عليه هو اللي بيتنفذ:
+    محرك واحد جاهز (hy-mt3)، والتشغيل استخدم argos، فلازم السطر يفشل.
+    """
+    module = types.SimpleNamespace(AUTO_ORDER=("hy-mt3", "index", "argos"),
+                                   engine_ready=lambda name, *rest: name == "hy-mt3")
+
+    report = e2e_smoke.Report()
+    e2e_smoke.add_engine_check(report, module, {"engine_used": "argos"},
+                               "auto", "models", "en", "ar")
+    entry = next(item for item in report.checks if item["check"].startswith("7d "))
+    assert entry["ok"] is False, entry
+    assert "expected hy-mt3" in entry["detail"], entry
+    assert "argos" in entry["check"] or "first ready engine" in entry["check"], entry
+
+    report = e2e_smoke.Report()
+    e2e_smoke.add_engine_check(report, module, {"engine_used": "hy-mt3"},
+                               "auto", "models", "en", "ar")
+    assert report.checks[0]["ok"] is True, report.checks[0]
+
+    # إعداد محرك صريح: التشغيل بيتقاس على المحرك اللي اتقال له، مش على السلسلة.
+    report = e2e_smoke.Report()
+    e2e_smoke.add_engine_check(report, module, {"engine_used": "argos"},
+                               "argos", "models", "en", "ar")
+    assert report.checks[0]["ok"] is True, report.checks[0]

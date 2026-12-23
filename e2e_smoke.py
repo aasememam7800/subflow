@@ -295,6 +295,32 @@ def expected_auto_engine(module, models_dir, src, dst):
     return (ready[0] if ready else ""), ready
 
 
+def add_engine_check(report, module, payload, engine_name, models_dir, src, dst):
+    """7d: المحرك اللي اشتغل فعلًا، مقابل أول محرك جاهز في AUTO_ORDER.
+
+    auto ممنوع يوصل لمحرك أونلاين أو غير رسمي (قاعدة المنتج)، فلازم يكون من
+    AUTO_ORDER — وأول واحد جاهز تحديدًا، مش أي عضو في السلسلة.
+
+    الحساب هنا مش في مسار التشغيل مباشرةً، عشان اختبار يقدر يشغّل نفس النداء
+    اللي التشغيل بيشغّله. لما كان الحساب مكتوبًا جوّه مسار التشغيل، الاختبار
+    الوحيد كان بيدّي `expected_auto_engine` مدخلات مصطنعة، فاستبدال النداء
+    بثابت كان بيسيب كل الاختبارات خضرا.
+    """
+    expected, ready = expected_auto_engine(module, models_dir, src, dst)
+    if engine_name == "auto":
+        allowed = (expected,) if expected else tuple(getattr(module, "AUTO_ORDER", ()))
+        wanted = ("the first ready engine in AUTO_ORDER" if expected
+                  else "an engine from AUTO_ORDER, none reports ready here")
+    else:
+        allowed = (engine_name,)
+        wanted = "the engine the run was told to use"
+    return report.add("7d translation engine is %s" % wanted,
+                      payload.get("engine_used") in allowed,
+                      "used %s, expected %s (engine setting %s, ready: %s)"
+                      % (payload.get("engine_used") or "nothing", expected or "none",
+                         engine_name, ", ".join(ready) or "none"))
+
+
 def report_source(shipped_source, changed):
     """سطر "settings:" في التقرير: تشغيل غيّر قيمة من إعدادات المستخدم مش
     تشغيل افتراضي، وبوابة الـCI اللي بتطلب "shipped model and engine only"
@@ -627,22 +653,8 @@ def main(argv=None):
     report.add("7c translation is not the source text",
                bool(t_text) and t_text.strip() != file_text(srt).strip(),
                "compared with the source srt")
-    # 7d: المحرك اللي اشتغل فعلًا. auto ممنوع يوصل لمحرك أونلاين أو غير
-    # رسمي (قاعدة المنتج)، فلازم يكون من AUTO_ORDER. من غير السطر ده
-    # الفحص بيقبل أي محرك ما دام الناتج عربي.
-    expected, ready = expected_auto_engine(tr, vc.MODELS_DIR, args.src, args.dst)
-    if engine_name == "auto":
-        allowed = (expected,) if expected else tuple(tr.AUTO_ORDER)
-        wanted = ("the first ready engine in AUTO_ORDER" if expected
-                  else "an engine from AUTO_ORDER, none reports ready here")
-    else:
-        allowed = (engine_name,)
-        wanted = "the engine the run was told to use"
-    report.add("7d translation engine is %s" % wanted,
-               payload["engine_used"] in allowed,
-               "used %s, expected %s (engine setting %s, ready: %s)"
-               % (payload["engine_used"] or "nothing", expected or "none",
-                  engine_name, ", ".join(ready) or "none"))
+    add_engine_check(report, tr, payload, engine_name,
+                     vc.MODELS_DIR, args.src, args.dst)
 
     burned = auto.get("burned") or ""
     payload["burned"] = burned
