@@ -275,6 +275,8 @@ class TmxTests(unittest.TestCase):
         # الرسالة بتقول الحقيقة: الذاكرة مش قادرة تمثّل الزوج، والملف ما اتلمسش
         # - مش نصيحة تمسح لهجة حقيقية.
         self.assertIn("الملف زي ما هو", message)
+        self.assertIn("قبل ما يبني الزوج", message)
+        self.assertNotIn("الذاكرة بتخزّن", message)
         self.assertNotIn("امسح", message)
 
     def test_a_srclang_that_names_neither_language_is_refused(self):
