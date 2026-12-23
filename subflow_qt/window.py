@@ -3094,6 +3094,10 @@ class MainWindow(QtWidgets.QMainWindow):
         `reason` بيتكتب في السجل: غياب close.worker_stop لوحده مش بيقول إن
         القفل كان اضطراري ولا إن السطر ضاع، فالحالة دي بتقول نفسها بنفسها.
         """
+        if self._force_closing:
+            # قفل اضطراري جوه قفل اضطراري: السطر التاني كان هيقول إن فيه
+            # قفلين، وفيه قفل واحد
+            return
         self.engine.log("Close: forcing the exit while the work is still running")
         started = self._close_wait_started
         now = time.time()

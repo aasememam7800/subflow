@@ -36,15 +36,17 @@ class CloseLogTests(unittest.TestCase):
         self.root = tempfile.mkdtemp()
         self.folder = os.path.join(self.root, "logs")
         os.makedirs(self.folder)
+        self.saved_caps = (events.PART_BYTES, events.SESSION_BYTES)
         events.stop_session()
 
     def tearDown(self):
         events.stop_session()
+        events.PART_BYTES, events.SESSION_BYTES = self.saved_caps
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def start(self):
+    def start(self, session_bytes=None):
         path = events.start_session(self.folder, version="4.0.0", source="tests",
-                                    watchdog=False)
+                                    watchdog=False, session_bytes=session_bytes)
         self.assertTrue(path, "the session did not open")
 
     def test_the_five_facts_are_five_lines_with_their_fields(self):
@@ -171,6 +173,33 @@ class CloseLogTests(unittest.TestCase):
         self.assertEqual(line["data"]["stopped_at_ms"] - line["data"]["requested_at_ms"],
                          line["data"]["waited_ms"])
 
+    def test_a_forced_close_written_before_the_cap_survives_it(self):
+        """السقف بيوقف الكتابة، مش بيمسح اللي اتكتب: سطر القفل الاضطراري بيفضل."""
+        self.start(session_bytes=700)
+        closelog.forced("user", int(time.time() * 1000))
+        for _ in range(40):
+            events.emit("log.line", {"chars": 200, "lines": 2})
+        names = [line["ev"] for line in records(events.session_dir())]
+        self.assertIn("log.trimmed", names, "the cap was never crossed")
+        forced = [line for line in records(events.session_dir())
+                  if line["ev"] == "close.forced"]
+        self.assertEqual(len(forced), 1,
+                         "the cap took the forced-close line with it")
+        self.assertEqual(forced[0]["data"]["reason"], "user")
+
+    def test_a_forced_close_written_after_the_cap_still_lands(self):
+        """بعد السقف السطر بيتكتب من ميزانية تانية، والميزانية دي هي اللي بتوقفه."""
+        self.start(session_bytes=700)
+        for _ in range(40):
+            events.emit("log.line", {"chars": 200, "lines": 2})
+        state = events._state()
+        self.assertTrue(state["trimmed"], "the cap was never crossed")
+        self.assertFalse(state["stopped"], "the exempt budget was already spent")
+        self.assertTrue(closelog.forced("no_answer", int(time.time() * 1000)))
+        forced = [line for line in records(events.session_dir())
+                  if line["ev"] == "close.forced"]
+        self.assertEqual([line["data"]["reason"] for line in forced], ["no_answer"])
+
     def test_nothing_is_written_when_no_session_is_open(self):
         # البرنامج شغال عادي من غير جلسة: السطور دي مايظهرش منها حاجة
         self.assertFalse(closelog.requested("window_control"))
@@ -224,21 +253,64 @@ class CloseWiringTests(WorkspaceFixture, unittest.TestCase):
         self.assertEqual([line["data"]["control"] for line in lines], ["LogDialog"])
 
 
-    def test_the_forced_close_says_why(self):
-        """غياب سطر العامل مش دليل على قفل اضطراري: السطر ده هو الدليل."""
+    def _grace_expired(self, answer="unpatched", asked_by_a_person=True):
+        """المهلة خلصت والشغل لسه شغال: بنمشي على المسار الحقيقي، مش على الدالة.
+
+        السؤال نفسه مستبدل، لأنه حوار - والباقي هو الكود اللي بيشتغل في البرنامج.
+        """
         engine, window = self.make()
-        asked = []
-        window._request_quit = lambda: asked.append(True)
+        window._request_quit = lambda: None
+        window.busy = True
+        window._close_pending = True
+        window._close_asked_by_a_person = asked_by_a_person
         window._close_wait_started = time.time()
-        window._force_close("nobody_to_ask")
-        line = [item for item in records(events.session_dir())
-                if item["ev"] == "close.forced"][-1]
-        self.assertEqual(line["data"]["reason"], "nobody_to_ask")
-        self.assertGreaterEqual(line["data"]["waited_ms"], 0)
-        self.assertEqual(line["data"]["since_answer_ms"], -1,
-                         "no answer was recorded, so the answer-relative field is -1")
+        self.asked = []
+        if answer == "unpatched":
+            window.ask_force_close = lambda: self.asked.append(True)
+        else:
+            window.ask_force_close = lambda: (self.asked.append(True), answer)[1]
+        return engine, window
+
+    def _forced_lines(self):
+        return [item for item in records(events.session_dir())
+                if item["ev"] == "close.forced"]
+
+    def _assert_forced(self, reason, engine):
+        lines = self._forced_lines()
+        self.assertEqual([line["data"]["reason"] for line in lines], [reason],
+                         "the forced close did not say why it happened")
         self.assertEqual(engine.exited, 0, "a forced close still ends the process")
-        self.assertTrue(asked, "a forced close still asks the window to quit")
+        stops = [item for item in records(events.session_dir())
+                 if item["ev"] == "close.worker_stop"]
+        self.assertEqual(stops, [],
+                         "a forced close is not a close that waited for the workers")
+
+    def test_the_forced_close_after_the_user_chose_it_says_user(self):
+        engine, window = self._grace_expired(answer=True)
+        window._close_wait_expired()
+        self.assertEqual(self.asked, [True], "the user was not asked")
+        self._assert_forced("user", engine)
+
+    def test_the_forced_close_after_a_silent_question_says_no_answer(self):
+        engine, window = self._grace_expired(answer=None)
+        window._close_wait_expired()
+        self.assertEqual(self.asked, [True], "the question was not asked")
+        self._assert_forced("no_answer", engine)
+
+    def test_the_forced_close_with_nobody_to_ask_says_so_and_asks_nobody(self):
+        engine, window = self._grace_expired(asked_by_a_person=False)
+        window._close_wait_expired()
+        self.assertEqual(self.asked, [],
+                         "a close with nobody to answer it asked anyway")
+        self._assert_forced("nobody_to_ask", engine)
+
+    def test_a_second_forced_close_writes_no_second_line(self):
+        """قفل اضطراري واحد، سطر واحد: التاني كان هيقول إن فيه قفلين."""
+        _engine, window = self.make()
+        window._request_quit = lambda: None
+        window._force_close("user")
+        window._force_close("user")
+        self.assertEqual(len(self._forced_lines()), 1)
 
 
 if __name__ == "__main__":
