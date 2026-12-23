@@ -12,6 +12,7 @@ tools/version_stamp.py بيكتب المورد، وده بيثبت إن المو
 version_stamp.readback_problems ولا stamp_mismatch.
 """
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -51,7 +52,13 @@ class TheReadBack(unittest.TestCase):
     def test_the_step_opens_the_exe_it_is_shipping(self):
         block = version_stamp.step_block(_read(WORKFLOW), version_stamp.READBACK_STEP)
         self.assertTrue(block)
-        self.assertIn(r"dist\SubFlow4\SubFlow4.exe", block)
+        # The exe the readback opens has to be the one the Qt spec builds. Typing the
+        # name here instead is how this step kept reading dist\SubFlow4\SubFlow4.exe
+        # after the exe became Mihbar4.exe: the check agreed with the stale path.
+        match = re.search(r'^\s+name="([^"]+)"', _read("subflow_qt.spec"), re.M)
+        self.assertTrue(match, "subflow_qt.spec has no EXE name= line")
+        name = match.group(1)
+        self.assertIn(r"dist\%s\%s.exe" % (name, name), block)
         self.assertIn("VersionInfo", block)
 
     def test_the_step_asks_the_tested_comparison(self):

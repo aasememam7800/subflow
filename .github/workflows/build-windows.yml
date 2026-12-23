@@ -582,7 +582,7 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
-          $exe = (Resolve-Path 'dist\SubFlow4\SubFlow4.exe').Path
+          $exe = (Resolve-Path 'dist\Mihbar4\Mihbar4.exe').Path
           $info = (Get-Item $exe).VersionInfo
           "file_version=$($info.FileVersion)"
           "product_version=$($info.ProductVersion)"
