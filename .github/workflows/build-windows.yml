@@ -326,12 +326,19 @@ jobs:
       # Per-test seconds, not a guess: this is what says which test is slow and
       # feeds the next balance of tools/test_timings.json.
       - name: Upload test timings
-        if: always()
+        # always(), so a failed shard still uploads what it measured - but not
+        # on a docs-only change, where no test ran and no timings file exists.
+        # Without the second half, if-no-files-found: error would fail a build
+        # that had nothing to measure.
+        if: always() && steps.scope.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: test-timings-shard-${{ matrix.shard }}
           path: timings-shard-${{ matrix.shard }}.json
-          if-no-files-found: warn
+          # A shard that measured nothing must fail here. With warn it uploads
+          # nothing and says nothing, and the timings job then compares the
+          # shards that happened to arrive as if that were the whole run.
+          if-no-files-found: error
           retention-days: 7
   timings:
     # The shard planner weighs files by tools/test_timings.json. That table said
@@ -362,19 +369,28 @@ jobs:
           python-version: '3.11'
           architecture: 'x64'
 
+      - name: Is this a docs-only change?
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: python tools/ci_scope.py --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
+
       - name: Download the four shards' timings
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: test-timings-shard-*
           merge-multiple: true
 
       - name: Compare the committed table with this run
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $files = @(Get-ChildItem -Filter 'timings-shard-*.json' | ForEach-Object { $_.FullName })
           if (-not $files) { Write-Error 'no timings artifacts were downloaded'; exit 1 }
-          python tools/check_timings.py @files
+          python tools/check_timings.py --expect 4 @files
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   build:
