@@ -52,7 +52,10 @@ OPEN_FLAG = "--open-paths"
 PRODUCT_FLAG = "--product"
 # A frozen exe names its own product, so a bare --register-shell from the Qt
 # build can never write the Tk key. SubFlow4.exe is the Qt program.
-EXE_PRODUCTS = {"subflow": "subflow", "subflow4": "subflow4"}
+# Both names, old and new: a frozen Mihbar4.exe is the Qt program just as
+# SubFlow4.exe was, and the guarantee below has to hold after the rename too.
+EXE_PRODUCTS = {"subflow": "subflow", "subflow4": "subflow4",
+                "mihbar": "subflow", "mihbar4": "subflow4"}
 # A selection is a handful of files. The cap keeps one request inside a single
 # read on the lock port.
 MAX_PATHS = 32
@@ -139,10 +142,37 @@ def command_launcher(command):
     return text.split(" ", 1)[0]
 
 
+def _folder_of(path):
+    """The folder a path is in, split on both separators.
+
+    A Windows path has to give the same answer where the tests run, which is not
+    only Windows: `os.path.dirname` on a POSIX box turns `C:\\App\\x.exe` into the
+    current directory, and then every path looks like the same folder.
+    """
+    text = str(path or "").replace("\\", "/")
+    folder = text.rsplit("/", 1)[0] if "/" in text else ""
+    return folder.lower()
+
+
 def _same_program(command, launcher):
+    """The same program, in the same folder, whatever this build calls its exe.
+
+    The old install wrote the command with the name the exe had then. Comparing
+    full paths means a renamed program never recognises its own key, so the key
+    it wrote before the rename survives every upgrade pointing at a file the new
+    Setup deletes. The folder and the product are what stay the same: the name
+    is the one thing a rename is allowed to change.
+    """
     if not command or not launcher:
         return False
-    return os.path.normcase(command_launcher(command)) == os.path.normcase(str(launcher))
+    ran = command_launcher(command)
+    if not ran:
+        return False
+    if os.path.normcase(os.path.abspath(ran)) == os.path.normcase(os.path.abspath(str(launcher))):
+        return True
+    if _folder_of(ran) != _folder_of(launcher):
+        return False
+    return product_for_exe(ran) == product_for_exe(launcher)
 
 
 def stale_copies(registry, launcher, product):
@@ -197,6 +227,58 @@ def drop_stale_copies(registry, launcher, product, problems=None):
     removed = []
     for key in stale_copies(registry, launcher, product):
         text = _command_text(registry, key)
+        try:
+            registry.DeleteKey(registry.HKEY_CURRENT_USER, key + "\\command")
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            _note(problems, key, error)
+            continue
+        try:
+            registry.DeleteKey(registry.HKEY_CURRENT_USER, key)
+        except FileNotFoundError:
+            removed.append(key)
+            continue
+        except OSError as error:
+            if text:
+                try:
+                    _write_command(registry, key, text)
+                except OSError as restore_error:
+                    _note(problems, key, restore_error)
+            _note(problems, key, error)
+            continue
+        removed.append(key)
+    return removed
+
+
+def drop_dead_copies(registry, launcher, product, problems=None, exists=os.path.exists):
+    """Remove this module's other keys whose command names a program that is gone.
+
+    Only two things are ever touched: a key under this module's own PRODUCTS
+    names, and only when its command names an executable in the same folder as
+    the one being registered that is not there any more. A key pointing at a file
+    that still exists is another program's install and is left alone, and so is
+    one that names a program in a different folder - this must never reach past
+    the copy it is registering.
+
+    The case it exists for: an old install wrote the Qt program's key under the
+    shared name, pointing at SubFlow4.exe; this build installs Mihbar4.exe and
+    deletes the old exe, so that key would stay behind as a menu entry that
+    opens nothing.
+    """
+    removed = []
+    for name in sorted(PRODUCTS):
+        if name == product:
+            continue
+        key = key_path(name)
+        text = _command_text(registry, key)
+        if not text:
+            continue
+        ran = command_launcher(text)
+        if not ran or _folder_of(ran) != _folder_of(launcher):
+            continue
+        if exists(ran):
+            continue
         try:
             registry.DeleteKey(registry.HKEY_CURRENT_USER, key + "\\command")
         except FileNotFoundError:
@@ -277,7 +359,8 @@ def _winreg():
     return winreg
 
 
-def register(launcher, script=None, icon="", registry=None, product=DEFAULT_PRODUCT):
+def register(launcher, script=None, icon="", registry=None, product=DEFAULT_PRODUCT,
+             exists=os.path.exists):
     """Write this product's verb for this user. Returns (ok, detail)."""
     registry = registry or _winreg()
     if registry is None:
@@ -298,6 +381,10 @@ def register(launcher, script=None, icon="", registry=None, product=DEFAULT_PROD
     problems = []
     try:
         drop_stale_copies(registry, launcher, product, problems)
+    except Exception as error:
+        problems.append("%s: %s" % (type(error).__name__, error))
+    try:
+        drop_dead_copies(registry, launcher, product, problems, exists=exists)
     except Exception as error:
         problems.append("%s: %s" % (type(error).__name__, error))
     if problems:
