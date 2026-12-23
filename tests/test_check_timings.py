@@ -116,3 +116,58 @@ class ShardCountTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CeilingTests(unittest.TestCase):
+    """السقف اللي بيقتل ملف لازم يتحاسب مع الجدول اللي بيسعّره.
+
+    الرقمين كانوا منفصلين: الجدول كان بيسعّر `tests/test_qt_panels.py` بـ493.0
+    ثانية والـworkflow بيدّي `--file-timeout 300`. مش عيب بيفشل كل يوم - عيب
+    مستني: أول ملف محتاج وقته المسجّل بيتقتل بالاسم كل تشغيل، واللوج بيقول
+    «timeout» فبيتقري كاختبار متذبذب.
+    """
+
+    def table(self, files, ceiling=300):
+        return {"files": dict(files), "_file_ceiling_seconds": ceiling}
+
+    def test_a_committed_cost_above_the_ceiling_is_refused(self):
+        problems = check_timings.ceiling_problems(
+            {"tests/test_qt_panels.py": 493.0}, 300, "--file-timeout 300")
+        self.assertTrue(problems, "a cost of 493 s under a 300 s ceiling passed")
+        self.assertIn("test_qt_panels.py", " ".join(problems))
+        self.assertIn("493.0", " ".join(problems))
+
+    def test_a_ceiling_that_does_not_follow_the_table_is_refused(self):
+        """السقف بيتحسب من أغلى ملف: ١٠٠ × ١.٥ = ١٥٠، فـ١٢٠ سقف قديم."""
+        problems = check_timings.ceiling_problems(
+            {"tests/a.py": 100.0}, 120, "--file-timeout $ceiling")
+        self.assertTrue(problems, "a 120 s ceiling over a 100 s file was accepted")
+        self.assertIn("150", " ".join(problems))
+
+    def test_the_workflow_must_read_the_ceiling_from_the_table(self):
+        problems = check_timings.ceiling_problems(
+            {"tests/a.py": 10.0}, 20, "--file-timeout 300")
+        self.assertTrue(problems, "a literal ceiling in the workflow was accepted")
+        self.assertIn("literal", " ".join(problems))
+        self.assertIn("--print-ceiling", " ".join(problems))
+
+    def test_a_derived_ceiling_is_the_heaviest_cost_plus_headroom(self):
+        self.assertEqual(check_timings.derive_ceiling({"a": 100.0}), 150)
+        self.assertEqual(check_timings.derive_ceiling({"a": 102.5}), 160)
+        self.assertEqual(check_timings.derive_ceiling({}), 0)
+
+    def test_a_missing_ceiling_is_refused_rather_than_ignored(self):
+        problems = check_timings.ceiling_problems({"tests/a.py": 10.0}, None,
+                                                  "--file-timeout 300")
+        self.assertTrue(problems, "a table with no ceiling passed")
+
+    def test_the_committed_table_and_the_workflow_agree(self):
+        """الجدول الحقيقي والـworkflow الحقيقي: صفر مشاكل، وبالسقف ده."""
+        with open(check_timings.COMMITTED, encoding="utf-8") as handle:
+            table = json.load(handle)
+        problems = check_timings.ceiling_problems(
+            table.get("files") or {}, table.get("_file_ceiling_seconds"),
+            check_timings.workflow_text())
+        self.assertEqual(problems, [], problems)
+        self.assertEqual(table["_file_ceiling_seconds"],
+                         check_timings.derive_ceiling(table.get("files") or {}))
