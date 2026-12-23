@@ -17,9 +17,11 @@ created beside the destination rather than in the system temp folder.
 The caller's block is the write. Anything raised inside it, and any failure of
 the rename itself, leaves the destination untouched and removes the temp file.
 """
+import errno
 import os
 import shutil
 import tempfile
+import time
 from contextlib import contextmanager
 
 
@@ -43,6 +45,30 @@ def _sync_folder(folder):
             os.close(descriptor)
         except OSError:
             pass
+
+
+# On Windows the destination can be open in another thread for a moment, and
+# replacing it is then a sharing violation rather than a failure. The retry is
+# here, in the one rule, so every writer gets it instead of each caller
+# remembering to wrap os.replace.
+REPLACE_ATTEMPTS = 20
+REPLACE_PAUSE = 0.01
+
+
+def _replace(temp, destination):
+    last = None
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(temp, destination)
+            return
+        except PermissionError as error:
+            last = error
+        except OSError as error:
+            if error.errno not in (errno.EACCES, errno.EBUSY):
+                raise
+            last = error
+        time.sleep(REPLACE_PAUSE * (attempt + 1))
+    raise last
 
 
 def _keep_mode(destination, temp):
@@ -81,7 +107,7 @@ def atomic_write(path, encoding="utf-8", newline=None, errors=None):
             os.fsync(handle.fileno())
         if os.path.exists(path):
             _keep_mode(path, temp)
-        os.replace(temp, path)
+        _replace(temp, path)
         _sync_folder(folder)
     except BaseException:
         if descriptor is not None:
