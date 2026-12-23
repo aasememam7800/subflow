@@ -447,6 +447,35 @@ def publish_step_script():
         return workflow_step_script(handle.read(), STEP)
 
 
+def publish_shell():
+    """The bash that can run the publish step, or "" when this machine has none.
+
+    The step these cases replay runs on ubuntu-latest. On Windows `bash` on PATH is
+    the WSL launcher, and with no distribution installed it answers "Windows
+    Subsystem for Linux has no installed distributions" instead of running
+    anything - which is a failure about the machine, not about the script. Git Bash
+    is a real bash and the Windows runner ships one, so it is tried second.
+    """
+    candidates = []
+    found = shutil.which("bash")
+    if found:
+        candidates.append(found)
+    if os.name == "nt":
+        candidates += [r"C:\Program Files\Git\bin\bash.exe",
+                       r"C:\Program Files (x86)\Git\bin\bash.exe"]
+    for path in candidates:
+        if not path or not os.path.exists(path):
+            continue
+        try:
+            probe = subprocess.run([path, "-c", "echo ok"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, timeout=60)
+        except Exception:
+            continue
+        if probe.returncode == 0 and b"ok" in probe.stdout:
+            return path
+    return ""
+
+
 class PublishSelectionTest(unittest.TestCase):
     """Runs the publish step's own shell against a fake artifact directory.
 
@@ -474,8 +503,13 @@ class PublishSelectionTest(unittest.TestCase):
         environ["ARTIFACT_DIR"] = directory
         environ["GITHUB_ENV"] = os.path.join(directory, "env")
         environ.pop("PUBLISH_VERSION", None)
+        shell = publish_shell()
+        if not shell:
+            self.skipTest("no bash on this machine can run the publish step; "
+                          "it runs on ubuntu-latest, and Windows' `bash` is the WSL "
+                          "launcher unless a distribution is installed")
         result = subprocess.run(
-            ["bash", script], cwd=directory, env=environ,
+            [shell, script], cwd=directory, env=environ,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
         )
         return result.returncode, result.stdout.decode("utf-8", "replace")
