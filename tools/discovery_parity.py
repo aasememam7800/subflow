@@ -65,7 +65,17 @@ def files_the_gate_walks(root):
 def compare(root, show_unverified=False, stream=None, gate=None):
     """يرجّع رمز الخروج: 0 لو كل اللي اتنفذ متطابق، 1 لو فيه فرق."""
     stream = stream or sys.stdout
-    root = Path(root)
+    # الاكتشاف بيتعمل من جذر المستودع، والاستيراد كمان: ملف في tests/ بيقرا مسار
+    # نسبي وقت الاستيراد بيحلّه من الـcwd، فتشغيل الأداة من فولدر تاني كان
+    # بيغيّر الإجابة بدل ما يغيّرها اللي بيتقاس. بنغيّر الـcwd للجذر هنا، مرة
+    # واحدة، قبل أي استيراد. لو الجذر مش موجود بنقولها ونفشل، مش بنكمل من
+    # فولدر تاني وندّعي إننا قارنّا.
+    root = Path(root).resolve()
+    try:
+        os.chdir(str(root))
+    except OSError as error:
+        print("discovery parity: cannot work from %s: %s" % (root, error), file=stream)
+        return 1
     runner = load_runner()
     # نفس اللي run_tests.py بيعمله قبل أي استيراد
     if str(root) not in sys.path:
@@ -79,8 +89,8 @@ def compare(root, show_unverified=False, stream=None, gate=None):
     mismatch_count = 0  # فروق مقاسة بين البوّابتين والـrunner
     problem_count = 0   # عيب في البوّابة أو في الـrunner نفسه
     no_evidence = False  # مفيش أي ملف اتقارن بالتنفيذ
-    print("discovery parity: cwd %s, %d file(s) at the gates, %d at the runner"
-          % (os.getcwd(), len(gate_files), len(runner_files)), file=stream)
+    print("discovery parity: root %s (cwd normalised to it), %d file(s) at the gates, "
+          "%d at the runner" % (root, len(gate_files), len(runner_files)), file=stream)
     if gate_files != runner_files:
         print("  FILE SET DIFFERS: the two must walk the same paths", file=stream)
         for path in sorted(set(gate_files) - set(runner_files)):
