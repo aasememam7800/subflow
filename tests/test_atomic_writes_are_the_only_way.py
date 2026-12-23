@@ -82,7 +82,8 @@ def shipped_modules():
     package = os.path.join(ROOT, "subflow_qt")
     names += [os.path.join("subflow_qt", name) for name in os.listdir(package)
               if name.endswith(".py")]
-    return sorted(names)
+    # The allowlist is keyed with forward slashes; Windows reports backslashes.
+    return sorted(name.replace(os.sep, "/") for name in names)
 
 
 class DirectWriteInventoryTest(unittest.TestCase):
@@ -92,7 +93,7 @@ class DirectWriteInventoryTest(unittest.TestCase):
             if name == "atomic_write.py":
                 continue          # the rule itself writes the temp file
             allowed = ALLOWED.get(name, [])
-            with open(os.path.join(ROOT, name), encoding="utf-8") as handle:
+            with open(os.path.join(ROOT, name.replace("/", os.sep)), encoding="utf-8") as handle:
                 for number, line in enumerate(handle, 1):
                     if not DIRECT_WRITE.search(line):
                         continue
@@ -106,7 +107,7 @@ class DirectWriteInventoryTest(unittest.TestCase):
     def test_every_allowlist_entry_still_matches_something(self):
         stale = []
         for name, entries in ALLOWED.items():
-            path = os.path.join(ROOT, name)
+            path = os.path.join(ROOT, name.replace("/", os.sep))
             if not os.path.isfile(path):
                 stale.append("%s (file is gone)" % name)
                 continue
