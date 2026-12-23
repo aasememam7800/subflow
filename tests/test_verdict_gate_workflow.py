@@ -845,3 +845,37 @@ class HowTheStepReadsADecision(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheDecidingJobIsNotCalledTheVerdict(unittest.TestCase):
+    """الجوب اللي بيقرر مش بيتسمّى «الحكم» على main.
+
+    على main الجوب ده بيبقى أخضر وتحته الطبقتين الاتنين skipped: ولاد الاتنين
+    مقصورين على غير التعليقات عن قصد، والتعليق مايفشلش على main. من غير اسم
+    صريح، الـcontext هو معرّف الجوب `verdict`، وده بيتقري كأن فيه حكم اتاخد
+    على الكوميت اللي الإصدار هيتقطع منه.
+    """
+
+    def test_the_parent_context_does_not_read_as_a_verdict(self):
+        block = job_block(read(), "verdict")
+        name = re.search(r"^    name: (.+)$", block, re.MULTILINE)
+        self.assertIsNotNone(
+            name, "the deciding job has no name, so its context is the bare job id 'verdict'")
+        value = name.group(1).strip().strip('"\'')
+        self.assertNotEqual(value, "verdict", "the deciding job is called the verdict")
+        self.assertIn("hands", value,
+                      "the name does not say what the job does: %r" % value)
+
+    def test_the_two_required_contexts_keep_the_names_the_ruleset_requires(self):
+        text = read()
+        for context in ("verdict/code", "verdict/readiness"):
+            self.assertIn("name: %s" % context, text,
+                          "%s is a required context and lost its name" % context)
+        import json
+        with open(os.path.join(HERE, ".github", "ruleset-baseline.json"),
+                  encoding="utf-8") as handle:
+            names = json.load(handle)["contexts"]
+        self.assertIn("verdict/code", names)
+        self.assertIn("verdict/readiness", names)
+        self.assertNotIn("verdict", names,
+                         "the ruleset requires the bare 'verdict' context")
