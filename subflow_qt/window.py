@@ -1201,6 +1201,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self._translate_queue = list(files)
         self._translate_settings = settings
         self._translate_next()
+        # اتشغلت فعلًا: اللي بينده start_batch بيقرا القيمة دي، وNone كان
+        # بيتقري كأن البدء اترفض
+        return True
+
+    def _advance_translate_queue(self):
+        """بيسلّم اللي بعده، ولو فيه طابور ترجمة أصلًا.
+
+        _translate_failed بتتنادى كمان من مسار الترجمة اللي جوه التفريغ، ومفيش
+        هناك _translate_queue: النداء الأعمى كان بيرمي AttributeError ويوقّع
+        التشغيل كله عند أول فشل ترجمة.
+        """
+        if getattr(self, "_translate_queue", None) is not None:
+            self._translate_next()
 
     def _translate_next(self):
         pending = [entry for entry in self._translate_queue if entry.state == RUNNING]
@@ -1225,9 +1238,17 @@ class MainWindow(QtWidgets.QMainWindow):
         engine_name = str(self._translate_settings.get("translate_engine") or "")
 
         def work(ctx):
+            def report(*args):
+                # translate.py بينادي progress(position, len(pairs), done, total)،
+                # ومحركات تانية بتنادي (done, total). الغلاف القديم كان بياخد
+                # اتنين بس، فكل ملف في «ترجمة فقط» كان بيفشل بـTypeError قبل ما
+                # يترجم سطر واحد.
+                done, total = (args[-2], args[-1]) if len(args) >= 2 else (0, 0)
+                ctx.progress(done, total)
+
             translated = self.engine.translate_file(
                 source, preset.src, preset.dst, engine_name,
-                lambda percent, note="": ctx.progress(percent, note), ctx.cancel,
+                report, ctx.cancel,
                 **self._translate_options())
             return self._merged_translation(translated, source, preset.dst)
 
@@ -1341,6 +1362,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.batch.fileChanged.emit(self.batch.files.index(entry))
         if self.batch.current() is entry:
             self.show_file(self.batch.files.index(entry))
+        # اللي خلص بيسلّم اللي بعده. من غير السطر ده «ترجمة فقط» كان بيقف عند
+        # أول ملف: الصفوف التانية تفضل RUNNING وbusy ما بيتفكّش
+        self._advance_translate_queue()
 
     def _engine_label_for(self, name, short=False):
         """اسم المحرك زي ما هو في القايمة، وإلا الكود اللي جاي زي ما هو.
@@ -1384,6 +1408,8 @@ class MainWindow(QtWidgets.QMainWindow):
         entry.error = (tr("translate_failed_engine") % (label, str(message)[:140])
                        if label else str(message)[:160])
         self.batch.fileChanged.emit(self.batch.files.index(entry))
+        # فشل ملف ما يوقفش اللي بعده
+        self._advance_translate_queue()
 
     def _on_task_status(self, text):
         entry = self._running_entry()

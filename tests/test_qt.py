@@ -272,7 +272,13 @@ class FakeEngine(object):
             time.sleep(0.01)
         if mode == "fail":
             raise RuntimeError("engine down")
-        return os.path.join(self.tmp, "out_%s.srt" % dst), 12, 0
+        # الملف بيتكتب فعلاً وباسم بيخص الملف المصدر: مسار بيرجّع من غير ملف
+        # بيخلي أي اختبار بيسأل «هل الترجمة اتعملت» بيعدّي وهو مش بيثبت حاجة
+        target = os.path.join(self.tmp, "out_%s_%s.srt" % (dst, os.path.basename(path)))
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\ntranslated %s %s\n"
+                         % (dst, os.path.basename(path)))
+        return target, 12, 0
 
     def translate_has_route(self, src, dst):
         """الطريق موجود ولا لأ: الاختبار بيحدده بـno_route، والافتراضي موجود."""
