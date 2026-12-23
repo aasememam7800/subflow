@@ -62,3 +62,27 @@ The branch ruleset on main requires seven contexts: `static`, `tests (shard 1 of
 ## The windowed job
 
 Workflow `.github/workflows/windows-qt-tests.yml`, "Windowed evidence for #182 (lock, close, queue)", on the branch `probe/poster-windowed-186`. It carries two jobs: "Lock, close and queue tests on the synthetic merge of #182" and "140 toolbar, list height and one outputs row on the synthetic merge". Neither is a required context on main, so a pull request can read "all checks passed" with the job that applies to it never having run. Read on 19 December 2026.
+
+## The check and the client must not disagree on the same field
+
+Every condition in the publish read-back is one the updater enforces, asked in the
+updater's own terms: asset names, size, sha256 digest, state `uploaded`, the
+`browser_download_url` it builds itself, the tag, draft, prerelease, and
+`releases/latest` returning this release. Where we cannot see a field the client
+requires, that is a failure, not something to work around - an asset with no digest
+is one the client refuses, so downloading it and hashing it ourselves would only
+make our check pass on something no client accepts. A check that answers a
+different question than the client asks is worse than no check, because it produces
+confidence without covering anything. Written 23 December 2026, after three review
+rounds found exactly that shape.
+
+## A finding carries the head it was made on, in both directions
+
+A reader and a writer quoting different heads will keep producing the same
+exchange. A review of the read-back described a download fallback at :354 and
+:357-365 that had been removed two commits earlier; the line numbers were right for
+the head that reader had, and the claim was right for the head we had, and both
+sides spent a round discovering it. `pulls/<n>` also reports a stale head after a
+push - read checks by commit (`commits/<sha>/check-runs`), never by the pull
+endpoint. So every finding states the head it was made on, and every answer states
+the head it is true of. Written 23 December 2026.

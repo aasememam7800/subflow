@@ -329,6 +329,20 @@ jobs:
             echo "the release's tag is not '$tag': the updater builds both the version and the asset name from it. Refusing."
             exit 1
           fi
+          # سؤال العميل نفسه، مش بديلنا عنه: التحديث بيقرا releases/latest، فلازم
+          # اللي بيرجعه يكون الإصدار ده. الشرط ده بيمسك الـprerelease والـdraft
+          # والحالة اللي إصدارنا مش هو اللي العميل هيختاره، في فحص واحد. اللي
+          # مايمسكوش: hotfix لنسخة أقدم ينشر بعدنا - ده عيب في اختيار العميل
+          # للـfeed وبيتصلح في فرعه، مش هنا.
+          if ! gh api "repos/$REPO/releases/latest" > /tmp/latest.json 2>/tmp/latest.err; then
+            echo "releases/latest returns nothing for this repository, and that is the endpoint every installed copy reads: no client can see $tag. Refusing. ($(cat /tmp/latest.err))"
+            exit 1
+          fi
+          latest_tag=$(jq -r '.tag_name // ""' /tmp/latest.json)
+          if [ "$latest_tag" != "$tag" ]; then
+            echo "releases/latest is '$latest_tag' where this build is '$tag': a client reading that endpoint would not pick this release. Refusing."
+            exit 1
+          fi
           # الأسماء اللي شكلها مثبّت لازم تكون الاتنين بالظبط. ملف تالت بنفس
           # الشكل معناه إن اللي اترفع مش اللي اتبنى.
           mapfile -t on_release < <(jq -r '.assets[]?.name

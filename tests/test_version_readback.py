@@ -393,6 +393,22 @@ class TheReleaseConditions(unittest.TestCase):
             hashes={self.REAL_ASSET["name"]: "0" * 64})
         self.assertTrue(any("this build recorded" in p for p in problems), problems)
 
+    def test_latest_must_be_this_release(self):
+        release = self.real_release()
+        self.assertEqual(version_stamp.release_problems(
+            release, "4.0.0", [self.REAL_ASSET["name"]], latest_tag="v4.0.0"), [])
+        problems = version_stamp.release_problems(
+            release, "4.0.0", [self.REAL_ASSET["name"]], latest_tag="v4.0.1")
+        self.assertTrue(any("releases/latest" in p for p in problems), problems)
+
+    def test_a_readback_that_does_not_ask_latest_is_refused(self):
+        text = _read(PUBLISH)
+        mutated = text.replace('gh api "repos/$REPO/releases/latest"',
+                               'gh api "repos/$REPO/releases"')
+        self.assertNotEqual(mutated, text)
+        self.assertTrue(any("releases/latest" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
     def test_a_readback_that_stops_checking_the_asset_state_is_refused(self):
         text = _read(PUBLISH)
         needle = 'got_state=$(printf ' + "'%s'" + ' "$info" | jq -r ' + "'" + '.state // ""' + "'" + ')'

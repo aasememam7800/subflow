@@ -392,7 +392,7 @@ RELEASE_FLAGS = ("draft", "prerelease")
 DIGEST = re.compile(r"sha256:[0-9a-fA-F]{64}")
 
 
-def release_problems(release, version, names, hashes=None):
+def release_problems(release, version, names, hashes=None, latest_tag=None):
     """What is wrong with a release an installed copy has to be able to find.
 
     The updater reads releases/latest, and GitHub never returns a draft or a
@@ -408,6 +408,12 @@ def release_problems(release, version, names, hashes=None):
     `hashes` maps a name to the sha256 this build recorded - a digest equal to
     it. A release can pass names, sizes and our own checksum and still be
     refused by every installed copy for any of those three.
+
+    When `latest_tag` is given it is what releases/latest returned: it must be the
+    same tag, because that endpoint is the one the client reads, and it is the
+    only check here that asks the client's own question rather than a substitute
+    for it. It cannot see a hotfix of an older version published after this one -
+    that is the updater's choice of feed, fixed in its own change.
 
     This is the rule; the workflow checks the same things in bash because it
     cannot call this module, and publish_problems refuses a workflow that has
@@ -433,6 +439,9 @@ def release_problems(release, version, names, hashes=None):
     if not isinstance(assets, list):
         problems.append("the release does not list its assets")
     else:
+        if latest_tag is not None and str(latest_tag) != want:
+            problems.append("releases/latest is %r where this build is %r: a client reading "
+                            "that endpoint would not pick this release" % (latest_tag, want))
         found = sorted(str(a.get("name") or "") for a in assets
                        if isinstance(a, dict) and str(a.get("name") or "").endswith(".exe"))
         wanted = sorted(names)
@@ -524,6 +533,9 @@ def publish_problems(workflow):
         problems.append("publish-installer.yml has no step named %r, so nothing checks "
                         "what the release actually carries" % RELEASE_READBACK_STEP)
     else:
+        if "repos/$REPO/releases/latest" not in readback:
+            problems.append("the read-back step does not ask releases/latest, which is the "
+                            "endpoint every installed copy reads")
         for needle in (".draft", ".prerelease", ".tag_name"):
             if needle not in readback:
                 problems.append("the read-back step does not assert %s, so a release that "
