@@ -51,7 +51,11 @@ def _sync_folder(folder):
 # replacing it is then a sharing violation rather than a failure. The retry is
 # here, in the one rule, so every writer gets it instead of each caller
 # remembering to wrap os.replace.
-REPLACE_ATTEMPTS = 15
+# Five attempts, ~110 ms of sleeping in total: the observed Windows failure was
+# a momentary sharing violation while another thread held the destination, and
+# editor_document.save_sidecar runs on the UI thread, so the budget is sized to
+# stay inside a frame rather than freeze the window.
+REPLACE_ATTEMPTS = 5
 REPLACE_PAUSE = 0.01
 
 

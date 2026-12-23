@@ -291,7 +291,8 @@ class InterruptedExportTests(unittest.TestCase):
         self.assertIn("attempt", message)
         self.assertEqual(len(attempts), atomic_write.REPLACE_ATTEMPTS,
                          "the retry is not bounded by REPLACE_ATTEMPTS")
-        self.assertLess(elapsed, 10, "the give-up took too long to be a bounded retry")
+        self.assertLess(elapsed, 1.0,
+                        "the give-up took %.2fs, which is a frozen window, not a retry" % elapsed)
         self.assertEqual(read(target), payload)
         self.assertEqual(leftovers(self.folder), [])
 
