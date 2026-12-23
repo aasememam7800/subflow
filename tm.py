@@ -40,6 +40,55 @@ def normalize(text):
     return value.casefold()
 
 
+# خط الحروف: بيتحدد من الحروف اللي في النص نفسه، مش من اسم اللغة.
+_SCRIPTS = (
+    ("arabic", re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]")),
+    ("hebrew", re.compile(r"[\u0590-\u05ff]")),
+    ("cyrillic", re.compile(r"[\u0400-\u04ff]")),
+    ("greek", re.compile(r"[\u0370-\u03ff]")),
+    ("cjk", re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")),
+    ("latin", re.compile(r"[A-Za-z\u00c0-\u024f\u1e00-\u1eff]")),
+)
+# اللغة الهدف ← خطها. اللي مش في الجدول لاتيني: أغلب لغات البرنامج كده،
+# والجدول بيتوسّع لما تيجي لغة بخط تاني.
+TARGET_SCRIPTS = {
+    "ar": "arabic", "fa": "arabic", "ur": "arabic", "ps": "arabic", "ku": "arabic",
+    "he": "hebrew", "yi": "hebrew",
+    "ru": "cyrillic", "uk": "cyrillic", "bg": "cyrillic", "sr": "cyrillic",
+    "mk": "cyrillic", "be": "cyrillic",
+    "el": "greek",
+    "zh": "cjk", "ja": "cjk", "ko": "cjk",
+}
+
+
+def script_of(text):
+    """خط الحروف الموجودة في النص، أو "" لما مفيش حروف خالص.
+
+    نص من أرقام وعلامات بس مالوش خط، ومالوش رأي: صف فيه رقم لازم يعدّي،
+    لأن رفضه أخطر من العيب اللي الحماية دي بتصلحه.
+    """
+    # الحروف بس: الأرقام العربية الهندية (٠-٩) جوه نطاق الخط العربي، لكنها
+    # أرقام مش حروف، وصف فيها رقم مالوش رأي.
+    letters = "".join(ch for ch in str(text or "") if ch.isalpha())
+    if not letters:
+        return ""
+    for name, pattern in _SCRIPTS:
+        if pattern.search(letters):
+            return name
+    return ""
+
+
+def target_script(lang):
+    """خط اللغة الهدف من كودها، ولاتيني للّي مش في الجدول."""
+    return TARGET_SCRIPTS.get(str(lang or "").lower(), "latin")
+
+
+def script_fits(text, target_lang):
+    """الصف ينفع للغة الهدف؟ النص اللي مالوش حروف بينفع دايمًا."""
+    found = script_of(text)
+    return not found or found == target_script(target_lang)
+
+
 def key_for(source, engine, formality="", content="", source_lang="", target_lang=""):
     """المفتاح: النص المطبّع + المحرك + الصيغة + نوع المحتوى + زوج اللغة.
 
@@ -102,11 +151,17 @@ class Memory(object):
         if source_lang or target_lang:
             keys.append(key_for(source, engine, formality, content))
         with self._lock:
-            for key in keys:
+            for position, key in enumerate(keys):
                 row = self.conn.execute("SELECT target FROM tm WHERE key = ?",
                                         (key,)).fetchone()
-                if row:
-                    return row[0]
+                if not row:
+                    continue
+                # الصف اللي من غير زوج هو احتياطي: بياخد دوره بس لو خط حروفه
+                # ينفع للغة الهدف. صف فرنساوي في خانة ألماني بيتخطى، والصف
+                # اللي فيه أرقام بس مالوش خط فبيعدّي.
+                if position and not script_fits(row[0], target_lang):
+                    continue
+                return row[0]
         return None
 
     def put(self, source, target, engine, formality="", content="",

@@ -54,18 +54,41 @@ class KeyCarriesThePairTests(unittest.TestCase):
         self.memory.put_many([("Good morning", "صباح الخير")], "")
         self.assertEqual(self.memory.get("Good morning", ""), "صباح الخير")
 
-    def test_a_pair_less_row_answers_across_languages_and_that_is_the_limit(self):
-        """صف من غير زوج بيرد على أي زوج: ده الحد المسمّى، مش سلوك بنبطله.
-
-        الذاكرة اللي عند المستخدم من 4.0.0 كلها من غير زوج، ولو ما ردّتش
-        الترجمة القديمة بتختفي. التمن إن صف TMX مستورد بيوم من غير زوج بيرد
-        على اللغتين، ولحد ما يتحل بنقل الزوج في التصدير، ده مكتوب في الطلب.
-        """
+    def test_a_pair_less_row_answers_when_the_scripts_agree(self):
+        """صف من غير زوج لسه بيرد - بشرط إن خط حروفه ينفع للغة الهدف."""
         self.memory.put_many([("Good morning", "صباح الخير")], "")
         self.assertEqual(
-            self.memory.get("Good morning", "", source_lang="en", target_lang="ko"),
+            self.memory.get("Good morning", "", source_lang="en", target_lang="ar"),
             "صباح الخير",
             "a memory row with no pair stopped answering, so an old memory goes quiet")
+
+    def test_a_pair_less_arabic_row_is_not_served_to_a_latin_target(self):
+        self.memory.put_many([("Good morning", "صباح الخير")], "")
+        self.assertIsNone(
+            self.memory.get("Good morning", "", source_lang="en", target_lang="de"),
+            "an Arabic row was published into a German slot")
+
+    def test_a_pair_less_latin_row_is_not_served_to_an_arabic_target(self):
+        self.memory.put_many([("Good morning", "Bonjour")], "")
+        self.assertIsNone(
+            self.memory.get("Good morning", "", source_lang="en", target_lang="ar"),
+            "a Latin row was published into an Arabic slot")
+
+    def test_a_pair_less_row_of_digits_has_no_script_and_is_served(self):
+        """صف فيه أرقام بس مالوش خط، فمالوش رأي: يعدّي."""
+        self.memory.put_many([("Chapter 12", "١٢")], "")
+        self.assertEqual(
+            self.memory.get("Chapter 12", "", source_lang="en", target_lang="de"), "١٢")
+        self.memory.put_many([("Page 7", "7")], "")
+        self.assertEqual(
+            self.memory.get("Page 7", "", source_lang="en", target_lang="ar"), "7")
+
+    def test_a_row_with_a_pair_is_matched_by_the_pair_and_never_by_script(self):
+        self.memory.put("Good morning", "صباح الخير", "argos",
+                        source_lang="en", target_lang="ar")
+        self.assertEqual(
+            self.memory.get("Good morning", "argos", source_lang="en", target_lang="ar"),
+            "صباح الخير")
 
 
 class TheOldMemoryStillAnswersTests(unittest.TestCase):
@@ -115,11 +138,9 @@ class TheOldMemoryStillAnswersTests(unittest.TestCase):
             self.memory.get("Good morning", "argos", source_lang="en", target_lang="ar"),
             "صباح الخير",
             "a translation saved by 4.0.0 was not found by a pair-carrying lookup")
-        self.assertEqual(
+        self.assertIsNone(
             self.memory.get("Good morning", "argos", source_lang="en", target_lang="de"),
-            "صباح الخير",
-            "the old row answers one pair and not another, which is not what an "
-            "unpaired row can promise")
+            "an Arabic row from 4.0.0 was published into a German slot")
 
     def test_a_pair_carrying_write_does_not_land_on_the_old_key(self):
         self.seed_as_v4_wrote_it("Good morning", "صباح الخير", "argos")
