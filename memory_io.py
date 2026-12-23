@@ -431,6 +431,12 @@ def _tmx_source_lang(root):
 
 
 def _rows_from_tmx(text):
+    """صفوف (أصل، ترجمة) من TMX: كل وحدة على حدة.
+
+    القاعدة بتتطبق على الوحدة، مش على الملف: ملف واحد ممكن يكون فيه وحدات
+    بلغتين ووحدات تانية بلغات مختلفة، وكل وحدة بتتحاسب لوحدها. وحدة بلغتين
+    مختلفة بتتقري، ووحدة فيها أكتر من لغتين أو لغتين بنفس الأساس بتترفض.
+    """
     try:
         root = ElementTree.fromstring(text)
     except ElementTree.ParseError as error:
@@ -439,8 +445,9 @@ def _rows_from_tmx(text):
         raise MemoryIOError("الملف مش TMX: الجذر «%s»" % root.tag)
     source_lang = _tmx_source_lang(root)
     rows = []
-    for unit in root.iter("tu"):
+    for position, unit in enumerate(root.iter("tu"), 1):
         found = []
+        tagged = []
         # tuv الأبناء المباشرين بس: iter كان بينزل جوه الـtu المتداخلة كمان،
         # فملف 330 كيلو بـ4000 tu متداخلة كان بياخد 8.5 ثانية على واجهة واقفة.
         for variant in unit.findall("tuv"):
@@ -448,21 +455,69 @@ def _rows_from_tmx(text):
             for node in variant.iter("seg"):
                 segment = _text("".join(node.itertext()))
                 break
-            if segment:
-                found.append((_lang_of(variant), segment))
+            if not segment:
+                continue
+            tag = _lang_of(variant)
+            found.append((tag, segment))
+            # لغات مش معروفة: وسم فاضي، أو und، أو *all اللي بتكتبه أدوات
+            # كتير. مش لغة، فمش بتدخل في عدّ اللغات.
+            if tag and tag != TMX_UNDETERMINED and tag != "*all":
+                tagged.append((tag, segment))
         if len(found) < 2:
             continue
-        # الترتيب في الملف مش دليل: ملف من أداة تانية ممكن يحط الهدف الأول،
-        # وساعتها الاستيراد بيقلب الترجمة. بنمشي على srclang لو موجود.
+        languages = []
+        for tag, _segment in tagged:
+            primary = _primary(tag)
+            if primary not in languages:
+                languages.append(primary)
+        if len(languages) > 2:
+            # وحدة فيها تلات لغات أو أكتر: أي اختيار اتنين هو تخمين بيكتب
+            # بيانات غلط في الذاكرة، ومحدش هيعرف إنها غلط بعد كده.
+            raise MemoryIOError(
+                "الوحدة رقم %d في الملف فيها %d لغات (%s). ملف TMX للاستيراد "
+                "لازم يكون فيه لغتين بس: خلّي لغة المصدر ولغة الهدف وامسح "
+                "الباقي، أو صدّر الملف تاني بلغتين."
+                % (position, len(languages), "، ".join(languages)))
+        if len(languages) == 1 and len(tagged) >= 2:
+            # لغة أساسية ولهجتها (ar وar-EG) زوج مشروع في TMX، بس المستورد
+            # بيرجّع كل variant للغة الأساسية بـ_primary قبل ما يبني الزوج،
+            # فالزوج ده مش هيتكوّن أصلًا. الذاكرة نفسها ملهاش بُعد لغة: مفتاحها
+            # نص المصدر والمحرك والصيغة ونوع المحتوى، ومفيش عمود لغة في
+            # project_memory. فالرفض هنا حكم على نموذج الأزواج في التطبيق مش
+            # على الملف: لما المفتاح يتصلّح (P0-2، مفتاح لغة الذاكرة) الفرع ده
+            # يتزار تاني.
+            raise MemoryIOError(
+                "الوحدة رقم %d فيها variantين بنفس اللغة الأساسية (%s). الاستيراد "
+                "ده بيختصر كل variant للغته الأساسية قبل ما يبني الزوج، فاللغتين "
+                "دول بيبقوا لغة واحدة عنده، ومش قادر يمثّل الزوج ده. الوحدة ما "
+                "اتستوردتش، والملف زي ما هو، مفيش حاجة اتشالت منه."
+                % (position, "، ".join(item[0] for item in tagged)))
+        # لغتين مختلفتين معروفين: srclang هو اللي بيقول مين المصدر. لو بيسمّي
+        # لغة مش موجودة، الاختيار بالتاني هيبقى تخمين بيقلب الترجمة في صمت.
         chosen = None
-        if source_lang:
+        if len(languages) == 2 and source_lang:
             wanted = _primary(source_lang)
-            sources = [item for item in found if _primary(item[0]) == wanted]
-            if len(sources) == 1:
-                others = [item[1] for item in found if item is not sources[0]]
-                if others:
+            if wanted in languages:
+                sources = [item for item in tagged if _primary(item[0]) == wanted]
+                others = [item[1] for item in tagged if _primary(item[0]) != wanted]
+                if len(sources) == 1 and others:
                     chosen = (sources[0][1], others[0])
+            else:
+                raise MemoryIOError(
+                    "الوحدة رقم %d فيها اللغتين (%s) والملف بيقول إن المصدر %s، "
+                    "وهي مش واحدة منهم. صحّح srclang في هيدر الملف، أو خلّي "
+                    "اللغتين في الملف من ضمن اللي الهيدر بيقولها."
+                    % (position, "، ".join(languages), source_lang))
         if chosen is None:
+            # مفيش srclang، أو مفيش لغتين معروفتين: مفيش دليل على اتجاه
+            # الترجمة غير ترتيب الملف.
+            #
+            # الفرع ده مقصود مش سهو: variants من غير وسم لغة (und، أو وسم
+            # فاضي، أو *all) مش دليل على لغتين مختلفتين، فمفيش حاجة تتعد
+            # وتترفض - ورفضها كان هيخترع قاعدة الملف مش بيخالفها، وكان كمان
+            # هيكسر كتابتنا نفسها لأن write_tm بيكتب und افتراضيًا. الملف اللي
+            # بيحمل وسوم حقيقية بيتحاسب على القاعدة كاملة: أكتر من لغتين
+            # بيترفض، والاتنين اللي بنفس اللغة بيترفضوا.
             chosen = (found[0][1], found[1][1])
         if len(chosen[0]) > MAX_FIELD_BYTES or len(chosen[1]) > MAX_FIELD_BYTES:
             # نفس حد الخلية اللي في CSV: TMX كان محدود بعدد الأزواج بس،
