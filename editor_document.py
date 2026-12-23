@@ -375,8 +375,26 @@ class Document(object):
 
 # ---------- تشغيل إعادة الترجمة ----------
 
+def carry_blocks(document, fresh):
+    """حجب الترجمة الجديدة بيسافر للمستند المدموج، على سطور المحرك بس.
+
+    من غير كده إعادة الترجمة بتمسح حكم البوابة: المستند القديم مالوش فكرة عن
+    السطور اللي الترجمة الجديدة فشلت فيها، فالسطر كان هيطلع للنار بنص مش
+    مقروء. سطور المستخدم ما بتتحجبش من ملف ترجمة تاني: النص اللي هو شايفه هو
+    اللي بيتحرق.
+    """
+    if fresh is None or len(fresh.cues) != len(document.cues):
+        return document
+    wanted = set(fresh.blocked())
+    for index, cue in enumerate(document.cues):
+        if cue.origin == MACHINE:
+            cue.blocked = index in wanted
+    return document
+
+
 def merge_translation(document, machine_rows, source_rows, write,
-                      translate_edited=False, source_file="", target_lang=""):
+                      translate_edited=False, source_file="", target_lang="",
+                      machine_file=""):
     """بيدمج ترجمة المحرك الجديدة في مستند المستخدم ويكتب الناتج.
 
     write: دالة بتكتب السطور وبترجّع المسار اللي اتكتب فعلاً (المحرك عنده
@@ -401,6 +419,10 @@ def merge_translation(document, machine_rows, source_rows, write,
         document.target_lang = str(target_lang)
     if document.src_digest:
         document.src_digest = source_digest(source_rows)
+    # حجب الترجمة اللي لسه بندمجها هو الحكم الجديد على سطورها. المستند اللي
+    # جنب ملفها هو مكانه، فبنقراه من هناك بدل ما كل مسار يفتكر يمرره.
+    if machine_file:
+        carry_blocks(document, load_sidecar(machine_file))
     # الكتابة اللي فشلت في صمت معناها إن الحماية مش هتشتغل المرة الجاية،
     # فالفشل بيتقال في التقرير بدل ما يتخزن في الفراغ
     report.sidecar_saved = bool(save_sidecar(document, document.target_file))

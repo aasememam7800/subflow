@@ -1073,7 +1073,7 @@ def merge_kept_edits(machine, source, target_lang):
         report = _edoc.merge_translation(
             document, _subtitles.read_subs(machine), _subtitles.read_subs(source),
             write=lambda rows: save_subs(document.target_file, rows),
-            source_file=source, target_lang=target_lang)
+            source_file=source, target_lang=target_lang, machine_file=machine)
         if not report.aligned:
             _LAST_MERGE.update({"refused": True,
                                 "reason": str(getattr(report, "reason", "") or ""),

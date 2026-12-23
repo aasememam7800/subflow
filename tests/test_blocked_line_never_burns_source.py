@@ -556,6 +556,53 @@ class TheEditorPageSaveCarriesTheBlock(BlockedLineBase):
                          "the line the person translated was still blanked in the burn")
 
 
+class AReTranslationCarriesTheNewVerdict(unittest.TestCase):
+    """إعادة الترجمة على ملف المستخدم: حكم البوابة الجديد بيسافر مع الدمج.
+
+    من غير كده السطر اللي الترجمة الجديدة فشلت فيه بيطلع للنار بنص مش مقروء،
+    لأن المستند القديم مالوش فكرة عن الترجمة الجديدة.
+    """
+
+    def test_the_new_runs_blocked_lines_land_on_machine_lines_only(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        source_rows = [[0.0, 1.0, "one"], [1.0, 2.0, "two"], [2.0, 3.0, "three"]]
+        user_rows = [[0.0, 1.0, "واحد"], [1.0, 2.0, "اتنين بإيدي"], [2.0, 3.0, "تلاتة"]]
+        target = os.path.join(folder, "clip_ar.srt")
+        _write_srt(target, user_rows)
+        document = editor_document.record_translation(
+            user_rows, source_rows, source_file="clip.srt", target_lang="ar",
+            target_file=target)
+        document.set_text(1, "اتنين بإيدي")
+        self.assertTrue(editor_document.save_sidecar(document, target))
+
+        # الترجمة الجديدة: السطر التالت فشل، فحمل نص المصدر وحكم البوابة عليه
+        machine = os.path.join(folder, "clip_ar (2).srt")
+        machine_rows = [[0.0, 1.0, "آلة واحد"], [1.0, 2.0, "آلة اتنين"], [2.0, 3.0, "three"]]
+        _write_srt(machine, machine_rows)
+        fresh = editor_document.record_translation(
+            machine_rows, source_rows, source_file="clip.srt", target_lang="ar",
+            target_file=machine)
+        fresh.set_blocked([1, 2])
+        self.assertTrue(editor_document.save_sidecar(fresh, machine))
+
+        loaded = editor_document.attach(target, user_rows)
+        report = editor_document.merge_translation(
+            loaded, machine_rows, source_rows,
+            write=lambda rows: _write_srt(target, rows),
+            source_file="clip.srt", target_lang="ar", machine_file=machine)
+        self.assertTrue(report.aligned, report.reason)
+
+        written = engine._subtitles.read_subs(target)
+        self.assertEqual(written[1][2], "اتنين بإيدي",
+                         "the merge did not keep the line the person wrote")
+        self.assertEqual(written[2][2], "three",
+                         "the merge did not carry the source text on the blocked line")
+        self.assertEqual(editor_document.load_sidecar(target).blocked(), [2],
+                         "the new run's verdict did not reach the merged document, "
+                         "or it blocked a line the person wrote")
+
+
 class TheSplitLineKeepsItsOwnSourceRow(unittest.TestCase):
     """عيب في _reflow: حلقة التقسيم كانت بترجّع فهرس القطعة بدل فهرس الصف."""
 

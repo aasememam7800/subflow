@@ -700,39 +700,18 @@ class TranslatePage(_ToolPage):
             document, machine_rows, source_rows,
             write=lambda rows: self.engine.save_subs(document.target_file, rows),
             translate_edited=self._translate_edited,
-            source_file=source, target_lang=dst)
+            source_file=source, target_lang=dst, machine_file=machine)
         if not report.aligned:
             # مش بنخمّن مين يقابل مين: ملف المستخدم زي ما هو، والترجمة الجديدة
             # بتفضل في ملف لوحدها، والمستخدم بيتقال له كده.
             return machine, count, "", report
         merged = document.target_file
-        self._carry_blocks(machine, document)
         if os.path.abspath(str(merged)) != os.path.abspath(str(machine)):
             try:
                 os.remove(machine)      # نسخة المحرك الخام اتدمجت، مالهاش لازمة
             except OSError:
                 pass
         return merged, len(document), merged, report
-
-    def _carry_blocks(self, machine, document):
-        """حجب الترجمة الجديدة بيسافر للمستند المدموج، على سطور المحرك بس.
-
-        من غير كده إعادة الترجمة بتمسح حكم البوابة: المستند القديم مالوش فكرة
-        عن السطور اللي الترجمة الجديدة فشلت فيها، فالسطر كان هيطلع للنار بنص
-        مش مقروء. سطور المستخدم ما بتتحجبش من ملف ترجمة تاني: النص اللي هو
-        شايفه هو اللي بيتحرق.
-        """
-        try:
-            fresh = editor_document.load_sidecar(machine)
-            if fresh is None or len(fresh.cues) != len(document.cues):
-                return
-            wanted = set(fresh.blocked())
-            for index, cue in enumerate(document.cues):
-                if cue.origin == editor_document.MACHINE:
-                    cue.blocked = index in wanted
-            editor_document.save_sidecar(document, document.target_file)
-        except Exception:
-            self.engine.log_exception("could not carry the blocked set into the merged file")
 
     def _record_provenance(self, target, source, dst):
         """بيسجّل مين كتب كل سطر في ترجمة جديدة (كلها محرك لحد دلوقتي)."""
