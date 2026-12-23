@@ -260,6 +260,41 @@ def changed_settings(values):
                   if (values or {}).get(key) != BASELINE_SETTINGS[key])
 
 
+def machine_profile_settings(loaded, defaults):
+    """الإعدادات اللي جاية من ملف الجهاز وقيمتها مش القيمة الافتراضية.
+
+    `build_settings` بتبدأ من `load_settings()`، فأي إعداد مش في القائمة
+    المفروضة ومش مطلوب من سطر الأوامر بييجي من الجهاز. لو قيمته هي الافتراضي
+    مفيش فرق، ولو مختلفة فالتشغيل ده مش تشغيل افتراضي في الحاجة دي، والتقرير
+    لازم يقول كده بدل ما يسيب القارئ يفترض إن كل حاجة من البرنامج.
+
+    المفاتيح اللي بتترجع هي مفاتيح `default_settings()` بس: ملف الجهاز فيه
+    مفاتيح ومسارات وقوالب، وطبعها في تقرير بيتنشر مش مقصود.
+    """
+    found = {}
+    for key in (defaults or {}):
+        if key in (loaded or {}) and loaded[key] != defaults[key]:
+            found[key] = loaded[key]
+    return found
+
+
+def expected_auto_engine(module, models_dir, src, dst):
+    """أول محرك جاهز في AUTO_ORDER: الاختيار اللي «تلقائي» بيعمله فعلًا.
+
+    «auto» مش أي محرك في السلسلة: السلسلة بتاخد أول واحد جاهز. فحص بيقبل أي
+    عضو فيها بيقبل تشغيل اختار التاني وساب الأول جاهز، وده الفرق بين «المحرك
+    اللي السلسلة اختارته» و«محرك من السلسلة».
+    """
+    ready = []
+    for candidate in getattr(module, "AUTO_ORDER", ()):
+        try:
+            if module.engine_ready(candidate, models_dir, src, dst):
+                ready.append(candidate)
+        except Exception:
+            continue
+    return (ready[0] if ready else ""), ready
+
+
 def report_source(shipped_source, changed):
     """سطر "settings:" في التقرير: تشغيل غيّر قيمة من إعدادات المستخدم مش
     تشغيل افتراضي، وبوابة الـCI اللي بتطلب "shipped model and engine only"
@@ -435,10 +470,15 @@ def main(argv=None):
     # فبوابة الـCI (اللي بتطلب سطر "shipped model and engine only") ما بتقبلوش.
     values = requested_settings(args)
     changed = changed_settings(values)
+    loaded = vc.load_settings()
     payload.update({"settings_source": report_source(settings_source, changed),
                     "run_settings": values, "settings_changed": changed,
-                    "forced_settings": forced_settings(args.src, args.dst)})
-    settings = build_settings(vc.load_settings(), model, engine_name, values,
+                    "forced_settings": forced_settings(args.src, args.dst),
+                    # اللي جاي من ملف الجهاز، مش من الافتراضي: من غير السطر ده
+                    # تشغيل على جهاز فيه إعدادات محفوظة بيتقري كأنه افتراضي
+                    "machine_settings": machine_profile_settings(
+                        loaded, vc.default_settings())})
+    settings = build_settings(loaded, model, engine_name, values,
                               src=args.src, dst=args.dst)
 
     # Argos هو احتياطي auto المضمون (AUTO_ORDER)، فوجوده لازم في الحالتين:
@@ -585,11 +625,19 @@ def main(argv=None):
     # 7d: المحرك اللي اشتغل فعلًا. auto ممنوع يوصل لمحرك أونلاين أو غير
     # رسمي (قاعدة المنتج)، فلازم يكون من AUTO_ORDER. من غير السطر ده
     # الفحص بيقبل أي محرك ما دام الناتج عربي.
-    allowed = tuple(tr.AUTO_ORDER) if engine_name == "auto" else (engine_name,)
-    report.add("7d translation engine is an offline auto engine",
+    expected, ready = expected_auto_engine(tr, vc.MODELS_DIR, args.src, args.dst)
+    if engine_name == "auto":
+        allowed = (expected,) if expected else tuple(tr.AUTO_ORDER)
+        wanted = ("the first ready engine in AUTO_ORDER" if expected
+                  else "an engine from AUTO_ORDER, none reports ready here")
+    else:
+        allowed = (engine_name,)
+        wanted = "the engine the run was told to use"
+    report.add("7d translation engine is %s" % wanted,
                payload["engine_used"] in allowed,
-               "used %s (engine setting %s, hy-mt3 ready: %s)"
-               % (payload["engine_used"] or "nothing", engine_name, hy_ready))
+               "used %s, expected %s (engine setting %s, ready: %s)"
+               % (payload["engine_used"] or "nothing", expected or "none",
+                  engine_name, ", ".join(ready) or "none"))
 
     burned = auto.get("burned") or ""
     payload["burned"] = burned
@@ -674,6 +722,11 @@ def _finish(report, payload, out_dir, args):
             # ما يعرفش إذا كان denoise اتفحص ولا اتفرض مقفول.
             handle.write("settings exercised: %s\n"
                          % describe_settings(payload.get("run_settings")))
+            # الإعدادات اللي جاية من ملف الجهاز: تشغيل على جهاز فيه إعداد
+            # محفوظ مش تشغيل افتراضي، والسطر ده بيفرّق بينهم
+            machine = payload.get("machine_settings") or {}
+            handle.write("settings from the machine profile: %s\n"
+                         % (describe_values(machine) if machine else "none"))
             not_run = payload.get("not_covered") or {}
             if not_run:
                 handle.write("not covered here: %s\n" % "; ".join(
