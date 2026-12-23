@@ -150,17 +150,29 @@ class CensusTest(unittest.TestCase):
                         "the census missed a new writer: %r" % (problems,))
 
     def test_a_second_writer_in_an_already_allowed_function_is_caught(self):
+        # The same function keeps its name here, so the only thing that can fail
+        # is the count. A test that failed on a rename first would be proving
+        # the wrong assertion - which is what the reviewer pointed out.
         scratch = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, scratch, True)
         shutil.copyfile(os.path.join(ROOT, "events.py"), os.path.join(scratch, "events.py"))
         path = os.path.join(scratch, "events.py")
         with io.open(path, encoding="utf-8") as handle:
-            source = handle.read()
-        source = source.replace("def _scrub_file(", "def _scrub_file(path, keep=True):\n    open(path + '.copy', 'w').close()\n\n\ndef _scrub_file_original(", 1)
+            lines = handle.readlines()
+        for index, line in enumerate(lines):
+            if line.startswith("def _scrub_file("):
+                lines.insert(index + 1, "    open(path + '.copy', 'w').close()\n")
+                break
+        else:
+            self.fail("events.py no longer has _scrub_file, so this test proves nothing")
         with io.open(path, "w", encoding="utf-8") as handle:
-            handle.write(source)
+            handle.writelines(lines)
+
         problems = census(scratch, ALLOWED)
-        self.assertTrue(problems, "a second writer inside an allowed function went unnoticed")
+        self.assertTrue(
+            any("_scrub_file() has 2 direct write(s), the allowlist says 1" in problem
+                for problem in problems),
+            "the count did not catch a second writer in an allowed function: %r" % (problems,))
 
     def test_every_allowlist_entry_says_why(self):
         for key, (count, why) in ALLOWED.items():
