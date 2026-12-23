@@ -309,6 +309,252 @@ def readback_problems(workflow):
     return problems
 
 
+BUILT_VERSION_STEP = "The artifact carries both names, for this exact version"
+SPLIT_STEP = "Split into parts and push to the builds branch"
+UPLOAD_STEP = "Put both installers on the release for this version"
+RELEASE_READBACK_STEP = ("Read the release back and refuse if it is not the pair "
+                         "this build made")
+ZEROS = re.compile(r"^0+(?:\.0+){1,3}$")
+# الشكل اللي الفحص بيتكتب بيه في الـworkflow، عشان الاختبار يشوف نفس اللي بيشتغل.
+ZERO_REFUSAL = re.compile(r"\^0\+\(\\\.0\+\)\{1,3\}")
+SHA_BOTH = re.compile(r'sha256sum\s+"\$base"\s+"\$legacy"')
+GUARDED_LEGACY = re.compile(r'legacy="\$\{INSTALLER_LEGACY_NAME:-\}"')
+ISS_VERSION_KEYS = ("VersionInfoVersion", "VersionInfoProductVersion")
+
+
+def built_version_problem(value):
+    """None when a value read out of a built installer can stand as its version.
+
+    A version resource that was never written reads back as 0.0.0.0, and one
+    that is missing reads back as nothing. A check that only asks "is it empty?"
+    passes the first one, and then the publish step computes 0.0.0 from it and
+    refuses every release forever with a message about the artifact not being
+    the build. A wrong constant is not covered by a check for absence.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return "the installer carries no FileVersion: the version resource is empty"
+    if ZEROS.match(text):
+        return ("the installer carries FileVersion %s: a resource written as zeros is "
+                "the absence of a version, not one" % text)
+    if version_numbers(text) is None:
+        return "the installer's FileVersion %r is not a version" % (text,)
+    return None
+
+
+def _iss_section(text, name):
+    """The lines of one [Section] out of an Inno script, or ""."""
+    lines = str(text or "").splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip().lower() == "[%s]" % name.lower():
+            start = index + 1
+            break
+    if start is None:
+        return ""
+    end = len(lines)
+    for index in range(start, len(lines)):
+        if lines[index].strip().startswith("["):
+            end = index
+            break
+    return "\n".join(lines[start:end])
+
+
+def iss_problems(text, name="installer_qt.iss"):
+    """What is wrong with an installer script's own version resource.
+
+    Inno writes 0.0.0.0 into the setup exe when VersionInfoVersion is not set,
+    so the number read back out of the installer is a constant that says nothing
+    about the build - and every check downstream is then checking a constant.
+    Both fields, because they are the same omission one line apart.
+    """
+    problems = []
+    setup = _iss_section(text, "Setup")
+    if not setup:
+        return ["%s: no [Setup] section, so there is nowhere for the version "
+                "resource to be declared" % name]
+    for key in ISS_VERSION_KEYS:
+        found = re.search(r"^\s*%s\s*=\s*(\S+)\s*$" % key, setup, re.M)
+        if not found:
+            problems.append("%s: [Setup] has no %s, so Inno writes 0.0.0.0 into the "
+                            "installer's version resource" % (name, key))
+        elif found.group(1).strip() != "{#MyAppVersion}":
+            problems.append("%s: %s is %r, not the app version {#MyAppVersion}, so the "
+                            "installer carries a second number that drifts from the "
+                            "build" % (name, key, found.group(1).strip()))
+    if not re.search(r'^\s*#define\s+MyAppVersion\s+"', str(text or ""), re.M):
+        problems.append("%s: no #define MyAppVersion default, so the value has nothing "
+                        "to fall back to when it is not passed on the command line" % name)
+    return problems
+
+
+RELEASE_FLAGS = ("draft", "prerelease")
+DIGEST = re.compile(r"sha256:[0-9a-fA-F]{64}")
+
+
+def release_problems(release, version, names, hashes=None, latest_tag=None):
+    """What is wrong with a release an installed copy has to be able to find.
+
+    The updater reads releases/latest, and GitHub never returns a draft or a
+    prerelease from it: the request 404s, the check fails, and it says nothing.
+    The version it compares against and the asset name it builds both come from
+    the tag, so a tag that is not "v" plus the version makes every installed
+    copy check, fail and stay silent. All four are checked here because each one
+    alone leaves a release that exists and cannot be reached.
+
+    The asset metadata is checked the way the client checks it
+    (subflow_update.py:144-150): state "uploaded", a browser_download_url equal
+    to the URL the updater builds itself, a sha256 digest present, and - when
+    `hashes` maps a name to the sha256 this build recorded - a digest equal to
+    it. A release can pass names, sizes and our own checksum and still be
+    refused by every installed copy for any of those three.
+
+    When `latest_tag` is given it is what releases/latest returned: it must be the
+    same tag, because that endpoint is the one the client reads, and it is the
+    only check here that asks the client's own question rather than a substitute
+    for it. It cannot see a hotfix of an older version published after this one -
+    that is the updater's choice of feed, fixed in its own change.
+
+    This is the rule; the workflow checks the same things in bash because it
+    cannot call this module, and publish_problems refuses a workflow that has
+    stopped checking them.
+    """
+    problems = []
+    if not isinstance(release, dict):
+        return ["the release is not an object"]
+    for flag in RELEASE_FLAGS:
+        if type(release.get(flag)) is not bool:
+            problems.append("the release does not say whether it is a %s" % flag)
+        elif release[flag]:
+            problems.append("the release is a %s: releases/latest does not return it, "
+                            "so every installed copy's update check fails and stays "
+                            "silent" % flag)
+    tag = str(release.get("tag_name") or "")
+    want = "v%s" % (version,)
+    if tag != want:
+        problems.append("the release's tag is %r, not %r: the updater takes the version "
+                        "from the tag and builds the asset name from it, so any other "
+                        "tag makes every installed copy fail silently" % (tag, want))
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        problems.append("the release does not list its assets")
+    else:
+        if latest_tag is not None and str(latest_tag) != want:
+            problems.append("releases/latest is %r where this build is %r: a client reading "
+                            "that endpoint would not pick this release" % (latest_tag, want))
+        found = sorted(str(a.get("name") or "") for a in assets
+                       if isinstance(a, dict) and str(a.get("name") or "").endswith(".exe"))
+        wanted = sorted(names)
+        if found != wanted:
+            problems.append("the release carries %s where this build made %s"
+                            % (found or "no installer", wanted))
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            name = str(asset.get("name") or "")
+            if name not in wanted:
+                continue
+            if asset.get("state") != "uploaded":
+                problems.append("%s on the release is in state %r, not 'uploaded': an "
+                                "installed copy refuses metadata in any other state"
+                                % (name, asset.get("state")))
+            want_url = ("https://github.com/aasememam7800/subflow/releases/download/"
+                        "%s/%s" % (want, name))
+            if asset.get("browser_download_url") != want_url:
+                problems.append("%s on the release points at %r where the updater builds "
+                                "%r itself and compares"
+                                % (name, asset.get("browser_download_url"), want_url))
+            digest = asset.get("digest")
+            if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+                problems.append("%s on the release has no sha256 digest: the updater "
+                                "requires one and refuses the asset without it" % name)
+            elif hashes is not None:
+                want_hash = str(hashes.get(name) or "").lower()
+                if want_hash and digest.lower() != "sha256:" + want_hash:
+                    problems.append("%s on the release has digest %s, this build recorded "
+                                    "sha256:%s" % (name, digest, want_hash))
+    return problems
+
+
+def publish_problems(workflow):
+    """What is missing from the publish workflow's own guarantees, as sentences.
+
+    Three claims live here and each one is checked as text, because this module
+    cannot run a GitHub workflow: the built version is refused when it is zeros,
+    the pair that was checked is the pair that is exported and hashed, and the
+    installers reach the release without a hand doing it. The last one has two
+    halves - the upload, and reading the release back afterwards - because an
+    upload that returned success is not the same claim as the release carrying
+    the bytes this build made.
+    """
+    problems = []
+    built = step_block(workflow, BUILT_VERSION_STEP)
+    if not built:
+        problems.append("publish-installer.yml has no step named %r" % BUILT_VERSION_STEP)
+    else:
+        if not ZERO_REFUSAL.search(built):
+            problems.append("the publish step refuses an empty built version but not one "
+                            "written as zeros, so 0.0.0.0 passes as a version and every "
+                            "release is refused forever")
+        for name in ("INSTALLER_LEGACY_PATH", "INSTALLER_LEGACY_NAME", "INSTALLER_VERSION"):
+            if "%s=" % name not in built:
+                problems.append("the publish step does not export %s, so a later step "
+                                "reads nothing where the pair or its tag should be" % name)
+    split = step_block(workflow, SPLIT_STEP)
+    if not split:
+        problems.append("publish-installer.yml has no step named %r" % SPLIT_STEP)
+    else:
+        if not SHA_BOTH.search(split):
+            problems.append("setup.sha256 does not cover both installer names, so the "
+                            "legacy asset is published with no checksum to verify it by")
+        if not GUARDED_LEGACY.search(split):
+            problems.append("the split step reads INSTALLER_LEGACY_NAME without checking "
+                            "it, so a missing export dies as an unbound variable under "
+                            "set -u instead of naming what is missing")
+    upload = step_block(workflow, UPLOAD_STEP)
+    if not upload:
+        problems.append("publish-installer.yml has no step named %r, so the installers "
+                        "reach the release by hand or not at all" % UPLOAD_STEP)
+    else:
+        for needle in (".draft", ".prerelease", ".tag_name"):
+            if needle not in upload:
+                problems.append("the upload step does not refuse a release that is a "
+                                "draft, a prerelease or tagged differently (%s), so it "
+                                "attaches installers to something no installed copy can "
+                                "reach" % needle)
+        if "gh release upload" not in upload:
+            problems.append("the upload step does not upload a release asset")
+        if "--clobber" not in upload:
+            problems.append("the upload step does not replace an asset of the same name, "
+                            "so a second publish of one version fails instead of "
+                            "correcting it")
+    readback = step_block(workflow, RELEASE_READBACK_STEP)
+    if not readback:
+        problems.append("publish-installer.yml has no step named %r, so nothing checks "
+                        "what the release actually carries" % RELEASE_READBACK_STEP)
+    else:
+        if "repos/$REPO/releases/latest" not in readback:
+            problems.append("the read-back step does not ask releases/latest, which is the "
+                            "endpoint every installed copy reads")
+        for needle in (".draft", ".prerelease", ".tag_name"):
+            if needle not in readback:
+                problems.append("the read-back step does not assert %s, so a release that "
+                                "exists and cannot be reached passes" % needle)
+        for needle in (".state", "browser_download_url", ".digest"):
+            if needle not in readback:
+                problems.append("the read-back step does not assert %s, which the updater "
+                                "requires before it will download anything" % needle)
+        if ".assets" not in readback:
+            problems.append("the read-back step does not read the release's asset list")
+        if '"$artifact/setup.sha256"' not in readback:
+            problems.append("the read-back step does not compare against the checksums "
+                            "the same build wrote")
+        if "size" not in readback:
+            problems.append("the read-back step does not compare the asset size against "
+                            "the file this build made")
+    return problems
+
+
 def spec_problems(text, name="spec"):
     """What is wrong with one spec's stamp, as sentences. Empty means nothing."""
     problems = []

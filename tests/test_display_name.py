@@ -436,6 +436,7 @@ class IdentityStaysTest(unittest.TestCase):
 
 STEP = "The artifact carries both names, for this exact version"
 VERSION_FILE = "installer_version.txt"
+BUILT_FILE = "built_exe_version.txt"
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "publish-installer.yml")
 
 
@@ -501,6 +502,77 @@ def publish_shell():
     return ""
 
 
+class ThePublishStepCarriesBothNames(unittest.TestCase):
+    """الاسمين بيتنشروا، مش الجديد بس.
+
+    الخطوة اللي بعد الفحص بتقسّم الملفات وترفعها. لو نشرت الاسم الجديد بس،
+    فالوعد بأن نسخة متسطّبة قبل التغيير تلاقي تحديث بيتنفّذ بخطوة يدوية - وده
+    مش وعد، ده احتمال. الاختبار بيشغّل الخطوة نفسها بـgit مزيّف.
+    """
+
+    STEP_NAME = "Split into parts and push to the builds branch"
+
+    def run_split(self, files):
+        directory = tempfile.mkdtemp(prefix="publish-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        # الـartifact بره مجلد التشغيل: الخطوة بتمسح كل حاجة في الـcwd (find
+        # -exec rm -rf)، وده في الـworkflow بيبقى الـcheckout مش /tmp/artifact.
+        artifact = tempfile.mkdtemp(prefix="artifact-")
+        self.addCleanup(shutil.rmtree, artifact, True)
+        for name, payload in files.items():
+            with io.open(os.path.join(artifact, name), "wb") as handle:
+                handle.write(payload)
+        # مستودع حقيقي بدل git مزيّف: الخطوة بتعمل checkout وcommit وpush،
+        # وgit مزيّف على PATH مش مضمون على ويندوز (bash هناك بيلاقي git بتاعه
+        # الأول). فبنجهّز مستودع فاضي وremote بعيد، والخطوة بتشتغل زي ما هي.
+        bare = tempfile.mkdtemp(prefix="bare-")
+        self.addCleanup(shutil.rmtree, bare, True)
+        subprocess.run(["git", "init", "--bare", "-q", bare], check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess.run(["git", "init", "-q", directory], check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess.run(["git", "-C", directory, "remote", "add", "origin", bare],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        script = os.path.join(directory, "split.sh")
+        with io.open(script, "w", encoding="utf-8", newline="") as handle:
+            with io.open(WORKFLOW, encoding="utf-8", newline="") as source:
+                handle.write(workflow_step_script(source.read(), self.STEP_NAME))
+        environ = dict(os.environ)
+        environ["ARTIFACT_DIR"] = artifact
+        environ["INSTALLER_NAME"] = "Mihbar4_Setup_v4.0.0.exe"
+        environ["INSTALLER_LEGACY_NAME"] = "SubFlow4_Setup_v4.0.0.exe"
+        environ["RUN_ID"] = "158503293891"
+        shell = publish_shell()
+        if not shell:
+            self.skipTest("no bash on this machine can run the publish step")
+        result = subprocess.run([shell, script], cwd=directory, env=environ,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                timeout=120)
+        produced = sorted(os.listdir(os.path.join(directory, "builds"))) \
+            if os.path.isdir(os.path.join(directory, "builds")) else []
+        return result.returncode, result.stdout.decode("utf-8", "replace"), produced
+
+    def test_both_names_are_split_and_checksummed(self):
+        code, out, produced = self.run_split({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+        })
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any(n.startswith("part_new_") for n in produced),
+                        "the new name was not split: %r" % (produced,))
+        self.assertTrue(any(n.startswith("part_legacy_") for n in produced),
+                        "the legacy name was not split: %r" % (produced,))
+        self.assertIn("setup.sha256", produced)
+
+    def test_publishing_one_name_alone_is_refused(self):
+        code, out, produced = self.run_split({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+        })
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("Refusing to publish", out)
+        self.assertIn("SubFlow4_Setup_v4.0.0.exe", out)
+
+
 class PublishSelectionTest(unittest.TestCase):
     """Runs the publish step's own shell against a fake artifact directory.
 
@@ -512,12 +584,16 @@ class PublishSelectionTest(unittest.TestCase):
 
     VERSION = "4.0.0"
 
-    def run_step(self, files, version=VERSION):
+    def run_step(self, files, version=VERSION, built=None):
         directory = tempfile.mkdtemp(prefix="artifact-")
         self.addCleanup(shutil.rmtree, directory, True)
+        files = dict(files)
         if version is not None:
-            files = dict(files)
             files[VERSION_FILE] = version.encode("ascii")
+        if built is not False:
+            if built is None:
+                built = (version or self.VERSION) + ".0"
+            files[BUILT_FILE] = built.encode("ascii")
         for name, payload in files.items():
             with io.open(os.path.join(directory, name), "wb") as handle:
                 handle.write(payload)
@@ -538,6 +614,33 @@ class PublishSelectionTest(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
         )
         return result.returncode, result.stdout.decode("utf-8", "replace")
+
+    def test_the_exe_carrying_another_version_is_refused_and_both_are_named(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+        }, built="4.0.1.0")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("4.0.1.0", out, "the version read from the exe is not named")
+        self.assertIn("4.0.0", out, "the recorded version is not named")
+        self.assertIn("Refusing to publish", out)
+
+    def test_an_artifact_with_no_exe_version_is_refused(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+        }, built=False)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(BUILT_FILE, out)
+        self.assertIn("Refusing to publish", out)
+
+    def test_an_empty_exe_version_is_refused(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+        }, built="")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("Refusing to publish", out)
 
     def test_the_pair_for_this_version_passes(self):
         code, out = self.run_step({

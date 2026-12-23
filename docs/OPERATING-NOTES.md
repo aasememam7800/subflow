@@ -27,6 +27,20 @@ one pair of eyes, not two, and the label says so.
 general case in Rule 36 does not depend on them and stands unchanged; the
 section that named them is then deleted rather than left pointing at nothing.
 
+## Green where, on what
+
+A test that runs a shell, resolves an executable, depends on a path separator, on
+where a temporary directory lands, or on an interpreter version is not proven until
+it has run on the Windows runner. Three cases on 23 December made the point in one
+day: the runner guards needed Python 3.11 and failed everywhere else for the wrong
+reason; a git read raced a repack in another worktree and reported a pack as
+damaged; and a control that put a fake `git` on `PATH` reached the real git on the
+runner, because bash there resolves its own first.
+
+So "the tests pass" is an incomplete sentence. A branch body says which of its
+tests have only run on Linux, and a reviewer is entitled to ask "green where, on
+what" about any claim of green that does not say.
+
 ## Which evidence lines a check emits today
 
 The runner prints no executed or excluded counts, and the workflow token cannot
@@ -48,3 +62,44 @@ The branch ruleset on main requires seven contexts: `static`, `tests (shard 1 of
 ## The windowed job
 
 Workflow `.github/workflows/windows-qt-tests.yml`, "Windowed evidence for #182 (lock, close, queue)", on the branch `probe/poster-windowed-186`. It carries two jobs: "Lock, close and queue tests on the synthetic merge of #182" and "140 toolbar, list height and one outputs row on the synthetic merge". Neither is a required context on main, so a pull request can read "all checks passed" with the job that applies to it never having run. Read on 19 December 2026.
+
+## The check and the client must not disagree on the same field
+
+Every condition in the publish read-back is one the updater enforces, asked in the
+updater's own terms: asset names, size, sha256 digest, state `uploaded`, the
+`browser_download_url` it builds itself, the tag, draft, prerelease, and
+`releases/latest` returning this release. Where we cannot see a field the client
+requires, that is a failure, not something to work around - an asset with no digest
+is one the client refuses, so downloading it and hashing it ourselves would only
+make our check pass on something no client accepts. A check that answers a
+different question than the client asks is worse than no check, because it produces
+confidence without covering anything. Written 23 December 2026, after three review
+rounds found exactly that shape.
+
+## A finding carries the head it was made on, in both directions
+
+A reader and a writer quoting different heads will keep producing the same
+exchange. A review of the read-back described a download fallback at :354 and
+:357-365 that had been removed two commits earlier; the line numbers were right for
+the head that reader had, and the claim was right for the head we had, and both
+sides spent a round discovering it. `pulls/<n>` also reports a stale head after a
+push - read checks by commit (`commits/<sha>/check-runs`), never by the pull
+endpoint. So every finding states the head it was made on, and every answer states
+the head it is true of. Written 23 December 2026.
+
+## A PowerShell step is parsed here, not on the runner
+
+`"$built: the resource was written as zeros"` is valid YAML, valid-looking, and a
+parse error in PowerShell: `$name:` is a drive-qualified variable, so the step
+never runs and every step after it is skipped. It took the `build` job red on
+23 December 2026 to find it.
+
+`tests/test_workflow_powershell_parses.py` extracts every `shell: pwsh` and
+`shell: powershell` run block from the workflows and asks PowerShell's parser to
+read it without executing anything. The parse half runs where `pwsh` exists - the
+Windows shards - and skips with that reason elsewhere; the extraction half runs
+everywhere and asserts it found blocks, so a broken extractor fails rather than
+passing quietly.
+
+The rule for the message itself: a variable followed by a colon in a PowerShell
+string is `${name}`, never `$name:`.

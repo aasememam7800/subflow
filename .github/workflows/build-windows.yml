@@ -651,6 +651,24 @@ jobs:
           # and it fails the build rather than leaving it for the updater to notice.
           if ($newSize -ne $oldSize) { Write-Error 'the two installer names differ in size'; exit 1 }
           if ($newHash -ne $oldHash) { Write-Error 'the two installer names are not the same bytes'; exit 1 }
+          # ما اسم الملف بيقولش إيه اللي جوّه: النسخة اللي جوّا الـexe بتتقرا من الملف
+          # نفسه، بالـAPI بتاع النظام، على الجهاز اللي بنى الملف. بتتكتب في الـartifact
+          # جنب installer_version.txt، والنشر بيقارن الاتنين. من غير السطر ده النشر
+          # بيثق في الاسم، والاسم أسهل حاجة في العالم إنها تبقى غلط.
+          $built = (Get-Item -LiteralPath $new).VersionInfo.FileVersion
+          if (-not $built) {
+            Write-Error "$new carries no FileVersion: the version resource is empty, so nothing says which build this file is"
+            exit 1
+          }
+          # صفر مش نسخة. مورد متكتبش فيه النسخة بيرجع 0.0.0.0، والفحص اللي بيسأل
+          # «فاضي؟» بس بيعدّيه، والنشر بيحسب منه 0.0.0 ويرفض كل إصدار للأبد.
+          # الثابت الغلط مش بتغطيه فحص الغياب.
+          if ($built -match '^0+(\.0+){1,3}$') {
+            Write-Error "$new carries FileVersion ${built}: the resource was written as zeros, which is what an installer script that never sets VersionInfoVersion produces. Refusing to record that as this build's version."
+            exit 1
+          }
+          Set-Content -LiteralPath "dist\built_exe_version.txt" -Value $built -NoNewline -Encoding ascii
+          "built_exe_version=$built"
 
       - name: Install the app from the installer (smoke test)
         if: steps.scope.outputs.docs_only != 'true'
@@ -871,5 +889,6 @@ jobs:
           path: |
             dist/*_Setup_*.exe
             dist/installer_version.txt
+            dist/built_exe_version.txt
           if-no-files-found: error
           retention-days: 3

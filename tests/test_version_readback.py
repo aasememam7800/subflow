@@ -180,3 +180,260 @@ class TheComparison(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PUBLISH = os.path.join(".github", "workflows", "publish-installer.yml")
+BUILD_ZERO_STEP = "Produce the pre-rename installer name as well"
+
+
+class TheInstallerPremise(unittest.TestCase):
+    """مورد النسخة اللي جوّا ملف التسطيب نفسه.
+
+    Inno بيكتب 0.0.0.0 لما VersionInfoVersion مش متعرّف، فالرقم اللي بيتقرا من
+    التسطيب بيبقى ثابت مش بيقول حاجة عن البناء - والفحص اللي بيسأل «فاضي؟» بس
+    بيعدّيه، والنشر بيحسب 0.0.0 ويرفض كل إصدار للأبد.
+    """
+
+    def test_the_installer_script_sets_its_own_version_resource(self):
+        self.assertEqual(version_stamp.iss_problems(_read("installer_qt.iss")), [])
+
+    def test_a_script_without_the_resource_is_refused(self):
+        text = re.sub(r"^VersionInfoVersion=.*\n", "", _read("installer_qt.iss"), flags=re.M)
+        problems = version_stamp.iss_problems(text)
+        self.assertTrue(any("VersionInfoVersion" in p for p in problems), problems)
+
+    def test_a_resource_pinned_to_zeros_is_refused(self):
+        text = _read("installer_qt.iss").replace(
+            "VersionInfoVersion={#MyAppVersion}", "VersionInfoVersion=0.0.0.0")
+        problems = version_stamp.iss_problems(text)
+        self.assertTrue(problems)
+        self.assertTrue(any("0.0.0.0" in p or "drifts" in p for p in problems), problems)
+
+    def test_the_build_refuses_a_version_it_read_as_zeros(self):
+        # نفس الشكل اللي في البناء: الصفر مش نسخة، مش بس الفاضي.
+        block = version_stamp.step_block(_read(WORKFLOW), BUILD_ZERO_STEP)
+        self.assertTrue(block)
+        self.assertRegex(block, version_stamp.ZERO_REFUSAL)
+        self.assertIn("$built", block)
+
+
+class TheZeroVersion(unittest.TestCase):
+    def test_zeros_are_not_a_version(self):
+        for value in ("0.0.0", "0.0.0.0"):
+            self.assertIsNotNone(version_stamp.built_version_problem(value), value)
+
+    def test_an_empty_read_is_not_a_version(self):
+        self.assertIsNotNone(version_stamp.built_version_problem(""))
+        self.assertIsNotNone(version_stamp.built_version_problem("  "))
+
+    def test_a_real_version_passes_with_and_without_padding(self):
+        for value in ("4.0.0", "4.0.0.0"):
+            self.assertIsNone(version_stamp.built_version_problem(value), value)
+
+    def test_a_version_that_is_not_a_number_is_refused(self):
+        self.assertIsNotNone(version_stamp.built_version_problem("four"))
+
+
+class ThePublishLastMile(unittest.TestCase):
+    """الرفع والفحص اللي بعده: الاسم القديم مايتسابش لخطوة بإيد حد."""
+
+    def setUp(self):
+        self.text = _read(PUBLISH)
+
+    def test_the_publish_workflow_passes_on_this_tree(self):
+        self.assertEqual(version_stamp.publish_problems(self.text), [])
+
+    def test_a_missing_zero_refusal_is_refused(self):
+        mutated = re.sub(r"\n *if printf '%s' \"\$built\" \| grep -Eq[^\n]*", "",
+                         self.text)
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("zeros" in p for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_missing_version_export_is_refused(self):
+        mutated = self.text.replace('            echo "INSTALLER_VERSION=$version"\n', "")
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("INSTALLER_VERSION" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_missing_legacy_export_is_refused(self):
+        mutated = self.text.replace(
+            '            echo "INSTALLER_LEGACY_NAME=$old_name"\n', "")
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("INSTALLER_LEGACY_NAME" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_the_legacy_hash_dropped_from_the_checksum_is_refused(self):
+        mutated = self.text.replace('sha256sum "$base" "$legacy"', 'sha256sum "$base"')
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("checksum" in p or "both installer names" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_an_unguarded_legacy_read_is_refused(self):
+        # من غير الحماية الملف بيموت بـunbound variable في الـsplit، ومش بيقول
+        # إن التصدير هو الناقص.
+        mutated = self.text.replace('legacy="${INSTALLER_LEGACY_NAME:-}"',
+                                    'legacy="$INSTALLER_LEGACY_NAME"')
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("unbound variable" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_workflow_without_the_upload_is_refused(self):
+        mutated = self.text.replace(
+            "      - name: Put both installers on the release for this version",
+            "      - name: Renamed away")
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("by hand" in p for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_workflow_without_the_release_readback_is_refused(self):
+        mutated = self.text.replace(
+            "      - name: Read the release back and refuse if it is not the pair this build made",
+            "      - name: Renamed away")
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("what the release actually carries" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_readback_that_does_not_compare_the_checksums_is_refused(self):
+        mutated = self.text.replace('"$artifact/setup.sha256"', '"$artifact/other.txt"')
+        self.assertNotEqual(mutated, self.text)
+        self.assertTrue(any("checksums" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+
+class TheReleaseConditions(unittest.TestCase):
+    """الإصدار اللي نسخة متسطّبة لازم تلاقيه، مش إصدار موجود وخلاص.
+
+    التحديث بيقرا releases/latest، وGitHub مش بيرجّع منه draft ولا prerelease،
+    والنسخة واسم الملف بيتبنوا من الـtag. v4.0.0 نفسها مرفوعة prerelease،
+    فالشرط ده مش نظري.
+    """
+
+    NAMES = ["Mihbar4_Setup_v4.0.0.exe", "SubFlow4_Setup_v4.0.0.exe"]
+
+    def asset(self, name):
+        return {"name": name, "state": "uploaded", "size": 182104549,
+                "digest": "sha256:" + "ab" * 32,
+                "browser_download_url": ("https://github.com/aasememam7800/subflow/"
+                                         "releases/download/v4.0.0/%s" % name)}
+
+    def release(self, **overrides):
+        base = {"tag_name": "v4.0.0", "draft": False, "prerelease": False,
+                "assets": [self.asset(name) for name in self.NAMES]}
+        base.update(overrides)
+        return base
+
+    def test_a_reachable_release_passes(self):
+        self.assertEqual(version_stamp.release_problems(self.release(), "4.0.0", self.NAMES), [])
+
+    def test_the_release_that_is_published_today_is_refused(self):
+        # الشكل الحقيقي: v4.0.0، prerelease، وفيه اسم واحد بس.
+        published = {"tag_name": "v4.0.0", "draft": False, "prerelease": True,
+                     "assets": [{"name": "SubFlow4_Setup_v4.0.0.exe"}]}
+        problems = version_stamp.release_problems(published, "4.0.0", self.NAMES)
+        self.assertTrue(any("prerelease" in p for p in problems), problems)
+        self.assertTrue(any("carries" in p for p in problems), problems)
+
+    def test_a_draft_is_refused(self):
+        problems = version_stamp.release_problems(self.release(draft=True), "4.0.0", self.NAMES)
+        self.assertTrue(any("draft" in p for p in problems), problems)
+
+    def test_a_tag_that_is_not_v_plus_the_version_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.release(tag_name="v4.0.0-rc1"), "4.0.0", self.NAMES)
+        self.assertTrue(any("tag" in p for p in problems), problems)
+
+    def test_a_release_missing_an_installer_name_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.release(assets=[{"name": self.NAMES[0]}]), "4.0.0", self.NAMES)
+        self.assertTrue(any("carries" in p for p in problems), problems)
+
+    def test_a_release_that_does_not_say_whether_it_is_a_prerelease_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.release(prerelease="false"), "4.0.0", self.NAMES)
+        self.assertTrue(any("does not say" in p for p in problems), problems)
+
+    REAL_ASSET = {
+        "name": "SubFlow4_Setup_v4.0.0.exe",
+        "state": "uploaded",
+        "size": 182104549,
+        "digest": "sha256:6ce619dc9acd366c6acfe6c7873b0496152b0d32767b7c2bbb03301634316218",
+        "browser_download_url": ("https://github.com/aasememam7800/subflow/releases/"
+                                 "download/v4.0.0/SubFlow4_Setup_v4.0.0.exe"),
+    }
+
+    def real_release(self, **asset_overrides):
+        asset = dict(self.REAL_ASSET)
+        asset.update(asset_overrides)
+        return {"tag_name": "v4.0.0", "draft": False, "prerelease": False,
+                "assets": [asset]}
+
+    def test_the_asset_metadata_the_client_requires_passes(self):
+        problems = version_stamp.release_problems(
+            self.real_release(), "4.0.0", [self.REAL_ASSET["name"]])
+        self.assertEqual(problems, [])
+
+    def test_an_asset_that_is_not_uploaded_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.real_release(state="starter"), "4.0.0", [self.REAL_ASSET["name"]])
+        self.assertTrue(any("state" in p for p in problems), problems)
+
+    def test_an_asset_with_a_url_the_updater_does_not_build_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.real_release(browser_download_url="https://example.invalid/x.exe"),
+            "4.0.0", [self.REAL_ASSET["name"]])
+        self.assertTrue(any("points at" in p for p in problems), problems)
+
+    def test_an_asset_without_a_digest_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.real_release(digest=None), "4.0.0", [self.REAL_ASSET["name"]])
+        self.assertTrue(any("digest" in p for p in problems), problems)
+
+    def test_a_digest_that_is_not_this_builds_checksum_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.real_release(), "4.0.0", [self.REAL_ASSET["name"]],
+            hashes={self.REAL_ASSET["name"]: "0" * 64})
+        self.assertTrue(any("this build recorded" in p for p in problems), problems)
+
+    def test_latest_must_be_this_release(self):
+        release = self.real_release()
+        self.assertEqual(version_stamp.release_problems(
+            release, "4.0.0", [self.REAL_ASSET["name"]], latest_tag="v4.0.0"), [])
+        problems = version_stamp.release_problems(
+            release, "4.0.0", [self.REAL_ASSET["name"]], latest_tag="v4.0.1")
+        self.assertTrue(any("releases/latest" in p for p in problems), problems)
+
+    def test_a_readback_that_does_not_ask_latest_is_refused(self):
+        text = _read(PUBLISH)
+        mutated = text.replace('gh api "repos/$REPO/releases/latest"',
+                               'gh api "repos/$REPO/releases"')
+        self.assertNotEqual(mutated, text)
+        self.assertTrue(any("releases/latest" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_a_readback_that_stops_checking_the_asset_state_is_refused(self):
+        text = _read(PUBLISH)
+        needle = 'got_state=$(printf ' + "'%s'" + ' "$info" | jq -r ' + "'" + '.state // ""' + "'" + ')'
+        mutated = text.replace(needle, 'got_state="uploaded"')
+        self.assertNotEqual(mutated, text)
+        self.assertTrue(any(".state" in p for p in version_stamp.publish_problems(mutated)))
+
+    def test_the_workflow_checks_the_release_conditions(self):
+        self.assertEqual(version_stamp.publish_problems(_read(PUBLISH)), [])
+
+    def test_a_readback_that_stops_checking_prerelease_is_refused(self):
+        text = _read(PUBLISH)
+        mutated = text.replace(
+            """          if [ "$(jq -r '.prerelease' /tmp/release.json)" = "true" ]; then
+            echo "the release for $tag is a prerelease""",
+            """          if false; then
+            echo "the release for $tag is a prerelease""")
+        self.assertNotEqual(mutated, text)
+        self.assertTrue(any("prerelease" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_an_upload_that_stops_checking_the_tag_is_refused(self):
+        text = _read(PUBLISH)
+        mutated = text.replace("""          release_tag=$(jq -r '.tag_name // ""' /tmp/release.json)""",
+                               '          release_tag="$tag"')
+        self.assertNotEqual(mutated, text)
+        self.assertTrue(any(".tag_name" in p
+                            for p in version_stamp.publish_problems(mutated)))

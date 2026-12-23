@@ -152,6 +152,35 @@ jobs:
             echo "$(basename "$version_file") does not hold a stable X.Y.Z version: $(cat "$version_file"). Refusing to publish."
             exit 1
           fi
+          # النسخة اللي جوّا الـexe، اللي البناء قراها من الملف نفسه. الاسم بيتعمل من
+          # الرقم اللي في installer_version.txt، فلو الملف اللي في الـartifact مش
+          # البناء ده، الاسم هيفضل صح واللي جوّه غلط. السطرين دول هما اللي بيسألوا
+          # الملف عن نفسه بدل ما يثقوا في اسمه.
+          built_file="$artifact/built_exe_version.txt"
+          if [ ! -f "$built_file" ]; then
+            echo "no $(basename "$built_file") in the artifact: nothing in it says which version the installer itself carries, and the file name is not evidence of what is inside it. Refusing to publish."
+            exit 1
+          fi
+          built=$(tr -d '\r\n' < "$built_file")
+          if [ -z "$built" ]; then
+            echo "$(basename "$built_file") is empty: the build read no FileVersion from the installer it produced. Refusing to publish."
+            exit 1
+          fi
+          # صفر مش نسخة: 0.0.0.0 بيعدّي فحص الشكل (X.Y.Z) وبيتحسب 0.0.0، فكل
+          # إصدار بيترفض للأبد برسالة بتقول إن الملف مش البناء ده. الفحص هنا كمان،
+          # مش في البناء بس، لأن الـartifact ممكن ييجي من بناء قديم.
+          if printf '%s' "$built" | grep -Eq '^0+(\.0+){1,3}$'; then
+            echo "$(basename "$built_file") says $built: a version resource written as zeros is the absence of a version, not one. Refusing to publish."
+            exit 1
+          fi
+          # ويندوز بيرجّع أربع أجزاء (X.Y.Z.0) والإصدار هنا تلاتة: بنقارن التلاتة
+          # اللي رقم الإصدار بيدّعيها، وبنقول الرقم اللي اتقرا زي ما هو لو فشل.
+          built_short=$(printf '%s' "$built" | awk -F. '{print $1"."$2"."$3}')
+          if [ "$built_short" != "$version" ]; then
+            echo "the installer carries version $built, which is not the version this build recorded ($version in $(basename "$version_file")). The artifact is not the build it is named after. Refusing to publish."
+            exit 1
+          fi
+          echo "built_exe_version=$built"
           new_name="Mihbar4_Setup_v${version}.exe"
           old_name="SubFlow4_Setup_v${version}.exe"
           new="$artifact/$new_name"
@@ -175,6 +204,9 @@ jobs:
           {
             echo "INSTALLER_PATH=$new"
             echo "INSTALLER_NAME=$new_name"
+            echo "INSTALLER_LEGACY_PATH=$old"
+            echo "INSTALLER_LEGACY_NAME=$old_name"
+            echo "INSTALLER_VERSION=$version"
           } >> "$env_file"
 
       - name: Split into parts and push to the builds branch
@@ -184,18 +216,179 @@ jobs:
           RUN_ID: ${{ steps.pick.outputs.run_id }}
         run: |
           set -euo pipefail
-          ls -l /tmp/artifact
-          base="$INSTALLER_NAME"
-          echo "publishing $base"
-          ( cd /tmp/artifact && sha256sum "$base" > setup.sha256 && cat setup.sha256 && split -b 90M -d "$base" part_ )
+          artifact="${ARTIFACT_DIR:-/tmp/artifact}"
+          ls -l "$artifact"
+          # متغير ناقص مايتفشّرش بعدين في الـsplit برسالة unbound variable مش
+          # مفهومة: بيتسأل هنا، وباسمه، وقبل ما أي حاجة تتنشر.
+          base="${INSTALLER_NAME:-}"
+          legacy="${INSTALLER_LEGACY_NAME:-}"
+          if [ -z "$base" ] || [ -z "$legacy" ]; then
+            echo "INSTALLER_NAME and INSTALLER_LEGACY_NAME must both be exported by the step above: got '$base' and '$legacy'. The pair this release would publish is not the pair that was checked. Refusing to publish."
+            exit 1
+          fi
+          # الاسمين بيتنشروا، مش الجديد بس. الفحص فوق بيتأكد إن الاتنين موجودين
+          # ومتطابقين، وبعد كده كان واحد بس اللي بيتنشر - يعني وعد إن نسخة
+          # متسطّبة قبل التغيير تلاقي تحديث كان بيتنفّذ بخطوة يدوية محدش كتبها.
+          # التحديث اللي مش لاقي ملف يعرفه ما بيقولش حاجة وما بيحاولش تاني.
+          echo "publishing $base and $legacy"
+          for name in "$base" "$legacy"; do
+            if [ ! -f "$artifact/$name" ]; then
+              echo "no $name in the artifact at publish time: both names were checked above, so the artifact changed under the step. Refusing to publish."
+              exit 1
+            fi
+          done
+          ( cd "$artifact" \
+              && sha256sum "$base" "$legacy" > setup.sha256 \
+              && cat setup.sha256 \
+              && split -b 90M -d "$base" part_new_ \
+              && split -b 90M -d "$legacy" part_legacy_ )
           git config user.name "subflow-ci"
           git config user.email "ci@users.noreply.github.com"
           git checkout --orphan builds
           git rm -rf --cached . >/dev/null 2>&1 || true
           find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           mkdir -p builds
-          cp /tmp/artifact/part_* /tmp/artifact/setup.sha256 builds/
+          cp "$artifact"/part_* "$artifact"/setup.sha256 builds/
           ls -l builds
           git add -A builds
           git commit -q -m "Installer parts for run $RUN_ID"
           git push --force origin builds
+
+      # الجزء الأخير من "النشر مش بيضيّع الاسم القديم": الرفع نفسه. كان خطوة
+      # بإيد حد، والخطوة اللي بإيد حد هي نفس الفشل الصامت ومعاه حد يتلام.
+      # الملفين بيترفعوا من نفس الـartifact اللي اتبنى واتعمله checksum، في نفس
+      # التشغيل. الإصدار نفسه (tag وملاحظات) لسه بيتعمل بقرار حد: الخطوة دي
+      # بتفشل لو الإصدار مش موجود بدل ما تعمله من غير حد.
+      - name: Put both installers on the release for this version
+        if: ${{ steps.check.outputs.found == 'yes' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          artifact="${ARTIFACT_DIR:-/tmp/artifact}"
+          tag="v${INSTALLER_VERSION}"
+          if [ -z "${INSTALLER_VERSION:-}" ]; then
+            echo "INSTALLER_VERSION is empty: the step above did not pass the version it checked, so there is no tag to attach to. Refusing."
+            exit 1
+          fi
+          if ! gh api "repos/$REPO/releases/tags/$tag" > /tmp/release.json 2>/tmp/release.err; then
+            echo "no release for tag $tag: this workflow publishes the installer parts and the release assets, and it does not create the release itself. Create the release for $tag, then run this again. ($(cat /tmp/release.err))"
+            exit 1
+          fi
+          # الإصدار لازم يكون اللي التحديث بيقراه. التحديث بيقرا releases/latest،
+          # وGitHub مش بيرجّع prerelease ولا draft منه: الإصدار اللي مش stable
+          # معناه إن كل نسخة متسطّبة بتسأل، تلاقي 404، وتسكت. وv4.0.0 نفسها
+          # مرفوعة prerelease، فده مش خطر نظري.
+          if [ "$(jq -r '.draft' /tmp/release.json)" = "true" ] || \
+             [ "$(jq -r '.prerelease' /tmp/release.json)" = "true" ]; then
+            echo "the release for $tag is a draft or a prerelease: releases/latest does not return it, so every installed copy's update check fails and says nothing. Refusing to attach installers to it."
+            exit 1
+          fi
+          # الـtag هو مصدر النسخة عند التحديث (tag[1:])، وهو اللي بيتبني منه اسم
+          # الملف. tag زي v4.1.0-rc1 بيخلي كل نسخة تسأل وتفشل وتسكت.
+          release_tag=$(jq -r '.tag_name // ""' /tmp/release.json)
+          if [ "$release_tag" != "$tag" ]; then
+            echo "the release's tag is '$release_tag' where this build is '$tag'. The updater takes the version from the tag, so a tag that is not v plus the version makes every installed copy check, fail and stay silent. Refusing."
+            exit 1
+          fi
+          for name in "$INSTALLER_NAME" "$INSTALLER_LEGACY_NAME"; do
+            if [ ! -f "$artifact/$name" ]; then
+              echo "no $name in the artifact, so there is nothing to attach under that name. Refusing."
+              exit 1
+            fi
+            gh release upload "$tag" "$artifact/$name" --clobber --repo "$REPO"
+          done
+          echo "attached $INSTALLER_NAME and $INSTALLER_LEGACY_NAME to $tag"
+
+      # الشرط مش إن الخطوة اللي فوق نجحت: النجاح معناه إن الأمر رجع صفر، مش إن
+      # اللي على الإصدار هو اللي اتبنى. الخطوة دي بتقرا الإصدار من الـAPI
+      # وبتقارن الأسماء والأحجام والبصمات باللي في الـartifact.
+      - name: Read the release back and refuse if it is not the pair this build made
+        if: ${{ steps.check.outputs.found == 'yes' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          artifact="${ARTIFACT_DIR:-/tmp/artifact}"
+          tag="v${INSTALLER_VERSION}"
+          gh api "repos/$REPO/releases/tags/$tag" > /tmp/release.json
+          # الشروط اللي التحديث بيقراها، متقراه هنا كمان: مش draft، مش
+          # prerelease، والـtag بالظبط v + النسخة. من غيرهم الإصدار موجود ومفيش
+          # نسخة متسطّبة تقدر توصله.
+          if [ "$(jq -r '.draft' /tmp/release.json)" = "true" ]; then
+            echo "the release for $tag is still a draft: nothing installed can see it. Refusing."
+            exit 1
+          fi
+          if [ "$(jq -r '.prerelease' /tmp/release.json)" = "true" ]; then
+            echo "the release for $tag is a prerelease: releases/latest never returns it, so every installed copy's update check fails and stays silent. Refusing."
+            exit 1
+          fi
+          if [ "$(jq -r '.tag_name // ""' /tmp/release.json)" != "$tag" ]; then
+            echo "the release's tag is not '$tag': the updater builds both the version and the asset name from it. Refusing."
+            exit 1
+          fi
+          # سؤال العميل نفسه، مش بديلنا عنه: التحديث بيقرا releases/latest، فلازم
+          # اللي بيرجعه يكون الإصدار ده. الشرط ده بيمسك الـprerelease والـdraft
+          # والحالة اللي إصدارنا مش هو اللي العميل هيختاره، في فحص واحد. اللي
+          # مايمسكوش: hotfix لنسخة أقدم ينشر بعدنا - ده عيب في اختيار العميل
+          # للـfeed وبيتصلح في فرعه، مش هنا.
+          if ! gh api "repos/$REPO/releases/latest" > /tmp/latest.json 2>/tmp/latest.err; then
+            echo "releases/latest returns nothing for this repository, and that is the endpoint every installed copy reads: no client can see $tag. Refusing. ($(cat /tmp/latest.err))"
+            exit 1
+          fi
+          latest_tag=$(jq -r '.tag_name // ""' /tmp/latest.json)
+          if [ "$latest_tag" != "$tag" ]; then
+            echo "releases/latest is '$latest_tag' where this build is '$tag': a client reading that endpoint would not pick this release. Refusing."
+            exit 1
+          fi
+          # الأسماء اللي شكلها مثبّت لازم تكون الاتنين بالظبط. ملف تالت بنفس
+          # الشكل معناه إن اللي اترفع مش اللي اتبنى.
+          mapfile -t on_release < <(jq -r '.assets[]?.name
+            | select(test("_Setup_v[0-9]+\\.[0-9]+\\.[0-9]+\\.exe$"))' /tmp/release.json | sort)
+          mapfile -t wanted < <(printf '%s\n' "$INSTALLER_NAME" "$INSTALLER_LEGACY_NAME" | sort)
+          if [ "${on_release[*]:-}" != "${wanted[*]:-}" ]; then
+            echo "the release for $tag carries [${on_release[*]:-nothing}] where this build made [${wanted[*]}]. Refusing: the release is not the pair that was built."
+            exit 1
+          fi
+          for name in "$INSTALLER_NAME" "$INSTALLER_LEGACY_NAME"; do
+            want_size=$(stat -c %s "$artifact/$name")
+            want_hash=$(awk -v n="$name" '$2 == n {print $1}' "$artifact/setup.sha256")
+            if [ -z "$want_hash" ]; then
+              echo "$(basename setup.sha256) in the artifact does not cover $name, so there is nothing to compare the release against. Refusing."
+              exit 1
+            fi
+            info=$(jq -c --arg n "$name" '.assets[] | select(.name == $n)' /tmp/release.json)
+            got_size=$(printf '%s' "$info" | jq -r '.size')
+            if [ "$got_size" != "$want_size" ]; then
+              echo "$name on the release is $got_size bytes, this build made $want_size. The asset is not the file this run built. Refusing."
+              exit 1
+            fi
+            # نفس الحاجات اللي التحديث بيتحقق منها قبل ما ينزّل بايت واحد
+            # (subflow_update.py:144-150): الحالة uploaded، والرابط بالظبط اللي
+            # التحديث بيبنيه بنفسه ويقارن بيه، وبصمة sha256 موجودة ومطابقة
+            # للـchecksum بتاعنا. الحجم لوحده مش دليل، وملف بحالة تانية أو
+            # برابط تاني معناه كل النسخ المتسطّبة بتفشل وهي ساكتة وإحنا خضرا.
+            got_state=$(printf '%s' "$info" | jq -r '.state // ""')
+            if [ "$got_state" != "uploaded" ]; then
+              echo "$name on the release is in state '$got_state', not 'uploaded': an installed copy refuses metadata in any other state. Refusing."
+              exit 1
+            fi
+            want_url="https://github.com/$REPO/releases/download/$tag/$name"
+            got_url=$(printf '%s' "$info" | jq -r '.browser_download_url // ""')
+            if [ "$got_url" != "$want_url" ]; then
+              echo "$name on the release points at '$got_url' where the updater builds '$want_url' itself and compares. An asset attached another way has no matching entry. Refusing."
+              exit 1
+            fi
+            got_digest=$(printf '%s' "$info" | jq -r '.digest // ""')
+            if [ -z "$got_digest" ]; then
+              echo "$name on the release has no digest: the updater requires sha256:<64 hex> and refuses the asset without it. Refusing."
+              exit 1
+            fi
+            if [ "$got_digest" != "sha256:$want_hash" ]; then
+              echo "$name on the release has digest $got_digest, this build's own checksum is sha256:$want_hash. The asset is not the bytes this run built. Refusing."
+              exit 1
+            fi
+          done
+          echo "the release for $tag carries $INSTALLER_NAME and $INSTALLER_LEGACY_NAME, at the sizes and hashes this build recorded"
