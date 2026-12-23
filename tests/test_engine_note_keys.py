@@ -52,5 +52,28 @@ class TheEngineNoteUnderThePicker(unittest.TestCase):
                 self.assertNotIn(other_name, notes[0],
                                  "%r is described with %r's sentence" % (name, other_name))
 
+    def test_every_note_the_picker_shows_has_a_translation_in_both_locales(self):
+        """السطر نفسه هو المفتاح: مفتاح مش موجود بيرجع إنجليزي على قارئ عربي.
+
+        `video_clean` بيعمل `t(key)` على اللي `engine_note_keys` بترجّعه، فلو
+        السطر مش في `lang.json` الواجهة العربية بتعرض جملة إنجليزية من غير أي
+        خطأ - وده اللي حصل مع DeepL وGoogle Cloud. الاختبار ده بيسأل الجدول
+        نفسه، مش بيدوّر على `t("...")` في المصدر.
+        """
+        import json
+        with open(os.path.join(HERE, "lang.json"), encoding="utf-8") as handle:
+            table = json.load(handle)
+        engines = ("google", "mymemory", "deepl", "google_cloud",
+                   "auto", "argos", "hy-mt3", "")
+        seen = 0
+        for engine in engines:
+            for key in video_clean.engine_note_keys(engine):
+                seen += 1
+                for locale in ("ar", "en"):
+                    self.assertIn(key, table.get(locale, {}),
+                                  "%r has no %s translation, so the Tools page shows the "
+                                  "English sentence to a %s reader" % (key, locale, locale))
+        self.assertGreater(seen, 0, "no note was checked, so this proves nothing")
+
 if __name__ == "__main__":
     unittest.main()

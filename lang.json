@@ -537,7 +537,9 @@
   "the source language was not detected": "لغة الملف مااتعرفتش.",
   "%s was chosen for this run and cannot run here: %s. It stopped instead of switching to %s.": "%s هو اللي اتختار للتشغيل ده، ومش قادر يشتغل هنا: %s. وقف بدل ما يحوّل على %s.",
   "its offline models are not installed": "موديلاته للزوج اللغوي ده مش منزّلة",
-  "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s مش قادر يشتغل هنا: %s. مفيش حاجة اتترجمت، ومفيش محرك تاني اشتغل."
+  "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s مش قادر يشتغل هنا: %s. مفيش حاجة اتترجمت، ومفيش محرك تاني اشتغل.",
+  "DeepL needs an internet connection.": "DeepL محتاج إنترنت.",
+  "Google Cloud needs an internet connection.": "Google Cloud محتاج إنترنت."
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1077,6 +1079,8 @@
   "the source language was not detected": "the source language was not detected",
   "%s was chosen for this run and cannot run here: %s. It stopped instead of switching to %s.": "%s was chosen for this run and cannot run here: %s. It stopped instead of switching to %s.",
   "its offline models are not installed": "its models for this language pair are not installed",
-  "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s cannot run here: %s. Nothing was translated, and no other engine was used."
+  "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s cannot run here: %s. Nothing was translated, and no other engine was used.",
+  "DeepL needs an internet connection.": "DeepL needs an internet connection.",
+  "Google Cloud needs an internet connection.": "Google Cloud needs an internet connection."
  }
 }
