@@ -94,14 +94,14 @@ def run(parent=None):
 
     todo = missing_packages()
     window = ui.Toplevel(parent)
-    window.title("SubFlow")
+    window.title("Mihbar")
     window.geometry("520x260")
     try:
         window.resizable(False, False)
     except Exception:
         diag.swallowed()
 
-    title = ui.Label(window, text=t("Getting SubFlow ready"), font=("Segoe UI", 16, "bold"),
+    title = ui.Label(window, text=t("Getting Mihbar ready"), font=("Segoe UI", 16, "bold"),
                      anchor="e")
     title.pack(fill="x", padx=18, pady=(16, 4))
     status = ui.Label(window, text=t("Checking what is already on this PC..."),
@@ -130,7 +130,7 @@ def run(parent=None):
             else:
                 events.put(("note", int(100 * (index + 1) / total),
                             t("Installed: ") + package))
-        events.put(("done", 100, t("Done. Starting SubFlow.")))
+        events.put(("done", 100, t("Done. Starting Mihbar.")))
 
     def pump():
         try:

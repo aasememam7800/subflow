@@ -166,13 +166,13 @@ def validate(data, path=""):
     if not isinstance(data, dict):
         raise ProjectError("the project file does not contain an object")
     if str(data.get("format") or "") != FORMAT:
-        raise ProjectError("this is not a SubFlow project file: %s" % (path or "?"))
+        raise ProjectError("this is not a Mihbar project file: %s" % (path or "?"))
     try:
         version = int(data.get("version"))
     except (TypeError, ValueError):
         raise ProjectError("the project file has no version number")
     if version > VERSION:
-        raise ProjectError("this project was made by a newer SubFlow (project version %d, "
+        raise ProjectError("this project was made by a newer Mihbar (project version %d, "
                            "this build reads up to %d)" % (version, VERSION))
     files = data.get("files")
     if files is None:

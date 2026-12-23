@@ -1,14 +1,14 @@
-; SubFlow installer for the standalone exe build (dist\SubFlow\*).
+; Mihbar installer for the standalone exe build (dist\Mihbar\*).
 ; Build: makensis /DVERSION=3.4.35 installer.nsi   (build_exe.bat does this)
 Unicode true
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
-!define APPNAME "SubFlow"
+!define APPNAME "Mihbar"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow"
 
 Name "${APPNAME} ${VERSION}"
-OutFile "dist\SubFlow_Setup_v${VERSION}.exe"
+OutFile "dist\Mihbar_Setup_v${VERSION}.exe"
 ; Per-user install: no admin prompt, and the folder is fixed on purpose (no directory page),
 ; so the uninstaller can never be pointed at a folder that is not ours.
 InstallDir "$LOCALAPPDATA\Programs\SubFlow"
@@ -19,7 +19,7 @@ ShowInstDetails show
 !include "MUI2.nsh"
 !define MUI_ICON "app.ico"
 !define MUI_UNICON "app.ico"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\SubFlow.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Mihbar.exe"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -30,10 +30,10 @@ ShowInstDetails show
 
 Function CheckRunning
   retry:
-  nsExec::ExecToStack 'cmd /c tasklist /fi "imagename eq SubFlow.exe" | find /i "SubFlow.exe"'
+  nsExec::ExecToStack 'cmd /c tasklist /fi "imagename eq Mihbar.exe" | find /i "Mihbar.exe"'
   Pop $0
   ${If} $0 == 0
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "SubFlow is running. Close it, then press Retry." IDRETRY retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Mihbar is running. Close it, then press Retry." IDRETRY retry
     Abort
   ${EndIf}
 FunctionEnd
@@ -41,7 +41,7 @@ FunctionEnd
 Section "Install"
   Call CheckRunning
   SetOutPath "$INSTDIR"
-  File /r "dist\SubFlow\*.*"
+  File /r "dist\Mihbar\*.*"
 
   ; Clean up the old source-based install (Python + .py files + VBS launcher). Models,
   ; outputs, logs and settings in that folder are user data and are NOT touched.
@@ -55,15 +55,19 @@ Section "Install"
 
   ; The right-click entry writes itself through the program, so the registry
   ; values live in one file (explorer_menu.py) and not in a second copy here.
-  ExecWait '"$INSTDIR\SubFlow.exe" --register-shell'
+  ExecWait '"$INSTDIR\Mihbar.exe" --register-shell'
 
-  CreateShortcut "$DESKTOP\SubFlow.lnk" "$INSTDIR\SubFlow.exe" "" "$INSTDIR\SubFlow.exe" 0
-  CreateShortcut "$SMPROGRAMS\SubFlow.lnk" "$INSTDIR\SubFlow.exe" "" "$INSTDIR\SubFlow.exe" 0
+  ; The previous build's exe is removed here. Its shortcuts were removed further up, with
+  ; the rest of the old install (Delete "$DESKTOP\SubFlow.lnk" and the Start Menu entry):
+  ; leaving either behind gives a folder with two exes, or a shortcut that opens nothing.
+  Delete "$INSTDIR\SubFlow.exe"
+  CreateShortcut "$DESKTOP\Mihbar.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
+  CreateShortcut "$SMPROGRAMS\Mihbar.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\SubFlow.exe"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\Mihbar.exe"
   WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
@@ -89,7 +93,7 @@ Function CleanOldSourceInstall
   Delete "$1\uninstall.bat"
   Delete "$1\check-tools.bat"
   Delete "$1\fix-console-shortcut.bat"
-  ; SubFlow 4 files: leaving them behind makes a half-installed app that cannot run
+  ; Mihbar 4 files: leaving them behind makes a half-installed app that cannot run
   Delete "$1\engine.py"
   Delete "$1\diag.py"
   Delete "$1\qc.py"
@@ -97,6 +101,7 @@ Function CleanOldSourceInstall
   Delete "$1\tm.py"
   Delete "$1\lang.json"
   Delete "$1\SubFlow4.bat"
+  Delete "$1\Mihbar4.bat"
   Delete "$1\subflow_qt_main.py"
   Delete "$1\README_BUILD.md"
   Delete "$1\DECISIONS.md"
@@ -111,8 +116,10 @@ Function CleanOldSourceInstall
 FunctionEnd
 
 Section "Uninstall"
-  ExecWait '"$INSTDIR\SubFlow.exe" --unregister-shell'
+  ExecWait '"$INSTDIR\Mihbar.exe" --unregister-shell'
+  Delete "$DESKTOP\Mihbar.lnk"
   Delete "$DESKTOP\SubFlow.lnk"
+  Delete "$SMPROGRAMS\Mihbar.lnk"
   Delete "$SMPROGRAMS\SubFlow.lnk"
   DeleteRegKey HKCU "${UNINSTKEY}"
   RMDir /r "$INSTDIR"

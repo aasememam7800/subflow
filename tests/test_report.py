@@ -41,7 +41,7 @@ def test_log_tail_and_render():
     data = report.collect(stub())
     assert data["log_tail"][-1] == "line two"
     text = report.render(data)
-    assert "SubFlow problem report" in text
+    assert "Mihbar problem report" in text
     assert "engine_version" in text
 
 

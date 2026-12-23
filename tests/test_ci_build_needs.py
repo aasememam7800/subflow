@@ -13,6 +13,10 @@
 """
 import os
 import re
+import shutil
+import tempfile
+
+import check_release
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(HERE, ".github", "workflows", "build-windows.yml")
@@ -79,3 +83,46 @@ def test_the_build_still_builds_and_runs_the_installed_app():
     build = _job_block(_read(), "build")
     assert "pyinstaller" in build.lower(), "the build job no longer runs pyinstaller"
     assert "End-to-end on the installed app" in build, "the installed-app e2e is gone"
+
+
+def _root_with(matrix, expect):
+    """A copy of the workflow whose matrix and --expect are what the test says."""
+    root = tempfile.mkdtemp()
+    os.makedirs(os.path.join(root, ".github", "workflows"))
+    text = _read()
+    text = re.sub(r"shard: \[[^\]]*\]", "shard: [%s]" % matrix, text, count=1)
+    text = re.sub(r"--expect \d+", "--expect %s" % expect, text, count=1)
+    with open(os.path.join(root, ".github", "workflows", "build-windows.yml"),
+              "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return root
+
+
+def test_the_shard_matrix_and_the_timings_job_agree():
+    """الرقمين اللي بيتحكموا في عدد الشظايا لازم يكونوا نفس الرقم."""
+    assert check_release.shard_count_problems(HERE) == []
+
+
+def test_a_fifth_shard_without_the_count_fails_and_names_both():
+    """شظية خامسة بلا --expect 5: المقارن يستنى شظية ما بتشتغلش."""
+    root = _root_with("1, 2, 3, 4, 5", "4")
+    try:
+        problems = check_release.shard_count_problems(root)
+    finally:
+        shutil.rmtree(root)
+    assert len(problems) == 1, problems
+    assert "5 shard(s)" in problems[0], problems[0]
+    assert "expect 4" in problems[0], problems[0]
+    assert "build-windows.yml line" in problems[0], problems[0]
+
+
+def test_a_raised_count_without_the_shard_fails():
+    """--expect 5 ومصفوفة من أربعة: المقارن يستنى شظية مش موجودة أصلًا."""
+    root = _root_with("1, 2, 3, 4", "5")
+    try:
+        problems = check_release.shard_count_problems(root)
+    finally:
+        shutil.rmtree(root)
+    assert len(problems) == 1, problems
+    assert "4 shard(s)" in problems[0], problems[0]
+    assert "expect 5" in problems[0], problems[0]

@@ -4,7 +4,7 @@ import os
 
 from PySide6 import QtCore, QtWidgets
 
-from subtitles import SUBTITLE_FORMATS
+from subtitles import DEFAULT_OUTLINE, SUBTITLE_FORMATS
 
 import documents
 import i18n
@@ -847,7 +847,8 @@ class BurnPage(_ToolPage):
 
         s = settings
         self.size_box.setValue(int(s.get("font_size", 22) or 22))
-        self.outline_box.setValue(int(s.get("outline", 2) if s.get("outline") is not None else 2))
+        self.outline_box.setValue(int(s.get("outline", DEFAULT_OUTLINE)
+                                      if s.get("outline") is not None else DEFAULT_OUTLINE))
         self._fill_style(s.get("font_color", "White"), s.get("position", "Bottom"), s.get("font_name", ""))
         for widget in (self.size_box, self.outline_box, self.line_box):
             widget.valueChanged.connect(lambda _v: self._update_preview())
@@ -996,8 +997,8 @@ class BurnPage(_ToolPage):
 
     def _set_style(self, style):
         self.size_box.setValue(int(style.get("font_size", 22) or 22))
-        outline = style.get("outline", 2)
-        self.outline_box.setValue(int(2 if outline is None else outline))
+        outline = style.get("outline", DEFAULT_OUTLINE)
+        self.outline_box.setValue(int(DEFAULT_OUTLINE if outline is None else outline))
         self._fill_style(style.get("font_color", "White"), style.get("position", "Bottom"),
                          style.get("font_name", ""))
         self._update_preview()
