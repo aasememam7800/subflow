@@ -18,6 +18,7 @@ The caller's block is the write. Anything raised inside it, and any failure of
 the rename itself, leaves the destination untouched and removes the temp file.
 """
 import errno
+import contextlib
 import os
 import shutil
 import tempfile
@@ -107,6 +108,30 @@ def _remove_quietly(path):
 
 
 @contextmanager
+def atomic_path(path):
+    """A temp path beside the destination that becomes it only if the block completes.
+
+    For writers that take a path rather than a handle - zipfile and fpdf both
+    do - so they get the same guarantee as atomic_write: the destination is
+    replaced after the write finishes, and a failure leaves the old file
+    exactly as it was.
+    """
+    folder = os.path.dirname(os.path.abspath(path)) or "."
+    os.makedirs(folder, exist_ok=True)
+    descriptor, temp = tempfile.mkstemp(
+        prefix="." + os.path.basename(path) + ".", suffix=".part", dir=folder)
+    os.close(descriptor)
+    try:
+        yield temp
+        if os.path.exists(path):
+            _keep_mode(path, temp)
+        _replace(temp, path)
+        _sync_folder(folder)
+    except BaseException:
+        _remove_quietly(temp)
+        raise
+
+
 def atomic_write(path, encoding="utf-8", newline=None, errors=None):
     """Open a text handle whose contents reach path only if the block completes.
 
