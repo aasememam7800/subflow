@@ -106,7 +106,7 @@ def _retry(action, attempts=5, pause=0.1):
     raise last
 
 
-def save(project, path, atomic=True):
+def save(project, path):
     """بيحفظ المشروع. الكتابة ذرّية: مؤقت في نفس المجلد وبعدين os.replace."""
     path = str(path or "")
     if not path:
@@ -124,11 +124,6 @@ def save(project, path, atomic=True):
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
     text = json.dumps(project, ensure_ascii=False, indent=1)
-    if not atomic:
-        with open(path, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-        return path
-
     try:
         with atomic_write(path, encoding="utf-8", newline="\n") as handle:
             handle.write(text)
