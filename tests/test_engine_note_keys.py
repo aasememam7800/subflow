@@ -30,17 +30,27 @@ class TheEngineNoteUnderThePicker(unittest.TestCase):
                             % name)
 
 
-    def test_google_keeps_its_own_sentence_and_the_rest_keep_theirs(self):
-        """كل محرك أونلاين بياخد جمله هو، مش أي جمله."""
-        google = video_clean.engine_note_keys("google")
-        self.assertEqual(len(google), 1, "google should carry exactly one note")
-        self.assertIn("Google", google[0])
-        self.assertIn("offline", google[0].lower())
-        for name in ("mymemory", "deepl", "google_cloud"):
+    def test_each_online_engine_gets_its_own_sentence(self):
+        """كل محرك أونلاين بياخد جمله هو، ومفيهاش اسم محرك تاني."""
+        expected = {
+            "google": ("Google", "offline"),
+            "mymemory": ("MyMemory", "daily limit"),
+            "deepl": ("DeepL", "internet"),
+            "google_cloud": ("Google Cloud", "internet"),
+        }
+        for name, (own, detail) in expected.items():
             notes = video_clean.engine_note_keys(name)
             self.assertEqual(len(notes), 1, "%r should carry exactly one note" % name)
-            self.assertIn("MyMemory", notes[0],
-                          "%r should keep the MyMemory sentence" % name)
+            self.assertIn(own, notes[0], "%r does not name itself" % name)
+            self.assertIn(detail, notes[0].lower(), "%r lost %r" % (name, detail))
+            for other in expected:
+                if other == name or other == "google_cloud" and name == "google":
+                    continue
+                other_name = expected[other][0]
+                if other_name in own:
+                    continue
+                self.assertNotIn(other_name, notes[0],
+                                 "%r is described with %r's sentence" % (name, other_name))
 
 if __name__ == "__main__":
     unittest.main()

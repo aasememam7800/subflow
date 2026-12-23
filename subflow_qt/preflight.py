@@ -460,13 +460,16 @@ class PresetCard(QtWidgets.QFrame):
             self.device_hint.setText(tr("device_no_gpu"))
 
     def _sync_side(self):
-        paid = False
+        """الشريحة بتقول الجهة؛ ولو التصنيف فشل بتقول «مش معروف» مش «على الجهاز»."""
         try:
             paid = bool(self.batch.engine.translate_engine_paid(self.engine.currentData() or ""))
+            known = True
         except Exception:
             paid = False
-        self.cloud_chip.setChecked(paid)
-        self.local_chip.setChecked(not paid)
+            known = False
+        self.cloud_chip.setChecked(known and paid)
+        self.local_chip.setChecked(known and not paid)
+        self.note.setText(tr("engine_note") if known else tr("engine_side_unknown"))
 
     def _pick_side(self, side):
         want_paid = side == "cloud"
@@ -475,7 +478,8 @@ class PresetCard(QtWidgets.QFrame):
             try:
                 paid = bool(self.batch.engine.translate_engine_paid(data))
             except Exception:
-                paid = False
+                # محرك مش عارفين جهته ما يتختارش على إنه الجهة اللي اتطلبت.
+                continue
             if paid == want_paid:
                 self.engine.setCurrentIndex(index)
                 break
@@ -598,12 +602,14 @@ def _fill_engines(box, batch, current):
             engines = []
     index = 0
     for position, (name, value) in enumerate(engines):
+        clean = str(name).replace(" (offline)", "").replace(" (online)", "")
         try:
             paid = bool(batch.engine.translate_engine_paid(value))
+            marker = ("%s \u00b7 %s" % (clean, tr("optional_paid"))) if paid else clean
         except Exception:
-            paid = False
-        clean = str(name).replace(" (offline)", "").replace(" (online)", "")
-        label_text = clean if not paid else "%s \u00b7 %s" % (clean, tr("optional_paid"))
+            # مش عارفين: السطر بيقول كده، مش بيسكت ويخلّي القارئ يفترض الجهة.
+            marker = "%s \u00b7 %s" % (clean, tr("engine_place_unknown"))
+        label_text = marker
         box.addItem(label_text, value)
         if value == current:
             index = position

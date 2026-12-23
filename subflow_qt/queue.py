@@ -60,7 +60,8 @@ STATE_COLORS = {
 }
 
 
-PLACE_TEXT = {"online": "engine_cloud", "on_device": "on_device"}
+PLACE_TEXT = {"online": "engine_cloud", "on_device": "on_device",
+              "unknown": "engine_place_unknown"}
 
 
 def footer_text(label, place):
@@ -83,7 +84,13 @@ def engine_place(engine_name):
     بترجّع «على الجهاز» دايمًا - فمحرك أونلاين كان الفوتر بيقول عنه إنه محلي
     ومش محتاج نت. السؤال بيتحسب من نفس القايمة اللي الترجمة بتستخدمها.
     """
-    return "online" if translate.is_online_engine(engine_name) else "on_device"
+    try:
+        online = bool(translate.is_online_engine(engine_name))
+    except Exception:
+        # مش عارفين جهة المحرك: «على الجهاز» تبويب مش إجابة، و«من غير إنترنت»
+        # على محرك أونلاين جملة غلط. فالتصنيف اللي بيفشل بيقول «مش معروف».
+        return "unknown"
+    return "online" if online else "on_device"
 
 
 class _ChevronButton(QtWidgets.QPushButton):

@@ -27,6 +27,21 @@ class TheQueueFooter(unittest.TestCase):
                              "%r runs on the machine but the footer says online" % name)
 
 
+    def test_a_classifier_that_raises_places_unknown_rather_than_on_the_device(self):
+        """التصنيف اللي بيفشل ما بيبقاش «على الجهاز»."""
+        from unittest.mock import patch
+        with patch.object(queue_module.translate, "is_online_engine",
+                          side_effect=RuntimeError("no answer")):
+            self.assertEqual(queue_module.engine_place("whatever"), "unknown")
+
+    def test_the_footer_for_an_unknown_place_claims_nothing(self):
+        from subflow_qt.strings import tr
+        text = queue_module.footer_text("Whatever", "unknown")
+        self.assertIn(tr("engine_place_unknown"), text)
+        self.assertNotIn(tr("no_internet"), text,
+                         "the footer says no internet is needed for an engine whose "
+                         "side nobody could work out")
+
     def test_the_footer_claims_no_internet_on_the_device_only(self):
         """«مش محتاج إنترنت» على المحلي بس - السطر نفسه، مش التصنيف بس."""
         from subflow_qt.strings import tr

@@ -29,6 +29,11 @@ class TheChipNote(unittest.TestCase):
             self.assertIn("Argos", text, "the %s note does not name Argos" % language)
             self.assertIn("MyMemory", text,
                           "the %s note does not name an engine that runs online" % language)
+            # «Google Cloud» فيها كلمة Google، فالتأكيد على الاسم لوحده:
+            # النص من غير Google Cloud لازم يفضل فيه Google.
+            self.assertIn("Google", text.replace("Google Cloud", ""),
+                          "the %s note does not name Google, which this build ships "
+                          "and classifies online" % language)
             self.assertNotIn("سحابي = جوجل", text)
             self.assertNotIn("Online = Google,", text)
     def test_the_note_names_the_first_engine_in_the_auto_order(self):

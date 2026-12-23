@@ -5225,8 +5225,12 @@ def engine_note_keys(engine):
     name = str(engine or "").strip().lower()
     if name == "google":
         return ["Google needs an internet connection. Argos works offline."]
-    if name in ("mymemory", "deepl", "google_cloud"):
+    if name == "mymemory":
         return ["MyMemory needs an internet connection and has a daily limit."]
+    if name == "deepl":
+        return ["DeepL needs an internet connection."]
+    if name == "google_cloud":
+        return ["Google Cloud needs an internet connection."]
     return []
 
 

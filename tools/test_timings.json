@@ -2356,6 +2356,7 @@
   "tests/test_engine_note_keys.py",
   "tests/test_engine_note_text.py",
   "tests/test_engine_side_classification.py",
+  "tests/test_qt_preflight_side.py",
   "tests/test_queue_engine_place.py",
   "tests/test_shard_plan_unmeasured.py"
  ]
