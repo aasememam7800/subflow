@@ -436,6 +436,7 @@ class IdentityStaysTest(unittest.TestCase):
 
 STEP = "The artifact carries both names, for this exact version"
 VERSION_FILE = "installer_version.txt"
+BUILT_FILE = "built_exe_version.txt"
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "publish-installer.yml")
 
 
@@ -512,12 +513,16 @@ class PublishSelectionTest(unittest.TestCase):
 
     VERSION = "4.0.0"
 
-    def run_step(self, files, version=VERSION):
+    def run_step(self, files, version=VERSION, built=None):
         directory = tempfile.mkdtemp(prefix="artifact-")
         self.addCleanup(shutil.rmtree, directory, True)
+        files = dict(files)
         if version is not None:
-            files = dict(files)
             files[VERSION_FILE] = version.encode("ascii")
+        if built is not False:
+            if built is None:
+                built = (version or self.VERSION) + ".0"
+            files[BUILT_FILE] = built.encode("ascii")
         for name, payload in files.items():
             with io.open(os.path.join(directory, name), "wb") as handle:
                 handle.write(payload)
@@ -538,6 +543,33 @@ class PublishSelectionTest(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
         )
         return result.returncode, result.stdout.decode("utf-8", "replace")
+
+    def test_the_exe_carrying_another_version_is_refused_and_both_are_named(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+        }, built="4.0.1.0")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("4.0.1.0", out, "the version read from the exe is not named")
+        self.assertIn("4.0.0", out, "the recorded version is not named")
+        self.assertIn("Refusing to publish", out)
+
+    def test_an_artifact_with_no_exe_version_is_refused(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+        }, built=False)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(BUILT_FILE, out)
+        self.assertIn("Refusing to publish", out)
+
+    def test_an_empty_exe_version_is_refused(self):
+        code, out = self.run_step({
+            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+        }, built="")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("Refusing to publish", out)
 
     def test_the_pair_for_this_version_passes(self):
         code, out = self.run_step({
