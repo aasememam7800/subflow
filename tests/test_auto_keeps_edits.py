@@ -72,7 +72,9 @@ class MergeKeptEditsTest(unittest.TestCase):
         self.addCleanup(setattr, engine, "has_video_stream", original_stream)
         settings = {"auto_flow": True, "auto_burn": False,
                     "language": "ar", "auto_translate_to": "en",
-                    "translate_engine": "google",
+                    # محرك محلي: المحرك الأونلاين المقفول بقى يوقف التشغيل
+                    # بدل ما يتخطى الترجمة، والاختبار ده مش عن اختيار المحرك
+                    "translate_engine": "auto",
                     "glossary_text": "Ahmed=أحمد", "corrections_text": "a=b"}
         engine.auto_after(self.source, self.source, settings, lambda text: None)
         self.assertEqual(seen.get("glossary"), {"Ahmed": "أحمد"})
@@ -183,7 +185,8 @@ class AutoAfterTest(unittest.TestCase):
 
     def test_the_automatic_translation_returns_the_merged_file(self):
         settings = {"auto_flow": True, "auto_translate_to": "ar",
-                    "translate_engine": "google", "auto_burn": False,
+                    # محرك محلي: نفس السبب، الاختبار ده عن دمج التعديلات
+                    "translate_engine": "auto", "auto_burn": False,
                     "language": "en"}
         result = engine.auto_after(os.path.join(self.folder, "movie.mp4"), self.source,
                                    settings, lambda text: None)

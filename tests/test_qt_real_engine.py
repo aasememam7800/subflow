@@ -391,7 +391,9 @@ class RealEngine(unittest.TestCase):
                                  setattr(engine, "burn", real_burn),
                                  setattr(engine, "has_video_stream", real_has)))
         settings = {"language": "ar", "auto_flow": True, "auto_translate_to": "en",
-                    "translate_engine": "google", "auto_burn": True, "position": "Top"}
+                    # محرك محلي: المحرك الأونلاين المقفول بقى يوقف التشغيل
+                    # بدل ما يتخطى الترجمة، والاختبار ده عن الحرق مش عن الاختيار
+                    "translate_engine": "auto", "auto_burn": True, "position": "Top"}
         out = engine.auto_after(media() or "/nonexistent.mp4", path, settings, lambda text: None)
         self.assertEqual(seen["translate"][0], path)
         self.assertEqual(seen["translate"][2], "en")
@@ -415,7 +417,8 @@ class RealEngine(unittest.TestCase):
                                  setattr(engine, "has_video_stream", real_has),
                                  setattr(engine, "detected_language", real_detected)))
         settings = {"language": "ar", "auto_flow": True, "auto_translate_to": "en",
-                    "translate_engine": "google", "auto_burn": False}
+                    # محرك محلي: نفس السبب، الاختبار ده عن فشل الترجمة
+                    "translate_engine": "auto", "auto_burn": False}
         out = engine.auto_after(media() or "/nonexistent.mp4", path, settings, lambda text: None)
         self.assertIn("translate", out["notes"])
         self.assertEqual(out["translated"], "")

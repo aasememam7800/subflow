@@ -176,6 +176,10 @@ class PresetCard(QtWidgets.QFrame):
             box.setSizeAdjustPolicy(
                 QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             box.setMinimumContentsLength(8)
+
+        # اللمسة على القايمة هي اللي بتخلي القيمة اختيار: التعبئة البرمجية
+        # بتحصل والإشارات مقفولة، فما بتحسبش اختيار.
+        self.engine.currentIndexChanged.connect(lambda _i: self._engine_chosen())
         self.src.currentIndexChanged.connect(self._source_chosen)
 
         for box in (self.name, self.out, self.naming):
@@ -275,7 +279,8 @@ class PresetCard(QtWidgets.QFrame):
         # لغة الهدف: الأربعة اللي main كان بيعرضها (ar, en, ko, ja). القايمة
         # الأوسع ادعاء لسه مش مقاس، فمش بنوسّعها في دمج.
         _fill_target_languages(self.dst, preset.dst)
-        _fill_engines(self.engine, self.batch, preset.engine_name)
+        # القايمة بتعرض المحرك اللي التشغيل هيمشي بيه فعلًا، مش افتراضي القالب
+        _fill_engines(self.engine, self.batch, self.batch.run_engine())
         self.out.setText(preset.out_dir)
         self.naming.setText(preset.naming)
         _fill_styles(self.style, self.batch, preset.style)
@@ -326,7 +331,9 @@ class PresetCard(QtWidgets.QFrame):
                     "key_missing": "engine_key_missing",
                     "key_vault_failed": "engine_key_vault_failed",
                     "keyed": "engine_keyed",
-                    "online": "engine_online"}
+                    "online": "engine_online",
+                    "engine_missing": "engine_missing",
+                    "models_missing": "engine_models_missing"}
 
     def _reason_text(self, which="note"):
         """النص من المحرك: السبب (blocker) أو الإفصاح (note)، أو "" لو مفيش."""
@@ -334,7 +341,7 @@ class PresetCard(QtWidgets.QFrame):
         if not callable(ask):
             return ""
         try:
-            code = ask(self.engine.currentData() or "", self.batch.settings,
+            code = ask(self.batch.run_engine(), self.batch.settings,
                        self.src.currentData() or "", self.dst.currentData() or "")
         except Exception:
             self.batch.engine.log_exception("engine %s failed" % which)
@@ -349,6 +356,31 @@ class PresetCard(QtWidgets.QFrame):
             text = tr("auto_note")
         self.engine_reason.setText(text)
         self.engine_reason.setVisible(bool(text))
+
+    def _blocked_reason(self):
+        """سبب منع البدء: نفس السؤال اللي التشغيل بيسأله، عن نفس المحرك.
+
+        التشغيل بيمشي بمحرك البطاقة، فالسؤال بيتسأل عنه هو: محرك النسخة دي
+        مش فيه، أو موديل Argos ناقص، أو مفتاح ناقص، أو الأونلاين مقفول، أو
+        مفيش مسار محلي للزوج ده. السؤال التاني (engine_blocker) مش بيسأل عن
+        الموديل الناقص، فالبطاقة كانت بتسمح بالبدء والملف يتوقف بعدها.
+        """
+        ask = getattr(self.batch.engine, "engine_run_problem", None)
+        if not callable(ask):
+            return self._reason_text("blocker")
+        try:
+            code = ask(self.batch.run_engine(), self.batch.settings,
+                       self.src.currentData() or "", self.dst.currentData() or "")
+        except Exception:
+            self.batch.engine.log_exception("engine run problem failed")
+            return ""
+        key = self._REASON_KEYS.get(str(code or ""))
+        if (str(code or "") in ("engine_missing", "models_missing")
+                and self.batch.mode == MODE_TRANSCRIBE):
+            # نسخ فقط: التشغيل ده مش بيترجم، فمحرك الترجمة مش شرط للبدء.
+            # قفله هنا كان هيقفل شغل مالهوش علاقة بالترجمة.
+            return ""
+        return tr(key) if key else ""
 
     def _blocked_pairs(self):
         """حزم الترجمة الناقصة للزوج المختار، لو المحرك محلي."""
@@ -463,6 +495,11 @@ class PresetCard(QtWidgets.QFrame):
         box.setCurrentIndex(index if index >= 0 else box.findData("small"))
         box.blockSignals(False)
         self._quality_changed()
+
+    def _engine_chosen(self):
+        """المستخدم لمس اختيار المحرك: ده اختيار، مش القيمة الافتراضية."""
+        self.batch.preset.engine_chosen = True
+        self._collect()
 
     def _quality_changed(self):
         value = self.quality.currentData() or "small"
@@ -830,7 +867,7 @@ class PreflightDialog(QtWidgets.QDialog):
             reason = tr("start_no_files")
         else:
             try:
-                reason = self.preset_card._reason_text("blocker") or ""
+                reason = self.preset_card._blocked_reason() or ""
             except Exception:
                 reason = ""
         self.start_btn.setEnabled(not reason)
@@ -838,7 +875,7 @@ class PreflightDialog(QtWidgets.QDialog):
         return not reason
 
     def _start(self):
-        blocker = self.preset_card._reason_text("blocker")
+        blocker = self.preset_card._blocked_reason()
         if blocker:
             # نفس الجملة اللي جنب المحرك: مفيش سببين لحالة واحدة، ومفيش
             # تشغيل بيقرا الملف وبعدين يعتذر

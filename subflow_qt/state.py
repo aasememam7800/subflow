@@ -705,7 +705,7 @@ class Preset(object):
     """قالب العميل: الاسم، زوج اللغات، المحرك، الأسلوب، مجلد الإخراج، التسمية."""
 
     def __init__(self, name="", src="ar", dst="en", engine_name="", style=None,
-                 out_dir="", naming="{name}_{lang}"):
+                 out_dir="", naming="{name}_{lang}", engine_chosen=False):
         self.name = str(name or "")
         self.src = str(src or "ar")
         self.dst = str(dst or "en")
@@ -713,18 +713,23 @@ class Preset(object):
         self.style = dict(style or {})
         self.out_dir = str(out_dir or "")
         self.naming = str(naming or "{name}_{lang}")
+        # «المستخدم اختار المحرك» مش زي «القالب شايل قيمة». القالب بيشيل
+        # افتراضي من أول لحظة، والافتراضي ما يكتبش فوق اختيار صفحة الأدوات.
+        self.engine_chosen = bool(engine_chosen)
 
     def as_dict(self):
         return {"name": self.name, "src": self.src, "dst": self.dst,
                 "engine": self.engine_name, "style": dict(self.style),
-                "out_dir": self.out_dir, "naming": self.naming}
+                "out_dir": self.out_dir, "naming": self.naming,
+                "engine_chosen": self.engine_chosen}
 
     @classmethod
     def from_dict(cls, data):
         data = dict(data or {})
         return cls(data.get("name", ""), data.get("src", "ar"), data.get("dst", "en"),
                    data.get("engine", ""), data.get("style") or {},
-                   data.get("out_dir", ""), data.get("naming", "{name}_{lang}"))
+                   data.get("out_dir", ""), data.get("naming", "{name}_{lang}"),
+                   data.get("engine_chosen", False))
 
     def output_name(self, source_path):
         """تسمية الملف الناتج من قالب التسمية، والامتداد بيتحسب بعدين."""
@@ -871,6 +876,19 @@ class Batch(QtCore.QObject):
         except Exception:
             self.engine.log_exception("saving the client preset failed")
         self.changed.emit()
+
+    def run_engine(self):
+        """المحرك اللي التشغيل بيمشي بيه فعلًا.
+
+        الترتيب: اختيار المستخدم في البطاقة، وإلا المحرك المحفوظ في صفحة
+        الأدوات، وإلا الافتراضي. القالب بيشيل افتراضي من أول لحظة، فمن غير
+        التمييز ده الافتراضي كان بيكتب فوق اختيار المستخدم المحفوظ: صفحة
+        الأدوات على Google والقالب على Argos الافتراضي، والتشغيل يمشي Argos.
+        """
+        if getattr(self.preset, "engine_chosen", False) and self.preset.engine_name:
+            return self.preset.engine_name
+        saved = str(self.settings.get("translate_engine") or "")
+        return saved or self.preset.engine_name or self.default_engine()
 
     def presets(self):
         """قوالب محفوظة بأسماء (settings["client_presets"]) للتبديل من شريط العنوان."""
