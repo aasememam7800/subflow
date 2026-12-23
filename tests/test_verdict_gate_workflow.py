@@ -345,6 +345,29 @@ def step_script(text, name, number=259):
     return body.replace("${{ github.event.issue.number }}", str(number))
 
 
+def bash_that_works():
+    """The bash this machine can actually run a script with, or "".
+
+    The workflow's own shell on the Windows runner is Git Bash - the job log
+    shows `C:\Program Files\Git\bin\bash.EXE` - but `bash` on that runner's
+    PATH is the WSL launcher, which exits with "no installed distributions"
+    before running anything. So a test that calls "bash" inherits the wrong one.
+
+    This is the resolver tests/test_display_name.py already carries for the
+    publish step, imported rather than copied: it tries PATH bash, then Git
+    Bash at the two standard paths, and probes each with `echo ok` before
+    trusting it. One resolver in this repo, not a second.
+    """
+    try:
+        from test_display_name import publish_shell
+    except Exception:
+        return ""
+    try:
+        return publish_shell()
+    except Exception:
+        return ""
+
+
 def run_step(script, mode, number=259):
     """Run a step's shell with a fake `gh`, and report what it did.
 
@@ -379,7 +402,13 @@ def run_step(script, mode, number=259):
     script_path = os.path.join(folder, "step.sh")
     with io.open(script_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(script)
-    result = subprocess.run(["bash", script_path], env=env, capture_output=True, text=True)
+    shell = bash_that_works()
+    if not shell:
+        raise unittest.SkipTest(
+            "no bash on this machine can run the step: on Windows `bash` on PATH is the "
+            "WSL launcher, which exits with 'no installed distributions' before running "
+            "anything, and no Git Bash was found at the standard paths")
+    result = subprocess.run([shell, script_path], env=env, capture_output=True, text=True)
     written = ""
     if os.path.exists(out):
         with io.open(out, encoding="utf-8") as handle:
