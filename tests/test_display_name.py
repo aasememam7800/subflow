@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -167,16 +168,34 @@ def upgrade_cleanup_problems(text, inno, needles):
     return [needle for needle in needles if needle not in block]
 
 
+def _generated_version_resource(exe_name, product_name, description):
+    """The resource the spec actually stamps, built by the tool the spec calls.
+
+    The specs used to point at a hand-written mihbar*_version_info.txt. They now
+    call tools/version_stamp.py, which reads APP_VERSION and writes the file, so
+    the guard reads the same generator instead of a copy that could drift.
+    """
+    tools_dir = os.path.join(ROOT, "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import version_stamp
+    folder = tempfile.mkdtemp(prefix="version-resource-")
+    path = version_stamp.build(os.path.join(folder, "version_info.txt"),
+                               exe_name=exe_name, product_name=product_name,
+                               description=description, root=ROOT)
+    return _version_resource(path)
+
+
 class VersionResourceTest(unittest.TestCase):
     def test_the_qt_exe_carries_the_new_name_in_its_properties(self):
-        info, table = _version_resource("mihbar4_version_info.txt")
+        info, table = _generated_version_resource("Mihbar4", "Mihbar 4", "Mihbar 4")
         self.assertEqual(table["ProductName"], "Mihbar 4")
         self.assertEqual(table["FileDescription"], "Mihbar 4")
         self.assertEqual(table["OriginalFilename"], "Mihbar4.exe")
         self.assertNotIn(OLD, " ".join(table.values()))
 
     def test_the_tk_exe_carries_the_new_name_in_its_properties(self):
-        info, table = _version_resource("mihbar_version_info.txt")
+        info, table = _generated_version_resource("Mihbar", "Mihbar", "Mihbar")
         self.assertEqual(table["ProductName"], "Mihbar")
         self.assertEqual(table["OriginalFilename"], "Mihbar.exe")
         self.assertNotIn(OLD, " ".join(table.values()))
@@ -184,22 +203,28 @@ class VersionResourceTest(unittest.TestCase):
     def test_both_version_resources_say_the_shipped_version(self):
         # رقم في Explorer مختلف عن رقم البرنامج هو رقم بيغلط: الناس بتقول عليه
         # «الإصدار» وهو مش الإصدار اللي شغال.
-        for name in ("mihbar_version_info.txt", "mihbar4_version_info.txt"):
-            info, table = _version_resource(name)
-            self.assertEqual(table["FileVersion"], _app_version(), name)
-            self.assertEqual(table["ProductVersion"], _app_version(), name)
+        for exe, product in (("Mihbar4", "Mihbar 4"), ("Mihbar", "Mihbar")):
+            info, table = _generated_version_resource(exe, product, product)
+            self.assertEqual(table["FileVersion"], _app_version(), exe)
+            self.assertEqual(table["ProductVersion"], _app_version(), exe)
             fixed = info["ffi"]
             self.assertEqual(tuple(fixed["filevers"][:3]),
                              tuple(int(part) for part in _app_version().split(".")),
-                             name)
+                             exe)
 
     def test_every_spec_stamps_its_exe(self):
-        for spec, resource, exe in (("subflow_qt.spec", "mihbar4_version_info.txt", "Mihbar4"),
-                                    ("subflow.spec", "mihbar_version_info.txt", "Mihbar")):
+        for spec, exe, product in (("subflow_qt.spec", "Mihbar4", "Mihbar 4"),
+                                   ("subflow.spec", "Mihbar", "Mihbar")):
             body = _read(spec)
             self.assertIn('name="%s"' % exe, body, spec)
-            self.assertIn('version=os.path.join(HERE, "%s")' % resource, body, spec)
+            # الستامپ من المولّد، بالأسماء الجديدة، ومفيش ملف مورد مكتوب بالإيد.
+            self.assertIn("version_stamp.build(", body, spec)
+            self.assertIn('exe_name="%s"' % exe, body, spec)
+            self.assertIn('product_name="%s"' % product, body, spec)
+            self.assertIn("version=VERSION_FILE", body, spec)
             self.assertIn('name="%s", upx=False' % exe, body, spec)
+            stamped = body.replace("version_info_qt.txt", "").replace("version_info_tk.txt", "")
+            self.assertNotIn('version_info.txt"', stamped, spec)
 
 
 class PrintedNameTest(unittest.TestCase):

@@ -34,7 +34,6 @@ REQUIRED = ["video_clean.py", "ui.py", "i18n.py", "exports.py", "subtitles.py",
             "translate.py", "firstrun.py", "bootstrap.py", "musicpack.py",
             "lastrun.py", "lang.json", "run.bat", "setup.bat", "uninstall.bat",
             "app.ico", "SubFlow.vbs", "README.txt", "check_release.py", "selftest.py",
-            "mihbar_version_info.txt", "mihbar4_version_info.txt",
             "engine.py", "diag.py", "explorer_menu.py", "report.py", "tm.py", "qc.py", "translation_qa.py", "delivery_qa.py", "vertical_output.py", "glossary_tm.py", "memory_io.py", "engine_resilience.py", "hymt3.py", "hymt3.json", "filestate.py", "THIRD_PARTY_LICENSES.md", "ffmpeg.json",
             "licenses/README.md", "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt",
             "licenses/Apache-2.0.txt", "Mihbar4.bat", "subflow_qt_main.py", "UNIFIED.md"]
@@ -536,6 +535,32 @@ def unreachable_problems():
     return problems
 
 
+def rule_version_readback():
+    """الرقم اللي جوّه الـexe لازم يتقرا من الملف المبني نفسه.
+
+    tools/version_stamp.py بيكتب المورد، لكن «المورد مكتوب» و«ويندوز بيقراه من
+    الملف اللي بنشحنه» ادعاءين مختلفين. القاعدة دي بتتأكد إن خط CI بيفتح الـexe
+    المبني ويقرا منه VersionInfo، مش إنه بيقرا الرقم من المصدر.
+    """
+    workflow = os.path.join(HERE, ".github", "workflows", "build-windows.yml")
+    if not os.path.exists(workflow):
+        ok("18 version read back from the exe", "no workflow (packaged tree)")
+        return
+    sys.path.insert(0, os.path.join(HERE, "tools"))
+    try:
+        import version_stamp
+    except Exception as error:
+        bad("18 version read back from the exe",
+            "tools/version_stamp.py cannot be imported: %s" % error)
+        return
+    with open(workflow, encoding="utf-8") as handle:
+        problems = version_stamp.readback_problems(handle.read())
+    if problems:
+        bad("18 version read back from the exe", "; ".join(problems))
+    else:
+        ok("18 version read back from the exe", "build-windows.yml reads VersionInfo")
+
+
 def rule_unreachable():
     problems = unreachable_problems()
     if problems:
@@ -649,6 +674,44 @@ def rule_setup_lists():
         ok("15 setup.bat lists come from one list", "tools/setup_files.txt")
 
 
+def rule_stamp():
+    """الـexe لازم يقول نسخته، والرقم من APP_VERSION ومطابق لتاج الإصدار.
+
+    البناء المثبت كان FileVersion/ProductVersion فاضيين، فمفيش طريقة تعرف أي
+    نسخة شغالة على جهاز حد. القاعدة دي بتمنع الرقم يرجع يتفرّق: الـspecs لازم
+    تاخده من tools/version_stamp.py، والرقم لازم يطابق التاج لو الكوميت متاج.
+    """
+    sys.path.insert(0, os.path.join(HERE, "tools"))
+    try:
+        import version_stamp
+    except Exception as error:
+        bad("17 exe version stamp",
+            "tools/version_stamp.py cannot be imported: %s" % error)
+        return
+    problems = []
+    for name in ("subflow_qt.spec", "subflow.spec"):
+        path = os.path.join(HERE, name)
+        if not os.path.exists(path):
+            problems.append("%s is missing" % name)
+            continue
+        with open(path, encoding="utf-8") as handle:
+            problems.extend(version_stamp.spec_problems(handle.read(), name))
+    version = None
+    try:
+        version = version_stamp.app_version(HERE)
+        version_stamp.version_tuple(version)
+    except SystemExit as error:
+        problems.append(str(error))
+    if version:
+        mismatch = version_stamp.tag_problem(version, version_stamp.tags_at_head(HERE))
+        if mismatch:
+            problems.append(mismatch)
+    if problems:
+        bad("17 exe version stamp", "; ".join(problems))
+    else:
+        ok("17 exe version stamp", "both specs, from APP_VERSION %s" % version)
+
+
 def main():
     print("Mihbar release check - %s" % HERE)
     print("=" * 62)
@@ -665,6 +728,8 @@ def main():
     rule_licenses()
     rule_ci_honesty()
     rule_setup_lists()
+    rule_stamp()
+    rule_version_readback()
     rule_unreachable()
     rule_shard_count()
     if "--selftest" in sys.argv:

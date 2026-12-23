@@ -238,6 +238,26 @@ def test_no_job_is_skipped_whole():
             "it is skipped" % job)
 
 
+def test_every_step_that_reads_the_built_exe_is_skipped_for_a_docs_only_change():
+    """A step that consumes the build output must be skipped with the step that makes it.
+
+    The gate on the heavy steps is not enough on its own: a light step that reads
+    dist\\Mihbar4\\Mihbar4.exe runs on a docs-only change, where PyInstaller was
+    skipped and the file does not exist, and under shell: pwsh a missing path is a
+    terminating error. That turns a documentation-only pull request red - the case
+    the workflow comment says these gates exist to keep green. So the rule is about
+    who reads the artifact, not about how heavy the step is.
+    """
+    text = _read()
+    steps = _steps(_job_block(text, "build"))
+    readers = [step for step in steps if "Mihbar4.exe" in step]
+    assert readers, "no step in the build job reads the built exe"
+    for step in readers:
+        assert "steps.scope.outputs.docs_only" in step, (
+            "a step that reads the built exe is not skipped for a docs-only "
+            "change:\n%s" % step.strip()[:300])
+
+
 def test_the_heavy_steps_are_the_ones_skipped():
     text = _read()
     heavy = {
@@ -245,7 +265,11 @@ def test_the_heavy_steps_are_the_ones_skipped():
                    "python tools/shard_plan.py"],
         "tests": ["tools/run_tests.py --marker", "python -m pip install",
                   "python tools/discovery_parity.py"],
-        "build": ["python -m PyInstaller", "End-to-end on the installed app"],
+        # The readback is not heavy, and it is here anyway: it reads the exe the
+        # PyInstaller step produces, so skipping the producer without skipping the
+        # consumer fails a docs-only run on a missing path.
+        "build": ["python -m PyInstaller", "End-to-end on the installed app",
+                  "tools/version_stamp.py --verify-stamp"],
     }
     for job, markers in heavy.items():
         steps = _steps(_job_block(text, job))
