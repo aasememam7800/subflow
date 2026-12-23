@@ -22,7 +22,21 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
+
+
+# Setup writes its own uninstaller into the install folder on every install: unins000.exe
+# and unins000.dat. The old Setup put them there, so the before-snapshot lists them, and
+# neither build ships them, so the leftover rule would report them - on every upgrade,
+# always. The new Setup overwrites them in place. They are Setup's own bookkeeping, not a
+# file the previous build abandoned, and only the root of the install folder is looked at.
+_SETUP_OWN_FILE = re.compile(r"^unins\d{3}\.(exe|dat)$", re.IGNORECASE)
+
+
+def _is_setup_own(relative):
+    """True for the uninstaller Setup itself writes into the install folder."""
+    return "/" not in relative and bool(_SETUP_OWN_FILE.match(relative))
 
 
 def _digest(path):
@@ -96,7 +110,7 @@ def verify(before_path, installed_dir="", shipped_dir=""):
     if old_files and installed_dir and shipped_dir:
         shipped = set(_tree(shipped_dir))
         for relative in old_files:
-            if relative in shipped:
+            if relative in shipped or _is_setup_own(relative):
                 continue
             if os.path.exists(os.path.join(installed_dir, relative.replace("/", os.sep))):
                 problems.append("a file from the previous install is still in the install "

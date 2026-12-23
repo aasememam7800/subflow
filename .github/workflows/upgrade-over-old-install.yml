@@ -5,10 +5,20 @@ name: Upgrade over an old install
 # pointing at an exe the new Setup deleted, and a registry key moved under an installed copy.
 # Both pass every job that installs onto an empty runner.
 #
-# This job builds the installer from the base commit, installs it, changes what a person
+# This job builds an old installer from a pinned commit, installs it, changes what a person
 # would have changed, installs this branch's installer over it, and looks at what is left.
-# The base commit is built rather than downloaded because there is no published release to
-# download, and the base is exactly the "before" state that matters.
+# The old commit is built rather than downloaded because the published release is a hand
+# upload, and a commit can be read.
+#
+# The pin is not the pull request's base, on purpose. The job tests upgrading a SubFlow
+# install into a Mihbar one, so the before-build has to be the pre-rename product: a base
+# that is already Mihbar builds a Mihbar install, which is the "after" state, and every
+# assertion below would then compare Mihbar with Mihbar and pass while testing nothing.
+# That is not hypothetical - it is what the first run of this job did on 23 December. The
+# pull request's base had merged the rename four minutes earlier, so the before-build
+# produced Mihbar4_Setup_v4.0.0.exe while the step still expected SubFlow4_Setup_v4.0.0.exe.
+# 364f408 is the last commit before f510af9 renamed what a person sees. Do not move this
+# back to the base commit without changing what this job claims to test.
 #
 # It is deliberately not a required check: it builds twice and takes far longer than the
 # rest, and a slow job must not hold up an unrelated change. It reports on the pull request
@@ -101,16 +111,32 @@ jobs:
           Remove-Item ffmpeg.zip -Force
           Remove-Item ffmpeg-tmp -Recurse -Force
 
-      # ---- the "before" state: the installer this branch would replace ----
-      - name: Build the base commit's installer
+      # ---- the "before" state: a real pre-rename SubFlow install ----
+      - name: Build the old install's installer
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $base = '${{ github.event.pull_request.base.sha }}'
-          if (-not $base) { $base = (git rev-parse origin/main) }
-          "base_commit=$base"
+          # Pinned on purpose, see the note at the top of this file. The pull request's base
+          # is whatever main is that day, and once main carried the rename that base built a
+          # Mihbar install, which is the state this job upgrades *to*.
+          $base = '364f4084c5878d3f0c176537ba6185ce53f4e44f'
+          "before_commit=$base"
           git worktree add --detach base $base
-          if (-not (Test-Path 'base\installer_qt.iss')) { Write-Error 'the base commit has no Qt installer'; exit 1 }
+          if (-not (Test-Path 'base\installer_qt.iss')) { Write-Error 'the before commit has no Qt installer'; exit 1 }
+          # The premise, asserted rather than assumed: the before-tree has to be the
+          # pre-rename product. If it is not, the two installs below are Mihbar over Mihbar
+          # and this job passes without testing the thing it exists for.
+          $iss = Get-Content 'base\installer_qt.iss' -Raw
+          if ($iss -notmatch 'OutputBaseFilename=SubFlow4_Setup_v') {
+            Write-Error 'the before-tree is not an old install: base\installer_qt.iss does not build SubFlow4_Setup_v*.exe'
+            exit 1
+          }
+          $spec = Get-Content 'base\subflow_qt.spec' -Raw
+          if ($spec -notmatch 'name="SubFlow4"') {
+            Write-Error 'the before-tree is not an old install: base\subflow_qt.spec does not collect dist\SubFlow4'
+            exit 1
+          }
+          "before_installer_script names SubFlow 4, spec collects SubFlow4"
           $tools = Join-Path $PWD 'build\tools'
           New-Item -ItemType Directory -Force -Path 'base\build\tools' | Out-Null
           Copy-Item "$tools\*" 'base\build\tools' -Force

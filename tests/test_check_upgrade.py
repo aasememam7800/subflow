@@ -165,6 +165,54 @@ class UpgradeCheckTest(unittest.TestCase):
                      "--installed-dir", installed, "--shipped-dir", shipped)
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_the_uninstaller_setup_writes_itself_is_not_a_leftover(self):
+        """unins000.exe و unins000.dat بيكتبهم Setup نفسه في كل تسطيب.
+
+        القديم حطهم، فبيلاقوا في اللقطة، ومفيش بيلد بينزّلهم، والجديد بيكتبهم فوق
+        القديم في نفس المكان. لو حسبناهم leftover كل ترقية هتفشل.
+        """
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "unins000.exe"), "old uninstaller")
+        self.write(os.path.join(installed, "unins000.dat"), "old log")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_a_stale_module_is_still_a_leftover_beside_setup_s_own_files(self):
+        """الاستثناء للـuninstaller بس: أي ملف قديم تاني لسه بيتحسب."""
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "unins000.exe"), "old uninstaller")
+        self.write(os.path.join(installed, "old_helper.py"), "stale module")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("old_helper.py", result.stderr)
+        self.assertNotIn("unins000", result.stderr)
+
     def test_record_refuses_an_install_folder_that_is_empty(self):
         """مجلد التسطيب اللي فيه صفر ملفات مش لقطة: معناها إن المسار غلط."""
         empty = self.path("Programs", "SubFlow4")
@@ -190,6 +238,21 @@ class UpgradeCheckTest(unittest.TestCase):
 
 
 class WorkflowWiringTest(unittest.TestCase):
+    def test_the_before_build_is_a_pinned_pre_rename_commit(self):
+        """الـ"قبل" مثبّت على كوميت قديم، ومش base الـpull request.
+
+        أول تشغيل للجوب فشل لأن الـbase بقى Mihbar خلاص: البي-build اللي قبله بقى
+        بيطلع Mihbar4_Setup، والجوب بيدوّر على SubFlow4_Setup. التثبيت ده هو اللي
+        بيمنع التكرار، والتأكيد جوه الستيب بيمنع حد إنه "يصلّحه" ويرجّعه للـbase.
+        """
+        path = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
+        with open(path, encoding="utf-8") as handle:
+            body = handle.read()
+        self.assertIn("364f4084c5878d3f0c176537ba6185ce53f4e44f", body)
+        self.assertNotIn("github.event.pull_request.base.sha", body)
+        self.assertIn("the before-tree is not an old install", body)
+        self.assertIn("OutputBaseFilename=SubFlow4_Setup_v", body)
+
     def test_the_upgrade_job_runs_the_checker_around_a_real_install(self):
         path = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
         with open(path, encoding="utf-8") as handle:
