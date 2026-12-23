@@ -54,9 +54,35 @@ class _BusyPageDialog(QtWidgets.QDialog):
         self.page = page
 
     def closeEvent(self, event):
-        if self.page.is_busy():
-            self.page.wait_for_thread(8000)
-        super().closeEvent(event)
+        if self._close_allowed(bool(event.spontaneous())):
+            super().closeEvent(event)
+        else:
+            event.ignore()
+
+    def _close_allowed(self, asked_by_a_person):
+        """النافذة تقفل؟ الخيط اللي لسه شغال مش بيتساب ورا القفل.
+
+        قبل كده القفل كان بيستنى ٨ ثواني وبعدين يقفل على الخيط برضه: العملية
+        تفضل عايشة من غير نافذة، أو تكسر عند الخروج، والشغل اللي في الخيط
+        يضيع. القفل بقى بيرفض، واللي طلبه بني آدم بيسأل: يستنى ولا يقفل غصب؟
+        القفل البرمجي (اختبار، استعادة جلسة، خروج آلي) بيرفض من غير سؤال،
+        لأن محدش هيرد عليه.
+        """
+        if not self.page.is_busy():
+            return True
+        if self.page.wait_for_thread(CLOSE_GRACE_MS):
+            return True
+        if asked_by_a_person and self.ask_wait_or_force():
+            return True
+        return False
+
+    def ask_wait_or_force(self):
+        """يستنى ولا يقفل غصب؟ الافتراضي «استنى»: الغصب اختيار صريح."""
+        answer = QtWidgets.QMessageBox.question(
+            self, UI_NAME, tr("close_page_still_running"),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        return answer == QtWidgets.QMessageBox.Yes
 
 
 class SettingsDialog(_BusyPageDialog):
