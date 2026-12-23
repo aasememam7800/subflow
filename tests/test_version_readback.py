@@ -297,3 +297,72 @@ class ThePublishLastMile(unittest.TestCase):
         self.assertNotEqual(mutated, self.text)
         self.assertTrue(any("checksums" in p
                             for p in version_stamp.publish_problems(mutated)))
+
+
+class TheReleaseConditions(unittest.TestCase):
+    """الإصدار اللي نسخة متسطّبة لازم تلاقيه، مش إصدار موجود وخلاص.
+
+    التحديث بيقرا releases/latest، وGitHub مش بيرجّع منه draft ولا prerelease،
+    والنسخة واسم الملف بيتبنوا من الـtag. v4.0.0 نفسها مرفوعة prerelease،
+    فالشرط ده مش نظري.
+    """
+
+    NAMES = ["Mihbar4_Setup_v4.0.0.exe", "SubFlow4_Setup_v4.0.0.exe"]
+
+    def release(self, **overrides):
+        base = {"tag_name": "v4.0.0", "draft": False, "prerelease": False,
+                "assets": [{"name": name} for name in self.NAMES]}
+        base.update(overrides)
+        return base
+
+    def test_a_reachable_release_passes(self):
+        self.assertEqual(version_stamp.release_problems(self.release(), "4.0.0", self.NAMES), [])
+
+    def test_the_release_that_is_published_today_is_refused(self):
+        # الشكل الحقيقي: v4.0.0، prerelease، وفيه اسم واحد بس.
+        published = {"tag_name": "v4.0.0", "draft": False, "prerelease": True,
+                     "assets": [{"name": "SubFlow4_Setup_v4.0.0.exe"}]}
+        problems = version_stamp.release_problems(published, "4.0.0", self.NAMES)
+        self.assertTrue(any("prerelease" in p for p in problems), problems)
+        self.assertTrue(any("carries" in p for p in problems), problems)
+
+    def test_a_draft_is_refused(self):
+        problems = version_stamp.release_problems(self.release(draft=True), "4.0.0", self.NAMES)
+        self.assertTrue(any("draft" in p for p in problems), problems)
+
+    def test_a_tag_that_is_not_v_plus_the_version_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.release(tag_name="v4.0.0-rc1"), "4.0.0", self.NAMES)
+        self.assertTrue(any("tag" in p for p in problems), problems)
+
+    def test_a_release_missing_an_installer_name_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.release(assets=[{"name": self.NAMES[0]}]), "4.0.0", self.NAMES)
+        self.assertTrue(any("carries" in p for p in problems), problems)
+
+    def test_a_release_that_does_not_say_whether_it_is_a_prerelease_is_refused(self):
+        problems = version_stamp.release_problems(
+            self.release(prerelease="false"), "4.0.0", self.NAMES)
+        self.assertTrue(any("does not say" in p for p in problems), problems)
+
+    def test_the_workflow_checks_the_release_conditions(self):
+        self.assertEqual(version_stamp.publish_problems(_read(PUBLISH)), [])
+
+    def test_a_readback_that_stops_checking_prerelease_is_refused(self):
+        text = _read(PUBLISH)
+        mutated = text.replace(
+            """          if [ "$(jq -r '.prerelease' /tmp/release.json)" = "true" ]; then
+            echo "the release for $tag is a prerelease""",
+            """          if false; then
+            echo "the release for $tag is a prerelease""")
+        self.assertNotEqual(mutated, text)
+        self.assertTrue(any("prerelease" in p
+                            for p in version_stamp.publish_problems(mutated)))
+
+    def test_an_upload_that_stops_checking_the_tag_is_refused(self):
+        text = _read(PUBLISH)
+        mutated = text.replace("""          release_tag=$(jq -r '.tag_name // ""' /tmp/release.json)""",
+                               '          release_tag="$tag"')
+        self.assertNotEqual(mutated, text)
+        self.assertTrue(any(".tag_name" in p
+                            for p in version_stamp.publish_problems(mutated)))

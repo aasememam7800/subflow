@@ -388,6 +388,52 @@ def iss_problems(text, name="installer_qt.iss"):
     return problems
 
 
+RELEASE_FLAGS = ("draft", "prerelease")
+
+
+def release_problems(release, version, names):
+    """What is wrong with a release an installed copy has to be able to find.
+
+    The updater reads releases/latest, and GitHub never returns a draft or a
+    prerelease from it: the request 404s, the check fails, and it says nothing.
+    The version it compares against and the asset name it builds both come from
+    the tag, so a tag that is not "v" plus the version makes every installed
+    copy check, fail and stay silent. All four are checked here because each one
+    alone leaves a release that exists and cannot be reached.
+
+    This is the rule; the workflow checks the same four in bash because it
+    cannot call this module, and publish_problems refuses a workflow that has
+    stopped checking them.
+    """
+    problems = []
+    if not isinstance(release, dict):
+        return ["the release is not an object"]
+    for flag in RELEASE_FLAGS:
+        if type(release.get(flag)) is not bool:
+            problems.append("the release does not say whether it is a %s" % flag)
+        elif release[flag]:
+            problems.append("the release is a %s: releases/latest does not return it, "
+                            "so every installed copy's update check fails and stays "
+                            "silent" % flag)
+    tag = str(release.get("tag_name") or "")
+    want = "v%s" % (version,)
+    if tag != want:
+        problems.append("the release's tag is %r, not %r: the updater takes the version "
+                        "from the tag and builds the asset name from it, so any other "
+                        "tag makes every installed copy fail silently" % (tag, want))
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        problems.append("the release does not list its assets")
+    else:
+        found = sorted(str(a.get("name") or "") for a in assets
+                       if isinstance(a, dict) and str(a.get("name") or "").endswith(".exe"))
+        wanted = sorted(names)
+        if found != wanted:
+            problems.append("the release carries %s where this build made %s"
+                            % (found or "no installer", wanted))
+    return problems
+
+
 def publish_problems(workflow):
     """What is missing from the publish workflow's own guarantees, as sentences.
 
@@ -428,6 +474,12 @@ def publish_problems(workflow):
         problems.append("publish-installer.yml has no step named %r, so the installers "
                         "reach the release by hand or not at all" % UPLOAD_STEP)
     else:
+        for needle in (".draft", ".prerelease", ".tag_name"):
+            if needle not in upload:
+                problems.append("the upload step does not refuse a release that is a "
+                                "draft, a prerelease or tagged differently (%s), so it "
+                                "attaches installers to something no installed copy can "
+                                "reach" % needle)
         if "gh release upload" not in upload:
             problems.append("the upload step does not upload a release asset")
         if "--clobber" not in upload:
@@ -439,6 +491,10 @@ def publish_problems(workflow):
         problems.append("publish-installer.yml has no step named %r, so nothing checks "
                         "what the release actually carries" % RELEASE_READBACK_STEP)
     else:
+        for needle in (".draft", ".prerelease", ".tag_name"):
+            if needle not in readback:
+                problems.append("the read-back step does not assert %s, so a release that "
+                                "exists and cannot be reached passes" % needle)
         if ".assets" not in readback:
             problems.append("the read-back step does not read the release's asset list")
         if '"$artifact/setup.sha256"' not in readback:
