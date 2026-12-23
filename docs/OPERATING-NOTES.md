@@ -86,3 +86,20 @@ sides spent a round discovering it. `pulls/<n>` also reports a stale head after 
 push - read checks by commit (`commits/<sha>/check-runs`), never by the pull
 endpoint. So every finding states the head it was made on, and every answer states
 the head it is true of. Written 23 December 2026.
+
+## A PowerShell step is parsed here, not on the runner
+
+`"$built: the resource was written as zeros"` is valid YAML, valid-looking, and a
+parse error in PowerShell: `$name:` is a drive-qualified variable, so the step
+never runs and every step after it is skipped. It took the `build` job red on
+23 December 2026 to find it.
+
+`tests/test_workflow_powershell_parses.py` extracts every `shell: pwsh` and
+`shell: powershell` run block from the workflows and asks PowerShell's parser to
+read it without executing anything. The parse half runs where `pwsh` exists - the
+Windows shards - and skips with that reason elsewhere; the extraction half runs
+everywhere and asserts it found blocks, so a broken extractor fails rather than
+passing quietly.
+
+The rule for the message itself: a variable followed by a colon in a PowerShell
+string is `${name}`, never `$name:`.
