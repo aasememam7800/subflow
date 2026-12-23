@@ -129,20 +129,11 @@ def save(project, path, atomic=True):
             handle.write(text)
         return path
 
-    temp = path + ".tmp"
     try:
-        with atomic_write(temp, encoding="utf-8", newline="\n") as handle:
+        with atomic_write(path, encoding="utf-8", newline="\n") as handle:
             handle.write(text)
-    except OSError:
-        raise
-    try:
-        _retry(lambda: os.replace(temp, path))
     except OSError as error:
-        try:
-            os.remove(temp)
-        except OSError:
-            pass
-        raise ProjectError("could not replace the project file: %s" % error)
+        raise ProjectError("could not write the project file: %s" % error)
     return path
 
 
