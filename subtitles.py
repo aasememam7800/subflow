@@ -19,6 +19,8 @@ import unicodedata
 import diag  # noqa: E402
 import os
 
+from atomic_write import atomic_write
+
 try:
     from i18n import t
 except Exception:      # بيشتغل من غير واجهة (اختبارات أو سكربتات)
@@ -1265,5 +1267,5 @@ def write_edited_ssa(destination, original, rows):
         body = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
         fields = template[:1] + [ass_time(start), ass_time(end)] + template[1:] + [body]
         result.append("Dialogue: " + ",".join(fields))
-    with open(destination, "w", encoding="utf-8-sig", newline="\r\n") as handle:
+    with atomic_write(destination, encoding="utf-8-sig", newline="\r\n") as handle:
         handle.write("\n".join(result) + "\n")

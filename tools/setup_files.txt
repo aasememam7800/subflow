@@ -48,6 +48,7 @@ translation_qa.py
 delivery_qa.py
 vertical_output.py
 memory_io.py
+atomic_write.py
 project_memory.py
 project_translation_memory.py
 documents.py
