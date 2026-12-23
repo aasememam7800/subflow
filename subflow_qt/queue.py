@@ -605,7 +605,14 @@ class QueueRow(QtWidgets.QFrame):
         if self.expanded:
             self._apply_height()
         if self.failed and not self._in_texts:
-            # سطر السبب بيتقص حسب عرضه، فلازم يتعيد حسابه مع كل عرض جديد
+            # سطر السبب بيتقص حسب عرضه، فلازم يتعيد حسابه مع كل عرض جديد.
+            # بس مش دلوقتي: تغيير الخط بينادي relayout، والقص (elidedText) على
+            # نص عربي جوّه الـrelayout ده بينهار (#279، 3/3 على 5b9eeeb8).
+            # القص بيحصل بعد ما الحدث يخلص، والخط يكون استقر.
+            QtCore.QTimer.singleShot(0, self._texts_after_resize)
+
+    def _texts_after_resize(self):
+        if self.failed and not self._in_texts:
             self._texts()
 
     def eventFilter(self, watched, event):

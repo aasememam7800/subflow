@@ -2359,6 +2359,7 @@
   "tests/test_qt_preflight_side.py",
   "tests/test_queue_engine_place.py",
   "tests/test_queue_footer_matches_the_run.py",
-  "tests/test_shard_plan_unmeasured.py"
+  "tests/test_shard_plan_unmeasured.py",
+  "tests/test_queue_elide_after_font_change.py"
  ]
 }
