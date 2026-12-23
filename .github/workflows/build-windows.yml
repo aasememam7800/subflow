@@ -326,7 +326,11 @@ jobs:
       # Per-test seconds, not a guess: this is what says which test is slow and
       # feeds the next balance of tools/test_timings.json.
       - name: Upload test timings
-        if: always()
+        # always(), so a failed shard still uploads what it measured - but not
+        # on a docs-only change, where no test ran and no timings file exists.
+        # Without the second half, if-no-files-found: error would fail a build
+        # that had nothing to measure.
+        if: always() && steps.scope.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: test-timings-shard-${{ matrix.shard }}
@@ -365,13 +369,22 @@ jobs:
           python-version: '3.11'
           architecture: 'x64'
 
+      - name: Is this a docs-only change?
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: python tools/ci_scope.py --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
+
       - name: Download the four shards' timings
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: test-timings-shard-*
           merge-multiple: true
 
       - name: Compare the committed table with this run
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
