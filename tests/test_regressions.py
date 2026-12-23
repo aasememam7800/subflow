@@ -103,7 +103,10 @@ class TestPackagingFixes(unittest.TestCase):
     def test_the_stray_file_rule_is_wired(self):
         source = read("check_release.py")
         self.assertIn("def rule_no_stray_files(", source)
-        self.assertIn("rule_no_stray_files()", source.split("def main()")[1])
+        # القواعد بقت في run_rules، والـmain بيناديها: النداء بيتشال في أي
+        # مكان منهم، فالفحص بيدوّر عليه في الاتنين.
+        self.assertIn("rule_no_stray_files()", source.split("def run_rules()")[1])
+        self.assertIn("run_rules()", source.split("def main()")[1])
 
     def test_a_github_folder_is_not_a_stray_file(self):
         """الريبو فيه .github/workflows: القاعدة ما ينفعش تعتبره أثر تشغيل."""
