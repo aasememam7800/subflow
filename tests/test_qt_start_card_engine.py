@@ -215,6 +215,39 @@ class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
         self.assertNotIn("Argos", stage.result,
                          "the requested engine was shown as if it had run")
 
+    def test_a_file_that_fails_does_not_stop_the_rest_of_the_queue(self):
+        """ملف بيفشل مايوقفش الطابور: اللي بعده بيكمل، والفشل يفضل على صاحبه."""
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        engine, window = self.make(lang="en", settings={"translate_engine": "argos"},
+                                   behavior={"one.mp4": "fail"})
+        folder, (first, second) = self.files("one.mp4", "two.mp4")
+        window.add_paths([first, second])
+        window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        ran = [os.path.basename(call[0]) for call in engine.calls]
+        self.assertIn("two.mp4", ran,
+                      "the file after the failed one never ran: %r" % (ran,))
+
+    def test_an_engine_that_cannot_run_stops_nothing_outside_the_copy_paths(self):
+        """الوقوف الجماعي مكانه مسار النسخ والترجمة بس: التفريغ لوحده بيكمّل."""
+        from subflow_qt.state import MODE_TRANSCRIBE
+        from translate import EngineNotAvailable
+        engine, window = self.make(lang="en", settings={"translate_engine": "argos"})
+        folder, (first, second) = self.files("one.mp4", "two.mp4")
+
+        def refuse(*args, **kwargs):
+            raise EngineNotAvailable("this build has no engine with that name")
+
+        engine.auto_after = refuse
+        window.add_paths([first, second])
+        window.batch.mode = MODE_TRANSCRIBE
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        ran = [os.path.basename(call[0]) for call in engine.calls]
+        self.assertEqual(sorted(ran), ["one.mp4", "two.mp4"],
+                         "the transcribe-only batch did not run both files: %r" % (ran,))
+
     def test_the_card_blocks_the_start_for_an_engine_the_run_would_refuse(self):
         """البطاقة بتمنع البدء لما التشغيل نفسه هيتوقف: نفس السؤال عن نفس المحرك."""
         from subflow_qt.state import MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE
