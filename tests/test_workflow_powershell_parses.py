@@ -14,6 +14,7 @@ PowerShell عند أول تحليل: `$name:` متغير باسم درايف، �
 """
 import glob
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -22,6 +23,17 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 SHELLS = ("pwsh", "powershell")
+
+# GitHub بيستبدل `${{ ... }}` قبل ما PowerShell يشوف السكربت، فالسكربت اللي
+# بيوصل للـrunner مش فيه أقواس مزدوجة. التحليل بيحاكي ده: أي تعبير بيتشال ويحل
+# مكانه نص عادي، وإلا كل خطوة بتستخدم متغير مصفوفة تتحسب غلط.
+EXPRESSION = re.compile(r"\$\{\{[^}]*\}\}")
+
+
+def substituted(text):
+    """The script as PowerShell sees it: GitHub expressions already replaced."""
+    return EXPRESSION.sub("expression", str(text or ""))
+
 
 PARSE = ("$tokens = $null; $errors = $null; "
          "[void][System.Management.Automation.Language.Parser]::ParseFile("
@@ -75,7 +87,7 @@ def parse_problems(text):
     os.close(handle)
     try:
         with open(path, "w", encoding="utf-8") as out:
-            out.write(text)
+            out.write(substituted(text))
         env = dict(os.environ)
         env["INSTINCT_PS_FILE"] = path
         finished = subprocess.run(
@@ -148,6 +160,11 @@ class TheParse(unittest.TestCase):
                     problems.append("%s block %d: %s"
                                     % (os.path.basename(path), number, "; ".join(found[:3])))
         self.assertEqual(problems, [])
+
+    def test_a_github_expression_is_substituted_before_parsing(self):
+        # الخطوات الحقيقية فيها ${{ matrix.shard }}، وده مش PowerShell.
+        block = "python tool.py --shard ${{ matrix.shard }} --of 4"
+        self.assertEqual(parse_problems(block), [])
 
     def test_a_scoped_variable_name_is_refused(self):
         # الشكل اللي فشل على الـrunner: $built: بيتقري متغير باسم درايف.
