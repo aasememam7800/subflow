@@ -16,6 +16,8 @@ from . import bidi, theme
 from .pipeline_view import StageList
 from .state import (DONE, FAILED, REVIEW, RUNNING, WAITING, MODE_TRANSCRIBE,
                     MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE)
+import translate
+
 from .strings import tr
 from .widgets import button, label
 
@@ -56,6 +58,16 @@ STATE_COLORS = {
     # أخضر باهت: مش «تم» الزاهي، ومش رمادي «في الانتظار» اللي بيقول لسه مستني.
     "no_speech": ("#4d7f76", "#182b28", "#7fb8ac"),
 }
+
+
+def engine_place(engine_name):
+    """المحرك ده على الجهاز ولا بيبعت النص بره؟ ("on_device" أو "online")
+
+    الفوتر كان بيحط «مش محتاج إنترنت» على أي محرك، و`_engine_place` كانت
+    بترجّع «على الجهاز» دايمًا - فمحرك أونلاين كان الفوتر بيقول عنه إنه محلي
+    ومش محتاج نت. السؤال بيتحسب من نفس القايمة اللي الترجمة بتستخدمها.
+    """
+    return "online" if translate.is_online_engine(engine_name) else "on_device"
 
 
 class _ChevronButton(QtWidgets.QPushButton):
@@ -873,8 +885,12 @@ class QueuePanel(QtWidgets.QWidget):
         self.summary_line.setText("  |  ".join(parts))
         self.summary_mode.setText(tr(MODE_TEXT.get(self.batch.mode, "mode_transcribe_short")))
         self.summary_states.setText(self._states_line())
-        self.footer.setText(tr("engine_footer") % (self._engine_label(), self._engine_place())
-                            + "\n" + tr("no_internet"))
+        place = self._engine_place()
+        footer = tr("engine_footer") % (self._engine_label(), tr(place))
+        if place == "on_device":
+            # «مش محتاج إنترنت» حقيقية على المحرك المحلي بس، مش على أي محرك.
+            footer += "\n" + tr("no_internet")
+        self.footer.setText(footer)
 
     def _states_line(self):
         """سطر الأعداد: كل حالة بفلوسها، من filestate نفسه مش من تخمين هنا."""
@@ -910,4 +926,8 @@ class QueuePanel(QtWidgets.QWidget):
         return str(wanted).capitalize()
 
     def _engine_place(self):
-        return tr("on_device")
+        try:
+            name = self.batch.preset.engine_name or self.batch.engine.default_engine()
+        except Exception:
+            name = ""
+        return engine_place(name)
