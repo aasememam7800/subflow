@@ -1148,6 +1148,11 @@ def _file_fingerprint(path):
     return {"sha256": digest.hexdigest(), "bytes": size}
 
 
+def _text_digest(text):
+    """بصمة نص السطر: بتميّز السطر اللي المستخدم صلّحه عن اللي ما اتلمسش."""
+    return hashlib.sha256(" ".join(str(text).split()).encode("utf-8")).hexdigest()
+
+
 def _write_blocked_record(srt, rows, places):
     """بيسجّل السطور المحجوبة في الملف اللي اتكتب: مكانها وتوقيتها وبصمة الملف.
 
@@ -1164,7 +1169,8 @@ def _write_blocked_record(srt, rows, places):
                 or abs(float(rows[place][1]) - end) > 0.001):
             _vc.log("Blocked-cue record not written: the lines moved after the record was built")
             return ""
-        entries.append({"index": place + 1, "start": start, "end": end})
+        entries.append({"index": place + 1, "start": start, "end": end,
+                        "text_sha256": _text_digest(rows[place][2])})
     try:
         fingerprint = _file_fingerprint(srt)
     except OSError:
@@ -1214,9 +1220,39 @@ def read_blocked_record(srt):
             return None, "the record beside the file has a line it cannot describe"
         if index < 1 or end <= start:
             return None, "the record beside the file has a line it cannot describe"
-        clean.append({"index": index, "start": start, "end": end})
+        clean.append({"index": index, "start": start, "end": end,
+                      "text_sha256": str(item.get("text_sha256") or "")})
     return {"all_blocked": bool(record.get("all_blocked")),
             "sha256": record["sha256"], "cues": clean}, ""
+
+
+def _carry_blocked_record(srt, rows):
+    """بعد ما المحرر يحفظ: السجل بيتكتب من جديد للملف اللي اتكتب.
+
+    الحفظ بيغيّر بصمة الملف، فالسجل القديم ما يبقاش يوصف الملف الجديد. السطور
+    المحجوبة بتتعرف بتوقيتها ونصّها زي ما اتسجلوا وقت الترجمة: اللي المستخدم
+    صلّحه اتغيّر نصه فبيطلع من السجل (ومش هيتفضّى في الحرق)، واللي ما اتلمسش
+    بيفضل محمي. ده مش تخمين على ملف جاي من بره: دي صفوف المحرر نفسها اللي
+    اتكتبت للتو، والسجل بيعاد بناؤه منها.
+    """
+    record, _why = read_blocked_record(srt)
+    if record is None:
+        return ""
+    places = []
+    for cue in record["cues"]:
+        digest = cue.get("text_sha256")
+        if not digest:
+            continue
+        for position, row in enumerate(rows):
+            if (abs(float(row[0]) - cue["start"]) <= 0.001
+                    and abs(float(row[1]) - cue["end"]) <= 0.001
+                    and _text_digest(row[2]) == digest):
+                places.append((position, round(float(row[0]), 3), round(float(row[1]), 3)))
+                break
+    if not places:
+        _discard(blocked_record_path(srt))
+        return ""
+    return _write_blocked_record(srt, rows, places)
 
 
 def _discard(path):
@@ -1716,6 +1752,10 @@ def save_subs(path, rows):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+    try:
+        _carry_blocked_record(target, rows)
+    except Exception:
+        log_exception("Blocked-cue record not carried across the save")
     _vc.log("Saved: " + target)
     return target
 

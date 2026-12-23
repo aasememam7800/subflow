@@ -357,6 +357,70 @@ class TheRecordDescribesTheFileItBelongsTo(BlockedLineBase):
                          "the blocked line lost its source text in the editor's file")
 
 
+class TheEditorSaveKeepsTheRecordHonest(BlockedLineBase):
+    """الحفظ في المحرر بيغيّر بصمة الملف: السجل بيتعاد بناؤه من صفوف المحرر."""
+
+    def test_saving_keeps_the_record_for_the_lines_that_did_not_change(self):
+        target, _count, blocked = self.translate()
+        self.assertGreaterEqual(blocked, 1)
+        record = self.record(target)
+        rows = engine._subtitles.read_subs(target)
+        edited = [index for index in range(len(rows))
+                  if not rows[index][2].startswith("ترجمة رقم")][0]
+        rows[0 if edited != 0 else 1][2] = "سطر المستخدم"
+        engine.save_subs(target, rows)
+        self.assertTrue(os.path.exists(engine.blocked_record_path(target)),
+                        "the save dropped the record for lines nobody touched")
+        source, temp, reason = engine.burn_source(target)
+        try:
+            self.assertEqual(reason, "")
+            self.assertTrue(temp, "the burn lost the blocked set after an editor save")
+        finally:
+            engine._discard(temp)
+        self.assertEqual(len(self.record(target)["cues"]), len(record["cues"]))
+
+    def test_fixing_a_blocked_line_takes_it_out_of_the_record(self):
+        target, _count, blocked = self.translate()
+        self.assertGreaterEqual(blocked, 1)
+        record = self.record(target)
+        rows = engine._subtitles.read_subs(target)
+        fixed = record["cues"][0]["index"] - 1
+        rows[fixed][2] = "ترجمة صلّحها المستخدم"
+        engine.save_subs(target, rows)
+        left = self.record(target)["cues"]
+        self.assertEqual([cue["index"] - 1 for cue in left],
+                         [cue["index"] - 1 for cue in record["cues"] if cue["index"] - 1 != fixed],
+                         "the line the user repaired is still recorded as blocked")
+
+    def test_a_record_with_no_text_hashes_is_not_carried_but_is_not_used_either(self):
+        target, _count, _blocked = self.translate()
+        path = engine.blocked_record_path(target)
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+        for cue in record["cues"]:
+            cue.pop("text_sha256", None)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(record, handle)
+        rows = engine._subtitles.read_subs(target)
+        engine.save_subs(target, rows)
+        self.assertFalse(os.path.exists(path),
+                         "a record with no text identity survived a save it cannot follow")
+
+
+class TheSplitLineKeepsItsOwnSourceRow(unittest.TestCase):
+    """عيب في _reflow: حلقة التقسيم كانت بترجّع فهرس القطعة بدل فهرس الصف."""
+
+    def test_both_pieces_of_a_split_line_point_at_the_same_source_row(self):
+        long_text = ("This line is long enough that it has to be split into more than one "
+                     "card, and it keeps going so that one card can never hold it all, "
+                     "and it still keeps going because that is the whole point of the line")
+        rows = [[1.0, 12.0, long_text]]
+        pieces, sources = engine._subtitles.reflow_with_source(rows, "arabic")
+        self.assertGreater(len(pieces), 1, "the long line was not split: %r" % (pieces,))
+        self.assertEqual(sources, [0] * len(pieces),
+                         "a piece of the split line claimed a different source row: %r" % (sources,))
+
+
 class TheTemporaryCopyIsAlwaysCleaned(BlockedLineBase):
     def _ready(self):
         target, _count, _blocked = self.translate()
