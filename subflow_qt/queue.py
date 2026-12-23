@@ -606,12 +606,35 @@ class QueueRow(QtWidgets.QFrame):
             self._apply_height()
         if self.failed and not self._in_texts:
             # سطر السبب بيتقص حسب عرضه، فلازم يتعيد حسابه مع كل عرض جديد.
-            # بس مش دلوقتي: تغيير الخط بينادي relayout، والقص (elidedText) على
-            # نص عربي جوّه الـrelayout ده بينهار (#279، 3/3 على 5b9eeeb8).
-            # القص بيحصل بعد ما الحدث يخلص، والخط يكون استقر.
-            QtCore.QTimer.singleShot(0, self._texts_after_resize)
+            # بس مش دلوقتي: أي relayout - تغيير خط أو مجرد تغيير عرض - بينادي
+            # القص (elidedText) على نص عربي جوّه الحدث، وده بينهار (#279، 3/3
+            # على 5b9eeeb8 بدون أي تغيير خط كمان). القص بيحصل بعد ما الحدث
+            # يخلص، والخط يكون استقر.
+            self._schedule_texts()
+
+    def _schedule_texts(self):
+        """مؤقّت مملوك للصف، ومؤقّت واحد لإعادات التحجيم المتتالية.
+
+        المؤقّت ابن الصف، فلو الصف اتشال قبل ما يشتغل، بيتشال معاه ومابيشتغلش:
+        النسخة اللي كانت بـ`QTimer.singleShot(0, ...)` كانت بتفضل ماسكة الصف،
+        وبتنادي عليه بعد ما widgetاته اتمسحت - فبدل الانهيار كان بيطلع
+        RuntimeError في اللوج محدش بيقراه.
+        """
+        timer = getattr(self, "_texts_timer", None)
+        if timer is None:
+            timer = self._texts_timer = QtCore.QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(0)
+            timer.timeout.connect(self._texts_after_resize)
+        timer.start()
 
     def _texts_after_resize(self):
+        try:
+            import shiboken6
+            if not shiboken6.isValid(self):
+                return
+        except Exception:
+            return
         if self.failed and not self._in_texts:
             self._texts()
 
