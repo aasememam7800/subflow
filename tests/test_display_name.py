@@ -522,14 +522,17 @@ class ThePublishStepCarriesBothNames(unittest.TestCase):
         for name, payload in files.items():
             with io.open(os.path.join(artifact, name), "wb") as handle:
                 handle.write(payload)
-        # git مزيّف: الخطوة بتعمل config وcheckout وadd وcommit وpush، ومحتاجين
-        # نشوف الملفات اللي طلعت مش نعمل commit حقيقي.
-        shim = tempfile.mkdtemp(prefix="shim-")
-        self.addCleanup(shutil.rmtree, shim, True)
-        fake = os.path.join(shim, "git")
-        with io.open(fake, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("#!/bin/sh\nexit 0\n")
-        os.chmod(fake, 0o755)
+        # مستودع حقيقي بدل git مزيّف: الخطوة بتعمل checkout وcommit وpush،
+        # وgit مزيّف على PATH مش مضمون على ويندوز (bash هناك بيلاقي git بتاعه
+        # الأول). فبنجهّز مستودع فاضي وremote بعيد، والخطوة بتشتغل زي ما هي.
+        bare = tempfile.mkdtemp(prefix="bare-")
+        self.addCleanup(shutil.rmtree, bare, True)
+        subprocess.run(["git", "init", "--bare", "-q", bare], check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess.run(["git", "init", "-q", directory], check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess.run(["git", "-C", directory, "remote", "add", "origin", bare],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         script = os.path.join(directory, "split.sh")
         with io.open(script, "w", encoding="utf-8", newline="") as handle:
             with io.open(WORKFLOW, encoding="utf-8", newline="") as source:
@@ -539,7 +542,6 @@ class ThePublishStepCarriesBothNames(unittest.TestCase):
         environ["INSTALLER_NAME"] = "Mihbar4_Setup_v4.0.0.exe"
         environ["INSTALLER_LEGACY_NAME"] = "SubFlow4_Setup_v4.0.0.exe"
         environ["RUN_ID"] = "158503293891"
-        environ["PATH"] = shim + os.pathsep + environ.get("PATH", "")
         shell = publish_shell()
         if not shell:
             self.skipTest("no bash on this machine can run the publish step")
