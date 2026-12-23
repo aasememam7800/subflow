@@ -127,6 +127,20 @@ EXPLICIT_SKIPS = {
     "tests/test_pdf_actual_text.py::PopplerTests."
     "test_poppler_reads_the_authors_characters":
         "pdftotext (poppler) is not installed on the Windows runner",
+    # The audio-format tests write their input with the encoder of the format
+    # they test, and an ffmpeg build without that encoder cannot make the file.
+    # That is an environment fact, so each test is named here one by one: a
+    # format that quietly stopped running is the gap these tests exist to close,
+    # so the skip must be visible in the log rather than implied by a wildcard.
+    "tests/test_audio_input_formats.py::AudioInputFormats.test_mp3_goes_end_to_end":
+        "needs an ffmpeg with the libmp3lame encoder; a build without it cannot "
+        "write the mp3 the test feeds the pipeline",
+    "tests/test_audio_input_formats.py::AudioInputFormats.test_m4a_goes_end_to_end":
+        "needs an ffmpeg with the aac encoder; a build without it cannot write "
+        "the m4a the test feeds the pipeline",
+    "tests/test_audio_input_formats.py::AudioInputFormats.test_flac_goes_end_to_end":
+        "needs an ffmpeg with the flac encoder; a build without it cannot write "
+        "the flac the test feeds the pipeline",
 }
 
 
