@@ -229,13 +229,20 @@ class WindowComesForwardTest(_WindowTest):
         clip = test_qt.make_video(folder, "slow.mp4")
         fake.behavior["slow.mp4"] = "slow"
         self.take(window, [clip], wait=False)
+        # كليك يمين ما بقاش بيبدأ لوحده: الشغل بيبدأ من الزرار، فالاختبار
+        # بيدوسه عشان يوصل للحالة اللي بيسأل عنها - نافذة بتشتغل وقت الإغلاق.
+        window.start_batch()
         self.assertTrue(window.is_busy(),
                         "the batch was not running, so the close never had to decide")
 
         window.close()
 
         self.assertEqual([], self.modals, "closing a busy window opened %r" % (self.modals,))
-        self.assertFalse(window.is_busy(), "the batch kept running after the window closed")
+        # القفل بقى مؤجّل: الضغطة بترجع والشغل بيقف بعدها، فالاختبار بيستنى
+        # الإشارة بدل ما يفترض إنها وصلت في السطر اللي بعده. اللي بيمسكه
+        # الاختبار زي ما هو: مفيش مودال بيتفتح على مشغّل مفيش قدامه حد.
+        self.assertTrue(test_qt.wait_until(self.app, lambda: not window.is_busy(), timeout=15),
+                        "the batch kept running after the window closed")
 
     def test_every_modal_this_file_can_reach_is_guarded(self):
         """الحارس بيغطي القايمة كلها، مش صناديق الرسائل بس.

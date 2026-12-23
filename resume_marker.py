@@ -1,0 +1,145 @@
+# -*- coding: utf-8 -*-
+"""علامة الاستكمال: فهرس على المخرج، مش مصدر حقيقة.
+
+المخرج (.srt) هو الحقيقة: عدد السطور اللي فيه هو اللي اتعمل فعلًا. العلامة
+بتقول المحرك وقف فين، وبتتحفظ في مجلد حالة التطبيق — مش جنب ملفات المستخدم
+اللي بيبعتهم لحد تاني.
+
+قواعد ثابتة:
+* العلامة بتتكتب ذرّيًا (ملف مؤقت ثم os.replace)، فمفيش علامة نصها مكتوب.
+* علامة مقروءش أو ناقصة = مش موجودة. علامة تالفة ما توقفش شغل، بس بتضيّع
+  الاستكمال.
+* الهوية (بصمة المصدر + إعداداته + مسار المخرج) جزء من العلامة: أي اختلاف
+  معناها ابدأ من الأول، والعلامة القديمة تتشال.
+* العلامة لو ادّعت أكتر من اللي في المخرج، بتتصحّح هي لتحت — المخرج ما
+  بيتنطش لفوق عشان علامة بتقول كده.
+"""
+import hashlib
+import json
+import logging
+import os
+import uuid
+
+SCHEMA = "subflow.resume/v1"
+
+LOGGER = logging.getLogger("subflow.resume_marker")
+
+
+def _same_path(path):
+    """المسار اللي بيتقارن وبيتكتب في اسم العلامة: مطلق، وبحروف موحّدة.
+
+    على ويندوز الملف واحد مهما اختلفت حالة الحروف، و`abspath` ما بتوحّدهاش،
+    فمسارين لنفس الملف كانوا بيتقروا كشغلين مختلفين والعلامة تتوه. على POSIX
+    `normcase` ما بتغيّرش حاجة.
+    """
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+# الإعدادات اللي بتغيّر النص نفسه. لو أي واحدة اتغيرت، الشغل ده مش نفس الشغل.
+FINGERPRINT_SETTINGS = ("language", "word_times", "timing", "denoise",
+                        "clean_video", "model", "engine")
+
+
+def fingerprint(source_path, output_path, settings=None):
+    """هوية الشغل: المصدر (حجمه ووقته) + المخرج + الإعدادات اللي بتغيّر النص."""
+    try:
+        info = os.stat(source_path)
+        size, mtime = int(info.st_size), int(info.st_mtime_ns)
+    except OSError:
+        size, mtime = -1, -1
+    chosen = {}
+    for key in FINGERPRINT_SETTINGS:
+        value = (settings or {}).get(key)
+        if isinstance(value, bool) or value is None:
+            chosen[key] = value
+        else:
+            chosen[key] = str(value)
+    return {"source": _same_path(source_path),
+            "size": size, "mtime": mtime,
+            "output": _same_path(output_path),
+            "settings": chosen}
+
+
+def key_for(output_path):
+    """اسم العلامة من مسار المخرج نفسه: ملف واحد لكل مخرج."""
+    digest = hashlib.sha1(_same_path(output_path).encode("utf-8")).hexdigest()
+    return digest[:24] + ".json"
+
+
+def path_for(state_dir, output_path):
+    return os.path.join(str(state_dir), key_for(output_path))
+
+
+def clear(state_dir, output_path):
+    try:
+        os.remove(path_for(state_dir, output_path))
+    except OSError:
+        pass
+
+
+def write(state_dir, output_path, data):
+    """كتابة ذرّية: تمب في نفس المجلد، ثم replace. نصف علامة مش موجودة."""
+    target = path_for(state_dir, output_path)
+    folder = os.path.dirname(target) or "."
+    try:
+        os.makedirs(folder, exist_ok=True)
+        temp = "%s.%d.%s.tmp" % (target, os.getpid(), uuid.uuid4().hex[:12])
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(dict(data, schema=SCHEMA), handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, target)
+        return True
+    except OSError:
+        return False
+
+
+def read(state_dir, output_path):
+    """العلامة، أو {} لو مش موجودة أو تالفة أو ناقصة حاجة أساسية."""
+    try:
+        with open(path_for(state_dir, output_path), "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+        return {}
+    if not isinstance(data.get("fingerprint"), dict):
+        return {}
+    cues = data.get("cues")
+    if isinstance(cues, bool) or not isinstance(cues, int) or cues < 0:
+        return {}
+    return data
+
+
+def matches(marker, expected):
+    """نفس الشغل؟ (مصدر بنفس الحجم والوقت، نفس المخرج، نفس الإعدادات)."""
+    return bool(marker) and marker.get("fingerprint") == expected
+
+
+def settle(state_dir, output_path, marker, actual_cues, expected):
+    """كم سطر نكمّل منه، بعد ما نخلّي العلامة تطابق المخرج.
+
+    المخرج هو الحكم: لو العلامة ادّعت أكتر (٦٢ والملف فيه ٤٠) بترجع ٤٠
+    والعلامة تتصحّح لتحت. ولو العلامة أقل، المخرج فيه أكتر، فبنكمّل من
+    اللي في المخرج. لو الهوية اتغيرت، العلامة تتشال ونبدأ من الأول.
+    """
+    actual = max(0, int(actual_cues or 0))
+    if not marker:
+        # مفيش علامة: السطور اللي في المخرج مصدرها مش معروف، فمش بنكمّل عليها
+        return 0
+    if not matches(marker, expected):
+        clear(state_dir, output_path)
+        return 0
+    claimed = int(marker.get("cues") or 0)
+    if claimed != actual:
+        if not write(state_dir, output_path, dict(marker, cues=actual)):
+            LOGGER.warning("the resume marker could not be corrected for %s",
+                           output_path)
+    return actual
+
+
+def mark(state_dir, output_path, expected, cues, complete=False):
+    """تقدّم العلامة بعد ما المخرج اتكتب: المخرج الأول، وبعدين العلامة."""
+    return write(state_dir, output_path,
+                 {"fingerprint": expected, "cues": int(cues or 0),
+                  "complete": bool(complete)})

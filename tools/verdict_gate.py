@@ -4,8 +4,17 @@
 
 `verdict_record.py` decides what a valid verdict is. This file is the part that
 talks to GitHub: it reads the event that woke the workflow, fetches the
-comments, runs the rules, and posts `verdict/code` and `verdict/readiness` on
-the commit the pull request is on right now.
+comments, runs the rules, and reports `verdict/code` and `verdict/readiness`
+for the commit the pull request is on right now.
+
+It does not post those two as check runs through the API any more. A check run
+created that way was not counted by a required status check even when its name,
+its app and its head all matched the ruleset, so the verdicts never blocked
+anything. `--decision` writes the two results where the workflow's own jobs can
+read them, and the workflow reports them as job checks named exactly
+`verdict/code` and `verdict/readiness`. This file no longer publishes anything:
+a comment on a pull request re-runs the pull_request_target run instead, so the
+check that carries the verdict is always a job check.
 
 Why two checks and not one: the two layers are separate questions, and the
 failure that prompted this was one of them silently missing. Two names make
@@ -25,9 +34,9 @@ Usage (the workflow passes the event through the environment):
     python tools/verdict_gate.py --event "$GITHUB_EVENT_PATH" \\
         --event-name "$GITHUB_EVENT_NAME" --repo "$GITHUB_REPOSITORY"
 
-Exit codes: 0 when the checks were posted (whatever their conclusion), 1 when
-the gate could not reach a decision and post it, which is a red workflow and a
-missing required check rather than a quiet pass.
+Exit codes: 0 when a decision was reached (whatever its conclusion), 1 when the
+gate could not reach one at all — the workflow then reports both verdicts as
+failed with that reason rather than leaving a required check missing.
 """
 import argparse
 import datetime
@@ -58,7 +67,6 @@ class Api(object):
         self.repo = repo
         self.token = token
         self.base_url = base_url
-        self._ancestor_cache = {}
         self._commit_cache = {}
 
     def _request(self, method, path, payload=None):
@@ -124,36 +132,9 @@ class Api(object):
             self._commit_cache[sha] = [p["sha"] for p in info.get("parents", [])]
         return self._commit_cache[sha]
 
-    def is_ancestor(self, ancestor, descendant):
-        key = (ancestor, descendant)
-        if key not in self._ancestor_cache:
-            data = self.get("/repos/%s/compare/%s...%s"
-                            % (self.repo, ancestor, descendant))
-            # "ahead" and "identical" both mean `ancestor` is behind or equal
-            # to `descendant`, which is exactly "is an ancestor of".
-            self._ancestor_cache[key] = data.get("status") in ("ahead",
-                                                               "identical")
-        return self._ancestor_cache[key]
-
     def pulls_for_commit(self, sha):
         data = self.get("/repos/%s/commits/%s/pulls" % (self.repo, sha))
         return data or []
-
-    def post_check(self, head_sha, name, passed, title, summary, details_url):
-        payload = {
-            "name": name,
-            "head_sha": head_sha,
-            "status": "completed",
-            "conclusion": "success" if passed else "failure",
-            "output": {
-                "title": title[:255],
-                "summary": summary[:60000],
-            },
-        }
-        if details_url:
-            payload["details_url"] = details_url
-        return self.post("/repos/%s/check-runs" % self.repo, payload)
-
 
 def read_issuers(path=ISSUER_FILE):
     if not os.path.exists(path):
@@ -181,15 +162,18 @@ def aware(text):
 def collect(api, number, head_sha, issuers, comments=None):
     """The validated, bound decision for one pull request."""
     pull = api.pull(number)
-    # The tip of the base branch now, not the base sha frozen onto the pull
-    # request when it was opened. The frozen one goes stale the moment main
-    # moves, and an ancestor check against it refuses verdicts that are fine.
+    # The tip of the base branch now, and only that. The sha frozen onto the
+    # pull request when it was opened is not the base any more once main moves,
+    # and a verdict is bound to one exact composition: this head on this base.
+    # When the tip cannot be read the gate says so instead of falling back to a
+    # stale sha, because a stale sha would make an old verdict look current.
     base_ref = (pull.get("base") or {}).get("ref") or "main"
     try:
         base_tip = api.get("/repos/%s/git/ref/heads/%s"
                            % (api.repo, base_ref))["object"]["sha"]
-    except (ApiError, KeyError, TypeError):
-        base_tip = (pull.get("base") or {}).get("sha")
+    except (ApiError, KeyError, TypeError) as error:
+        raise ApiError("could not read the tip of %s, so no verdict can be "
+                       "bound to a composition: %s" % (base_ref, error))
     if comments is None:
         comments = api.issue_comments(number)
     candidates = []
@@ -220,16 +204,30 @@ def collect(api, number, head_sha, issuers, comments=None):
         "pr": number,
         "head_sha": head_sha,
         "base_tip": base_tip,
-        "is_ancestor": api.is_ancestor,
         "merge_parents": _MergeParents(api, candidates),
         "author": "",
         "comment_at": aware(pull.get("created_at")),
         "issuers": issuers,
     }
     result = vr.evaluate(candidates, ctx)
+    if problems:
+        # A block that exists and cannot be read is not the same as no verdict.
+        # Without this the check says "no valid verdict" and the reviewer posts
+        # the same block again, which the parser refuses for the same reason.
+        for layer in vr.LAYERS:
+            entry = result["layers"][layer]
+            if not entry["passed"]:
+                entry["reason"] = (
+                    "%s; %d verdict block(s) on this pull request could not be "
+                    "read, first: %s" % (entry["reason"], len(problems),
+                                         problems[0]))
     result["problems"] = problems
     result["pr"] = number
     result["head_sha"] = head_sha
+    # The tuple the decision was reached on. The head is the one the caller
+    # asked about; the base is the tip read above, which is the one every
+    # verdict had to name exactly to bind at all.
+    result["base_sha"] = base_tip
     return result
 
 
@@ -355,18 +353,34 @@ def independence_line(result):
                ", ".join("`%s`" % i for i in result["independent_issuers"])))
 
 
-def post_for(api, result, details_url):
-    posted = []
+def write_decision(path, number, head_sha, result):
+    """Write the two verdicts where the workflow's job checks can read them.
+
+    The gate used to publish the verdicts as check runs created through the
+    API. A check run made that way is not counted by a required status check
+    even when the name, the app and the head all match, so the verdicts never
+    blocked anything. The workflow now runs one job per verdict and the job's
+    own check carries the decision; this file is the hand-off between the job
+    that decides and the jobs that report.
+    """
+    decision = {
+        "pull_request": number,
+        "head_sha": head_sha,
+        "base_sha": result.get("base_sha"),
+        "passed": bool(result["passed"]),
+        "layers": {},
+    }
     for layer in vr.LAYERS:
         entry = result["layers"][layer]
-        body = summary_markdown(result, layer) + "\n\n" + independence_line(result)
-        title = ("%s: %s" % (LAYER_TITLE[layer], entry["reason"])
-                 if entry["chosen"] else
-                 "%s: no verdict for this head" % LAYER_TITLE[layer])
-        api.post_check(result["head_sha"], CHECK_NAMES[layer], entry["passed"],
-                       title, body, details_url)
-        posted.append((CHECK_NAMES[layer], entry["passed"], title))
-    return posted
+        decision["layers"][layer] = {
+            "check": CHECK_NAMES[layer],
+            "passed": bool(entry["passed"]),
+            "reason": entry["reason"],
+        }
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(decision, handle, indent=1, ensure_ascii=False)
+    print("  decision written: %s" % path)
+    return decision
 
 
 def main(argv=None):
@@ -378,6 +392,9 @@ def main(argv=None):
     parser.add_argument("--repo", required=True, help="owner/name")
     parser.add_argument("--dry-run", action="store_true",
                         help="decide and print, post nothing")
+    parser.add_argument("--decision", default="",
+                        help="write the decision as JSON to this path "
+                             "(used by the workflow's job checks)")
     parser.add_argument("--issuers", default=ISSUER_FILE)
     parser.add_argument("--pr", type=int,
                         help="pull request to evaluate, for workflow_dispatch")
@@ -425,11 +442,13 @@ def main(argv=None):
                                        "pass" if entry["passed"] else "fail",
                                        entry["reason"]))
         print("  %s" % independence_line(result))
+        if args.decision:
+            write_decision(args.decision, number, head_sha, result)
         if args.dry_run:
             print(summary_markdown(result, "code"))
         else:
-            for name, passed, title in post_for(api, result, details):
-                print("  posted %s: %s (%s)" % (name, passed, title))
+            print("  decision only: the workflow reports it as the job checks "
+                  "%s and %s" % (CHECK_NAMES["code"], CHECK_NAMES["readiness"]))
         if not result["passed"]:
             failures += 1
     # Exit 0 either way: the check runs carry the decision, and a blocked pull

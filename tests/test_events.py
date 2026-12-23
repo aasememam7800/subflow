@@ -43,6 +43,21 @@ def records(folder):
 
 
 class EventLogTests(unittest.TestCase):
+
+    def test_the_key_lives_in_the_logs_folder_the_uninstall_deletes(self):
+        """المفتاح جوه مجلد السجلات نفسه، مش فوقه ومش جوه مجلد الجلسة.
+
+        الإزالة بتمسح %LOCALAPPDATA%\\SubFlow\\logs لما المستخدم يقول امسح
+        بياناتي، والمفتاح بيتشال معاها. لو اتنقل يوم، الاختبار ده بيفشل.
+        """
+        folder = tempfile.mkdtemp(prefix="keyplace-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        events.start_session(folder)
+        self.addCleanup(events.stop_session)
+        events.token("/some/where/a video.mp4")
+        self.assertTrue(os.path.isfile(os.path.join(folder, "events.key")),
+                        "the key is not in the logs folder, so an uninstall misses it")
+        self.assertFalse(os.path.isfile(os.path.join(os.path.dirname(folder), "events.key")))
     def setUp(self):
         self.root = tempfile.mkdtemp()
         self.folder = os.path.join(self.root, "logs")

@@ -200,7 +200,7 @@ def main():
     packages_only = "--packages-only" in sys.argv
     ffmpeg_only = "--ffmpeg-only" in sys.argv
     out("")
-    out("SubFlow v%s - فحص الأدوات" % APP_VERSION)
+    out("Mihbar v%s - فحص الأدوات" % APP_VERSION)
     out("=" * 46)
 
     results = {}
@@ -217,7 +217,7 @@ def main():
         results["packages"] = install_packages()
         out("")
         out("=" * 46)
-        out("packages report - SubFlow v%s" % APP_VERSION)
+        out("packages report - Mihbar v%s" % APP_VERSION)
         for module, package in PACKAGES:
             out("  %s  %s" % ("OK  " if have_module(module) else "FAILED", package))
         out("")
@@ -246,7 +246,7 @@ def main():
 
     out("")
     out("=" * 46)
-    out("التقرير النهائي - SubFlow v%s" % APP_VERSION)
+    out("التقرير النهائي - Mihbar v%s" % APP_VERSION)
     out("  %s  Python 3.11" % ("OK  " if results["python"] else "FAILED"))
     out("  %s  ffmpeg" % ("OK  " if results["ffmpeg"] else "FAILED"))
     out("  %s  faster-whisper" % ("OK  " if have_module("faster_whisper") else "FAILED"))

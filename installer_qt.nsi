@@ -1,23 +1,23 @@
-; SubFlow 4 installer (Qt UI) for the onedir build in dist\SubFlow4\*.
+; Mihbar 4 installer (Qt UI) for the onedir build in dist\Mihbar4\*.
 ; Build: makensis /DVERSION=4.0.0 installer_qt.nsi   (after build_qt_exe.bat)
 ;
 ; NOT VERIFIED ON WINDOWS. It is written to match installer.nsi (the Tk one) step for step,
 ; but nobody has run makensis on it yet, and the installer has never been installed on a
 ; clean Windows machine. Treat the first run as a test, not a release.
 ;
-; Separate install folder and separate uninstall key on purpose: SubFlow 4 and the stable
-; SubFlow (Tk) can sit side by side. Only one of them runs at a time, because the engine
+; Separate install folder and separate uninstall key on purpose: Mihbar 4 and the stable
+; Mihbar (Tk) can sit side by side. Only one of them runs at a time, because the engine
 ; takes the same single-instance lock.
 Unicode true
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
-!define APPNAME "SubFlow 4"
-!define EXENAME "SubFlow4.exe"
+!define APPNAME "Mihbar 4"
+!define EXENAME "Mihbar4.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow4"
 
 Name "${APPNAME} ${VERSION}"
-OutFile "dist\SubFlow4_Setup_v${VERSION}.exe"
+OutFile "dist\Mihbar4_Setup_v${VERSION}.exe"
 ; Per-user install: no admin prompt, and the folder is fixed on purpose (no directory page),
 ; so the uninstaller can never be pointed at a folder that is not ours.
 InstallDir "$LOCALAPPDATA\Programs\SubFlow4"
@@ -50,12 +50,20 @@ FunctionEnd
 Section "Install"
   Call CheckRunning
   SetOutPath "$INSTDIR"
-  File /r "dist\SubFlow4\*.*"
+  ; the previous build's exe, in the same folder
+  Delete "$INSTDIR\SubFlow4.exe"
+  File /r "dist\Mihbar4\*.*"
 
   ; The right-click entry writes itself through the program, so the registry
   ; values live in one file (explorer_menu.py) and not in a second copy here.
-  ExecWait '"$INSTDIR\${EXENAME}" --register-shell'
+  ; --product subflow4: this program owns its own key, so uninstalling the Tk
+  ; SubFlow never removes this menu entry and the other way round.
+  ExecWait '"$INSTDIR\${EXENAME}" --register-shell --product subflow4'
 
+  ; The previous build's shortcuts point at the exe deleted a few lines up. NSIS does not
+  ; track them across versions, so they are removed here rather than only in Uninstall.
+  Delete "$DESKTOP\SubFlow 4.lnk"
+  Delete "$SMPROGRAMS\SubFlow 4.lnk"
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
   CreateShortcut "$SMPROGRAMS\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
 
@@ -70,12 +78,14 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  ExecWait '"$INSTDIR\${EXENAME}" --unregister-shell'
+  ExecWait '"$INSTDIR\${EXENAME}" --unregister-shell --product subflow4'
+  Delete "$DESKTOP\SubFlow 4.lnk"
   Delete "$DESKTOP\${APPNAME}.lnk"
+  Delete "$SMPROGRAMS\SubFlow 4.lnk"
   Delete "$SMPROGRAMS\${APPNAME}.lnk"
   DeleteRegKey HKCU "${UNINSTKEY}"
   RMDir /r "$INSTDIR"
   ; %LOCALAPPDATA%\SubFlow is NOT touched from here: it holds the Tk app's models, settings and
-  ; output too. Uninstalling SubFlow 4 must never offer to delete the other app's data.
+  ; output too. Uninstalling Mihbar 4 must never offer to delete the other app's data.
   ; The Tk uninstaller (uninstall.bat) asks about that folder; this one leaves it alone.
 SectionEnd
