@@ -3021,8 +3021,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._close_pending = False
         self._close_asked_by_a_person = False
+        # asked معناه: كان فيه شغل واتطلب منه يقف؟ قفل مالقاش حاجة يوقّفها
+        # حدث تاني، وبيتسجل بـFalse وwaited_ms صفر بدل ما يتسجل كأنه استنى
         started = getattr(self, "_close_wait_started", None)
-        closelog.worker_stop(True, int((time.time() - started) * 1000) if started else 0)
+        now = time.time()
+        closelog.worker_stop(bool(started), int((started or now) * 1000), stop_at=now)
         self._close_wait_started = None
         self._close_timer.stop()
         self.workspace.lines.status_message("")

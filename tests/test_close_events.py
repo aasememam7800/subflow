@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,7 +52,8 @@ class CloseLogTests(unittest.TestCase):
         closelog.requested("window_control", "LogDialog")
         closelog.modal(True, "Yes,No")
         closelog.answer(False)
-        closelog.worker_stop(True, 120)
+        answered_at = time.time()
+        closelog.worker_stop(True, int(answered_at * 1000), stop_at=answered_at + 0.25)
         closelog.state_after_loop(3)
         lines = [line for line in records(events.session_dir())
                  if line["ev"].startswith("close.")]
@@ -61,7 +63,14 @@ class CloseLogTests(unittest.TestCase):
         self.assertEqual(lines[0]["data"], {"origin": "window_control", "control": "LogDialog"})
         self.assertEqual(lines[1]["data"], {"shown": True, "buttons": "Yes,No"})
         self.assertEqual(lines[2]["data"], {"yes": False})
-        self.assertEqual(lines[3]["data"], {"asked": True, "at_ms": 120})
+        worker = lines[3]["data"]
+        self.assertTrue(worker["asked"], "the close asked the workers to stop")
+        self.assertEqual(worker["waited_ms"], 250,
+                         "waited_ms is the time between the request and the stop")
+        self.assertEqual(worker["stop_after_ms"] - worker["at_ms"], worker["waited_ms"])
+        self.assertGreaterEqual(worker["since_answer_ms"], 0,
+                                "since_answer_ms counts from the same answer as ms_since_answer")
+        self.assertLessEqual(worker["since_answer_ms"], 250 + 50)
         state = lines[4]["data"]
         self.assertEqual(sorted(state), ["exit_code", "ms_since_answer"])
         self.assertEqual(state["exit_code"], 3)
@@ -189,6 +198,22 @@ class CloseWiringTests(WorkspaceFixture, unittest.TestCase):
         lines = [line for line in records(events.session_dir())
                  if line["ev"] == "close.dialog"]
         self.assertEqual([line["data"]["control"] for line in lines], ["LogDialog"])
+
+
+    def test_a_close_with_nothing_to_stop_says_so(self):
+        """قفل مالقاش شغل مش قفل استنى: asked=false وwaited_ms صفر."""
+        events.start_session(self.folder)
+        self.addCleanup(events.stop_session)
+        now = time.time()
+        closelog.requested("window_control")
+        closelog.worker_stop(False, int(now * 1000), stop_at=now + 2.0)
+        line = [item for item in records(events.session_dir())
+                if item["ev"] == "close.worker_stop"][-1]
+        self.assertFalse(line["data"]["asked"])
+        self.assertEqual(line["data"]["waited_ms"], 0,
+                         "nothing was stopped, so nothing was waited for")
+        self.assertEqual(line["data"]["since_answer_ms"], -1,
+                         "there was no answer, so the answer-relative field is -1")
 
 
 if __name__ == "__main__":

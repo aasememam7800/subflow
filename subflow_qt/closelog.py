@@ -57,8 +57,30 @@ def answer(yes):
     return _emit("close.answer", {"yes": bool(yes)})
 
 
-def worker_stop(asked, at_ms):
-    return _emit("close.worker_stop", {"asked": bool(asked), "at_ms": int(at_ms)})
+def worker_stop(asked, at_ms, stop_at=None):
+    """العامل وقف: امتى اتطلب، وامتى وقف، وكام استنى، وبكام من الجواب.
+
+    - asked: فيه حاجة كانت شغالة واتطلب منها تقف؟ قفل ومالقاش حاجة يوقّفها
+      مش نفس الحدث، فبيتسجل بـFalse وwaited_ms صفر.
+    - at_ms: الوقت اللي اتطلب فيه القفل (مش مدة).
+    - stop_after_ms: الوقت اللي العامل وقف فيه فعلًا (مش مدة).
+    - waited_ms: اللي بين الاتنين - المدة اللي القفل استناها والشغل لسه شغال.
+    - since_answer_ms: من الجواب لحد ما وقفوا، بنفس مرجع ms_since_answer في
+      close.state_after_loop، فالرقمين بيتقارنوا على طول. -1 يعني مفيش جواب
+      (قفل من غير سؤال)، زي نفس الحالة في السطر التاني.
+    """
+    stop_at = time.time() if stop_at is None else float(stop_at)
+    asked = bool(asked)
+    at_ms = int(at_ms)
+    stop_after_ms = int(stop_at * 1000)
+    waited_ms = max(0, stop_after_ms - at_ms) if asked else 0
+    answered = _ANSWERED_AT[0]
+    since_answer = int((stop_at - answered) * 1000) if answered else -1
+    return _emit("close.worker_stop", {"asked": asked,
+                                       "at_ms": at_ms,
+                                       "stop_after_ms": stop_after_ms,
+                                       "waited_ms": waited_ms,
+                                       "since_answer_ms": since_answer})
 
 
 def state_after_loop(exit_code=0):

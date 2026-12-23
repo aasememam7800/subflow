@@ -75,7 +75,8 @@ CATALOGUE = {
     "close.previous_unclean": (("session", "last_ev"), ()),
     "close.modal": (("shown", "buttons"), ()),
     "close.answer": (("yes",), ()),
-    "close.worker_stop": (("asked", "at_ms"), ()),
+    "close.worker_stop": (("asked", "at_ms", "stop_after_ms", "waited_ms",
+                           "since_answer_ms"), ()),
     "close.state_after_loop": (("exit_code", "ms_since_answer"), ()),
 }
 
