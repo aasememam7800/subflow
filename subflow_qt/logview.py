@@ -4,6 +4,8 @@ import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from . import closelog
+
 from .strings import tr
 from .widgets import button, label
 
@@ -12,6 +14,11 @@ MAX_BYTES = 200_000
 
 class LogDialog(QtWidgets.QDialog):
     """سجل التشغيل. بيفتح على آخر جزء، وفيه نسخ الكل وفتح الفولدر."""
+
+    def closeEvent(self, event):
+        # سطر واحد بيقول إن القفل ده اتطلب ومن أنهي زر، وبعدها السلوك زي ما هو
+        closelog.dialog_closed("LogDialog")
+        super().closeEvent(event)
 
     def __init__(self, engine, path="", parent=None):
         super().__init__(parent)

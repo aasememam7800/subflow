@@ -6,12 +6,18 @@
 """
 from PySide6 import QtCore, QtWidgets
 
+from . import closelog
 from .strings import tr
 from .widgets import button, label
 
 
 class SetupPanel(QtWidgets.QDialog):
     """أربع حاجات بتمنع أول نتيجة، كل واحدة بحالتها وزرارها."""
+
+    def closeEvent(self, event):
+        # سطر واحد بيقول إن القفل ده اتطلب ومن أنهي زر، وبعدها السلوك زي ما هو
+        closelog.dialog_closed("SetupPanel")
+        super().closeEvent(event)
 
     fixRequested = QtCore.Signal()
     musicRequested = QtCore.Signal()

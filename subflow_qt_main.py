@@ -111,7 +111,22 @@ def main():
     # الشاهد بيبدأ هنا بس، بعد كل مسار بيرجع بدري: جلسة بتشوف «on» من غير
     # نبض بتقرأ كأن فيه تغطية مش موجودة
     engine.watch("Qt beat timer")
+    # الجلسة اللي قبل دي قفلت وهي بتقول؟ العملية مش بتشهد على موتها، اللي بعدها بيشهد
+    try:
+        from subflow_qt import closelog as _closelog
+        import events as _events
+        _closelog.report_previous(os.path.dirname(str(_events.session_dir() or "")),
+                                  os.path.basename(str(_events.session_dir() or "")))
+    except Exception:
+        engine.log_exception("reading the previous session failed")
     code = app.exec()
+    # بعد ما الحلقة خلصت فعلًا: النافذة كانت ظاهرة ولا لأ، والعملية عايشة ولا لأ،
+    # وبعد كام مللي من الجواب
+    try:
+        from subflow_qt import closelog
+        closelog.state_after_loop(code)
+    except Exception:
+        engine.log_exception("recording the close state failed")
     engine.end_session(code)
     return code
 
