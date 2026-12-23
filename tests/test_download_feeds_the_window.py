@@ -104,8 +104,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.flush()
                 if self.delay:
                     time.sleep(self.delay)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # التنزيل اللي الاختبار بيقطعه عن قصد بيوصل هنا كإغلاق اتصال.
+            # على ويندوز الشكل اللي بيطلع هو ConnectionAbortedError
+            # (WinError 10053)؛ من غير ما يتمسك بيه بيهرب لـsocketserver،
+            # اللي بيطبع traceback في اللوج والوظيفة نفسها بتفضل OK.
+            # ده ضجيج في لوج أخضر، مش نجاح كاذب: نتيجة الاختبار ما بتتأثرش.
             pass
+        except OSError as error:
+            # أي OSError تاني مش إغلاق اتصال بيتقال، مش بيتخفي.
+            if not isinstance(error, (BrokenPipeError, ConnectionResetError,
+                                      ConnectionAbortedError)):
+                raise
 
     def log_message(self, *args):
         pass
