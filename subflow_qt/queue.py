@@ -16,6 +16,8 @@ from . import bidi, theme
 from .pipeline_view import StageList
 from .state import (DONE, FAILED, REVIEW, RUNNING, WAITING, MODE_TRANSCRIBE,
                     MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE)
+import translate
+
 from .strings import tr
 from .widgets import button, label
 
@@ -56,6 +58,39 @@ STATE_COLORS = {
     # أخضر باهت: مش «تم» الزاهي، ومش رمادي «في الانتظار» اللي بيقول لسه مستني.
     "no_speech": ("#4d7f76", "#182b28", "#7fb8ac"),
 }
+
+
+PLACE_TEXT = {"online": "engine_cloud", "on_device": "on_device",
+              "unknown": "engine_place_unknown"}
+
+
+def footer_text(label, place):
+    """نص فوتر المحرك: سطر المحرك، و«مش محتاج إنترنت» على المحلي بس.
+
+    السطر ده كان بيتكوّن جوه `_refresh_footer` بس، فمفيش اختبار يقدر يشوفه من
+    غير نافذة - ولذلك «مش محتاج إنترنت» كانت بتتحط على أي محرك من غير ما
+    حاجة تفشل. دلوقتي التكوين نفسه في دالة، والاختبار بيقراها.
+    """
+    text = tr("engine_footer") % (label, tr(PLACE_TEXT.get(place, "on_device")))
+    if place == "on_device":
+        text += "\n" + tr("no_internet")
+    return text
+
+
+def engine_place(engine_name):
+    """المحرك ده على الجهاز ولا بيبعت النص بره؟ ("on_device" أو "online")
+
+    الفوتر كان بيحط «مش محتاج إنترنت» على أي محرك، و`_engine_place` كانت
+    بترجّع «على الجهاز» دايمًا - فمحرك أونلاين كان الفوتر بيقول عنه إنه محلي
+    ومش محتاج نت. السؤال بيتحسب من نفس القايمة اللي الترجمة بتستخدمها.
+    """
+    try:
+        online = bool(translate.is_online_engine(engine_name))
+    except Exception:
+        # مش عارفين جهة المحرك: «على الجهاز» تبويب مش إجابة، و«من غير إنترنت»
+        # على محرك أونلاين جملة غلط. فالتصنيف اللي بيفشل بيقول «مش معروف».
+        return "unknown"
+    return "online" if online else "on_device"
 
 
 class _ChevronButton(QtWidgets.QPushButton):
@@ -873,8 +908,7 @@ class QueuePanel(QtWidgets.QWidget):
         self.summary_line.setText("  |  ".join(parts))
         self.summary_mode.setText(tr(MODE_TEXT.get(self.batch.mode, "mode_transcribe_short")))
         self.summary_states.setText(self._states_line())
-        self.footer.setText(tr("engine_footer") % (self._engine_label(), self._engine_place())
-                            + "\n" + tr("no_internet"))
+        self.footer.setText(footer_text(self._engine_label(), self._engine_place()))
 
     def _states_line(self):
         """سطر الأعداد: كل حالة بفلوسها، من filestate نفسه مش من تخمين هنا."""
@@ -894,13 +928,33 @@ class QueuePanel(QtWidgets.QWidget):
             parts.append(bidi.count("%d" % partial, tr("state_partial")))
         return "  |  ".join(parts)
 
+    def _engine_that_will_run(self):
+        """المحرك اللي التشغيل هيمشي بيه فعلًا، من نفس الدالة اللي التشغيل بيستخدمها.
+
+        قبل كده الفوتر كان بيقرا اسم المحرك من القالب، والتشغيل بيقراه من
+        إعدادات صفحة الأدوات الأول: صفحة الأدوات على Google والبطاقة ما
+        اتلمستش = النص بيروح Google، والفوتر بيقول Argos و«على الجهاز» و«مش
+        محتاج إنترنت». السطر ده كان بيطمّن المستخدم إن نصه ما سابش الجهاز وهو
+        مسافر، فالسؤال بيتسأل مرة واحدة من المكان اللي بيجاوب عليه التشغيل.
+        """
+        try:
+            chosen = str(self.batch.run_engine() or "")
+        except Exception:
+            # مش عارفين: ما بنخمّنش اسم محرك. الفوتر بيقول «مش معروف» بدل ما
+            # يسمّي القالب ويسيب الشخص يفتكر إنه عارف.
+            return ""
+        # الاسم الفاضي معناه إن حتى الافتراضي ما اتسمّاش: المحرك نفسه مش متاح
+        # (تحديث وحش أو مكتبة ناقصة). في الحالة دي `start_batch` بترمي عند
+        # السطر 1137 - `settings["translate_engine_fallback"]` بينادي
+        # `self.engine.default_engine()` بره أي try - فمفيش عامل بيتبني ومفيش
+        # تشغيل يقول الفوتر عنه حاجة. الفوتر بيقول «مش معروف» بدل ما يطمّن.
+        return chosen
+
     def _engine_label(self):
         """اسم المحرك من قايمة المحرك نفسها — مفيش اسم محرك مكتوب هنا."""
-        preset = self.batch.preset
-        try:
-            wanted = preset.engine_name or self.batch.engine.default_engine()
-        except Exception:
-            wanted = preset.engine_name or ""
+        wanted = self._engine_that_will_run()
+        if not wanted:
+            return tr("engine_not_known")
         try:
             for label_text, code in self.batch.engine.translate_engines(self.batch.settings) or []:
                 if code == wanted:
@@ -910,4 +964,7 @@ class QueuePanel(QtWidgets.QWidget):
         return str(wanted).capitalize()
 
     def _engine_place(self):
-        return tr("on_device")
+        wanted = self._engine_that_will_run()
+        if not wanted:
+            return "unknown"
+        return engine_place(wanted)

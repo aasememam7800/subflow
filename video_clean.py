@@ -3228,7 +3228,7 @@ class App:
         if chosen == "auto":
             chosen = ""
         source = LAST_DETECTED or chosen
-        engine = self.settings.get("translate_engine", "google")
+        engine = engine_from_settings(self.settings)
         if target and target != "off" and not source:
             log("Automatic translation skipped: the source language was not detected, "
                 "so the subtitles stay as transcribed and are not translated")
@@ -5203,6 +5203,37 @@ def file_label(path):
     return text
 
 
+def engine_from_settings(settings):
+    """المحرك المختار، والافتراضي لما المفتاح مش موجود.
+
+    الافتراضي هو محرك البرنامج (`translate.DEFAULT_ENGINE`, اللي هو "auto")،
+    مش "google": "google" مش في `translate.ENGINES` في البايلد ده أصلًا -
+    ENGINES هي ["auto"] + OFFLINE_ENGINES، والتحميل بيحوّل أي قيمة برّاها
+    للافتراضي. فالرقم القديم كان بيسمّي محرك البرنامج مش بيوفّره، والقرار ده
+    كان مكتوب تلات مرات: مسار الترجمة، وبانل اختيار المحرك، و`engine()`.
+    """
+    return str((settings or {}).get("translate_engine") or translate.DEFAULT_ENGINE)
+
+
+def engine_note_keys(engine):
+    """مفاتيح الملاحظات اللي تتعرض تحت اختيار المحرك.
+
+    auto وhy-mt3 وargos بيشتغلوا على الجهاز، فمفيش ملاحظة إنترنت ليهم. قبل كده
+    أي محرك مش argos كان بياخد «MyMemory محتاج إنترنت وله حد يومي»، فـauto
+    وhy-mt3 - وهما على الجهاز - كانوا بيقولوا للمستخدم إنهم محتاجين نت.
+    """
+    name = str(engine or "").strip().lower()
+    if name == "google":
+        return ["Google needs an internet connection. Argos works offline."]
+    if name == "mymemory":
+        return ["MyMemory needs an internet connection and has a daily limit."]
+    if name == "deepl":
+        return ["DeepL needs an internet connection."]
+    if name == "google_cloud":
+        return ["Google Cloud needs an internet connection."]
+    return []
+
+
 def describe_argv(argv):
     """سطر للسجل: الخيارات زي ما هي، والمسارات باسم الملف بس.
 
@@ -5895,7 +5926,7 @@ class TranslateTab:
         engine_row.pack(fill="x", pady=(8, 0))
         tk.Label(engine_row, text=t("Translation engine"), bg="#ffffff",
                  anchor="e").pack(side="right", padx=(0, 6))
-        self._engine = settings.get("translate_engine", "google")
+        self._engine = engine_from_settings(settings)
         self.engine_box = ttk.Combobox(
             engine_row, state="readonly", width=20,
             values=[t(translate.ENGINE_LABEL[name]) for name in translate.ENGINES])
@@ -5938,7 +5969,7 @@ class TranslateTab:
         self.refresh_info()
 
     def engine(self):
-        return getattr(self, "_engine", "google")
+        return getattr(self, "_engine", translate.DEFAULT_ENGINE)
 
     def on_from(self, event=None):
         self.from_code = self.code_of(self.from_box.get(), self.from_code)
@@ -5972,9 +6003,7 @@ class TranslateTab:
         engine = self.engine()
         if engine != "argos":
             self.download_btn.state(["disabled"])
-            notes = [t("Google needs an internet connection. Argos works offline.")
-                     if engine == "google"
-                     else t("MyMemory needs an internet connection and has a daily limit.")]
+            notes = [t(key) for key in engine_note_keys(engine)]
             notes.append(t("Automatic translation of Egyptian dialect is rough. Read it before you use it."))
             self.info.configure(text="\n".join(notes),
                                 fg=theme_color(self.info.winfo_toplevel(),
