@@ -12,6 +12,7 @@
 # في رسالة واضحة وبنقف. مفيش إعادة تشغيل ذاتية ومفيش خروج صامت.
 import os as _os
 import diag  # noqa: E402
+import events  # noqa: E402
 import sys as _sys
 import traceback as _traceback
 
@@ -321,23 +322,39 @@ class Cancelled(Exception):
 
 
 def start_log():
-    """يفتح ملف سجل جديد لكل تشغيل."""
+    """يفتح ملف سجل جديد لكل تشغيل، وجلسة أحداث منظّمة جنبه."""
     global RUN_LOG
     try:
         os.makedirs(LOGS_DIR, exist_ok=True)
         stamp = datetime.now().strftime("run-%Y%m%d-%H%M%S.txt")
         RUN_LOG = os.path.join(LOGS_DIR, stamp)
-        log("App started")
     except Exception:
         RUN_LOG = ""
+    try:
+        # مسار Tk بيدخل من هنا مباشرة، فبيوصل الـsink بنفسه بدل ما يستنى engine
+        diag.set_sink(log)
+    except Exception:
+        diag.swallowed()
+    try:
+        events.start_session(LOGS_DIR, version=ENGINE_VERSION, source="video_clean")
+    except Exception:
+        diag.swallowed()
+    log("App started")
 
 
 def log(text):
-    if not RUN_LOG:
-        return
+    # نفس النداء بيكتب الاتنين: السجل النصّي اللي بيتقرا بالعين، والحدث
+    # المنظّم اللي بيتقرا بالكود. مفيش مسار يكتب في واحد ومش التاني.
+    written = False
+    if RUN_LOG:
+        try:
+            with open(RUN_LOG, "a", encoding="utf-8") as handle:
+                handle.write("[%s] %s\n" % (datetime.now().strftime("%H:%M:%S"), text))
+            written = True
+        except Exception:
+            diag.swallowed()
     try:
-        with open(RUN_LOG, "a", encoding="utf-8") as handle:
-            handle.write("[%s] %s\n" % (datetime.now().strftime("%H:%M:%S"), text))
+        events.text_line(text, written=written)
     except Exception:
         diag.swallowed()
 
@@ -7099,6 +7116,12 @@ def main():
 
     root.mainloop()
     log("Exiting")
+    # os._exit مش بينفّذ atexit، فالجلسة بتتقفل هنا بالنص: من غير كده جلسة Tk
+    # بتنتهي من غير سطر نهاية خالص
+    try:
+        events.end_session(0)
+    except Exception:
+        diag.swallowed()
     # os._exit مش بينفّذ atexit، فلازم نفك القفل بإيدينا قبل ما نخرج
     shutdown()
     os._exit(0)

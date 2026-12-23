@@ -50,7 +50,7 @@ REM Files are deleted one by one like the installer does it, never the whole
 REM folder in one blow: settings.json, the models and the logs may matter to the user.
 set "DELFAIL=0"
 if exist "%DEST%\subflow_qt" rmdir /s /q "%DEST%\subflow_qt"
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py explorer_menu.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat setup.bat app.ico SubFlow.vbs Mihbar4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt setup-log.txt startup-error.txt Uninstall.exe resume_marker.py) do (
+for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py lastrun.py diag.py events.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py explorer_menu.py localmodel.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat setup.bat app.ico SubFlow.vbs Mihbar4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt setup-log.txt startup-error.txt Uninstall.exe resume_marker.py) do (
     if exist "%DEST%\%%F" (
         del /q "%DEST%\%%F" >nul 2>nul
         if exist "%DEST%\%%F" (
@@ -75,14 +75,25 @@ rmdir /s /q "%DEST%\work" >nul 2>nul
 rmdir /s /q "%DEST%\logs" >nul 2>nul
 del /q "%DEST%\settings.json" >nul 2>nul
 echo Your models, settings and logs were deleted.
+set "DELETED_DATA=1"
 goto after_data
 
 :keep_data
 echo Your models, settings and logs were kept in "%DEST%".
+set "DELETED_DATA=0"
 
 :after_data
-REM The folder goes only if it is empty at the end (we never delete the user's files)
+REM The folder goes only if it is empty at the end (we never delete the user's files).
+REM If the user asked for their data to go and something is still here, say so and
+REM name it: a script that prints "removed" over a folder it left behind is worse
+REM than one that fails loudly. uninstall.bat itself is excluded - it deletes
+REM itself below, after this line.
 rmdir "%DEST%" >nul 2>nul
+if "%DELETED_DATA%"=="1" if exist "%DEST%" (
+    echo.
+    echo WARNING: these files are still in "%DEST%":
+    for %%F in ("%DEST%\*") do if /i not "%%~nxF"=="uninstall.bat" echo   %%~nxF
+)
 REM Without this a dead entry stays in Settings > Apps
 reg delete "HKCU\Software\SubFlow" /f >nul 2>nul
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow" /f >nul 2>nul
