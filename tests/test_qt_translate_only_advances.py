@@ -70,6 +70,28 @@ class TranslateOnlyQueueTest(WorkspaceFixture, unittest.TestCase):
             % ([entry.state for entry in window.batch.files], window.busy,
                len(getattr(engine, "translated", []))))
         self.assertFalse(window.busy, "the window stayed busy after the queue finished")
+        self.every_clip_has_its_own_translation(clips, window)
+
+    def every_clip_has_its_own_translation(self, clips, window):
+        """الترجمة نفسها، مش حالة الصف: ملف مكتوب، وبمحتوى بيخص كل فيلم.
+
+        من غير الباب ده الاختبار بيعدّي لو المنتج بطّل يكتب أي ناتج خالص.
+        """
+        written = []
+        for clip, entry in zip(clips, window.batch.files):
+            path = entry.translated
+            self.assertTrue(path, "a finished row carries no translated file")
+            self.assertTrue(os.path.exists(path),
+                            "the translated file was never written: %r" % (path,))
+            with open(path, encoding="utf-8") as handle:
+                body = handle.read()
+            stem = os.path.splitext(os.path.basename(clip))[0]
+            self.assertIn(stem, body,
+                          "the translation does not belong to %s: %r"
+                          % (stem, body))
+            written.append(body)
+        self.assertNotEqual(written[0], written[1],
+                            "the second file carries the first file's translation")
 
     def test_a_file_with_no_subtitle_does_not_stop_the_one_behind_it(self):
         engine, window = self.make(behavior={}, lang="en")
