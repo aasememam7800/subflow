@@ -180,3 +180,55 @@ class TheComparison(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PUBLISH = os.path.join(".github", "workflows", "publish-installer.yml")
+BUILD_ZERO_STEP = "Produce the pre-rename installer name as well"
+
+
+class TheInstallerPremise(unittest.TestCase):
+    """مورد النسخة اللي جوّا ملف التسطيب نفسه.
+
+    Inno بيكتب 0.0.0.0 لما VersionInfoVersion مش متعرّف، فالرقم اللي بيتقرا من
+    التسطيب بيبقى ثابت مش بيقول حاجة عن البناء - والفحص اللي بيسأل «فاضي؟» بس
+    بيعدّيه، والنشر بيحسب 0.0.0 ويرفض كل إصدار للأبد.
+    """
+
+    def test_the_installer_script_sets_its_own_version_resource(self):
+        self.assertEqual(version_stamp.iss_problems(_read("installer_qt.iss")), [])
+
+    def test_a_script_without_the_resource_is_refused(self):
+        text = re.sub(r"^VersionInfoVersion=.*\n", "", _read("installer_qt.iss"), flags=re.M)
+        problems = version_stamp.iss_problems(text)
+        self.assertTrue(any("VersionInfoVersion" in p for p in problems), problems)
+
+    def test_a_resource_pinned_to_zeros_is_refused(self):
+        text = _read("installer_qt.iss").replace(
+            "VersionInfoVersion={#MyAppVersion}", "VersionInfoVersion=0.0.0.0")
+        problems = version_stamp.iss_problems(text)
+        self.assertTrue(problems)
+        self.assertTrue(any("0.0.0.0" in p or "drifts" in p for p in problems), problems)
+
+    def test_the_build_refuses_a_version_it_read_as_zeros(self):
+        # نفس الشكل اللي في البناء: الصفر مش نسخة، مش بس الفاضي.
+        block = version_stamp.step_block(_read(WORKFLOW), BUILD_ZERO_STEP)
+        self.assertTrue(block)
+        self.assertRegex(block, version_stamp.ZERO_REFUSAL)
+        self.assertIn("$built", block)
+
+
+class TheZeroVersion(unittest.TestCase):
+    def test_zeros_are_not_a_version(self):
+        for value in ("0.0.0", "0.0.0.0"):
+            self.assertIsNotNone(version_stamp.built_version_problem(value), value)
+
+    def test_an_empty_read_is_not_a_version(self):
+        self.assertIsNotNone(version_stamp.built_version_problem(""))
+        self.assertIsNotNone(version_stamp.built_version_problem("  "))
+
+    def test_a_real_version_passes_with_and_without_padding(self):
+        for value in ("4.0.0", "4.0.0.0"):
+            self.assertIsNone(version_stamp.built_version_problem(value), value)
+
+    def test_a_version_that_is_not_a_number_is_refused(self):
+        self.assertIsNotNone(version_stamp.built_version_problem("four"))

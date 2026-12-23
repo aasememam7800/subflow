@@ -309,6 +309,81 @@ def readback_problems(workflow):
     return problems
 
 
+
+ZEROS = re.compile(r"^0+(?:\.0+){1,3}$")
+# الشكل اللي الفحص بيتكتب بيه في الـworkflow، عشان الاختبار يشوف نفس اللي بيشتغل.
+ZERO_REFUSAL = re.compile(r"\^0\+\(\\\.0\+\)\{1,3\}")
+
+
+ISS_VERSION_KEYS = ("VersionInfoVersion", "VersionInfoProductVersion")
+
+
+def built_version_problem(value):
+    """None when a value read out of a built installer can stand as its version.
+
+    A version resource that was never written reads back as 0.0.0.0, and one
+    that is missing reads back as nothing. A check that only asks "is it empty?"
+    passes the first one, and then the publish step computes 0.0.0 from it and
+    refuses every release forever with a message about the artifact not being
+    the build. A wrong constant is not covered by a check for absence.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return "the installer carries no FileVersion: the version resource is empty"
+    if ZEROS.match(text):
+        return ("the installer carries FileVersion %s: a resource written as zeros is "
+                "the absence of a version, not one" % text)
+    if version_numbers(text) is None:
+        return "the installer's FileVersion %r is not a version" % (text,)
+    return None
+
+
+def _iss_section(text, name):
+    """The lines of one [Section] out of an Inno script, or ""."""
+    lines = str(text or "").splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip().lower() == "[%s]" % name.lower():
+            start = index + 1
+            break
+    if start is None:
+        return ""
+    end = len(lines)
+    for index in range(start, len(lines)):
+        if lines[index].strip().startswith("["):
+            end = index
+            break
+    return "\n".join(lines[start:end])
+
+
+def iss_problems(text, name="installer_qt.iss"):
+    """What is wrong with an installer script's own version resource.
+
+    Inno writes 0.0.0.0 into the setup exe when VersionInfoVersion is not set,
+    so the number read back out of the installer is a constant that says nothing
+    about the build - and every check downstream is then checking a constant.
+    Both fields, because they are the same omission one line apart.
+    """
+    problems = []
+    setup = _iss_section(text, "Setup")
+    if not setup:
+        return ["%s: no [Setup] section, so there is nowhere for the version "
+                "resource to be declared" % name]
+    for key in ISS_VERSION_KEYS:
+        found = re.search(r"^\s*%s\s*=\s*(\S+)\s*$" % key, setup, re.M)
+        if not found:
+            problems.append("%s: [Setup] has no %s, so Inno writes 0.0.0.0 into the "
+                            "installer's version resource" % (name, key))
+        elif found.group(1).strip() != "{#MyAppVersion}":
+            problems.append("%s: %s is %r, not the app version {#MyAppVersion}, so the "
+                            "installer carries a second number that drifts from the "
+                            "build" % (name, key, found.group(1).strip()))
+    if not re.search(r'^\s*#define\s+MyAppVersion\s+"', str(text or ""), re.M):
+        problems.append("%s: no #define MyAppVersion default, so the value has nothing "
+                        "to fall back to when it is not passed on the command line" % name)
+    return problems
+
+
 def spec_problems(text, name="spec"):
     """What is wrong with one spec's stamp, as sentences. Empty means nothing."""
     problems = []

@@ -32,6 +32,12 @@
 AppId={{9C1B4A2E-5D7F-4E3B-8A61-2F0C7D5B1E44}
 AppName=Mihbar 4
 AppVersion={#MyAppVersion}
+; The installer exe's own version resource. Inno writes 0.0.0.0 when these are
+; not set, so the version read back out of the installer is a constant that says
+; nothing about the build - and a check that only asks "is it empty?" passes on
+; it. Both fields, because they are the same omission one line apart.
+VersionInfoVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyAppVersion}
 DefaultDirName={localappdata}\Programs\SubFlow4
 DefaultGroupName=Mihbar 4
 PrivilegesRequired=lowest
