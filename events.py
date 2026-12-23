@@ -70,6 +70,16 @@ CATALOGUE = {
     "log.no_text_log": (("chars",), ()),
     "ui.stalled": (("for_s", "stacks", "top_frame"), ("main_thread",)),
     "app.crash": (("kind", "frames", "where"), ("thread",)),
+    "close.requested": (("origin", "control"), ()),
+    "close.dialog": (("control",), ()),
+    "close.previous_unclean": (("session", "last_ev"), ()),
+    "close.modal": (("shown", "buttons"), ()),
+    "close.answer": (("yes",), ()),
+    "close.worker_stop": (("requested_at_ms", "stopped_at_ms", "waited_ms",
+                           "clock_backwards", "since_answer_ms"), ()),
+    "close.forced": (("reason", "requested_at_ms", "stopped_at_ms", "waited_ms",
+                      "clock_backwards", "since_answer_ms"), ()),
+    "close.state_after_loop": (("exit_code", "ms_since_answer"), ()),
 }
 
 _LEVELS = ("info", "warn", "error")
@@ -78,7 +88,9 @@ _LEVELS = ("info", "warn", "error")
 # البدايات والنهايات بتتكتب مع بعض، وبعد ميزانيتها بيتكتب سطر واحد وبعدها يقف.
 ALWAYS = ("span.start", "span.end", "action.start", "action.end", "run.start",
           "run.end", "session.end", "app.crash", "ui.stalled", "watchdog.on",
-          "watchdog.absent", "log.stopped")
+          "watchdog.absent", "log.stopped", "close.requested", "close.modal",
+          "close.answer", "close.worker_stop", "close.state_after_loop",
+          "close.forced", "close.dialog", "close.previous_unclean")
 EXEMPT_BYTES = 1 * 1024 * 1024
 PAIR_RESERVE = 400                  # سطر البداية محجوز له سطر النهاية
 START_EVENTS = ("span.start", "action.start", "run.start")
