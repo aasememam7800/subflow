@@ -664,7 +664,7 @@ jobs:
           # «فاضي؟» بس بيعدّيه، والنشر بيحسب منه 0.0.0 ويرفض كل إصدار للأبد.
           # الثابت الغلط مش بتغطيه فحص الغياب.
           if ($built -match '^0+(\.0+){1,3}$') {
-            Write-Error "$new carries FileVersion $built: the resource was written as zeros, which is what an installer script that never sets VersionInfoVersion produces. Refusing to record that as this build's version."
+            Write-Error "$new carries FileVersion ${built}: the resource was written as zeros, which is what an installer script that never sets VersionInfoVersion produces. Refusing to record that as this build's version."
             exit 1
           }
           Set-Content -LiteralPath "dist\built_exe_version.txt" -Value $built -NoNewline -Encoding ascii
