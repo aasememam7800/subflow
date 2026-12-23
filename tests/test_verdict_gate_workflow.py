@@ -12,9 +12,12 @@
 الملف ده بيقرا الـworkflow كنص، زي `test_ci_scope.py`، عشان ما يحتاجش YAML
 parser ولا شبكة.
 """
+import io
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -317,6 +320,121 @@ class TheCommentPath(unittest.TestCase):
         self.assertIn('if after="$(read_state)"', block)
         self.assertIn("$after_base", block, "a move of the base is not named")
         self.assertIn("whether it still holds is unknown", block)
+
+
+def step_block(text, name):
+    """One step's YAML block, from `- name: <name>` to the next `- name:`."""
+    start = text.index("- name: " + name)
+    rest = text[start + len("- name: " + name):]
+    match = re.search(r"\n      - name: ", rest)
+    return text[start:start + len("- name: " + name) + (match.start() if match else len(rest))]
+
+
+def step_script(text, name, number=259):
+    """The step's `run: |` body, dedented, with the event expression filled in."""
+    block = step_block(text, name)
+    lines = block.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip() == "run: |":
+            start = index + 1
+            break
+    assert start is not None, "no run: | in step %r" % name
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    body = "\n".join(line[indent:] if line.strip() else "" for line in lines[start:])
+    return body.replace("${{ github.event.issue.number }}", str(number))
+
+
+def run_step(script, mode, number=259):
+    """Run a step's shell with a fake `gh`, and report what it did."""
+    folder = tempfile.mkdtemp(prefix="gate-step-")
+    calls = os.path.join(folder, "calls.txt")
+    gh = os.path.join(folder, "gh")
+    with io.open(gh, "w", encoding="utf-8") as handle:
+        handle.write(
+        "#!%s\n"
+        "import os, sys\n"
+        "args = sys.argv[1:]\n"
+        "path = args[1] if len(args) > 1 else ''\n"
+        "open(%r, 'a').write(path + '\\n')\n"
+        "mode = os.environ['FAKE_MODE']\n"
+        "if '/issues/' in path:\n"
+        "    print('none' if mode == 'issue' else '{\"url\": \"x\"}')\n"
+        "    raise SystemExit(0)\n"
+        "if '/pulls/' in path:\n"
+        "    if mode == 'issue':\n"
+        "        sys.stderr.write('gh: Not Found (HTTP 404)\\n')\n"
+        "        raise SystemExit(1)\n"
+        "    print('main')\n"
+        "    raise SystemExit(0)\n"
+        "raise SystemExit(1)\n" % (sys.executable, calls))
+    os.chmod(gh, 0o755)
+    out = os.path.join(folder, "out.txt")
+    env = dict(os.environ)
+    env.update({"GITHUB_EVENT_NAME": "issue_comment", "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_OUTPUT": out, "FAKE_MODE": mode, "PATH": folder + os.pathsep + env["PATH"]})
+    script_path = os.path.join(folder, "step.sh")
+    with io.open(script_path, "w", encoding="utf-8") as handle:
+        handle.write(script)
+    result = subprocess.run(["bash", script_path], env=env, capture_output=True, text=True)
+    written = ""
+    if os.path.exists(out):
+        with io.open(out, encoding="utf-8") as handle:
+            written = handle.read()
+    asked = []
+    if os.path.exists(calls):
+        with io.open(calls, encoding="utf-8") as handle:
+            asked = handle.read().split()
+    return result, written, asked
+
+
+class ACommentOnAPlainIssue(unittest.TestCase):
+    """The gate used to fail on main every time a comment landed on an issue.
+
+    pulls/<n> is a 404 for an issue, the base ref came back empty and the first
+    step exited 1 - a red on the default branch for a question nobody asked.
+    """
+
+    def test_a_comment_on_an_issue_ends_green_and_decides_nothing(self):
+        text = read()
+        script = step_script(text, "Resolve the base ref this gate must run from", number=259)
+        result, written, asked = run_step(script, "issue", number=259)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("skip=true", written)
+        self.assertIn("not a pull request", result.stdout)
+        # And it never asked the question it cannot answer.
+        self.assertFalse([path for path in asked if "/pulls/" in path], asked)
+        self.assertNotIn("::error::", result.stdout + result.stderr)
+
+    def test_a_comment_on_a_pull_request_still_resolves_its_base(self):
+        text = read()
+        script = step_script(text, "Resolve the base ref this gate must run from", number=150)
+        result, written, asked = run_step(script, "pull", number=150)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ref=main", written)
+        self.assertNotIn("skip=true", written)
+        self.assertTrue([path for path in asked if "/pulls/150" in path], asked)
+
+    def test_the_question_is_asked_before_the_pull_request_is_read(self):
+        block = step_block(read(), "Resolve the base ref this gate must run from")
+        asked = block.index(".pull_request")
+        pulled = block.index("/pulls/")
+        self.assertLess(asked, pulled,
+                        "the step reads pulls/<n> before asking whether it is a pull request")
+
+    def test_the_steps_after_it_are_gated_on_the_skip(self):
+        text = read()
+        for name in ("Check out the gate from that commit", "Decide the two verdicts"):
+            block = step_block(text, name)
+            self.assertIn("steps.base.outputs.skip != 'true'", block,
+                          "%s runs even when the gate was asked about a plain issue" % name)
+
+    def test_an_unreadable_issue_does_not_take_the_quiet_path(self):
+        """A failed read is not the same answer as "not a pull request"."""
+        block = step_block(read(), "Resolve the base ref this gate must run from")
+        self.assertIn("unreadable", block)
+        # the fall-through to the pull request read is what makes it loud
+        self.assertLess(block.index("unreadable"), block.index("ref=\"$(gh api"))
 
 
 class TheConcurrencyGroup(unittest.TestCase):
