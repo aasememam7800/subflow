@@ -239,3 +239,27 @@ def test_the_report_says_which_settings_came_from_the_machine_profile():
 
     payload["machine_settings"] = {}
     assert "settings from the machine profile: none" in _report_text(payload, [])
+
+
+def test_ci_also_runs_the_configuration_a_user_actually_gets():
+    """الفحص المفروض بيثبت المسار، مش الإعداد اللي المستخدم بياخده."""
+    step = _e2e_step(_read(WORKFLOW))
+    assert "--defaults-run" in step, "CI never runs the shipped configuration"
+    parser = e2e_smoke.build_parser()
+    assert parser.parse_args(["--media", "m.mp4"]).defaults_run is False, (
+        "a local run pays for the second pass without asking for it")
+    assert parser.parse_args(["--media", "m.mp4", "--defaults-run"]).defaults_run is True
+
+
+def test_the_second_run_starts_from_the_shipped_defaults_and_forces_nothing():
+    """التشغيل التاني بيتقرا من الكود: مفيش build_settings ولا forced_settings فيه."""
+    source = _read(os.path.join(HERE, "e2e_smoke.py"))
+    end = source.index('report.add("10 shipped defaults run"')
+    start = source.rindex("if args.defaults_run:", 0, end)
+    block = source[start:end]
+    assert "vc.default_settings()" in block, (
+        "the second run does not start from the shipped defaults")
+    assert "build_settings(" not in block, (
+        "the second run is built from something other than the defaults")
+    assert "forced_settings(" not in block, (
+        "the second run forces settings, so it is not the configuration a user gets")

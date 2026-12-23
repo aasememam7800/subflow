@@ -381,6 +381,11 @@ def build_parser():
     parser.add_argument("--out", default="", help="مجلد تقرير الفحص")
     parser.add_argument("--src", default="en", help="لغة الكلام في الملف")
     parser.add_argument("--dst", default="ar", help="لغة الترجمة المطلوبة")
+    # تشغيل تاني من غير أي إعداد مفروض: هو ده اللي المستخدم بياخده فعلًا،
+    # والتشغيل المفروض لوحده بيثبت المسار مش الإعداد
+    parser.add_argument("--defaults-run", action="store_true",
+                        help="also run the pipeline once with nothing forced, from "
+                             "default_settings(), and check it produces a file")
     parser.add_argument("--model", default=None,
                         help="حجم موديل التفريغ. الافتراضي: حجم البرنامج (مش tiny)")
     parser.add_argument("--engine", default=None,
@@ -672,6 +677,32 @@ def main(argv=None):
                    best is not None and best >= 0.005,
                    "best bottom-band gain %.4f over %d sample(s)" % (best, len(gains))
                    if best is not None else "could not read frames")
+
+    # 10: تشغيل تاني بالإعدادات اللي المستخدم بياخدها فعلًا: مفيش إعداد مفروض،
+    # والبداية من `default_settings()` مش من ملف الجهاز. التشغيل اللي فوق
+    # بيثبت إن المسار شغال بإعدادات الفحص؛ ده بيثبت الإعداد اللي المستخدم
+    # بياخده، والبوابة بتفشل لو ده وقف يشتغل.
+    if args.defaults_run:
+        defaults = dict(vc.default_settings())
+        payload["defaults_run_settings"] = defaults
+        try:
+            srt2, _txt2, _extras2, _rows2 = engine.process_one(
+                media, dict(defaults), engine.new_job(), status, progress)
+            auto2 = engine.auto_after(media, srt2, dict(defaults), status,
+                                      engine.new_job())
+        except Exception:
+            vc.log("e2e: the shipped-defaults run failed\n" + traceback.format_exc())
+            report.add("10 shipped defaults run", False,
+                       traceback.format_exc().splitlines()[-1])
+        else:
+            produced = bool(srt2) and os.path.exists(srt2) and os.path.getsize(srt2) > 0
+            errors = list((auto2 or {}).get("errors") or [])
+            payload["defaults_run_srt"] = srt2
+            report.add("10 shipped defaults run", produced and not errors,
+                       "%s (%d bytes), settings from default_settings()%s"
+                       % (os.path.basename(srt2 or ""),
+                          os.path.getsize(srt2) if produced else 0,
+                          "" if not errors else ", errors: %s" % errors))
 
     return _finish(report, payload, out_dir, args)
 

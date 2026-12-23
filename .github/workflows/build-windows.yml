@@ -781,7 +781,7 @@ jobs:
           # Hy-MT3 ما اتجربش ولا مرة. تشغيل محلي أرخص يمرّر التجاوز بنفسه على
           # سطر الأوامر؛ التقرير هيسجّله كـ"overridden"، والسطر اللي تحت بيفشل
           # هنا في الحالة دي.
-          $argline = '--e2e --media "{0}" --out "{1}" --src {2} --dst {3} --media-source "{4}" --negative-control "{5}"' -f $media, $out, $env:E2E_SRC, $env:E2E_DST, $env:E2E_MEDIA_SOURCE, $control
+          $argline = '--e2e --media "{0}" --out "{1}" --src {2} --dst {3} --media-source "{4}" --negative-control "{5}" --defaults-run' -f $media, $out, $env:E2E_SRC, $env:E2E_DST, $env:E2E_MEDIA_SOURCE, $control
           # The exe is built console=False, so it is a Windows-subsystem program:
           # the call operator returns the moment it starts and leaves $LASTEXITCODE
           # empty, which is how the first version of this step went green without
