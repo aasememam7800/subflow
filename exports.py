@@ -14,6 +14,8 @@ from xml.sax.saxutils import escape
 
 import subtitles
 
+from atomic_write import atomic_write
+
 
 # ---------------------------------------------------------------- vtt
 def vtt_time(seconds):
@@ -33,7 +35,7 @@ def write_vtt(path, rows):
         lines.append("%s --> %s" % (vtt_time(row[0]), vtt_time(row[1])))
         lines.extend(body.split("\n"))
         lines.append("")
-    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    with atomic_write(path, encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(lines))
 
 
@@ -60,7 +62,7 @@ def write_txt(path, rows):
     """ملف نصي عادي: سطر لكل كارت، من غير أرقام ولا توقيتات."""
     lines = txt_lines(rows)
     # newline="" عشان السطر ينتهي بـCRLF مرة واحدة بالظبط، مش مرتين
-    with open(path, "w", encoding="utf-8", newline="") as handle:
+    with atomic_write(path, encoding="utf-8", newline="") as handle:
         handle.write("\r\n".join(lines) + ("\r\n" if lines else ""))
 
 
@@ -102,7 +104,7 @@ def write_ssa(path, rows, font="Arial", size=22, color="#FFFFFF",
         body = str(text).replace("\r\n", "\n").replace("\n", "\\N")
         lines.append("Dialogue: Marked=0,%s,%s,Default,,0,0,0,,%s" % (
             subtitles.ass_time(start), subtitles.ass_time(end), body))
-    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as handle:
+    with atomic_write(path, encoding="utf-8-sig", newline="\r\n") as handle:
         handle.write("\n".join(lines))
 
 

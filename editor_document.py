@@ -28,6 +28,8 @@ import hashlib
 import json
 import os
 
+from atomic_write import atomic_write
+
 FORMAT = "subflow-edits"
 VERSION = 1
 SUFFIX = ".edits.json"
@@ -464,13 +466,8 @@ def save_sidecar(document, target_path=""):
     text = json.dumps(document.to_json(), ensure_ascii=False, indent=1)
     temp = path + ".tmp"
     try:
-        with open(temp, "w", encoding="utf-8", newline="\n") as handle:
+        with atomic_write(temp, encoding="utf-8", newline="\n") as handle:
             handle.write(text)
-            handle.flush()
-            try:
-                os.fsync(handle.fileno())
-            except OSError:
-                pass
         os.replace(temp, path)
     except OSError:
         try:

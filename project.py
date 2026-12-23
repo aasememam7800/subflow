@@ -17,6 +17,8 @@ import json
 import os
 import time
 
+from atomic_write import atomic_write
+
 FORMAT = "subflow-project"
 VERSION = 1
 EXTENSION = ".subflow"
@@ -128,13 +130,11 @@ def save(project, path, atomic=True):
         return path
 
     temp = path + ".tmp"
-    with open(temp, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
-        handle.flush()
-        try:
-            os.fsync(handle.fileno())
-        except OSError:
-            pass          # fsync مش متاح على كل أنظمة الملفات، والكتابة نفسها تمت
+    try:
+        with atomic_write(temp, encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+    except OSError:
+        raise
     try:
         _retry(lambda: os.replace(temp, path))
     except OSError as error:

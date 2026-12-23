@@ -60,12 +60,6 @@ def _remove_quietly(path):
         pass
 
 
-def temp_name(path):
-    """The temp name this module would use for a destination, for tests and cleanup."""
-    folder = os.path.dirname(os.path.abspath(path)) or "."
-    return os.path.join(folder, "." + os.path.basename(path) + ".XXXXXX.part")
-
-
 @contextmanager
 def atomic_write(path, encoding="utf-8", newline=None, errors=None):
     """Open a text handle whose contents reach path only if the block completes.

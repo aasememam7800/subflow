@@ -999,7 +999,7 @@ def write_srt(path, rows, newline="\r\n"):
         blocks.append("%s --> %s" % (srt_time(row[0]), srt_time(row[1])))
         blocks.extend(text.split("\n"))
         blocks.append("")
-    with open(path, "w", encoding="utf-8", newline="") as handle:
+    with atomic_write(path, encoding="utf-8", newline="") as handle:
         handle.write(newline.join(blocks))
 
 
@@ -1042,7 +1042,7 @@ def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
         body = body.replace("\n", "\\N")
         lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (
             ass_time(start), ass_time(end), body))
-    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as handle:
+    with atomic_write(path, encoding="utf-8-sig", newline="\r\n") as handle:
         handle.write("\n".join(lines))
 
 

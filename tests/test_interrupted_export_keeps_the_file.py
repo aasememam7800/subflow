@@ -84,6 +84,60 @@ with open(MARKER, "w", encoding="utf-8") as handle:
 '''
 
 
+# The same death, driven through any writer that takes (path, rows). The
+# watchdog kills the moment the write becomes visible, so the kill lands inside
+# the write on both trees.
+WRITER_CHILD = '''# -*- coding: utf-8 -*-
+import importlib
+import os
+import signal
+import sys
+import threading
+import time
+
+sys.path.insert(0, __ROOT__)
+module = importlib.import_module(__MODULE__)
+
+TARGET = __TARGET__
+MARKER = __MARKER__
+FOLDER = os.path.dirname(TARGET) or "."
+BEFORE = os.path.getsize(TARGET) if os.path.exists(TARGET) else None
+
+
+def die():
+    if hasattr(signal, "SIGKILL"):
+        os.kill(os.getpid(), signal.SIGKILL)
+    os._exit(0)
+
+
+def watch():
+    while True:
+        try:
+            names = os.listdir(FOLDER)
+        except OSError:
+            names = []
+        if any(name.endswith(".part") for name in names):
+            die()
+        if BEFORE is None:
+            if os.path.exists(TARGET):
+                die()
+        else:
+            try:
+                if os.path.getsize(TARGET) != BEFORE:
+                    die()
+            except OSError:
+                pass
+        time.sleep(0.002)
+
+
+threading.Thread(target=watch, daemon=True).start()
+rows = [(float(index), float(index) + 1.0, "line %d" % index) for index in range(120000)]
+getattr(module, __FUNC__)(TARGET, rows)
+with open(MARKER, "w", encoding="utf-8") as handle:
+    handle.write("the write returned")
+'''
+
+
 def seed(path, payload):
     with open(path, "wb") as handle:
         handle.write(payload)
@@ -176,6 +230,36 @@ class InterruptedExportTests(unittest.TestCase):
             os.replace = original
         self.assertEqual(read(target), payload)
         self.assertEqual(leftovers(self.folder), [])
+
+    def _die_inside_a_writer(self, module_name, function_name, target):
+        script = (WRITER_CHILD.replace("__ROOT__", repr(ROOT))
+                              .replace("__MODULE__", repr(module_name))
+                              .replace("__FUNC__", repr(function_name))
+                              .replace("__TARGET__", repr(target))
+                              .replace("__MARKER__", repr(self.path("finished-writer"))))
+        child = self.path("child-writer.py")
+        with open(child, "w", encoding="utf-8") as handle:
+            handle.write(script)
+        subprocess.run([sys.executable, child], timeout=180, check=False)
+        self.assertFalse(os.path.exists(self.path("finished-writer")),
+                         "%s finished before the process died; the kill did not "
+                         "land inside the write" % function_name)
+
+    def test_every_subtitle_and_output_writer_keeps_the_old_bytes(self):
+        cases = (("subtitles", "write_srt", "out.srt"),
+                 ("subtitles", "write_ass", "out.ass"),
+                 ("exports", "write_vtt", "out.vtt"),
+                 ("exports", "write_txt", "out.txt"),
+                 ("exports", "write_ssa", "out.ssa"))
+        payload = ("the bytes that must survive\r\n" * 200).encode("utf-8")
+        for module_name, function_name, name in cases:
+            with self.subTest(writer=function_name):
+                target = self.path(name)
+                seed(target, payload)
+                self._die_inside_a_writer(module_name, function_name, target)
+                self.assertEqual(read(target), payload,
+                                 "%s lost the file it was writing over" % function_name)
+
 
     def test_the_other_writers_go_through_the_same_rule(self):
         calls = []
