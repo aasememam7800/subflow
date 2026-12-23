@@ -85,12 +85,22 @@ request being merged, right now:
    it, and a login that is not on the list cannot issue one.
 4. **`issued_at` may not be later than the comment that carries it** (by more
    than five minutes of clock skew).
-5. **`base_sha` must be the current base tip, exactly.** A verdict binds one
-   composition: this head on this base. A verdict issued against an older base
-   fails with "names base <a>, but the base tip is <b>; a verdict binds the
-   exact base it was issued on". If the base tip cannot be read the gate fails
-   rather than guessing it, and if `main` moves the verdict has to be issued
-   again on the new composition.
+5. **`base_sha` binds the composition, and an older base survives only if the
+   merge still lands as read.** A verdict names the head and the base it was
+   issued on. The base moves as the queue merges, so the gate asks a different
+   question from "is this still the same sha": does the head contain the
+   current tip, and does merging the tip into the head produce the head's own
+   tree? Both are measured in git - `merge-base --is-ancestor` and
+   `merge-tree --write-tree` - and the second is the one that matters, because
+   a head can contain the tip and still have been changed after the review.
+   Any content change makes the merge tree differ from the head tree, and the
+   verdict is void: "names base <a>, but the base tip is <b> and the merge does
+   not land as read: the merge tree <t1> is not the head tree <t2>". A head
+   that does not contain the tip at all is refused the same way, because the
+   result would be something nobody read. If the base tip cannot be read, or no
+   merge tree could be computed, the gate fails rather than guessing.
+   This rule is the reviewer's: he approved the ancestry proposal on the
+   condition that the tree that will land is exactly the tree that was read.
 6. **`tested_merge_sha`, when present, must be a commit in this repository and
    must have `head_sha` as a parent**, so a fabricated or mismatched merge ref
    does not pass.
