@@ -1,0 +1,40 @@
+name: The gate that protects the gate
+
+# Everything the review chain depends on is one settings page away from being
+# switched off: a bypass actor, the pull_request rule removed, a required
+# context renamed. Nothing in the repository would say a word.
+#
+# This reads the live ruleset for main and the commits that actually landed on
+# it, and fails when either stops matching what was last reviewed. It runs on a
+# schedule and on any change under .github/, because those are the two ways the
+# gate gets weakened: quietly, and in a diff.
+
+on:
+  schedule:
+    # Once a day, off the hour, so it is not competing with everything else.
+    - cron: '17 6 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/**'
+      - 'tools/ruleset_guard.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Read the live ruleset and the commits that landed on main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 tools/ruleset_guard.py --repo "$GITHUB_REPOSITORY"

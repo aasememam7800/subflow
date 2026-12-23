@@ -169,6 +169,26 @@ a certificate from a job nobody expected, or a record that does not say which jo
 it came from. `--self-test` proves each of those refusals. That refusal is the point — it is what turns "I looked at
 the run and it was green" into a statement the repository can check.
 
+## What the gate-shape tests cannot see
+
+`tests/test_verdict_gate_workflow.py` reads the workflow as text, without a YAML
+parser and without the network, and its widest helper is `output_writes`. Two
+things are outside what it can honestly claim, and both are written into the
+helper's own docstring rather than left for the next reader to discover.
+
+A single `>` is not distinguished from `>>`. A step that truncates the outputs
+file is recorded as an ordinary write, not as one that destroys what earlier
+steps wrote. What catches it in practice is the shape of the job: the condition
+is read from the file after the last step that writes to it, so a truncating
+step loses the keys before it and the failure lands where the loss is.
+
+The file is read as text, not as YAML. Anything YAML resolves before the shell
+sees it is invisible here: a `\n` inside a scalar, a script outside the
+workflow that takes the file path as an argument, a write that never spells
+`GITHUB_OUTPUT` in the workflow at all. The tests therefore prove that every
+direct write in the file follows the rule. They do not prove that no other write
+exists, and a green run must not be read as that claim.
+
 ## 3. A document named a test that does not exist
 
 A documentation commit renamed tests and left four references behind. Nothing

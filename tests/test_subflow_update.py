@@ -11,7 +11,7 @@ INSTALLER = b"MZ fake installer data for testing only"
 
 def release_fixture(version="3.4.37"):
     tag = "v" + version
-    name = f"SubFlow4_Setup_{tag}.exe"
+    name = f"Mihbar4_Setup_{tag}.exe"
     return {"tag_name": tag, "draft": False, "prerelease": False, "assets": [{
         "name": name, "state": "uploaded", "size": len(INSTALLER),
         "browser_download_url": f"https://github.com/{GH_REPO}/releases/download/{tag}/{name}",
@@ -38,7 +38,7 @@ class UpdateContractTests(unittest.TestCase):
         data["assets"].insert(0, {"name": "SubFlow.zip"})
         update = parse_release(json.dumps(data), "3.4.36")
         self.assertEqual(update.version, "4.0.0")
-        self.assertEqual(update.name, "SubFlow4_Setup_v4.0.0.exe")
+        self.assertEqual(update.name, "Mihbar4_Setup_v4.0.0.exe")
         self.assertEqual(update.size, len(INSTALLER))
         self.assertEqual(update.sha256, hashlib.sha256(INSTALLER).hexdigest())
 
@@ -52,7 +52,7 @@ class UpdateContractTests(unittest.TestCase):
                 parse_release(json.dumps(data), "3.4.36")
 
     def test_reject_wrong_and_ambiguous_assets(self):
-        for key, value in (("name", "SubFlow4_Setup_v3.4.36.exe"), ("state", "new"),
+        for key, value in (("name", "Mihbar4_Setup_v3.4.36.exe"), ("state", "new"),
                            ("browser_download_url", "https://github.com/fake/subflow/anything.exe"),
                            ("digest", None), ("digest", "sha256:" + "z" * 64),
                            ("size", True), ("size", "12"), ("size", 0), ("size", ASSET_LIMIT)):
@@ -64,6 +64,45 @@ class UpdateContractTests(unittest.TestCase):
         data["assets"] *= 2
         with self.assertRaises(UpdateError):
             parse_release(json.dumps(data), "3.4.36")
+
+    def test_a_release_that_carries_only_the_old_name_still_updates(self):
+        """A copy installed before the rename only knows the old asset name.
+
+        That copy runs the old updater, so nothing in this build can teach it a new
+        name. A release published under the new name alone would leave it finding no
+        asset it recognises, with nothing to report and no way forward.
+        """
+        data = release_fixture("4.0.0")
+        legacy = "SubFlow4_Setup_v4.0.0.exe"
+        data["assets"][0]["name"] = legacy
+        data["assets"][0]["browser_download_url"] = (
+            f"https://github.com/{GH_REPO}/releases/download/v4.0.0/{legacy}")
+        update = parse_release(json.dumps(data), "3.4.36")
+        self.assertEqual(update.name, legacy)
+        self.assertTrue(update.url.endswith("/" + legacy))
+
+    def test_the_transition_release_prefers_the_new_name(self):
+        """Both names, same bytes: a new copy downloads the Mihbar file name."""
+        data = release_fixture("4.0.0")
+        legacy = dict(data["assets"][0])
+        legacy["name"] = "SubFlow4_Setup_v4.0.0.exe"
+        legacy["browser_download_url"] = (
+            f"https://github.com/{GH_REPO}/releases/download/v4.0.0/SubFlow4_Setup_v4.0.0.exe")
+        data["assets"].append(legacy)
+        update = parse_release(json.dumps(data), "3.4.36")
+        self.assertEqual(update.name, "Mihbar4_Setup_v4.0.0.exe")
+        self.assertTrue(update.url.endswith("/Mihbar4_Setup_v4.0.0.exe"))
+
+    def test_two_assets_under_one_name_are_still_ambiguous(self):
+        """Two different installers under one name must not be guessed at."""
+        for name in ("Mihbar4_Setup_v4.0.0.exe", "SubFlow4_Setup_v4.0.0.exe"):
+            data = release_fixture("4.0.0")
+            data["assets"][0]["name"] = name
+            data["assets"][0]["browser_download_url"] = (
+                f"https://github.com/{GH_REPO}/releases/download/v4.0.0/{name}")
+            data["assets"].append(dict(data["assets"][0]))
+            with self.subTest(name=name), self.assertRaises(UpdateError):
+                parse_release(json.dumps(data), "3.4.36")
 
     def test_reject_invalid_feed(self):
         for raw in (b"{", b"null", b"[]", b"\xff", b" " * (FEED_LIMIT + 1),

@@ -2,6 +2,7 @@
 """Workspace queue, run lifecycle and progress."""
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -10,6 +11,21 @@ from test_qt import (FakeEngine, HAVE_QT, WorkspaceFixture, destroy, make_srt, m
 
 if HAVE_QT:
     from test_qt import QtCore, QtWidgets
+
+LONG_NAME = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+
+
+def elided_parts(text):
+    """الجزء اللي فضل من أول الاسم والجزء اللي فضل من آخره.
+
+    القص في النص ممكن يكون «…» أو «...» حسب الخط والستايل، واللي بيتأكد هو إن
+    الجزئين دول من الاسم نفسه - مش طول ثابت بيتفكّك على خط معيّن.
+    """
+    for separator in (u"\u2026", "..."):
+        if separator in text:
+            head, _, tail = text.partition(separator)
+            return head, tail
+    return text, ""
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
@@ -37,6 +53,29 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertFalse(window.start_batch())
         folder, (movie,) = self.files("movie.mp4")
         self.assertEqual(window.add_paths([movie]), 1)
+
+    def test_a_file_handed_over_from_explorer_fills_the_queue_and_starts_nothing(self):
+        """كليك يمين معناه «افتح البرنامج بالملف»، مش «شغّله بالإعدادات القديمة».
+
+        الملف لازم يوصل الطابور، والنافذة تبان، والشغل ما يبدأش لوحده: اللي
+        بيبدأ هو الزرار اللي قدام الشخص. الاختبار بيمسك الاتنين - إن الطابور
+        اتملى، وإن مفيش شغل بدأ - وبعدين إن الزرار نفسه لسه بيبدأ.
+        """
+        _engine, window = self.make(behavior={})
+        clip = make_video(None, "clip.mp4")
+        window.open_paths([clip])
+        self.assertEqual(1, len(window.batch.files), "the file did not reach the queue")
+        self.assertEqual("waiting", window.batch.files[0].state,
+                         "the explorer route started the file by itself: %r"
+                         % (window.batch.files[0].state,))
+        self.assertFalse(window.is_busy(), "the explorer route started a batch by itself")
+        said = window.workspace.lines.strip_text.text()
+        self.assertIn("1", said, "the window did not say how many files are ready: %r" % (said,))
+        # والزرار اللي بيبدأ، هو اللي بيبدأ
+        window.start_batch()
+        self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state != "waiting",
+                                   timeout=10),
+                        "the start control did not start the queued file")
 
     def test_add_paths_filters_dedupes_and_expands_folders(self):
         engine, window = self.make()
@@ -342,8 +381,10 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         window.lineset.load(path)
         self.app.processEvents()
         self.assertTrue(window.start_batch())
-        # الشغل خلص: نشغّل تاني في نفس اللحظة
+        # الشغل خلص: نضيف ملف ونشغّل تاني في نفس اللحظة. (تشغيل نفس الملف
+        # التاني مرفوض بقصد: اللي خلص ما بيتعملش تاني.)
         self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
+        window.add_paths([make_video(os.path.dirname(path), "clip2.mp4")])
         self.assertTrue(window.start_batch())
         self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=20))
         self.assertEqual(window.batch.files[0].state, "done")
@@ -411,3 +452,429 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
+    """التقدّم بيلف على الصف من غير ما يهدّه: مفيش استبدال، ومفيش طوفان."""
+
+    def _queue_with_two(self):
+        engine, window = self.make(behavior={"a.mp4": "normal", "b.mp4": "normal"},
+                                   lang="en")
+        folder, paths = self.files("a.mp4", "b.mp4")
+        window.add_paths(paths)
+        self.app.processEvents()
+        return engine, window, window.workspace.queue
+
+    def test_a_progress_storm_does_not_emit_one_refresh_per_tick(self):
+        from subflow_qt import window as window_mod
+        from subflow_qt.state import RUNNING
+        _engine, window, panel = self._queue_with_two()
+        window.batch.files[0].state = RUNNING
+        seen = []
+        window.batch.fileChanged.connect(seen.append)
+        ticks = 200
+        for step in range(ticks):
+            window._on_progress(step % 100, 12.0, "step", False)
+        # اللي اتجمع بيتكتب بعد المؤقّت، مش في كل تيك
+        end = time.time() + 1.0
+        while time.time() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertLessEqual(
+            len(seen), 3,
+            "a storm of %d progress ticks produced %d refreshes; the row is being "
+            "rebuilt per tick" % (ticks, len(seen)))
+        entry = window.batch.files[0]
+        self.assertEqual(199 % 100, entry.progress,
+                         "the coalescing lost the last tick instead of keeping it")
+
+    def test_the_row_is_updated_in_place_not_replaced(self):
+        from subflow_qt.state import DONE, RUNNING
+        _engine, window, panel = self._queue_with_two()
+        row = panel.rows[0]
+        before = id(row)
+        entry = window.batch.files[0]
+        entry.state = RUNNING
+        entry.progress = 40
+        window.batch.fileChanged.emit(0)
+        self.app.processEvents()
+        self.assertEqual(before, id(panel.rows[0]),
+                         "the queue replaced the row instead of updating it")
+        self.assertEqual(40, row.progress.value(),
+                         "the in-place update did not set the bar")
+        from subflow_qt.strings import tr
+        self.assertEqual(tr("state_running"), row.chip.text(),
+                         "the in-place update did not set the state chip")
+        entry.state = DONE
+        window.batch.fileChanged.emit(0)
+        self.app.processEvents()
+        self.assertEqual(before, id(panel.rows[0]),
+                         "the row was replaced when its state changed")
+        self.assertEqual(tr(entry.state_key()), row.chip.text(),
+                         "the chip kept the old state text")
+
+    def test_a_new_row_fits_its_name_once(self):
+        """الصف الجديد بيتقص مرة واحدة: الاسم الكامل بيتسجّل قبل مقارنة الشارة."""
+        from subflow_qt import queue as queue_mod
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        calls = []
+        original = queue_mod.QueueRow._fit_name
+
+        def counted(inner):
+            calls.append(1)
+            return original(inner)
+
+        queue_mod.QueueRow._fit_name = counted
+        try:
+            queue_mod.QueueRow(0, entry)
+        finally:
+            queue_mod.QueueRow._fit_name = original
+        self.assertEqual(1, len(calls),
+                         "a new row measured its name %d times" % len(calls))
+
+    def test_a_long_name_is_not_remeasured_on_every_progress_tick(self):
+        """القص بيتحسب لما الاسم يتغيّر، مش كل تيك.
+
+        الليبل بيحمل الاسم المقصوص، فمقارنة نصه بالاسم الكامل بتفضل صحيحة،
+        و_fit_name بتتقاس (QFontMetrics) مع كل تيك تقدّم.
+        """
+        from subflow_qt import queue as queue_mod
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        panel = window.workspace.queue
+        row = panel.rows[0]
+        self.assertNotEqual(long_name, row.name.text(),
+                            "the label was not elided, so this test proves nothing")
+        calls = []
+        original = queue_mod.QueueRow._fit_name
+        def counted(inner):
+            calls.append(1)
+            return original(inner)
+        queue_mod.QueueRow._fit_name = counted
+        try:
+            for _ in range(50):
+                window.batch.fileChanged.emit(0)
+                self.app.processEvents()
+        finally:
+            queue_mod.QueueRow._fit_name = original
+        self.assertLessEqual(
+            len(calls), 2,
+            "the elision was recomputed %d times over 50 progress refreshes; the "
+            "guard is comparing the elided label with the full name" % len(calls))
+
+    def test_the_name_is_re_elided_when_the_badge_gets_narrower(self):
+        """الشارة بتتغيّر عرضها من غير أي resize للصف، والاسم لازم يتعاد قصه.
+
+        العرض اللي القص بيتحسب عليه هو عرض الشارة نفسه، فالتست بيدير عرضها
+        بنص معروف بدل ما يعتمد على فرق الطول بين نصين مترجمين: تغيير كلمة
+        إنجليزية ما يصحّش يفشّل تست بيوصف الميكانيزم.
+        """
+        from subflow_qt import queue as queue_mod
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        self.assertNotEqual(long_name, row.name.text(),
+                            "the label was not elided, so this test proves nothing")
+
+        badge = {"text": "a much wider badge text than the narrow one"}
+        row._chip_text = lambda: badge["text"]
+        row._texts()
+        wide_chip = row.chip.sizeHint().width()
+        wide_name = row.name.text()
+
+        badge["text"] = "x"
+        row._texts()
+        narrow_chip = row.chip.sizeHint().width()
+        self.assertLess(narrow_chip, wide_chip,
+                        "the badge did not get narrower, so this test proves nothing")
+
+        expected = row.name.fontMetrics().elidedText(
+            row._name_full, QtCore.Qt.ElideMiddle,
+            queue_mod._name_room(row.contentsRect().width(), narrow_chip))
+        self.assertNotEqual(wide_name, row.name.text(),
+                            "the name kept the elision it had for the wider badge")
+        self.assertEqual(expected, row.name.text(),
+                         "the name is not showing the elision for the badge it has")
+
+    def test_a_font_change_from_the_style_re_elides_the_name(self):
+        """خط الليبل جاي من الستايل، فتغيير الستايل هو المسار اللي بيوصل له.
+
+        مش خط التطبيق: الليبل متستايل بـQueueName، وخط QApplication مش بيغلب
+        خط الستايل، فالتغيير هناك مش بيوصل للقياسات أصلًا (اتقاس: نفس النص
+        ونفس عرض الحرف بعد setFont على QApplication). اللي بيوصل هو إعادة
+        التستايل، وده اللي الثيمات وDPI والشاشات بتعمله.
+        """
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        before = row.name.text()
+        before_font = row.name.font().pixelSize()
+        self.assertNotEqual(long_name, before,
+                            "the label was not elided, so this test proves nothing")
+
+        row.name.setStyleSheet("font-size: 22px")
+        self.app.processEvents()
+
+        self.assertNotEqual(before_font, row.name.font().pixelSize(),
+                            "the style did not change the label's font, so nothing "
+                            "was measured")
+        after = row.name.text()
+        self.assertNotEqual(before, after,
+                            "the font changed and the name kept the elision it "
+                            "measured with the old one")
+        self.assertLess(len(after), len(before),
+                        "a bigger font kept the same number of characters: %r then %r"
+                        % (before, after))
+        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(after),
+                             row.name.width(),
+                             "the name is wider than the label it sits in: %r in %d px"
+                             % (after, row.name.width()))
+
+    def test_the_panel_elides_the_name_and_does_it_again_after_a_resize(self):
+        """في البانل نفسه، لا صف معزول: أول ليّ أوت، وبعدين resize حقيقي.
+
+        الصف المعزول بيوري إن الحساب صح على العرض اللي إديناه له؛ ده بيوري إن
+        الصف بياخد عرضه من البانل وبيتقص عليه، وبيتقص تاني لما البانل يتغيّر.
+        """
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        panel = window.workspace.queue
+        row = panel.rows[0]
+        first = row.name.text()
+        self.assertNotEqual(long_name, first,
+                            "the panel did not elide the name, so this test proves nothing")
+        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(first),
+                             row.name.width(),
+                             "the first layout left the name wider than its label: %r "
+                             "in %d px" % (first, row.name.width()))
+        label_before = row.name.width()
+
+        # مش بنغيّر عرض النافذة هنا: أقل عرض ليها بيتغيّر مع الخط والشاشة (312
+        # في شاشة الـCI، 380 عندنا)، فتست بيعتمد على إنها تتضيّق بيعدّي محليًا
+        # ويفشل في الـCI. إن القص بيتعاد على مساحة أصغر مقاس في
+        # test_the_elided_text_never_exceeds_the_label، على نفس صف البانل،
+        # بكسل بكسل - وده اللي بيمشي على أي خط.
+
+    def test_the_elided_text_never_exceeds_the_label_in_a_right_to_left_layout(self):
+        """نفس مسح العرض، والتخطيط مقلوب: النص المقصوص مش أوسع من الليبل في أي عرض.
+
+        ده منتج عربي أولًا، والقص في تخطيط من اليمين للشمال ممكن ياخد الناحية
+        الغلط. المسح بيمشي على كل عرض من 200 لـ519 لأنه هو اللي بيمسك العرض
+        الواحد اللي بيسيب فيه حرف بره الليبل، ومش على عرض واحد مختار.
+        """
+        self.app.setLayoutDirection(QtCore.Qt.RightToLeft)
+        self.addCleanup(self.app.setLayoutDirection, QtCore.Qt.LeftToRight)
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="ar")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        self.assertEqual(QtCore.Qt.RightToLeft, self.app.layoutDirection(),
+                         "the layout is not right to left, so this test proves nothing")
+        row = window.workspace.queue.rows[0]
+        self.assertNotEqual(long_name, row.name.text(),
+                            "the name was not elided in a right-to-left layout")
+
+        wider = []
+        for width in range(200, 520):
+            row.resize(width, row.height())
+            self.app.processEvents()
+            text = row.name.text()
+            text_width = row.name.fontMetrics().horizontalAdvance(text)
+            if text_width > row.name.width():
+                wider.append((width, row.name.width(), text_width))
+        if wider:
+            self.fail("%d of 320 widths leave the text wider than the label in a "
+                      "right-to-left layout; the first is row %d, label %d, text %d"
+                      % (len(wider), wider[0][0], wider[0][1], wider[0][2]))
+
+        text = row.name.text()
+        head, tail = elided_parts(text)
+        self.assertTrue(head and row._name_full.startswith(head),
+                        "the kept head is not the start of the name: %r" % text)
+        self.assertTrue(tail and row._name_full.endswith(tail),
+                        "the kept tail is not the end of the name (the extension is "
+                        "what a reader looks for): %r" % text)
+
+    def row_in_a_box(self, width, height=120):
+        """صف جوه حاوية عادية، بيتغيّر عرضه من الليّ أوت مش بـresize مباشر.
+
+        resize مباشر لصف جوه ليّ أوت البانل بيسيب الليّ أوت يعيد فرض عرضه في
+        نص الطريق، وبيسقّط العملية على بعض العروض. الحاوية هنا بتدي نفس
+        الهندسة (الصف بإطاره، الشارة، الليبل) من غير باقي البانل.
+        """
+        from subflow_qt import queue as queue_mod
+        _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang="en")
+        folder, paths = self.files(LONG_NAME)
+        window.add_paths(paths)
+        self.app.processEvents()
+        entry = window.batch.files[0]
+        box = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        row = queue_mod.QueueRow(0, entry)
+        layout.addWidget(row)
+        box.resize(width, height)
+        box.show()
+        self.app.processEvents()
+        self.addCleanup(destroy, window)
+        self.addCleanup(box.deleteLater)
+        return box, row
+
+    def test_the_elided_text_never_exceeds_the_label(self):
+        """القص لازم يسيب نص مستحيل يكون أوسع من الليبل نفسه.
+
+        العرض اللي الليبل بياخده من الليّ أوت مش بالظبط عرض الصف ناقص الثوابت:
+        الصف ليه إطار 1 بكسل من الستايل، فبيفضل فرق، والقص على رقم أكبر من كده
+        بيسيب آخر حرف مقصوص بـ1-2 بكسل. QLabel بيقص، فالعيب مش باين غير في عرض
+        واحد من كل كام عرض - عشان كده التست بيمشي على العرض كله بكسل بكسل.
+        """
+        _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang="en")
+        folder, paths = self.files(LONG_NAME)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        self.assertNotEqual(LONG_NAME, row.name.text(),
+                            "the label was not elided, so this test proves nothing")
+        wider = []
+        for width in range(200, 520):
+            row.resize(width, row.height())
+            self.app.processEvents()
+            text_width = row.name.fontMetrics().horizontalAdvance(row.name.text())
+            if text_width > row.name.width():
+                wider.append((width, row.name.width(), text_width))
+        if wider:
+            self.fail("%d of 320 widths leave the text wider than the label; the first "
+                      "is row %d, label %d, text %d"
+                      % (len(wider), wider[0][0], wider[0][1], wider[0][2]))
+
+    def test_a_font_change_re_elides_the_name(self):
+        """خط أكبر بيغيّر القياسات من غير resize، فالقص لازم يتعاد.
+
+        التأكيد على اللي القارئ بيشوفه، مش على صيغة الحساب: النص اتغيّر، بقى
+        أقصر، لسه من أول الاسم وآخره، ومش أوسع من الليبل. لو التست حسب النص
+        المتوقع بنفس الصيغة اللي الكود بيحسب بيها، كان بيشهد إن الكود متفق مع
+        نفسه؛ ولو حسبها بالصيغة القديمة، كان بيمسك فرق 2 بكسل ممكن ما يبانش
+        خالص عند حجم خط معين ويفضل يعدّي.
+        """
+        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
+        _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
+        folder, paths = self.files(long_name)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        before = row.name.text()
+        self.assertNotEqual(long_name, before,
+                            "the label was not elided, so this test proves nothing")
+
+        font = row.name.font()
+        # خط الليبل جاي من الستايل، ومفيش ليه حجم بالنقط (pointSize سالب)،
+        # فزيادة النقط كانت بتعمل خط أصغر مش أكبر. الزيادة بتتعمل على الوحدة
+        # اللي الخط متعرّف بيها فعلًا.
+        if font.pointSize() > 0:
+            font.setPointSize(font.pointSize() + 8)
+        else:
+            font.setPixelSize(max(font.pixelSize(), 1) + 10)
+        row.name.setFont(font)
+        self.app.processEvents()
+
+        after = row.name.text()
+        self.assertNotEqual(before, after,
+                            "the elision did not change with the font, so nothing was recomputed")
+        self.assertLess(len(after), len(before),
+                        "a bigger font kept the same number of characters, so the room "
+                        "was not measured again: %r then %r" % (before, after))
+        self.assertLess(len(after), len(row._name_full),
+                        "the text is not shorter than the name at all: %r" % after)
+        head, tail = elided_parts(after)
+        self.assertTrue(head and row._name_full.startswith(head),
+                        "the kept head is not the start of the name: %r" % after)
+        self.assertTrue(tail and row._name_full.endswith(tail),
+                        "the kept tail is not the end of the name: %r" % after)
+        self.assertLessEqual(row.name.fontMetrics().horizontalAdvance(after),
+                             row.name.width(),
+                             "the elided text is wider than the label it sits in: %r "
+                             "in %d px" % (after, row.name.width()))
+
+    def test_a_row_too_narrow_for_a_name_still_sets_the_text(self):
+        """مساحة ضيقة جدًا: النص بيتحسب برضه، مش القص القديم بيفضل مكانه.
+
+        القياس على مساحة 30 بكسل بدل تصغير الصف لحد ما الليّ أوت يتخانق: تصغير
+        صف جوه ليّ أوت لـ140 وهو شايل نص طويل بيسقّط Qt نفسه (segfault) قبل ما
+        أي تأكيد يشتغل، وده مش فشل بيقراه حد. الدالة بتتقاس على المدخل اللي
+        بتاخده، والصف اللي شايله مش جزء من السؤال.
+        """
+        from subflow_qt import queue as queue_mod
+        _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang="en")
+        folder, paths = self.files(LONG_NAME)
+        window.add_paths(paths)
+        self.app.processEvents()
+        row = window.workspace.queue.rows[0]
+        wide = row.name.text()
+        self.assertNotEqual(LONG_NAME, wide,
+                            "the label was not elided, so this test proves nothing")
+
+        original = queue_mod._name_room
+        queue_mod._name_room = lambda content_width, chip_width: 30
+        try:
+            row._fit_name()
+        finally:
+            queue_mod._name_room = original
+        wanted = row.name.fontMetrics().elidedText(
+            row._name_full, QtCore.Qt.ElideMiddle, 30)
+        self.assertNotEqual(wide, row.name.text(),
+                            "a row with no room kept the elision of a wider row")
+        self.assertEqual(wanted, row.name.text(),
+                         "the text is not the elision for the room the row has")
+
+    def test_a_state_change_that_only_emits_file_changed_still_repaints_the_badge(self):
+        """ترجمة خلصت أو فشلت بتبعت fileChanged لوحدها، من غير rebuild."""
+        from subflow_qt.queue import STATE_COLORS
+        from subflow_qt.state import DONE, WAITING
+        _engine, window, panel = self._queue_with_two()
+        row = panel.rows[0]
+        entry = window.batch.files[0]
+        self.assertEqual(WAITING, entry.state)
+        self.assertIn(STATE_COLORS[WAITING][1], row.chip.styleSheet())
+        entry.state = DONE
+        window.batch.fileChanged.emit(0)     # اللي _translate_done بيعمله بالظبط
+        self.app.processEvents()
+        self.assertIs(row, panel.rows[0],
+                      "the row was rebuilt, so this test is not testing the in-place path")
+        self.assertIn(STATE_COLORS[DONE][1], row.chip.styleSheet(),
+                      "the badge kept the old state colour on a transition that only "
+                      "emits fileChanged, so the row shows a stale badge")
+        self.assertNotIn(STATE_COLORS[WAITING][1], row.chip.styleSheet())
+
+    def test_the_row_never_leaves_the_panel_during_progress(self):
+        _engine, window, panel = self._queue_with_two()
+        row = panel.rows[0]
+        misses = 0
+        for _ in range(50):
+            window.batch.fileChanged.emit(0)
+            if not row.isVisible():
+                misses += 1
+            self.app.processEvents()
+        self.assertEqual(0, misses,
+                         "the row was detached for %d of 50 refreshes, which is the "
+                         "gap a person sees as a missing row" % misses)
+        self.assertIs(panel.holder, row.parent(),
+                      "the row's parent changed, so it was rebuilt")

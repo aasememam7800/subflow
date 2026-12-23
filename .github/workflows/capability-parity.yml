@@ -21,6 +21,10 @@ on:
         required: false
         default: ''
 
+concurrency:
+  group: capability-parity-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   parity:
     runs-on: ubuntu-latest

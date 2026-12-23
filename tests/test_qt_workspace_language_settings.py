@@ -55,21 +55,40 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
                          "labels still in Arabic after switching to English: %r" % (left,))
         self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
         self.assertEqual(ws.export_bar.log_btn.text(), tr("nav_log"))
-        self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
+        self.assertEqual(ws.lines.more_btn.text(), tr("editor_more"))
+        # «إضافة سطر» بقت على الشريط مش في قايمة «المزيد»، فالسطر ده كان
+        # بيرمي KeyError على menu_actions["add"]. الفحص هنا بيثبت إن الفعل
+        # نفسه لسه شغّال من مكانه الجديد، مش إن النص اتغيّر وخلاص.
+        self.assertNotIn("add", ws.lines.menu_actions,
+                         "Add is back in the More menu; the toolbar carries it now")
+        add_btn, add_key = ws.lines.tool_buttons["add"]
+        self.assertTrue(add_btn.isVisible(), "the toolbar Add button is not on the bar")
+        self.assertTrue(add_btn.text().startswith(tr(add_key)),
+                        "the toolbar Add says %r" % (add_btn.text(),))
+        ran = []
+        original = ws.lines.run_editor_action
+        ws.lines.run_editor_action = lambda name: ran.append(name) or True
+        try:
+            add_btn.click()
+        finally:
+            ws.lines.run_editor_action = original
+        self.assertEqual(ran, ["add"], "the toolbar Add does not run the add action")
         self.assertEqual(ws.lines.preview.status.text(), tr("cue_preview_idle"))
         # سطر الملخّص بقى ElidedLabel في الشاشة الواحدة: بيرسم النص المقصوص في
         # paintEvent و QLabel.text() بيفضل فاضي بالتصميم. الاختبار كان بيقرا
         # .text()، فالقراءة بقت من fullText() - نفس المعنى: السطر شايل نص
         # الحالة باللغة الجديدة، مش فاضي.
-        self.assertEqual(ws.lines.preview.summary.fullText(), tr("cue_preview_idle"))
-        self.assertEqual(ws.lines.preview.summary.toolTip(), tr("cue_preview_idle"))
+        # الرأس بيعرض الحالة بس، والشرح الكامل في التلميح. الحالة اللي
+        # مفيهاش فيديو بقت زرار بيعمل الخطوة، مش سطر ثابت، فالنص بيتقري منه
+        self.assertEqual(ws.lines.preview.pick_btn.text(), tr("cue_preview_state_pick"))
+        self.assertEqual(ws.lines.preview.pick_btn.toolTip(), tr("cue_preview_idle"))
 
         window.set_language("ar")
         self.app.processEvents()
         self.assertGreaterEqual(len(self._arabic_labels(window)), len(before),
                                 "switching back to Arabic lost labels")
         self.assertEqual(ws.export_bar.setup_btn.text(), tr("setup_open"))
-        self.assertEqual(ws.lines.header_widget.title.text(), tr("stages_word"))
+        self.assertEqual(ws.lines.more_btn.text(), tr("editor_more"))
 
     def test_settings_from_ui_reach_the_engine(self):
         """بورت: نفس الصفحة، بس الملف جاي من هيلبر الملفات بتاع الاختبارات.

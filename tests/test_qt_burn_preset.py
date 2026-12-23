@@ -336,3 +336,29 @@ class PresetTest(WorkspaceFixture, unittest.TestCase):
         self.assertTrue(panel.auto_font.isChecked(), "the automatic preset did not turn automatic on")
         self.assertFalse(panel.font.isEnabled(),
                          "the automatic preset left the font box enabled")
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class OutlineDefaultTest(WorkspaceFixture, unittest.TestCase):
+    """غياب سمك الحدود: البانل والحرق بيقروا نفس الرقم من مكان واحد.
+
+    البانل كان بيقول 3 والحرق بيحرق 2، فالرقم اللي على الشاشة مكانش اللي
+    بيتحرق، وأي حد يصلّح واحد منهم كان بيسيب التاني.
+    """
+
+    def test_a_settings_dict_without_an_outline_shows_what_the_burn_uses(self):
+        import re
+
+        import engine
+        from subtitles import DEFAULT_OUTLINE
+
+        _engine, window = self.make()
+        panel = window.workspace.burn_panel
+        settings = {key: value for key, value in panel.settings.items() if key != "outline"}
+        panel.settings = settings
+        panel._fill()
+        shown = panel.outline.currentData()
+        burned = re.search(r"Outline=(\d+)", engine.auto_style(settings, "")).group(1)
+        self.assertEqual(str(shown), burned,
+                         "the panel shows an outline the burn does not use")
+        self.assertEqual(int(shown), DEFAULT_OUTLINE)

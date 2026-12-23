@@ -15,7 +15,9 @@
 7. ملف باسم *_test.py (مش بيتجمع) = فشل، حتى في تشغيل مختار.
 """
 import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -336,17 +338,131 @@ class CompletionMarker(unittest.TestCase):
             "import os\n\n\ndef test_goes_away():\n    os._exit(0)\n",
             encoding="utf-8")
         result = self.run_runner("--marker", str(self.marker))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # العملية اللي جوه اللفة مشيت بـ0، لكن الجولة نفسها ما خلصتش: الكود
+        # بيرجع غير صفر والعلامة ما بتتكتبش، فمافيش قارئ للكود ولا للعلامة
+        # بيشوف نجاح.
+        self.assertNotEqual(
+            result.returncode, 0,
+            "a run that lost a file to a clean-looking exit reported success: "
+            + result.stdout + result.stderr)
         self.assertFalse(
             self.marker.exists(),
-            "a run that exited 0 from inside the loop wrote a marker, so the "
-            "workflow would have accepted a shard that never finished")
+            "a run that lost a file to a clean-looking exit wrote a marker, "
+            "so the workflow would have accepted a shard that never finished")
+
+    def test_a_result_file_does_not_excuse_a_non_zero_exit(self):
+        """الملف كتب نتيجته وبعدين العملية مشيت بكود غير صفر: ده مش نجاح.
+
+        الشكل اللي حصل فعلًا: الاختبار عدّى، وatexit نادى os._exit(9) أثناء
+        إنهاء المفسّر. ملف النتيجة فضل يقول pass: 1، والمشغّل كان بيطبع TOTAL
+        أخضر ويكتب العلامة، فالشظية كانت بتقبل تشغيل فيه عملية ماتت. الملف
+        الجديد ما بيلمسش ملفات الـbase، فالاختبار ده بيفشل بسبب المقارنة
+        الجديدة بس، مش بسبب جرد ناقص.
+        """
+        (self.root / "tests" / "test_shutdown.py").write_text(
+            "import atexit\n"
+            "import os\n\n\n"
+            "def _die_in_teardown():\n"
+            "    os._exit(9)\n\n\n"
+            "atexit.register(_die_in_teardown)\n\n\n"
+            "def test_passes_then_the_process_dies():\n"
+            "    assert True\n",
+            encoding="utf-8")
+        result = self.run_runner("--marker", str(self.marker))
+        self.assertIn(
+            "PASS tests/test_shutdown.py::test_passes_then_the_process_dies",
+            result.stdout,
+            "the result file is not the one this case is about: "
+            + result.stdout + result.stderr)
+        self.assertNotEqual(
+            result.returncode, 0,
+            "a file that passed and then died in shutdown was reported green: "
+            + result.stdout + result.stderr)
+        self.assertFalse(
+            self.marker.exists(),
+            "a run whose child exited non-zero wrote a completion marker, so "
+            "the workflow would have accepted the shard")
+        self.assertIn("exited 9", result.stdout + result.stderr,
+                      "the failure does not say how the child ended: "
+                      + result.stdout + result.stderr)
+
+    @unittest.skipIf(os.name == "nt",
+                     "Windows has no signal exit to observe: os.kill ends the "
+                     "process with the number as an exit code")
+    def test_a_signal_before_a_result_is_named(self):
+        """الملف مات بإشارة قبل ما يكتب نتيجة: الرسالة بتسمي الإشارة كمان.
+
+        الفرع ده (مفيش ملف نتيجة) كان بيطبع الرقم الخام زي كود خروج عادي،
+        فنفس الغلطة اللي اتصلحت في فرع «نتيجة موجودة» كانت عايشة هنا.
+        """
+        (self.root / "tests" / "test_killed.py").write_text(
+            "import os\n"
+            "import signal\n\n"
+            "os.kill(os.getpid(), signal.SIGSEGV)\n",
+            encoding="utf-8")
+        result = self.run_runner("--marker", str(self.marker))
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.marker.exists(),
+                         "a run that lost a file to a signal wrote a marker")
+        self.assertIn("killed by signal", result.stdout + result.stderr,
+                      "the failure does not say the child was killed: "
+                      + result.stdout + result.stderr)
+        self.assertIn("tests/test_killed.py", result.stdout + result.stderr)
 
     def test_an_early_exit_with_code_zero_writes_no_marker(self):
         result = self.run_runner("--check-baseline", "--marker", str(self.marker))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(self.marker.exists(),
                          "an early exit with code 0 wrote a completion marker")
+
+
+class ChildExitReading(unittest.TestCase):
+    """كود الخروج لوحده مش بيقول إذا كانت العملية خرجت ولا اتقتلت.
+
+    اللي بيقرا فشل الشظية بيحاول يفرّق «اختبار خرج بكود» من «العملية ماتت».
+    الاتنين بيوصلوا كرقم، وده اللي كان بيخلّي الانهيار يتقري كأنه فشل عادي.
+    """
+
+    def runner(self):
+        sys.path.insert(0, str(RUNNER.parent))
+        import run_tests
+        return run_tests
+
+    def test_a_plain_exit_code_is_not_dressed_up(self):
+        module = self.runner()
+        self.assertEqual(module.exit_explanation(0), "")
+        self.assertEqual(module.exit_explanation(9), "")
+        self.assertEqual(module.exit_explanation(3, windows=False), "")
+        self.assertEqual(module.exit_explanation(1, windows=True), "")
+
+    def test_a_signal_death_names_the_signal(self):
+        module = self.runner()
+        number = int(signal.SIGSEGV)
+        text = module.exit_explanation(-number, windows=False)
+        self.assertIn("signal %d" % number, text,
+                      "a signal death reads as a plain exit code: %r" % text)
+        self.assertNotEqual(text, "")
+
+    def test_a_windows_exception_code_is_named(self):
+        module = self.runner()
+        text = module.exit_explanation(0xC0000005, windows=True)
+        self.assertIn("0xC0000005", text, text)
+        self.assertIn("access violation", text, text)
+        # نفس الرقم على POSIX مش كود استثناء، فما يتسماش انهيار
+        self.assertEqual(module.exit_explanation(0xC0000005, windows=False), "")
+
+    def test_an_unknown_large_code_is_not_called_a_crash(self):
+        """رقم كبير على ويندوز مش دليل على انهيار: ممكن يكون كود خروج عادي كبير."""
+        module = self.runner()
+        text = module.exit_explanation(0xDEAD0001, windows=True)
+        self.assertIn("not a known exception code", text, text)
+        self.assertIn("does not say whether the process crashed", text, text)
+        self.assertNotIn("exception code:", text, text)
+
+    def test_an_unreadable_code_is_not_guessed(self):
+        module = self.runner()
+        self.assertEqual(module.exit_explanation(None), "")
+        self.assertEqual(module.exit_explanation("not a number"), "")
 
 
 class PythonVersionGuard(unittest.TestCase):

@@ -275,6 +275,60 @@ def dialect_instruction(plan):
     return text
 
 
+PRESET_PAIR_KEYS = ("translate_from", "translate_to")
+
+
+def preset_pair(settings):
+    """الاتجاه المحفوظ الوحيد: القالب. بيرجّع (المصدر، الهدف).
+
+    القالب هو اللي التشغيل بيقراه فعلاً: start_batch بيحوّله لـ
+    settings["language"] وsettings["auto_translate_to"]، واسم الملف الناتج
+    بيتحسب منه. عشان كده هو المرجع، وأي نسخة تانية من الاتجاه بتتفرّق عنه.
+    """
+    data = settings or {}
+    saved = data.get("client_preset")
+    if isinstance(saved, dict) and saved:
+        return (str(saved.get("src") or "ar"), str(saved.get("dst") or "en"))
+    return (str(data.get("preset_src") or "ar"), str(data.get("preset_dst") or "en"))
+
+
+def translate_pair(settings, codes, source_fallback=None):
+    """زوج صفحة الترجمة: من القالب، وملموس (مفيش auto في قايمة الترجمة).
+
+    الصفحة بترجم ملف مكتوب بالفعل، فمصدره لازم يكون لغة معروفة. القالب ممكن
+    يقول auto (الدفعة بتفرّغ اللي تسمعه)، وفي الحالة دي بناخد أول لغة في قايمة
+    الصفحة غير الهدف. الاختيار بيبان في القايمة ومفيش حاجة بتتحفظ: كل مرة
+    بيتحسب من القالب تاني، فمفيش زوج تاني يخالفه.
+    """
+    codes = [str(code) for code in (codes or [])]
+    src, dst = preset_pair(settings)
+    if codes:
+        if dst not in codes:
+            dst = "ar" if "ar" in codes else codes[0]
+        if src not in codes or src == dst:
+            src = source_fallback if source_fallback in codes else next(
+                (code for code in codes if code != dst), src)
+    return src, dst
+
+
+def forget_stale_pair(settings):
+    """يشيل نسخة الاتجاه القديمة من الإعدادات، وبيرجّع اللي اتشال.
+
+    translate_from/translate_to كانوا نسخة تانية من زوج اللغات: صفحة الترجمة
+    بتكتبهم، ومفيش حاجة بتربطهم بالقالب، فالاتنين يقدروا يخالفوا بعض في نفس
+    ملف الإعدادات (القالب auto→ar والاتنين ar→en). الاتجاه بقى مكان واحد،
+    والمفاتيح دي بتتشال عشان الملف اللي على الأجهزة ما يفضلش فيه اتجاه مخالف.
+    """
+    removed = []
+    if not isinstance(settings, dict):
+        return removed
+    for key in PRESET_PAIR_KEYS:
+        if key in settings:
+            removed.append(key)
+            del settings[key]
+    return removed
+
+
 def normalize_settings(settings):
     """مفاتيح الطبقة الجديدة: موجودة، وصحيحة، والإعدادات القديمة تفضل شغالة."""
     data = dict(settings or {})

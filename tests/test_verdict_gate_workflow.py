@@ -14,7 +14,9 @@ parser ولا شبكة.
 """
 import os
 import re
+import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(HERE, ".github", "workflows", "verdict-gate.yml")
@@ -164,6 +166,18 @@ class TheCommentPath(unittest.TestCase):
                                      "line %d writes %r into the job outputs, which is not "
                                      "name=value" % (line, produced))
 
+    def test_the_log_block_is_found_however_the_interpreter_is_spelled(self):
+        """نفس المسطرة الواسعة للبلوكات اللي مش بتكتب في الملف كمان."""
+        sample = ("      - name: log\n"
+                  "        run: |\n"
+                  "          python - <<'EOF'\n"
+                  "          print(\"evaluated: PR #1 head a base b -> pass\")\n"
+                  "          EOF\n")
+        found = python_blocks(sample)
+        self.assertEqual(1, len(found),
+                         "a log block written with another interpreter or delimiter was "
+                         "not found: %r" % (found,))
+
     def test_an_interpreter_named_python_or_another_delimiter_is_still_found(self):
         """المطابقة مش على «python3» ولا على «PY» بالظبط."""
         sample = (
@@ -210,8 +224,13 @@ class TheCommentPath(unittest.TestCase):
                          "the direct write line was not classified: %r" % (writes,))
         self.assertEqual("echo", at_write[0][0])
 
-    def test_an_alias_declared_with_a_prefix_is_still_followed(self):
-        """export / readonly / local / declare، والاسم بين علامات: كلهم بيتتبعوا."""
+    def test_an_alias_declared_with_a_prefix_is_still_caught(self):
+        """export / readonly / local / declare، والاسم بين علامات: كلهم بيترصدوا.
+
+        الحارس ما بيحلّش الاسم لعنوان الملف: بيمشي وراه لحد ما يشوف الكتابة،
+        وبعدين يقول «مش قادر أتحقق من السطر ده» فيقفل. الاسم القديم
+        ("is_still_followed") كان بيوعد بحل الاسم، والاختبار بيثبت العكس.
+        """
         for prefix in ("", "export ", "readonly ", "local ", "declare -x "):
             sample = ('%sout="$GITHUB_OUTPUT"\n'
                       'echo "a=b" >> "$out"\n' % prefix)
@@ -263,7 +282,8 @@ class TheCommentPath(unittest.TestCase):
         block = job_block(text, "verdict")
         self.assertIn('print("evaluated: PR #%s head %s base %s -> %s"', block)
         logged = [body for body in python_blocks(block) if "evaluated:" in body]
-        self.assertTrue(logged, "the summary line is gone from the job")
+        self.assertEqual(1, len(logged),
+                         "the log block was not found exactly once: %r" % (logged,))
         for body in logged:
             self.assertNotIn('>> "$GITHUB_OUTPUT"', body)
         # والسطر نفسه بيتطبع فعلًا لما البلوك يشتغل
@@ -341,12 +361,31 @@ def dedent(body):
     return "\n".join(line[cut:] if line.strip() else "" for line in lines)
 
 
+HEREDOC = re.compile(
+    r"\b(python[0-9.]*|cat|tee)\b[^\n]*<<-?\s*'?([A-Za-z_][A-Za-z0-9_]*)'?[^\n]*\n"
+    r"(.*?)\n\s*\2\n", re.DOTALL)
+
+
+def heredoc_blocks(block, offset=0):
+    """كل heredoc في بلوك، خام: (السطر، المفسّر، الأمر، المحتوى).
+
+    ماسح واحد للقارئين: `python_blocks` و`output_writes` بياخدوا منه، فمفيش
+    مسطرتين متوازيتين بيتفرّقوا مع الوقت.
+    """
+    for match in HEREDOC.finditer(block):
+        command = match.group(0).split("\n", 1)[0]
+        line = block[:match.start()].count("\n") + 1 + offset
+        yield line, match.group(1), command, dedent(match.group(3))
+
+
 def python_blocks(block):
-    """كل بلوكات python3 في جوب، بمحتواها (من غير توجيه)."""
-    return [dedent(match.group(2))
-            for match in re.finditer(r"python3 -([^\n]*)<<'PY'\n(.*?)\n\s*PY\n",
-                                     block, re.DOTALL)
-            if "GITHUB_OUTPUT" not in match.group(1)]
+    """كل بلوكات python في جوب (من غير اللي بيتوجّه للملفات)، بمحتواها.
+
+    نفس مسطرة output_writes، ومن نفس الماسح: أي مفسّر اسمه python بأي إصدار،
+    وأي فاصل heredoc.
+    """
+    return [body for _line, program, command, body in heredoc_blocks(block)
+            if program.startswith("python") and "GITHUB_OUTPUT" not in command]
 
 
 def output_writes(block, offset=0):
@@ -356,22 +395,27 @@ def output_writes(block, offset=0):
     وأي فاصل heredoc، وheredoc بتاع cat أو tee، وأوامر echo وprintf.
     وبيقفل الباب على الطرق غير المباشرة: متغير بيتاخد من $GITHUB_OUTPUT، أو
     توجيه لمتغير مش $GITHUB_OUTPUT نفسه، بيرجعوا "unknown" عشان الاختبار
-    يفشل ويقول السطر. اللي مش بيغطيه: كتابة بتحصل من غير ما الكلمة تبان في
-    نص الـworkflow أصلاً (سكربت خارجي بياخد المسار كوسيط)، وده مذكور في
-    رسالة الاختبار نفسها بدل ما يعدي بصمت.
+    يفشل ويقول السطر. اللي مش بيغطيه، ومذكور هنا بدل ما يعدي بصمت:
+
+    * ``>`` الواحدة مش مميّزة عن ``>>``. الكتابة اللي بتقصّر الملف بتتسجّل
+      كتابة عادية، فمش بنقول إنها بتمسح اللي قبلها. اللي بيمنعها فعلاً إن
+      الشرط بيتقري من الملف بعد آخر خطوة بتكتب فيه، والخطوة اللي بتقصّر
+      هتضيّع المفاتيح اللي قبلها فيبان الفشل في مكانه.
+    * الملف بيتقري كنص، مش كـYAML. أي حاجة الـYAML بيحوّلها قبل ما توصل
+      للشل مش بنا شايفينها: ``\n`` جوّه نص مفتاح، أو سكربت خارجي بياخد
+      مسار الملف كوسيط، أو كتابة بتحصل من غير ما كلمة GITHUB_OUTPUT تبان
+      في نص الـworkflow. عشان كده الحارس ما بيدّعيش إنه بيثبت عدم وجود
+      كتابة تانية؛ بيثبت إن كل كتابة مكتوبة في الملف بشكل مباشر بتمشي على
+      المسطرة دي.
     """
     writes = []
     seen = set()
-    pattern = re.compile(r"\b(?:python[0-9.]*|cat|tee)\b[^\n]*<<-?\s*'?([A-Za-z_][A-Za-z0-9_]*)'?[^\n]*\n"
-                         r"(.*?)\n\s*\1\n", re.DOTALL)
-    for match in pattern.finditer(block):
-        command = match.group(0).split("\n", 1)[0]
+    for line, program, command, body in heredoc_blocks(block, offset):
         if "GITHUB_OUTPUT" not in command:
             continue
-        line = block[:match.start()].count("\n") + 1 + offset
         seen.add(line)
-        kind = "python" if "python" in command.split("<<")[0] else "shell-heredoc"
-        writes.append((line, kind, dedent(match.group(2))))
+        kind = "python" if program.startswith("python") else "shell-heredoc"
+        writes.append((line, kind, body))
     aliases = set()
     for number, line in enumerate(block.splitlines(), 1 + offset):
         if number in seen:
@@ -404,11 +448,6 @@ def output_writes(block, offset=0):
     return writes
 
 
-def output_blocks(block):
-    """البلوكات اللي بتكتب في $GITHUB_OUTPUT، جاهزة للتنفيذ."""
-    return [body for _line, kind, body in output_writes(block) if kind == "python"]
-
-
 def blocked_decision():
     """قرار محجوب زي اللي على head من غير توقيعين."""
     return {"pull_request": 7,
@@ -437,6 +476,76 @@ def run_heredoc(body, decision):
         if result.returncode != 0:
             raise AssertionError("the workflow block failed: %s" % result.stderr)
         return result.stdout
+
+
+class OneScannerForBothReaders(unittest.TestCase):
+    """القارئين بيقروا من ماسح واحد: مسطرتين متوازيتين بيتفرّقوا مع الوقت."""
+
+    sample = ("      - name: write\n"
+              "        run: |\n"
+              "          python - >> \"$GITHUB_OUTPUT\" <<'EOF'\n"
+              "          print(\"code=pass\")\n"
+              "          EOF\n"
+              "      - name: log\n"
+              "        run: |\n"
+              "          python - <<'EOF'\n"
+              "          print(\"evaluated: PR #1\")\n"
+              "          EOF\n")
+
+    def test_both_readers_read_through_the_one_scanner(self):
+        module = sys.modules[__name__]
+        with mock.patch.object(module, "heredoc_blocks",
+                               lambda *args, **kwargs: iter(())):
+            self.assertEqual([], python_blocks(self.sample),
+                             "python_blocks did not read through heredoc_blocks")
+            built = [kind for _line, kind, _body in output_writes(self.sample)
+                     if kind != "unknown"]
+            self.assertEqual([], built,
+                             "output_writes built a heredoc body without the scanner: %r"
+                             % (built,))
+
+
+class TheTwoReadersAgree(unittest.TestCase):
+    """على البوابة الحقيقية: كل بلوك python بيتقرا مرة واحدة، من القارئ اللي بيملكه."""
+
+    def test_every_python_block_in_the_gate_is_read_by_the_reader_that_owns_it(self):
+        block = job_block(read(), "verdict")
+        logged = python_blocks(block)
+        written = [body for _line, kind, body in output_writes(block)
+                   if kind == "python"]
+        self.assertTrue(logged,
+                        "the verdict job has no log block, so agreement proves nothing")
+        self.assertTrue(written,
+                        "the verdict job has no output block, so agreement proves nothing")
+        for _line, program, command, body in heredoc_blocks(block):
+            if not program.startswith("python"):
+                continue
+            if "GITHUB_OUTPUT" in command:
+                self.assertIn(body, written,
+                              "a python block writing the outputs was missed by output_writes")
+                self.assertNotIn(body, logged,
+                                 "a block writing the outputs was counted as a log block")
+            else:
+                self.assertIn(body, logged,
+                              "a python log block was missed by python_blocks")
+
+
+class TheRemovalRecord(unittest.TestCase):
+    """سبب إعادة التسمية ما يدّعيش إن الفرع كسب اختبار كان على main."""
+
+    def test_the_reason_does_not_claim_a_test_this_change_did_not_add(self):
+        import json
+        with open(os.path.join(HERE, "tools", "test_removals.json"),
+                  encoding="utf-8") as handle:
+            removals = json.load(handle)
+        key = ("tests/test_verdict_gate_workflow.py::TheCommentPath."
+               "test_an_alias_declared_with_a_prefix_is_still_followed")
+        reason = removals[key]
+        self.assertIn("test_an_alias_that_is_followed_still_classifies_the_write_line",
+                      reason)
+        self.assertIn("already on main", reason)
+        self.assertNotIn("gained", reason,
+                         "the record says this change gained a test that main already has")
 
 
 if __name__ == "__main__":

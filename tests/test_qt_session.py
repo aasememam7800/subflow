@@ -74,7 +74,7 @@ class SessionStandDownTest(unittest.TestCase):
         self.assertTrue(window._standing_down)
         self.assertFalse(window.session_timer.isActive())
         self.assertEqual(len(shown), 1, shown)
-        self.assertIn("Another copy of SubFlow took over", shown[0])
+        self.assertIn("Another copy of Mihbar took over", shown[0])
         self.assertIn("files on the disk were not changed", shown[0])
         self.assertFalse(window.isVisible())
 
