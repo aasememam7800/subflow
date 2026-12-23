@@ -53,7 +53,7 @@ def _list_parity_problems(copied, verified):
 
 def _launcher_files():
     """كل ملف بيشغّله SubFlow4.bat."""
-    text = _read("SubFlow4.bat")
+    text = _read("Mihbar4.bat")
     return sorted(set(re.findall(r"([A-Za-z0-9_.]+\.py)", text)))
 
 
@@ -93,6 +93,29 @@ class InstallTest(unittest.TestCase):
                 if name in self_delete:
                     continue
                 self.assertIn(name, deleted, "uninstall.bat does not delete " + name)
+
+    def test_uninstall_deletes_the_folder_the_event_log_key_lives_in(self):
+        """المفتاح في %DEST%\\logs، مش في %DEST%، فحذف logs هو اللي بيشيله.
+
+        الحقيقة دي هي اللي بتخلي الإزالة تغطيه. لو المفتاح اتنقل بره المجلد
+        ده يوم، الاختبار ده بيفشل وبيقول ليه.
+        """
+        text = _read("uninstall.bat")
+        delete = text[text.index(":delete_data"):text.index(":keep_data")]
+        self.assertIn('rmdir /s /q "%DEST%\\logs"', delete)
+        self.assertNotIn("events.key", text)
+
+    def test_an_uninstall_that_deleted_the_data_names_what_is_left(self):
+        """rmdir الفاضي بيفشل من غير ما يقول؛ الحالة دي لازم تتقال مش تختفي."""
+        text = _read("uninstall.bat")
+        after = text[text.index(":after_data"):]
+        self.assertIn('if "%DELETED_DATA%"=="1" if exist "%DEST%"', after)
+        self.assertIn("WARNING: these files are still in", after)
+        # والاختيار بيتسجّل في الفرعين، وإلا الشرط فوق بيبقى مش متحدد
+        delete = text[text.index(":delete_data"):text.index(":keep_data")]
+        keep = text[text.index(":keep_data"):text.index(":after_data")]
+        self.assertIn('set "DELETED_DATA=1"', delete)
+        self.assertIn('set "DELETED_DATA=0"', keep)
 
     def test_setup_copies_every_python_module_in_the_tree(self):
         """أي موديول جديد في الجذر لازم يتنسخ ويتشال.
@@ -219,6 +242,10 @@ class InstallTest(unittest.TestCase):
         text = ""
         if os.path.isdir(logs):
             for name in sorted(os.listdir(logs)):
+                # مجلد logs بقى فيه مجلد جلسة لكل تشغيل (سجل الأحداث)، فبنقرا
+                # الملفات بس: اللي بيثبت إن النسخة اشتغلت هو اللوج نفسه.
+                if not os.path.isfile(os.path.join(logs, name)):
+                    continue
                 with io.open(os.path.join(logs, name), encoding="utf-8", errors="replace") as handle:
                     text += handle.read()
         self.assertIn("starting on engine", text,

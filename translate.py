@@ -9,7 +9,7 @@
 عربي → إنجليزي → كوري.
 """
 
-import io
+import json
 import diag  # noqa: E402
 import os
 
@@ -151,30 +151,173 @@ def missing(models_dir, src, dst):
     return [pair for pair in route(src, dst) if not is_installed(models_dir, pair)]
 
 
+def _sidecar(part):
+    return part + ".json"
+
+
+def _read_sidecar(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            value = json.load(handle)
+    except Exception:
+        # ماركر مقروءش أو نصه ناقص: يتعامل كأنه مش موجود. علامة تالفة ما
+        # توقفش تنزيل، الغرض إن الأعطال تتعالج مش إنها تبقى سبب عطل جديد.
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _write_sidecar(path, value):
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(value, handle)
+    except OSError:
+        pass
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _strong_etag(meta):
+    """الـetag اللي ينفع يبني عليه استكمال، أو "" لو مفيش.
+
+    If-Range بيشترط validator قوي: الـetag الضعيف (W/"...") مش بيصلح، والغياب
+    معناه إن مفيش حاجة تربط البايتات اللي على القرص بالنسخة اللي على السيرفر،
+    وساعتها الاستكمال بيلزق نصين من نسختين.
+    """
+    value = str(meta.get("etag") or "").strip()
+    if value.startswith('"') and value.endswith('"') and len(value) > 2:
+        return value
+    return ""
+
+
+def _content_range_start(header):
+    """"bytes 100-999/1000" -> 100. أي حاجة مش بالشكل ده -> None."""
+    text = str(header or "").strip()
+    if not text.lower().startswith("bytes "):
+        return None
+    span = text[6:].split("/")[0].strip()
+    if "-" not in span:
+        return None
+    first = span.split("-")[0].strip()
+    return int(first) if first.isdigit() else None
+
+
+def download_state(pair, target_path):
+    """اللي اتنزّل لحد دلوقتي: {"bytes": n, "total": n or 0, "resumable": bool}."""
+    version = PACKAGES.get(pair)
+    url = BASE_URL + "translate-%s-%s.argosmodel" % (pair, version) if version else ""
+    part = os.path.abspath(target_path) + ".part"
+    meta = _read_sidecar(_sidecar(part))
+    size = os.path.getsize(part) if os.path.exists(part) else 0
+    total = int(meta.get("total") or 0)
+    # الاستكمال محتاج URL مطابق و validator قوي: من غير etag مفيش حاجة تثبت
+    # إن البايتات اللي على القرص من نفس النسخة اللي على السيرفر.
+    ok = bool(size) and meta.get("url") == url and bool(_strong_etag(meta))
+    return {"bytes": size if ok else 0, "total": total if ok else 0, "resumable": ok}
+
+
+def install_state(models_dir, pair):
+    """اللي نزل من الحزمة اللي لسه ما اتركبتش، لنافذة التنزيل."""
+    return download_state(pair, model_path(models_dir, pair) + ".tmp")
+
+
 def download(pair, target_path, progress=None, cancel=None):
-    """بينزّل حزمة Argos ويفكها. بيرجع المسار."""
+    """بينزّل حزمة Argos ويفكها. بيرجع المسار.
+
+    التنزيل بيتكتب على القرص جزء جزء، والجزء الناقص بيفضل في مكانه مع
+    علامة فيها الـurl والحجم الكلي والـetag. الوقفة أو القفل مش بيرموا
+    الشغل: المرة الجاية بيكمّل من نفس البايت بـRange، ولو السيرفر رفض
+    الاستكمال (مش 206) بيرجع من الأول بدل ما يلزق نصين.
+
+    هوية المحتوى: الاستكمال بيتبعت مع If-Range بالـetag اللي اتكتب في العلامة،
+    فالسيرفر بيرد 206 بس لو النسخة اللي على عنوانه هي نفس النسخة اللي البايتات
+    دي منها؛ لو الحزمة اتغيّرت على نفس العنوان بيرد 200 بالملف كله، والكود
+    بيرجع من الأول. وعلامة من غير etag قوي (أو من غيره خالص) ما بتستكملش:
+    مفيش حاجة تربط البايتات بالنسخة، فالبداية من الأول أأمن من لزق نصين.
+    ونطاق الرد بيتشاف كمان: 206 بيبدأ من بايت غير اللي طلبناه بيترمي ويبدأ
+    من الأول.
+
+    اللي مفيش ليه دليل: مفيش hash منشور للحزمة، فالتأكد النهائي هو طول الجسم
+    اللي اعلنه السيرفر + الـCRC بتاع الزيب نفسه وقت الفك.
+    """
     version = PACKAGES.get(pair)
     if not version:
         raise RuntimeError(t("No package for this pair: ") + pair)
-    url = "%s%s/translate-%s-%s.argosmodel" % (BASE_URL, "v1", pair, version)
     url = BASE_URL + "translate-%s-%s.argosmodel" % (pair, version)
-    request = urllib.request.Request(url, headers={"User-Agent": "SubFlow"})
-    buffer = io.BytesIO()
-    with urllib.request.urlopen(request, timeout=60) as response:
+    part = os.path.abspath(target_path) + ".part"
+    sidecar = _sidecar(part)
+    meta = _read_sidecar(sidecar)
+    offset = 0
+    validator = ""
+    if meta.get("url") == url and os.path.exists(part):
+        validator = _strong_etag(meta)
+        if validator:
+            offset = os.path.getsize(part)
+            total_known = int(meta.get("total") or 0)
+            if total_known and offset >= total_known:
+                # اكتمل مرة وما اتفكش: نبدأ من الأول بدل ما نفك ملف مش مضمون
+                offset = 0
+    if not offset:
+        _remove(part)
+        _remove(sidecar)
+        validator = ""
+
+    def open_at(start, tag=""):
+        headers = {"User-Agent": "SubFlow"}
+        if start:
+            headers["Range"] = "bytes=%d-" % start
+            if tag:
+                # النسخة اللي البايتات دي منها. السيرفر بيرد 206 لو هي لسه هي،
+                # و200 بالملف كله لو اتغيّرت - وساعتها بنبدأ من الأول.
+                headers["If-Range"] = tag
+        return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
+
+    def restart():
+        """من الأول على نظافة: الجسم اللي جاي مش مكمّل للي على القرص."""
+        _remove(part)
+        return open_at(0)
+
+    response = open_at(offset, validator)
+    if offset and getattr(response, "status", None) != 206:
+        # السيرفر رفض الاستكمال: نبدأ من الأول، مش نضيف على نص موجود
+        response.close()
+        response = restart()
+        offset = 0
+    elif offset:
+        start = _content_range_start(response.headers.get("Content-Range"))
+        if start is not None and start != offset:
+            # 206 بيبدأ من بايت غير اللي طلبناه: نضيفه على القديم يعني نلزق
+            # نصين في مكان غلط. الجسم ده بيترمي والتنزيل بيبدأ من الأول.
+            response.close()
+            response = restart()
+            offset = 0
+    with response:
         length = int(response.headers.get("Content-Length") or 0)
-        read = 0
-        while True:
-            if cancel is not None and cancel.is_set():
-                raise RuntimeError(t("Download cancelled"))
-            chunk = response.read(65536)
-            if not chunk:
-                break
-            buffer.write(chunk)
-            read += len(chunk)
-            if progress and length:
-                progress(read, length)
-    with zipfile.ZipFile(buffer) as archive:
+        total = length + offset
+        _write_sidecar(sidecar, {"url": url, "total": total,
+                                 "etag": response.headers.get("ETag") or ""})
+        read = offset
+        with open(part, "ab") as handle:
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise RuntimeError(t("Download cancelled"))
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                read += len(chunk)
+                if progress and total:
+                    progress(read, total)
+    if total and read < total:
+        raise RuntimeError(t("The download stopped before it finished: ") + pair)
+    with zipfile.ZipFile(part) as archive:
         archive.extractall(target_path)
+    _remove(part)
+    _remove(sidecar)
     return target_path
 
 

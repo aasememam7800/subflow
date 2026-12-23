@@ -105,7 +105,7 @@ def collect(info=None):
 
 def render(data):
     out = []
-    out.append("SubFlow problem report")
+    out.append("Mihbar problem report")
     out.append("=" * 40)
     for key in ("when", "ui_version", "engine_version", "python", "platform",
                 "frozen", "executable", "cwd", "log_path"):
@@ -135,7 +135,7 @@ def default_path():
     folder = os.path.join(os.path.expanduser("~"), "Desktop")
     if not os.path.isdir(folder):
         folder = os.path.expanduser("~")
-    return os.path.join(folder, "SubFlow-report-%s.txt" % stamp)
+    return os.path.join(folder, "Mihbar-report-%s.txt" % stamp)
 
 
 def write(path=None, info=None):
