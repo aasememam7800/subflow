@@ -46,14 +46,19 @@ def confidence_level(value):
 class Line(object):
     """سطر ترجمة واحد. التايم كود بالثواني، والنص زي ما هو في الملف."""
 
-    __slots__ = ("start", "end", "text", "confidence", "flagged")
+    __slots__ = ("start", "end", "text", "confidence", "flagged", "blocked")
 
-    def __init__(self, start=0.0, end=0.0, text="", confidence=None, flagged=False):
+    def __init__(self, start=0.0, end=0.0, text="", confidence=None, flagged=False,
+                 blocked=False):
         self.start = float(start or 0.0)
         self.end = float(end or 0.0)
         self.text = str(text or "")
         self.confidence = confidence
         self.flagged = bool(flagged)
+        # السطر محجوب: البوابة رفضت ترجمته، والحرق لازم يعدّي عليه صامت.
+        # الحقيقة دي على السطر نفسه، مش مستنتجة من النص: ترجمة صح ممكن تكون
+        # هي نص المصدر بالظبط (اسم، رقم، "OK")، وما ينفعش تتخلط بسطر فشل.
+        self.blocked = bool(blocked)
 
     @property
     def level(self):
@@ -64,7 +69,8 @@ class Line(object):
         return self.confidence is not None and float(self.confidence) < LOW_CONFIDENCE
 
     def copy(self):
-        return Line(self.start, self.end, self.text, self.confidence, self.flagged)
+        return Line(self.start, self.end, self.text, self.confidence, self.flagged,
+                    self.blocked)
 
 
 def read_confidence(path):
@@ -97,13 +103,21 @@ def read_confidence(path):
 
 
 def load_lines(path):
-    """srt/ass → سطور الواجهة (بثقة لو موجودة)."""
+    """srt/ass → سطور الواجهة (بثقة لو موجودة، وبالحجب من مستند الترجمة اللي جنبه)."""
     import engine
+    import editor_document
     rows = engine.read_subs(path)
     scores = read_confidence(path)
+    try:
+        blocked = set(editor_document.attach(path, rows).blocked())
+    except Exception:
+        blocked = set()
     lines = []
+    # المستند بيرقّم من صفر والثقة من واحد: الحجب بيتقارن بصفر، وإلا السطر
+    # اللي قبل المحجوب هو اللي بيتعلّم.
     for index, row in enumerate(rows, 1):
-        lines.append(Line(row[0], row[1], row[2], scores.get(index)))
+        lines.append(Line(row[0], row[1], row[2], scores.get(index),
+                          blocked=(index - 1) in blocked))
     return lines
 
 
@@ -237,11 +251,36 @@ class LineSet(QtCore.QObject):
             return False
         self._push(("text", index, line.text, text))
         line.text = text
+        # اللي بيكتب ترجمة بنفسه معناه إن السطر ده مش محجوب خلاص. الحجب
+        # بيتشال بالكتابة، مش بمقارنة النص - "OK" ممكن تكون ترجمة صح.
+        line.blocked = False
         self._touch(index)
         if commit:
             self._timer.start()
         self.changed.emit()
         return True
+
+    def accept_rows(self, indexes):
+        """«السطر ده صح زي ما هو»: بيشيل الحجب من غير ما يغيّر نص.
+
+        الحالة اللي بتحتاجها: الترجمة الصح هي نفس نص المصدر (اسم، رقم، "OK")،
+        فمفيش حاجة تتكتب. من غير الفعل ده المستخدم مالوش طريقة يقول إن السطر
+        سليم، والحرق بيفضّيه - نفس العيب من الاتجاه التاني.
+        """
+        cleared = 0
+        for index in {int(index) for index in indexes}:
+            line = self.at(index)
+            if line is not None and line.blocked:
+                line.blocked = False
+                cleared += 1
+        if cleared:
+            self._dirty = True
+            self._timer.start()
+            self.changed.emit()
+        return cleared
+
+    def blocked_indexes(self):
+        return [index for index, line in enumerate(self.lines) if line.blocked]
 
     def set_time(self, index, field, seconds):
         if self.live:
@@ -318,6 +357,22 @@ class LineSet(QtCore.QObject):
         self._refresh_protection()
         self.protectionChanged.emit()
 
+    def write_document(self, target, rows):
+        """مستند الترجمة اللي جنب الملف: السطور والحجب اللي عليها، مكتوبين مع بعض.
+
+        الحجب حقيقة على السطر في المستند، مش ملف تاني ومش باراميتر لاختياري:
+        كل حفظ بيعدي من هنا، فمفيش مسار بيحفظ السطور ويسيب الحجب وراه.
+        """
+        import editor_document
+        document = self._document()
+        document.target_file = target
+        document.sync(rows)
+        document.set_blocked(self.blocked_indexes())
+        if not editor_document.save_sidecar(document, target):
+            from .strings import tr
+            raise IOError(tr("editor_document_failed") % os.path.basename(target))
+        self._doc = document
+
     def toggle_protection(self, indexes):
         """يقفل السطور المطلوبة أو يشيل القفل. بيرجّع الحالة الجديدة."""
         wanted = sorted({int(index) for index in indexes if 0 <= int(index) < len(self.lines)})
@@ -368,9 +423,16 @@ class LineSet(QtCore.QObject):
                 fresh.confidence, fresh.flagged = saved
             after.append(fresh)
         if keep_index is not None and 0 <= keep_index < len(before) and 0 <= keep_index < len(after):
-            # السطر اللي اتحرر (بداية/نهاية، دمج، تقسيم) هو نفسه: ثقته وعلامته بتفضل
+            # السطر اللي اتحرر (بداية/نهاية، دمج، تقسيم) هو نفسه: ثقته وعلامته
+            # وحجبه بيفضلوا. تحريك الوقت مش تغيير في الترجمة.
             after[keep_index].confidence = before[keep_index].confidence
             after[keep_index].flagged = before[keep_index].flagged
+            after[keep_index].blocked = before[keep_index].blocked
+        else:
+            for position, line in enumerate(after):
+                if position < len(before) and before[position].text == line.text:
+                    # نفس النص في نفس المكان: نفس السطر، فحجبه بيفضل
+                    line.blocked = before[position].blocked
         if [(l.start, l.end, l.text) for l in after] == [(l.start, l.end, l.text) for l in before]:
             return False
         self._push(("snapshot", before, after))
@@ -451,6 +513,7 @@ class LineSet(QtCore.QObject):
         rows = [list(row) for row in self._rows()]
         try:
             target = self.engine.save_subs(path, rows)
+            self.write_document(target or path, rows)
         except Exception as error:
             self.saveFailed.emit(str(error))
             return False
@@ -617,6 +680,7 @@ class LineSet(QtCore.QObject):
         rows = [[line.start, line.end, line.text] for line in self.lines]
         try:
             target = self.engine.save_subs(self.path, rows)
+            self.write_document(target or self.path, rows)
         except Exception as error:
             self.saveFailed.emit(str(error))
             return False

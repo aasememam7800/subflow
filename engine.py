@@ -8,6 +8,7 @@
 import json
 import os
 import subprocess as _subprocess
+import tempfile
 import threading
 import traceback
 
@@ -883,13 +884,25 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                 % (len(blocked), ",".join(str(i + 1) for i in blocked[:5])))
 
     family = _subtitles.family_for(dst)
-    result = _subtitles.reflow(_subtitles.fix_timings(result), family)
+    # السطر المحجوب بيتعرف بالمنشأ، مش بالمطابقة: الترتيب بيرتّب، وإعادة
+    # التقطيع بتقسّم، والتوازن بيلم - فالفهرس بيتحرك والتوقيت بيتغيّر. الصف
+    # النهائي بيعرف من أي صف أصلي جه، فالسطر المحجوب بيفضل معروف.
+    blocked_set = {index for index in blocked if 0 <= index < len(result)}
+    order = sorted(range(len(result)), key=lambda place: float(result[place][0]))
+    ordered = [result[place] for place in order]
+    blocked_ordered = {place for place, index in enumerate(order) if index in blocked_set}
+    result, sources = _subtitles.reflow_with_source(
+        _subtitles.fix_timings(ordered), family, hard_breaks=blocked_ordered)
+    blocked_places = [(place, round(float(result[place][0]), 3),
+                       round(float(result[place][1]), 3))
+                      for place, source in enumerate(sources) if source in blocked_ordered]
     name = os.path.splitext(os.path.basename(path))[0]
     target = _vc.unique_path(os.path.join(_vc.OUT_DIR, "%s_%s.srt" % (name, dst)))
     os.makedirs(_vc.OUT_DIR, exist_ok=True)
     if quality:
         result, _report = quality_pass(result, family, {"reading_pass": True}, target)
     _subtitles.write_srt(target, result)
+    _write_translation_document(path, rows, result, dst, target, blocked_places)
     try:
         gate = _translate.last_qa()
     except Exception:
@@ -951,11 +964,29 @@ def burn_style(font_size, color_label, position, outline, font=""):
 
 
 def burn(video, srt, job, on_status, style, top=False):
-    """top=True بتحط الترجمة فوق: المحرك بيعملها بعلامة {\an8} جوه كل سطر."""
-    return _vc.burn_subs(video, srt, job, on_status, style, top=bool(top))
+    """top=True بتحط الترجمة فوق: المحرك بيعملها بعلامة {\an8} جوه كل سطر.
+
+    النسخة اللي السطور المحجوبة فيها فاضية بتتعمل هنا وبتتمسح هنا في finally:
+    مكان واحد بيملك عمرها، فالنجاح والإلغاء والاستثناء كلهم بيمسحوها.
+    """
+    source, temp, _reason = burn_source(srt)
+    try:
+        return _vc.burn_subs(video, source, job, on_status, style, top=bool(top))
+    finally:
+        _discard(temp)
 
 def burn_vertical(video, srt, job, on_status, style):
-    return _vc.burn_vertical(video, srt, job, on_status, style)
+    """حرق عمودي: نفس قاعدة الحجب، لأن دي طريق تانية للحرق.
+
+    الحرق العمودي بيرسم الكابشن بنفسه (vertical_output) فمش بيعدي على
+    burn_subs؛ القاعدة بتتطبق هنا على الملف اللي بيقراه فعلًا، من نفس القارئ
+    الواحد اللي الحرق الأفقي والمعاينة بيقروا منه.
+    """
+    source, temp, _reason = burn_source(srt)
+    try:
+        return _vc.burn_vertical(video, source, job, on_status, style)
+    finally:
+        _discard(temp)
 
 
 def has_video_stream(video):
@@ -1003,6 +1034,7 @@ AUTO_NOTE_TRANSLATE = _filestate.NOTE_TRANSLATE
 AUTO_NOTE_MODEL = _filestate.NOTE_MODEL
 AUTO_NOTE_NO_VIDEO = "no_video"
 AUTO_NOTE_BURN = _filestate.NOTE_BURN
+AUTO_NOTE_BLOCKED = "blocked_cues"
 AUTO_NOTE_ALREADY = _filestate.NOTE_ALREADY
 
 
@@ -1042,7 +1074,7 @@ def merge_kept_edits(machine, source, target_lang):
     """
     _LAST_MERGE.clear()
     try:
-        target = _edoc.find_document(_vc.OUT_DIR, source, target_lang)
+        target = _edoc.find_document(_vc.OUT_DIR, source, target_lang, exclude=machine)
         if not target:
             return machine
         document = _edoc.attach(target, _subtitles.read_subs(target))
@@ -1051,7 +1083,7 @@ def merge_kept_edits(machine, source, target_lang):
         report = _edoc.merge_translation(
             document, _subtitles.read_subs(machine), _subtitles.read_subs(source),
             write=lambda rows: save_subs(document.target_file, rows),
-            source_file=source, target_lang=target_lang)
+            source_file=source, target_lang=target_lang, machine_file=machine)
         if not report.aligned:
             _LAST_MERGE.update({"refused": True,
                                 "reason": str(getattr(report, "reason", "") or ""),
@@ -1084,6 +1116,125 @@ def merge_kept_edits(machine, source, target_lang):
                             "machine": str(machine)})
         log_exception("Could not merge the kept edits, keeping the new translation")
         return machine
+
+
+def burn_copy_rows(rows, blocked_indexes):
+    """نسخة للحرق: السطور المحجوبة فيها فاضية، وتوقيتها زي ما هو.
+
+    الملف اللي المستخدم بيفتحه بيفضل فيه نص المصدر على السطر المحجوب، عشان يشوف
+    إيه اللي محتاج تصليح. المشاهد ما ينفعش يشوف النص ده: لو السطر مش مترجم،
+    الأحسن يعدي صامت بدل ما يعدي بلغة مش لغته.
+    """
+    blanked = [list(row) for row in rows]
+    for index in blocked_indexes:
+        if 0 <= index < len(blanked):
+            # مسافة مش نص فاضي: القارئ بيسيب الكارت الفاضي بره، والمسافة بتتحفظ
+            # وتتعرض زي مفيش حاجة. التوقيت بيفضل مكانه في الحالتين.
+            blanked[index][2] = " "
+    return blanked
+
+
+def _discard(path):
+    """مسح ملف مؤقت: ملف مش موجود مايوقفش التنضيف."""
+    if not path:
+        return
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _document_blocked(srt, rows):
+    """السطور المحجوبة من مستند الترجمة اللي جنب الملف: (الأرقام، سبب الرفض).
+
+    الحجب حقيقة على السطر في مستند الترجمة (editor_document)، مش ملف تاني
+    جنبه: ملفين يقعدوا يختلفوا على نفس الملف هو بالظبط اللي بنهرب منه.
+    المستند اللي ما بيوصفش الملف ده ما بيتصدقش كله - مفيش تفضيض جزئي.
+    """
+    document = _edoc.load_sidecar(srt)
+    if document is None:
+        if os.path.exists(_edoc.sidecar_path(srt)):
+            return [], "the record beside the file is unreadable"
+        return [], ""
+    blocked = document.blocked()
+    if not blocked:
+        return [], ""
+    if len(document.cues) != len(rows):
+        return [], "the record beside the file describes a different number of lines"
+    for index in blocked:
+        if not (0 <= index < len(rows)):
+            return [], "the record names a line this file does not have"
+        if document.cues[index].mark != _edoc.digest(rows[index][2]):
+            return [], "the record does not describe this file any more"
+    return blocked, ""
+
+
+def burn_source(srt):
+    """اللي الحرق بيقراه فعلًا: نسخة السطور المحجوبة فيها مسافة، أو الملف زي ما هو.
+
+    بيرجّع (المسار، المؤقت اللي لازم يتمسح، السبب). السبب بيتكتب في سجل التشغيل
+    لما فيه مستند ومش مستخدم، وبيسكت خالص لما مفيش مستند: ملف قديم أو ملف من
+    مكان تاني ما كانش ليه الحماية دي أصلًا.
+    """
+    try:
+        rows = _subtitles.read_subs(srt)
+    except Exception:
+        return str(srt), "", ""
+    blocked, why = _document_blocked(srt, rows)
+    if why:
+        _vc.log("Burn: the blocked set could not be applied - %s; the file is burned as it is"
+                % why)
+        return str(srt), "", why
+    if not blocked:
+        return str(srt), "", ""
+    if len(blocked) >= len(rows):
+        raise RuntimeError(
+            "Every line in this subtitle file was blocked, so burning it would produce "
+            "an empty subtitle track. Repair one line and burn again.")
+    handle, temp = tempfile.mkstemp(prefix="burn-", suffix=".srt")
+    os.close(handle)
+    try:
+        _subtitles.write_srt(temp, burn_copy_rows(rows, blocked))
+    except BaseException:
+        _discard(temp)
+        raise
+    _vc.log("Burn: %d blocked line(s) blanked in the burned copy: %s"
+            % (len(blocked), ",".join(str(place + 1) for place in blocked[:5])))
+    return temp, temp, ""
+
+
+def _write_tidy_document(srt, document, rows, sources, blocked):
+    """مستند الترجمة بعد الترتيب التلقائي: نفس الحجب على السطور اللي طلعت منه.
+
+    sources: فهرس الصف الأصلي لكل سطر نهائي (من reflow_with_source)، فالسطر
+    المحجوب وقطعته بيفضلوا محجوبين، والباقي زي ما هو.
+    """
+    wanted = {place for place, source in enumerate(sources) if source in blocked}
+    document.sync(rows)
+    for index, cue in enumerate(document.cues):
+        cue.blocked = index in wanted
+    document.target_file = str(srt)
+    if not _edoc.save_sidecar(document, srt):
+        _vc.log("Automatic tidy: the translation document was not written, so the "
+                "blocked lines are not recorded beside the file")
+
+
+def _write_translation_document(source_path, source_rows, rows, target_lang, target, blocked_places):
+    """مستند الترجمة اللي جنب الملف: مصدر كل سطر، والحجب على السطور المحجوبة.
+
+    بيتكتب في نفس اللحظة اللي الملف بيتكتب فيها، من نفس الصفوف، فمفيش مطابقة
+    بعدين. الحجب هنا حقيقة على السطر: بيعدي مع المستند في كل حفظ.
+    """
+    try:
+        document = _edoc.record_translation(rows, source_rows, source_file=source_path,
+                                            target_lang=target_lang, target_file=target)
+        for place, _start, _end in blocked_places:
+            if 0 <= place < len(document.cues):
+                document.cues[place].blocked = True
+        if not _edoc.save_sidecar(document, target):
+            _vc.log("Translation document not written: the blocked set will not travel with the file")
+    except Exception:
+        log_exception("Translation document not written")
 
 
 def auto_after(video, srt, settings, on_status, job=None, progress=None,
@@ -1129,12 +1280,29 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
     family = current_family(settings, srt)
     try:
         rows = _subtitles.read_subs(srt)
-        fixed = _subtitles.reflow(_subtitles.fix_timings(rows), family)
+        # الحجب حقيقة على السطر في المستند اللي جنب الملف. الترتيب بيعيد بناء
+        # الصفوف، فبيتنقل مع السطر اللي طلع منه - ومن غير كده المستند ما بقاش
+        # يوصف الملف، والحرق كان يرفضه كله ويمشي بنص المصدر.
+        document = _edoc.attach(srt, rows)
+        blocked = set(document.blocked())
+        fixed, sources = _subtitles.reflow_with_source(
+            _subtitles.fix_timings(rows), family, hard_breaks=blocked)
         # بعد التفريغ: تمريرة جودة القراءة (مقفولة افتراضيًا)
         fixed, _report = quality_pass(fixed, family, settings, srt)
-        _subtitles.write_srt(srt, fixed)
-        out["lines"] = len(fixed)
-        _vc.log("Automatic tidy: %d lines" % len(fixed))
+        if blocked and len(sources) != len(fixed):
+            # مش قادرين نعرف أي سطر نهائي جه من السطر المحجوب، فمفيش ترتيب:
+            # ملف بيتبني من غير ما نعرف حكم الحجب عليه أسوأ من ملف ما اترتبش.
+            _vc.log("Automatic tidy skipped: the reading pass changed the number of "
+                    "lines, so the blocked lines could not be carried to the new ones")
+            note(AUTO_NOTE_TIDY, step=AUTO_NOTE_TIDY,
+                 error="the reading pass changed the number of lines, so the tidy was "
+                       "skipped to keep the blocked lines recorded")
+        else:
+            _subtitles.write_srt(srt, fixed)
+            if blocked:
+                _write_tidy_document(srt, document, fixed, sources, blocked)
+            out["lines"] = len(fixed)
+            _vc.log("Automatic tidy: %d lines" % len(fixed))
     except _vc.Cancelled:
         raise
     except Exception as error:
@@ -1221,6 +1389,25 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
         # ملف صوت: مفيش حرق أصلاً، فالحالة تفضل «تم» والملاحظة للشرح بس
         out["notes"].append(AUTO_NOTE_NO_VIDEO)
         return finish()
+    # سطر محجوب في الملف اللي بيتحرق معناها المشاهد بيشوف نص بلغة مش بلغته.
+    # الملف اللي المستخدم بيفتحه بيفضل زي ما هو (النص الأصلي على السطر المحجوب،
+    # عشان يشوف إيه اللي محتاج تصليح)، والحرق بياخد نسخة السطور المحجوبة فيها
+    # فاضية: صمت على السطر بدل سطر مش مقروء.
+    try:
+        _rows = _subtitles.read_subs(srt)
+    except Exception:
+        _rows = []
+    blocked, _why = _document_blocked(srt, _rows)
+    if blocked:
+        out["blocked_cues"] = [place + 1 for place in blocked]
+        if len(blocked) >= len(_rows):
+            # كل السطور محجوبة: دي ترجمة فشلت، مش ترجمة فيها فراغات
+            note(AUTO_NOTE_BLOCKED, step=AUTO_NOTE_TRANSLATE,
+                 error="all %d cues were blocked, so there is nothing to burn; "
+                       "the subtitle file is kept for repair" % len(blocked))
+            return finish()
+        out["notes"].append(AUTO_NOTE_BLOCKED)
+        out["state"] = _filestate.state_for(out["notes"])
     if settings.get("auto_burn", True):
         on_status(_i18n.t("Burning the subtitles into the video (re-encode, takes time)"))
         try:
@@ -1507,6 +1694,7 @@ def save_subs(path, rows):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
     _vc.log("Saved: " + target)
     return target
 
@@ -1740,8 +1928,17 @@ def preview_burn(video, srt, job, on_status, style, top=False, seconds=30):
     """بيحرق أول 30 ثانية بس. نفس أسلوب burn_subs بالظبط، بس بـ-t.
 
     الحرق الكامل في video_clean.burn_subs ومش بيتغيّر؛ ده مدخل زيادة للواجهة
-    عشان المستخدم يشوف الشكل قبل ما يستنى حرق الملف كله.
+    عشان المستخدم يشوف الشكل قبل ما يستنى حرق الملف كله. والمعاينة بتقرا نفس
+    اللي الحرق الكامل بيقراه: السطور المحجوبة بتطلع فاضية فيها كمان.
     """
+    source, temp, _reason = burn_source(srt)
+    try:
+        return _preview_burn_source(video, source, job, on_status, style, top, seconds)
+    finally:
+        _discard(temp)
+
+
+def _preview_burn_source(video, srt, job, on_status, style, top, seconds):
     import shutil
     ffmpeg = _vc.tool_path("ffmpeg")
     if not ffmpeg:

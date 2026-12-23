@@ -230,7 +230,8 @@ class ToolbarTest(unittest.TestCase):
             self.assertTrue(widget.isVisible(), name)
             self.assertTrue(widget.text().strip(), name)
         self.assertEqual(sorted(panel.menu_actions),
-                         sorted(["delete", "protect", "unlock", "timing", "sync", "quality"]))
+                         sorted(["delete", "protect", "accept", "unlock", "timing",
+                                 "sync", "quality"]))
         for name, (action, _key) in panel.menu_actions.items():
             self.assertTrue(action.text().strip(), name)
             self.assertTrue(action.isEnabled(), name)

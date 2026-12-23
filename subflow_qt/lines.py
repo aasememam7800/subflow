@@ -812,6 +812,7 @@ class LinesPanel(QtWidgets.QWidget):
         "find": "Ctrl+F / Ctrl+H",
         "replace": "Ctrl+H",
         "protect": "Ctrl+L",
+        "accept": "",
         "unlock": "",
         "earlier": "Ctrl+Alt+Left",
         "later": "Ctrl+Alt+Right",
@@ -830,6 +831,7 @@ class LinesPanel(QtWidgets.QWidget):
                    ("split", "editor_split"), ("find", "editor_find_replace"),
                    ("saveas", "editor_save_as"))
     MENU_ACTIONS = (("delete", "editor_delete"), ("protect", "protect_toggle"),
+                    ("accept", "editor_accept"),
                     ("unlock", "protect_clear"), ("timing", "editor_timing"),
                     ("sync", "editor_sync"), ("quality", "editor_quality"))
 
@@ -1039,6 +1041,14 @@ class LinesPanel(QtWidgets.QWidget):
                 self.status_message(tr("protect_on") if state else tr("protect_off"))
             self.view.viewport().update()
             return state is not None
+        if name == "accept":
+            # سطر واحد، فعل واحد: الترجمة الصح اللي هي نفس نص المصدر مالهاش
+            # حاجة تتكتب، فلازم يكون فيه فعل بيقول «السطر ده سليم»
+            cleared = self.lineset.accept_rows([index])
+            if cleared:
+                self.status_message(tr("editor_accepted"))
+            self.view.viewport().update()
+            return bool(cleared)
         if name == "unlock":
             return self.clear_protection()
         if name in ("find", "replace"):
