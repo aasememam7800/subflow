@@ -60,6 +60,22 @@ STATE_COLORS = {
 }
 
 
+PLACE_TEXT = {"online": "engine_cloud", "on_device": "on_device"}
+
+
+def footer_text(label, place):
+    """نص فوتر المحرك: سطر المحرك، و«مش محتاج إنترنت» على المحلي بس.
+
+    السطر ده كان بيتكوّن جوه `_refresh_footer` بس، فمفيش اختبار يقدر يشوفه من
+    غير نافذة - ولذلك «مش محتاج إنترنت» كانت بتتحط على أي محرك من غير ما
+    حاجة تفشل. دلوقتي التكوين نفسه في دالة، والاختبار بيقراها.
+    """
+    text = tr("engine_footer") % (label, tr(PLACE_TEXT.get(place, "on_device")))
+    if place == "on_device":
+        text += "\n" + tr("no_internet")
+    return text
+
+
 def engine_place(engine_name):
     """المحرك ده على الجهاز ولا بيبعت النص بره؟ ("on_device" أو "online")
 
@@ -885,12 +901,7 @@ class QueuePanel(QtWidgets.QWidget):
         self.summary_line.setText("  |  ".join(parts))
         self.summary_mode.setText(tr(MODE_TEXT.get(self.batch.mode, "mode_transcribe_short")))
         self.summary_states.setText(self._states_line())
-        place = self._engine_place()
-        footer = tr("engine_footer") % (self._engine_label(), tr(place))
-        if place == "on_device":
-            # «مش محتاج إنترنت» حقيقية على المحرك المحلي بس، مش على أي محرك.
-            footer += "\n" + tr("no_internet")
-        self.footer.setText(footer)
+        self.footer.setText(footer_text(self._engine_label(), self._engine_place()))
 
     def _states_line(self):
         """سطر الأعداد: كل حالة بفلوسها، من filestate نفسه مش من تخمين هنا."""

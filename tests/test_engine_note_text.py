@@ -27,6 +27,8 @@ class TheChipNote(unittest.TestCase):
                           "the %s note does not say the local side starts with Hy-MT3"
                           % language)
             self.assertIn("Argos", text, "the %s note does not name Argos" % language)
+            self.assertIn("MyMemory", text,
+                          "the %s note does not name an engine that runs online" % language)
             self.assertNotIn("سحابي = جوجل", text)
             self.assertNotIn("Online = Google,", text)
     def test_the_note_names_the_first_engine_in_the_auto_order(self):

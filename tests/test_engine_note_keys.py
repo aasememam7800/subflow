@@ -30,5 +30,17 @@ class TheEngineNoteUnderThePicker(unittest.TestCase):
                             % name)
 
 
+    def test_google_keeps_its_own_sentence_and_the_rest_keep_theirs(self):
+        """كل محرك أونلاين بياخد جمله هو، مش أي جمله."""
+        google = video_clean.engine_note_keys("google")
+        self.assertEqual(len(google), 1, "google should carry exactly one note")
+        self.assertIn("Google", google[0])
+        self.assertIn("offline", google[0].lower())
+        for name in ("mymemory", "deepl", "google_cloud"):
+            notes = video_clean.engine_note_keys(name)
+            self.assertEqual(len(notes), 1, "%r should carry exactly one note" % name)
+            self.assertIn("MyMemory", notes[0],
+                          "%r should keep the MyMemory sentence" % name)
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,5 +27,22 @@ class TheQueueFooter(unittest.TestCase):
                              "%r runs on the machine but the footer says online" % name)
 
 
+    def test_the_footer_claims_no_internet_on_the_device_only(self):
+        """«مش محتاج إنترنت» على المحلي بس - السطر نفسه، مش التصنيف بس."""
+        from subflow_qt.strings import tr
+        online = queue_module.footer_text("Google", "online")
+        local = queue_module.footer_text("Argos", "on_device")
+        self.assertNotIn(tr("no_internet"), online,
+                         "an online engine's footer claims no internet is needed")
+        self.assertIn(tr("no_internet"), local,
+                      "a local engine's footer no longer says it needs no internet")
+        self.assertIn("Google", online)
+        self.assertIn("Argos", local)
+        # السطر بيتترجم: "online" مفتاح مش موجود في strings، والنداء القديم
+        # بـtr(place) كان بيرمي KeyError على أي محرك أونلاين.
+        self.assertIn(tr("engine_cloud"), online,
+                      "the online footer does not say online")
+        self.assertIn(tr("on_device"), local)
+
 if __name__ == "__main__":
     unittest.main()
