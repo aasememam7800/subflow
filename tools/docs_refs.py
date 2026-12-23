@@ -438,6 +438,14 @@ def report(root=".", stream=None):
     dead, exempt, stale, files, checked = scan(root)
     print("docs references: %d file(s), %d reference(s) checked"
           % (len(files), checked), file=stream)
+    # شجرة مفيش فيها ولا إحالة مش شجرة سليمة: دي شجرة البوّابة ما شافتهاش.
+    # من غير السطر ده، "every reference resolves" بتتطبع على شجرة صفر
+    # إحالات، فالفرق بين "مفيش حاجة تتفحص" و"كل حاجة اتفحصت وسليمة" بيضيع.
+    if not checked:
+        print("  NOTHING CHECKED: %d file(s) were read and not one reference in "
+              "them was readable as a test path or a test name, so this run "
+              "proves nothing" % len(files), file=stream)
+        return 1
     for path, number, what in dead:
         if " is attributed to " in what or what.startswith("the not-in-tree marker"):
             print("  DEAD %s:%d  %s" % (path, number, what), file=stream)
