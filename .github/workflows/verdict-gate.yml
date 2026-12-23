@@ -124,6 +124,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.base.outputs.ref }}
+          # Full history: a verdict issued on an older base is accepted only
+          # when the head contains the current tip and merging the tip into the
+          # head produces the head's own tree, and both questions are answered
+          # in git, not inferred from the API. A shallow clone answers neither.
+          fetch-depth: 0
           sparse-checkout: |
             tools/verdict_record.py
             tools/verdict_gate.py

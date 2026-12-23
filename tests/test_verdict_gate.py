@@ -135,11 +135,132 @@ class UnreadableBlocks(unittest.TestCase):
         }
         api = FakeApi([comment("<!-- subflow-verdict v1\n%s\n-->"
                                % json.dumps(rec))])
-        result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"})
+        # The merge question is answered by a stand-in: a test must not depend
+        # on which commits happen to exist in the checkout it runs in.
+        result = verdict_gate.collect(
+            api, 173, HEAD, {"aasememam7800"},
+            lands=lambda head, tip: (False, "the head does not contain the current tip"))
         entry = result["layers"]["code"]
         self.assertFalse(entry["passed"])
         self.assertEqual(1, len(entry["refused"]))
-        self.assertIn("binds the exact base", entry["refused"][0]["reason"])
+        # An older base is only accepted when the head still lands on the tip
+        # as the same tree; here nothing can be fetched, so it is refused
+        # rather than assumed.
+        self.assertIn("does not land as read", entry["refused"][0]["reason"])
+
+
+class LandsAsReadTests(unittest.TestCase):
+    """الشجرة اللي هتنزل لازم تكون الشجرة اللي اتقريت: ده شرط المراجع."""
+
+    HEAD = "a" * 40
+    TIP = "b" * 40
+
+    def lands(self, answers):
+        calls = []
+
+        def fake_git(*args):
+            calls.append(args)
+            return answers[args[0]]
+
+        return verdict_gate.LandsAsRead("/nowhere", git=fake_git), calls
+
+    def test_an_ancestor_that_merges_into_its_own_tree_is_accepted(self):
+        reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (0, "git version 2.39.2\n", ""),
+                                     "merge-base": (0, "", ""),
+                                     "merge-tree": (0, "t" * 40 + "\n", ""),
+                                     "rev-parse": (0, "t" * 40 + "\n", "")})
+        self.assertEqual(reader(self.HEAD, self.TIP), (True, ""))
+
+    def test_a_head_that_does_not_contain_the_tip_is_refused(self):
+        """الشجرة اللي هتنزل مختلفة: الرأس مالوش علاقة بالقمة، والسبب بيتقال."""
+        reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (0, "git version 2.39.2\n", ""),
+                                     "merge-tree": (0, "1" * 40 + "\n", ""),
+                                     "rev-parse": (0, "2" * 40 + "\n", ""),
+                                     "merge-base": (1, "", "")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("does not contain the current tip", why)
+
+    def test_a_merge_that_conflicts_is_refused(self):
+        reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (0, "git version 2.39.2\n", ""),
+                                     "merge-base": (0, "", ""),
+                                     "merge-tree": (1, "", "CONFLICT")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("does not land cleanly", why)
+
+    def test_a_merge_tree_that_differs_from_the_head_tree_is_refused(self):
+        reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (0, "git version 2.39.2\n", ""),
+                                     "merge-base": (0, "", ""),
+                                     "merge-tree": (0, "1" * 40 + "\n", ""),
+                                     "rev-parse": (0, "2" * 40 + "\n", "")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("is not the head tree", why)
+
+    def test_a_commit_that_cannot_be_fetched_is_refused_not_assumed(self):
+        reader, _calls = self.lands({"fetch": (1, "", "fatal: could not fetch")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("could not be fetched", why)
+
+    def test_the_answer_is_asked_once_per_pair(self):
+        reader, calls = self.lands({"fetch": (0, "", ""),
+                                    "--version": (0, "git version 2.39.2\n", ""),
+                                    "merge-base": (0, "", ""),
+                                    "merge-tree": (0, "t" * 40 + "\n", ""),
+                                    "rev-parse": (0, "t" * 40 + "\n", "")})
+        reader(self.HEAD, self.TIP)
+        reader(self.HEAD, self.TIP)
+        # fetch, the version question, merge-tree and rev-parse: one round of
+        # questions per pair, and the second call is the cached answer.
+        self.assertEqual(len(calls), 4, "the same pair was asked twice: %r" % (calls,))
+
+    def test_an_old_git_is_refused_and_the_refusal_names_its_version(self):
+        """مفيش بديل: القياس إما merge-tree أو رفض بيقول النسخة اللي لقاها."""
+        reader, calls = self.lands({"fetch": (0, "", ""),
+                                    "--version": (0, "git version 2.37.1\n", "")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("2.37.1", why)
+        self.assertIn("2.38", why)
+        self.assertEqual([call[0] for call in calls], ["fetch", "--version"],
+                         "an old git still ran a merge instead of being refused: %r"
+                         % (calls,))
+
+    def test_a_vendor_suffixed_version_parses_and_the_merge_still_runs(self):
+        """Apple git prints `git version 2.39.3 (Apple Git-148)`, and it works."""
+        reader, calls = self.lands({"fetch": (0, "", ""),
+                                    "--version": (0, "git version 2.39.3 (Apple Git-148)\n", ""),
+                                    "merge-tree": (0, "t" * 40 + "\n", ""),
+                                    "rev-parse": (0, "t" * 40 + "\n", "")})
+        self.assertEqual(reader(self.HEAD, self.TIP), (True, ""))
+        self.assertIn("merge-tree", [call[0] for call in calls],
+                      "a supported suffixed git was refused instead of measured: %r"
+                      % (calls,))
+
+    def test_a_version_line_with_no_numbers_is_still_refused(self):
+        """The negative control: the fix must not turn an unknown into a pass."""
+        reader, calls = self.lands({"fetch": (0, "", ""),
+                                    "--version": (0, "git version unknown\n", "")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("2.38", why)
+        self.assertIn("git version unknown", why)
+        self.assertEqual([call[0] for call in calls], ["fetch", "--version"],
+                         "an unparseable version still ran a merge: %r" % (calls,))
+
+    def test_an_unreadable_git_version_is_refused_and_quotes_what_it_got(self):
+        reader, _calls = self.lands({"fetch": (0, "", ""),
+                                     "--version": (1, "", "fatal: not a git")})
+        ok, why = reader(self.HEAD, self.TIP)
+        self.assertFalse(ok)
+        self.assertIn("2.38", why)
+        self.assertIn("unreadable git version", why)
 
 
 if __name__ == "__main__":

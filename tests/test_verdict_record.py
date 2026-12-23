@@ -209,11 +209,30 @@ class BindingTests(unittest.TestCase):
         self.assertFalse(verdict["ok"])
         self.assertIn("later than the comment", verdict["reason"])
 
-    def test_a_base_that_is_not_the_tip_is_refused(self):
-        """الحكم على تركيبة واحدة: قاعدة قديمة مش القاعدة الحالية."""
+    def test_an_older_base_is_refused_when_the_merge_is_not_the_tree_read(self):
+        """قاعدة قديمة: الحكم بيفضل بس لو الشجرة اللي هتنزل هي اللي اتقريت."""
+        verdict = self.bind(record(base_sha=OTHER),
+                            lands=lambda head, tip: (False, "the merge tree a is not the head tree b"))
+        self.assertFalse(verdict["ok"])
+        self.assertIn("does not land as read", verdict["reason"])
+        self.assertIn("is not the head tree", verdict["reason"])
+
+    def test_an_older_base_is_accepted_when_the_merge_lands_as_read(self):
+        """قاعدة قديمة والرأس بيحتويها ونفس الشجرة: الحكم لسه بيوصف اللي هينزل."""
+        verdict = self.bind(record(base_sha=OTHER), lands=lambda head, tip: (True, ""))
+        self.assertTrue(verdict["ok"], verdict["reason"])
+
+    def test_an_older_base_with_no_merge_tree_evidence_is_refused(self):
+        """من غير دليل على الشجرة، القاعدة القديمة مش بتتحول لافتراض."""
         verdict = self.bind(record(base_sha=OTHER))
         self.assertFalse(verdict["ok"])
-        self.assertIn("binds the exact base", verdict["reason"])
+        self.assertIn("no merge tree was supplied", verdict["reason"])
+
+    def test_a_head_that_does_not_contain_the_tip_is_refused(self):
+        verdict = self.bind(record(base_sha=OTHER),
+                            lands=lambda head, tip: (False, "the head does not contain the current tip"))
+        self.assertFalse(verdict["ok"])
+        self.assertIn("does not contain the current tip", verdict["reason"])
 
     def test_a_record_with_no_base_sha_is_refused(self):
         """base_sha إلزامي: حكم بلا قاعدة مش بيقول على أي تركيبة اتحكم."""

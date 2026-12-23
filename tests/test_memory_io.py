@@ -227,17 +227,70 @@ class TmxTests(unittest.TestCase):
         self.assertIn('xml:lang="ar"', text)
         self.assertIn('version="1.4"', text)
 
-    def test_tmx_with_more_than_two_languages_takes_the_first_pair(self):
-        target = os.path.join(self.folder, "three.tmx")
+    def _three_languages(self, name="three.tmx", header=""):
+        target = os.path.join(self.folder, name)
         with open(target, "w", encoding="utf-8") as handle:
             handle.write(
                 '<?xml version="1.0" encoding="utf-8"?>'
-                '<tmx version="1.4"><body><tu>'
+                '<tmx version="1.4">%s<body><tu>'
                 '<tuv xml:lang="en"><seg>cue</seg></tuv>'
                 '<tuv xml:lang="ar"><seg>سطر</seg></tuv>'
                 '<tuv xml:lang="fr"><seg>réplique</seg></tuv>'
+                '</tu></body></tmx>' % header)
+        return target
+
+    def test_a_unit_with_three_languages_is_refused_and_says_which(self):
+        target = self._three_languages()
+        with self.assertRaises(memory_io.MemoryIOError) as caught:
+            memory_io.read_tm(target)
+        message = str(caught.exception)
+        self.assertIn("1", message)          # مكان الوحدة
+        for language in ("en", "ar", "fr"):
+            self.assertIn(language, message)
+
+    def test_the_same_file_cut_to_two_languages_imports(self):
+        target = os.path.join(self.folder, "two.tmx")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<tmx version="1.4"><header srclang="en"/><body><tu>'
+                '<tuv xml:lang="en"><seg>cue</seg></tuv>'
+                '<tuv xml:lang="ar"><seg>سطر</seg></tuv>'
                 '</tu></body></tmx>')
         self.assertEqual(memory_io.read_tm(target), [("cue", "سطر")])
+
+    def test_two_variants_sharing_a_primary_language_are_refused(self):
+        target = os.path.join(self.folder, "same.tmx")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<tmx version="1.4"><header srclang="en"/><body><tu>'
+                '<tuv xml:lang="en"><seg>cue</seg></tuv>'
+                '<tuv xml:lang="en-US"><seg>line</seg></tuv>'
+                '</tu></body></tmx>')
+        with self.assertRaises(memory_io.MemoryIOError) as caught:
+            memory_io.read_tm(target)
+        message = str(caught.exception)
+        self.assertIn("en", message)
+        # الرسالة بتقول الحقيقة: الذاكرة مش قادرة تمثّل الزوج، والملف ما اتلمسش
+        # - مش نصيحة تمسح لهجة حقيقية.
+        self.assertIn("الملف زي ما هو", message)
+        self.assertIn("قبل ما يبني الزوج", message)
+        self.assertNotIn("الذاكرة بتخزّن", message)
+        self.assertNotIn("امسح", message)
+
+    def test_a_srclang_that_names_neither_language_is_refused(self):
+        target = os.path.join(self.folder, "wrong-source.tmx")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<tmx version="1.4"><header srclang="de"/><body><tu>'
+                '<tuv xml:lang="en"><seg>cue</seg></tuv>'
+                '<tuv xml:lang="ar"><seg>سطر</seg></tuv>'
+                '</tu></body></tmx>')
+        with self.assertRaises(memory_io.MemoryIOError) as caught:
+            memory_io.read_tm(target)
+        self.assertIn("de", str(caught.exception))
 
     def test_entities_and_markup_in_a_segment_are_text_not_tags(self):
         target = os.path.join(self.folder, "entities.tmx")
