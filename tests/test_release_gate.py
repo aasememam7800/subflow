@@ -1,0 +1,218 @@
+# -*- coding: utf-8 -*-
+"""Offline checks for the fixed-set release-gate runner and result writer."""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ASR = os.path.join(ROOT, "tests", "asr-eval")
+if ASR not in sys.path:
+    sys.path.insert(0, ASR)
+
+import release_gate  # noqa: E402
+
+
+class SlotPlanTests(unittest.TestCase):
+    SHA = "50d0c354ffa2f1cc599c12adbe1ee7fb13ae851b"
+
+    def test_selected_slots_are_independent_and_model_pins_are_fixed(self):
+        jobs = release_gate.plan_matrix("msa,long", self.SHA, "refs/heads/fix/eval")
+        self.assertEqual([(job["slot"], job["model"]) for job in jobs],
+                         [("msa", "small"), ("long", "small")])
+        self.assertEqual(jobs[0]["revision"],
+                         "536b0662742c02347bc0e980a01041f333bce120")
+
+    def test_egyptian_keeps_the_existing_model_size_rows(self):
+        jobs = release_gate.plan_matrix("egyptian", self.SHA, "refs/heads/fix/eval")
+        self.assertEqual([(job["slot"], job["model"]) for job in jobs], [
+            ("egyptian", "small"), ("egyptian", "medium"),
+            ("egyptian", "large-v3")])
+
+    def test_invalid_target_slots_and_main_write_branch_are_refused(self):
+        with self.assertRaises(release_gate.GateError):
+            release_gate.plan_matrix("msa", "50d0c", "refs/heads/fix/eval")
+        with self.assertRaises(release_gate.GateError):
+            release_gate.plan_matrix("msa,other", self.SHA, "refs/heads/fix/eval")
+        with self.assertRaisesRegex(release_gate.GateError,
+                                    "results must not be written to main; dispatch from the evaluation branch"):
+            release_gate.plan_matrix("msa", self.SHA, "refs/heads/main")
+
+
+class SetValidationTests(unittest.TestCase):
+    def _make_locked_fixture(self, folder):
+        os.makedirs(os.path.join(folder, "audio"))
+        os.makedirs(os.path.join(folder, "refs"))
+        groups = {"egyptian": 30, "msa": 40, "english": 20, "noise": 4, "long": 1}
+        words = {"egyptian": 2293, "msa": 378, "english": 458, "noise": 201, "long": 893}
+        clips = []
+        files = {}
+        sequence = 0
+        for group, count in groups.items():
+            for position in range(count):
+                sequence += 1
+                clip_id = "%s-%03d" % (group, position + 1)
+                audio_rel = "audio/%s.wav" % clip_id
+                ref_rel = "refs/%s.txt" % clip_id
+                payloads = {
+                    audio_rel: ("audio-" + clip_id).encode("ascii"),
+                    ref_rel: ("0\t1000\tref-" + clip_id + "\n").encode("utf-8"),
+                }
+                for relative, data in payloads.items():
+                    path = os.path.join(folder, *relative.split("/"))
+                    with open(path, "wb") as handle:
+                        handle.write(data)
+                    files[relative] = {"sha256": hashlib.sha256(data).hexdigest(),
+                                       "bytes": len(data)}
+                clips.append({"id": clip_id, "group": group, "audio": audio_rel,
+                              "ref": ref_rel,
+                              "words": words[group] if position == 0 else 0})
+        lock = {"set": "v1", "totals": {"clips": 95,
+                 "groups": {name: {"clips": count} for name, count in groups.items()}},
+                "files": files, "rules": {"long_gap_seconds": 0.30}}
+        with open(os.path.join(folder, "set-v1.lock.json"), "w", encoding="utf-8") as handle:
+            json.dump(lock, handle, sort_keys=True)
+        with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8") as handle:
+            json.dump({"set": "v1", "clips": clips}, handle)
+        canonical = os.path.join(folder, "canonical-lock.json")
+        with open(canonical, "w", encoding="utf-8") as handle:
+            json.dump(lock, handle, sort_keys=True)
+        return canonical
+
+    def test_full_set_requires_the_tracked_lock_and_all_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            canonical = self._make_locked_fixture(folder)
+            info = release_gate.verify_generated_set(folder, canonical)
+            self.assertEqual(info["set_version"], "v1")
+            self.assertEqual(info["total_clips"], 95)
+            self.assertEqual(info["group_counts"]["msa"], 40)
+            with open(os.path.join(folder, "audio", "msa-001.wav"), "ab") as handle:
+                handle.write(b"changed")
+            with self.assertRaises(release_gate.GateError):
+                release_gate.verify_generated_set(folder, canonical)
+
+    def test_slot_output_must_have_every_expected_clip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = {"set": "v1", "clips": [{"id": "long-001", "group": "long",
+                                                   "words": 893}]}
+            path = os.path.join(folder, "manifest.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(manifest, handle)
+            out = os.path.join(folder, "srt")
+            os.makedirs(out)
+            with self.assertRaises(release_gate.GateError):
+                release_gate.verify_slot_outputs(folder, "long", out)
+            with open(os.path.join(out, "long-001.srt"), "w", encoding="utf-8") as handle:
+                handle.write("")
+            checked = release_gate.verify_slot_outputs(folder, "long", out)
+            self.assertEqual(checked["expected_clips"], 1)
+            self.assertEqual(checked["expected_words"], 893)
+
+
+class MetadataGateTests(unittest.TestCase):
+    def test_metadata_refuses_a_slot_with_one_srt_missing_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            canonical = SetValidationTests()._make_locked_fixture(folder)
+            manifest_path = os.path.join(folder, "manifest.json")
+            with open(manifest_path, encoding="utf-8") as handle:
+                manifest = json.load(handle)
+            egyptian = [clip for clip in manifest["clips"]
+                        if clip["group"] == "egyptian"]
+            srt_dir = os.path.join(folder, "srts")
+            os.makedirs(srt_dir)
+            for clip in egyptian[:-1]:
+                with open(os.path.join(srt_dir, clip["id"] + ".srt"), "w",
+                          encoding="utf-8") as handle:
+                    handle.write("")
+
+            results_path = os.path.join(folder, "results.json")
+            with open(results_path, "w", encoding="utf-8") as handle:
+                json.dump({"missing": [], "summary": {"clips": 30, "ref_words": 2293},
+                           "clips": [{} for _ in range(30)]}, handle)
+            metadata_path = os.path.join(folder, "run.json")
+            faster_whisper = types.ModuleType("faster_whisper")
+            faster_whisper.__version__ = "1.2.1"
+            ctranslate2 = types.ModuleType("ctranslate2")
+            ctranslate2.__version__ = "4.9.3"
+            with mock.patch.dict("sys.modules", {
+                    "faster_whisper": faster_whisper, "ctranslate2": ctranslate2}):
+                result = release_gate.main([
+                    "write-metadata",
+                    "--results-json", results_path,
+                    "--set-dir", folder,
+                    "--canonical-lock", canonical,
+                    "--srt-dir", srt_dir,
+                    "--slot", "egyptian",
+                    "--model", "small",
+                    "--target-sha", self._sha(),
+                    "--target-tree", "5aa4262df5897d320eaaadd53cf88966f17067a2",
+                    "--run-id", "123",
+                    "--run-attempt", "1",
+                    "--output-json", metadata_path,
+                ])
+            self.assertEqual(result, 2)
+            self.assertFalse(os.path.exists(metadata_path))
+
+    @staticmethod
+    def _sha():
+        return "50d0c354ffa2f1cc599c12adbe1ee7fb13ae851b"
+
+
+class ResultsRecordTests(unittest.TestCase):
+    def setUp(self):
+        self.meta = {
+            "complete": True, "set_verified": True, "set_version": "v1",
+            "set_lock_sha256": "a" * 64, "slot": "msa", "model": "small",
+            "model_repository": "Systran/faster-whisper-small",
+            "model_revision": release_gate.MODEL_REVISIONS["small"],
+            "target_sha": "50d0c354ffa2f1cc599c12adbe1ee7fb13ae851b",
+            "target_tree": "5aa4262df5897d320eaaadd53cf88966f17067a2",
+            "run_id": "123", "run_attempt": 1, "measured_at_utc": "2026-12-23T21:00:00Z",
+            "python_version": "3.11.9", "faster_whisper_version": "1.2.1",
+            "ctranslate2_version": "4.9.3",
+        }
+        self.results = {
+            "missing": [],
+            "summary": {"clips": 40, "ref_words": 378, "wer": 0.2, "cer": 0.1,
+                        "start_bias": -0.02, "start_mae": 0.15, "coverage": 0.99,
+                        "merged_cues": 2, "dropped_segments": 1, "split_segments": 3},
+            "clips": [{} for _ in range(40)],
+        }
+
+    def test_only_complete_verified_pinned_results_can_be_rendered(self):
+        row = release_gate.render_result_row(self.results, self.meta)
+        self.assertIn("50d0c354ffa2f1cc599c12adbe1ee7fb13ae851b", row)
+        self.assertIn("a" * 64, row)
+        self.assertIn(release_gate.MODEL_REVISIONS["small"], row)
+        self.assertIn("Python 3.11.9", row)
+        incomplete = dict(self.results, missing=["msa-01"])
+        with self.assertRaises(release_gate.GateError):
+            release_gate.render_result_row(incomplete, self.meta)
+        unverified = dict(self.meta, set_verified=False)
+        with self.assertRaises(release_gate.GateError):
+            release_gate.render_result_row(self.results, unverified)
+
+    def test_result_rows_are_upserted_by_run_slot_and_model(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "RESULTS.md")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("before\n" + release_gate.RESULTS_START + "\n"
+                             "| Run/slot/model | Date | Head | Tree | Set | Lock | Model | Runtime | Slot / model | Clips / words | WER / CER / timing / coverage | Merge / drop / split |\n"
+                             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+                             + release_gate.RESULTS_END + "\nafter\n")
+            row = release_gate.render_result_row(self.results, self.meta)
+            release_gate.update_results_file(path, [row])
+            release_gate.update_results_file(path, [row])
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertEqual(text.count(row), 1)
+            self.assertTrue(text.startswith("before\n"))
+            self.assertTrue(text.endswith("after\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

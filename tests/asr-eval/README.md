@@ -256,3 +256,30 @@ states CC BY-SA 4.0. Read `NOTICE.md` before you ship this folder anywhere: the 
 of the original corpus are not stated as clearly as the repackaging suggests, so keep
 this folder out of the installer and out of any public repository unless that is
 confirmed. The scoring script and the procedure are ours and are not affected.
+
+## Release-gate slot runs
+
+The manual workflow `.github/workflows/asr-eval-models.yml` takes a full
+`target_sha` and a comma-separated slot selection (`egyptian`, `msa`, `long`).
+It checks out that exact commit, uses the pinned small-model revision for all
+three gate slots, and retains the medium/large Egyptian model comparison.
+Each slot runs independently and can be selected again without rerunning the
+other slots.
+
+Every slot builds the prescribed set, compares its generated lock with the
+checked-in `set-v1.lock.json`, and runs `build_set.py --verify` before transcription.
+It refuses to score a slot unless every expected SRT exists; `write-metadata`
+rechecks both the lock and complete SRT set in its own invocation before it can
+mark a row complete or verified. Only complete metric JSON, run metadata and
+timing JSON are uploaded; the result table is also kept as a seven-day artifact
+as a fallback if the evaluation branch refuses the row commit. Audio, reference
+text and SRTs stay on the ephemeral runner. A verified slot's row is recorded in
+`RESULTS-v1.md` even if another selected slot fails. Before its first measured
+dispatch, the evaluation branch can be run once with `push_probe=true`; that skips
+measurement and asks the results job to push an empty test commit using its
+workflow token.
+
+The MSA result is a baseline, not a pass label. No previous-release MSA or long
+result is recorded. A weak MSA result holds release; the decision is to fix and
+remeasure, or explicitly ship without a quality claim. The workflow reports
+measurements and does not define a numeric MSA cutoff.
