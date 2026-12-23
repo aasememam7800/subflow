@@ -276,6 +276,58 @@ class StartCardEngineTest(WorkspaceFixture, unittest.TestCase):
         self.pick(card, "auto")
         self.assertTrue(dialog._sync_start_state())
 
+    def test_the_card_asks_about_the_engine_the_run_uses_not_the_one_the_picker_shows(self):
+        """The card's two questions are about the run's engine, not the picker's value.
+
+        The picker cannot show every engine: a preset that chose one this build's
+        list does not carry leaves `_fill_engines` on its first entry while
+        `run_engine()` keeps the chosen name. While the card is open those two
+        disagree, and a card that asks the picker asks about one engine while the
+        run uses another. That is the defect this branch closes, so the test makes
+        the two disagree on purpose and then asks which one the card asked about.
+        """
+        from subflow_qt.preflight import _fill_engines
+        from subflow_qt.state import MODE_TRANSCRIBE_TRANSLATE
+        engine, window = self.make(lang="en", settings={"translate_engine": "google"})
+        folder, (video,) = self.files("clip.mp4")
+        window.add_paths([video])
+        window.batch.mode = MODE_TRANSCRIBE_TRANSLATE
+        dialog, card = self.card_for(window)
+
+        # قالب اختار محرك مش في قايمة النسخة دي: القايمة بتنزل على أول عنصر،
+        # والتشغيل بيفضل المحرك المختار
+        window.batch.preset.engine_name = "hy-mt3"
+        window.batch.preset.engine_chosen = True
+        _fill_engines(card.engine, window.batch, window.batch.run_engine())
+        self.assertEqual(window.batch.run_engine(), "hy-mt3")
+        self.assertNotEqual(card.engine.currentData(), "hy-mt3",
+                            "the picker can show this engine, so the test proves nothing")
+
+        asked = []
+
+        def record(name, settings=None, src="", dst=""):
+            asked.append(str(name))
+            return "engine_missing" if str(name) == "hy-mt3" else ""
+
+        for attr in ("engine_run_problem", "engine_blocker", "engine_note"):
+            self.addCleanup(setattr, engine, attr, getattr(engine, attr, None))
+            setattr(engine, attr, record)
+
+        blocked = card._blocked_reason()
+        card._reason_text("note")
+        card._reason_text("blocker")
+        self.assertTrue(blocked, "the card allows a start on an engine that cannot run")
+        self.assertEqual(asked, ["hy-mt3", "hy-mt3", "hy-mt3"],
+                         "the card asked about %r, and the run uses %r"
+                         % (asked, window.batch.run_engine()))
+
+        # والتشغيل نفسه بيمشي بنفس اللي البطاقة سألت عنه
+        self.assertTrue(window.start_batch())
+        self.assertTrue(wait_until(self.app, lambda: not window.is_busy(), timeout=20))
+        self.assertTrue(engine.calls, "the run never reached the engine layer")
+        self.assertEqual(engine.calls[0][1].get("translate_engine"),
+                         window.batch.run_engine())
+
 
 if __name__ == "__main__":
     unittest.main()
