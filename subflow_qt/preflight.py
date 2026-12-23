@@ -16,6 +16,7 @@ from subtitles import DEFAULT_OUTLINE
 from . import bidi
 from .state import (MODE_TRANSCRIBE, MODE_TRANSCRIBE_TRANSLATE, MODE_TRANSLATE,
                     MODE_TRANSCRIBE_TRANSLATE_BURN, MIXED_SOURCE)
+from .lines import FlowLayout
 from .strings import tr
 from .widgets import button, label
 
@@ -32,23 +33,33 @@ class ModeRow(QtWidgets.QWidget):
         super().__init__(parent)
         self.mode = MODE_TRANSCRIBE
         self.blocked_reason = ""
-        layout = QtWidgets.QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        # صف الشيبس بيلف على سطر تاني بدل ما يتزنق: بالإنجليزي الأربعة مع
+        # بعض بيفرضوا ١١٣٦ بكسل على نافذة عرضها ١٠٦٠، والنتيجة إن كل زرار
+        # كان بيتقصّ في نص كلمته. والشرح بقى سطر تحتيهم بعرض الصف كله بدل
+        # ما ياخد عمود ضيق على اليمين.
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(4)
+        row = QtWidgets.QWidget()
+        row_layout = FlowLayout(row, spacing=8)
+        row_layout.setContentsMargins(0, 0, 0, 0)
         self.title = label("", "Hint")
         self.buttons = {}
-        layout.addWidget(self.title)
+        row_layout.addWidget(self.title)
         for key in MODES:
             chip = QtWidgets.QPushButton()
             chip.setObjectName("ModeChip")
             chip.setCheckable(True)
             chip.setCursor(QtCore.Qt.PointingHandCursor)
             chip.clicked.connect(lambda _c=False, k=key: self.select(k))
-            layout.addWidget(chip)
+            # الزرار بياخد اللي نصه محتاجه، ولو مش فاضي بيلف لسطر جديد
+            chip.setMinimumWidth(chip.sizeHint().width())
+            row_layout.addWidget(chip)
             self.buttons[key] = chip
+        root.addWidget(row)
         self.hint = label("", "Hint")
         self.hint.setWordWrap(True)
-        layout.addWidget(self.hint, 1)
+        root.addWidget(self.hint)
         self.buttons[MODE_TRANSCRIBE].setChecked(True)
 
     def select(self, mode):
@@ -66,6 +77,9 @@ class ModeRow(QtWidgets.QWidget):
         self.buttons[MODE_TRANSCRIBE_TRANSLATE].setText(tr("mode_transcribe_translate"))
         self.buttons[MODE_TRANSCRIBE_TRANSLATE_BURN].setText(tr("mode_transcribe_translate_burn"))
         self.buttons[MODE_TRANSLATE].setText(tr("mode_translate"))
+        for chip in self.buttons.values():
+            # النص بيتغيّر مع اللغة، فالحد الأدنى بيتحسب من النص الجديد
+            chip.setMinimumWidth(chip.sizeHint().width())
         self._refresh_hint()
 
     def _refresh_hint(self):
@@ -150,9 +164,18 @@ class PresetCard(QtWidgets.QFrame):
         self.quality.currentIndexChanged.connect(lambda _i: self._quality_changed())
         self.quality_note = label("", "Hint", wrap=True)
         self.device_hint = label("", "Hint")
+        # جملة طويلة (نصيحة CUDA): بتلفّ بدل ما تتقصّ في نصها
+        self.device_hint.setWordWrap(True)
         self.device.currentIndexChanged.connect(lambda _i: self._device_changed())
         for box in (self.src, self.dst, self.engine):
             box.currentIndexChanged.connect(lambda _i: self._refresh_engine_reason())
+        # عرض القوايم ما يتحددش بأطول عنصر فيها: «Automatic (GPU if it works,
+        # otherwise CPU)» كانت بتفرض على النافذة كلها عرض أطول من النافذة
+        # اللي بتفتحها، فالنص نفسه كان بيتقصّ في خانة أضيق منه.
+        for box in (self.src, self.dst, self.engine, self.style, self.device, self.quality):
+            box.setSizeAdjustPolicy(
+                QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            box.setMinimumContentsLength(8)
         self.src.currentIndexChanged.connect(self._source_chosen)
 
         for box in (self.name, self.out, self.naming):
@@ -369,7 +392,11 @@ class PresetCard(QtWidgets.QFrame):
         self.device.blockSignals(True)
         self.device.clear()
         for text, code in choices:
-            self.device.addItem(_i18n.t(text), code)
+            # «Automatic» بس، والشرح الكامل في التلميح: الجملة الطويلة كانت
+            # بتتحدد في خانتها (أو بتفرض عرض على النافذة كلها)، والسطر اللي
+            # تحت الخانة أصلاً بيقول اللي بيحصل على الجهاز ده.
+            self.device.addItem(_i18n.t(text) if code != "auto" else tr("device_auto"), code)
+        self.device.setToolTip(tr("device_auto_hint"))
         index = self.device.findData(current)
         self.device.setCurrentIndex(max(0, index))
         self.device.blockSignals(False)
@@ -580,7 +607,10 @@ class PreflightDialog(QtWidgets.QDialog):
         self.setObjectName("Preflight")
         self.setModal(True)
         self.setWindowFlags(QtCore.Qt.Dialog | QtCore.Qt.FramelessWindowHint)
-        self.setMinimumWidth(760)
+        # مفيش عرض أدنى ثابت: ٧٦٠ كان بيقفل النافذة على عرض أقل من اللي
+        # تخطيطها محتاجه (١١٣٦ بالإنجليزي)، فكل فتحة كانت بتقصّ الشيبس.
+        # العرض بيجي من التخطيط نفسه، والصفوف بتلفّ لما المكان يضيق.
+        self.setMinimumWidth(0)
 
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
