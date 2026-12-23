@@ -345,6 +345,10 @@ def step_script(text, name, number=259):
     return body.replace("${{ github.event.issue.number }}", str(number))
 
 
+class ResolverUnavailable(Exception):
+    """The repo's bash resolver could not be imported. That is a broken test."""
+
+
 def bash_that_works():
     """The bash this machine can actually run a script with, or "".
 
@@ -360,12 +364,14 @@ def bash_that_works():
     """
     try:
         from test_display_name import publish_shell
-    except Exception:
-        return ""
-    try:
-        return publish_shell()
-    except Exception:
-        return ""
+    except Exception as error:
+        # A resolver that cannot be imported is a broken test, not a machine
+        # without bash. Returning "" here would turn it into a skip that says
+        # "no usable bash", which is a lie about the cause and hides the break.
+        raise ResolverUnavailable(
+            "the bash resolver could not be imported from tests/test_display_name.py: "
+            "%s: %s" % (type(error).__name__, error))
+    return publish_shell()
 
 
 def run_step(script, mode, number=259):
