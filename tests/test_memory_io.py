@@ -270,7 +270,12 @@ class TmxTests(unittest.TestCase):
                 '</tu></body></tmx>')
         with self.assertRaises(memory_io.MemoryIOError) as caught:
             memory_io.read_tm(target)
-        self.assertIn("en", str(caught.exception))
+        message = str(caught.exception)
+        self.assertIn("en", message)
+        # الرسالة بتقول الحقيقة: الذاكرة مش قادرة تمثّل الزوج، والملف ما اتلمسش
+        # - مش نصيحة تمسح لهجة حقيقية.
+        self.assertIn("الملف زي ما هو", message)
+        self.assertNotIn("امسح", message)
 
     def test_a_srclang_that_names_neither_language_is_refused(self):
         target = os.path.join(self.folder, "wrong-source.tmx")
