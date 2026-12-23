@@ -13,6 +13,8 @@ import re
 import shutil
 import sys
 
+from atomic_write import atomic_write
+
 SECRET = re.compile(r"(api[_-]?key|token|secret|password|passwd|credential)", re.I)
 TAIL_LINES = 200
 
@@ -141,7 +143,7 @@ def default_path():
 def write(path=None, info=None):
     data = collect(info)
     target = path or default_path()
-    with open(target, "w", encoding="utf-8") as handle:
+    with atomic_write(target, encoding="utf-8") as handle:
         handle.write(render(data))
     return target
 

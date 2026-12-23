@@ -91,6 +91,8 @@ import importlib.util
 import json
 import os
 import queue
+
+from atomic_write import atomic_write
 import re
 import shutil
 import socket
@@ -1590,9 +1592,9 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         subtitles.fix_timings(rows), family)
     srt_path = os.path.join(OUT_DIR, name + ".srt")
     txt_path = os.path.join(OUT_DIR, name + ".txt")
-    with open(srt_path, "w", encoding="utf-8") as handle:
+    with atomic_write(srt_path, encoding="utf-8") as handle:
         handle.write(build_srt(fixed_rows))
-    with open(txt_path, "w", encoding="utf-8") as handle:
+    with atomic_write(txt_path, encoding="utf-8") as handle:
         handle.write(build_txt(rows))
     # إشارات الثقة الحقيقية جنب الترجمة، بلا نسبة مخترعة؛ فشلها لا يوقع الشغل
     try:
@@ -1601,7 +1603,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         confidence_data = qc.confidence_report(fixed_rows, row_signals)
         confidence_data["completeness"] = completeness
         confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
-        with open(confidence_path, "w", encoding="utf-8") as handle:
+        with atomic_write(confidence_path, encoding="utf-8") as handle:
             json.dump(confidence_data, handle, ensure_ascii=False, indent=1)
         if confidence_data["needs_review"]:
             log("Confidence: %d of %d line(s) need review (see %s)"
@@ -4120,7 +4122,7 @@ def write_srt_rows(path, rows):
         lines = [" ".join(part.split()) for part in text.split("\n")]
         blocks.extend([part for part in lines if part] or [""])
         blocks.append("")
-    with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
+    with atomic_write(path, encoding="utf-8", newline="\r\n") as handle:
         handle.write("\n".join(blocks))
 
 

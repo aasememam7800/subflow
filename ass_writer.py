@@ -21,6 +21,8 @@ libass بيسيب الخانة دي، فمفيش ضرر لو النص اتفرّ
 
 import unicodedata
 
+from atomic_write import atomic_write
+
 # علامة اتجاه من غير عرض: بتتضاف في آخر السطر لما آخر حرف محايد (رقم أو قوس
 # أو كلمة لاتينية) بعد نص عربي، عشان libass ما يقلبش ترتيب القوس.
 RLM = "\u200f"
@@ -227,7 +229,7 @@ def ssa_style_line(font="Arial", size=22, color="#FFFFFF", outline=2,
 # ---------- الكتابة ----------
 
 def _write(path, lines):
-    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as handle:
+    with atomic_write(path, encoding="utf-8-sig", newline="\r\n") as handle:
         handle.write("\n".join(lines))
     return None
 

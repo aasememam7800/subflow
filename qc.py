@@ -21,6 +21,8 @@ import subprocess
 import tempfile
 import threading
 
+from atomic_write import atomic_write
+
 import subtitles
 
 
@@ -356,7 +358,7 @@ FIELDS = ["index", "start", "end", "duration", "chars", "cps", "lines", "action"
 
 def write_report(path, report):
     """تقرير CSV (UTF-8 مع BOM عشان Excel يفتح العربي صح)."""
-    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+    with atomic_write(path, encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(FIELDS)
         for row in report or []:

@@ -20,6 +20,8 @@
 import csv
 import io
 import os
+
+from atomic_write import atomic_write
 import xml.etree.ElementTree as ElementTree
 
 GLOSSARY_EXTS = (".csv", ".tsv", ".txt")
@@ -398,7 +400,7 @@ def _write_csv(path, pairs, delimiter):
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
     try:
-        with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+        with atomic_write(path, encoding="utf-8-sig", newline="") as handle:
             writer = csv.writer(handle, delimiter=delimiter)
             writer.writerow(["source", "target"])
             for source, target in pairs:
@@ -556,7 +558,7 @@ def _write_tmx(path, pairs, source_lang=TMX_UNDETERMINED,
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
     try:
-        with open(path, "w", encoding="utf-8") as handle:
+        with atomic_write(path, encoding="utf-8") as handle:
             handle.write('<?xml version="1.0" encoding="utf-8"?>\n')
             handle.write(ElementTree.tostring(root, encoding="unicode"))
             handle.write("\n")

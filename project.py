@@ -17,6 +17,8 @@ import json
 import os
 import time
 
+from atomic_write import atomic_write
+
 FORMAT = "subflow-project"
 VERSION = 1
 EXTENSION = ".subflow"
@@ -104,7 +106,7 @@ def _retry(action, attempts=5, pause=0.1):
     raise last
 
 
-def save(project, path, atomic=True):
+def save(project, path):
     """بيحفظ المشروع. الكتابة ذرّية: مؤقت في نفس المجلد وبعدين os.replace."""
     path = str(path or "")
     if not path:
@@ -122,27 +124,11 @@ def save(project, path, atomic=True):
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
     text = json.dumps(project, ensure_ascii=False, indent=1)
-    if not atomic:
-        with open(path, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-        return path
-
-    temp = path + ".tmp"
-    with open(temp, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
-        handle.flush()
-        try:
-            os.fsync(handle.fileno())
-        except OSError:
-            pass          # fsync مش متاح على كل أنظمة الملفات، والكتابة نفسها تمت
     try:
-        _retry(lambda: os.replace(temp, path))
+        with atomic_write(path, encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
     except OSError as error:
-        try:
-            os.remove(temp)
-        except OSError:
-            pass
-        raise ProjectError("could not replace the project file: %s" % error)
+        raise ProjectError("could not write the project file: %s" % error)
     return path
 
 

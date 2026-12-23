@@ -138,7 +138,10 @@ class NoCycleTest(unittest.TestCase):
             source = handle.read()
         imported = set(re.findall(r"^\s*(?:import|from)\s+([A-Za-z_][\w.]*)",
                                   source, re.MULTILINE))
-        self.assertEqual(imported - {"hashlib", "json", "os"}, set())
+        # atomic_write is allowed because it imports the standard library only:
+        # the rule the test enforces is "no import that reaches the app", and a
+        # helper made of os, shutil, tempfile and contextlib does not.
+        self.assertEqual(imported - {"hashlib", "json", "os", "atomic_write"}, set())
 
 
 class AutoAfterTest(unittest.TestCase):

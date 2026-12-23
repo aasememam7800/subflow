@@ -11,6 +11,8 @@
 """
 import os
 
+from atomic_write import atomic_write
+
 # ويندوز: Notepad القديم بيقرا UTF-8 من غير BOM كأنه ANSI، فالعربي بيطلع رموز
 ENCODING_OUT = "utf-8-sig"
 _ENCODINGS = ("utf-8-sig", "utf-16", "cp1256", "latin-1")
@@ -89,7 +91,7 @@ def translate_lines(lines, dst, translate, progress=None, cancel=None, batch=BAT
 
 def write_lines(target, lines, trailing_newline=True):
     """كتابة الناتج بترميز يفهمه Notepad، وسطر جديد في الآخر زي الأصل."""
-    with open(target, "w", encoding=ENCODING_OUT, newline="\n") as handle:
+    with atomic_write(target, encoding=ENCODING_OUT, newline="\n") as handle:
         handle.write("\n".join(lines))
         if trailing_newline:
             handle.write("\n")
