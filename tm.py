@@ -40,9 +40,69 @@ def normalize(text):
     return value.casefold()
 
 
-def key_for(source, engine, formality="", content=""):
-    raw = "\x1f".join([normalize(source), str(engine or "").lower(),
-                       str(formality or ""), str(content or "")])
+# خط الحروف: بيتحدد من الحروف اللي في النص نفسه، مش من اسم اللغة.
+_SCRIPTS = (
+    ("arabic", re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]")),
+    ("hebrew", re.compile(r"[\u0590-\u05ff]")),
+    ("cyrillic", re.compile(r"[\u0400-\u04ff]")),
+    ("greek", re.compile(r"[\u0370-\u03ff]")),
+    ("cjk", re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")),
+    ("latin", re.compile(r"[A-Za-z\u00c0-\u024f\u1e00-\u1eff]")),
+)
+# اللغة الهدف ← خطها. اللي مش في الجدول لاتيني: أغلب لغات البرنامج كده،
+# والجدول بيتوسّع لما تيجي لغة بخط تاني.
+TARGET_SCRIPTS = {
+    "ar": "arabic", "fa": "arabic", "ur": "arabic", "ps": "arabic", "ku": "arabic",
+    "he": "hebrew", "yi": "hebrew",
+    "ru": "cyrillic", "uk": "cyrillic", "bg": "cyrillic", "sr": "cyrillic",
+    "mk": "cyrillic", "be": "cyrillic",
+    "el": "greek",
+    "zh": "cjk", "ja": "cjk", "ko": "cjk",
+}
+
+
+def script_of(text):
+    """خط الحروف الموجودة في النص، أو "" لما مفيش حروف خالص.
+
+    نص من أرقام وعلامات بس مالوش خط، ومالوش رأي: صف فيه رقم لازم يعدّي،
+    لأن رفضه أخطر من العيب اللي الحماية دي بتصلحه.
+    """
+    # الحروف بس: الأرقام العربية الهندية (٠-٩) جوه نطاق الخط العربي، لكنها
+    # أرقام مش حروف، وصف فيها رقم مالوش رأي.
+    letters = "".join(ch for ch in str(text or "") if ch.isalpha())
+    if not letters:
+        return ""
+    for name, pattern in _SCRIPTS:
+        if pattern.search(letters):
+            return name
+    return ""
+
+
+def target_script(lang):
+    """خط اللغة الهدف من كودها، ولاتيني للّي مش في الجدول."""
+    return TARGET_SCRIPTS.get(str(lang or "").lower(), "latin")
+
+
+def script_fits(text, target_lang):
+    """الصف ينفع للغة الهدف؟ النص اللي مالوش حروف بينفع دايمًا."""
+    found = script_of(text)
+    return not found or found == target_script(target_lang)
+
+
+def key_for(source, engine, formality="", content="", source_lang="", target_lang=""):
+    """المفتاح: النص المطبّع + المحرك + الصيغة + نوع المحتوى + زوج اللغة.
+
+    زوج اللغة كان ناقص، فترجمة عربية محفوظة كانت بترجع لطلب كوري: نفس الجملة
+    ونفس المحرك ونفس الصيغة = نفس المفتاح، واللغة اللي اتطلب بيها مش في الحساب.
+    """
+    parts = [normalize(source), str(engine or "").lower(),
+             str(formality or ""), str(content or "")]
+    src, dst = str(source_lang or "").lower(), str(target_lang or "").lower()
+    if src or dst:
+        parts.extend([src, dst])
+    # من غير زوج، المفتاح لازم يطلع نفس بايتات مفتاح 4.0.0: أربعة أجزاء بفاصل
+    # واحد. زيادة فاصلين فاضيين بتخلي كل صف في ذاكرة موجودة مش موجود.
+    raw = "\x1f".join(parts)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -80,13 +140,32 @@ class Memory(object):
             self.conn.executescript(SCHEMA)
             self.conn.commit()
 
-    def get(self, source, engine, formality="", content=""):
-        with self._lock:
-            row = self.conn.execute("SELECT target FROM tm WHERE key = ?",
-                                    (key_for(source, engine, formality, content),)).fetchone()
-        return row[0] if row else None
+    def get(self, source, engine, formality="", content="", source_lang="", target_lang=""):
+        """الترجمة المحفوظة، وبعدين صف 4.0.0 اللي من غير زوج.
 
-    def put(self, source, target, engine, formality="", content=""):
+        القراءة بزوج بتجرّب مفتاح الزوج الأول. لو ملقاتش، بتجرّب المفتاح القديم
+        من غير زوج، لأن كل صف كتبته 4.0.0 (وكل صف جاي من TMX) مكتوب بيه.
+        من غير المحاولة التانية الذاكرة القديمة بتفضل موجودة ومش بتُقرأ.
+        """
+        keys = [key_for(source, engine, formality, content, source_lang, target_lang)]
+        if source_lang or target_lang:
+            keys.append(key_for(source, engine, formality, content))
+        with self._lock:
+            for position, key in enumerate(keys):
+                row = self.conn.execute("SELECT target FROM tm WHERE key = ?",
+                                        (key,)).fetchone()
+                if not row:
+                    continue
+                # الصف اللي من غير زوج هو احتياطي: بياخد دوره بس لو خط حروفه
+                # ينفع للغة الهدف. صف فرنساوي في خانة ألماني بيتخطى، والصف
+                # اللي فيه أرقام بس مالوش خط فبيعدّي.
+                if position and not script_fits(row[0], target_lang):
+                    continue
+                return row[0]
+        return None
+
+    def put(self, source, target, engine, formality="", content="",
+            source_lang="", target_lang=""):
         if not str(source or "").strip() or not str(target or "").strip():
             return False
         with self._lock:
@@ -96,13 +175,13 @@ class Memory(object):
                 # المفتاح من النص المطبّع، لكن العمود بيحفظ النص زي ما المستخدم
                 # كتبه: التصدير لملف TMX بيمشي على العمود ده، والتطبيع بيضيّع
                 # حالة الحروف والتشكيل.
-                (key_for(source, engine, formality, content),
+                (key_for(source, engine, formality, content, source_lang, target_lang),
                  " ".join(str(source).split()), str(target),
                  str(engine or "").lower(), str(formality or ""), str(content or "")))
             self.conn.commit()
         return True
 
-    def put_many(self, rows, engine=""):
+    def put_many(self, rows, engine="", source_lang="", target_lang=""):
         """كتابة دفعة في معاملة واحدة: إما كلها تتكتب أو ولا صف يتكتب.
 
         rows: [(أصل، ترجمة)] أو [(أصل، ترجمة، صيغة، نوع محتوى)].
@@ -124,7 +203,8 @@ class Memory(object):
                         "VALUES (?,?,?,?,?,?) "
                         "ON CONFLICT(key) DO UPDATE SET target=excluded.target, "
                         "updated=CURRENT_TIMESTAMP",
-                        (key_for(source, engine, formality, content),
+                        (key_for(source, engine, formality, content,
+                                 source_lang, target_lang),
                          " ".join(str(source).split()), str(target),
                          str(engine or "").lower(), str(formality or ""),
                          str(content or "")))
