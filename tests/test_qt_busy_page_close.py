@@ -171,5 +171,83 @@ class BusyPageCloseTests(unittest.TestCase):
         return False
 
 
+WINDOWS = sys.platform.startswith("win")
+
+
+@unittest.skipUnless(
+    WINDOWS,
+    "the X is a spontaneous close event, and a spontaneous close event needs a "
+    "real window system: this platform cannot deliver one, so the case is not "
+    "run here rather than being covered by inference")
+class TheXButtonTests(unittest.TestCase):
+    """زرار X نفسه: حدث قفل من نظام النوافذ، مش نداء على `close()`.
+
+    الفرق مش شكلي: `event.spontaneous()` هو اللي بيفرّق بين «بني آدم طلب
+    القفل» و«حاجة برمجية طلبته». الاختبارات التانية بتوصل لباب Escape، وده
+    الباب اللي كل الناس بتستعمله.
+    """
+
+    WM_CLOSE = 0x0010
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def tearDown(self):
+        for page in getattr(self, "_pages", []):
+            runner = getattr(page, "runner", None)
+            if runner is not None:
+                runner.terminate()
+                runner.wait(2000)
+
+    def dialog(self, page, grace_ms=150):
+        self._pages = getattr(self, "_pages", [])
+        self._pages.append(page)
+        original = window_module.CLOSE_GRACE_MS
+        window_module.CLOSE_GRACE_MS = grace_ms
+        self.addCleanup(setattr, window_module, "CLOSE_GRACE_MS", original)
+        dialog = window_module._BusyPageDialog(page)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        self.assertTrue(self.wait_for(lambda: dialog.isVisible()))
+        return dialog
+
+    def press_the_x(self, dialog):
+        """WM_CLOSE على الشباك الحقيقي: نفس اللي بيحصل لما حد يدوس X."""
+        import ctypes
+        ctypes.windll.user32.PostMessageW(int(dialog.winId()), self.WM_CLOSE, 0, 0)
+
+    def test_the_x_asks_and_waiting_keeps_the_window_and_the_work(self):
+        page = BusyPage()
+        dialog = self.dialog(page)
+        asked = []
+        dialog.ask_wait_or_force = lambda: asked.append(True) or False
+        self.press_the_x(dialog)
+        self.assertTrue(self.wait_for(lambda: asked), "the X closed the window without asking")
+        self.assertTrue(dialog.isVisible(), "the window closed although the person chose to wait")
+        self.assertTrue(page.runner.isRunning(), "the work was stopped although the person chose to wait")
+
+    def test_the_x_with_close_anyway_cancels_the_work_and_closes(self):
+        page = BusyPage()
+        dialog = self.dialog(page)
+        asked = []
+        dialog.ask_wait_or_force = lambda: asked.append(True) or True
+        self.press_the_x(dialog)
+        self.assertTrue(self.wait_for(lambda: asked), "the X did not ask")
+        self.assertTrue(self.wait_for(lambda: page.cancelled >= 2),
+                        "the force close did not ask the work to stop")
+        self.assertTrue(self.wait_for(lambda: not dialog.isVisible()),
+                        "the force close did not close the window")
+
+    def wait_for(self, condition, seconds=10.0):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            self.app.processEvents()
+            if condition():
+                return True
+            time.sleep(0.02)
+        return False
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
