@@ -109,7 +109,9 @@ def _remove_quietly(path):
 
 def _sync_file(path):
     """Push the temp file's own bytes to the device before it is renamed."""
-    descriptor = os.open(path, os.O_RDONLY)
+    # O_RDWR مش O_RDONLY: على ويندوز الفلاش بيترفض على مقبض من غير صلاحية كتابة،
+    # وO_RDONLY هنا كان هيوقّع كل حفظ ذرّي، مش تصدير الـPDF لوحده.
+    descriptor = os.open(path, os.O_RDWR)
     try:
         os.fsync(descriptor)
     finally:
@@ -162,5 +164,6 @@ def atomic_write(path, encoding="utf-8", newline=None, errors=None):
         with open(temp, "w", encoding=encoding, newline=newline,
                   errors=errors) as handle:
             yield handle
+            # flush بس: الـfsync بيتعمل مرة واحدة في atomic_path، على الملف
+            # المقفول - قاعدة واحدة في مكان واحد
             handle.flush()
-            os.fsync(handle.fileno())
