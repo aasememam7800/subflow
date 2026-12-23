@@ -51,8 +51,24 @@ def _sync_folder(folder):
 # replacing it is then a sharing violation rather than a failure. The retry is
 # here, in the one rule, so every writer gets it instead of each caller
 # remembering to wrap os.replace.
-REPLACE_ATTEMPTS = 20
+REPLACE_ATTEMPTS = 15
 REPLACE_PAUSE = 0.01
+
+
+class AtomicWriteError(OSError):
+    """The write did not land, and this names the destination that survived.
+
+    A subclass of OSError so every caller that already turns OSError into its
+    own displayable error keeps doing exactly that - memory_io's MemoryIOError
+    and project's ProjectError both wrap it without knowing it exists.
+    """
+
+    def __init__(self, destination, attempts, reason):
+        self.destination = destination
+        self.attempts = attempts
+        super(AtomicWriteError, self).__init__(
+            "could not replace %s after %d attempt(s): %s"
+            % (destination, attempts, reason))
 
 
 def _replace(temp, destination):
@@ -68,7 +84,7 @@ def _replace(temp, destination):
                 raise
             last = error
         time.sleep(REPLACE_PAUSE * (attempt + 1))
-    raise last
+    raise AtomicWriteError(destination, REPLACE_ATTEMPTS, last)
 
 
 def _keep_mode(destination, temp):

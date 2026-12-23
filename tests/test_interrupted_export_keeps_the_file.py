@@ -12,12 +12,14 @@ back 0 bytes, because the destination is truncated at open.
 import os
 import subprocess
 import sys
+import time
 import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import atomic_write  # noqa: E402
 import memory_io  # noqa: E402
 import qc  # noqa: E402
 import text_translate  # noqa: E402
@@ -259,6 +261,39 @@ class InterruptedExportTests(unittest.TestCase):
                 self._die_inside_a_writer(module_name, function_name, target)
                 self.assertEqual(read(target), payload,
                                  "%s lost the file it was writing over" % function_name)
+
+
+    def test_a_destination_that_never_lets_go_fails_loudly_and_bounded(self):
+        # Windows holds a destination open for a moment and os.replace raises a
+        # sharing violation. The retry is bounded and the give-up names the
+        # destination, so a stuck file is an error rather than a hang.
+        target = self.path("memory.tmx")
+        payload = b"the bytes that must survive\n" * 100
+        seed(target, payload)
+        original = os.replace
+        attempts = []
+
+        def refuse(source, destination):
+            attempts.append(destination)
+            raise PermissionError(13, "Access is denied")
+
+        os.replace = refuse
+        try:
+            started = time.time()
+            with self.assertRaises(memory_io.MemoryIOError) as caught:
+                memory_io.write_tm(target, PAIRS)
+            elapsed = time.time() - started
+        finally:
+            os.replace = original
+
+        message = str(caught.exception)
+        self.assertIn(target, message, "the error does not name the destination")
+        self.assertIn("attempt", message)
+        self.assertEqual(len(attempts), atomic_write.REPLACE_ATTEMPTS,
+                         "the retry is not bounded by REPLACE_ATTEMPTS")
+        self.assertLess(elapsed, 10, "the give-up took too long to be a bounded retry")
+        self.assertEqual(read(target), payload)
+        self.assertEqual(leftovers(self.folder), [])
 
 
     def test_the_other_writers_go_through_the_same_rule(self):
