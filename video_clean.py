@@ -3228,7 +3228,7 @@ class App:
         if chosen == "auto":
             chosen = ""
         source = LAST_DETECTED or chosen
-        engine = self.settings.get("translate_engine", "google")
+        engine = engine_from_settings(self.settings)
         if target and target != "off" and not source:
             log("Automatic translation skipped: the source language was not detected, "
                 "so the subtitles stay as transcribed and are not translated")
@@ -5203,6 +5203,18 @@ def file_label(path):
     return text
 
 
+def engine_from_settings(settings):
+    """المحرك المختار، والافتراضي لما المفتاح مش موجود.
+
+    الافتراضي هو محرك البرنامج (`translate.DEFAULT_ENGINE`, اللي هو "auto")،
+    مش "google": "google" مش في `translate.ENGINES` في البايلد ده أصلًا -
+    ENGINES هي ["auto"] + OFFLINE_ENGINES، والتحميل بيحوّل أي قيمة برّاها
+    للافتراضي. فالرقم القديم كان بيسمّي محرك البرنامج مش بيوفّره، والقرار ده
+    كان مكتوب تلات مرات: مسار الترجمة، وبانل اختيار المحرك، و`engine()`.
+    """
+    return str((settings or {}).get("translate_engine") or translate.DEFAULT_ENGINE)
+
+
 def engine_note_keys(engine):
     """مفاتيح الملاحظات اللي تتعرض تحت اختيار المحرك.
 
@@ -5910,7 +5922,7 @@ class TranslateTab:
         engine_row.pack(fill="x", pady=(8, 0))
         tk.Label(engine_row, text=t("Translation engine"), bg="#ffffff",
                  anchor="e").pack(side="right", padx=(0, 6))
-        self._engine = settings.get("translate_engine", "google")
+        self._engine = engine_from_settings(settings)
         self.engine_box = ttk.Combobox(
             engine_row, state="readonly", width=20,
             values=[t(translate.ENGINE_LABEL[name]) for name in translate.ENGINES])
@@ -5953,7 +5965,7 @@ class TranslateTab:
         self.refresh_info()
 
     def engine(self):
-        return getattr(self, "_engine", "google")
+        return getattr(self, "_engine", translate.DEFAULT_ENGINE)
 
     def on_from(self, event=None):
         self.from_code = self.code_of(self.from_box.get(), self.from_code)
