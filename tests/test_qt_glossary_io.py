@@ -19,7 +19,7 @@ import i18n
 import memory_io
 from subflow_qt import theme
 from subflow_qt.window import MainWindow
-from test_qt import FakeEngine
+from test_qt import FakeEngine, wait_until
 
 
 class GlossaryIoTest(unittest.TestCase):
@@ -121,21 +121,15 @@ class GlossaryIoTest(unittest.TestCase):
         self.assertTrue(worker_started.wait(5), "the import worker never started")
         self.app.processEvents()
         self.assertTrue(page.is_busy())
-        # الإغلاق لازم يوصل للانتظار والعامل لسه شغال، وبعدين يستنى فعلًا.
-        # نسخة main بتعمل ده بخطّاف على wait_for_thread؛ الطريقة القديمة كانت
-        # بتقيس الزمن وتفترض إن العامل هيخلص لوحده، وده كان بيعدّي بالحظ.
-        original_wait = page.wait_for_thread
-
-        def release_and_wait(timeout_ms):
-            self.assertEqual(finished, [], "close must reach the wait while the worker is active")
-            release_worker.set()
-            return original_wait(timeout_ms)
-
-        with mock.patch.object(page, "wait_for_thread", side_effect=release_and_wait) as wait:
-            self.assertTrue(dialog.close())
-        wait.assert_called_once()
+        # القفل ما بيستناش على خيط الواجهة وما بيقفلش على شغل شغال: بيرفض،
+        # والشغل بيكمّل، والنافذة بتقفل لما يخلص فعلًا.
+        self.assertFalse(dialog.close(), "the window closed over a running import")
+        self.assertTrue(page.is_busy(), "the refused close cut the import off")
+        release_worker.set()
+        self.assertTrue(wait_until(self.app, lambda: not page.is_busy()),
+                        "the import never finished after the close was refused")
         self.assertEqual(len(finished), 1)
-        self.assertFalse(page.is_busy())
+        self.assertTrue(dialog.close(), "the window did not close after the work stopped")
 
     def test_a_failing_import_shows_the_reason_and_unlocks_the_buttons(self):
         engine, page = self.make()

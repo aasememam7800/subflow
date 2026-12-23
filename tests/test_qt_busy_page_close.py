@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
-"""نافذة فيها شغل في خيط: القفل ما بيقفلش على الخيط، وبيقول للمستخدم إيه اللي شغال.
+"""نافذة فيها شغل في خيط: القفل ما بيجمّدش الواجهة، وما بيقفلش على الشغل.
 
-العيب اللي الاختبار بيمسكه: `_BusyPageDialog.closeEvent` كان بيستنى ٨ ثواني
-وبعدين يقفل برضه، سواء الخيط وقف أو لأ. النافذة تقفل والخيط لسه شغال: العملية
-تفضل عايشة من غير نافذة، أو تكسر عند الخروج، والشغل اللي في الخيط يضيع.
+العيب اللي الاختبار بيمسكه: `_BusyPageDialog.closeEvent` كان بيستنى ٨ ثواني على
+خيط الواجهة (فالنافذة بتتجمد قبل السؤال) وبعدين يقفل برضه (فالخيط بيفضل شغال
+بعد ما النافذة تختفي).
 
-الاختبار بيدخل من الباب: حدث قفل حقيقي على نافذة حقيقية، وصفحة خيطها ما بيوقفش.
+الاختبار بيدخل من الباب: عامل حقيقي ما بيوقفش، وضغطة قفل على نافذة ظاهرة،
+والسؤال، وكل اختيار من الاتنين.
 """
 import os
 import sys
+import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -30,20 +32,37 @@ except Exception:                                     # pragma: no cover
 from subflow_qt import window as window_module  # noqa: E402
 
 
-class StuckPage(object):
-    """صفحة خيطها ما بيوقفش: كل نداء انتظار بيرجع False."""
+if HAVE_QT:
+    class StubbornWorker(QtCore.QThread):
+        """عامل حقيقي بيلفّ لحد ما يتقاله يقف - والطلب بيتجاهله.
 
-    def __init__(self, stops=False):
-        self.stops = stops
-        self.waited = []
-        self.thread = object()          # الخيط نفسه: لازم يفضل في إيد الصفحة
+        العامل اللي ما بيستجيبش للطلب هو الحالة اللي القفل القديم كان بيقفل
+        عليها. الاختبار بيسيبه شغال فعلًا، مش بيدّعي إنه شغال.
+        """
 
-    def is_busy(self):
-        return True
+        def __init__(self):
+            super(StubbornWorker, self).__init__()
+            self.stop_requested = 0
 
-    def wait_for_thread(self, timeout_ms=8000):
-        self.waited.append(timeout_ms)
-        return self.stops
+        def run(self):
+            while True:
+                time.sleep(0.01)
+
+    class BusyPage(QtWidgets.QWidget):
+        """صفحة بخيط حقيقي: `is_busy` من الخيط نفسه، و`cancel` بتسجّل الطلب."""
+
+        def __init__(self):
+            super(BusyPage, self).__init__()
+            self.runner = StubbornWorker()
+            self.runner.start()
+            self.cancelled = 0
+            self.status = QtWidgets.QLabel(self)
+
+        def is_busy(self):
+            return self.runner.isRunning()
+
+        def cancel(self):
+            self.cancelled += 1
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
@@ -52,80 +71,104 @@ class BusyPageCloseTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
-    def dialog(self, page):
+    def tearDown(self):
+        for page in getattr(self, "_pages", []):
+            runner = getattr(page, "runner", None)
+            if runner is not None:
+                runner.terminate()
+                runner.wait(2000)
+
+    def dialog(self, page, grace_ms=None):
+        self._pages = getattr(self, "_pages", [])
+        self._pages.append(page)
+        if grace_ms is not None:
+            original = window_module.CLOSE_GRACE_MS
+            window_module.CLOSE_GRACE_MS = grace_ms
+            self.addCleanup(setattr, window_module, "CLOSE_GRACE_MS", original)
         dialog = window_module._BusyPageDialog(page)
         self.addCleanup(dialog.deleteLater)
         return dialog
 
-    def test_a_close_over_a_thread_that_did_not_stop_leaves_the_window_open(self):
-        page = StuckPage(stops=False)
+    def test_the_close_does_not_block_the_ui_thread(self):
+        page = BusyPage()
         dialog = self.dialog(page)
         dialog.show()
-        closed = []
-        dialog.finished.connect(lambda result: closed.append(result))
-
-        dialog.close()                    # حدث قفل حقيقي، مش نداء على الدالة
+        started = time.time()
+        dialog.reject()
         self.app.processEvents()
+        spent = time.time() - started
+        self.assertLess(spent, 0.5,
+                        "the close blocked the UI thread for %.2f s on a stuck worker" % spent)
+        self.assertTrue(dialog.isVisible(), "the window closed over a running worker")
+        self.assertEqual(page.cancelled, 1,
+                         "the close did not ask the work to stop")
 
-        self.assertTrue(dialog.isVisible(),
-                        "the window closed over a thread that never stopped")
-        self.assertEqual(closed, [], "the window reported itself closed")
-        self.assertEqual(page.waited, [window_module.CLOSE_GRACE_MS],
-                         "the close did not wait the full grace before deciding")
-        self.assertIsNotNone(page.thread,
-                             "the thread was dropped by the window that refused to close")
+    def test_waiting_keeps_the_window_open_and_the_work_running(self):
+        page = BusyPage()
+        dialog = self.dialog(page, grace_ms=150)
+        asked = []
+        dialog.ask_wait_or_force = lambda: asked.append(True) or False
+        dialog.show()
+        dialog.reject()
+        self.assertTrue(self.wait_for(lambda: asked), "the prompt never appeared")
+        self.assertTrue(dialog.isVisible(), "the window closed although the person chose to wait")
+        self.assertTrue(page.runner.isRunning(), "the work was stopped although the person chose to wait")
 
-    def test_a_close_after_the_thread_stopped_closes_the_window(self):
-        page = StuckPage(stops=True)
+    def test_closing_anyway_cancels_the_work_and_says_so(self):
+        page = BusyPage()
+        dialog = self.dialog(page, grace_ms=150)
+        dialog.ask_wait_or_force = lambda: True
+        dialog.show()
+        dialog.reject()
+        self.assertTrue(self.wait_for(lambda: page.cancelled >= 2),
+                        "the force close did not ask the work to stop")
+        self.assertTrue(self.wait_for(lambda: not dialog.isVisible()),
+                        "the force close did not close the window")
+
+    def test_a_programmatic_close_is_refused_without_a_prompt(self):
+        page = BusyPage()
         dialog = self.dialog(page)
+        asked = []
+        dialog.ask_wait_or_force = lambda: asked.append(True) or True
         dialog.show()
         dialog.close()
         self.app.processEvents()
-        self.assertFalse(dialog.isVisible(), "a stopped thread still blocked the close")
-        self.assertEqual(page.waited, [window_module.CLOSE_GRACE_MS])
+        self.assertTrue(dialog.isVisible(), "a programmatic close closed over a running worker")
+        self.assertEqual(asked, [], "a prompt nobody can answer was opened")
+        self.assertIn("ما بتقفلش", page.status.text(),
+                      "the refused close did not say why on the page")
 
-    def test_an_idle_page_closes_without_waiting(self):
-        class Idle(object):
+    def test_an_idle_page_closes_without_asking(self):
+        class Idle(QtWidgets.QWidget):
             def __init__(self):
-                self.waited = []
+                super(Idle, self).__init__()
+                self.cancelled = 0
 
             def is_busy(self):
                 return False
 
-            def wait_for_thread(self, timeout_ms=8000):
-                self.waited.append(timeout_ms)
-                return True
+            def cancel(self):
+                self.cancelled += 1
 
         page = Idle()
         dialog = self.dialog(page)
+        asked = []
+        dialog.ask_wait_or_force = lambda: asked.append(True) or True
         dialog.show()
         dialog.close()
         self.app.processEvents()
-        self.assertFalse(dialog.isVisible())
-        self.assertEqual(page.waited, [], "an idle window waited on a thread it has not got")
+        self.assertFalse(dialog.isVisible(), "an idle window did not close")
+        self.assertEqual(asked, [], "an idle window asked a question")
+        self.assertEqual(page.cancelled, 0, "an idle window asked the work to stop")
 
-    def test_a_person_choosing_to_wait_keeps_the_window_open(self):
-        page = StuckPage(stops=False)
-        dialog = self.dialog(page)
-        dialog.ask_wait_or_force = lambda: False
-        self.assertFalse(dialog._close_allowed(True),
-                         "the window closed although the person chose to wait")
-
-    def test_a_person_choosing_to_force_closes_over_the_thread(self):
-        page = StuckPage(stops=False)
-        dialog = self.dialog(page)
-        dialog.ask_wait_or_force = lambda: True
-        self.assertTrue(dialog._close_allowed(True),
-                        "the force choice did not close the window")
-
-    def test_a_programmatic_close_never_asks_and_never_forces(self):
-        page = StuckPage(stops=False)
-        dialog = self.dialog(page)
-        asked = []
-        dialog.ask_wait_or_force = lambda: asked.append(True) or True
-        self.assertFalse(dialog._close_allowed(False),
-                         "a programmatic close forced itself over a running thread")
-        self.assertEqual(asked, [], "a dialog nobody can answer was opened")
+    def wait_for(self, condition, seconds=5.0):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            self.app.processEvents()
+            if condition():
+                return True
+            time.sleep(0.02)
+        return False
 
 
 if __name__ == "__main__":
