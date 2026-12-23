@@ -139,6 +139,41 @@ class BundleTests(unittest.TestCase):
                 self.assertNotIn(key, payload,
                                  "the install key is inside %s" % name)
 
+    def test_the_key_exclusion_is_one_place_and_it_holds(self):
+        """الاستثناء في دالة واحدة، والاختبار على المكان ده نفسه.
+
+        المسارين - مجلد الجلسة والمجلد اللي فوقه - بيمشوا على نفس الدالة، فلو
+        الاستثناء اتحرك من هنا، الاتنين بيسيبوا المفتاح مع بعض.
+        """
+        folder = os.path.join(self.root, "one")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "events.key"), "wb") as handle:
+            handle.write(b"secret-key-bytes")
+        with open(os.path.join(folder, "run-1.txt"), "w", encoding="utf-8") as handle:
+            handle.write("started\n")
+        found = session_bundle._collect(folder, "x/", [])
+        names = [name for name, _path in found]
+        self.assertEqual(names, ["x/run-1.txt"],
+                         "the key joined the bundle, or a file went missing: %s" % names)
+
+    def test_a_key_inside_a_session_folder_never_enters_the_bundle(self):
+        """المفتاح جوا مجلد الجلسة نفسه، مش جنبه: المسار التاني من الاتنين."""
+        folder = self.session()
+        session = [os.path.join(folder, name) for name in os.listdir(folder)
+                   if os.path.isdir(os.path.join(folder, name))][0]
+        key = b"a-key-written-inside-the-session"
+        with open(os.path.join(session, "events.key"), "wb") as handle:
+            handle.write(key)
+        out = os.path.join(self.root, "bundle.zip")
+        session_bundle.build(folder, out)
+        with zipfile.ZipFile(out) as bundle:
+            names = bundle.namelist()
+            for name in names:
+                self.assertNotIn(key, bundle.read(name),
+                                 "the key inside the session folder is in %s" % name)
+        self.assertFalse(any(name.endswith("events.key") for name in names),
+                         "the key is a member of the bundle: %s" % names)
+
     def test_the_manifest_says_how_many_lines_lost_more_than_a_path(self):
         folder = self.session()
         session = [os.path.join(folder, name) for name in os.listdir(folder)][0]

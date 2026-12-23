@@ -176,15 +176,9 @@ def _session_files(folder):
     if sessions:
         for session in sessions:
             _collect(session, os.path.basename(session) + "/", found)
-        for name in sorted(os.listdir(folder)):
-            path = os.path.join(folder, name)
-            if not os.path.isfile(path):
-                continue
-            if name == "events.key":
-                continue          # المفتاح مايدخلش حزمة أبدًا
-            if not _classify(name):
-                raise BundleRefused(path, "not a file this bundle knows how to classify")
-            found.append(("root/" + name, path))
+        # نفس الدالة اللي بتقرا مجلد الجلسة، عن قصد: استثناء events.key لازم
+        # يكون في مكان واحد، وإلا أول حد يعيد ترتيب المسار التاني بيفتح ثغرة
+        _collect(folder, "root/", found)
         return found
     return _collect(folder, "", found)
 
