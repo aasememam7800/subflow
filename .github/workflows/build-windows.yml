@@ -2,7 +2,7 @@ name: Build Windows exe
 
 on:
   pull_request:
-    branches: [ main ]
+    branches: [ main, ci/probe-base ]
   push:
     branches: [ main ]
   # The merge queue builds its own temporary merge of main and the pull request
