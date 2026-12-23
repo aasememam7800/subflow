@@ -1794,6 +1794,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
             os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
             self.engine.save_subs(target, rows)
+            # التصدير ده هو اللي بيتحرق بعدين، فلازم ياخد الحجب معاه من
+            # مستند المحرر: من غير كده السطر المحجوب بيطلع للنار بنص المصدر.
+            self.lineset.write_document(target, rows)
             entry.srt = target
         except Exception:
             self.engine.log_exception("exporting the srt failed")

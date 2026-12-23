@@ -57,10 +57,11 @@ def source_digest(rows):
 class Cue(object):
     """سطر واحد في الترجمة: التوقيت والنص، ومين كتب النص، وأصله."""
 
-    __slots__ = ("start", "end", "text", "source", "origin", "stale", "mark")
+    __slots__ = ("start", "end", "text", "source", "origin", "stale", "mark",
+                 "blocked")
 
     def __init__(self, start=0.0, end=0.0, text="", source="", origin=MACHINE,
-                 stale=False, mark=None):
+                 stale=False, mark=None, blocked=False):
         self.start = float(start)
         self.end = float(end)
         self.text = str(text or "")
@@ -68,6 +69,10 @@ class Cue(object):
         self.origin = HUMAN if str(origin) == HUMAN else MACHINE
         self.stale = bool(stale)
         self.mark = mark or digest(self.text)
+        # محجوب: البوابة رفضت الترجمة، والحرق لازم يعدّي على السطر صامت.
+        # العلامة دي بتسافر مع المستند نفسه، فكل حفظ بيعدي على المستند
+        # بيحملها، ومفيش مسار محتاج يفتكر يمررها.
+        self.blocked = bool(blocked)
 
     def state(self):
         if self.stale:
@@ -86,6 +91,8 @@ class Cue(object):
             record["s"] = self.source
         if self.stale:
             record["stale"] = True
+        if self.blocked:
+            record["b"] = True
         return record
 
     @classmethod
@@ -93,7 +100,8 @@ class Cue(object):
         if not isinstance(data, dict):
             return None
         return cls(origin=data.get("o"), source=data.get("s") or "",
-                   stale=bool(data.get("stale")), mark=data.get("h"))
+                   stale=bool(data.get("stale")), mark=data.get("h"),
+                   blocked=bool(data.get("b")))
 
 
 class MergeReport(object):
@@ -180,12 +188,37 @@ class Document(object):
         if cue.origin != HUMAN:
             cue.origin = HUMAN
             cue.stale = False
+        # اللي بيكتب ترجمة بنفسه معناه إن السطر مش محجوب خلاص
+        cue.blocked = False
         return cue
 
     def set_times(self, index, start, end):
         cue = self.cues[int(index)]
         cue.start, cue.end = float(start), float(end)
         return cue
+
+    def accept(self, indices):
+        """«السطر ده صح زي ما هو»: بيشيل الحجب من غير ما يغيّر نص.
+
+        الترجمة الصح ممكن تكون نفس نص المصدر (اسم، رقم، "OK")، فمفيش حاجة
+        تتكتب - والفعل ده هو اللي بيقول إن السطر سليم.
+        """
+        cleared = 0
+        for index in sorted({int(value) for value in indices or []}):
+            if 0 <= index < len(self.cues) and self.cues[index].blocked:
+                self.cues[index].blocked = False
+                cleared += 1
+        return cleared
+
+    def blocked(self):
+        return [index for index, cue in enumerate(self.cues) if cue.blocked]
+
+    def set_blocked(self, indices):
+        """يعلّم الحجب على السطور: الحقيقة على السطر، وبتسافر مع المستند."""
+        wanted = {int(value) for value in indices or []}
+        for index, cue in enumerate(self.cues):
+            cue.blocked = index in wanted
+        return self.blocked()
 
     def release(self, indices):
         """«اترجمه بالرغم من كده»: السطر يرجع نص محرك، فالمرة الجاية بيتحدّث.
@@ -222,6 +255,7 @@ class Document(object):
                     cue.mark = digest(text)
                     cue.origin = HUMAN
                     cue.stale = False
+                    cue.blocked = False
             return self
         buckets = {}
         for cue in self.cues:
@@ -461,13 +495,17 @@ def _norm(path):
     return os.path.normcase(os.path.abspath(str(path or ""))) if path else ""
 
 
-def find_document(folder, source_file, target_lang):
+def find_document(folder, source_file, target_lang, exclude=""):
     """بيوّر على ترجمة قديمة لنفس الملف الأصلي ونفس اللغة الهدف.
 
     الاختيار بالأحدث وقت تعديل. لو لقى أكتر من واحدة بنرجّع الأحدث، والواجهة
     بتقول للمستخدم اسم الملف اللي اشتغلنا عليه.
+
+    exclude: ملف الترجمة اللي لسه المحرك كاتبه. مستنده بيوصف السطور الجديدة،
+    فمش هو «الترجمة القديمة اللي المستخدم عدّلها» اللي بندوّر عليها.
     """
     folder = str(folder or "")
+    skip = _norm(exclude)
     wanted = _norm(source_file)
     if not folder or not os.path.isdir(folder):
         return None
@@ -482,6 +520,8 @@ def find_document(folder, source_file, target_lang):
         path = os.path.join(folder, name)
         target = path[:-len(SUFFIX)]
         if not os.path.isfile(target):
+            continue
+        if skip and _norm(target) == skip:
             continue
         try:
             stamp = os.path.getmtime(target)

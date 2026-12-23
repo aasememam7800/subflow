@@ -103,12 +103,15 @@ def read_confidence(path):
 
 
 def load_lines(path):
-    """srt/ass → سطور الواجهة (بثقة لو موجودة، وبالحجب لو السجل جنبه)."""
+    """srt/ass → سطور الواجهة (بثقة لو موجودة، وبالحجب من مستند الترجمة اللي جنبه)."""
     import engine
+    import editor_document
     rows = engine.read_subs(path)
     scores = read_confidence(path)
-    record, _why = engine.read_blocked_record(path)
-    blocked = {cue["index"] for cue in (record or {}).get("cues", [])}
+    try:
+        blocked = set(editor_document.attach(path, rows).blocked())
+    except Exception:
+        blocked = set()
     lines = []
     for index, row in enumerate(rows, 1):
         lines.append(Line(row[0], row[1], row[2], scores.get(index),
@@ -352,6 +355,22 @@ class LineSet(QtCore.QObject):
         self._refresh_protection()
         self.protectionChanged.emit()
 
+    def write_document(self, target, rows):
+        """مستند الترجمة اللي جنب الملف: السطور والحجب اللي عليها، مكتوبين مع بعض.
+
+        الحجب حقيقة على السطر في المستند، مش ملف تاني ومش باراميتر لاختياري:
+        كل حفظ بيعدي من هنا، فمفيش مسار بيحفظ السطور ويسيب الحجب وراه.
+        """
+        import editor_document
+        document = self._document()
+        document.target_file = target
+        document.sync(rows)
+        document.set_blocked(self.blocked_indexes())
+        if not editor_document.save_sidecar(document, target):
+            from .strings import tr
+            raise IOError(tr("editor_document_failed") % os.path.basename(target))
+        self._doc = document
+
     def toggle_protection(self, indexes):
         """يقفل السطور المطلوبة أو يشيل القفل. بيرجّع الحالة الجديدة."""
         wanted = sorted({int(index) for index in indexes if 0 <= int(index) < len(self.lines)})
@@ -491,7 +510,8 @@ class LineSet(QtCore.QObject):
             return False
         rows = [list(row) for row in self._rows()]
         try:
-            target = self.engine.save_subs(path, rows, blocked=self.blocked_indexes())
+            target = self.engine.save_subs(path, rows)
+            self.write_document(target or path, rows)
         except Exception as error:
             self.saveFailed.emit(str(error))
             return False
@@ -657,7 +677,8 @@ class LineSet(QtCore.QObject):
             return False
         rows = [[line.start, line.end, line.text] for line in self.lines]
         try:
-            target = self.engine.save_subs(self.path, rows, blocked=self.blocked_indexes())
+            target = self.engine.save_subs(self.path, rows)
+            self.write_document(target or self.path, rows)
         except Exception as error:
             self.saveFailed.emit(str(error))
             return False

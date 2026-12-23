@@ -6,16 +6,19 @@
 عشان يشوف إيه اللي محتاج تصليح، والحرق بياخد نسخة السطور المحجوبة فيها فاضية:
 المشاهد بيعدي صامت بدل ما يعدي بلغة مش لغته.
 
-المعرفة بتاعة «أنهي سطور محجوبة» بتتكتب جنب الملف اللي اتكتب (blocked.json)،
-وبتخص الملف ده بعينه: بصمة الملف جزء من السجل. ملف اتعدّل أو اتبدّل تحت نفس
-الاسم سجله ما يبقاش صالح، والحرق بيمشي على الملف زي ما هو - والسبب بيتكتب في
-سجل التشغيل. ملف ملهوش سجل خالص بيتحرق زي ما هو من غير كلام: ما كانش ليه
-الحماية دي أصلًا.
+المعرفة بتاعة «أنهي سطور محجوبة» حقيقة على السطر في مستند الترجمة اللي جنب
+الملف (`<file>.srt.edits.json`، editor_document)، مش ملف تاني جنبه ومش باراميتر
+لازم كل مسار حفظ يفتكر يمرره. المستند بيسافر مع الملف في كل حفظ بيعدي عليه،
+فالحفظ من صفحة المحرر ومن المحرر السريع ومن تصدير الدفعة كلهم بيحملوه.
+
+المستند اللي ما بيوصفش الملف ده ما بيتصدقش كله: سطر محجوب اتغيّر نصه من بره،
+أو عدد سطور مختلف، معناه مفيش تفضيض جزئي - والسبب بيتكتب في سجل التشغيل مرة
+واحدة. ملف ملهوش مستند خالص بيتحرق زي ما هو من غير كلام: ما كانش ليه الحماية
+دي أصلًا.
 
 وكل السطور محجوبة معناها الترجمة فشلت، مش ترجمة فيها فراغات: مفيش حرق، والملف
 بيفضل للتصليح، والسبب بيتقال.
 """
-import json
 import os
 import shutil
 import sys
@@ -23,9 +26,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
 
+import editor_document  # noqa: E402
 import engine  # noqa: E402
 
 from test_qt import HAVE_QT  # noqa: E402
@@ -71,7 +77,7 @@ def _cues_in_order(path):
     """نصوص الكروت بترتيبها في الملف، من غير ما نشيل الفاضي."""
     with open(path, encoding="utf-8") as handle:
         raw = handle.read()
-    blocks = [block for block in raw.split("\n\n") if block.strip()]
+    blocks = [block for block in raw.replace("\r\n", "\n").split("\n\n") if block.strip()]
     texts = []
     for block in blocks:
         lines = block.strip("\n").split("\n")
@@ -119,16 +125,34 @@ class BlockedLineBase(unittest.TestCase):
             return engine.translate_file(path or self.srt, SRC, DST, "argos",
                                          lambda *a: None, lambda: False)
 
-    def record(self, target):
-        path = engine.blocked_record_path(target)
-        with open(path, encoding="utf-8") as handle:
-            return json.load(handle)
+    def document(self, target):
+        """مستند الترجمة اللي جنب الملف، زي ما الحرق والمحرر بيقروه."""
+        document = editor_document.load_sidecar(target)
+        self.assertIsNotNone(document, "the translation left no document beside the file")
+        return document
+
+    def blocked(self, target):
+        """أرقام السطور المحجوبة في المستند (من الصفر)."""
+        return self.document(target).blocked()
 
     def temp_files(self):
         """نسخ الحرق المؤقتة اللي اتولدت من التست ده ولسه موجودة."""
         now = {name for name in os.listdir(tempfile.gettempdir())
                if name.startswith("burn-") and name.endswith(".srt")}
         return sorted(now - getattr(self, "temp_before", set()))
+
+    def blanked(self, target):
+        """أرقام السطور اللي طلعت فاضية في النسخة اللي الحرق بيقراها (من 1)."""
+        source, temp, reason = engine.burn_source(target)
+        try:
+            self.assertEqual(reason, "", "the record was not usable: %s" % reason)
+            if not temp:
+                # مفيش سطر محجوب: مفيش نسخة، والحرق بيقرا الملف زي ما هو
+                return set()
+            return {index for index, text in enumerate(_cues_in_order(temp), start=1)
+                    if not text.strip()}
+        finally:
+            engine._discard(temp)
 
 
 class ABlockedLineNeverReachesTheBurn(BlockedLineBase):
@@ -141,7 +165,7 @@ class ABlockedLineNeverReachesTheBurn(BlockedLineBase):
                 if written_row[2] == source_row[2]]
         self.assertTrue(kept, "the editor's file lost the source text on blocked cues")
         source_path, temp, reason = engine.burn_source(target)
-        self.assertEqual(reason, "", "the record beside the written file was not usable")
+        self.assertEqual(reason, "", "the document beside the written file was not usable")
         self.assertTrue(temp and os.path.exists(temp),
                         "no burn copy was built for a file with blocked cues")
         try:
@@ -190,23 +214,25 @@ class ABlockedLineNeverReachesTheBurn(BlockedLineBase):
                       "the run record does not say cues were blanked: %r" % (out,))
         listed = out.get("blocked_cues") or []
         self.assertTrue(listed, "the run record does not name the cues")
-        for cue in listed:
-            self.assertIn("index", cue)
-            self.assertIn("start", cue)
-            self.assertIn("end", cue)
+        rows = engine._subtitles.read_subs(target)
+        for number in listed:
+            self.assertIsInstance(number, int)
+            self.assertTrue(1 <= number <= len(rows),
+                            "the run record names a line the file does not have: %r" % (number,))
 
-    def _record_every_line(self):
+    def _all_blocked_file(self):
         """ملف كله محجوب: بيتكتب مباشرة، لأن المحرك بيرفض ترجمة كلها فاضية."""
         target = os.path.join(engine._vc.OUT_DIR, "all_blocked.srt")
         rows = engine._subtitles.read_subs(self.srt)[:5]
         engine._subtitles.write_srt(target, rows)
-        engine._write_blocked_record(target, rows,
-                                     [(index, round(float(row[0]), 3), round(float(row[1]), 3))
-                                      for index, row in enumerate(rows)])
+        document = editor_document.Document.from_rows(rows)
+        document.target_file = target
+        document.set_blocked(range(len(rows)))
+        self.assertTrue(editor_document.save_sidecar(document, target))
         return target
 
     def test_a_file_with_every_cue_blocked_is_not_burned(self):
-        target = self._record_every_line()
+        target = self._all_blocked_file()
         calls = []
         with patch.object(engine, "translate_file", return_value=(target, 0, 1)), \
              patch.object(engine, "has_video_stream", return_value=True), \
@@ -225,28 +251,32 @@ class ABlockedLineNeverReachesTheBurn(BlockedLineBase):
             engine.burn("video.mp4", target, None, lambda *a: None, "style")
 
 
-class ARecordThatCannotBeTrusted(BlockedLineBase):
-    def _recorded(self):
+class TheBlockTravelsInTheTranslationDocument(BlockedLineBase):
+    """الحجب حقيقة على السطر في مستند الترجمة، مش ملف تاني جنبه."""
+
+    def test_the_translation_records_the_block_in_the_document_it_already_writes(self):
         target, _count, blocked = self.translate()
         self.assertGreaterEqual(blocked, 1)
-        return target
+        self.assertTrue(os.path.exists(editor_document.sidecar_path(target)),
+                        "the translation wrote no document beside the file")
+        self.assertFalse(os.path.exists(str(target) + ".blocked.json"),
+                         "a second record beside the file can disagree with the document")
+        written = engine._subtitles.read_subs(target)
+        marked = set(self.blocked(target))
+        self.assertGreaterEqual(len(marked), blocked,
+                                "fewer lines are marked than the run reported blocked")
+        for index in marked:
+            self.assertFalse(written[index][2].startswith("ترجمة رقم"),
+                             "line %d is marked blocked but carries a translation" % (index + 1))
 
     def test_a_valid_record_blanks_only_the_marked_lines(self):
-        target = self._recorded()
-        record = self.record(target)
-        marked = {cue["index"] for cue in record["cues"]}
+        target, _count, _blocked = self.translate()
+        marked = {index + 1 for index in self.blocked(target)}
+        self.assertTrue(marked)
         source, temp, reason = engine.burn_source(target)
         try:
             self.assertEqual(reason, "")
             self.assertTrue(temp)
-            with open(target, encoding="utf-8") as handle:
-                before = handle.read().count(" --> ")
-            with open(temp, encoding="utf-8") as handle:
-                after = handle.read().count(" --> ")
-            self.assertEqual(before, after,
-                             "blanking changed how many cues the file has")
-            # القارئ بيسيب الكارت الفاضي بره، فبنقرا الملف كتل: الكارت اللي
-            # اتسجّل محجوب لازم يكون فاضي في مكانه، والباقي زي ما هو.
             copy_cues = _cues_in_order(temp)
             kept_cues = _cues_in_order(target)
             self.assertEqual(len(copy_cues), len(kept_cues),
@@ -264,32 +294,44 @@ class ARecordThatCannotBeTrusted(BlockedLineBase):
             engine._discard(temp)
         self.assertEqual(self.temp_files(), [], "the temporary copy was left behind")
 
-    def test_an_edited_file_invalidates_the_record_and_burns_as_it_is(self):
-        target = self._recorded()
+    def test_a_blocked_row_edited_in_the_file_rejects_the_whole_record(self):
+        target, _count, _blocked = self.translate()
         rows = engine._subtitles.read_subs(target)
-        rows[1][2] = "سطر المستخدم بعد الترجمة"
+        rows[self.blocked(target)[0]][2] = "سطر المستخدم بعد الترجمة"
         engine._subtitles.write_srt(target, rows)
         self.lines[:] = []
         source, temp, reason = engine.burn_source(target)
-        self.assertEqual(source, target, "an edited file was burned from a stale record")
+        self.assertEqual(source, target, "a stale record was used to blank lines")
         self.assertEqual(temp, "")
-        self.assertIn("the file changed since the blocked set was recorded", reason)
+        self.assertIn("does not describe this file", reason)
         self.assertTrue([line for line in self.lines if "blocked set could not be applied" in line],
                         "the run record did not say the blocked set was not applied: %r" % (self.lines,))
 
-    def test_a_replaced_file_invalidates_the_record_the_same_way(self):
-        target = self._recorded()
+    def test_editing_a_row_that_is_not_blocked_keeps_the_record_usable(self):
+        """السطر اللي اتغيّر مش محجوب: الترجمة اتغيّرت، حكم الحجب لسه بيوصف الملف."""
+        target, _count, _blocked = self.translate()
+        blocked = set(self.blocked(target))
+        free = [index for index in range(len(engine._subtitles.read_subs(target)))
+                if index not in blocked][0]
         rows = engine._subtitles.read_subs(target)
-        engine._subtitles.write_srt(target, rows)      # same name, written again
+        rows[free][2] = "سطر المستخدم في مكان تاني"
+        engine._subtitles.write_srt(target, rows)
+        self.assertEqual(self.blanked(target), {index + 1 for index in blocked},
+                         "a blocked line lost its blanking because another line changed")
+
+    def test_a_record_that_describes_a_different_number_of_lines_is_rejected(self):
+        target, _count, _blocked = self.translate()
+        rows = engine._subtitles.read_subs(target)
+        engine._subtitles.write_srt(target, rows[:-1])
         self.lines[:] = []
         source, temp, reason = engine.burn_source(target)
-        self.assertEqual(source, target)
+        self.assertEqual(source, target, "a partial record was used to blank lines")
         self.assertEqual(temp, "")
-        self.assertIn("the file changed", reason)
+        self.assertIn("different number of lines", reason)
 
     def test_a_malformed_record_burns_as_it_is_and_says_so(self):
-        target = self._recorded()
-        with open(engine.blocked_record_path(target), "w", encoding="utf-8") as handle:
+        target, _count, _blocked = self.translate()
+        with open(editor_document.sidecar_path(target), "w", encoding="utf-8") as handle:
             handle.write("{not json")
         self.lines[:] = []
         source, temp, reason = engine.burn_source(target)
@@ -299,8 +341,8 @@ class ARecordThatCannotBeTrusted(BlockedLineBase):
         self.assertTrue([line for line in self.lines if "blocked set could not be applied" in line])
 
     def test_a_file_with_no_record_burns_as_it_is_and_says_nothing(self):
-        target = self._recorded()
-        os.remove(engine.blocked_record_path(target))
+        target, _count, _blocked = self.translate()
+        os.remove(editor_document.sidecar_path(target))
         self.lines[:] = []
         source, temp, reason = engine.burn_source(target)
         self.assertEqual(source, target)
@@ -311,7 +353,7 @@ class ARecordThatCannotBeTrusted(BlockedLineBase):
 
 
 class TheRecordDescribesTheFileItBelongsTo(BlockedLineBase):
-    """إعادة التقطيع بتقسّم والتوازن بيلم: السجل لازم يوصف الملف النهائي."""
+    """إعادة التقطيع بتقسّم والتوازن بيلم: المستند لازم يوصف الملف النهائي."""
 
     def _small_file(self, first_text, second_text):
         path = os.path.join(self.folder, "small.srt")
@@ -336,13 +378,10 @@ class TheRecordDescribesTheFileItBelongsTo(BlockedLineBase):
         self.assertGreater(len(blocked_rows), 1,
                            "the blocked line was not split, so the test proves nothing: %r"
                            % ([row[2] for row in rows],))
-        record = self.record(target)
-        self.assertEqual([cue["index"] - 1 for cue in record["cues"]], blocked_rows,
-                         "the record does not name the lines the blocked text landed on")
-        for cue in record["cues"]:
-            row = rows[cue["index"] - 1]
-            self.assertAlmostEqual(float(row[0]), cue["start"], places=3)
-            self.assertAlmostEqual(float(row[1]), cue["end"], places=3)
+        self.assertEqual(self.blocked(target), blocked_rows,
+                         "the document does not name the lines the blocked text landed on")
+        self.assertEqual(self.blanked(target), {index + 1 for index in blocked_rows},
+                         "the burn did not blank every piece of the split line")
 
     def test_a_blocked_line_that_would_be_merged_stays_its_own_line(self):
         path = self._small_file("ok", "yes")
@@ -353,34 +392,19 @@ class TheRecordDescribesTheFileItBelongsTo(BlockedLineBase):
         self.assertEqual(len(blocked_rows), 1,
                          "the blocked line was merged away, so the record cannot name it: %r"
                          % ([row[2] for row in rows],))
-        record = self.record(target)
-        self.assertEqual([cue["index"] - 1 for cue in record["cues"]], blocked_rows)
+        self.assertEqual(self.blocked(target), blocked_rows)
         self.assertEqual(rows[blocked_rows[0]][2].strip(), "ok",
                          "the blocked line lost its source text in the editor's file")
-
-
-class TheRecordNamesRowsThatAreGone(BlockedLineBase):
-    def test_a_record_that_names_a_line_the_file_no_longer_has_is_rejected_whole(self):
-        """سطر واحد مش موجود = السجل كله مش صالح: مفيش تفضيض جزئي ولا ثقة جزئية."""
-        target, _count, blocked = self.translate()
-        self.assertGreaterEqual(blocked, 1)
-        path = engine.blocked_record_path(target)
-        with open(path, encoding="utf-8") as handle:
-            record = json.load(handle)
-        record["cues"].append({"index": len(engine._subtitles.read_subs(target)) + 5,
-                               "start": 1.0, "end": 2.0})
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(record, handle)
-        self.lines[:] = []
-        source, temp, reason = engine.burn_source(target)
-        self.assertEqual(source, target, "a partial record was used to blank lines")
-        self.assertEqual(temp, "")
-        self.assertIn("does not have", reason)
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class TheEditorCarriesTheBlockOnTheRow(BlockedLineBase):
     """الحجب حقيقة على السطر: بيتشال بالكتابة أو بفعل صريح، مش بمقارنة نص."""
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6 import QtWidgets
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def _recorded(self):
         target, _count, blocked = self.translate()
@@ -392,17 +416,6 @@ class TheEditorCarriesTheBlockOnTheRow(BlockedLineBase):
         lines = LineSet(engine, target)
         lines.load(target)
         return lines
-
-    def blanked(self, target):
-        """أرقام السطور اللي طلعت فاضية في النسخة اللي الحرق بيقراها (من 1)."""
-        source, temp, reason = engine.burn_source(target)
-        try:
-            self.assertEqual(reason, "", "the record was not usable: %s" % reason)
-            self.assertTrue(temp)
-            return {index for index, text in enumerate(_cues_in_order(temp), start=1)
-                    if not text.strip()}
-        finally:
-            engine._discard(temp)
 
     def test_a_timing_edit_keeps_the_block(self):
         """تحريك الوقت مش تغيير في الترجمة: الحجب بيفضل."""
@@ -443,7 +456,7 @@ class TheEditorCarriesTheBlockOnTheRow(BlockedLineBase):
                          "a line the person accepted was still blanked")
 
     def test_the_save_writes_the_record_the_burn_reads(self):
-        """المسار كامل: ترجمة، تعديل، حفظ، حرق - والسجل اللي الحرق بيقراه هو بتاع الحفظ."""
+        """المسار كامل: ترجمة، تعديل، حفظ، حرق - والمستند اللي الحرق بيقراه هو بتاع الحفظ."""
         target = self._recorded()
         lines = self.lineset(target)
         blocked = lines.blocked_indexes()
@@ -451,14 +464,96 @@ class TheEditorCarriesTheBlockOnTheRow(BlockedLineBase):
         lines.set_text(blocked[0], "ترجمة المستخدم")
         lines.set_time(blocked[1], "start", lines.at(blocked[1]).start + 0.3)
         self.assertTrue(lines.save())
-        record = self.record(target)
-        fingerprint = engine._file_fingerprint(target)
-        self.assertEqual(record["sha256"], fingerprint["sha256"],
-                         "the record the save wrote does not describe the file it saved")
+        self.assertEqual(self.blocked(target), sorted(set(blocked) - {blocked[0]}),
+                         "the document the save wrote does not carry the block that is left")
         blanked = self.blanked(target)
         self.assertNotIn(blocked[0] + 1, blanked)
         self.assertIn(blocked[1] + 1, blanked,
                       "a line whose timing moved lost its block")
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class TheEditorPageSaveCarriesTheBlock(BlockedLineBase):
+    """العيب اللي التصميم ده اتكتب عشانه: حفظ صفحة المحرر الحقيقية.
+
+    الصفحة بتكتب الملف من صفوفها، مش من المستند. لو الحجب كان في ملف تاني أو في
+    باراميتر، الصفحة كانت بتحفظ السطور وتسيب الحجب وراها. التست ده بيدوّر
+    الصفحة الحقيقية ويكتب نفس الصفوف بترميز مختلف (بايتات مختلفة، نفس المعنى)
+    ويتأكد إن الحجب زي ما هو.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6 import QtWidgets
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        import i18n
+        i18n.load()
+
+    def _ten_lines(self):
+        path = os.path.join(self.folder, "ten.srt")
+        _write_srt(path, [[float(index), float(index) + 0.8, "line %d" % (index + 1)]
+                          for index in range(10)])
+        return path
+
+    def _page(self):
+        from subflow_qt import pages_editor
+        page = pages_editor.EditorPage(engine, {})
+        page.retranslate()
+        return page
+
+    def test_the_page_save_keeps_the_block_when_the_bytes_change(self):
+        path = self._ten_lines()
+        target, _count, blocked = self.translate(fake=_empty_first, path=path)
+        self.assertEqual(blocked, 1)
+        self.assertEqual(self.blocked(target), [0], "the first line is not the blocked one")
+
+        # نفس السطور بالظبط، بترميز مختلف: بايتات زيادة في أول الملف. ده اللي
+        # كان بيوقّع الحجب لما المستند كان بيقارن بصمة الملف كله: الحادثة
+        # الحقيقية كانت عشرة بايت، وأي بايت كان كفاية.
+        with open(target, "rb") as handle:
+            raw = handle.read()
+        rows_before = engine._subtitles.read_subs(target)
+        with open(target, "wb") as handle:
+            handle.write(b"\xef\xbb\xbf" + raw)
+        reserialised = os.path.getsize(target)
+        self.assertNotEqual(reserialised, len(raw),
+                            "the file was not rewritten with different bytes")
+        self.assertEqual(engine._subtitles.read_subs(target), rows_before,
+                         "the rewritten file is not logically the same file")
+
+        page = self._page()
+        page.load_file(target)
+        self.app.processEvents()
+        self.assertTrue(page.save(), "the page refused to save a loaded file: %s"
+                        % page.status.text())
+        self.app.processEvents()
+        self.assertNotEqual(os.path.getsize(target), reserialised,
+                            "the page save did not rewrite the file at all")
+        self.assertEqual(self.blocked(target), [0],
+                         "the page save dropped the blocked line")
+        self.assertEqual(self.blanked(target), {1},
+                         "after the page save the blocked line burned as source text")
+
+    def test_the_page_save_writes_the_record_when_a_blocked_line_is_typed_over(self):
+        """الحفظ لازم يكتب المستند من صفوفه، مش يسيب المستند القديم زي ما هو.
+
+        لو الصفحة كتبت الملف وسابت المستند اللي في الذاكرة، السطر اللي المستخدم
+        كتبه كان هيفضل متعلّم محجوب في المستند ويتحرق فاضي.
+        """
+        path = self._ten_lines()
+        target, _count, blocked = self.translate(fake=_empty_first, path=path)
+        self.assertEqual(blocked, 1)
+        self.assertEqual(self.blocked(target), [0])
+        page = self._page()
+        page.load_file(target)
+        self.app.processEvents()
+        page.rows[0][2] = "ترجمة كتبها المستخدم"
+        self.assertTrue(page.save(), "the page refused to save: %s" % page.status.text())
+        self.app.processEvents()
+        self.assertEqual(self.blocked(target), [],
+                         "the page save left a line the person translated marked blocked")
+        self.assertEqual(self.blanked(target), set(),
+                         "the line the person translated was still blanked in the burn")
 
 
 class TheSplitLineKeepsItsOwnSourceRow(unittest.TestCase):

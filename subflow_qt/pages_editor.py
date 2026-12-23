@@ -435,8 +435,9 @@ class EditorPage(QtWidgets.QWidget):
         self.document.target_file = str(target or path)
         self.document.sync(self.rows)
         # الأصل لازم يتسجّل مع الملف، وإلا إعادة الترجمة مش هتعرف مين عدّل إيه.
-        # وملف مش ترجمة (أصل المستخدم نفسه) ما بيسيبش ملف جانبي جنبه.
-        if self._records_edits():
+        # وملف مش ترجمة (أصل المستخدم نفسه) ما بيسيبش ملف جانبي جنبه - إلا لو
+        # فيه سطور محجوبة: الحجب مالوش مكان تاني، فسكوته معناه إنه اتشال.
+        if self._records_edits() or self.document.blocked():
             editor_document.save_sidecar(self.document, self.document.target_file)
         if target and target != path:
             # ملف ass: اتحفظ SRT جانبه، والأصلي زي ما هو

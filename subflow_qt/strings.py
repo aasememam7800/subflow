@@ -313,6 +313,8 @@ _TABLE = {
     "editor_export_row": ("تصدير الملف ده", "Export this file"),
     "editor_exported": ("اتصدّر: %s", "Exported: %s"),
     "editor_save_first": ("مقدرتش أحفظ قبل التصدير.", "Could not save before exporting."),
+    "editor_document_failed": ("مقدرتش أكتب مستند الترجمة جنب %s، فالسطور المحجوبة مش هتسافر مع الملف.",
+                               "Could not write the translation record beside %s, so the blocked lines would not travel with the file."),
     "editor_unsaved_quit": ("فيه تعديلات مش متحفظة. تقفل وتسيبها؟", "There are unsaved edits. Close anyway?"),
     "nav_check": ("الفحص", "Check"),
     "check_again": ("افحص تاني", "Check again"),

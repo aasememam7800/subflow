@@ -154,7 +154,7 @@ class FakeEngine(object):
                     rows.append([_seconds(left), _seconds(right), " ".join(lines[2:])])
         return rows
 
-    def save_subs(self, path, rows, blocked=None):
+    def save_subs(self, path, rows):
         self.saved.append((path, [list(row) for row in rows]))
         with open(path, "w", encoding="utf-8") as handle:
             for index, row in enumerate(rows, 1):

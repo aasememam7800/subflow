@@ -5,7 +5,6 @@
 شكل المحرك الداخلي (أو اتنقل لملف تاني) بنعدّل هنا بس وما نلمسش الواجهة.
 المحرك نفسه (process_one وغيره) مش بيتغيّر: بنناديه زي ما تاب التفريغ في Tk بيناديه.
 """
-import hashlib
 import json
 import os
 import subprocess as _subprocess
@@ -903,8 +902,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     if quality:
         result, _report = quality_pass(result, family, {"reading_pass": True}, target)
     _subtitles.write_srt(target, result)
-    if blocked_places:
-        _write_blocked_record(target, result, blocked_places)
+    _write_translation_document(path, rows, result, dst, target, blocked_places)
     try:
         gate = _translate.last_qa()
     except Exception:
@@ -1066,7 +1064,7 @@ def merge_kept_edits(machine, source, target_lang):
     """
     _LAST_MERGE.clear()
     try:
-        target = _edoc.find_document(_vc.OUT_DIR, source, target_lang)
+        target = _edoc.find_document(_vc.OUT_DIR, source, target_lang, exclude=machine)
         if not target:
             return machine
         document = _edoc.attach(target, _subtitles.read_subs(target))
@@ -1126,128 +1124,6 @@ def burn_copy_rows(rows, blocked_indexes):
     return blanked
 
 
-BLOCKED_RECORD_SUFFIX = ".blocked.json"
-
-
-def blocked_record_path(srt):
-    """سجل السطور المحجوبة: جنب الملف اللي بيوصفه، بنفس اسمه."""
-    return str(srt) + BLOCKED_RECORD_SUFFIX
-
-
-def _file_fingerprint(path):
-    """بصمة الملف اللي اتكتب: الحجم والبصمة. السجل بيخص الملف ده بعينه."""
-    digest = hashlib.sha256()
-    size = 0
-    with open(path, "rb") as handle:
-        while True:
-            chunk = handle.read(65536)
-            if not chunk:
-                break
-            size += len(chunk)
-            digest.update(chunk)
-    return {"sha256": digest.hexdigest(), "bytes": size}
-
-
-def _write_blocked_record(srt, rows, places):
-    """بيسجّل السطور المحجوبة في الملف اللي اتكتب: مكانها وتوقيتها وبصمة الملف.
-
-    بيتكتب بعد الكتابة من نفس الصفوف، وبيتأكد إن المكان لسه بيوصف نفس السطر:
-    لو مرحلة الجودة غيّرت الصفوف بعد ما السجل اتبنى، السجل بيتشال بدل ما يوصف
-    سطر تاني ويخلّي الحرق يفضّي سطر مترجم.
-    """
-    entries = []
-    for place, start, end in places:
-        if not (0 <= place < len(rows)):
-            _vc.log("Blocked-cue record not written: a recorded line is outside the file")
-            return ""
-        if (abs(float(rows[place][0]) - start) > 0.001
-                or abs(float(rows[place][1]) - end) > 0.001):
-            _vc.log("Blocked-cue record not written: the lines moved after the record was built")
-            return ""
-        entries.append({"index": place + 1, "start": start, "end": end})
-    try:
-        fingerprint = _file_fingerprint(srt)
-    except OSError:
-        log_exception("Blocked-cue record not written: the file could not be read back")
-        return ""
-    record = {"version": 1, "file": os.path.basename(str(srt)),
-              "all_blocked": bool(entries) and len(entries) >= len(rows),
-              "sha256": fingerprint["sha256"], "bytes": fingerprint["bytes"],
-              "cues": entries}
-    try:
-        with open(blocked_record_path(srt), "w", encoding="utf-8") as handle:
-            json.dump(record, handle, ensure_ascii=False)
-    except OSError:
-        log_exception("Could not write the blocked-cue record")
-        return ""
-    return blocked_record_path(srt)
-
-
-def read_blocked_record(srt):
-    """السجل اللي جنب الملف: (السجل، سبب عدم استخدامه).
-
-    بيرجّع السجل من غير ما يقارنه بالملف - المقارنة في burn_source، عشان اللي
-    بيقرا الملف هو اللي يحكم. السبب مكتوب لما السجل نفسه مش مفهوم.
-    """
-    path = blocked_record_path(srt)
-    if not os.path.exists(path):
-        return None, ""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            record = json.load(handle)
-    except Exception:
-        return None, "the record beside the file is unreadable"
-    if not isinstance(record, dict) or record.get("version") != 1:
-        return None, "the record beside the file was not written by this version"
-    if not isinstance(record.get("sha256"), str) or not record.get("sha256"):
-        return None, "the record beside the file does not say which file it describes"
-    cues = record.get("cues")
-    if not isinstance(cues, list) or not cues:
-        return None, "the record beside the file names no lines"
-    clean = []
-    for item in cues:
-        try:
-            index = int(item.get("index"))
-            start = float(item.get("start"))
-            end = float(item.get("end"))
-        except Exception:
-            return None, "the record beside the file has a line it cannot describe"
-        if index < 1 or end <= start:
-            return None, "the record beside the file has a line it cannot describe"
-        clean.append({"index": index, "start": start, "end": end})
-    return {"all_blocked": bool(record.get("all_blocked")),
-            "sha256": record["sha256"], "cues": clean}, ""
-
-
-def _record_after_save(srt, rows, blocked):
-    """السجل بعد الحفظ: الحجب حقيقة على السطر، مش استنتاج من النص.
-
-    المحرر بيعرف أي سطور محجوبة، فبيقولهم للحفظ صريح. من غير القايمة دي
-    (مسار تاني بيحفظ) السجل بيفضل بس لو الملف اللي اتكتب هو نفسه اللي السجل
-    بيوصفه - وإلا بيتشال، لأن سجل بيوصف ملف تاني مش دليل على حاجة.
-    """
-    if blocked is None:
-        record, _why = read_blocked_record(srt)
-        if record is None:
-            return ""
-        try:
-            fingerprint = _file_fingerprint(srt)
-        except OSError:
-            _discard(blocked_record_path(srt))
-            return ""
-        if fingerprint["sha256"] == record["sha256"]:
-            return blocked_record_path(srt)
-        _discard(blocked_record_path(srt))
-        return ""
-    places = [(index, round(float(rows[index][0]), 3), round(float(rows[index][1]), 3))
-              for index in sorted({int(index) for index in blocked})
-              if 0 <= index < len(rows)]
-    if not places:
-        _discard(blocked_record_path(srt))
-        return ""
-    return _write_blocked_record(srt, rows, places)
-
-
 def _discard(path):
     """مسح ملف مؤقت: ملف مش موجود مايوقفش التنضيف."""
     if not path:
@@ -1258,55 +1134,81 @@ def _discard(path):
         pass
 
 
+def _document_blocked(srt, rows):
+    """السطور المحجوبة من مستند الترجمة اللي جنب الملف: (الأرقام، سبب الرفض).
+
+    الحجب حقيقة على السطر في مستند الترجمة (editor_document)، مش ملف تاني
+    جنبه: ملفين يقعدوا يختلفوا على نفس الملف هو بالظبط اللي بنهرب منه.
+    المستند اللي ما بيوصفش الملف ده ما بيتصدقش كله - مفيش تفضيض جزئي.
+    """
+    document = _edoc.load_sidecar(srt)
+    if document is None:
+        if os.path.exists(_edoc.sidecar_path(srt)):
+            return [], "the record beside the file is unreadable"
+        return [], ""
+    blocked = document.blocked()
+    if not blocked:
+        return [], ""
+    if len(document.cues) != len(rows):
+        return [], "the record beside the file describes a different number of lines"
+    for index in blocked:
+        if not (0 <= index < len(rows)):
+            return [], "the record names a line this file does not have"
+        if document.cues[index].mark != _edoc.digest(rows[index][2]):
+            return [], "the record does not describe this file any more"
+    return blocked, ""
+
+
 def burn_source(srt):
     """اللي الحرق بيقراه فعلًا: نسخة السطور المحجوبة فيها مسافة، أو الملف زي ما هو.
 
     بيرجّع (المسار، المؤقت اللي لازم يتمسح، السبب). السبب بيتكتب في سجل التشغيل
-    لما السجل موجود ومش مستخدم، وبيسكت خالص لما مفيش سجل: ملف قديم أو ملف من
-    مكان تاني ما كانش ليه الحماية دي أصلًا، والكلام عنه إنذار عن حاجة ماحصلتش.
+    لما فيه مستند ومش مستخدم، وبيسكت خالص لما مفيش مستند: ملف قديم أو ملف من
+    مكان تاني ما كانش ليه الحماية دي أصلًا.
     """
-    record, why = read_blocked_record(srt)
-    if record is None:
-        if why:
-            _vc.log("Burn: the blocked set could not be applied - %s; the file is burned as it is"
-                    % why)
-        return str(srt), "", why
-    if record["all_blocked"]:
-        raise RuntimeError(
-            "Every line in this subtitle file was blocked, so burning it would produce "
-            "an empty subtitle track. Repair one line and burn again.")
-    try:
-        fingerprint = _file_fingerprint(srt)
-    except OSError:
-        return str(srt), "", "the file could not be read back, so its record was not used"
-    if fingerprint["sha256"] != record["sha256"]:
-        why = "the file changed since the blocked set was recorded"
-        _vc.log("Burn: the blocked set could not be applied - %s; the file is burned as it is"
-                % why)
-        return str(srt), "", why
     try:
         rows = _subtitles.read_subs(srt)
     except Exception:
-        return str(srt), "", "the subtitle file could not be read"
-    places = []
-    for item in record["cues"]:
-        place = item["index"] - 1
-        if not (0 <= place < len(rows)):
-            why = "the record names a line this file does not have"
-            _vc.log("Burn: the blocked set could not be applied - %s; the file is burned as it is"
-                    % why)
-            return str(srt), "", why
-        places.append(place)
+        return str(srt), "", ""
+    blocked, why = _document_blocked(srt, rows)
+    if why:
+        _vc.log("Burn: the blocked set could not be applied - %s; the file is burned as it is"
+                % why)
+        return str(srt), "", why
+    if not blocked:
+        return str(srt), "", ""
+    if len(blocked) >= len(rows):
+        raise RuntimeError(
+            "Every line in this subtitle file was blocked, so burning it would produce "
+            "an empty subtitle track. Repair one line and burn again.")
     handle, temp = tempfile.mkstemp(prefix="burn-", suffix=".srt")
     os.close(handle)
     try:
-        _subtitles.write_srt(temp, burn_copy_rows(rows, places))
+        _subtitles.write_srt(temp, burn_copy_rows(rows, blocked))
     except BaseException:
         _discard(temp)
         raise
     _vc.log("Burn: %d blocked line(s) blanked in the burned copy: %s"
-            % (len(places), ",".join(str(place + 1) for place in places[:5])))
+            % (len(blocked), ",".join(str(place + 1) for place in blocked[:5])))
     return temp, temp, ""
+
+
+def _write_translation_document(source_path, source_rows, rows, target_lang, target, blocked_places):
+    """مستند الترجمة اللي جنب الملف: مصدر كل سطر، والحجب على السطور المحجوبة.
+
+    بيتكتب في نفس اللحظة اللي الملف بيتكتب فيها، من نفس الصفوف، فمفيش مطابقة
+    بعدين. الحجب هنا حقيقة على السطر: بيعدي مع المستند في كل حفظ.
+    """
+    try:
+        document = _edoc.record_translation(rows, source_rows, source_file=source_path,
+                                            target_lang=target_lang, target_file=target)
+        for place, _start, _end in blocked_places:
+            if 0 <= place < len(document.cues):
+                document.cues[place].blocked = True
+        if not _edoc.save_sidecar(document, target):
+            _vc.log("Translation document not written: the blocked set will not travel with the file")
+    except Exception:
+        log_exception("Translation document not written")
 
 
 def auto_after(video, srt, settings, on_status, job=None, progress=None,
@@ -1448,14 +1350,18 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
     # الملف اللي المستخدم بيفتحه بيفضل زي ما هو (النص الأصلي على السطر المحجوب،
     # عشان يشوف إيه اللي محتاج تصليح)، والحرق بياخد نسخة السطور المحجوبة فيها
     # فاضية: صمت على السطر بدل سطر مش مقروء.
-    record, _why = read_blocked_record(srt)
-    if record:
-        out["blocked_cues"] = list(record["cues"])
-        if record["all_blocked"]:
+    try:
+        _rows = _subtitles.read_subs(srt)
+    except Exception:
+        _rows = []
+    blocked, _why = _document_blocked(srt, _rows)
+    if blocked:
+        out["blocked_cues"] = [place + 1 for place in blocked]
+        if len(blocked) >= len(_rows):
             # كل السطور محجوبة: دي ترجمة فشلت، مش ترجمة فيها فراغات
             note(AUTO_NOTE_BLOCKED, step=AUTO_NOTE_TRANSLATE,
                  error="all %d cues were blocked, so there is nothing to burn; "
-                       "the subtitle file is kept for repair" % len(record["cues"]))
+                       "the subtitle file is kept for repair" % len(blocked))
             return finish()
         out["notes"].append(AUTO_NOTE_BLOCKED)
         out["state"] = _filestate.state_for(out["notes"])
@@ -1713,7 +1619,7 @@ def read_subs(path):
     return _subtitles.read_subs(path)
 
 
-def save_subs(path, rows, blocked=None):
+def save_subs(path, rows):
     """Save the real subtitle format, with a backup before atomic replacement."""
     import shutil
     import tempfile
@@ -1745,10 +1651,7 @@ def save_subs(path, rows, blocked=None):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
-    try:
-        _record_after_save(target, rows, blocked)
-    except Exception:
-        log_exception("Blocked-cue record not written after the save")
+
     _vc.log("Saved: " + target)
     return target
 
