@@ -212,7 +212,7 @@ class VersionResourceTest(unittest.TestCase):
                              tuple(int(part) for part in _app_version().split(".")),
                              exe)
 
-    def test_every_spec_stamps_its_exe_from_the_generator(self):
+    def test_every_spec_stamps_its_exe(self):
         for spec, exe, product in (("subflow_qt.spec", "Mihbar4", "Mihbar 4"),
                                    ("subflow.spec", "Mihbar", "Mihbar")):
             body = _read(spec)
@@ -222,6 +222,7 @@ class VersionResourceTest(unittest.TestCase):
             self.assertIn('exe_name="%s"' % exe, body, spec)
             self.assertIn('product_name="%s"' % product, body, spec)
             self.assertIn("version=VERSION_FILE", body, spec)
+            self.assertIn('name="%s", upx=False' % exe, body, spec)
             stamped = body.replace("version_info_qt.txt", "").replace("version_info_tk.txt", "")
             self.assertNotIn('version_info.txt"', stamped, spec)
 
