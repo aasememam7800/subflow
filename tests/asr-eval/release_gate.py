@@ -240,10 +240,28 @@ def verify_slot_outputs(set_dir, slot, srt_dir):
                         (slot, total_words, expected["words"]))
     if not os.path.isdir(srt_dir):
         raise GateError("SRT output directory is missing for slot %s" % slot)
-    missing = [clip["id"] for clip in clips if not srt_candidates(srt_dir, clip["id"])]
+    missing = []
+    ambiguous = []
+    for clip in clips:
+        clip_id = clip["id"]
+        candidates = srt_candidates(srt_dir, clip_id)
+        if clip_id + ".srt" not in candidates:
+            # A suffixed sibling is what an earlier attempt leaves behind. It is
+            # not this run's output, so it cannot make the clip complete.
+            missing.append(clip_id + (" (only %s)" % ", ".join(sorted(candidates))
+                                      if candidates else ""))
+            continue
+        if len(candidates) > 1:
+            # The scorer reads the newest of them by modification time, so the
+            # gate cannot say which file the number came from.
+            ambiguous.append("%s (%s)" % (clip_id, ", ".join(sorted(candidates))))
     if missing:
         raise GateError("slot %s has no SRT for %d/%d clips: %s" %
                         (slot, len(missing), len(clips), ", ".join(missing)))
+    if ambiguous:
+        raise GateError("slot %s has more than one SRT for %d clip(s), and the score "
+                        "would pick one by time: %s" %
+                        (slot, len(ambiguous), "; ".join(ambiguous)))
     return {"slot": slot, "expected_clips": len(clips), "expected_words": total_words}
 
 
