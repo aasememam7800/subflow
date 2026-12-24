@@ -208,6 +208,34 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
         self.assertNotIn("audio/", upload_block)
         self.assertNotIn("refs/", upload_block)
 
+    def test_one_pinned_ffmpeg_version_is_used_by_install_build_and_verify(self):
+        text = self.workflow()
+        self.assertIn("FFMPEG_VERSION: '9.1.0'", text)
+        self.assertNotIn("choco install ffmpeg --yes --no-progress", text)
+        self.assertIn('choco install ffmpeg --version="$FFMPEG_VERSION"', text)
+        self.assertIn('--ffmpeg-binary "$FFMPEG_BIN"', text)
+        install = text.index("Install the pinned ffmpeg")
+        build = text.index("Build set v1 from its prescribed sources")
+        stamp = text.index("stamp-lock")
+        verify = text.index("verify-set")
+        self.assertLess(install, build)
+        self.assertLess(build, stamp)
+        self.assertLess(stamp, verify)
+        self.assertIn("name: asr-eval-lock-", text)
+
+    def test_the_lock_build_path_is_conditional_and_stops_before_scoring(self):
+        text = self.workflow()
+        stamp = text.index("Stamp the lock with the pinned ffmpeg and upload it")
+        self.assertIn("if: inputs.build_lock == true", text[stamp:stamp + 140])
+        for step in ("Verify the complete set against the checked-in lock",
+                     "Transcribe the selected full slot",
+                     "Require every selected clip before scoring",
+                     "Score only the selected complete slot",
+                     "Record head, set, model and runtime metadata",
+                     "Show the measured numbers"):
+            start = text.index(step)
+            self.assertIn("if: inputs.build_lock != true", text[start:start + 140], step)
+
     def test_the_push_probe_reaches_the_push_it_tests(self):
         text = self.workflow()
         record = text.index("record-results:")

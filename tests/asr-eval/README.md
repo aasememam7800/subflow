@@ -283,3 +283,15 @@ The MSA result is a baseline, not a pass label. No previous-release MSA or long
 result is recorded. A weak MSA result holds release; the decision is to fix and
 remeasure, or explicitly ship without a quality claim. The workflow reports
 measurements and does not define a numeric MSA cutoff.
+
+The workflow pins ffmpeg to one exact version (`FFMPEG_VERSION`) and uses that
+same binary for the build and for the verify step. `set-v1.lock.json` names the
+build that made it, in an `ffmpeg` field holding the version string and the
+SHA-256 of the binary, because a lock over audio bytes only means something
+against one decoder. `verify-set` compares the runner's build with the lock's
+before it compares a single file, and fails as an environment problem naming both
+builds when they differ, so a different decoder is never reported as content
+drift. To rebuild the lock, dispatch with `build_lock=true` from the evaluation
+branch: the run builds the set with the pinned build, stamps the lock, and
+uploads `set-v1.lock.json` with the version line and binary hash beside it.
+Commit that artifact as the lock.
