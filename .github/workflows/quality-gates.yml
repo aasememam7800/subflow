@@ -300,13 +300,42 @@ jobs:
           path: ci-identity-${{ github.job }}.json
           if-no-files-found: warn
 
+  conflict-markers:
+    # علامة تعارض متعهّد بها: الفرع اللي دفع setup.bat وفيه <<<<<<< اتمسك بمراجعة
+    # الـdiff، مش بفحص. `git diff --check` ما بيمسكهاش: مفيش diff بيتطبّق،
+    # الملف متعهّد بيه كده. الفحص على الشجرة نفسها، وبيدخل من نفس الباب اللي
+    # الشخص بيدخل منه: `python tools/conflict_markers.py`.
+    name: no conflict marker in the tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Record the run identity
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
+
+      - name: Prove the check fails on a torn tree and passes on a clean one
+        run: python3 tools/conflict_markers.py --self-test
+
+      - name: Fail on any committed conflict marker
+        run: python3 tools/conflict_markers.py
+
+      - name: Keep the identity for the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-identity-conflict-markers
+          path: ci-identity-${{ github.job }}.json
+          if-no-files-found: warn
+
   # الاسم بيقول اللي الـjob بيعمله بالظبط: حكم على البوّابات دي، مش حكم
   # جاهزية للـPR. فحوصات ويندوز المطلوبة في workflow تاني ومش جزء من الـneeds
   # هنا، فالاسم القديم كان بيوعد بأكتر من اللي بيقيسه — وده نفس نوع الخطأ اللي
   # البوّابات دي اتعملت عشانه.
   verdict:
     name: gate verdict
-    needs: [identity, merge-tree, docs-refs, recurring-errors, gate-self-tests]
+    needs: [identity, merge-tree, docs-refs, recurring-errors, conflict-markers, gate-self-tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -344,7 +373,7 @@ jobs:
           # ومفيش job زيادة، وكل شهادة على نفس الـcommit والشجرة.
           python3 tools/ci_identity.py judge --expected "$GITHUB_SHA" \
             --evidence evidence \
-            --expect-jobs identity,merge-tree,docs-refs,recurring-errors,gate-self-tests
+            --expect-jobs identity,merge-tree,docs-refs,recurring-errors,conflict-markers,gate-self-tests
 
       - name: The verdict, in the run summary
         if: success()
