@@ -78,7 +78,10 @@ def unmeasured_problems(unmeasured, declared, table):
     measured_now = set(unmeasured)
     listed = set(declared)
     for name in sorted(measured_now - listed):
-        problems.append("%s has no weight and is not in _unmeasured" % name)
+        problems.append(
+            "%s has no weight and is not in _unmeasured; register it with "
+            "python tools/test_timings.py --add %s, then commit the table"
+            % (name, name))
     for name in sorted(listed - measured_now):
         if name in table:
             problems.append("%s is in _unmeasured but the table gives it a weight"
