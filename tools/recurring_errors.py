@@ -209,11 +209,34 @@ def runner_collects(path):
     return name.startswith("test_") and name.endswith(".py")
 
 
+def bound_tests(entry):
+    """الاختبارات المربوطة بالبند: نص واحد أو ليستة.
+
+    البند اللي حرسه أكتر من اختبار (زي عطل ظهر مرتين بشكلين) لازم يربط
+    الاتنين: ربط واحد منهم بيسيب النص بيدّعي إن العيلة كلها محروسة، وواحد
+    منها يرجع من غير ما الفحص يتحرك.
+    """
+    value = entry.get("test")
+    if isinstance(value, list):
+        return [str(item).strip() for item in value]
+    return [str(value).strip()] if value is not None else []
+
+
 def test_problems(entry, root, where):
     problems = []
-    reference = str(entry.get("test", "")).strip()
-    if not reference:
+    references = bound_tests(entry)
+    if not references or not any(references):
         return ["%s: no test bound to it" % where]
+    for reference in references:
+        if not reference:
+            problems.append("%s: a bound test is empty" % where)
+            continue
+        problems.extend(one_test_problems(reference, root, where))
+    return problems
+
+
+def one_test_problems(reference, root, where):
+    problems = []
     path, _, name = reference.partition("::")
     full = os.path.join(root, path)
     if not os.path.isfile(full):
@@ -287,7 +310,7 @@ def report(registry_path=DEFAULT_REGISTRY, root=".", stream=None):
         occurrences = entry.get("occurrences")
         count = len(occurrences) if isinstance(occurrences, list) else 0
         print("  %-34s %d occurrence(s)  %s"
-              % (entry.get("id", "?"), count, entry.get("test", "(no test)")),
+              % (entry.get("id", "?"), count, ", ".join(bound_tests(entry)) or "(no test)"),
               file=stream)
     for problem in found:
         print("  PROBLEM: %s" % problem, file=stream)
@@ -367,7 +390,8 @@ def self_test():
     with open(os.path.join(scratch, "tests", "test_live.py"), "w",
               encoding="utf-8") as handle:
         handle.write("import unittest\n\n\nclass T(unittest.TestCase):\n"
-                     "    def test_a_method(self):\n        pass\n")
+                     "    def test_a_method(self):\n        pass\n"
+                     "    def test_another_method(self):\n        pass\n")
 
     cases = [
         ("a healthy registry", _registry(), 0),
@@ -376,6 +400,15 @@ def self_test():
         ("a test file that is gone", _registry(test="tests/test_gone.py::test_a_method"), 1),
         ("a test name that is not in the file", _registry(
             test="tests/test_live.py::test_never_written"), 1),
+        # البند اللي حرسه أكتر من اختبار بيربطهم كلهم؛ لو واحد منهم بس مش
+        # موجود، الفحص بيسقط - وإلا النص بيدّعي حرس على عيلة ناقصة.
+        ("a list of tests where one is missing", _registry(test=[
+            "tests/test_live.py::test_a_method",
+            "tests/test_live.py::test_never_written"]), 1),
+        ("a list of tests that all exist", _registry(test=[
+            "tests/test_live.py::test_a_method",
+            "tests/test_live.py::test_another_method"]), 0),
+        ("an empty list of tests", _registry(test=[]), 1),
         ("no test at all", _registry(test=""), 1),
         ("evidence that is not in the tree", _registry(occurrences=[
             {"date": "2026-12-18", "evidence": "docs/missing.md", "note": "a"},

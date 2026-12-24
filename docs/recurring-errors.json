@@ -146,7 +146,10 @@
       "id": "the-surface-reports-a-video-it-does-not-show",
       "summary": "The picture reports a video opened and then shows nothing: a path that is not a file is accepted, or the pane's own first-frame poster pauses the playback that was just asked for. The person reads it as a broken picture.",
       "guard": "A path that is not a file is refused where the message already lives, and the poster cannot pause or rewind a player that is playing.",
-      "test": "tests/test_qt_video_surface.py::test_a_path_that_is_not_there_is_not_reported_as_opened",
+      "test": [
+        "tests/test_qt_video_surface.py::test_a_path_that_is_not_there_is_not_reported_as_opened",
+        "tests/test_qt_video_surface.py::test_the_first_frame_trick_does_not_pause_or_rewind_a_playing_video"
+      ],
       "occurrences": [
         {
           "id": "2026-12-24-attach-video-accepts-a-missing-path",
