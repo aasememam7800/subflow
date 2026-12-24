@@ -6,6 +6,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from qt_teardown import destroy  # noqa: E402
 
@@ -53,6 +54,11 @@ class ModuleSmoke(unittest.TestCase):
         engine.check_status = lambda: [{"state": "missing", "label": "ffmpeg"}]
         strip = ToolsStrip(engine)
         strip.refresh()
+        # الفحص بيجرى على خيط تاني: الشريط بيظهر مع نتيجته، مش مع النداء
+        end = time.time() + 10
+        while time.time() < end and not strip.isVisibleTo(strip):
+            self.app.processEvents()
+            time.sleep(0.01)
         self.assertTrue(strip.isVisibleTo(strip))
         self.assertTrue(strip.fix_btn.isEnabled())
         strip.set_job_busy(True)
