@@ -227,11 +227,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          git --git-dir="$RUNNER_TEMP/remote.git" push --force \
+          # A push to an https remote has no credential of its own. The runner is
+          # not signed in to GitHub: checkout leaves a token behind for the copy it
+          # cloned, and this push names the remote explicitly, so git asked for a
+          # username and got nothing - "fatal: could not read Username for
+          # 'https://github.com'", run 51574257228, the first dispatch of this
+          # rehearsal. The token goes in an http header rather than in the URL, so
+          # it never becomes part of the address git records or prints.
+          auth=(-c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)")
+          git --git-dir="$RUNNER_TEMP/remote.git" "${auth[@]}" push --force \
             "${{ github.server_url }}/${{ github.repository }}.git" \
             refs/heads/builds:refs/heads/builds-rehearsal
           echo "pushed the rehearsed branch to builds-rehearsal"
-          git ls-remote --heads "${{ github.server_url }}/${{ github.repository }}.git" builds-rehearsal
+          git "${auth[@]}" ls-remote --heads \
+            "${{ github.server_url }}/${{ github.repository }}.git" builds-rehearsal
 
       - name: An asset attaches to the prerelease
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.public_targets }}

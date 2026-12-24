@@ -210,6 +210,22 @@ class RehearsalWorkflowTest(unittest.TestCase):
                          "these steps write public state without the dispatch gate: "
                          + ", ".join(str(name) for name in ungated))
 
+    def test_the_rehearsal_push_is_given_a_credential(self):
+        """A push to an https remote has no credential of its own.
+
+        This one is read as text, which is a proxy: it cannot prove git used the
+        header. What it can do is fail when the header is removed, and the run that
+        showed the need is 51574257228 - the first dispatch, which died on
+        "could not read Username for 'https://github.com'" with Contents: write.
+        """
+        with open(REHEARSAL, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn("http.extraheader=AUTHORIZATION", text,
+                      "the rehearsal pushes to an https remote with no credential, so "
+                      "git asks for a username and the step dies before it pushes")
+        self.assertIn("x-access-token:%s", text)
+        self.assertIn('"$GH_TOKEN"', text)
+
     def test_no_push_names_the_real_branch_as_its_destination(self):
         """A push whose destination is builds writes the branch installs read.
 
