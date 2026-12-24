@@ -588,8 +588,18 @@ class QueueRow(QtWidgets.QFrame):
             # الصف لسه ما اخدش عرضه من الليّ أوت، فمفيش عرض يتقص عليه. ده مش
             # استثناء للصف الضيق: الضيق بيتقص برضه، والنص بيقصر لحد ما يختفي.
             return
+        # الغرفة: الحساب من عرض الصف، ومحكوم بعرض الليبل نفسه. الليّ أوت هو
+        # اللي بيدي الليبل عرضه، وممكن يبقى أضيق من الحساب (إطار، تقريب، شارة
+        # أوسع من sizeHint) - والقص على رقم أكبر بيسيب آخر حرف بره الليبل.
+        # التفعيل قبل القياس عشان الليبل ياخد عرضه الجديد بعد تغيير الشارة
+        # (تغيير نص الشارة مش resize للصف)، وإلا القص اتحسب على عرض قديم.
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
         room = _name_room(self.contentsRect().width(),
                           self.chip.sizeHint().width())
+        if self.name.width() > 0:
+            room = min(room, self.name.width())
         full = self._name_full or (self._leading_mark()
                                    + bidi.filename(self.entry.name))
         elided = self.name.fontMetrics().elidedText(
@@ -646,8 +656,12 @@ class QueueRow(QtWidgets.QFrame):
         الاسم، ونسخة الفرع بتراقب سطر المرحلة. لو سبناها مكررة، واحدة بس
         اللي بتتنفّذ، فالدمج بيجمعهم هنا.
         """
-        if watched is self.name and event.type() == QtCore.QEvent.FontChange:
-            # نفس السبب: تغيير الخط بيوصل جوّه relayout، والقص بيتأجّل بره
+        if watched is self.name and event.type() in (QtCore.QEvent.FontChange,
+                                                     QtCore.QEvent.Resize):
+            # نفس السبب: تغيير الخط وتغيير عرض الليبل بيوصلوا جوّه relayout،
+            # والقص بيتأجّل بره. عرض الليبل هو اللي بيحدد الغرفة، فلما الليّ
+            # أوت يديه عرض جديد القص لازم يتعاد - وإلا بيفضل على عرض قديم
+            # والنص بيطلع أوسع من الليبل.
             self._schedule_texts()
         if watched is self.stage_line and event.type() in (QtCore.QEvent.Show,
                                                            QtCore.QEvent.Hide):
