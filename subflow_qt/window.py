@@ -116,11 +116,28 @@ class _BusyPageDialog(QtWidgets.QDialog):
             except Exception:
                 pass
 
+    def _page_has_cancel_control(self):
+        """على الشاشة دلوقتي فيه زرار بيوقف الشغل ده؟
+
+        النص اللي بيتكتب بعد «استنى» بيوعد بطريق للخروج، فما ينفعش يوعد بواحد
+        مش موجود. صفحة الإعدادات بتستورد الذاكرة في معاملة واحدة، ما بتتوقفش في
+        النص، فمفيش زرار هناك والنص بيقول كده.
+        """
+        check = getattr(self.page, "has_cancel_control", None)
+        if not callable(check):
+            return False
+        try:
+            return bool(check())
+        except Exception:
+            return False
+
     def _say_still_running(self):
         status = getattr(self.page, "status", None)
         if status is not None:
             try:
-                status.setText(tr("close_page_still_running_short"))
+                key = ("close_page_still_running_short" if self._page_has_cancel_control()
+                       else "close_page_still_running_no_cancel")
+                status.setText(tr(key))
             except Exception:
                 pass
 
