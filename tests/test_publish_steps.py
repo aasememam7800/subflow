@@ -74,6 +74,10 @@ class WorkflowShapeTest(unittest.TestCase):
 
     def test_every_named_script_exists_and_parses_as_shell(self):
         workflow = workflow_text()
+        # العدد نفسه: قايمة فاضية بتخلّي الحلقة اللي تحت تعدّي من غير ما تفحص.
+        self.assertEqual(6, len(version_stamp.PUBLISH_STEPS),
+                         "the publish steps are %d, so the loop below checks that many "
+                         "and no more" % len(version_stamp.PUBLISH_STEPS))
         for name in version_stamp.PUBLISH_STEPS:
             script = step_call(workflow, name)
             self.assertTrue(script, name)
@@ -129,6 +133,9 @@ class RehearsalWorkflowTest(unittest.TestCase):
 
     def test_every_public_step_is_gated_on_the_dispatch_input(self):
         steps = self.document()["jobs"]["rehearse"]["steps"]
+        self.assertGreaterEqual(len(steps), 8,
+                                "the rehearsal has %d steps, so nothing below is checked"
+                                % len(steps))
         ungated = []
         for step in steps:
             body = step.get("run") or ""
