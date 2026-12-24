@@ -333,9 +333,17 @@ class PinnedPackageTest(DownloadFixture):
                          "the two packages differ in length, so the size check would "
                          "stop this before the fingerprint does")
         server = self.serve(FakeServer(other))
-        with self.assertRaises(RuntimeError) as caught:
+        # بنمسك أي استثناء وبنسأل عن الحكم نفسه: الحزمة ما اتفكّتش، والسبب
+        # اللي بيوصل للمستخدم بيقول البصمة. لو الفحص اتشال، الحزمة بتتفك
+        # والاختبار بيفشل على السطر اللي بعده - بدل ما يرمي خطأ من مكان تاني
+        # ويبان كأنه بيمسك العيب وهو مش واصل للسطر اللي بيقوله.
+        try:
             translate.download("en-ar", self.target)
-        self.assertIn("fingerprint", str(caught.exception).lower())
+        except Exception as error:
+            self.assertIn("fingerprint", str(error).lower(),
+                          "the download failed for another reason: %s" % (error,))
+        else:
+            self.fail("a package that is not the pinned one was accepted")
         self.assertFalse(os.path.exists(os.path.join(self.target, "model")),
                          "a package that failed its fingerprint was extracted anyway")
         self.assertFalse(os.path.exists(self.target + ".part"),
