@@ -71,13 +71,57 @@ class ACommandCannotRunForever(unittest.TestCase):
         self.assertGreater(video_clean.DEFAULT_IDLE_TIMEOUT, 60)
 
     def test_a_silent_hung_command_is_stopped(self):
+        """الأمر بيسكت، والوقت المسموح نص ثانية، والأمر نفسه عايش خمسة.
+
+        الخمسة دي عمر الـfixture نفسه مش حد أداء: من غير الإصلاح الأمر بيعيش
+        الخمسة ويخلص عادي، فالاختبار بيفشل («سبناه يخلص، يبقى مفيش حاجة وقفته»)
+        وما بيتعلّقش. ومع الإصلاح بيتقتل عند نص ثانية، والابن بتاعه كمان.
+        """
+        home = tempfile.mkdtemp(prefix="subflow-deadline-")
+        self.addCleanup(shutil.rmtree, home, True)
+        child_pid = os.path.join(home, "child.pid")
+        code = ("import subprocess, sys, time\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])\n"
+                "open(sys.argv[1], 'w').write(str(child.pid))\n"
+                "time.sleep(5)\n")
+        seen = {}
+
+        def cleanup():
+            try:
+                with open(child_pid, "r", encoding="utf-8") as handle:
+                    pid = int(handle.read().strip() or 0)
+            except Exception:
+                return
+            if pid and alive(pid):
+                try:
+                    os.kill(pid, 9)
+                except Exception:
+                    pass
+
+        self.addCleanup(cleanup)
         started = time.time()
-        with self.assertRaises(RuntimeError) as caught:
-            video_clean.run_cmd([sys.executable, "-u", "-c", "import time; time.sleep(120)"],
-                                idle_timeout=1)
-        self.assertLess(time.time() - started, 30, "the command was not stopped at the deadline")
-        self.assertIn("stopped responding", str(caught.exception))
-        self.assertIn("python", str(caught.exception), "the error does not name the command")
+        try:
+            video_clean.run_cmd([sys.executable, "-u", "-c", code, child_pid],
+                                idle_timeout=0.5)
+        except RuntimeError as error:
+            seen["error"] = error
+        elapsed = time.time() - started
+        self.assertIn("error", seen,
+                      "the command was allowed to finish, so nothing ended it")
+        self.assertIn("stopped responding", str(seen["error"]))
+        self.assertLess(elapsed, 2.5,
+                        "the command ran %.1f s: the deadline did not end it" % elapsed)
+        try:
+            with open(child_pid, "r", encoding="utf-8") as handle:
+                pid = int(handle.read().strip() or 0)
+        except Exception:
+            pid = 0
+        if os.name != "nt" and pid:
+            deadline = time.time() + 5
+            while time.time() < deadline and alive(pid):
+                time.sleep(0.1)
+            self.assertFalse(alive(pid),
+                             "the deadline killed the command and left its child running")
 
     def test_a_command_that_keeps_talking_is_not_stopped(self):
         """الحكم على السكوت مش على الطول: ترميز طويل بيكتب تقدّمه لازم يكمّل."""
