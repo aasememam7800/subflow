@@ -393,10 +393,18 @@ esac
             ran = ""
         for name in expect:
             if name not in ran:
-                self.skipTest("the fake %s did not run on this machine, so this case "
-                              "would be testing the real tool and blaming the step; "
-                              "the shim that failed is the fixture, not the workflow "
-                              "(marker said: %r)" % (name, ran))
+                detail = ("the fake %s did not run, so this case would be testing the "
+                          "real tool and blaming the step; the shim that failed is the "
+                          "fixture, not the workflow (marker said: %r)" % (name, ran))
+                if os.name == "nt":
+                    # Windows resolves an extensionless script only sometimes, so this
+                    # platform never claimed the executed proof; the rule itself is
+                    # proved on every platform by tests/test_publish_rehearsal.py.
+                    self.skipTest("Windows: " + detail)
+                # Everywhere else the shim is known to work, so a fake that did not run
+                # is a regression in the fixture. Skipping here would let the proof
+                # disappear without a sound: a green suite and nothing tested.
+                self.fail("the fixture is broken on a platform where it works: " + detail)
         return done.returncode, done.stdout
 
     def guard_script(self):
