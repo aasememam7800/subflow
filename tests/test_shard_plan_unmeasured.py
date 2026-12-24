@@ -95,6 +95,17 @@ class ZeroCostIsNotAFreeFile(unittest.TestCase):
             ["tests/test_a.py"], ["tests/test_a.py"], {"tests/test_a.py": 0.0})
         self.assertEqual(problems, [], problems)
 
+    def test_a_listed_file_with_a_zero_cost_is_not_called_weighted(self):
+        # صفر مش وزن: القايمة بتقول إن الملف مش مقاس، والجدول مسجّل له 0.0 -
+        # الاتنين متسقين. الناقص إن الملف مش في الشجرة أصلًا، فالتقرير لازم
+        # يقول كده، بدل ما يدّعي إن الجدول بيديه وزن.
+        problems = self.planner.unmeasured_problems(
+            [], ["tests/test_gone.py"], {"tests/test_gone.py": 0.0})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("discovers", problems[0])
+        self.assertNotIn("gives it a weight", problems[0],
+                         "a zero in the table was reported as a weight: " + problems[0])
+
     def test_a_plan_gives_a_zero_priced_file_the_default_weight(self):
         shards, load, unmeasured = self.planner.plan(
             [self.path()], {"tests/test_a.py": 0.0}, 9.0, 1)
