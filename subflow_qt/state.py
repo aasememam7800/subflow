@@ -792,7 +792,13 @@ class BatchFile(object):
 
     @property
     def name(self):
-        return os.path.basename(self.path)
+        """اسم الملف للعرض: الفيديو، أو الترجمة لو الملف ترجمة لوحدها.
+
+        `Batch.add` بيقبل ترجمة لوحدها (path فاضي وsrt مليان، والفيديو
+        بيتربط بعدين بـattach_video). الاسم كان basename(path) على طول، فالكارت
+        بيطلع فاضي - اللي بيشوفه بيفتكر البرنامج ضيّع ملفه.
+        """
+        return os.path.basename(self.path or self.srt or "")
 
     def plan(self, settings, mode, has_video=True):
         """مراحل التشغيل الحالي: اللي مش جزء منه مش بيتعرض خالص."""

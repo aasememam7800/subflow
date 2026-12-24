@@ -391,8 +391,11 @@ class QueueRow(QtWidgets.QFrame):
         if renamed or chip_width != self._chip_width:
             self._chip_width = chip_width
             self._fit_name()
-        if self.name.toolTip() != entry.path:
-            self.name.setToolTip(entry.path)
+        # نفس السبب: كارت الترجمة لوحدها مالوش path، والتلميح الفاضي مش بيقول
+        # للمستخدم أي ملف ده
+        shown_path = entry.path or getattr(entry, "srt", "") or ""
+        if self.name.toolTip() != shown_path:
+            self.name.setToolTip(shown_path)
         self._set_text(self.meta, self._meta_text())
         self.meta.setTextFormat(QtCore.Qt.PlainText)
         self.meta.setToolTip("")
