@@ -73,6 +73,15 @@ def install_command():
             "--disable-pip-version-check", "--require-hashes", "-r", path]
 
 
+def failed_note(packages):
+    """أسماء اللي فشل، كلها في سطر واحد.
+
+    التفصيل في النافذة سطر واحد بيتبدّل، فحدث فشل لكل حزمة معناه إن اللي
+    بيتقري هو آخر اسم بس: جهاز من غير نت وسبع حزم ناقصة كان بيقول اسم واحدة.
+    """
+    return ", ".join(packages)
+
+
 def have(module):
     """فحص حقيقي: بنجرب نستورد الموديول مش بس نشوفه في المسار."""
     if module == "customtkinter":
@@ -159,8 +168,7 @@ def run(parent=None):
         still = [package for _module, package, _required in missing_packages()]
         if still:
             results["ok"] = False
-            for package in still:
-                events.put(("error", 100, package))
+            events.put(("error", 100, failed_note(still)))
         else:
             events.put(("note", 100, t("Installed: ") + names))
         events.put(("done", 100, t("Done. Starting Mihbar.")))
