@@ -24,6 +24,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from childtext import run_captured  # noqa: E402
+
 RUNNER = Path(__file__).resolve().parent.parent / "tools" / "run_tests.py"
 
 ALPHA = """import unittest
@@ -48,8 +51,7 @@ BETA = """def test_beta_only():
 
 
 def git(root, *args):
-    return subprocess.run(["git"] + list(args), cwd=str(root),
-                          capture_output=True, text=True, timeout=120)
+    return run_captured(["git"] + list(args), cwd=str(root), timeout=120)
 
 
 class RunnerGuards(unittest.TestCase):
@@ -85,10 +87,9 @@ class RunnerGuards(unittest.TestCase):
             json.dumps(data, indent=1), encoding="utf-8")
 
     def run_runner(self, *args):
-        return subprocess.run([sys.executable, str(self.root / "tools" / "run_tests.py")]
-                              + list(args),
-                              cwd=str(self.root), capture_output=True,
-                              text=True, timeout=180)
+        return run_captured([sys.executable,
+                             str(self.root / "tools" / "run_tests.py")]
+                            + list(args), cwd=str(self.root))
 
     def test_a_selected_run_still_catches_a_test_that_went_missing(self):
         """الشظية بتشغّل ملفات مختارة: الاختبار اللي وقع لازم يوقفها."""
@@ -235,10 +236,9 @@ class RunnerGuards(unittest.TestCase):
             "def test_one():\n    assert True\n", encoding="utf-8")
         git(bare, "add", "-A")
         git(bare, "commit", "-m", "a commit that adds a test on top of it")
-        result = subprocess.run([sys.executable, str(bare / "tools" / "run_tests.py"),
-                                 "--check-baseline", "--base", base],
-                                cwd=str(bare), capture_output=True, text=True,
-                                timeout=180)
+        result = run_captured(
+            [sys.executable, str(bare / "tools" / "run_tests.py"),
+             "--check-baseline", "--base", base], cwd=str(bare))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("has no tests/ directory", result.stdout)
         self.assertIn("empty inventory", result.stdout)
@@ -249,10 +249,9 @@ class RunnerGuards(unittest.TestCase):
         shutil.copytree(str(self.root / "tests"), str(bare / "tests"))
         (bare / "tools").mkdir()
         shutil.copyfile(RUNNER, bare / "tools" / "run_tests.py")
-        result = subprocess.run([sys.executable, str(bare / "tools" / "run_tests.py"),
-                                 "--check-baseline"],
-                                cwd=str(bare), capture_output=True, text=True,
-                                timeout=180)
+        result = run_captured(
+            [sys.executable, str(bare / "tools" / "run_tests.py"),
+             "--check-baseline"], cwd=str(bare))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("inventory check could not run", result.stdout)
 
@@ -303,10 +302,9 @@ class CompletionMarker(unittest.TestCase):
         self._tmp.cleanup()
 
     def run_runner(self, *args):
-        return subprocess.run(
+        return run_captured(
             [sys.executable, str(self.root / "tools" / "run_tests.py")]
-            + list(args),
-            cwd=str(self.root), capture_output=True, text=True, timeout=180)
+            + list(args), cwd=str(self.root))
 
     def test_a_full_run_writes_the_marker_with_the_counts(self):
         result = self.run_runner("--marker", str(self.marker))
@@ -507,8 +505,7 @@ class PythonVersionGuard(unittest.TestCase):
         script = ("import runpy, sys\n"
                   "sys.version_info = (3, 10, 12, 'final', 0)\n"
                   "runpy.run_path(%r, run_name='__main__')\n" % str(RUNNER))
-        done = subprocess.run([sys.executable, "-c", script],
-                              capture_output=True, text=True, timeout=180)
+        done = run_captured([sys.executable, "-c", script])
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         self.assertIn("No tests were run", done.stderr)
         self.assertIn("3.10.12", done.stderr)
@@ -519,6 +516,55 @@ class PythonVersionGuard(unittest.TestCase):
         script = ("import runpy, sys\n"
                   "sys.version_info = (3, 11, 0, 'final', 0)\n"
                   "runpy.run_path(%r, run_name='__main__')\n" % str(RUNNER))
-        done = subprocess.run([sys.executable, "-c", script, "--check-baseline"],
-                              capture_output=True, text=True, timeout=180)
+        done = run_captured([sys.executable, "-c", script, "--check-baseline"])
         self.assertNotEqual(done.returncode, 2, done.stdout + done.stderr)
+
+
+class ChildOutputIsReadAsUtf8(unittest.TestCase):
+    """مخرجات الطفل بتتقرا UTF-8، مش بترميز اللغة المحلية.
+
+    Door: `run_captured`, which every child read in this file goes through.
+
+    The mechanism, named: `text=True` alone decodes with the interpreter's locale
+    encoding, and a byte that encoding cannot decode kills the reader thread,
+    leaves `stdout` as None, and turns the assertion that follows into a
+    `TypeError` on None - the guard then hides the result it exists to report.
+    This sandbox runs Python in UTF-8 mode, so the locale cannot be forced onto an
+    ASCII code page here; the child below writes bytes that are neither valid
+    UTF-8 nor valid in a single-byte code page, which is the same reader death a
+    code page causes, and the helper has to come back with text.
+    """
+
+    def test_bytes_the_reader_cannot_decode_do_not_kill_the_read(self):
+        code = "import sys; sys.stdout.buffer.write(b'\\xff\\xfe ok\\n')"
+        # القراءة اللي بتموت بترمي من جوّه subprocess، فبنسمّيها فشل بدل ما
+        # تسيب الاختبار يطلع exception: الفشل بيقول اللي حصل، والـerror مش حجة.
+        try:
+            result = run_captured([sys.executable, "-c", code])
+        except UnicodeDecodeError as error:
+            self.fail("the reader decoded with the locale and died on a byte the "
+                      "code page cannot map: %s" % error)
+        self.assertIsNotNone(result.stdout,
+                             "the reader thread died and stdout came back None")
+        self.assertIn("ok", result.stdout)
+
+    def test_an_arabic_message_from_a_child_round_trips(self):
+        # The child writes UTF-8 bytes itself, on purpose. On a Windows runner
+        # whose code page is cp1252 the child's own `print` of Arabic dies with
+        # UnicodeEncodeError before it writes anything, and the read comes back
+        # empty - which would make this test agree with itself for the wrong
+        # reason. What is under test is the reader's decode, so the child writes
+        # the bytes and the assertion first insists the child actually wrote.
+        text = "تعذر قراءة نسخة المشغّل"
+        code = ("import sys; "
+                "sys.stdout.buffer.write(%r.encode('utf-8')); "
+                "sys.stdout.buffer.flush()" % text)
+        try:
+            result = run_captured([sys.executable, "-c", code])
+        except UnicodeDecodeError as error:
+            self.fail("the reader decoded with the locale and died on the Arabic "
+                      "bytes the child wrote: %s" % error)
+        self.assertEqual(0, result.returncode,
+                         "the child did not write: " + (result.stdout or "")
+                         + (result.stderr or ""))
+        self.assertEqual(text, result.stdout.strip())

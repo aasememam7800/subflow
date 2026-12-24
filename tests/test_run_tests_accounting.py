@@ -14,6 +14,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from childtext import output, read_text, run_captured  # noqa: E402
+
 RUNNER = Path(__file__).resolve().parent.parent / "tools" / "run_tests.py"
 
 HEALTHY = """import unittest
@@ -57,28 +60,9 @@ class Async(unittest.TestCase):
 """
 
 
-def read_text(value, name="stdout"):
-    """نص للرسالة، أو جملة تقول إن التيار ما اتقراش.
-
-    قارئ الـsubprocess بيموت على بايت مش ماب لترميز اللغة المحلية (cp1252 على
-    ويندوز)، والـstdout بيرجع None. الرسالة لازم تقول كده بدل ما ترمي TypeError
-    تاني على None وتحجب اللي حصل.
-    """
-    if value is None:
-        return "<%s unreadable: the child's reader thread failed>" % name
-    return value
-
-
-def output(result):
-    """stdout + stderr للرسالة، الاتنين بأمان."""
-    return read_text(result.stdout) + read_text(result.stderr, "stderr")
-
-
 def git(root, *args):
     # UTF-8 صريح: من غير كده ويندوز بيقرا مخرجات الطفل بترميز اللغة المحلية.
-    return subprocess.run(["git"] + list(args), cwd=str(root),
-                          capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
+    return run_captured(["git"] + list(args), cwd=str(root), timeout=120)
 
 
 class AccountingGuards(unittest.TestCase):
@@ -112,10 +96,9 @@ class AccountingGuards(unittest.TestCase):
 
     def run_runner(self, *args):
         # UTF-8 صريح، زي git() فوق: مفيش ترميز لغة محلية يقرر مصير القراءة.
-        return subprocess.run(
+        return run_captured(
             [sys.executable, str(self.root / "tools" / "run_tests.py")] + list(args),
-            cwd=str(self.root), capture_output=True, text=True, timeout=180,
-            encoding="utf-8", errors="replace")
+            cwd=str(self.root))
 
     def summary(self, stdout, prefix):
         for line in read_text(stdout).splitlines():
