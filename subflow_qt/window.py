@@ -32,6 +32,7 @@ _FINISHED_STATES = tuple(state for state in filestate.ALL
 
 # الرسم أثناء التشغيل: مرة كل كده على الأكثر، مهما وصل من تقدّم.
 PROGRESS_EMIT_MS = 100
+from . import closing as _closing
 from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 
 # الخروج: قد إيه بنستنى الشغل يقف، وقد إيه بنستنى بعد ما نقطع الأمر الجاري.
@@ -42,21 +43,105 @@ CLOSE_FORCE_MS = 2000
 
 
 class _BusyPageDialog(QtWidgets.QDialog):
-    """نافذة بتحضن صفحة ليها شغل في خيط: القفل بيستنى الشغل قبل ما تقفل.
+    """نافذة بتحضن صفحة ليها شغل في خيط: القفل ما بيقفلش على الخيط.
 
-    الصفحة كانت جوه النافذة الرئيسية والقفل كان بيستنى الخيط. في الشل الصفحة
-    بقت في نافذة لوحدها، فلازم القفل يستنى بنفسه، وإلا الخيط بيتفلت والنافذة
-    بتقفل وهو شغال.
+    السؤال بييجي الأول، وبعد كده القرار: «استنى» معناها إن الشغل بيكمّل زي ما
+    هو - مفيش إلغاء قبل ما الشخص يختار «اقفل غصب». ولو اختار يقفل، الشغل
+    بيتلغي والقفل بيكمّل.
     """
 
     def __init__(self, page, parent=None):
-        super().__init__(parent)
+        super(_BusyPageDialog, self).__init__(parent)
         self.page = page
+        self._force_closing = False
+        self._programmatic_close = False
+
+    def _work_running(self):
+        try:
+            return bool(self.page.is_busy())
+        except Exception:
+            return False
+
+    def close_programmatically(self):
+        """قفل من الكود - اختبار، استعادة جلسة، خروج آلي - مش من بني آدم.
+
+        ما بيسألش حد، وبيرفض لو فيه شغل: سؤال مالوش حد يجاوبه بيتحوّل لتعليق.
+        """
+        self._programmatic_close = True
+        try:
+            return self.close()
+        finally:
+            self._programmatic_close = False
 
     def closeEvent(self, event):
-        if self.page.is_busy():
-            self.page.wait_for_thread(8000)
-        super().closeEvent(event)
+        if self._force_closing or not self._work_running():
+            super(_BusyPageDialog, self).closeEvent(event)
+            return
+        # بنرفض القفل على طول، ومفيش استناه هنا: خيط الواجهة ما بيستناش شغل.
+        event.ignore()
+        if self._programmatic_close or not self.isVisible():
+            self._say_still_running()
+            return
+        self._person_asked_to_close()
+
+    def reject(self):
+        """Escape أو «إلغاء»: طلب من بني آدم، فبيسأل بدل ما يقفل على الشغل."""
+        if self._work_running() and not self._force_closing:
+            self._person_asked_to_close()
+            return
+        super(_BusyPageDialog, self).reject()
+
+    def _person_asked_to_close(self):
+        if not self.ask_wait_or_force():
+            # «استنى»: الشغل ما اتلغاش، وبيكمّل لحد ما يخلص.
+            self._say_still_running()
+            return
+        # «اقفل غصب»: دلوقتي بس بنطلب من الشغل يقف، والقفل بيكمّل. القفل
+        # بيتأجّل لفة واحدة: نداء close() من جوه closeEvent بيترفض
+        self._ask_the_work_to_stop()
+        self._force_closing = True
+        QtCore.QTimer.singleShot(0, self.close)
+
+    def _ask_the_work_to_stop(self):
+        try:
+            self.page.cancel()
+        except Exception:
+            pass
+
+    def _say_stopping(self):
+        status = getattr(self.page, "status", None)
+        if status is not None:
+            try:
+                status.setText(tr("close_page_stopping"))
+            except Exception:
+                pass
+
+    def _say_still_running(self):
+        status = getattr(self.page, "status", None)
+        if status is not None:
+            try:
+                status.setText(tr("close_page_still_running_short"))
+            except Exception:
+                pass
+
+    def _build_the_question(self):
+        """السؤال نفسه، من غير ما يتنفّذ: الاختبار بيقرا منه الزراير والنصوص."""
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        box.setWindowTitle(UI_NAME)
+        box.setText(tr("close_page_still_running"))
+        wait = box.addButton(tr("close_page_wait"), QtWidgets.QMessageBox.AcceptRole)
+        force = box.addButton(tr("close_page_close_anyway"),
+                              QtWidgets.QMessageBox.DestructiveRole)
+        box.setDefaultButton(wait)
+        box.setEscapeButton(wait)
+        return box, wait, force
+
+    def ask_wait_or_force(self):
+        """يستنى ولا يقفل غصب؟ الزرار الافتراضي «استنى»، وEscape بيختارها."""
+        box, _wait, force = self._build_the_question()
+        box.exec()
+        return box.clickedButton() is force
 
 
 class SettingsDialog(_BusyPageDialog):
@@ -221,9 +306,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # عند انتهاء المهلة، لأن اللي مالوش حد يجاوب مايتسألش.
         self._close_asked_by_a_person = False
         self._close_saved = False
-        self._close_timer = QtCore.QTimer(self)
-        self._close_timer.setSingleShot(True)
-        self._close_timer.timeout.connect(self._close_wait_expired)
+        # الانتظار نفسه في closing.py، زي نافذة الصفحة: مؤقت، مش خيط واجهة
+        # واقف. القرارات هنا، والقاعدة هناك.
+        self._closing = _closing.ClosingWait(self._close_work_running,
+                                             CLOSE_GRACE_MS, self)
+        self._closing.expired.connect(self._close_wait_expired)
+        self._closing.finished.connect(self._maybe_finish_pending_close)
         self._tray_hidden = False
         self._last_watch_notice = float("-inf")
         self._previous_quit_policy = True
@@ -3077,7 +3165,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.workspace.lines.status_message(tr("close_stopping") % name)
         else:
             self.workspace.lines.status_message(tr("close_stopping_unnamed"))
-        self._close_timer.start(self.CLOSE_GRACE_MS)
+        self._closing.start(self.cancel)
+
+    def _close_work_running(self):
+        """الشغل اللي القفل بيستنه: نفس حكم _stopping_workers."""
+        try:
+            return bool(self.busy or self._syncing or self._stopping_workers())
+        except Exception:
+            return False
 
     def _stopping_workers(self):
         """الخيوط اللي القفل مستنيها فعلًا: التفريغ والحرق والترجمة والمزامنة.
@@ -3095,6 +3190,16 @@ class MainWindow(QtWidgets.QMainWindow):
                     alive.append(runner)
             except Exception:
                 self.engine.log_exception("Close: reading a runner's state failed")
+        # صفحة الترجمة نافذة لوحدها، وخيطها ما كانش متتبَّع هنا: قفل البرنامج
+        # كان بيسيب شغلها مقطوع من غير ما حد يقوله
+        dialog = getattr(self, "_translate_dialog", None)
+        page = getattr(dialog, "page", None)
+        runner = getattr(page, "runner", None)
+        try:
+            if page is not None and page.is_busy() and runner is not None:
+                alive.append(runner)
+        except Exception:
+            self.engine.log_exception("Close: reading the translate page's state failed")
         return alive
 
     def _maybe_finish_pending_close(self):
@@ -3109,7 +3214,7 @@ class MainWindow(QtWidgets.QMainWindow):
         now = time.time()
         closelog.worker_stop(int((started or now) * 1000), stop_at=now)
         self._close_wait_started = None
-        self._close_timer.stop()
+        self._closing.stop()
         self.workspace.lines.status_message("")
         self._request_quit()
 
@@ -3133,7 +3238,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if answer is False:
             # المستخدم قال استنى: بنفضل مستنيين، وبنسأله تاني بعد المهلة
             self.engine.log("Close: the user chose to keep waiting for the work to stop")
-            self._close_timer.start(self.CLOSE_GRACE_MS)
+            self._closing.start(self.cancel)
             return
         if answer is None:
             self.engine.log("Close: nobody answered the question - closing anyway")
@@ -3185,7 +3290,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._close_wait_started = None
         self._close_pending = False
         self._close_asked_by_a_person = False
-        self._close_timer.stop()
+        self._closing.stop()
         self._force_closing = True
         stopped = True
         try:
@@ -3196,6 +3301,15 @@ class MainWindow(QtWidgets.QMainWindow):
                         runner.cancel()
                 except Exception:
                     self.engine.log_exception("Close: cancelling a runner failed")
+            # صفحة الترجمة نافذة لوحدها: القفل الاضطراري لازم يطلب من شغلها
+            # يقف كمان، وإلا «الشغل هيتلغى» تبقى كلمة من غير فعل
+            dialog = getattr(self, "_translate_dialog", None)
+            page = getattr(dialog, "page", None)
+            try:
+                if page is not None and page.is_busy():
+                    page.cancel()
+            except Exception:
+                self.engine.log_exception("Close: cancelling the translate page failed")
             thread = self.thread
             if thread is not None and thread.isRunning():
                 thread.quit()

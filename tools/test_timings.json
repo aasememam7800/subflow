@@ -2365,6 +2365,7 @@
   "tests/test_qt_thread_cleanup_on_the_ui_thread.py",
   "tests/test_atomic_writes_are_the_only_way.py",
   "tests/test_queue_elide_after_font_change.py",
+  "tests/test_qt_busy_page_close.py",
   "tests/test_tm_key_keeps_the_language_pair.py"
  ]
 }
