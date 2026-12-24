@@ -2378,6 +2378,7 @@
   "tests/test_per_window_language.py",
   "tests/test_per_cue_translation.py",
   "tests/test_release_gate.py",
-  "tests/test_pinned_install.py"
+  "tests/test_pinned_install.py",
+  "tests/test_first_run_failure_line.py"
  ]
 }
