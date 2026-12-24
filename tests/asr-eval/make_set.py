@@ -7,6 +7,10 @@ into 16 kHz mono WAV clips with exact reference segment timings.
 """
 import csv, collections, json, os, re, subprocess, sys, urllib.request
 
+# The speech span lives in speech_span.py so both set builders use one rule
+# at one threshold. The workflow copies that file next to this one.
+from speech_span import SILENCE_NOISE, SILENCE_MIN, speech_span  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "out")
 COMMIT = "b0ae14b4b8fbd209bbadf2cb94dd56fe0b648d45"
@@ -20,127 +24,6 @@ GAP = 0.30            # silence inserted between concatenated utterances
 # 1200 ms per clip, and ending early by the trailing silence. The threshold
 # below is the one the measurement is compared against, written down here so
 # the two cannot drift.
-SILENCE_NOISE = "-35dB"
-SILENCE_MIN = 0.2
-MINLEN, MAXLEN, MAXGAP = 10.0, 36.0, 6.0
-
-
-def load():
-    meta = os.path.join(HERE, "test_metadata.csv")
-    if not os.path.exists(meta):
-        print("downloading test_metadata.csv", flush=True)
-        urllib.request.urlretrieve(META_URL, meta)
-    rows = list(csv.DictReader(open(meta, encoding="utf-8")))
-    by = collections.defaultdict(list)
-    for r in rows:
-        by[r["recording"]].append(r)
-    for k in by:
-        by[k].sort(key=lambda r: float(r["start"]))
-    return by
-
-
-def windows(rs):
-    out, i = [], 0
-    while i < len(rs):
-        cur, total = [rs[i]], float(rs[i]["duration"])
-        j = i + 1
-        while j < len(rs):
-            gap = float(rs[j]["start"]) - float(cur[-1]["end"])
-            d = float(rs[j]["duration"])
-            if gap > MAXGAP or total + d > MAXLEN:
-                break
-            cur.append(rs[j]); total += d; j += 1
-        if total >= MINLEN:
-            out.append((cur, total)); i = j
-        else:
-            i += 1
-    return out
-
-
-def describe(cur, total):
-    words = sum(int(u["n_words"]) for u in cur)
-    latin = sum(int(u["n_latin"]) for u in cur)
-    return {"n": len(cur), "speech": round(total, 2), "words": words, "latin": latin,
-            "ratio": round(latin / float(words or 1), 3),
-            "utts": [u["utt_id"] for u in cur],
-            "text": " ".join(u["text"] for u in cur)}
-
-
-def pick(by):
-    chosen = []
-    spare = []
-    for rec in sorted(by):
-        cands = []
-        for cur, total in windows(by[rec]):
-            words = sum(int(u["n_words"]) for u in cur)
-            latin = sum(int(u["n_latin"]) for u in cur)
-            if words < 18:
-                continue
-            ratio = latin / float(words)
-            if ratio > 0.30:
-                continue          # too little Arabic left to measure Arabic ASR
-            cands.append((cur, total, words, latin, ratio))
-        if not cands:
-            continue
-        cands.sort(key=lambda x: (x[4], -x[2]))
-        used = []
-        for slot in ("low", "mid"):
-            pool = [c for c in cands if c[0] not in [u[0] for u in used]]
-            if slot == "low":
-                pick_ = pool[0] if pool else None
-            else:
-                mid = [c for c in pool if 0.04 <= c[4] <= 0.25]
-                pick_ = max(mid, key=lambda x: x[2]) if mid else (pool[0] if pool else None)
-            if pick_:
-                used.append(pick_)
-                chosen.append((rec, pick_[0], pick_[1]))
-        spare.extend([(rec, c[0], c[1]) for c in cands if c[0] not in [u[0] for u in used]])
-    # top up to 30 clips from the remaining lowest-English windows
-    if len(chosen) < 30:
-        spare.sort(key=lambda x: (sum(int(u["n_latin"]) for u in x[1]) / float(sum(int(u["n_words"]) for u in x[1]) or 1),
-                                  -sum(int(u["n_words"]) for u in x[1])))
-        for item in spare:
-            if len(chosen) >= 30:
-                break
-            chosen.append(item)
-    chosen.sort(key=lambda x: x[0])
-    return chosen
-
-
-def speech_span(path, duration):
-    """Where the speech starts and stops inside one utterance file.
-
-    silencedetect at the threshold this module records, so the reference and any
-    later check agree by construction. Returns (0, duration) when the file has no
-    detectable silence at either end, which is also what happens when ffmpeg
-    cannot read it - the full span is the old behaviour, and it is the safe
-    fallback rather than a guess in the middle.
-    """
-    try:
-        done = subprocess.run(
-            ["ffmpeg", "-nostdin", "-hide_banner", "-i", path,
-             "-af", "silencedetect=noise=%s:d=%s" % (SILENCE_NOISE, SILENCE_MIN),
-             "-f", "null", "-"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    except OSError:
-        return 0.0, duration
-    text = (done.stderr or b"").decode("utf-8", "replace")
-    starts = [float(v) for v in re.findall(r"silence_start: (-?[0-9.]+)", text)]
-    ends = [float(v) for v in re.findall(r"silence_end: (-?[0-9.]+)", text)]
-    # A leading silence starts at the file's beginning; a trailing one ends at the
-    # file's end, or has no end at all because the file stops inside it.
-    onset = 0.0
-    if starts and starts[0] <= 0.001 and ends:
-        onset = ends[0]
-    tail = duration
-    if starts:
-        last_start = starts[-1]
-        last_end = ends[-1] if len(ends) >= len(starts) else None
-        if last_end is None or last_end >= duration - 0.05:
-            tail = last_start
-    if tail - onset <= 0.2:
-        return 0.0, duration
-    return onset, tail
 
 
 def main():

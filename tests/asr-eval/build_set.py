@@ -109,8 +109,27 @@ def latin_words(text):
                if any("a" <= char.lower() <= "z" for char in word))
 
 
-def write_reference(path, segments):
-    """start_ms<TAB>end_ms<TAB>text, the format tools/measure.py reads."""
+from speech_span import SILENCE_NOISE, SILENCE_MIN, speech_span  # noqa: E402
+
+
+def write_reference(path, segments, audio=None):
+    """start_ms<TAB>end_ms<TAB>text, the format tools/measure.py reads.
+
+    When the clip file is given, the segments are cut to the speech inside it. A
+    reference that starts at the file's first sample scores the clip's own lead-in
+    silence as lateness - +454 ms on the msa slot before this - and a reference that
+    stops at the last sample scores the trailing silence as an early cue. The audio
+    bytes are never touched; only where the reference says the speech is.
+    """
+    if audio:
+        onset, tail = speech_span(audio, seconds_of(audio))
+        trimmed = []
+        for start, end, text in segments:
+            start, end = max(start, onset), min(end, tail)
+            if end - start > 0.01:
+                trimmed.append((start, end, text))
+        if trimmed:
+            segments = trimmed
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         for start, end, text in segments:
             handle.write("%d\t%d\t%s\n" % (round(start * 1000), round(end * 1000), text))
@@ -253,7 +272,7 @@ def slot_msa(cache_dir, out_dir, manifest):
             os.unlink(target_audio)
             continue
         write_reference(os.path.join(out_dir, "refs", name + ".txt"),
-                        [(0.0, length, text)])
+                        [(0.0, length, text)], audio=target_audio)
         manifest.append({
             "id": name, "audio": "audio/%s.wav" % name, "ref": "refs/%s.txt" % name,
             "seconds": round(length, 2), "words": words(text), "latin_words": latin_words(text),
@@ -288,7 +307,7 @@ def slot_english(cache_dir, out_dir, manifest):
             os.unlink(target_audio)
             continue
         write_reference(os.path.join(out_dir, "refs", name + ".txt"),
-                        [(0.0, length, text)])
+                        [(0.0, length, text)], audio=target_audio)
         manifest.append({
             "id": name, "audio": "audio/%s.wav" % name, "ref": "refs/%s.txt" % name,
             "seconds": round(length, 2), "words": words(text), "latin_words": latin_words(text),
