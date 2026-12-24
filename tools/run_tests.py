@@ -141,6 +141,95 @@ EXPLICIT_SKIPS = {
     "tests/test_audio_input_formats.py::AudioInputFormats.test_flac_goes_end_to_end":
         "needs an ffmpeg with the flac encoder; a build without it cannot write "
         "the flac the test feeds the pipeline",
+
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_401_is_not_read_as_gone":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_404_is_read_as_gone_and_the_run_passes":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_branch_that_is_still_there_fails_the_step":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_broken_credential_on_the_branch_is_not_read_as_absent":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_missing_branch_is_read_as_nothing_to_delete":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_missing_tag_is_read_as_nothing_to_delete":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_rate_limited_read_is_not_read_as_gone":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_read_back_that_cannot_check_is_not_read_as_gone":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_refused_branch_delete_is_not_read_as_nothing_to_delete":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_refused_tag_delete_is_not_read_as_nothing_to_delete":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
+    "tests/test_publish_steps.py::RehearsalWorkflowTest.test_a_release_that_is_still_there_fails_the_step":
+        "runs the publish step's own bash script with fake gh and git ahead of "
+        "PATH; Windows resolves its own git.exe first, so the shim cannot be "
+        "put in force there. The same cases run in the "
+        "\"the cleanup tests run on the shell the workflow uses\" job on "
+        "ubuntu-latest, and the rule they exercise (which failures mean a "
+        "target is gone) lives in tools/publish_rehearsal.py and is tested on "
+        "every platform",
 }
 
 

@@ -109,6 +109,43 @@ def pair_names(version):
     return ["Mihbar4_Setup_v%s.exe" % version, "SubFlow4_Setup_v%s.exe" % version]
 
 
+# What "it is not there" actually says, per kind of target. A read can fail for a
+# 404 and for a bad token alike, and only the message tells them apart: reading the
+# exit status alone is how a cleanup that deleted nothing reports success.
+MISSING_MESSAGES = {
+    # gh api answers "gh: Not Found (HTTP 404)" for an absent release.
+    "release": re.compile(r"HTTP 404"),
+    # A tag is a git ref: deleting one that is not there says "Reference does not
+    # exist", and a 404 from the API says the same thing in its own words.
+    "tag": re.compile(r"does not exist|HTTP 404", re.I),
+    # git push --delete of a branch that is not there says this, and exits non-zero.
+    "branch": re.compile(r"remote ref does not exist"),
+}
+
+
+def read_result(kind, status, message):
+    """What a read of a rehearsal target means: gone, present, or unknown.
+
+    Only a message that says the thing does not exist means gone. Anything else that
+    failed - a 401, a rate limit, a dropped connection - means this run cannot say,
+    and a run that cannot say must fail rather than report that it cleaned up.
+    """
+    if kind not in MISSING_MESSAGES:
+        raise ValueError("unknown target kind: %s" % (kind,))
+    try:
+        status = int(status)
+    except (TypeError, ValueError):
+        raise ValueError("status is not a number: %r" % (status,))
+    if status == 0:
+        return "present", "%s is still there" % (kind,)
+    first = (message or "").strip().splitlines()
+    said = first[0] if first else "no message"
+    if MISSING_MESSAGES[kind].search(message or ""):
+        return "gone", "%s is gone" % (kind,)
+    return "unknown", ("could not check %s: the read exited %s and said: %s"
+                       % (kind, status, said))
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
@@ -116,6 +153,25 @@ def main(argv=None):
               "--check-artifact --version V --present NAME --present NAME [--same-bytes]")
         return 2
     mode = args.pop(0)
+    if mode == "--read-result":
+        # Positional, because this is a question the shell asks in one line:
+        # --read-result KIND STATUS STDERR_FILE
+        if len(args) != 3:
+            print("--read-result needs KIND STATUS STDERR_FILE")
+            return 2
+        kind, status, path = args
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                message = handle.read()
+        except OSError as error:
+            message = "the error output could not be read: %s" % (error,)
+        try:
+            verdict, sentence = read_result(kind, status, message)
+        except ValueError as error:
+            print(str(error))
+            return 2
+        print(sentence)
+        return {"gone": 0, "present": 1, "unknown": 2}[verdict]
     values = {"--branch": None, "--release": None, "--version": None}
     present = []
     same_bytes = False
@@ -152,6 +208,7 @@ def main(argv=None):
                                 "writes nothing it cannot read" % (error,))
     elif mode == "--check-artifact":
         problems = artifact_problems(values["--version"], present, same_bytes)
+
     else:
         print("unknown mode: %s" % mode)
         return 2
