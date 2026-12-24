@@ -39,6 +39,13 @@ class ToolsStrip(QtWidgets.QFrame):
         self.runner.result.connect(lambda _r: self.refresh())
         self.runner.failed.connect(self._on_failed)
         self.runner.finished.connect(self._on_finished)
+        # الفحص ليه خيطه: `refresh` بينادي `engine.check_status` اللي بيستورد
+        # torch وبيشغّل ffmpeg وffprobe وffsubsync، وكان بيتنفّذ على خيط
+        # الواجهة في بناء النافذة وبعد كل تغيير لغة.
+        self.check_runner = TaskRunner(self)
+        self.check_runner.result.connect(self._checked)
+        self.check_runner.failed.connect(lambda _message: self._apply_rows([]))
+        self._refresh_again = False
         self.retranslate()
         self.refresh()
 
@@ -47,18 +54,37 @@ class ToolsStrip(QtWidgets.QFrame):
         self.refresh()
 
     def refresh(self):
-        try:
-            rows = list(self.engine.check_status())
-        except Exception:
-            rows = []
-        self.rows = rows
-        missing = [row for row in rows if row.get("state") == "missing"]
+        """حالة الأدوات بتتقرا بره خيط الواجهة، والشريط بيتحدّث لما ترجع."""
+        if self.check_runner.is_running():
+            # فحص شغال: اللي جاي هو الأحدث، فالنداء ده بيتنفّذ بعده مرة واحدة
+            self._refresh_again = True
+            return
+        self._refresh_again = False
+
+        def work(_ctx):
+            try:
+                return list(self.engine.check_status())
+            except Exception:
+                return []
+
+        self.check_runner.start(work, on_error=lambda error: [])
+
+    def _checked(self, rows):
+        self._apply_rows(rows)
+        if self._refresh_again:
+            self._refresh_again = False
+            self.refresh()
+
+    def _apply_rows(self, rows):
+        self.rows = list(rows or [])
+        missing = [row for row in self.rows if row.get("state") == "missing"]
         if not missing:
             self.setVisible(False)
             self.text.setText("")
             return
         names = "، ".join(str(row.get("label")) for row in missing)
-        self.text.setText(tr("tools_missing") % names)
+        # سبب فشل الإصلاح بيتحفظ: الفحص اللي بعده ما يمسحوش ويكتب «ناقص» بدله
+        self.text.setText(self._last_error or (tr("tools_missing") % names))
         self.fix_btn.setEnabled(not self.busy and not self._job_busy)
         self.setVisible(True)
         self.changed.emit()
@@ -103,4 +129,5 @@ class ToolsStrip(QtWidgets.QFrame):
             self.runner.cancel()
 
     def wait_for_thread(self, timeout_ms=8000):
-        return self.runner.wait(timeout_ms)
+        done = self.check_runner.wait(timeout_ms)
+        return self.runner.wait(timeout_ms) and done

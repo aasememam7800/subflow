@@ -19,6 +19,65 @@ if HAVE_QT:
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class TheToolsStripChecksOffTheUiThread(unittest.TestCase):
+    """الباب التاني لنفس العيب: شريط الأدوات فوق، اللي بيتبني مع النافذة.
+
+    `ToolsStrip.refresh` بينادي `check_status` كمان - عند البناء، وبعد كل
+    تغيير لغة، وبعد كل إصلاح. كان بيتنفّذ على خيط الواجهة، فالنافذة كانت
+    بتقف عند الفتح وعند تغيير اللغة.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import i18n
+        from PySide6 import QtWidgets
+        cls.i18n = i18n
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def test_building_the_strip_checks_on_another_thread(self):
+        from subflow_qt.statusstrip import ToolsStrip
+        threads = []
+        engine = FakeEngine()
+
+        def check():
+            threads.append(threading.current_thread())
+            return [{"key": "ffmpeg", "label": "ffmpeg", "value": "1", "state": "ok"}]
+
+        engine.check_status = check
+        strip = ToolsStrip(engine)              # الباب: بناء الشريط
+        self.addCleanup(destroy, strip)
+        self.assertTrue(wait_until(self.app, lambda: threads, timeout=10),
+                        "building the strip never checked the tools")
+        self.assertIsNot(threads[0], threading.main_thread(),
+                         "the strip's tool check ran on the UI thread")
+
+    def test_a_language_change_checks_on_another_thread_and_still_warns(self):
+        from subflow_qt.statusstrip import ToolsStrip
+        threads = []
+        engine = FakeEngine()
+
+        def check():
+            threads.append(threading.current_thread())
+            return [{"key": "ffmpeg", "label": "ffmpeg", "value": "not found",
+                     "state": "missing"}]
+
+        engine.check_status = check
+        strip = ToolsStrip(engine)
+        self.addCleanup(destroy, strip)
+        self.assertTrue(wait_until(self.app, lambda: len(threads) >= 1, timeout=10))
+        threads[:] = []
+        strip.retranslate()                     # تغيير اللغة بيعيد الفحص
+        self.assertTrue(wait_until(self.app, lambda: threads, timeout=10),
+                        "a language change no longer re-checks the tools")
+        self.assertIsNot(threads[0], threading.main_thread(),
+                         "the language-change check ran on the UI thread")
+        self.assertTrue(wait_until(self.app, lambda: strip.isVisible(), timeout=10),
+                        "the warning about the missing tool never appeared")
+        self.assertIn("ffmpeg", strip.text.text())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class ToolCheckRunsOffTheUiThread(WorkspaceFixture, unittest.TestCase):
     def build(self, check):
         from subflow_qt.window import MainWindow
