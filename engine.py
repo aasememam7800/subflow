@@ -736,7 +736,17 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
     rows = _subtitles.read_subs(path)
     if not rows:
         raise RuntimeError(_i18n.t("No subtitle lines in this file."))
+    # لغة كل سطر من التقرير اللي جنب الترجمة: ملف فيه أكتر من لغة بيتترجم
+    # سطر سطر من لغته. الملف العادي (لغة واحدة، أو تقرير قديم) بيمشي زي الأول.
+    _cue_languages = _qc.cue_languages(path)
+    if len(_cue_languages) != len(rows):
+        _cue_languages = []
     rows, _mapping, stats = _subtitles.clean_rows(rows)
+    if _cue_languages and len(_mapping) == len(rows):
+        _cue_languages = [_cue_languages[index] if 0 <= index < len(_cue_languages) else ""
+                          for index in _mapping]
+    else:
+        _cue_languages = []
     if stats["dropped_repeat"] or stats["dropped_empty"] or stats["fixed_brackets"]:
         _vc.log("Cleaned before translating: kept %d, dropped %d repeated description(s), "
                 "%d empty, fixed %d bracket(s)" % (stats["kept"], stats["dropped_repeat"],
@@ -793,13 +803,21 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         pending = list(range(len(rows)))
         rows_for_engine = rows
 
+    sources_for_engine = ([_cue_languages[index] if 0 <= index < len(_cue_languages) else ""
+                           for index in pending] if _cue_languages else None)
+    language_report = {}
+    # الوسيطين دول بيتقالوا بس لما يكون فيه لغات سطور: أي مستدعي أو بديل
+    # لـtranslate_rows ليه توقيعه الخاص ما يتكسرش بوسيط فاضي
+    language_kwargs = ({"sources": sources_for_engine, "report": language_report}
+                       if sources_for_engine else {})
+
     if not rows_for_engine:
         result = []
         used = engine
     elif auto:
         result, used, failures = _translate.translate_rows_with_fallback(
             _vc.MODELS_DIR, src, dst, rows_for_engine, engine="auto",
-            progress=progress, cancel=cancel, log=_vc.log)
+            progress=progress, cancel=cancel, log=_vc.log, **language_kwargs)
         _vc.log("Translation used %s%s" % (
             used, ("; skipped: " + ", ".join("%s (%s)" % pair for pair in failures)) if failures else ""))
         if on_engine:
@@ -809,7 +827,8 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                 log_exception("on_engine failed")
     else:
         result = _translate.translate_rows(_vc.MODELS_DIR, src, dst, rows_for_engine, engine=engine,
-                                           progress=progress, cancel=cancel, log=_vc.log)
+                                           progress=progress, cancel=cancel, log=_vc.log,
+                                           **language_kwargs)
         used = engine
 
     engine_result = result

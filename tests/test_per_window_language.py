@@ -177,6 +177,14 @@ class MixedFileTest(unittest.TestCase):
             self.assertLessEqual(end, next_start + 0.001,
                                  "two cues overlap in the subtitle: %r" % (spans,))
 
+    def test_the_language_of_each_line_is_written_beside_the_subtitle(self):
+        """الترجمة بعدين بتقرا لغات السطور من التقرير، فلازم تتكتب فيه."""
+        self.run_once()
+
+        languages = qc.cue_languages(str(sorted(self.out.glob("*.srt"))[0]))
+        self.assertEqual(languages, ["ar", "ar", "en", "en"],
+                         "the per-line languages did not reach the confidence report")
+
     def test_the_dominant_language_is_the_one_translation_and_burn_still_use(self):
         self.run_once()
 

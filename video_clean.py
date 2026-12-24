@@ -1634,6 +1634,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     rows = []
     decoded_rows = []
     signals = []
+    row_languages = []
     first_decoded = last_decoded = None
     dropped_no_speech = 0
     transcribe_started = time.time()
@@ -1661,6 +1662,8 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         else:
             rows.append(row)
             signals.append(signal)
+            # لغة السطر من المقطع نفسه: الترجمة بعدين بتترجم كل سطر من لغته
+            row_languages.append(str(getattr(segment, "language", "") or ""))
             if on_cue is not None:
                 # العرض الحي مش جزء من النتيجة: فشله ما يوقفش التفريغ
                 try:
@@ -1693,6 +1696,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
         signals = qc.align_signals(rows, kept_rows, signals)
+        row_languages = qc.align_signals(rows, kept_rows, row_languages, default="")
         rows = kept_rows
         if dropped:
             log("Silence guard: dropped %d repeated or hallucinated line(s)" % dropped)
@@ -1736,7 +1740,10 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     try:
         row_signals = [signals[index] if 0 <= index < len(signals) else qc.confidence_signal(None)
                        for index in fixed_sources]
-        confidence_data = qc.confidence_report(fixed_rows, row_signals)
+        row_languages = [row_languages[index] if 0 <= index < len(row_languages) else ""
+                         for index in fixed_sources]
+        confidence_data = qc.confidence_report(fixed_rows, row_signals,
+                                               languages=row_languages)
         confidence_data["completeness"] = completeness
         confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
         with atomic_write(confidence_path, encoding="utf-8") as handle:
@@ -3398,9 +3405,24 @@ class App:
                 try:
                     rows = subtitles.read_subs(srt_path)
                     log("Translation engine" + ": " + engine)
+                    # ملف فيه أكتر من لغة: كل سطر بيتترجم من لغته، والسطر اللي
+                    # لغته هي لغة الهدف بيتساب زي ما هو وبيتقال عدده
+                    cue_sources = qc.cue_languages(srt_path)
+                    if len(cue_sources) != len(rows):
+                        cue_sources = None
+                    language_report = {}
+                    language_kwargs = ({"sources": cue_sources, "report": language_report}
+                                       if cue_sources else {})
                     result = translate.translate_rows(MODELS_DIR, source, target, rows,
                                                       engine=engine, log=log,
-                                                      cancel=self.job["cancel"])
+                                                      cancel=self.job["cancel"],
+                                                      **language_kwargs)
+                    if language_report.get("skipped"):
+                        log("Translation: %d line(s) were already in %s and were left as they are"
+                            % (language_report["skipped"], target))
+                        self.ui(lambda count=language_report["skipped"]: self.set_status(msg(
+                            '%d line(s) were already in the target language and were left as they are.',
+                            count)))
                     result = subtitles.reflow(subtitles.fix_timings(result),
                                               subtitles.family_for(target))
                     name = os.path.splitext(os.path.basename(srt_path))[0]
