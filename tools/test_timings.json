@@ -2380,12 +2380,13 @@
   "tests/test_per_cue_translation.py",
   "tests/test_release_gate.py",
   "tests/test_burn_delivers_a_real_file.py",
-  "tests/test_delivery_check_sees_the_file.py",
-  "tests/test_burn_audio_inside_mp4.py",
-  "tests/test_completeness_runs_on_the_audio_used.py",
-  "tests/test_pinned_install.py",
-  "tests/test_check_report.py",
-  "tests/test_install_manifest.py",
-  "tests/test_vertical_carries_the_default_track.py"
+"tests/test_delivery_check_sees_the_file.py",
+"tests/test_burn_audio_inside_mp4.py",
+"tests/test_completeness_runs_on_the_audio_used.py",
+"tests/test_pinned_install.py",
+"tests/test_check_report.py",
+"tests/test_install_manifest.py",
+"tests/test_vertical_carries_the_default_track.py",
+"tests/test_publish_rehearsal.py"
  ]
 }
