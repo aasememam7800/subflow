@@ -367,6 +367,37 @@ class VideoSurfaceTest(unittest.TestCase):
         self.assertNotIn(("position", 0), calls,
                          "the first-frame trick pulled the playhead back to 0: %r" % (calls,))
 
+    # ---------- اللي على السطح هو اللي هيتحرق ----------
+    def test_the_surface_shows_the_line_from_the_file_the_burn_will_use(self):
+        """السطح بيرسم من نفس الملف اللي الحرق بياخده: المترجم لو موجود، وإلا الأصل."""
+        import tempfile
+        from subflow_qt.state import LineSet
+
+        folder = tempfile.mkdtemp(prefix="surface-burn-")
+        original = os.path.join(folder, "clip.srt")
+        translated = os.path.join(folder, "clip.ar.srt")
+        with open(original, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nHello there\n\n")
+        with open(translated, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nأهلاً بيك\n\n")
+
+        class Engine(object):
+            def log_exception(self, *args, **kwargs):
+                pass
+
+        lineset = LineSet(Engine())
+        card = self.card()
+        card.set_cue_lookup(lambda seconds: (0, lineset.lines[0]) if lineset.lines else None)
+
+        for path, expected in ((translated, "أهلاً بيك"), (original, "Hello there")):
+            lineset.load(path)
+            card.show_cue(0, lineset.lines[0].text)
+            self.assertEqual(os.path.abspath(lineset.path), os.path.abspath(path),
+                             "the editor is not on the file that was loaded")
+            self.assertEqual(card.surface.text, expected,
+                             "the surface shows %r while the burn would use %r"
+                             % (card.surface.text, os.path.basename(path)))
+
     # ---------- الكارت اللي تحت ----------
     def test_the_style_preview_steps_aside_when_the_video_shows_the_burn(self):
         """الفيديو بيحرق السطر حي، فالمعاينة الصغيرة بتاخد مساحة من غير فايدة."""
