@@ -1001,8 +1001,16 @@ class QueuePanel(QtWidgets.QWidget):
             self.summary_mode.setText("")
             self.summary_states.setText("")
             return
-        parts = [bidi.duration(self.batch.total_duration()),
-                 tr("eta_left") % bidi.duration(self.batch.remaining()),
+        # الوقت الفاضل: رقم من معدل مقاس، أو «مش معروف» - مش صفر ولا رقم
+        # مخترع. الصفر بيتقري كأن الشغل خلص، والرقم المخترع بيتخطط عليه.
+        left = self.batch.remaining()
+        unfinished = any(entry.state in (WAITING, RUNNING) for entry in files)
+        if unfinished and left <= 0:
+            eta = tr("batch_eta_unknown") % (self._engine_label(),
+                                              tr(PLACE_TEXT.get(self._engine_place(), "on_device")))
+        else:
+            eta = tr("eta_left") % bidi.duration(left)
+        parts = [bidi.duration(self.batch.total_duration()), eta,
                  bidi.count("%d" % self.batch.finished_count(),
                             tr("of_word") + " " + bidi.isolate(str(len(files))))]
         self.summary_line.setText("  |  ".join(parts))
