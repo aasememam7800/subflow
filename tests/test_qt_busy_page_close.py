@@ -76,7 +76,16 @@ if HAVE_QT:
 class BusyPageCloseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        import i18n
+        cls.i18n = i18n
+        i18n.load()
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        # النصوص اللي هنا عربي، فالملف بيقول اللغة اللي محتاجها ويرجّع اللي
+        # كانت موجودة: ملف تاني بيسيب en وراه ما يغيّرش نتيجة الملف ده
+        self.addCleanup(self.i18n.set_language, self.i18n.language())
+        self.i18n.set_language("ar")
 
     def tearDown(self):
         for page in getattr(self, "_pages", []):
@@ -97,6 +106,26 @@ class BusyPageCloseTests(unittest.TestCase):
         dialog = window_module._BusyPageDialog(page)
         self.addCleanup(dialog.deleteLater)
         return dialog
+
+    def test_another_file_leaving_another_language_behind_changes_nothing(self):
+        """ملف تاني بيسيب en وراه ما يغيّرش نصوص الملف ده.
+
+        العيب: `test_qt_close_lock` كان بيحط en في setUp وما يرجّعهوش، والنصوص
+        هنا عربي، فالنتيجة كانت بتتغير بترتيب التشغيل - وترتيب التشغيل بيتغير
+        كل ما الشاردات تتوزع من جديد.
+        """
+        from subflow_qt import strings
+        self.i18n.set_language("en")          # اللي الملف التاني كان بيسيبه
+        self.setUp()                           # بداية الملف ده من جديد
+
+        self.assertEqual(strings.tr("close_page_wait"), "استنى",
+                         "this file reads another file's language instead of its own")
+        page = BusyPage()
+        self._pages = getattr(self, "_pages", [])
+        self._pages.append(page)
+        dialog = self.dialog(page)
+        box, wait, _force = dialog._build_the_question()
+        self.assertEqual(wait.text(), "استنى")
 
     def test_the_close_does_not_block_the_ui_thread(self):
         page = BusyPage()
