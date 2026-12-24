@@ -175,7 +175,13 @@ class AudioInputFormats(unittest.TestCase):
                          % len(self.handed))
         decoded, decoded_seconds = self.handed[0]
         self.assertEqual(os.path.basename(decoded), "audio.wav")
-        self.assertEqual(os.path.dirname(decoded), str(self.home / "work"))
+        # كل تشغيل بقى ليه فولدره جوّه work، فالمكان الثابت اللي بيتأكد هنا هو
+        # إن الصوت جوّه فولدر التشغيل بتاعه، مش إنه في جذر work
+        work = str(self.home / "work")
+        self.assertTrue(decoded.startswith(work + os.sep),
+                        "the transcriber was handed a file outside the work folder: %s" % decoded)
+        self.assertEqual(os.path.dirname(os.path.dirname(decoded)),
+                         os.path.join(work, vc.RUNS_DIR_NAME))
         self.assertAlmostEqual(decoded_seconds, input_seconds, delta=0.15,
                                msg="%s decoded to %.2f s of %.2f s"
                                    % (ext, decoded_seconds, input_seconds))

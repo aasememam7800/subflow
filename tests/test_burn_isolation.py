@@ -200,15 +200,21 @@ class BurnIsolation(unittest.TestCase):
         """
         real_available = video_clean.demucs_available
         real_command = video_clean.demucs_command
-        sep_dir = os.path.join(video_clean.WORK_DIR, "sep")
-        vocals = os.path.join(sep_dir, "htdemucs", "audio", "vocals.wav")
+        # الفولدر اللي المحرك بيديه لـdemucs (-o)، مش مسار ثابت في الاختبار:
+        # التشغيل بقى ليه فولدره، والاختبار بيسأل المحرك هو فين بدل ما يفترض.
+        asked = {}
         writer = ("import os,sys,time;"
                   "p=os.path.join(sys.argv[1],'htdemucs','audio');"
                   "os.makedirs(p,exist_ok=True);"
                   "open(os.path.join(p,'vocals.wav'),'wb').write(b'x'*1000);"
                   "time.sleep(30)")
+
+        def fake_demucs(args):
+            asked["dir"] = args[args.index("-o") + 1]
+            return [sys.executable, "-c", writer, asked["dir"]]
+
         video_clean.demucs_available = lambda: True
-        video_clean.demucs_command = lambda args: [sys.executable, "-c", writer, sep_dir]
+        video_clean.demucs_command = fake_demucs
         self.addCleanup(lambda: setattr(video_clean, "demucs_available", real_available))
         self.addCleanup(lambda: setattr(video_clean, "demucs_command", real_command))
 
@@ -231,10 +237,16 @@ class BurnIsolation(unittest.TestCase):
         thread.start()
         # 45 ثانية: بعض بيئات الـCI بطيئة في استخراج الصوت قبل الفصل
         deadline = time.time() + 45
-        while (time.time() < deadline and not os.path.exists(vocals)
+
+        def vocals_now():
+            folder = asked.get("dir")
+            return os.path.join(folder, "htdemucs", "audio", "vocals.wav") if folder else ""
+
+        while (time.time() < deadline and not (vocals_now() and os.path.exists(vocals_now()))
                and not seen and thread.is_alive()):
             time.sleep(0.05)
-        if not os.path.exists(vocals):
+        vocals = vocals_now()
+        if not (vocals and os.path.exists(vocals)):
             # خطأ حقيقي في المحرك لازم يفشل، مش يتخطى
             if seen.get("error"):
                 self.fail("the engine failed before the separation step: %s" % seen["error"])
@@ -247,7 +259,8 @@ class BurnIsolation(unittest.TestCase):
         self.assertTrue(seen.get("cancelled"), seen)
         self.assertFalse(os.path.exists(vocals),
                          "a cancelled separation left a partial vocals.wav to be reused")
-        self.assertFalse(os.path.isdir(sep_dir), "the cancelled separation left its folder")
+        self.assertFalse(os.path.isdir(asked["dir"]),
+                         "the cancelled separation left its folder")
 
     def test_source_demucs_child_seeds_the_shift_and_forwards_arguments(self):
         import random
@@ -277,7 +290,8 @@ class BurnIsolation(unittest.TestCase):
 
         real_available = video_clean.demucs_available
         real_command = video_clean.demucs_command
-        sep_dir = os.path.join(video_clean.WORK_DIR, "sep")
+        # الكاش بيرجع للمسار الثابت بعد المحاولة الفاشلة (عشان اللي بعدها تكمّل
+        # منه)، فالسؤال هنا هو: الفصل الناجح بيكتب العلم فين؟
         cache_file = os.path.join(video_clean.WORK_DIR, "cache.json")
 
         def fake_demucs(fail):
@@ -287,7 +301,7 @@ class BurnIsolation(unittest.TestCase):
                           "os.makedirs(p,exist_ok=True);"
                           "open(os.path.join(p,'vocals.wav'),'wb').write(b'x'*1000);"
                           "sys.exit(%d)" % (1 if fail else 0))
-                return [sys.executable, "-c", script, sep_dir]
+                return [sys.executable, "-c", script, args[args.index("-o") + 1]]
             return command
 
         class FakeModel:
@@ -377,6 +391,62 @@ class BurnIsolation(unittest.TestCase):
         said = " ".join(str(item) for item in statuses)
         self.assertTrue("without it" in said or "\u0645\u0634 \u0645\u062a\u0633\u0637\u0651\u0628" in said,
                         "the fallback was not visible to the user: %r" % statuses)
+
+
+class PreviewBurnHasItsOwnFolder(BurnIsolation):
+    """المعاينة كانت بتاخد `WORK_DIR/burn` الثابت، فمعاينتين في نفس الوقت
+    واحدة بتشيل فولدر التانية. الاختبار بيسأل سؤال واحد: اتنين معاينات
+    شغالين في نفس اللحظة، هل ليهم نفس المكان ولا لأ.
+    """
+
+    def test_two_previews_at_once_do_not_share_a_folder(self):
+        import engine
+
+        seen = {}
+        barrier = threading.Barrier(2, timeout=30)
+
+        def fake_run_cmd(command, job, cwd=None):
+            # الاتنين واقفين هنا في نفس الوقت: ده اللي بيخلي السؤال عن
+            # التشارك سؤال حقيقي مش تخمين.
+            barrier.wait()
+            seen[cwd] = os.path.isdir(cwd)
+            return 0
+
+        def fake_write_srt(srt, destination, top=False):
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            with open(destination, "w", encoding="utf-8") as handle:
+                handle.write("WEBVTT\n")
+
+        video = self._video()
+        srt = os.path.join(self.home, "subs.srt")
+        with open(srt, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nhello\n")
+
+        results, errors = [], []
+
+        def run():
+            try:
+                results.append(engine._preview_burn_source(video, srt, None, None, None, False, 2))
+            except BaseException as error:  # noqa: BLE001 - the test reports it
+                errors.append(error)
+
+        with mock.patch.object(engine._vc, "tool_path", return_value="/bin/true"), \
+                mock.patch.object(engine._vc, "has_video_stream", return_value=True), \
+                mock.patch.object(engine._vc, "write_burnable_srt", side_effect=fake_write_srt), \
+                mock.patch.object(engine._vc, "run_cmd", side_effect=fake_run_cmd), \
+                mock.patch.object(engine._vc, "unique_path", side_effect=lambda path: path):
+            threads = [threading.Thread(target=run) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
+
+        self.assertEqual([], errors)
+        self.assertEqual(2, len(set(seen)),
+                         "the two previews shared a folder: both ran in %r" % (list(seen),))
+        self.assertEqual(2, len(seen), "both previews should have run ffmpeg once each")
+        self.assertTrue(all(seen.values()), "a preview ran in a folder that was not there: %r" % (seen,))
+        self.assertEqual(2, len(results))
 
 
 if __name__ == "__main__":

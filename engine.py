@@ -2054,15 +2054,19 @@ def preview_burn(video, srt, job, on_status, style, top=False, seconds=30):
 
 def _preview_burn_source(video, srt, job, on_status, style, top, seconds):
     import shutil
+    import tempfile
     ffmpeg = _vc.tool_path("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(_i18n.t("ffmpeg is not in PATH"))
     if not _vc.has_video_stream(video):
         raise RuntimeError(_i18n.t("Burning needs a file with a video track, and this file has none"))
     os.makedirs(_vc.OUT_DIR, exist_ok=True)
-    burn_dir = os.path.join(_vc.WORK_DIR, "burn")
-    shutil.rmtree(burn_dir, ignore_errors=True)
-    os.makedirs(burn_dir, exist_ok=True)
+    # كل معاينة ليها فولدرها. الفولدر الثابت `WORK_DIR/burn` كان بيخلي معاينتين
+    # في نفس الوقت ياخدوا نفس المكان: واحدة بتشيل فولدر التانية وهي شغالة،
+    # والـsubtitles بتاعتها بتتبدّل تحت رجليها. نفس الغلطة اللي في #360، من
+    # الباب اللي جنبها.
+    os.makedirs(_vc.WORK_DIR, exist_ok=True)
+    burn_dir = tempfile.mkdtemp(prefix="burn-", dir=_vc.WORK_DIR)
     _vc.write_burnable_srt(srt, os.path.join(burn_dir, "subs.srt"), top=bool(top))
     name = _vc.fit_name(os.path.splitext(os.path.basename(video))[0])
     target = _vc.unique_path(os.path.join(_vc.OUT_DIR, name + "_preview.mp4"))
@@ -2077,7 +2081,8 @@ def _preview_burn_source(video, srt, job, on_status, style, top, seconds):
     except BaseException:
         _vc._remove_quietly(target)
         raise
-    shutil.rmtree(burn_dir, ignore_errors=True)
+    finally:
+        shutil.rmtree(burn_dir, ignore_errors=True)
     _vc.log("Preview burned: " + target)
     return target
 

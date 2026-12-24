@@ -98,6 +98,7 @@ import re
 import shutil
 import socket
 import subprocess
+import contextlib
 import tempfile
 import sys
 import threading
@@ -1093,16 +1094,113 @@ def human_seconds(seconds):
     return msg("%d seconds", secs)
 
 
-def clear_own_work():
-    """بيمسح ملفات التشغيل بتاعته هو بس، مش فولدر work كله.
+RUNS_DIR_NAME = "runs"
+# اللي محاولة فاشلة بتسيبه عشان اللي بعدها تكمّل منه: الصوت المستخرج، الكاش،
+# الصوت المنزوع الضوضاء، وفصل الموسيقى. الأسماء دي ثابتة عن قصد: المحاولة
+# الجاية بتدور عليها في نفس المكان اللي كانت فيه قبل ما الفولدرات تتفرّق.
+SAVED_WORK_NAMES = ("audio.wav", "cache.json", "speech_clean.wav", "sep")
+# فولدر تشغيل ما اتلمسش ٢٤ ساعة صاحبه مات من غير ما يقفل (Task Manager،
+# كهربا). أطول تشغيل بيكتب في فولدره كل شوية، فالعمر ده مش ممكن يكون تشغيل حي.
+STALE_RUN_SECONDS = 24 * 3600
 
-    الفولدر مشترك مع تاب الحرق، ولما كنا بنمسحه كله كان ممكن يمسح ملفات حرق
-    شغال في نفس اللحظة.
+
+def runs_root():
+    """الفولدر اللي فيه فولدر شغل لكل تشغيل."""
+    return os.path.join(WORK_DIR, RUNS_DIR_NAME)
+
+
+def new_run_work():
+    """فولدر شغل جديد للتشغيل ده، جوّه WORK_DIR ومش مشترك مع حد.
+
+    قبل كده كل تشغيل كان بيكتب audio.wav وspeech_clean.wav وsep/ في نفس
+    المكان. اللي كان بيمنع تشغيلين من إنهم يكتبوا على بعض هو فلاج في الواجهة
+    (busy/locked) بتتذكره صفحتين، مش حاجة في الفولدر نفسه: أي مسار جديد يبدأ
+    تشغيل من غير الفلاج كان بيدهس على الصوت اللي بيتفرّغ، ومسح شغل غيره في
+    الآخر.
     """
-    _remove_quietly(os.path.join(WORK_DIR, "audio.wav"))
-    _remove_quietly(os.path.join(WORK_DIR, "cache.json"))
-    _remove_quietly(os.path.join(WORK_DIR, "speech_clean.wav"))
-    shutil.rmtree(os.path.join(WORK_DIR, "sep"), ignore_errors=True)
+    os.makedirs(runs_root(), exist_ok=True)
+    return tempfile.mkdtemp(prefix="run-", dir=runs_root())
+
+
+def sweep_stale_runs():
+    """بيمسح فولدرات التشغيل اللي صاحبها مات من غير ما يقفل.
+
+    التشغيل اللي بيقفل بيمسح فولدره بنفسه (نجح أو فشل)، فالفولدر اللي بيفضل
+    معناه إن العملية اتقتلت من بره. من غير المسح ده كل قتل بيسيب نسخة صوت
+    كاملة على القرص.
+    """
+    try:
+        root = runs_root()
+        now = time.time()
+        for name in os.listdir(root):
+            path = os.path.join(root, name)
+            try:
+                if now - os.path.getmtime(path) < STALE_RUN_SECONDS:
+                    continue
+            except OSError:
+                continue
+            log("Removing a run folder its process left behind: " + path)
+            shutil.rmtree(path, ignore_errors=True)
+    except FileNotFoundError:
+        pass
+    except Exception:
+        diag.swallowed()
+
+
+def take_saved_work(work):
+    """بينقل اللي محاولة سابقة سيبته لفولدر التشغيل ده، لو الفيديو هو هو.
+
+    الحكم على إن اللي اتساب ينفع هو cache_reusable جوه التشغيل نفسه (بصمة
+    الملف والإزاحة)؛ هنا بننقل بس، وبنقول في اللوج إيه اللي اتنقل.
+    """
+    moved = []
+    for name in SAVED_WORK_NAMES:
+        source = os.path.join(WORK_DIR, name)
+        if not os.path.exists(source):
+            continue
+        try:
+            shutil.move(source, os.path.join(work, name))
+            moved.append(name)
+        except Exception:
+            diag.swallowed()
+    if moved:
+        log("Continuing from what an earlier attempt left: " + ", ".join(moved))
+    return moved
+
+
+def keep_work_for_retry(work):
+    """بيرجّع اللي ينفع نكمّل منه للمسارات اللي المحاولة الجاية بتدور فيها."""
+    for name in SAVED_WORK_NAMES:
+        source = os.path.join(work, name)
+        if not os.path.exists(source):
+            continue
+        target = os.path.join(WORK_DIR, name)
+        try:
+            if os.path.isdir(target):
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                _remove_quietly(target)
+            shutil.move(source, target)
+        except Exception:
+            diag.swallowed()
+
+
+@contextlib.contextmanager
+def burn_work_dir():
+    """فولدر حرق خاص بمحاولة واحدة: subs.srt محدش تاني بيكتبه.
+
+    التلاتة اللي بيحرقوا (burn_subs، تاب الحرق، المعاينة) كانوا بيمسحوا
+    WORK_DIR/burn ويكتبوا subs.srt جوّاه. حرقين في نفس الوقت معناه إن واحد
+    فيهم بيمسح ملف الترجمة بتاع التاني وهو بيترمّز: لو التاني لسه بيفتح الملف
+    بياخد نص الأول ويحرقه في فيديو تاني، ولو الأول خلص بيطلع خطأ ffmpeg مش
+    مفهوم. الفولدر هنا بيتعمل وبيتمسح لوحده.
+    """
+    os.makedirs(WORK_DIR, exist_ok=True)
+    path = tempfile.mkdtemp(prefix="burn-", dir=WORK_DIR)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _remove_quietly(path):
@@ -1325,7 +1423,26 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
 
     on_cue(start, end, text) بيتنادى لكل سطر مقبول وهو لسه بيتولّد، عشان
     الواجهة تعرض السطور وهي بتتكتب بدل ما تستنى الملف كله.
+
+    كل تشغيل بيلاقي فولدر شغله، والفولدر بيتقفل في الآخر على أي طريق خروج:
+    نجح → بيتمسح، فشل أو اتلغى → اللي ينفع نكمّل منه بيرجع للمسارات القديمة
+    (SAVED_WORK_NAMES) عشان المحاولة الجاية تكمّل من غير ما تعيد استخراج ولا
+    فصل، والفولدر بيتمسح برضه.
     """
+    sweep_stale_runs()
+    work = new_run_work()
+    take_saved_work(work)
+    try:
+        return _process_one(video, settings, job, on_status, on_progress, on_cue, work)
+    except BaseException:
+        keep_work_for_retry(work)
+        raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
+    """البدن الحقيقي: كل مساراته في فولدر التشغيل اللي اتبعت له."""
     # اللغة اللي الترجمة والحرق بيقروا، وملف متعدد اللغات بيحسبها من نوافذه
     global LAST_DETECTED
     ffmpeg = tool_path("ffmpeg")
@@ -1335,12 +1452,10 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     name = fit_name(os.path.splitext(os.path.basename(video))[0])
     os.makedirs(OUT_DIR, exist_ok=True)
     name = unique_base(name)
-    os.makedirs(WORK_DIR, exist_ok=True)
-
-    wav = os.path.join(WORK_DIR, "audio.wav")
-    sep_dir = os.path.join(WORK_DIR, "sep")
+    wav = os.path.join(work, "audio.wav")
+    sep_dir = os.path.join(work, "sep")
     vocals = os.path.join(sep_dir, "htdemucs", "audio", "vocals.wav")
-    cache_path = os.path.join(WORK_DIR, "cache.json")
+    cache_path = os.path.join(work, "cache.json")
     try:
         with open(cache_path, "r", encoding="utf-8") as handle:
             cache = json.load(handle)
@@ -1492,7 +1607,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     before_denoise = speech
     if settings.get("denoise"):
         on_status(msg("Removing the background noise"))
-        cleaned = os.path.join(WORK_DIR, "speech_clean.wav")
+        cleaned = os.path.join(work, "speech_clean.wav")
         try:
             # Keep the prepared audio's format for export. Faster-whisper
             # already downmixes and resamples the file when it reads it.
@@ -1761,7 +1876,6 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         LAST_DETECTED = ""
         note = msg("No speech found in this file")
         log("No speech found in this file; no subtitles written")
-        clear_own_work()
         on_status(note)
         report(100, None, note)
         return "", "", extras, 0
@@ -1822,7 +1936,6 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         on_status(msg("The transcript ends well before the end of the "
                       "file; check the tail before translating or burning"))
 
-    clear_own_work()
     note = ""
     if dropped_no_speech:
         note = msg("Skipped %d likely non-speech cue(s)", dropped_no_speech)
@@ -1982,7 +2095,15 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
 
     الملف اللي بيوصل للمستخدم بيتكتب باسم مؤقت وينتقل لاسمه النهائي بعد
     نجاح الترميز، وبيتسجّل بـpix_fmt وfaststart: التفاصيل في burn_cmd.
+
+    الفولدر اللي فيه subs.srt خاص بالمحاولة دي (burn_work_dir)، فحرق تاني في
+    نفس الوقت مش بيلمسه.
     """
+    with burn_work_dir() as burn_dir:
+        return _burn_subs(video, srt_path, job, on_status, burn_dir, style, top)
+
+
+def _burn_subs(video, srt_path, job, on_status, burn_dir, style="", top=False):
     ffmpeg = tool_path("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(t("ffmpeg is not in PATH"))
@@ -1990,16 +2111,12 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
         # ffmpeg كان هيطلّع mp4 فيه الصوت بس من غير أي ترجمة محروقة
         raise RuntimeError(t("Burning needs a file with a video track, and this file has none"))
     os.makedirs(OUT_DIR, exist_ok=True)
-    burn_dir = os.path.join(WORK_DIR, "burn")
-    shutil.rmtree(burn_dir, ignore_errors=True)
-    os.makedirs(burn_dir, exist_ok=True)
     subs = os.path.join(burn_dir, "subs.srt")
     write_burnable_srt(srt_path, subs, top=top)
     # ترجمة فاضية مش ترجمة: ملف بلا سطر، أو سطور كلها مسافات، بيطلع منه mp4
     # بكود خروج صفر ومن غير أي كابشن، واسمه _subtitled. البواب هنا قبل الترميز
     # عشان السبب يتقال للمستخدم بدل خطأ ffmpeg عن ملف مش مقروء.
     if not any(str(row[2]).strip() for row in burnable_rows(subs)):
-        shutil.rmtree(burn_dir, ignore_errors=True)
         raise RuntimeError(t("Nothing to burn: this subtitle file has no line with text in it, "
                              "so the video would come out with no captions. Fix a line and burn again."))
     name = fit_name(os.path.splitext(os.path.basename(video))[0])
@@ -2063,9 +2180,6 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
     except Exception:
         _remove_quietly(temp)
         raise
-    # بنمسح فولدر الحرق بس: WORK_DIR مشترك مع التفريغ، ومسحه كله كان بيضيّع
-    # الصوت بتاع تفريغ شغال في نفس الوقت
-    shutil.rmtree(burn_dir, ignore_errors=True)
     return target
 
 
@@ -5327,15 +5441,17 @@ class BurnTab:
                     self.log("Could not open the file:\n" + traceback.format_exc())
 
     def run_ffmpeg(self, preview, video, srt, style="", top=False):
+        """نفس فولدر الحرق بتاع burn_subs: كل محاولة ليها subs.srt بتاعها."""
+        with burn_work_dir() as burn_dir:
+            return self._run_ffmpeg(preview, video, srt, burn_dir, style, top)
+
+    def _run_ffmpeg(self, preview, video, srt, burn_dir, style="", top=False):
         ffmpeg = tool_path("ffmpeg")
         if not has_video_stream(video):
             # من غير الفحص ده كان بيطلع mp4 فيه الصوت بس من غير أي ترجمة،
             # والمستخدم يفتكره ناتج جاهز
             raise RuntimeError(t("Burning needs a file with a video track, and this file has none"))
         os.makedirs(OUT_DIR, exist_ok=True)
-        burn_dir = os.path.join(WORK_DIR, "burn")
-        shutil.rmtree(burn_dir, ignore_errors=True)
-        os.makedirs(burn_dir, exist_ok=True)
         write_burnable_srt(srt, os.path.join(burn_dir, "subs.srt"), top=top)
         name = fit_name(os.path.splitext(os.path.basename(video))[0])
         suffix = "_preview.mp4" if preview else "_subtitled.mp4"
@@ -5353,8 +5469,6 @@ class BurnTab:
             # الملف الناقص بيبان كأنه ناتج جاهز، فبنمسحه قبل ما نطلع الخطأ
             _remove_quietly(target)
             raise
-        finally:
-            shutil.rmtree(burn_dir, ignore_errors=True)
         return target
 
     def show_bar(self, visible=True):
