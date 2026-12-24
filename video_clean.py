@@ -97,6 +97,7 @@ from atomic_write import atomic_write
 import re
 import shutil
 import socket
+import signal
 import subprocess
 import tempfile
 import sys
@@ -131,8 +132,15 @@ LOGS_DIR = os.path.join(APP_DATA, "logs")
 SETTINGS_PATH = os.path.join(APP_DATA, "settings.json")
 MODELS_DIR = os.path.join(APP_DATA, "models")
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+# مجموعة عمليات خاصة بالأمر: من غيرها القتل بيوصل للعملية اللي شغّلناها بس،
+# والأبناء (demucs بيشغّل بايثون تاني، وffmpeg بيطلّع encoder في عملية تانية)
+# بيفضلوا شغالين بعد ما الشغل يتلغى أو يعدّي وقته.
+NEW_GROUP = 0x00000200 if os.name == "nt" else 0    # CREATE_NEW_PROCESS_GROUP
 # المنصة في ثابت واحد عشان الاختبارات تقدر تشغّل مسار ويندوز من غير ويندوز
 WINDOWS = os.name == "nt"
+# أمر من غير أي ناتج للمدة دي اتعلّق: ffmpeg بيكتب سطر حالة كل نص ثانية،
+# وdemucs بيكتب شريط تقدّم، فالسكوت الطويل مش شغل بطيء - ده عملية واقفة.
+DEFAULT_IDLE_TIMEOUT = 900
 
 
 def cpu_has_avx():
@@ -834,16 +842,60 @@ def demucs_env():
     return env
 
 
+def _end_process(proc):
+    """بيموّت الأمر وكل اللي طلّعه معاه، مش العملية اللي شغّلناها بس.
+
+    proc.terminate() على الأب بيسيب الأبناء شغالين: demucs بيشغّل بايثون تاني،
+    والـencoder بتاع ffmpeg ممكن يبقى عملية لوحده. النتيجة إن الشغل بيتلغى
+    والمستخدم فاكره واقف، والبروسيسور لسه بيتحرق في الخلفية.
+
+    على ويندوز مفيش مجموعات عمليات بنفس الشكل، فبنستخدم taskkill /T اللي بيمشي
+    على شجرة الأبناء.
+    """
+    try:
+        if WINDOWS:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           creationflags=NO_WINDOW, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=15)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except Exception:
+        # العملية ممكن تكون ماتت لوحدها بين السطر اللي فوق واللي بعده
+        diag.swallowed()
+    try:
+        proc.wait(5)
+        return
+    except Exception:
+        diag.swallowed()
+    try:
+        if WINDOWS:
+            proc.kill()
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+        diag.swallowed()
+    try:
+        proc.wait(5)
+    except Exception:
+        diag.swallowed()
+
+
 def run_cmd(cmd, job=None, cwd=None, on_line=None, tick=None, tick_every=1.0, timeout=None,
-            env=None):
+            env=None, idle_timeout=DEFAULT_IDLE_TIMEOUT):
     """يشغّل أمر من غير نافذة سوداء، وبيقبل الإلغاء.
 
     الغلاف ده بيضمن إن الـpipe بتتقفل في كل مسارات الخروج (عادي، إلغاء، مهلة، خطأ). قبل كده
     كانت بتتساب مفتوحة لحد الـGC: تسريب ملف مع كل أمر ffmpeg (ResourceWarning).
+
+    timeout مدة كاملة، وidle_timeout مدة من غير ناتج. الاتنين موجودين لأن ffmpeg
+    على فيلم طويل بياخد وقت طويل وهو شغال وسايب ناتج، والسكوت هو اللي بيفرّق
+    بين «بطيء» و«واقف». الأوامر اللي بتسكّت الأداة (-loglevel error) لازم
+    تعدّي idle_timeout أكبر، وإلا هتتقتل وهي شغالة.
     """
     holder = {}
     try:
-        return _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder)
+        return _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder,
+                        idle_timeout)
     finally:
         reader_thread, proc = holder.get("reader"), holder.get("proc")
         if reader_thread is not None:
@@ -855,7 +907,7 @@ def run_cmd(cmd, job=None, cwd=None, on_line=None, tick=None, tick_every=1.0, ti
                 diag.swallowed()
 
 
-def _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder):
+def _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder, idle_timeout):
     global LAST_COMMAND
     LAST_COMMAND = " ".join(cmd)
     log("Command: " + LAST_COMMAND)
@@ -864,7 +916,8 @@ def _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder):
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        creationflags=NO_WINDOW,
+        creationflags=NO_WINDOW | NEW_GROUP,
+        start_new_session=(os.name != "nt"),
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -875,11 +928,14 @@ def _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder):
         job["proc"] = proc
 
     chunks = []
+    # آخر مرة الأمر كتب حاجة: الحكم بين «بطيء» و«واقف»
+    alive = {"last": time.time()}
 
     def reader():
         try:
             for line in proc.stdout:
                 chunks.append(line)
+                alive["last"] = time.time()
                 if on_line is not None:
                     try:
                         on_line(line)
@@ -894,20 +950,19 @@ def _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder):
     last_tick = time.time()
     started_at = time.time()
     while proc.poll() is None:
-        if timeout and time.time() - started_at > timeout:
-            proc.terminate()
-            try:
-                proc.wait(5)
-            except Exception:
-                proc.kill()
+        now = time.time()
+        if timeout and now - started_at > timeout:
+            _end_process(proc)
             log("Command timed out after %d seconds: %s" % (int(timeout), LAST_COMMAND))
             raise RuntimeError(t("The command took too long: ") + LAST_COMMAND)
+        if idle_timeout and now - alive["last"] > idle_timeout:
+            _end_process(proc)
+            log("Command printed nothing for %d seconds and was stopped: %s"
+                % (int(idle_timeout), LAST_COMMAND))
+            raise RuntimeError(t("The command stopped responding (no output for %d seconds) "
+                                 "and was stopped: ") % int(idle_timeout) + LAST_COMMAND)
         if job is not None and job["cancel"].is_set():
-            proc.terminate()
-            try:
-                proc.wait(5)
-            except Exception:
-                proc.kill()
+            _end_process(proc)
             raise Cancelled()
         if tick is not None and time.time() - last_tick >= tick_every:
             last_tick = time.time()
