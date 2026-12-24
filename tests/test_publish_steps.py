@@ -107,5 +107,59 @@ class ComparisonsLiveInTheScriptTest(unittest.TestCase):
         self.assertIn("does not call a script", problems[0])
 
 
+REHEARSAL = os.path.join(HERE, ".github", "workflows", "publish-rehearsal.yml")
+PUBLIC = ("gh release upload", "refs/heads/builds:refs/heads/builds-rehearsal")
+
+
+class RehearsalWorkflowTest(unittest.TestCase):
+    """The rehearsal may only touch what nothing installed can see.
+
+    Door: .github/workflows/publish-rehearsal.yml. A step that writes public state
+    and is not gated on the dispatch input is a rehearsal that could push where
+    installed copies read, which is the dead update path in a new place.
+    """
+
+    def document(self):
+        import yaml
+        with open(REHEARSAL, encoding="utf-8") as handle:
+            return yaml.safe_load(handle)
+
+    def test_the_rehearsal_workflow_parses(self):
+        self.assertIn("jobs", self.document())
+
+    def test_every_public_step_is_gated_on_the_dispatch_input(self):
+        steps = self.document()["jobs"]["rehearse"]["steps"]
+        ungated = []
+        for step in steps:
+            body = step.get("run") or ""
+            if any(needle in body for needle in PUBLIC):
+                gate = str(step.get("if") or "")
+                if "workflow_dispatch" not in gate or "public_targets" not in gate:
+                    ungated.append(step.get("name"))
+        self.assertEqual([], ungated,
+                         "these steps write public state without the dispatch gate: "
+                         + ", ".join(str(name) for name in ungated))
+
+    def test_no_push_names_the_real_branch_as_its_destination(self):
+        """A push whose destination is builds writes the branch installs read.
+
+        The reads from the throwaway remote name refs/heads/builds too, and those
+        are not pushes, so the rule is about the push lines rather than the word.
+        """
+        with open(REHEARSAL, encoding="utf-8") as handle:
+            text = handle.read()
+        # A command can span lines with a trailing backslash; join it back up so
+        # the destination is read with the push that names it.
+        commands = [part.replace("\n", " ") for part in text.replace("\\\n", " ").splitlines()]
+        # " push" with a space in front, so a variable called pushed= is not a push.
+        pushes = [line for line in commands
+                  if not line.strip().startswith("#") and re.search(r"\bgit\b.*\spush\b", line)]
+        self.assertTrue(pushes, "the rehearsal does not push at all")
+        wrong = [line.strip() for line in pushes if "builds-rehearsal" not in line]
+        self.assertEqual([], wrong,
+                         "a rehearsal push does not name builds-rehearsal: "
+                         + " | ".join(wrong))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
