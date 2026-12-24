@@ -287,6 +287,24 @@ class VideoSurfaceTest(unittest.TestCase):
                          "the autoplay started a video the person had paused: %r" % (calls,))
         self.assertFalse(card.playing, "the card says it is playing after a pause")
 
+    def test_the_ready_signal_is_wired_to_the_autoplay(self):
+        """الإشارة موصولة فعلًا، مش الدالة شغالة لما الاختبار يناديها بإيده.
+
+        العيب اللي البرانش ده بيمنعه: الفيديو بيفتح وبيقف. لو الربط اتشال،
+        كل الاختبارات التانية تفضل خضراء والتشغيل التلقائي يرجع يختفي.
+        """
+        from unittest import mock
+        from subflow_qt import media
+        card = media.PlayerCard()
+        self.addCleanup(card.deleteLater)
+        player = mock.Mock()
+        card.surface.player = player
+        card._watch_player()
+        wired = [call.args[0] for call in player.mediaStatusChanged.connect.call_args_list]
+        self.assertIn(card._on_media_ready, wired,
+                      "nothing connects the media status to the autoplay, so the only live "
+                      "path into it is unwitnessed: %r" % (wired,))
+
     def test_a_path_that_is_not_there_is_not_reported_as_opened(self):
         """مسار مش موجود مش فيديو اتفتح: الرسالة بتتقال بدل سطح أسود ساكت."""
         from subflow_qt import media
