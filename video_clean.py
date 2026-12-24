@@ -1566,16 +1566,23 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
         log("This file has an audio extension but contains a video track - treating it as video")
 
     speech = wav
+    # الصوت اللي الترجمة اتغذّت عليه فعلًا. الجملة الختامية بتتحسب من ده،
+    # مش من قايمة الخطوات اللي فشلت: خطوة بتفشل وخطوة بعدها بتصلّح الصوت.
+    speech_from = "original"
     # كل خطوة بتاكل من الصوت وبترجع للأصل بتتسجّل هنا. الحالة دي بتتكتب في
     # تقرير الثقة جنب الترجمة، مش في السجل بس: تشغيل على صوت ما اتنضّفش
     # لازم يبان في سجل الرن نفسه، مش في سطر حالة بيعدّي.
-    fallbacks = []
+    # الرجوع للأصل بيفرق عن إن مخرج إضافي ما اتبناش:
+    # - audio_fallbacks: الخطوة كانت هتغيّر الصوت اللي بيتفرّغ، فرجعنا للأصل.
+    # - output_fallbacks: الصوت اللي بيتفرّغ ما اتغيّرش، بس مخرج إضافي ناقص.
+    audio_fallbacks = []
+    output_fallbacks = []
     # طلب المستخدم ما يتغيّرش: لو الأداة مش موجودة بنشرحها للرن ده بس،
     # وما نكتبش False في الإعدادات (كان بيتمسح اختياره مع أول حفظ)
     want_demucs = bool(settings.get("demucs"))
     if want_demucs and not demucs_available():
         log("Music separation is not installed - using the original audio")
-        fallbacks.append({"step": "demucs", "reason": "not_installed"})
+        audio_fallbacks.append({"step": "demucs", "reason": "not_installed"})
         on_status(msg("Music separation is not installed, so this file is transcribed without it"))
         want_demucs = False
     if want_demucs:
@@ -1588,6 +1595,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
                     and cache.get("demucs_shift_seed") == DEMUCS_SHIFT_SEED):
                 log("The separated audio is from an earlier attempt")
                 speech = vocals
+                speech_from = "demucs"
             else:
                 # فولدر sep لو فاضل من تشغيل قديم: demucs ممكن يخرج بكود 0 من غير ما
                 # يكتب vocals.wav، فبناخد ملف التشغيل القديم بالغلط وبنفرّغه
@@ -1599,6 +1607,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
                             job, env=demucs_env())
                 if os.path.exists(vocals):
                     speech = vocals
+                    speech_from = "demucs"
                     # الفصل خلص فعلًا: بنعلّم الكاش، وده اللي بيخلي المحاولة الجاية
                     # تعيد الاستخدام بأمان حتى لو العملية اتقتلت قبل كده
                     cache["demucs_done"] = True
@@ -1610,7 +1619,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
                         diag.swallowed()
                 else:
                     log("demucs did not produce the separated file, continuing with the original audio")
-                    fallbacks.append({"step": "demucs", "reason": "no_output"})
+                    audio_fallbacks.append({"step": "demucs", "reason": "no_output"})
                     on_status(msg("Music separation did not finish, so this file is transcribed "
                                   "from the original audio"))
         except Cancelled:
@@ -1620,7 +1629,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
             raise
         except Exception:
             log("Music separation failed, continuing with the original audio:\n" + traceback.format_exc())
-            fallbacks.append({"step": "demucs", "reason": "failed"})
+            audio_fallbacks.append({"step": "demucs", "reason": "failed"})
             # فشل مش بيتقال للمستخدم كان بيخلي الملف يخلص كأنه تمام: ترجمة من صوت
             # فيه الموسيقى، أو أسوأ، من غير ما حد يعرف إن الفصل ما اشتغلش
             on_status(msg("Music separation did not finish, so this file is transcribed "
@@ -1641,10 +1650,11 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
                         cleaned], 10, 14, msg("Removing the background noise"))
             if os.path.exists(cleaned) and os.path.getsize(cleaned) > 1000:
                 speech = cleaned
+                speech_from = "denoise"
                 log("Background noise removal: on (highpass 80 Hz + afftdn)")
             else:
                 log("Noise removal made no file, continuing with the original audio")
-                fallbacks.append({"step": "denoise", "reason": "no_output"})
+                audio_fallbacks.append({"step": "denoise", "reason": "no_output"})
                 _remove_quietly(cleaned)
                 on_status(msg("Background noise removal failed, so this file is transcribed "
                               "from the original audio"))
@@ -1655,7 +1665,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
             _remove_quietly(cleaned)
             log("Noise removal failed, continuing with the original audio:\n"
                 + traceback.format_exc())
-            fallbacks.append({"step": "denoise", "reason": "failed"})
+            audio_fallbacks.append({"step": "denoise", "reason": "failed"})
             on_status(msg("Background noise removal failed, so this file is transcribed "
                           "from the original audio"))
 
@@ -1679,7 +1689,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
         except Exception:
             log("Building the clean video failed:\n%s\nLast command: %s" % (
                 traceback.format_exc(), LAST_COMMAND))
-            fallbacks.append({"step": "clean_video", "reason": "failed"})
+            output_fallbacks.append({"step": "clean_video", "reason": "failed"})
             on_status(msg("The clean-audio video could not be built, so this file has no clean copy"))
 
     if settings.get("audio_only") and not has_video_stream(video):
@@ -1692,7 +1702,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
             extras.append(audio_path)
         except Exception:
             log("Copying the audio failed:\n%s" % traceback.format_exc())
-            fallbacks.append({"step": "audio_copy", "reason": "failed"})
+            output_fallbacks.append({"step": "audio_copy", "reason": "failed"})
             on_status(msg("The audio copy could not be written, so this file has no separate audio"))
 
     note = msg("Loading the transcription model (first time it downloads)")
@@ -1962,7 +1972,9 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
         confidence_data["completeness"] = completeness
         # سجل الرن: أنهي خطوة رجعت للأصل وليه. ده الملف اللي الشخص بيفتحه
         # بعدين، فالحالة لازم تكون جوّاه مش في السجل بس.
-        confidence_data["audio_fallbacks"] = list(fallbacks)
+        confidence_data["audio_fallbacks"] = list(audio_fallbacks)
+        confidence_data["speech_from"] = speech_from
+        confidence_data["output_fallbacks"] = list(output_fallbacks)
         confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
         with atomic_write(confidence_path, encoding="utf-8") as handle:
             json.dump(confidence_data, handle, ensure_ascii=False, indent=1)
@@ -1985,9 +1997,17 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
                       "file; check the tail before translating or burning"))
 
     note = ""
-    if fallbacks:
+    if audio_fallbacks and speech_from == "original":
         note = msg("Transcribed from the original audio: %s",
-                   ", ".join(_fallback_name(item) for item in fallbacks))
+                   ", ".join(_fallback_name(item) for item in audio_fallbacks))
+        on_status(note)
+    elif audio_fallbacks:
+        # خطوة فشلت وخطوة بعدها صلّحت الصوت: اللي اتفرّغ مش الأصل، فالجملة
+        # بتقول الصوت اللي اتفرّغ فعلًا بدل ما تنسب الرجوع للأصل.
+        used = ("Transcribed from the cleaned audio, not the original; skipped: %s"
+                if speech_from == "denoise" else
+                "Transcribed from the separated audio, not the original; skipped: %s")
+        note = msg(used, ", ".join(_fallback_name(item) for item in audio_fallbacks))
         on_status(note)
     if dropped_no_speech:
         note = msg("Skipped %d likely non-speech cue(s)", dropped_no_speech)
