@@ -127,7 +127,7 @@ class SurfacePosterTest(unittest.TestCase):
         card.resize(440, 300)
         card.show()
         self.addCleanup(destroy, card)
-        self.assertTrue(card.load_video(self._magenta_clip()))
+        self.assertTrue(card.load_video(self._magenta_clip(), autoplay=False))
         share = 0.0
         for _ in range(100):
             self.app.processEvents()
@@ -164,7 +164,7 @@ class SurfacePosterTest(unittest.TestCase):
         card.resize(440, 300)
         card.show()
         self.addCleanup(destroy, card)
-        self.assertTrue(card.load_video(self._clip()))
+        self.assertTrue(card.load_video(self._clip(), autoplay=False))
         # الكادر بييجي بعد التشغيل/الإيقاف، فبنستنى الإطار مش اللحظة
         share = 0.0
         for _ in range(100):

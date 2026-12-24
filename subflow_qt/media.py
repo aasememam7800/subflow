@@ -90,6 +90,11 @@ class VideoSurface(QtWidgets.QGraphicsView):
         self.detach_video()
         if not HAVE_MEDIA or not path:
             return False
+        # مسار مش موجود مش «اتفتح»: المشغّل بيبلع المصدر ويسيب سطح أسود،
+        # والمستخدم بيشوف صورة مكسورة من غير سبب. الرفض هنا بيخلي الرسالة
+        # تتقال في مكانها بدل ما السطح يفضل ساكت.
+        if not os.path.isfile(str(path)):
+            return False
         try:
             self.player = QtMultimedia.QMediaPlayer(self)
             # جهاز بلا كارت صوت (رَنَر CI، أو صندوق من غير PulseAudio):
@@ -160,6 +165,13 @@ class VideoSurface(QtWidgets.QGraphicsView):
         self.poster_pending = False
         if self.player is None:
             return False
+        try:
+            from PySide6 import QtMultimedia
+            if self.player.playbackState() == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
+                # شغال فعلًا: الإطار الأول مش محتاج، وإيقافه هنا هو العيب نفسه
+                return False
+        except Exception:
+            pass
         try:
             self.player.play()
             self.player.pause()
@@ -237,6 +249,11 @@ class VideoSurface(QtWidgets.QGraphicsView):
 
     def play(self):
         if self.player is not None:
+            # طلب تشغيل حقيقي بيلغي بوستر «أول كادر»: البوستر بيعمل play/pause
+            # عشان يجيب الإطار الأول، فلو سبناه يشتغل بعد التحميل بيوقّف
+            # التشغيل اللي اتطلب، والمشغّل بيفضل Paused على 0 - اللي هو
+            # بالظبط «سطح واقف على أول إطار» اللي المستخدم بيشوفه.
+            self.poster_pending = False
             try:
                 self.player.play()
                 return True
@@ -380,6 +397,10 @@ class PlayerCard(QtWidgets.QWidget):
         self._loaded_path = ""
         self.follow = True
         self.playing = False
+        # الفتح بيطلب تشغيل، والتشغيل بيبدأ أول ما الملف يبقى جاهز:
+        # play() على مشغّل لسه بيحمّل بيرجع Paused على 0، وده بالظبط
+        # «سطح واقف على أول إطار».
+        self._autoplay_pending = False
         self._lookup = None
         self._shown = None
         layout = QtWidgets.QVBoxLayout(self)
@@ -495,7 +516,7 @@ class PlayerCard(QtWidgets.QWidget):
     def set_style(self, style):
         self.surface.set_style(style)
 
-    def load_video(self, path):
+    def load_video(self, path, autoplay=True):
         self._loaded_path = str(path or "")
         ok = self.surface.attach_video(path)
         if ok:
@@ -504,6 +525,10 @@ class PlayerCard(QtWidgets.QWidget):
             self.error.hide()
             self.surface.set_message("")
             self._watch_player()
+            # الفيديو بيفتح شغّال: بنطلب التشغيل دلوقتي، وبيبدأ أول ما الملف
+            # يبقى جاهز. طلبه بدري على مشغّل لسه بيحمّل بيرجع Paused على 0.
+            # autoplay=False للحالات اللي عايزة إطار واقف بالظبط (البوستر).
+            self._autoplay_pending = bool(autoplay)
         else:
             self._timer.stop()
             # إطار ساكت معناه المستخدم مش عارف إذا كان الملف اتفتح ولا لأ
@@ -527,9 +552,27 @@ class PlayerCard(QtWidgets.QWidget):
         self._watched = player
         try:
             player.playbackStateChanged.connect(self._on_state)
+            player.mediaStatusChanged.connect(self._on_media_ready)
             player.errorOccurred.connect(self._on_error)
         except Exception:
             pass
+
+    def _on_media_ready(self, status):
+        """أول ما الملف يبقى جاهز، الفيديو اللي اتفتح بيبدأ لوحده."""
+        if not self._autoplay_pending:
+            return
+        try:
+            from PySide6 import QtMultimedia
+            ready = (QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia,
+                     QtMultimedia.QMediaPlayer.MediaStatus.BufferedMedia)
+        except Exception:
+            return
+        if status not in ready:
+            return
+        self._autoplay_pending = False
+        if self.playing:
+            return
+        self.play_from_burn()
 
     def _on_state(self, state):
         if not self._from_current_player():
@@ -578,19 +621,28 @@ class PlayerCard(QtWidgets.QWidget):
         self.burned_path = str(path)
         return self.load_video(self.burned_path)
 
+    def play_from_burn(self):
+        """التشغيل بيبدأ مع الحرق: لو المؤشر برّه أي سطر، بنروح لبداية
+
+        السطر اللي جاي (أو المختار)، والسطر يظهر على الصورة في نفس اللحظة.
+        مكان واحد بيفتح التشغيل: الزرار، والملف اللي بيتفتح لوحده.
+        """
+        self.start_at_burn()
+        self.surface.play()
+        self.playing = True
+        self.play_btn.setText("\u23f8")
+        self.playToggled.emit(self.playing)
+
     def _toggle_play(self):
+        # المستخدم قرر: مفيش تشغيل تلقائي بعد كده، حتى لو الملف لسه بيحمّل
+        self._autoplay_pending = False
         if self.playing:
             self.surface.pause()
             self.playing = False
             self.play_btn.setText("\u25b6")
+            self.playToggled.emit(self.playing)
         else:
-            # التشغيل بيبدأ مع الحرق: لو المؤشر برّه أي سطر، بنروح لبداية
-            # السطر اللي جاي (أو المختار)، والسطر يظهر على الصورة في نفس اللحظة.
-            self.start_at_burn()
-            self.surface.play()
-            self.playing = True
-            self.play_btn.setText("\u23f8")
-        self.playToggled.emit(self.playing)
+            self.play_from_burn()
 
     def start_at_burn(self):
         """مكان التشغيل: السطر اللي المؤشر جوّاه، أو اللي بعده من أوله.

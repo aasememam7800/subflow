@@ -226,6 +226,147 @@ class VideoSurfaceTest(unittest.TestCase):
                         "the surface stayed an empty box instead of saying the file "
                         "will not open (label: %r)" % card.error.text())
 
+    # ---------- الفتح والتشغيل ----------
+    def test_opening_a_video_starts_playing_without_a_press(self):
+        """الملف بيتفتح شغّال من أول السطر، مش واقف على أول إطار.
+
+        التشغيل بيبدأ لما الملف يبقى جاهز، مش لحظة الفتح: play() على مشغّل
+        لسه بيحمّل بيرجع Paused على 0، وده اللي بيسيب السطح على إطار واقف.
+        """
+        from unittest import mock
+        from PySide6 import QtMultimedia
+        rows = [Row(0.0, 1.0, "أول سطر"), Row(1.3, 2.5, "تاني سطر")]
+        card = self.card(rows)
+        played = []
+        with mock.patch.object(card.surface, "attach_video", return_value=True), \
+                mock.patch.object(card.surface, "play", side_effect=lambda: played.append(True)):
+            opened = card.load_video("/tmp/opened-here.mp4")
+            self.assertTrue(opened, "the file was reported as not opened")
+            self.assertEqual(played, [], "playback was started before the file was ready")
+            card._on_media_ready(QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia)
+        self.assertEqual(played, [True],
+                         "the video opened and nothing started it: a person sees a still frame")
+        self.assertTrue(card.playing, "the card does not know it is playing")
+        self.assertEqual(card.surface.text, "أول سطر",
+                         "playback started somewhere other than the burn: %r" % (card.surface.text,))
+
+    def test_a_press_before_the_file_is_ready_is_not_undone_by_the_autoplay(self):
+        """اللي بيدوس play قبل ما الملف يجهز: التشغيل التلقائي ما يعملش حاجة تانية."""
+        from unittest import mock
+        from PySide6 import QtMultimedia
+        rows = [Row(0.0, 1.0, "أول سطر")]
+        card = self.card(rows)
+        calls = []
+        with mock.patch.object(card.surface, "attach_video", return_value=True), \
+                mock.patch.object(card.surface, "play", side_effect=lambda: calls.append("play")), \
+                mock.patch.object(card.surface, "pause", side_effect=lambda: calls.append("pause")):
+            card.load_video("/tmp/opened-here.mp4")
+            card.play_btn.click()
+            self.assertEqual(calls, ["play"], "the press did not start playback: %r" % (calls,))
+            card._on_media_ready(QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia)
+        self.assertEqual(calls, ["play"],
+                         "the autoplay touched a playback the person had already started: %r"
+                         % (calls,))
+        self.assertTrue(card.playing, "the card stopped saying it is playing")
+
+    def test_a_person_who_paused_before_the_file_was_ready_is_not_overruled(self):
+        """اللي داس play وبعدها pause قبل ما الملف يجهز: التشغيل التلقائي ما يرجعش يشغّله."""
+        from unittest import mock
+        from PySide6 import QtMultimedia
+        card = self.card([Row(0.0, 1.0, "أول سطر")])
+        calls = []
+        with mock.patch.object(card.surface, "attach_video", return_value=True), \
+                mock.patch.object(card.surface, "play", side_effect=lambda: calls.append("play")), \
+                mock.patch.object(card.surface, "pause", side_effect=lambda: calls.append("pause")):
+            card.load_video("/tmp/opened-here.mp4")
+            card.play_btn.click()
+            card.play_btn.click()
+            self.assertEqual(calls, ["play", "pause"], "the two presses did not start and stop it")
+            card._on_media_ready(QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia)
+        self.assertEqual(calls, ["play", "pause"],
+                         "the autoplay started a video the person had paused: %r" % (calls,))
+        self.assertFalse(card.playing, "the card says it is playing after a pause")
+
+    def test_the_ready_signal_is_wired_to_the_autoplay(self):
+        """الإشارة موصولة فعلًا، مش الدالة شغالة لما الاختبار يناديها بإيده.
+
+        العيب اللي البرانش ده بيمنعه: الفيديو بيفتح وبيقف. لو الربط اتشال،
+        كل الاختبارات التانية تفضل خضراء والتشغيل التلقائي يرجع يختفي.
+        """
+        from unittest import mock
+        from subflow_qt import media
+        card = media.PlayerCard()
+        self.addCleanup(card.deleteLater)
+        player = mock.Mock()
+        card.surface.player = player
+        card._watch_player()
+        wired = [call.args[0] for call in player.mediaStatusChanged.connect.call_args_list]
+        self.assertIn(card._on_media_ready, wired,
+                      "nothing connects the media status to the autoplay, so the only live "
+                      "path into it is unwitnessed: %r" % (wired,))
+
+    def test_a_path_that_is_not_there_is_not_reported_as_opened(self):
+        """مسار مش موجود مش فيديو اتفتح: الرسالة بتتقال بدل سطح أسود ساكت."""
+        from subflow_qt import media
+        if not media.HAVE_MEDIA:
+            self.skipTest("no media backend here to open a path with")
+        card = self.card()
+        opened = card.load_video("/tmp/not-a-real-video-subflow.mp4")
+        self.assertFalse(opened, "a path that does not exist was reported as an opened video")
+        self.assertTrue(card.surface.message,
+                        "the surface stayed an empty box about a file that is not there")
+        self.assertFalse(card.playing, "the card says it is playing a file that is not there")
+
+    # ---------- البوستر مش بيوقف التشغيل ----------
+    def _surface_with_fake_player(self):
+        from subflow_qt import media
+        surface = media.VideoSurface()
+        self.addCleanup(surface.deleteLater)
+        calls = []
+
+        class Player(object):
+            def play(self):
+                calls.append("play")
+
+            def pause(self):
+                calls.append("pause")
+
+            def setPosition(self, ms):
+                calls.append(("position", ms))
+
+            def playbackState(self):
+                from PySide6 import QtMultimedia
+                if "pause" in calls:
+                    return QtMultimedia.QMediaPlayer.PlaybackState.PausedState
+                if "play" in calls:
+                    return QtMultimedia.QMediaPlayer.PlaybackState.PlayingState
+                return QtMultimedia.QMediaPlayer.PlaybackState.StoppedState
+
+        surface.player = Player()
+        return surface, calls
+
+    def test_a_play_request_disarms_the_first_frame_poster(self):
+        """طلب تشغيل معناه مفيش بوستر: البوستر بيعمل play/pause عشان إطار واقف."""
+        surface, _calls = self._surface_with_fake_player()
+        surface.poster_pending = True
+        surface.play()
+        self.assertFalse(surface.poster_pending,
+                         "a play request left the first-frame poster armed, so the "
+                         "loaded file would be paused at 0 instead of playing")
+
+    def test_the_first_frame_trick_does_not_pause_or_rewind_a_playing_video(self):
+        """لو البوستر اتسلّح والتشغيل شغال، ما يوقّفش وما يرجّعش الوقت لصفر."""
+        from PySide6 import QtMultimedia
+        surface, calls = self._surface_with_fake_player()
+        surface.poster_pending = True
+        surface.play()
+        surface.poster_pending = True
+        surface._on_media_status(QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia)
+        self.assertNotIn("pause", calls,
+                         "the first-frame trick paused a video that was playing: %r" % (calls,))
+        self.assertNotIn(("position", 0), calls,
+                         "the first-frame trick pulled the playhead back to 0: %r" % (calls,))
+
     # ---------- الكارت اللي تحت ----------
     def test_the_style_preview_steps_aside_when_the_video_shows_the_burn(self):
         """الفيديو بيحرق السطر حي، فالمعاينة الصغيرة بتاخد مساحة من غير فايدة."""
