@@ -727,6 +727,15 @@ def download_reason(error):
         return t("no internet connection")
     if "no space" in text or "errno 28" in text:
         return t("the disk is full")
+    # الحزمة اللي بصمتها مش مطابقة، أو أكبر من المثبت، أو مالهاش بصمة في
+    # البناء ده: التلاتة معناها «اللي وصل مش الحزمة المنشورة»، والمستخدم
+    # لازم يعرف ده بدل ما يشوف «unknown reason» على عيب في التنزيل.
+    if "pinned fingerprint" in text:
+        return t("the package does not match the published one, so it was deleted")
+    if "larger than the pinned package" in text:
+        return t("the package is larger than the published one, so it was not installed")
+    if "no pinned size and fingerprint" in text:
+        return t("this build has no published size and fingerprint for that package")
     if "cancelled" in text or "canceled" in text:
         return t("cancelled")
     return t("unknown reason")
