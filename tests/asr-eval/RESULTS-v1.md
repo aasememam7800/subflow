@@ -145,6 +145,7 @@ as a number; it is not described as "quality checked" or as a pass.
 <!-- release-gate-results:start -->
 | Run/slot/model | Measured at UTC | Target head | Target tree | Set | Lock SHA-256 | Model revision | Runtime | Slot / model | Clips / words | WER / CER / start bias / start MAE / coverage | Merged / dropped / split |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 51546410017/1:msa:small | 2026-12-24T08:38:52Z | `ce4bdea707ec88a72a514613d9ce4b0b56952744` | `e2139f7b9c2895d9b2eb8ecca8116c3113910544` | v1 | `8954b218a37a42f4e3063b9c4a8dcdaedc4579378850c0b0480a5f4553c5efd2` | Systran/faster-whisper-small@536b0662742c02347bc0e980a01041f333bce120 | Python 3.11.9; faster-whisper 1.2.1; ctranslate2 4.9.3 | msa / small | 40 / 353 | 24.9% / 8.4% / +451 ms / 451 ms / 100.0% | 0 / 0 / 4 |
 <!-- release-gate-results:end -->
 
 ## What this branch does not do
