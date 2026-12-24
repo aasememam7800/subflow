@@ -730,18 +730,53 @@ class MainWindow(QtWidgets.QMainWindow):
     def add_paths(self, paths):
         added = self.batch.add(paths)
         for entry in added:
-            try:
-                entry.duration = float(self.engine.video_hours(entry.path) or 0.0) * 3600.0
-            except Exception:
-                entry.duration = 0.0
-            entry.expected = self.batch.estimate(entry.path)
             if not entry.language:
                 entry.language = "auto"
         if added:
             self.batch.changed.emit()
             if not self.busy and self.batch.index == 0:
                 self.show_file(0)
+            self._measure_added(added)
         return len(added)
+
+    def _measure_added(self, entries):
+        """طول كل ملف جديد بيتقاس بره خيط الواجهة، مرة واحدة للملف.
+
+        `video_hours` بيشغّل ffprobe، و`batch.estimate` كان بينادي عليه تاني
+        لنفس الملف - يعني عشرين ملف = أربعين ffprobe على خيط الواجهة،
+        والنافذة واقفة طول ما هما بيجرّوا. الرقم مش مستعجل: هو طول الفيديو
+        والوقت المتوقع في ملخص الدفعة، فبيتحسب على خيط تاني والصفوف بتتحدّث
+        لما يرجع.
+        """
+        paths = [entry.path for entry in entries if entry.path]
+        if not paths:
+            return
+
+        def work(ctx):
+            hours = {}
+            for path in paths:
+                if ctx.cancel.is_set():
+                    break
+                try:
+                    hours[path] = float(self.engine.video_hours(path) or 0.0)
+                except Exception:
+                    hours[path] = 0.0
+            return hours
+
+        runner = self._spawn_runner()
+        runner.result.connect(self._measured)
+        runner.start(work, on_error=lambda error: {})
+
+    def _measured(self, hours):
+        """نتيجة القياس: الطول والوقت المتوقع للصفوف اللي لسه في الطابور."""
+        if not isinstance(hours, dict) or not hours:
+            return
+        for index, entry in enumerate(self.batch.files):
+            if entry.path not in hours:
+                continue
+            entry.duration = float(hours[entry.path]) * 3600.0
+            entry.expected = self.batch.estimate_from_hours(hours[entry.path])
+            self.batch.fileChanged.emit(index)
 
     # ---------- السحب على النافذة كلها ----------
     # النافذة كلها هدف سحب، مش صندوق واحد: المستخدم بيسحب الملف على أي حتة
