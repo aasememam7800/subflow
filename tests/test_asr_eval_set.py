@@ -208,6 +208,17 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
         self.assertNotIn("audio/", upload_block)
         self.assertNotIn("refs/", upload_block)
 
+    def test_the_push_probe_reaches_the_push_it_tests(self):
+        text = self.workflow()
+        record = text.index("record-results:")
+        block = text[record:]
+        identity = block.index("git -C workflow config user.name")
+        probe_commit = block.index("git -C workflow commit --allow-empty")
+        self.assertLess(identity, probe_commit,
+                        "the probe commits, so the runner identity has to be set before "
+                        "that commit; without it the probe dies at the commit with an "
+                        "empty ident and never tests the push it exists to test")
+
     def test_local_slot_plan_has_small_for_all_three_release_slots(self):
         target = "50d0c354ffa2f1cc599c12adbe1ee7fb13ae851b"
         jobs = release_gate.plan_matrix("msa,egyptian,long", target, "refs/heads/fix/eval")
