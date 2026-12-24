@@ -392,15 +392,42 @@ class PinnedPackageTest(DownloadFixture):
         self.assertFalse(os.path.exists(part), "the part survived a finished extract")
 
     def test_a_package_with_no_pinned_fingerprint_is_not_downloaded(self):
-        """حزمة مش في الجدول: مفيش حاجة نتحقق منها، فما بتنزلش أصلًا."""
+        """حزمة مش في الجدول: مفيش حاجة نتحقق منها، فما بتنزلش أصلًا.
+
+        بيتأكد إن الرفض رفض، مش انفجار: من غير الحارس بتيجي `TypeError` من
+        `pin["bytes"]`، وده مش اختبار بيفشل - ده اختبار بيموت. فالفحص على نوع
+        الاستثناء ونصه، والطلب لازم يفضل صفر.
+        """
         translate.ARGOS_PINS.pop("en-ar")
         server = self.serve(FakeServer(self.payload))
-        with self.assertRaises(RuntimeError) as caught:
+        with self.assertRaises(Exception) as caught:
             translate.download("en-ar", self.target)
-        self.assertIn("pinned", str(caught.exception).lower())
         self.assertEqual([], server.requests,
                          "a package with no fingerprint was fetched anyway")
+        self.assertIsInstance(caught.exception, RuntimeError,
+                              "a package with no pin failed as %s instead of being "
+                              "refused: %s" % (type(caught.exception).__name__,
+                                               caught.exception))
+        self.assertIn("pinned", str(caught.exception).lower())
         self.assertFalse(os.path.exists(self.target))
+
+    def test_an_announced_body_larger_than_the_pin_is_refused_before_a_byte_is_written(self):
+        """الطول المعلن أكبر من الحزمة: الرفض قبل الكتابة، مش بعد ما القرص يتملى."""
+        announced = len(self.payload) + 4096
+
+        class AnnouncesMoreThanItSends(FakeServer):
+            def __call__(inner, request, timeout=None):
+                response = FakeServer.__call__(inner, request, timeout)
+                response.headers["Content-Length"] = str(announced)
+                return response
+
+        self.serve(AnnouncesMoreThanItSends(self.payload))
+        with self.assertRaises(RuntimeError) as caught:
+            translate.download("en-ar", self.target)
+        self.assertIn("larger", str(caught.exception).lower())
+        self.assertFalse(os.path.exists(self.target + ".part"),
+                         "a body the server announced as oversized was written anyway")
+        self.assertFalse(os.path.exists(os.path.join(self.target, "model")))
 
 
 class DownloadReasonTest(unittest.TestCase):
