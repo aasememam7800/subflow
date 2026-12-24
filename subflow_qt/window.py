@@ -3301,6 +3301,15 @@ class MainWindow(QtWidgets.QMainWindow):
                         runner.cancel()
                 except Exception:
                     self.engine.log_exception("Close: cancelling a runner failed")
+            # صفحة الترجمة نافذة لوحدها: القفل الاضطراري لازم يطلب من شغلها
+            # يقف كمان، وإلا «الشغل هيتلغى» تبقى كلمة من غير فعل
+            dialog = getattr(self, "_translate_dialog", None)
+            page = getattr(dialog, "page", None)
+            try:
+                if page is not None and page.is_busy():
+                    page.cancel()
+            except Exception:
+                self.engine.log_exception("Close: cancelling the translate page failed")
             thread = self.thread
             if thread is not None and thread.isRunning():
                 thread.quit()

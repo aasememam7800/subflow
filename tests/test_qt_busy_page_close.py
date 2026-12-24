@@ -204,6 +204,45 @@ class BusyPageCloseTests(unittest.TestCase):
         self.assertEqual(page.cancelled, 1,
                          "Close anyway did not ask the work to stop")
 
+    def click_the_real_question(self, dialog, which):
+        """بيدوس الزرار الحقيقي: السؤال بيتبني ويتنفّذ، والضغطة جواه.
+
+        الاختبارات التانية بتستبدل `ask_wait_or_force`، وده مش بيثبت إن الزرار
+        المتوصّل بالفرع الصح. هنا الضغطة حقيقية على الزرار اللي الشخص بيشوفه.
+        """
+        real = dialog._build_the_question
+
+        def build():
+            box, wait, force = real()
+            QtCore.QTimer.singleShot(0, (force if which == "force" else wait).click)
+            return box, wait, force
+
+        dialog._build_the_question = build
+        return real
+
+    def test_the_destructive_button_cancels_the_work_and_closes(self):
+        page = BusyPage()
+        dialog = self.dialog(page)
+        dialog.show()
+        self.click_the_real_question(dialog, "force")
+        dialog._person_asked_to_close()
+        self.assertTrue(self.wait_for(lambda: page.cancelled >= 1),
+                        "the destructive button did not ask the work to stop")
+        self.assertTrue(self.wait_for(lambda: not dialog.isVisible()),
+                        "the destructive button did not close the window")
+
+    def test_the_default_button_refuses_and_keeps_the_window(self):
+        page = BusyPage()
+        dialog = self.dialog(page)
+        dialog.show()
+        self.click_the_real_question(dialog, "wait")
+        dialog._person_asked_to_close()
+        self.app.processEvents()
+        self.assertTrue(dialog.isVisible(),
+                        "the default button closed the window over a running worker")
+        self.assertEqual(page.cancelled, 0,
+                         "the default button asked the work to stop")
+
     def test_the_question_is_the_one_a_person_reads(self):
         page = BusyPage()
         dialog = self.dialog(page)
