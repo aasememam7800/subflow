@@ -24,6 +24,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from childtext import run_captured  # noqa: E402
+
 RUNNER = Path(__file__).resolve().parent.parent / "tools" / "run_tests.py"
 
 ALPHA = """import unittest
@@ -45,21 +48,6 @@ class AlphaCase(unittest.TestCase):
 BETA = """def test_beta_only():
     assert True
 """
-
-
-def run_captured(command, cwd=None, timeout=180, env=None):
-    """Run a child and read its output as UTF-8, whatever the locale says.
-
-    `text=True` on its own decodes with the locale encoding. On a runner whose
-    code page cannot decode a byte the child printed, the reader thread dies,
-    `stdout` comes back None, and the assertion dies with `TypeError` on None
-    instead of failing with the message it was written to print: the guard hides
-    its own result. `tests/test_run_tests_accounting.py` already reads this way
-    and says why; this file did not.
-    """
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=timeout,
-                          env=env)
 
 
 def git(root, *args):
