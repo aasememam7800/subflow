@@ -34,6 +34,11 @@ seconds. They are unmeasured, not passed.
 
 ## The numbers
 
+The timing columns in this section were measured before the reference change described
+under "Release gate step 3 records" below, so their bias and MAE figures are historical;
+WER and CER are unaffected. Do not compare their timing figures with anything measured
+after that change.
+
 | slot | clips | WER | CER | start bias | start MAE | speech coverage |
 | --- | --- | --- | --- | --- | --- | --- |
 | `egyptian` | 30 | **63.6%** | 34.9% | -65 ms | 315 ms | **99.6%** (839 of 842 s) |
@@ -141,6 +146,18 @@ No numeric MSA cutoff is defined here. If the MSA output is judged weak, the
 release is held. The choices are to fix the engine and remeasure, or to make an
 explicit decision to ship without a quality claim. A first MSA number is quoted
 as a number; it is not described as "quality checked" or as a pass.
+
+**Timing columns either side of the reference change are not comparable; accuracy columns are.**
+Until 2026-12-24 the reference segments described each clip file from its first sample to its
+last, so a clip's own lead-in silence counted as lateness: every cue came out late by that
+clip's lead-in (msa slot: mean +454 ms, per clip 0 to +1200 ms, not one negative) and early by
+its trailing silence. The reference now describes the speech inside each file, found with
+silencedetect at -35 dB over at least 0.2 s, and the audio bytes are untouched. WER and CER
+compare words as text and are unaffected, so the accuracy figures in every row stand; the
+start bias, start MAE and coverage columns in rows above this change are historical and are
+not compared with rows below it. Each row keeps the set lock it was measured under, and the
+rebuilt set is frozen under a new lock, so a row's lock says which side of this line it sits
+on. A row measured after the change is a new measurement, not a correction of the row above.
 
 <!-- release-gate-results:start -->
 | Run/slot/model | Measured at UTC | Target head | Target tree | Set | Lock SHA-256 | Model revision | Runtime | Slot / model | Clips / words | WER / CER / start bias / start MAE / coverage | Merged / dropped / split |
