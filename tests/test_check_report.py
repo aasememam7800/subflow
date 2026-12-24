@@ -123,6 +123,10 @@ class CheckReportTest(unittest.TestCase):
         PDF (اللي بيعتمد على fpdf2) هيشتغل. التقرير بيتولد من PACKAGES دلوقتي.
         """
         _code, text, _calls = run_bootstrap(["--check"], lambda module: True)
+        # القايمة نفسها مش فاضية، وإلا الاختبار ده بيعدّي من غير ما يقارن حاجة.
+        self.assertGreaterEqual(len(bootstrap.PACKAGES), 9,
+                                "PACKAGES is empty or short, so the loop below proves "
+                                "nothing")
         section = report_section(text)
         self.assertTrue(section, "there is no final report at all:\n" + text)
         missing = [package for _module, package in bootstrap.PACKAGES
