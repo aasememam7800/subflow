@@ -55,14 +55,18 @@ window.resize(1440, 900)
 window.show()
 app.processEvents()
 # الملف لازم يبقى ملف فيديو حقيقي: الفحص القديم كان بيبني mp4 مش صالح (b"v")،
-# ومشغّل الوسائط بيشتكي منه (moov atom not found) وبيخرج برمز غير صفر قبل ما
-# الفحص يوصل لآخره. بنولّد ملف صغير بـffmpeg ونتأكد إنه mp4 فعلًا قبل ما نستخدمه.
+# ومشغّل الوسائط بيشتكي منه. وبنبنيه على مسار لاتيني بمُرمِّز أصلي (mpeg4) لأن
+# المسار العربي في argv على ويندوز بيروح بـcp1252، وlibx264 مش مضمون على
+# المشغّل (Could not create MFT). إعادة التسمية بعد كده مش بتعدّي على argv.
 folder = tempfile.mkdtemp()
-arabic = os.path.join(folder, "تسجيل اجتماع الفريق الطويل جدا رقم ٣ عن الخطة.mp4")
+plain = os.path.join(folder, "clip.mp4")
 subprocess.run([shutil.which("ffmpeg"), "-y", "-f", "lavfi", "-i",
-                "color=c=black:s=64x64:d=1", "-pix_fmt", "yuv420p", arabic],
-               capture_output=True)
-if b"ftyp" not in open(arabic, "rb").read(12):
+                "color=c=black:s=64x64:d=1", "-c:v", "mpeg4",
+                "-pix_fmt", "yuv420p", plain], capture_output=True)
+arabic = os.path.join(folder, "تسجيل اجتماع الفريق الطويل جدا رقم ٣ عن الخطة.mp4")
+if os.path.exists(plain):
+    os.replace(plain, arabic)
+if not os.path.exists(arabic) or b"ftyp" not in open(arabic, "rb").read(12):
     print("fixture is not a valid mp4", flush=True)
     sys.exit(2)
 window.add_paths([arabic])
