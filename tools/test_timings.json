@@ -2393,6 +2393,7 @@
 "tests/test_ssa_text_is_text.py",
   "tests/test_queue_name_elide_on_relayout.py",
   "tests/test_export_destination.py",
-  "tests/test_export_refuses_the_source.py"
+  "tests/test_export_refuses_the_source.py",
+  "tests/test_extraction_takes_the_named_track.py"
  ]
 }
