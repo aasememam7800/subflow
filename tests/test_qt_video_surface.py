@@ -367,36 +367,45 @@ class VideoSurfaceTest(unittest.TestCase):
         self.assertNotIn(("position", 0), calls,
                          "the first-frame trick pulled the playhead back to 0: %r" % (calls,))
 
-    # ---------- اللي على السطح هو اللي هيتحرق ----------
-    def test_the_surface_shows_the_line_from_the_file_the_burn_will_use(self):
-        """السطح بيرسم من نفس الملف اللي الحرق بياخده: المترجم لو موجود، وإلا الأصل."""
+    # ---------- اللي على السطح بيقرا من نفس الملف اللي الحرق بياخده ----------
+    def test_the_surface_reads_the_same_lineset_the_burn_takes_its_file_from(self):
+        """الشرط على المصدر مش على النص: السطح والحرف بيقروا نفس الـlineset."""
         import tempfile
-        from subflow_qt.state import LineSet
+        from subflow_qt.state import LineSet, Batch
+        from subflow_qt import workspace as workspace_module
 
-        folder = tempfile.mkdtemp(prefix="surface-burn-")
-        original = os.path.join(folder, "clip.srt")
+        folder = tempfile.mkdtemp(prefix="surface-source-")
         translated = os.path.join(folder, "clip.ar.srt")
-        with open(original, "w", encoding="utf-8") as handle:
-            handle.write("1\n00:00:00,000 --> 00:00:02,000\nHello there\n\n")
         with open(translated, "w", encoding="utf-8") as handle:
             handle.write("1\n00:00:00,000 --> 00:00:02,000\nأهلاً بيك\n\n")
 
         class Engine(object):
-            def log_exception(self, *args, **kwargs):
-                pass
+            def __getattr__(self, name):
+                def anything(*args, **kwargs):
+                    return None
+                return anything
 
-        lineset = LineSet(Engine())
-        card = self.card()
-        card.set_cue_lookup(lambda seconds: (0, lineset.lines[0]) if lineset.lines else None)
+        engine = Engine()
+        lineset = LineSet(engine)
+        lineset.load(translated)
+        board = workspace_module.Workspace(engine, {}, Batch(engine, {}), lineset)
+        self.addCleanup(board.deleteLater)
 
-        for path, expected in ((translated, "أهلاً بيك"), (original, "Hello there")):
-            lineset.load(path)
-            card.show_cue(0, lineset.lines[0].text)
-            self.assertEqual(os.path.abspath(lineset.path), os.path.abspath(path),
-                             "the editor is not on the file that was loaded")
-            self.assertEqual(card.surface.text, expected,
-                             "the surface shows %r while the burn would use %r"
-                             % (card.surface.text, os.path.basename(path)))
+        self.assertIs(board.lineset, lineset,
+                      "the workspace is not holding the lineset that was given to it")
+        lookup = board.player._lookup
+        self.assertIs(getattr(lookup, "__self__", None), board,
+                      "the surface draws through something other than this workspace: %r" % (lookup,))
+        self.assertIs(getattr(lookup, "__func__", None), type(board).cue_at,
+                      "the surface draws through %r rather than the workspace's cue_at" % (lookup,))
+
+        found = board.cue_at(0.0)
+        self.assertIsNotNone(found, "the workspace found no line at the start of the file")
+        self.assertEqual(found[1].text, "أهلاً بيك",
+                         "the line the surface would draw is not the translated one: %r"
+                         % (found[1].text,))
+        self.assertEqual(os.path.abspath(board.lineset.path), os.path.abspath(translated),
+                         "the burn's source is not the file the surface is reading")
 
     # ---------- الكارت اللي تحت ----------
     def test_the_style_preview_steps_aside_when_the_video_shows_the_burn(self):
