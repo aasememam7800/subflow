@@ -393,5 +393,61 @@ class BurnIsolation(unittest.TestCase):
                         "the fallback was not visible to the user: %r" % statuses)
 
 
+class PreviewBurnHasItsOwnFolder(BurnIsolation):
+    """المعاينة كانت بتاخد `WORK_DIR/burn` الثابت، فمعاينتين في نفس الوقت
+    واحدة بتشيل فولدر التانية. الاختبار بيسأل سؤال واحد: اتنين معاينات
+    شغالين في نفس اللحظة، هل ليهم نفس المكان ولا لأ.
+    """
+
+    def test_two_previews_at_once_do_not_share_a_folder(self):
+        import engine
+
+        seen = {}
+        barrier = threading.Barrier(2, timeout=30)
+
+        def fake_run_cmd(command, job, cwd=None):
+            # الاتنين واقفين هنا في نفس الوقت: ده اللي بيخلي السؤال عن
+            # التشارك سؤال حقيقي مش تخمين.
+            barrier.wait()
+            seen[cwd] = os.path.isdir(cwd)
+            return 0
+
+        def fake_write_srt(srt, destination, top=False):
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            with open(destination, "w", encoding="utf-8") as handle:
+                handle.write("WEBVTT\n")
+
+        video = self._video()
+        srt = os.path.join(self.home, "subs.srt")
+        with open(srt, "w", encoding="utf-8") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\nhello\n")
+
+        results, errors = [], []
+
+        def run():
+            try:
+                results.append(engine._preview_burn_source(video, srt, None, None, None, False, 2))
+            except BaseException as error:  # noqa: BLE001 - the test reports it
+                errors.append(error)
+
+        with mock.patch.object(engine._vc, "tool_path", return_value="/bin/true"), \
+                mock.patch.object(engine._vc, "has_video_stream", return_value=True), \
+                mock.patch.object(engine._vc, "write_burnable_srt", side_effect=fake_write_srt), \
+                mock.patch.object(engine._vc, "run_cmd", side_effect=fake_run_cmd), \
+                mock.patch.object(engine._vc, "unique_path", side_effect=lambda path: path):
+            threads = [threading.Thread(target=run) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
+
+        self.assertEqual([], errors)
+        self.assertEqual(2, len(set(seen)),
+                         "the two previews shared a folder: both ran in %r" % (list(seen),))
+        self.assertEqual(2, len(seen), "both previews should have run ffmpeg once each")
+        self.assertTrue(all(seen.values()), "a preview ran in a folder that was not there: %r" % (seen,))
+        self.assertEqual(2, len(results))
+
+
 if __name__ == "__main__":
     unittest.main()
