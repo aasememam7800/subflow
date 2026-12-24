@@ -1755,9 +1755,17 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
     #
     # يعني: المحاذاة مش فاشلة، هي غير مثبتة على الموديل اللي نقدر نشغّله،
     # وبتكلّف في كل ملف عشان مسار نادر. رجوعها سطر واحد لو الأرقام اتغيّرت.
+    # word_timestamps: بنطلبه. القرار القديم (P1-10) كان بيقوله «مفيش حاجة
+    # بتستهلكه»، وده اتغيّر: تقسيم الكارت الطويل بقى بياخد حدّه من ساعة
+    # الكلمات. القياس على 100 ثانية كلام حقيقي: نسبة الحروف أوسخ حد 482 مللي،
+    # العدّ بالكلمات 700، وساعة الكلمات 0 على 23 حد من 23. الملاحظة القديمة
+    # اللي في السجل كانت بتقيس السنّ على أقرب بداية كلمة من غير ما تقصّ النص
+    # عندها، وده اللي طلّع 759 مللي؛ الطريقة اللي هنا بتقصّ النص والساعة مع
+    # بعض، فالتوقيت والنص بيتحركوا مع بعض.
+    kwargs["word_timestamps"] = True
     if settings["language"] != "auto":
         kwargs["language"] = settings["language"]
-    log("Transcription timing: compute_type=%s, word timestamps off, vad=on"
+    log("Transcription timing: compute_type=%s, word timestamps on, vad=on"
         % model_args(settings).get("compute_type"))
 
     if settings.get("model_by_language") and settings.get("language") in (None, "", "auto"):
@@ -1855,6 +1863,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
         return index == len(starts) or starts[index] > segment.end
 
     rows = []
+    word_clock = []
     decoded_rows = []
     signals = []
     row_languages = []
@@ -1885,6 +1894,8 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
         else:
             rows.append(row)
             signals.append(signal)
+            for word in (getattr(segment, "words", None) or []):
+                word_clock.append((word.start, word.end, word.word))
             # لغة السطر من المقطع نفسه: الترجمة بعدين بتترجم كل سطر من لغته
             row_languages.append(str(getattr(segment, "language", "") or ""))
             if on_cue is not None:
@@ -1954,8 +1965,9 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
     if str(detected).lower() in ("", "auto"):
         detected = LAST_DETECTED
     family = subtitles.family_for(detected)
+    fixed = subtitles.fix_timings(rows)
     fixed_rows, fixed_sources = subtitles.reflow_with_source(
-        subtitles.fix_timings(rows), family)
+        fixed, family, words=subtitles.word_starts_for(fixed, word_clock))
     srt_path = os.path.join(OUT_DIR, name + ".srt")
     txt_path = os.path.join(OUT_DIR, name + ".txt")
     with atomic_write(srt_path, encoding="utf-8") as handle:

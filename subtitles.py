@@ -63,6 +63,7 @@ FAMILY_OF_LANG = {
 
 # سقف مدة الكارت في المسار الافتراضي: reflow بيقسّم أي كارت أطول من كده عند
 # حد كلمة، ومش بيقطع جوه كلمة، ومش بينتج جزء أقصر من MIN_SPLIT_SECONDS.
+PUNCT_CHARS = set(u".,!?\u061f\u060c:;\u061b\"'«»…-–—()[]{}<>*_/\\|`~+=#@$%^&")
 MAX_CUE_SECONDS = 7.0
 MIN_SPLIT_SECONDS = 0.6
 
@@ -370,6 +371,47 @@ def _halve_text(text, family):
     if best_cut is None or best_cut <= 0 or best_cut >= len(words):
         return None
     return " ".join(words[:best_cut]), " ".join(words[best_cut:])
+
+
+def word_starts_for(rows, word_clock):
+    """بدايات كلمات كل صف، من ساعة كلمات التفريغ، بالترتيب.
+
+    word_clock: [(start, end, text), ...] لكل كلمة فرّغها الموديل، بالترتيب.
+    الصف اللي عدد كلماته مش مطابق لعدده في الساعة بياخد []، والتقسيم بيرجع
+    للسلوك القديم بدل ما ياخد توقيت غلط - التطابق الغلط أسوأ من عدمه.
+    """
+    tokens = []
+    for word in word_clock or []:
+        text = _bare_token(word[2] if len(word) > 2 else "")
+        if text:
+            tokens.append((text, float(word[0])))
+    out = []
+    probe = 0
+    for row in rows:
+        wanted = [t for t in (_bare_token(word) for word in str(row[2]).split()) if t]
+        starts = []
+        local = 0
+        cursor = probe
+        while local < len(wanted) and cursor < len(tokens):
+            if tokens[cursor][0] == wanted[local]:
+                starts.append(tokens[cursor][1])
+                local += 1
+                cursor += 1
+            else:
+                cursor += 1
+        if local == len(wanted) and wanted:
+            probe = cursor
+            out.append(starts)
+        else:
+            out.append([])
+    return out
+
+
+def _bare_token(word):
+    """كلمة للمقارنة: بلا ترقيم ولا حركات ولا تطويل."""
+    text = "".join(char for char in str(word or "") if char not in PUNCT_CHARS)
+    text = "".join(char for char in text if not (u"\u064b" <= char <= u"\u0652"))
+    return text.replace(u"\u0640", "").strip().lower()
 
 
 def _cut_by_word_clock(text, word_starts, target):
