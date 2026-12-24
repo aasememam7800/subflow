@@ -28,6 +28,13 @@ class CheckPage(QtWidgets.QWidget):
         self.runner.failed.connect(self._on_failed)
         self.runner.cancelled.connect(lambda: self.status.setText(tr("cancelled")))
         self.runner.finished.connect(self._on_finished)
+        # الفحص ليه خيطه: `refresh` بينادي `check_status` اللي بيستورد torch
+        # وبيشغّل ffmpeg وffprobe وffsubsync. على خيط الواجهة كانت صفحة الفحص
+        # بتفتح واقفة، وزرار «افحص» بيجمّدها تاني.
+        self.check_runner = TaskRunner(self)
+        self.check_runner.result.connect(self._checked)
+        self.check_runner.failed.connect(self._check_failed)
+        self._refresh_again = False
 
         inner = QtWidgets.QWidget()
         root = QtWidgets.QVBoxLayout(inner)
@@ -102,12 +109,42 @@ class CheckPage(QtWidgets.QWidget):
 
     # ---------- الحالة ----------
     def refresh(self):
-        try:
-            self.rows = list(self.engine.check_status())
-        except Exception as error:
+        """الفحص بيتنفّذ بره خيط الواجهة، والصفحة بتتحدّث لما ترجع."""
+        if self.check_runner.is_running():
+            # فحص شغال: اللي جاي هو الأحدث، فالنداء ده بيتنفّذ بعده مرة واحدة
+            self._refresh_again = True
+            return
+        self._refresh_again = False
+
+        def work(_ctx):
+            try:
+                return list(self.engine.check_status())
+            except Exception as error:
+                return {"error": str(error)[:160]}
+
+        self.check_runner.start(work, on_error=lambda error: {"error": str(error)[:160]})
+
+    def _checked(self, rows):
+        if isinstance(rows, dict) and rows.get("error"):
             self.rows = []
-            self.status.setText(tr("check_install_failed") % str(error)[:160])
-        self._build_rows()
+            self.status.setText(tr("check_install_failed") % rows["error"])
+            self._build_rows()
+            self._sync()
+        else:
+            self.rows = list(rows or [])
+            self._build_rows()
+            missing = [row["label"] for row in self.rows if row["state"] == "missing"]
+            self.status.setText(tr("check_missing") % ", ".join(missing)
+                                if missing else tr("check_ok"))
+            self.fix_btn.setEnabled(bool(missing) and not self.busy and not self.locked)
+            self._sync()
+        if self._refresh_again:
+            self._refresh_again = False
+            self.refresh()
+
+    def _check_failed(self, message):
+        self.status.setText(tr("check_install_failed") % str(message)[:160])
+        self._sync()
         missing = [row["label"] for row in self.rows if row["state"] == "missing"]
         self.status.setText(tr("check_missing") % ", ".join(missing) if missing else tr("check_ok"))
         self.fix_btn.setEnabled(bool(missing) and not self.busy and not self.locked)
@@ -199,7 +236,8 @@ class CheckPage(QtWidgets.QWidget):
             self.status.setText(tr("stopping"))
 
     def wait_for_thread(self, timeout_ms=8000):
-        return self.runner.wait(timeout_ms)
+        done = self.check_runner.wait(timeout_ms)
+        return self.runner.wait(timeout_ms) and done
 
     def has_unsaved(self):
         return False
