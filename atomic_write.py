@@ -19,6 +19,20 @@ its own temp, it removes the ones that carry this same destination's prefix and
 are old enough to be abandoned - and it never lets that decide whether the save
 succeeded. See `part_prefix` and `_sweep_stale_parts`.
 
+What that cleanup does not do, said here so nobody reads more into it:
+
+- it does not sweep temps written under the old name-beside-the-file pattern
+  (`.subs.docx.<random>.part`); only the digest prefix this module now uses is
+  recognised, so leftovers from before it are left where they are;
+- a save that fails can still have swept the old temps of that destination,
+  because the sweep runs before the write rather than after it;
+- a temp older than the hour can still belong to a write that is merely slow,
+  and sweeping it makes that writer fail visibly while the destination keeps the
+  other writer's content - which is the failure this rule prefers to a wrong
+  delete;
+- the updater's own temp naming and cleanup are a separate mechanism, not
+  covered by any of this.
+
 The caller's block is the write. Anything raised inside it, and any failure of
 the rename itself, leaves the destination untouched and removes the temp file.
 """
@@ -128,11 +142,15 @@ def part_prefix(path):
 
     The prefix is a digest of the destination's full path, not of its file name,
     so a temp for `subs.docx.bak` can never look like a temp for `subs.docx`, and
-    two destinations in one folder never share a prefix. It is short on purpose:
-    a long document name plus a random suffix is what runs into the Windows path
-    limit, and a temp does not need to be readable to be swept.
+    two destinations in one folder never share a prefix. The path is normalised
+    with `os.path.normcase` first: on Windows the same file reached as
+    `C:\\Docs\\Subs.docx` and `c:\\docs\\subs.docx` is one destination, and
+    without it the sweep would not recognise its own leftovers. It is short on
+    purpose: a long document name plus a random suffix is what runs into the
+    Windows path limit, and a temp does not need to be readable to be swept.
     """
-    digest = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
+    full = os.path.normcase(os.path.abspath(path))
+    digest = hashlib.sha1(full.encode("utf-8")).hexdigest()
     return ".subflow-part-%s." % digest[:16]
 
 

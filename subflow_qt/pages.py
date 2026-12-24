@@ -1425,6 +1425,16 @@ class SettingsPage(QtWidgets.QWidget):
         """فيه استيراد أو تصدير شغال دلوقتي؟ النافذة بتسأل ده وقت القفل."""
         return self._memory_thread is not None
 
+    def has_cancel_control(self):
+        """مفيش زرار إلغاء هنا، ومش ناقص: الاستيراد معاملة واحدة.
+
+        `Memory.put_many` بيكتب الدفعة كلها في معاملة واحدة، إما كلها أو ولا
+        صف. زرار بيوقفها في النص إما ما بيعملش حاجة أو بيسيب الذاكرة نص نص،
+        والاتنين أسوأ من إن الشخص يستنى. فالنص اللي بيوعد بطريق للخروج ما
+        يوعدش بواحد مش موجود.
+        """
+        return False
+
     def wait_for_thread(self, timeout_ms=8000):
         """بيستنى خيط الذاكرة يخلص قبل ما النافذة تقفل، وإلا Qt بيعمل abort."""
         thread = self._memory_thread

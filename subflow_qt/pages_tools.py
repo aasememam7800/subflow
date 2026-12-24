@@ -113,6 +113,10 @@ class _ToolPage(QtWidgets.QWidget):
     def is_busy(self):
         return self.busy
 
+    def has_cancel_control(self):
+        """الزرار ظاهر على الشاشة طول ما فيه شغل، فالنص بيوعد بيه بالاسم."""
+        return bool(self.busy and not self.cancel_btn.isHidden())
+
     def set_locked(self, locked):
         was = self.locked
         self.locked = bool(locked)
