@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -11,6 +12,10 @@ FEED_URL = f"https://api.github.com/repos/{GH_REPO}/releases/latest"
 FEED_LIMIT = 1024 * 1024
 ASSET_LIMIT = 2 * 1024**3  # GitHub's per-asset limit
 INSTALL_MUTEX = "SubFlow4_Running_9C1B4A2E"
+# كل تنزيل بيتعمل في فولدر جانب مؤقت اسمه بيبدأ بالبادئة دي، وجواه علامة
+# بالإصدار اللي اتنزّل عشانها. الفولدر بيتشال لما التحديث يبقى متثبّت.
+STAGING_PREFIX = "Mihbar-"
+STAGING_MARKER = "version.txt"
 
 # The installer's file name is the first thing a person sees, before any download,
 # so it carries the product name: Mihbar4_Setup_vX.Y.Z.exe.
@@ -174,3 +179,46 @@ class InstallerVerifier:
     def finish(self):
         if self.received != self.update.size or self._digest.hexdigest() != self.update.sha256:
             raise UpdateError("Installer size or SHA-256 doesn't match the release")
+
+
+def staging_version(folder):
+    """الإصدار اللي الفولدر ده اتنزّل عشانه، أو "" لو مفيش علامة مفهومة."""
+    try:
+        with open(os.path.join(str(folder), STAGING_MARKER), encoding="utf-8") as handle:
+            text = handle.read(64).strip()
+    except OSError:
+        return ""
+    try:
+        version_key(text)
+    except UpdateError:
+        return ""
+    return text
+
+
+def installed_staging_dirs(download_dir, installed):
+    """فولدرات التحديث اللي التحديث بتاعها بقى متثبّت (أو أقدم من الشغال).
+
+    اللي مالوش علامة مقروءة بيتساب: ممكن يكون النسخة الوحيدة من مثبّت اتقال
+    للشخص يشغّله، والتخمين أسوأ من شوية ميجابايت على القرص.
+    """
+    wanted = version_key(installed)
+    found = []
+    try:
+        names = os.listdir(str(download_dir))
+    except OSError:
+        return found
+    for name in names:
+        if not name.startswith(STAGING_PREFIX):
+            continue
+        folder = os.path.join(str(download_dir), name)
+        if not os.path.isdir(folder):
+            continue
+        version = staging_version(folder)
+        if not version:
+            continue
+        try:
+            if version_key(version) <= wanted:
+                found.append(folder)
+        except UpdateError:
+            continue
+    return found

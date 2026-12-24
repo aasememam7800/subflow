@@ -326,3 +326,25 @@ class QtUpdaterTests(unittest.TestCase):
             self.window.show()
             pump_events()
             self.assertEqual(self.server.requests, ["/feed", "/feed"], "opt-out fetched the feed")
+
+    def test_the_staging_folder_of_an_installed_update_is_removed(self):
+        """التنضيف بيفرّق بين «اتثبّت» و«لسه مستني يتشغّل»."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        installed = self.dir / "Mihbar-old"
+        installed.mkdir()
+        (installed / "version.txt").write_text("3.4.36", encoding="utf-8")
+        (installed / "Mihbar4_Setup_v3.4.36.exe").write_bytes(b"installer")
+        waiting = self.dir / "Mihbar-waiting"
+        waiting.mkdir()
+        (waiting / "version.txt").write_text("9.9.9", encoding="utf-8")
+        (waiting / "Mihbar4_Setup_v9.9.9.exe").write_bytes(b"installer")
+
+        notice = updater.UpdateNotice(self.window, "3.4.36", self.dir,
+                                      self.log.append,
+                                      {CHECKED_AT_SETTING: int(time.time())})
+        self.addCleanup(notice.stop)
+
+        self.assertFalse(installed.exists(),
+                         "the staging folder of an installed update was left behind")
+        self.assertTrue(waiting.is_dir(),
+                        "an installer the person was told to run was deleted")

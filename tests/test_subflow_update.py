@@ -1,9 +1,12 @@
 import hashlib
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from subflow_update import (ASSET_LIMIT, FEED_LIMIT, GH_REPO, InstallerVerifier,
-                            UpdateError, asset_redirect_allowed, parse_release, version_key)
+from subflow_update import (ASSET_LIMIT, FEED_LIMIT, GH_REPO, STAGING_MARKER,
+                            InstallerVerifier, UpdateError, asset_redirect_allowed,
+                            installed_staging_dirs, parse_release, version_key)
 
 
 INSTALLER = b"MZ fake installer data for testing only"
@@ -135,3 +138,39 @@ class UpdateContractTests(unittest.TestCase):
                 invalid = InstallerVerifier(update)
                 invalid.add(data)
                 invalid.finish()
+
+
+class StagingSweepTests(unittest.TestCase):
+    """فولدر التنزيل بيتشال لما تحديثه يبقى متثبّت، وما بيتشالش قبل كده."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+
+    def staged(self, name, version):
+        folder = self.root / name
+        folder.mkdir()
+        if version is not None:
+            (folder / STAGING_MARKER).write_text(version, encoding="utf-8")
+        return folder
+
+    def test_an_installed_update_is_swept_and_a_newer_one_is_kept(self):
+        installed = self.staged("Mihbar-old", "3.4.36")
+        newer = self.staged("Mihbar-new", "3.4.99")
+        self.assertEqual([str(installed)],
+                         installed_staging_dirs(self.root, "3.4.36"))
+        self.assertTrue(newer.is_dir(), "an installer still waiting to be run was selected")
+
+    def test_a_folder_with_no_marker_is_left_alone(self):
+        """مفيش علامة = مش عارفين: ممكن يكون النسخة الوحيدة اللي الشخص معاه."""
+        blind = self.staged("Mihbar-blind", None)
+        self.assertEqual([], installed_staging_dirs(self.root, "3.4.36"))
+        self.assertTrue(blind.is_dir())
+
+    def test_a_folder_that_is_not_ours_is_ignored(self):
+        other = self.root / "downloads"
+        other.mkdir()
+        (other / STAGING_MARKER).write_text("1.0.0", encoding="utf-8")
+        self.assertEqual([], installed_staging_dirs(self.root, "3.4.36"))
+
+    def test_a_missing_download_folder_is_not_an_error(self):
+        self.assertEqual([], installed_staging_dirs(self.root / "nope", "3.4.36"))

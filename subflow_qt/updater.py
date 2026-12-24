@@ -1,5 +1,6 @@
 """Opt-in installer download. Never launches an installer or restarts SubFlow."""
 import ctypes
+import shutil
 import time
 from pathlib import Path
 import tempfile
@@ -7,8 +8,9 @@ import tempfile
 from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
 
 from subflow_update import (CHECK_ENABLED_SETTING, FEED_LIMIT, FEED_URL, INSTALL_MUTEX,
-                            InstallerVerifier, UpdateError, asset_redirect_allowed,
-                            check_due, check_enabled, record_check, parse_release)
+                            STAGING_MARKER, InstallerVerifier, UpdateError,
+                            asset_redirect_allowed, check_due, check_enabled,
+                            installed_staging_dirs, record_check, parse_release)
 from .strings import tr
 
 
@@ -72,7 +74,21 @@ class UpdateNotice(QtCore.QObject):
         # طلع AttributeError من جوه حدث Qt مرة على ويندوز. النافذة بتمسك مرجع
         # قوي، والفلتر ما بيقراش حالة مش موجودة.
         window._update_notice_keepalive = self
+        self._sweep_installed_staging()
         QtCore.QTimer.singleShot(0, self, self.check)
+
+    def _sweep_installed_staging(self):
+        """فولدر تحديث اتركب خلاص بيتشال؛ اللي لسه ما اتركبش بيفضل.
+
+        الفولدر اللي فيه مثبّت متحقق منه هو النسخة الوحيدة اللي الشخص اتقال
+        يشغّلها، فما بيتشالش غير لما الإصدار اللي جواه يبقى هو الشغال أو أقدم.
+        """
+        try:
+            for folder in installed_staging_dirs(self.download_dir, self.installed):
+                shutil.rmtree(folder, ignore_errors=True)
+                self.log("Update: removed the staging folder of an update already installed")
+        except Exception as exc:      # إصدار شغال مش مفهوم: مفيش تنضيف، والفحص بيكمل
+            self.log("Update: could not tidy old staging folders (%s)" % exc)
 
     def eventFilter(self, watched, event):
         window = getattr(self, "window", None)
@@ -251,11 +267,9 @@ class UpdateNotice(QtCore.QObject):
                 self.output.commit()  # Discards the incomplete temporary file.
             self.output = None
         if self.target is not None and not self.file_ready:
-            try:
-                self.staged.unlink(missing_ok=True)
-                self.target.parent.rmdir()
-            except OSError:
-                self.log("Could not remove failed update download")
+            # الفولدر كله بيتشال: جواه علامة الإصدار اللي اتكتبت قبل التنزيل،
+            # فـrmdir لوحده كان بيسيب الفولدر ورا كل محاولة فاشلة.
+            shutil.rmtree(self.target.parent, ignore_errors=True)
             self.target = self.staged = None
 
     def stop(self):
@@ -296,6 +310,9 @@ class UpdateNotice(QtCore.QObject):
         try:
             self.download_dir.mkdir(parents=True, exist_ok=True)
             target_dir = Path(tempfile.mkdtemp(prefix="Mihbar-", dir=self.download_dir))
+            # العلامة بتتكتب قبل التنزيل: فولدر من تنزيل انقطع لسه بيعرف
+            # الإصدار اللي كان بيتنزّل، فالتنضيف بعد كده بيلاقيه.
+            (target_dir / STAGING_MARKER).write_text(self.update.version, encoding="utf-8")
             self.target = target_dir / self.update.name
             self.staged = target_dir / "installer.verified"
             self.output = QtCore.QSaveFile(str(self.staged))
