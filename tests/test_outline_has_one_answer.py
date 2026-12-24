@@ -94,7 +94,25 @@ class OutlineHasOneAnswer(unittest.TestCase):
                          "the panel shows %r while the burn would use %d"
                          % (panel.outline.currentData(), subtitles.DEFAULT_OUTLINE))
 
-    # ---------- 5. والغياب الحقيقي هو المرجع
+    # ---------- 5. تصدير SSA من المحرك (الباب اللي كان فيه نسخة تانية من القاعدة)
+
+    def test_the_engine_ssa_export_reads_a_stored_empty_string_as_absent(self):
+        """الباب اللي الشخص بيوصل له من «تصدير»: نفس الرقم، من نفس المُحلّل."""
+        source = self._path("subs.srt")
+        with io.open(source, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:01,500\nhello there\n\n")
+        out_dir = self._path("out")
+        os.makedirs(out_dir, exist_ok=True)
+        real_out, real_load = video_clean.OUT_DIR, video_clean.load_settings
+        video_clean.OUT_DIR = out_dir
+        video_clean.load_settings = lambda: {"outline": STORED_EMPTY}
+        self.addCleanup(setattr, video_clean, "OUT_DIR", real_out)
+        self.addCleanup(setattr, video_clean, "load_settings", real_load)
+        target, count = engine.export_subs(source, "ssa")
+        self.assertEqual(count, 1)
+        self.assertEqual(_style_field(target), str(subtitles.DEFAULT_OUTLINE))
+
+    # ---------- 6. والغياب الحقيقي هو المرجع
 
     def test_an_absent_key_and_an_empty_string_give_the_same_number(self):
         """القرار مبني على الغياب، مش على التفضيل: الغايب = الافتراضي."""
