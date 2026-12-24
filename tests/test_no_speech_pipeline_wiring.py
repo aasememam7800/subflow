@@ -30,8 +30,11 @@ class NoSpeechWiringTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.video = self.root / "input.wav"
         self.video.write_bytes(b"input")
-        self.raw = str(self.root / "work" / "audio.wav")
-        self.processed = str(self.root / "work" / "speech_clean.wav")
+        # كل تشغيل ليه فولدره: الاختبار بيثبّت الفولدر ده عشان يعرف يتوقع
+        # المسارات اللي المحرك هيسلّمها للمولّد، بدل ما يفترض إنها في جذر work
+        self.run_dir = str(self.root / "work" / "runs" / "run-test")
+        self.raw = os.path.join(self.run_dir, "audio.wav")
+        self.processed = os.path.join(self.run_dir, "speech_clean.wav")
         self.out = self.root / "out"
         self.settings = dict(quality="small", device="cpu", language="auto", word_times=True,
                              denoise=True, demucs=False, auto_flow=True, auto_translate_to="ar")
@@ -47,7 +50,12 @@ class NoSpeechWiringTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+        def fixed_run_work():
+            os.makedirs(self.run_dir, exist_ok=True)
+            return self.run_dir
+
         patch(vc, WORK_DIR=str(self.root / "work"), OUT_DIR=str(self.out),
+              new_run_work=fixed_run_work,
               RUN_LOG=str(self.root / "run.log"),
               tool_path=lambda name: name, probe_audio_offset=lambda path: (0, "test"),
               probe_video=lambda path: (0, ""), has_video_stream=lambda path: False,

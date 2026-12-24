@@ -2351,8 +2351,7 @@
   "tests/test_workflow_powershell_parses.py::TheParse.test_every_powershell_step_parses": 6.812,
   "tests/test_workflow_powershell_parses.py::TheParse.test_the_braced_form_parses": 0.282
  },
- "_unmeasured": [
-  "tests/test_tool_check_runs_off_the_ui_thread.py",
+ "_unmeasured": ["tests/test_tool_check_runs_off_the_ui_thread.py",
   "tests/test_the_estimate_comes_from_a_measured_rate.py",
   "tests/test_added_file_probe_runs_off_the_ui_thread.py",
   "tests/test_engine_default_setting.py",
@@ -2403,6 +2402,7 @@
   "tests/test_docx_time_reads_forwards.py",
   "tests/test_outline_has_one_answer.py"
 ,
-"tests/test_blank_rows_are_asked_about.py"
- ]
+"tests/test_blank_rows_are_asked_about.py",
+    "tests/test_a_run_gets_its_own_work_folder.py",
+    "tests/test_a_start_is_refused_while_a_run_is_going.py" ]
 }
