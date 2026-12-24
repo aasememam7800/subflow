@@ -24,13 +24,15 @@ class ReflowDurationTests(unittest.TestCase):
             for word in piece.replace("\n", " ").split():
                 self.assertIn(word, ("كلمة", "طويلة", "جدا"))
 
-    def test_a_single_word_longer_than_the_cap_stays_whole_and_is_flagged(self):
+    def test_a_single_word_longer_than_the_cap_stays_whole_and_the_cue_is_capped(self):
+        # القاعدة القديمة كانت: الكلمة تفضل كاملة والكارت ياخد المدى كله،
+        # وlong_cues يعلّمه. دي اللي طلّعت كارت 139.55 ثانية من كلمة واحدة.
+        # الكلمة لسه بتفضل كاملة (ما اتقطعش)، بس الكارت بيقف عند السقف.
         rows = subtitles.reflow([[0.0, 10.0, "Supercalifragilisticexpialidocious"]], "latin")
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][2], "Supercalifragilisticexpialidocious")
-        flagged = subtitles.long_cues(rows)
-        self.assertEqual(len(flagged), 1)
-        self.assertEqual(flagged[0]["seconds"], 10.0)
+        self.assertLessEqual(rows[0][1] - rows[0][0], subtitles.MAX_CUE_SECONDS + 0.001)
+        self.assertEqual(subtitles.long_cues(rows), [])
 
     def test_a_noun_phrase_is_not_split_when_there_is_a_choice(self):
         text = ("ويتوزع متحدثوها في الوطن العربي كله، وأيضًا في مصر والسودان "
