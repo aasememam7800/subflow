@@ -34,7 +34,6 @@ ALLOWED = {
     ("events.py", "end_session"): (1, "the 'failed' marker of a session"),
     ("hymt3.py", "_write_meta"): (1, "the model manifest, staged beside itself"),
     ("lastrun.py", "save"): (1, "the last-run record"),
-    ("localmodel.py", "_write_pid"): (1, "the local model's pid file"),
     ("musicpack.py", "_write_marker"): (1, "the audio pack marker"),
     ("project_session.py", "_atomic_write_json"): (1, "a temp the function made itself"),
     ("resume_marker.py", "write"): (1, "the resume marker, regenerable by design"),
