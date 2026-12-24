@@ -21,6 +21,7 @@ ASR_EVAL = os.path.join(HERE, "tests", "asr-eval")
 if ASR_EVAL not in sys.path:
     sys.path.insert(0, ASR_EVAL)
 
+import build_set  # noqa: E402
 import make_set  # noqa: E402
 
 HAVE_FFMPEG = shutil.which("ffmpeg") is not None
@@ -86,6 +87,50 @@ class TheReferenceDescribesTheSpeechTest(unittest.TestCase):
     def test_the_threshold_is_written_down_rather_than_inherited(self):
         self.assertEqual("-35dB", make_set.SILENCE_NOISE)
         self.assertEqual(0.2, make_set.SILENCE_MIN)
+
+
+@unittest.skipUnless(HAVE_FFMPEG, "ffmpeg is not on this machine")
+class EverySlotWritesTheSpeechTest(unittest.TestCase):
+    """الباني التاني بيكتب المرجع بنفس القاعدة.
+
+    الـmsa والـenglish والـnoise بيتبنوا من build_set.py مش من make_set.py،
+    وكانوا لسه بيكتبوا (0.0, length) - فالمرجع هناك فضل بيوصف الملف، وده اللي
+    خلّى إزاحة البداية على الـmsa تفضل +454 مللي بعد ما الاتنين التانيين اتصلحوا.
+    """
+
+    def write(self, folder, segments, audio=None):
+        target = os.path.join(folder, "ref.txt")
+        build_set.write_reference(target, segments, audio=audio)
+        with open(target, encoding="utf-8") as handle:
+            return [line.split("\t") for line in handle.read().splitlines() if line]
+
+    def test_a_reference_written_for_a_clip_starts_at_the_speech(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, duration = build(folder, [("silence", 0.5), ("tone", 2.0), ("silence", 0.5)])
+            rows = self.write(folder, [(0.0, duration, "hello")], audio=path)
+            self.assertEqual(1, len(rows), rows)
+            self.assertAlmostEqual(500, int(rows[0][0]), delta=80,
+                                   msg="the reference starts at %s and the speech at 500 ms"
+                                       % rows[0][0])
+            self.assertAlmostEqual(2500, int(rows[0][1]), delta=80,
+                                   msg="the reference ends at %s and the speech ends at 2500 ms"
+                                       % rows[0][1])
+
+    def test_without_a_clip_the_whole_span_is_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rows = self.write(folder, [(0.0, 3.0, "hello")])
+            self.assertEqual([["0", "3000", "hello"]], rows)
+
+    def test_a_segment_that_is_entirely_silence_is_dropped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, duration = build(folder, [("silence", 0.5), ("tone", 2.0), ("silence", 0.5)])
+            rows = self.write(folder, [(0.0, 0.2, "noise")], audio=path)
+            self.assertEqual([], rows,
+                             "a segment that contains no speech was written anyway: %r" % (rows,))
+
+    def test_both_builders_share_one_rule(self):
+        self.assertIs(make_set.speech_span, build_set.speech_span,
+                      "the two builders have separate copies of the rule again")
 
 
 if __name__ == "__main__":

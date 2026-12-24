@@ -128,8 +128,12 @@ def write_reference(path, segments, audio=None):
             start, end = max(start, onset), min(end, tail)
             if end - start > 0.01:
                 trimmed.append((start, end, text))
-        if trimmed:
-            segments = trimmed
+        # When the clip was given, the trimmed list is the answer even when it is
+        # empty: a segment that lies entirely in silence has no words in it, and
+        # writing it unchanged would put the reference where nobody spoke. The
+        # caller counts words from the manifest, so an empty reference shows up
+        # there rather than passing as a clip with speech.
+        segments = trimmed
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         for start, end, text in segments:
             handle.write("%d\t%d\t%s\n" % (round(start * 1000), round(end * 1000), text))
