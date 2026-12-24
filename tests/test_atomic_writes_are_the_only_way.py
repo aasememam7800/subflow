@@ -43,7 +43,6 @@ ALLOWED = {
     ("subflow_qt/cue_preview.py", "run_frame"): (1, "the preview log"),
     ("subflow_qt/theme.py", "_chevron"): (1, "the theme's own settings file"),
     ("translate.py", "_write_sidecar"): (1, "the download sidecar, which a broken write already degrades from"),
-    ("updates.py", "download_installer"): (1, "a binary temp for the updater"),
     ("video_clean.py", "save_settings"): (1, "the settings file"),
     ("video_clean.py", "process_one"): (2, "the audio cache, regenerable"),
     ("video_clean.py", "run_selftest"): (1, "the self-test log"),

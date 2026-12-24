@@ -34,7 +34,6 @@ qc.py
 report.py
 tm.py
 glossary_tm.py
-updates.py
 subflow_update.py
 localmodel.py
 engine_api.py
