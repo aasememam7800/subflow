@@ -2406,5 +2406,6 @@
     "tests/test_a_run_gets_its_own_work_folder.py",
     "tests/test_a_start_is_refused_while_a_run_is_going.py",
     "tests/test_ruleset_guard_history.py",
-    "tests/test_uninstall_deletes_what_it_lists.py" ]
+    "tests/test_uninstall_deletes_what_it_lists.py",
+    "tests/test_two_burns_of_one_video.py" ]
 }

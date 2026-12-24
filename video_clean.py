@@ -2090,6 +2090,38 @@ def burn_stream_maps(path):
     return maps + ["-map", "0:a:%d" % place]
 
 
+def claim_output(path):
+    """بيحجز اسم الناتج قبل الترميز، وبيرجّع (الاسم النهائي، الملف المؤقت).
+
+    unique_path بيختار اسم مش موجود دلوقتي وبعدين بيتكتب عليه - ده مش حجز:
+    اتنين بيختاروا نفس الاسم في نفس اللحظة، والتاني بياخد الأول (أو بيمسح
+    ملفه). الحرقين بنفس الفيديو كانوا بيعملوا كده بالظبط: اسم واحد، ملف واحد،
+    ونص واحد بس اللي بيفضل في الآخر من غير ما حد يعرف.
+
+    الحجز هنا هو الملف المؤقت نفسه: إنشاء حصري (O_EXCL) بيفشل لو حد تاني خد
+    الاسم، فبناخد الاسم اللي بعده. الاسم النهائي مش بيتعمل غير بعد نجاح
+    الترميز، زي الأول، عشان الملف الناقص ما يلبسش اسم ناتج جاهز.
+    """
+    folder, name = os.path.split(path)
+    stem, ext = os.path.splitext(name)
+    attempt = 1
+    while attempt < 1000:
+        candidate = path if attempt == 1 else os.path.join(
+            folder, "%s_%d%s" % (stem, attempt, ext))
+        temp = os.path.join(folder, ".part-" + os.path.basename(candidate))
+        try:
+            if os.path.exists(candidate):
+                attempt += 1
+                continue
+            handle = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            attempt += 1
+            continue
+        os.close(handle)
+        return candidate, temp
+    raise RuntimeError(t("Could not find a free name for the output file: ") + path)
+
+
 def burn_subs(video, srt_path, job, on_status, style="", top=False):
     """بيحرق الترجمة على الفيديو. خطوة اختيارية بعد ما الترجمة تخلص.
 
@@ -2120,11 +2152,11 @@ def _burn_subs(video, srt_path, job, on_status, burn_dir, style="", top=False):
         raise RuntimeError(t("Nothing to burn: this subtitle file has no line with text in it, "
                              "so the video would come out with no captions. Fix a line and burn again."))
     name = fit_name(os.path.splitext(os.path.basename(video))[0])
-    target = unique_path(os.path.join(OUT_DIR, name + "_subtitled.mp4"))
     # الاسم النهائي ملك الحرق اللي خلص بس. ffmpeg بيكتب على اللي بيديهوله على
     # طول، فقتل العملية في النص (قفل الجهاز، إنهاء المهمة) كان بيسيب mp4 ناقص
     # بنفس اسم الناتج الجاهز، والحرق اللي بعده ياخد _2 ويسبه جنبه.
-    temp = os.path.join(OUT_DIR, ".part-" + os.path.basename(target))
+    # الحجز بيحصل هنا، قبل الترميز، مش بعد ما نختار اسم ونتأمل إنه يفضل لنا.
+    target, temp = claim_output(os.path.join(OUT_DIR, name + "_subtitled.mp4"))
     # الصوت بيتقرر قبل الترميز، مش بعد فشله: ffmpeg بيقبل flac جوّه mp4، فـcopy
     # "بينجح" والملف بيطلع صامت على مشغلات كتير. لو الحاوية مش شايلة الكوديك،
     # بيتحوّل لـaac من الأول، والسبب بيتكتب في السجل.
@@ -2203,10 +2235,10 @@ def burn_vertical(video, srt_path, job, on_status, style):
         emitted = {line: measure.bounds[line] for _start, _end, text in rows for line in text.splitlines()}
         os.makedirs(OUT_DIR, exist_ok=True)
         name = fit_name(os.path.splitext(os.path.basename(video))[0])
-        target = unique_path(os.path.join(OUT_DIR, name + "_" + platform + "_9x16.mp4"))
         # نفس قاعدة الحرق الأفقي: الاسم النهائي بيتكتب بعد نجاح الترميز بس،
         # والملف المؤقت جنبه في نفس الفولدر عشان النقل يبقى على نفس القرص
-        temp = os.path.join(OUT_DIR, ".part-" + os.path.basename(target))
+        target, temp = claim_output(
+            os.path.join(OUT_DIR, name + "_" + platform + "_9x16.mp4"))
         on_status(msg("Burning the subtitles into the video (re-encode, takes time)"))
         vertical_output.write_captions(os.path.join(work, "captions.ass"), rows, style, color, layout)
         command = [ffmpeg, "-y", "-i", os.path.abspath(video)] + \
