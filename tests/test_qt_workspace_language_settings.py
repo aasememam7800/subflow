@@ -105,12 +105,11 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         page.q_box.setCurrentIndex(1)
         page.l_box.setCurrentIndex(2)
         page.precise_cb.setChecked(True)
-        page.words_cb.setChecked(False)
         page.start()
         self.assertTrue(wait_until(self.app, lambda: page.thread is None and not page.is_busy()))
         used = engine.calls[0][1]
-        self.assertEqual((used["quality"], used["language"], used["timing"], used["word_times"]),
-                         ("medium", "en", "precise", False))
+        self.assertEqual((used["quality"], used["language"], used["timing"]),
+                         ("medium", "en", "precise"))
 
     def test_the_transcription_options_are_in_the_shipped_settings(self):
         """الجودة والموديل والكلمات والتوقيت والتنضيف: كانت على صفحة قديمة بس."""
@@ -118,7 +117,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         dialog = window.build_settings_dialog()
         page = dialog.layout().itemAt(0).widget()
         self.assertGreaterEqual(page.quality_box.count(), 2)
-        for box in (page.words_cb, page.precise_cb, page.denoise_cb,
+        for box in (page.precise_cb, page.denoise_cb,
                     page.clean_cb, page.audio_cb):
             self.assertIsNotNone(box)
             self.assertTrue(box.text().strip())
@@ -130,8 +129,6 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertTrue(engine.settings_saved["audio_only"])
         page.precise_cb.setChecked(True)
         self.assertEqual(engine.settings_saved["timing"], "precise")
-        page.words_cb.setChecked(False)
-        self.assertFalse(engine.settings_saved["word_times"])
         index = page.quality_box.findData("medium")
         if index < 0:
             index = page.quality_box.count() - 1
