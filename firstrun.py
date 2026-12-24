@@ -25,6 +25,10 @@ REQUIRED = [
     ("uharfbuzz", "uharfbuzz", False),
 ]
 
+# الملف المثبّت: الإصدار والبصمة، مش اسم الحزمة بس. أول تشغيل بيثبت منه هو، مش
+# بـ pip install <name>، عشان النسخة اللي الشخص بياخدها تبقى هي اللي اتجربت.
+PINNED_REQUIREMENTS = "requirements-win-py311.txt"
+
 
 def missing_packages():
     """جوّه الحزمة كل حاجة مدمجة، فمفيش حاجة ناقصة نحمّلها."""
@@ -41,6 +45,32 @@ def console_python():
         if os.path.exists(candidate):
             return candidate
     return exe or "python"
+
+
+def pinned_requirements():
+    """مسار ملف الحزم المثبّتة: جانب الموديول، أو جوّه حزمة PyInstaller."""
+    bases = [os.path.dirname(os.path.abspath(__file__))]
+    meipass = getattr(sys, "_MEIPASS", "")
+    if meipass:
+        bases.append(meipass)
+    for base in bases:
+        path = os.path.join(base, PINNED_REQUIREMENTS)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def install_command():
+    """أمر pip الوحيد اللي أول تشغيل بيشغّله، و[] لو الملف مش موجود.
+
+    مفيش رجوع لـ pip install <اسم الحزمة>: ده اللي كان بيجيب نسخة مختلفة كل
+    يوم من غير ما حد يعرف. من غير الملف بنقول إننا مش قادرين، مش بنخمّن.
+    """
+    path = pinned_requirements()
+    if not path:
+        return []
+    return [console_python(), "-m", "pip", "install", "--no-input",
+            "--disable-pip-version-check", "--require-hashes", "-r", path]
 
 
 def have(module):
@@ -62,10 +92,11 @@ def _missing_packages():
     return [(m, p, r) for m, p, r in REQUIRED if not have(m)]
 
 
-def _pip_install(package):
-    """بينزّل حزمة واحدة، وبيرجع (نجح؟, آخر سطر من الرسالة)."""
-    command = [console_python(), "-m", "pip", "install", "--no-input",
-               "--disable-pip-version-check", package]
+def _pip_install():
+    """بينزّل الحزم المثبّتة كلها مرة واحدة، وبيرجع (نجح؟, آخر سطر من الرسالة)."""
+    command = install_command()
+    if not command:
+        return False, PINNED_REQUIREMENTS + " is not next to the program"
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT,
@@ -120,16 +151,18 @@ def run(parent=None):
         if not total:
             events.put(("done", 100, t("Everything is already on this PC.")))
             return
-        for index, (module, package, required) in enumerate(todo):
-            events.put(("status", int(100 * index / total),
-                        t("Installing: ") + package))
-            ok, tail = _pip_install(package)
-            if not ok:
-                results["ok"] = False
-                events.put(("error", int(100 * index / total), package))
-            else:
-                events.put(("note", int(100 * (index + 1) / total),
-                            t("Installed: ") + package))
+        names = ", ".join(package for _module, package, _required in todo)
+        events.put(("status", 5, t("Installing: ") + names))
+        _ok, _tail = _pip_install()
+        # النتيجة مش كود خروج pip: بنعيد الفحص بالاستيراد، لأن التركيب اللي
+        # بيرجع 0 ويسيب حزمة مش قابلة للاستيراد مش تركيب.
+        still = [package for _module, package, _required in missing_packages()]
+        if still:
+            results["ok"] = False
+            for package in still:
+                events.put(("error", 100, package))
+        else:
+            events.put(("note", 100, t("Installed: ") + names))
         events.put(("done", 100, t("Done. Starting Mihbar.")))
 
     def pump():
