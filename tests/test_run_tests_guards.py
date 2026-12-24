@@ -537,7 +537,13 @@ class ChildOutputIsReadAsUtf8(unittest.TestCase):
 
     def test_bytes_the_reader_cannot_decode_do_not_kill_the_read(self):
         code = "import sys; sys.stdout.buffer.write(b'\\xff\\xfe ok\\n')"
-        result = run_captured([sys.executable, "-c", code])
+        # القراءة اللي بتموت بترمي من جوّه subprocess، فبنسمّيها فشل بدل ما
+        # تسيب الاختبار يطلع exception: الفشل بيقول اللي حصل، والـerror مش حجة.
+        try:
+            result = run_captured([sys.executable, "-c", code])
+        except UnicodeDecodeError as error:
+            self.fail("the reader decoded with the locale and died on a byte the "
+                      "code page cannot map: %s" % error)
         self.assertIsNotNone(result.stdout,
                              "the reader thread died and stdout came back None")
         self.assertIn("ok", result.stdout)
@@ -553,7 +559,11 @@ class ChildOutputIsReadAsUtf8(unittest.TestCase):
         code = ("import sys; "
                 "sys.stdout.buffer.write(%r.encode('utf-8')); "
                 "sys.stdout.buffer.flush()" % text)
-        result = run_captured([sys.executable, "-c", code])
+        try:
+            result = run_captured([sys.executable, "-c", code])
+        except UnicodeDecodeError as error:
+            self.fail("the reader decoded with the locale and died on the Arabic "
+                      "bytes the child wrote: %s" % error)
         self.assertEqual(0, result.returncode,
                          "the child did not write: " + (result.stdout or "")
                          + (result.stderr or ""))
