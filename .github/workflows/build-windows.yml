@@ -113,6 +113,8 @@ jobs:
     steps:
       - name: Check out the code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.11 (64-bit)
         uses: actions/setup-python@v5
@@ -124,12 +126,12 @@ jobs:
         shell: pwsh
         run: |
           python -m venv "$env:RUNNER_TEMP\pinned"
-          "$env:RUNNER_TEMP\pinned\Scripts\python.exe" -m pip install --require-hashes --no-cache-dir -r requirements-win-py311.txt
+          & "$env:RUNNER_TEMP\pinned\Scripts\python.exe" -m pip install --require-hashes --no-cache-dir -r requirements-win-py311.txt
 
       - name: The packages the app imports are the ones that landed
         shell: pwsh
         run: |
-          "$env:RUNNER_TEMP\pinned\Scripts\python.exe" -c "import faster_whisper, ctranslate2, sentencepiece, pysubs2, tkinterdnd2, fpdf2, arabic_reshaper, bidi, uharfbuzz; print('imports ok')"
+          & "$env:RUNNER_TEMP\pinned\Scripts\python.exe" -c "import faster_whisper, ctranslate2, sentencepiece, pysubs2, tkinterdnd2, fpdf2, arabic_reshaper, bidi, uharfbuzz; print('imports ok')"
 
   # The suite used to be one 27-minute step. It is four parallel shards now,
   # balanced by measured cost (tools/test_timings.json) rather than by count,
