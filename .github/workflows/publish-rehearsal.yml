@@ -260,8 +260,19 @@ jobs:
       # release with a worse label. The prerelease carries a 2 MB file wearing the
       # real installer's filename: anyone who downloads it expecting an installer has
       # been handed a trap, and in three weeks that includes us. So a green run
-      # deletes both targets, and then reads both back rather than trusting the
-      # delete commands - a cleanup that silently does nothing is worse than none.
+      # deletes all three of the names it made - the release, the tag, and the
+      # branch - and then reads all three back rather than trusting the delete
+      # commands: a cleanup that silently does nothing is worse than none.
+      #
+      # The tag goes even though it carries no file. It is a name on the repository,
+      # and anything that lists tags to find "the latest thing" finds
+      # rehearsal-v0.0.0 sitting beside the real ones; the next dispatch recreates it
+      # from nothing, so keeping it buys nothing and costs a rule.
+      #
+      # The order is the release first, then the tag, and it is not interchangeable:
+      # deleting the tag under a live release leaves a release with no name to find
+      # it by, so the cleanup would then be hunting something it can no longer
+      # address.
       #
       # A failed run deletes nothing. Its targets are the thing to look at, and the
       # step after this one names them so the next person knows where to look. The
@@ -290,6 +301,11 @@ jobs:
           else
             echo "no rehearsal release to delete"
           fi
+          # The tag second, and only after the release is gone: a tag deleted under a
+          # live release leaves the release without a name to resolve it by. This is
+          # the one delete that is not by tag either - a ref is addressed as a ref.
+          gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/rehearsal-v0.0.0" \
+            || echo "no rehearsal tag to delete"
           git "${auth[@]}" push "$remote" --delete builds-rehearsal \
             || echo "no rehearsal branch to delete"
           if gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0" \
@@ -297,14 +313,16 @@ jobs:
             echo "::error::the release rehearsal-v0.0.0 still exists after deletion, so a file named like the installer is still on the releases page"
             exit 1
           fi
+          if gh api "repos/${{ github.repository }}/git/ref/tags/rehearsal-v0.0.0" \
+               > /dev/null 2>&1; then
+            echo "::error::the tag rehearsal-v0.0.0 still exists after deletion, so anything that lists tags to find the latest thing still finds the rehearsal"
+            exit 1
+          fi
           if git "${auth[@]}" ls-remote --heads "$remote" builds-rehearsal | grep -q .; then
             echo "::error::the branch builds-rehearsal still exists after deletion"
             exit 1
           fi
-          echo "both rehearsal targets are gone: no release on rehearsal-v0.0.0, no branch builds-rehearsal"
-          # The tag rehearsal-v0.0.0 is left in place on purpose: it carries no file,
-          # nothing can download it, and the next dispatch reuses it instead of
-          # creating a second name to keep track of.
+          echo "all three rehearsal targets are gone: no release on rehearsal-v0.0.0, no tag rehearsal-v0.0.0, no branch builds-rehearsal"
 
       - name: Say which targets a failed run left behind
         if: ${{ failure() && github.event_name == 'workflow_dispatch' && inputs.public_targets }}

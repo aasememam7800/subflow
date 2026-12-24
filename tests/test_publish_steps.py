@@ -227,7 +227,7 @@ class RehearsalWorkflowTest(unittest.TestCase):
                          "reading the wrong thing" % (len(found), needle))
         return found[0]
 
-    def test_a_green_rehearsal_deletes_both_targets_and_proves_it(self):
+    def test_a_green_rehearsal_deletes_what_it_created_and_proves_it(self):
         """What it created, it removes - and then looks, rather than trusting the delete.
 
         Read as text, which is a proxy: it cannot prove the delete ran. What it can
@@ -250,13 +250,30 @@ class RehearsalWorkflowTest(unittest.TestCase):
         self.assertIn("-X DELETE", body)
         self.assertIn("releases/tags/rehearsal-v0.0.0", body)
         self.assertIn("--delete builds-rehearsal", body)
+        # The tag goes too, and as a ref: it carries no file, but it is a name that
+        # anything listing tags to find "the latest thing" will find.
+        self.assertIn("git/refs/tags/rehearsal-v0.0.0", body)
         # The read-back is the half that matters: a delete that quietly does nothing
         # leaves a file wearing the installer's name on the releases page.
         self.assertIn('ls-remote --heads "$remote" builds-rehearsal', body)
+        self.assertIn("git/ref/tags/rehearsal-v0.0.0", body)
         self.assertIn("still exists after deletion", body)
-        self.assertEqual(2, body.count("exit 1"),
-                         "the cleanup has %d failure exits, and both targets have to "
-                         "be able to fail it" % body.count("exit 1"))
+        self.assertEqual(3, body.count("exit 1"),
+                         "the cleanup has %d failure exits, and all three targets "
+                         "have to be able to fail it" % body.count("exit 1"))
+
+    def test_the_release_goes_before_the_tag(self):
+        """Order is not interchangeable: a tag deleted under a live release leaves
+        a release with no name to resolve it by, so the cleanup could not find the
+        thing it still has to delete."""
+        body = self.step_named("Delete the rehearsal targets").get("run") or ""
+        release = body.index("releases/$release_id")
+        tag = body.index("git/refs/tags/rehearsal-v0.0.0")
+        branch = body.index("--delete builds-rehearsal")
+        self.assertLess(release, tag,
+                        "the tag is deleted before the release, which orphans it")
+        self.assertLess(tag, branch,
+                        "the branch is deleted before the tag")
 
     def test_a_failed_rehearsal_leaves_its_targets_and_names_them(self):
         """A failed run keeps what it made, and says where to look."""
