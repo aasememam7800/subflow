@@ -2367,8 +2367,8 @@
   "tests/test_queue_elide_after_font_change.py",
   "tests/test_atomic_write_order.py",
   "tests/test_docx_and_pdf_keep_the_old_file.py",
-  "tests/test_atomic_write_order.py",
   "tests/test_qt_busy_page_close.py",
-  "tests/test_tm_key_keeps_the_language_pair.py"
+"tests/test_tm_key_keeps_the_language_pair.py",
+  "tests/test_stale_parts_are_swept.py"
  ]
 }

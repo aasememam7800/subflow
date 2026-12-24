@@ -14,6 +14,10 @@ destination exactly as it was, plus a temp file nothing reads. The rename is
 atomic on one directory on both POSIX and Windows, which is why the temp file is
 created beside the destination rather than in the system temp folder.
 
+That leftover is the one thing the rule leaves behind, so the next successful
+write to the same destination sweeps the ones old enough that no living write
+could still own them - see `_sweep_stale_parts`.
+
 The caller's block is the write. Anything raised inside it, and any failure of
 the rename itself, leaves the destination untouched and removes the temp file.
 """
@@ -107,6 +111,39 @@ def _remove_quietly(path):
         pass
 
 
+# A process killed between the fsync and the rename leaves its temp file beside
+# the destination. Nothing reads it, so without this it would sit there for
+# good: a folder of hidden .part files that grows with every crash.
+STALE_PART_AGE_SECONDS = 24 * 60 * 60
+
+
+def _sweep_stale_parts(folder, name):
+    """Remove temp files this destination's own writes left behind.
+
+    Two limits, both deliberate. Only names carrying this destination's temp
+    prefix are considered, so a sweep for one file cannot reach another's. And
+    only files older than STALE_PART_AGE_SECONDS are removed: a younger one may
+    belong to a write another process is doing right now, and deleting it would
+    break that write instead of cleaning up after a dead one.
+    """
+    prefix = "." + name + "."
+    try:
+        entries = os.listdir(folder)
+    except OSError:
+        return
+    now = time.time()
+    for entry in entries:
+        if not (entry.startswith(prefix) and entry.endswith(".part")):
+            continue
+        candidate = os.path.join(folder, entry)
+        try:
+            if now - os.path.getmtime(candidate) < STALE_PART_AGE_SECONDS:
+                continue
+        except OSError:
+            continue
+        _remove_quietly(candidate)
+
+
 def _sync_file(path):
     """Push the temp file's own bytes to the device before it is renamed."""
     # O_RDWR مش O_RDONLY: على ويندوز الفلاش بيترفض على مقبض من غير صلاحية كتابة،
@@ -147,6 +184,8 @@ def atomic_path(path):
             _keep_mode(path, temp)
         _replace(temp, path)
         _sync_folder(folder)
+        # بعد ما الحفظ ينجح، الأجزاء اللي سابها حفظ مات قبل كده بتتنضف
+        _sweep_stale_parts(folder, os.path.basename(path))
     except BaseException:
         _remove_quietly(temp)
         raise
