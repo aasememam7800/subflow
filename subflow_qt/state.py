@@ -407,8 +407,15 @@ class LineSet(QtCore.QObject):
     def _rows(self):
         return [[line.start, line.end, line.text] for line in self.lines]
 
-    def _apply_rows(self, rows, index=None, keep_index=None):
-        """يحط السطور الجديدة كخطوة واحدة قابلة للتراجع، وبتحفظ الثقة والعلامات."""
+    def _apply_rows(self, rows, index=None, keep_index=None, derived=()):
+        """يحط السطور الجديدة كخطوة واحدة قابلة للتراجع، وبتحفظ الثقة والعلامات.
+
+        derived: السطور اللي اتولدت من السطر اللي في keep_index (التقسيم).
+        السطر الجديد نصه وتوقيته جداد، فمش بيطابق حاجة في `known`، وكان
+        بيتولد من غير ثقة ومن غير علامة — يعني تقسيم سطر ضعيف الثقة كان
+        بيمسح النقطة عن نصه التاني وبيقلّل عدّاد السطور الضعيفة من غير ما
+        حد يصلّح حاجة. السطرين نص واحد، فاللي بيخص السطر بيخص الاتنين.
+        """
         before = [line.copy() for line in self.lines]
         # الثقة والعلامة بيتبعوا السطر نفسه مش رقمه: السطر اللي نصه وتوقيته زي ما هم
         # بياخد ثقته القديمة، والسطر الجديد أو المعدّل بيتولد من غير ثقة
@@ -428,6 +435,11 @@ class LineSet(QtCore.QObject):
             after[keep_index].confidence = before[keep_index].confidence
             after[keep_index].flagged = before[keep_index].flagged
             after[keep_index].blocked = before[keep_index].blocked
+            for position in derived:
+                if 0 <= position < len(after):
+                    after[position].confidence = before[keep_index].confidence
+                    after[position].flagged = before[keep_index].flagged
+                    after[position].blocked = before[keep_index].blocked
         else:
             for position, line in enumerate(after):
                 if position < len(before) and before[position].text == line.text:
@@ -469,7 +481,11 @@ class LineSet(QtCore.QObject):
             return False
         import subtitles
         rows, ok = subtitles.split_row(self._rows(), index)
-        return self._apply_rows(rows, index, keep_index=index) if ok else False
+        if not ok:
+            return False
+        # النص التاني هو نفس السطر: بياخد ثقته وعلامته كمان
+        return self._apply_rows(rows, index, keep_index=index,
+                                derived=(index + 1,))
 
     def set_boundary(self, index, which, seconds):
         """علامة in/out بتحط بداية أو نهاية السطر المختار."""
