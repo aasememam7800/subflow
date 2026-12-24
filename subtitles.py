@@ -34,6 +34,26 @@ SUBTITLE_FORMATS = (".srt", ".ass", ".vtt", ".ssa")
 # كانت بتوعد بحاجة والملف اللي بيتحرق بيعمل حاجة تانية.
 DEFAULT_OUTLINE = 2
 
+
+def outline_width(value, default=DEFAULT_OUTLINE):
+    """سُمك الحافة المخزّن، كرقم. الفاضي والغايب واحد: الافتراضي.
+
+    الإعداد ممكن يتخزن "" (اختيار فاضي في الواجهة، أو إعداد قديم)، وكانت
+    تلات بوابات بتقراه بتلات إجابات: بانل الحرق كان بيعرض 0، كاتب ASS وSSA
+    كان بيرجّعه 2 بقاعدة مكتوبة في كل واحد منهم، وengine.auto_style كان
+    بيرمي ValueError. رقم واحد وأساس واحد: "" مش قيمة، هو غياب، والغايب
+    افتراضي (DEFAULT_OUTLINE) في كل مكان.
+
+    قيمة مش رقم بترجع للافتراضي كمان: إعداد بايظ ما يوقفش حرق عشان سُمك
+    حافة، والحافة 2 مش عيب يستاهل يفشّل الملف.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return int(default)
+    try:
+        return int(round(float(value)))
+    except (TypeError, ValueError):
+        return int(default)
+
 FAMILY_OF_LANG = {
     "ar": "arabic",
     "en": "latin", "fr": "latin", "de": "latin", "tr": "latin",
@@ -1082,7 +1102,7 @@ def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
     align = 8 if str(position).lower() in ("top",) else 2
     style = ("Style: Default,%s,%d,%s,&H00FFFFFF,&H00000000,&H00000000,"
              "0,0,0,0,100,100,0,0,1,%d,0,%d,%d,%d,%d,1"
-             % ((font or "Arial", int(size), ass_colour, int(outline), align) + margins))
+             % ((font or "Arial", int(size), ass_colour, outline_width(outline), align) + margins))
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
