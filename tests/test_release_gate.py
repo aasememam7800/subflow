@@ -14,6 +14,7 @@ ASR = os.path.join(ROOT, "tests", "asr-eval")
 if ASR not in sys.path:
     sys.path.insert(0, ASR)
 
+import build_set  # noqa: E402
 import release_gate  # noqa: E402
 
 
@@ -328,6 +329,83 @@ class FfmpegProvenanceTests(unittest.TestCase):
                                         "environment problem, not content drift"):
                 release_gate.verify_generated_set(
                     folder, canonical, {"version": "9.1.0", "sha256": "d" * 64})
+
+
+class TheBuilderWritesTheLockTheGateCompares(unittest.TestCase):
+    """The door: `build_set.write_lock` writes the lock, `verify_generated_set` compares it.
+
+    The gate compares the generated lock to the checked-in one as whole objects.
+    That comparison is only honest if both sides are written in one shape, so the
+    builder has to emit the decoder field itself. The test therefore generates the
+    lock through the builder and hands it to the gate, rather than copying the
+    canonical lock into place - copying was what let the two shapes drift apart
+    and made every slot refuse with "differs from the checked-in lock".
+    """
+
+    PROVENANCE = {"version": "9.1-essentials_build-www.gyan.dev", "sha256": "e" * 64}
+
+    def _builder_lock(self, folder):
+        canonical = SetValidationTests()._make_locked_fixture(folder)
+        manifest_path = os.path.join(folder, "manifest.json")
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = json.load(handle)["clips"]
+        for clip in manifest:
+            # the builder sums each clip's length into the group totals; the
+            # fixture manifest carries the selection, not the durations
+            clip["seconds"] = 1.0
+        written = os.path.join(folder, "set-v1.lock.json")
+        lock = build_set.write_lock(folder, manifest, written,
+                                    provenance=self.PROVENANCE)
+        return canonical, lock
+
+    def test_the_builder_writes_the_decoder_into_the_lock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _canonical, lock = self._builder_lock(folder)
+            self.assertEqual(lock["ffmpeg"], self.PROVENANCE)
+            with open(os.path.join(ASR, "set-v1.lock.json"), encoding="utf-8") as handle:
+                checked_in = json.load(handle)
+            self.assertEqual(set(lock), set(checked_in),
+                             "the builder's lock and the checked-in lock have "
+                             "different shapes, so the gate cannot compare them")
+
+    def test_a_lock_the_builder_wrote_passes_the_gate_without_being_patched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _canonical, lock = self._builder_lock(folder)
+            canonical = os.path.join(folder, "canonical-lock.json")
+            with open(canonical, "w", encoding="utf-8") as handle:
+                json.dump(lock, handle, sort_keys=True)
+            info = release_gate.verify_generated_set(folder, canonical, self.PROVENANCE)
+            self.assertEqual(info["total_clips"], 95)
+
+            with open(os.path.join(folder, "audio", "msa-001.wav"), "ab") as handle:
+                handle.write(b"changed")
+            # a changed byte is still content drift, whichever check catches it
+            with self.assertRaises(release_gate.GateError) as caught:
+                release_gate.verify_generated_set(folder, canonical, self.PROVENANCE)
+            self.assertIn("msa-001.wav", str(caught.exception))
+
+    def test_the_builder_reads_the_provenance_from_the_binary_it_uses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            canonical = SetValidationTests()._make_locked_fixture(folder)
+            with open(os.path.join(folder, "manifest.json"), encoding="utf-8") as handle:
+                manifest = json.load(handle)["clips"]
+            for clip in manifest:
+                clip["seconds"] = 1.0
+            seen = {}
+
+            def fake_provenance(binary):
+                seen["binary"] = binary
+                return dict(self.PROVENANCE)
+
+            with mock.patch.object(build_set, "ffmpeg_exe", return_value="the-pinned-ffmpeg"), \
+                    mock.patch.object(release_gate, "read_ffmpeg_provenance",
+                                      side_effect=fake_provenance):
+                lock = build_set.write_lock(
+                    folder, manifest, os.path.join(folder, "set-v1.lock.json"))
+            self.assertEqual(seen["binary"], "the-pinned-ffmpeg",
+                             "the builder did not ask the binary it decodes with")
+            self.assertEqual(lock["ffmpeg"], self.PROVENANCE)
+            self.assertTrue(os.path.exists(canonical))
 
 
 if __name__ == "__main__":
