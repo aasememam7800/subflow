@@ -2403,6 +2403,6 @@
   "tests/test_docx_time_reads_forwards.py",
   "tests/test_outline_has_one_answer.py"
 ,
-"tests/test_blank_rows_are_asked_about.py"
- ]
+"tests/test_blank_rows_are_asked_about.py",
+    "tests/test_a_command_cannot_run_forever.py" ]
 }

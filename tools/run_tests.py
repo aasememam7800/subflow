@@ -85,6 +85,13 @@ EXPLICIT_SKIPS = {
     "tests/test_run_tests_guards.py::CompletionMarker."
     "test_a_signal_before_a_result_is_named":
         "POSIX signal deaths only; Windows has no signal exit to observe",
+    # The tree kill on POSIX is a process group (killpg); Windows has no such
+    # group, so the Windows stop goes through taskkill /T and is pinned by its
+    # own test in the same file. There is nothing for this one to observe there.
+    "tests/test_a_command_cannot_run_forever.py::ACommandCannotRunForever."
+    "test_cancelling_takes_the_children_with_it":
+        "POSIX process groups only; the Windows stop is pinned by its own test "
+        "in the same file",
     "tests/test_layout_fit.py::LayoutFitTest.test_the_opening_size_fits_the_screen":
         "the offscreen screen is a virtual 800x800, not a product screen; the fit "
         "is checked on the real-display job, which runs the same file",
