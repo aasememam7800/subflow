@@ -8,6 +8,7 @@
 import os
 import re
 import unicodedata
+import atomic_write as _atomic
 import zipfile
 from functools import lru_cache
 from xml.sax.saxutils import escape
@@ -223,12 +224,16 @@ def write_docx(path, rows, title=""):
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         "<w:body>" + "".join(body) + "</w:body></w:document>"
     )
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as bundle:
-        bundle.writestr("[Content_Types].xml", _DOCX_TYPES)
-        bundle.writestr("_rels/.rels", _DOCX_RELS)
-        bundle.writestr("word/_rels/document.xml.rels", _DOCX_DOC_RELS)
-        bundle.writestr("word/document.xml", document)
-        bundle.writestr("word/styles.xml", _DOCX_STYLES)
+    # الأرشيف بيتكتب في ملف جانب الهدف وبعدين بيتحط مكانه: ZipFile(path, "w")
+    # بيفضّي الهدف قبل ما يكتب، فقفل في النص كان بيسيب ملف Word مقطوع مكان
+    # الملف القديم
+    with _atomic.atomic_path(path) as temp:
+        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("[Content_Types].xml", _DOCX_TYPES)
+            bundle.writestr("_rels/.rels", _DOCX_RELS)
+            bundle.writestr("word/_rels/document.xml.rels", _DOCX_DOC_RELS)
+            bundle.writestr("word/document.xml", document)
+            bundle.writestr("word/styles.xml", _DOCX_STYLES)
 
 
 # ---------------------------------------------------------------- pdf
@@ -555,4 +560,6 @@ def write_pdf(path, rows, title=""):
             _pdf_marked_line(pdf, 6, drawn, logical)
         pdf.set_text_shaping(False)
         pdf.ln(1.5)
-    pdf.output(path)
+    # نفس السبب: fpdf بيكتب على المسار على طول، والقفل في النص بيسيب PDF ناقص
+    with _atomic.atomic_path(path) as temp:
+        pdf.output(temp)
