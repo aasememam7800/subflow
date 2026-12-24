@@ -160,8 +160,15 @@ jobs:
           snapshot_download(
               "Systran/faster-whisper-" + os.environ["MODEL"],
               revision=os.environ["MODEL_REVISION"],
+              # preprocessor_config.json is not optional: it is where a model
+              # declares its mel feature size, and large-v3 declares 128 there.
+              # Without it faster-whisper falls back to 80, and the first
+              # transcribe call dies with "expected an input with shape
+              # (1, 128, 3000), but got (1, 80, 3000)". The small model ships no
+              # such file at all, which is why this went unnoticed.
               allow_patterns=["config.json", "tokenizer.json", "vocabulary.txt",
-                              "vocabulary.json", "model.bin"],
+                              "vocabulary.json", "preprocessor_config.json",
+                              "model.bin"],
               local_dir=os.path.join(os.environ["RUNNER_TEMP"], "whisper-" + os.environ["MODEL"]))
           PY
 
