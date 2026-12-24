@@ -62,7 +62,11 @@ TARGET_SCRIPTS = {
 
 
 def script_of(text):
-    """خط الحروف الموجودة في النص، أو "" لما مفيش حروف خالص.
+    """خط أغلب حروف النص، أو "" لما مفيش حروف خالص.
+
+    الأغلبية مش أول تطابق: نص إنجليزي فيه كلمة عربية كان بيترجع «عربي» لأن
+    العربي أول الجدول، فالترجمة اللاتينية اللي فيه كانت بتتحسب عربي وتترفض
+    لهدف لاتيني. الحكم بعدد الحروف، مش بترتيب الجدول.
 
     نص من أرقام وعلامات بس مالوش خط، ومالوش رأي: صف فيه رقم لازم يعدّي،
     لأن رفضه أخطر من العيب اللي الحماية دي بتصلحه.
@@ -72,10 +76,10 @@ def script_of(text):
     letters = "".join(ch for ch in str(text or "") if ch.isalpha())
     if not letters:
         return ""
-    for name, pattern in _SCRIPTS:
-        if pattern.search(letters):
-            return name
-    return ""
+    counts = [(len(pattern.findall(letters)), name) for name, pattern in _SCRIPTS]
+    # التعادل بيروح للأول في الجدول، فالنتيجة ثابتة مهما كان ترتيب الحروف
+    best, name = max(counts, key=lambda pair: pair[0])
+    return name if best else ""
 
 
 def target_script(lang):

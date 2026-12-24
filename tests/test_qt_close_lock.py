@@ -115,6 +115,10 @@ class CloseTest(unittest.TestCase):
         i18n.load()
 
     def setUp(self):
+        # اللغة اللي الاختبار محتاجها، واللي كانت موجودة بترجع في الآخر: الجلسة
+        # دي كانت بتسيب en وراها، وأي ملف بعده بيفترض العربي كان بيفشل حسب
+        # ترتيب التشغيل - عيب بيظهر أول ما حد يعيد توزيع الشاردات
+        self.addCleanup(self.i18n.set_language, self.i18n.language())
         self.i18n.set_language("en")
         self.saved = (window_module.CLOSE_GRACE_MS, window_module.CLOSE_FORCE_MS)
         window_module.CLOSE_GRACE_MS = 400
@@ -189,6 +193,18 @@ class CloseTest(unittest.TestCase):
         return event
 
     # ---------------------------------------------------------------- وسط الشغل
+    def test_the_language_this_suite_changes_is_put_back(self):
+        """اللغة اللي الملف ده بيحطها بترجع زي ما كانت، مش تفضل ورا الجلسة."""
+        before = self.i18n.language()
+        self.i18n.set_language("ar")
+        try:
+            self.setUp()
+            self.doCleanups()
+            self.assertEqual(self.i18n.language(), "ar",
+                             "the suite left its own language behind for the next file")
+        finally:
+            self.i18n.set_language(before)
+
     def test_a_close_mid_work_stops_the_worker_and_writes_the_session(self):
         folder, logs = self.data_dir()
         # عامل مش بيسمع الإلغاء: الحالة «بيقفل» تفضل موجودة لحد ما يوقف،
@@ -582,6 +598,7 @@ class SessionLossTest(unittest.TestCase):
         """القفل كان بيقرا اسم مش موجود (dirty بدل has_unsaved)، فالرسالة دايمًا
         بتقول «اللي على الجهاز زي ما هو» حتى لو فيه كتابة هتضيع."""
         from subflow_qt.window import MainWindow
+        self.addCleanup(self.i18n.set_language, self.i18n.language())
         self.i18n.set_language("en")
         folder = tempfile.mkdtemp()
         logs = os.path.join(folder, "logs")
