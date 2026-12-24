@@ -443,8 +443,36 @@ def check_glyphs(rows, profile, probe):
                    len(missing), len(chars))
 
 
+# صيغ العيّنات اللي الملف المسلَّم بيتفتح بها على أي مشغل. أي حاجة تانية (10-بت،
+# 4:2:2، 4:4:4) بتتفتح على VLC وبس، وبتطلع صوت من غير صورة على QuickTime
+# ومعرض صور الموبايل والمتصفح.
+PLAYABLE_PIX_FMTS = ("yuv420p", "yuvj420p")
+
+# أول ميجا من الملف كفاية للحكم على مكان الفهرس: مع faststart الـmoov بييجي
+# بعد ftyp على طول، ومن غير faststart الـmdat بيملا الأول والـmoov بيقع في الآخر.
+_INDEX_WINDOW = 1024 * 1024
+
+
+def index_at_front(path):
+    """الـmoov قبل الـmdat؟ None لما الملف مش مقروء أو مش MP4."""
+    try:
+        with open(str(path), "rb") as handle:
+            head = handle.read(_INDEX_WINDOW)
+    except Exception:
+        return None
+    index = head.find(b"moov")
+    media = head.find(b"mdat")
+    if index < 0:
+        return False if media >= 0 else None
+    return media < 0 or index < media
+
+
 def burned_verdict(info, last_end, profile):
-    """حكم الملف المحروق من نتيجة ffprobe. دالة نقية عشان تتختبر لوحدها."""
+    """حكم الملف المحروق من نتيجة ffprobe. دالة نقية عشان تتختبر لوحدها.
+
+    المفتاح الغايب معناه «الفحص ما سألش»، مش «عدّى»: probe_burned بيحط pix_fmt
+    وfaststart في كل نتيجة، فالغياب هنا معناه نتيجة مبنية بالإيد في اختبار.
+    """
     if info is None:
         return _result("burned", HARD, UNVERIFIED, note="no_ffprobe")
     if info.get("error"):
@@ -454,7 +482,18 @@ def burned_verdict(info, last_end, profile):
     if info.get("has_subtitle_stream"):
         # الترجمة لسه مسار منفصل: مش محروقة، وبتختفي على أي مشغل مش بيعرضها.
         return _result("burned", HARD, FAIL, 1, (), None, note="soft_subtitles")
+    pix_fmt = info.get("pix_fmt")
+    if pix_fmt and str(pix_fmt) not in PLAYABLE_PIX_FMTS:
+        return _result("burned", HARD, FAIL, 1, (), str(pix_fmt),
+                       ",".join(PLAYABLE_PIX_FMTS), note="unplayable_pix_fmt")
+    if info.get("faststart") is False:
+        # الـmoov في آخر الملف: المشغل لازم ينزّل الملف كله قبل أول كادر.
+        return _result("burned", HARD, FAIL, 1, (), None, note="index_at_the_end")
     duration = info.get("duration") or 0.0
+    if last_end and not duration:
+        # مدة مش مقروءة: مقارنة الذيل ما اتعملتش، وده «متحقّقش» مش «عدّى».
+        return _result("burned", HARD, UNVERIFIED, 1, (), 0.0,
+                       round(float(last_end), 2), note="duration_unknown")
     if last_end and duration and last_end > float(duration) + float(profile["tail_tolerance"]):
         return _result("burned", HARD, FAIL, 1, (), round(float(duration), 2),
                        round(float(last_end), 2), note="tail_cut")
@@ -510,6 +549,11 @@ def probe_burned(path, ffprobe=""):
         return {"error": "ffprobe_failed"}
     streams = data.get("streams") or []
     kinds = [stream.get("codec_type") for stream in streams]
+    pix_fmt = ""
+    for stream in streams:
+        if stream.get("codec_type") == "video":
+            pix_fmt = str(stream.get("pix_fmt") or "")
+            break
     duration = 0.0
     try:
         duration = float((data.get("format") or {}).get("duration") or 0.0)
@@ -523,7 +567,9 @@ def probe_burned(path, ffprobe=""):
                 continue
     return {"has_video": "video" in kinds,
             "has_subtitle_stream": "subtitle" in kinds,
-            "duration": duration}
+            "duration": duration,
+            "pix_fmt": pix_fmt,
+            "faststart": index_at_front(path)}
 
 
 class FfmpegProbe:
