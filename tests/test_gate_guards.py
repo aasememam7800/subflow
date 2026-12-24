@@ -7,6 +7,7 @@ are pure enough to test without a network, which is the point: a guard whose
 rules cannot be exercised is a guard nobody can trust.
 """
 import os
+import re
 import sys
 import unittest
 
@@ -178,6 +179,22 @@ class FakeApi(object):
     def commits(self, branch, count=100, page=1):
         if 1 <= page <= len(self.pages):
             return self.pages[page - 1]
+        return []
+
+    def pulls_for_commit(self, sha):
+        """الحارس بقى بيسأل الـAPI إن الكوميت مربوط بـPR مدمج، فالفيك بيعرف يجاوب.
+
+        الرقم اللي في العنوان هو اللي بيرجّعه، عشان الاختبارات دي بتقيس المشي
+        على الخط، مش ربط الـPR نفسه.
+        """
+        for page in self.pages:
+            for commit in page:
+                if commit.get("sha") != sha:
+                    continue
+                match = re.search(r"#(\d+)", commit.get("commit", {}).get("message", ""))
+                if match:
+                    return [{"number": int(match.group(1)),
+                             "merged_at": "2026-12-24T00:00:00Z"}]
         return []
 
     def rulesets(self):

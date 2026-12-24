@@ -52,6 +52,9 @@ EXPECTED_CONTEXTS = (
 )
 
 PR_SUBJECT = re.compile(r"^Merge pull request #\d+\b")
+# الشكل التاني: عنوان الـPR نفسه مع رقمه في الآخر - اللي بيطلعه squash،
+# واللي بيطلعه كمان merge لما حد بيكتب عنوان بدل عنوان GitHub الافتراضي.
+PR_TITLED = re.compile(r"\(#(\d+)\)\s*$")
 GITHUB_COMMITTER = "noreply@github.com"
 
 
@@ -87,6 +90,10 @@ class Api(object):
 
     def ruleset(self, number):
         return self.get("/repos/%s/rulesets/%d" % (self.repo, number))
+
+    def pulls_for_commit(self, sha):
+        """الـPRs المرتبطة بالكوميت: بيها بنعرف إنه دخل من PR مش من دفع مباشر."""
+        return self.get("/repos/%s/commits/%s/pulls" % (self.repo, sha)) or []
 
     def commits(self, branch, count=100, page=1):
         """One page of commits, newest first.
@@ -329,12 +336,20 @@ def compare_to_baseline(live, baseline):
     return problems
 
 
-def evaluate_history(commits):
+def evaluate_history(commits, api=None):
     """Did every one of these commits arrive as a pull request merge?
 
-    Read from the API's commit objects. A locally created merge and pushed is
-    indistinguishable in its message from a real one, but its committer is the
-    person, not GitHub, and that is the tell.
+    There are two shapes on this branch, and the guard has to know which one it
+    is looking at instead of treating one as a malformed version of the other:
+
+    - a merge commit, "Merge pull request #N from ...", two parents;
+    - a squash or a merge carrying the PR title, "<title> (#N)", one parent for
+      a squash and two for a titled merge.
+
+    Both keep what made this a guard: the committer is GitHub and not a person,
+    the parent count matches the shape, and the API says the commit belongs to
+    a merged pull request. That last one is what stops a locally made commit
+    from passing by copying a title.
     """
     problems = []
     for commit in commits:
@@ -344,16 +359,38 @@ def evaluate_history(commits):
         committer = (commit.get("commit", {}).get("committer") or {})
         email = (committer.get("email") or "").lower()
         parents = len(commit.get("parents", []))
-        if not PR_SUBJECT.match(subject):
+        titled = PR_TITLED.search(subject)
+        if PR_SUBJECT.match(subject):
+            shape = "merge"
+        elif titled:
+            shape = "squash" if parents < 2 else "titled-merge"
+        else:
             problems.append("%s did not arrive as a pull request merge: %r"
                             % (sha[:7], subject[:80]))
-        elif parents < 2:
+            continue
+        if shape == "merge" and parents < 2:
             problems.append("%s says it merged a pull request but has %d parent(s)"
                             % (sha[:7], parents))
-        elif GITHUB_COMMITTER not in email:
+            continue
+        if shape == "squash" and parents != 1:
+            problems.append("%s is shaped like a squash but has %d parent(s)"
+                            % (sha[:7], parents))
+            continue
+        if GITHUB_COMMITTER not in email:
             problems.append("%s was committed by %s, not by GitHub: it was made "
                             "somewhere else and pushed"
                             % (sha[:7], email or "an unknown address"))
+            continue
+        if api is not None:
+            number = titled.group(1) if titled else None
+            merged = [pull for pull in api.pulls_for_commit(sha)
+                      if pull.get("merged_at")]
+            if not merged:
+                problems.append("%s is not attached to a merged pull request"
+                                % sha[:7])
+            elif number and str(merged[0].get("number")) != number:
+                problems.append("%s says #%s but belongs to #%s"
+                                % (sha[:7], number, merged[0].get("number")))
     return problems
 
 
@@ -413,7 +450,7 @@ def main(argv=None):
     ran_out = False
     if args.history:
         walked, ran_out = walk_first_parent(api, args.branch, args.history)
-        problems += evaluate_history(walked)
+        problems += evaluate_history(walked, api)
 
     report = {
         "repo": args.repo,
