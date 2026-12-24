@@ -67,6 +67,10 @@ if HAVE_QT:
         def cancel(self):
             self.cancelled += 1
 
+        # الصفحة دي بتتلغى فعلًا، فالسؤال بيقول «الشغل هيتلغى» عن حق
+        def has_cancel_control(self):
+            return True
+
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class BusyPageCloseTests(unittest.TestCase):
