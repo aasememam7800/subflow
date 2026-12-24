@@ -689,39 +689,22 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
         """
         self.app.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.addCleanup(self.app.setLayoutDirection, QtCore.Qt.LeftToRight)
-        long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
-        _engine, window = self.make(behavior={long_name: "normal"}, lang="ar")
-        folder, paths = self.files(long_name)
-        window.add_paths(paths)
-        self.app.processEvents()
+        box, row = self.row_in_a_box(lang="ar")
         self.assertEqual(QtCore.Qt.RightToLeft, self.app.layoutDirection(),
                          "the layout is not right to left, so this test proves nothing")
-        row = window.workspace.queue.rows[0]
-        self.assertNotEqual(long_name, row.name.drawn_text(),
+        self.assertNotEqual(LONG_NAME, row.name.drawn_text(),
                             "the name was not elided in a right-to-left layout")
 
         wider = []
-        for width in range(200, 520):
-            row.resize(width, row.height())
-            self.app.processEvents()
-            text = row.name.drawn_text()
-            text_width = row.name.fontMetrics().horizontalAdvance(text)
-            if text_width > row.name.width():
-                again = (row.name.width(),
-                         row.name.fontMetrics().horizontalAdvance(row.name.drawn_text()))
-                self.app.processEvents()
-                settled = (row.name.width(),
-                           row.name.fontMetrics().horizontalAdvance(row.name.drawn_text()))
-                wider.append((width, row.name.width(), text_width,
-                              again, settled, row.name.drawn_text()))
+        for width, row_width, label_width, text_width in self.sweep_widths(box, row):
+            if text_width > label_width:
+                wider.append((width, label_width, text_width, row.name.drawn_text()))
         if wider:
             first = wider[0]
             self.fail(
-                "%d of 320 widths leave the text wider than the label in a "
-                "right-to-left layout; the first is row %d, label %d, text %d, "
-                "after one more processEvents (label, text) %r -> %r, text %r"
-                % (len(wider), first[0], first[1], first[2], first[3], first[4],
-                   first[5]))
+                "%d of 320 widths leave the drawn text wider than the label in a "
+                "right-to-left layout; the first is box width %d, label %d, text %d, "
+                "text %r" % (len(wider), first[0], first[1], first[2], first[3]))
 
         text = row.name.drawn_text()
         head, tail = elided_parts(text)
@@ -731,19 +714,61 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
                         "the kept tail is not the end of the name (the extension is "
                         "what a reader looks for): %r" % text)
 
-    def row_in_a_box(self, width, height=120):
+    def test_a_failed_rows_buttons_fit_and_its_height_holds_at_every_width(self):
+        """الصف الفاشل عند أضيق عرض: الأزرار مش أضيق من نصها، والارتفاع ثابت.
+
+        «السجل» بقى زرار في العمود الجانبي بدل لينك جوّه سطر السبب، والعمود
+        ده بيتزاحم مع الليبل عند العرض الضيق: لو زرار طلع أضيق من نصه، النص
+        بيتقص جوّه الزرار - نفس العيب اللي اتصلّح في الاسم، على عنصر تاني.
+        والارتفاع لازم يفضل بتاع الحالة (٦٦ للفاشل) مش بتاع طول النص.
+        """
+        from subflow_qt.queue import FAILED_HEIGHT
+        box, row = self.row_in_a_box(state="failed", error="bad audio track")
+        self.assertTrue(row.log_btn.isVisible(),
+                        "the log button is not there for a failed row")
+        heights = set()
+        tight = []
+        row_widths = set()
+        for width in range(200, 520):
+            box.resize(width, box.height())
+            self.app.processEvents()
+            heights.add(row.height())
+            row_widths.add(row.width())
+            for name, button in (("log", row.log_btn), ("retry", row.retry),
+                                 ("chip", row.chip)):
+                if not button.isVisible():
+                    continue
+                if button.width() < button.sizeHint().width():
+                    tight.append((width, name, button.width(),
+                                  button.sizeHint().width(), button.text()))
+        self.assertGreater(len(row_widths), 200,
+                           "the failed-row sweep only reached %d row widths"
+                           % len(row_widths))
+        self.assertEqual({FAILED_HEIGHT}, heights,
+                         "the failed row's height changed with the width: %r"
+                         % sorted(heights))
+        self.assertFalse(tight,
+                         "%d buttons are narrower than their own text at the "
+                         "narrowest widths; the first is %r" % (len(tight), tight[:3]))
+
+    def row_in_a_box(self, width=400, height=140, lang="en", state=None, error=None):
         """صف جوه حاوية عادية، بيتغيّر عرضه من الليّ أوت مش بـresize مباشر.
 
         resize مباشر لصف جوه ليّ أوت البانل بيسيب الليّ أوت يعيد فرض عرضه في
-        نص الطريق، وبيسقّط العملية على بعض العروض. الحاوية هنا بتدي نفس
-        الهندسة (الصف بإطاره، الشارة، الليبل) من غير باقي البانل.
+        نص الطريق - المسح كده بيقيس نفس العرض ٣٢٠ مرة وبيبان أخضر وهو مش
+        بيقيس حاجة (اتقاس: الصف فضل ٥١٩ بكسل مهما طلبنا ٢٠٠). الحاوية هنا
+        بتدي نفس الهندسة (الصف بإطاره، الشارة، الليبل) وبتغيّر عرض الصف فعلًا:
+        كل عرض من ٢٠٠ لـ٥١٩ بيوصل للصف.
         """
         from subflow_qt import queue as queue_mod
-        _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang="en")
+        _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang=lang)
         folder, paths = self.files(LONG_NAME)
         window.add_paths(paths)
         self.app.processEvents()
         entry = window.batch.files[0]
+        if state is not None:
+            entry.state = state
+            entry.error = error
         box = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -752,49 +777,52 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
         box.resize(width, height)
         box.show()
         self.app.processEvents()
+        row._texts()
+        self.app.processEvents()
         self.addCleanup(destroy, window)
         self.addCleanup(box.deleteLater)
         return box, row
+
+    def sweep_widths(self, box, row, widths=range(200, 520)):
+        """بيمشي على كل عرض ويسيب الليّ أوت يعيد التخطيط، ويسجّل اللي بيحصل."""
+        seen = []
+        for width in widths:
+            box.resize(width, box.height())
+            self.app.processEvents()
+            seen.append((width, row.width(), row.name.width(),
+                         row.name.fontMetrics().horizontalAdvance(
+                             row.name.drawn_text())))
+        # الحارس على المسح نفسه: لو الليّ أوت مش بيغيّر عرض الصف، المسح بيقيس
+        # نفس العرض ٣٢٠ مرة وبيبان أخضر وهو مش بيقيس حاجة.
+        distinct = len({item[2] for item in seen})
+        self.assertGreater(
+            distinct, len(seen) // 2,
+            "the sweep only reached %d different label widths out of %d; the row "
+            "is not taking the width the box gives it" % (distinct, len(seen)))
+        return seen
 
     def test_the_elided_text_never_exceeds_the_label(self):
         """القص لازم يسيب نص مستحيل يكون أوسع من الليبل نفسه.
 
         العرض اللي الليبل بياخده من الليّ أوت مش بالظبط عرض الصف ناقص الثوابت:
         الصف ليه إطار 1 بكسل من الستايل، فبيفضل فرق، والقص على رقم أكبر من كده
-        بيسيب آخر حرف مقصوص بـ1-2 بكسل. QLabel بيقص، فالعيب مش باين غير في عرض
-        واحد من كل كام عرض - عشان كده التست بيمشي على العرض كله بكسل بكسل.
+        بيسيب آخر حرف مقصوص بـ1-2 بكسل. المسح بيمشي على العرض كله بكسل بكسل،
+        والحاوية بتغيّر عرض الصف فعلًا - resize مباشر لصف جوه ليّ أوت البانل
+        بيخلي الليّ أوت يفرض عرضه، فالمسح بيقيس نفس العرض ٣٢٠ مرة.
         """
-        _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang="en")
-        folder, paths = self.files(LONG_NAME)
-        window.add_paths(paths)
-        self.app.processEvents()
-        row = window.workspace.queue.rows[0]
+        box, row = self.row_in_a_box()
         self.assertNotEqual(LONG_NAME, row.name.drawn_text(),
                             "the label was not elided, so this test proves nothing")
         wider = []
-        for width in range(200, 520):
-            row.resize(width, row.height())
-            self.app.processEvents()
-            text_width = row.name.fontMetrics().horizontalAdvance(row.name.drawn_text())
-            if text_width > row.name.width():
-                # الأرقام اللي بتفرّق بين عيبين: القص اتحسب على عرض مش العرض
-                # اللي الليبل خلص بيه، أو القص رجّع نص أوسع من الغرفة اللي
-                # اتطلب. لفة تانية من حلقة الأحداث بتقول أي واحد فيهم.
-                again = (row.name.width(),
-                         row.name.fontMetrics().horizontalAdvance(row.name.drawn_text()))
-                self.app.processEvents()
-                settled = (row.name.width(),
-                           row.name.fontMetrics().horizontalAdvance(row.name.drawn_text()))
-                wider.append((width, row.name.width(), text_width,
-                              again, settled, row.name.drawn_text()))
+        for width, row_width, label_width, text_width in self.sweep_widths(box, row):
+            if text_width > label_width:
+                wider.append((width, label_width, text_width, row.name.drawn_text()))
         if wider:
             first = wider[0]
             self.fail(
-                "%d of 320 widths leave the text wider than the label; the first is "
-                "row %d, label %d, text %d, after one more "
-                "processEvents (label, text) %r -> %r, text %r"
-                % (len(wider), first[0], first[1], first[2], first[3], first[4],
-                   first[5]))
+                "%d of 320 widths leave the drawn text wider than the label; the "
+                "first is box width %d, label %d, text %d, text %r"
+                % (len(wider), first[0], first[1], first[2], first[3]))
 
     def test_a_font_change_re_elides_the_name(self):
         """خط أكبر بيغيّر القياسات من غير resize، فالقص لازم يتعاد.
