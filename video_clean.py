@@ -92,6 +92,7 @@ import json
 import os
 import queue
 
+import atomic_write as _atomic
 from atomic_write import atomic_write
 import re
 import shutil
@@ -1077,18 +1078,8 @@ def fit_name(name, extra=24):
     return name
 
 
-def unique_path(path):
-    """لو الاسم موجود، بيحط رقم في الآخر بدل ما يمسح القديم."""
-    if not os.path.exists(path):
-        return path
-    folder, name = os.path.split(path)
-    stem, ext = os.path.splitext(name)
-    counter = 2
-    while True:
-        candidate = os.path.join(folder, "%s_%d%s" % (stem, counter, ext))
-        if not os.path.exists(candidate):
-            return candidate
-        counter += 1
+# القاعدة في atomic_write، عشان التقرير اللي بره الواجهة يستخدم نفس الحاجة
+unique_path = _atomic.unique_path
 
 
 def human_seconds(seconds):
