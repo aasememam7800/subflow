@@ -2390,6 +2390,7 @@
 "tests/test_publish_rehearsal.py",
 "tests/test_publish_steps.py",
 "tests/test_burn_text_is_text.py",
-"tests/test_ssa_text_is_text.py"
+"tests/test_ssa_text_is_text.py",
+  "tests/test_queue_name_elide_on_relayout.py"
  ]
 }
