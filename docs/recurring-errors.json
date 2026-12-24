@@ -101,6 +101,86 @@
           "note": "Rule 25: CI and review run on the final SHA, and main moving while a run is in flight is what makes a green result describe a tree nobody landed."
         }
       ]
+    },
+    {
+      "id": "a-setting-nothing-reads",
+      "summary": "The app keeps a control or a saved setting that nothing reads. The control changes nothing, the key is written into every settings file, and the person believes a switch is doing something.",
+      "guard": "The module must not name the key in code at all: a writer, a reader or a control bound to it fails the build, and the key is out of the shipped defaults.",
+      "test": "tests/test_the_word_timestamps_checkbox_is_gone.py::test_nothing_in_the_module_names_the_key_in_code",
+      "occurrences": [
+        {
+          "id": "2026-12-24-the-word-timestamps-switch",
+          "date": "2026-12-24",
+          "evidence": "https://github.com/aasememam7800/subflow/pull/379",
+          "note": "#379 removed the Tk word-timestamps checkbutton and its handler after the transcription had stopped asking for word timestamps; the switch had been changing nothing."
+        },
+        {
+          "id": "2026-12-24-the-key-still-written",
+          "date": "2026-12-24",
+          "evidence": "https://github.com/aasememam7800/subflow/pull/385",
+          "note": "#385 found the same key still shipped in default_settings and written by load_settings, with a comment claiming it fixed the timing numbers. The first fix removed the control and left the writer."
+        }
+      ]
+    },
+    {
+      "id": "the-summary-claims-what-the-run-did-not-do",
+      "summary": "The closing sentence of a run tells the person something untrue about the audio it transcribed: a fallback that never changed the audio is named as if it had, or a step that was repaired later is still reported as the audio used.",
+      "guard": "The sentence is computed from the audio the transcriber was actually handed, and each path has its own sentence with a test that fails when the sentence is removed.",
+      "test": "tests/test_a_fallback_is_in_the_record.py::test_a_skipped_separation_with_noise_removal_still_names_the_audio_used",
+      "occurrences": [
+        {
+          "id": "2026-12-24-the-clean-video-fallback",
+          "date": "2026-12-24",
+          "evidence": "https://github.com/aasememam7800/subflow/pull/381",
+          "note": "The sentence named a failed clean-video build and a failed audio copy as reasons the original audio was used, though neither changes the audio the transcriber reads."
+        },
+        {
+          "id": "2026-12-24-the-repaired-fallback",
+          "date": "2026-12-24",
+          "evidence": "https://github.com/aasememam7800/subflow/pull/381#issuecomment-8046784973",
+          "note": "After the first fix the sentence was decided from which list was non-empty, so music separation skipped and noise removal succeeding still claimed the original audio. Two combinations, both false."
+        }
+      ]
+    },
+    {
+      "id": "the-surface-reports-a-video-it-does-not-show",
+      "summary": "The picture reports a video opened and then shows nothing: a path that is not a file is accepted, or the pane's own first-frame poster pauses the playback that was just asked for. The person reads it as a broken picture.",
+      "guard": "A path that is not a file is refused where the message already lives, and the poster cannot pause or rewind a player that is playing.",
+      "test": "tests/test_qt_video_surface.py::test_a_path_that_is_not_there_is_not_reported_as_opened",
+      "occurrences": [
+        {
+          "id": "2026-12-24-attach-video-accepts-a-missing-path",
+          "date": "2026-12-24",
+          "evidence": "https://github.com/aasememam7800/subflow/pull/383",
+          "note": "attach_video returned True for a path that does not exist, so the card reported an opened video and the surface stayed empty and silent."
+        },
+        {
+          "id": "2026-12-24-the-poster-pauses-playback",
+          "date": "2026-12-24",
+          "evidence": "https://github.com/aasememam7800/subflow/actions/runs/51671534492/job/159724854049",
+          "note": "show_poster does play, pause, seek-to-zero to fetch the first frame; it ran after autoplay had asked for playback and left the file paused at 0 - the same still surface by a different route. The preview job failed with PlaybackState.PausedState while a bare player with the same item reached Playing."
+        }
+      ]
+    },
+    {
+      "id": "a-guard-that-stays-green-when-the-behaviour-returns",
+      "summary": "A test named after a defect passes while the defect comes back, because it measures a shape rather than the behaviour: a store inside one class, or a handler called by hand instead of the signal that calls it.",
+      "guard": "The guard names the property and is proved by putting the behaviour back: the key reappearing anywhere in code, or the signal never being connected, must fail.",
+      "test": "tests/test_qt_video_surface.py::test_the_ready_signal_is_wired_to_the_autoplay",
+      "occurrences": [
+        {
+          "id": "2026-12-24-the-subscript-only-guard",
+          "date": "2026-12-24",
+          "evidence": "https://github.com/aasememam7800/subflow/pull/379#issuecomment-8046297769",
+          "note": "The test looked for Subscript stores inside App only, so a Checkbutton bound to the key, a settings.update call, or a writer outside App all passed it."
+        },
+        {
+          "id": "2026-12-24-the-unwitnessed-connect",
+          "date": "2026-12-24",
+          "evidence": "https://github.com/aasememam7800/subflow/pull/383#issuecomment-8047459913",
+          "note": "Every autoplay test called the handler directly; removing the mediaStatusChanged connect left the suite green, so the only live path into the fix was unwitnessed."
+        }
+      ]
     }
   ]
 }
