@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 import unittest
 
@@ -245,7 +246,7 @@ class RehearsalWorkflowTest(unittest.TestCase):
         # Delete by id: there is no delete-by-tag endpoint, and DELETE on
         # /releases/tags/<tag> answers 404 - which the read-back below then reports
         # as a release that survived, so the run fails on a cleanup that never ran.
-        self.assertIn("--jq '.id'", body)
+        self.assertIn("jq -r '.id", body)
         self.assertIn("releases/$release_id", body)
         self.assertIn("-X DELETE", body)
         self.assertIn("releases/tags/rehearsal-v0.0.0", body)
@@ -258,9 +259,33 @@ class RehearsalWorkflowTest(unittest.TestCase):
         self.assertIn('ls-remote --heads "$remote" builds-rehearsal', body)
         self.assertIn("git/ref/tags/rehearsal-v0.0.0", body)
         self.assertIn("still exists after deletion", body)
-        self.assertEqual(3, body.count("exit 1"),
-                         "the cleanup has %d failure exits, and all three targets "
-                         "have to be able to fail it" % body.count("exit 1"))
+        # Five "could not" paths: the lookup, the tag delete, the branch delete, the
+        # shared read and the branch read. Each is a way for the step to say it does
+        # not know, rather than calling an unchecked target gone.
+        self.assertEqual(5, body.count("could not"),
+                         "the cleanup has %d could-not paths, and every one of the four "
+                         "operations needs its own" % body.count("could not"))
+        self.assertEqual(7, body.count("exit 1"),
+                         "the cleanup has %d failure exits" % body.count("exit 1"))
+
+    def test_only_a_404_counts_as_gone(self):
+        """A failed read is not an absent target.
+
+        `if gh api ...` treats a 401, a rate limit and a dropped connection like a
+        404, and 2>&1 throws the difference away - so the run where nothing was
+        deleted and nothing was checked would report success. Only a 404 is gone.
+        """
+        body = self.step_named("Delete the rehearsal targets").get("run") or ""
+        self.assertIn('grep -q "HTTP 404"', body,
+                      "a failed read is being read as an absent target")
+        self.assertIn("could not check", body)
+        # The branch: the exit status is read before the output, because ls-remote
+        # exits 0 with empty output when the branch is absent and non-zero when the
+        # credential is broken, and piping it into grep cannot tell those apart.
+        self.assertIn("status=$?", body)
+        self.assertLess(body.index("ls-remote --heads"), body.index('if [ -n "$listing" ]'),
+                        "the branch listing is checked before its exit status, so a "
+                        "broken credential reads as an absent branch")
 
     def test_the_release_goes_before_the_tag(self):
         """Order is not interchangeable: a tag deleted under a live release leaves
@@ -274,6 +299,222 @@ class RehearsalWorkflowTest(unittest.TestCase):
                         "the tag is deleted before the release, which orphans it")
         self.assertLess(tag, branch,
                         "the branch is deleted before the tag")
+
+    def cleanup_script(self):
+        """The cleanup step's own shell, with the runner's substitutions applied."""
+        import yaml
+        with open(REHEARSAL, encoding="utf-8") as handle:
+            document = yaml.safe_load(handle)
+        step = [one for one in document["jobs"]["rehearse"]["steps"]
+                if (one.get("name") or "").startswith("Delete the rehearsal targets")][0]
+        body = step["run"]
+        body = body.replace("${{ github.repository }}", "owner/repo")
+        body = body.replace("${{ github.server_url }}", "https://github.com")
+        return body
+
+    def run_cleanup(self, get_status=1, get_says="gh: Not Found (HTTP 404)",
+                    delete_status=0, delete_says="",
+                    branch_delete_status=0, branch_delete_says="",
+                    ls_status=0, ls_output="",
+                    readback_status=1, readback_says="gh: Not Found (HTTP 404)"):
+        """Run the cleanup with fake gh and git in front of the real ones.
+
+        Each fake answers by the shape of the call, so a failure can be put in one
+        place at a time: the read, the tag delete, the branch delete, the branch read.
+        """
+        shell, tried = usable_shell()
+        if not shell:
+            self.skipTest("no bash on this machine can run the cleanup: " + "; ".join(tried))
+        folder = tempfile.mkdtemp(prefix="cleanup-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        bindir = os.path.join(folder, "bin")
+        os.makedirs(bindir)
+        gh = """#!/bin/sh
+case "$*" in
+  *"-X DELETE"*) echo "%s" >&2; exit %d ;;
+  *)
+    # The first read is the lookup that resolves the release to an id; the ones after
+    # it are the read-backs. Counted so a test can make the lookup work and the
+    # read-back fail, which is the only way to reach the read-back's own guards.
+    seen=$(cat "$RUNNER_TEMP/gh-reads" 2>/dev/null || echo 0)
+    seen=$((seen + 1))
+    echo "$seen" > "$RUNNER_TEMP/gh-reads"
+    if [ "$seen" -eq 1 ] && [ %d -eq 0 ]; then echo '{"id": 42}'; exit 0; fi
+    if [ "$seen" -eq 1 ]; then echo "%s" >&2; exit %d; fi
+    if [ %d -eq 0 ]; then echo '{"id": 42}'; exit 0; fi
+    echo "%s" >&2; exit %d ;;
+esac
+""" % (delete_says, delete_status, get_status, get_says, get_status,
+       readback_status, readback_says, readback_status)
+        git = """#!/bin/sh
+case "$*" in
+  *--delete*) echo "%s" >&2; exit %d ;;
+  *ls-remote*) printf '%%s\\n' "%s"; exit %d ;;
+  *) exit 0 ;;
+esac
+""" % (branch_delete_says, branch_delete_status, ls_output, ls_status)
+        for name, body in (("gh", gh), ("git", git)):
+            path = os.path.join(bindir, name)
+            with open(path, "w") as handle:
+                handle.write(body)
+            os.chmod(path, 0o755)
+        script = os.path.join(folder, "cleanup.sh")
+        with open(script, "w") as handle:
+            handle.write(self.cleanup_script())
+        environ = dict(os.environ)
+        environ["PATH"] = bindir + os.pathsep + environ.get("PATH", "")
+        environ["GH_TOKEN"] = "not-a-real-token"
+        environ["RUNNER_TEMP"] = folder
+        done = subprocess.run([shell, script], env=environ, cwd=folder,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=120)
+        return done.returncode, done.stdout
+
+    def guard_script(self):
+        """The step that resolves or creates the rehearsal release, as the runner runs it."""
+        import yaml
+        with open(REHEARSAL, encoding="utf-8") as handle:
+            document = yaml.safe_load(handle)
+        step = [one for one in document["jobs"]["rehearse"]["steps"]
+                if (one.get("name") or "").startswith("The guard allows the rehearsal")][0]
+        body = step["run"]
+        body = body.replace("${{ github.repository }}", "owner/repo")
+        return body
+
+    def run_guard(self, get_status, get_says):
+        shell, tried = usable_shell()
+        if not shell:
+            self.skipTest("no bash on this machine can run the guard: " + "; ".join(tried))
+        folder = tempfile.mkdtemp(prefix="guard-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        bindir = os.path.join(folder, "bin")
+        os.makedirs(bindir)
+        gh = """#!/bin/sh
+case "$*" in
+  *"-X POST"*) echo '{"tag_name": "rehearsal-v0.0.0", "draft": false, "prerelease": true}'; exit 0 ;;
+  *) echo "%s" >&2; exit %d ;;
+esac
+""" % (get_says, get_status)
+        path = os.path.join(bindir, "gh")
+        with open(path, "w") as handle:
+            handle.write(gh)
+        os.chmod(path, 0o755)
+        script = os.path.join(folder, "guard.sh")
+        with open(script, "w") as handle:
+            handle.write(self.guard_script())
+        environ = dict(os.environ)
+        environ["PATH"] = bindir + os.pathsep + environ.get("PATH", "")
+        environ["GH_TOKEN"] = "not-a-real-token"
+        environ["RUNNER_TEMP"] = folder
+        done = subprocess.run([shell, script], env=environ, cwd=HERE,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=120)
+        return done.returncode, done.stdout
+
+    def test_a_failed_read_before_creating_a_release_is_not_read_as_absent(self):
+        """A 404 means make one. A 401 means ask again, not make a second."""
+        code, out = self.run_guard(1, "gh: Bad credentials (HTTP 401)")
+        self.assertNotEqual(0, code, "a failed read fell through to creating a release: " + out)
+        self.assertIn("Only a 404 means there is nothing there", out)
+
+    def test_a_missing_release_is_created_and_the_guard_accepts_it(self):
+        code, out = self.run_guard(1, "gh: Not Found (HTTP 404)")
+        self.assertEqual(0, code, out)
+
+    def test_the_parts_listing_is_read_before_it_is_counted(self):
+        """A listing that failed is not a branch with no parts.
+
+        Read as text, which is a proxy: the step runs a real git push and a fake
+        remote cannot be put in front of it without faking the push too. What this can
+        catch is the shape coming back - ls-tree piped into grep, where a failed
+        listing leaves an empty count that passes a "fewer than two parts" check.
+        """
+        import yaml
+        with open(REHEARSAL, encoding="utf-8") as handle:
+            document = yaml.safe_load(handle)
+        step = [one for one in document["jobs"]["rehearse"]["steps"]
+                if (one.get("name") or "").startswith("The parts push runs")][0]
+        body = step["run"]
+        self.assertIn("ls-tree.err", body, "the listing's stderr is thrown away")
+        self.assertIn("listing_status", body)
+        self.assertIn("could not list the pushed branch", body,
+                      "a failed listing is not reported, so it falls through to a count "
+                      "of nothing")
+        self.assertLess(body.index("listing_status=$?"), body.index("grep -c '^builds/part_'"),
+                        "the listing is counted before its exit status is read")
+
+    def test_a_404_is_read_as_gone_and_the_run_passes(self):
+        code, out = self.run_cleanup()
+        self.assertEqual(0, code, out)
+        self.assertIn("all three rehearsal targets are gone", out)
+
+    def test_a_401_is_not_read_as_gone(self):
+        """The run where nothing was deleted and nothing was checked.
+
+        gh exits non-zero for a 404 and for a bad credential alike; only the message
+        tells them apart. Reading the exit alone calls a target it never checked gone.
+        """
+        code, out = self.run_cleanup(get_status=1, get_says="gh: Bad credentials (HTTP 401)")
+        self.assertNotEqual(0, code, "a 401 was read as an absent release: " + out)
+        self.assertIn("Only a 404 means there is nothing to delete", out)
+        self.assertNotIn("all three rehearsal targets are gone", out)
+
+    def test_a_release_that_is_still_there_fails_the_step(self):
+        """A delete that quietly did nothing leaves the file on the releases page."""
+        code, out = self.run_cleanup(readback_status=0)
+        self.assertNotEqual(0, code, out)
+        self.assertIn("still exists after deletion", out)
+        self.assertNotIn("all three rehearsal targets are gone", out)
+
+    def test_a_read_back_that_cannot_check_is_not_read_as_gone(self):
+        """The lookup and the deletes work; the read-back is the thing that fails.
+
+        This is the case the whole guard exists for: everything before it succeeded,
+        so without it the step would print that all three targets are gone having
+        checked none of them.
+        """
+        code, out = self.run_cleanup(readback_status=1,
+                                     readback_says="gh: Bad credentials (HTTP 401)")
+        self.assertNotEqual(0, code, "a failed read-back was read as a gone target: " + out)
+        self.assertIn("could not check", out)
+        self.assertNotIn("all three rehearsal targets are gone", out)
+
+    def test_a_rate_limited_read_is_not_read_as_gone(self):
+        code, out = self.run_cleanup(get_status=1, get_says="gh: API rate limit exceeded (HTTP 403)")
+        self.assertNotEqual(0, code, out)
+        self.assertNotIn("all three rehearsal targets are gone", out)
+
+    def test_a_refused_tag_delete_is_not_read_as_nothing_to_delete(self):
+        code, out = self.run_cleanup(delete_status=1, delete_says="gh: Resource not accessible (HTTP 403)")
+        self.assertNotEqual(0, code, out)
+        self.assertIn("could not delete the tag", out)
+
+    def test_a_missing_tag_is_read_as_nothing_to_delete(self):
+        code, out = self.run_cleanup(delete_status=1, delete_says="Reference does not exist")
+        self.assertEqual(0, code, out)
+        self.assertIn("no rehearsal tag to delete", out)
+
+    def test_a_refused_branch_delete_is_not_read_as_nothing_to_delete(self):
+        code, out = self.run_cleanup(branch_delete_status=1,
+                                     branch_delete_says="fatal: could not read Username")
+        self.assertNotEqual(0, code, out)
+        self.assertIn("could not delete the branch", out)
+
+    def test_a_missing_branch_is_read_as_nothing_to_delete(self):
+        code, out = self.run_cleanup(branch_delete_status=1,
+                                     branch_delete_says="error: unable to delete 'builds-rehearsal': remote ref does not exist")
+        self.assertEqual(0, code, out)
+        self.assertIn("no rehearsal branch to delete", out)
+
+    def test_a_broken_credential_on_the_branch_is_not_read_as_absent(self):
+        code, out = self.run_cleanup(ls_status=128)
+        self.assertNotEqual(0, code, "a failed ls-remote was read as an absent branch: " + out)
+        self.assertIn("could not check the branch", out)
+
+    def test_a_branch_that_is_still_there_fails_the_step(self):
+        code, out = self.run_cleanup(ls_output="abc123\trefs/heads/builds-rehearsal")
+        self.assertNotEqual(0, code, out)
+        self.assertIn("still exists after deletion", out)
 
     def test_a_failed_rehearsal_leaves_its_targets_and_names_them(self):
         """A failed run keeps what it made, and says where to look."""

@@ -151,7 +151,20 @@ jobs:
           pushed=$(git --git-dir="$RUNNER_TEMP/remote.git" rev-parse refs/heads/builds)
           echo "the throwaway remote has builds at $pushed"
           git --git-dir="$RUNNER_TEMP/remote.git" ls-tree --name-only refs/heads/builds builds/ | head -20
-          count=$(git --git-dir="$RUNNER_TEMP/remote.git" ls-tree -r --name-only refs/heads/builds | grep -c '^builds/part_' || true)
+          # The listing first, and its exit status before its output: piped into
+          # grep, a ls-tree that failed leaves an empty count, and an empty count
+          # passes a check that meant "fewer than two parts". A listing that never
+          # happened is not a branch with no parts.
+          set +e
+          listing=$(git --git-dir="$RUNNER_TEMP/remote.git" ls-tree -r --name-only refs/heads/builds \
+                      2> "$RUNNER_TEMP/ls-tree.err")
+          listing_status=$?
+          set -e
+          if [ "$listing_status" -ne 0 ]; then
+            echo "::error::could not list the pushed branch: ls-tree exited $listing_status and said: $(head -1 "$RUNNER_TEMP/ls-tree.err")"
+            exit 1
+          fi
+          count=$(printf '%s\n' "$listing" | grep -c '^builds/part_' || true)
           if [ "$count" -lt 2 ]; then
             echo "::error::the parts push left $count part files; both names are split, so there should be at least two"
             exit 1
@@ -209,13 +222,25 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.public_targets }}
         run: |
           set -euo pipefail
+          # Only a 404 means "there is no release yet, make one". Falling through to
+          # the POST on any failed read creates a second release on a rate limit or a
+          # bad token, and then the run is about a release it did not mean to make.
+          set +e
           gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0" \
-            > "$RUNNER_TEMP/rehearsal-release.json" 2>/dev/null \
-            || gh api -X POST "repos/${{ github.repository }}/releases" \
-                 -f tag_name=rehearsal-v0.0.0 -f name="Rehearsal target" \
-                 -F prerelease=true -F draft=false \
-                 -f body="A rehearsal target. It is a prerelease, so releases/latest never returns it and no installed copy can see it." \
-                 > "$RUNNER_TEMP/rehearsal-release.json"
+            > "$RUNNER_TEMP/rehearsal-release.json" 2> "$RUNNER_TEMP/release.err"
+          release_status=$?
+          set -e
+          if [ "$release_status" -ne 0 ]; then
+            if ! grep -q "HTTP 404" "$RUNNER_TEMP/release.err"; then
+              echo "::error::could not check whether rehearsal-v0.0.0 exists: the read exited $release_status and said: $(head -1 "$RUNNER_TEMP/release.err"). Only a 404 means there is nothing there."
+              exit 1
+            fi
+            gh api -X POST "repos/${{ github.repository }}/releases" \
+              -f tag_name=rehearsal-v0.0.0 -f name="Rehearsal target" \
+              -F prerelease=true -F draft=false \
+              -f body="A rehearsal target. It is a prerelease, so releases/latest never returns it and no installed copy can see it." \
+              > "$RUNNER_TEMP/rehearsal-release.json"
+          fi
           python3 tools/publish_rehearsal.py --check-target \
             --branch builds-rehearsal --release "$RUNNER_TEMP/rehearsal-release.json"
         env:
@@ -294,12 +319,25 @@ jobs:
           # first. Found by doing it: the first version of this step deleted by tag,
           # and the read-back below would have failed the run on a release that was
           # still there.
-          release_id=$(gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0" \
-                         --jq '.id' 2>/dev/null || true)
+          # A rate-limited lookup gives an empty id, which used to read as "there is
+          # nothing to delete" and skipped the delete - the hole upstream of the
+          # read-back below.
+          set +e
+          release_json=$(gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0" \
+                           2> "$RUNNER_TEMP/lookup.err")
+          lookup_status=$?
+          set -e
+          release_id=""
+          if [ "$lookup_status" -eq 0 ]; then
+            release_id=$(printf '%s' "$release_json" | jq -r '.id // ""')
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/lookup.err"; then
+            echo "no rehearsal release to delete"
+          else
+            echo "::error::could not look up the rehearsal release to delete it: the read exited $lookup_status and said: $(head -1 "$RUNNER_TEMP/lookup.err"). Only a 404 means there is nothing to delete."
+            exit 1
+          fi
           if [ -n "$release_id" ]; then
             gh api -X DELETE "repos/${{ github.repository }}/releases/$release_id"
-          else
-            echo "no rehearsal release to delete"
           fi
           # The tag second, and only after the release is gone: a tag deleted under a
           # live release leaves the release without a name to resolve it by, so the
@@ -309,21 +347,76 @@ jobs:
           # answers 404 - which is why it is resolved to an id above. A tag is a git
           # ref, and the ref path is its name: /git/refs/tags/<tag> deletes it, tried
           # against this repository and answering 204.
+          # A permission refusal and a missing ref are both non-zero exits; only one
+          # of them means there was nothing to delete.
+          set +e
           gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/rehearsal-v0.0.0" \
-            || echo "no rehearsal tag to delete"
+            2> "$RUNNER_TEMP/tagdel.err"
+          tagdel_status=$?
+          set -e
+          if [ "$tagdel_status" -ne 0 ]; then
+            if grep -qi "does not exist\|HTTP 404" "$RUNNER_TEMP/tagdel.err"; then
+              echo "no rehearsal tag to delete"
+            else
+              echo "::error::could not delete the tag rehearsal-v0.0.0: the delete exited $tagdel_status and said: $(head -1 "$RUNNER_TEMP/tagdel.err"). A ref that is not there says so; anything else is a failure to delete."
+              exit 1
+            fi
+          fi
+          set +e
           git "${auth[@]}" push "$remote" --delete builds-rehearsal \
-            || echo "no rehearsal branch to delete"
-          if gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0" \
-               > /dev/null 2>&1; then
-            echo "::error::the release rehearsal-v0.0.0 still exists after deletion, so a file named like the installer is still on the releases page"
+            2> "$RUNNER_TEMP/branchdel.err"
+          branchdel_status=$?
+          set -e
+          if [ "$branchdel_status" -ne 0 ]; then
+            if grep -q "remote ref does not exist" "$RUNNER_TEMP/branchdel.err"; then
+              echo "no rehearsal branch to delete"
+            else
+              echo "::error::could not delete the branch builds-rehearsal: the push exited $branchdel_status and said: $(head -1 "$RUNNER_TEMP/branchdel.err"). A branch that is not there says 'remote ref does not exist'; anything else is a failure to delete."
+              exit 1
+            fi
+          fi
+          # Absence is only one of the reasons a read can fail, and the other
+          # reasons must not read as absence. `if gh api ...` treats a 401, a rate
+          # limit and a dropped connection exactly like a 404, and 2>&1 throws the
+          # difference away - so the one run where nothing was deleted and nothing
+          # was checked is the run that would report success. Only a 404 is gone.
+          gone() {
+            local what="$1"
+            shift
+            local status
+            set +e
+            "$@" > /dev/null 2> "$RUNNER_TEMP/read.err"
+            status=$?
+            set -e
+            if [ "$status" -eq 0 ]; then
+              echo "::error::$what still exists after deletion"
+              exit 1
+            fi
+            if ! grep -q "HTTP 404" "$RUNNER_TEMP/read.err"; then
+              echo "::error::could not check $what: the read exited $status and said: $(head -1 "$RUNNER_TEMP/read.err"). Only a 404 means it is gone, so this run cannot say what it left behind."
+              exit 1
+            fi
+          }
+          gone "the release rehearsal-v0.0.0" \
+            gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0"
+          gone "the tag rehearsal-v0.0.0" \
+            gh api "repos/${{ github.repository }}/git/ref/tags/rehearsal-v0.0.0"
+
+          # The branch needs the exit status read before the output, and the order is
+          # the whole fix: ls-remote exits 0 with empty output when the branch is
+          # absent, and non-zero when the credential is broken. Piping it into
+          # grep -q . sees only the empty output in both cases and calls a branch
+          # that was never checked absent.
+          set +e
+          listing=$(git "${auth[@]}" ls-remote --heads "$remote" builds-rehearsal \
+                      2> "$RUNNER_TEMP/ls.err")
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::error::could not check the branch builds-rehearsal: ls-remote exited $status and said: $(head -1 "$RUNNER_TEMP/ls.err"). Empty output means absent only when the exit status is zero."
             exit 1
           fi
-          if gh api "repos/${{ github.repository }}/git/ref/tags/rehearsal-v0.0.0" \
-               > /dev/null 2>&1; then
-            echo "::error::the tag rehearsal-v0.0.0 still exists after deletion, so anything that lists tags to find the latest thing still finds the rehearsal"
-            exit 1
-          fi
-          if git "${auth[@]}" ls-remote --heads "$remote" builds-rehearsal | grep -q .; then
+          if [ -n "$listing" ]; then
             echo "::error::the branch builds-rehearsal still exists after deletion"
             exit 1
           fi
