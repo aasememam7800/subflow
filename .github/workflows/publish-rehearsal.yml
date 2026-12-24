@@ -302,8 +302,13 @@ jobs:
             echo "no rehearsal release to delete"
           fi
           # The tag second, and only after the release is gone: a tag deleted under a
-          # live release leaves the release without a name to resolve it by. This is
-          # the one delete that is not by tag either - a ref is addressed as a ref.
+          # live release leaves the release without a name to resolve it by, so the
+          # cleanup would be hunting something it can no longer address.
+          #
+          # A release has no delete-by-tag endpoint - DELETE on /releases/tags/<tag>
+          # answers 404 - which is why it is resolved to an id above. A tag is a git
+          # ref, and the ref path is its name: /git/refs/tags/<tag> deletes it, tried
+          # against this repository and answering 204.
           gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/rehearsal-v0.0.0" \
             || echo "no rehearsal tag to delete"
           git "${auth[@]}" push "$remote" --delete builds-rehearsal \
