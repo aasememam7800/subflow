@@ -1851,12 +1851,10 @@ def write_burnable_srt(source, target, top=False):
     try:
         rows = subtitles.read_subs(source)
         if rows:
-            if top:
-                # {\an8} جوّه نص السطر بتتغلب على Alignment بتاع الستايل،
-                # وده الطريق الوحيد اللي بيطلع فوق فعلًا (شوف burn_style)
-                rows = [[row[0], row[1], TOP_TAG + str(row[2])] for row in rows]
-            # العربي اللي بينتهي برقم أو قوس: libass بيحرّك الأقواس، وRLM بتثبّتها
-            rows = subtitles.mark_rtl(rows)
+            # النص محايد، وبعدين RLM، وبعدين {\an8} اللي بتطلع السطر فوق:
+            # كله من مكان واحد (subtitles.burn_ready_rows) عشان نسخة الحرق
+            # والفحص ما يختلفوش على نفس السطر
+            rows = subtitles.burn_ready_rows(rows, top=top)
             subtitles.write_srt(target, rows, newline="\n")
             return
     except subtitles.SubtitleDecodeError:
@@ -4413,8 +4411,9 @@ def burn_style(font_size, color, position, outline, font="Arial"):
 
 # ستايل احتياطي لما مفيش ستايل محسوب (شغل قديم، أو خطأ في قراءة الودجتس).
 DEFAULT_BURN_STYLE = burn_style(18, "#FFFFFF", "Bottom", 2)
-# علامة ASS بتخلّي السطر ده فوق الكادر، مستقلة عن ستايل الفلتر
-TOP_TAG = "{\\an8}"
+# علامة ASS بتخلّي السطر ده فوق الكادر، مستقلة عن ستايل الفلتر.
+# القيمة نفسها في subtitles.TOP_TAG، وburn_ready_rows هي اللي بتحطها.
+TOP_TAG = subtitles.TOP_TAG
 
 
 def parse_time(value):
