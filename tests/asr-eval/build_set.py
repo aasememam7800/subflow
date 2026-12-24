@@ -451,8 +451,24 @@ def slot_long(out_dir, manifest):
 
 # ---------- lock ----------
 
-def write_lock(out_dir, manifest, path):
-    """Freeze the set: a hash per file, plus the selection rules that made it."""
+def ffmpeg_provenance():
+    """The pinned decoder's identity, read from the binary that made these bytes.
+
+    The lock carries it for the same reason the checked-in lock does: a set is a
+    decode, and a byte hash means nothing without the decoder that produced it.
+    It is read here rather than stamped on afterwards so that a lock the builder
+    writes and the lock committed in the repository have the same shape by
+    construction - the gate compares the two objects, and a field that only one
+    side has would make every slot refuse for a reason that is not content.
+    """
+    import release_gate
+    return release_gate.read_ffmpeg_provenance(ffmpeg_exe())
+
+
+def write_lock(out_dir, manifest, path, provenance=None):
+    """Freeze the set: a hash per file, the rules that made it, and the decoder."""
+    if provenance is None:
+        provenance = ffmpeg_provenance()
     files = {}
     for clip in manifest:
         for key in ("audio", "ref"):
@@ -467,6 +483,8 @@ def write_lock(out_dir, manifest, path):
         group["words"] += clip["words"]
     lock = {
         "set": VERSION,
+        "ffmpeg": {"version": provenance["version"],
+                   "sha256": provenance["sha256"]},
         "rules": {
             "msa_clips": MSA_CLIPS, "english_clips": EN_CLIPS,
             "msa_seconds": [MSA_MIN_SECONDS, MSA_MAX_SECONDS],
