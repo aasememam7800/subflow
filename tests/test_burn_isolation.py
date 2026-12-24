@@ -200,15 +200,21 @@ class BurnIsolation(unittest.TestCase):
         """
         real_available = video_clean.demucs_available
         real_command = video_clean.demucs_command
-        sep_dir = os.path.join(video_clean.WORK_DIR, "sep")
-        vocals = os.path.join(sep_dir, "htdemucs", "audio", "vocals.wav")
+        # الفولدر اللي المحرك بيديه لـdemucs (-o)، مش مسار ثابت في الاختبار:
+        # التشغيل بقى ليه فولدره، والاختبار بيسأل المحرك هو فين بدل ما يفترض.
+        asked = {}
         writer = ("import os,sys,time;"
                   "p=os.path.join(sys.argv[1],'htdemucs','audio');"
                   "os.makedirs(p,exist_ok=True);"
                   "open(os.path.join(p,'vocals.wav'),'wb').write(b'x'*1000);"
                   "time.sleep(30)")
+
+        def fake_demucs(args):
+            asked["dir"] = args[args.index("-o") + 1]
+            return [sys.executable, "-c", writer, asked["dir"]]
+
         video_clean.demucs_available = lambda: True
-        video_clean.demucs_command = lambda args: [sys.executable, "-c", writer, sep_dir]
+        video_clean.demucs_command = fake_demucs
         self.addCleanup(lambda: setattr(video_clean, "demucs_available", real_available))
         self.addCleanup(lambda: setattr(video_clean, "demucs_command", real_command))
 
@@ -231,10 +237,16 @@ class BurnIsolation(unittest.TestCase):
         thread.start()
         # 45 ثانية: بعض بيئات الـCI بطيئة في استخراج الصوت قبل الفصل
         deadline = time.time() + 45
-        while (time.time() < deadline and not os.path.exists(vocals)
+
+        def vocals_now():
+            folder = asked.get("dir")
+            return os.path.join(folder, "htdemucs", "audio", "vocals.wav") if folder else ""
+
+        while (time.time() < deadline and not (vocals_now() and os.path.exists(vocals_now()))
                and not seen and thread.is_alive()):
             time.sleep(0.05)
-        if not os.path.exists(vocals):
+        vocals = vocals_now()
+        if not (vocals and os.path.exists(vocals)):
             # خطأ حقيقي في المحرك لازم يفشل، مش يتخطى
             if seen.get("error"):
                 self.fail("the engine failed before the separation step: %s" % seen["error"])
@@ -247,7 +259,8 @@ class BurnIsolation(unittest.TestCase):
         self.assertTrue(seen.get("cancelled"), seen)
         self.assertFalse(os.path.exists(vocals),
                          "a cancelled separation left a partial vocals.wav to be reused")
-        self.assertFalse(os.path.isdir(sep_dir), "the cancelled separation left its folder")
+        self.assertFalse(os.path.isdir(asked["dir"]),
+                         "the cancelled separation left its folder")
 
     def test_source_demucs_child_seeds_the_shift_and_forwards_arguments(self):
         import random
@@ -277,7 +290,8 @@ class BurnIsolation(unittest.TestCase):
 
         real_available = video_clean.demucs_available
         real_command = video_clean.demucs_command
-        sep_dir = os.path.join(video_clean.WORK_DIR, "sep")
+        # الكاش بيرجع للمسار الثابت بعد المحاولة الفاشلة (عشان اللي بعدها تكمّل
+        # منه)، فالسؤال هنا هو: الفصل الناجح بيكتب العلم فين؟
         cache_file = os.path.join(video_clean.WORK_DIR, "cache.json")
 
         def fake_demucs(fail):
@@ -287,7 +301,7 @@ class BurnIsolation(unittest.TestCase):
                           "os.makedirs(p,exist_ok=True);"
                           "open(os.path.join(p,'vocals.wav'),'wb').write(b'x'*1000);"
                           "sys.exit(%d)" % (1 if fail else 0))
-                return [sys.executable, "-c", script, sep_dir]
+                return [sys.executable, "-c", script, args[args.index("-o") + 1]]
             return command
 
         class FakeModel:
