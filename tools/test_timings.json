@@ -2409,5 +2409,6 @@
     "tests/test_uninstall_deletes_what_it_lists.py",
     "tests/test_two_burns_of_one_video.py",
     "tests/test_a_burn_tab_writes_a_temporary.py",
-    "tests/test_uninstall_list_is_the_shipped_set.py" ]
+    "tests/test_uninstall_list_is_the_shipped_set.py",
+    "tests/test_report_finds_the_editor.py" ]
 }

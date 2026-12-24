@@ -35,12 +35,6 @@ OPTIONAL_PACKAGES = {"uharfbuzz"}
 # <اسم> الحر هو اللي كان بيجيب نسخة مختلفة كل مرة من غير ما حد يعرف.
 PINNED_REQUIREMENTS = "requirements-win-py311.txt"
 
-SUBTITLE_PATHS = [
-    r"C:\Program Files\Subtitle Edit\SubtitleEdit.exe",
-    r"C:\Program Files (x86)\Subtitle Edit\SubtitleEdit.exe",
-]
-
-
 def out(text=""):
     print(text, flush=True)
     try:
@@ -82,10 +76,24 @@ def have_winget():
 
 
 def subtitle_edit():
-    for path in SUBTITLE_PATHS:
-        if os.path.exists(path):
-            return path
-    return ""
+    """The same search the feature uses, so the report cannot disagree with it.
+
+    This used to be its own two paths, and video_clean.find_subtitle_edit searched
+    more places than these: a person whose Subtitle Edit lived anywhere else was
+    told it was not installed by a report, on the same machine where the app would
+    find it and open it a minute later.
+    """
+    import subtitle_edit_path
+    return subtitle_edit_path.find()
+
+
+def subtitle_edit_line():
+    """The line a person reads about Subtitle Edit, in the report.
+
+    A function rather than a format string inline, so a test can read what the
+    report says about a machine instead of re-deriving it.
+    """
+    return "  %s  Subtitle Edit" % ("OK  " if subtitle_edit() else "--  (اختياري، مش متثبت)")
 
 
 def winget_install(package_id, name):
@@ -277,7 +285,7 @@ def main():
         out("  %s  %s" % (package_status(module), package))
     out("  %s  demucs (اختياري)" % ("OK  " if have_module("demucs") else "--  مش متثبت"))
     out("  %s  ffsubsync (اختياري)" % ("OK  " if have_module("ffsubsync") else "--  مش متثبت"))
-    out("  %s  Subtitle Edit" % ("OK  " if subtitle_edit() else "--  (اختياري، مش متثبت)"))
+    out(subtitle_edit_line())
     out("  OK    موديلات التفريغ: %s" % model_state())
     out("=" * 46)
     if results["python"] and results["ffmpeg"] and results["packages"]:

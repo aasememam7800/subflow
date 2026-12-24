@@ -55,7 +55,7 @@ _APP_FILES = ("ui.py", "i18n.py", "exports.py", "subtitles.py",
               # المركّبة بتفشل في أول سطر من غير رسالة
               "qc.py", "report.py", "tm.py", "engine.py", "translation_qa.py",
               # قايمة كليك يمين في المستكشف: المحرك بيرد على طلبها
-              "explorer_menu.py")
+              "explorer_menu.py", "subtitle_edit_path.py")
 _APP_DIR = _os.path.dirname(_os.path.abspath(__file__))
 # جوّه حزمة PyInstaller الموديولات جوّه الأرشيف مش ملفات جنب video_clean.py،
 # فالفحص ده بيتعمل بس لما البرنامج بيشتغل من الكود المصدري.
@@ -79,6 +79,10 @@ try:
     import musicpack  # noqa: E402
     import lastrun  # noqa: E402
     import explorer_menu  # noqa: E402
+    # Subtitle Edit is found in one place, and the setup report asks the same one:
+    # two searches drifted apart and the report told people the tool was missing on
+    # machines where this app found it.
+    from subtitle_edit_path import find as find_subtitle_edit  # noqa: E402
     from i18n import t, sep  # noqa: E402
 except Exception:
     _startup_error("Mihbar could not load its own files.\n\n"
@@ -1942,28 +1946,6 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
         on_status(note)
     report(100, None, note)
     return srt_path, txt_path, extras, len(fixed_rows)
-
-
-SUBTITLE_EDIT_PATHS = [
-    r"C:\Program Files\Subtitle Edit\SubtitleEdit.exe",
-    r"C:\Program Files (x86)\Subtitle Edit\SubtitleEdit.exe",
-]
-
-
-def find_subtitle_edit():
-    for path in SUBTITLE_EDIT_PATHS:
-        if os.path.exists(path):
-            return path
-    for root in (os.environ.get("ProgramFiles", r"C:\Program Files"),
-                 os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-                 os.environ.get("LOCALAPPDATA", "")):
-        if not root or not os.path.isdir(root):
-            continue
-        for folder in ("Subtitle Edit", "SubtitleEdit"):
-            candidate = os.path.join(root, folder, "SubtitleEdit.exe")
-            if os.path.exists(candidate):
-                return candidate
-    return ""
 
 
 def write_burnable_srt(source, target, top=False):

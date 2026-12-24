@@ -22,6 +22,7 @@ translate.py
 editor_document.py
 firstrun.py
 bootstrap.py
+subtitle_edit_path.py
 musicpack.py
 lastrun.py
 diag.py
