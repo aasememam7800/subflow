@@ -700,11 +700,23 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
             text = row.name.text()
             text_width = row.name.fontMetrics().horizontalAdvance(text)
             if text_width > row.name.width():
-                wider.append((width, row.name.width(), text_width))
+                again = (row.name.width(),
+                         row.name.fontMetrics().horizontalAdvance(row.name.text()))
+                self.app.processEvents()
+                settled = (row.name.width(),
+                           row.name.fontMetrics().horizontalAdvance(row.name.text()))
+                wider.append((width, row.name.width(), text_width,
+                              getattr(row, "_last_room", None), again, settled,
+                              row.name.text()))
         if wider:
-            self.fail("%d of 320 widths leave the text wider than the label in a "
-                      "right-to-left layout; the first is row %d, label %d, text %d"
-                      % (len(wider), wider[0][0], wider[0][1], wider[0][2]))
+            first = wider[0]
+            self.fail(
+                "%d of 320 widths leave the text wider than the label in a "
+                "right-to-left layout; the first is row %d, label %d, text %d, "
+                "room given %r, after one more processEvents (label, text) %r -> "
+                "%r, text %r"
+                % (len(wider), first[0], first[1], first[2], first[3], first[4],
+                   first[5], first[6]))
 
         text = row.name.text()
         head, tail = elided_parts(text)
@@ -760,11 +772,25 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
             self.app.processEvents()
             text_width = row.name.fontMetrics().horizontalAdvance(row.name.text())
             if text_width > row.name.width():
-                wider.append((width, row.name.width(), text_width))
+                # الأرقام اللي بتفرّق بين عيبين: القص اتحسب على عرض مش العرض
+                # اللي الليبل خلص بيه، أو القص رجّع نص أوسع من الغرفة اللي
+                # اتطلب. لفة تانية من حلقة الأحداث بتقول أي واحد فيهم.
+                again = (row.name.width(),
+                         row.name.fontMetrics().horizontalAdvance(row.name.text()))
+                self.app.processEvents()
+                settled = (row.name.width(),
+                           row.name.fontMetrics().horizontalAdvance(row.name.text()))
+                wider.append((width, row.name.width(), text_width,
+                              getattr(row, "_last_room", None), again, settled,
+                              row.name.text()))
         if wider:
-            self.fail("%d of 320 widths leave the text wider than the label; the first "
-                      "is row %d, label %d, text %d"
-                      % (len(wider), wider[0][0], wider[0][1], wider[0][2]))
+            first = wider[0]
+            self.fail(
+                "%d of 320 widths leave the text wider than the label; the first is "
+                "row %d, label %d, text %d, room given %r, after one more "
+                "processEvents (label, text) %r -> %r, text %r"
+                % (len(wider), first[0], first[1], first[2], first[3], first[4],
+                   first[5], first[6]))
 
     def test_a_font_change_re_elides_the_name(self):
         """خط أكبر بيغيّر القياسات من غير resize، فالقص لازم يتعاد.

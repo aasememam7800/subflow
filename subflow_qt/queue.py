@@ -594,39 +594,48 @@ class QueueRow(QtWidgets.QFrame):
 
     def _fit_name(self):
         """اسم الملف بيتقص بـ«…» عند عرضه: من غير كده كان بيمشي تحت شيب
-        الحالة في عمود ضيق، فيبان الاتنين فوق بعض."""
+        الحالة في عمود ضيق، فيبان الاتنين فوق بعض.
+
+        القص بيتكرر لحد ما العرض يستقر: كتابة نص أقصر بتغيّر sizeHint الليبل،
+        والليّ أوت ممكن يدي الليبل عرض تاني في نفس اللفة - والقص على عرض مش
+        العرض اللي الليبل خلص بيه بيسيب آخر حرف بره. لفات قليلة ومكتوبة، وكل
+        لفة بتقرا عرض الليبل من جديد.
+        """
         if self.width() <= 0:
             # الصف لسه ما اخدش عرضه من الليّ أوت، فمفيش عرض يتقص عليه. ده مش
             # استثناء للصف الضيق: الضيق بيتقص برضه، والنص بيقصر لحد ما يختفي.
             return
-        # الغرفة: الحساب من عرض الصف، ومحكوم بعرض الليبل نفسه. الليّ أوت هو
-        # اللي بيدي الليبل عرضه، وممكن يبقى أضيق من الحساب (إطار، تقريب، شارة
-        # أوسع من sizeHint) - والقص على رقم أكبر بيسيب آخر حرف بره الليبل.
-        # التفعيل قبل القياس عشان الليبل ياخد عرضه الجديد بعد تغيير الشارة
-        # (تغيير نص الشارة مش resize للصف)، وإلا القص اتحسب على عرض قديم.
-        layout = self.layout()
-        if layout is not None:
-            layout.activate()
-        room = _name_room(self.contentsRect().width(),
-                          self.chip.sizeHint().width())
-        if self.name.width() > 0:
-            room = min(room, self.name.width())
         full = self._name_full or (self._leading_mark()
                                    + bidi.filename(self.entry.name))
         metrics = self.name.fontMetrics()
-        elided = metrics.elidedText(full, QtCore.Qt.ElideMiddle, room)
-        # القص بيرجّع نص أوسع من اللي اتطلب في نصوص عربية (ElideMiddle بيختار
-        # حدود كلمات، وممكن يعدّي الطلب بمسافة حرف): القياس على الشاشة قال
-        # label 273 / text 279. بنعيد القص على أضيق لحد ما يدخل فعلًا. الحد
-        # الأعلى للفات قليل ومكتوب، فالحلقة ما بتطولش.
-        for _ in range(40):
-            over = metrics.horizontalAdvance(elided) - room
-            if over <= 0 or room <= 8:
-                break
-            room -= over
+        for _ in range(3):
+            # الغرفة: الحساب من عرض الصف، ومحكوم بعرض الليبل نفسه. الليّ أوت هو
+            # اللي بيدي الليبل عرضه، وممكن يبقى أضيق من الحساب (إطار، تقريب،
+            # شارة أوسع من sizeHint).
+            layout = self.layout()
+            if layout is not None:
+                layout.activate()
+            width_before = self.name.width()
+            room = _name_room(self.contentsRect().width(),
+                              self.chip.sizeHint().width())
+            if width_before > 0:
+                room = min(room, width_before)
+            self._last_room = room
             elided = metrics.elidedText(full, QtCore.Qt.ElideMiddle, room)
-        if elided != self.name.text():
-            self.name.setText(elided)
+            # القص بيرجّع نص أوسع من اللي اتطلب في نصوص عربية (ElideMiddle بيختار
+            # حدود كلمات، وممكن يعدّي الطلب بمسافة حرف): بنعيد القص على أضيق لحد
+            # ما يدخل فعلًا. الحد الأعلى للفات قليل ومكتوب.
+            for _pass in range(40):
+                over = metrics.horizontalAdvance(elided) - room
+                if over <= 0 or room <= 8:
+                    break
+                room -= over
+                self._last_room = room
+                elided = metrics.elidedText(full, QtCore.Qt.ElideMiddle, room)
+            if elided != self.name.text():
+                self.name.setText(elided)
+            if self.name.width() == width_before:
+                break
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
