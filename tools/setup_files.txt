@@ -72,3 +72,4 @@ README.txt
 Mihbar4.bat
 subflow_qt_main.py
 resume_marker.py
+requirements-win-py311.txt
