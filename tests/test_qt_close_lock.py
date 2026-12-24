@@ -451,6 +451,50 @@ class CloseTest(unittest.TestCase):
 
         page.cancel.assert_called_once_with()
 
+    def test_a_force_close_stops_every_worker_the_close_waits_for(self):
+        """قايمة واحدة: كل اللي القفل بيستناه هو اللي القفل الاضطراري بيطلبه يقف.
+
+        كانت في قايمتين - واحدة في الانتظار وواحدة في القفل الاضطراري - وأي خيط
+        يتزود في واحدة كان بيتنسى في التانية. الاختبار بيسأل `_running_work`
+        وبعدين يشوف نفس الحاجات اتطلب منها تقف.
+        """
+        folder, logs = self.data_dir()
+        fake, window = self.make(logs, StubbornEngine, wedged=True)
+        window.add_paths([test_qt.make_video(folder, "one.mp4")])
+        self.assertTrue(window.start_batch())
+        self.wait_started(fake, window)
+        self.wait_busy(window)
+        self.addCleanup(fake.release.set)
+        page = mock.Mock()
+        page.is_busy.return_value = True
+        window._translate_dialog = mock.Mock(page=page)
+        burn = mock.Mock()
+        burn.is_running.return_value = True
+        window._burn_runner = burn
+
+        running = window._running_work()
+        window._force_close("user")
+
+        self.assertIn(page, running, "the translate page is not in the one list")
+        self.assertIn(burn, running, "the burn runner is not in the one list")
+        page.cancel.assert_called_once_with()
+        burn.cancel.assert_called()
+
+    def test_the_force_close_keeps_no_list_of_its_own(self):
+        """حارس: القفل الاضطراري ما يسمّيش خيوط بنفسه.
+
+        القايمة التانية هي العيب نفسه: خيط يتزود في قايمة الانتظار ويتنسى في
+        قايمة الإلغاء. الاختبار بيقرا الكود، لأن أول ما حد يكتب `_burn_runner`
+        في `_force_close` تاني، القايمتين رجعوا.
+        """
+        import inspect
+        source = inspect.getsource(window_module.MainWindow._force_close)
+        self.assertIn("_running_work()", source,
+                      "the force close does not take its workers from the one list")
+        for name in ("_burn_runner", "_runner", "_sync_runner", "_translate_dialog"):
+            self.assertNotIn(name, source,
+                             "the force close names %s itself, so it has a list of its own" % name)
+
     def test_a_worker_that_cannot_be_stopped_does_not_hold_the_window(self):
         """عامل متجمّد: النافذة بتقفل والقفل بيتفك، والعملية بتخرج."""
         folder, logs = self.data_dir()

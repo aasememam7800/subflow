@@ -57,6 +57,10 @@ _TABLE = {
                                  "Work is still running in this window and did not stop in time. If you close now, that work is cancelled, not finished."),
     "close_page_wait": ("استنى", "Wait"),
     "close_page_close_anyway": ("اقفل غصب (الشغل هيتلغى)", "Close anyway (the work is cancelled)"),
+    # صفحة ما ينفعش تتلغى: السؤال ما يقولش إن الشغل هيتلغى، لأنه هيكمّل
+    "close_page_still_running_uncancellable": ("فيه شغل لسه شغّال في النافذة دي، والشغل ده ما بيتوقفش في النص. لو قفلت دلوقتي، الشغل هيكمّل في الخلفية.",
+                                               "Work is still running in this window, and this work cannot be stopped part way. If you close now, the work keeps running in the background."),
+    "close_page_close_anyway_keeps_running": ("اقفل والسيب الشغل يكمّل", "Close anyway (the work keeps running)"),
     "close_page_still_running_short": ("النافذة ما بتقفلش على شغل لسه شغّال. استنى لحد ما يخلص، أو اضغط «إلغاء».",
                                        "This window does not close over work that is still running. Wait for it, or press Cancel."),
     # نفس المعنى على صفحة مالهاش زرار إلغاء: الاستيراد معاملة واحدة، ما بيتوقفش

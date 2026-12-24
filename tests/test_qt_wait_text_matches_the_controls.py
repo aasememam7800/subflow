@@ -112,6 +112,32 @@ class WaitTextTests(unittest.TestCase):
         self.assertIn(strings.tr("cancel"), text,
                       "the text does not name the control that is on screen")
 
+    def test_the_question_does_not_promise_a_cancel_this_page_cannot_do(self):
+        page = BusyPage(cancel_control=False)
+        self._pages = getattr(self, "_pages", [])
+        self._pages.append(page)
+        dialog = window_module._BusyPageDialog(page)
+        self.addCleanup(dialog.deleteLater)
+
+        box, _wait, force = dialog._build_the_question()
+
+        self.assertEqual(box.text(), strings.tr("close_page_still_running_uncancellable"))
+        self.assertEqual(force.text(), strings.tr("close_page_close_anyway_keeps_running"))
+        self.assertNotEqual(force.text(), strings.tr("close_page_close_anyway"),
+                            "the button still says the work is cancelled on a page that cannot cancel it")
+
+    def test_the_question_still_says_cancelled_where_the_work_is_cancelled(self):
+        page = BusyPage(cancel_control=True)
+        self._pages = getattr(self, "_pages", [])
+        self._pages.append(page)
+        dialog = window_module._BusyPageDialog(page)
+        self.addCleanup(dialog.deleteLater)
+
+        box, _wait, force = dialog._build_the_question()
+
+        self.assertEqual(box.text(), strings.tr("close_page_still_running"))
+        self.assertEqual(force.text(), strings.tr("close_page_close_anyway"))
+
     def test_the_two_texts_are_not_the_same_in_either_language(self):
         pair = strings._TABLE["close_page_still_running_short"]
         other = strings._TABLE["close_page_still_running_no_cancel"]

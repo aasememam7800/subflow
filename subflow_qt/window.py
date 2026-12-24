@@ -138,9 +138,14 @@ class _BusyPageDialog(QtWidgets.QDialog):
         box = QtWidgets.QMessageBox(self)
         box.setIcon(QtWidgets.QMessageBox.Warning)
         box.setWindowTitle(UI_NAME)
-        box.setText(tr("close_page_still_running"))
+        # الزرار بيقول اللي هيحصل: صفحة ما ينفعش تتلغى، الشغل فيها بيكمّل،
+        # والسؤال ما ينفعش يوعد بإلغاء مش موجود
+        stoppable = self._page_has_cancel_control()
+        box.setText(tr("close_page_still_running" if stoppable
+                       else "close_page_still_running_uncancellable"))
         wait = box.addButton(tr("close_page_wait"), QtWidgets.QMessageBox.AcceptRole)
-        force = box.addButton(tr("close_page_close_anyway"),
+        force = box.addButton(tr("close_page_close_anyway" if stoppable
+                                 else "close_page_close_anyway_keeps_running"),
                               QtWidgets.QMessageBox.DestructiveRole)
         box.setDefaultButton(wait)
         box.setEscapeButton(wait)
@@ -3075,7 +3080,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.engine.log_exception("Session: saving the edited lines failed")
             self.save_session()
             self._close_saved = True
-        if (self.busy or self._syncing or self._stopping_workers()) and not self._force_closing:
+        if (self.busy or self._syncing or self._running_work()) and not self._force_closing:
             if self._close_pending:
                 # إحنا في حالة «بيقفل» خلاص: الشريط بيقول على إيه مستني،
                 # وضغطة تانية على X ما تفتحش سؤال تاني ولا تستنى من جديد
@@ -3177,14 +3182,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self._closing.start(self.cancel)
 
     def _close_work_running(self):
-        """الشغل اللي القفل بيستنه: نفس حكم _stopping_workers."""
+        """الشغل اللي القفل بيستنه: نفس الحكم اللي _running_work بيقوله."""
         try:
-            return bool(self.busy or self._syncing or self._stopping_workers())
+            return bool(self.busy or self._syncing or self._running_work())
         except Exception:
             return False
 
-    def _stopping_workers(self):
-        """الخيوط اللي القفل مستنيها فعلًا: التفريغ والحرق والترجمة والمزامنة.
+    def _running_work(self):
+        """كل اللي شغال دلوقتي، في مكان واحد.
+
+        القفل بيستنى اللي هنا، والقفل الاضطراري بيطلب من اللي هنا يقف. كانت في
+        قايمتين: واحدة بتقول القفل مستني إيه وواحدة بتقول الإلغاء بيوقف إيه، وأي
+        خيط يتزود في واحدة كان بيتنسى في التانية - صفحة الترجمة اتنسيت في
+        الاتنين مرة. اللي بيترجع هنا حاجة ليها `cancel()`، والصفحة نفسها بترجع
+        مش خيطها: الإلغاء بيمشي من باب الصفحة عشان حالتها وزرارها يتغيّروا معاه.
 
         المزامنة مش بتخلي `busy=True`، فقفل بيستنى `self.thread` بس كان بياخد
         النافذة وهي بتزامن - وده خيط شغال بيتدمر مع النافذة.
@@ -3203,17 +3214,16 @@ class MainWindow(QtWidgets.QMainWindow):
         # كان بيسيب شغلها مقطوع من غير ما حد يقوله
         dialog = getattr(self, "_translate_dialog", None)
         page = getattr(dialog, "page", None)
-        runner = getattr(page, "runner", None)
         try:
-            if page is not None and page.is_busy() and runner is not None:
-                alive.append(runner)
+            if page is not None and page.is_busy():
+                alive.append(page)
         except Exception:
             self.engine.log_exception("Close: reading the translate page's state failed")
         return alive
 
     def _maybe_finish_pending_close(self):
         """الشغل وقف والقفل كان مستني: بيكمّل لوحده، من غير ضغطة X تانية."""
-        if not self._close_pending or self.busy or self._syncing or self._stopping_workers():
+        if not self._close_pending or self.busy or self._syncing or self._running_work():
             return
         self._close_pending = False
         self._close_asked_by_a_person = False
@@ -3231,7 +3241,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """الشغل طول: بنقطع الأمر اللي في إيد العامل وبنسأل «اقفل دلوقتي» مرة واحدة."""
         if not self._close_pending:
             return
-        if not self.busy and not self._syncing and not self._stopping_workers():
+        if not self.busy and not self._syncing and not self._running_work():
             self._maybe_finish_pending_close()
             return
         # قطع الأمر هو اللي بيخلّي الإلغاء يتشاف في خطوة طويلة مش بتسأل عنه؛
@@ -3303,22 +3313,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self._force_closing = True
         stopped = True
         try:
+            # `cancel` بتاعة النافذة باب الطابور نفسه: بتلغي الملف الجاري
+            # وبتحدّث الحالة. اللي تحتها نفس القايمة اللي القفل بيستناه، فالشغل
+            # اللي بيتطلب مرتين ما بيتضررش: إلغاء العامل بيرفع علامة، ورفعها
+            # مرتين زي رفعها مرة
             self.cancel()
-            for runner in (self._burn_runner, self._runner, self._sync_runner):
+            for worker in self._running_work():
+                cancel = getattr(worker, "cancel", None)
+                if not callable(cancel):
+                    continue
                 try:
-                    if runner is not None and runner.is_running():
-                        runner.cancel()
+                    cancel()
                 except Exception:
-                    self.engine.log_exception("Close: cancelling a runner failed")
-            # صفحة الترجمة نافذة لوحدها: القفل الاضطراري لازم يطلب من شغلها
-            # يقف كمان، وإلا «الشغل هيتلغى» تبقى كلمة من غير فعل
-            dialog = getattr(self, "_translate_dialog", None)
-            page = getattr(dialog, "page", None)
-            try:
-                if page is not None and page.is_busy():
-                    page.cancel()
-            except Exception:
-                self.engine.log_exception("Close: cancelling the translate page failed")
+                    self.engine.log_exception("Close: cancelling a running worker failed")
             thread = self.thread
             if thread is not None and thread.isRunning():
                 thread.quit()
