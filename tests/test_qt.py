@@ -887,7 +887,8 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         engine.check_status = lambda: [{"key": "ffmpeg", "label": "ffmpeg", "state": "missing"}]
         strip = window.workspace.tools
         strip.refresh()
-        self.assertFalse(strip.isHidden())
+        # الفحص بيجرى على خيط تاني: الشريط بيظهر مع نتيجته، مش مع النداء
+        self.assertTrue(wait_until(self.app, lambda: not strip.isHidden(), timeout=10))
         self.assertTrue(strip.fix_btn.isEnabled())
         window.busy = True
         window._set_controls_busy()
@@ -957,7 +958,11 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         window.hide()
         window.show()
         self.app.processEvents()
-        self.assertIsNotNone(window._setup_panel)
+        # الفحص بيجرى على خيط تاني، ونافذة التجهيز بتتفتح مع نتيجته. نفس
+        # الوعد (أداة ناقصة = نافذة تجهيز)، بس مش في نفس اللفة.
+        self.assertTrue(wait_until(self.app, lambda: window._setup_panel is not None,
+                                   timeout=15),
+                        "a missing tool no longer opens the setup panel")
         self.assertTrue(window._setup_panel.isVisible())
         window._setup_panel.close()
 

@@ -479,13 +479,16 @@ class PanelsTest(unittest.TestCase):
                               "state": "missing"}]
         engine.missing = ["faster-whisper"]
         window.workspace.tools.refresh()
-        self.app.processEvents()
-        self.assertTrue(window.workspace.tools.isVisible())
+        # الفحص بيجرى على خيط تاني: النتيجة بتوصل بعد لفة من حلقة الأحداث
+        self.assertTrue(wait_until(self.app, lambda: window.workspace.tools.isVisible(),
+                                   timeout=10))
         self.assertIn("ffmpeg", window.workspace.tools.text.text())
         self.assertTrue(window.workspace.tools.fix_btn.isEnabled())
         window.workspace.tools.fix()
         self.assertTrue(wait_until(self.app, lambda: not window.workspace.tools.is_busy(), timeout=15))
-        self.assertFalse(window.workspace.tools.isVisible())   # اختفى بعد الإصلاح
+        # الفحص بعد الإصلاح بيجرى على خيط تاني، فالاختفاء بييجي مع نتيجته
+        self.assertTrue(wait_until(self.app, lambda: not window.workspace.tools.isVisible(),
+                                   timeout=10))   # اختفى بعد الإصلاح
 
     def test_a_failed_fix_is_reported_on_the_strip(self):
         engine, window = self.make()
@@ -494,6 +497,8 @@ class PanelsTest(unittest.TestCase):
         engine.missing = ["faster-whisper"]
         engine.fix_error = "pip could not reach the network"
         window.workspace.tools.refresh()
+        self.assertTrue(wait_until(self.app, lambda: window.workspace.tools.isVisible(),
+                                   timeout=10))
         window.workspace.tools.fix()
         self.assertTrue(wait_until(self.app, lambda: not window.workspace.tools.is_busy(), timeout=15))
         self.assertIn("pip could not reach the network", window.workspace.tools.text.text())
