@@ -111,6 +111,33 @@ class SetValidationTests(unittest.TestCase):
             checked = release_gate.verify_slot_outputs(folder, "long", out)
             self.assertEqual(checked["expected_clips"], 1)
             self.assertEqual(checked["expected_words"], 893)
+    def test_a_clip_with_only_a_suffixed_srt_is_not_complete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = {"set": "v1", "clips": [{"id": "long-001", "group": "long",
+                                                   "words": 893}]}
+            with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8") as handle:
+                json.dump(manifest, handle)
+            out = os.path.join(folder, "srt")
+            os.makedirs(out)
+            with open(os.path.join(out, "long-001_2.srt"), "w", encoding="utf-8") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
+            with self.assertRaises(release_gate.GateError) as caught:
+                release_gate.verify_slot_outputs(folder, "long", out)
+            self.assertIn("long-001_2.srt", str(caught.exception))
+
+    def test_two_srt_files_for_one_clip_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = {"set": "v1", "clips": [{"id": "long-001", "group": "long",
+                                                   "words": 893}]}
+            with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8") as handle:
+                json.dump(manifest, handle)
+            out = os.path.join(folder, "srt")
+            os.makedirs(out)
+            for name in ("long-001.srt", "long-001_2.srt"):
+                with open(os.path.join(out, name), "w", encoding="utf-8") as handle:
+                    handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
+            with self.assertRaisesRegex(release_gate.GateError, "more than one SRT"):
+                release_gate.verify_slot_outputs(folder, "long", out)
 
 
 class MetadataGateTests(unittest.TestCase):
