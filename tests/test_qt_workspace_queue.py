@@ -705,6 +705,62 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
         # test_the_elided_text_never_exceeds_the_label، على نفس صف البانل،
         # بكسل بكسل - وده اللي بيمشي على أي خط.
 
+    def test_the_name_and_the_metadata_start_on_the_same_edge(self):
+        """اسم الملف وسطر البيانات بيبدأوا من نفس حافة السطر، في اللغتين.
+
+        ده سؤال تاني غير «النص بيدخل في الليبل»: الاسم ممكن يدخل كله ويبقى
+        مرسوم من حافة وسطر البيانات من الحافة التانية، والصف ساعتها بيبان
+        مكسور من غير ما أي اختبار قص يفشل. القياس من البكسلات اللي اترسمت
+        فعلًا، ومقارنة الليبلين ببعض مش برقم ثابت.
+
+        الحالة التالتة هي اللي العيب ظهر فيها: نص عربي في اتجاه عام إنجليزي -
+        الليبل المخصّص كان بيرسم الاسم من الشمال وسطر البيانات (QLabel عادي)
+        من اليمين. الحالة دي بتتقاس لوحدها لأن الصف في اتجاه عربي بيتفق
+        صدفةً على الحافة اليمين، فاختبار بيقيس العربية في اتجاه عربي بس
+        بيعدّي على الكود المكسور.
+        """
+        cases = (("en, left to right", "en", QtCore.Qt.LeftToRight, False),
+                 ("ar, right to left", "ar", QtCore.Qt.RightToLeft, False),
+                 ("ar text under a left-to-right app", "ar", QtCore.Qt.LeftToRight, True))
+        for label, lang, direction, after_build in cases:
+            _engine, window = self.make(behavior={LONG_NAME: "normal"}, lang=lang)
+            folder, paths = self.files(LONG_NAME)
+            window.add_paths(paths)
+            window.resize(1056, 713)
+            for _ in range(3):
+                self.app.processEvents()
+            if after_build:
+                # بعد البناء: عشان الاتجاه اللي الثيم بيحطه للعربي ما يغلبش الحالة
+                self.app.setLayoutDirection(direction)
+            else:
+                self.app.setLayoutDirection(direction)
+            self.addCleanup(self.app.setLayoutDirection, QtCore.Qt.LeftToRight)
+            for _ in range(3):
+                self.app.processEvents()
+            row = window.workspace.queue.rows[0]
+            name = self.ink_extent(row.name)
+            meta = self.ink_extent(row.meta)
+            self.assertIsNotNone(name[0], "%s: the name drew nothing" % label)
+            self.assertIsNotNone(meta[0], "%s: the metadata drew nothing" % label)
+            self.assertTrue(
+                abs(name[0] - meta[0]) <= 4 or abs(name[1] - meta[1]) <= 4,
+                "%s: the name runs %s-%s and the metadata %s-%s in a %s px label"
+                % (label, name[0], name[1], meta[0], meta[1], name[2]))
+
+    @staticmethod
+    def ink_extent(widget):
+        """(أول عمود، آخر عمود، عرض الليبل) من الصورة اللي الليبل بيرسمها."""
+        image = widget.grab().toImage()
+        left = right = None
+        for x in range(image.width()):
+            for y in range(image.height()):
+                color = image.pixelColor(x, y)
+                if color.alpha() > 0 and (color.red() + color.green() + color.blue()) > 90:
+                    left = x if left is None else left
+                    right = x
+                    break
+        return left, right, image.width()
+
     def test_the_elided_text_never_exceeds_the_label_in_a_right_to_left_layout(self):
         """نفس مسح العرض، والتخطيط مقلوب: النص المقصوص مش أوسع من الليبل في أي عرض.
 

@@ -6,6 +6,7 @@
 شريط تقدّم ووقت فاضل.
 """
 import os
+import unicodedata
 
 import filestate
 import i18n
@@ -39,6 +40,23 @@ def _name_room(content_width, chip_width):
     بيسيب آخر حرف مقصوص.
     """
     return content_width - BAR_WIDTH - 2 * BODY_MARGIN - BODY_SPACING - chip_width
+
+def text_direction(text, fallback=QtCore.Qt.LeftToRight):
+    """اتجاه فقرة النص: أول حرف قوي بيحدده (قاعدة P2/P3 في خوارزمية bidi).
+
+    نفس القاعدة اللي Qt بتمشي عليها لما بتحل «leading»، فالليبل المخصّص
+    والليبل العادي في نفس الصف بيبدأوا من نفس الحافة في اللغتين. العلامات
+    اللي `bidi` بتحطها في أول النص (RLM، عزل الاتجاه) بتتحسب زي ما Qt
+    بتحسبها: علامة RLM حرف قوي للاتجاه العام.
+    """
+    for character in str(text or ""):
+        kind = unicodedata.bidirectional(character)
+        if kind in ("R", "AL"):
+            return QtCore.Qt.RightToLeft
+        if kind == "L":
+            return QtCore.Qt.LeftToRight
+    return fallback
+
 
 class ElidedLabel(QtWidgets.QLabel):
     """ليبل بيحتفظ بالنص كامل ويرسم المقصوص وقت الرسم.
@@ -87,7 +105,14 @@ class ElidedLabel(QtWidgets.QLabel):
         option = QtWidgets.QStyleOption()
         option.initFrom(self)
         painter = QtGui.QPainter(self)
-        flags = int(self.alignment()) | int(QtCore.Qt.TextSingleLine)
+        # «leading» بتتحل باتجاه فقرة النص، مش باتجاه الـwidget: ده اللي
+        # بيخلّي سطر البيانات العربي والاسم اللي جنبه يبدأوا من نفس الحافة
+        # (QLabel بتعمل كده جوّاها). الرسم هنا لازم يحلّها بنفس القاعدة، وإلا
+        # الاسم كان بيترسم من الشمال وسطر البيانات من اليمين - اتقاس في
+        # العربي: الاسم ١-١٦٢ وسطر البيانات ٥٣-١٩١ في ليبل ١٩٢.
+        direction = text_direction(self.text(), self.layoutDirection())
+        alignment = QtWidgets.QStyle.visualAlignment(direction, self.alignment())
+        flags = int(alignment) | int(QtCore.Qt.TextSingleLine)
         self.style().drawItemText(
             painter, self.contentsRect(), flags, option.palette,
             self.isEnabled(), self.drawn_text(), self.foregroundRole())
