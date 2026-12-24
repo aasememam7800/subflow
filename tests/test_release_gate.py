@@ -264,6 +264,65 @@ class ResultsRecordTests(unittest.TestCase):
             self.assertTrue(text.endswith("after\n"))
 
 
+class TheStatusTableFollowsTheRows(unittest.TestCase):
+    """The door: update_results_file, the function the record job calls.
+
+    The table at the top of the results file was written by hand, so it still said
+    "msa | 0 of 40 | not measured yet" hours after a row proving otherwise had
+    been added below it. These cases hold the fix: the table is derived from the
+    rows, so a slot cannot read as unmeasured while its row is in the file.
+    """
+
+    def file(self, folder):
+        path = os.path.join(folder, "RESULTS.md")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("# results\n\n" + release_gate.STATUS_START + "\n"
+                         + release_gate.STATUS_END + "\n\n"
+                         + release_gate.RESULTS_START + "\n"
+                         "| Run/slot/model | Date | Head | Tree | Set | Lock | Model | Runtime | Slot / model | Clips / words | WER / CER / timing / coverage | Merge / drop / split |\n"
+                         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+                         + release_gate.RESULTS_END + "\n")
+        return path
+
+    def status(self, path):
+        text = open(path, encoding="utf-8").read()
+        return text.split(release_gate.STATUS_START, 1)[1].split(release_gate.STATUS_END, 1)[0]
+
+    def results(self, clips):
+        base = ResultsRecordTests()
+        base.setUp()
+        results = dict(base.results)
+        results["clips"] = [{"id": "msa-%02d" % position, "ref_words": 9}
+                            for position in range(40)]
+        results["summary"] = dict(base.results["summary"])
+        if clips is not None:
+            results["summary"]["clips"] = clips
+        return results, base.meta
+
+    def test_a_row_the_job_wrote_shows_up_as_measured(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self.file(folder)
+            results, meta = self.results(40)
+            release_gate.update_results_file(path, [release_gate.render_result_row(results, meta)])
+            status = self.status(path)
+            self.assertIn("| `msa` | 40 of 40 | complete |", status)
+
+    def test_with_no_rows_every_slot_reads_as_unmeasured(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self.file(folder)
+            release_gate.update_results_file(path, [])
+            self.assertIn("| `msa` | 0 of 40 | not measured yet |", self.status(path))
+
+    def test_a_partial_row_reads_as_partial(self):
+        # A partial run is refused before a row is written, so this is the table's
+        # own reading of a row: the derivation must still call 12 of 40 partial
+        # rather than complete, because the table is what a reader trusts.
+        row = ("| run | date | `head` | `tree` | v1 | `lock` | rev | runtime "
+               "| msa / small | 12 / 100 | metrics | diagnostics |")
+        self.assertIn("| `msa` | 12 of 40 | partial |",
+                      release_gate.render_status_table([row]))
+
+
 class FfmpegProvenanceTests(unittest.TestCase):
     LINE = ("ffmpeg version 9.1.0-full_build-www.gyan.dev Copyright (c) 2000-2025 "
             "the FFmpeg developers")
