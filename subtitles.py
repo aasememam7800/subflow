@@ -63,6 +63,7 @@ FAMILY_OF_LANG = {
 
 # سقف مدة الكارت في المسار الافتراضي: reflow بيقسّم أي كارت أطول من كده عند
 # حد كلمة، ومش بيقطع جوه كلمة، ومش بينتج جزء أقصر من MIN_SPLIT_SECONDS.
+PUNCT_CHARS = set(u".,!?\u061f\u060c:;\u061b\"'«»…-–—()[]{}<>*_/\\|`~+=#@$%^&")
 MAX_CUE_SECONDS = 7.0
 MIN_SPLIT_SECONDS = 0.6
 
@@ -372,7 +373,67 @@ def _halve_text(text, family):
     return " ".join(words[:best_cut]), " ".join(words[best_cut:])
 
 
-def _fit_duration(start, end, text, family, cap, floor):
+def word_starts_for(rows, word_clock):
+    """بدايات كلمات كل صف، من ساعة كلمات التفريغ، بالترتيب.
+
+    word_clock: [(start, end, text), ...] لكل كلمة فرّغها الموديل، بالترتيب.
+    الصف اللي عدد كلماته مش مطابق لعدده في الساعة بياخد []، والتقسيم بيرجع
+    للسلوك القديم بدل ما ياخد توقيت غلط - التطابق الغلط أسوأ من عدمه.
+    """
+    tokens = []
+    for word in word_clock or []:
+        text = _bare_token(word[2] if len(word) > 2 else "")
+        if text:
+            tokens.append((text, float(word[0])))
+    out = []
+    probe = 0
+    for row in rows:
+        wanted = [t for t in (_bare_token(word) for word in str(row[2]).split()) if t]
+        starts = []
+        local = 0
+        cursor = probe
+        while local < len(wanted) and cursor < len(tokens):
+            if tokens[cursor][0] == wanted[local]:
+                starts.append(tokens[cursor][1])
+                local += 1
+                cursor += 1
+            else:
+                cursor += 1
+        if local == len(wanted) and wanted:
+            probe = cursor
+            out.append(starts)
+        else:
+            out.append([])
+    return out
+
+
+def _bare_token(word):
+    """كلمة للمقارنة: بلا ترقيم ولا حركات ولا تطويل."""
+    text = "".join(char for char in str(word or "") if char not in PUNCT_CHARS)
+    text = "".join(char for char in text if not (u"\u064b" <= char <= u"\u0652"))
+    return text.replace(u"\u0640", "").strip().lower()
+
+
+def _cut_by_word_clock(text, word_starts, target):
+    """فهرس حد الكلمة الأقرب للوقت المستهدف، أو None لو التوقيت مش متاح.
+
+    التقسيم بالكلام: الحد بين اتنين سطرين لازم يقع على كلمة بتتقال، ومكانها في
+    الوقت هو اللي بيحدده، مش عدد حروف النص. بيرجّع None لو عدد التوقيتات مش
+    مطابق لعدد كلمات النص، لأن التطابق الغلط أسوأ من عدم الاستخدام.
+    """
+    words = str(text or "").split()
+    if len(words) < 2 or not word_starts or len(word_starts) != len(words):
+        return None
+    best = None
+    best_diff = None
+    for index in range(1, len(words)):
+        diff = abs(float(word_starts[index]) - float(target))
+        if best_diff is None or diff < best_diff:
+            best, best_diff = index, diff
+    return best
+
+
+def _fit_duration(start, end, text, family, cap, floor, word_starts=None):
     """يقسّم كارت واحد لحد ما كل جزء يبقى <= cap، عند حدود الكلمات.
 
     التقسيم بيقسم النص، فلما النص ما ينفعش يتقسم أكتر (كلمة واحدة) والمدى
@@ -386,29 +447,46 @@ def _fit_duration(start, end, text, family, cap, floor):
         return [[float(start), float(end), text]]
     if span < 2 * floor:
         return [[float(start), float(start) + cap, text]]
+    clock_cut = _cut_by_word_clock(text, word_starts, float(start) + span / 2.0)
+    if clock_cut is not None:
+        words = str(text).split()
+        left = " ".join(words[:clock_cut])
+        right = " ".join(words[clock_cut:])
+        mid = float(word_starts[clock_cut])
+        mid = min(max(mid, float(start) + floor), float(end) - floor)
+        if mid <= float(start) + 1e-6 or mid >= float(end) - 1e-6:
+            return [[float(start), float(end), text]]
+        return (_fit_duration(start, mid, left, family, cap, floor,
+                              word_starts[:clock_cut])
+                + _fit_duration(mid, end, right, family, cap, floor,
+                                word_starts[clock_cut:]))
     halves = _halve_text(text, family)
     if not halves:
         # كلمة واحدة أطول من السقف: الكلمة كاملة، والكارت عند السقف
         return [[float(start), float(start) + cap, text]]
     left, right = halves
+    # الوقت بيتوزّع بعدد الكلمات مش بعدد الحروف: الحرف مش وحدة صوت، والكلمة
+    # الطويلة في الكتابة بتتقال في وقت قصير. القياس على 100 ثانية كلام حقيقي
+    # طلّع حد فاصل متأخر 482 مللي، وكانت القطعة اللي واخدة نصيب أكبر من وقتها.
     weight = max(1, text_length(left)) + max(1, text_length(right))
     mid = float(start) + span * (max(1, text_length(left)) / float(weight))
     mid = min(max(mid, float(start) + floor), float(end) - floor)
     if mid <= float(start) + 1e-6 or mid >= float(end) - 1e-6:
         return [[float(start), float(end), text]]
-    return (_fit_duration(start, mid, left, family, cap, floor)
-            + _fit_duration(mid, end, right, family, cap, floor))
+    return (_fit_duration(start, mid, left, family, cap, floor, word_starts)
+            + _fit_duration(mid, end, right, family, cap, floor, word_starts))
 
 
-def _enforce_duration(rows, family, max_seconds=None, sources=None):
+def _enforce_duration(rows, family, max_seconds=None, sources=None, words=None):
     cap = float(MAX_CUE_SECONDS if max_seconds is None else max_seconds)
     floor = max(0.4, float(limits_for(family)["min_seconds"]))
     out = []
     out_sources = []
     for position, (start, end, text) in enumerate(rows):
         source = sources[position] if sources is not None and position < len(sources) else position
+        starts = words[position] if words and position < len(words) else None
         for piece_start, piece_end, piece_text in _fit_duration(
-                float(start), float(end), str(text), family, cap, floor):
+                float(start), float(end), str(text), family, cap, floor, starts):
             out.append([round(piece_start, 3), round(piece_end, 3),
                         wrap_forced(piece_text, family)])
             out_sources.append(source)
@@ -423,24 +501,38 @@ def long_cues(rows, max_seconds=None):
             for start, end, text in rows if float(end) - float(start) > cap + 1e-6]
 
 
-def reflow(rows, family, max_chars=None, extend=True, max_seconds=None):
+def _snap_to_word(starts, estimate, low, high):
+    """أقرب بداية كلمة للتقدير، جوه حدود الصف.
+
+    بيتنادى بس لما توقيت الكلمات يكون متاح للتشغيل ده. الغرض إن الحد ما يقعش
+    في نص كلمة: السطر الجديد يبدأ مع أول كلمة بتتقال، مش بعدها.
+    """
+    inside = [float(value) for value in starts
+              if low + 0.05 < float(value) < high - 0.05]
+    if not inside:
+        return estimate
+    nearest = min(inside, key=lambda value: abs(value - estimate))
+    return nearest
+
+
+def reflow(rows, family, max_chars=None, extend=True, max_seconds=None, words=None):
     """بيقسّم الكروت الطويلة لكروت أكتر، بس لو فيه وقت كفاية للقراءة."""
-    return _reflow(rows, family, max_chars, extend, max_seconds)[0]
+    return _reflow(rows, family, max_chars, extend, max_seconds, words=words)[0]
 
 
 def reflow_with_source(rows, family, max_chars=None, extend=True, max_seconds=None,
-                       hard_breaks=None):
+                       hard_breaks=None, words=None):
     """زي reflow، وبيرجّع كمان فهرس الصف الأصلي لكل كارت ناتج.
 
     محتاجينها عشان تقرير الثقة يتكتب على نفس كروت الـSRT النهائي: كل كارت
     جديد بياخد إشارات الصف اللي اتقسم منه. وhard_breaks صفوف ما تتلمش مع
     اللي جنبها، فالسطر المحجوب يفضل كارت لوحده ومكانه معروف.
     """
-    return _reflow(rows, family, max_chars, extend, max_seconds, hard_breaks)
+    return _reflow(rows, family, max_chars, extend, max_seconds, hard_breaks, words)
 
 
 def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None,
-            hard_breaks=None):
+            hard_breaks=None, words=None):
     info = limits_for(family)
     limit = int(max_chars or info["max_chars"])
     per_card = limit * info["max_lines"]
@@ -464,12 +556,19 @@ def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None,
         total = sum(max(1, text_length(piece)) for piece in pieces) or 1
         cursor = float(start)
         span = available
+        row_words = (words[position] if words and position < len(words) else None)
         for piece_index, piece in enumerate(pieces):
             share = max(1, text_length(piece)) / float(total)
             if piece_index == len(pieces) - 1:
                 piece_end = float(end)
             else:
                 piece_end = cursor + span * share
+                # التقسيم بالنسب تقدير: بيحسب الوقت من عدد الكلمات، والكلمة
+                # مش بتاخد وقت ثابت. لما توقيت الكلمات متاح بنقفل الفرق ده
+                # ونحط الحد على أقرب كلمة، لأن اللي بيتشاف هو السطر بيوصل
+                # مع الصوت ولا بعده.
+                if row_words:
+                    piece_end = _snap_to_word(row_words, piece_end, cursor, float(end))
             if piece_end <= cursor + 0.2:
                 piece_end = cursor + 0.2
             result.append([round(cursor, 3), round(min(piece_end, float(end)), 3),
@@ -478,7 +577,7 @@ def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None,
             cursor = piece_end
     if extend:
         result, sources = balance(result, family, sources, hard_breaks=hard_breaks)
-    return _enforce_duration(result, family, max_seconds, sources)
+    return _enforce_duration(result, family, max_seconds, sources, words)
 
 
 def balance(rows, family, sources=None, hard_breaks=None):

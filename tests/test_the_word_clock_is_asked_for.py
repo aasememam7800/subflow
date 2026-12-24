@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""مش بنطلب word timestamps من الموديل، والسبب مكتوب في الكود نفسه.
+"""بنطلب من الموديل محاذاة الكلمات، وبنستهلكها في مكان بيبان.
 
-العيب: التطبيق كان بيطلب محاذاة كلمات (word_timestamps=True) في كل ملف، وما
-بيقراهاش في أي مكان: الصف بيتكتب (start, end, text) من المقطع، والتقسيم
-بيتحسب بنسبة عدد الحروف (subtitles.py). يعني كلفة فك تشفير في كل ملف، ومسار
-تقسيم شكله أدق مما هو.
+القرار القديم (P1-10) كان بيقول: مفيش حاجة بتقرا المحاذاة، فمش بنطلبها. الحاجة
+اللي بتقراها بقت موجودة: تقسيم الكارت اللي بيعدّي 7 ثواني بياخد حدّه من ساعة
+الكلمات (subtitles._fit_duration)، لأن الحد المحسوب بنسبة الحروف طلّع سطر
+متأخر 482 مللي على 100 ثانية كلام حقيقي.
 
-القياس اللي القرار اتبنى عليه (من اللي عمله الـqueue على set v1):
-  - على small، عند 38 حد كارت: نسبة الحروف متوسط 628 مللي مقابل 759
-    للمحاذاة، الوسيط 619 مقابل 730، ونسبة الحروف كسبت 29 حد مقابل 9.
-  - في أول ست مقاطع بالـsmall، ولا مقطع عدّى 84 حرف للكارت، يعني التقسيم
-    نفسه ما اشتغلش.
-  - large-v3 ما اتحمّلش على أي من الجهازين (2 جيجا، مفيش swap)، فالموديل
-    اللي محاذاته أضعف هو اللي اتقاس.
+القياس اللي بيفتح الباب ده من تاني، على نفس المقطع (small, int8, beam 5, VAD):
+  - نسبة الحروف: أوسخ حد 482 مللي، 1 من 23 حد فوق 300.
+  - العدّ بالكلمات: أوسخ حد 700 مللي - أسوأ، مرفوض.
+  - ساعة الكلمات: 23 من 23 عند 0 مللي.
+  - الكلفة: 3 تشغيلات لكل وضع على نفس الجهاز، زمن transcribe لكل 100 ثانية
+    صوت: 29.54s بدون المحاذاة (وسيط) و30.34s معاها - +2.7%.
 
-البوابة: video_clean.process_one — اللي بتنده transcribe() على الموديل.
+البوابة: video_clean.process_one — اللي بتنده transcribe() على الموديل، وبتجمّع
+ساعة الكلمات من المقاطع اللي بتتساب.
 """
 import io
 import os
@@ -66,7 +66,7 @@ class BeforeWhisper(Exception):
     pass
 
 
-class WeDoNotAskForWordTimings(unittest.TestCase):
+class TheWordClockIsAskedForAndUsed(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="word-times-")
         self.old = (video_clean.APP_DATA, video_clean.WORK_DIR, video_clean.OUT_DIR)
@@ -107,16 +107,44 @@ class WeDoNotAskForWordTimings(unittest.TestCase):
         self.assertTrue(RecordingModel.calls, "the model was never asked to transcribe")
         return RecordingModel.calls[0]
 
-    def test_the_model_is_not_asked_for_word_timings(self):
+    def test_the_model_is_asked_for_word_timings(self):
         used = self._transcribe_kwargs(dict(self.settings))
-        self.assertNotIn("word_timestamps", used,
-                         "the app still pays for word timings it never reads: %r" % (used,))
+        self.assertIs(used.get("word_timestamps"), True,
+                      "the splitter reads the word clock, so the clock must be asked for: %r"
+                      % (used,))
 
-    def test_a_stored_preference_does_not_put_the_request_back(self):
-        """الإعداد القديم يفضل مخزّن، لكنه ما يرجّعش الطلب ولا يوقف الملف."""
-        used = self._transcribe_kwargs(dict(self.settings, word_times=True))
-        self.assertNotIn("word_timestamps", used,
-                         "a stored word_times=True still reaches the model: %r" % (used,))
+    def test_a_stored_preference_does_not_change_the_request(self):
+        """الإعداد القديم مخزّن، وما بيفرقش: الطلب واحد في الحالتين."""
+        off = self._transcribe_kwargs(dict(self.settings))
+        RecordingModel.calls = []
+        on = self._transcribe_kwargs(dict(self.settings, word_times=True))
+        self.assertEqual(off.get("word_timestamps"), on.get("word_timestamps"))
+
+    def test_the_clock_reaches_the_splitter(self):
+        """الكلمات اللي رجعت من الموديل بتوصل للتقسيم، مش بتترمي."""
+        segment_words = [types.SimpleNamespace(start=0.0, end=0.4, word=" hello"),
+                         types.SimpleNamespace(start=0.4, end=0.9, word=" there")]
+        original = FakeSegment.__init__
+
+        def with_words(self, start, end, text):
+            original(self, start, end, text)
+            self.words = segment_words
+
+        FakeSegment.__init__ = with_words
+        self.addCleanup(setattr, FakeSegment, "__init__", original)
+        seen = {}
+        real = video_clean.subtitles.word_starts_for
+
+        def spy(rows, clock):
+            seen["clock"] = list(clock)
+            return real(rows, clock)
+
+        video_clean.subtitles.word_starts_for = spy
+        self.addCleanup(setattr, video_clean.subtitles, "word_starts_for", real)
+        self._transcribe_kwargs(dict(self.settings))
+        self.assertEqual([round(entry[0], 3) for entry in seen.get("clock", [])],
+                         [0.0, 0.4],
+                         "the word clock never reached the splitter")
 
 
 if __name__ == "__main__":
