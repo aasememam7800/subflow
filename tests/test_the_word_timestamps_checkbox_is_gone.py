@@ -84,5 +84,28 @@ class AStoredKeyDoesNotChangeTheResume(unittest.TestCase):
                             "changing the language no longer changes the identity")
 
 
+    def test_nothing_in_the_module_names_the_key_in_code(self):
+        """الوحدة كلها ما بتسمّيش المفتاح في كود: أي كاتب أو قارئ لازم يسمّيه.
+
+        الفحص القديم كان بيدوّر على تخزين Subscript جوّه كلاس App بس، فكاتب
+        في مكان تاني - أو Checkbutton بيربط المفتاح - كان بيعدّي. الاسم نفسه
+        في الكود هو الدليل: مفيش اسم، مفيش كاتب. التعليقات مستثناة لأنها
+        بتشرح إيه اللي اتشال.
+        """
+        import io as _io
+        import tokenize
+        named = []
+        module_path = os.path.join(ROOT, "video_clean.py")
+        with _io.open(module_path, encoding="utf-8") as handle:
+            for token in tokenize.generate_tokens(handle.readline):
+                if token.type == tokenize.COMMENT:
+                    continue
+                if token.string.strip("'\"") == "word_times":
+                    named.append(token.string)
+        self.assertEqual(named, [],
+                         "the module still names the key in code, so it is still written "
+                         "or read somewhere: %r" % (named,))
+
+
 if __name__ == "__main__":
     unittest.main()
