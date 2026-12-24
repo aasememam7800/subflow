@@ -212,6 +212,10 @@ class PresetCard(QtWidgets.QFrame):
         engine_widget = QtWidgets.QWidget()
         engine_widget.setLayout(engine_row)
         engine_row.setContentsMargins(0, 0, 0, 0)
+        # جملة عن عيلة المحركات، تحت القايمة: حقيقة عن الاختيار كله، مش سبب
+        # لمحرك واحد. خانة «السبب» جنب المحرك معناها واحد بس: ليه مش قادر يشتغل.
+        self.family_note = label("", "Hint")
+        self.family_note.setWordWrap(True)
 
         grid.addWidget(self.name_label, 0, 0)
         grid.addWidget(self.name, 0, 1)
@@ -219,6 +223,7 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(pair_widget, 0, 3)
         grid.addWidget(self.engine_label, 0, 4)
         grid.addWidget(engine_widget, 0, 5)
+        grid.addWidget(self.family_note, 2, 0, 1, 6)
         grid.addWidget(self.out_label, 1, 0)
         grid.addWidget(self.out, 1, 1)
         grid.addWidget(self.naming_label, 1, 2)
@@ -264,6 +269,7 @@ class PresetCard(QtWidgets.QFrame):
         self.local_chip.setText(tr("engine_local"))
         self.cloud_chip.setText(tr("engine_cloud"))
         self.note.setText(tr("engine_note"))
+        self.family_note.setText(tr("engine_family_note"))
         self.device_label.setText(tr("device"))
         self.quality_label.setText(tr("quality"))
         self.music_btn.setText(tr("nav_music"))
@@ -347,7 +353,28 @@ class PresetCard(QtWidgets.QFrame):
             self.batch.engine.log_exception("engine %s failed" % which)
             return ""
         key = self._REASON_KEYS.get(str(code or ""))
+        if str(code or "") == "models_missing":
+            # الاسم والحجم قبل التنزيل، مش «الموديلات ناقصة» بلا تفاصيل
+            named = self._models_text()
+            if named:
+                return named
         return tr(key) if key else ""
+
+    def _models_text(self):
+        """«ar→en (78 MB)» للحزم الناقصة للزوج المختار، أو "" لو مفيش ناقص."""
+        ask = getattr(self.batch.engine, "missing_models", None)
+        if not callable(ask):
+            return ""
+        try:
+            pairs = ask(self.src.currentData() or "", self.dst.currentData() or "")
+        except Exception:
+            self.batch.engine.log_exception("missing_models failed")
+            return ""
+        if not pairs:
+            return ""
+        named = ", ".join("%s (%d MB)" % (str(pair).replace("_", "\u2192"), int(mb or 0))
+                          for pair, mb in pairs)
+        return tr("engine_models_missing_named") % named
 
     def _refresh_engine_reason(self):
         text = self._reason_text("note")
@@ -375,6 +402,10 @@ class PresetCard(QtWidgets.QFrame):
             self.batch.engine.log_exception("engine run problem failed")
             return ""
         key = self._REASON_KEYS.get(str(code or ""))
+        if str(code or "") == "models_missing":
+            named = self._models_text()
+            if named:
+                return named
         if (str(code or "") in ("engine_missing", "models_missing")
                 and self.batch.mode == MODE_TRANSCRIBE):
             # نسخ فقط: التشغيل ده مش بيترجم، فمحرك الترجمة مش شرط للبدء.

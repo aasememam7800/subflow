@@ -626,6 +626,7 @@ def translate_rows(models_dir, src, dst, rows, engine="auto",
 # ثم Index، وArgos fallback فقط (FLORES-200 كامل: Hy-MT3 ‏55.3 مقابل
 # Argos ‏45.4 في en->ar). الأونلاين لا يدخل إلا بسماح صريح في السياسة.
 AUTO_ORDER = ("hy-mt3", "index", "argos")
+LOCAL_MODEL_ENGINES = ("hy-mt3", "hymt3", "argos")
 
 
 # رسايل بتوصل كنص ترجمة بحالة 200: حصة خلصت، حد طول، زوج لغات غلط.
@@ -1087,7 +1088,7 @@ def engine_needs_key(name):
     return str(name or "").strip().lower() in CLOUD_KEY_FIELDS
 
 
-def engine_blocker(name, settings=None, src="", dst=""):
+def engine_blocker(name, settings=None, src="", dst="", models_dir=None):
     """سبب إن المحرك ده مش قادر يشتغل دلوقتي، أو "" لو مفيش مانع.
 
     بيرجّع كود ثابت مش نص، عشان الواجهة تقول السبب بلغتها والاختبارات تتحقق
@@ -1100,6 +1101,18 @@ def engine_blocker(name, settings=None, src="", dst=""):
     name = str(name or "").strip().lower()
     if name == "argos" and src and dst and src != dst and not route(src, dst):
         return "no_route"
+    # الموديل المحلي الناقص: البطاقة كانت بتقول «مفيش مانع» للمحركات المحلية
+    # وهي مش قادرة تشتغل، فالمستخدم يعرف بعد ما يدوس ترجمة. السؤال هنا بقى
+    # نفس السؤال اللي التشغيل بيسأله، وبنفس الكود اللي الواجهة بتترجمه لنص.
+    if models_dir is not None and name in LOCAL_MODEL_ENGINES:
+        if not engine_ready(name, models_dir, src, dst):
+            return "models_missing"
+    if name == "auto" and models_dir is not None and src and dst:
+        # السلسلة المحلية: لو ولا محرك محلي جاهز للزوج ده، «تلقائي» مش هيلاقي
+        # حاجة يشتغل بيها، والسبب هو نفس الموديل الناقص.
+        if not any(engine_ready(local, models_dir, src, dst)
+                   for local in ("hy-mt3", "argos")):
+            return "models_missing"
     if not is_online_engine(name):
         return ""
     settings = settings or {}
@@ -1118,10 +1131,26 @@ def engine_blocker(name, settings=None, src="", dst=""):
     return ""
 
 
-def engine_note(name, settings=None, src="", dst=""):
-    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي جاهز."""
+def missing_models(models_dir, src="", dst=""):
+    """الحزم الناقصة للزوج ده: [(الزوج, الحجم بالميجا)]، و[] لو مفيش ناقص.
+
+    البطاقة بتكتب الاسم والحجم قبل التنزيل، فالمستخدم يعرف هو مستني إيه.
+    """
+    if models_dir is None or not src or not dst or src == dst:
+        return []
+    pairs = missing(models_dir, src, dst)
+    return [(pair, SIZES_MB.get(pair, 0)) for pair in pairs]
+
+
+def engine_note(name, settings=None, src="", dst="", models_dir=None):
+    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي جاهز.
+
+    models_dir بيتمرّر للـblocker: من غيره النص اللي بيتعرض جنب المحرك ما
+    بيعرفش إن الموديل المحلي ناقص، والتسمية (الزوج والحجم) بتفضل في مسار
+    التشغيل لوحده.
+    """
     name = str(name or "").strip().lower()
-    blocker = engine_blocker(name, settings, src, dst)
+    blocker = engine_blocker(name, settings, src, dst, models_dir=models_dir)
     if blocker:
         return blocker
     if not is_online_engine(name):

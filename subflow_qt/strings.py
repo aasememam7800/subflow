@@ -736,6 +736,8 @@ _TABLE = {
                        "This build does not have the chosen engine. Pick another one from the list."),
     "engine_models_missing": ("الموديلات المحلية اللي المحرك ده محتاجها مش منزّلة على الجهاز. نزّلها الأول، أو اختار محرك تاني.",
                               "The offline models this engine needs are not installed. Download them first, or pick another engine."),
+    "engine_models_missing_named": ("الموديل المحلي الناقص: %s. نزّله من هنا قبل ما تدوس ترجمة، أو اختار محرك تاني.",
+                                    "The local model is missing: %s. Download it here before you press translate, or pick another engine."),
     "translate_merge_report": ("سيبنا %d سطر معدّل، وحدّثنا %d، و%d أصله اتغيّر",
                                "Kept %d edited line(s), refreshed %d, %d out of date"),
     "translate_merge_translated": ("وترجمنا %d سطر معدّل لأنك طلبت.",
@@ -979,6 +981,8 @@ _TABLE = {
     'engine_cloud': ('سحابي', 'Online'),
     'engine_note': ('محلي = Auto: Hy-MT3 الأول وبعده Argos، والاتنين على الجهاز - النص ما يطلعش منه. سحابي = المحركات اللي بتبعت النص بره: MyMemory وGoogle وDeepL وGoogle Cloud لو مفعّلين.',
                     'On this PC = Auto: Hy-MT3 first, then Argos, all on your machine and the text never leaves it. Online = the engines that send the text out: MyMemory, Google, and DeepL or Google Cloud when they are set up.'),
+    'engine_family_note': ('المحرك المحلي بيشتغل أوفلاين وببلاش، والأونلاين بيقرا أحسن في الغالب. إحنا ما قسناش ولا واحد منهم على نوع النص بتاعك، فجرّب على سطرين قبل ما تحرق ملف كامل.',
+                           'The local engine runs offline and free; the online engines generally read better. We have not measured either on your kind of text, so try a couple of lines before burning a whole file.'),
     'engine_place_unknown': ('مكان غير معروف', 'place unknown'),
     # المحرك نفسه اللي مش معروف: الفوتر بيقول كده بدل ما يسمّي محرك ما اتأكدش منه
     'engine_not_known': ('مش معروف', 'not known'),
