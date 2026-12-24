@@ -195,6 +195,12 @@ def collect(api, number, head_sha, issuers, comments=None, lands=None):
             except vr.VerdictError as error:
                 problems.append("comment %s: %s" % (comment.get("id"), error))
                 continue
+            why = vr.check_prose(body, validated)
+            if why:
+                # A record that does not say who says it is not a verdict the
+                # gate may count, however well-formed its block is.
+                problems.append("comment %s: %s" % (comment.get("id"), why))
+                continue
             candidates.append({
                 "record": validated,
                 "comment_id": comment.get("id"),

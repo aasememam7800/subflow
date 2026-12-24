@@ -133,7 +133,10 @@ class UnreadableBlocks(unittest.TestCase):
             "scope": "engine.py", "evidence": ["7/7 checks"],
             "not_tested": [],
         }
-        api = FakeApi([comment("<!-- subflow-verdict v1\n%s\n-->"
+        api = FakeApi([comment("<!-- subflow-verdict v1\n%s\n-->\n\n"
+                               "A record with prose, so it is refused for its "
+                               "base and not for its shape.\n\n"
+                               "\u2014 Aasem Emam, written by his assistant"
                                % json.dumps(rec))])
         # The merge question is answered by a stand-in: a test must not depend
         # on which commits happen to exist in the checkout it runs in.
@@ -261,6 +264,67 @@ class LandsAsReadTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("2.38", why)
         self.assertIn("unreadable git version", why)
+
+
+def signed(body, name="Aasem Emam"):
+    """A comment the way a real record arrives: prose, then the signature."""
+    return (body + "\n\nThis is the record for this head, and this is why it "
+            "says what it says.\n\n\u2014 %s, written by his assistant" % name)
+
+
+class ARecordHasToSayWhoSaysIt(unittest.TestCase):
+    """The door: a comment on the pull request, read by collect(), decided by the gate.
+
+    The hole this closes was not in the parser. A well-formed block posted by
+    anyone from the shared account was counted as a verdict, which is how five
+    records signed with a name that is not the issuer's came to sit on pull
+    requests as if they were the issuer's. So these cases go through collect(),
+    the way the gate reads comments, and they assert on the reason the gate
+    gives rather than on an exception.
+    """
+
+    def record(self, layer="code"):
+        return {
+            "schema": "subflow.verdict/v1", "pr": 173, "layer": layer,
+            "verdict": "approve", "issuer": "aasememam7800",
+            "issued_at": "2026-12-19T21:09:00Z", "head_sha": HEAD,
+            "base_sha": BASE, "scope": "engine.py", "evidence": ["7/7 checks"],
+            "not_tested": [],
+        }
+
+    def decide(self, body):
+        api = FakeApi([comment(body)])
+        return verdict_gate.collect(
+            api, 173, HEAD, {"aasememam7800"},
+            lands=lambda head, tip: (True, ""))
+
+    def block(self, layer="code"):
+        return "<!-- subflow-verdict v1\n%s\n-->" % json.dumps(self.record(layer))
+
+    def test_a_signature_naming_someone_else_is_refused_with_both_names(self):
+        result = self.decide(signed(self.block(), name="Mohamed"))
+        entry = result["layers"]["code"]
+        self.assertFalse(entry["passed"])
+        reason = " ".join(result["problems"])
+        self.assertIn("Mohamed", reason)
+        self.assertIn("aasememam7800", reason)
+
+    def test_a_comment_that_is_only_a_block_is_refused(self):
+        result = self.decide(self.block())
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertIn("only a verdict block", " ".join(result["problems"]))
+
+    def test_a_record_with_prose_and_the_right_signature_still_passes(self):
+        result = self.decide(signed(self.block("code")))
+        self.assertTrue(result["layers"]["code"]["passed"],
+                        result["layers"]["code"].get("reason"))
+        self.assertEqual([], result["problems"])
+
+    def test_a_signature_without_the_phrase_is_refused(self):
+        body = self.block() + "\n\n\u2014 Aasem Emam\n"
+        result = self.decide(body)
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertIn("written by his assistant", " ".join(result["problems"]))
 
 
 if __name__ == "__main__":
