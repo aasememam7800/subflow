@@ -555,6 +555,18 @@ class ChildOutputIsReadAsUtf8(unittest.TestCase):
         self.assertIn("ok", result.stdout)
 
     def test_an_arabic_message_from_a_child_round_trips(self):
+        # The child writes UTF-8 bytes itself, on purpose. On a Windows runner
+        # whose code page is cp1252 the child's own `print` of Arabic dies with
+        # UnicodeEncodeError before it writes anything, and the read comes back
+        # empty - which would make this test agree with itself for the wrong
+        # reason. What is under test is the reader's decode, so the child writes
+        # the bytes and the assertion first insists the child actually wrote.
         text = "تعذر قراءة نسخة المشغّل"
-        result = run_captured([sys.executable, "-c", "print(%r)" % text])
+        code = ("import sys; "
+                "sys.stdout.buffer.write(%r.encode('utf-8')); "
+                "sys.stdout.buffer.flush()" % text)
+        result = run_captured([sys.executable, "-c", code])
+        self.assertEqual(0, result.returncode,
+                         "the child did not write: " + (result.stdout or "")
+                         + (result.stderr or ""))
         self.assertEqual(text, result.stdout.strip())
