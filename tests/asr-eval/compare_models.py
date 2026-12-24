@@ -96,7 +96,7 @@ def main(argv=None):
 
     os.makedirs(args.out, exist_ok=True)
     timing_path = os.path.join(args.out, "timing.jsonl")
-    done = {row["clip"] for row in read_timing(timing_path)}
+    done = {row["clip"] for row in read_timing(timing_path) if row.get("cues")}
 
     from faster_whisper import WhisperModel
     load_started = time.time()
@@ -107,6 +107,7 @@ def main(argv=None):
 
     started = time.time()
     ran = 0
+    failed = []
     for clip in clips:
         if clip["id"] in done:
             continue
@@ -121,7 +122,11 @@ def main(argv=None):
         wall = time.time() - clip_started
         srt_path = os.path.join(args.out, clip["id"] + ".srt")
         if not rows:
-            open(srt_path, "w", encoding="utf-8").close()
+            # A clip that produced no cues is a failure, and it stays one: an
+            # empty SRT would satisfy the completeness check and be scored as if
+            # it had been transcribed. Nothing is written, and the clip is not
+            # marked done, so the next sitting tries it again.
+            failed.append(clip["id"])
         else:
             detected = language or str(getattr(info, "language", "") or "")
             fixed_rows, sources = subtitles.reflow_with_source(
@@ -154,6 +159,10 @@ def main(argv=None):
           "load %.1f s" % (label, len(rows), len(clips), audio, wall,
                            (wall / audio) if audio else 0.0,
                            max([row["peak_mb"] or 0 for row in rows] or [0]), load_seconds))
+    if failed:
+        print("%d clip(s) produced no cues and were not written: %s" %
+              (len(failed), ", ".join(failed)), flush=True)
+        return 1
     return 0
 
 
