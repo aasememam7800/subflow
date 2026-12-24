@@ -146,6 +146,7 @@ as a number; it is not described as "quality checked" or as a pass.
 | Run/slot/model | Measured at UTC | Target head | Target tree | Set | Lock SHA-256 | Model revision | Runtime | Slot / model | Clips / words | WER / CER / start bias / start MAE / coverage | Merged / dropped / split |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 51546410017/1:msa:small | 2026-12-24T08:38:52Z | `ce4bdea707ec88a72a514613d9ce4b0b56952744` | `e2139f7b9c2895d9b2eb8ecca8116c3113910544` | v1 | `8954b218a37a42f4e3063b9c4a8dcdaedc4579378850c0b0480a5f4553c5efd2` | Systran/faster-whisper-small@536b0662742c02347bc0e980a01041f333bce120 | Python 3.11.9; faster-whisper 1.2.1; ctranslate2 4.9.3 | msa / small | 40 / 353 | 24.9% / 8.4% / +451 ms / 451 ms / 100.0% | 0 / 0 / 4 |
+| 51572030273/1:msa:large-v3 | 2026-12-24T11:26:34Z | `7b1585b4aefe1344ca9213009ca281c5c35af4fe` | `9bfba0586e7ecf6250982bac19dac3cccf30edc9` | v1 | `8954b218a37a42f4e3063b9c4a8dcdaedc4579378850c0b0480a5f4553c5efd2` | Systran/faster-whisper-large-v3@edaa852ec7e145841d8ffdb056a99866b5f0a478 | Python 3.11.9; faster-whisper 1.2.1; ctranslate2 4.9.3 | msa / large-v3 | 40 / 353 | 9.1% / 2.2% / +454 ms / 454 ms / 100.0% | 0 / 0 / 0 |
 <!-- release-gate-results:end -->
 
 ## What this branch does not do
