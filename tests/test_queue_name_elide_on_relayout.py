@@ -19,6 +19,7 @@
 """
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,7 +31,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Workspace.resizeEvent بتسأل minimumSizeHint بتاع الطابور، فالتخطيط بيتنفّذ
 # متزامن والقص بيقع جوّاه.
 COMMON = r'''
-import os, sys
+import os, shutil, subprocess, sys, tempfile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = %(root)r
 sys.path.insert(0, ROOT)
@@ -53,9 +54,17 @@ window = MainWindow(engine, values)
 window.resize(1440, 900)
 window.show()
 app.processEvents()
-folder, paths = test_qt.WorkspaceFixture().files("clip.mp4")
+# الملف لازم يبقى ملف فيديو حقيقي: الفحص القديم كان بيبني mp4 مش صالح (b"v")،
+# ومشغّل الوسائط بيشتكي منه (moov atom not found) وبيخرج برمز غير صفر قبل ما
+# الفحص يوصل لآخره. بنولّد ملف صغير بـffmpeg ونتأكد إنه mp4 فعلًا قبل ما نستخدمه.
+folder = tempfile.mkdtemp()
 arabic = os.path.join(folder, "تسجيل اجتماع الفريق الطويل جدا رقم ٣ عن الخطة.mp4")
-os.rename(paths[0], arabic)
+subprocess.run([shutil.which("ffmpeg"), "-y", "-f", "lavfi", "-i",
+                "color=c=black:s=64x64:d=1", "-pix_fmt", "yuv420p", arabic],
+               capture_output=True)
+if b"ftyp" not in open(arabic, "rb").read(12):
+    print("fixture is not a valid mp4", flush=True)
+    sys.exit(2)
 window.add_paths([arabic])
 app.processEvents()
 window.workspace.queue.rebuild()
@@ -82,6 +91,7 @@ print("tooltip=" + row.name.toolTip(), flush=True)
 '''
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is needed for a valid fixture")
 class TheQueueCardNameSurvivesARelayout(unittest.TestCase):
     def run_scenario(self, script):
         path = None

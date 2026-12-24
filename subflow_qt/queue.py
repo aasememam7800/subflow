@@ -303,6 +303,10 @@ class QueueRow(QtWidgets.QFrame):
         holder_layout.addWidget(self.stage_list)
         self.stage_holder.setVisible(self.expanded)
         column.addWidget(self.stage_holder)
+        # عرض سطر السبب بييجي من الليّ أوت بعد أول حساب، والقص بيعتمد عليه.
+        # الفلتر بيتحط في الآخر: الـwidgets كلها موجودة، فحدث resize وقت البناء
+        # ما بيوصلش لدالة بتسأل عن حاجة لسه ما اتولدتش.
+        self.reason.installEventFilter(self)
 
     # ---------- نصوص ----------
     def _leading_mark(self):
@@ -443,7 +447,14 @@ class QueueRow(QtWidgets.QFrame):
         نفسه، واللينك بياخد مكانه في الآخر."""
         metrics = QtGui.QFontMetrics(self.reason.font())
         link = metrics.horizontalAdvance(tr("log_word")) + 18     # اللينك والشرطة
-        available = max(60, self.reason.width() - link)
+        # الليبل لسه ما اخدش عرضه: بنحسب من عرض الصف بدل ما نقص على ٦٠ بكسل
+        # («bad au…» بدل السبب كله). أول ما الليبل ياخد عرضه بيتعاد القص.
+        width = self.reason.width()
+        if width <= 0:
+            chip = getattr(self, "chip", None)
+            width = _name_room(self.contentsRect().width(),
+                               chip.sizeHint().width() if chip is not None else 0)
+        available = max(60, width - link)
         return metrics.elidedText(str(reason), QtCore.Qt.ElideRight, available)
 
     def _chip_text(self):
@@ -602,8 +613,18 @@ class QueueRow(QtWidgets.QFrame):
             room = min(room, self.name.width())
         full = self._name_full or (self._leading_mark()
                                    + bidi.filename(self.entry.name))
-        elided = self.name.fontMetrics().elidedText(
-            full, QtCore.Qt.ElideMiddle, room)
+        metrics = self.name.fontMetrics()
+        elided = metrics.elidedText(full, QtCore.Qt.ElideMiddle, room)
+        # القص بيرجّع نص أوسع من اللي اتطلب في نصوص عربية (ElideMiddle بيختار
+        # حدود كلمات، وممكن يعدّي الطلب بمسافة حرف): القياس على الشاشة قال
+        # label 273 / text 279. بنعيد القص على أضيق لحد ما يدخل فعلًا. الحد
+        # الأعلى للفات قليل ومكتوب، فالحلقة ما بتطولش.
+        for _ in range(40):
+            over = metrics.horizontalAdvance(elided) - room
+            if over <= 0 or room <= 8:
+                break
+            room -= over
+            elided = metrics.elidedText(full, QtCore.Qt.ElideMiddle, room)
         if elided != self.name.text():
             self.name.setText(elided)
 
@@ -656,6 +677,11 @@ class QueueRow(QtWidgets.QFrame):
         الاسم، ونسخة الفرع بتراقب سطر المرحلة. لو سبناها مكررة، واحدة بس
         اللي بتتنفّذ، فالدمج بيجمعهم هنا.
         """
+        if watched is self.reason and event.type() in (QtCore.QEvent.FontChange,
+                                                       QtCore.QEvent.Resize):
+            # سطر السبب بيتقص بعرضه هو كمان، ووقت أول حساب لسه ما اخدش عرضه
+            # من الليّ أوت: القص على عرض صغير بيسيب «bad au…» بدل السبب كله.
+            self._schedule_texts()
         if watched is self.name and event.type() in (QtCore.QEvent.FontChange,
                                                      QtCore.QEvent.Resize):
             # نفس السبب: تغيير الخط وتغيير عرض الليبل بيوصلوا جوّه relayout،
@@ -663,8 +689,8 @@ class QueueRow(QtWidgets.QFrame):
             # أوت يديه عرض جديد القص لازم يتعاد - وإلا بيفضل على عرض قديم
             # والنص بيطلع أوسع من الليبل.
             self._schedule_texts()
-        if watched is self.stage_line and event.type() in (QtCore.QEvent.Show,
-                                                           QtCore.QEvent.Hide):
+        if watched is getattr(self, "stage_line", None) and event.type() in (
+                QtCore.QEvent.Show, QtCore.QEvent.Hide):
             self._apply_height()
         return super(QueueRow, self).eventFilter(watched, event)
 
