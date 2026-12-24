@@ -441,11 +441,15 @@ def needs_review(signal, thresholds=None):
     return False
 
 
-def align_signals(rows, kept_rows, signals):
+_NO_DEFAULT = object()
+
+
+def align_signals(rows, kept_rows, signals, default=_NO_DEFAULT):
     """يحاذي الإشارات بعد حذف سطور (drop_repetitions) بمطابقة تسلسلية.
 
     kept_rows نسخ مرتبة من جزء من rows، فالمطابقة بالترتيب آمنة حتى مع
-    سطور متطابقة متكررة. أي سطر محفوظ بلا مقابل ياخد إشارة فارغة.
+    سطور متطابقة متكررة. أي سطر محفوظ بلا مقابل ياخد إشارة فارغة - أو
+    `default` لو اتحدد، وده اللي لغات السطور بتستخدمه.
     """
     signals = list(signals or [])
     out = []
@@ -460,13 +464,20 @@ def align_signals(rows, kept_rows, signals):
                     and str(row[2]) == str(kept[2])):
                 found = cursor - 1
                 break
-        out.append(signals[found] if found is not None and found < len(signals)
-                   else confidence_signal(None))
+        if found is not None and found < len(signals):
+            out.append(signals[found])
+        else:
+            out.append(confidence_signal(None) if default is _NO_DEFAULT else default)
     return out
 
 
-def confidence_report(rows, signals):
-    """تقرير جانبي: كل سطر بإشاراته وحكم المراجعة، وملخص بلا نسب مخترعة."""
+def confidence_report(rows, signals, languages=None):
+    """تقرير جانبي: كل سطر بإشاراته وحكم المراجعة، وملخص بلا نسب مخترعة.
+
+    اللغة بتتكتب مع السطر لما تكون معروفة: الترجمة بعدين بتترجم كل سطر من
+    لغته، والـSRT نفسه مش بيحمل لغة، فالمكان الطبيعي ليها هو التقرير اللي
+    جنبه.
+    """
     entries = []
     flagged = 0
     for index, row in enumerate(rows or []):
@@ -481,6 +492,7 @@ def confidence_report(rows, signals):
             "no_speech_prob": signal.get("no_speech_prob"),
             "compression_ratio": signal.get("compression_ratio"),
             "needs_review": review,
+            "language": (languages[index] if languages and index < len(languages) else ""),
         })
     total = len(entries)
     return {
@@ -760,6 +772,61 @@ def drop_seam_repeat(previous_text, next_text, limit=12):
     if not count:
         return str(next_text or "")
     return " ".join(_words(next_text)[count:])
+
+
+def cue_languages(srt_path):
+    """(بداية السطر, لغته) من التقرير اللي جنب الترجمة.
+
+    البدء هو اللي بيربط السطر بلغته، مش الترتيب: الـSRT ممكن يتعدّل أو
+    تترتب سطوره، وربط بالترتيب بيدّي السطر الغلط لغة تانية في صمت.
+    قائمة فاضية معناها مفيش لغات مسجلة (ملف قديم أو تفريغ بلغة واحدة).
+    """
+    if not srt_path:
+        return []
+    path = os.path.splitext(str(srt_path))[0] + ".confidence.json"
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    segments = (data or {}).get("segments")
+    if not isinstance(segments, list):
+        return []
+    pairs = []
+    for entry in segments:
+        if not isinstance(entry, dict):
+            continue
+        language = str(entry.get("language") or "")
+        try:
+            start = round(float(entry.get("start")), 3)
+        except (TypeError, ValueError):
+            continue
+        pairs.append((start, language))
+    pairs.sort()
+    return pairs if any(language for _start, language in pairs) else []
+
+
+def languages_for_rows(rows, pairs, tolerance=0.05):
+    """لغة كل سطر بمطابقة بدايته مع التقرير، مش بترتيبه.
+
+    السطر اللي مفيش له زوج في التقرير بياخد "" - والمستدعي بيرجع لمصدر
+    التشغيل، مش لتخمين.
+    """
+    pairs = sorted(pairs or ())
+    languages = []
+    for row in rows or []:
+        try:
+            start = round(float(row[0]), 3)
+        except (TypeError, ValueError, IndexError):
+            languages.append("")
+            continue
+        language = ""
+        for pair_start, pair_language in pairs:
+            if abs(pair_start - start) <= tolerance:
+                language = pair_language
+                break
+        languages.append(language)
+    return languages
 
 
 def completeness_for(srt_path):
