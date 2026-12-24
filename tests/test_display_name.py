@@ -372,7 +372,9 @@ class InstallerNameTest(unittest.TestCase):
         self.assertIn("dist/*_Setup_*.exe", body)
         self.assertIn("dist/installer_version.txt", body)
         # والنشر بيطلب الاسمين بالظبط للنسخة اللي بينشرها، مش أي ملف لقيَه
-        publish = _read(os.path.join(".github", "workflows", "publish-installer.yml"))
+        publish = workflow_step_script(
+            _read(os.path.join(".github", "workflows", "publish-installer.yml")),
+            "The artifact carries both names, for this exact version")
         self.assertIn('new_name="Mihbar4_Setup_v${version}.exe"', publish)
         self.assertIn('old_name="SubFlow4_Setup_v${version}.exe"', publish)
         self.assertIn('cmp -s "$new" "$old"', publish)
@@ -441,31 +443,26 @@ WORKFLOW = os.path.join(ROOT, ".github", "workflows", "publish-installer.yml")
 
 
 def workflow_step_script(text, step_name):
-    """One step's shell, lifted out of the workflow as it is written there."""
-    lines = text.splitlines()
-    start = None
-    for i, line in enumerate(lines):
-        if line.strip() == "- name: " + step_name:
-            start = i
-            break
-    if start is None:
+    """The shell a step actually runs: its script when it calls one, else its block.
+
+    The publish step bodies live in tools/publish_steps/ so that a rehearsal
+    executes the same code the publish runs. Reading the YAML for a body now finds
+    a call, not the code, and running the call's text is not possible - so the
+    tests read the script the step calls, which is the thing that runs.
+    """
+    tools_dir = os.path.join(ROOT, "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import version_stamp
+    if not version_stamp.step_block(text, step_name):
         raise AssertionError("the step %r is gone from %s" % (step_name, WORKFLOW))
-    run = None
-    for i in range(start + 1, len(lines)):
-        if lines[i].strip() == "run: |":
-            run = i + 1
-            break
-        if lines[i].strip().startswith("- name: "):
-            break
-    if run is None:
-        raise AssertionError("the step %r has no run: | block" % step_name)
-    indent = len(lines[run]) - len(lines[run].lstrip())
-    body = []
-    for line in lines[run:]:
-        if line.strip() and (len(line) - len(line.lstrip())) < indent:
-            break
-        body.append(line[indent:])
-    return "\n".join(body) + "\n"
+    script = version_stamp.step_call(text, step_name)
+    if not script:
+        raise AssertionError(
+            "the step %r still carries its body in the workflow, so the only way to "
+            "run it is to copy its text, and a copy is not what runs" % (step_name,))
+    with io.open(os.path.join(ROOT, script), encoding="utf-8") as handle:
+        return handle.read()
 
 
 def publish_step_script():

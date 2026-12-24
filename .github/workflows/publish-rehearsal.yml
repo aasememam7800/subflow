@@ -1,0 +1,260 @@
+name: Publish rehearsal
+
+# Why this exists: the publish steps had never been executed, so the first real publish
+# would have been their first test. A path that has never run is not a path that works -
+# the updater spent five days dead for exactly that reason.
+#
+# What it does: the publish steps are scripts under tools/publish_steps/, and this runs
+# them. One implementation, executed here, called by the publish workflow.
+#
+# What it never touches: the real release, the real builds branch, or the network in any
+# way that could attach an asset. The parts push goes to a bare repository created inside
+# the runner, so the step runs unmodified and the remote it pushes to is a throwaway. The
+# upload step is not run: it needs a release to attach to, and a release is public state.
+# Its guard is exercised instead, against the two answers that matter - a real version tag
+# is refused, a prerelease on the rehearsal tag is allowed.
+#
+# What is therefore still unproven, and is named rather than implied: the force-push to
+# the real builds branch, and the upload to the real release. Both are the only calls that
+# change public state, both fail loudly, and both are followed by the read-back that
+# refuses a release which does not carry this build's pair. The difference between what
+# runs here and what runs there is the intermediary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      public_targets:
+        description: 'Also touch the rehearsal targets for real: push builds-rehearsal and attach to the prerelease on rehearsal-v0.0.0. Never the real branch, never a published release.'
+        required: false
+        default: false
+        type: boolean
+  pull_request:
+    paths:
+      - '.github/workflows/publish-installer.yml'
+      - '.github/workflows/publish-rehearsal.yml'
+      - 'tools/publish_steps/**'
+      - 'tools/publish_rehearsal.py'
+      - 'tools/version_stamp.py'
+
+# write, because the dispatch path pushes builds-rehearsal and attaches to a
+# prerelease. Every step that uses it is gated on workflow_dispatch with
+# public_targets set, so a pull request run - including one from a fork - never
+# reaches them.
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-rehearsal-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    name: the publish steps run, against nothing anyone downloads
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      # A build's artifact, without a build: the pair, the two files that say which
+      # version it is, and the checksums. The contents are random on purpose - what the
+      # steps check is names, bytes and metadata, not what is inside an installer.
+      - name: Build a synthetic pair that stands in for a build's artifact
+        run: |
+          set -euo pipefail
+          artifact="$RUNNER_TEMP/artifact"
+          mkdir -p "$artifact"
+          head -c 2000000 /dev/urandom > "$artifact/Mihbar4_Setup_v4.0.0.exe"
+          cp "$artifact/Mihbar4_Setup_v4.0.0.exe" "$artifact/SubFlow4_Setup_v4.0.0.exe"
+          printf '4.0.0' > "$artifact/installer_version.txt"
+          printf '4.0.0.0' > "$artifact/built_exe_version.txt"
+          ( cd "$artifact" && sha256sum Mihbar4_Setup_v4.0.0.exe SubFlow4_Setup_v4.0.0.exe > setup.sha256 )
+          ls -l "$artifact"
+          echo "ARTIFACT_DIR=$artifact" >> "$GITHUB_ENV"
+
+      # The real step, unmodified. This is the one that refuses a stale pair, a version
+      # that disagrees with the file inside the installer, and two names that are not the
+      # same bytes.
+      - name: The pair check runs for real
+        env:
+          ARTIFACT_DIR: ${{ env.ARTIFACT_DIR }}
+        run: bash tools/publish_steps/check-pair.sh
+
+      - name: The pair is the pair this version names
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r\n' < "$ARTIFACT_DIR/installer_version.txt")
+          python3 tools/publish_rehearsal.py --check-artifact \
+            --version "$version" \
+            --present "Mihbar4_Setup_v${version}.exe" \
+            --present "SubFlow4_Setup_v${version}.exe" \
+            --same-bytes
+
+      # The condition that makes a rehearsal safe is a rule, so it is exercised here
+      # rather than trusted: the real branch is refused, and a prerelease on the
+      # rehearsal tag is allowed. A rehearsal that could be pointed at the real target
+      # would reproduce the dead update path in a new place.
+      - name: The guard refuses the real branch
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/release.json" <<'JSON'
+          {"tag_name": "rehearsal-v0.0.0", "draft": false, "prerelease": true}
+          JSON
+          if python3 tools/publish_rehearsal.py --check-target \
+               --branch builds --release "$RUNNER_TEMP/release.json"; then
+            echo "::error::the guard accepted the real builds branch, so a rehearsal could push where installed copies read"
+            exit 1
+          fi
+          echo "refused the real branch, as it must"
+
+      - name: The guard allows a prerelease on the rehearsal tag
+        run: |
+          set -euo pipefail
+          python3 tools/publish_rehearsal.py --check-target \
+            --branch builds-rehearsal --release "$RUNNER_TEMP/release.json"
+
+      - name: The guard refuses a release that is neither draft nor prerelease
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/published.json" <<'JSON'
+          {"tag_name": "v4.0.0", "draft": false, "prerelease": false}
+          JSON
+          if python3 tools/publish_rehearsal.py --check-target \
+               --branch builds-rehearsal --release "$RUNNER_TEMP/published.json"; then
+            echo "::error::the guard accepted a published release, which releases/latest returns, so every installed copy would see a rehearsal build"
+            exit 1
+          fi
+          echo "refused a published release, as it must"
+
+      # The parts push, run unmodified, into a bare repository this job creates. The
+      # script pushes to "builds" by name; here "origin" is a throwaway, so the name is
+      # the only thing the two runs share and the remote is not.
+      - name: The parts push runs against a throwaway remote
+        env:
+          INSTALLER_PATH: ${{ env.ARTIFACT_DIR }}/Mihbar4_Setup_v4.0.0.exe
+          INSTALLER_NAME: Mihbar4_Setup_v4.0.0.exe
+          INSTALLER_LEGACY_PATH: ${{ env.ARTIFACT_DIR }}/SubFlow4_Setup_v4.0.0.exe
+          INSTALLER_LEGACY_NAME: SubFlow4_Setup_v4.0.0.exe
+          INSTALLER_VERSION: 4.0.0
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          git init --bare "$RUNNER_TEMP/remote.git"
+          work="$RUNNER_TEMP/work"
+          git init -q "$work"
+          cp -a tools "$work/tools"
+          cd "$work"
+          git add -A
+          git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit -qm "rehearsal base"
+          git remote add origin "$RUNNER_TEMP/remote.git"
+          bash tools/publish_steps/push-parts.sh
+          pushed=$(git --git-dir="$RUNNER_TEMP/remote.git" rev-parse refs/heads/builds)
+          echo "the throwaway remote has builds at $pushed"
+          git --git-dir="$RUNNER_TEMP/remote.git" ls-tree --name-only refs/heads/builds builds/ | head -20
+          count=$(git --git-dir="$RUNNER_TEMP/remote.git" ls-tree -r --name-only refs/heads/builds | grep -c '^builds/part_' || true)
+          if [ "$count" -lt 2 ]; then
+            echo "::error::the parts push left $count part files; both names are split, so there should be at least two"
+            exit 1
+          fi
+          if ! git --git-dir="$RUNNER_TEMP/remote.git" cat-file -p refs/heads/builds:builds/setup.sha256 | grep -q 'Mihbar4_Setup_v4.0.0.exe'; then
+            echo "::error::setup.sha256 on the pushed branch does not cover the new name"
+            exit 1
+          fi
+          if ! git --git-dir="$RUNNER_TEMP/remote.git" cat-file -p refs/heads/builds:builds/setup.sha256 | grep -q 'SubFlow4_Setup_v4.0.0.exe'; then
+            echo "::error::setup.sha256 on the pushed branch does not cover the legacy name, so an installed copy before the rename has nothing to verify"
+            exit 1
+          fi
+          echo "both names are on the pushed branch with checksums"
+
+      # The read-back and the upload are not run: both need a release on the real
+      # repository. What runs instead is the rule they call, against a release shaped
+      # like the one this build would make, so a wrong pair, a missing digest and a
+      # releases/latest that points elsewhere are refused here rather than at publish
+      # time.
+      - name: The read-back rule refuses a release that is not this build's pair
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/release-bad.json" <<'JSON'
+          {
+            "draft": false,
+            "prerelease": false,
+            "tag_name": "v4.0.0",
+            "assets": [
+              {"name": "Mihbar4_Setup_v4.0.0.exe", "state": "uploaded",
+               "browser_download_url": "https://github.com/aasememam7800/subflow/releases/download/v4.0.0/Mihbar4_Setup_v4.0.0.exe",
+               "size": 2000000, "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+            ]
+          }
+          JSON
+          printf '{"tag_name": "v4.0.0"}' > "$RUNNER_TEMP/latest-bad.json"
+          if python3 tools/version_stamp.py --check-release \
+               --release "$RUNNER_TEMP/release-bad.json" --latest "$RUNNER_TEMP/latest-bad.json" \
+               --version 4.0.0 --name Mihbar4_Setup_v4.0.0.exe \
+               --name SubFlow4_Setup_v4.0.0.exe; then
+            echo "::error::the read-back rule accepted a release with one asset and a digest that is not this build's"
+            exit 1
+          fi
+          echo "refused an incomplete release, as it must"
+
+      # ---- the dispatch path: the real remote and the real token ----
+      #
+      # Everything above runs against a throwaway remote. That proves the steps'
+      # code, not that this repository's token may push a branch or attach an
+      # asset, which are the only two things a rehearsal cannot find out locally.
+      # Dispatched with public_targets, the rehearsal touches the two targets
+      # nobody downloads: the builds-rehearsal branch, and a prerelease on
+      # rehearsal-v0.0.0. The guard runs first, and it refuses the real branch and
+      # any release that is not a draft or a prerelease.
+      - name: The guard allows the rehearsal targets before anything public
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.public_targets }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0" \
+            > "$RUNNER_TEMP/rehearsal-release.json" 2>/dev/null \
+            || gh api -X POST "repos/${{ github.repository }}/releases" \
+                 -f tag_name=rehearsal-v0.0.0 -f name="Rehearsal target" \
+                 -F prerelease=true -F draft=false \
+                 -f body="A rehearsal target. It is a prerelease, so releases/latest never returns it and no installed copy can see it." \
+                 > "$RUNNER_TEMP/rehearsal-release.json"
+          python3 tools/publish_rehearsal.py --check-target \
+            --branch builds-rehearsal --release "$RUNNER_TEMP/rehearsal-release.json"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: The parts reach builds-rehearsal, not builds
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.public_targets }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git --git-dir="$RUNNER_TEMP/remote.git" push --force \
+            "${{ github.server_url }}/${{ github.repository }}.git" \
+            refs/heads/builds:refs/heads/builds-rehearsal
+          echo "pushed the rehearsed branch to builds-rehearsal"
+          git ls-remote --heads "${{ github.server_url }}/${{ github.repository }}.git" builds-rehearsal
+
+      - name: An asset attaches to the prerelease
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.public_targets }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload rehearsal-v0.0.0 "$ARTIFACT_DIR/Mihbar4_Setup_v4.0.0.exe" \
+            --clobber --repo "${{ github.repository }}"
+          gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0" \
+            | jq -r '.prerelease, .tag_name, (.assets[]?.name)'
+          echo "attached to a prerelease, which releases/latest does not return"
+
+      - name: Say what this rehearsal proved, and what it did not
+        if: always()
+        run: |
+          {
+            echo "### The publish steps ran, against nothing anyone downloads"
+            echo "check-pair.sh, push-parts.sh and the release guards ran here for real. push-parts.sh pushed to a bare repository created inside this runner, so the step is exercised unmodified and no public ref was written."
+            echo ""
+            echo "Not run here, and not claimed: the upload to the real release, the read-back against a real release, and the force-push to the real builds branch. Those three need the real release; the read-back's rule was exercised against a synthetic release instead."
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.public_targets }}" = "true" ]; then
+              echo ""
+              echo "Dispatched with public_targets: the token was also exercised against the real remote - a push to builds-rehearsal and an asset attached to the prerelease on rehearsal-v0.0.0. Neither is reachable from releases/latest, so no installed copy can see either."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
