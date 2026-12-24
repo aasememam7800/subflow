@@ -198,6 +198,21 @@ class RehearsalWorkflowTest(unittest.TestCase):
         with open(REHEARSAL, encoding="utf-8") as handle:
             return yaml.safe_load(handle)
 
+    def test_the_executed_cases_have_a_job_that_runs_them(self):
+        """They skip on Windows, so something has to run them where bash is the shell.
+
+        Without this, deleting the job would leave every executed case skipping and the
+        suite green - the proof gone with no sound.
+        """
+        jobs = self.document().get("jobs") or {}
+        runners = [name for name, job in jobs.items()
+                   if "ubuntu" in str(job.get("runs-on", ""))
+                   and any("test_publish_steps.py" in (step.get("run") or "")
+                           for step in (job.get("steps") or []))]
+        self.assertTrue(runners,
+                        "no ubuntu job runs tests/test_publish_steps.py, so the cleanup "
+                        "cases that skip on Windows are proved nowhere")
+
     def test_the_rehearsal_workflow_parses(self):
         self.assertIn("jobs", self.document())
 
@@ -319,16 +334,23 @@ class RehearsalWorkflowTest(unittest.TestCase):
                     delete_status=0, delete_says="",
                     branch_delete_status=0, branch_delete_says="",
                     ls_status=0, ls_output="",
-                    readback_status=1, readback_says="gh: Not Found (HTTP 404)",
-                    expect=("gh",)):
-        """Run the cleanup with fake gh and git in front of the real ones.
+                    readback_status=1, readback_says="gh: Not Found (HTTP 404)"):
+        """Run the cleanup with fake gh and git, and nothing else called git or gh.
 
-        Each fake answers by the shape of the call, so a failure can be put in one
-        place at a time: the read, the tag delete, the branch delete, the branch read.
+        The fakes live in a directory that is the whole of PATH apart from symlinks to
+        every other command, so there is no real gh or git to fall back to: a case
+        either reaches the fake or fails with "command not found". Shadowing by
+        prepending to PATH is what failed on Windows - git.exe kept winning and the
+        real git answered "remote: Repository not found" from inside a test that never
+        meant to touch the network.
         """
         shell, tried = usable_shell()
         if not shell:
             self.skipTest("no bash on this machine can run the cleanup: " + "; ".join(tried))
+        if os.name == "nt":
+            self.skipTest("this case runs a bash script, and Windows resolves its own "
+                          "git.exe ahead of any shim; the step under test is executed by "
+                          "the tests-on-linux job instead")
         folder = tempfile.mkdtemp(prefix="cleanup-")
         self.addCleanup(shutil.rmtree, folder, True)
         bindir = os.path.join(folder, "bin")
@@ -357,27 +379,40 @@ case "$*" in
   *) exit 0 ;;
 esac
 """ % (branch_delete_says, branch_delete_status, ls_output, ls_status)
-        marker = os.path.join(folder, "ran")
-        # Every fake records that it ran. A fixture that silently falls back to the
-        # real tool turns a fixture failure into a step failure, and that is how this
-        # harness failed on Windows the first time: the fake gh took effect and the
-        # fake git did not, and the step was blamed for what the harness did.
-        gh = gh.replace("#!/bin/sh\n", "#!/bin/sh\necho gh >> \"%s\"\n" % marker)
-        git = git.replace("#!/bin/sh\n", "#!/bin/sh\necho git >> \"%s\"\n" % marker)
         for name, body in (("gh", gh), ("git", git)):
             path = os.path.join(bindir, name)
             with open(path, "w") as handle:
                 handle.write(body)
             os.chmod(path, 0o755)
-            # Windows resolves an extensionless script only sometimes; a .cmd beside it
-            # forwards to the same shell script, and the marker proves which one ran.
-            with open(path + ".cmd", "w") as handle:
-                handle.write('@echo off\n"%s" "%%~dp0%s" %%*\n' % (shell, name))
+        # Everything else the step needs, by symlink, so PATH is this directory alone
+        # and there is no second git or gh anywhere on it.
+        for entry in os.environ.get("PATH", "").split(os.pathsep):
+            if not entry or not os.path.isdir(entry):
+                continue
+            for name in os.listdir(entry):
+                if name in ("gh", "git"):
+                    continue
+                source = os.path.join(entry, name)
+                target = os.path.join(bindir, name)
+                if os.path.exists(target) or not os.path.isfile(source):
+                    continue
+                try:
+                    os.symlink(source, target)
+                except OSError:
+                    continue
+        # The fixture asserts itself: the only gh and git on this PATH are the fakes.
+        for name in ("gh", "git"):
+            found = subprocess.run([shell, "-c", "command -v " + name],
+                                   env={"PATH": bindir}, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True, timeout=60)
+            self.assertEqual(os.path.join(bindir, name), found.stdout.strip(),
+                             "the fixture is not in force: `%s` resolves to %r"
+                             % (name, found.stdout.strip()))
         script = os.path.join(folder, "cleanup.sh")
         with open(script, "w") as handle:
             handle.write(self.cleanup_script())
         environ = dict(os.environ)
-        environ["PATH"] = bindir + os.pathsep + environ.get("PATH", "")
+        environ["PATH"] = bindir
         environ["GH_TOKEN"] = "not-a-real-token"
         environ["RUNNER_TEMP"] = folder
         # From the repository root: the step calls tools/publish_rehearsal.py by a
@@ -385,26 +420,6 @@ esac
         done = subprocess.run([shell, script], env=environ, cwd=HERE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, timeout=120)
-        ran = ""
-        try:
-            with open(marker, encoding="utf-8") as handle:
-                ran = handle.read()
-        except OSError:
-            ran = ""
-        for name in expect:
-            if name not in ran:
-                detail = ("the fake %s did not run, so this case would be testing the "
-                          "real tool and blaming the step; the shim that failed is the "
-                          "fixture, not the workflow (marker said: %r)" % (name, ran))
-                if os.name == "nt":
-                    # Windows resolves an extensionless script only sometimes, so this
-                    # platform never claimed the executed proof; the rule itself is
-                    # proved on every platform by tests/test_publish_rehearsal.py.
-                    self.skipTest("Windows: " + detail)
-                # Everywhere else the shim is known to work, so a fake that did not run
-                # is a regression in the fixture. Skipping here would let the proof
-                # disappear without a sound: a green suite and nothing tested.
-                self.fail("the fixture is broken on a platform where it works: " + detail)
         return done.returncode, done.stdout
 
     def guard_script(self):
@@ -533,26 +548,23 @@ esac
 
     def test_a_refused_branch_delete_is_not_read_as_nothing_to_delete(self):
         code, out = self.run_cleanup(branch_delete_status=1,
-                                     branch_delete_says="fatal: could not read Username",
-                                     expect=("gh", "git"))
+                                     branch_delete_says="fatal: could not read Username")
         self.assertNotEqual(0, code, out)
         self.assertIn("could not delete the branch", out)
 
     def test_a_missing_branch_is_read_as_nothing_to_delete(self):
         code, out = self.run_cleanup(branch_delete_status=1,
-                                     branch_delete_says="error: unable to delete 'builds-rehearsal': remote ref does not exist",
-                                     expect=("gh", "git"))
+                                     branch_delete_says="error: unable to delete 'builds-rehearsal': remote ref does not exist")
         self.assertEqual(0, code, out)
         self.assertIn("no rehearsal branch to delete", out)
 
     def test_a_broken_credential_on_the_branch_is_not_read_as_absent(self):
-        code, out = self.run_cleanup(ls_status=128, expect=("gh", "git"))
+        code, out = self.run_cleanup(ls_status=128)
         self.assertNotEqual(0, code, "a failed ls-remote was read as an absent branch: " + out)
         self.assertIn("could not check branch", out)
 
     def test_a_branch_that_is_still_there_fails_the_step(self):
-        code, out = self.run_cleanup(ls_output="abc123\trefs/heads/builds-rehearsal",
-                                     expect=("gh", "git"))
+        code, out = self.run_cleanup(ls_output="abc123\trefs/heads/builds-rehearsal")
         self.assertNotEqual(0, code, out)
         self.assertIn("branch is still there", out)
 

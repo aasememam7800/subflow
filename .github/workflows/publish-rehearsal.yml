@@ -48,6 +48,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The cleanup and the push are bash scripts, and this job runs them where they
+  # actually run: ubuntu-latest, the same image the publish job uses.
+  #
+  # Why a second job rather than the Windows shards: the tests put fake gh and git in
+  # front of PATH, and on Windows the runner's own git.exe wins - the real git then
+  # answers "remote: Repository not found" from inside a test that never meant to
+  # touch the network, and the step gets blamed for a fixture that did not take
+  # effect. So those cases skip on Windows, where the shim cannot be made to work, and
+  # this job is what proves them. The rule itself - which failures mean a target is
+  # gone - lives in tools/publish_rehearsal.py and is tested on every platform.
+  the-step-runs-where-bash-is:
+    name: the cleanup tests run on the shell the workflow uses
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: PyYAML, pinned like every other build dependency
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.5
+      - name: The step's tests, on the shell the step runs in
+        run: |
+          set -euo pipefail
+          python3 tests/test_publish_steps.py
+          python3 tests/test_publish_rehearsal.py
+
   rehearse:
     name: the publish steps run, against nothing anyone downloads
     runs-on: ubuntu-latest
