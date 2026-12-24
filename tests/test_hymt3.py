@@ -156,8 +156,9 @@ class DownloadTests(unittest.TestCase):
 
 
 class FakeProcess:
-    def __init__(self):
+    def __init__(self, pid=4242):
         self._poll = None
+        self.pid = pid
 
     def poll(self):
         return self._poll
@@ -173,8 +174,15 @@ class FakeProcess:
 
 
 class ServerClientTests(unittest.TestCase):
+    def _owner(self, pid):
+        """صاحب البورت اللي النظام هيقوله. None = النظام مش عارف."""
+        real = hymt3._port_owner_pid
+        hymt3._port_owner_pid = lambda port: pid
+        self.addCleanup(lambda: setattr(hymt3, "_port_owner_pid", real))
+
     def test_server_localhost_key_and_health(self):
         calls = []
+        self._owner(4242)
 
         def popen(args, **kw):
             calls.append(args)
@@ -210,6 +218,54 @@ class ServerClientTests(unittest.TestCase):
         with self.assertRaises(hymt3.HyMT3Error) as ctx:
             client.translate_one("x", "en", "ar")
         self.assertEqual(ctx.exception.kind, "transient")
+
+
+class PortOwnerTests(unittest.TestCase):
+    """البورت اللي بنبعت عليه نص المستخدم لازم يكون بتاع خادمنا.
+
+    /health بيرد 200 من أي خادم، فحدوده الوحيدة إن «فيه حد بيرد». العملية اللي
+    كسبت سباق البورت بين `_free_port` والتنفيذ كانت بتاخد الترجمة كلها.
+    """
+
+    def _owner(self, pid):
+        real = hymt3._port_owner_pid
+        hymt3._port_owner_pid = lambda port: pid
+        self.addCleanup(lambda: setattr(hymt3, "_port_owner_pid", real))
+
+    def _server(self, calls):
+        def popen(args, **kw):
+            calls.append(args)
+            return FakeProcess(pid=4242)
+
+        return hymt3.LlamaServer(
+            "llama-server", "model.gguf", popen=popen, health_timeout=0.4,
+            opener=lambda req, timeout=0: FakeResponse(b"{}", 200))
+
+    def test_a_server_that_is_not_ours_on_the_port_is_refused(self):
+        calls = []
+        self._owner(999999)
+        server = self._server(calls)
+        with self.assertRaises(hymt3.HyMT3Error) as caught:
+            server.start()
+        self.assertIn("another process", str(caught.exception))
+        self.assertEqual(3, len(calls), "it did not retry on a fresh port")
+        self.assertIsNone(server.process, "a refused server was left running")
+
+    def test_our_own_server_on_the_port_is_accepted(self):
+        calls = []
+        self._owner(4242)
+        server = self._server(calls)
+        self.assertIs(server, server.start())
+        self.assertEqual(1, len(calls))
+        server.stop()
+
+    def test_a_platform_that_cannot_name_the_owner_still_starts(self):
+        """مش قادرين نعرف صاحب البورت ≠ فيه حد تاني: الغياب مش دليل."""
+        calls = []
+        self._owner(None)
+        server = self._server(calls)
+        self.assertIs(server, server.start())
+        server.stop()
 
 
 class ManagerTests(unittest.TestCase):

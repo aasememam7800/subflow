@@ -291,6 +291,72 @@ def find_server_binary(models_dir=None, environ=None):
     return None
 
 
+def _port_owner_pid(port):
+    """PID العملية اللي بتسمع على البورت ده، لو النظام يقدر يقول. None = مش عارف."""
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return None
+    if os.name == "nt":
+        try:
+            output = subprocess.check_output(
+                ["netstat", "-ano", "-p", "tcp"], stderr=subprocess.DEVNULL,
+                text=True, errors="replace", creationflags=0x08000000)
+        except Exception:
+            return None
+        for line in output.splitlines():
+            fields = line.split()
+            if (len(fields) >= 5 and fields[0].upper() == "TCP"
+                    and fields[3].upper() == "LISTENING"
+                    and fields[1].rsplit(":", 1)[-1] == str(port)):
+                try:
+                    return int(fields[4])
+                except (TypeError, ValueError):
+                    return None
+        return None
+
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(table, "r", encoding="ascii") as handle:
+                lines = handle.readlines()[1:]
+        except Exception:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 10 or fields[3] != "0A":
+                continue
+            try:
+                if int(fields[1].rsplit(":", 1)[-1], 16) == port:
+                    inodes.add(fields[9])
+            except (TypeError, ValueError):
+                continue
+    if not inodes:
+        return None
+    try:
+        pids = [name for name in os.listdir("/proc") if name.isdigit()]
+    except Exception:
+        return None
+    for pid in pids:
+        folder = "/proc/%s/fd" % pid
+        try:
+            descriptors = os.listdir(folder)
+        except Exception:
+            continue
+        for descriptor in descriptors:
+            try:
+                target = os.readlink(os.path.join(folder, descriptor))
+            except Exception:
+                continue
+            if target.startswith("socket:[") and target.endswith("]"):
+                if target[8:-1] in inodes:
+                    try:
+                        return int(pid)
+                    except ValueError:
+                        return None
+    return None
+
+
 def _free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -377,6 +443,20 @@ class LlamaServer:
         except Exception:
             return False
 
+    def _port_belongs_to_us(self):
+        """اللي بيرد على البورت هو العملية اللي إحنا شغلناها؟
+
+        /health بيرد 200 من أي خادم، فحدوده الوحيدة إن «فيه حد بيرد». قبل ما
+        نبعت نص المستخدم لازم نتأكد إن اللي بيرد هو خادمنا: العملية اللي كسبت
+        سباق البورت بين _free_port والتنفيذ كانت هتاخد الترجمة كلها. النظام
+        اللي مش قادر يقول صاحب البورت ما بيوقفش التنزيل - الغياب مش دليل.
+        """
+        owner = _port_owner_pid(self.port)
+        if owner is None:
+            return True
+        pid = getattr(self.process, "pid", None)
+        return bool(pid) and int(owner) == int(pid)
+
     def start(self, attempts=3):
         if self.process is not None and self.process.poll() is None:
             return self
@@ -400,7 +480,11 @@ class LlamaServer:
                     last = "llama-server exited early (port race?)"
                     break
                 if self._health():
-                    return self
+                    if self._port_belongs_to_us():
+                        return self
+                    # حد تاني بيرد: مش بنبعتله نص المستخدم، وبنحاول على بورت تاني
+                    last = "another process answered on the local port"
+                    break
                 time.sleep(0.2)
             else:
                 last = "llama-server health timeout"
