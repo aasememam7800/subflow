@@ -24,8 +24,7 @@ from .widgets import button, label
 # الملف اللي خلص خلاص: البدء بيتخطاه، و«إعادة» بترجّعه مستني.
 FINISHED_STATES = tuple(state for state in filestate.ALL if state != filestate.FAILED)
 
-# أرقام جسم الصف، مكتوبة مرة واحدة: _build بيبني بيها، و_fit_name بيحسب بيها
-# العرض اللي الاسم بياخده. لما كانت مكتوبة في الاتنين، أي تغيير في الهامش كان
+# أرقام جسم الصف، مكتوبة مرة واحدة: _build بيبني بيها. لما كانت مكتوبة في الاتنين، أي تغيير في الهامش كان
 # بيسيب حساب القص غلط من غير ما حاجة تقول.
 BAR_WIDTH = 3          # شريط الحالة على أول الصف
 BODY_MARGIN = 8        # هامش جسم الصف يمين وشمال
@@ -40,6 +39,60 @@ def _name_room(content_width, chip_width):
     بيسيب آخر حرف مقصوص.
     """
     return content_width - BAR_WIDTH - 2 * BODY_MARGIN - BODY_SPACING - chip_width
+
+class ElidedLabel(QtWidgets.QLabel):
+    """ليبل بيحتفظ بالنص كامل ويرسم المقصوص وقت الرسم.
+
+    القص اللي بيتحسب مقدّمًا - في مؤقّت أو جوّه resizeEvent - بيبقى دايمًا
+    لفة تخطيط ورا أي حاجة بتغيّر العرض من برّه الصف: شريط تمرير بيظهر لما
+    شريط الأدوات يبان، فالعرض بيضيق بعد ما القص اتحسب. اتقاس على ويندوز:
+    الاسم كان بيطلع أوسع من ليبلاته في ٧٤ من ٣٢٠ عرض، ولحد لفة كاملة بعد
+    التصغير. الرسم بيقرا العرض اللي الليبل واخده فعلًا، فمفيش لفة يتأخر فيها،
+    والقص بره مسار إعادة التخطيط اللي كان فيه الانهيار (#279).
+
+    `text()` بيرجّع النص كامل - ده اللي بيتحفظ ويتكتب في الـtooltip - و
+    `drawn_text()` هو اللي بيترسم. الاختبارات بتقيس اللي بيترسم، لأن ده اللي
+    الشخص بيشوفه.
+    """
+
+    def __init__(self, text="", name=None, mode=QtCore.Qt.ElideMiddle, parent=None):
+        super(ElidedLabel, self).__init__(text, parent)
+        if name:
+            self.setObjectName(name)
+        self._mode = mode
+        self.setTextFormat(QtCore.Qt.PlainText)
+
+    def drawn_text(self):
+        """النص اللي بيترسم فعلًا بالعرض الحالي.
+
+        الحلقة مش تسامح: `elidedText` بيرجّع نص أوسع من الغرفة في نصوص عربية
+        (بيختار حدود كلمات)، فالغرفة بتتقلّص بالزيادة لحد ما النص يدخل فعلًا.
+        الحد الأعلى مكتوب وقليل.
+        """
+        text = self.text()
+        room = self.contentsRect().width()
+        if not text or room <= 0:
+            return text
+        metrics = self.fontMetrics()
+        shown = metrics.elidedText(text, self._mode, room)
+        for _pass in range(40):
+            over = metrics.horizontalAdvance(shown) - room
+            if over <= 0 or room <= 8:
+                break
+            room -= over
+            shown = metrics.elidedText(text, self._mode, room)
+        return shown
+
+    def paintEvent(self, event):
+        option = QtWidgets.QStyleOption()
+        option.initFrom(self)
+        painter = QtGui.QPainter(self)
+        flags = int(self.alignment()) | int(QtCore.Qt.TextSingleLine)
+        self.style().drawItemText(
+            painter, self.contentsRect(), flags, option.palette,
+            self.isEnabled(), self.drawn_text(), self.foregroundRole())
+        painter.end()
+
 
 MODE_TEXT = {MODE_TRANSCRIBE: "mode_transcribe_short",
              MODE_TRANSCRIBE_TRANSLATE: "mode_transcribe_translate_short",
@@ -220,7 +273,7 @@ class QueueRow(QtWidgets.QFrame):
         text = QtWidgets.QVBoxLayout()
         text.setContentsMargins(0, 0, 0, 0)
         text.setSpacing(1)
-        self.name = label("", "QueueName")
+        self.name = ElidedLabel("", "QueueName")
         self.name.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
         self.name.setFixedHeight(17)
         # عرض الليبل ما يتحددش بنصه: لو الليّ أوت بيديه عرض على حسب sizeHint،
@@ -236,10 +289,11 @@ class QueueRow(QtWidgets.QFrame):
         self.meta = label("", "QueueMeta")
         self.meta.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
         self.meta.setFixedHeight(17)
-        self.reason = label("", "QueueReason")
+        # السبب هو محتوى الصف الفاشل، فاللينك مش بياخد من عرضه: اللينك زرار
+        # في العمود الجانبي، والسبب بياخد عرض الكارت كله. القص بيحصل وقت
+        # الرسم وبالعرض الحقيقي، فالنص اللي بيتخزن كامل واللي بيترسم بيدخل.
+        self.reason = ElidedLabel("", "QueueReason", mode=QtCore.Qt.ElideRight)
         self.reason.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
-        self.reason.setTextFormat(QtCore.Qt.RichText)
-        self.reason.linkActivated.connect(lambda _link: self.logRequested.emit(self.index))
         self.reason.setFixedHeight(22)
         self.reason.hide()
         # أرقام السطور اللي وقعت في الفحص: سطر لوحده تحت الحكم
@@ -275,6 +329,12 @@ class QueueRow(QtWidgets.QFrame):
         self.redo.setFixedHeight(20)
         self.redo.clicked.connect(lambda: self.redoRequested.emit(self.index))
         self.redo.hide()
+        # «السجل» زرار في العمود الجانبي، مش لينك جوّه سطر السبب: اللينك كان
+        # بياكل من عرض السبب فيتحوّل «bad audio track» لـ«bad au…».
+        self.log_btn = button("", "Mini")
+        self.log_btn.setFixedHeight(20)
+        self.log_btn.clicked.connect(lambda: self.logRequested.emit(self.index))
+        self.log_btn.hide()
         self.expand_btn = _ChevronButton()
         self.expand_btn.setToolTip(tr("stages_word"))
         self.expand_btn.clicked.connect(self.toggle_expanded)
@@ -282,6 +342,7 @@ class QueueRow(QtWidgets.QFrame):
         side.addWidget(self.chip, 0, QtCore.Qt.AlignTop)
         side.addWidget(self.retry, 0, QtCore.Qt.AlignTop)
         side.addWidget(self.redo, 0, QtCore.Qt.AlignTop)
+        side.addWidget(self.log_btn, 0, QtCore.Qt.AlignTop)
         side.addWidget(self.expand_btn, 0, QtCore.Qt.AlignTop)
         side.addStretch(1)
 
@@ -309,10 +370,7 @@ class QueueRow(QtWidgets.QFrame):
         holder_layout.addWidget(self.stage_list)
         self.stage_holder.setVisible(self.expanded)
         column.addWidget(self.stage_holder)
-        # عرض سطر السبب بييجي من الليّ أوت بعد أول حساب، والقص بيعتمد عليه.
-        # الفلتر بيتحط في الآخر: الـwidgets كلها موجودة، فحدث resize وقت البناء
-        # ما بيوصلش لدالة بتسأل عن حاجة لسه ما اتولدتش.
-        self.reason.installEventFilter(self)
+
 
     # ---------- نصوص ----------
     def _leading_mark(self):
@@ -400,7 +458,9 @@ class QueueRow(QtWidgets.QFrame):
         chip_width = self.chip.sizeHint().width()
         if renamed or chip_width != self._chip_width:
             self._chip_width = chip_width
-            self._fit_name()
+            # الاسم بيتقص وقت الرسم، والشارة بتاخد عرضها من الليّ أوت: الرسم
+            # الجاي بيقرا العرض الجديد لوحده.
+            self.name.update()
         if self.name.toolTip() != entry.path:
             self.name.setToolTip(entry.path)
         self._set_text(self.meta, self._meta_text())
@@ -412,8 +472,9 @@ class QueueRow(QtWidgets.QFrame):
         reviewing = entry.state == REVIEW and bool(entry.error)
         if failed or reviewing:
             reason = entry.error or tr("log_hint")
-            self.reason.setText("%s — <a href='log' style='color:#f08a83;'>%s</a>"
-                                % (_escape(self._reason_room(reason)), tr("log_word")))
+            self._set_text(self.reason, str(reason))
+            self._set_text(self.log_btn, tr("log_word"))
+            self.log_btn.show()
             detail = str(getattr(entry, "delivery_detail", "") or "")
             self.reason.setToolTip(("%s\n%s" % (detail, reason)) if detail else str(reason))
             self.reason.show()
@@ -429,6 +490,7 @@ class QueueRow(QtWidgets.QFrame):
             self.redo.hide()
         else:
             self.reason.hide()
+            self.log_btn.hide()
             self.cues.hide()
             self.retry.hide()
             self._set_text(self.redo, tr("redo"))
@@ -447,21 +509,6 @@ class QueueRow(QtWidgets.QFrame):
             self.bar.setStyleSheet("background: %s; border-radius: 2px;"
                                    % STATE_COLORS.get(entry.state,
                                                       STATE_COLORS[WAITING])[0])
-
-    def _reason_room(self, reason):
-        """السبب بيتقص بالنقط بدل ما يتقطع من الجناب: العرض بيتحدد من الليبل
-        نفسه، واللينك بياخد مكانه في الآخر."""
-        metrics = QtGui.QFontMetrics(self.reason.font())
-        link = metrics.horizontalAdvance(tr("log_word")) + 18     # اللينك والشرطة
-        # الليبل لسه ما اخدش عرضه: بنحسب من عرض الصف بدل ما نقص على ٦٠ بكسل
-        # («bad au…» بدل السبب كله). أول ما الليبل ياخد عرضه بيتعاد القص.
-        width = self.reason.width()
-        if width <= 0:
-            chip = getattr(self, "chip", None)
-            width = _name_room(self.contentsRect().width(),
-                               chip.sizeHint().width() if chip is not None else 0)
-        available = max(60, width - link)
-        return metrics.elidedText(str(reason), QtCore.Qt.ElideRight, available)
 
     def _chip_text(self):
         entry = self.entry
@@ -598,54 +645,6 @@ class QueueRow(QtWidgets.QFrame):
         if self.height() != wanted:
             self.setFixedHeight(wanted)
 
-    def _fit_name(self):
-        """اسم الملف بيتقص بـ«…» عند عرضه: من غير كده كان بيمشي تحت شيب
-        الحالة في عمود ضيق، فيبان الاتنين فوق بعض.
-
-        القص بيتكرر لحد ما العرض يستقر: كتابة نص أقصر بتغيّر sizeHint الليبل،
-        والليّ أوت ممكن يدي الليبل عرض تاني في نفس اللفة - والقص على عرض مش
-        العرض اللي الليبل خلص بيه بيسيب آخر حرف بره. لفات قليلة ومكتوبة، وكل
-        لفة بتقرا عرض الليبل من جديد.
-        """
-        if self.width() <= 0:
-            # الصف لسه ما اخدش عرضه من الليّ أوت، فمفيش عرض يتقص عليه. ده مش
-            # استثناء للصف الضيق: الضيق بيتقص برضه، والنص بيقصر لحد ما يختفي.
-            return
-        full = self._name_full or (self._leading_mark()
-                                   + bidi.filename(self.entry.name))
-        metrics = self.name.fontMetrics()
-        for _ in range(3):
-            # الغرفة: الحساب من عرض الصف، ومحكوم بعرض الليبل نفسه. الليّ أوت هو
-            # اللي بيدي الليبل عرضه، وممكن يبقى أضيق من الحساب (إطار، تقريب،
-            # شارة أوسع من sizeHint).
-            layout = self.layout()
-            if layout is not None:
-                layout.activate()
-            width_before = self.name.width()
-            room = _name_room(self.contentsRect().width(),
-                              self.chip.sizeHint().width())
-            if width_before > 0:
-                # عرض الليبل هو الحكم، مش الحساب من عرض الصف: الاتنين
-                # بيتفقوا بعد الليّ أوت، والليبل أضيق لما يكون فيه إطار أو
-                # شارة أوسع من sizeHint.
-                room = min(room, width_before)
-            self._last_room = room
-            elided = metrics.elidedText(full, QtCore.Qt.ElideMiddle, room)
-            # القص بيرجّع نص أوسع من اللي اتطلب في نصوص عربية (ElideMiddle بيختار
-            # حدود كلمات، وممكن يعدّي الطلب بمسافة حرف): بنعيد القص على أضيق لحد
-            # ما يدخل فعلًا. الحد الأعلى للفات قليل ومكتوب.
-            for _pass in range(40):
-                over = metrics.horizontalAdvance(elided) - room
-                if over <= 0 or room <= 8:
-                    break
-                room -= over
-                self._last_room = room
-                elided = metrics.elidedText(full, QtCore.Qt.ElideMiddle, room)
-            if elided != self.name.text():
-                self.name.setText(elided)
-            if self.name.width() == width_before:
-                break
-
     def resizeEvent(self, event):
         super().resizeEvent(event)
         # أول حساب للارتفاع بيحصل قبل ما الصف ياخد عرضه الحقيقي، فالمراحل
@@ -683,8 +682,6 @@ class QueueRow(QtWidgets.QFrame):
                 return
         except Exception:
             return
-        # الاسم بيتقص هنا لكل صف: الحدث اللي شغّل المؤقّت خلص، والتخطيط استقر
-        self._fit_name()
         if self.failed and not self._in_texts:
             self._texts()
 
@@ -695,18 +692,10 @@ class QueueRow(QtWidgets.QFrame):
         الاسم، ونسخة الفرع بتراقب سطر المرحلة. لو سبناها مكررة، واحدة بس
         اللي بتتنفّذ، فالدمج بيجمعهم هنا.
         """
-        if watched is self.reason and event.type() in (QtCore.QEvent.FontChange,
-                                                       QtCore.QEvent.Resize):
-            # سطر السبب بيتقص بعرضه هو كمان، ووقت أول حساب لسه ما اخدش عرضه
-            # من الليّ أوت: القص على عرض صغير بيسيب «bad au…» بدل السبب كله.
-            self._schedule_texts()
-        if watched is self.name and event.type() in (QtCore.QEvent.FontChange,
-                                                     QtCore.QEvent.Resize):
-            # نفس السبب: تغيير الخط وتغيير عرض الليبل بيوصلوا جوّه relayout،
-            # والقص بيتأجّل بره. عرض الليبل هو اللي بيحدد الغرفة، فلما الليّ
-            # أوت يديه عرض جديد القص لازم يتعاد - وإلا بيفضل على عرض قديم
-            # والنص بيطلع أوسع من الليبل.
-            self._schedule_texts()
+        if watched is self.name and event.type() == QtCore.QEvent.FontChange:
+            # الخط الجديد بيغيّر القياسات، والقص بيتحسب وقت الرسم: الرسم اللي
+            # بعده بيقرا الخط الجديد لوحده، والمطلوب بس إنه يحصل.
+            self.name.update()
         if watched is getattr(self, "stage_line", None) and event.type() in (
                 QtCore.QEvent.Show, QtCore.QEvent.Hide):
             self._apply_height()
@@ -721,10 +710,6 @@ def tr_lang(code):
     """اسم اللغة بالعربي من جدول الترجمة اللي المحرك بيمشي عليه."""
     from .strings import language_name
     return language_name(code)
-
-
-def _escape(text):
-    return (str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))[:120]
 
 
 PHASE_TEXT = {

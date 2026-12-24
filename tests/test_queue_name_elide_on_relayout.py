@@ -94,7 +94,7 @@ for width in (900, 420, 360):
     window.resize(width, 900)
     app.processEvents()
     app.processEvents()
-print("label=" + row.name.text(), flush=True)
+print("label=" + row.name.drawn_text(), flush=True)
 print("full=" + row._name_full, flush=True)
 print("tooltip=" + row.name.toolTip(), flush=True)
 '''
