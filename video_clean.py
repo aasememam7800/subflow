@@ -54,6 +54,9 @@ _APP_FILES = ("ui.py", "i18n.py", "exports.py", "subtitles.py",
               # الموديولات دي بتستوردها الواجهة أو المحرك، ولو مش موجودة النسخة
               # المركّبة بتفشل في أول سطر من غير رسالة
               "qc.py", "report.py", "tm.py", "engine.py", "translation_qa.py",
+              # علامة الاستكمال: التفريغ بيكتبها ويقراها، ولو مش موجودة النسخة
+              # المركّبة بتفشل في أول ملف طويل بدل ما تكمّل من الأول
+              "resume_marker.py",
               # قايمة كليك يمين في المستكشف: المحرك بيرد على طلبها
               "explorer_menu.py")
 _APP_DIR = _os.path.dirname(_os.path.abspath(__file__))
@@ -79,6 +82,7 @@ try:
     import musicpack  # noqa: E402
     import lastrun  # noqa: E402
     import explorer_menu  # noqa: E402
+    import resume_marker  # noqa: E402
     from i18n import t, sep  # noqa: E402
 except Exception:
     _startup_error("Mihbar could not load its own files.\n\n"
@@ -1207,6 +1211,114 @@ class _ShiftedSegment(object):
             self._end = float(boundary)
 
 
+CHECKPOINT_CUES = 20       # كل كام سطر بنحفظ نقطة استكمال
+CHECKPOINT_OVERLAP = 0.5    # تراكب صغير عند نقطة الاستكمال، عشان كلمة على الحد
+
+
+def _checkpoint_identity(video, settings):
+    """هوية علامة التفريغ: المصدر وإعداداته، من غير اسم المخرج.
+
+    التفريغ بيختار اسم مخرجه في كل محاولة (unique_base)، وعلامة مفتاحها اسم
+    مخرج بتضيع بالظبط في الحالة اللي محتاجينها: محاولة وقفت في النص.
+    """
+    return resume_marker.fingerprint(video, None, settings)
+
+
+def _saved_rows(video, settings):
+    """السطور اللي محفوظة من محاولة سابقة لنفس المصدر ونفس الإعدادات."""
+    identity = _checkpoint_identity(video, settings)
+    marker = resume_marker.read(WORK_DIR, video)
+    if not marker:
+        return []
+    if not resume_marker.matches(marker, identity):
+        # علامة لمصدر أو إعدادات تانية: مش بنكمّل عليها، وبنشيلها
+        resume_marker.clear(WORK_DIR, video)
+        return []
+    return resume_marker.rows(marker)
+
+
+def _save_checkpoint(video, settings, rows, complete=False):
+    return resume_marker.mark(WORK_DIR, video, _checkpoint_identity(video, settings),
+                              len(rows), complete=complete, rows=rows)
+
+
+def _clear_checkpoint(video):
+    resume_marker.clear(WORK_DIR, video)
+
+
+def _transcription_model(settings, chosen, batch, note, working):
+    """الموديل: مرة واحدة للدفعة، أو واحد للملف لما مفيش دفعة.
+
+    تحميل الموديل أغلى من تفريغ ملف قصير، ودفعة من عشرة ملفات كانت بتحمّله عشر
+    مرات. الدفعة بتملك الموديل، فتحريره بيحصل لما تقفل هي، مش لما حد يفتكر.
+    """
+    args = model_args(settings)
+    if batch is not None:
+        cached = batch.cached(chosen, args)
+        if cached is not None:
+            return cached
+    from faster_whisper import WhisperModel
+    with Ticker(working, 14, note):
+        model = WhisperModel(chosen, **args)
+    if batch is not None:
+        batch.remember(chosen, args, model)
+    return model
+
+
+class _ResumedSegments(object):
+    """مقاطع محاولة مكمّلة: أوقاتها مطلقة، ومجلد القص بيعيش لحد آخر مقطع.
+
+    المولّد ما بيقبلش «ابدأ من ثانية»، فبنقص الصوت من آخر سطر محفوظ. القص
+    بيسيب مجلد، والمجلد ما ينفعش يتشال قبل ما المقاطع تتقرا، فبيتشال في
+    finally حول التكرار نفسه - سواء الشغل خلص أو وقع.
+    """
+
+    def __init__(self, folder, segments, offset, saved_rows):
+        self._folder = folder
+        self._segments = segments
+        self._offset = offset
+        self._last_end = float(saved_rows[-1][1]) if saved_rows else 0.0
+        self._last_text = saved_rows[-1][2] if saved_rows else ""
+
+    def __iter__(self):
+        first = True
+        try:
+            for segment in self._segments:
+                if segment.end + self._offset <= self._last_end + 1e-6:
+                    continue          # السطر ده اتفرّغ في المحاولة اللي قبلها
+                text = segment.text
+                if first and self._last_text:
+                    text = qc.drop_seam_repeat(self._last_text, text)
+                if not str(text or "").strip():
+                    continue
+                first = False
+                yield _ShiftedSegment(segment, self._offset,
+                                      str(getattr(segment, "language", "") or ""), text)
+        finally:
+            qc.remove_slice_folder(self._folder)
+
+
+def _resumed_transcribe(model, path, kwargs, saved_rows, duration, ffmpeg):
+    """تفريغ من نقطة الاستكمال، أو من الأول لو مفيش نقطة أو القص فشل."""
+    start = float(saved_rows[-1][1]) - CHECKPOINT_OVERLAP if saved_rows else 0.0
+    if start <= 0 or duration <= 0:
+        return model.transcribe(path, **kwargs)
+    sliced = qc.slice_audio(path, start, duration, ffmpeg=ffmpeg)
+    if not sliced:
+        log("Could not cut the audio at %.2f s to resume the transcription; "
+            "starting it from the beginning" % start)
+        return model.transcribe(path, **kwargs)
+    folder, clip = sliced
+    try:
+        found, info = model.transcribe(clip, **kwargs)
+    except Exception:
+        qc.remove_slice_folder(folder)
+        raise
+    log("Resuming the transcription at %.2f s (%d line(s) are already done)"
+        % (start, len(saved_rows)))
+    return _ResumedSegments(folder, found, start, saved_rows), info
+
+
 def speech_silences(path):
     """فترات السكوت في ملف الصوت، من VAD الموديل نفسه مش من كشف طاقة.
 
@@ -1274,6 +1386,10 @@ def windowed_transcribe(model, path, windows, kwargs, ffmpeg=None):
 
     بيرجّع (المقاطع, لغات النوافذ). المقطع بيحمل لغته، عشان الصف يعرف لغته
     بعد كده من غير ما يخمّنها من النص.
+
+    الملف اللي بيغيّر لغته ما بيتستكملش: النوافذ بتتفلتر بعدها بحارس الكلام
+    (صمت/هلوسة)، فنقطة محفوظة على حدود النوافذ كانت هتخزّن سطور قبل الفلتر
+    وترجّعها في المحاولة الجاية من غير ما تعدّي عليه.
     """
     segments = []
     languages = []
@@ -1320,7 +1436,7 @@ def windowed_transcribe(model, path, windows, kwargs, ffmpeg=None):
     return segments, languages
 
 
-def process_one(video, settings, job, on_status, on_progress, on_cue=None):
+def process_one(video, settings, job, on_status, on_progress, on_cue=None, batch=None):
     """Process one file. No speech is a normal result with empty subtitle paths.
 
     on_cue(start, end, text) بيتنادى لكل سطر مقبول وهو لسه بيتولّد، عشان
@@ -1362,6 +1478,12 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
 
     started = time.time()
     total_seconds = duration_seconds(probe_video(video)[1]) or 0
+    # نقطة الاستكمال: السطور اللي محاولة سابقة وصلت لها، لو المصدر والإعدادات
+    # هما هما. علامة مش مطابقة معناها إن ده شغل تاني، فبنبدأ من الأول.
+    saved_rows = _saved_rows(video, settings)
+    if saved_rows:
+        log("Checkpoint: %d line(s) saved from an earlier attempt, last one ends at %.2f s"
+            % (len(saved_rows), saved_rows[-1][1]))
 
     def report(percent, eta=None, note=""):
         """نسبة معروفة، ومعاها وقت متبقي بس لو النسبة دي مقاسة فعلاً."""
@@ -1529,7 +1651,6 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
 
     note = msg("Loading the transcription model (first time it downloads)")
     on_status(note)
-    from faster_whisper import WhisperModel
 
     chosen = settings["quality"]
     if settings.get("model_by_language") and settings.get("language") not in (None, "", "auto"):
@@ -1538,8 +1659,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
             log("Language %s: using the %s model instead of %s"
                 % (settings["language"], chosen, settings["quality"]))
     try:
-        with Ticker(working, 14, note):
-            model = WhisperModel(chosen, **model_args(settings))
+        model = _transcription_model(settings, chosen, batch, note, working)
     except Exception as error:
         if is_avx_error(error):
             log("Model load failed with a CPU instruction error:\n" + traceback.format_exc())
@@ -1579,7 +1699,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
             if probed and wanted != chosen:
                 log("Language %s: switching the model from %s to %s" % (probed, chosen, wanted))
                 chosen = wanted
-                model = WhisperModel(chosen, **model_args(settings))
+                model = _transcription_model(settings, chosen, batch, note, working)
         except Exception:
             log("Language probe failed, keeping the %s model:\n%s"
                 % (chosen, traceback.format_exc()))
@@ -1599,6 +1719,13 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     if mixed:
         log("The file changes language across %d window(s): %s"
             % (len(windows), ", ".join(language or "?" for language in languages)))
+        if saved_rows:
+            # النوافذ بتتفلتر بعدها بحارس الكلام، فنقطة محفوظة على حدودها كانت
+            # هتخزّن سطور قبل الفلتر. الملف ده يبدأ من الأول بدل ما يكمّل غلط.
+            log("This file changes language across windows, so a saved checkpoint "
+                "does not apply; transcribing it from the beginning")
+            _clear_checkpoint(video)
+            saved_rows = []
         segments, window_langs = windowed_transcribe(
             model, asr_track, windows, kwargs, tool_path("ffmpeg"))
         info = None
@@ -1615,8 +1742,12 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         if LAST_DETECTED:
             log("Dominant language for translation and burn: %s" % LAST_DETECTED)
     else:
-        segments, info = model.transcribe(asr_track, **kwargs)
+        segments, info = _resumed_transcribe(model, asr_track, kwargs, saved_rows,
+                                             total_seconds, tool_path("ffmpeg"))
         duration = getattr(info, "duration", 0) or 0
+        if saved_rows:
+            # المدة اللي الحكم بيتقاس عليها هي مدة الملف، مش مدة الجزء المكمّل
+            duration = total_seconds
     # Denoise can erase weak speech before the VAD ever lets Whisper see it.
     # If VAD kept nothing, retry once on the same track before denoising.
     if (not mixed and speech != before_denoise
@@ -1625,6 +1756,10 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
             raise Cancelled()
         log("Voice activity detection kept no audio after denoising; retrying without denoise")
         asr_track = before_denoise
+        if saved_rows:
+            log("The checkpoint does not apply to the retry without denoise; "
+                "transcribing from the beginning")
+            saved_rows = []
         segments, info = model.transcribe(asr_track, **kwargs)
         duration = getattr(info, "duration", 0) or duration
     log("Voice activity detection kept %s of %.3f s" % (
@@ -1661,11 +1796,14 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         index = bisect_left(ends, segment.start)
         return index == len(starts) or starts[index] > segment.end
 
-    rows = []
-    decoded_rows = []
-    signals = []
-    row_languages = []
-    first_decoded = last_decoded = None
+    rows = list(saved_rows)
+    decoded_rows = list(saved_rows)
+    # إشارات السطور المحفوظة مش متخزنة: سطر محفوظ ما بيدّعيش ثقة، والحكم عليه
+    # «مش معروف» زي أي سطر من غير إشارات.
+    signals = [qc.confidence_signal(None) for _ in saved_rows]
+    row_languages = ["" for _ in saved_rows]
+    first_decoded = saved_rows[0] if saved_rows else None
+    last_decoded = max(saved_rows, key=lambda row: row[1]) if saved_rows else None
     dropped_no_speech = 0
     transcribe_started = time.time()
     for segment in segments:
@@ -1700,6 +1838,10 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
                     on_cue(row[0], row[1], row[2])
                 except Exception:
                     diag.swallowed()
+            if len(rows) % CHECKPOINT_CUES == 0:
+                # النقطة بتتكتب والسطر اللي بعده لسه ما اتفرّغش، فمحاولة
+                # بتقع بعد كده بترجع من هنا مش من الأول
+                _save_checkpoint(video, settings, rows)
         if duration:
             share = min(segment.end / duration, 1.0)
             elapsed = max(0.001, time.time() - transcribe_started)
@@ -1735,6 +1877,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         LAST_DETECTED = ""
         note = msg("No speech found in this file")
         log("No speech found in this file; no subtitles written")
+        _clear_checkpoint(video)
         clear_own_work()
         on_status(note)
         report(100, None, note)
@@ -1747,6 +1890,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
                           completeness["tail_gap"] or 0))
 
     fingerprint(rows, settings, duration)
+    _save_checkpoint(video, settings, rows)
 
     on_status(msg("Saving the files"))
     report(96)
@@ -1795,6 +1939,9 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     if completeness["verdict"] == "suspect":
         on_status(msg("The transcript ends well before the end of the "
                       "file; check the tail before translating or burning"))
+    # الشغل خلص: النقطة بتتشال. الحالة الوحيدة اللي بتفضل فيها هي «مبتور»،
+    # لأن هناك الملف محتاج محاولة تانية تكمّل من نفس المكان.
+    _clear_checkpoint(video)
 
     clear_own_work()
     note = ""

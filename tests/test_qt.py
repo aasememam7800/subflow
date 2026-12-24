@@ -31,6 +31,8 @@ except Exception:                                     # pragma: no cover
 # بعد الحارس: الملف بيتستورد من غير Qt، وdestroy بترجع من غير ما تعمل حاجة
 from qt_teardown import destroy  # noqa: E402
 
+import engine  # noqa: E402
+
 
 def wait_until(app, condition, timeout=5.0):
     end = time.time() + timeout
@@ -92,7 +94,11 @@ class FakeEngine(object):
     def new_job(self):
         return {"cancel": threading.Event(), "proc": None}
 
-    def process_one(self, video, settings, job, on_status, on_progress, on_cue=None):
+    def begin_batch(self):
+        # العامل بيفتح دفعة للقايمة كلها: البديل لازم يعرف يفتحها زي المحرك
+        return engine.begin_batch()
+
+    def process_one(self, video, settings, job, on_status, on_progress, on_cue=None, batch=None):
         self.calls.append((video, dict(settings)))
         mode = self.behavior.get(os.path.basename(video), "ok")
         on_status("Working on " + os.path.basename(video))

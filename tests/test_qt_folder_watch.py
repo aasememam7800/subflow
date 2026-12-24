@@ -281,7 +281,7 @@ class FolderWatchQtTest(unittest.TestCase):
             finish_conversion = threading.Event()
             original = self.engine.process_one
 
-            def hold_running_job(video, settings, job, on_status, on_progress, on_cue=None):
+            def hold_running_job(video, settings, job, on_status, on_progress, on_cue=None, batch=None):
                 if video == str(good):
                     job_started.set()
                     if not finish_conversion.wait(8):
