@@ -435,11 +435,23 @@ def _keep_format(original, translated):
 
 def translate_rows(models_dir, src, dst, rows, engine="auto",
                    progress=None, cancel=None, log=None, glossary=None,
-                   qa_out=None):
+                   qa_out=None, sources=None, report=None):
     """بيترجم صفوف الترجمة (start, end, text) وبيرجع صفوف جديدة.
 
     نفس عدد السطور ونفس الترتيب. أي سطر رجع فاضي بيرجع بنصه الأصلي.
+
+    sources اختياري: لغة كل سطر لما الملف فيه أكتر من لغة. ساعتها كل سطر
+    بيتترجم من لغته، والسطر اللي لغته هي لغة الهدف ما بيتترجمش أصلًا.
+    report قاموس بيتكتب فيه عدد السطور اللي اتخطت، عشان الواجهة تقولهم
+    للمستخدم بدل ما يتخطوا في صمت.
     """
+    if sources:
+        mixed = {str(source or "").strip() for source in sources if str(source or "").strip()}
+        if len(mixed) > 1:
+            return translate_rows_per_language(
+                models_dir, dst, rows, sources, engine=engine, fallback=src,
+                progress=progress, cancel=cancel, log=log, glossary=glossary,
+                qa_out=qa_out, report=report)
     texts = [str(row[2]) for row in rows]
     engine = str(engine or "auto").lower()
     if is_online_engine(engine) and not ONLINE_ALLOWED:
@@ -774,10 +786,52 @@ def _repair_blocked_lines(models_dir, src, dst, rows, result, used_engine,
     return repaired, remaining
 
 
+def translate_rows_per_language(models_dir, dst, rows, sources, engine="auto",
+                               fallback="", progress=None, cancel=None, log=None,
+                               glossary=None, qa_out=None, report=None):
+    """ترجمة سطر سطر من لغته: تجميع اللي بنفس اللغة، ونداء واحد لكل لغة.
+
+    السطر اللي لغته هي لغة الهدف بيتساب زي ما هو: ترجمة سطر عربي لعربي بتطلع
+    سطر مشوه، ومحدش طلبها. عدده بيتكتب في report وبيتسجل في اللوج.
+    """
+    rows = list(rows or [])
+    sources = list(sources or [])
+    result = [None] * len(rows)
+    groups = {}
+    skipped = 0
+    for index, row in enumerate(rows):
+        source = str((sources[index] if index < len(sources) else "") or "").strip()
+        if not source:
+            source = str(fallback or "").strip()
+        if source and dst and source == dst:
+            result[index] = row
+            skipped += 1
+            continue
+        groups.setdefault(source, []).append(index)
+    for source, indexes in groups.items():
+        subset = [rows[index] for index in indexes]
+        translated = translate_rows(models_dir, source, dst, subset, engine=engine,
+                                    progress=progress, cancel=cancel, log=log,
+                                    glossary=glossary, qa_out=qa_out)
+        for place, index in enumerate(indexes):
+            result[index] = translated[place]
+    if report is not None:
+        report["skipped"] = skipped
+        report["languages"] = sorted(language for language in groups if language)
+        report["mixed"] = True
+    if log is not None:
+        log("Translation: %d line(s) from %d language(s)%s"
+            % (len(rows) - skipped, len(groups),
+               (", %d already in %s and left as they are" % (skipped, dst))
+               if skipped else ""))
+    return result
+
+
 def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
                                  progress=None, cancel=None, log=None,
                                  allow_online=False, allow_paid=False,
-                                 quotas=None, resilience_out=None):
+                                 quotas=None, resilience_out=None,
+                                 sources=None, report=None):
     """زي translate_rows، بس «auto» بيجرّب المحركات المسموحة بالترتيب.
 
     بيرجّع (الصفوف, اسم المحرك اللي نجح, [(محرك, سبب الفشل), ...]).
@@ -785,6 +839,13 @@ def translate_rows_with_fallback(models_dir, src, dst, rows, engine="auto",
     الإلغاء مش فشل: لو المستخدم لغى بنوقف على طول.
     """
     engine = str(engine or "auto").lower()
+    if sources:
+        mixed = {str(source or "").strip() for source in sources if str(source or "").strip()}
+        if len(mixed) > 1:
+            translated = translate_rows_per_language(
+                models_dir, dst, rows, sources, engine=engine, fallback=src,
+                progress=progress, cancel=cancel, log=log, report=report)
+            return translated, engine or "auto", []
     if engine not in ("auto", ""):
         result = translate_rows(models_dir, src, dst, rows, engine=engine,
                                 progress=progress, cancel=cancel, log=log)

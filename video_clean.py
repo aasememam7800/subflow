@@ -1188,6 +1188,7 @@ class _ShiftedSegment(object):
         self._offset = offset
         self.language = language
         self.text = text
+        self._end = None
 
     def __getattr__(self, name):
         return getattr(self._segment, name)
@@ -1198,7 +1199,12 @@ class _ShiftedSegment(object):
 
     @property
     def end(self):
-        return self._segment.end + self._offset
+        return self._end if self._end is not None else self._segment.end + self._offset
+
+    def trim_to(self, boundary):
+        """قص آخر السطر عند حد النافذة الجديدة: التراكب ما يبانش مرتين."""
+        if boundary > self.start + 0.01:
+            self._end = float(boundary)
 
 
 def speech_silences(path):
@@ -1232,15 +1238,22 @@ def speech_silences(path):
 def window_languages(model, path, windows, ffmpeg=None):
     """لغة كل نافذة بنداء خفيف: من غير تايم كودات وبأسرع شعاع.
 
-    النداء ده هو التكلفة الوحيدة على الملفات اللي لغتها واحدة: ملف عادي
-    بيتفرّغ بعدها زي الأول بالظبط، من غير أي تفريغ إضافي.
+    التكلفة: كل نافذة من نافذات الملف بتتفشّر مرة زيادة، حتى لو الملف طلع
+    بلغة واحدة. يعني ملف ٦٠ ثانية في وضع auto بيدفع تفريغ كامل للنافذتين
+    قبل ما يبدأ التفريغ الحقيقي. ده أرخص من تفريغ كل نافذة بلغتها، لكنه مش
+    مجاني. التحسين المطروح بعدين: عيّنة قصيرة من كل نافذة لكشف اللغة بدل
+    تفريغ النافذة كلها، لو اتقاس إنه أسرع.
     """
     languages = []
     for start, end in windows:
         sliced = qc.slice_audio(path, start, end, ffmpeg=ffmpeg)
         if not sliced:
-            languages.append("")
-            continue
+            # نافذة مش اتقصت في الفحص معناها إننا مش عارفين لغتها، والملف
+            # هيتفرّغ بلغة واحدة والنص التاني يطلع غلط من غير ما حد يقول.
+            # الفحص هو الباب اللي بيقرر إذا كان الملف متعدد اللغات، فالفشل
+            # فيه بيفشّل الملف بدل ما يخمّن
+            raise RuntimeError(t("Could not cut the audio at %.0f s to check its language; "
+                                 "the file was not transcribed.") % start)
         folder, clip = sliced
         try:
             _segments, info = model.transcribe(
@@ -1268,8 +1281,10 @@ def windowed_transcribe(model, path, windows, kwargs, ffmpeg=None):
     for start, end in windows:
         sliced = qc.slice_audio(path, start, end, ffmpeg=ffmpeg)
         if not sliced:
-            log("Window %.1f-%.1f s could not be cut; skipped" % (start, end))
-            continue
+            # نافذة مش اتقصت معناها كلام مش هيتفرّغ، والملف هيطلع ناقص
+            # وكأنه سليم. الفشل بيقول سببه بدل ما يعدي في صمت
+            raise RuntimeError(t("Could not cut the audio at %.0f s to transcribe it; "
+                                 "the file was not transcribed.") % start)
         folder, clip = sliced
         try:
             part = {key: value for key, value in kwargs.items() if key != "language"}
@@ -1282,7 +1297,19 @@ def windowed_transcribe(model, path, windows, kwargs, ffmpeg=None):
                 if first and previous_text:
                     text = qc.drop_seam_repeat(previous_text, text)
                 first = False
-                segments.append(_ShiftedSegment(segment, start, language, text))
+                shifted = _ShiftedSegment(segment, start, language, text)
+                # حارس بالوقت: التراكب بيتفرّغ مرتين، والنص ممكن ما يتطابقش
+                # (تهجئة مختلفة أو لغة مختلفة)، فالمقارنة بالنص لوحدها بتسيب
+                # السطر مكرر في السكربتين. اللي بيحكم الوقت:
+                # - سطر جوّه وقت اللي قبله بالكامل: بيتشال
+                # - سطر بيبدأ جوه اللي قبله: اللي قبله بيتقص عند بدايته
+                if segments:
+                    last = segments[-1]
+                    if shifted.start < last.end - 1e-6:
+                        if shifted.end <= last.end + 1e-6:
+                            continue
+                        last.trim_to(shifted.start)
+                segments.append(shifted)
             if segments:
                 previous_text = segments[-1].text or previous_text
         finally:
@@ -1634,6 +1661,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     rows = []
     decoded_rows = []
     signals = []
+    row_languages = []
     first_decoded = last_decoded = None
     dropped_no_speech = 0
     transcribe_started = time.time()
@@ -1661,6 +1689,8 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         else:
             rows.append(row)
             signals.append(signal)
+            # لغة السطر من المقطع نفسه: الترجمة بعدين بتترجم كل سطر من لغته
+            row_languages.append(str(getattr(segment, "language", "") or ""))
             if on_cue is not None:
                 # العرض الحي مش جزء من النتيجة: فشله ما يوقفش التفريغ
                 try:
@@ -1693,6 +1723,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
         signals = qc.align_signals(rows, kept_rows, signals)
+        row_languages = qc.align_signals(rows, kept_rows, row_languages, default="")
         rows = kept_rows
         if dropped:
             log("Silence guard: dropped %d repeated or hallucinated line(s)" % dropped)
@@ -1736,7 +1767,10 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     try:
         row_signals = [signals[index] if 0 <= index < len(signals) else qc.confidence_signal(None)
                        for index in fixed_sources]
-        confidence_data = qc.confidence_report(fixed_rows, row_signals)
+        row_languages = [row_languages[index] if 0 <= index < len(row_languages) else ""
+                         for index in fixed_sources]
+        confidence_data = qc.confidence_report(fixed_rows, row_signals,
+                                               languages=row_languages)
         confidence_data["completeness"] = completeness
         confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
         with atomic_write(confidence_path, encoding="utf-8") as handle:
@@ -3398,9 +3432,24 @@ class App:
                 try:
                     rows = subtitles.read_subs(srt_path)
                     log("Translation engine" + ": " + engine)
+                    # ملف فيه أكتر من لغة: كل سطر بيتترجم من لغته، والسطر اللي
+                    # لغته هي لغة الهدف بيتساب زي ما هو وبيتقال عدده
+                    cue_sources = qc.languages_for_rows(rows, qc.cue_languages(srt_path))
+                    if not any(cue_sources):
+                        cue_sources = None
+                    language_report = {}
+                    language_kwargs = ({"sources": cue_sources, "report": language_report}
+                                       if cue_sources else {})
                     result = translate.translate_rows(MODELS_DIR, source, target, rows,
                                                       engine=engine, log=log,
-                                                      cancel=self.job["cancel"])
+                                                      cancel=self.job["cancel"],
+                                                      **language_kwargs)
+                    if language_report.get("skipped"):
+                        log("Translation: %d line(s) were already in %s and were left as they are"
+                            % (language_report["skipped"], target))
+                        self.ui(lambda count=language_report["skipped"]: self.set_status(msg(
+                            '%d line(s) were already in the target language and were left as they are.',
+                            count)))
                     result = subtitles.reflow(subtitles.fix_timings(result),
                                               subtitles.family_for(target))
                     name = os.path.splitext(os.path.basename(srt_path))[0]
