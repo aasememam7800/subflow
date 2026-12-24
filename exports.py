@@ -102,7 +102,11 @@ def write_ssa(path, rows, font="Arial", size=22, color="#FFFFFF",
         "Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     for start, end, text in rows:
-        body = str(text).replace("\r\n", "\n").replace("\n", "\\N")
+        # SSA نصه زي ASS: {..} بلوك أوامر و\\N قطع سطر و\\h مسافة صلبة، فالنص
+        # بيتقفل بنفس القاعدة اللي الحرق وwrite_ass بيستخدموها (subtitles.ass_literal)
+        # قبل تحويل الأسطر لـ\\N، عشان الـ\\N اللي بنكتبه إحنا ما يتقفلش.
+        body = subtitles.ass_literal(str(text).replace("\r\n", "\n"))
+        body = body.replace("\n", "\\N")
         lines.append("Dialogue: Marked=0,%s,%s,Default,,0,0,0,,%s" % (
             subtitles.ass_time(start), subtitles.ass_time(end), body))
     with atomic_write(path, encoding="utf-8-sig", newline="\r\n") as handle:
