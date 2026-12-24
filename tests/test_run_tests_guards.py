@@ -45,6 +45,41 @@ class AlphaCase(unittest.TestCase):
         assert True
 """
 
+# A name defined twice: the second definition shadows the first, so the first can
+# never run, and the plain-function loop runs the surviving name once per
+# definition. Both facts have to be reported.
+SHADOWED = """def test_same():
+    assert True
+
+
+def test_same():
+    assert True
+"""
+
+# A skip nobody declared. The runner's contract is that every skip is named in
+# EXPLICIT_SKIPS with a reason, so this one has to fail the run.
+UNDECLARED_SKIP = """import unittest
+
+
+class Skips(unittest.TestCase):
+    def test_skipped(self):
+        self.skipTest("not declared anywhere")
+"""
+
+# A plain test asking for a fixture the runner has no shim for. The test cannot
+# run, so it must not count as a pass.
+UNKNOWN_FIXTURE = """def test_needs_something(some_fixture):
+    assert True
+"""
+
+# A class that looks like a test case and is not one. Its method is in the AST
+# and cannot run as a TestCase test, so the file must say so instead of quietly
+# counting one test fewer.
+NOT_A_TEST_CASE = """class NotACase:
+    def test_looks_like_one(self):
+        assert True
+"""
+
 BETA = """def test_beta_only():
     assert True
 """
@@ -263,6 +298,92 @@ class RunnerGuards(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("tests/extra_test.py", result.stdout)
         self.assertIn("never collected", result.stdout)
+
+    # The four below enter through the runner's own door: a test file on disk and
+    # `python tools/run_tests.py <file>`, the way CI runs a shard. Each one names
+    # the sentence the runner has to print, so deleting the guard that prints it
+    # turns the run green and the test red. They are here because those guards had
+    # no test of their own: a guard nothing catches the removal of is a comment.
+
+    def test_a_test_defined_twice_is_reported_as_shadowed_and_as_run_twice(self):
+        """اختبار معرّف مرتين: التعريف الأول مابيشتغلش، والاسم بيتنفذ مرتين.
+
+        Door: a file with two `def test_same()`, run by the runner as a shard
+        runs it. The AST sees the name twice and the plain-function loop runs it
+        once per definition, so the run has to say both: the earlier definition
+        is shadowed, and the name executed more than once. A run that said
+        neither would report one test where the file wrote two, and the count in
+        the log would be the only thing that moved.
+        """
+        (self.root / "tests" / "test_shadowed.py").write_text(SHADOWED,
+                                                             encoding="utf-8")
+        self.commit("a test defined twice")
+        result = self.run_runner("tests/test_shadowed.py", "--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("test_same defined 2 times", result.stdout,
+                      "the shadowed definition is not named: "
+                      + result.stdout + result.stderr)
+        self.assertIn("executed more than once: ['test_same']", result.stdout,
+                      "a test that ran twice is reported as a clean run: "
+                      + result.stdout + result.stderr)
+
+    def test_a_skip_that_is_not_declared_fails_the_run(self):
+        """تخطّي مش معلن: الحارس اللي بيمنع الشارد الأخضر وهو مش شغال حاجة.
+
+        Door: a test that calls `self.skipTest` without an EXPLICIT_SKIPS entry,
+        run by the runner as a shard runs it. Every skip has to be declared with
+        its reason; a skip that is not is an explicit failure, not a quiet pass.
+        """
+        (self.root / "tests" / "test_skips.py").write_text(UNDECLARED_SKIP,
+                                                           encoding="utf-8")
+        self.commit("a test that skips itself without a declaration")
+        result = self.run_runner("tests/test_skips.py", "--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("UNEXPLAINED SKIP tests/test_skips.py::Skips.test_skipped",
+                      result.stdout,
+                      "an undeclared skip passed the run: "
+                      + result.stdout + result.stderr)
+
+    def test_a_plain_test_asking_for_an_unknown_fixture_is_an_error(self):
+        """اختبار بيطلب fixture مالهاش shim: ما ينفعش يعدّي كأنه اشتغل.
+
+        Door: a plain `def test_x(some_fixture)` run by the runner. The runner has
+        shims for `monkeypatch` and `tmp_path` only; anything else is an explicit
+        error, because a test that could not be given its argument did not run and
+        must not be counted as one that passed.
+        """
+        (self.root / "tests" / "test_fixture.py").write_text(UNKNOWN_FIXTURE,
+                                                            encoding="utf-8")
+        self.commit("a plain test asking for a fixture with no shim")
+        result = self.run_runner("tests/test_fixture.py", "--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("unsupported fixture 'some_fixture'", result.stdout,
+                      "a test that could not run counted as a pass: "
+                      + result.stdout + result.stderr)
+
+    def test_a_class_that_is_not_a_test_case_cannot_be_silent(self):
+        """كلاس شكله TestCase ومش واحد: طريقته لازم تتقال، ما تختفيش.
+
+        Door: a class with a `test_` method that does not inherit TestCase, run by
+        the runner. The AST counts the method, unittest cannot run it, and the two
+        guards that have to speak are the class check ("is not a TestCase class")
+        and the accounting ("discovered but NOT executed"). Silence here is a file
+        that reports one test discovered and one fewer executed, and a run that
+        stays green while a test never ran.
+        """
+        (self.root / "tests" / "test_notacase.py").write_text(NOT_A_TEST_CASE,
+                                                             encoding="utf-8")
+        self.commit("a class that looks like a test case and is not one")
+        result = self.run_runner("tests/test_notacase.py", "--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("NotACase is not a TestCase class defined in this module",
+                      result.stdout,
+                      "a class that cannot run as a TestCase was not named: "
+                      + result.stdout + result.stderr)
+        self.assertIn("1 discovered but NOT executed: ['NotACase.test_looks_like_one']",
+                      result.stdout,
+                      "a discovered test that never ran was not counted as lost: "
+                      + result.stdout + result.stderr)
 
 
 class CompletionMarker(unittest.TestCase):
