@@ -496,7 +496,7 @@ def default_settings():
     يشغّل إعداد والمستخدم ياخد إعداد تاني.
     """
     return {"quality": "small", "device": "auto", "language": "auto", "demucs": False,
-            "timing": "fast", "word_times": True,
+            "timing": "fast",
             "clean_video": False, "audio_only": False, "denoise": False,
             # اللغة الافتراضية إنجليزي، وأي لغة تانية اختيار من الإعدادات
             "ui_language": "en", "position": "Bottom", "font_color": "White",
@@ -566,8 +566,9 @@ def load_settings():
     saved["denoise"] = bool(saved.get("denoise", False))
     # طريقة الحساب: int8 افتراضيًا زي 3.4.34. float32 مش أدق في التوقيت، وبيبقى أبطأ 3 مرات.
     saved["timing"] = "precise" if str(saved.get("timing", "fast")).lower() == "precise" else "fast"
-    # توقيت لكل كلمة شغال افتراضيًا: ده اللي بيصلّح أرقام التوقيت فعلاً، ومش بيكلّف وقت.
-    saved["word_times"] = bool(saved.get("word_times", True))
+    # مفتاح word_times مابقاش بيتكتب: التطبيق مابيقراهوش (مش بيسأل عن
+    # word_timestamps)، فكتابته في كل ملف إعدادات كانت بتوعد بسلوك مش موجود.
+    # القيمة القديمة اللي في ملف محفوظ بتفضل مكانها، ومحدش بيقراها.
     # فتح فولدر الناتج افتراضيًا مقفول، والقيمة القديمة اللي اتخزنت من
     # الإصدارات اللي كان فيها مفتوح مش بتتحسب اختيار منه.
     saved["open_output_after"] = (bool(saved.get("open_output_after"))
