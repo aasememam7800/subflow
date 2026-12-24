@@ -166,6 +166,13 @@ class VideoSurface(QtWidgets.QGraphicsView):
         if self.player is None:
             return False
         try:
+            from PySide6 import QtMultimedia
+            if self.player.playbackState() == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
+                # شغال فعلًا: الإطار الأول مش محتاج، وإيقافه هنا هو العيب نفسه
+                return False
+        except Exception:
+            pass
+        try:
             self.player.play()
             self.player.pause()
             self.player.setPosition(0)
@@ -242,6 +249,11 @@ class VideoSurface(QtWidgets.QGraphicsView):
 
     def play(self):
         if self.player is not None:
+            # طلب تشغيل حقيقي بيلغي بوستر «أول كادر»: البوستر بيعمل play/pause
+            # عشان يجيب الإطار الأول، فلو سبناه يشتغل بعد التحميل بيوقّف
+            # التشغيل اللي اتطلب، والمشغّل بيفضل Paused على 0 - اللي هو
+            # بالظبط «سطح واقف على أول إطار» اللي المستخدم بيشوفه.
+            self.poster_pending = False
             try:
                 self.player.play()
                 return True

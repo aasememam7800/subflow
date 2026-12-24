@@ -255,6 +255,56 @@ class VideoSurfaceTest(unittest.TestCase):
                         "the surface stayed an empty box about a file that is not there")
         self.assertFalse(card.playing, "the card says it is playing a file that is not there")
 
+    # ---------- البوستر مش بيوقف التشغيل ----------
+    def _surface_with_fake_player(self):
+        from subflow_qt import media
+        surface = media.VideoSurface()
+        self.addCleanup(surface.deleteLater)
+        calls = []
+
+        class Player(object):
+            def play(self):
+                calls.append("play")
+
+            def pause(self):
+                calls.append("pause")
+
+            def setPosition(self, ms):
+                calls.append(("position", ms))
+
+            def playbackState(self):
+                from PySide6 import QtMultimedia
+                if "pause" in calls:
+                    return QtMultimedia.QMediaPlayer.PlaybackState.PausedState
+                if "play" in calls:
+                    return QtMultimedia.QMediaPlayer.PlaybackState.PlayingState
+                return QtMultimedia.QMediaPlayer.PlaybackState.StoppedState
+
+        surface.player = Player()
+        return surface, calls
+
+    def test_a_play_request_disarms_the_first_frame_poster(self):
+        """طلب تشغيل معناه مفيش بوستر: البوستر بيعمل play/pause عشان إطار واقف."""
+        surface, _calls = self._surface_with_fake_player()
+        surface.poster_pending = True
+        surface.play()
+        self.assertFalse(surface.poster_pending,
+                         "a play request left the first-frame poster armed, so the "
+                         "loaded file would be paused at 0 instead of playing")
+
+    def test_the_first_frame_trick_does_not_pause_or_rewind_a_playing_video(self):
+        """لو البوستر اتسلّح والتشغيل شغال، ما يوقّفش وما يرجّعش الوقت لصفر."""
+        from PySide6 import QtMultimedia
+        surface, calls = self._surface_with_fake_player()
+        surface.poster_pending = True
+        surface.play()
+        surface.poster_pending = True
+        surface._on_media_status(QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia)
+        self.assertNotIn("pause", calls,
+                         "the first-frame trick paused a video that was playing: %r" % (calls,))
+        self.assertNotIn(("position", 0), calls,
+                         "the first-frame trick pulled the playhead back to 0: %r" % (calls,))
+
     # ---------- الكارت اللي تحت ----------
     def test_the_style_preview_steps_aside_when_the_video_shows_the_burn(self):
         """الفيديو بيحرق السطر حي، فالمعاينة الصغيرة بتاخد مساحة من غير فايدة."""
