@@ -228,20 +228,64 @@ class VideoSurfaceTest(unittest.TestCase):
 
     # ---------- الفتح والتشغيل ----------
     def test_opening_a_video_starts_playing_without_a_press(self):
-        """الملف بيتفتح شغّال من أول السطر، مش واقف على أول إطار."""
+        """الملف بيتفتح شغّال من أول السطر، مش واقف على أول إطار.
+
+        التشغيل بيبدأ لما الملف يبقى جاهز، مش لحظة الفتح: play() على مشغّل
+        لسه بيحمّل بيرجع Paused على 0، وده اللي بيسيب السطح على إطار واقف.
+        """
         from unittest import mock
+        from PySide6 import QtMultimedia
         rows = [Row(0.0, 1.0, "أول سطر"), Row(1.3, 2.5, "تاني سطر")]
         card = self.card(rows)
         played = []
         with mock.patch.object(card.surface, "attach_video", return_value=True), \
                 mock.patch.object(card.surface, "play", side_effect=lambda: played.append(True)):
             opened = card.load_video("/tmp/opened-here.mp4")
-        self.assertTrue(opened, "the file was reported as not opened")
+            self.assertTrue(opened, "the file was reported as not opened")
+            self.assertEqual(played, [], "playback was started before the file was ready")
+            card._on_media_ready(QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia)
         self.assertEqual(played, [True],
                          "the video opened and nothing started it: a person sees a still frame")
         self.assertTrue(card.playing, "the card does not know it is playing")
         self.assertEqual(card.surface.text, "أول سطر",
                          "playback started somewhere other than the burn: %r" % (card.surface.text,))
+
+    def test_a_press_before_the_file_is_ready_is_not_undone_by_the_autoplay(self):
+        """اللي بيدوس play قبل ما الملف يجهز: التشغيل التلقائي ما يعملش حاجة تانية."""
+        from unittest import mock
+        from PySide6 import QtMultimedia
+        rows = [Row(0.0, 1.0, "أول سطر")]
+        card = self.card(rows)
+        calls = []
+        with mock.patch.object(card.surface, "attach_video", return_value=True), \
+                mock.patch.object(card.surface, "play", side_effect=lambda: calls.append("play")), \
+                mock.patch.object(card.surface, "pause", side_effect=lambda: calls.append("pause")):
+            card.load_video("/tmp/opened-here.mp4")
+            card.play_btn.click()
+            self.assertEqual(calls, ["play"], "the press did not start playback: %r" % (calls,))
+            card._on_media_ready(QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia)
+        self.assertEqual(calls, ["play"],
+                         "the autoplay touched a playback the person had already started: %r"
+                         % (calls,))
+        self.assertTrue(card.playing, "the card stopped saying it is playing")
+
+    def test_a_person_who_paused_before_the_file_was_ready_is_not_overruled(self):
+        """اللي داس play وبعدها pause قبل ما الملف يجهز: التشغيل التلقائي ما يرجعش يشغّله."""
+        from unittest import mock
+        from PySide6 import QtMultimedia
+        card = self.card([Row(0.0, 1.0, "أول سطر")])
+        calls = []
+        with mock.patch.object(card.surface, "attach_video", return_value=True), \
+                mock.patch.object(card.surface, "play", side_effect=lambda: calls.append("play")), \
+                mock.patch.object(card.surface, "pause", side_effect=lambda: calls.append("pause")):
+            card.load_video("/tmp/opened-here.mp4")
+            card.play_btn.click()
+            card.play_btn.click()
+            self.assertEqual(calls, ["play", "pause"], "the two presses did not start and stop it")
+            card._on_media_ready(QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia)
+        self.assertEqual(calls, ["play", "pause"],
+                         "the autoplay started a video the person had paused: %r" % (calls,))
+        self.assertFalse(card.playing, "the card says it is playing after a pause")
 
     def test_a_path_that_is_not_there_is_not_reported_as_opened(self):
         """مسار مش موجود مش فيديو اتفتح: الرسالة بتتقال بدل سطح أسود ساكت."""

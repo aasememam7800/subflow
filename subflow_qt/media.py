@@ -397,6 +397,10 @@ class PlayerCard(QtWidgets.QWidget):
         self._loaded_path = ""
         self.follow = True
         self.playing = False
+        # الفتح بيطلب تشغيل، والتشغيل بيبدأ أول ما الملف يبقى جاهز:
+        # play() على مشغّل لسه بيحمّل بيرجع Paused على 0، وده بالظبط
+        # «سطح واقف على أول إطار».
+        self._autoplay_pending = False
         self._lookup = None
         self._shown = None
         layout = QtWidgets.QVBoxLayout(self)
@@ -521,9 +525,9 @@ class PlayerCard(QtWidgets.QWidget):
             self.error.hide()
             self.surface.set_message("")
             self._watch_player()
-            # الفيديو بيفتح شغّال: القرار بتاع الوقت بيبدأ من أول ما الصورة
-            # تظهر، مش من زرار المستخدم. نفس اللي بيحصل لما يدوس play.
-            self.play_from_burn()
+            # الفيديو بيفتح شغّال: بنطلب التشغيل دلوقتي، وبيبدأ أول ما الملف
+            # يبقى جاهز. طلبه بدري على مشغّل لسه بيحمّل بيرجع Paused على 0.
+            self._autoplay_pending = True
         else:
             self._timer.stop()
             # إطار ساكت معناه المستخدم مش عارف إذا كان الملف اتفتح ولا لأ
@@ -547,9 +551,27 @@ class PlayerCard(QtWidgets.QWidget):
         self._watched = player
         try:
             player.playbackStateChanged.connect(self._on_state)
+            player.mediaStatusChanged.connect(self._on_media_ready)
             player.errorOccurred.connect(self._on_error)
         except Exception:
             pass
+
+    def _on_media_ready(self, status):
+        """أول ما الملف يبقى جاهز، الفيديو اللي اتفتح بيبدأ لوحده."""
+        if not self._autoplay_pending:
+            return
+        try:
+            from PySide6 import QtMultimedia
+            ready = (QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia,
+                     QtMultimedia.QMediaPlayer.MediaStatus.BufferedMedia)
+        except Exception:
+            return
+        if status not in ready:
+            return
+        self._autoplay_pending = False
+        if self.playing:
+            return
+        self.play_from_burn()
 
     def _on_state(self, state):
         if not self._from_current_player():
@@ -611,6 +633,8 @@ class PlayerCard(QtWidgets.QWidget):
         self.playToggled.emit(self.playing)
 
     def _toggle_play(self):
+        # المستخدم قرر: مفيش تشغيل تلقائي بعد كده، حتى لو الملف لسه بيحمّل
+        self._autoplay_pending = False
         if self.playing:
             self.surface.pause()
             self.playing = False
