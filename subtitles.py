@@ -715,6 +715,11 @@ def issues(rows, family):
     found = []
     previous_end = -1.0
     for index, (start, end, text) in enumerate(rows):
+        if is_blank([start, end, text]):
+            # الكارت الفاضي مالوش نص يتقري: مش طويل ومش سريع. وتوقيته هو
+            # القاعدة نفسها (بيقطع اللي قبله)، فما بيتحسبش تداخل كمان.
+            previous_end = max(previous_end, float(end))
+            continue
         length = text_length(text)
         duration = max(0.01, float(end) - float(start))
         if length > info["max_chars"] * info["max_lines"]:
@@ -930,6 +935,29 @@ def read_text(path, encoding=None):
     raise _decoding_error(path)
 
 
+def is_blank(row):
+    """A cue with no text: it holds its timing and draws nothing.
+
+    The blank cue is an idiom, not damage. A cue with no text is how a subtitle
+    ends the line before it early - the screen is meant to be clear from this
+    cue's start until the next one - so the readers keep it instead of dropping
+    it, and a save puts it back in the file it came from.
+
+    This is the one place that decides a row is blank. Every consumer asks here
+    rather than testing the text for whitespace itself, because a whitespace
+    test copied into each consumer is the same rule written in a dozen places,
+    and the next consumer forgets it. What a consumer does with a blank row is
+    still its own decision, made deliberately, one place at a time.
+
+    What a blank row does NOT do in this application: clear the screen when the
+    subtitle is burned in. ffmpeg's own SRT reader drops the cue before libass
+    sees it, and libass draws overlapping events together, so the only way the
+    idiom reaches the picture is the cue before it ending where this one starts.
+    That is the burn's job, not the reader's.
+    """
+    return not str(row[2] if len(row) > 2 else "").strip()
+
+
 def read_subs(path, encoding=None):
     """Read decoded subtitle cues; ambiguous legacy files require a chosen encoding."""
     ext = os.path.splitext(str(path))[1].lower()
@@ -941,8 +969,9 @@ def read_subs(path, encoding=None):
         for line in subs:
             # \N is an explicit line break; preserve it in the parsed cue.
             body = clean_lines(str(line.text).replace("\\N", "\n"))
-            if body:
-                rows.append([float(line.start) / 1000.0, float(line.end) / 1000.0, body])
+            # الكارت الفاضي بيتحفظ: ده كارت بيخلّي الشاشة فاضية من وقته، ومش
+            # عطل في الملف. شوف is_blank.
+            rows.append([float(line.start) / 1000.0, float(line.end) / 1000.0, body])
         return rows
     except Exception:
         diag.swallowed()
@@ -966,8 +995,8 @@ def parse_srt_text(text):
         if start is None or end is None:
             return
         body = clean_text(" ".join(line for line in buf if line.strip()))
-        if body:
-            rows.append([start, end, body])
+        # نفس القاعدة في القارئ التاني: كارت بوقت وبلا نص بيتحفظ زي ما هو
+        rows.append([start, end, body])
 
     for raw in str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         line = raw.strip()
