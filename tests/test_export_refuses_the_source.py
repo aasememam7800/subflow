@@ -71,7 +71,12 @@ class ExportRefusesTheSource(unittest.TestCase):
         self.addCleanup(destroy, window)
 
         self.source = os.path.join(self.folder, "talk.srt")
-        with open(self.source, "w", encoding="utf-8") as handle:
+        # newline="\n" صريح: الملف بيتكتب بنهايات سطور محددة، فالتست عارف
+        # بالظبط اللي على القرص ويقدر يتأكد منه. من غير كده، الوضع الافتراضي
+        # بيترجم \n لـ\r\n على ويندوز، والتست اللي بيقارن بايتات \n بيفشل
+        # على المنصة الوحيدة اللي العيب ده بيظهر فيها (shard 3 بيجري على
+        # windows-latest).
+        with open(self.source, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(SOURCE_SRT)
         self.original = self.read_bytes(self.source)
 
