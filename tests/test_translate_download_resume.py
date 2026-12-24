@@ -11,6 +11,7 @@
 نفسه: كم بايت اتنزّل، هل الاستكمال طلب نفس البايت، وهل العلامة التالفة أو
 المختلفة بتبدأ من الأول بدل ما تلزق نصين.
 """
+import hashlib
 import io
 import json
 import os
@@ -98,21 +99,36 @@ class FakeServer(object):
         return FakeResponse(body, status=200, etag=self.etag, length=len(body))
 
 
-class DownloadTest(unittest.TestCase):
+class DownloadFixture(unittest.TestCase):
+    """الحزمة المصنوعة والجدول اللي بيحكم عليها: مشترك بين مجموعتَي الاختبار."""
+
     def setUp(self):
         self.folder = tempfile.mkdtemp()
         self.target = os.path.join(self.folder, "model.tmp")
         self.payload = make_package()
         self._real = translate.urllib.request.urlopen
+        self._pins = dict(translate.ARGOS_PINS)
         translate.PACKAGES.setdefault("en-ar", "1")
+        # الحزمة هنا مصنوعة في الاختبار، فبصمتها هي بصمة البايتات دي نفسها:
+        # نفس الجدول اللي الحزم الحقيقية بتتحقق منه.
+        translate.ARGOS_PINS["en-ar"] = {
+            "bytes": len(self.payload),
+            "sha256": hashlib.sha256(self.payload).hexdigest(),
+        }
         translate.BASE_URL = "https://example.test/v1/"
 
     def tearDown(self):
         translate.urllib.request.urlopen = self._real
+        translate.ARGOS_PINS.clear()
+        translate.ARGOS_PINS.update(self._pins)
 
     def serve(self, server):
         translate.urllib.request.urlopen = server
         return server
+
+
+class DownloadTest(DownloadFixture):
+    """الكتابة على القرص والاستكمال من نفس البايت."""
 
     def test_it_writes_to_disk_and_extracts_the_package(self):
         server = self.serve(FakeServer(self.payload))
@@ -300,6 +316,118 @@ class DownloadTest(unittest.TestCase):
             translate.download("en-ar", self.target)
         self.assertTrue(os.path.exists(self.target + ".part"),
                         "a truncated download should stay on disk to resume")
+
+
+class PinnedPackageTest(DownloadFixture):
+    """الحزمة اللي بتتفك لازم تكون هي المنشورة، والحجم المثبت هو السقف.
+
+    الباب هنا هو نفس باب التنزيل: `translate.download` بمخزن مؤقت و`urlopen`
+    مستبدل. الحزم الحقيقية بتوصل من argos-net، فالسؤال اللي الاختبارات دي
+    بتجاوبه: لو اللي وصل مش هي، إيه اللي بيتحقق منه قبل الفك.
+    """
+
+    def test_a_payload_that_is_not_the_pinned_package_is_never_extracted(self):
+        """نفس الطول، بلوب تاني: زيب سليم، بس مش الحزمة - فما يتفكش."""
+        other = make_package()
+        self.assertEqual(len(self.payload), len(other),
+                         "the two packages differ in length, so the size check would "
+                         "stop this before the fingerprint does")
+        server = self.serve(FakeServer(other))
+        with self.assertRaises(RuntimeError) as caught:
+            translate.download("en-ar", self.target)
+        self.assertIn("fingerprint", str(caught.exception).lower())
+        self.assertFalse(os.path.exists(os.path.join(self.target, "model")),
+                         "a package that failed its fingerprint was extracted anyway")
+        self.assertFalse(os.path.exists(self.target + ".part"),
+                         "the bytes that failed the fingerprint were kept for a resume")
+        self.assertEqual(1, len(server.requests))
+
+    def test_a_body_longer_than_the_pin_stops_at_the_cap(self):
+        """السيرفر بيعلن الحجم المثبت وبيبعت أكتر: اللي بعد السقف ما بيتكتبش."""
+        bigger = self.payload + b"x" * 50000
+        announced = len(self.payload)
+
+        class LyingLength(FakeServer):
+            """بيعلن طول الحزمة في الهيدر وبيبعت جسم أطول منها."""
+
+            def __call__(inner, request, timeout=None):
+                response = FakeServer.__call__(inner, request, timeout)
+                response.headers["Content-Length"] = str(announced)
+                return response
+
+        self.serve(LyingLength(bigger))
+        with self.assertRaises(RuntimeError) as caught:
+            translate.download("en-ar", self.target)
+        self.assertIn("larger", str(caught.exception).lower())
+        part = self.target + ".part"
+        self.assertTrue(os.path.exists(part),
+                        "a body that ran past the cap left nothing to resume from")
+        self.assertLessEqual(os.path.getsize(part), len(self.payload),
+                             "bytes past the pinned size reached the disk")
+        self.assertFalse(os.path.exists(os.path.join(self.target, "model")),
+                         "an oversized body was extracted")
+
+    def test_a_complete_part_is_verified_on_disk_instead_of_being_asked_for_again(self):
+        """الجزء اللي كمل وما اتفكش: البصمة بتحكم عليه، مش طلب تاني للحزمة."""
+        part = self.target + ".part"
+        with open(part, "wb") as handle:
+            handle.write(self.payload)
+        with open(part + ".json", "w", encoding="utf-8") as handle:
+            json.dump({"url": translate.BASE_URL + "translate-en-ar-1.argosmodel",
+                       "total": len(self.payload), "etag": '"abc"'}, handle)
+        server = self.serve(FakeServer(self.payload))
+        translate.download("en-ar", self.target)
+        self.assertEqual([], server.requests,
+                         "a complete part was downloaded again instead of checked")
+        with open(os.path.join(self.target, "model", "blob.bin"), "rb") as handle:
+            self.assertEqual(blob_of(self.payload), handle.read())
+        self.assertFalse(os.path.exists(part), "the part survived a finished extract")
+
+    def test_a_package_with_no_pinned_fingerprint_is_not_downloaded(self):
+        """حزمة مش في الجدول: مفيش حاجة نتحقق منها، فما بتنزلش أصلًا."""
+        translate.ARGOS_PINS.pop("en-ar")
+        server = self.serve(FakeServer(self.payload))
+        with self.assertRaises(RuntimeError) as caught:
+            translate.download("en-ar", self.target)
+        self.assertIn("pinned", str(caught.exception).lower())
+        self.assertEqual([], server.requests,
+                         "a package with no fingerprint was fetched anyway")
+        self.assertFalse(os.path.exists(self.target))
+
+
+class DownloadReasonTest(unittest.TestCase):
+    """السبب اللي المستخدم بيقراه لما الحزمة تفشل، من نفس الباب اللي التنزيل بيمر منه.
+
+    `download_reason` هي اللي بتحوّل أي استثناء لسطر في نافذة التنزيل، وأي رسالة
+    مش معروفة عندها بترجع "unknown reason". فحص البصمة من غير سطر هنا معناه
+    إن المستخدم يشوف "unknown reason" على عيب في التنزيل نفسه.
+    """
+
+    def setUp(self):
+        import i18n
+        i18n.load()
+        i18n.set_language("en")
+        import video_clean
+        self.video_clean = video_clean
+
+    def reason(self, message):
+        return self.video_clean.download_reason(RuntimeError(message))
+
+    def test_a_package_that_fails_its_fingerprint_says_so(self):
+        reason = self.reason("The package does not match the pinned fingerprint: en_ar")
+        self.assertNotEqual("unknown reason", reason,
+                            "a fingerprint failure is shown to the user as nothing")
+        self.assertIn("does not match the published one", reason)
+
+    def test_an_oversized_body_says_the_package_was_not_installed(self):
+        reason = self.reason("The download is larger than the pinned package: en_ar")
+        self.assertNotEqual("unknown reason", reason)
+        self.assertIn("larger than the published one", reason)
+
+    def test_a_package_with_no_pin_says_the_build_has_no_fingerprint(self):
+        reason = self.reason("No pinned size and fingerprint for: en_ar")
+        self.assertNotEqual("unknown reason", reason)
+        self.assertIn("no published size and fingerprint", reason)
 
 
 if __name__ == "__main__":

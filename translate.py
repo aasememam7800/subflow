@@ -9,6 +9,7 @@
 عربي → إنجليزي → كوري.
 """
 
+import hashlib
 import json
 import diag  # noqa: E402
 import os
@@ -64,6 +65,38 @@ PACKAGES = {
 # أحجام تقريبية بالميجا، للعرض قبل التنزيل
 SIZES_MB = {"ar_en": 78, "en_ar": 84, "en_ko": 115, "ko_en": 115,
             "en_ja": 115, "ja_en": 115}
+
+# هوية كل حزمة: الحجم بالبايت والبصمة اللي اتحسبت من الملف اللي على argos-net
+# في ٢٤ ديسمبر ٢٠٢٦. البصمة اتأكدت بتنزيلين متتاليين بنفس النتيجة، والستة
+# بيفكوا وبيعدّوا zipfile.testzip وفيهم model/model.bin وsentencepiece.model.
+# التنزيل بيتأكد من الاتنين قبل الفك، وحزمة مش في الجدول ما بتتركبش خالص:
+# الطول لوحده مش هوية، وأي بلوب صالح كزيب كان بيتفك ويتحسب «متركب».
+ARGOS_PINS = {
+    "ar_en": {
+        "bytes": 81869670,
+        "sha256": "bc98cd4e27ca1cebfae9b7086b2ebc635e4dbed45e7cb5f0891cb7d22feacfad",
+    },
+    "en_ar": {
+        "bytes": 88502631,
+        "sha256": "e2a6e84337f7ebbb55f9dc61dcba3a861c0d786ae5a46fa198fd8d6473f5c775",
+    },
+    "en_ko": {
+        "bytes": 120789009,
+        "sha256": "e03d8e65e6d44525ec5808c3409fcf8728c76c2c76925372b6d3dc3278de17fc",
+    },
+    "ko_en": {
+        "bytes": 118852077,
+        "sha256": "6da8f3db6ca40f42b1875570a1c06856f6e17c7ef62845d85de217ba548c1471",
+    },
+    "en_ja": {
+        "bytes": 120470284,
+        "sha256": "16300cc4eaa85320520cabcf433b63d01be40ef6966251de72043a083408f716",
+    },
+    "ja_en": {
+        "bytes": 117155716,
+        "sha256": "623e3477959a815eb0a5ef53e09079ae8f1f9d3bbcd230473baf28c03fb83335",
+    },
+}
 
 # اسم اللغة الكامل لكل لغة بيقدمها التطبيق (FAMILY_OF_LANG في subtitles.py).
 # المحركات اللي بتتخاطب باسم لغة (Hy-MT3) لازم تاخد الاسم ده مش الكود: كارت
@@ -181,6 +214,27 @@ def _remove(path):
         pass
 
 
+def _digest(path):
+    """SHA-256 للملف اللي على القرص، بقطع ميجا عشان الذاكرة تفضل ثابتة."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _extract_package(part, target_path):
+    """فك الحزمة بعد ما اتأكدنا إنها هي، ومسح الجزء وعلامته."""
+    with zipfile.ZipFile(part) as archive:
+        archive.extractall(target_path)
+    _remove(part)
+    _remove(_sidecar(part))
+    return target_path
+
+
 def _strong_etag(meta):
     """الـetag اللي ينفع يبني عليه استكمال، أو "" لو مفيش.
 
@@ -213,7 +267,10 @@ def download_state(pair, target_path):
     part = os.path.abspath(target_path) + ".part"
     meta = _read_sidecar(_sidecar(part))
     size = os.path.getsize(part) if os.path.exists(part) else 0
-    total = int(meta.get("total") or 0)
+    # الحجم الكلي من الجدول لو الحزمة فيه: الرقم ده هو اللي التنزيل بيتوقف
+    # عنده، فالنافذة تعرض نفس الرقم اللي بيتحقق منه بدل رقم من السيرفر.
+    pin = ARGOS_PINS.get(pair) or {}
+    total = int(pin.get("bytes") or meta.get("total") or 0)
     # الاستكمال محتاج URL مطابق و validator قوي: من غير etag مفيش حاجة تثبت
     # إن البايتات اللي على القرص من نفس النسخة اللي على السيرفر.
     ok = bool(size) and meta.get("url") == url and bool(_strong_etag(meta))
@@ -243,13 +300,32 @@ def download(pair, target_path, progress=None, cancel=None):
 
     اللي مفيش ليه دليل: مفيش hash منشور للحزمة، فالتأكد النهائي هو طول الجسم
     اللي اعلنه السيرفر + الـCRC بتاع الزيب نفسه وقت الفك.
+
+    الحجم والبصمة من ARGOS_PINS، وهما الحكم: الجسم ما بيتكتبش أكتر من الحجم
+    المثبت (حتى لو السيرفر أعلن رقم أكبر أو كتب رقم أصغر وكمّل)، والحزمة ما
+    بتتفكش قبل ما SHA-256 يطابق، والحزمة اللي مش في الجدول ما بتتركبش خالص.
     """
     version = PACKAGES.get(pair)
     if not version:
         raise RuntimeError(t("No package for this pair: ") + pair)
+    # الرسايل التلاتة اللي تحت مش بتترجم: video_clean.download_reason
+    # بيتعرف على الفشل بنصها الإنجليزي، ولو اتترجمت بيرجع «سبب مش معروف».
+    pin = ARGOS_PINS.get(pair)
+    if not pin:
+        raise RuntimeError("No pinned size and fingerprint for: " + pair)
+    cap = int(pin["bytes"])
+    expected = str(pin["sha256"]).strip().lower()
     url = BASE_URL + "translate-%s-%s.argosmodel" % (pair, version)
     part = os.path.abspath(target_path) + ".part"
     sidecar = _sidecar(part)
+    # حزمة كاملة على القرص: البصمة بتحكم، ومفيش طلب شبكة أصلًا.
+    # قبل كده كان طلب الناقص بـRange بياخد 416، والكاملة الغلط كان ليها نفس
+    # المصير: كل محاولة بتقرا نفس البايتات وتفشل للأبد.
+    if os.path.exists(part) and os.path.getsize(part) == cap:
+        if _digest(part) == expected:
+            return _extract_package(part, target_path)
+        _remove(part)
+        _remove(sidecar)
     meta = _read_sidecar(sidecar)
     offset = 0
     validator = ""
@@ -257,9 +333,8 @@ def download(pair, target_path, progress=None, cancel=None):
         validator = _strong_etag(meta)
         if validator:
             offset = os.path.getsize(part)
-            total_known = int(meta.get("total") or 0)
-            if total_known and offset >= total_known:
-                # اكتمل مرة وما اتفكش: نبدأ من الأول بدل ما نفك ملف مش مضمون
+            if offset > cap:
+                # أكبر من الحزمة المثبتة: دي مش نسخة منها
                 offset = 0
     if not offset:
         _remove(part)
@@ -297,7 +372,10 @@ def download(pair, target_path, progress=None, cancel=None):
             offset = 0
     with response:
         length = int(response.headers.get("Content-Length") or 0)
-        total = length + offset
+        if length and offset + length > cap:
+            # الجسم المعلن أكبر من الحزمة المثبتة: مش بنكتبه ونستنى القرص يتملى
+            raise RuntimeError("The download is larger than the pinned package: " + pair)
+        total = cap
         _write_sidecar(sidecar, {"url": url, "total": total,
                                  "etag": response.headers.get("ETag") or ""})
         read = offset
@@ -308,17 +386,23 @@ def download(pair, target_path, progress=None, cancel=None):
                 chunk = response.read(65536)
                 if not chunk:
                     break
+                if read + len(chunk) > cap:
+                    # السيرفر كتب رقم أصغر وكمّل: بنوقف عند الحجم المثبت
+                    raise RuntimeError(
+                        "The download is larger than the pinned package: " + pair)
                 handle.write(chunk)
                 read += len(chunk)
-                if progress and total:
+                if progress:
                     progress(read, total)
-    if total and read < total:
+    if read != cap:
         raise RuntimeError(t("The download stopped before it finished: ") + pair)
-    with zipfile.ZipFile(part) as archive:
-        archive.extractall(target_path)
-    _remove(part)
-    _remove(sidecar)
-    return target_path
+    if _digest(part) != expected:
+        # البايتات دي مش الحزمة اللي في الجدول: مفيش فايدة نسيبها للاستكمال،
+        # فبتتشال عشان المحاولة الجاية تبدأ من الأول بدل ما تفشل على نفس البايتات.
+        _remove(part)
+        _remove(sidecar)
+        raise RuntimeError("The package does not match the pinned fingerprint: " + pair)
+    return _extract_package(part, target_path)
 
 
 def install(models_dir, pair, progress=None, cancel=None):
