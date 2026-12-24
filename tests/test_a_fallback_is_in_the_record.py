@@ -201,5 +201,58 @@ class AFallbackIsInTheRecord(unittest.TestCase):
                          "transcribed never changed: %r" % (self.statuses,))
 
 
+    def test_a_skipped_separation_with_noise_removal_still_names_the_audio_used(self):
+        """الفصل ما اشتغلش ونزع الضوضاء اشتغل: اللي اتفرّغ هو الملف المنضّف، مش الأصل.
+
+        الجملة كانت بتتحسب من قايمة الخطوات اللي فشلت، فأول خطوة تفشل بتخلّي
+        الجملة تقول «من الصوت الأصلي» حتى لو خطوة بعدها غيّرت الصوت فعلًا.
+        """
+        with mock.patch.object(video_clean, "demucs_available", return_value=False):
+            self._run(dict(self.settings, demucs=True, denoise=True))
+        self.assertIn("demucs", self._steps(),
+                      "music separation was skipped and the record is silent")
+        self.assertEqual(self._record().get("speech_from"), "denoise",
+                         "the run transcribed the cleaned file and the record does not say so")
+        self.assertNotIn("original audio", self._closing().lower(),
+                         "the run said it used the original audio and it transcribed the "
+                         "cleaned one: %r" % (self.statuses,))
+        self.assertIn("cleaned audio", self._closing().lower(),
+                      "the closing line does not say which audio was used: %r"
+                      % (self.statuses,))
+
+    def test_a_failed_noise_removal_after_separation_still_names_the_audio_used(self):
+        """الفصل نجح ونزع الضوضاء فشل: اللي اتفرّغ هو الصوت المفصول، مش الأصل."""
+        real_cmd = video_clean.run_cmd
+
+        def fake_demucs(args):
+            script = ("import os, shutil, sys\n"
+                      "args = sys.argv[1:]\n"
+                      "sep = args[args.index('-o') + 1]\n"
+                      "out = os.path.join(sep, 'htdemucs', 'audio')\n"
+                      "os.makedirs(out, exist_ok=True)\n"
+                      "shutil.copyfile(args[-1], os.path.join(out, 'vocals.wav'))\n")
+            return [sys.executable, "-c", script] + list(args)
+
+        def fails_on_the_filter(cmd, job=None, **kwargs):
+            if "afftdn" in " ".join(str(part) for part in cmd):
+                raise RuntimeError("the filter failed")
+            return real_cmd(cmd, job=job, **kwargs)
+
+        with mock.patch.object(video_clean, "demucs_available", return_value=True), \
+                mock.patch.object(video_clean, "demucs_command", side_effect=fake_demucs), \
+                mock.patch.object(video_clean, "run_cmd", side_effect=fails_on_the_filter):
+            self._run(dict(self.settings, demucs=True, denoise=True))
+        self.assertIn("denoise", self._steps(),
+                      "noise removal failed and the record is silent")
+        self.assertEqual(self._record().get("speech_from"), "demucs",
+                         "the run transcribed the separated vocals and the record does not say so")
+        self.assertNotIn("original audio", self._closing().lower(),
+                         "the run said it used the original audio and it transcribed the "
+                         "separated vocals: %r" % (self.statuses,))
+        self.assertIn("separated audio", self._closing().lower(),
+                      "the closing line does not say which audio was used: %r"
+                      % (self.statuses,))
+
+
 if __name__ == "__main__":
     unittest.main()
