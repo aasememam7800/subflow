@@ -2756,12 +2756,30 @@ class MainWindow(QtWidgets.QMainWindow):
             QtCore.QTimer.singleShot(0, self, self._check_tools_on_first_show)
 
     def _check_tools_on_first_show(self):
-        """فحص أول ظهور: بيجرى بعد ما النافذة ترسم، مش قبلها."""
+        """فحص أول ظهور: بيجرى على خيط تاني، بعد ما النافذة ترسم.
+
+        الفحص بيستورد torch (demucs) وبيشغّل ffmpeg وffprobe وffsubsync. على
+        خيط الواجهة كان بيوقف النافذة المرسومة لحد ما يخلص: التأجيل بمؤقّت صفر
+        خلّى النافذة ترسم الأول، بس الشاشة كانت بتقف بعد الرسم بنفس المدة،
+        وساعات طويلة على جهاز أول مرة يستورد torch. الفحص مش محتاج الواجهة
+        عشان يشتغل، فبيتنفّذ بره، والقرار اللي بيعتمد عليه (تفتح نافذة
+        التجهيز ولا لأ) بيتاخد لما يرجع.
+        """
+
+        def work(_ctx):
+            return list(self.engine.check_status() or [])
+
+        runner = self._spawn_runner()
+        runner.result.connect(self._tools_checked)
+        runner.start(work, on_error=lambda error: [])
+
+    def _tools_checked(self, rows):
+        """نتيجة الفحص: التجهيز بيفتح لو أداة ناقصة، والنافذة لسه على الشاشة."""
         try:
-            rows = list(self.engine.check_status())
+            missing = any(row.get("state") == "missing" for row in (rows or []))
         except Exception:
-            rows = []
-        if any(row.get("state") == "missing" for row in rows):
+            missing = False
+        if missing and self.isVisible():
             self.open_setup()
 
     def open_setup(self):
