@@ -107,10 +107,31 @@ class SetValidationTests(unittest.TestCase):
             with self.assertRaises(release_gate.GateError):
                 release_gate.verify_slot_outputs(folder, "long", out)
             with open(os.path.join(out, "long-001.srt"), "w", encoding="utf-8") as handle:
-                handle.write("")
+                handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
             checked = release_gate.verify_slot_outputs(folder, "long", out)
             self.assertEqual(checked["expected_clips"], 1)
             self.assertEqual(checked["expected_words"], 893)
+
+    def test_an_srt_with_no_cues_is_refused_even_though_the_file_is_there(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = {"set": "v1", "clips": [{"id": "long-001", "group": "long",
+                                                   "words": 893}]}
+            with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8") as handle:
+                json.dump(manifest, handle)
+            out = os.path.join(folder, "srt")
+            os.makedirs(out)
+            path = os.path.join(out, "long-001.srt")
+            open(path, "w", encoding="utf-8").close()
+            self.assertTrue(os.path.exists(path), "the file is present, and that is the point")
+            with self.assertRaises(release_gate.GateError) as caught:
+                release_gate.verify_slot_outputs(folder, "long", out)
+            message = str(caught.exception)
+            self.assertIn("carries no cues", message)
+            self.assertIn("exists and is not a transcript", message)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
+            self.assertEqual(
+                release_gate.verify_slot_outputs(folder, "long", out)["expected_clips"], 1)
     def test_a_clip_with_only_a_suffixed_srt_is_not_complete(self):
         with tempfile.TemporaryDirectory() as folder:
             manifest = {"set": "v1", "clips": [{"id": "long-001", "group": "long",

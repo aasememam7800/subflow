@@ -225,6 +225,15 @@ def srt_candidates(folder, clip_id):
     return found
 
 
+def count_cues(path):
+    """How many cue timing lines an SRT carries."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return sum(1 for line in handle if " --> " in line)
+    except OSError:
+        return 0
+
+
 def verify_slot_outputs(set_dir, slot, srt_dir):
     if slot not in SLOT_EXPECTED:
         raise GateError("unknown release-gate slot: %s" % slot)
@@ -262,6 +271,15 @@ def verify_slot_outputs(set_dir, slot, srt_dir):
         raise GateError("slot %s has more than one SRT for %d clip(s), and the score "
                         "would pick one by time: %s" %
                         (slot, len(ambiguous), "; ".join(ambiguous)))
+    empty = [clip["id"] for clip in clips
+             if not count_cues(os.path.join(srt_dir, clip["id"] + ".srt"))]
+    if empty:
+        # The file is there and the name is right, and it still is not a
+        # transcript: a failed clip used to leave one of these behind, and the
+        # completeness check would pass on it.
+        raise GateError("slot %s has %d clip(s) whose SRT carries no cues, so the file "
+                        "exists and is not a transcript: %s" %
+                        (slot, len(empty), ", ".join(empty)))
     return {"slot": slot, "expected_clips": len(clips), "expected_words": total_words}
 
 

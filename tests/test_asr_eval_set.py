@@ -11,7 +11,9 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for path in (ROOT, os.path.join(ROOT, "tools"), os.path.join(ROOT, "tests", "asr-eval")):
@@ -22,6 +24,7 @@ import measure  # noqa: E402
 import run_main  # noqa: E402
 import calibrate  # noqa: E402
 import build_set  # noqa: E402
+import compare_models  # noqa: E402
 import release_gate  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "tests", "asr-eval", "translation"))
@@ -256,6 +259,35 @@ class ReleaseGateWorkflowTests(unittest.TestCase):
         self.assertTrue(all(job["revision"] ==
                             "536b0662742c02347bc0e980a01041f333bce120"
                             for job in gate_jobs))
+
+
+class FailedClipTests(unittest.TestCase):
+    def test_a_clip_with_no_cues_writes_no_srt_and_the_run_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            set_dir = os.path.join(folder, "set")
+            out = os.path.join(folder, "out")
+            os.makedirs(set_dir)
+            with open(os.path.join(set_dir, "manifest.json"), "w", encoding="utf-8") as handle:
+                json.dump({"set": "v1", "clips": [{"id": "long-001", "group": "long",
+                                                       "audio": "audio/long-001.wav",
+                                                       "seconds": 10.0}]}, handle)
+            faster_whisper = types.ModuleType("faster_whisper")
+            faster_whisper.WhisperModel = lambda *args, **kwargs: object()
+            info = types.SimpleNamespace(language="ar", duration=10.0)
+            with mock.patch.dict("sys.modules", {"faster_whisper": faster_whisper}), \
+                    mock.patch.object(compare_models.run_main, "extract_audio",
+                                      lambda *args, **kwargs: None), \
+                    mock.patch.object(compare_models.run_main, "transcribe_one",
+                                      lambda *args, **kwargs: ([], [], info, 0, 10.0)):
+                code = compare_models.main(["--set", set_dir, "--out", out,
+                                            "--slot", "long", "--model", "small"])
+            self.assertEqual(code, 1)
+            self.assertFalse(os.path.exists(os.path.join(out, "long-001.srt")),
+                             "a clip with no cues must not leave an SRT behind: an empty "
+                             "file satisfies the completeness check")
+            with open(os.path.join(out, "timing.jsonl"), encoding="utf-8") as handle:
+                row = json.loads(handle.readline())
+            self.assertEqual(row["cues"], 0)
 
 
 class BuilderTests(unittest.TestCase):
