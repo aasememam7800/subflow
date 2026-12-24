@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -96,7 +97,60 @@ def _expected_groups(canonical_lock):
     return counts
 
 
-def verify_generated_set(set_dir, canonical_lock_path):
+FFMPEG_FIELD = "ffmpeg"
+
+
+def parse_ffmpeg_version(line):
+    """The version token out of the first line of `ffmpeg -version`."""
+    parts = str(line or "").strip().split()
+    if len(parts) < 3 or parts[0] != "ffmpeg" or parts[1] != "version":
+        raise GateError("could not read the ffmpeg version from: %s" % str(line or "")[:200])
+    return parts[2]
+
+
+def read_ffmpeg_provenance(binary):
+    """The version and the SHA-256 of the ffmpeg binary that builds the set.
+
+    A byte lock only means something against one decoder, so the build that made
+    the lock has to be nameable. This is that name.
+    """
+    path = os.path.abspath(binary)
+    if not os.path.isfile(path):
+        raise GateError("ffmpeg binary not found: %s" % binary)
+    finished = subprocess.run([path, "-version"], capture_output=True, text=True)
+    if finished.returncode != 0:
+        raise GateError("ffmpeg did not answer -version: %s" %
+                        (finished.stderr or "").strip()[:200])
+    first = (finished.stdout or "").splitlines()[:1]
+    return {"version": parse_ffmpeg_version(first[0] if first else ""),
+            "sha256": sha256_file(path)}
+
+
+def check_ffmpeg_provenance(canonical_lock, ffmpeg):
+    """Fail as an environment problem when the runner's decoder is not the lock's."""
+    locked = canonical_lock.get(FFMPEG_FIELD) or {}
+    if not locked.get("version") or not locked.get("sha256"):
+        raise GateError("the checked-in lock names no ffmpeg build; "
+                        "build the lock with the pinned build and commit it")
+    if (locked.get("version") != ffmpeg.get("version") or
+            locked.get("sha256") != ffmpeg.get("sha256")):
+        raise GateError(
+            "environment problem, not content drift: the lock was built with ffmpeg %s "
+            "(sha256 %s) and this runner has %s (sha256 %s)" %
+            (locked.get("version"), locked.get("sha256"),
+             ffmpeg.get("version"), ffmpeg.get("sha256")))
+    return True
+
+
+def stamp_lock_provenance(lock_path, ffmpeg):
+    """Write the build that made this lock into the lock itself."""
+    lock = read_json(lock_path)
+    lock[FFMPEG_FIELD] = {"version": ffmpeg["version"], "sha256": ffmpeg["sha256"]}
+    write_json(lock_path, lock)
+    return lock[FFMPEG_FIELD]
+
+
+def verify_generated_set(set_dir, canonical_lock_path, ffmpeg=None):
     """Require the generated lock to be byte-data equivalent to checked-in v1.
 
     The builder writes a lock beside its newly built files. Comparing the full
@@ -107,6 +161,8 @@ def verify_generated_set(set_dir, canonical_lock_path):
     generated_path = os.path.join(set_dir, "set-v1.lock.json")
     generated = read_json(generated_path)
     canonical = read_json(canonical_lock_path)
+    if ffmpeg is not None:
+        check_ffmpeg_provenance(canonical, ffmpeg)
     _expected_groups(canonical)
     if generated != canonical:
         raise GateError("generated set-v1 lock differs from the checked-in lock")
@@ -330,7 +386,12 @@ def main(argv=None):
     verify = sub.add_parser("verify-set")
     verify.add_argument("--set-dir", required=True)
     verify.add_argument("--canonical-lock", required=True)
+    verify.add_argument("--ffmpeg-binary", default="")
     verify.add_argument("--json", required=True)
+
+    stamp = sub.add_parser("stamp-lock")
+    stamp.add_argument("--lock", required=True)
+    stamp.add_argument("--ffmpeg-binary", required=True)
 
     output = sub.add_parser("verify-output")
     output.add_argument("--set-dir", required=True)
@@ -344,6 +405,7 @@ def main(argv=None):
     metadata.add_argument("--srt-dir", required=True)
     metadata.add_argument("--slot", required=True)
     metadata.add_argument("--model", required=True)
+    metadata.add_argument("--ffmpeg-binary", default="")
     metadata.add_argument("--target-sha", required=True)
     metadata.add_argument("--target-tree", required=True)
     metadata.add_argument("--run-id", required=True)
@@ -362,7 +424,12 @@ def main(argv=None):
                 handle.write("matrix=%s\n" % json.dumps(jobs, separators=(",", ":")))
             return 0
         if args.command == "verify-set":
-            write_json(args.json, verify_generated_set(args.set_dir, args.canonical_lock))
+            ffmpeg = read_ffmpeg_provenance(args.ffmpeg_binary) if args.ffmpeg_binary else None
+            write_json(args.json, verify_generated_set(args.set_dir, args.canonical_lock, ffmpeg))
+            return 0
+        if args.command == "stamp-lock":
+            stamped = stamp_lock_provenance(args.lock, read_ffmpeg_provenance(args.ffmpeg_binary))
+            print(json.dumps(stamped, sort_keys=True))
             return 0
         if args.command == "verify-output":
             print(json.dumps(verify_slot_outputs(args.set_dir, args.slot, args.srt_dir),
@@ -370,7 +437,8 @@ def main(argv=None):
             return 0
         if args.command == "write-metadata":
             results = read_json(args.results_json)
-            set_info = verify_generated_set(args.set_dir, args.canonical_lock)
+            ffmpeg = read_ffmpeg_provenance(args.ffmpeg_binary) if args.ffmpeg_binary else None
+            set_info = verify_generated_set(args.set_dir, args.canonical_lock, ffmpeg)
             output_info = verify_slot_outputs(args.set_dir, args.slot, args.srt_dir)
             if output_info["expected_clips"] != SLOT_EXPECTED[args.slot]["clips"]:
                 raise GateError("slot completeness check returned an unexpected clip count")

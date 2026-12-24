@@ -21,6 +21,17 @@ on:
         required: false
         default: false
         type: boolean
+      build_lock:
+        description: Build set v1 with the pinned ffmpeg, stamp the lock with that build and upload it, without measuring
+        required: false
+        default: false
+        type: boolean
+
+# One value, read by the install step, the build and the verify step. A byte lock
+# is only meaningful against one decoder, so this is pinned instead of whatever
+# Chocolatey happens to ship that day.
+env:
+  FFMPEG_VERSION: '9.1.0'
 
 permissions:
   contents: read
@@ -104,9 +115,28 @@ jobs:
           cache: pip
           cache-dependency-path: app/requirements.txt
 
-      - name: Install ffmpeg
+      - name: Install the pinned ffmpeg
+        id: ffmpeg
         shell: bash
-        run: choco install ffmpeg --yes --no-progress
+        run: |
+          set -euo pipefail
+          choco install ffmpeg --version="$FFMPEG_VERSION" --yes --no-progress --allow-downgrade
+          binary="C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe"
+          if [ ! -f "$binary" ]; then
+            echo "No ffmpeg binary at $binary; the pinned package layout changed." >&2
+            exit 1
+          fi
+          echo "FFMPEG_BIN=$binary" >> "$GITHUB_ENV"
+          echo "$(dirname "$binary")" >> "$GITHUB_PATH"
+          "$binary" -version | head -1
+          python - "$binary" <<'PY'
+          import hashlib, sys
+          digest = hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest()
+          print('ffmpeg sha256: ' + digest)
+          with open('ffmpeg-provenance.txt', 'w', encoding='utf-8') as handle:
+              handle.write(digest + '\n')
+          PY
+          test "$(ffmpeg -version | head -1)" = "$("$binary" -version | head -1)"
 
       - name: Install the pinned transcription runtime
         shell: bash
@@ -142,17 +172,44 @@ jobs:
             --egyptian "$GITHUB_WORKSPACE/workflow/build/out" \
             --cache "$GITHUB_WORKSPACE/workflow/cache"
 
+      - name: Stamp the lock with the pinned ffmpeg and upload it
+        if: inputs.build_lock == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          python workflow/tests/asr-eval/release_gate.py stamp-lock \
+            --lock "$GITHUB_WORKSPACE/set-v1/set-v1.lock.json" \
+            --ffmpeg-binary "$FFMPEG_BIN"
+          mkdir -p "$GITHUB_WORKSPACE/lock"
+          cp "$GITHUB_WORKSPACE/set-v1/set-v1.lock.json" "$GITHUB_WORKSPACE/lock/set-v1.lock.json"
+          "$FFMPEG_BIN" -version | head -1 > "$GITHUB_WORKSPACE/lock/ffmpeg-version.txt"
+          python - "$FFMPEG_BIN" > "$GITHUB_WORKSPACE/lock/ffmpeg-sha256.txt" <<'PY'
+          import hashlib, sys
+          print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())
+          PY
+          cat "$GITHUB_WORKSPACE/lock/set-v1.lock.json" | python -c "import json,sys; print(json.load(sys.stdin).get('ffmpeg'))"
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.build_lock == true
+        with:
+          name: asr-eval-lock-${{ github.run_id }}
+          path: lock/
+          retention-days: 7
+
       - name: Verify the complete set against the checked-in lock
+        if: inputs.build_lock != true
         shell: bash
         run: |
           set -euo pipefail
           python workflow/tests/asr-eval/release_gate.py verify-set \
             --set-dir "$GITHUB_WORKSPACE/set-v1" \
             --canonical-lock "$GITHUB_WORKSPACE/app/tests/asr-eval/set-v1.lock.json" \
+            --ffmpeg-binary "$FFMPEG_BIN" \
             --json "$GITHUB_WORKSPACE/set-info.json"
           python app/tests/asr-eval/build_set.py --verify "$GITHUB_WORKSPACE/set-v1"
 
       - name: Transcribe the selected full slot
+        if: inputs.build_lock != true
         shell: bash
         run: |
           set -euo pipefail
@@ -164,6 +221,7 @@ jobs:
             --out "$GITHUB_WORKSPACE/out-$SLOT-$MODEL"
 
       - name: Require every selected clip before scoring
+        if: inputs.build_lock != true
         shell: bash
         run: |
           set -euo pipefail
@@ -173,6 +231,7 @@ jobs:
             --srt-dir "$GITHUB_WORKSPACE/out-$SLOT-$MODEL"
 
       - name: Score only the selected complete slot
+        if: inputs.build_lock != true
         shell: bash
         run: |
           set -euo pipefail
@@ -185,6 +244,7 @@ jobs:
             --json "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL/results.json"
 
       - name: Record head, set, model and runtime metadata
+        if: inputs.build_lock != true
         shell: bash
         run: |
           set -euo pipefail
@@ -193,6 +253,7 @@ jobs:
             --set-dir "$GITHUB_WORKSPACE/set-v1" \
             --canonical-lock "$GITHUB_WORKSPACE/app/tests/asr-eval/set-v1.lock.json" \
             --srt-dir "$GITHUB_WORKSPACE/out-$SLOT-$MODEL" \
+            --ffmpeg-binary "$FFMPEG_BIN" \
             --slot "$SLOT" \
             --model "$MODEL" \
             --target-sha "$TARGET_SHA" \
@@ -204,6 +265,7 @@ jobs:
             "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL/timing.jsonl"
 
       - name: Show the measured numbers
+        if: inputs.build_lock != true
         shell: bash
         run: |
           python - "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL/results.json" \
@@ -244,6 +306,7 @@ jobs:
           PY
 
       - uses: actions/upload-artifact@v4
+        if: inputs.build_lock != true
         with:
           name: asr-eval-result-${{ github.run_id }}-${{ matrix.slot }}-${{ matrix.model }}
           path: metrics-${{ matrix.slot }}-${{ matrix.model }}/

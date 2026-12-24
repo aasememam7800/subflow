@@ -214,5 +214,73 @@ class ResultsRecordTests(unittest.TestCase):
             self.assertTrue(text.endswith("after\n"))
 
 
+class FfmpegProvenanceTests(unittest.TestCase):
+    LINE = ("ffmpeg version 9.1.0-full_build-www.gyan.dev Copyright (c) 2000-2025 "
+            "the FFmpeg developers")
+
+    def test_the_version_line_is_read_from_ffmpeg(self):
+        self.assertEqual(release_gate.parse_ffmpeg_version(self.LINE),
+                         "9.1.0-full_build-www.gyan.dev")
+        with self.assertRaises(release_gate.GateError):
+            release_gate.parse_ffmpeg_version("")
+        with self.assertRaises(release_gate.GateError):
+            release_gate.parse_ffmpeg_version("ffmpeg 9.1.0")
+
+    def test_the_runner_provenance_names_the_binary_it_ran(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary = os.path.join(folder, "ffmpeg")
+            with open(binary, "wb") as handle:
+                handle.write(b"not really ffmpeg")
+            finished = types.SimpleNamespace(returncode=0, stdout=self.LINE + "\n", stderr="")
+            with mock.patch.object(release_gate.subprocess, "run", return_value=finished):
+                provenance = release_gate.read_ffmpeg_provenance(binary)
+            self.assertEqual(provenance["version"], "9.1.0-full_build-www.gyan.dev")
+            self.assertEqual(provenance["sha256"],
+                             hashlib.sha256(b"not really ffmpeg").hexdigest())
+
+    def test_a_different_ffmpeg_fails_as_an_environment_problem(self):
+        lock = {"ffmpeg": {"version": "9.1.0", "sha256": "a" * 64}}
+        runner = {"version": "7.1.1", "sha256": "b" * 64}
+        with self.assertRaises(release_gate.GateError) as caught:
+            release_gate.check_ffmpeg_provenance(lock, runner)
+        message = str(caught.exception)
+        self.assertIn("environment problem, not content drift", message)
+        self.assertIn("9.1.0", message)
+        self.assertIn("7.1.1", message)
+        self.assertTrue(release_gate.check_ffmpeg_provenance(lock, dict(lock["ffmpeg"])))
+
+    def test_the_same_version_with_different_bytes_is_refused(self):
+        # The version string is a label; the hash is the identity. A republished
+        # 9.1.0 with different bytes has to fail, or the field is decoration.
+        lock = {"ffmpeg": {"version": "9.1.0", "sha256": "a" * 64}}
+        runner = {"version": "9.1.0", "sha256": "b" * 64}
+        with self.assertRaises(release_gate.GateError) as caught:
+            release_gate.check_ffmpeg_provenance(lock, runner)
+        message = str(caught.exception)
+        self.assertIn("environment problem, not content drift", message)
+        self.assertIn("a" * 64, message)
+        self.assertIn("b" * 64, message)
+
+    def test_a_lock_with_no_ffmpeg_build_is_refused(self):
+        with self.assertRaisesRegex(release_gate.GateError, "names no ffmpeg build"):
+            release_gate.check_ffmpeg_provenance(
+                {"set": "v1"}, {"version": "9.1.0", "sha256": "a" * 64})
+
+    def test_stamping_names_the_build_and_verify_accepts_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            canonical = SetValidationTests()._make_locked_fixture(folder)
+            provenance = {"version": "9.1.0", "sha256": "c" * 64}
+            release_gate.stamp_lock_provenance(canonical, provenance)
+            generated = os.path.join(folder, "set-v1.lock.json")
+            with open(canonical, "rb") as source, open(generated, "wb") as target:
+                target.write(source.read())
+            info = release_gate.verify_generated_set(folder, canonical, provenance)
+            self.assertEqual(info["total_clips"], 95)
+            with self.assertRaisesRegex(release_gate.GateError,
+                                        "environment problem, not content drift"):
+                release_gate.verify_generated_set(
+                    folder, canonical, {"version": "9.1.0", "sha256": "d" * 64})
+
+
 if __name__ == "__main__":
     unittest.main()
