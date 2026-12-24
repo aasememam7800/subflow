@@ -2394,5 +2394,7 @@
   "tests/test_queue_name_elide_on_relayout.py",
   "tests/test_export_destination.py",
   "tests/test_export_refuses_the_source.py"
+,
+"tests/test_export_doors_ask_the_rule.py"
  ]
 }
