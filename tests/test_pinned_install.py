@@ -309,6 +309,41 @@ class BootstrapTest(unittest.TestCase):
             self.assertIn("-r", items, "bootstrap.py:%d names no requirement file" % line)
 
 
+def function_source(name, function):
+    """مصدر دالة واحدة من ملف، من غير تشغيل الملف (engine.py محتاج tkinter)."""
+    text = read(name)
+    for node in ast.walk(ast.parse(text, name)):
+        if isinstance(node, ast.FunctionDef) and node.name == function:
+            return ast.get_source_segment(text, node) or ""
+    return ""
+
+
+class RepairButtonTest(unittest.TestCase):
+    """صفحة الفحص في واجهة Qt عندها زر تصلّح: engine.fix_missing.
+
+    الباب: زر التصلّح، اللي بينده engine.fix_missing، اللي بينفّذ pip على جهاز
+    الشخص. الفحص هنا على المصدر مش على التنفيذ، لأن استيراد engine بيسحب
+    video_clean ومعاه tkinter، والملف ده ما بيعتمدش على واجهة.
+    """
+
+    def test_the_repair_button_installs_from_the_pin_file(self):
+        """المصدر: fix_missing لازم ياخد الأمر من firstrun، مش يبنيه بنفسه."""
+        source = function_source("engine.py", "fix_missing")
+        self.assertTrue(source, "engine.py has no fix_missing")
+        self.assertIn("install_command()", source,
+                      "the repair button still builds its own pip command:\n" + source)
+        self.assertNotIn('"-m", "pip"', source,
+                         "the repair button still builds a pip command by hand:\n" + source)
+
+    def test_no_hand_built_pip_command_is_left_in_engine(self):
+        """حارس عام: أي قايمة في engine.py بتذكر pip لازم تكون مثبّتة.
+
+        دلوقتي مفيش ولا واحدة، وده المطلوب: الأمر كله من firstrun.
+        """
+        self.assertEqual([], pip_commands_in("engine.py"),
+                         "engine.py builds a pip command of its own")
+
+
 class ShippedWithTheInstallTest(unittest.TestCase):
     def setup_lists(self):
         text = read("setup.bat")
