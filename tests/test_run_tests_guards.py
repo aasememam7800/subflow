@@ -357,8 +357,16 @@ class RunnerGuards(unittest.TestCase):
         self.commit("a plain test asking for a fixture with no shim")
         result = self.run_runner("tests/test_fixture.py", "--base", self.base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("unsupported fixture 'some_fixture'", result.stdout,
-                      "a test that could not run counted as a pass: "
+        # الحارس بعينه: الاختبار ده بالاسم اتسجل ERROR، والـskip صفر. السؤال
+        # «الرن فشل؟» ما بيميّزش - الـskip غير المعلن بيفشّل الرن كمان، فالاختبار
+        # كان بيعدّي لسبب تاني غير اللي اسمه بيقوله.
+        self.assertIn("ERROR tests/test_fixture.py::test_needs_something", result.stdout,
+                      "the test that could not run was not recorded as an error: "
+                      + result.stdout + result.stderr)
+        self.assertIn("error=1", result.stdout,
+                      "the run did not count this as an error: " + result.stdout + result.stderr)
+        self.assertIn("skip=0", result.stdout,
+                      "the runner turned a fixture it cannot provide into a skip: "
                       + result.stdout + result.stderr)
 
     def test_a_class_that_is_not_a_test_case_cannot_be_silent(self):
