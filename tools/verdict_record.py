@@ -128,6 +128,60 @@ def parse_body(body):
     return found
 
 
+# Who may sign a record, and how. A record is written by an agent on the
+# issuer's behalf, and the comment says so in its last line. The gate cannot read
+# intent from a shared account, so it reads the one thing the comment does say:
+# the signature, and it has to name the issuer the machine block names. A
+# comment signed by someone else is a record about that person, not by the
+# issuer, and it is refused with both names rather than quietly accepted.
+SIGNATURE_PHRASE = "written by his assistant"
+ISSUER_NAMES = {"aasememam7800": ("Aasem Emam",)}
+
+
+def prose_of(body):
+    """The comment with every verdict block taken out.
+
+    The prose is what the record attests in words. It is not decoration: a block
+    on its own is a shape without a claim, and the gate has to be able to tell
+    the two apart.
+    """
+    parts = []
+    index = 0
+    while True:
+        start = body.find(BEGIN, index)
+        if start < 0:
+            parts.append(body[index:])
+            break
+        parts.append(body[index:start])
+        stop = body.find(END, start)
+        if stop < 0:
+            break
+        index = stop + len(END)
+    return "".join(parts)
+
+
+def check_prose(body, record):
+    """None when the comment says what it attests and who says so, else why not."""
+    prose = prose_of(body)
+    lines = [line.strip() for line in prose.splitlines() if line.strip()]
+    if not lines:
+        return ("the comment is only a verdict block: a record has to say in "
+                "words what it attests, and a block alone says nothing")
+    issuer = (record.get("issuer") or "").strip()
+    names = ISSUER_NAMES.get(issuer)
+    if not names:
+        return ("no signature name is recorded for issuer %r, so the signature "
+                "line cannot be checked against it" % issuer)
+    last = lines[-1].lstrip("-\u2013\u2014*_ ").strip()
+    if not any(name.lower() in last.lower() for name in names):
+        return ("the signature line names %r, which is not the issuer %r "
+                "(expected one of: %s)" % (last[:80], issuer, ", ".join(names)))
+    if SIGNATURE_PHRASE not in last.lower():
+        return ("the signature line %r does not say the record was %s"
+                % (last[:80], SIGNATURE_PHRASE))
+    return None
+
+
 def validate(record):
     """The record as a normalised dict, or VerdictError naming what is wrong.
 
