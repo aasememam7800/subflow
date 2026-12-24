@@ -1693,9 +1693,8 @@ def fix_missing(progress=None, cancel=None):
     # setup.bat ثبّتها للتو، ويجيب إصدار مش اللي البرنامج اتجرب عليه.
     command = _vc.firstrun.install_command()
     if not command:
-        raise RuntimeError(_i18n.t(
-            "The pinned package list is missing from the program folder, so nothing can "
-            "be installed from it. Run setup.bat again or reinstall the app."))
+        # نفس الجملة اللي أول تشغيل بيقولها: مفتاح واحد، مش نسختين بتتفارقوا
+        raise RuntimeError(_i18n.t(_vc.firstrun.PINNED_MISSING))
     _vc.log("Installing from " + _vc.firstrun.PINNED_REQUIREMENTS + ": " + " ".join(packages))
     job = {"cancel": cancel or threading.Event(), "proc": None}
     output = _vc.run_cmd(command, job, on_line=(lambda line: progress(str(line).strip()) if progress else None))

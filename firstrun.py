@@ -29,6 +29,25 @@ REQUIRED = [
 # بـ pip install <name>، عشان النسخة اللي الشخص بياخدها تبقى هي اللي اتجربت.
 PINNED_REQUIREMENTS = "requirements-win-py311.txt"
 
+# الرسالة اللي أول تشغيل بيقولها لما ملف الحزم نفسه مش موجود. مفتاح واحد
+# بيستخدمه أول تشغيل وزرار الإصلاح في المحرك، والترجمة في lang.json: المستخدم
+# العربي ما يستاهلش جملة إنجليزي في أسوأ لحظة، وهي اللحظة اللي البرنامج فيها
+# مش قادر يجهّز نفسه.
+PINNED_MISSING = ("The pinned package list is missing from the program folder, so nothing can "
+                  "be installed from it. Run setup.bat again or reinstall the app.")
+
+
+def install_messages(missing, has_list):
+    """رسايل أول تشغيل لما التركيب ما ينفعش.
+
+    من غير ملف الحزم مفيش حاجة تتسطّب، والسبب هو الملف مش كل حزمة لوحدها.
+    الرسايل القديمة كانت بتعدّد الحزم واحدة واحدة، فالمستخدم يشوف «numpy مش
+    قادر يتسطّب» وهو محتاج يعرف إن القايمة نفسها مش في الفولدر.
+    """
+    if not has_list:
+        return [("error", t(PINNED_MISSING))]
+    return [("error", package) for _module, package, _required in missing]
+
 
 def missing_packages():
     """جوّه الحزمة كل حاجة مدمجة، فمفيش حاجة ناقصة نحمّلها."""
@@ -96,7 +115,7 @@ def _pip_install():
     """بينزّل الحزم المثبّتة كلها مرة واحدة، وبيرجع (نجح؟, آخر سطر من الرسالة)."""
     command = install_command()
     if not command:
-        return False, PINNED_REQUIREMENTS + " is not next to the program"
+        return False, t(PINNED_MISSING)
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT,
@@ -159,8 +178,8 @@ def run(parent=None):
         still = [package for _module, package, _required in missing_packages()]
         if still:
             results["ok"] = False
-            for package in still:
-                events.put(("error", 100, package))
+            for kind, text in install_messages(still, bool(pinned_requirements())):
+                events.put((kind, 100, text))
         else:
             events.put(("note", 100, t("Installed: ") + names))
         events.put(("done", 100, t("Done. Starting Mihbar.")))

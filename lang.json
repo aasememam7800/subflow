@@ -547,7 +547,8 @@
   "its offline models are not installed": "موديلاته للزوج اللغوي ده مش منزّلة",
   "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s مش قادر يشتغل هنا: %s. مفيش حاجة اتترجمت، ومفيش محرك تاني اشتغل.",
   "DeepL needs an internet connection.": "DeepL محتاج إنترنت.",
-  "Google Cloud needs an internet connection.": "Google Cloud محتاج إنترنت."
+  "Google Cloud needs an internet connection.": "Google Cloud محتاج إنترنت.",
+  "The pinned package list is missing from the program folder, so nothing can be installed from it. Run setup.bat again or reinstall the app.": "قايمة الحزم المثبّتة مش موجودة في فولدر البرنامج، فمفيش حاجة تتسطّب منها. شغّل setup.bat تاني أو ثبّت البرنامج من جديد."
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1097,6 +1098,7 @@
   "its offline models are not installed": "its models for this language pair are not installed",
   "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s cannot run here: %s. Nothing was translated, and no other engine was used.",
   "DeepL needs an internet connection.": "DeepL needs an internet connection.",
-  "Google Cloud needs an internet connection.": "Google Cloud needs an internet connection."
+  "Google Cloud needs an internet connection.": "Google Cloud needs an internet connection.",
+  "The pinned package list is missing from the program folder, so nothing can be installed from it. Run setup.bat again or reinstall the app.": "The pinned package list is missing from the program folder, so nothing can be installed from it. Run setup.bat again or reinstall the app."
  }
 }
