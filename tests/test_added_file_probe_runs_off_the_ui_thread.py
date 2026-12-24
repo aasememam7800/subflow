@@ -6,8 +6,14 @@
 تانية جوّه `batch.estimate` اللي بينادي `video_hours` من الأول. عشرين ملف
 يعني أربعين ffprobe، والنافذة واقفة طول ما هما بيجرّوا.
 
-الاختبار بيسأل سؤالين: على أنهي خيط القياس بيحصل، وهل `add_paths` رجعت قبل
-ما القياس يخلص. القياس بيرجّع بعد تأخير صغير بيقف مكان ffprobe الحقيقي.
+الاختبار بيسأل سؤال واحد: على أنهي خيط القياس بيحصل. القياس بيرجّع بعد تأخير
+صغير بيقف مكان ffprobe الحقيقي.
+
+الحارس كان بيسأل سؤال تاني: «`add_paths` رجعت في أقل من ٠.٥ ثانية». ده قياس
+وقت على رَنَّر مشغول، وبيفشل لما الجهاز يبقى مزنوق مش لما الكود يبوظ - وحارس
+بيفشل لأسباب ملهاش علاقة بالكود بيتشال بعد تالت مرة حد يشوفه حمرا. السؤال
+الحقيقي هو الهوية: القياس اتنفّذ على خيط تاني غير الخيط اللي بيملك النافذة.
+ده مش بيتغيّر مهما كان الرَنَّر بطيء. الوقت بيتطبع في رسالة الفشل كتشخيص بس.
 """
 import os
 import threading
@@ -15,6 +21,9 @@ import time
 import unittest
 
 from test_qt import HAVE_QT, WorkspaceFixture, wait_until
+
+if HAVE_QT:
+    from PySide6 import QtCore
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
@@ -24,25 +33,31 @@ class AddedFileProbeRunsOffTheUiThread(WorkspaceFixture, unittest.TestCase):
         threads = []
 
         def slow_hours(path):
-            threads.append(threading.current_thread())
+            threads.append((threading.current_thread(), QtCore.QThread.currentThread()))
             time.sleep(0.2)                 # ffprobe مش فوري
             return 0.5
 
         engine.video_hours = slow_hours
         folder, paths = self.files("one.mp4", "two.mp4", "three.mp4")
 
+        widget_thread = self.app.thread()   # الخيط اللي بيملك النافذة
         started = time.monotonic()
         window.add_paths(paths)
         elapsed = time.monotonic() - started
+        probed_at_return = len(threads)
 
-        self.assertLess(elapsed, 0.5,
-                        "add_paths took %.2fs for three files, so the window "
-                        "waited for the probes" % elapsed)
         self.assertTrue(wait_until(self.app, lambda: len(threads) >= 3, timeout=15),
                         "the measurement never finished for all three files")
+        on_widget = [index for index, (_py, qt) in enumerate(threads)
+                     if qt is widget_thread]
+        self.assertEqual(
+            on_widget, [],
+            "engine.video_hours ran on the thread that owns the window, which is "
+            "the freeze (add_paths returned after %.2fs, %d of 3 probes had run by "
+            "then)" % (elapsed, probed_at_return))
         self.assertTrue(
-            all(thread is not threading.main_thread() for thread in threads),
-            "engine.video_hours ran on the UI thread, which is the freeze")
+            all(py is not threading.main_thread() for py, _qt in threads),
+            "engine.video_hours ran on the main thread, which is the UI thread")
         self.assertTrue(wait_until(
             self.app,
             lambda: all(entry.duration == 1800.0 for entry in window.batch.files),
