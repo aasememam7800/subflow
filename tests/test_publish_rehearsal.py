@@ -8,6 +8,7 @@ rather than leaving a step that reports success for something it did not check.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -78,6 +79,64 @@ class ArtifactTest(unittest.TestCase):
     def test_the_pair_must_be_the_same_bytes(self):
         names = rehearsal.pair_names("4.0.0")
         self.assertTrue(rehearsal.artifact_problems("4.0.0", names, False))
+
+
+class ReadResultTest(unittest.TestCase):
+    """Only a message that says "it is not there" means gone.
+
+    This is the rule the cleanup obeys, and it is here rather than in the workflow so
+    it is exercised on every platform: a shell pipeline can only be tested where that
+    shell works, and the shell is only how the rule is reached.
+    """
+
+    def test_a_404_means_gone(self):
+        for kind, message in (("release", "gh: Not Found (HTTP 404)"),
+                              ("tag", "gh: Not Found (HTTP 404)"),
+                              ("tag", "Reference does not exist"),
+                              ("branch", "error: unable to delete 'x': remote ref does not exist")):
+            verdict, sentence = rehearsal.read_result(kind, 1, message)
+            self.assertEqual("gone", verdict, "%s: %s" % (kind, message))
+            self.assertIn("gone", sentence)
+
+    def test_a_bad_credential_is_not_gone(self):
+        for kind, message in (("release", "gh: Bad credentials (HTTP 401)"),
+                              ("release", "gh: API rate limit exceeded (HTTP 403)"),
+                              ("tag", "gh: Resource not accessible by integration (HTTP 403)"),
+                              ("branch", "fatal: could not read Username for 'https://github.com'")):
+            verdict, sentence = rehearsal.read_result(kind, 128, message)
+            self.assertEqual("unknown", verdict, "%s: %s" % (kind, message))
+            self.assertIn("could not check", sentence)
+            self.assertIn(message.splitlines()[0], sentence)
+
+    def test_a_read_that_worked_means_still_there(self):
+        for kind in ("release", "tag", "branch"):
+            verdict, sentence = rehearsal.read_result(kind, 0, "")
+            self.assertEqual("present", verdict, kind)
+            self.assertIn("still there", sentence)
+
+    def test_the_status_may_arrive_as_text(self):
+        """The shell passes it as a string, so "0" has to mean zero."""
+        self.assertEqual("present", rehearsal.read_result("release", "0", "")[0])
+        self.assertEqual("gone", rehearsal.read_result("release", "1", "HTTP 404")[0])
+
+    def test_an_unknown_kind_is_refused(self):
+        with self.assertRaises(ValueError):
+            rehearsal.read_result("installer", 1, "HTTP 404")
+
+    def test_the_command_line_answers_the_same_way(self):
+        import tempfile
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "err.txt")
+        for message, status, expected in (("gh: Not Found (HTTP 404)", 1, 0),
+                                          ("gh: Bad credentials (HTTP 401)", 1, 2),
+                                          ("", 0, 1)):
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(message)
+            self.assertEqual(expected,
+                             rehearsal.main(["--read-result", "release",
+                                             str(status), path]),
+                             "%r at status %d" % (message, status))
 
 
 class CommandTest(unittest.TestCase):

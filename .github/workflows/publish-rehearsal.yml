@@ -380,27 +380,28 @@ jobs:
           # limit and a dropped connection exactly like a 404, and 2>&1 throws the
           # difference away - so the one run where nothing was deleted and nothing
           # was checked is the run that would report success. Only a 404 is gone.
+          # The decision itself lives in tools/publish_rehearsal.py --read-result, not
+          # in a grep here: it is the rule that says which failures mean "gone", and a
+          # rule that lives in a shell pipeline can only be tested where that shell
+          # works. This step runs it and obeys its exit status.
           gone() {
-            local what="$1"
+            local kind="$1"
             shift
-            local status
+            local status sentence verdict
             set +e
             "$@" > /dev/null 2> "$RUNNER_TEMP/read.err"
             status=$?
+            sentence=$(python3 tools/publish_rehearsal.py --read-result \
+                         "$kind" "$status" "$RUNNER_TEMP/read.err")
+            verdict=$?
             set -e
-            if [ "$status" -eq 0 ]; then
-              echo "::error::$what still exists after deletion"
-              exit 1
-            fi
-            if ! grep -q "HTTP 404" "$RUNNER_TEMP/read.err"; then
-              echo "::error::could not check $what: the read exited $status and said: $(head -1 "$RUNNER_TEMP/read.err"). Only a 404 means it is gone, so this run cannot say what it left behind."
+            if [ "$verdict" -ne 0 ]; then
+              echo "::error::$sentence"
               exit 1
             fi
           }
-          gone "the release rehearsal-v0.0.0" \
-            gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0"
-          gone "the tag rehearsal-v0.0.0" \
-            gh api "repos/${{ github.repository }}/git/ref/tags/rehearsal-v0.0.0"
+          gone release gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0"
+          gone tag gh api "repos/${{ github.repository }}/git/ref/tags/rehearsal-v0.0.0"
 
           # The branch needs the exit status read before the output, and the order is
           # the whole fix: ls-remote exits 0 with empty output when the branch is
@@ -411,13 +412,18 @@ jobs:
           listing=$(git "${auth[@]}" ls-remote --heads "$remote" builds-rehearsal \
                       2> "$RUNNER_TEMP/ls.err")
           status=$?
-          set -e
-          if [ "$status" -ne 0 ]; then
-            echo "::error::could not check the branch builds-rehearsal: ls-remote exited $status and said: $(head -1 "$RUNNER_TEMP/ls.err"). Empty output means absent only when the exit status is zero."
-            exit 1
+          if [ "$status" -eq 0 ]; then
+            sentence="branch is still there"
+            verdict=1
+            [ -z "$listing" ] && { sentence="branch is gone"; verdict=0; }
+          else
+            sentence=$(python3 tools/publish_rehearsal.py --read-result \
+                         branch "$status" "$RUNNER_TEMP/ls.err")
+            verdict=$?
           fi
-          if [ -n "$listing" ]; then
-            echo "::error::the branch builds-rehearsal still exists after deletion"
+          set -e
+          if [ "$verdict" -ne 0 ]; then
+            echo "::error::$sentence"
             exit 1
           fi
           echo "all three rehearsal targets are gone: no release on rehearsal-v0.0.0, no tag rehearsal-v0.0.0, no branch builds-rehearsal"
