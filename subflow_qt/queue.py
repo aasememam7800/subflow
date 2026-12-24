@@ -599,18 +599,17 @@ class QueueRow(QtWidgets.QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._fit_name()
         # أول حساب للارتفاع بيحصل قبل ما الصف ياخد عرضه الحقيقي، فالمراحل
         # بتتثبّت على عرض ضيّق والنص بيتقص. أول ما العرض يتحدد بنعيد الحساب
         if self.expanded:
             self._apply_height()
-        if self.failed and not self._in_texts:
-            # سطر السبب بيتقص حسب عرضه، فلازم يتعيد حسابه مع كل عرض جديد.
-            # بس مش دلوقتي: أي relayout - تغيير خط أو مجرد تغيير عرض - بينادي
-            # القص (elidedText) على نص عربي جوّه الحدث، وده بينهار (#279، 3/3
-            # على 5b9eeeb8 بدون أي تغيير خط كمان). القص بيحصل بعد ما الحدث
-            # يخلص، والخط يكون استقر.
-            self._schedule_texts()
+        # الاسم والسبب بيتقصّوا بعد ما الحدث يخلص، مش جواه: أي relayout -
+        # تغيير خط أو مجرد تغيير عرض - بينادي القص (elidedText) على نص عربي
+        # جوّه الحدث، وده بينهار (#279). الصف الفاشل كان بيتأجّل له السبب بس،
+        # والاسم كان لسه بيتقص في نفس الـrelayout - فاسم ملف عربي في الطابور
+        # كان بينهار برضه عند تصغير النافذة (الانهيار ده ليه اختباره:
+        # tests/test_queue_name_elide_on_relayout.py).
+        self._schedule_texts()
 
     def _schedule_texts(self):
         """مؤقّت مملوك للصف، ومؤقّت واحد لإعادات التحجيم المتتالية.
@@ -635,6 +634,8 @@ class QueueRow(QtWidgets.QFrame):
                 return
         except Exception:
             return
+        # الاسم بيتقص هنا لكل صف: الحدث اللي شغّل المؤقّت خلص، والتخطيط استقر
+        self._fit_name()
         if self.failed and not self._in_texts:
             self._texts()
 
@@ -646,7 +647,8 @@ class QueueRow(QtWidgets.QFrame):
         اللي بتتنفّذ، فالدمج بيجمعهم هنا.
         """
         if watched is self.name and event.type() == QtCore.QEvent.FontChange:
-            self._fit_name()
+            # نفس السبب: تغيير الخط بيوصل جوّه relayout، والقص بيتأجّل بره
+            self._schedule_texts()
         if watched is self.stage_line and event.type() in (QtCore.QEvent.Show,
                                                            QtCore.QEvent.Hide):
             self._apply_height()
