@@ -6,6 +6,7 @@
 """
 from PySide6 import QtCore, QtWidgets
 
+import subtitles
 from subtitles import DEFAULT_OUTLINE
 
 from . import bidi
@@ -174,7 +175,10 @@ class BurnSettings(QtWidgets.QFrame):
         self._fill_fonts()
         self._fill_presets()
         self.outline.blockSignals(True)
-        self.outline.setCurrentIndex(max(0, self.outline.findData(int(self.settings.get("outline", DEFAULT_OUTLINE) or 0))))
+        # نفس المُحلّل اللي الحرق والتصدير بيستخدموه: "" = غياب = الافتراضي،
+        # مش 0. البانل كان بيعرض 0 والملف المحروق بيطلع بـ2 لنفس الإعداد.
+        self.outline.setCurrentIndex(
+            max(0, self.outline.findData(subtitles.outline_width(self.settings.get("outline")))))
         self.outline.blockSignals(False)
         self.auto_font.setChecked(not bool(self.settings.get("font_name")))
 

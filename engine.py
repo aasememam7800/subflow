@@ -1095,7 +1095,9 @@ def auto_style(settings, srt_path=""):
     return _vc.burn_style(settings.get("font_size", 22),
                           dict(_vc.COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
                           settings.get("position", "Bottom"),
-                          settings.get("outline", _subtitles.DEFAULT_OUTLINE), font=font)
+                          # "" مش رقم: نفس المُحلّل اللي البانل والكتّاب بيستخدموه.
+                          # int("") هنا كان بيرمي ValueError قبل الحرق خالص.
+                          _subtitles.outline_width(settings.get("outline")), font=font)
 
 
 AUTO_NOTE_TIDY = "tidy"
@@ -2006,15 +2008,13 @@ def export_subs(path, kind):
         style = _vc.load_settings()
         sample = " ".join(str(row[2]) for row in rows[:5])
         family = _subtitles.family_from_text(sample) if sample.strip() else "arabic"
-        # «بدون حدود» (0) اختيار حقيقي في بانل الحرق، والحرق بيسيبه 0؛ الغياب لوحده معناه 2.
-        outline = style.get("outline", _subtitles.DEFAULT_OUTLINE)
-        if outline in (None, ""):
-            outline = _subtitles.DEFAULT_OUTLINE
         _exports.write_ssa(target, rows,
                            font=style.get("font_name") or _subtitles.font_for(family),
                            size=int(style.get("font_size", 22) or 22),
                            color=dict(_vc.COLORS).get(style.get("font_color", "White"), "#FFFFFF"),
-                           outline=int(outline),
+                           # «بدون حدود» (0) اختيار حقيقي، و"" غياب: القرار في
+                           # مُحلّل واحد بدل نسخة تانية من القاعدة هنا
+                           outline=_subtitles.outline_width(style.get("outline")),
                            position=style.get("position", "Bottom"))
     elif kind == "txt":
         _exports.write_txt(target, rows)

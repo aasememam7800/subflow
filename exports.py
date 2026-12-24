@@ -97,6 +97,8 @@ def write_ssa(path, rows, font="Arial", size=22, color="#FFFFFF",
     if len(value) != 6:
         value = "FFFFFF"
     primary = "&H00%s%s%s" % (value[4:6], value[2:4], value[0:2])
+    # سُمك الحافة من نفس المُحلّل اللي ASS والحرق بيستخدموه: "" = غياب = الافتراضي
+    outline = subtitles.outline_width(outline)
     align = 6 if str(position).lower() in ("top",) else 2
     style = ("Style: Default,%s,%d,%s,&H00FFFFFF,&H00000000,&H00000000,"
              "0,0,1,%d,0,%d,30,30,30,0,1"
