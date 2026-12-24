@@ -982,7 +982,12 @@ def engine_blocker(name, settings=None, src="", dst=""):
     مخزّن كان بيتقال عليه «مفيش مفتاح».
     """
     _ensure_keys(settings)
-    return _translate.engine_blocker(name, settings, src, dst)
+    return _translate.engine_blocker(name, settings, src, dst, models_dir=_vc.MODELS_DIR)
+
+
+def missing_models(src="", dst=""):
+    """الحزم الناقصة للزوج ده: [(الزوج, ميجا)]، عشان البطاقة تقول الاسم والحجم."""
+    return _translate.missing_models(_vc.MODELS_DIR, src, dst)
 
 
 def engine_note(name, settings=None, src="", dst=""):

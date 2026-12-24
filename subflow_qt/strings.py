@@ -736,6 +736,8 @@ _TABLE = {
                        "This build does not have the chosen engine. Pick another one from the list."),
     "engine_models_missing": ("الموديلات المحلية اللي المحرك ده محتاجها مش منزّلة على الجهاز. نزّلها الأول، أو اختار محرك تاني.",
                               "The offline models this engine needs are not installed. Download them first, or pick another engine."),
+    "engine_models_missing_named": ("الموديل المحلي الناقص: %s. نزّله من هنا قبل ما تدوس ترجمة، أو اختار محرك تاني.",
+                                    "The local model is missing: %s. Download it here before you press translate, or pick another engine."),
     "translate_merge_report": ("سيبنا %d سطر معدّل، وحدّثنا %d، و%d أصله اتغيّر",
                                "Kept %d edited line(s), refreshed %d, %d out of date"),
     "translate_merge_translated": ("وترجمنا %d سطر معدّل لأنك طلبت.",
