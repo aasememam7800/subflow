@@ -198,23 +198,35 @@ def _docx_cell(text, width, bold=False, shade=None):
     )
 
 
+# مقاسات جدول Word بالتويبس: صفحة A4 (11906) ناقص هامشين 1134 = 9638.
+# الخانات بتتجمّع من الرقم ده بدل ما تتكتب بالإيد في تلات أماكن: كانت الصفوف
+# بتحط 900+3000+6200 = 10100 والترويسة والـgrid بيقولوا 9700، والصفحة كلها
+# 9638، فالجدول كان بيخرج بره الهامش وعمود الوقت كان بيتقسم على سطرين رغم
+# المسافات غير الفاصلة اللي مكتوبة عشان ما يتقسمش.
+_DOCX_PAGE_WIDTH = 11906
+_DOCX_MARGIN = 1134
+_DOCX_COLUMNS = (900, 3400, _DOCX_PAGE_WIDTH - 2 * _DOCX_MARGIN - 900 - 3400)
+
+
 def write_docx(path, rows, title=""):
     """ملف Word: عنوان + جدول (# / الوقت / النص) بالعربي من اليمين للشمال."""
     body = []
     if title:
         body.append(_docx_paragraph(title, bold=True, size=32))
+    number_w, time_w, text_w = _DOCX_COLUMNS
     header = (
         "<w:tr>"
-        + _docx_cell("#", 900, bold=True, shade="EFEFEF")
-        + _docx_cell("Time", 2600, bold=True, shade="EFEFEF")
-        + _docx_cell("Text", 6200, bold=True, shade="EFEFEF")
+        + _docx_cell("#", number_w, bold=True, shade="EFEFEF")
+        + _docx_cell("Time", time_w, bold=True, shade="EFEFEF")
+        + _docx_cell("Text", text_w, bold=True, shade="EFEFEF")
         + "</w:tr>"
     )
     lines = [
-        "<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w=\"0\" w:type=\"auto\"/>"
+        "<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w=\"%d\" w:type=\"dxa\"/>" % (
+            sum(_DOCX_COLUMNS))
         + _BORDERS + "</w:tblPr>"
-        "<w:tblGrid><w:gridCol w:w=\"900\"/><w:gridCol w:w=\"2600\"/>"
-        "<w:gridCol w:w=\"6200\"/></w:tblGrid>",
+        "<w:tblGrid>" + "".join('<w:gridCol w:w="%d"/>' % width for width in _DOCX_COLUMNS)
+        + "</w:tblGrid>",
         header,
     ]
     for index, row in enumerate(rows, 1):
@@ -222,14 +234,18 @@ def write_docx(path, rows, title=""):
         end = vtt_time(row[1]).replace(".", ",")
         text = str(row[2]).replace("\r\n", "\n").replace("\r", "\n")
         text_cell = (
-            '<w:tc><w:tcPr><w:tcW w:w="6200" w:type="dxa"/></w:tcPr>'
+            '<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/></w:tcPr>' % text_w
             + "".join(_docx_paragraph(part) for part in (text.split("\n") or [""]))
             + "</w:tc>"
         )
         lines.append("<w:tr>"
-                     + _docx_cell(str(index), 900)
-                     # مسافة غير فاصلة: الوقت ما يتقسّمش على سطرين في الخانة
-                     + _docx_cell("%s\u00a0-\u00a0%s" % (start, end), 3000)
+                     + _docx_cell(str(index), number_w)
+                     # الخانة جوّه فقرة RTL، والفواصل والشرطة بتاخد اتجاه الفقرة،
+                     # فالمدى كان بيتعرض مقلوب: 00:00:01,500 - 00:00:00,000.
+                     # LRE/PDF بتحط المدى كله في مقطع LTR واحد جوّه الفقرة
+                     # (نفس اللي write_pdf بيستخدمه حوالين رقم السطر)،
+                     # والمسافة غير الفاصلة بتمنع القطع عند الشرطة.
+                     + _docx_cell("\u202a%s\u00a0-\u00a0%s\u202c" % (start, end), time_w)
                      + text_cell
                      + "</w:tr>")
     lines.append("</w:tbl>")
