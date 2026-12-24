@@ -660,6 +660,108 @@ def _gaps(rows, total):
     return spans
 
 
+# ---------- تقسيم الصوت لـwindows للتفريغ بلغة كل نافذة ----------
+
+SEAM_SILENCE = 0.30      # أقصر صمت يصلح نقطة قطع: أقل من كده القطع بيقطع كلمة
+SEAM_OVERLAP = 1.0       # تراكب القطع الاضطراري، عشان كلمة على الحد تتسمع كاملة
+WINDOW_SECONDS = 30.0    # أطول نافذة لما مفيش صمت يصلح للقطع
+
+
+def plan_windows(duration, silences=(), window=WINDOW_SECONDS, overlap=SEAM_OVERLAP):
+    """نوافذ تغطي [0, duration) لتفريغ كل واحدة بلغتها.
+
+    القطع عند منتصف صمت طويل بما يكفي، لأن الكلمة اللي في النص بتتقسم لو القطع
+    جه فوقها. لو مفيش صمت يصلح (موسيقى، كلام متواصل، أو مفيش VAD)، القطع كل
+    `window` ثانية بتراكب `overlap` ثانية: الكلمة اللي على الحد تتسمع كاملة في
+    واحدة من النافذتين، والنافذة التانية بتتكرر وتتشال بعدين.
+
+    الناتج [(start, end), ...] بترتيب الزمن، ومجموعهم يغطي الملف من غير فجوة.
+    """
+    try:
+        total = float(duration or 0)
+    except (TypeError, ValueError):
+        total = 0.0
+    if total <= 0:
+        return []
+    try:
+        window = max(1.0, float(window))
+    except (TypeError, ValueError):
+        window = WINDOW_SECONDS
+    try:
+        overlap = max(0.0, min(float(overlap), window / 2.0))
+    except (TypeError, ValueError):
+        overlap = SEAM_OVERLAP
+    cuts = []
+    for span in silences or ():
+        try:
+            start, end = float(span[0]), float(span[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if end - start >= SEAM_SILENCE:
+            cuts.append((start + end) / 2.0)
+    cuts = sorted(cut for cut in cuts if 0.0 < cut < total)
+
+    # القطع في صمت قريب من بداية النافذة بيعمل نافذة قصيرة بلا فايدة،
+    # فنافذة أقل من خُمس الطول مش بتتقبل
+    shortest = max(1.0, window * 0.2)
+    windows = []
+    start = 0.0
+    while start < total - 1e-6:
+        limit = start + window
+        silent_cut = None
+        # صمت قريب بعد الحد مسموح: نافذة 32 ثانية في صمت أحسن من قطع في نص كلمة
+        reach = limit + window * 0.25
+        for cut in cuts:
+            if cut < start + shortest - 1e-6:
+                continue
+            if cut <= reach:
+                silent_cut = cut
+            else:
+                break
+        if silent_cut is not None:
+            # القطع في صمت: مفيش كلمة على الحد، فمفيش داعي لتراكب
+            windows.append((start, silent_cut))
+            start = silent_cut
+        elif limit >= total - 1e-6:
+            windows.append((start, total))
+            break
+        else:
+            # قطع اضطراري جوه الكلام: تراكب عشان الكلمة تتسمع في نافذة كاملة
+            windows.append((start, min(total, limit + overlap)))
+            start = limit
+    return [(round(a, 3), round(b, 3)) for a, b in windows]
+
+
+def _words(text):
+    return str(text or "").split()
+
+
+def seam_overlap_words(previous_text, next_text, limit=12):
+    """كام كلمة في أول النافذة الجديدة هي تكرار لآخر النافذة اللي قبلها.
+
+    التراكب الاضطراري معناه إن آخر كلمة في نافذة هي أول كلمة في اللي بعدها،
+    والنص بيتكرر. المقارنة على الكلمات نفسها، مش على `condition_on_previous_text`
+    اللي بيسيب القرار للمولّد.
+    """
+    tail = _words(previous_text)
+    head = _words(next_text)
+    if not tail or not head:
+        return 0
+    most = min(len(tail), len(head), max(0, int(limit)))
+    for count in range(most, 0, -1):
+        if [word.casefold() for word in tail[-count:]] == [word.casefold() for word in head[:count]]:
+            return count
+    return 0
+
+
+def drop_seam_repeat(previous_text, next_text, limit=12):
+    """نص النافذة الجديدة من غير الكلمات المكررة في أولها."""
+    count = seam_overlap_words(previous_text, next_text, limit)
+    if not count:
+        return str(next_text or "")
+    return " ".join(_words(next_text)[count:])
+
+
 def completeness_for(srt_path):
     """حكم اكتمال التفريغ اللي المحرك كتبه جنب الترجمة.
 

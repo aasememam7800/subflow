@@ -1177,12 +1177,127 @@ def cache_reusable(cache, signature, offset):
     return bool(signature) and stored == signature and same_offset
 
 
+MULTI_WINDOW_MIN = 45.0   # أقصر ملف يستاهل يتفرّغ بنوافذ بلغات مختلفة
+
+
+class _ShiftedSegment(object):
+    """مقطع من نافذة: وقته مطلق، وباقي خصائصه زي ما المولّد طلعها."""
+
+    def __init__(self, segment, offset, language="", text=None):
+        self._segment = segment
+        self._offset = offset
+        self.language = language
+        self.text = text
+
+    def __getattr__(self, name):
+        return getattr(self._segment, name)
+
+    @property
+    def start(self):
+        return self._segment.start + self._offset
+
+    @property
+    def end(self):
+        return self._segment.end + self._offset
+
+
+def speech_silences(path):
+    """فترات السكوت في ملف الصوت، من VAD الموديل نفسه مش من كشف طاقة.
+
+    القطع في صمت ما بيقطعش كلمة. لو VAD مش متاح، القائمة فاضية والقطع بيبقى
+    كل نافذة بتراكب.
+    """
+    try:
+        from faster_whisper.audio import decode_audio
+        from faster_whisper.vad import get_speech_timestamps
+        intervals = get_speech_timestamps(decode_audio(path))
+    except Exception:
+        log("Window cut: no voice activity map, using the fixed cut:\n"
+            + traceback.format_exc())
+        return []
+    spans = []
+    previous_end = 0.0
+    for interval in intervals:
+        try:
+            start = float(interval["start"]) / 16000.0
+            end = float(interval["end"]) / 16000.0
+        except (KeyError, TypeError, ValueError):
+            continue
+        if start > previous_end:
+            spans.append((previous_end, start))
+        previous_end = max(previous_end, end)
+    return spans
+
+
+def window_languages(model, path, windows, ffmpeg=None):
+    """لغة كل نافذة بنداء خفيف: من غير تايم كودات وبأسرع شعاع.
+
+    النداء ده هو التكلفة الوحيدة على الملفات اللي لغتها واحدة: ملف عادي
+    بيتفرّغ بعدها زي الأول بالظبط، من غير أي تفريغ إضافي.
+    """
+    languages = []
+    for start, end in windows:
+        sliced = qc.slice_audio(path, start, end, ffmpeg=ffmpeg)
+        if not sliced:
+            languages.append("")
+            continue
+        folder, clip = sliced
+        try:
+            _segments, info = model.transcribe(
+                clip, beam_size=1, vad_filter=True, without_timestamps=True,
+                condition_on_previous_text=False)
+            languages.append(str(getattr(info, "language", "") or ""))
+        except Exception:
+            log("Window language probe failed at %.1f-%.1f s:\n%s"
+                % (start, end, traceback.format_exc()))
+            languages.append("")
+        finally:
+            qc.remove_slice_folder(folder)
+    return languages
+
+
+def windowed_transcribe(model, path, windows, kwargs, ffmpeg=None):
+    """تفريغ كل نافذة بلغتها، والأوقات مطلقة، والتكرار على الحد بيتشال.
+
+    بيرجّع (المقاطع, لغات النوافذ). المقطع بيحمل لغته، عشان الصف يعرف لغته
+    بعد كده من غير ما يخمّنها من النص.
+    """
+    segments = []
+    languages = []
+    previous_text = ""
+    for start, end in windows:
+        sliced = qc.slice_audio(path, start, end, ffmpeg=ffmpeg)
+        if not sliced:
+            log("Window %.1f-%.1f s could not be cut; skipped" % (start, end))
+            continue
+        folder, clip = sliced
+        try:
+            part = {key: value for key, value in kwargs.items() if key != "language"}
+            found, info = model.transcribe(clip, **part)
+            language = str(getattr(info, "language", "") or "")
+            languages.append(language)
+            first = True
+            for segment in found:
+                text = segment.text
+                if first and previous_text:
+                    text = qc.drop_seam_repeat(previous_text, text)
+                first = False
+                segments.append(_ShiftedSegment(segment, start, language, text))
+            if segments:
+                previous_text = segments[-1].text or previous_text
+        finally:
+            qc.remove_slice_folder(folder)
+    return segments, languages
+
+
 def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     """Process one file. No speech is a normal result with empty subtitle paths.
 
     on_cue(start, end, text) بيتنادى لكل سطر مقبول وهو لسه بيتولّد، عشان
     الواجهة تعرض السطور وهي بتتكتب بدل ما تستنى الملف كله.
     """
+    # اللغة اللي الترجمة والحرق بيقروا، وملف متعدد اللغات بيحسبها من نوافذه
+    global LAST_DETECTED
     ffmpeg = tool_path("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(t("ffmpeg is not in PATH"))
@@ -1441,11 +1556,41 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
 
     on_status(msg("Transcribing"))
     asr_track = speech
-    segments, info = model.transcribe(asr_track, **kwargs)
-    duration = getattr(info, "duration", 0) or 0
+    # ملف بيغيّر لغته ما ينفعش يتفرّغ بلغة واحدة: المولّد بيقرر لغة لكل نداء.
+    # بنقيس لغة كل نافذة بنداء خفيف الأول؛ لو اللغات واحدة، التفريغ زي الأول
+    # بالظبط، فالميزة ما بتكلّفش ملف عادي تفريغ إضافي.
+    windows = []
+    languages = []
+    if settings["language"] == "auto" and total_seconds >= MULTI_WINDOW_MIN:
+        windows = qc.plan_windows(total_seconds, speech_silences(asr_track))
+        if len(windows) > 1:
+            languages = window_languages(model, asr_track, windows, tool_path("ffmpeg"))
+    mixed = len({language for language in languages if language}) > 1
+    if mixed:
+        log("The file changes language across %d window(s): %s"
+            % (len(windows), ", ".join(language or "?" for language in languages)))
+        segments, window_langs = windowed_transcribe(
+            model, asr_track, windows, kwargs, tool_path("ffmpeg"))
+        info = None
+        duration = total_seconds
+        # اللغة الأغلب: اللي بتظهر في أكتر نوافذ، والأولى لو التعادل
+        best, best_count = "", 0
+        for language in window_langs:
+            if not language:
+                continue
+            count = window_langs.count(language)
+            if count > best_count:
+                best, best_count = language, count
+        LAST_DETECTED = best
+        if LAST_DETECTED:
+            log("Dominant language for translation and burn: %s" % LAST_DETECTED)
+    else:
+        segments, info = model.transcribe(asr_track, **kwargs)
+        duration = getattr(info, "duration", 0) or 0
     # Denoise can erase weak speech before the VAD ever lets Whisper see it.
     # If VAD kept nothing, retry once on the same track before denoising.
-    if speech != before_denoise and getattr(info, "duration_after_vad", None) == 0:
+    if (not mixed and speech != before_denoise
+            and getattr(info, "duration_after_vad", None) == 0):
         if job["cancel"].is_set():
             raise Cancelled()
         log("Voice activity detection kept no audio after denoising; retrying without denoise")
@@ -1454,10 +1599,10 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         duration = getattr(info, "duration", 0) or duration
     log("Voice activity detection kept %s of %.3f s" % (
         getattr(info, "duration_after_vad", "unknown"), duration))
-    global LAST_DETECTED
-    LAST_DETECTED = str(getattr(info, "language", "") or "")
-    probability = getattr(info, "language_probability", 0) or 0
-    log("Detected language: %s (%d%%)" % (LAST_DETECTED, int(probability * 100)))
+    if not mixed:
+        LAST_DETECTED = str(getattr(info, "language", "") or "")
+        probability = getattr(info, "language_probability", 0) or 0
+        log("Detected language: %s (%d%%)" % (LAST_DETECTED, int(probability * 100)))
 
     raw_voice = None
 
