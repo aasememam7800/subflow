@@ -2352,6 +2352,7 @@
   "tests/test_workflow_powershell_parses.py::TheParse.test_the_braced_form_parses": 0.282
  },
  "_unmeasured": [
+  "tests/test_dialogs_fit_the_screen.py",
   "tests/test_engine_default_setting.py",
   "tests/test_engine_note_keys.py",
   "tests/test_engine_note_text.py",
