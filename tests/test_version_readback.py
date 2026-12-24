@@ -221,7 +221,11 @@ def problems_after(workflow, script, change):
         if not relative.startswith("tools/"):
             relative = "tools/publish_steps/" + relative
         path = os.path.join(root, relative)
-        with open(path, encoding="utf-8", newline="") as handle:
+        # Read with the newlines the checker sees. On Windows the checkout is CRLF
+        # and the needles here are written with LF, so a byte-faithful read makes
+        # every multi-line mutation miss and the case fails saying it proved
+        # nothing - which is the right complaint about the wrong thing.
+        with open(path, encoding="utf-8") as handle:
             before = handle.read()
         after = change(before)
         if after == before:
