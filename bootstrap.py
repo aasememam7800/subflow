@@ -31,6 +31,10 @@ PACKAGES = [
 
 OPTIONAL_PACKAGES = {"uharfbuzz"}
 
+# الملف اللي فيه نفس الحزم بإصدارها وبصمتها. مفيش تثبيت من غيره: pip install
+# <اسم> الحر هو اللي كان بيجيب نسخة مختلفة كل مرة من غير ما حد يعرف.
+PINNED_REQUIREMENTS = "requirements-win-py311.txt"
+
 SUBTITLE_PATHS = [
     r"C:\Program Files\Subtitle Edit\SubtitleEdit.exe",
     r"C:\Program Files (x86)\Subtitle Edit\SubtitleEdit.exe",
@@ -61,6 +65,12 @@ def have_module(name):
         return importlib.util.find_spec(name) is not None
     except Exception:
         return False
+
+
+def pinned_requirements():
+    """مسار ملف الحزم المثبّتة جانب bootstrap.py، أو "" لو مش موجود."""
+    path = os.path.join(DEST, PINNED_REQUIREMENTS)
+    return path if os.path.isfile(path) else ""
 
 
 def have_ffmpeg():
@@ -154,15 +164,22 @@ def install_packages():
     if not missing:
         out("  OK   كل حزم بايثون موجودة")
         return core_packages_available()
-    for module, package in missing:
-        out("  بنثبت %s ..." % package)
-        code, text = run([sys.executable, "-m", "pip", "install", "--upgrade", package])
-        if code == 0 and have_module(module):
-            out("  OK   %s" % package)
-        else:
+    path = pinned_requirements()
+    if not path:
+        out("  FAILED  %s مش جانب البرنامج، ومفيش تثبيت من غيره." % PINNED_REQUIREMENTS)
+        for module, package in missing:
             out("  %s  %s" % (package_status(module), package))
-            for line in (text or "").strip().splitlines()[-3:]:
-                out("    " + line)
+        return core_packages_available()
+    # مرة واحدة للشجرة كلها: --require-hashes بيرفض أي ملف مش بصمته مكتوبة هنا.
+    out("  بنثبت من %s (إصدار وبصمة) ..." % PINNED_REQUIREMENTS)
+    code, text = run([sys.executable, "-m", "pip", "install", "--no-input",
+                      "--require-hashes", "-r", path])
+    if code != 0:
+        for line in (text or "").strip().splitlines()[-3:]:
+            out("    " + line)
+    # الحالة بتتقرا بالاستيراد بعد التركيب، مش بكود خروج pip.
+    for module, package in missing:
+        out("  %s  %s" % (package_status(module), package))
     return core_packages_available()
 
 
