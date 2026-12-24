@@ -10,6 +10,7 @@
 (مش urlopen مستبدل)، وبيوصل النافذة كـprogress، وبيقرا اللي النافذة بتعرضه.
 والوقفة بتتضغط من زرار النافذة، والتنزيل هو اللي لازم يقف.
 """
+import hashlib
 import http.server
 import io
 import os
@@ -170,8 +171,15 @@ class DownloadFeedsTheWindowTest(unittest.TestCase):
         self.payload = package_bytes()
         self._base_url = translate.BASE_URL
         self._packages = dict(translate.PACKAGES)
+        self._pins = dict(translate.ARGOS_PINS)
         self._start_server()
         translate.PACKAGES[PAIR] = "test"
+        # الحزمة هنا مصنوعة في الاختبار، فبصمتها هي بصمة البايتات دي نفسها:
+        # التنزيل بقى بيتحقق من الحجم والبصمة قبل الفك.
+        translate.ARGOS_PINS[PAIR] = {
+            "bytes": len(self.payload),
+            "sha256": hashlib.sha256(self.payload).hexdigest(),
+        }
         self.addCleanup(self._restore)
 
     def _start_server(self, delay=0.0):
@@ -189,6 +197,8 @@ class DownloadFeedsTheWindowTest(unittest.TestCase):
         translate.BASE_URL = self._base_url
         translate.PACKAGES.clear()
         translate.PACKAGES.update(self._packages)
+        translate.ARGOS_PINS.clear()
+        translate.ARGOS_PINS.update(self._pins)
 
     @staticmethod
     def _percent_in(label):
