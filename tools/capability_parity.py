@@ -159,8 +159,24 @@ def parse_mapping(path):
             continue
         if capability in rows:
             problems.append("row %s appears more than once" % capability)
+        if status == "gap" and _blank_reason(cells[3]):
+            problems.append(
+                "row %s is a gap with no reason written in it; a gap is a decision, "
+                "and a decision nobody wrote down is the loss this gate exists to "
+                "catch" % capability)
         rows[capability] = {"status": status, "where": cells[2], "test": cells[3]}
     return rows, problems
+
+
+GAP_PLACEHOLDERS = {"", "-", "?", "n/a", "na", "none", "todo", "tbd", "..."}
+
+
+def _blank_reason(cell):
+    """A gap row's reason is a sentence, not a dash. Under four words is a placeholder."""
+    text = str(cell or "").strip().strip("`").strip()
+    if text.lower() in GAP_PLACEHOLDERS:
+        return True
+    return len(text.split()) < 4
 
 
 def check_mapping(rows, lost_capabilities, root):

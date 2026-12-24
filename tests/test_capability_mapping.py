@@ -56,7 +56,7 @@ class MappingTable(unittest.TestCase):
         return [{"id": cap} for cap in ids]
 
     def test_a_capability_with_no_row_fails_and_is_named(self):
-        rows, problems = self.parse(["| `ui-control:save_btn` | gap | - | - |"])
+        rows, problems = self.parse(["| `ui-control:save_btn` | gap | - | no built screen carries this control yet |"])
         self.assertEqual(problems, [])
         problems = parity.check_mapping(rows, self.lost("ui-control:save_btn",
                                                         "ui-control:slider"), self.root)
@@ -102,9 +102,28 @@ class MappingTable(unittest.TestCase):
         self.assertEqual(len(parity.validate_rows(rows, self.root)), 1)
 
     def test_a_gap_row_is_a_decision_not_a_failure(self):
-        rows, problems = self.parse(["| `ui-control:slider` | gap | - | - |"])
+        rows, problems = self.parse(["| `ui-control:slider` | gap | - | removed by "
+                                     "decision: no built screen has a slider |"])
         self.assertEqual(problems, [])
         self.assertEqual(parity.check_mapping(rows, self.lost("ui-control:slider"), self.root), [])
+
+    def test_a_gap_row_with_no_reason_is_not_a_decision(self):
+        # الفقدان المسجّل قرار، والفقدان اللي محدش كتبه هو اللي بيفشل. صف gap
+        # من غير سبب بيخلّي الكلمة نفسها بلا معنى، فأي شرطة أو placeholder بيفشل.
+        for cell in ("-", "", "?", "TODO", "tbd", "none"):
+            rows, problems = self.parse(["| `ui-control:slider` | gap | - | %s |" % cell])
+            self.assertEqual(len(problems), 1, (cell, problems))
+            self.assertIn("ui-control:slider", problems[0])
+            self.assertIn("no reason", problems[0])
+
+    def test_every_gap_row_in_the_real_table_carries_its_reason(self):
+        rows, problems = parity.parse_mapping(os.path.join(ROOT, "docs/parity-mapping.md"))
+        self.assertEqual(problems, [])
+        gaps = [cap for cap, row in rows.items() if row["status"] == "gap"]
+        self.assertTrue(gaps, "the table has no gap rows, so this test proves nothing")
+        for cap in gaps:
+            self.assertFalse(parity._blank_reason(rows[cap]["test"]),
+                             "gap row %s carries no reason" % cap)
 
     def test_a_reached_row_that_checks_out_passes(self):
         rows, problems = self.parse(["| `ui-control:save_btn` | reached | subflow_qt/lines.py:save_btn "
@@ -144,7 +163,7 @@ class MappingTable(unittest.TestCase):
         self.assertIn("use reached or gap", problems[0])
 
     def test_the_rows_outside_the_gate_section_are_ignored(self):
-        rows, problems = self.parse(["| `ui-control:save_btn` | gap | - | - |"])
+        rows, problems = self.parse(["| `ui-control:save_btn` | gap | - | no built screen carries this control yet |"])
         self.assertEqual(problems, [])
         self.assertNotIn("ui-control:ignored", rows)
 

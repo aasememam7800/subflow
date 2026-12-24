@@ -131,7 +131,6 @@ class TranscribePage(QtWidgets.QWidget):
             grid.addWidget(box, r, 1)
         grid.setColumnStretch(1, 1)
         ol.addLayout(grid)
-        self.words_cb = QtWidgets.QCheckBox()
         self.precise_cb = QtWidgets.QCheckBox()
         # كل الخيارات في شبكة عمودين: الصفحة تفضل قصيرة، والخيارات المهمة توصل
         # قبل الفوتر من غير سكرول. الشرح الكامل في التلميح (tooltip).
@@ -142,9 +141,8 @@ class TranscribePage(QtWidgets.QWidget):
         boxes = QtWidgets.QGridLayout()
         boxes.setHorizontalSpacing(14)
         boxes.setVerticalSpacing(6)
-        for position, box in enumerate((self.words_cb, self.precise_cb,
-                                        self.denoise_cb, self.clean_cb,
-                                        self.audio_cb)):
+        for position, box in enumerate((self.precise_cb, self.denoise_cb,
+                                        self.clean_cb, self.audio_cb)):
             boxes.addWidget(box, position // 2, position % 2)
         boxes.setColumnStretch(0, 1)
         boxes.setColumnStretch(1, 1)
@@ -251,7 +249,6 @@ class TranscribePage(QtWidgets.QWidget):
             lambda _lo, hi: self.more_hint.setVisible(hi > 0))
 
         self._fill_combos()
-        self.words_cb.setChecked(bool(settings.get("word_times", True)))
         self.precise_cb.setChecked(str(settings.get("timing", "fast")) == "precise")
         self.denoise_cb.setChecked(bool(settings.get("denoise", False)))
         self.clean_cb.setChecked(bool(settings.get("clean_video", False)))
@@ -293,7 +290,6 @@ class TranscribePage(QtWidgets.QWidget):
         self.q_label.setText(tr("quality"))
         self.l_label.setText(tr("language"))
         self.d_label.setText(tr("device"))
-        self.words_cb.setText(tr("word_times"))
         self.precise_cb.setText(tr("precise"))
         self.denoise_cb.setText(tr("denoise"))
         self.clean_cb.setText(tr("clean_video"))
@@ -463,7 +459,7 @@ class TranscribePage(QtWidgets.QWidget):
             self._refresh_last_run()
         self.cancel_btn.setEnabled(busy)
         for widget in (self.choose_btn, self.clear_btn, self.q_box, self.l_box,
-                       self.d_box, self.words_cb, self.precise_cb, self.denoise_cb,
+                       self.d_box, self.precise_cb, self.denoise_cb,
                        self.clean_cb, self.audio_cb, self.auto_cb, self.open_after_cb):
             widget.setEnabled(not busy)
         self._sync_auto()
@@ -563,7 +559,6 @@ class TranscribePage(QtWidgets.QWidget):
         self.settings["quality"] = self.q_box.currentData()
         self.settings["language"] = self.l_box.currentData()
         self.settings["device"] = self.d_box.currentData()
-        self.settings["word_times"] = self.words_cb.isChecked()
         self.settings["timing"] = "precise" if self.precise_cb.isChecked() else "fast"
         self.settings["denoise"] = self.denoise_cb.isChecked()
         self.settings["clean_video"] = self.clean_cb.isChecked()
@@ -1249,16 +1244,14 @@ class SettingsPage(QtWidgets.QWidget):
         qrow.addWidget(self.quality_label)
         qrow.addWidget(self.quality_box, 1)
         tl.addLayout(qrow)
-        self.words_cb = QtWidgets.QCheckBox()
         self.precise_cb = QtWidgets.QCheckBox()
         self.denoise_cb = QtWidgets.QCheckBox()
         self.clean_cb = QtWidgets.QCheckBox()
         self.audio_cb = QtWidgets.QCheckBox()
-        for box, key in ((self.words_cb, "word_times"),
-                         (self.denoise_cb, "denoise"),
+        for box, key in ((self.denoise_cb, "denoise"),
                          (self.clean_cb, "clean_video"),
                          (self.audio_cb, "audio_only")):
-            box.setChecked(bool(settings.get(key, key == "word_times")))
+            box.setChecked(bool(settings.get(key, False)))
             box.toggled.connect(lambda checked, name=key: self._save_flag(name, checked))
             tl.addWidget(box)
         # «دقيق» مقابل «سريع»: مفتاح واحد في الإعدادات (timing)
@@ -1633,7 +1626,6 @@ class SettingsPage(QtWidgets.QWidget):
         self.trans_title.setText(tr("transcribe_options"))
         self.trans_hint.setText(tr("transcribe_options_hint"))
         self.quality_label.setText(tr("quality"))
-        self.words_cb.setText(tr("word_times"))
         self.precise_cb.setText(tr("precise"))
         self.denoise_cb.setText(tr("denoise"))
         self.clean_cb.setText(tr("clean_video"))
