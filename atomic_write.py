@@ -234,6 +234,30 @@ def atomic_path(path):
         raise
 
 
+def unique_path(path):
+    """اسم جديد لو الاسم موجود: رقم في الآخر بدل ما نمسح ملف قديم.
+
+    القاعدة واحدة في كل النواتج اللي اسمها بيتحسب من اسم تاني: تقرير تمريرة
+    القراءة جنب الترجمة، وتقرير المشكلة اللي المستخدم بيبعته. الاتنين كانوا
+    باسم ثابت، فالتاني كان بيمسح الأول في صمت - والملف اللي بيفضل بيبان كأنه
+    الوحيد اللي اتكتب أصلًا.
+
+    الفحص والكتابة مش حاجة واحدة: ده بيختار اسم مش موجود دلوقتي، والكتابة عليه
+    بتحصل بعده. اتنين بيكتبوا في نفس اللحظة على نفس المشاركة الشبكية ممكن
+    يختاروا نفس الاسم؛ اللي بيمنع ده مش هنا.
+    """
+    if not os.path.exists(path):
+        return path
+    folder, name = os.path.split(path)
+    stem, ext = os.path.splitext(name)
+    counter = 2
+    while True:
+        candidate = os.path.join(folder, "%s_%d%s" % (stem, counter, ext))
+        if not os.path.exists(candidate):
+            return candidate
+        counter += 1
+
+
 @contextmanager
 def atomic_write(path, encoding="utf-8", newline=None, errors=None):
     """Open a text handle whose contents reach path only if the block completes.

@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 
+import atomic_write as _atomic
 from atomic_write import atomic_write
 
 SECRET = re.compile(r"(api[_-]?key|token|secret|password|passwd|credential)", re.I)
@@ -142,7 +143,8 @@ def default_path():
 
 def write(path=None, info=None):
     data = collect(info)
-    target = path or default_path()
+    # مسار صريح بيتكتب زي ما هو؛ الاسم الافتراضي بس هو اللي بيتفادى التصادم
+    target = path or _atomic.unique_path(default_path())
     with atomic_write(target, encoding="utf-8") as handle:
         handle.write(render(data))
     return target

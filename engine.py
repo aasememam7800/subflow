@@ -670,7 +670,9 @@ def quality_pass(rows, family, settings=None, target=""):
     path = ""
     try:
         base = os.path.splitext(target)[0] if target else os.path.join(_vc.OUT_DIR, "reading-pass")
-        path = _qc.write_report(base + "_quality.csv", report)
+        # الاسم ثابت كان بيخلي تمريرة تانية على نفس الملف تمسح تقرير الأولى في
+        # صمت: التقرير دليل على اللي حصل، فاسمه بيفضل زي أي ناتج تاني
+        path = _qc.write_report(_vc.unique_path(base + "_quality.csv"), report)
     except Exception:
         log_exception("Reading pass: could not write the report")
     _vc.log("Reading pass: %d card(s), %d changed (%d split, %d fixed, %d dropped), %d fast"
