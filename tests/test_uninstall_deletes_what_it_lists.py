@@ -39,10 +39,37 @@ def loop_body(text):
 
 class TheUninstallLoopDeletes(unittest.TestCase):
     def test_the_loop_body_names_the_file_in_a_delete_command(self):
+        """أمر مسح بيندّي %%F، في أي مكان في السطر وبأي أعلام.
+
+        الحارس مش بيسأل عن الشكل: `del /q "%DEST%\%%F"` و
+        `if exist "%DEST%\%%F" del /q "%DEST%\%%F"` الاتنين صح، و`erase`
+        كمان. اللي بيسأل عنه إن فيه أمر مسح بيستهدف الملف فعلاً.
+        """
         body = loop_body(uninstall_text())
-        self.assertRegex(
-            body, r'del\s+/q\s+"%DEST%\\%%F"',
-            "the uninstall loop does not delete the file it names; its body is:\n%s" % body)
+        commands = [line for line in body.splitlines()
+                    if re.search(r'\b(del|erase)\b', line, re.I)
+                    and re.search(r'"%DEST%\\%%F"', line)]
+        self.assertTrue(
+            commands,
+            "the uninstall loop has no delete command naming %%F; its body is:\n%s" % body)
+
+    def test_the_failure_flag_is_set_only_where_the_file_survived(self):
+        """DELFAIL=1 جوه `if exist` بعد المسح، مش على طول.
+
+        لو العلم بيتحط بره الشرط، الأونستولر بيقول «ما قدرتش» عن ملفات مش
+        موجودة أصلاً، والفشل الحقيقي بيضيع وسط الضجة.
+        """
+        body = loop_body(uninstall_text())
+        lines = body.splitlines()
+        flag_lines = [index for index, line in enumerate(lines)
+                      if re.search(r'set\s+"?DELFAIL=1"?', line, re.I)]
+        self.assertTrue(flag_lines, "the loop never sets DELFAIL=1; its body is:\n%s" % body)
+        for index in flag_lines:
+            window = "\n".join(lines[max(0, index - 3):index])
+            self.assertRegex(
+                window, r'if\s+exist\s+"%DEST%\\%%F"',
+                "DELFAIL=1 is set without an if-exist guard above it, so it reports failure "
+                "for a file that may not be there:\n%s" % body)
 
     def test_the_loop_rechecks_the_file_after_deleting_it(self):
         body = loop_body(uninstall_text())
