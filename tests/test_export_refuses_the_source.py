@@ -146,6 +146,21 @@ class ExportRefusesTheSource(unittest.TestCase):
         self.assertTrue(self.shown, "the export refused and said nothing")
         self.assertTrue(os.path.islink(alias), "the link itself was written over")
 
+    def test_a_source_with_windows_line_endings_is_still_refused(self):
+        """ملف بنهايات سطور ويندوز: ده حال أي ملف جاي من ويندوز، والحارس ما بيسألش عن شكله."""
+        window = self.make()
+        with open(self.source, "w", encoding="utf-8", newline="\r\n") as handle:
+            handle.write(SOURCE_SRT)
+        self.original = self.read_bytes(self.source)
+        self.assertIn(b"\r\n", self.original, "the fixture did not write CRLF")
+        window.lineset.load(self.source)
+
+        window.export(["srt"])
+
+        self.assertEqual(self.original, self.read_bytes(self.source),
+                         "the export rewrote a source with Windows line endings")
+        self.assertTrue(self.shown, "the export refused and said nothing")
+
     def test_an_export_to_another_folder_still_writes(self):
         """الحارس ما يبقاش بيرفض كل تصدير: فولدر تاني بيكتب عادي."""
         window = self.make()
