@@ -55,9 +55,6 @@ class _BusyPageDialog(QtWidgets.QDialog):
         self.page = page
         self._force_closing = False
         self._programmatic_close = False
-        # سجل آخر حدث قفل: الاختبار على ويندوز بيقرا منه إيه اللي وصل فعلًا،
-        # فالتشخيص بيطلع من السجل بدل التخمين
-        self._last_close = {}
 
     def _work_running(self):
         try:
@@ -77,10 +74,6 @@ class _BusyPageDialog(QtWidgets.QDialog):
             self._programmatic_close = False
 
     def closeEvent(self, event):
-        self._last_close = {"spontaneous": bool(event.spontaneous()),
-                            "busy": self._work_running(),
-                            "visible": bool(self.isVisible()),
-                            "programmatic": bool(self._programmatic_close)}
         if self._force_closing or not self._work_running():
             super(_BusyPageDialog, self).closeEvent(event)
             return
@@ -103,10 +96,11 @@ class _BusyPageDialog(QtWidgets.QDialog):
             # «استنى»: الشغل ما اتلغاش، وبيكمّل لحد ما يخلص.
             self._say_still_running()
             return
-        # «اقفل غصب»: دلوقتي بس بنطلب من الشغل يقف، والقفل بيكمّل.
+        # «اقفل غصب»: دلوقتي بس بنطلب من الشغل يقف، والقفل بيكمّل. القفل
+        # بيتأجّل لفة واحدة: نداء close() من جوه closeEvent بيترفض
         self._ask_the_work_to_stop()
         self._force_closing = True
-        self.close()
+        QtCore.QTimer.singleShot(0, self.close)
 
     def _ask_the_work_to_stop(self):
         try:

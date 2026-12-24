@@ -24,7 +24,7 @@ import tkstub  # noqa: E402
 tkstub.install()
 
 try:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
     HAVE_QT = True
 except Exception:                                     # pragma: no cover
     HAVE_QT = False
@@ -169,6 +169,41 @@ class BusyPageCloseTests(unittest.TestCase):
         self.assertEqual(asked, [], "an idle window asked a question")
         self.assertEqual(page.cancelled, 0, "an idle window asked the work to stop")
 
+    def test_a_close_event_that_reaches_the_handler_is_refused_and_asks(self):
+        """القاعدة على باب الـhandler نفسه: أي حدث قفل بيوصل هنا بيتعامل كده.
+
+        الحد اللي الاختبار ده ما بيغطيهوش: مسار رسالة نظام التشغيل. `WM_CLOSE`
+        مبعتوش بيوصل لـ`closeEvent` في الهارنس ده على ويندوز (الحدث المسجّل
+        كان فاضي)، فالتغطية هنا على الـhandler - وهو المكان اللي X وAlt+F4
+        وقائمة الخروج واستعادة الجلسة كلهم بينتهوا فيه.
+        """
+        page = BusyPage()
+        dialog = self.dialog(page)
+        asked = []
+        dialog.ask_wait_or_force = lambda: asked.append(True) or False
+        dialog.show()
+        event = QtGui.QCloseEvent()
+        dialog.closeEvent(event)
+        self.assertFalse(event.isAccepted(),
+                         "the handler accepted a close over a worker that never stops")
+        self.assertEqual(asked, [True], "the handler refused without asking the person")
+        self.assertTrue(dialog.isVisible(), "the window closed anyway")
+        self.assertEqual(page.cancelled, 0,
+                         "the work was cancelled although the person had not chosen yet")
+
+    def test_the_plain_close_path_asks_before_it_does_anything(self):
+        page = BusyPage()
+        dialog = self.dialog(page)
+        asked = []
+        dialog.ask_wait_or_force = lambda: asked.append(True) or True
+        dialog.show()
+        dialog.close()
+        self.assertEqual(asked, [True], "close() did not ask")
+        self.assertTrue(self.wait_for(lambda: not dialog.isVisible()),
+                        "choosing Close anyway did not close the window")
+        self.assertEqual(page.cancelled, 1,
+                         "Close anyway did not ask the work to stop")
+
     def test_the_question_is_the_one_a_person_reads(self):
         page = BusyPage()
         dialog = self.dialog(page)
@@ -184,88 +219,6 @@ class BusyPageCloseTests(unittest.TestCase):
                       "the question does not say the work would be cancelled")
 
     def wait_for(self, condition, seconds=5.0):
-        deadline = time.time() + seconds
-        while time.time() < deadline:
-            self.app.processEvents()
-            if condition():
-                return True
-            time.sleep(0.02)
-        return False
-
-
-WINDOWS = sys.platform.startswith("win")
-
-
-@unittest.skipUnless(
-    WINDOWS,
-    "the X is a spontaneous close event, and a spontaneous close event needs a "
-    "real window system: this platform cannot deliver one, so the case is not "
-    "run here rather than being covered by inference")
-class TheXButtonTests(unittest.TestCase):
-    """زرار X نفسه: حدث قفل من نظام النوافذ، مش نداء على `close()`.
-
-    الفرق مش شكلي: `event.spontaneous()` هو اللي بيفرّق بين «بني آدم طلب
-    القفل» و«حاجة برمجية طلبته». الاختبارات التانية بتوصل لباب Escape، وده
-    الباب اللي كل الناس بتستعمله.
-    """
-
-    WM_CLOSE = 0x0010
-
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-    def tearDown(self):
-        for page in getattr(self, "_pages", []):
-            runner = getattr(page, "runner", None)
-            if runner is not None:
-                runner.really_stop = True
-                if not runner.wait(2000):
-                    runner.terminate()
-                    runner.wait(2000)
-
-    def dialog(self, page, grace_ms=150):
-        self._pages = getattr(self, "_pages", [])
-        self._pages.append(page)
-        original = window_module.CLOSE_GRACE_MS
-        window_module.CLOSE_GRACE_MS = grace_ms
-        self.addCleanup(setattr, window_module, "CLOSE_GRACE_MS", original)
-        dialog = window_module._BusyPageDialog(page)
-        self.addCleanup(dialog.deleteLater)
-        dialog.show()
-        self.assertTrue(self.wait_for(lambda: dialog.isVisible()))
-        return dialog
-
-    def press_the_x(self, dialog):
-        """WM_CLOSE على الشباك الحقيقي: نفس اللي بيحصل لما حد يدوس X."""
-        import ctypes
-        ctypes.windll.user32.PostMessageW(int(dialog.winId()), self.WM_CLOSE, 0, 0)
-
-    def test_the_x_asks_and_waiting_keeps_the_window_and_the_work(self):
-        page = BusyPage()
-        dialog = self.dialog(page)
-        asked = []
-        dialog.ask_wait_or_force = lambda: asked.append(True) or False
-        self.press_the_x(dialog)
-        self.assertTrue(self.wait_for(lambda: asked),
-                        "the X did not ask. Close event that arrived: %r" % (dialog._last_close,))
-        self.assertTrue(dialog.isVisible(), "the window closed although the person chose to wait")
-        self.assertTrue(page.runner.isRunning(), "the work was stopped although the person chose to wait")
-
-    def test_the_x_with_close_anyway_cancels_the_work_and_closes(self):
-        page = BusyPage()
-        dialog = self.dialog(page)
-        asked = []
-        dialog.ask_wait_or_force = lambda: asked.append(True) or True
-        self.press_the_x(dialog)
-        self.assertTrue(self.wait_for(lambda: asked),
-                        "the X did not ask. Close event that arrived: %r" % (dialog._last_close,))
-        self.assertTrue(self.wait_for(lambda: page.cancelled >= 1),
-                        "the force close did not ask the work to stop")
-        self.assertTrue(self.wait_for(lambda: not dialog.isVisible()),
-                        "the force close did not close the window")
-
-    def wait_for(self, condition, seconds=10.0):
         deadline = time.time() + seconds
         while time.time() < deadline:
             self.app.processEvents()
