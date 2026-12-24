@@ -1034,6 +1034,14 @@ class Batch(QtCore.QObject):
             hours = float(self.engine.video_hours(path) or 0.0)
         except Exception:
             hours = 0.0
+        return self.estimate_from_hours(hours, settings)
+
+    def estimate_from_hours(self, hours, settings=None):
+        """نفس التقدير من الطول اللي مقاس خلاص: من غير ffprobe تاني.
+
+        القياس والضرب كانوا في نفس الدالة، فأي حد عنده الطول كان لازم يعيد
+        القياس عشان يوصله - والقياس هو اللي بيوقف الواجهة.
+        """
         factor = 1.25
         quality = str((settings or self.settings).get("quality", "small"))
         if quality in ("medium", "large"):
