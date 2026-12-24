@@ -14,6 +14,7 @@
 """
 
 import csv
+import json
 import math
 import os
 import shutil
@@ -657,6 +658,26 @@ def _gaps(rows, total):
     if tail > 0:
         spans.append((ordered[-1][1], total))
     return spans
+
+
+def completeness_for(srt_path):
+    """حكم اكتمال التفريغ اللي المحرك كتبه جنب الترجمة.
+
+    process_one بيكتب تقرير ثقة فيه "completeness" (verdict/last_end/duration/
+    tail_gap). هنا بنقراه بس، ومش بنلمس المحرك. مفيش تقرير أو تقرير تالف =
+    قاموس فاضي: مفيش حكم، وده مش خطأ. الواجهتين بيقروا من المكان ده عشان
+    الحكم يبقى واحد في الاتنين.
+    """
+    if not srt_path:
+        return {}
+    path = os.path.splitext(str(srt_path))[0] + ".confidence.json"
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    verdict = (data or {}).get("completeness") or {}
+    return dict(verdict) if isinstance(verdict, dict) else {}
 
 
 def transcription_completeness(rows, duration, audio="", min_speech=3.0,
