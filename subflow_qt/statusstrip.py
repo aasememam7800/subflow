@@ -85,13 +85,22 @@ class ToolsStrip(QtWidgets.QFrame):
         names = "، ".join(str(row.get("label")) for row in missing)
         # سبب فشل الإصلاح بيتحفظ: الفحص اللي بعده ما يمسحوش ويكتب «ناقص» بدله
         self.text.setText(self._last_error or (tr("tools_missing") % names))
-        self.fix_btn.setEnabled(not self.busy and not self._job_busy)
+        self._sync_fix_button()
         self.setVisible(True)
         self.changed.emit()
 
     def set_job_busy(self, busy):
+        """قفل زرار الإصلاح وقت الشغل: من الصفوف اللي معانا، مش من فحص جديد.
+
+        الفحص بقى على خيط تاني، فلو القفل استنى نتيجة فحص، الزرار بيفضل شغال
+        طول ما الفحص بيجرى - والضغط عليه بيبدأ pip تحت تفريغ شغال.
+        """
         self._job_busy = bool(busy)
-        self.refresh()
+        self._sync_fix_button()
+
+    def _sync_fix_button(self):
+        missing = any(row.get("state") == "missing" for row in self.rows)
+        self.fix_btn.setEnabled(bool(missing) and not self.busy and not self._job_busy)
 
     def fix(self):
         if self.busy:
