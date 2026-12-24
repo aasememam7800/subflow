@@ -88,8 +88,11 @@ except Exception:
 
 from bisect import bisect_left
 import importlib.util
+import hashlib
+import hmac
 import json
 import types
+import secrets
 import os
 import queue
 
@@ -6041,6 +6044,45 @@ LOCK_SOCKET = None
 LOCK_PORTS = (50573, 50574, 50575)
 
 
+# توكن الجلسة: بيتولد مع صاحب الجلسة وبيموت معاه، وبيتكتب في ملف الجلسة عشان
+# النسخة اللي بعدها تقدر تثبت إنها بتكلم صاحب الجلسة الحقيقي. توكن بيفضل بعد
+# خروج النسخة كان بيبقى توكن ممكن يتنقل من ملف جلسة قديم.
+_SESSION_TOKEN = [""]
+PROBE_REQUEST_PREFIX = "subflow? "
+
+
+def session_token():
+    """توكن الجلسة الحالية: بيتولد أول مرة في العملية دي ويفضل معاها."""
+    if not _SESSION_TOKEN[0]:
+        _SESSION_TOKEN[0] = secrets.token_urlsafe(32)
+    return _SESSION_TOKEN[0]
+
+
+def _mac(text, token=None):
+    """HMAC للتوكن على النص. ده اللي بيمشي على السلك بدل التوكن نفسه."""
+    key = (token if token is not None else session_token()).encode("utf-8")
+    return hmac.new(key, str(text).encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+def _mac_matches(expected, got):
+    """مقارنة بزمن ثابت.
+
+    الفرق الزمني على بورت محلي حاجة صغيرة، بس مقارنة بـ== بتسيب باب يتقاس،
+    وhmac.compare_digest مقصودة هنا - متستبدلهاش بـ== «للتبسيط».
+    """
+    return hmac.compare_digest(str(expected or ""), str(got or ""))
+
+
+def _request_nonce(line):
+    """nonce الطلب: أول كلمة بعد البادئة، أو "" لو الطلب مش بالشكل ده."""
+    text = line.decode("utf-8", "replace").strip()
+    for prefix in (OPEN_REQUEST_PREFIX, PROBE_REQUEST_PREFIX):
+        if text.startswith(prefix):
+            rest = text[len(prefix):].strip()
+            return rest.split(" ", 1)[0] if rest else ""
+    return ""
+
+
 def _bind_lock(port):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -6056,8 +6098,14 @@ def _bind_lock(port):
 
 
 def _answer_probes(sock):
-    """أي نسخة تانية بتحاول تفتح، بنرد عليها بالـPID بتاعنا عشان تعرف تفتح نافذتنا."""
+    """أي نسخة تانية بتحاول تفتح، بنرد عليها بالـPID بتاعنا عشان تعرف تفتح نافذتنا.
+
+    الرد بيتثبت بالتوكن: اللي بيسأل بيبعت nonce، وإحنا بنرد HMAC عليه. التوكن
+    نفسه ما بيمشيش على السلك، وسؤال عادي ما بيسرّبش حاجة تسمح بطلب تاني -
+    وطلب «open» من غير MAC مطابق بيترفض قبل ما يوصل أي مسار للطابور.
+    """
     pid = os.getpid()
+    token = session_token()
 
     def loop():
         while True:
@@ -6068,14 +6116,20 @@ def _answer_probes(sock):
             try:
                 connection.settimeout(0.5)
                 line = _read_open_request(connection)
-                paths, refused = _open_paths_from_request(line)
+                nonce = _request_nonce(line)
+                paths, refused = _open_paths_from_request(line, token)
                 if paths:
                     OPEN_PATHS.put(paths)
-                    reply = "subflow %d took %d\n" % (pid, len(paths))
+                    reply = "subflow %d took %d %s\n" % (
+                        pid, len(paths),
+                        _mac("took %s %d" % (nonce, len(paths)), token))
                 elif paths == []:
-                    # طلب مننا بس مش مفهوم: بنقولها، عشان اللي بعت يعرف إنها ما اتقبلتش
+                    # طلب مننا بس مش مفهوم أو مش مثبت: بنقولها، عشان اللي بعت يعرف
                     reply = "subflow %d ignored %s\n" % (pid, refused)
+                elif nonce:
+                    reply = "subflow %d %s\n" % (pid, _mac("probe %s" % nonce, token))
                 else:
+                    # سؤال قديم من غير nonce: الـpid بس، ومفيش إثبات - فمش «حي»
                     reply = "subflow %d\n" % pid
                 connection.sendall(reply.encode())
             except Exception:
@@ -6090,16 +6144,23 @@ def _answer_probes(sock):
 
 
 def _probe_lock(port, timeout=0.6):
-    """بيرجع dict: فيه alive، pid، ورد خام. لو مفيش رد خالص يبقى القفل ميت."""
+    """بيرجع dict: فيه alive، pid، ورد خام. لو مفيش رد خالص يبقى القفل ميت.
+
+    الرد بيتقبل كدليل حياة بس لو الـHMAC بتاعه يطابق توكن الجلسة اللي في
+    الملف. عملية تانية ماسكة البورت وبتقول «subflow <pid>» مش دليل إن فيه نسخة
+    شغالة، وقبل كده كانت النسخة الجديدة ترفض تفتح عشانها.
+    """
     result = {"alive": False, "pid": None, "reply": b""}
+    token = _session_file_token()
+    nonce = secrets.token_hex(8)
     try:
         probe = socket.create_connection(("127.0.0.1", port), timeout=timeout)
     except Exception:
         return result
     try:
         probe.settimeout(timeout)
-        probe.sendall(b"subflow?\n")
-        result["reply"] = probe.recv(64)
+        probe.sendall(("%s%s\n" % (PROBE_REQUEST_PREFIX, nonce)).encode("ascii"))
+        result["reply"] = probe.recv(128)
     except Exception:
         return result
     finally:
@@ -6108,15 +6169,17 @@ def _probe_lock(port, timeout=0.6):
         except Exception:
             diag.swallowed()
     text = result["reply"].decode("ascii", "ignore").strip()
-    if not text.startswith("subflow"):
-        return result
-    result["alive"] = True
     parts = text.split()
-    if len(parts) > 1:
-        try:
-            result["pid"] = int(parts[1])
-        except Exception:
-            result["pid"] = None
+    if len(parts) < 3 or parts[0] != "subflow":
+        return result
+    try:
+        result["pid"] = int(parts[1])
+    except Exception:
+        result["pid"] = None
+    if token and _mac_matches(_mac("probe %s" % nonce, token), parts[2]):
+        result["alive"] = True
+    else:
+        result["pid"] = None
     return result
 
 
@@ -6159,13 +6222,24 @@ def _read_open_request(connection):
     return b"".join(chunks)
 
 
-def _open_paths_from_request(line):
-    """(المسارات، سبب الرفض). (None، "") لما الطلب يبقى مجرد سؤال قفل عادي."""
+def _open_paths_from_request(line, token):
+    """(المسارات، سبب الرفض). (None، "") لما الطلب يبقى مجرد سؤال قفل عادي.
+
+    الطلب: «subflow open <nonce> <mac> <json>» والـmac HMAC على
+    «open <nonce> <json>». أي طلب من غير mac مطابق بيترفض قبل قراءة المسارات،
+    فأي عملية محلية ما بقتش تقدر تدفع مسارات للطابور.
+    """
     text = line.decode("utf-8", "replace").strip()
     if not text.startswith(OPEN_REQUEST_PREFIX):
         return None, ""
+    parts = text[len(OPEN_REQUEST_PREFIX):].split(" ", 2)
+    if len(parts) < 3:
+        return [], "unauthenticated"
+    nonce, mac, payload = parts
+    if not _mac_matches(_mac("open %s %s" % (nonce, payload), token), mac):
+        return [], "unauthenticated"
     try:
-        data = json.loads(text[len(OPEN_REQUEST_PREFIX):])
+        data = json.loads(payload)
     except ValueError:
         return [], "unreadable"
     if not isinstance(data, list):
@@ -6255,8 +6329,16 @@ def _starting_copy_pid():
         return 0
 
 
-def _try_open_ports(line, timeout):
-    """محاولة تسليم واحدة على كل بورتات القفل. (نجحت؟، pid اللي خدها)."""
+def _try_open_ports(line, nonce, timeout):
+    """محاولة تسليم واحدة على كل بورتات القفل. (نجحت؟، pid اللي خدها).
+
+    الرد لازم يثبت نفسه: «took» من غير MAC مطابق للـnonce اللي بعتناه مش
+    قبول. قبل كده كان أي رد فيه كلمة took كفاية، فأي عملية محلية ترد كانت
+    بتخلي النسخة دي تقفل وتسيب الملف في الطابور بتاعها.
+    """
+    token = _session_file_token()
+    if not token:
+        return False, 0
     for port in LOCK_PORTS:
         try:
             probe = socket.create_connection(("127.0.0.1", port), timeout=timeout)
@@ -6274,8 +6356,11 @@ def _try_open_ports(line, timeout):
                 probe.close()
             except Exception:
                 diag.swallowed()
-        if reply.startswith("subflow ") and " took " in reply:
-            parts = reply.split()
+        parts = reply.split()
+        if len(parts) >= 5 and parts[0] == "subflow" and parts[2] == "took":
+            if not token or not _mac_matches(
+                    _mac("took %s %s" % (nonce, parts[3]), token), parts[4]):
+                continue
             try:
                 return True, int(parts[1])
             except (IndexError, ValueError):
@@ -6295,13 +6380,21 @@ def open_in_running_copy(paths, timeout=1.5, wait=None):
         return False
     log("Explorer: received %d file(s): %s"
         % (len(paths), ", ".join(file_label(path) for path in paths)))
+    # التوكن مش بيمشي على السلك: الطلب بيحمل nonce والـHMAC بتاعه. من غير
+    # توكن في ملف الجلسة مفيش حاجة نثبت بيها، فمفيش محاولة أصلًا (والسجل
+    # بيقول «مفيش نسخة خدت الملف» زي ما كان).
+    token = _session_file_token()
     # ensure_ascii (الافتراضي) مقصود: الطلب بيفضل ASCII فمفيش ترميز يتلخبط في الطريق
-    line = (OPEN_REQUEST_PREFIX + json.dumps(paths)).encode("utf-8") + b"\n"
+    nonce = secrets.token_hex(8)
+    payload = json.dumps(paths)
+    line = (OPEN_REQUEST_PREFIX + "%s %s %s" % (
+        nonce, _mac("open %s %s" % (nonce, payload), token or "no-session"),
+        payload)).encode("utf-8") + b"\n"
     if wait is None:
         wait = HANDOFF_WAIT_SECONDS if _starting_copy_pid() else 0.0
     deadline = time.time() + max(0.0, float(wait))
     while True:
-        handed, pid = _try_open_ports(line, timeout)
+        handed, pid = _try_open_ports(line, nonce, timeout)
         if handed:
             # العملية دي لسه جايّة من ضغطة المستخدم على الملف، فمعاها حق المقدمة
             # دلوقتي. النسخة اللي خدت الملف محتاجاه عشان تقدر تجيب نافذتها
@@ -6497,6 +6590,12 @@ def _session_file_marker():
     return parts[1] if len(parts) > 1 else ""
 
 
+def _session_file_token():
+    """توكن صاحب الجلسة من الملف (فاضي لو الملف قديم أو مش مفهوم)."""
+    parts = _session_file_text().split()
+    return parts[2] if len(parts) > 2 else ""
+
+
 def _session_file_age():
     """قد إيه من الزمن والملف ما اتلمسش (بالثواني).
 
@@ -6644,11 +6743,18 @@ def _process_start_marker(pid):
 
 
 def _take_session_file():
-    """بيحجز ملف الجلسة ويكتب فيه الـpid والبصمة. لو موجود، FileExistsError."""
+    """بيحجز ملف الجلسة ويكتب فيه الـpid والبصمة والتوكن. لو موجود، FileExistsError.
+
+    التوكن هنا هو اللي بيخلي النسخة اللي بعدها تثبت إنها بتكلم صاحب الجلسة:
+    الملف 0600 في مجلد بيانات المستخدم، وبيتشال مع خروج صاحب الجلسة، فالتوكن
+    بيموت مع الجلسة وما بيتنقلش من ملف جلسة قديم.
+    """
     os.makedirs(APP_DATA, exist_ok=True)
     handle = os.open(LOCK_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(handle, "w", encoding="utf-8") as out:
-        out.write("%d %s" % (os.getpid(), _process_start_marker(os.getpid())))
+        out.write("%d %s %s" % (os.getpid(),
+                                _process_start_marker(os.getpid()),
+                                session_token()))
     return True
 
 
@@ -6717,7 +6823,18 @@ def stop_child(job):
 
 
 def _live_subflow_pid():
-    """pid لنسخة SubFlow بترد على بورتات القفل (0 لو مفيش حد بيرد)."""
+    """pid لنسخة SubFlow بترد على بورتات القفل (0 لو مفيش حد بيرد).
+
+    البورتات بتتسأل بس لما الملف يقول إن فيه جلسة معقولة: ملف باسم عملية ميتة،
+    أو ملف ما اتلمسش من مدة طويلة، مش جلسة. قبل كده كان السؤال بيتبعت لأي حد
+    ماسك البورت، فملف قديم + عملية تانية على البورت كانوا كفاية عشان النسخة
+    الجديدة ترفض تفتح.
+    """
+    pid = _session_file_pid()
+    if not pid or not _pid_alive(pid):
+        return 0
+    if _session_file_age() >= SESSION_STALE_SECONDS:
+        return 0
     for port in LOCK_PORTS:
         info = _probe_lock(port)
         if info.get("alive") and info.get("pid"):
