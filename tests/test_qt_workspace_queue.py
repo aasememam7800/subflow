@@ -520,12 +520,37 @@ class ProgressRefreshTest(WorkspaceFixture, unittest.TestCase):
         القص بقى وقت الرسم، فالسؤال اللي بيتقاس هو اللي الشخص بيشوفه: النص
         المرسوم مش أوسع من الليبل، والاسم الكامل لسه في الليبل عشان الـtooltip
         والبحث.
+
+        والحفظ اللي كان في الاختبار القديم («الصف الجديد بيقيس اسمه مرة
+        واحدة»): مفيش قياس وقت البناء خلاص، فالمكافئ الحيّ هو إن الاسم
+        بيتكتب في الليبل مرة واحدة عند البناء وما بيتعادش - القياس في الرسم
+        مش بيتسجّل هنا لأنه مش حالة محفوظة، والاختبار اللي جنبه بيثبت إن
+        تيكات التقدّم ما بتعيدش كتابة الاسم أصلًا.
         """
+        from subflow_qt import queue as queue_mod
         long_name = "a-long-subtitle-name-for-the-guard-" + "x" * 60 + ".mp4"
         _engine, window = self.make(behavior={long_name: "normal"}, lang="en")
         folder, paths = self.files(long_name)
         window.add_paths(paths)
         self.app.processEvents()
+        entry = window.batch.files[0]
+        writes = []
+        original = queue_mod.ElidedLabel.setText
+
+        def counted(inner, value):
+            writes.append(value)
+            return original(inner, value)
+
+        queue_mod.ElidedLabel.setText = counted
+        try:
+            built = queue_mod.QueueRow(0, entry)
+        finally:
+            queue_mod.ElidedLabel.setText = original
+        self.addCleanup(built.deleteLater)
+        self.assertEqual(1, len(writes),
+                         "a new row wrote its name %d times; the label is set once "
+                         "at build and the elision happens at paint"
+                         % len(writes))
         row = window.workspace.queue.rows[0]
         drawn = row.name.drawn_text()
         self.assertIn(".mp4", row.name.text(),
