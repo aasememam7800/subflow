@@ -43,9 +43,12 @@ if HAVE_QT:
         def __init__(self):
             super(StubbornWorker, self).__init__()
             self.stop_requested = 0
+            self.really_stop = False
 
         def run(self):
-            while True:
+            # بيلفّ لحد ما الاختبار نفسه يقفل العملية: العامل «ما بيستجيبش» لطلب
+            # الإلغاء، لكن الاختبار لازم يقدر يخلص
+            while not self.really_stop:
                 time.sleep(0.01)
 
     class BusyPage(QtWidgets.QWidget):
@@ -75,8 +78,10 @@ class BusyPageCloseTests(unittest.TestCase):
         for page in getattr(self, "_pages", []):
             runner = getattr(page, "runner", None)
             if runner is not None:
-                runner.terminate()
-                runner.wait(2000)
+                runner.really_stop = True
+                if not runner.wait(2000):
+                    runner.terminate()
+                    runner.wait(2000)
 
     def dialog(self, page, grace_ms=None):
         self._pages = getattr(self, "_pages", [])
@@ -92,6 +97,7 @@ class BusyPageCloseTests(unittest.TestCase):
     def test_the_close_does_not_block_the_ui_thread(self):
         page = BusyPage()
         dialog = self.dialog(page)
+        dialog.ask_wait_or_force = lambda: False      # «استنى»، والسؤال مش هو المقيس هنا
         dialog.show()
         started = time.time()
         dialog.reject()
@@ -100,8 +106,8 @@ class BusyPageCloseTests(unittest.TestCase):
         self.assertLess(spent, 0.5,
                         "the close blocked the UI thread for %.2f s on a stuck worker" % spent)
         self.assertTrue(dialog.isVisible(), "the window closed over a running worker")
-        self.assertEqual(page.cancelled, 1,
-                         "the close did not ask the work to stop")
+        self.assertEqual(page.cancelled, 0,
+                         "the work was asked to stop before the person chose anything")
 
     def test_waiting_keeps_the_window_open_and_the_work_running(self):
         page = BusyPage()
@@ -113,6 +119,8 @@ class BusyPageCloseTests(unittest.TestCase):
         self.assertTrue(self.wait_for(lambda: asked), "the prompt never appeared")
         self.assertTrue(dialog.isVisible(), "the window closed although the person chose to wait")
         self.assertTrue(page.runner.isRunning(), "the work was stopped although the person chose to wait")
+        self.assertEqual(page.cancelled, 0,
+                         "\"Wait\" was promised but the work had already been asked to stop")
 
     def test_closing_anyway_cancels_the_work_and_says_so(self):
         page = BusyPage()
@@ -120,7 +128,7 @@ class BusyPageCloseTests(unittest.TestCase):
         dialog.ask_wait_or_force = lambda: True
         dialog.show()
         dialog.reject()
-        self.assertTrue(self.wait_for(lambda: page.cancelled >= 2),
+        self.assertTrue(self.wait_for(lambda: page.cancelled >= 1),
                         "the force close did not ask the work to stop")
         self.assertTrue(self.wait_for(lambda: not dialog.isVisible()),
                         "the force close did not close the window")
@@ -131,7 +139,7 @@ class BusyPageCloseTests(unittest.TestCase):
         asked = []
         dialog.ask_wait_or_force = lambda: asked.append(True) or True
         dialog.show()
-        dialog.close()
+        dialog.close_programmatically()
         self.app.processEvents()
         self.assertTrue(dialog.isVisible(), "a programmatic close closed over a running worker")
         self.assertEqual(asked, [], "a prompt nobody can answer was opened")
@@ -160,6 +168,20 @@ class BusyPageCloseTests(unittest.TestCase):
         self.assertFalse(dialog.isVisible(), "an idle window did not close")
         self.assertEqual(asked, [], "an idle window asked a question")
         self.assertEqual(page.cancelled, 0, "an idle window asked the work to stop")
+
+    def test_the_question_is_the_one_a_person_reads(self):
+        page = BusyPage()
+        dialog = self.dialog(page)
+        box, wait, force = dialog._build_the_question()
+        self.addCleanup(box.deleteLater)
+        self.assertIs(box.defaultButton(), wait,
+                      "the default button is not Wait, so Enter closes over the work")
+        self.assertIs(box.escapeButton(), wait,
+                      "Escape does not map to Wait, so the safe key is not the safe choice")
+        self.assertEqual(wait.text(), "استنى")
+        self.assertEqual(force.text(), "اقفل غصب (الشغل هيتلغى)")
+        self.assertIn("هيتلغى", box.text(),
+                      "the question does not say the work would be cancelled")
 
     def wait_for(self, condition, seconds=5.0):
         deadline = time.time() + seconds
@@ -197,8 +219,10 @@ class TheXButtonTests(unittest.TestCase):
         for page in getattr(self, "_pages", []):
             runner = getattr(page, "runner", None)
             if runner is not None:
-                runner.terminate()
-                runner.wait(2000)
+                runner.really_stop = True
+                if not runner.wait(2000):
+                    runner.terminate()
+                    runner.wait(2000)
 
     def dialog(self, page, grace_ms=150):
         self._pages = getattr(self, "_pages", [])
@@ -223,7 +247,8 @@ class TheXButtonTests(unittest.TestCase):
         asked = []
         dialog.ask_wait_or_force = lambda: asked.append(True) or False
         self.press_the_x(dialog)
-        self.assertTrue(self.wait_for(lambda: asked), "the X closed the window without asking")
+        self.assertTrue(self.wait_for(lambda: asked),
+                        "the X did not ask. Close event that arrived: %r" % (dialog._last_close,))
         self.assertTrue(dialog.isVisible(), "the window closed although the person chose to wait")
         self.assertTrue(page.runner.isRunning(), "the work was stopped although the person chose to wait")
 
@@ -233,8 +258,9 @@ class TheXButtonTests(unittest.TestCase):
         asked = []
         dialog.ask_wait_or_force = lambda: asked.append(True) or True
         self.press_the_x(dialog)
-        self.assertTrue(self.wait_for(lambda: asked), "the X did not ask")
-        self.assertTrue(self.wait_for(lambda: page.cancelled >= 2),
+        self.assertTrue(self.wait_for(lambda: asked),
+                        "the X did not ask. Close event that arrived: %r" % (dialog._last_close,))
+        self.assertTrue(self.wait_for(lambda: page.cancelled >= 1),
                         "the force close did not ask the work to stop")
         self.assertTrue(self.wait_for(lambda: not dialog.isVisible()),
                         "the force close did not close the window")

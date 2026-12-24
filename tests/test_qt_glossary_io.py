@@ -123,7 +123,8 @@ class GlossaryIoTest(unittest.TestCase):
         self.assertTrue(page.is_busy())
         # القفل ما بيستناش على خيط الواجهة وما بيقفلش على شغل شغال: بيرفض،
         # والشغل بيكمّل، والنافذة بتقفل لما يخلص فعلًا.
-        self.assertFalse(dialog.close(), "the window closed over a running import")
+        self.assertFalse(dialog.close_programmatically(),
+                         "the window closed over a running import")
         self.assertTrue(page.is_busy(), "the refused close cut the import off")
         release_worker.set()
         self.assertTrue(wait_until(self.app, lambda: not page.is_busy()),
