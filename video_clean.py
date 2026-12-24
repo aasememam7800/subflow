@@ -5487,19 +5487,25 @@ class BurnTab:
         write_burnable_srt(srt, os.path.join(burn_dir, "subs.srt"), top=top)
         name = fit_name(os.path.splitext(os.path.basename(video))[0])
         suffix = "_preview.mp4" if preview else "_subtitled.mp4"
-        target = unique_path(os.path.join(OUT_DIR, name + suffix))
+        # نفس قاعدة burn_subs، بعد ما كانت الحرقة دي بتكتب على الاسم النهائي
+        # على طول: ffmpeg بيكتب على الملف اللي بيديهوله، فقتل العملية في النص
+        # (قفل الجهاز، إنهاء المهمة) كان بيسيب mp4 ناقص بنفس اسم الناتج
+        # الجاهز، والمعاينة اللي بعده تاخد اسم تاني وتسيبه جنبه. والاسم نفسه
+        # بقى محجوز بالإنشاء الحصري، فحرقتين لنفس الفيديو بياخدوا اسمين.
+        target, temp = claim_output(os.path.join(OUT_DIR, name + suffix))
         command = [ffmpeg, "-y"]
         if preview:
             command += ["-t", "30"]
         command += ["-i", video,
                     "-vf", "subtitles=subs.srt:force_style='%s'" % (style or DEFAULT_BURN_STYLE),
                     "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
-                    "-c:a", "aac", "-b:a", "160k", target]
+                    "-c:a", "aac", "-b:a", "160k", temp]
         try:
             run_cmd(command, self.job, cwd=burn_dir)
+            os.replace(temp, target)
         except Exception:
             # الملف الناقص بيبان كأنه ناتج جاهز، فبنمسحه قبل ما نطلع الخطأ
-            _remove_quietly(target)
+            _remove_quietly(temp)
             raise
         return target
 
