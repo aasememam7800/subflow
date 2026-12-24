@@ -28,13 +28,30 @@ def vtt_time(seconds):
     return "%02d:%02d:%02d.%03d" % (hours, minutes, secs, millis)
 
 
+# حروف WebVTT: النص ما بيتكتبش زي ما هو. & بتبدأ مرجع حرف (&amp;)، و< بتبدأ
+# وسم (<b>، <c>، <v>)، واللي بعدها بيتشال من النص لو ما كانش وسم صالح — قياس
+# فعلي بمحلل ffmpeg: "a & b < c" رجعت "a & b " وباقي السطر اختفى. و> كمان
+# بتتقفل، وده اللي بيحل --> : السطر "one --> two" بيتكتب "one --&gt; two"
+# فبيتعرض زي ما هو، وما بقاش فيه --> في النص اللي المواصفة بتمنعه
+# (WebVTT 1، بلوك الكارت، البند 5: النص «must not contain the substring -->»).
+_VTT_ESCAPES = (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"))
+
+
+def vtt_text(text):
+    """نص الكارت زي ما هو، بعد ما الحروف اللي WebVTT بيقراها كوسوم تتقفل."""
+    value = str(text or "")
+    for raw, escaped in _VTT_ESCAPES:
+        value = value.replace(raw, escaped)
+    return value
+
+
 def write_vtt(path, rows):
     lines = ["WEBVTT", ""]
     for index, row in enumerate(rows, 1):
         body = str(row[2]).replace("\r\n", "\n").replace("\r", "\n")
         lines.append(str(index))
         lines.append("%s --> %s" % (vtt_time(row[0]), vtt_time(row[1])))
-        lines.extend(body.split("\n"))
+        lines.extend(vtt_text(line) for line in body.split("\n"))
         lines.append("")
     with atomic_write(path, encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(lines))
