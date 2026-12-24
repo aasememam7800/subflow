@@ -1188,6 +1188,7 @@ class _ShiftedSegment(object):
         self._offset = offset
         self.language = language
         self.text = text
+        self._end = None
 
     def __getattr__(self, name):
         return getattr(self._segment, name)
@@ -1198,7 +1199,12 @@ class _ShiftedSegment(object):
 
     @property
     def end(self):
-        return self._segment.end + self._offset
+        return self._end if self._end is not None else self._segment.end + self._offset
+
+    def trim_to(self, boundary):
+        """قص آخر السطر عند حد النافذة الجديدة: التراكب ما يبانش مرتين."""
+        if boundary > self.start + 0.01:
+            self._end = float(boundary)
 
 
 def speech_silences(path):
@@ -1268,8 +1274,10 @@ def windowed_transcribe(model, path, windows, kwargs, ffmpeg=None):
     for start, end in windows:
         sliced = qc.slice_audio(path, start, end, ffmpeg=ffmpeg)
         if not sliced:
-            log("Window %.1f-%.1f s could not be cut; skipped" % (start, end))
-            continue
+            # نافذة مش اتقصت معناها كلام مش هيتفرّغ، والملف هيطلع ناقص
+            # وكأنه سليم. الفشل بيقول سببه بدل ما يعدي في صمت
+            raise RuntimeError(t("Could not cut the audio at %.0f s to transcribe it; "
+                                 "the file was not transcribed.") % start)
         folder, clip = sliced
         try:
             part = {key: value for key, value in kwargs.items() if key != "language"}
@@ -1282,7 +1290,12 @@ def windowed_transcribe(model, path, windows, kwargs, ffmpeg=None):
                 if first and previous_text:
                     text = qc.drop_seam_repeat(previous_text, text)
                 first = False
-                segments.append(_ShiftedSegment(segment, start, language, text))
+                shifted = _ShiftedSegment(segment, start, language, text)
+                # حارس بالوقت كمان: التراكب بيتفرّغ مرتين، والنص ممكن ما يتطابقش
+                # (تهجئة مختلفة أو لغة مختلفة)، فالسطر اللي قبله بيتقص عند بدايته
+                if segments and shifted.start < segments[-1].end - 1e-6:
+                    segments[-1].trim_to(shifted.start)
+                segments.append(shifted)
             if segments:
                 previous_text = segments[-1].text or previous_text
         finally:
