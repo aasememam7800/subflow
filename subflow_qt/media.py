@@ -516,7 +516,7 @@ class PlayerCard(QtWidgets.QWidget):
     def set_style(self, style):
         self.surface.set_style(style)
 
-    def load_video(self, path):
+    def load_video(self, path, autoplay=True):
         self._loaded_path = str(path or "")
         ok = self.surface.attach_video(path)
         if ok:
@@ -527,7 +527,8 @@ class PlayerCard(QtWidgets.QWidget):
             self._watch_player()
             # الفيديو بيفتح شغّال: بنطلب التشغيل دلوقتي، وبيبدأ أول ما الملف
             # يبقى جاهز. طلبه بدري على مشغّل لسه بيحمّل بيرجع Paused على 0.
-            self._autoplay_pending = True
+            # autoplay=False للحالات اللي عايزة إطار واقف بالظبط (البوستر).
+            self._autoplay_pending = bool(autoplay)
         else:
             self._timer.stop()
             # إطار ساكت معناه المستخدم مش عارف إذا كان الملف اتفتح ولا لأ
