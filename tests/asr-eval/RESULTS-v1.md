@@ -9,15 +9,14 @@ code revision measured, not a claim about the current main head.
 pipeline quietly dropping audio, and it is the one that behaved differently
 between clean and noisy material here.
 
-## What was measured, and what was not
+## What has been measured
 
-| slot | clips measured | status |
-| --- | --- | --- |
-| `egyptian` | 30 of 30 | complete |
-| `noise` | 2 of 4 (babble, 10 dB) | partial |
-| `msa` | 0 of 40 | not measured yet |
-| `english` | 0 of 20 | not measured yet |
-| `long` | 0 of 1 | not measured yet |
+<!-- release-gate-status:start -->
+<!-- release-gate-status:end -->
+
+These are baselines, not verdicts: no numeric cutoff is defined for any slot, and
+each row is a measurement of one model at the date it names. Read a row as "what
+this model did on this set on this day", not as a statement about the build.
 
 The machine this was produced on has one CPU core, and the small model runs at
 roughly real time there, so the whole set is about half an hour of decoding. The
