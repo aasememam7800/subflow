@@ -556,7 +556,8 @@
   "its offline models are not installed": "موديلاته للزوج اللغوي ده مش منزّلة",
   "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s مش قادر يشتغل هنا: %s. مفيش حاجة اتترجمت، ومفيش محرك تاني اشتغل.",
   "DeepL needs an internet connection.": "DeepL محتاج إنترنت.",
-  "Google Cloud needs an internet connection.": "Google Cloud محتاج إنترنت."
+  "Google Cloud needs an internet connection.": "Google Cloud محتاج إنترنت.",
+  "The command stopped responding (no output for %d seconds) and was stopped: ": "الأمر مطلعش أي ناتج لمدة %d ثانية فاتوقف: "
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1115,6 +1116,7 @@
   "its offline models are not installed": "its models for this language pair are not installed",
   "%s cannot run here: %s. Nothing was translated, and no other engine was used.": "%s cannot run here: %s. Nothing was translated, and no other engine was used.",
   "DeepL needs an internet connection.": "DeepL needs an internet connection.",
-  "Google Cloud needs an internet connection.": "Google Cloud needs an internet connection."
+  "Google Cloud needs an internet connection.": "Google Cloud needs an internet connection.",
+  "The command stopped responding (no output for %d seconds) and was stopped: ": "The command stopped responding (no output for %d seconds) and was stopped: "
  }
 }
