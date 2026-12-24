@@ -260,11 +260,19 @@ class TranscribeWorker(QtCore.QObject):
                     # التفريغ ممكن ينتهي من غير استثناء وهو مبتور. الحكم
                     # بيتقرا من تقرير المحرك، والحالة تقوله للمستخدم.
                     tail = engine.completeness_for(srt)
-                    if str(tail.get("verdict") or "") == "suspect":
+                    suspect = str(tail.get("verdict") or "") == "suspect"
+                    if suspect:
                         info["tail"] = {"last_end": tail.get("last_end"),
                                         "duration": tail.get("duration"),
                                         "tail_gap": tail.get("tail_gap")}
-                    if settings.get("auto_flow"):
+                    if suspect and settings.get("auto_flow"):
+                        # التفريغ اللي واقف بدري ما بيكمّلش لترجمة وحرق: الشغل
+                        # اللي بعده بيتبني على نص ناقص، والحرق بيحرق نقص.
+                        # الحالة بتقول «راجع الآخر» وبتسيب الملف للتصليح
+                        engine.log("Automatic next steps skipped: the transcript ends "
+                                   "well before the end of the file - check the tail "
+                                   "before translating or burning")
+                    if settings.get("auto_flow") and not suspect:
                         # نفس ترتيب تاب التفريغ في Tk: ترتيب السطور، وبعدين ترجمة، وبعدين حرق
                         try:
                             info["auto"] = engine.auto_after(
