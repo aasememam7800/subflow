@@ -122,6 +122,34 @@ class StalePartsTests(unittest.TestCase):
             self.assertEqual(handle.read(), "new\n",
                              "a failed sweep cost the save that committed the bytes")
 
+    def test_the_path_is_case_folded_before_it_is_hashed(self):
+        # على ويندوز `normcase` بيوحّد الحروف، وهنا بنحط واحدة بتحوّل لحروف
+        # صغيرة عشان القاعدة تبان على أي منصة؛ الاختبار اللي بعده بيشوفها
+        # على ويندوز نفسها
+        real = os.path.normcase
+        os.path.normcase = lambda value: value.lower()
+        try:
+            one = atomic_write.part_prefix(os.path.join(self.folder, "Subs.docx"))
+            other = atomic_write.part_prefix(os.path.join(self.folder, "subs.docx"))
+        finally:
+            os.path.normcase = real
+        self.assertEqual(one, other,
+                         "the prefix is hashed without folding the case, so two "
+                         "spellings of one destination would not share it")
+
+    def test_two_spellings_of_one_destination_share_a_prefix(self):
+        # على ويندوز نفس الملف بمجموعة حروف تانية هو نفس الهدف، و`normcase` هو
+        # اللي بيوحّدهم قبل الهاش. على POSIX الحروف بتفرق فعلًا، فالمقارنة
+        # مالهاش معنى هناك
+        if os.name != "nt":
+            self.skipTest("case folding of paths is a Windows rule; POSIX keeps case")
+        one = os.path.join(self.folder, "Subs.docx")
+        other = one.upper()
+        self.assertNotEqual(one, other, "the two spellings are already identical")
+        self.assertEqual(atomic_write.part_prefix(one), atomic_write.part_prefix(other),
+                         "two spellings of one destination got two prefixes, so the "
+                         "sweep would not recognise its own leftovers")
+
     def test_the_path_variant_sweeps_too(self):
         target = os.path.join(self.folder, "subs.pdf")
         stale = self.part(target, HOUR + 60)
