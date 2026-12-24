@@ -198,6 +198,55 @@ class RehearsalWorkflowTest(unittest.TestCase):
         with open(REHEARSAL, encoding="utf-8") as handle:
             return yaml.safe_load(handle)
 
+    # The cases that run the publish step's own bash script with fake gh and git ahead
+    # of PATH. Windows resolves its own git.exe first, so they skip there; the ubuntu
+    # job in this workflow runs them.
+    WINDOWS_SKIPS = (
+        "test_a_401_is_not_read_as_gone",
+        "test_a_404_is_read_as_gone_and_the_run_passes",
+        "test_a_branch_that_is_still_there_fails_the_step",
+        "test_a_broken_credential_on_the_branch_is_not_read_as_absent",
+        "test_a_missing_branch_is_read_as_nothing_to_delete",
+        "test_a_missing_tag_is_read_as_nothing_to_delete",
+        "test_a_rate_limited_read_is_not_read_as_gone",
+        "test_a_read_back_that_cannot_check_is_not_read_as_gone",
+        "test_a_refused_branch_delete_is_not_read_as_nothing_to_delete",
+        "test_a_refused_tag_delete_is_not_read_as_nothing_to_delete",
+        "test_a_release_that_is_still_there_fails_the_step",
+    )
+
+    def test_every_declared_skip_is_one_that_still_happens(self):
+        """The runner permits a declared skip; this says the permission is still true.
+
+        An entry that no longer skips is a stale permission, and stale permissions are
+        how a registry becomes the place skips go to be forgotten. On Windows each of
+        these must still skip; anywhere else each must run.
+        """
+        tools_dir = os.path.join(HERE, "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import run_tests
+        self.assertEqual(11, len(self.WINDOWS_SKIPS),
+                         "the list is %d, so the loop below checks that many"
+                         % len(self.WINDOWS_SKIPS))
+        for name in self.WINDOWS_SKIPS:
+            entry = "tests/test_publish_steps.py::RehearsalWorkflowTest." + name
+            self.assertIn(entry, run_tests.EXPLICIT_SKIPS,
+                          "%s skips without being declared, so the shard refuses the "
+                          "run" % name)
+        for name in self.WINDOWS_SKIPS:
+            result = unittest.TestResult()
+            RehearsalWorkflowTest(name).run(result)
+            if os.name == "nt":
+                self.assertTrue(result.skipped,
+                                "%s no longer skips on Windows, so its EXPLICIT_SKIPS "
+                                "entry is stale and should be removed" % name)
+            else:
+                self.assertEqual([], result.skipped,
+                                 "%s skipped where it is supposed to run" % name)
+                self.assertEqual([], result.failures + result.errors,
+                                 "%s failed when run here" % name)
+
     def test_the_executed_cases_have_a_job_that_runs_them(self):
         """They skip on Windows, so something has to run them where bash is the shell.
 
