@@ -69,19 +69,22 @@ class AddedFileProbeRunsOffTheUiThread(WorkspaceFixture, unittest.TestCase):
                          "each added file was probed more than once: %r" % (seen,))
 
     def test_the_expected_time_follows_the_measured_length(self):
-        """الحارس: نفس الرقم اللي كان بيتحسب قبل، بعد ما بقى بيتحسب بره الخيط.
+        """الحارس: الطول المقاس بيتحوّل لوقت متوقع بره الخيط، بنفس المعدل المقاس.
 
         الحالة دي بتعدّي على الكود القديم كمان (كان بيحسبه متزامن)، فقيمتها
         إنها بتمنع الإصلاح من إنه يسيّب الوقت المتوقع صفر أو يغيّر المعادلة.
+        المعدل هنا مقاس من تشغيل خلص (٦٠ ثانية صوت في ٣٠ ثانية شغل)، مش الرقم
+        الثابت اللي كان مكتوب بالإيد.
         """
         engine, window = self.make(lang="en")
         engine.video_hours = lambda path: 0.5
+        window.batch.record_rate(60.0, 30.0)
         _folder, paths = self.files("one.mp4")
         window.add_paths(paths)
         entry = window.batch.files[0]
         self.assertTrue(wait_until(self.app, lambda: entry.expected > 0, timeout=15),
                         "the expected run time never came back from the measurement")
-        self.assertAlmostEqual(entry.expected, 1800.0 * 1.25, places=3)
+        self.assertAlmostEqual(entry.expected, 1800.0 / 2.0, delta=90.0)
 
 
 if __name__ == "__main__":

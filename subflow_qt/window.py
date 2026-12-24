@@ -261,6 +261,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.workspace = Workspace(engine, settings, self.batch, self.lineset)
         self._rate_index = 0
         self._back_index = 0
+        # وقت بداية الملف اللي بيتشغل دلوقتي، للمعدل المقاس. None يعني مفيش
+        # ملف بيتشغل، فمفيش قياس.
+        self._file_started_at = None
         self._bind_player_keys()
         # الشاشة ممكن تبقى أصغر من اللي التخطيط بيطلبه: الحارس بيتحدد
         # بالشاشة، والمحتوى بيسكرول جوه النافذة بدل ما النافذة تطلب مقاس
@@ -1681,6 +1684,8 @@ class MainWindow(QtWidgets.QMainWindow):
         entry.state = RUNNING
         entry.progress = 0
         entry.live = []
+        # بداية القياس: المعدل اللي التقدير هيتحسب منه بيتقاس من تشغيل حقيقي
+        self._file_started_at = time.time()
         self.batch.fileChanged.emit(position)
         self.batch.changed.emit()
         self.show_file(position)
@@ -1764,6 +1769,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_file_done(self, video, srt, txt, rows, info=None):
         self._flush_progress_now()
+        self._record_measured_rate(video)
         entry, index = self._entry_for(video)
         if entry is None:
             return
@@ -1828,6 +1834,32 @@ class MainWindow(QtWidgets.QMainWindow):
         self._record_watched(entry, watched_state, "", entry.error or "", srt or entry.srt)
         if self.batch.current() is entry:
             self.show_file(index)
+
+    def _record_measured_rate(self, video):
+        """معدل التشغيل المقاس: ثواني صوت لكل ثانية شغل، للإعدادات دي.
+
+        التقدير كان رقم مكتوب بالإيد (١٫٢٥ ساعة لكل ساعة)، والقياس على تشغيل
+        حقيقي قال إنه بعيد بأضعاف. الرقم بيتحسب من ملف خلص فعلًا (الطول اللي
+        اتقاس ÷ الوقت اللي أخده)، وبيتكتب مع الإعدادات، فالتقدير الجاي على نفس
+        المحرك والموديل والجهاز منه.
+        """
+        started = self._file_started_at
+        self._file_started_at = None
+        if not started:
+            return
+        entry, _index = self._entry_for(video)
+        audio = float(getattr(entry, "duration", 0.0) or 0.0)
+        wall = time.time() - float(started)
+        if audio <= 0 or wall <= 0:
+            return
+        if self.batch.record_rate(audio, wall):
+            # لو الإعدادات مرفوض كتابتها (الملف مالوش علامة قراءة في التشغيل
+            # ده) المعدل بيفضل في الذاكرة ويخدم باقي التشغيل، ومفيش وعد
+            # بالحفظ في أي مكان في الواجهة.
+            try:
+                self.engine.save_settings(self.batch.settings)
+            except Exception:
+                self.engine.log_exception("saving the measured rate failed")
 
     def _record_watched(self, entry, state, reason, detail, output):
         """نتيجة الملف اللي جاي من المتابعة ترجع لسجلها هي، مش لأي ملف تاني."""

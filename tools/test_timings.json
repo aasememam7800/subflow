@@ -2353,6 +2353,7 @@
  },
  "_unmeasured": [
   "tests/test_tool_check_runs_off_the_ui_thread.py",
+  "tests/test_the_estimate_comes_from_a_measured_rate.py",
   "tests/test_added_file_probe_runs_off_the_ui_thread.py",
   "tests/test_engine_default_setting.py",
   "tests/test_engine_note_keys.py",
