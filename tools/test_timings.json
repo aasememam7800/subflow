@@ -2371,6 +2371,7 @@
   "tests/test_tm_key_keeps_the_language_pair.py",
   "tests/test_stale_parts_are_swept.py",
 "tests/test_qt_wait_text_matches_the_controls.py",
-  "tests/test_script_of_counts_the_letters.py"
+"tests/test_script_of_counts_the_letters.py",
+  "tests/test_suspect_stops_the_chain.py"
  ]
 }

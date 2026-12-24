@@ -3222,6 +3222,18 @@ class App:
         ui_call(self.root, lambda: self.sync_translate_pair(LAST_DETECTED))
         if not self.settings.get("auto_flow"):
             return srt_path
+        # التفريغ اللي واقف بدري ما بيكمّلش لترجمة وحرق: الاتنين بيتبنوا على نص
+        # ناقص، والحرق بيحرق نقص. الحكم هو نفس الحكم اللي الواجهة التانية
+        # بتقراه، من التقرير اللي process_one كتبه جنب الترجمة.
+        tail = qc.completeness_for(srt_path)
+        if str(tail.get("verdict") or "") == "suspect":
+            log("Automatic next steps skipped: the transcript ends well before the "
+                "end of the file - check the tail before translating or burning")
+            self.tail_skipped = True
+            self.ui(lambda: self.set_status(msg(
+                "The transcript ends well before the end of the file; check the tail "
+                "before translating or burning")))
+            return srt_path
         target = self.settings.get("auto_translate_to", "off")
         # «auto» مش لغة، والـ"ar" الافتراضية مش اكتشاف. كان الكود بيحسب اللغة
         # «ar» لما مفيش اكتشاف، فبيترجم عربي (ولو الهدف عربي كان بيتخطّى بـ
@@ -3652,6 +3664,7 @@ class App:
         self.burned_any = False
         self.burn_failed = False
         self.translation_skipped_language = False
+        self.tail_skipped = False
         missing = [m for m in check_environment() if m.startswith("ffmpeg")]
         if missing:
             self.set_status(msg('Cannot start: ffmpeg is not in PATH.'), "#ed313e")
@@ -3968,6 +3981,19 @@ class App:
                     self.detail.configure(text=t(
                         "The subtitles stay as transcribed and are not translated: "
                         "the language of the file could not be detected."))
+                except Exception:
+                    diag.swallowed()
+            elif getattr(self, "tail_skipped", False):
+                # التفريغ واقف بدري: الملفات جاهزة زي ما اتفشّرت، وما اترجمتش
+                # ولا اتحرقت، وآخر سطر في التشغيل بيقول كده بدل «تم» وخلاص
+                self.reset_panel(msg('Done. The files are ready in the output folder. '
+                                     'Translation and burning were skipped: the '
+                                     'transcript ends well before the end of the file.'),
+                                 "#73a89a")
+                try:
+                    self.detail.configure(text=t(
+                        "The subtitles stay as transcribed and are not translated or "
+                        "burned: the transcript ends well before the end of the file."))
                 except Exception:
                     diag.swallowed()
             elif (getattr(self, "burn_skipped_audio", False)
