@@ -162,10 +162,7 @@ def burn_rows(rows, top=False):
     للسطر العربي اللي بينتهي برقم أو قوس، بنفس الدالة اللي الحرق بيستخدمها
     (subtitles.mark_rtl)، والعلامة اللي بتحدد المكان فوق بتتضاف بنفس شكل الحرق.
     """
-    marked = subtitles.mark_rtl([[row[0], row[1], str(row[2] or "")] for row in rows])
-    if top:
-        marked = [[row[0], row[1], "{\\an8}" + str(row[2])] for row in marked]
-    return marked
+    return subtitles.burn_ready_rows(rows, top=top)
 
 
 def _read_rows(path):

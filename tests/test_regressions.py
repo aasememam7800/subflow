@@ -172,9 +172,30 @@ class TestThemeTestItself(unittest.TestCase):
 
 class TestRtlBurn(unittest.TestCase):
     def test_the_burn_copy_is_marked(self):
-        source = read("video_clean.py")
-        self.assertIn("rows = subtitles.mark_rtl(rows)", source)
-        self.assertIn("def mark_rtl(", read("subtitles.py"))
+        """العلامة في النسخة اللي الحرق بيقراها، مش في نص الكود.
+
+        الاختبار ده كان بيقيس سطر في المصدر ("rows = subtitles.mark_rtl(rows)")،
+        فأي تغيير في الشكل كان بيكسره من غير عيب، وأي عيب في السلوك كان بيعدّي
+        ما دام السطر لسه مكتوب. دلوقتي بيتبني من الباب نفسه: نسخة الحرق بتتكتب،
+        والسطر اللي محتاج علامة بيتقرا منها.
+        """
+        import shutil
+        import tempfile
+
+        import video_clean
+
+        home = tempfile.mkdtemp(prefix="rtl-burn-")
+        self.addCleanup(shutil.rmtree, home, True)
+        source = os.path.join(home, "subs.srt")
+        target = os.path.join(home, "burn.srt")
+        with io.open(source, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:01,500\n"
+                         "\u0646\u0633\u062e\u0629 4.0.1 (2026)\n\n")
+        video_clean.write_burnable_srt(source, target)
+        with io.open(target, encoding="utf-8-sig") as handle:
+            written = handle.read()
+        self.assertIn("\u200f", written,
+                      "the burn copy has no RLM on a line that ends in a number: %r" % written)
 
 
 class TestTranslationMemorySurvivesFaults(unittest.TestCase):

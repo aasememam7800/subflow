@@ -51,10 +51,32 @@ class TestMarkRows(unittest.TestCase):
         self.assertEqual(marked[1][:2], [3.0, 4.0])
 
     def test_the_user_file_is_not_the_one_we_mark(self):
-        """العلامة بتتضاف في نسخة الحرق المؤقتة بس، مش في ملف المستخدم."""
-        source = open(os.path.join(HERE, "video_clean.py"), encoding="utf-8").read()
-        self.assertIn("rows = subtitles.mark_rtl(rows)", source)
-        self.assertEqual(source.count("subtitles.mark_rtl("), 1)
+        """العلامة بتتضاف في نسخة الحرق المؤقتة بس، مش في ملف المستخدم.
+
+        الاختبار ده كان بيعدّ سطر في المصدر، وده كان بيحرس الشكل مش السلوك.
+        دلوقتي بيكتب ملف مستخدم، بيمرّره على باب الحرق، وبيتأكد من الحاجتين:
+        النسخة اللي الحرق بيقراها فيها العلامة، وملف المستخدم زي ما هو بالبايت.
+        """
+        import shutil
+        import tempfile
+
+        import video_clean
+
+        home = tempfile.mkdtemp(prefix="rtl-user-")
+        self.addCleanup(shutil.rmtree, home, True)
+        source = os.path.join(home, "user.srt")
+        target = os.path.join(home, "burn.srt")
+        original = ("1\n00:00:00,000 --> 00:00:01,500\n"
+                    "\u0646\u0633\u062e\u0629 4.0.1 (2026)\n\n")
+        with open(source, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(original)
+        video_clean.write_burnable_srt(source, target)
+        with open(target, encoding="utf-8-sig") as handle:
+            burned = handle.read()
+        self.assertIn("\u200f", burned, "the burn copy was not marked: %r" % burned)
+        with open(source, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), original,
+                             "the user's own file was rewritten with the mark")
 
 
 class TestTextDirection(unittest.TestCase):
