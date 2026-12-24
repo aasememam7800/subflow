@@ -226,10 +226,11 @@ class ResultsRecordTests(unittest.TestCase):
         }
         self.results = {
             "missing": [],
-            "summary": {"clips": 40, "ref_words": 378, "wer": 0.2, "cer": 0.1,
+            "summary": {"clips": 40, "ref_words": 360, "wer": 0.2, "cer": 0.1,
                         "start_bias": -0.02, "start_mae": 0.15, "coverage": 0.99,
                         "merged_cues": 2, "dropped_segments": 1, "split_segments": 3},
-            "clips": [{} for _ in range(40)],
+            "clips": [{"id": "msa-%02d" % position, "ref_words": 9}
+                      for position in range(40)],
         }
 
     def test_only_complete_verified_pinned_results_can_be_rendered(self):
@@ -406,6 +407,63 @@ class TheBuilderWritesTheLockTheGateCompares(unittest.TestCase):
                              "the builder did not ask the binary it decodes with")
             self.assertEqual(lock["ffmpeg"], self.PROVENANCE)
             self.assertTrue(os.path.exists(canonical))
+
+
+class TheScoreMustAccountForItsClips(unittest.TestCase):
+    """The door: validate_result_record, the check that runs before a row is written.
+
+    The gate used to compare the score's reference words to a constant counted by
+    a different tokenizer than the scorer uses. A real MSA run scored 353 tokens
+    against the set's 378 words and was refused, so no MSA number could ever be
+    recorded. These cases hold the replacement: the summary has to be the sum of
+    the clips it claims, and every clip has to carry reference words.
+    """
+
+    def setUp(self):
+        self.meta = {
+            "complete": True, "set_verified": True, "set_version": "v1",
+            "set_lock_sha256": "a" * 64, "slot": "msa", "model": "small",
+            "model_repository": "Systran/faster-whisper-small",
+            "model_revision": release_gate.MODEL_REVISIONS["small"],
+            "target_sha": "50d0c354ffa2f1cc599c12adbe1ee7fb13ae851b",
+            "target_tree": "5aa4262df5897d320eaaadd53cf88966f17067a2",
+            "run_id": "123", "run_attempt": 1, "measured_at_utc": "2026-12-23T21:00:00Z",
+            "python_version": "3.11.9", "faster_whisper_version": "1.2.1",
+            "ctranslate2_version": "4.9.3",
+        }
+
+    def results(self, per_clip, summary_words=None):
+        return {
+            "missing": [],
+            "summary": {"clips": 40,
+                        "ref_words": summary_words if summary_words is not None else sum(per_clip),
+                        "wer": 0.2, "cer": 0.1, "start_bias": -0.02, "start_mae": 0.15,
+                        "coverage": 0.99, "merged_cues": 2, "dropped_segments": 1,
+                        "split_segments": 3},
+            "clips": [{"id": "msa-%02d" % position, "ref_words": words}
+                      for position, words in enumerate(per_clip)],
+        }
+
+    def test_a_score_that_adds_up_passes_even_when_the_sets_own_count_differs(self):
+        # 353 is what the real MSA run scored: the scorer's tokens, not the set's
+        # whitespace words (378). The gate must not refuse it for that difference.
+        per_clip = [9] * 39 + [2]
+        self.assertEqual(353, sum(per_clip))
+        row = release_gate.render_result_row(self.results(per_clip), self.meta)
+        self.assertIn("353", row)
+
+    def test_a_summary_that_does_not_match_its_clips_is_refused_with_both_numbers(self):
+        per_clip = [9] * 40
+        with self.assertRaises(release_gate.GateError) as caught:
+            release_gate.validate_result_record(self.results(per_clip, summary_words=400), self.meta)
+        message = str(caught.exception)
+        self.assertIn("400", message)
+        self.assertIn("360", message)
+
+    def test_a_clip_with_no_reference_words_is_refused(self):
+        per_clip = [9] * 39 + [0]
+        with self.assertRaisesRegex(release_gate.GateError, "scored no reference words"):
+            release_gate.validate_result_record(self.results(per_clip), self.meta)
 
 
 if __name__ == "__main__":

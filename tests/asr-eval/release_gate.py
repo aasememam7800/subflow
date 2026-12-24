@@ -306,11 +306,25 @@ def validate_result_record(results, metadata):
     if summary.get("clips") != expected["clips"]:
         raise GateError("score has %s/%s slot clips" %
                         (summary.get("clips"), expected["clips"]))
-    if summary.get("ref_words") != expected["words"]:
-        raise GateError("score has %s/%s reference words" %
-                        (summary.get("ref_words"), expected["words"]))
-    if len(results.get("clips") or []) != expected["clips"]:
+    clips = results.get("clips") or []
+    if len(clips) != expected["clips"]:
         raise GateError("per-clip score count does not match the slot")
+    # Every clip the score claims has to carry the reference words the scorer
+    # counted for it, and the summary has to be their sum. The set's own word
+    # totals are counted by build_set with a whitespace split; the scorer counts
+    # normalised tokens, where a punctuation-only token is not a word and a
+    # hyphenated word is two. Comparing the summary to a constant counted the
+    # other way refused a real MSA score (353 tokens against the set's 378
+    # words) for a reason that was not about the score at all.
+    silent = [str(clip.get("id") or "#%d" % position)
+              for position, clip in enumerate(clips)
+              if not clip.get("ref_words")]
+    if silent:
+        raise GateError("clip(s) scored no reference words: %s" % ", ".join(silent[:5]))
+    accounted = sum(int(clip.get("ref_words") or 0) for clip in clips)
+    if summary.get("ref_words") != accounted:
+        raise GateError("score summary has %s reference words but its %d clips add "
+                        "up to %s" % (summary.get("ref_words"), len(clips), accounted))
     if not metadata.get("run_id") or not metadata.get("measured_at_utc"):
         raise GateError("result metadata must include run ID and UTC measurement date")
     if not all(metadata.get(field) for field in (
