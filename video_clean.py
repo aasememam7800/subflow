@@ -4489,14 +4489,12 @@ def write_ass_file(path, rows, settings):
     sample = " ".join(str(row[2]) for row in rows[:5])
     family = subtitles.family_from_text(sample) if sample.strip() else "arabic"
     font = settings.get("font_name") or subtitles.font_for(family)
-    # «بدون حدود» (0) اختيار حقيقي؛ الغياب لوحده معناه الافتراضي
-    outline = settings.get("outline", subtitles.DEFAULT_OUTLINE)
-    if outline in (None, ""):
-        outline = subtitles.DEFAULT_OUTLINE
     return subtitles.write_ass(path, rows, font=font,
                                size=int(settings.get("font_size", 22) or 22),
                                color=dict(COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
-                               outline=int(outline),
+                               # «بدون حدود» (0) اختيار حقيقي، و"" غياب: القرار
+                               # في مُحلّل واحد بدل نسخة تانية من القاعدة هنا
+                               outline=subtitles.outline_width(settings.get("outline")),
                                position=settings.get("position", "Bottom"))
 
 

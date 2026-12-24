@@ -1095,7 +1095,9 @@ def auto_style(settings, srt_path=""):
     return _vc.burn_style(settings.get("font_size", 22),
                           dict(_vc.COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
                           settings.get("position", "Bottom"),
-                          settings.get("outline", _subtitles.DEFAULT_OUTLINE), font=font)
+                          # "" مش رقم: نفس المُحلّل اللي البانل والكتّاب بيستخدموه.
+                          # int("") هنا كان بيرمي ValueError قبل الحرق خالص.
+                          _subtitles.outline_width(settings.get("outline")), font=font)
 
 
 AUTO_NOTE_TIDY = "tidy"
