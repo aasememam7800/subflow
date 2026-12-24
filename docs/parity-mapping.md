@@ -164,7 +164,7 @@ at all fails.
 | `ui-control:shift_btn` | reached | subflow_qt/lines.py:shift_box | tests/test_parity_controls.py::test_shift_btn_is_wired |
 | `ui-control:slider` | gap | only in pages_tools | removed by decision 18 Dec: widgets.SliderField is used only by pages_tools.py, which the shell does not build; the widget stays because that module imports it, the capability goes because no built screen has a slider |
 | `ui-control:swap_btn` | gap | - | gap: no control in the built shell is named as carrying it; left open, not claimed |
-| `ui-control:words_cb` | gap | - | removed by decision 24 Dec: the word-timings setting is gone and the transcriber no longer asks for word timestamps, so no control carries it; tests/test_we_do_not_ask_for_word_timings.py fails if the request is put back |
+| `ui-control:words_cb` | gap | - | removed by decision 24 Dec: the word-timings setting is gone and no control carries it. The transcriber asks for word timestamps again since 25 Dec, because the cue splitter reads the word clock; tests/test_the_word_clock_is_asked_for.py holds the request and that the clock reaches the splitter |
 | `ui-control:sync_btn` | reached | subflow_qt/lines.py:syncRequested | tests/test_parity_controls.py::test_sync_btn_is_wired |
 | `ui-control:to_box` | gap | - | gap: no control in the built shell is named as carrying it; left open, not claimed |
 | `ui-control:unprotect_btn` | reached | subflow_qt/lines.py:syncRequested | tests/test_parity_controls.py::test_unprotect_btn_is_wired |
