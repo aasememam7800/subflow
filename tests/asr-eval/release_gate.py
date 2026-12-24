@@ -33,6 +33,8 @@ PINNED_RUNTIME = {"faster_whisper": "1.2.1", "ctranslate2": "4.9.3"}
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 RESULTS_START = "<!-- release-gate-results:start -->"
 RESULTS_END = "<!-- release-gate-results:end -->"
+STATUS_START = "<!-- release-gate-status:start -->"
+STATUS_END = "<!-- release-gate-status:end -->"
 
 
 class GateError(ValueError):
@@ -375,6 +377,46 @@ def render_result_row(results, metadata):
         "%d / %d" % (summary["clips"], summary["ref_words"]), metrics, diagnostics)
 
 
+SET_CLIP_COUNTS = {"egyptian": 30, "msa": 40, "english": 20, "noise": 4, "long": 1}
+
+
+def render_status_table(row_lines):
+    """The "what has been measured" table, derived from the rows themselves.
+
+    The table at the top of the results file used to be written by hand, so it
+    said "msa | 0 of 40 | not measured yet" for hours after a row proving
+    otherwise had been added below it. A reader who trusts the top of that file
+    would conclude a slot was never measured. This builds it from the rows, so
+    the two cannot disagree.
+    """
+    measured = {}
+    for line in row_lines:
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 10:
+            continue
+        slot = cells[8].split("/")[0].strip()
+        if slot not in SET_CLIP_COUNTS:
+            continue
+        try:
+            clips = int(cells[9].split("/")[0].strip())
+        except (IndexError, ValueError):
+            continue
+        measured[slot] = max(measured.get(slot, 0), clips)
+    lines = ["| slot | clips measured | status |", "| --- | --- | --- |"]
+    for slot, expected in SET_CLIP_COUNTS.items():
+        got = measured.get(slot, 0)
+        if got >= expected:
+            status = "complete"
+        elif got:
+            status = "partial"
+        else:
+            status = "not measured yet"
+        lines.append("| `%s` | %d of %d | %s |" % (slot, got, expected, status))
+    return "\n".join(lines)
+
+
 def update_results_file(path, rows):
     """Idempotently add complete rows; preserve existing historical records."""
     with open(path, "r", encoding="utf-8") as handle:
@@ -401,6 +443,14 @@ def update_results_file(path, rows):
         raise GateError("results marker block is missing its table header")
     new_table = "\n" + "\n".join(header_lines + [by_key[key] for key in sorted(by_key)]) + "\n"
     updated = before + RESULTS_START + new_table + RESULTS_END + after
+    # The status table at the top is derived from these rows, so it can never say
+    # a slot is unmeasured while a row below proves it was.
+    if STATUS_START in updated and STATUS_END in updated:
+        head_text, rest_text = updated.split(STATUS_START, 1)
+        _old_status, tail_text = rest_text.split(STATUS_END, 1)
+        status_rows = [by_key[key] for key in sorted(by_key)]
+        updated = (head_text + STATUS_START + "\n" + render_status_table(status_rows)
+                   + "\n" + STATUS_END + tail_text)
     fd, temp_path = tempfile.mkstemp(
         prefix=".asr-results-", suffix=".tmp", dir=os.path.dirname(os.path.abspath(path)))
     try:
