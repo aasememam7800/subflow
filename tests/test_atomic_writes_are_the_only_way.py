@@ -45,7 +45,9 @@ ALLOWED = {
     ("translate.py", "_write_sidecar"): (1, "the download sidecar, which a broken write already degrades from"),
     ("updates.py", "download_installer"): (1, "a binary temp for the updater"),
     ("video_clean.py", "save_settings"): (1, "the settings file"),
-    ("video_clean.py", "process_one"): (2, "the audio cache, regenerable"),
+    # process_one is now a wrapper that owns the run's folder; the two direct
+    # writes are the audio cache inside the body, unchanged in number and kind.
+    ("video_clean.py", "_process_one"): (2, "the audio cache, regenerable"),
     ("video_clean.py", "run_selftest"): (1, "the self-test log"),
 }
 
