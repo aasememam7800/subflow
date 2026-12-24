@@ -39,19 +39,47 @@ def loop_body(text):
 
 class TheUninstallLoopDeletes(unittest.TestCase):
     def test_the_loop_body_names_the_file_in_a_delete_command(self):
-        """أمر مسح بيندّي %%F، في أي مكان في السطر وبأي أعلام.
+        """أمر مسح حقيقي على الملف اللي في فولدر التثبيت.
 
-        الحارس مش بيسأل عن الشكل: `del /q "%DEST%\%%F"` و
-        `if exist "%DEST%\%%F" del /q "%DEST%\%%F"` الاتنين صح، و`erase`
-        كمان. اللي بيسأل عنه إن فيه أمر مسح بيستهدف الملف فعلاً.
+        الحارس بيسأل عن السلوك، مش عن شكل السطر: `del` أو `erase`، بأي أعلام،
+        في أي مكان في السطر (شرط قبله مسموح). وبيرفض التلاتة اللي بيشبهوه:
+        سطر تعليق فيه الأمر، سطر echo بيقوله، ومسار نسبي زي `del /q %%F` -
+        وده مش نظري: الفولدر الحالي في المكان ده من uninstall.bat هو TEMP،
+        فالمسح النسبي بيمسح في TEMP ويقول نجح.
         """
         body = loop_body(uninstall_text())
-        commands = [line for line in body.splitlines()
-                    if re.search(r'\b(del|erase)\b', line, re.I)
-                    and re.search(r'"%DEST%\\%%F"', line)]
+        found = []
+        for line in body.splitlines():
+            text = line.strip()
+            lowered = text.lower()
+            if not text:
+                continue
+            if lowered.startswith("rem ") or lowered.startswith("rem\t") or text.startswith("::"):
+                continue
+            if re.match(r'(?i)^echo\b', text):
+                continue
+            if not re.search(r'(?i)\b(del|erase)\b', text):
+                continue
+            if not re.search(r'"%DEST%\\%%F"', text):
+                continue
+            found.append(text)
         self.assertTrue(
-            commands,
-            "the uninstall loop has no delete command naming %%F; its body is:\n%s" % body)
+            found,
+            "the uninstall loop has no delete command that names the install folder "
+            "outside a comment or an echo; its body is:\n" + body)
+
+    def test_a_relative_delete_does_not_count(self):
+        """`del /q %%F` بيشتغل في الفولدر الحالي، واللي هو TEMP هنا."""
+        body = loop_body(uninstall_text())
+        for line in body.splitlines():
+            text = line.strip()
+            if not re.search(r'(?i)\b(del|erase)\b', text):
+                continue
+            if re.match(r'(?i)^(echo|rem)\b', text) or text.startswith("::"):
+                continue
+            if not re.search(r'"%DEST%\\%%F"', text) and re.search(r'%%F', text):
+                self.fail("a delete names %%F without the install folder, and the working "
+                          "directory there is TEMP: %r" % text)
 
     def test_the_failure_flag_is_set_only_where_the_file_survived(self):
         """DELFAIL=1 جوه `if exist` بعد المسح، مش على طول.
