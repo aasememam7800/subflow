@@ -453,7 +453,10 @@ class LlamaServer:
         """
         owner = _port_owner_pid(self.port)
         if owner is None:
-            return True
+            # مش قادرين نعرف مين ماسك البورت: بنقبل بس لو العملية اللي شغلناها
+            # لسه عايشة، يعني فيه خادم بتاعنا ممكن يكون هو اللي بيرد. لو ماتت،
+            # اللي بيرد على البورت مش بتاعنا مهما كان.
+            return self.process is not None and self.process.poll() is None
         pid = getattr(self.process, "pid", None)
         return bool(pid) and int(owner) == int(pid)
 

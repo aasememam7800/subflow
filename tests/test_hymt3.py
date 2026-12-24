@@ -267,6 +267,23 @@ class PortOwnerTests(unittest.TestCase):
         self.assertIs(server, server.start())
         server.stop()
 
+    def test_an_unknown_owner_with_a_dead_server_is_not_accepted(self):
+        """لما السؤال مش له جواب، الحكم على العملية اللي شغلناها.
+
+        الباب هنا `_port_belongs_to_us` نفسها، واللي بينادي عليها `start`.
+        الحالة اللي بتفرق: النظام مش عارف مين ماسك البورت، والعملية اللي
+        شغلناها ماتت - يعني اللي بيرد مش بتاعنا مهما كان.
+        """
+        self._owner(None)
+        server = self._server([])
+        server.port = 1234
+        server.process = FakeProcess(pid=4242)
+        self.assertTrue(server._port_belongs_to_us(),
+                        "a live process of ours was refused when the owner is unknown")
+        server.process._poll = 0
+        self.assertFalse(server._port_belongs_to_us(),
+                         "a dead server of ours was accepted because the owner was unknown")
+
 
 class ManagerTests(unittest.TestCase):
     def test_not_ready_until_verified_and_binary(self):
