@@ -283,6 +283,11 @@ jobs:
             exit 1
           fi
           branch="${WORKFLOW_REF#refs/heads/}"
+          # The commit identity comes first: the probe below commits too, and a
+          # runner with no identity fails at `git commit` before it ever reaches
+          # the push it exists to test.
+          git -C workflow config user.name "github-actions[bot]"
+          git -C workflow config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ "$PUSH_PROBE" = "true" ]; then
             echo "PUSH PROBE ONLY: testing whether the workflow token can push to this evaluation branch; this measures nothing."
             git -C workflow commit --allow-empty -m "test(asr-eval): verify workflow-token result push"
@@ -292,8 +297,6 @@ jobs:
           python workflow/tests/asr-eval/release_gate.py record-results \
             --metrics-root workflow/metrics \
             --results-file workflow/tests/asr-eval/RESULTS-v1.md
-          git -C workflow config user.name "github-actions[bot]"
-          git -C workflow config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C workflow add tests/asr-eval/RESULTS-v1.md
           if git -C workflow diff --cached --quiet; then
             echo "No verified slot rows to commit."
