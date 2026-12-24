@@ -2370,13 +2370,14 @@
   "tests/test_qt_busy_page_close.py",
   "tests/test_tm_key_keeps_the_language_pair.py",
   "tests/test_stale_parts_are_swept.py",
-"tests/test_qt_wait_text_matches_the_controls.py",
-"tests/test_script_of_counts_the_letters.py",
+  "tests/test_qt_wait_text_matches_the_controls.py",
+  "tests/test_script_of_counts_the_letters.py",
   "tests/test_suspect_stops_the_chain.py",
   "tests/test_fixed_names_do_not_collide.py",
   "tests/test_asr_windows.py",
   "tests/test_per_window_language.py",
   "tests/test_per_cue_translation.py",
-  "tests/test_release_gate.py"
+  "tests/test_release_gate.py",
+  "tests/test_pinned_install.py"
  ]
 }
