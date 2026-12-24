@@ -487,6 +487,11 @@ _TABLE = {
     "export_failed": ("التصدير فشل: %s", "Export failed: %s"),
     "export_pdf_missing": ("تصدير PDF محتاج مكتبة fpdf2، ودي بتتسطّب مع البرنامج.",
                            "PDF export needs fpdf2, which the setup installs."),
+    # الرفض ده بيحمي ملف المستخدم نفسه: التصدير مكانه هو نفس ملف الترجمة اللي
+    # اتقرا منه، فمفيش كتابة. الرسالة بتسمّي الملف، عشان المستخدم يعرف يغيّر
+    # الفولدر أو التسمية إيه بالظبط.
+    "export_is_the_source": ("التصدير مش هيكتب فوق ملف الترجمة اللي فتحته: %s. غيّر فولدر الإخراج أو تسمية الملفات، والملف زي ما هو.",
+                             "The export will not write over the subtitle it read: %s. Change the output folder or the file naming; the file is untouched."),
     "nav_burn": ("حرق الترجمة", "Burn subtitles"),
     "next_steps": ("الخطوة الجاية", "Next step"),
     "go_translate": ("ترجم الملف ده", "Translate this file"),
