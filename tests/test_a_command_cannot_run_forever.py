@@ -75,24 +75,32 @@ class ACommandCannotRunForever(unittest.TestCase):
 
         الخمسة دي عمر الـfixture نفسه مش حد أداء: من غير الإصلاح الأمر بيعيش
         الخمسة ويخلص عادي، فالاختبار بيفشل («سبناه يخلص، يبقى مفيش حاجة وقفته»)
-        وما بيتعلّقش. ومع الإصلاح بيتقتل عند نص ثانية، والابن بتاعه كمان.
+        وما بيتعلّقش.
+
+        الدليل على إن الابن مات هو ملف بيكتبه هو لو كمّل لعمره (تلات ثواني)،
+        مش سؤال لنظام التشغيل عن الـpid: على ويندوز os.kill(pid, 0) مش فحص
+        حياة، بيرمي OSError على pid مش قادر يفتحه بدل ما يقول مات.
         """
         home = tempfile.mkdtemp(prefix="subflow-deadline-")
         self.addCleanup(shutil.rmtree, home, True)
-        child_pid = os.path.join(home, "child.pid")
+        pid_file = os.path.join(home, "child.pid")
+        finished_file = os.path.join(home, "child.finished")
+        child_code = ("import sys, time\n"
+                      "time.sleep(3)\n"
+                      "open(sys.argv[1], 'w').write('finished')\n")
         code = ("import subprocess, sys, time\n"
-                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])\n"
-                "open(sys.argv[1], 'w').write(str(child.pid))\n"
+                "child = subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]])\n"
+                "open(sys.argv[3], 'w').write(str(child.pid))\n"
                 "time.sleep(5)\n")
         seen = {}
 
         def cleanup():
             try:
-                with open(child_pid, "r", encoding="utf-8") as handle:
+                with open(pid_file, "r", encoding="utf-8") as handle:
                     pid = int(handle.read().strip() or 0)
             except Exception:
                 return
-            if pid and alive(pid):
+            if pid:
                 try:
                     os.kill(pid, 9)
                 except Exception:
@@ -101,7 +109,8 @@ class ACommandCannotRunForever(unittest.TestCase):
         self.addCleanup(cleanup)
         started = time.time()
         try:
-            video_clean.run_cmd([sys.executable, "-u", "-c", code, child_pid],
+            video_clean.run_cmd([sys.executable, "-u", "-c", code,
+                                 finished_file, child_code, pid_file],
                                 idle_timeout=0.5)
         except RuntimeError as error:
             seen["error"] = error
@@ -111,17 +120,12 @@ class ACommandCannotRunForever(unittest.TestCase):
         self.assertIn("stopped responding", str(seen["error"]))
         self.assertLess(elapsed, 2.5,
                         "the command ran %.1f s: the deadline did not end it" % elapsed)
-        try:
-            with open(child_pid, "r", encoding="utf-8") as handle:
-                pid = int(handle.read().strip() or 0)
-        except Exception:
-            pid = 0
-        if os.name != "nt" and pid:
-            deadline = time.time() + 5
-            while time.time() < deadline and alive(pid):
-                time.sleep(0.1)
-            self.assertFalse(alive(pid),
-                             "the deadline killed the command and left its child running")
+        deadline = time.time() + 4
+        while time.time() < deadline and not os.path.exists(finished_file):
+            time.sleep(0.1)
+        self.assertFalse(os.path.exists(finished_file),
+                         "the command's child finished its own work, so the deadline "
+                         "did not stop it")
 
     def test_a_command_that_keeps_talking_is_not_stopped(self):
         """الحكم على السكوت مش على الطول: ترميز طويل بيكتب تقدّمه لازم يكمّل."""
