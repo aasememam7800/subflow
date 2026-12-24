@@ -981,6 +981,8 @@ _TABLE = {
     'engine_cloud': ('سحابي', 'Online'),
     'engine_note': ('محلي = Auto: Hy-MT3 الأول وبعده Argos، والاتنين على الجهاز - النص ما يطلعش منه. سحابي = المحركات اللي بتبعت النص بره: MyMemory وGoogle وDeepL وGoogle Cloud لو مفعّلين.',
                     'On this PC = Auto: Hy-MT3 first, then Argos, all on your machine and the text never leaves it. Online = the engines that send the text out: MyMemory, Google, and DeepL or Google Cloud when they are set up.'),
+    'engine_family_note': ('المحرك المحلي بيشتغل أوفلاين وببلاش، والأونلاين بيقرا أحسن في الغالب. إحنا ما قسناش ولا واحد منهم على نوع النص بتاعك، فجرّب على سطرين قبل ما تحرق ملف كامل.',
+                           'The local engine runs offline and free; the online engines generally read better. We have not measured either on your kind of text, so try a couple of lines before burning a whole file.'),
     'engine_place_unknown': ('مكان غير معروف', 'place unknown'),
     # المحرك نفسه اللي مش معروف: الفوتر بيقول كده بدل ما يسمّي محرك ما اتأكدش منه
     'engine_not_known': ('مش معروف', 'not known'),

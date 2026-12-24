@@ -212,6 +212,10 @@ class PresetCard(QtWidgets.QFrame):
         engine_widget = QtWidgets.QWidget()
         engine_widget.setLayout(engine_row)
         engine_row.setContentsMargins(0, 0, 0, 0)
+        # جملة عن عيلة المحركات، تحت القايمة: حقيقة عن الاختيار كله، مش سبب
+        # لمحرك واحد. خانة «السبب» جنب المحرك معناها واحد بس: ليه مش قادر يشتغل.
+        self.family_note = label("", "Hint")
+        self.family_note.setWordWrap(True)
 
         grid.addWidget(self.name_label, 0, 0)
         grid.addWidget(self.name, 0, 1)
@@ -219,6 +223,7 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(pair_widget, 0, 3)
         grid.addWidget(self.engine_label, 0, 4)
         grid.addWidget(engine_widget, 0, 5)
+        grid.addWidget(self.family_note, 2, 0, 1, 6)
         grid.addWidget(self.out_label, 1, 0)
         grid.addWidget(self.out, 1, 1)
         grid.addWidget(self.naming_label, 1, 2)
@@ -264,6 +269,7 @@ class PresetCard(QtWidgets.QFrame):
         self.local_chip.setText(tr("engine_local"))
         self.cloud_chip.setText(tr("engine_cloud"))
         self.note.setText(tr("engine_note"))
+        self.family_note.setText(tr("engine_family_note"))
         self.device_label.setText(tr("device"))
         self.quality_label.setText(tr("quality"))
         self.music_btn.setText(tr("nav_music"))
