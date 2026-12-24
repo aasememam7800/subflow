@@ -8,6 +8,10 @@ sweep in find_subtitle_edit that also looks under ProgramFiles, ProgramFiles(x86
 LOCALAPPDATA - so a machine where Subtitle Edit lived anywhere else got "not
 installed" from the report and a working editor from the app a minute later.
 
+It is also a seam: a test can ask this question of the app without importing
+video_clean, which imports tkinter and exits at import time when a file is missing.
+Anything else that needs one answer without dragging that in can hang here.
+
 This module holds the only list of those places. If it ever grows a second one - a
 "paths the report needs that the feature does not" - the defect is back with better
 paperwork. Add to PATHS or FOLDERS, or change the roots in find(); do not add a
