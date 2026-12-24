@@ -1900,6 +1900,56 @@ def audio_codecs(path):
         return None
     return [str(stream.get("codec_name") or "") for stream in data.get("streams") or []]
 
+# أنواع مسارات الصوت اللي ممكن تتحرق، بترتيب الأفضلية في الاختيار. أي حاجة
+# غير كده ما بتتشالش من السطر: الاختيار بيتقال في السجل، والمسار التاني مش
+# بيتحذف من الملف الأصلي بأي حال.
+def burn_stream_maps(path):
+    """(-map …) لمسارات الحرق، والمسار الصوتي اللي اتختار مكتوب في السجل.
+
+    القاعدة اللي الشخص بيتوقعها: المسار اللي الحاوية بتعلّمه default، وإلا
+    الأول. الحرق الأفقي كان بيسيب ffmpeg يختار بنفسه وهو بيعمل كده فعلًا،
+    لكن التصدير الرأسي كان بيكتب 0:a:0 صريح - أول مسار - فالملف الواحد كان
+    بيطلع بموسيقى مختلفة حسب أي زر اتضغط. الاتنين بقوا على نفس الدالة.
+    """
+    maps = ["-map", "0:V:0"]
+    probe = tool_path("ffprobe")
+    if not probe:
+        return maps + ["-map", "0:a:0?"]
+    tracks = []
+    try:
+        done = subprocess.run(
+            [probe, "-v", "error", "-select_streams", "a", "-show_entries",
+             "stream=index,codec_name,channels:stream_disposition=default",
+             "-of", "json", path],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            creationflags=NO_WINDOW, timeout=60)
+        if done.returncode == 0:
+            data = json.loads((done.stdout or b"").decode("utf-8", "replace") or "{}")
+            tracks = data.get("streams") or []
+    except Exception:
+        log("Could not read the source's audio tracks:\n" + traceback.format_exc())
+        tracks = []
+    if not tracks:
+        # مفيش مسار صوت، أو ffprobe فشل: ffmpeg بياخد اللي موجود لو فيه
+        return maps + ["-map", "0:a:0?"]
+    defaults = [place for place, track in enumerate(tracks)
+                if int((track.get("disposition") or {}).get("default") or 0) == 1]
+    if len(tracks) == 1:
+        place, why = 0, "the only audio track"
+    elif len(defaults) == 1:
+        place, why = defaults[0], "the track the container marks as default"
+    elif defaults:
+        place, why = defaults[0], ("the first of %d tracks the container marks as default"
+                                   % len(defaults))
+    else:
+        place, why = 0, ("the first of %d tracks; the container marks none as default"
+                         % len(tracks))
+    track = tracks[place] or {}
+    log("Burning: audio track %d of %d (%s, %s channel(s)) - %s"
+        % (place + 1, len(tracks), track.get("codec_name") or "?",
+           track.get("channels") or "?", why))
+    return maps + ["-map", "0:a:%d" % place]
+
 
 def burn_subs(video, srt_path, job, on_status, style="", top=False):
     """بيحرق الترجمة على الفيديو. خطوة اختيارية بعد ما الترجمة تخلص.
@@ -1940,11 +1990,13 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
     if codecs and not copy_audio:
         log("Burning: the source audio (%s) cannot play inside an MP4, so it is re-encoded to AAC"
             % ", ".join(sorted(set(name or "?" for name in codecs))))
+    maps = burn_stream_maps(video)
     on_status(msg("Burning the subtitles into the video (re-encode, takes time)"))
 
     def burn_cmd(audio):
         return [
             ffmpeg, "-y", "-i", video,
+        ] + maps + [
             "-vf", "subtitles=subs.srt:force_style='%s'" % (style or "FontName=Arial,FontSize=18"),
             "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
             # libx264 بياخد عمق اللون وصيغة العيّنات من المصدر: فيديو موبايل
@@ -2017,8 +2069,8 @@ def burn_vertical(video, srt_path, job, on_status, style):
         temp = os.path.join(OUT_DIR, ".part-" + os.path.basename(target))
         on_status(msg("Burning the subtitles into the video (re-encode, takes time)"))
         vertical_output.write_captions(os.path.join(work, "captions.ass"), rows, style, color, layout)
-        command = [ffmpeg, "-y", "-i", os.path.abspath(video),
-                   "-map", "0:V:0", "-map", "0:a:0?",
+        command = [ffmpeg, "-y", "-i", os.path.abspath(video)] + \
+                   burn_stream_maps(video) + [
                    "-vf", vertical_output.FRAME_FILTER + ",ass=captions.ass",
                    "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
