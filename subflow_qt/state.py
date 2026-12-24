@@ -1029,7 +1029,11 @@ class Batch(QtCore.QObject):
         self.changed.emit()
 
     def estimate(self, path, settings=None):
-        """الوقت المتوقع لملف: نفس منطق المحرك (ساعة تفريغ ≈ ساعة وربع فيديو)."""
+        """الوقت المتوقع لملف: طوله المقاس ÷ المعدل المقاس. صفر لو مفيش معدل.
+
+        الرقم القديم (ساعة تفريغ ≈ ساعة وربع فيديو) كان ثابت مكتوب بالإيد،
+        مش مقاس على أي تشغيل.
+        """
         try:
             hours = float(self.engine.video_hours(path) or 0.0)
         except Exception:
@@ -1037,15 +1041,52 @@ class Batch(QtCore.QObject):
         return self.estimate_from_hours(hours, settings)
 
     def estimate_from_hours(self, hours, settings=None):
-        """نفس التقدير من الطول اللي مقاس خلاص: من غير ffprobe تاني.
+        """الوقت المتوقع من طول مقاس ومن معدل اتقاس فعلًا، أو صفر.
 
-        القياس والضرب كانوا في نفس الدالة، فأي حد عنده الطول كان لازم يعيد
-        القياس عشان يوصله - والقياس هو اللي بيوقف الواجهة.
+        الرقم القديم كان ١٫٢٥ ساعة لكل ساعة فيديو (و٢ و٣ للموديلات الأكبر):
+        أرقام مكتوبة بالإيد، مش مقاسة. تقرير Serag قاس ٢٩:٣٥ متوقع لتشغيل خلص
+        في ٢٫٥ دقيقة، و٢٦:٣٨ لحلقة ٢١:١٨.
+
+        الصفر معناه «مش عارف»: الواجهة بتقول كده بدل ما تخترع رقم. الرقم
+        بيرجع أول ما يبقى فيه معدل مقاس من تشغيل حقيقي.
         """
-        factor = 1.25
-        quality = str((settings or self.settings).get("quality", "small"))
-        if quality in ("medium", "large"):
-            factor = 2.0 if quality == "medium" else 3.0
-        if str((settings or self.settings).get("device", "cpu")) == "cuda":
-            factor *= 0.25
-        return hours * 3600.0 * factor
+        settings = settings or self.settings
+        rate = self.rate(settings)
+        if not rate:
+            return 0.0
+        return float(hours or 0.0) * 3600.0 / rate
+
+    def rate(self, settings=None):
+        """ثواني صوت لكل ثانية شغل، من آخر تشغيل مقاس بنفس الإعدادات."""
+        settings = settings or self.settings
+        rates = settings.get("measured_rates") or {}
+        if not isinstance(rates, dict):
+            return 0.0
+        try:
+            return float(rates.get(self.rate_key(settings)) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def rate_key(settings):
+        """المفتاح اللي المعدل بيتحفظ تحته: المحرك والموديل والجهاز."""
+        settings = settings or {}
+        return "%s|%s|%s" % (str(settings.get("translate_engine") or ""),
+                             str(settings.get("quality") or "small"),
+                             str(settings.get("device") or "cpu"))
+
+    def record_rate(self, audio_seconds, wall_seconds, settings=None):
+        """تشغيل حقيقي خلص: المعدل المقاس بيتحفظ، والتقدير الجاي منه."""
+        settings = settings or self.settings
+        try:
+            audio_seconds = float(audio_seconds or 0.0)
+            wall_seconds = float(wall_seconds or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+        if audio_seconds <= 0 or wall_seconds <= 0:
+            return 0.0
+        rate = audio_seconds / wall_seconds
+        rates = dict(settings.get("measured_rates") or {})
+        rates[self.rate_key(settings)] = round(rate, 4)
+        settings["measured_rates"] = rates
+        return rate
