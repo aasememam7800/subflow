@@ -271,7 +271,9 @@ checked-in `set-v1.lock.json`, and runs `build_set.py --verify` before transcrip
 It refuses to score a slot unless every expected SRT exists, exactly one per clip,
 named `<clip>.srt`: a suffixed sibling left by an earlier attempt is not this
 run's output, and two files for one clip would be resolved by the scorer picking
-the newest, which the gate cannot see. `write-metadata`
+the newest, which the gate cannot see. An SRT that carries no cues is refused too:
+the file is there and the name is right, and it still is not a transcript.
+`write-metadata`
 rechecks both the lock and complete SRT set in its own invocation before it can
 mark a row complete or verified. Only complete metric JSON, run metadata and
 timing JSON are uploaded; the result table is also kept as a seven-day artifact
