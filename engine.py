@@ -993,7 +993,7 @@ def missing_models(src="", dst=""):
 def engine_note(name, settings=None, src="", dst=""):
     """النص اللي بيتكتب جنب المحرك: السبب، أو إفصاح عن اللي بيطلع من الجهاز."""
     _ensure_keys(settings)
-    return _translate.engine_note(name, settings, src, dst)
+    return _translate.engine_note(name, settings, src, dst, models_dir=_vc.MODELS_DIR)
 
 
 def engine_run_problem(name, settings=None, src="", dst=""):

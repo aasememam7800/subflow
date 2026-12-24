@@ -1142,10 +1142,15 @@ def missing_models(models_dir, src="", dst=""):
     return [(pair, SIZES_MB.get(pair, 0)) for pair in pairs]
 
 
-def engine_note(name, settings=None, src="", dst=""):
-    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي جاهز."""
+def engine_note(name, settings=None, src="", dst="", models_dir=None):
+    """مفتاح النص اللي بيتكتب جنب المحرك المختار، أو "" لمحرك محلي جاهز.
+
+    models_dir بيتمرّر للـblocker: من غيره النص اللي بيتعرض جنب المحرك ما
+    بيعرفش إن الموديل المحلي ناقص، والتسمية (الزوج والحجم) بتفضل في مسار
+    التشغيل لوحده.
+    """
     name = str(name or "").strip().lower()
-    blocker = engine_blocker(name, settings, src, dst)
+    blocker = engine_blocker(name, settings, src, dst, models_dir=models_dir)
     if blocker:
         return blocker
     if not is_online_engine(name):

@@ -78,6 +78,35 @@ class TheMissingModelIsNamedBeforeThePress(unittest.TestCase):
         translate.clear_cache()
         self.assertEqual(preflight.PresetCard._models_text(fake), "")
 
+    def test_the_reason_the_person_reads_names_the_pair(self):
+        """الوصل، مش الدالة لوحدها: نص السبب اللي بيتعرض لازم يعدّي على التسمية.
+
+        من غير الاختبار ده، مسح أي نداء لـ_models_text من _reason_text أو من
+        مسار التشغيل بيسيب التستات خضرا، والبطاقة ترجع للجملة العامة.
+        """
+        try:
+            from subflow_qt import preflight
+        except Exception as error:
+            self.skipTest("needs PySide6: %s" % error)
+        fake = types.SimpleNamespace(
+            batch=types.SimpleNamespace(
+                engine=engine,
+                settings={},
+                run_engine=lambda: "argos"),
+            src=types.SimpleNamespace(currentData=lambda: "ar"),
+            dst=types.SimpleNamespace(currentData=lambda: "en"),
+            _REASON_KEYS=preflight.PresetCard._REASON_KEYS,
+            )
+        fake._models_text = types.MethodType(preflight.PresetCard._models_text, fake)
+        text = preflight.PresetCard._reason_text(fake, "note")
+        self.assertIn("ar\u2192en", text,
+                      "the reason the card shows does not name the pair: %r" % (text,))
+        self.assertIn("78 MB", text,
+                      "the reason the card shows does not name the size: %r" % (text,))
+        make_model(self.models)
+        translate.clear_cache()
+        self.assertEqual(preflight.PresetCard._reason_text(fake, "note"), "")
+
     def test_the_online_engines_keep_their_own_reason(self):
         """الموديل المحلي ما بيغطيش على سبب الأونلاين: كل واحد بيقول سببه."""
         self.assertEqual(engine.engine_blocker("mymemory", {}, "ar", "en"), "online_off")
