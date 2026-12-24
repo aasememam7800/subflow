@@ -113,9 +113,76 @@ class ShardCountTests(unittest.TestCase):
         self.assertEqual(0, code, text)
         self.assertNotIn("shard timing files arrived", text)
 
+class MeasuredCostTests(unittest.TestCase):
+    """The comparison the tool exists for: a file priced cheap and measured dear.
 
-if __name__ == "__main__":
-    unittest.main()
+    `check_timings.py` was written because `tests/test_qt.py` sat in the committed
+    table at 3.56 s while Windows measured 1354.7 s, so a 22-minute file was
+    planned into a shard as if it were free and the shard hung for 34 minutes.
+    The comparison itself had no test: setting `if ratio > EXPENSIVE_FACTOR and
+    seconds > EXPENSIVE_SECONDS` to `if False` left this whole file green.
+
+    Door: a shard timing file on disk and `check_timings.main([...])`, which is
+    what the `Timings table matches the run` job runs.
+    """
+
+    def setUp(self):
+        self.directory = tempfile.mkdtemp()
+        self.addCleanup(self._clean)
+        with open(check_timings.COMMITTED, encoding="utf-8") as handle:
+            self.committed = json.load(handle).get("files") or {}
+
+    def _clean(self):
+        for name in os.listdir(self.directory):
+            os.unlink(os.path.join(self.directory, name))
+        os.rmdir(self.directory)
+
+    def heaviest(self):
+        return max(self.committed, key=lambda name: float(self.committed[name]))
+
+    def shard(self, entries, number=1):
+        path = os.path.join(self.directory, "timings-shard-%d.json" % number)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"files": entries}, handle)
+        return path
+
+    def run_check(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = check_timings.main(list(argv))
+        return code, out.getvalue()
+
+    def test_a_file_priced_cheap_and_measured_expensive_fails(self):
+        name = self.heaviest()
+        path = self.shard({name: 1000.0})
+        code, text = self.run_check("--expect", "1", path)
+        self.assertEqual(1, code, text)
+        self.assertIn("%s: committed" % name, text, text)
+        self.assertIn("measured 1000.0 s", text, text)
+
+    def test_a_measured_file_with_no_committed_cost_at_all_fails(self):
+        path = self.shard({"tests/test_not_in_the_table.py": 400.0})
+        code, text = self.run_check("--expect", "1", path)
+        self.assertEqual(1, code, text)
+        self.assertIn("tests/test_not_in_the_table.py is measured (400.0 s) and "
+                      "has no committed cost at all", text)
+
+    def test_a_cheap_file_measured_a_little_slower_is_reported_not_failed(self):
+        """الضابط السلبي: الفرق الصغير مش عيب، وما ينفعش يوقف التشغيل.
+
+        The measurement varies up to 24x between runs on the same runner, so a
+        file that measured a little slower than its committed cost is printed and
+        not failed. Without this control, a guard that failed everything would
+        satisfy the two tests above.
+        """
+        name = self.heaviest()
+        committed = float(self.committed[name])
+        path = self.shard({name: committed * 1.2})
+        code, text = self.run_check("--expect", "1", path)
+        self.assertEqual(0, code, text)
+        self.assertIn("whose cost differs but not in the direction that hurts",
+                      text)
+
 
 
 class CeilingTests(unittest.TestCase):
@@ -143,6 +210,15 @@ class CeilingTests(unittest.TestCase):
             {"tests/a.py": 100.0}, 120, "--file-timeout $ceiling")
         self.assertTrue(problems, "a 120 s ceiling over a 100 s file was accepted")
         self.assertIn("150", " ".join(problems))
+        # The derivation has to be the line that fires. The headroom check below
+        # it also prints 150 when the ceiling is under 1.5x the heaviest cost, so
+        # asserting "150" alone let this test pass with the derivation removed:
+        # one guard produced the number and the other guard's message carried it.
+        joined = " ".join(problems)
+        self.assertIn("names a 120 s ceiling", joined,
+                      "the derivation line did not fire; another check supplied "
+                      "the number this test looks for: " + joined)
+        self.assertIn("gives 150 s at 1.5x headroom", joined, joined)
 
     def test_the_workflow_must_read_the_ceiling_from_the_table(self):
         problems = check_timings.ceiling_problems(
@@ -171,3 +247,7 @@ class CeilingTests(unittest.TestCase):
         self.assertEqual(problems, [], problems)
         self.assertEqual(table["_file_ceiling_seconds"],
                          check_timings.derive_ceiling(table.get("files") or {}))
+
+
+if __name__ == "__main__":
+    unittest.main()
