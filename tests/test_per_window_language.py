@@ -181,9 +181,16 @@ class MixedFileTest(unittest.TestCase):
         """الترجمة بعدين بتقرا لغات السطور من التقرير، فلازم تتكتب فيه."""
         self.run_once()
 
-        languages = qc.cue_languages(str(sorted(self.out.glob("*.srt"))[0]))
-        self.assertEqual(languages, ["ar", "ar", "en", "en"],
+        srt = str(sorted(self.out.glob("*.srt"))[0])
+        pairs = qc.cue_languages(srt)
+        self.assertEqual([language for _start, language in pairs], ["ar", "ar", "en", "en"],
                          "the per-line languages did not reach the confidence report")
+        rows = [[0.0, 5.0, "a"], [5.0, 9.0, "b"], [30.0, 34.0, "c"], [34.0, 38.0, "d"]]
+        self.assertEqual(qc.languages_for_rows(rows, pairs), ["ar", "ar", "en", "en"])
+        # نفس العدد بترتيب مختلف: الربط ببداية السطر ما بيغلطش لغة سطر بسطر
+        self.assertEqual(qc.languages_for_rows(list(reversed(rows)), pairs),
+                         ["en", "en", "ar", "ar"],
+                         "the languages were paired by position, not by the cue's own start")
 
     def test_the_dominant_language_is_the_one_translation_and_burn_still_use(self):
         self.run_once()

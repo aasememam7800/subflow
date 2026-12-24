@@ -23,6 +23,7 @@ import tkstub  # noqa: E402
 
 tkstub.install()
 
+import engine  # noqa: E402
 import translate  # noqa: E402
 import video_clean as vc  # noqa: E402
 import qc  # noqa: E402
@@ -239,3 +240,73 @@ class TkTranslationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QtTranslateFileTests(unittest.TestCase):
+    """مسار Qt: engine.translate_file، اللي الـworker بينادي عليه.
+
+    ده المسار اللي الترجمة التلقائية في واجهة Qt بتمشي فيه، ومحاكاة المحرك
+    فيه هي اللي بتورّي إن لغات السطور وصلت للترجمة وللذاكرة.
+    """
+
+    def setUp(self):
+        import json
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.srt = self.root / "clip.srt"
+        self.srt.write_text(
+            "1\n00:00:00,000 --> 00:00:01,000\nhello\n\n"
+            "2\n00:00:01,000 --> 00:00:02,000\nمرحبا\n\n", encoding="utf-8")
+        report = {"version": 1, "total": 2, "needs_review": 0,
+                  "segments": [{"index": 0, "start": 0.0, "end": 1.0, "language": "en"},
+                               {"index": 1, "start": 1.0, "end": 2.0, "language": "ar"}]}
+        (self.root / "clip.confidence.json").write_text(json.dumps(report), encoding="utf-8")
+
+        self.calls = []
+        self.memory_calls = []
+
+        def fake_engine(models_dir, src, dst, texts, **options):
+            self.calls.append((src, list(texts)))
+            return ["T(%s):%s" % (src, text) for text in texts]
+
+        class Memory(object):
+            def get(inner, text, engine_id, source_lang="", target_lang=""):
+                self.memory_calls.append(("get", text, source_lang, target_lang))
+                return ""
+
+            def put(inner, text, translated, engine_id, source_lang="", target_lang=""):
+                self.memory_calls.append(("put", text, source_lang, target_lang))
+                return True
+
+        patcher = mock.patch.multiple(
+            translate, translate_texts=fake_engine,
+            route=lambda source, target: ["direct"], missing=lambda *args: [])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.multiple(
+            vc, OUT_DIR=str(self.root / "out"), log=lambda text: None,
+            MODELS_DIR="/models")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        (self.root / "out").mkdir()
+        patcher = mock.patch.object(engine, "tm_memory", lambda: Memory())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_qt_translation_uses_each_cue_language_for_translation_and_memory(self):
+        target, count, _blocked = engine.translate_file(
+            str(self.srt), "en", "ar", "argos", lambda *args: None,
+            threading.Event())
+
+        self.assertTrue(target)
+        # الإنجليزي اتترجم من en، والعربي اللي لغته هي الهدف ما اتبعتش للمحرك
+        self.assertEqual(self.calls, [("en", ["hello"])])
+        # والذاكرة اتقرت واتكتبت بزوج اللغة بتاع السطر نفسه
+        reads = [call for call in self.memory_calls if call[0] == "get"]
+        writes = [call for call in self.memory_calls if call[0] == "put"]
+        self.assertIn(("get", "hello", "en", "ar"), reads)
+        self.assertIn(("put", "hello", "en", "ar"), writes)
+        self.assertFalse([call for call in self.memory_calls if call[2] == "ar"],
+                         "a line was stored or read under the wrong language: %r"
+                         % (self.memory_calls,))

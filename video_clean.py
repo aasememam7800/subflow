@@ -1238,8 +1238,11 @@ def speech_silences(path):
 def window_languages(model, path, windows, ffmpeg=None):
     """لغة كل نافذة بنداء خفيف: من غير تايم كودات وبأسرع شعاع.
 
-    النداء ده هو التكلفة الوحيدة على الملفات اللي لغتها واحدة: ملف عادي
-    بيتفرّغ بعدها زي الأول بالظبط، من غير أي تفريغ إضافي.
+    التكلفة: كل نافذة من نافذات الملف بتتفشّر مرة زيادة، حتى لو الملف طلع
+    بلغة واحدة. يعني ملف ٦٠ ثانية في وضع auto بيدفع تفريغ كامل للنافذتين
+    قبل ما يبدأ التفريغ الحقيقي. ده أرخص من تفريغ كل نافذة بلغتها، لكنه مش
+    مجاني. التحسين المطروح بعدين: عيّنة قصيرة من كل نافذة لكشف اللغة بدل
+    تفريغ النافذة كلها، لو اتقاس إنه أسرع.
     """
     languages = []
     for start, end in windows:
@@ -3420,8 +3423,8 @@ class App:
                     log("Translation engine" + ": " + engine)
                     # ملف فيه أكتر من لغة: كل سطر بيتترجم من لغته، والسطر اللي
                     # لغته هي لغة الهدف بيتساب زي ما هو وبيتقال عدده
-                    cue_sources = qc.cue_languages(srt_path)
-                    if len(cue_sources) != len(rows):
+                    cue_sources = qc.languages_for_rows(rows, qc.cue_languages(srt_path))
+                    if not any(cue_sources):
                         cue_sources = None
                     language_report = {}
                     language_kwargs = ({"sources": cue_sources, "report": language_report}

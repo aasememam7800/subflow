@@ -738,9 +738,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         raise RuntimeError(_i18n.t("No subtitle lines in this file."))
     # لغة كل سطر من التقرير اللي جنب الترجمة: ملف فيه أكتر من لغة بيتترجم
     # سطر سطر من لغته. الملف العادي (لغة واحدة، أو تقرير قديم) بيمشي زي الأول.
-    _cue_languages = _qc.cue_languages(path)
-    if len(_cue_languages) != len(rows):
-        _cue_languages = []
+    _cue_languages = _qc.languages_for_rows(rows, _qc.cue_languages(path))
     rows, _mapping, stats = _subtitles.clean_rows(rows)
     if _cue_languages and len(_mapping) == len(rows):
         _cue_languages = [_cue_languages[index] if 0 <= index < len(_cue_languages) else ""
@@ -772,7 +770,17 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
         try:
             pending = []
             for index, row in enumerate(rows):
-                known = memory.get(row[2], engine, source_lang=src, target_lang=dst)
+                # مفتاح الذاكرة بلغة السطر نفسه: سطر اتفرّغ بالإنجليزي ما ينفعش
+                # يتخزن ولا يتقرا تحت الزوج العربي، وإلا الذاكرة ترجّع الترجمة
+                # الغلط في التشغيل الجاي
+                cue_source = (_cue_languages[index]
+                              if _cue_languages and index < len(_cue_languages) else "") or src
+                if cue_source == dst:
+                    # سطر بلغة الهدف: بيتساب بنصه زي ما هو، ومالوش مفتاح في
+                    # الذاكرة لأنه ما اترجمش
+                    hits[index] = row[2]
+                    continue
+                known = memory.get(row[2], engine, source_lang=cue_source, target_lang=dst)
                 if not known:
                     # سطر مستورد من ملف ذاكرة بيتخزن بمحرك فاضي وبزوج لغة فاضي:
                     # بيتستخدم زي أي سطر معتمد، وإلا الاستيراد كان بيحفظ وما
@@ -781,7 +789,7 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                     # حروف الصف لازم تشتغل وقت اختيار الصف، مش بعد ما النص
                     # يبقى في الإيد وتيجي مراجعة الجودة ترفضه وتسيب السطر
                     # من غير ترجمة.
-                    known = memory.get(row[2], "", source_lang=src, target_lang=dst)
+                    known = memory.get(row[2], "", source_lang=cue_source, target_lang=dst)
                 if known and _qa.is_untranslated_cue(row[2], known, src, dst):
                     # صف قديم في الذاكرة ترجمته هي نفسه: مش دليل ترجمة،
                     # فبيتعامل كأنه مش موجود ويتترجم من جديد
@@ -805,6 +813,9 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
 
     sources_for_engine = ([_cue_languages[index] if 0 <= index < len(_cue_languages) else ""
                            for index in pending] if _cue_languages else None)
+    if sources_for_engine is not None and not any(sources_for_engine):
+        # مفيش ولا سطر بلغة معروفة: مفيش داعي لأي وسيط، والمسار القديم زي ما هو
+        sources_for_engine = None
     language_report = {}
     # الوسيطين دول بيتقالوا بس لما يكون فيه لغات سطور: أي مستدعي أو بديل
     # لـtranslate_rows ليه توقيعه الخاص ما يتكسرش بوسيط فاضي
@@ -873,14 +884,19 @@ def translate_file(path, src, dst, engine, progress, cancel, on_engine=None, glo
                         # سطر محجوب: بيتعرض بنصه الأصلي، ومايتخزنش
                         held += 1
                         continue
-                    if _qa.is_untranslated_cue(rows[index][2], translated[2], src, dst):
+                    cue_source = (_cue_languages[index]
+                                  if _cue_languages and index < len(_cue_languages) else "") or src
+                    if cue_source == dst:
+                        # ما اترجمش أصلًا (سطر بلغة الهدف)، فما يتخزنش
+                        continue
+                    if _qa.is_untranslated_cue(rows[index][2], translated[2], cue_source, dst):
                         # سطر رجع زي ما هو: مش ترجمة، وما بيتخزنش. تخزينه بيعني
                         # إن التشغيل الجاي بيرجّعه من الذاكرة، فالعيب بيكرر نفسه
                         # حتى بعد ما المستخدم يصلّحه بإيده.
                         skipped += 1
                         continue
                     if memory.put(rows[index][2], translated[2], used,
-                                  source_lang=src, target_lang=dst):
+                                  source_lang=cue_source, target_lang=dst):
                         stored += 1
                 if skipped:
                     _vc.log("Translation memory: %d line(s) came back unchanged and were not stored" % skipped)

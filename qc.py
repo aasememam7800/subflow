@@ -775,10 +775,11 @@ def drop_seam_repeat(previous_text, next_text, limit=12):
 
 
 def cue_languages(srt_path):
-    """لغة كل سطر من التقرير اللي جنب الترجمة، بنفس ترتيب سطور الـSRT.
+    """(بداية السطر, لغته) من التقرير اللي جنب الترجمة.
 
-    قائمة فاضية معناها إن مفيش لغة مسجلة (ملف قديم أو تفريغ بلغة واحدة قبل
-    الميزة دي)، وده مش خطأ: الترجمة بترجع لمصدر التشغيل زي الأول.
+    البدء هو اللي بيربط السطر بلغته، مش الترتيب: الـSRT ممكن يتعدّل أو
+    تترتب سطوره، وربط بالترتيب بيدّي السطر الغلط لغة تانية في صمت.
+    قائمة فاضية معناها مفيش لغات مسجلة (ملف قديم أو تفريغ بلغة واحدة).
     """
     if not srt_path:
         return []
@@ -791,10 +792,41 @@ def cue_languages(srt_path):
     segments = (data or {}).get("segments")
     if not isinstance(segments, list):
         return []
-    ordered = sorted((entry for entry in segments if isinstance(entry, dict)),
-                     key=lambda entry: entry.get("index", 0))
-    languages = [str(entry.get("language") or "") for entry in ordered]
-    return languages if any(languages) else []
+    pairs = []
+    for entry in segments:
+        if not isinstance(entry, dict):
+            continue
+        language = str(entry.get("language") or "")
+        try:
+            start = round(float(entry.get("start")), 3)
+        except (TypeError, ValueError):
+            continue
+        pairs.append((start, language))
+    pairs.sort()
+    return pairs if any(language for _start, language in pairs) else []
+
+
+def languages_for_rows(rows, pairs, tolerance=0.05):
+    """لغة كل سطر بمطابقة بدايته مع التقرير، مش بترتيبه.
+
+    السطر اللي مفيش له زوج في التقرير بياخد "" - والمستدعي بيرجع لمصدر
+    التشغيل، مش لتخمين.
+    """
+    pairs = sorted(pairs or ())
+    languages = []
+    for row in rows or []:
+        try:
+            start = round(float(row[0]), 3)
+        except (TypeError, ValueError, IndexError):
+            languages.append("")
+            continue
+        language = ""
+        for pair_start, pair_language in pairs:
+            if abs(pair_start - start) <= tolerance:
+                language = pair_language
+                break
+        languages.append(language)
+    return languages
 
 
 def completeness_for(srt_path):
