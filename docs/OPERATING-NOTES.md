@@ -119,3 +119,37 @@ The read-back is one request. What it prevents is a false statement about our
 own work, on the surface a reviewer reads first, which is the same reason the
 records rule exists: a write is a claim about what we did, and only the
 published copy can confirm it. Written 23 December 2026.
+
+## A stash costs a branch here; a fresh clone costs a minute
+
+`git stash` corrupts the object store on these sandboxes. The symptom is not a
+stash error: it is the next command that reads an object, with `inflate: data
+stream error` or `error: file .git/objects/pack/pack-<hash>.pack is not a GIT
+packfile`, while the working tree is intact and `git status` still answers. On
+24 December 2026 two workers hit it, one of them twice, and both recovered the
+only way that works: a fresh clone, then re-push the branch they were holding.
+Whatever the stash wrote, the store does not come back.
+
+The habit that replaces it, for the case a stash is usually reached for - wanting
+the old code to prove a test red - is to read the old file out of the commit and
+run against that copy (`git show <base>:<path> > /tmp/old.py`), or to check the
+parent version into the path and put it back afterwards (`git checkout <base> --
+<path>`, run, `git checkout HEAD -- <path>`). Both are reversible; a stash is not,
+which is what makes it the one git command here that can cost a branch.
+
+This is not a defect anyone can fix from inside the repository, so it is a note
+and not a test: nothing in `tools/` stashes, and a test could only assert this
+sentence. If the check-out-and-put-back ever becomes a script, the script is what
+gets the test.
+
+## The vault password file is a copy, and a token rotation leaves it stale
+
+A push fails with `Invalid username or token` and the token itself is fine,
+because the file at `/home/sandbox/.vault/<item>/password` was written when it was
+copied and rotating the token on GitHub does not rewrite it. The fix is to write
+it again from the vault - `tools vault write-file --name "GitHub subflow classic"
+--key password --return-channel app_chat` - and retry the push with the explicit
+URL and the credential helper. Do not go looking for a new token, do not ask for
+one, and never put one in a URL or a transcript. The next rotation will happen
+without warning, which is why this is here rather than in the message that
+announced the last one. Written 24 December 2026.
