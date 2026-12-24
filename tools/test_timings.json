@@ -2402,5 +2402,7 @@
   "tests/test_a_cue_ends_at_the_cap.py",
   "tests/test_docx_time_reads_forwards.py",
   "tests/test_outline_has_one_answer.py"
+,
+"tests/test_blank_rows_are_asked_about.py"
  ]
 }

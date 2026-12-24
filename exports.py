@@ -66,10 +66,12 @@ def txt_lines(rows):
     ما يتقلبش في أي عارض نص.
     """
     lines = []
-    for _start, _end, text in rows:
-        value = " ".join(str(text or "").replace("\r\n", "\n").replace("\r", "\n").split())
-        if not value:
+    for row in rows:
+        if subtitles.is_blank(row):
+            # مفيش كلام في الكارت، فمفيش سطر في ملف نصي. القرار بيتاخد هنا
+            # بالسؤال، مش باختبار النص بعد ما يتنضف.
             continue
+        value = " ".join(str(row[2] or "").replace("\r\n", "\n").replace("\r", "\n").split())
         if subtitles.needs_rtl_mark(value) and not value.endswith(subtitles.RLM):
             value += subtitles.RLM
         lines.append(value)

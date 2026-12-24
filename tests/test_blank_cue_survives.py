@@ -85,6 +85,18 @@ class BlankCueTest(unittest.TestCase):
         self.assertIn("00:00:03,000 --> 00:00:05,000", self.read_text(target))
 
     # ---------- القرارات في المستهلكين ----------
+    def test_saving_an_edited_vtt_keeps_a_blank_cue_instead_of_refusing(self):
+        """VTT فيه كارت فاضي: الحفظ كان بيرفضه لأنه شاف سطر نص فاضي جوه الكارت."""
+        original = os.path.join(self.folder, "talk.vtt")
+        with open(original, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("WEBVTT\n\n1\n00:00:00.000 --> 00:00:05.000\nfirst line\n\n"
+                         "2\n00:00:05.000 --> 00:00:07.000\nlast line\n\n")
+        destination = os.path.join(self.folder, "edited.vtt")
+        subtitles.write_edited_vtt(destination, original, ROWS)
+        written = self.read_text(destination)
+        self.assertEqual(3, written.count("-->"),
+                         "the vtt save dropped the cue that holds the timing")
+
     def test_the_quality_check_does_not_judge_a_blank_cue(self):
         """كارت فاضي مش «قصير» ولا «سريع»: مالوش نص يتقري."""
         found = subtitles.issues(ROWS, "arabic")
