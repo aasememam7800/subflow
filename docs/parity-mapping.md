@@ -130,8 +130,10 @@ from main that the name comparison cannot settle. Four cells:
     | `capability id` | reached or gap | the control that carries it, as path:symbol | the test that guards it |
 
 `reached` is checked twice: the named symbol must exist in the named file, and the named
-test must exist and mention that symbol. `gap` is a decision someone made and wrote down,
-and the gate leaves it open without complaining. A capability with no row at all fails.
+test must exist and mention that symbol. `gap` is a decision someone made and wrote down - the last cell
+carries the reason, and a gap row whose last cell is a dash or a placeholder fails the
+check. The gate leaves a written gap open without complaining. A capability with no row
+at all fails.
 
 | capability | status | where it lives | test |
 |---|---|---|---|
@@ -143,14 +145,14 @@ and the gate leaves it open without complaining. A capability with no row at all
 | `ui-control:color_box` | reached | subflow_qt/burnpanel.py:style | tests/test_parity_controls.py::test_color_box_is_wired |
 | `ui-control:d_box` | reached | subflow_qt/preflight.py:device | tests/test_parity_controls.py::test_d_box_is_wired |
 | `ui-control:edit_btn` | reached | subflow_qt/burnpanel.py:subtitle_edit_btn | tests/test_parity_controls.py::test_edit_btn_is_wired |
-| `ui-control:engine_box` | gap | - | - |
-| `ui-control:from_box` | gap | - | - |
+| `ui-control:engine_box` | gap | - | gap: no control in the built shell is named as carrying it; left open, not claimed |
+| `ui-control:from_box` | gap | - | gap: no control in the built shell is named as carrying it; left open, not claimed |
 | `ui-control:go_burn_btn` | reached | subflow_qt/workspace.py:mode_chip | tests/test_parity_controls.py::test_go_burn_btn_is_wired |
 | `ui-control:go_translate_btn` | reached | subflow_qt/workspace.py:mode_chip | tests/test_parity_controls.py::test_go_translate_btn_is_wired |
 | `ui-control:header_btn` | reached | subflow_qt/cuepreview_panel.py:header_btn | tests/test_layout_fit.py::test_the_preview_header_row_follows_the_language_direction |
-| `ui-control:keep_edited_box` | gap | - | - |
+| `ui-control:keep_edited_box` | gap | - | gap: no control in the built shell is named as carrying it; left open, not claimed |
 | `ui-control:l_box` | reached | subflow_qt/preflight.py:dst | tests/test_parity_controls.py::test_l_box_is_wired |
-| `ui-control:open_btn` | gap | - | - |
+| `ui-control:open_btn` | gap | - | gap: no control in the built shell is named as carrying it; left open, not claimed |
 | `ui-control:open_file_btn` | reached | subflow_qt/workspace.py:last_run_btn | tests/test_parity_controls.py::test_open_file_btn_is_wired |
 | `ui-control:open_se_btn` | reached | subflow_qt/burnpanel.py:subtitle_edit_btn | tests/test_parity_controls.py::test_open_se_btn_is_wired |
 | `ui-control:pos_box` | reached | subflow_qt/burnpanel.py:style | tests/test_parity_controls.py::test_pos_box_is_wired |
@@ -161,11 +163,12 @@ and the gate leaves it open without complaining. A capability with no row at all
 | `ui-control:save_btn` | reached | subflow_qt/lines.py:saveAsRequested | tests/test_parity_controls.py::test_save_btn_is_wired |
 | `ui-control:shift_btn` | reached | subflow_qt/lines.py:shift_box | tests/test_parity_controls.py::test_shift_btn_is_wired |
 | `ui-control:slider` | gap | only in pages_tools | removed by decision 18 Dec: widgets.SliderField is used only by pages_tools.py, which the shell does not build; the widget stays because that module imports it, the capability goes because no built screen has a slider |
-| `ui-control:swap_btn` | gap | - | - |
+| `ui-control:swap_btn` | gap | - | gap: no control in the built shell is named as carrying it; left open, not claimed |
+| `ui-control:words_cb` | gap | - | removed by decision 24 Dec: the word-timings setting is gone and the transcriber no longer asks for word timestamps, so no control carries it; tests/test_we_do_not_ask_for_word_timings.py fails if the request is put back |
 | `ui-control:sync_btn` | reached | subflow_qt/lines.py:syncRequested | tests/test_parity_controls.py::test_sync_btn_is_wired |
-| `ui-control:to_box` | gap | - | - |
+| `ui-control:to_box` | gap | - | gap: no control in the built shell is named as carrying it; left open, not claimed |
 | `ui-control:unprotect_btn` | reached | subflow_qt/lines.py:syncRequested | tests/test_parity_controls.py::test_unprotect_btn_is_wired |
-| `ui-control:use_last_btn` | gap | - | - |
+| `ui-control:use_last_btn` | gap | - | gap: no control in the built shell is named as carrying it; left open, not claimed |
 | `ui-registry:buttons[ass]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_ass_is_wired |
 | `ui-registry:buttons[docx]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_docx_is_wired |
 | `ui-registry:buttons[pdf]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_pdf_is_wired |
