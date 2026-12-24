@@ -9,7 +9,10 @@ set -euo pipefail
 # the test job, so a green artifact can come from a run whose tests
 # failed: the presence of an artifact does not prove the tests passed,
 # and conclusion=success does.
-run=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID")
+# GITHUB_REPOSITORY, not the workflow expression for the repository: an
+# expression is substituted inside the YAML and nowhere else, so that text in a
+# script reaches gh as itself and the call is wrong in a way no parse notices.
+run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
 branch=$(printf '%s' "$run" | jq -r '.head_branch // ""')
 event=$(printf '%s' "$run" | jq -r '.event // ""')
 workflow=$(printf '%s' "$run" | jq -r '.path // ""')
@@ -31,7 +34,7 @@ if [ "$conclusion" != "success" ]; then
   echo "::error::Run $RUN_ID finished '$conclusion', not success; a run that did not pass does not publish."
   exit 1
 fi
-count=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID/artifacts" \
+count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
           --jq '[.artifacts[] | select(.name == "SubFlow4-setup")] | length')
 if [ "$count" = "0" ]; then
   echo "That build uploaded no installer, so it was not asked to publish binaries. Nothing to publish."

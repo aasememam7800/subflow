@@ -16,6 +16,7 @@ Two things are checked here, and they are different:
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -55,6 +56,41 @@ def step_call(workflow, name):
     return version_stamp.step_call(workflow, name)
 
 
+def usable_shell():
+    """(a bash that really runs, or "", and what each candidate did).
+
+    `bash` on PATH is not evidence of a bash. The Windows runner has the WSL
+    launcher in System32 first, which answers "Windows Subsystem for Linux has no
+    installed distributions" and returns 1 - it is on PATH and it can parse
+    nothing. So each candidate is asked to run a command whose output is known,
+    and the answer, not the path, decides. Git Bash ships with the Windows image
+    and is tried second.
+    """
+    candidates = []
+    found = shutil.which("bash")
+    if found:
+        candidates.append(found)
+    if os.name == "nt":
+        candidates += [r"C:\Program Files\Git\bin\bash.exe",
+                       r"C:\Program Files (x86)\Git\bin\bash.exe"]
+    tried = []
+    for path in candidates:
+        if not path or not os.path.exists(path):
+            tried.append("%s: not present" % (path,))
+            continue
+        try:
+            probe = subprocess.run([path, "-c", "echo ok"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, timeout=60)
+        except OSError as error:
+            tried.append("%s: %s" % (path, error))
+            continue
+        if probe.returncode == 0 and probe.stdout.strip() == b"ok":
+            return path, tried
+        tried.append("%s: exit %d, said %r"
+                     % (path, probe.returncode, probe.stdout[:120]))
+    return "", tried
+
+
 class WorkflowShapeTest(unittest.TestCase):
     def test_the_workflow_parses_as_yaml(self):
         """A syntax error here stops publishing, and nothing else would say so."""
@@ -78,14 +114,41 @@ class WorkflowShapeTest(unittest.TestCase):
         self.assertEqual(6, len(version_stamp.PUBLISH_STEPS),
                          "the publish steps are %d, so the loop below checks that many "
                          "and no more" % len(version_stamp.PUBLISH_STEPS))
+        shell, tried = usable_shell()
+        if not shell:
+            self.skipTest("no bash on this machine can parse a script; each candidate "
+                          "was asked to run `echo ok` and this is what each answered: "
+                          + "; ".join(tried))
+        checked = 0
         for name in version_stamp.PUBLISH_STEPS:
             script = step_call(workflow, name)
             self.assertTrue(script, name)
             path = os.path.join(HERE, script)
             self.assertTrue(os.path.isfile(path), "missing " + script)
-            done = subprocess.run(["bash", "-n", path], stdout=subprocess.PIPE,
+            done = subprocess.run([shell, "-n", path], stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, text=True, timeout=60)
             self.assertEqual(0, done.returncode, script + ": " + done.stdout)
+            checked += 1
+        self.assertEqual(6, checked, "the loop parsed %d scripts" % checked)
+
+    def test_no_step_script_carries_a_workflow_expression(self):
+        """An expression is substituted inside the YAML and nowhere else.
+
+        These bodies used to be YAML, where `${{ ... }}` is replaced before the
+        shell sees it. In a script the same text reaches the command as itself, so
+        a call built from it is wrong in a way no parse and no run of the step in a
+        test would notice.
+        """
+        workflow = workflow_text()
+        scripts = [step_call(workflow, name) for name in version_stamp.PUBLISH_STEPS]
+        present = [script for script in scripts if script]
+        self.assertEqual(6, len(present), "only %d steps call a script, so this test "
+                         "would check fewer than it says" % len(present))
+        for script in present:
+            with open(os.path.join(HERE, script), encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertNotIn("${{", text, "%s carries a workflow expression, which is "
+                             "substituted in YAML only" % script)
 
     def test_the_gate_accepts_the_workflow_as_it_stands(self):
         self.assertEqual([], version_stamp.publish_problems(workflow_text()))

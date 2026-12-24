@@ -13,7 +13,9 @@ version_stamp.readback_problems ولا stamp_mismatch.
 """
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import sys
 import unittest
 
@@ -182,6 +184,56 @@ if __name__ == "__main__":
     unittest.main()
 
 
+def runs(workflow):
+    """What the publish steps actually run, one after another.
+
+    The bodies live in tools/publish_steps/, so a rule about what runs has to
+    read the scripts. The YAML now holds a call, and the call's text is not the
+    comparison.
+    """
+    return "\n".join(version_stamp.step_text(workflow, name)
+                     for name in version_stamp.PUBLISH_STEPS)
+
+
+def script_holding(workflow, needle):
+    """The script of the first publish step whose code contains this text."""
+    for name in version_stamp.PUBLISH_STEPS:
+        script = version_stamp.step_call(workflow, name)
+        if script and needle in version_stamp.step_text(workflow, name):
+            return script
+    return ""
+
+
+def problems_after(workflow, script, change):
+    """What the rules say about a throwaway copy of the tree with one script changed.
+
+    A mutation has to land on the code that runs, and the code that runs is the
+    script. It is copied rather than edited in place so a failing test cannot
+    leave the repository holding a broken step.
+    """
+    root = tempfile.mkdtemp(prefix="publish-root-")
+    try:
+        shutil.copytree(os.path.join(ROOT, "tools", "publish_steps"),
+                        os.path.join(root, "tools", "publish_steps"))
+        # A bare name is a script under tools/publish_steps/; anything longer is the
+        # path a step calls, which is already relative to the root the rules read.
+        relative = script.replace("\\", "/")
+        if not relative.startswith("tools/"):
+            relative = "tools/publish_steps/" + relative
+        path = os.path.join(root, relative)
+        with open(path, encoding="utf-8", newline="") as handle:
+            before = handle.read()
+        after = change(before)
+        if after == before:
+            raise AssertionError("%s does not hold what this case removes, so the "
+                                 "mutation would have proved nothing" % (script,))
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(after)
+        return version_stamp.publish_problems(workflow, root=root)
+    finally:
+        shutil.rmtree(root, True)
+
+
 PUBLISH = os.path.join(".github", "workflows", "publish-installer.yml")
 BUILD_ZERO_STEP = "Produce the pre-rename installer name as well"
 
@@ -244,38 +296,40 @@ class ThePublishLastMile(unittest.TestCase):
         self.assertEqual(version_stamp.publish_problems(self.text), [])
 
     def test_a_missing_zero_refusal_is_refused(self):
-        mutated = re.sub(r"\n *if printf '%s' \"\$built\" \| grep -Eq[^\n]*", "",
-                         self.text)
-        self.assertNotEqual(mutated, self.text)
-        self.assertTrue(any("zeros" in p for p in version_stamp.publish_problems(mutated)))
+        problems = problems_after(
+            self.text, "check-pair.sh",
+            lambda body: re.sub(r"\n *if printf '%s' \"\$built\" \| grep -Eq[^\n]*",
+                                "", body))
+        self.assertTrue(any("zeros" in p for p in problems), problems)
 
     def test_a_missing_version_export_is_refused(self):
-        mutated = self.text.replace('            echo "INSTALLER_VERSION=$version"\n', "")
-        self.assertNotEqual(mutated, self.text)
-        self.assertTrue(any("INSTALLER_VERSION" in p
-                            for p in version_stamp.publish_problems(mutated)))
+        problems = problems_after(
+            self.text, "check-pair.sh",
+            lambda body: body.replace('echo "INSTALLER_VERSION=$version"\n', ""))
+        self.assertTrue(any("INSTALLER_VERSION" in p for p in problems), problems)
 
     def test_a_missing_legacy_export_is_refused(self):
-        mutated = self.text.replace(
-            '            echo "INSTALLER_LEGACY_NAME=$old_name"\n', "")
-        self.assertNotEqual(mutated, self.text)
-        self.assertTrue(any("INSTALLER_LEGACY_NAME" in p
-                            for p in version_stamp.publish_problems(mutated)))
+        problems = problems_after(
+            self.text, "check-pair.sh",
+            lambda body: body.replace('echo "INSTALLER_LEGACY_NAME=$old_name"\n', ""))
+        self.assertTrue(any("INSTALLER_LEGACY_NAME" in p for p in problems), problems)
 
     def test_the_legacy_hash_dropped_from_the_checksum_is_refused(self):
-        mutated = self.text.replace('sha256sum "$base" "$legacy"', 'sha256sum "$base"')
-        self.assertNotEqual(mutated, self.text)
+        problems = problems_after(
+            self.text, "push-parts.sh",
+            lambda body: body.replace('sha256sum "$base" "$legacy"',
+                                      'sha256sum "$base"'))
         self.assertTrue(any("checksum" in p or "both installer names" in p
-                            for p in version_stamp.publish_problems(mutated)))
+                            for p in problems), problems)
 
     def test_an_unguarded_legacy_read_is_refused(self):
         # من غير الحماية الملف بيموت بـunbound variable في الـsplit، ومش بيقول
         # إن التصدير هو الناقص.
-        mutated = self.text.replace('legacy="${INSTALLER_LEGACY_NAME:-}"',
-                                    'legacy="$INSTALLER_LEGACY_NAME"')
-        self.assertNotEqual(mutated, self.text)
-        self.assertTrue(any("unbound variable" in p
-                            for p in version_stamp.publish_problems(mutated)))
+        problems = problems_after(
+            self.text, "push-parts.sh",
+            lambda body: body.replace('legacy="${INSTALLER_LEGACY_NAME:-}"',
+                                      'legacy="$INSTALLER_LEGACY_NAME"'))
+        self.assertTrue(any("unbound variable" in p for p in problems), problems)
 
     def test_a_workflow_without_the_upload_is_refused(self):
         mutated = self.text.replace(
@@ -293,10 +347,10 @@ class ThePublishLastMile(unittest.TestCase):
                             for p in version_stamp.publish_problems(mutated)))
 
     def test_a_readback_that_does_not_compare_the_checksums_is_refused(self):
-        mutated = self.text.replace('"$artifact/setup.sha256"', '"$artifact/other.txt"')
-        self.assertNotEqual(mutated, self.text)
-        self.assertTrue(any("checksums" in p
-                            for p in version_stamp.publish_problems(mutated)))
+        problems = problems_after(
+            self.text, "read-back.sh",
+            lambda body: body.replace('"$artifact/setup.sha256"', '"$artifact/other.txt"'))
+        self.assertTrue(any("checksums" in p for p in problems), problems)
 
 
 class TheReleaseConditions(unittest.TestCase):
@@ -402,40 +456,54 @@ class TheReleaseConditions(unittest.TestCase):
         self.assertTrue(any("releases/latest" in p for p in problems), problems)
 
     def test_a_readback_that_does_not_ask_latest_is_refused(self):
-        text = _read(PUBLISH)
-        mutated = text.replace('gh api "repos/$REPO/releases/latest"',
-                               'gh api "repos/$REPO/releases"')
-        self.assertNotEqual(mutated, text)
-        self.assertTrue(any("releases/latest" in p
-                            for p in version_stamp.publish_problems(mutated)))
+        problems = problems_after(
+            _read(PUBLISH), "read-back.sh",
+            lambda body: body.replace('gh api "repos/$REPO/releases/latest"',
+                                      'gh api "repos/$REPO/releases"'))
+        self.assertTrue(any("releases/latest" in p for p in problems), problems)
 
     def test_a_readback_that_stops_checking_the_asset_state_is_refused(self):
-        text = _read(PUBLISH)
-        needle = 'got_state=$(printf ' + "'%s'" + ' "$info" | jq -r ' + "'" + '.state // ""' + "'" + ')'
-        mutated = text.replace(needle, 'got_state="uploaded"')
-        self.assertNotEqual(mutated, text)
-        self.assertTrue(any(".state" in p for p in version_stamp.publish_problems(mutated)))
+        needle = ('got_state=$(printf ' + "'%s'" + ' "$info" | jq -r ' + "'"
+                  + '.state // ""' + "'" + ')')
+        problems = problems_after(
+            _read(PUBLISH), "read-back.sh",
+            lambda body: body.replace(needle, 'got_state="uploaded"'))
+        self.assertTrue(any(".state" in p for p in problems), problems)
 
     def test_every_release_comparison_is_still_made(self):
         # أربع مقارنات كانت ممكن تتشال والاختبارات تفضل خضرا، لأنها كانت بتدور
-        # على اسم الحقل مش على المقارنة.
+        # على اسم الحقل مش على المقارنة. والمقارنة بتتقرا من السكربت اللي بيتنفّذ،
+        # مش من الـYAML اللي بيناديه - والخطوة اللي بتملك كل مقارنة مثبّتة في
+        # tests/test_publish_steps.py.
         text = _read(PUBLISH)
+        self.assertEqual(4, len(version_stamp.REQUIRED_COMPARISONS),
+                         "the comparisons are %d, so the loop below checks that many"
+                         % len(version_stamp.REQUIRED_COMPARISONS))
+        code = runs(text)
+        self.assertTrue(code.strip(), "the steps run nothing, so this test checks nothing")
         for label, needle in version_stamp.REQUIRED_COMPARISONS.items():
-            self.assertIn(needle, text, label)
+            self.assertIn(needle, code, label)
 
     def test_dropping_any_one_comparison_is_refused(self):
         text = _read(PUBLISH)
+        self.assertEqual(4, len(version_stamp.REQUIRED_COMPARISONS),
+                         "the comparisons are %d, so the loop below removes that many"
+                         % len(version_stamp.REQUIRED_COMPARISONS))
+        checked = 0
         for label, needle in version_stamp.REQUIRED_COMPARISONS.items():
-            mutated = text.replace(needle, "# removed")
-            self.assertNotEqual(mutated, text, label)
-            self.assertTrue(version_stamp.publish_problems(mutated), label)
+            script = script_holding(text, needle)
+            self.assertTrue(script, "%s is not in any script a step runs" % label)
+            problems = problems_after(
+                text, script, lambda body, n=needle: body.replace(n, "# removed"))
+            self.assertTrue(problems, label)
+            checked += 1
+        self.assertEqual(4, checked, "the loop removed %d comparisons" % checked)
 
     def test_a_workflow_that_does_not_call_the_tested_rule_is_refused(self):
-        text = _read(PUBLISH)
-        mutated = text.replace("--check-release", "--no-such-thing")
-        self.assertNotEqual(mutated, text)
-        self.assertTrue(any("--check-release" in p
-                            for p in version_stamp.publish_problems(mutated)))
+        problems = problems_after(
+            _read(PUBLISH), "read-back.sh",
+            lambda body: body.replace("--check-release", "--no-such-thing"))
+        self.assertTrue(any("--check-release" in p for p in problems), problems)
 
     def test_the_tested_rule_runs_as_a_command(self):
         import json as _json
@@ -469,20 +537,19 @@ class TheReleaseConditions(unittest.TestCase):
         self.assertEqual(version_stamp.publish_problems(_read(PUBLISH)), [])
 
     def test_a_readback_that_stops_checking_prerelease_is_refused(self):
-        text = _read(PUBLISH)
-        mutated = text.replace(
-            """          if [ "$(jq -r '.prerelease' /tmp/release.json)" = "true" ]; then
-            echo "the release for $tag is a prerelease""",
-            """          if false; then
-            echo "the release for $tag is a prerelease""")
-        self.assertNotEqual(mutated, text)
-        self.assertTrue(any("prerelease" in p
-                            for p in version_stamp.publish_problems(mutated)))
+        problems = problems_after(
+            _read(PUBLISH), "read-back.sh",
+            lambda body: body.replace(
+                """if [ "$(jq -r '.prerelease' /tmp/release.json)" = "true" ]; then
+  echo "the release for $tag is a prerelease""",
+                """if false; then
+  echo "the release for $tag is a prerelease"""))
+        self.assertTrue(any("prerelease" in p for p in problems), problems)
 
     def test_an_upload_that_stops_checking_the_tag_is_refused(self):
-        text = _read(PUBLISH)
-        mutated = text.replace("""          release_tag=$(jq -r '.tag_name // ""' /tmp/release.json)""",
-                               '          release_tag="$tag"')
-        self.assertNotEqual(mutated, text)
-        self.assertTrue(any(".tag_name" in p
-                            for p in version_stamp.publish_problems(mutated)))
+        problems = problems_after(
+            _read(PUBLISH), "upload-assets.sh",
+            lambda body: body.replace(
+                """release_tag=$(jq -r '.tag_name // ""' /tmp/release.json)""",
+                'release_tag="$tag"'))
+        self.assertTrue(any(".tag_name" in p for p in problems), problems)

@@ -599,7 +599,7 @@ def release_problems(release, version, names, hashes=None, latest_tag=None):
     return problems
 
 
-def publish_problems(workflow):
+def publish_problems(workflow, root=None):
     """What is missing from the publish workflow's own guarantees, as sentences.
 
     Three claims live here and each one is checked as text, because this module
@@ -609,9 +609,13 @@ def publish_problems(workflow):
     halves - the upload, and reading the release back afterwards - because an
     upload that returned success is not the same claim as the release carrying
     the bytes this build made.
+
+    `root` is where the step scripts are read from, so a test can point the
+    rules at a changed copy of one script and see the rule refuse. It defaults
+    to this repository, which is what production reads.
     """
     problems = inline_step_problems(workflow)
-    built = step_text(workflow, BUILT_VERSION_STEP)
+    built = step_text(workflow, BUILT_VERSION_STEP, root)
     if not built:
         problems.append("publish-installer.yml has no step named %r" % BUILT_VERSION_STEP)
     else:
@@ -623,7 +627,7 @@ def publish_problems(workflow):
             if "%s=" % name not in built:
                 problems.append("the publish step does not export %s, so a later step "
                                 "reads nothing where the pair or its tag should be" % name)
-    split = step_text(workflow, SPLIT_STEP)
+    split = step_text(workflow, SPLIT_STEP, root)
     if not split:
         problems.append("publish-installer.yml has no step named %r" % SPLIT_STEP)
     else:
@@ -634,7 +638,7 @@ def publish_problems(workflow):
             problems.append("the split step reads INSTALLER_LEGACY_NAME without checking "
                             "it, so a missing export dies as an unbound variable under "
                             "set -u instead of naming what is missing")
-    upload = step_text(workflow, UPLOAD_STEP)
+    upload = step_text(workflow, UPLOAD_STEP, root)
     if upload and REQUIRED_COMPARISONS["both names uploaded, not the new one only"] not in upload:
         problems.append("the upload step does not loop over both installer names, so the "
                         "legacy asset can be dropped without a test noticing")
@@ -654,7 +658,7 @@ def publish_problems(workflow):
             problems.append("the upload step does not replace an asset of the same name, "
                             "so a second publish of one version fails instead of "
                             "correcting it")
-    readback = step_text(workflow, RELEASE_READBACK_STEP)
+    readback = step_text(workflow, RELEASE_READBACK_STEP, root)
     if not readback:
         problems.append("publish-installer.yml has no step named %r, so nothing checks "
                         "what the release actually carries" % RELEASE_READBACK_STEP)
