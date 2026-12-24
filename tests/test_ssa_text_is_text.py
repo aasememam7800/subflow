@@ -78,16 +78,21 @@ class SsaTextIsText(unittest.TestCase):
                                  "this test measures")
     def test_libass_draws_the_words_the_person_wrote(self):
         def lit(rows):
-            path = os.path.join(self.home, "frame.ssa")
-            exports.write_ssa(path, rows, font="Arial", size=40)
-            png = os.path.join(self.home, "frame.png")
-            subprocess.run([FFMPEG, "-nostdin", "-loglevel", "error", "-y",
-                            "-f", "lavfi", "-i", "color=c=black:s=384x288:d=1",
-                            "-vf", "ass=%s" % path, "-frames:v", "1", png],
-                           check=True, timeout=60)
-            from PIL import Image
-            image = Image.open(png).convert("L")
-            return sum(1 for value in image.get_flattened_data() if value > 40)
+            exports.write_ssa(os.path.join(self.home, "frame.ssa"), rows,
+                              font="Arial", size=40)
+            # المسار بيتكتب نسبةً لمجلد الاختبار، والقراءة على stdout:
+            # فلتر ffmpeg بيتقطع عند النقطتين في C:\، وصورة PNG كانت
+            # محتاجة PIL. الاتنين اتشالوا: مفيش مسار بحرف قرص، ومفيش import
+            # بره المكتبة القياسية - الاختبار بيقيس أو بيسيب، ما بيوقعش.
+            argument = "ass=frame.ssa"
+            self.assertNotIn(":", argument, "a colon ends the filtergraph argument")
+            done = subprocess.run([FFMPEG, "-nostdin", "-loglevel", "error",
+                                   "-f", "lavfi", "-i", "color=c=black:s=384x288:d=1",
+                                   "-vf", argument, "-frames:v", "1",
+                                   "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                                  cwd=self.home, stdout=subprocess.PIPE,
+                                  check=True, timeout=60)
+            return sum(1 for value in done.stdout if value > 40)
 
         reference = lit([[0.0, 2.0, "hello world"]])
         if not reference:
