@@ -68,6 +68,11 @@ class AFallbackIsInTheRecord(unittest.TestCase):
         os.makedirs(video_clean.OUT_DIR, exist_ok=True)
         self.addCleanup(self._restore)
         self.addCleanup(shutil.rmtree, self.home, True)
+        # الرسايل بتتبني من i18n، وبدون تحميلها msg() بترجّع القالب مش الجملة،
+        # فالفحص على آخر جملة محتاج اللغة محمّلة.
+        import i18n
+        i18n.load()
+        i18n.set_language("en")
         self.job = {"cancel": threading.Event(), "proc": None}
         self.statuses = []
         self.ffmpeg = video_clean.tool_path("ffmpeg")
@@ -93,7 +98,9 @@ class AFallbackIsInTheRecord(unittest.TestCase):
         video_clean.APP_DATA, video_clean.WORK_DIR, video_clean.OUT_DIR = self.old
 
     def _status(self, text):
-        self.statuses.append(str(text[0] if isinstance(text, tuple) else text))
+        # الرسالة مؤجلة (مفتاح + معاملات) وبتترجم وقت العرض، فبنمرّرها على
+        # render عشان نقيس النص اللي الشخص بيقراه مش مفتاحه.
+        self.statuses.append(video_clean.render(text))
 
     def _run(self, settings=None):
         return video_clean.process_one(self.video, dict(settings or self.settings), self.job,
@@ -110,6 +117,13 @@ class AFallbackIsInTheRecord(unittest.TestCase):
     def _steps(self):
         return [item.get("step") for item in self._record().get("audio_fallbacks", [])]
 
+    def _output_steps(self):
+        return [item.get("step") for item in self._record().get("output_fallbacks", [])]
+
+    def _closing(self):
+        """آخر رسالة اتقالت للشخص: الجملة اللي بتلخّص الرجوع للأصل، لو فيه."""
+        return self.statuses[-1] if self.statuses else ""
+
     def test_a_clean_run_records_no_fallback(self):
         self._run()
         self.assertEqual(self._steps(), [], "a run with nothing wrong recorded a fallback")
@@ -125,6 +139,9 @@ class AFallbackIsInTheRecord(unittest.TestCase):
                       "the run transcribed the original audio and the record does not say so")
         self.assertTrue(any("separation" in status.lower() for status in self.statuses),
                         "nobody was told: %r" % self.statuses)
+        self.assertIn("music separation", self._closing().lower(),
+                      "the last thing said does not name the step that fell back: %r"
+                      % (self.statuses,))
 
     def test_a_missing_separation_tool_is_in_the_record(self):
         with mock.patch.object(video_clean, "demucs_available", return_value=False):
@@ -157,21 +174,31 @@ class AFallbackIsInTheRecord(unittest.TestCase):
 
         with mock.patch.object(video_clean, "run_cmd", side_effect=fails_on_the_clean_video):
             srt_path, _txt, extras, _count = self._run(dict(self.settings, clean_video=True))
-        self.assertIn("clean_video", self._steps(),
+        self.assertIn("clean_video", self._output_steps(),
                       "the clean copy was never built and the record is silent")
+        self.assertNotIn("clean_video", self._steps(),
+                         "a missing extra file was recorded as the audio being replaced")
         self.assertFalse([path for path in extras if str(path).endswith("_clean.mp4")])
-        self.assertTrue(any("clean" in status.lower() for status in self.statuses),
-                        "nobody was told: %r" % self.statuses)
+        self.assertTrue(any("no clean copy" in status.lower() for status in self.statuses),
+                        "the clean-video failure has no message of its own: %r" % self.statuses)
+        self.assertNotIn("original audio", self._closing().lower(),
+                         "the run said it used the original audio, and the audio it "
+                         "transcribed never changed: %r" % (self.statuses,))
 
     def test_a_failed_audio_copy_is_in_the_record_and_says_so(self):
         with mock.patch.object(video_clean.shutil, "copyfile",
                                side_effect=OSError("no room")):
             _srt, _txt, extras, _count = self._run(dict(self.settings, audio_only=True))
-        self.assertIn("audio_copy", self._steps(),
+        self.assertIn("audio_copy", self._output_steps(),
                       "the separate audio was never written and the record is silent")
+        self.assertNotIn("audio_copy", self._steps(),
+                         "a missing extra file was recorded as the audio being replaced")
         self.assertEqual([path for path in extras if str(path).endswith("_audio.wav")], [])
-        self.assertTrue(any("audio copy" in status.lower() for status in self.statuses),
-                        "nobody was told: %r" % self.statuses)
+        self.assertTrue(any("no separate audio" in status.lower() for status in self.statuses),
+                        "the audio-copy failure has no message of its own: %r" % self.statuses)
+        self.assertNotIn("original audio", self._closing().lower(),
+                         "the run said it used the original audio, and the audio it "
+                         "transcribed never changed: %r" % (self.statuses,))
 
 
 if __name__ == "__main__":
