@@ -238,8 +238,6 @@ class TkTranslationTests(unittest.TestCase):
         self.assertEqual(qc.cue_languages(str(self.srt)), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class QtTranslateFileTests(unittest.TestCase):
@@ -310,3 +308,7 @@ class QtTranslateFileTests(unittest.TestCase):
         self.assertFalse([call for call in self.memory_calls if call[2] == "ar"],
                          "a line was stored or read under the wrong language: %r"
                          % (self.memory_calls,))
+
+
+if __name__ == "__main__":
+    unittest.main()

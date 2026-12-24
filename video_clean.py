@@ -1248,8 +1248,12 @@ def window_languages(model, path, windows, ffmpeg=None):
     for start, end in windows:
         sliced = qc.slice_audio(path, start, end, ffmpeg=ffmpeg)
         if not sliced:
-            languages.append("")
-            continue
+            # نافذة مش اتقصت في الفحص معناها إننا مش عارفين لغتها، والملف
+            # هيتفرّغ بلغة واحدة والنص التاني يطلع غلط من غير ما حد يقول.
+            # الفحص هو الباب اللي بيقرر إذا كان الملف متعدد اللغات، فالفشل
+            # فيه بيفشّل الملف بدل ما يخمّن
+            raise RuntimeError(t("Could not cut the audio at %.0f s to check its language; "
+                                 "the file was not transcribed.") % start)
         folder, clip = sliced
         try:
             _segments, info = model.transcribe(
@@ -1294,10 +1298,17 @@ def windowed_transcribe(model, path, windows, kwargs, ffmpeg=None):
                     text = qc.drop_seam_repeat(previous_text, text)
                 first = False
                 shifted = _ShiftedSegment(segment, start, language, text)
-                # حارس بالوقت كمان: التراكب بيتفرّغ مرتين، والنص ممكن ما يتطابقش
-                # (تهجئة مختلفة أو لغة مختلفة)، فالسطر اللي قبله بيتقص عند بدايته
-                if segments and shifted.start < segments[-1].end - 1e-6:
-                    segments[-1].trim_to(shifted.start)
+                # حارس بالوقت: التراكب بيتفرّغ مرتين، والنص ممكن ما يتطابقش
+                # (تهجئة مختلفة أو لغة مختلفة)، فالمقارنة بالنص لوحدها بتسيب
+                # السطر مكرر في السكربتين. اللي بيحكم الوقت:
+                # - سطر جوّه وقت اللي قبله بالكامل: بيتشال
+                # - سطر بيبدأ جوه اللي قبله: اللي قبله بيتقص عند بدايته
+                if segments:
+                    last = segments[-1]
+                    if shifted.start < last.end - 1e-6:
+                        if shifted.end <= last.end + 1e-6:
+                            continue
+                        last.trim_to(shifted.start)
                 segments.append(shifted)
             if segments:
                 previous_text = segments[-1].text or previous_text

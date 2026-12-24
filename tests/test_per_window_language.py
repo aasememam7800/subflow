@@ -200,7 +200,12 @@ class MixedFileTest(unittest.TestCase):
                             for line in self.logs), self.logs)
 
     def test_a_single_language_file_still_takes_the_old_path(self):
-        # probe بيرجّع نفس اللغة لكل نافذة: التفريغ كله نداء واحد زي الأول
+        """التفريغ نداء واحد زي الأول، لكن الفحص نفسه مش مجاني.
+
+        كل نافذة بتتفشّر مرة زيادة للفحص، حتى لو الملف طلع بلغة واحدة:
+        ملف ٦٠ ثانية = فحصين + تفريغ واحد. التكلفة دي مكتوبة هنا عشان
+        ما تتوهش تاني.
+        """
         original = self.transcribe
 
         def one_language(path, **options):
@@ -219,12 +224,34 @@ class MixedFileTest(unittest.TestCase):
         self.addCleanup(setattr, self, "transcribe", original)
         self.run_once()
 
+        probes = [call for call in self.calls if call[1]]
         full_calls = [call for call in self.calls if not call[1]]
         self.assertEqual(len(full_calls), 1,
                          "a single-language file was transcribed more than once: %r"
                          % (self.calls,))
         self.assertEqual(full_calls[0][0], 0.0, "the one call was not the whole file")
+        # والفحص اشتغل على كل نافذة: التكلفة الحقيقية، مش صفر
+        self.assertEqual(len(probes), 2,
+                         "the probe count does not match the two windows: %r" % (self.calls,))
         self.assertEqual(vc.LAST_DETECTED, "ar")
+
+    def test_a_failed_probe_slice_stops_the_file_instead_of_guessing(self):
+        """لو نافذة الفحص مش اتقصت، الملف بيفشل بدل ما يطلع بلغة واحدة."""
+
+        def failing_slice(path, start, end, ffmpeg=None):
+            if start >= 20:
+                return None
+            return self.fake_slice(path, start, end, ffmpeg=ffmpeg)
+
+        with mock.patch.object(qc, "slice_audio", failing_slice):
+            with self.assertRaises(RuntimeError) as caught:
+                self.run_once()
+
+        key = ("Could not cut the audio at %.0f s to check its language; "
+               "the file was not transcribed.")
+        self.assertIn((vc.t(key) % 30).strip(), str(caught.exception).strip())
+        self.assertFalse(sorted(self.out.glob("*.srt")),
+                         "a transcript was written for a file whose language check failed")
 
 
 if __name__ == "__main__":
