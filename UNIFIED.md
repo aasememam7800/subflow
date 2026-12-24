@@ -106,7 +106,7 @@ the source left byte-identical). Suite is now 58 tests.
 <!-- not-in-tree: tests/test_qt_export.py | tests/test_qt_export.py was deleted when the pages became one workspace; the export behaviour is driven in tests/test_qt_workspace_export.py now -->
 
 ### Slice 3a: the editor
-New page `subflow_qt/pages_editor.py`, nav item "التحرير" (seventh page), mirroring the Tk
+New page `subflow_qt/pages_editor.py` (deleted later - nothing constructed it; the editor is LinesPanel in Workspace), nav item "التحرير" (seventh page), mirroring the Tk
 editor's behaviour:
 
 - table of #, start, end, text with in-place editing; the text column is right-aligned for

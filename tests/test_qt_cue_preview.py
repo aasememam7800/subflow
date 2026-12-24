@@ -195,7 +195,9 @@ class CuePreviewRules(unittest.TestCase):
             self.assertTrue(pair[1].strip(), key)
 
     def test_the_worker_failure_line_carries_the_key_and_the_detail(self):
-        from subflow_qt.pages_editor import _preview_failure
+        # الصفحة القديمة (pages_editor) اتشالت، والدالة الحيّة هي اللي البانل
+        # بيستخدمها - الاختبار بيتحول عليها بدل ما يروح مع الملف الميت.
+        from subflow_qt.cuepreview_panel import preview_failure as _preview_failure
         line = _preview_failure(cue_preview.PreviewError("cue_preview_no_ffmpeg", "boom"))
         self.assertEqual(line.split("\n")[0], "cue_preview_no_ffmpeg")
         self.assertEqual(line.split("\n")[1], "boom")

@@ -503,7 +503,7 @@ class EditorRulesTest(unittest.TestCase):
 
 class RestoredEditorControlsTest(unittest.TestCase):
     """الحفظ باسم، والتحريك ١٠٠ مللي، وإزاحة الكل: تلاتة كانوا في المحرر القديم
-    وفضلوا في pages_editor.py لوحده من غير أي زرار في الشاشة الجديدة."""
+    وفضلوا من غير أي زرار في الشاشة الجديدة."""
 
     @classmethod
     def setUpClass(cls):
@@ -757,23 +757,6 @@ class OutlineZeroTest(unittest.TestCase):
 
         engine.burn_style = burn_style
         return seen
-
-    def test_a_zero_outline_reaches_the_editor_preview(self):
-        from subflow_qt import pages_editor
-        engine = FakeEngine()
-        page = pages_editor.EditorPage(engine, {"outline": 0})
-        self.addCleanup(destroy, page)
-        seen = self.seen_outline(engine)
-        page._style_for_preview()
-        self.assertEqual(seen.get("outline"), 0,
-                         "the preview drew an outline the burn does not use")
-        # والغياب لسه معناه الافتراضي، مش صفر
-        missing_engine = FakeEngine()
-        missing_page = pages_editor.EditorPage(missing_engine, {})
-        self.addCleanup(destroy, missing_page)
-        missing_seen = self.seen_outline(missing_engine)
-        missing_page._style_for_preview()
-        self.assertEqual(missing_seen.get("outline"), 2)
 
     def test_a_zero_outline_reaches_the_cue_preview(self):
         from subflow_qt.cuepreview_panel import CuePreviewPanel
