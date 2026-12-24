@@ -605,6 +605,36 @@ def needs_rtl_mark(text):
     return False
 
 
+TOP_TAG = "{\\an8}"
+
+
+def ass_literal(text):
+    r"""النص زي ما هو مكتوب، مش كأوامر ASS.
+
+    libass بيقرا {...} كبلوك أوامر (مكان، لون، حجم)، فكلمة بين قوسين كانت
+    بتختفي من الحرق كله: النص {hello} world بيترسم "world" وبس. وبيقرا \\N
+    كقطع سطر و\\h كمسافة صلبة، فباك سلاش في الترجمة بيبقى قطع سطر أو يختفي.
+
+    الهروب اللي بيشتغل، بالقياس على libass نفسه: {\} بيترسم قوس عادي، وباك
+    سلاش متبوع بمسافة صفرية بيمنع الأمر من إنه يشتغل والباك سلاش نفسه بيترسم.
+    """
+    return (str(text or "").replace("\\", "\\\u200b")
+                            .replace("{", "\\{").replace("}", "\\}"))
+
+
+def burn_ready_rows(rows, top=False):
+    """سطور نسخة الحرق: النص محايد، ثم علامة الاتجاه، ثم علامة المكان فوق.
+
+    الترتيب مش تفصيلة: TOP_TAG نفسه {"\\an8"} أوامر ASS، فلو النص اتطهر
+    بعد ما العلامة اتضافت، العلامة نفسها هتتقفل والقوس هيترسم على الشاشة.
+    """
+    literal = [[row[0], row[1], ass_literal(row[2])] for row in rows or []]
+    marked = mark_rtl(literal)
+    if top:
+        marked = [[row[0], row[1], TOP_TAG + str(row[2])] for row in marked]
+    return marked
+
+
 def mark_rtl(rows):
     """نسخة الحرق بس: بيضيف RLM في آخر السطور اللي محتاجة، مرة واحدة.
 
@@ -1036,9 +1066,7 @@ def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
     for start, end, text in rows:
         body = str(text).replace("\r\n", "\n")
         if literal:
-            # A zero-width separator stops literal backslashes starting ASS
-            # escapes, and escaped braces cannot introduce position overrides.
-            body = body.replace("\\", "\\\u200b").replace("{", "\\{").replace("}", "\\}")
+            body = ass_literal(body)
         body = body.replace("\n", "\\N")
         lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (
             ass_time(start), ass_time(end), body))

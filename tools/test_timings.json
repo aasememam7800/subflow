@@ -2388,6 +2388,7 @@
 "tests/test_install_manifest.py",
 "tests/test_vertical_carries_the_default_track.py",
 "tests/test_publish_rehearsal.py",
-"tests/test_publish_steps.py"
+"tests/test_publish_steps.py",
+"tests/test_burn_text_is_text.py"
  ]
 }
