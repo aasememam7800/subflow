@@ -353,14 +353,23 @@ def _halve_text(text, family):
 
 
 def _fit_duration(start, end, text, family, cap, floor):
-    """يقسّم كارت واحد لحد ما كل جزء يبقى <= cap، عند حدود الكلمات."""
+    """يقسّم كارت واحد لحد ما كل جزء يبقى <= cap، عند حدود الكلمات.
+
+    التقسيم بيقسم النص، فلما النص ما ينفعش يتقسم أكتر (كلمة واحدة) والمدى
+    لسه أطول من السقف، الكلمة بتفضل كاملة والكارت بينتهي عند السقف، والباقي
+    من المدى بيفضل فاضي. قبل كده كان الكارت بياخد المدى كله، فالترجمة اللي
+    فيها كلمة على مدى دقيقتين كانت بتطلع كارت دقيقتين: الكلمة مش بتتقطع
+    (ده ما اتغيّرش)، بس الكارت بقى بيقف عند السقف زي أي كارت تاني.
+    """
     span = float(end) - float(start)
-    if span <= cap + 1e-6 or span < 2 * floor:
+    if span <= cap + 1e-6:
         return [[float(start), float(end), text]]
+    if span < 2 * floor:
+        return [[float(start), float(start) + cap, text]]
     halves = _halve_text(text, family)
     if not halves:
-        # كلمة واحدة أطول من السقف: بنسيبها كاملة بدل ما نقطعها، وlong_cues بيعلّمها
-        return [[float(start), float(end), text]]
+        # كلمة واحدة أطول من السقف: الكلمة كاملة، والكارت عند السقف
+        return [[float(start), float(start) + cap, text]]
     left, right = halves
     weight = max(1, text_length(left)) + max(1, text_length(right))
     mid = float(start) + span * (max(1, text_length(left)) / float(weight))
