@@ -338,11 +338,9 @@ class HandoffLoopTest(_WindowTest):
         self.saved = (video_clean.LOCK_FILE, video_clean.LOCK_PORTS,
                       video_clean.LOCK_SOCKET, video_clean.RUN_LOG)
         video_clean.LOCK_FILE = os.path.join(self.home, "session.lock")
-        base = 54100 + (os.getpid() % 40) * 10
-        HandoffLoopTest.offset = getattr(HandoffLoopTest, "offset", 0) + 3
-        video_clean.LOCK_PORTS = (base + HandoffLoopTest.offset,
-                                  base + HandoffLoopTest.offset + 1,
-                                  base + HandoffLoopTest.offset + 2)
+        # مفيش مستمع لحد ما listen() تفتح واحد على بورت من النظام. مدى ثابت
+        # هنا كان بيوهم إنه بيحمي من التعارض، وهو اللي كان بيعمله.
+        video_clean.LOCK_PORTS = ()
         video_clean.LOCK_SOCKET = None
         video_clean.RUN_LOG = os.path.join(self.home, "run.txt")
         self.i18n.set_language("en")
@@ -363,26 +361,21 @@ class HandoffLoopTest(_WindowTest):
     def listen(self):
         """خدمة القفل زي ما النسخة الشغالة بتعملها بالظبط.
 
-        البورت بيتختار دلوقتي من مدى واسع: بورت من تشغيل سابق لسه في
-        TIME_WAIT بيخلي الربط يفشل، والفشل ده مش عيب في اللي بنختبره.
+        البورت بيجي من النظام (صفر) مش من مدى ثابت: صاحب جلسة سابته محاولة
+        سابقة كان بيمسك أول بورت في المدى، والاختبار اللي بعده كان بيفشل لسبب
+        مش بتاعه.
         """
-        last = None
-        for port in range(video_clean.LOCK_PORTS[0], video_clean.LOCK_PORTS[0] + 200):
-            try:
-                sock = video_clean._bind_lock(port)
-            except OSError as error:
-                last = error
-                continue
-            video_clean.LOCK_PORTS = (port, port + 1, port + 2)
-            video_clean.LOCK_SOCKET = sock
-            video_clean._answer_probes(sock)
-            # صاحب الجلسة بيكتب ملفه قبل ما يخدم القفل: التوكن اللي في الملف هو
-            # اللي بيسمح بالتسليم، ومن غيره مفيش نسخة بتاخد مسارات.
-            with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
-                handle.write("%d %s %s" % (os.getpid(), "1",
-                                           video_clean.session_token()))
-            return sock
-        raise last or OSError("no free port for the lock service")
+        sock = video_clean._bind_lock(0)
+        port = sock.getsockname()[1]
+        video_clean.LOCK_PORTS = (port,)
+        video_clean.LOCK_SOCKET = sock
+        video_clean._answer_probes(sock)
+        # صاحب الجلسة بيكتب ملفه قبل ما يخدم القفل: التوكن اللي في الملف هو
+        # اللي بيسمح بالتسليم، ومن غيره مفيش نسخة بتاخد مسارات.
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("%d %s %s" % (os.getpid(), "1",
+                                       video_clean.session_token()))
+        return sock
 
     def test_the_foreground_grant_goes_to_the_copy_that_took_the_file(self):
         """النسخة اللي خدت الملف هي اللي محتاجة حق المقدمة، مش أي نسخة تانية.
@@ -450,11 +443,9 @@ class SecondLaunchTest(unittest.TestCase):
                       video_clean.LOCK_SOCKET, video_clean.RUN_LOG,
                       video_clean.LOGS_DIR)
         video_clean.LOCK_FILE = os.path.join(self.home, "session.lock")
-        base = 54300 + (os.getpid() % 40) * 10
-        SecondLaunchTest.offset = getattr(SecondLaunchTest, "offset", 0) + 3
-        video_clean.LOCK_PORTS = (base + SecondLaunchTest.offset,
-                                  base + SecondLaunchTest.offset + 1,
-                                  base + SecondLaunchTest.offset + 2)
+        # مفيش مستمع لحد ما listen() تفتح واحد على بورت من النظام. مدى ثابت
+        # هنا كان بيوهم إنه بيحمي من التعارض، وهو اللي كان بيعمله.
+        video_clean.LOCK_PORTS = ()
         video_clean.LOCK_SOCKET = None
         video_clean.LOGS_DIR = os.path.join(self.home, "logs")
         video_clean.RUN_LOG = ""
@@ -473,23 +464,19 @@ class SecondLaunchTest(unittest.TestCase):
          video_clean.RUN_LOG, video_clean.LOGS_DIR) = self.saved
 
     def listen(self):
-        last = None
-        for port in range(video_clean.LOCK_PORTS[0], video_clean.LOCK_PORTS[0] + 200):
-            try:
-                sock = video_clean._bind_lock(port)
-            except OSError as error:
-                last = error
-                continue
-            video_clean.LOCK_PORTS = (port, port + 1, port + 2)
-            video_clean.LOCK_SOCKET = sock
-            video_clean._answer_probes(sock)
-            # صاحب الجلسة بيكتب ملفه قبل ما يخدم القفل: التوكن اللي في الملف هو
-            # اللي بيسمح بالتسليم، ومن غيره مفيش نسخة بتاخد مسارات.
-            with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
-                handle.write("%d %s %s" % (os.getpid(), "1",
-                                           video_clean.session_token()))
-            return sock
-        raise last or OSError("no free port for the lock service")
+        # بورت من النظام بدل مسح مدى ثابت: صاحب جلسة سابته محاولة سابقة كان
+        # بيمسك أول بورت في المدى، والاختبار اللي بعده يفشل لسبب مش بتاعه.
+        sock = video_clean._bind_lock(0)
+        port = sock.getsockname()[1]
+        video_clean.LOCK_PORTS = (port,)
+        video_clean.LOCK_SOCKET = sock
+        video_clean._answer_probes(sock)
+        # صاحب الجلسة بيكتب ملفه قبل ما يخدم القفل: التوكن اللي في الملف هو
+        # اللي بيسمح بالتسليم، ومن غيره مفيش نسخة بتاخد مسارات.
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("%d %s %s" % (os.getpid(), "1",
+                                       video_clean.session_token()))
+        return sock
 
     def log_text(self):
         with open(engine.run_log_path(), encoding="utf-8") as handle:
