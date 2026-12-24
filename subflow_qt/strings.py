@@ -57,15 +57,12 @@ _TABLE = {
                                  "Work is still running in this window and did not stop in time. If you close now, that work is cancelled, not finished."),
     "close_page_wait": ("استنى", "Wait"),
     "close_page_close_anyway": ("اقفل غصب (الشغل هيتلغى)", "Close anyway (the work is cancelled)"),
-    "close_page_stopping": ("بنستنى الشغل يقف...", "Waiting for the work to stop..."),
     "close_page_still_running_short": ("النافذة ما بتقفلش على شغل لسه شغّال. استنى لحد ما يخلص، أو اضغط «إلغاء».",
                                        "This window does not close over work that is still running. Wait for it, or press Cancel."),
     # نفس المعنى على صفحة مالهاش زرار إلغاء: الاستيراد معاملة واحدة، ما بيتوقفش
     # في النص، فالنص ما يوعدش بحاجة مش على الشاشة
     "close_page_still_running_no_cancel": ("النافذة ما بتقفلش على شغل لسه شغّال، والشغل ده ما بيتوقفش في النص. استنى لحد ما يخلص.",
                                            "This window does not close over work that is still running, and this work cannot be stopped part way. Wait for it to finish."),
-    "close_page_cancelled": ("الشغل اللي كان شغّال اتلغى لما النافذة اتقفلت: %s",
-                             "The work that was running was cancelled when the window closed: %s"),
     "watch_no_tray": ("أيقونة جنب الساعة مش متاحة. سيب النافذة مفتوحة؛ قفلها بيوقّف المراقبة.",
                       "The system tray is unavailable. Keep the window open; closing it stops the watch."),
     "watch_activity": ("سجل المراقبة", "Watch activity"),

@@ -108,14 +108,6 @@ class _BusyPageDialog(QtWidgets.QDialog):
         except Exception:
             pass
 
-    def _say_stopping(self):
-        status = getattr(self.page, "status", None)
-        if status is not None:
-            try:
-                status.setText(tr("close_page_stopping"))
-            except Exception:
-                pass
-
     def _page_has_cancel_control(self):
         """على الشاشة دلوقتي فيه زرار بيوقف الشغل ده؟
 
