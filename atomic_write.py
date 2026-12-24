@@ -21,9 +21,11 @@ succeeded. See `part_prefix` and `_sweep_stale_parts`.
 
 What that cleanup does not do, said here so nobody reads more into it:
 
-- it does not sweep temps written under the old name-beside-the-file pattern
-  (`.subs.docx.<random>.part`); only the digest prefix this module now uses is
-  recognised, so leftovers from before it are left where they are;
+- it does not sweep temps written before this pattern existed, in either of two
+  shapes: the old name-beside-the-file name (`.subs.docx.<random>.part`), and a
+  digest temp written before the path was case-folded - on Windows a mixed-case
+  path hashes differently now, so that temp is not recognised either. Both are
+  left where they are; only the prefix this module computes today is swept;
 - a save that fails can still have swept the old temps of that destination,
   because the sweep runs before the write rather than after it;
 - a temp older than the hour can still belong to a write that is merely slow,
