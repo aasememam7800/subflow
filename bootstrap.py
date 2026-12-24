@@ -236,7 +236,7 @@ def main():
         out("=" * 46)
         out("packages report - Mihbar v%s" % APP_VERSION)
         for module, package in PACKAGES:
-            out("  %s  %s" % ("OK  " if have_module(module) else "FAILED", package))
+            out("  %s  %s" % (package_status(module), package))
         out("")
         return 0 if results["packages"] else 1
     out("[1/3] Python")
@@ -255,9 +255,13 @@ def main():
     out("")
     out("[3/3] حزم بايثون")
     if check_only:
-        results["packages"] = all(have_module(module) for module, _ in PACKAGES)
+        # نفس القاعدة اللي التسطيب بيشتغل بيها: حزمة اختيارية ناقصة مش فشل.
+        # قبل كده الفحص كان بيحسبها FAILED ويرجّع 1، والتسطيب على نفس الجهاز
+        # كان بيرجّع 0 ويقول كله تمام - وبعدها "شغّل setup.bat تاني" ما كانش
+        # بيعمل حاجة، لأن install_packages بتتخطى الاختيارية عن قصد.
+        results["packages"] = core_packages_available()
         for module, package in PACKAGES:
-            out("  %s  %s" % ("OK  " if have_module(module) else "FAILED", package))
+            out("  %s  %s" % (package_status(module), package))
     else:
         results["packages"] = install_packages()
 
@@ -266,12 +270,12 @@ def main():
     out("التقرير النهائي - Mihbar v%s" % APP_VERSION)
     out("  %s  Python 3.11" % ("OK  " if results["python"] else "FAILED"))
     out("  %s  ffmpeg" % ("OK  " if results["ffmpeg"] else "FAILED"))
-    out("  %s  faster-whisper" % ("OK  " if have_module("faster_whisper") else "FAILED"))
+    # القايمة من PACKAGES نفسها. السطور المكتوبة بالإيد كانت بتسيب أربع حزم
+    # بتتسطّب فعلًا (fpdf2 وarabic-reshaper وpython-bidi وuharfbuzz) بره
+    # التقرير، فالشخص ما كانش يعرف من التقرير إذا كان تصدير PDF هيشتغل.
+    for module, package in PACKAGES:
+        out("  %s  %s" % (package_status(module), package))
     out("  %s  demucs (اختياري)" % ("OK  " if have_module("demucs") else "--  مش متثبت"))
-    out("  %s  tkinterdnd2" % ("OK  " if have_module("tkinterdnd2") else "FAILED"))
-    out("  %s  pysubs2" % ("OK  " if have_module("pysubs2") else "FAILED"))
-    out("  %s  ctranslate2" % ("OK  " if have_module("ctranslate2") else "FAILED"))
-    out("  %s  sentencepiece" % ("OK  " if have_module("sentencepiece") else "FAILED"))
     out("  %s  ffsubsync (اختياري)" % ("OK  " if have_module("ffsubsync") else "--  مش متثبت"))
     out("  %s  Subtitle Edit" % ("OK  " if subtitle_edit() else "--  (اختياري، مش متثبت)"))
     out("  OK    موديلات التفريغ: %s" % model_state())
