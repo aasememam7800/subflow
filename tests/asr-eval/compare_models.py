@@ -98,9 +98,8 @@ def main(argv=None):
     timing_path = os.path.join(args.out, "timing.jsonl")
     done = {row["clip"] for row in read_timing(timing_path) if row.get("cues")}
 
-    from faster_whisper import WhisperModel
     load_started = time.time()
-    model = WhisperModel(args.model, device="cpu", compute_type=run_main.COMPUTE_TYPE)
+    model = run_main.load_model(args.model)
     load_seconds = time.time() - load_started
     print("loaded %s in %.1f s, peak %s MB" % (args.model, load_seconds, peak_rss_mb()),
           flush=True)

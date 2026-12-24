@@ -35,6 +35,49 @@ if ROOT not in sys.path:
 import qc          # noqa: E402
 import subtitles   # noqa: E402
 
+# الحجم اللي الموديل بيقوله عن عدد قنوات المِل، والـ80 هو اللي بيتحسب لما الموديل
+# ما يقولش حاجة: Systran/faster-whisper-small مش بيبعت preprocessor_config.json
+# خالص، فـ80 صح له. large-v3 بيبعته وفيه 128، ولما الاستخراج اتبنى بـ80 على
+# موديل عايز 128، الترميز بيرمي ValueError على شكل المدخل - وده اللي وقف تشغيل
+# large-v3. القاعدة هنا إن الاستخراج يتبع إعداد الموديل نفسه، لكل موديل، مش
+# قايمة أسماء.
+DEFAULT_FEATURE_SIZE = 80
+PREPROCESSOR_CONFIG = "preprocessor_config.json"
+
+
+def declared_feature_size(model_dir):
+    """عدد قنوات المِل اللي الموديل بيعلنه، أو 80 لما ما يعلنش."""
+    path = os.path.join(str(model_dir or ""), PREPROCESSOR_CONFIG)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            value = json.load(handle).get("feature_size")
+    except (OSError, ValueError):
+        return DEFAULT_FEATURE_SIZE
+    try:
+        size = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_FEATURE_SIZE
+    return size if size > 0 else DEFAULT_FEATURE_SIZE
+
+
+def load_model(model_dir, device="cpu", compute_type=None):
+    """الموديل، والاستخراج مبني على الحجم اللي الموديل نفسه بيقوله."""
+    from faster_whisper import WhisperModel
+    from faster_whisper.feature_extractor import FeatureExtractor
+    model = WhisperModel(model_dir, device=device,
+                         compute_type=compute_type or COMPUTE_TYPE)
+    declared = declared_feature_size(model_dir)
+    extractor = getattr(model, "feature_extractor", None)
+    actual = getattr(extractor, "feature_size", None)
+    if actual != declared:
+        # faster-whisper 1.2.1 بيقرا الملف بنفسه؛ الحالة دي معناها إنه ما قدرش
+        # يقراه أو ما استخدمش القيمة، والاستخراج لازم يتبع الموديل في الحالتين.
+        print("feature size: the model declares %d, the extractor was built with %s - "
+              "rebuilding the extractor with %d" % (declared, actual, declared), flush=True)
+        model.feature_extractor = FeatureExtractor(feature_size=declared)
+    return model
+
+
 QUALITY = "small"          # the app's default (video_clean.load_settings)
 COMPUTE_TYPE = "int8"      # timing=fast on the CPU, the app's default
 BEAM_SIZE = 5
@@ -121,7 +164,7 @@ def main(argv=None):
 
     from faster_whisper import WhisperModel
     import faster_whisper
-    model = WhisperModel(args.quality, device="cpu", compute_type=COMPUTE_TYPE)
+    model = load_model(args.quality)
     settings = {
         "quality": args.quality, "compute_type": COMPUTE_TYPE, "beam_size": BEAM_SIZE,
         "vad_filter": True, "word_timestamps": True, "denoise": False,
