@@ -1,207 +1,311 @@
-name: ASR model size on set v1
+name: ASR quality on set v1
 
-# Model-size measurement for the Arabic transcription default.
-#
-# Runs set v1 (tests/asr-eval/SET.md) through the app's default decode path at
-# small, medium and large-v3, and scores each run with tools/measure.py. It
-# exists because the first measurement was taken on a 2 GB, 1-core container
-# where the two larger models cannot even load, so the quality side of the
-# trade-off has no numbers yet. The runner here has the memory that box did not.
-#
-# Two rules this workflow keeps:
-#
-#  * Manual only. It takes tens of minutes per model, downloads two public
-#    corpora and about 5 GB of weights, so it is not a per-pull check.
-#
-#  * Metrics out, transcript text never. The reference set is derived from ArzEn
-#    (see tests/asr-eval/NOTICE.md) and must not be published; the srt files this
-#    job produces are transcriptions of that audio. Only results.json (numbers)
-#    and timing.jsonl (seconds and megabytes) are uploaded, and only for 7 days.
-#    Do not add the output directories themselves to the artifact.
+# Manual release-gate measurement. Private audio, references and transcripts stay
+# on each ephemeral Windows runner; only numeric results and timing metadata are
+# uploaded. The selected application SHA and the checked-in set lock are explicit.
 
 on:
   workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Full 40-character application commit SHA to measure
+        required: true
+        type: string
+      slots:
+        description: Comma-separated set-v1 slots to run (egyptian, msa, long)
+        required: true
+        default: egyptian,msa,long
+        type: string
+      push_probe:
+        description: Test the result-branch write with an empty commit, without measuring
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    name: Validate target and select slots
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: workflow
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Validate dispatch inputs
+        id: plan
+        env:
+          TARGET_SHA: ${{ inputs.target_sha }}
+          SLOTS: ${{ inputs.slots }}
+        run: |
+          python workflow/tests/asr-eval/release_gate.py plan \
+            --target-sha "$TARGET_SHA" \
+            --slots "$SLOTS" \
+            --github-ref "$GITHUB_REF" \
+            --github-output "$GITHUB_OUTPUT"
+
   measure:
-    name: ${{ matrix.model }} on the Egyptian slot
+    name: ${{ matrix.slot }} / ${{ matrix.model }} on the named head
+    needs: plan
+    if: inputs.push_probe != true
     runs-on: windows-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - model: small
-            revision: 536b0662742c02347bc0e980a01041f333bce120
-          - model: medium
-            revision: 08e178d48790749d25932bbc082711ddcfdfbc4f
-          - model: large-v3
-            revision: edaa852ec7e145841d8ffdb056a99866b5f0a478
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
     env:
       PYTHONUTF8: '1'
       HF_HUB_DISABLE_XET: '1'
       OMP_NUM_THREADS: '4'
+      TARGET_SHA: ${{ inputs.target_sha }}
+      SLOT: ${{ matrix.slot }}
+      MODEL: ${{ matrix.model }}
+      MODEL_REVISION: ${{ matrix.revision }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: workflow
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: app
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify the application checkout is the requested head
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git -C app rev-parse HEAD)"
+          test "$actual" = "$TARGET_SHA"
+          tree="$(git -C app rev-parse 'HEAD^{tree}')"
+          echo "target_tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "Measured application head: $actual"
+          echo "Application tree: $tree"
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: app/requirements.txt
 
       - name: Install ffmpeg
         shell: bash
         run: choco install ffmpeg --yes --no-progress
 
-      - name: Install the engine packages the app pins
+      - name: Install the pinned transcription runtime
         shell: bash
         run: |
           python -m pip install --upgrade pip
           python -m pip install "faster-whisper==1.2.1" "ctranslate2==4.9.3" pyarrow huggingface_hub
 
-      - name: Fetch pinned ${{ matrix.model }} weights
+      - name: Fetch the pinned model revision
         shell: bash
-        env:
-          MODEL: ${{ matrix.model }}
-          REVISION: ${{ matrix.revision }}
         run: |
           python - <<'PY'
           import os
           from huggingface_hub import snapshot_download
-          snapshot_download("Systran/faster-whisper-" + os.environ["MODEL"],
-                            revision=os.environ["REVISION"],
-                            # large-v3 ships vocabulary.json, not vocabulary.txt;
-                            # without it ctranslate2 refuses to load the model.
-                            allow_patterns=["config.json", "tokenizer.json",
-                                            "vocabulary.txt", "vocabulary.json",
-                                            "model.bin"],
-                            local_dir=os.environ["RUNNER_TEMP"] + "/whisper-" + os.environ["MODEL"])
+          snapshot_download(
+              "Systran/faster-whisper-" + os.environ["MODEL"],
+              revision=os.environ["MODEL_REVISION"],
+              allow_patterns=["config.json", "tokenizer.json", "vocabulary.txt",
+                              "vocabulary.json", "model.bin"],
+              local_dir=os.path.join(os.environ["RUNNER_TEMP"], "whisper-" + os.environ["MODEL"]))
           PY
 
-      - name: Build the private set from its public sources
+      - name: Build set v1 from its prescribed sources
         shell: bash
-        # make_set.py writes audio/, refs/ and manifest.json into out/ next to
-        # itself, so it runs from a copy outside the tree. Nothing it produces is
-        # ever committed or uploaded.
         run: |
           set -euo pipefail
-          mkdir -p build
-          cp tests/asr-eval/make_set.py build/make_set.py
-          cd build
+          mkdir -p workflow/build
+          cp app/tests/asr-eval/make_set.py workflow/build/make_set.py
+          cd workflow/build
           python make_set.py
-          cd ..
-          python tests/asr-eval/build_set.py --out set-v1 --egyptian build/out --cache cache
+          cd "$GITHUB_WORKSPACE"
+          python app/tests/asr-eval/build_set.py \
+            --out "$GITHUB_WORKSPACE/set-v1" \
+            --egyptian "$GITHUB_WORKSPACE/workflow/build/out" \
+            --cache "$GITHUB_WORKSPACE/workflow/cache"
 
-      - name: Check the set against its lock
+      - name: Verify the complete set against the checked-in lock
         shell: bash
-        # The reference text must match set-v1.lock.json exactly: that is what
-        # makes a number comparable with earlier runs, and tools/measure.py
-        # enforces that below with a hard failure. Audio bytes can differ
-        # between ffmpeg builds, so this step reports instead of gating.
-        #
-        # It reports in the job summary, always, and in words that name which
-        # of the three outcomes happened. A green job that says nothing is how
-        # a check ends up reporting success for measuring nothing: a run whose
-        # audio drifted is not comparable with earlier runs, and the job has to
-        # say so rather than leave it to a neutral step nobody reads.
-        run: |
-          set -uo pipefail
-          output="$(python tests/asr-eval/build_set.py --verify set-v1 2>&1)"
-          status=$?
-          printf '%s\n' "$output"
-          changed=$(printf '%s\n' "$output" | grep -c 'CHANGED' || true)
-          if [ "$status" -eq 0 ]; then
-            line="set v1 lock: audio and reference text match the lock"
-          elif [ "$changed" -gt 0 ]; then
-            line="set v1 lock: AUDIO DIFFERS in $changed file(s); numbers from this run are not comparable with earlier runs"
-          else
-            line="set v1 lock: THE CHECK FAILED TO RUN (exit $status); numbers from this run are unverified"
-          fi
-          echo "$line"
-          printf '**%s**\n\n' "$line" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-          exit 0
-
-      - name: Transcribe the Egyptian slot at ${{ matrix.model }}
-        shell: bash
-        env:
-          MODEL: ${{ matrix.model }}
-        run: |
-          python tests/asr-eval/compare_models.py --set set-v1 --slot egyptian \
-            --model "$RUNNER_TEMP/whisper-$MODEL" --model-label "$MODEL" \
-            --out "out-$MODEL"
-
-      - name: Score it
-        shell: bash
-        env:
-          MODEL: ${{ matrix.model }}
-        run: |
-          python tools/measure.py --set set-v1 --srt "out-$MODEL" \
-            --json "out-$MODEL/results.json"
-
-      - name: Keep the metrics, drop the transcripts
-        shell: bash
-        env:
-          MODEL: ${{ matrix.model }}
         run: |
           set -euo pipefail
-          mkdir -p "metrics-$MODEL"
-          cp "out-$MODEL/results.json" "metrics-$MODEL/results.json"
-          cp "out-$MODEL/timing.jsonl" "metrics-$MODEL/timing.jsonl"
-          python - "$MODEL" <<'PY'
-          import json, os, platform, sys
-          model = sys.argv[1]
-          rows = [json.loads(line) for line in
-                  open("out-%s/timing.jsonl" % model, encoding="utf-8") if line.strip()]
-          audio = sum(row["audio_s"] for row in rows)
-          wall = sum(row["wall_s"] for row in rows)
-          summary = {"model": model, "clips": len(rows), "audio_s": round(audio, 1),
-                     "wall_s": round(wall, 1), "rtf": round(wall / audio, 3) if audio else None,
-                     "peak_mb": max([row.get("peak_mb") or 0 for row in rows] or [0]),
-                     "platform": platform.platform(), "python": platform.python_version(),
-                     "cpu_count": os.cpu_count()}
-          with open("metrics-%s/run.json" % model, "w", encoding="utf-8") as handle:
-              json.dump(summary, handle, indent=1)
-          print(json.dumps(summary))
-          PY
+          python workflow/tests/asr-eval/release_gate.py verify-set \
+            --set-dir "$GITHUB_WORKSPACE/set-v1" \
+            --canonical-lock "$GITHUB_WORKSPACE/app/tests/asr-eval/set-v1.lock.json" \
+            --json "$GITHUB_WORKSPACE/set-info.json"
+          python app/tests/asr-eval/build_set.py --verify "$GITHUB_WORKSPACE/set-v1"
 
-      - name: Write the summary
+      - name: Transcribe the selected full slot
         shell: bash
-        env:
-          MODEL: ${{ matrix.model }}
         run: |
-          python - "$MODEL" <<'PY'
-          import json, os, sys
-          model = sys.argv[1]
-          results = json.load(open("out-%s/results.json" % model, encoding="utf-8"))
-          run = json.load(open("metrics-%s/run.json" % model, encoding="utf-8"))
-          summary = results["summary"]
+          set -euo pipefail
+          python app/tests/asr-eval/compare_models.py \
+            --set "$GITHUB_WORKSPACE/set-v1" \
+            --slot "$SLOT" \
+            --model "$RUNNER_TEMP/whisper-$MODEL" \
+            --model-label "$MODEL" \
+            --out "$GITHUB_WORKSPACE/out-$SLOT-$MODEL"
+
+      - name: Require every selected clip before scoring
+        shell: bash
+        run: |
+          set -euo pipefail
+          python workflow/tests/asr-eval/release_gate.py verify-output \
+            --set-dir "$GITHUB_WORKSPACE/set-v1" \
+            --slot "$SLOT" \
+            --srt-dir "$GITHUB_WORKSPACE/out-$SLOT-$MODEL"
+
+      - name: Score only the selected complete slot
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL"
+          python app/tools/measure.py \
+            --set "$GITHUB_WORKSPACE/set-v1" \
+            --group "$SLOT" \
+            --require-complete \
+            --srt "$GITHUB_WORKSPACE/out-$SLOT-$MODEL" \
+            --json "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL/results.json"
+
+      - name: Record head, set, model and runtime metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python workflow/tests/asr-eval/release_gate.py write-metadata \
+            --results-json "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL/results.json" \
+            --set-dir "$GITHUB_WORKSPACE/set-v1" \
+            --canonical-lock "$GITHUB_WORKSPACE/app/tests/asr-eval/set-v1.lock.json" \
+            --srt-dir "$GITHUB_WORKSPACE/out-$SLOT-$MODEL" \
+            --slot "$SLOT" \
+            --model "$MODEL" \
+            --target-sha "$TARGET_SHA" \
+            --target-tree "${{ steps.target.outputs.target_tree }}" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --output-json "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL/run.json"
+          cp "$GITHUB_WORKSPACE/out-$SLOT-$MODEL/timing.jsonl" \
+            "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL/timing.jsonl"
+
+      - name: Show the measured numbers
+        shell: bash
+        run: |
+          python - "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL/results.json" \
+                   "$GITHUB_WORKSPACE/metrics-$SLOT-$MODEL/run.json" \
+                   "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          import sys
+          result = json.load(open(sys.argv[1], encoding="utf-8"))
+          run = json.load(open(sys.argv[2], encoding="utf-8"))
+          summary = result["summary"]
           lines = [
-              "### %s on the Egyptian slot" % model,
+              "### %s / %s, measured result" % (run["slot"], run["model"]),
               "",
-              "| number | value |",
-              "| --- | --- |",
-              "| clips | %d |" % summary["clips"],
-              "| word error rate | %.1f%% |" % (summary["wer"] * 100),
-              "| CER | %.1f%% |" % (summary["cer"] * 100),
-              "| start bias / MAE | %+.0f / %.0f ms |" % (summary["start_bias"] * 1000,
-                                                          summary["start_mae"] * 1000),
-              "| speech coverage | %.1f%% |" % (summary["coverage"] * 100),
-              "| wall clock | %.0f s for %.0f s of audio (RTF %.2f) |" % (
-                  run["wall_s"], run["audio_s"], run["rtf"]),
-              "| peak RSS | %d MB |" % run["peak_mb"],
-              "| runner | %s, %s cores |" % (run["platform"], run["cpu_count"]),
+              "- Target head: `%s`" % run["target_sha"],
+              "- Set: %s, lock SHA-256 `%s`" % (run["set_version"], run["set_lock_sha256"]),
+              "- Model: %s revision `%s`" % (run["model_repository"], run["model_revision"]),
+              "- Runtime: Python %s, faster-whisper %s, ctranslate2 %s" % (
+                  run["python_version"], run["faster_whisper_version"], run["ctranslate2_version"]),
+              "- Measured at: %s" % run["measured_at_utc"],
+              "- Clips / reference words: %d / %d" % (summary["clips"], summary["ref_words"]),
+              "- WER / CER: %.1f%% / %.1f%%" % (summary["wer"] * 100, summary["cer"] * 100),
+              "- Start bias / MAE: %+.0f / %.0f ms" % (
+                  summary["start_bias"] * 1000, summary["start_mae"] * 1000),
+              "- Speech coverage: %.1f%%" % (summary["coverage"] * 100),
+              "- Merged / dropped / split: %d / %d / %d" % (
+                  summary["merged_cues"], summary["dropped_segments"],
+                  summary["split_segments"]),
               "",
           ]
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+          if run["slot"] == "msa":
+              lines.extend([
+                  "This is the first recorded MSA baseline, not a pass result or a regression comparison.",
+                  "A weak MSA result holds release; the release decision is fix and remeasure, or explicitly ship without a quality claim.",
+                  "",
+              ])
+          with open(sys.argv[3], "a", encoding="utf-8") as handle:
               handle.write("\n".join(lines) + "\n")
           PY
 
       - uses: actions/upload-artifact@v4
         with:
-          name: asr-eval-metrics-${{ matrix.model }}
-          path: metrics-${{ matrix.model }}
+          name: asr-eval-result-${{ github.run_id }}-${{ matrix.slot }}-${{ matrix.model }}
+          path: metrics-${{ matrix.slot }}-${{ matrix.model }}/
+          retention-days: 7
+
+  record-results:
+    name: Check in rows from verified completed slots
+    needs: [plan, measure]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: asr-eval-results-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: workflow
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: asr-eval-result-${{ github.run_id }}-*
+          path: workflow/metrics
+          merge-multiple: false
+        continue-on-error: true
+
+      - name: Add only complete verified slot rows
+        shell: bash
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+          PUSH_PROBE: ${{ inputs.push_probe }}
+        run: |
+          set -euo pipefail
+          if [ "$WORKFLOW_REF" = "refs/heads/main" ]; then
+            echo "No result: result rows may only be recorded on the evaluation branch." >&2
+            exit 1
+          fi
+          branch="${WORKFLOW_REF#refs/heads/}"
+          if [ "$PUSH_PROBE" = "true" ]; then
+            echo "PUSH PROBE ONLY: testing whether the workflow token can push to this evaluation branch; this measures nothing."
+            git -C workflow commit --allow-empty -m "test(asr-eval): verify workflow-token result push"
+            git -C workflow push origin "HEAD:$branch"
+            exit 0
+          fi
+          python workflow/tests/asr-eval/release_gate.py record-results \
+            --metrics-root workflow/metrics \
+            --results-file workflow/tests/asr-eval/RESULTS-v1.md
+          git -C workflow config user.name "github-actions[bot]"
+          git -C workflow config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C workflow add tests/asr-eval/RESULTS-v1.md
+          if git -C workflow diff --cached --quiet; then
+            echo "No verified slot rows to commit."
+            exit 0
+          fi
+          git -C workflow commit -m "docs(asr-eval): record verified set-v1 slot results"
+          git -C workflow push origin "HEAD:$branch"
+
+      - name: Preserve the result table if the branch update is refused
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asr-eval-results-${{ github.run_id }}
+          path: workflow/tests/asr-eval/RESULTS-v1.md
           retention-days: 7

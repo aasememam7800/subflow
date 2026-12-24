@@ -123,6 +123,30 @@ The human part is not done and cannot be done by me: 12 lines, about ten minutes
 on `worksheet.html`, one verdict each. That verdict is what turns a sample into a
 pass.
 
+## Release gate step 3 records
+
+This table records only complete, lock-verified slot measurements. Each row names
+the target code head and tree, set-v1 lock hash, model weights revision, runtime,
+slot, measured clip/word counts and date. MSA is the release blocker; Egyptian
+is measured and reported without a pass/fail threshold. The first MSA result is
+a baseline, not a passing check or a regression comparison. There is no
+previous-release MSA or long-file result in the records above.
+
+The Egyptian 63.6% WER above was measured at `9beae26`, before the `v4.0.0`
+tag and the later `qc.py`, `subtitles.py` and `video_clean.py` changes. It is a
+historical result, not the current Egyptian figure. The 62.8% in `MODELS.md` has
+no measured head/date and is not comparable.
+
+No numeric MSA cutoff is defined here. If the MSA output is judged weak, the
+release is held. The choices are to fix the engine and remeasure, or to make an
+explicit decision to ship without a quality claim. A first MSA number is quoted
+as a number; it is not described as "quality checked" or as a pass.
+
+<!-- release-gate-results:start -->
+| Run/slot/model | Measured at UTC | Target head | Target tree | Set | Lock SHA-256 | Model revision | Runtime | Slot / model | Clips / words | WER / CER / start bias / start MAE / coverage | Merged / dropped / split |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+<!-- release-gate-results:end -->
+
 ## What this branch does not do
 
 - It does not change any product behaviour. The only file outside `tests/` is

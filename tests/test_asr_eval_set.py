@@ -22,6 +22,7 @@ import measure  # noqa: E402
 import run_main  # noqa: E402
 import calibrate  # noqa: E402
 import build_set  # noqa: E402
+import release_gate  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "tests", "asr-eval", "translation"))
 import check_translation  # noqa: E402
@@ -153,36 +154,69 @@ class CopiedFunctionTests(unittest.TestCase):
         self.assertEqual(run_main.build_srt(rows), video_clean.build_srt(rows))
 
 
-class LockVerdictIsReportedTests(unittest.TestCase):
-    """The lock step cannot gate on audio, so it must always say what it saw.
-
-    Audio bytes can differ between ffmpeg builds, so the step reports instead of
-    failing the job. That only works if the verdict reaches the job summary: a
-    neutral step whose output nobody reads is a check that reports success for
-    measuring nothing, which is the failure this whole set exists to stop.
-    """
-
-    def step(self):
+class ReleaseGateWorkflowTests(unittest.TestCase):
+    def workflow(self):
         with open(os.path.join(ROOT, ".github", "workflows",
                                "asr-eval-models.yml"), encoding="utf-8") as handle:
-            text = handle.read()
-        start = text.index("- name: Check the set against its lock")
-        end = text.find("- name:", start + 10)
-        return text[start:end if end != -1 else len(text)]
+            return handle.read()
 
-    def test_the_verdict_goes_to_the_job_summary_instead_of_continue_on_error(self):
-        step = self.step()
-        self.assertNotIn("continue-on-error", step,
-                         "a neutral step is invisible; the verdict belongs in "
-                         "the job summary")
-        self.assertIn("GITHUB_STEP_SUMMARY", step)
+    def test_dispatch_names_target_and_rerunnable_slot_selection(self):
+        text = self.workflow()
+        self.assertIn("target_sha:", text)
+        self.assertIn("slots:", text)
+        self.assertIn("ref: ${{ inputs.target_sha }}", text)
+        self.assertIn("include: ${{ fromJSON(needs.plan.outputs.matrix) }}", text)
+        self.assertIn("cancel-in-progress: false", text)
+        self.assertIn("push_probe:", text)
+        self.assertIn("if: inputs.push_probe != true", text)
+        self.assertIn('if [ "$PUSH_PROBE" = "true" ]; then', text)
+        self.assertIn("PUSH PROBE ONLY: testing whether the workflow token can push to this evaluation branch; this measures nothing.", text)
+        self.assertIn("git -C workflow commit --allow-empty", text)
+        self.assertIn("git -C workflow push origin \"HEAD:$branch\"", text)
 
-    def test_the_summary_line_names_all_three_outcomes(self):
-        step = self.step()
-        self.assertIn("match the lock", step)
-        self.assertIn("AUDIO DIFFERS", step)
-        self.assertIn("not comparable with earlier runs", step)
-        self.assertIn("FAILED TO RUN", step)
+    def test_set_and_output_gates_precede_scoring(self):
+        text = self.workflow()
+        lock_check = text.index("release_gate.py verify-set")
+        full_verify = text.index("build_set.py --verify")
+        transcribe = text.index("compare_models.py")
+        complete = text.index("release_gate.py verify-output")
+        score = text.index("tools/measure.py")
+        self.assertLess(lock_check, full_verify)
+        self.assertLess(full_verify, transcribe)
+        self.assertLess(transcribe, complete)
+        self.assertLess(complete, score)
+        self.assertIn("--require-complete", text)
+        self.assertIn("--canonical-lock", text)
+        self.assertIn("--srt-dir", text)
+
+    def test_completed_slot_artifacts_survive_another_slot_failure(self):
+        text = self.workflow()
+        self.assertIn("fail-fast: false", text)
+        record = text.index("record-results:")
+        self.assertIn("if: always() && needs.plan.result == 'success'", text[record:])
+        self.assertIn("actions/download-artifact@v4", text[record:])
+        self.assertIn("release_gate.py record-results", text[record:])
+        self.assertIn("Preserve the result table if the branch update is refused", text[record:])
+        self.assertIn("if: always()", text[record:])
+        self.assertIn("path: workflow/tests/asr-eval/RESULTS-v1.md", text[record:])
+        self.assertIn("retention-days: 7", text[record:])
+        upload = text.index("actions/upload-artifact@v4")
+        next_job = text.index("\n  record-results:", upload)
+        upload_block = text[upload:next_job]
+        self.assertIn("path: metrics-${{ matrix.slot }}-${{ matrix.model }}/", upload_block)
+        self.assertNotIn(".srt", upload_block)
+        self.assertNotIn("audio/", upload_block)
+        self.assertNotIn("refs/", upload_block)
+
+    def test_local_slot_plan_has_small_for_all_three_release_slots(self):
+        target = "50d0c354ffa2f1cc599c12adbe1ee7fb13ae851b"
+        jobs = release_gate.plan_matrix("msa,egyptian,long", target, "refs/heads/fix/eval")
+        gate_jobs = [job for job in jobs if job["model"] == "small"]
+        self.assertEqual({job["slot"] for job in gate_jobs},
+                         {"msa", "egyptian", "long"})
+        self.assertTrue(all(job["revision"] ==
+                            "536b0662742c02347bc0e980a01041f333bce120"
+                            for job in gate_jobs))
 
 
 class BuilderTests(unittest.TestCase):

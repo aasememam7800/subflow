@@ -132,6 +132,71 @@ class TestSrtAndReferences(unittest.TestCase):
             code = measure.main(["--refs", refs, "--srt", empty])
             self.assertEqual(code, 2)
 
+    def test_require_complete_writes_no_partial_score_json(self):
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            refs = os.path.join(folder, "refs")
+            srts = os.path.join(folder, "srts")
+            os.makedirs(refs)
+            os.makedirs(srts)
+            ref_path = os.path.join(refs, "msa-01.txt")
+            with open(ref_path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("0\t1000\tone two\n")
+            manifest_path = os.path.join(folder, "manifest.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                json.dump({"set": "v1", "clips": [{"id": "msa-01", "group": "msa"}]}, handle)
+            lock_path = os.path.join(folder, "set-v1.lock.json")
+            with open(ref_path, "rb") as handle:
+                digest = hashlib.sha256(handle.read()).hexdigest()
+            with open(lock_path, "w", encoding="utf-8") as handle:
+                json.dump({"set": "v1", "files": {"refs/msa-01.txt":
+                                                       {"sha256": digest}}}, handle)
+            result_path = os.path.join(folder, "result.json")
+            code = measure.main(["--set", folder, "--srt", srts,
+                                 "--group", "msa", "--require-complete",
+                                 "--json", result_path])
+            self.assertEqual(code, 4)
+            self.assertFalse(os.path.exists(result_path))
+
+    def test_group_score_uses_only_the_selected_complete_slot(self):
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            refs = os.path.join(folder, "refs")
+            srts = os.path.join(folder, "srts")
+            os.makedirs(refs)
+            os.makedirs(srts)
+            clips = [
+                {"id": "msa-01", "group": "msa"},
+                {"id": "eg-01", "group": "egyptian"},
+            ]
+            lock_files = {}
+            for clip in clips:
+                ref_path = os.path.join(refs, clip["id"] + ".txt")
+                with open(ref_path, "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write("0\t1000\thello\n")
+                with open(ref_path, "rb") as handle:
+                    lock_files["refs/" + clip["id"] + ".txt"] = {
+                        "sha256": hashlib.sha256(handle.read()).hexdigest()}
+            manifest_path = os.path.join(folder, "manifest.json")
+            with open(manifest_path, "w", encoding="utf-8") as handle:
+                json.dump({"set": "v1", "clips": clips}, handle)
+            lock_path = os.path.join(folder, "set-v1.lock.json")
+            with open(lock_path, "w", encoding="utf-8") as handle:
+                json.dump({"set": "v1", "files": lock_files}, handle)
+            with open(os.path.join(srts, "msa-01.srt"), "w", encoding="utf-8") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
+            result_path = os.path.join(folder, "msa-result.json")
+            code = measure.main(["--set", folder, "--srt", srts, "--group", "msa",
+                                 "--require-complete", "--json", result_path])
+            self.assertEqual(code, 0)
+            with open(result_path, encoding="utf-8") as handle:
+                result = json.load(handle)
+            self.assertEqual(result["summary"]["clips"], 1)
+            self.assertEqual(result["missing"], [])
+            self.assertEqual(list(result["groups"]), ["msa"])
+
 
 if __name__ == "__main__":
     unittest.main()

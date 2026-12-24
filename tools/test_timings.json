@@ -2376,6 +2376,7 @@
   "tests/test_fixed_names_do_not_collide.py",
   "tests/test_asr_windows.py",
   "tests/test_per_window_language.py",
-  "tests/test_per_cue_translation.py"
+  "tests/test_per_cue_translation.py",
+  "tests/test_release_gate.py"
  ]
 }
