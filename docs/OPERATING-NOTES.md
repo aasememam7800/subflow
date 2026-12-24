@@ -153,3 +153,36 @@ URL and the credential helper. Do not go looking for a new token, do not ask for
 one, and never put one in a URL or a transcript. The next rotation will happen
 without warning, which is why this is here rather than in the message that
 announced the last one. Written 24 December 2026.
+
+## A guard that asserts a spelling rejects correct code
+
+Three guards went red on correct work in one evening on 24 December 2026, and
+none of the three was a defect in the code it judged:
+
+- A probe guard asserted that `add_paths` returned within 0.5 seconds, and
+  refused a busy Windows runner at 2.62 s, 0.95 s, 0.59 s and 0.61 s across four
+  heads. The times were the runner's, not the code's. It now asserts thread
+  identity, which is the behaviour it was always about.
+- The uninstall census asserted that the delete line began with `del`, and
+  refused `if exist "%DEST%\%%F" del /q ...` written on one line - a correct
+  implementation. It now matches the command and its target anywhere in the line.
+- The blank-cue guard is the counter-example: it asserts that a consumer calls
+  `is_blank`, which is a behaviour, and it accepted every correct consumer while
+  refusing the one that tested the text itself.
+
+So a guard has two questions, and both have to be answered before it merges:
+
+- **Does removing the fix make it fail?** That is prevention, and it is what the
+  revert count in a pull request body measures.
+- **Does a correct alternative implementation still pass?** That is tolerance,
+  and nothing measures it unless someone asks.
+
+A guard that passes the first and fails the second is worse than no guard: it
+turns correct work red, and it teaches the next person to route around the check
+rather than to trust it. The spelling a guard reaches for is almost always the
+cheapest thing to assert and the wrong thing to promise.
+
+The practical test, before writing the assertion: name two other correct ways to
+do the same thing, and check the assertion accepts them. If it does not, assert
+the effect instead - that the consumer asked the question, that the command and
+its target appear in the line, that the thread is the one that started it.
