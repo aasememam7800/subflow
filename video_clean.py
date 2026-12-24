@@ -1460,6 +1460,8 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
                         diag.swallowed()
                 else:
                     log("demucs did not produce the separated file, continuing with the original audio")
+                    on_status(msg("Music separation did not finish, so this file is transcribed "
+                                  "from the original audio"))
         except Cancelled:
             # cache.json بيتكتب قبل الفصل، فلو سبنا vocals ناقص المحاولة الجاية
             # هتاخده كأنه كامل (reused) وتفرّغ نص الصوت وتطلع ترجمة ناقصة شكلها سليمة
@@ -1467,6 +1469,10 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
             raise
         except Exception:
             log("Music separation failed, continuing with the original audio:\n" + traceback.format_exc())
+            # فشل مش بيتقال للمستخدم كان بيخلي الملف يخلص كأنه تمام: ترجمة من صوت
+            # فيه الموسيقى، أو أسوأ، من غير ما حد يعرف إن الفصل ما اشتغلش
+            on_status(msg("Music separation did not finish, so this file is transcribed "
+                          "from the original audio"))
 
     if job["cancel"].is_set():
         raise Cancelled()
@@ -1487,6 +1493,8 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
             else:
                 log("Noise removal made no file, continuing with the original audio")
                 _remove_quietly(cleaned)
+                on_status(msg("Background noise removal failed, so this file is transcribed "
+                              "from the original audio"))
         except Cancelled:
             _remove_quietly(cleaned)
             raise
@@ -1494,6 +1502,8 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
             _remove_quietly(cleaned)
             log("Noise removal failed, continuing with the original audio:\n"
                 + traceback.format_exc())
+            on_status(msg("Background noise removal failed, so this file is transcribed "
+                          "from the original audio"))
 
     extras = []
     if settings.get("clean_video") and not has_video_stream(video):
@@ -1720,8 +1730,12 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     # يقلب الحكم لـtruncated. لازم كل الصفوف مش أول وآخر واحد بس: الصفين
     # لوحدهم بيعملوا فراغ وهمي بينهم، والـVAD بيلاقي كلام فيه فيتحسب
     # الملف مبتور وهو مغطّى بالكامل.
+    # الحكم بيتقال على الصوت اللي اتفرّغ فعلًا. بعد الretry اللي فوق الملف اللي
+    # اتمفرغ هو before_denoise، وspeech هو الملف المنضّف اللي VAD مش لاقي فيه
+    # كلام (ده سبب الـretry نفسه)، فالسؤال «فيه كلام في الفراغ ده؟» كان بيتسأل
+    # على تراك فاضي بالبناء، والحكم بيطلع «سليم» على تفريغ مقطوع.
     completeness = qc.transcription_completeness(
-        decoded_rows, duration or total_seconds, audio=speech, model=model)
+        decoded_rows, duration or total_seconds, audio=asr_track, model=model)
 
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
