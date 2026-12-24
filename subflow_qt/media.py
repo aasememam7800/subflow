@@ -90,6 +90,11 @@ class VideoSurface(QtWidgets.QGraphicsView):
         self.detach_video()
         if not HAVE_MEDIA or not path:
             return False
+        # مسار مش موجود مش «اتفتح»: المشغّل بيبلع المصدر ويسيب سطح أسود،
+        # والمستخدم بيشوف صورة مكسورة من غير سبب. الرفض هنا بيخلي الرسالة
+        # تتقال في مكانها بدل ما السطح يفضل ساكت.
+        if not os.path.isfile(str(path)):
+            return False
         try:
             self.player = QtMultimedia.QMediaPlayer(self)
             # جهاز بلا كارت صوت (رَنَر CI، أو صندوق من غير PulseAudio):
@@ -504,6 +509,9 @@ class PlayerCard(QtWidgets.QWidget):
             self.error.hide()
             self.surface.set_message("")
             self._watch_player()
+            # الفيديو بيفتح شغّال: القرار بتاع الوقت بيبدأ من أول ما الصورة
+            # تظهر، مش من زرار المستخدم. نفس اللي بيحصل لما يدوس play.
+            self.play_from_burn()
         else:
             self._timer.stop()
             # إطار ساكت معناه المستخدم مش عارف إذا كان الملف اتفتح ولا لأ
@@ -578,19 +586,26 @@ class PlayerCard(QtWidgets.QWidget):
         self.burned_path = str(path)
         return self.load_video(self.burned_path)
 
+    def play_from_burn(self):
+        """التشغيل بيبدأ مع الحرق: لو المؤشر برّه أي سطر، بنروح لبداية
+
+        السطر اللي جاي (أو المختار)، والسطر يظهر على الصورة في نفس اللحظة.
+        مكان واحد بيفتح التشغيل: الزرار، والملف اللي بيتفتح لوحده.
+        """
+        self.start_at_burn()
+        self.surface.play()
+        self.playing = True
+        self.play_btn.setText("\u23f8")
+        self.playToggled.emit(self.playing)
+
     def _toggle_play(self):
         if self.playing:
             self.surface.pause()
             self.playing = False
             self.play_btn.setText("\u25b6")
+            self.playToggled.emit(self.playing)
         else:
-            # التشغيل بيبدأ مع الحرق: لو المؤشر برّه أي سطر، بنروح لبداية
-            # السطر اللي جاي (أو المختار)، والسطر يظهر على الصورة في نفس اللحظة.
-            self.start_at_burn()
-            self.surface.play()
-            self.playing = True
-            self.play_btn.setText("\u23f8")
-        self.playToggled.emit(self.playing)
+            self.play_from_burn()
 
     def start_at_burn(self):
         """مكان التشغيل: السطر اللي المؤشر جوّاه، أو اللي بعده من أوله.

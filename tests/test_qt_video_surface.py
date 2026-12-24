@@ -226,6 +226,35 @@ class VideoSurfaceTest(unittest.TestCase):
                         "the surface stayed an empty box instead of saying the file "
                         "will not open (label: %r)" % card.error.text())
 
+    # ---------- الفتح والتشغيل ----------
+    def test_opening_a_video_starts_playing_without_a_press(self):
+        """الملف بيتفتح شغّال من أول السطر، مش واقف على أول إطار."""
+        from unittest import mock
+        rows = [Row(0.0, 1.0, "أول سطر"), Row(1.3, 2.5, "تاني سطر")]
+        card = self.card(rows)
+        played = []
+        with mock.patch.object(card.surface, "attach_video", return_value=True), \
+                mock.patch.object(card.surface, "play", side_effect=lambda: played.append(True)):
+            opened = card.load_video("/tmp/opened-here.mp4")
+        self.assertTrue(opened, "the file was reported as not opened")
+        self.assertEqual(played, [True],
+                         "the video opened and nothing started it: a person sees a still frame")
+        self.assertTrue(card.playing, "the card does not know it is playing")
+        self.assertEqual(card.surface.text, "أول سطر",
+                         "playback started somewhere other than the burn: %r" % (card.surface.text,))
+
+    def test_a_path_that_is_not_there_is_not_reported_as_opened(self):
+        """مسار مش موجود مش فيديو اتفتح: الرسالة بتتقال بدل سطح أسود ساكت."""
+        from subflow_qt import media
+        if not media.HAVE_MEDIA:
+            self.skipTest("no media backend here to open a path with")
+        card = self.card()
+        opened = card.load_video("/tmp/not-a-real-video-subflow.mp4")
+        self.assertFalse(opened, "a path that does not exist was reported as an opened video")
+        self.assertTrue(card.surface.message,
+                        "the surface stayed an empty box about a file that is not there")
+        self.assertFalse(card.playing, "the card says it is playing a file that is not there")
+
     # ---------- الكارت اللي تحت ----------
     def test_the_style_preview_steps_aside_when_the_video_shows_the_burn(self):
         """الفيديو بيحرق السطر حي، فالمعاينة الصغيرة بتاخد مساحة من غير فايدة."""
