@@ -525,6 +525,22 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------- مقاسات ----------
     @staticmethod
+    def _fit_dialog(dialog, width, height):
+        """أصغر مقاس نافذة: الرقم المطلوب، أو الشاشة المتاحة، أيهما أصغر.
+
+        النوافذ دي بتتفتح بمقاس أدنى ثابت (٧٦٠×٦٢٠ للترجمة، ٥٦٠×٣٢٠
+        للموسيقى). على شاشة ١٣٦٦×٧٦٨ بمقاس ١٤٠٪ الحد الأدنى ده بيطلع أطول من
+        الشاشة، والنافذة مش بتكبر ولا بتصغّر عنه، فزرايرها اللي تحت بتطلع بره
+        الشاشة. الشاشة سقف، واللي مش داخل بيتسكرول جوه الصفحة.
+        """
+        rect = MainWindow._available()
+        if rect is not None and rect.width() > 300 and rect.height() > 300:
+            width = min(int(width), max(320, rect.width() - 40))
+            height = min(int(height), max(240, rect.height() - 40))
+        dialog.setMinimumSize(int(width), int(height))
+        return dialog
+
+    @staticmethod
     def _available():
         screen = QtWidgets.QApplication.primaryScreen()
         if screen is None:
@@ -986,7 +1002,7 @@ class MainWindow(QtWidgets.QMainWindow):
             page = TranslatePage(self.engine, self.settings)
             dialog = _BusyPageDialog(page, self)
             dialog.setWindowTitle(tr("nav_translate"))
-            dialog.setMinimumSize(760, 620)
+            self._fit_dialog(dialog, 760, 620)
             QtWidgets.QVBoxLayout(dialog).addWidget(page)
             self._translate_dialog = dialog
         dialog.page.picker.set_path(path)
@@ -2813,7 +2829,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from .pages_music import MusicPage
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle(tr("nav_music"))
-        dialog.setMinimumSize(560, 320)
+        self._fit_dialog(dialog, 560, 320)
         layout = QtWidgets.QVBoxLayout(dialog)
         layout.addWidget(MusicPage(self.engine, self.settings))
         dialog.exec()
