@@ -14,20 +14,25 @@ destination exactly as it was, plus a temp file nothing reads. The rename is
 atomic on one directory on both POSIX and Windows, which is why the temp file is
 created beside the destination rather than in the system temp folder.
 
-That leftover is the one thing the rule leaves behind, so the next successful
-write to the same destination sweeps the ones old enough that no living write
-could still own them - see `_sweep_stale_parts`.
+That leftover is the one thing the rule leaves behind. Before a writer creates
+its own temp, it removes the ones that carry this same destination's prefix and
+are old enough to be abandoned - and it never lets that decide whether the save
+succeeded. See `part_prefix` and `_sweep_stale_parts`.
 
 The caller's block is the write. Anything raised inside it, and any failure of
 the rename itself, leaves the destination untouched and removes the temp file.
 """
 import errno
 import contextlib
+import hashlib
+import logging
 import os
 import shutil
 import tempfile
 import time
 from contextlib import contextmanager
+
+LOGGER = logging.getLogger("subflow.atomic_write")
 
 
 def _sync_folder(folder):
@@ -113,20 +118,34 @@ def _remove_quietly(path):
 
 # A process killed between the fsync and the rename leaves its temp file beside
 # the destination. Nothing reads it, so without this it would sit there for
-# good: a folder of hidden .part files that grows with every crash.
-STALE_PART_AGE_SECONDS = 24 * 60 * 60
+# good. An hour is long past any write this app does: a save still running an
+# hour later is not a save any more.
+STALE_PART_AGE_SECONDS = 60 * 60
 
 
-def _sweep_stale_parts(folder, name):
-    """Remove temp files this destination's own writes left behind.
+def part_prefix(path):
+    """The temp-name prefix that belongs to this destination and no other.
 
-    Two limits, both deliberate. Only names carrying this destination's temp
-    prefix are considered, so a sweep for one file cannot reach another's. And
-    only files older than STALE_PART_AGE_SECONDS are removed: a younger one may
-    belong to a write another process is doing right now, and deleting it would
-    break that write instead of cleaning up after a dead one.
+    The prefix is a digest of the destination's full path, not of its file name,
+    so a temp for `subs.docx.bak` can never look like a temp for `subs.docx`, and
+    two destinations in one folder never share a prefix. It is short on purpose:
+    a long document name plus a random suffix is what runs into the Windows path
+    limit, and a temp does not need to be readable to be swept.
     """
-    prefix = "." + name + "."
+    digest = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
+    return ".subflow-part-%s." % digest[:16]
+
+
+def _sweep_stale_parts(folder, prefix):
+    """Remove this destination's own temps that are old enough to be abandoned.
+
+    What the name and the age prove: the file is a temp this destination left,
+    and it is older than any write here takes. What they cannot prove is that no
+    process still owns it - a write that took more than an hour would have its
+    temp swept by another save to the same destination. That is the honest
+    limit, and it is why the sweep touches nothing else: not a neighbouring
+    destination, not a temp of unknown age.
+    """
     try:
         entries = os.listdir(folder)
     except OSError:
@@ -174,8 +193,14 @@ def atomic_path(path):
     """
     folder = os.path.dirname(os.path.abspath(path)) or "."
     os.makedirs(folder, exist_ok=True)
-    descriptor, temp = tempfile.mkstemp(
-        prefix="." + os.path.basename(path) + ".", suffix=".part", dir=folder)
+    prefix = part_prefix(path)
+    # قبل ما نعمل الملف المؤقت بتاعنا، بنشيل اللي سابته كتابة ماتت لنفس الهدف.
+    # التنضيف ما بيقررش نجاح الحفظ: أي حاجة تفشل هنا بتتسجل وبتتساب والحفظ بيكمل
+    try:
+        _sweep_stale_parts(folder, prefix)
+    except Exception as error:
+        LOGGER.warning("could not sweep stale parts beside %s: %s", path, error)
+    descriptor, temp = tempfile.mkstemp(prefix=prefix, suffix=".part", dir=folder)
     os.close(descriptor)
     try:
         yield temp
@@ -184,8 +209,6 @@ def atomic_path(path):
             _keep_mode(path, temp)
         _replace(temp, path)
         _sync_folder(folder)
-        # بعد ما الحفظ ينجح، الأجزاء اللي سابها حفظ مات قبل كده بتتنضف
-        _sweep_stale_parts(folder, os.path.basename(path))
     except BaseException:
         _remove_quietly(temp)
         raise
