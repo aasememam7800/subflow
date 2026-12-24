@@ -52,16 +52,37 @@ def load_timings():
     return files, default, (list(declared) if isinstance(declared, list) else None)
 
 
+def committed_weight(name, table):
+    """الوزن الملتزم لملف، أو None لما الجدول ما يقولش وزنًا صالحًا.
+
+    A 0.0 in `files` is not a cost. `docs/test-harness-notes.md` says it cannot be
+    told apart from a file that ran nothing, and the planner used to take it at
+    face value: a file priced at zero lands in a shard as if it were free, which
+    is the shape that put a 22-minute file in a shard and hung it for 34 minutes.
+    A file with no entry and a file with a zero entry are the same thing here:
+    no usable weight, so the default, and named as unmeasured so the table gets
+    fixed instead of silently under-pricing the file.
+    """
+    if name not in table:
+        return None
+    try:
+        value = float(table[name])
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def weights(files, table, default):
     out = []
     unmeasured = []
     for path in files:
         name = rel(path)
-        if name in table:
-            out.append((path, float(table[name])))
-        else:
+        weight = committed_weight(name, table)
+        if weight is None:
             out.append((path, default))
             unmeasured.append(name)
+        else:
+            out.append((path, weight))
     return out, unmeasured
 
 
@@ -80,7 +101,7 @@ def unmeasured_problems(unmeasured, declared, table):
     for name in sorted(measured_now - listed):
         problems.append("%s has no weight and is not in _unmeasured" % name)
     for name in sorted(listed - measured_now):
-        if name in table:
+        if committed_weight(name, table) is not None:
             problems.append("%s is in _unmeasured but the table gives it a weight"
                             % name)
         else:
