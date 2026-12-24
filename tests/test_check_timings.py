@@ -177,7 +177,17 @@ class MeasuredCostTests(unittest.TestCase):
         """
         name = self.heaviest()
         committed = float(self.committed[name])
+        # The variation has to be a variation. If the heaviest committed cost
+        # were 0.0, `committed * 1.2` would be 0.0 too, the measured cost would
+        # equal the committed one, and this test would assert nothing about a
+        # difference while still passing - the shape of a sweep that never
+        # varied what it claims to vary.
+        self.assertGreater(committed, 0.0,
+                           "the heaviest committed cost is %r, so the 1.2x below "
+                           "varies nothing" % committed)
         path = self.shard({name: committed * 1.2})
+        self.assertNotEqual(committed, committed * 1.2,
+                            "the variation collapsed to no difference")
         code, text = self.run_check("--expect", "1", path)
         self.assertEqual(0, code, text)
         self.assertIn("whose cost differs but not in the direction that hurts",
