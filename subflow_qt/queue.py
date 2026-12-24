@@ -223,6 +223,12 @@ class QueueRow(QtWidgets.QFrame):
         self.name = label("", "QueueName")
         self.name.setAlignment(QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter)
         self.name.setFixedHeight(17)
+        # عرض الليبل ما يتحددش بنصه: لو الليّ أوت بيديه عرض على حسب sizeHint،
+        # كتابة نص مقصوص بتصغّر الليبل، فالغرفة اللي القص اتحسب عليها بتكبر
+        # عنه والنص بيطلع أوسع منه لفة كاملة (اتقاس على ويندوز: ٧٤ من ٣٢٠
+        # عرض). Ignored بيخلّي العرض من الليّ أوت بس، والقص بيتقارب في لفة.
+        self.name.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                QtWidgets.QSizePolicy.Preferred)
         # تغيير الخط (ثيم، مقاس واجهة، شاشة بمعدل تكبير مختلف) بيغيّر قياسات
         # النص من غير أي resize للصف، فالقص القديم بيفضل على الشاشة. الفلتر
         # ده بيوصل التغيير للي بيحسب القص.
@@ -619,6 +625,9 @@ class QueueRow(QtWidgets.QFrame):
             room = _name_room(self.contentsRect().width(),
                               self.chip.sizeHint().width())
             if width_before > 0:
+                # عرض الليبل هو الحكم، مش الحساب من عرض الصف: الاتنين
+                # بيتفقوا بعد الليّ أوت، والليبل أضيق لما يكون فيه إطار أو
+                # شارة أوسع من sizeHint.
                 room = min(room, width_before)
             self._last_room = room
             elided = metrics.elidedText(full, QtCore.Qt.ElideMiddle, room)

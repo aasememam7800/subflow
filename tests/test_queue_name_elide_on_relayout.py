@@ -32,6 +32,11 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # متزامن والقص بيقع جوّاه.
 COMMON = r'''
 import os, shutil, subprocess, sys, tempfile
+# السيناريو بيطبع اسم عربي، وstdout في الساب-بروسيس بياخد ترميز البيئة: على
+# ويندوز cp1252، فطباعة العربي بتموت بـUnicodeEncodeError قبل أي حكم. الترميز
+# بيتحدد هنا صريح بدل ما يتساب لبيئة التشغيل.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = %(root)r
 sys.path.insert(0, ROOT)
