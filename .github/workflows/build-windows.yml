@@ -98,6 +98,39 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         run: python tools/shard_plan.py --check --of 4
 
+  # A clean Windows machine installs the pinned set with --require-hashes, and
+  # nothing else. It exists because the lock was once assembled with
+  # `pip download --platform win_amd64` run on a Linux interpreter: pip resolves
+  # wheel tags for the target but evaluates environment markers for the
+  # interpreter it runs on, so `platform_system == "Windows"` was false and
+  # colorama - which tqdm declares only on Windows - never entered the tree. A
+  # green run of that command on Linux proved nothing about the marker, and this
+  # job is the thing that does. Do not delete it as slow: it is the only place
+  # the lock is installed the way a person's machine installs it.
+  pinned-install:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (64-bit)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+
+      - name: Install the pinned set into a clean environment
+        shell: pwsh
+        run: |
+          python -m venv "$env:RUNNER_TEMP\pinned"
+          "$env:RUNNER_TEMP\pinned\Scripts\python.exe" -m pip install --require-hashes --no-cache-dir -r requirements-win-py311.txt
+
+      - name: The packages the app imports are the ones that landed
+        shell: pwsh
+        run: |
+          "$env:RUNNER_TEMP\pinned\Scripts\python.exe" -c "import faster_whisper, ctranslate2, sentencepiece, pysubs2, tkinterdnd2, fpdf2, arabic_reshaper, bidi, uharfbuzz; print('imports ok')"
+
   # The suite used to be one 27-minute step. It is four parallel shards now,
   # balanced by measured cost (tools/test_timings.json) rather than by count,
   # because two files are two thirds of the time.

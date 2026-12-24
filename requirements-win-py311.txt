@@ -13,15 +13,13 @@
 # whole tree, not just the top of it. pyinstaller and pip are deliberately not
 # here: they build the app, they are not something a person's machine installs.
 #
-# Regenerate after changing requirements.txt, on a machine with the network.
-# The requirement list is the nine runtime packages, never requirements.txt
-# itself (it carries the build tools):
-#   python -m pip download --only-binary=:all: --platform win_amd64 \
-#       --python-version 311 --implementation cp --abi cp311 -d /tmp/whl \
-#       faster-whisper==1.2.1 ctranslate2==4.9.3 sentencepiece==0.2.3 \
-#       pysubs2==1.8.1 tkinterdnd2==0.7.0 fpdf2==2.9.0 arabic-reshaper==3.1.0 \
-#       python-bidi==0.6.12 uharfbuzz==0.57.0
-#   then write "name==version --hash=sha256:<sha256 of that wheel>" for each.
+# Regenerate after changing requirements.txt, on a machine with the network -
+# and on Windows. The command below resolves for win_amd64 but runs on whatever
+# interpreter runs it, so a marker like `platform_system == "Windows"` is FALSE
+# there and the dependency it guards never enters the tree. That is how colorama
+# was missed: tqdm declares it only on Windows, and this file was assembled from
+# a resolution run where the marker was false. The Windows install job in
+# .github/workflows/build-windows.yml is what catches the next one.
 #
 # Platform: CPython 3.11 on Windows x86-64, which is the only thing the app
 # targets. On another interpreter or CPU these wheels do not apply and pip
@@ -38,6 +36,9 @@ av==18.1.1 \
 
 click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
+
+colorama==0.4.6 \
+    --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
 
 ctranslate2==4.9.3 \
     --hash=sha256:cec393cff08f33a8cd2b382921f818e8caa2a7e9b8ba7a3d1a56e7dd75ec95da
