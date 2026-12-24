@@ -1861,6 +1861,32 @@ def burnable_rows(subs):
         return []
 
 
+# أنواع الصوت اللي MP4 بيشيلها وكل مشغل بيفتحها. أي حاجة تانية (flac، pcm،
+# vorbis، opus، wma، dts) بتتنسخ بـ-c:a copy بنجاح من ffmpeg، والملف بيفتح
+# من غير صوت على QuickTime ومعرض صور الموبايل، ومفيش حاجة بتقول للمستخدم ليه.
+MP4_AUDIO_COPY = ("aac", "mp3", "ac3", "eac3", "alac")
+
+
+def audio_codecs(path):
+    """أنواع مسارات الصوت في المصدر، أو None لما ffprobe مش موجود/فشل."""
+    probe = tool_path("ffprobe")
+    if not probe:
+        return None
+    try:
+        done = subprocess.run(
+            [probe, "-v", "error", "-select_streams", "a", "-show_entries",
+             "stream=codec_name", "-of", "json", path],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            creationflags=NO_WINDOW, timeout=60)
+        if done.returncode != 0:
+            return None
+        data = json.loads((done.stdout or b"").decode("utf-8", "replace") or "{}")
+    except Exception:
+        log("Could not read the source's audio codec:\n" + traceback.format_exc())
+        return None
+    return [str(stream.get("codec_name") or "") for stream in data.get("streams") or []]
+
+
 def burn_subs(video, srt_path, job, on_status, style="", top=False):
     """بيحرق الترجمة على الفيديو. خطوة اختيارية بعد ما الترجمة تخلص.
 
@@ -1892,6 +1918,14 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
     # طول، فقتل العملية في النص (قفل الجهاز، إنهاء المهمة) كان بيسيب mp4 ناقص
     # بنفس اسم الناتج الجاهز، والحرق اللي بعده ياخد _2 ويسبه جنبه.
     temp = os.path.join(OUT_DIR, ".part-" + os.path.basename(target))
+    # الصوت بيتقرر قبل الترميز، مش بعد فشله: ffmpeg بيقبل flac جوّه mp4، فـcopy
+    # "بينجح" والملف بيطلع صامت على مشغلات كتير. لو الحاوية مش شايلة الكوديك،
+    # بيتحوّل لـaac من الأول، والسبب بيتكتب في السجل.
+    codecs = audio_codecs(video)
+    copy_audio = codecs is None or all(name in MP4_AUDIO_COPY for name in codecs)
+    if codecs and not copy_audio:
+        log("Burning: the source audio (%s) cannot play inside an MP4, so it is re-encoded to AAC"
+            % ", ".join(sorted(set(name or "?" for name in codecs))))
     on_status(msg("Burning the subtitles into the video (re-encode, takes time)"))
 
     def burn_cmd(audio):
@@ -1909,15 +1943,19 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
         ] + audio + [temp]
 
     try:
-        run_cmd(burn_cmd(["-c:a", "copy"]), job, cwd=burn_dir)
+        run_cmd(burn_cmd(["-c:a", "copy"] if copy_audio
+                         else ["-c:a", "aac", "-b:a", "160k"]), job, cwd=burn_dir)
     except Cancelled:
         # زي الفرعين التانيين: الملف الناقص بيبان كأنه ناتج جاهز، فبنمسحه
         _remove_quietly(temp)
         raise
     except Exception:
+        _remove_quietly(temp)
+        if not copy_audio:
+            # الكوديك اتحوّل قبل الترميز خلاص: الفشل مش من الصوت، فمفيش محاولة تانية
+            raise
         # بعض الأصوات (pcm وwma مثلًا) مينفعش تتنسخ جوّه mp4: نحوّلها لـaac ونحاول تاني
         log("Burning with the original audio failed, retrying with AAC audio:\n" + traceback.format_exc())
-        _remove_quietly(temp)
         try:
             run_cmd(burn_cmd(["-c:a", "aac", "-b:a", "160k"]), job, cwd=burn_dir)
         except Cancelled:
