@@ -254,6 +254,71 @@ jobs:
             | jq -r '.prerelease, .tag_name, (.assets[]?.name)'
           echo "attached to a prerelease, which releases/latest does not return"
 
+      # ---- what happens to the two targets afterwards ----
+      #
+      # A rehearsal that leaves its artifacts behind is not a rehearsal, it is a
+      # release with a worse label. The prerelease carries a 2 MB file wearing the
+      # real installer's filename: anyone who downloads it expecting an installer has
+      # been handed a trap, and in three weeks that includes us. So a green run
+      # deletes both targets, and then reads both back rather than trusting the
+      # delete commands - a cleanup that silently does nothing is worse than none.
+      #
+      # A failed run deletes nothing. Its targets are the thing to look at, and the
+      # step after this one names them so the next person knows where to look. The
+      # asymmetry is deliberate: the evidence for a good run is in the log, the
+      # evidence for a bad one is often in what it left on the remote.
+      - name: Delete the rehearsal targets, and prove they are gone
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.public_targets }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          remote="${{ github.server_url }}/${{ github.repository }}.git"
+          auth=(-c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)")
+          # Both deletes may legitimately find nothing to delete; what must not
+          # happen is either target surviving, and the two reads below decide that.
+          #
+          # There is no delete-by-tag endpoint - DELETE on
+          # /releases/tags/<tag> answers 404 - so the release is resolved to an id
+          # first. Found by doing it: the first version of this step deleted by tag,
+          # and the read-back below would have failed the run on a release that was
+          # still there.
+          release_id=$(gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0" \
+                         --jq '.id' 2>/dev/null || true)
+          if [ -n "$release_id" ]; then
+            gh api -X DELETE "repos/${{ github.repository }}/releases/$release_id"
+          else
+            echo "no rehearsal release to delete"
+          fi
+          git "${auth[@]}" push "$remote" --delete builds-rehearsal \
+            || echo "no rehearsal branch to delete"
+          if gh api "repos/${{ github.repository }}/releases/tags/rehearsal-v0.0.0" \
+               > /dev/null 2>&1; then
+            echo "::error::the release rehearsal-v0.0.0 still exists after deletion, so a file named like the installer is still on the releases page"
+            exit 1
+          fi
+          if git "${auth[@]}" ls-remote --heads "$remote" builds-rehearsal | grep -q .; then
+            echo "::error::the branch builds-rehearsal still exists after deletion"
+            exit 1
+          fi
+          echo "both rehearsal targets are gone: no release on rehearsal-v0.0.0, no branch builds-rehearsal"
+          # The tag rehearsal-v0.0.0 is left in place on purpose: it carries no file,
+          # nothing can download it, and the next dispatch reuses it instead of
+          # creating a second name to keep track of.
+
+      - name: Say which targets a failed run left behind
+        if: ${{ failure() && github.event_name == 'workflow_dispatch' && inputs.public_targets }}
+        run: |
+          {
+            echo "### This rehearsal failed, and left its targets in place on purpose"
+            echo ""
+            echo "Look at what the run produced before assuming it produced nothing:"
+            echo "- branch \`builds-rehearsal\`"
+            echo "- prerelease \`rehearsal-v0.0.0\`"
+            echo ""
+            echo "Neither is reachable from \`releases/latest\` or from the \`builds\` branch an installed copy reads, so no one running the app can see either. A green run deletes both; this one did not, so the next person can inspect them."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Say what this rehearsal proved, and what it did not
         if: always()
         run: |

@@ -175,7 +175,13 @@ class ComparisonsLiveInTheScriptTest(unittest.TestCase):
 
 
 REHEARSAL = os.path.join(HERE, ".github", "workflows", "publish-rehearsal.yml")
-PUBLIC = ("gh release upload", "refs/heads/builds:refs/heads/builds-rehearsal")
+# Every call that writes state anyone could reach. The two targets the rehearsal
+# owns are in here as well as the two it must never touch: a delete is public state
+# too, and a step that removes a target without the dispatch gate is a step that can
+# remove it on a pull request run.
+PUBLIC = ("gh release upload",
+          "refs/heads/builds:refs/heads/builds-rehearsal",
+          "releases/tags/rehearsal-v0.0.0")
 
 
 class RehearsalWorkflowTest(unittest.TestCase):
@@ -209,6 +215,61 @@ class RehearsalWorkflowTest(unittest.TestCase):
         self.assertEqual([], ungated,
                          "these steps write public state without the dispatch gate: "
                          + ", ".join(str(name) for name in ungated))
+
+    def steps(self):
+        return self.document()["jobs"]["rehearse"]["steps"]
+
+    def step_named(self, needle):
+        found = [step for step in self.steps()
+                 if needle in (step.get("name") or "")]
+        self.assertEqual(1, len(found),
+                         "the rehearsal has %d steps named %r, so this check is "
+                         "reading the wrong thing" % (len(found), needle))
+        return found[0]
+
+    def test_a_green_rehearsal_deletes_both_targets_and_proves_it(self):
+        """What it created, it removes - and then looks, rather than trusting the delete.
+
+        Read as text, which is a proxy: it cannot prove the delete ran. What it can
+        do is fail if the delete is removed, if the read-back is removed, or if the
+        step stops being gated on success. The run is what proves the behaviour.
+        """
+        step = self.step_named("Delete the rehearsal targets")
+        gate = str(step.get("if") or "")
+        self.assertIn("success()", gate,
+                      "cleanup runs on a failed rehearsal, which throws away the thing "
+                      "a failure is for: what the run actually produced")
+        self.assertIn("public_targets", gate)
+        self.assertIn("workflow_dispatch", gate)
+        body = step.get("run") or ""
+        # Delete by id: there is no delete-by-tag endpoint, and DELETE on
+        # /releases/tags/<tag> answers 404 - which the read-back below then reports
+        # as a release that survived, so the run fails on a cleanup that never ran.
+        self.assertIn("--jq '.id'", body)
+        self.assertIn("releases/$release_id", body)
+        self.assertIn("-X DELETE", body)
+        self.assertIn("releases/tags/rehearsal-v0.0.0", body)
+        self.assertIn("--delete builds-rehearsal", body)
+        # The read-back is the half that matters: a delete that quietly does nothing
+        # leaves a file wearing the installer's name on the releases page.
+        self.assertIn('ls-remote --heads "$remote" builds-rehearsal', body)
+        self.assertIn("still exists after deletion", body)
+        self.assertEqual(2, body.count("exit 1"),
+                         "the cleanup has %d failure exits, and both targets have to "
+                         "be able to fail it" % body.count("exit 1"))
+
+    def test_a_failed_rehearsal_leaves_its_targets_and_names_them(self):
+        """A failed run keeps what it made, and says where to look."""
+        step = self.step_named("Say which targets a failed run left behind")
+        gate = str(step.get("if") or "")
+        self.assertIn("failure()", gate)
+        self.assertIn("public_targets", gate)
+        body = step.get("run") or ""
+        self.assertIn("builds-rehearsal", body)
+        self.assertIn("rehearsal-v0.0.0", body)
+        self.assertNotIn("-X DELETE", body,
+                         "a failed rehearsal deletes its targets, so the thing a "
+                         "failure is for is gone")
 
     def test_the_rehearsal_push_is_given_a_credential(self):
         """A push to an https remote has no credential of its own.
