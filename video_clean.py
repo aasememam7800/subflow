@@ -2935,12 +2935,6 @@ class App:
         self.timing.bind("<<ComboboxSelected>>", self.on_timing)
         i18n.on_language_change(
             lambda: fill_choices(self.timing, TIMING_OPTIONS, self.settings.get("timing", "fast")))
-        self.word_var = tk.BooleanVar(value=bool(self.settings.get("word_times", True)))
-        tk.Checkbutton(self.timing_row, text=t("Word timestamps (keeps the timing right)"),
-                       variable=self.word_var, command=self.on_word_times,
-                       bg="#ffffff", fg="#585254", font=("Segoe UI", 10), anchor="e",
-                       activebackground="#ffffff", selectcolor="#ffffff").pack(
-            side="right", padx=(0, 18))
 
         self.denoise_var = tk.BooleanVar(value=bool(self.settings.get("denoise", False)))
         self.denoise_check = tk.Checkbutton(
@@ -3671,11 +3665,6 @@ class App:
         save_settings(self.settings)
         log("Computation: %s (compute_type %s)"
             % (choice, model_args(self.settings).get("compute_type")))
-
-    def on_word_times(self):
-        self.settings["word_times"] = bool(self.word_var.get())
-        save_settings(self.settings)
-        log("Word timestamps: %s" % self.settings["word_times"])
 
     def on_demucs(self):
         self.settings["demucs"] = bool(self.demucs_var.get())
