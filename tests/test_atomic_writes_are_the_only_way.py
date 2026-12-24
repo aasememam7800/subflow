@@ -18,6 +18,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -213,6 +214,164 @@ class ConcurrentSaveTest(unittest.TestCase):
         self.assertEqual(len(loaded["files"]), 1)
         leftovers = [name for name in os.listdir(self.folder) if name.endswith(".part")]
         self.assertEqual(leftovers, [])
+
+
+class OurOwnWritersQueueOnOneDestination(unittest.TestCase):
+    """حفظين لنفس الملف في نفس اللحظة: واحد يستنى التاني، مش واحد يخسر.
+
+    الدليل اللي جه من الـCI: ثمانية خيوط بتحفظ مشروع واحد، واحدة منهم طلعت
+    بـ«could not replace ... after 5 attempt(s): [WinError 5] Access is denied»
+    على main. المشكلة مش في إعادة المحاولة - الخمس محاولات مقاسة عشان الحفظ
+    يفضل جوه فريم - المشكلة إن مفيش طابور: اتنين من كتابنا كانوا بيتسابقوا على
+    نفس الهدف، واللي بيخسر بياخد خطأ بعد ما الميزانية تخلص.
+
+    الاختبار مش «ثمانية خيوط ويا رب يتصادموا»: الـrename نفسه بيتغلّف بعدّاد
+    وتأخير، فالتداخل بقى مقاس ومكتوب. على الكود القديم التداخل بيحصل (وده
+    اللي بيخسر الحفظ)، وعلى الجديد بيبقى ١.
+    """
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.path = os.path.join(self.folder, "project.subflow")
+
+    def _save_eight(self, path, delays=0.02):
+        import atomic_write
+        inside = threading.Lock()
+        active = [0]
+        peak = [0]
+        original = atomic_write._replace
+
+        def watched(temp, destination):
+            with inside:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            try:
+                time.sleep(delays)          # نفس النافذة اللي السباق محتاجها
+                return original(temp, destination)
+            finally:
+                with inside:
+                    active[0] -= 1
+
+        errors = []
+        barrier = threading.Barrier(8)
+
+        def save(index):
+            try:
+                barrier.wait(timeout=10)
+                project.save({"files": ["file-%d.mp4" % index]}, path)
+            except Exception as error:      # noqa: BLE001 - النقطة إننا نشوفه
+                errors.append("%s: %s" % (type(error).__name__, error))
+
+        atomic_write._replace = watched
+        try:
+            threads = [threading.Thread(target=save, args=(index,))
+                       for index in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+        finally:
+            atomic_write._replace = original
+        return errors, peak[0]
+
+    def test_two_writers_of_one_destination_never_rename_at_once(self):
+        errors, peak = self._save_eight(self.path)
+        self.assertEqual(errors, [], "a concurrent save failed: %s" % errors)
+        self.assertEqual(1, peak,
+                         "%d writers were inside the rename of one destination at "
+                         "the same time; the retry budget is what loses that race"
+                         % peak)
+
+    def test_different_destinations_do_not_wait_for_each_other(self):
+        """القفل على الهدف، مش قفل واحد للوحدة: حفظين لملفين مختلفين بيتوازوا."""
+        import atomic_write
+        other = os.path.join(self.folder, "other.subflow")
+        inside = threading.Lock()
+        active = [0]
+        peak = [0]
+        original = atomic_write._replace
+
+        def watched(temp, destination):
+            with inside:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            try:
+                time.sleep(0.05)
+                return original(temp, destination)
+            finally:
+                with inside:
+                    active[0] -= 1
+
+        barrier = threading.Barrier(2)
+
+        def save(path, index):
+            barrier.wait(timeout=10)
+            project.save({"files": ["file-%d.mp4" % index]}, path)
+
+        atomic_write._replace = watched
+        try:
+            threads = [threading.Thread(target=save, args=(path, index))
+                       for index, path in enumerate((self.path, other))]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+        finally:
+            atomic_write._replace = original
+        self.assertEqual(2, peak[0],
+                         "two saves to different files did not overlap, so the lock "
+                         "is not per destination (peak %d)" % peak[0])
+
+    def test_a_destination_another_process_holds_still_lands(self):
+        """القفل مش بديل لإعادة المحاولة: قفلنا ما بيوصلش لعملية تانية.
+
+        الـrename نفسه بيرفض مرتين (زي عملية تانية ماسكة الملف لحظة)، والحفظ
+        لازم يعدّي في التالتة. ده النص التاني اللي القفل ما بيغطيهوش.
+        """
+        import atomic_write
+        original = os.replace
+        attempts = []
+
+        def refuse_twice(temp, destination):
+            attempts.append(destination)
+            if len(attempts) < 3:
+                raise PermissionError(13, "Access is denied")
+            return original(temp, destination)
+
+        os.replace = refuse_twice
+        try:
+            project.save({"files": ["a.mp4"]}, self.path)
+        finally:
+            os.replace = original
+        self.assertEqual(3, len(attempts),
+                         "the save did not retry past a held destination: %d attempts"
+                         % len(attempts))
+        with open(self.path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["files"], ["a.mp4"])
+
+    def test_the_give_up_still_ends_at_the_same_budget(self):
+        """متوافق مع test_interrupted_export_keeps_the_file: نفس السقف، مش سقف تاني."""
+        import atomic_write
+        original = os.replace
+        attempts = []
+
+        def refuse(temp, destination):
+            attempts.append(destination)
+            raise PermissionError(13, "Access is denied")
+
+        os.replace = refuse
+        try:
+            with self.assertRaises(Exception) as caught:
+                project.save({"files": ["a.mp4"]}, self.path)
+        finally:
+            os.replace = original
+        self.assertEqual(atomic_write.REPLACE_ATTEMPTS, len(attempts),
+                         "the lock changed the retry budget")
+        self.assertIn("attempt", str(caught.exception))
+        self.assertEqual([], [name for name in os.listdir(self.folder)
+                              if name.endswith(".part")],
+                         "a failed save left a temp beside the destination")
 
 
 if __name__ == "__main__":
