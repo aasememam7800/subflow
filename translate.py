@@ -400,6 +400,11 @@ def translate_texts(models_dir, src, dst, texts, progress=None, cancel=None):
         if not is_installed(models_dir, pair):
             raise RuntimeError(t("The model is not installed: ") + pair)
     output = list(texts)
+    # الكارت الفاضي بيفضل فاضي: مالوش نص يترجم، ومحرك ممكن يرجّعله كلام
+    # من عنده - وساعتها السطر اللي الملف قال إن الشاشة تفضى عنده كان هيرسم
+    # نص. بنرجّعه زي ما جه، هو نفسه، مش ترجمة.
+    blank = {index for index, text in enumerate(output)
+             if not str(text or "").strip()}
     for position, pair in enumerate(pairs):
         step = []
         total = len(output)
@@ -412,6 +417,9 @@ def translate_texts(models_dir, src, dst, texts, progress=None, cancel=None):
                 done = min(total, index + 16)
                 progress(position, len(pairs), done, total)
         output = step
+    for index in blank:
+        if index < len(output):
+            output[index] = texts[index]
     return output
 
 

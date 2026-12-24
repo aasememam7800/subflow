@@ -105,10 +105,17 @@ class ExportRefusesTheSource(unittest.TestCase):
     def target_for(self, window, folder):
         return os.path.join(folder, window.batch.preset.output_name(self.entry.path) + ".srt")
 
-    def test_the_window_reads_fewer_lines_than_the_file_holds(self):
-        """الحاجة اللي بتخلّي الكتابة فوق الملف خسارة: الكارت الفاضي مش في الشباك."""
+    def test_the_window_reads_every_line_the_file_holds(self):
+        """الشباك بقى بيقرا الكارت الفاضي، فالفايل والشباك متفقين على العدد.
+
+        قبل #349 القارئ كان بيرمي الكارت اللي نصّه فاضي، فالشباك كان بيقرا
+        سطرين من تلاتة - وده كان الخسارة اللي بتخلّي الكتابة فوق الملف
+        كارثة. القارئ بقى بيحتفظ بيه (subtitles.is_blank)، فالخسارة دلوقتي
+        مش في العدد: هي إن الملف نفسه بيتستبدل باللي الشباك شايفه، بأي فرق
+        بينهم - ترميز، تنسيق، أو كارت الشباك مش بيمثّله.
+        """
         window = self.make()
-        self.assertEqual(2, len(window.lineset.lines))
+        self.assertEqual(3, len(window.lineset.lines))
         self.assertIn(b"\n\n2\n00:00:02,000 --> 00:00:03,000\n\n", self.original)
 
     def test_an_export_to_the_source_path_refuses_and_the_file_is_untouched(self):
