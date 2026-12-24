@@ -98,21 +98,5 @@ class SeamTests(unittest.TestCase):
         self.assertEqual(qc.drop_seam_repeat(previous, following), following)
 
 
-class SplitRowTests(unittest.TestCase):
-    def test_a_cue_across_the_boundary_becomes_two_cues_with_their_own_times(self):
-        halves = qc.split_row_at((0.0, 4.0, "one two three four"), 2.0)
-
-        self.assertEqual(halves, [(0.0, 2.0, "one two"), (2.0, 4.0, "three four")])
-
-    def test_a_cue_that_does_not_touch_the_boundary_is_left_alone(self):
-        self.assertEqual(qc.split_row_at((0.0, 2.0, "one two"), 3.0),
-                         [(0.0, 2.0, "one two")])
-
-    def test_a_single_word_across_the_boundary_keeps_its_text_on_the_first_half(self):
-        halves = qc.split_row_at((0.0, 4.0, "hello"), 2.0)
-
-        self.assertEqual(halves, [(0.0, 2.0, "hello"), (2.0, 4.0, "")])
-
-
 if __name__ == "__main__":
     unittest.main()

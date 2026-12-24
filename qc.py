@@ -762,23 +762,6 @@ def drop_seam_repeat(previous_text, next_text, limit=12):
     return " ".join(_words(next_text)[count:])
 
 
-def split_row_at(row, boundary):
-    """صف واقف على حد نافذتين: نصير صفين، كل واحد بوقته وبجزء النص اللي وقته.
-
-    النص بيتقسم عند أقرب مسافة لنسبة الوقت، مش بالحروف: الكلمة ما تتقطعش نصين.
-    """
-    start, end, text = float(row[0]), float(row[1]), str(row[2] or "")
-    if not (start < boundary < end):
-        return [(start, end, text)]
-    words = _words(text)
-    if len(words) < 2:
-        return [(start, boundary, text), (boundary, end, "")]
-    share = (boundary - start) / (end - start)
-    cut = min(len(words) - 1, max(1, int(round(len(words) * share))))
-    return [(start, boundary, " ".join(words[:cut])),
-            (boundary, end, " ".join(words[cut:]))]
-
-
 def completeness_for(srt_path):
     """حكم اكتمال التفريغ اللي المحرك كتبه جنب الترجمة.
 

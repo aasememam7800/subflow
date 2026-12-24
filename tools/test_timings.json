@@ -2374,6 +2374,7 @@
 "tests/test_script_of_counts_the_letters.py",
   "tests/test_suspect_stops_the_chain.py",
   "tests/test_fixed_names_do_not_collide.py",
-  "tests/test_asr_windows.py"
+  "tests/test_asr_windows.py",
+  "tests/test_per_window_language.py"
  ]
 }
