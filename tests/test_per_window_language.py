@@ -2,9 +2,12 @@
 
 The model decides one language per call, so a file that starts in Arabic and
 continues in English was transcribed in whichever language won the whole file.
-Now the audio is cut into windows, each window's language is probed, and only
-when the probe finds more than one language is the file transcribed per window -
-so a single-language file still takes the old path and pays nothing extra.
+Now the audio is cut into windows and each window's language is probed. Under
+Auto, a file of 45 s or more is probed with a beam-1 transcription of every 30 s
+window before the language decision is made, and that probe runs whether or not
+the file turns out to be monolingual; only when it finds more than one language
+is the file transcribed per window. Short inputs and an explicit language keep
+the old path and pay nothing extra.
 
 This drives the real `process_one`, with ffmpeg and the model stubbed: the model
 answers Arabic in the first window and English in the second, and repeats the
