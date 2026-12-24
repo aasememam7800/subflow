@@ -65,15 +65,33 @@ def parse_slots(value):
     return [slot for slot in SLOT_ORDER if slot in selected]
 
 
-def plan_matrix(slots_value, target_sha, github_ref=""):
-    """Build independently runnable jobs; retain the old Egyptian size run."""
+def plan_matrix(slots_value, target_sha, github_ref="", models_value=""):
+    """Build independently runnable jobs; retain the old Egyptian size run.
+
+    `models` names the models to measure, so a slot can be run with more than the
+    small model - the size comparison is what decides whether the result is
+    usable, and before this the only way to get large-v3 was the Egyptian slot's
+    extra jobs. Empty means the behaviour that was here before: small for every
+    requested slot, plus medium and large-v3 on Egyptian when it is asked for.
+    """
     if not FULL_SHA.match(str(target_sha or "")):
         raise GateError("target_sha must be a full 40-character commit SHA")
     if github_ref and (not github_ref.startswith("refs/heads/") or
                        github_ref == "refs/heads/main"):
         raise GateError("results must not be written to main; dispatch from the evaluation branch")
     slots = parse_slots(slots_value)
+    models = [model.strip() for model in str(models_value or "").split(",") if model.strip()]
+    unknown = [model for model in models if model not in MODEL_REVISIONS]
+    if unknown:
+        raise GateError("unknown model(s): %s; known: %s"
+                        % (", ".join(unknown), ", ".join(sorted(MODEL_REVISIONS))))
     jobs = []
+    if models:
+        for slot in slots:
+            for model in models:
+                jobs.append({"slot": slot, "model": model,
+                             "revision": MODEL_REVISIONS[model]})
+        return jobs
     for slot in slots:
         jobs.append({"slot": slot, "model": "small",
                      "revision": MODEL_REVISIONS["small"]})
@@ -431,6 +449,7 @@ def main(argv=None):
     plan.add_argument("--slots", required=True)
     plan.add_argument("--target-sha", required=True)
     plan.add_argument("--github-ref", default="")
+    plan.add_argument("--models", default="")
     plan.add_argument("--github-output", required=True)
 
     verify = sub.add_parser("verify-set")
@@ -469,7 +488,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "plan":
-            jobs = plan_matrix(args.slots, args.target_sha, args.github_ref)
+            jobs = plan_matrix(args.slots, args.target_sha, args.github_ref, args.models)
             with open(args.github_output, "a", encoding="utf-8") as handle:
                 handle.write("matrix=%s\n" % json.dumps(jobs, separators=(",", ":")))
             return 0

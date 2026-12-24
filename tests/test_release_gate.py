@@ -466,5 +466,33 @@ class TheScoreMustAccountForItsClips(unittest.TestCase):
             release_gate.validate_result_record(self.results(per_clip), self.meta)
 
 
+class TheModelIsSelectable(unittest.TestCase):
+    """A slot can be measured with a named model, and nothing changes when it is not.
+
+    The size comparison is what decides whether a result is usable, and before
+    this the only way to get large-v3 was the Egyptian slot's extra jobs - an MSA
+    run was always the small model.
+    """
+
+    SHA = "50d0c354ffa2f1cc599c12adbe1ee7fb13ae851b"
+
+    def test_a_named_model_is_planned_for_the_requested_slot(self):
+        jobs = release_gate.plan_matrix("msa", self.SHA, "", "large-v3")
+        self.assertEqual([(job["slot"], job["model"]) for job in jobs],
+                         [("msa", "large-v3")])
+        self.assertEqual(jobs[0]["revision"],
+                         release_gate.MODEL_REVISIONS["large-v3"])
+
+    def test_an_unknown_model_is_refused_by_name(self):
+        with self.assertRaisesRegex(release_gate.GateError, "unknown model"):
+            release_gate.plan_matrix("msa", self.SHA, "", "huge-v9")
+
+    def test_no_named_model_keeps_the_slot_plan_as_it_was(self):
+        jobs = release_gate.plan_matrix("egyptian,msa", self.SHA, "")
+        self.assertEqual([(job["slot"], job["model"]) for job in jobs],
+                         [("egyptian", "small"), ("msa", "small"),
+                          ("egyptian", "medium"), ("egyptian", "large-v3")])
+
+
 if __name__ == "__main__":
     unittest.main()

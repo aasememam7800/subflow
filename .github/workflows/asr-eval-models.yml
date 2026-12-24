@@ -16,6 +16,11 @@ on:
         required: true
         default: egyptian,msa,long
         type: string
+      models:
+        description: Comma-separated models to measure (small, medium, large-v3); empty keeps the slot plan's default
+        required: false
+        default: ''
+        type: string
       push_probe:
         description: Test the result-branch write with an empty commit, without measuring
         required: false
@@ -57,10 +62,12 @@ jobs:
         env:
           TARGET_SHA: ${{ inputs.target_sha }}
           SLOTS: ${{ inputs.slots }}
+          MODELS: ${{ inputs.models }}
         run: |
           python workflow/tests/asr-eval/release_gate.py plan \
             --target-sha "$TARGET_SHA" \
             --slots "$SLOTS" \
+            --models "$MODELS" \
             --github-ref "$GITHUB_REF" \
             --github-output "$GITHUB_OUTPUT"
 
