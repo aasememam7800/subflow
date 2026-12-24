@@ -61,8 +61,13 @@ TARGET_SCRIPTS = {
 }
 
 
+# حالة مش خط: تعادل بين خطين. القيمة مقصودة إنها مش اسم خط ومش كود لغة،
+# عشان أي كود بياخد ناتج script_of ما يعدّيهاش للترجمة كأنها لغة.
+TIE_BETWEEN_SCRIPTS = "<tie between two scripts>"
+
+
 def script_of(text):
-    """خط أغلب حروف النص، أو "" لما مفيش حروف خالص.
+    """خط أغلب حروف النص، أو "" لما مفيش حروف مصنّفة، أو TIE_BETWEEN_SCRIPTS للتعادل.
 
     الأغلبية مش أول تطابق: نص إنجليزي فيه كلمة عربية كان بيترجع «عربي» لأن
     العربي أول الجدول، فالترجمة اللاتينية اللي فيه كانت بتتحسب عربي وتترفض
@@ -77,9 +82,15 @@ def script_of(text):
     if not letters:
         return ""
     counts = [(len(pattern.findall(letters)), name) for name, pattern in _SCRIPTS]
-    # التعادل بيروح للأول في الجدول، فالنتيجة ثابتة مهما كان ترتيب الحروف
-    best, name = max(counts, key=lambda pair: pair[0])
-    return name if best else ""
+    best = max(count for count, _name in counts)
+    winners = [name for count, name in counts if count == best]
+    if not best:
+        return ""
+    if len(winners) > 1:
+        # تعادل: النص مالوش خط واحد، والقرار اللي بياخده ترتيب الجدول مش النص.
+        # مفيش جواب أمين هنا، فبنقول كده بدل ما نخمّن
+        return TIE_BETWEEN_SCRIPTS
+    return winners[0]
 
 
 def target_script(lang):
@@ -88,9 +99,20 @@ def target_script(lang):
 
 
 def script_fits(text, target_lang):
-    """الصف ينفع للغة الهدف؟ النص اللي مالوش حروف بينفع دايمًا."""
+    """الصف ينفع للغة الهدف؟
+
+    ثلاث حالات: خط معروف بيقارن بخط اللغة؛ نص مالوش حروف خالص (أرقام وعلامات)
+    بيفوت، لأن رفضه أخطر من العيب اللي الحماية دي بتصلحه؛ وتعادي بين خطين
+    ما بيتعدّاش - السطر بيتترجم من جديد. الترجمة الزيادة أرخص من نشر لغة غلط.
+    """
     found = script_of(text)
-    return not found or found == target_script(target_lang)
+    if found == TIE_BETWEEN_SCRIPTS:
+        return False
+    if found:
+        return found == target_script(target_lang)
+    # مفيش خط معروف: نص من أرقام وعلامات، أو خط مش في الجدول (الهندية مثلًا).
+    # ما بيتعدّاش عليه حكم، فبيفوت زي الأول
+    return True
 
 
 def key_for(source, engine, formality="", content="", source_lang="", target_lang=""):

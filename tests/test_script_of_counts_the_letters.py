@@ -31,10 +31,35 @@ class ScriptOfTests(unittest.TestCase):
         # والعكس: عربي فيه كلمة إنجليزية واحدة
         self.assertEqual(tm.script_of("التصدير خلص export"), "arabic")
 
-    def test_a_tie_goes_to_the_earlier_script_in_the_table(self):
-        # نص متساوي الحروف: النتيجة لازم تكون ثابتة، مش تابعة لترتيب الحروف
-        self.assertEqual(tm.script_of("مرحبا hello"), tm.script_of("hello مرحبا"))
-        self.assertEqual(tm.script_of("مرحبا hello"), "arabic")
+    def test_a_tie_is_not_an_answer_and_the_row_is_translated_again(self):
+        """تعادل ٥/٥: مفيش خط أغلب، فالسطر ما بيتاخدش من الذاكرة.
+
+        قبل كده التعادل كان بيروح للعربي لأن العربي أول الجدول - قرار من ترتيبنا
+        مش من النص. دلوقتي الاتنين بيترجموا من جديد، في أي ترتيب للكلمات.
+        """
+        for text in ("مرحبا hello", "hello مرحبا"):
+            self.assertEqual(tm.script_of(text), tm.TIE_BETWEEN_SCRIPTS)
+            self.assertFalse(tm.script_fits(text, "ar"))
+            self.assertFalse(tm.script_fits(text, "en"))
+
+    def test_the_cost_is_visible_a_longer_latin_name_declines_a_valid_arabic_line(self):
+        """الثمن: سطر عربي سليم فيه اسم لاتيني أطول منه بيتترجم من جديد.
+
+        الترجمة الزيادة أرخص من نشر سطر بلغة غلط، بس الثمن ده حقيقي ولازم يبان.
+        """
+        line = "التقرير جاهز Ahmed Mohamed Ali"
+        self.assertEqual(tm.script_of(line), "latin")
+        self.assertFalse(tm.script_fits(line, "ar"))
+
+    def test_a_german_line_with_one_arabic_word_is_still_used(self):
+        line = "Die Datei ist fertig يا صديق"
+        self.assertEqual(tm.script_of(line), "latin")
+        self.assertTrue(tm.script_fits(line, "de"))
+
+    def test_a_script_outside_the_table_passes(self):
+        """خط مش في الستة (الهندية) مالوش حكم هنا، فبيفوت زي الأول."""
+        self.assertEqual(tm.script_of("नमस्ते"), "")
+        self.assertTrue(tm.script_fits("नमस्ते", "hi"))
 
     def test_digits_and_punctuation_have_no_opinion(self):
         self.assertEqual(tm.script_of("123 456 - 789"), "")
