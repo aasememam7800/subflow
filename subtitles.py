@@ -1308,7 +1308,11 @@ def write_edited_vtt(destination, original, rows):
             if (len(lines) < 2 or not _VTT_EDITABLE_TIME.fullmatch(lines[0].strip()) or
                     any(re.search(r"<[^>]+>", line) for line in lines[1:])):
                 raise _save_refused()
-    for _start, _end, text in rows:
+    for start, end, text in rows:
+        if is_blank([start, end, text]):
+            # كارت فاضي كارت سليم في VTT: مفيش سطور نص، والوقت هو اللي بيتحفظ.
+            # قبل الحارس ده كان بيتعامل كأن نصه فيه سطر فاضي، فالحفظ يترفض.
+            continue
         if any(not line.strip() or "-->" in line for line in text.split("\n")):
             raise _save_refused()
     import exports
