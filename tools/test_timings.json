@@ -2403,5 +2403,6 @@
   "tests/test_outline_has_one_answer.py"
 ,
 "tests/test_blank_rows_are_asked_about.py",
-    "tests/test_a_run_gets_its_own_work_folder.py" ]
+    "tests/test_a_run_gets_its_own_work_folder.py",
+    "tests/test_a_start_is_refused_while_a_run_is_going.py" ]
 }
