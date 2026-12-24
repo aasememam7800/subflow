@@ -136,7 +136,6 @@ _TABLE = {
                         "A usable GPU is detected here, so Automatic will use it"),
     "device_no_gpu": ("مفيش كارت NVIDIA شغال على الجهاز ده، فالشغل على المعالج",
                       "No usable NVIDIA GPU on this machine, so the work runs on the CPU"),
-    "word_times": ("توقيت لكل كلمة", "Per-word timing"),
     "precise": ("حساب أدق (أبطأ 3 مرات)", "Precise computation (3x slower)"),
     "start": ("ابدأ التفريغ", "Start transcribing"),
     "cancel": ("إلغاء", "Cancel"),

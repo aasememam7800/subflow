@@ -980,9 +980,9 @@ def fingerprint(rows, settings, duration=0):
         last_end = float(rows[-1][1]) if rows else 0.0
         log("Cue fingerprint: %d cues, %d whole-second durations, %d zero-gap transitions, "
             "longest %.2f s, last cue ends %.2f s, media duration %.2f s, "
-            "compute_type=%s, word_timestamps=%s"
+            "compute_type=%s, word timestamps off"
             % (total, whole, zero_gap, longest, last_end, float(duration or 0),
-               model_args(settings).get("compute_type"), bool(settings.get("word_times"))))
+               model_args(settings).get("compute_type")))
     except Exception:
         log("Could not compute the cue fingerprint:\n" + traceback.format_exc())
 
@@ -1705,13 +1705,27 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
         kwargs["no_speech_threshold"] = 0.6
         kwargs["vad_parameters"] = {"threshold": 0.5, "min_silence_duration_ms": 500,
                                     "speech_pad_ms": 200}
-    if settings.get("word_times"):
-        # محاذاة الكلمات بcross-attention أدق من أرقام المقاطع، وبتنقذ int8 غالبًا
-        kwargs["word_timestamps"] = True
+    # word_timestamps: مش بنطلبه. القرار ده مبني على قياس، والقياس وحدوده هنا
+    # عشان اللي جاي بمكنة أكبر يعرف إيه اللي يعيد فتحه:
+    #
+    # - اتقاس على small: تقسيم الكارت بيتحسب بنسبة الحروف (subtitles.py)،
+    #   ومحاذاة الكلمات كانت أوسخ من نسبة الحروف عند 38 حد كارت: متوسط 759
+    #   مللي مقابل 628، والمتوسط الوسيط 730 مقابل 619، ونسبة الحروف كسبت 29
+    #   حد مقابل 9.
+    # - والمسار اللي المحاذاة بتخدمه نادرًا ما بيشتغل: في أول ست مقاطع
+    #   بالـsmall مافيش مقطع واحد عدّى حد 84 حرف للكارت، يعني التقسيم ما اشتغلش
+    #   خالص. الكلفة بتتدفع في كل ملف، والفايدة بتظهر في ملفات قليلة.
+    # - اللي ما اتقاسش: large-v3 ما اتحمّلش على أي من الجهازين (2 جيجا، مفيش
+    #   swap)، فالموديل اللي محاذاته أضعف هو اللي اتقاس. ومحاولة تانية ما
+    #   اتقاستش أصلًا: تفضيل فراغ صمت حقيقي قريب من التقدير بدل السنّ على أقرب
+    #   بداية كلمة - دي اللي تستاهل تجربة لو رجع حد للسؤال بموديل بيدخل الذاكرة.
+    #
+    # يعني: المحاذاة مش فاشلة، هي غير مثبتة على الموديل اللي نقدر نشغّله،
+    # وبتكلّف في كل ملف عشان مسار نادر. رجوعها سطر واحد لو الأرقام اتغيّرت.
     if settings["language"] != "auto":
         kwargs["language"] = settings["language"]
-    log("Transcription timing: compute_type=%s, word_timestamps=%s, vad=on"
-        % (model_args(settings).get("compute_type"), bool(settings.get("word_times"))))
+    log("Transcription timing: compute_type=%s, word timestamps off, vad=on"
+        % model_args(settings).get("compute_type"))
 
     if settings.get("model_by_language") and settings.get("language") in (None, "", "auto"):
         # كشف اللغة بنداء خفيف (بدون تايم كودات) قبل ما نشغّل الموديل على الفيديو كله

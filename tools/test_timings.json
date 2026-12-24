@@ -2409,5 +2409,7 @@
     "tests/test_uninstall_deletes_what_it_lists.py",
     "tests/test_two_burns_of_one_video.py",
     "tests/test_a_burn_tab_writes_a_temporary.py",
-    "tests/test_uninstall_list_is_the_shipped_set.py" ]
+    "tests/test_uninstall_list_is_the_shipped_set.py",
+    "tests/test_we_do_not_ask_for_word_timings.py",
+    "tests/test_no_per_word_timing_control.py" ]
 }
