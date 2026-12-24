@@ -1852,8 +1852,21 @@ def write_burnable_srt(source, target, top=False):
     shutil.copyfile(source, target)
 
 
+def burnable_rows(subs):
+    """سطور نسخة الحرق: الملف اللي ffmpeg هيقراه، مش ملف المستخدم."""
+    try:
+        return subtitles.read_subs(subs)
+    except Exception:
+        log("Could not read the burn copy of the subtitles:\n" + traceback.format_exc())
+        return []
+
+
 def burn_subs(video, srt_path, job, on_status, style="", top=False):
-    """بيحرق الترجمة على الفيديو. خطوة اختيارية بعد ما الترجمة تخلص."""
+    """بيحرق الترجمة على الفيديو. خطوة اختيارية بعد ما الترجمة تخلص.
+
+    الملف اللي بيوصل للمستخدم بيتكتب باسم مؤقت وينتقل لاسمه النهائي بعد
+    نجاح الترميز، وبيتسجّل بـpix_fmt وfaststart: التفاصيل في burn_cmd.
+    """
     ffmpeg = tool_path("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(t("ffmpeg is not in PATH"))
@@ -1864,9 +1877,21 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
     burn_dir = os.path.join(WORK_DIR, "burn")
     shutil.rmtree(burn_dir, ignore_errors=True)
     os.makedirs(burn_dir, exist_ok=True)
-    write_burnable_srt(srt_path, os.path.join(burn_dir, "subs.srt"), top=top)
+    subs = os.path.join(burn_dir, "subs.srt")
+    write_burnable_srt(srt_path, subs, top=top)
+    # ترجمة فاضية مش ترجمة: ملف بلا سطر، أو سطور كلها مسافات، بيطلع منه mp4
+    # بكود خروج صفر ومن غير أي كابشن، واسمه _subtitled. البواب هنا قبل الترميز
+    # عشان السبب يتقال للمستخدم بدل خطأ ffmpeg عن ملف مش مقروء.
+    if not any(str(row[2]).strip() for row in burnable_rows(subs)):
+        shutil.rmtree(burn_dir, ignore_errors=True)
+        raise RuntimeError(t("Nothing to burn: this subtitle file has no line with text in it, "
+                             "so the video would come out with no captions. Fix a line and burn again."))
     name = fit_name(os.path.splitext(os.path.basename(video))[0])
     target = unique_path(os.path.join(OUT_DIR, name + "_subtitled.mp4"))
+    # الاسم النهائي ملك الحرق اللي خلص بس. ffmpeg بيكتب على اللي بيديهوله على
+    # طول، فقتل العملية في النص (قفل الجهاز، إنهاء المهمة) كان بيسيب mp4 ناقص
+    # بنفس اسم الناتج الجاهز، والحرق اللي بعده ياخد _2 ويسبه جنبه.
+    temp = os.path.join(OUT_DIR, ".part-" + os.path.basename(target))
     on_status(msg("Burning the subtitles into the video (re-encode, takes time)"))
 
     def burn_cmd(audio):
@@ -1874,27 +1899,40 @@ def burn_subs(video, srt_path, job, on_status, style="", top=False):
             ffmpeg, "-y", "-i", video,
             "-vf", "subtitles=subs.srt:force_style='%s'" % (style or "FontName=Arial,FontSize=18"),
             "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
-        ] + audio + [target]
+            # libx264 بياخد عمق اللون وصيغة العيّنات من المصدر: فيديو موبايل
+            # 10-بت أو 4:2:2 كان بيطلع زي ما دخل، ومش بيتفتح على مشغلات كتير
+            # (QuickTime، معرض الصور، المتصفح). الحرق بيسلّم yuv420p 8-بت دايمًا.
+            "-pix_fmt", "yuv420p",
+            # من غير faststart الـmoov بيفضل في آخر الملف، فالمشغل لازم ينزّل
+            # الملف كله قبل ما يبدأ يعرض.
+            "-movflags", "+faststart",
+        ] + audio + [temp]
 
     try:
         run_cmd(burn_cmd(["-c:a", "copy"]), job, cwd=burn_dir)
     except Cancelled:
         # زي الفرعين التانيين: الملف الناقص بيبان كأنه ناتج جاهز، فبنمسحه
-        _remove_quietly(target)
+        _remove_quietly(temp)
         raise
     except Exception:
         # بعض الأصوات (pcm وwma مثلًا) مينفعش تتنسخ جوّه mp4: نحوّلها لـaac ونحاول تاني
         log("Burning with the original audio failed, retrying with AAC audio:\n" + traceback.format_exc())
-        _remove_quietly(target)
+        _remove_quietly(temp)
         try:
             run_cmd(burn_cmd(["-c:a", "aac", "-b:a", "160k"]), job, cwd=burn_dir)
         except Cancelled:
-            _remove_quietly(target)
+            _remove_quietly(temp)
             raise
         except Exception:
             # الملف الناقص بيبان كأنه ناتج جاهز، فبنمسحه قبل ما نطلع الخطأ
-            _remove_quietly(target)
+            _remove_quietly(temp)
             raise
+    # الترميز خلص بنجاح: ده الوقت الوحيد اللي فيه اسم نهائي
+    try:
+        os.replace(temp, target)
+    except Exception:
+        _remove_quietly(temp)
+        raise
     # بنمسح فولدر الحرق بس: WORK_DIR مشترك مع التفريغ، ومسحه كله كان بيضيّع
     # الصوت بتاع تفريغ شغال في نفس الوقت
     shutil.rmtree(burn_dir, ignore_errors=True)
@@ -1922,6 +1960,9 @@ def burn_vertical(video, srt_path, job, on_status, style):
         os.makedirs(OUT_DIR, exist_ok=True)
         name = fit_name(os.path.splitext(os.path.basename(video))[0])
         target = unique_path(os.path.join(OUT_DIR, name + "_" + platform + "_9x16.mp4"))
+        # نفس قاعدة الحرق الأفقي: الاسم النهائي بيتكتب بعد نجاح الترميز بس،
+        # والملف المؤقت جنبه في نفس الفولدر عشان النقل يبقى على نفس القرص
+        temp = os.path.join(OUT_DIR, ".part-" + os.path.basename(target))
         on_status(msg("Burning the subtitles into the video (re-encode, takes time)"))
         vertical_output.write_captions(os.path.join(work, "captions.ass"), rows, style, color, layout)
         command = [ffmpeg, "-y", "-i", os.path.abspath(video),
@@ -1930,11 +1971,12 @@ def burn_vertical(video, srt_path, job, on_status, style):
                    "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
                    "-ac", "2", "-ar", "48000", "-map_metadata", "-1",
-                   "-movflags", "+faststart", target]
+                   "-movflags", "+faststart", temp]
         try:
             run_cmd(command, job, cwd=work)
+            os.replace(temp, target)
         except Exception:
-            _remove_quietly(target)
+            _remove_quietly(temp)
             raise
     return target, rows, emitted
 
