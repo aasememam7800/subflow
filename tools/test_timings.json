@@ -2412,5 +2412,6 @@
     "tests/test_uninstall_list_is_the_shipped_set.py",
     "tests/test_we_do_not_ask_for_word_timings.py",
     "tests/test_no_per_word_timing_control.py",
-    "tests/test_a_fallback_is_in_the_record.py" ]
+    "tests/test_a_fallback_is_in_the_record.py",
+    "tests/test_the_word_timestamps_checkbox_is_gone.py" ]
 }

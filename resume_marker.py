@@ -36,7 +36,7 @@ def _same_path(path):
 
 
 # الإعدادات اللي بتغيّر النص نفسه. لو أي واحدة اتغيرت، الشغل ده مش نفس الشغل.
-FINGERPRINT_SETTINGS = ("language", "word_times", "timing", "denoise",
+FINGERPRINT_SETTINGS = ("language", "timing", "denoise",
                         "clean_video", "model", "engine")
 
 
