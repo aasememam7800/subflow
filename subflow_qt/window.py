@@ -512,8 +512,15 @@ class MainWindow(QtWidgets.QMainWindow):
             self._drop_notice(tr("session_not_restored") % lost)
         return added
 
-    def _spawn_runner(self):
+    def _spawn_runner(self, blocking=False):
+        """Runner لجزئية شغل. blocking معناه إن القفل لازم يستناه.
+
+        القفل بيسأل `_running_work` عن الشغل اللي ليه `cancel()`، والـrunners
+        اللي بتتعمل هنا (تصدير، موجة، فحص) مكانوش متتبَّعين فيها أصلًا: تصدير
+        شغال وقت القفل كان بيتقطع في نص الكتابة، والملف بيتساب مقطوع.
+        """
         runner = TaskRunner(self)
+        runner.blocking = bool(blocking)
         self._runners.append(runner)
         runner.finished.connect(lambda r=runner: self._drop_runner(r))
         return runner
@@ -1984,7 +1991,8 @@ class MainWindow(QtWidgets.QMainWindow):
         def work(_ctx):
             return self.engine.export_subs(self.lineset.path, kind)
 
-        runner = self._spawn_runner()
+        # التصدير بيكتب ملف: القفل بيستناه بدل ما يقطعه في نص الكتابة
+        runner = self._spawn_runner(blocking=True)
         # المستخدم لازم يعرف إن التصدير خلص أو فشل: مش سطر في السجل بس
         runner.result.connect(lambda _value: self.workspace.lines.status_message(
             tr("exported") % str(kind).upper()))
@@ -3207,6 +3215,14 @@ class MainWindow(QtWidgets.QMainWindow):
         for runner in (self._burn_runner, self._runner, self._sync_runner):
             try:
                 if runner is not None and runner.is_running():
+                    alive.append(runner)
+            except Exception:
+                self.engine.log_exception("Close: reading a runner's state failed")
+        # الـrunners اللي بتتعمل للجزئيات (تصدير وغيره) ما كانوش في القايمة
+        # فوق، فالقفل ما كانش شايفهم. اللي منهم بيكتب (blocking) بيتستنى.
+        for runner in list(getattr(self, "_runners", [])):
+            try:
+                if getattr(runner, "blocking", False) and runner.is_running():
                     alive.append(runner)
             except Exception:
                 self.engine.log_exception("Close: reading a runner's state failed")
