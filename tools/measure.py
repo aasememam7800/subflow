@@ -446,11 +446,38 @@ def run(args):
             print("Set lock verified: %s (%s)"
                   % (os.path.basename(args.lock), lock.get("set", "")))
 
+    groups = {}
+    if args.manifest:
+        try:
+            manifest = json.loads(read_text(args.manifest))
+            for clip in manifest.get("clips", []):
+                groups[clip["id"]] = clip.get("group", "")
+        except Exception as error:
+            print("Could not read the manifest: %s" % error)
+            return 2
+
     clip_ids = sorted(os.path.splitext(name)[0] for name in os.listdir(refs_dir)
                       if name.lower().endswith(".txt"))
+    if args.group:
+        if not groups:
+            print("Cannot select a group without a readable manifest")
+            return 2
+        clip_ids = [clip_id for clip_id in clip_ids if groups.get(clip_id) == args.group]
+        if not clip_ids:
+            print("No reference clips in group " + args.group)
+            return 2
     if not clip_ids:
         print("No reference .txt files in " + refs_dir)
         return 2
+
+    if args.require_complete:
+        missing_before_score = [clip_id for clip_id in clip_ids
+                                if not find_srt(args.srt, clip_id)[0]]
+        if missing_before_score:
+            print("No result: incomplete slot, missing SRT for %d of %d clips: %s" %
+                  (len(missing_before_score), len(clip_ids),
+                   ", ".join(missing_before_score)))
+            return 4
 
     if args.check:
         problems = 0
@@ -464,22 +491,12 @@ def run(args):
                 if end <= start:
                     print("  BAD TIME  %s  %.2f -> %.2f" % (clip_id, start, end))
                     problems += 1
-            print("  ok  %-16s %2d segments, %3d words, %.1f s"
-                  % (clip_id, len(segments),
-                     sum(len(tokens(text)) for _s, _e, text in segments),
-                     segments[-1][1]))
+            print("  ok  %-16s %2d segments, %3d words, %.1f s" %
+                  (clip_id, len(segments),
+                   sum(len(tokens(text)) for _s, _e, text in segments),
+                   segments[-1][1]))
         print("%d reference files, %d problems" % (len(clip_ids), problems))
         return 0 if not problems else 1
-
-    groups = {}
-    if args.manifest:
-        try:
-            manifest = json.loads(read_text(args.manifest))
-            for clip in manifest.get("clips", []):
-                groups[clip["id"]] = clip.get("group", "")
-        except Exception as error:
-            print("Could not read the manifest: %s" % error)
-            return 2
 
     results, missing, duplicates = [], [], []
     for clip_id in clip_ids:
@@ -543,6 +560,10 @@ def main(argv=None):
     parser.add_argument("--set", default="",
                         help="set folder: uses its refs/, manifest.json and set-v1.lock.json")
     parser.add_argument("--srt", default="", help="folder holding the app's <clip>.srt files")
+    parser.add_argument("--group", default="",
+                        help="score only this manifest group, such as msa, egyptian or long")
+    parser.add_argument("--require-complete", action="store_true",
+                        help="refuse to print or write a score if any selected clip has no SRT")
     parser.add_argument("--manifest", default="", help="manifest.json, to break numbers down by group")
     parser.add_argument("--lock", default="", help="set-v1.lock.json to verify before scoring")
     parser.add_argument("--allow-moved", action="store_true",
