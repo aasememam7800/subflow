@@ -2397,6 +2397,7 @@
   "tests/test_extraction_takes_the_named_track.py",
   "tests/test_blank_cue_survives.py",
   "tests/test_vtt_text_is_text.py",
-  "tests/test_a_cue_ends_at_the_cap.py"
+  "tests/test_a_cue_ends_at_the_cap.py",
+  "tests/test_docx_time_reads_forwards.py"
  ]
 }
