@@ -1404,7 +1404,19 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
             audio_filters.append("adelay=%d:all=1" % int(round(offset * 1000.0)))
         elif offset < -0.05:
             audio_filters.append("atrim=start=%.3f,asetpts=PTS-STARTPTS" % (-offset))
-        extract = [ffmpeg, "-y", "-i", video, "-vn", "-ac", "2", "-ar", "44100"]
+        # نفس قاعدة الحرق، بنفس الدالة: ffmpeg لما يختار بنفسه بياخد أكتر
+        # مسار فيه قنوات وأول واحد عند التعادل، والملف الواحد ما ينفعش
+        # يتفرّغ من مسار ويتحرق على مسار تاني.
+        extract = [ffmpeg, "-y", "-i", video, "-vn"]
+        choice = chosen_audio_track(video)
+        if choice is not None:
+            place, tracks, why = choice
+            track = tracks[place] or {}
+            log("Extracting: audio track %d of %d (%s, %s channel(s)) - %s"
+                % (place + 1, len(tracks), track.get("codec_name") or "?",
+                   track.get("channels") or "?", why))
+            extract += ["-map", "0:a:%d" % place]
+        extract += ["-ac", "2", "-ar", "44100"]
         if audio_filters:
             extract += ["-af", ",".join(audio_filters)]
         extract.append(wav)
@@ -1901,18 +1913,18 @@ def audio_codecs(path):
 # أنواع مسارات الصوت اللي ممكن تتحرق، بترتيب الأفضلية في الاختيار. أي حاجة
 # غير كده ما بتتشالش من السطر: الاختيار بيتقال في السجل، والمسار التاني مش
 # بيتحذف من الملف الأصلي بأي حال.
-def burn_stream_maps(path):
-    """(-map …) لمسارات الحرق، والمسار الصوتي اللي اتختار مكتوب في السجل.
+def chosen_audio_track(path):
+    """المسار الصوتي اللي التطبيق بيقصده: اللي الحاوية بتعلّمه default، وإلا الأول.
 
-    القاعدة اللي الشخص بيتوقعها: المسار اللي الحاوية بتعلّمه default، وإلا
-    الأول. الحرق الأفقي كان بيسيب ffmpeg يختار بنفسه وهو بيعمل كده فعلًا،
-    لكن التصدير الرأسي كان بيكتب 0:a:0 صريح - أول مسار - فالملف الواحد كان
-    بيطلع بموسيقى مختلفة حسب أي زر اتضغط. الاتنين بقوا على نفس الدالة.
+    بيرجع (place, tracks, why) أو None لو مفيش ffprobe أو مفيش مسار صوت.
+    القاعدة دي بتتطبّق في مكان واحد: الاستخراج اللي التفريغ بيقرا منه، والحرق
+    اللي بيكتب الملف النهائي. قبل كده الحرق بس هو اللي كان بيسأل، والاستخراج
+    كان بيسيب ffmpeg يختار بنفسه — واختيار ffmpeg هو «أكتر مسار فيه قنوات،
+    وأول واحد عند التعادل»، مش «الافتراضي اللي الحاوية بتعلّمه».
     """
-    maps = ["-map", "0:V:0"]
     probe = tool_path("ffprobe")
     if not probe:
-        return maps + ["-map", "0:a:0?"]
+        return None
     tracks = []
     try:
         done = subprocess.run(
@@ -1928,8 +1940,7 @@ def burn_stream_maps(path):
         log("Could not read the source's audio tracks:\n" + traceback.format_exc())
         tracks = []
     if not tracks:
-        # مفيش مسار صوت، أو ffprobe فشل: ffmpeg بياخد اللي موجود لو فيه
-        return maps + ["-map", "0:a:0?"]
+        return None
     defaults = [place for place, track in enumerate(tracks)
                 if int((track.get("disposition") or {}).get("default") or 0) == 1]
     if len(tracks) == 1:
@@ -1942,6 +1953,23 @@ def burn_stream_maps(path):
     else:
         place, why = 0, ("the first of %d tracks; the container marks none as default"
                          % len(tracks))
+    return place, tracks, why
+
+
+def burn_stream_maps(path):
+    """(-map …) لمسارات الحرق، والمسار الصوتي اللي اتختار مكتوب في السجل.
+
+    القاعدة اللي الشخص بيتوقعها: المسار اللي الحاوية بتعلّمه default، وإلا
+    الأول. الحرق الأفقي كان بيسيب ffmpeg يختار بنفسه وهو بيعمل كده فعلًا،
+    لكن التصدير الرأسي كان بيكتب 0:a:0 صريح - أول مسار - فالملف الواحد كان
+    بيطلع بموسيقى مختلفة حسب أي زر اتضغط. الاتنين بقوا على نفس الدالة.
+    """
+    maps = ["-map", "0:V:0"]
+    choice = chosen_audio_track(path)
+    if choice is None:
+        # مفيش مسار صوت، أو ffprobe فشل: ffmpeg بياخد اللي موجود لو فيه
+        return maps + ["-map", "0:a:0?"]
+    place, tracks, why = choice
     track = tracks[place] or {}
     log("Burning: audio track %d of %d (%s, %s channel(s)) - %s"
         % (place + 1, len(tracks), track.get("codec_name") or "?",
