@@ -10,6 +10,7 @@ import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+import export_destination
 import i18n
 import filestate
 from . import UI_NAME, UI_VERSION, closelog, routing, theme, worker
@@ -1971,6 +1972,15 @@ class MainWindow(QtWidgets.QMainWindow):
             rows = [[line.start, line.end, line.text] for line in self.lineset.lines]
             if not rows:
                 return
+            # الفولدر والتسمية الاتنين بيتكتبوا بإيد المستخدم، فممكن يجتمعوا على
+            # ملف الترجمة اللي الشباك قاري منه: التصدير ساعتها بيمسح الملف
+            # الأصلي بسطور الشباك، ومفيش نسخة تانية منه. بنرفض ونقول للمستخدم،
+            # مش بنكتب جنبه باسم تاني هو ما اختاروش.
+            try:
+                export_destination.check(self.lineset.path, target)
+            except export_destination.SourceIsTheDestination as refused:
+                self._say_export_refused(refused)
+                return
             os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
             self.engine.save_subs(target, rows)
             # التصدير ده هو اللي بيتحرق بعدين، فلازم ياخد الحجب معاه من
@@ -1979,6 +1989,12 @@ class MainWindow(QtWidgets.QMainWindow):
             entry.srt = target
         except Exception:
             self.engine.log_exception("exporting the srt failed")
+
+    def _say_export_refused(self, refused):
+        """الرفض بيوصل للمستخدم: نافذة بتقوله الملف اللي اتحمي، وسطر في الشريط."""
+        message = tr("export_is_the_source") % refused.resolved
+        self.workspace.lines.status_message(message)
+        QtWidgets.QMessageBox.information(self, UI_NAME, message)
 
     def _export_as(self, kind):
         def work(_ctx):
