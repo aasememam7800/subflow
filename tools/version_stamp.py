@@ -338,6 +338,59 @@ def step_block(workflow, name):
     return "\n".join(lines[start:end])
 
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STEP_CALL = re.compile(r"run:\s*bash\s+(tools/publish_steps/[A-Za-z0-9_.-]+\.sh)\s*$", re.M)
+PUBLISH_STEPS = ("Work out which run to copy from",
+                 "Check the build has binaries to publish",
+                 "The artifact carries both names, for this exact version",
+                 "Split into parts and push to the builds branch",
+                 "Put both installers on the release for this version",
+                 "Read the release back and refuse if it is not the pair this build made")
+
+
+def step_call(workflow, name):
+    """The script a step calls, or "" when it still builds its command inline."""
+    found = STEP_CALL.search(step_block(workflow, name))
+    return found.group(1) if found else ""
+
+
+def step_text(workflow, name, root=None):
+    """What a step actually runs: its script when it calls one, else its block.
+
+    The bodies live in tools/publish_steps/ so that a rehearsal executes the same
+    code the publish runs. The rules below are about what runs, so they read the
+    script; a rule that kept reading the YAML would pass on a step that calls a
+    script which no longer makes the comparison.
+    """
+    block = step_block(workflow, name)
+    script = step_call(workflow, name)
+    if not script:
+        return block
+    path = os.path.join(root or ROOT, script)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return block + "\n" + handle.read()
+    except OSError:
+        return block
+
+
+def inline_step_problems(workflow):
+    """Steps that still carry their body, so a rehearsal cannot run them.
+
+    A body in the workflow can only be exercised by copying it somewhere else,
+    and a copy is not the thing that runs.
+    """
+    problems = []
+    for name in PUBLISH_STEPS:
+        if not step_block(workflow, name):
+            problems.append("publish-installer.yml has no step named %r" % (name,))
+        elif not step_call(workflow, name):
+            problems.append("the step %r does not call a script under "
+                            "tools/publish_steps/, so the only way to exercise it is to "
+                            "copy its text, and a copy is not what runs" % (name,))
+    return problems
+
+
 def readback_problems(workflow):
     """What is missing from CI's read-back of the built exe, as sentences.
 
@@ -350,7 +403,7 @@ def readback_problems(workflow):
     propagates the verifier's code. It cannot prove that branch is reachable,
     which is why the step is kept to five lines a person can read.
     """
-    block = step_block(workflow, READBACK_STEP)
+    block = step_text(workflow, READBACK_STEP)
     if not block:
         return ["build-windows.yml has no step named %r" % READBACK_STEP]
     problems = []
@@ -557,8 +610,8 @@ def publish_problems(workflow):
     upload that returned success is not the same claim as the release carrying
     the bytes this build made.
     """
-    problems = []
-    built = step_block(workflow, BUILT_VERSION_STEP)
+    problems = inline_step_problems(workflow)
+    built = step_text(workflow, BUILT_VERSION_STEP)
     if not built:
         problems.append("publish-installer.yml has no step named %r" % BUILT_VERSION_STEP)
     else:
@@ -570,7 +623,7 @@ def publish_problems(workflow):
             if "%s=" % name not in built:
                 problems.append("the publish step does not export %s, so a later step "
                                 "reads nothing where the pair or its tag should be" % name)
-    split = step_block(workflow, SPLIT_STEP)
+    split = step_text(workflow, SPLIT_STEP)
     if not split:
         problems.append("publish-installer.yml has no step named %r" % SPLIT_STEP)
     else:
@@ -581,7 +634,7 @@ def publish_problems(workflow):
             problems.append("the split step reads INSTALLER_LEGACY_NAME without checking "
                             "it, so a missing export dies as an unbound variable under "
                             "set -u instead of naming what is missing")
-    upload = step_block(workflow, UPLOAD_STEP)
+    upload = step_text(workflow, UPLOAD_STEP)
     if upload and REQUIRED_COMPARISONS["both names uploaded, not the new one only"] not in upload:
         problems.append("the upload step does not loop over both installer names, so the "
                         "legacy asset can be dropped without a test noticing")
@@ -601,7 +654,7 @@ def publish_problems(workflow):
             problems.append("the upload step does not replace an asset of the same name, "
                             "so a second publish of one version fails instead of "
                             "correcting it")
-    readback = step_block(workflow, RELEASE_READBACK_STEP)
+    readback = step_text(workflow, RELEASE_READBACK_STEP)
     if not readback:
         problems.append("publish-installer.yml has no step named %r, so nothing checks "
                         "what the release actually carries" % RELEASE_READBACK_STEP)
