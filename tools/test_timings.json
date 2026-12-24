@@ -2379,6 +2379,7 @@
     "tests/test_engine_side_classification.py",
     "tests/test_export_destination.py",
     "tests/test_export_refuses_the_source.py",
+    "tests/test_export_uses_the_file_open_at_press.py",
     "tests/test_extraction_takes_the_named_track.py",
     "tests/test_fixed_names_do_not_collide.py",
     "tests/test_install_manifest.py",
