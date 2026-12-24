@@ -177,6 +177,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p workflow/build
+          # speech_span.py is imported by make_set.py, and make_set.py runs from
+          # this folder rather than from tests/asr-eval, so it has to be copied
+          # beside it. A missing module here fails the build loudly, which is the
+          # point: a set built with a reference that was silently not trimmed is
+          # worse than a build that stops.
+          cp app/tests/asr-eval/speech_span.py workflow/build/speech_span.py
           cp app/tests/asr-eval/make_set.py workflow/build/make_set.py
           cd workflow/build
           python make_set.py
