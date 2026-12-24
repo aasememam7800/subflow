@@ -204,6 +204,7 @@ def _docx_cell(text, width, bold=False, shade=None):
 # 9638، فالجدول كان بيخرج بره الهامش وعمود الوقت كان بيتقسم على سطرين رغم
 # المسافات غير الفاصلة اللي مكتوبة عشان ما يتقسمش.
 _DOCX_PAGE_WIDTH = 11906
+_DOCX_PAGE_HEIGHT = 16838
 _DOCX_MARGIN = 1134
 _DOCX_COLUMNS = (900, 3400, _DOCX_PAGE_WIDTH - 2 * _DOCX_MARGIN - 900 - 3400)
 
@@ -222,7 +223,11 @@ def write_docx(path, rows, title=""):
         + "</w:tr>"
     )
     lines = [
-        "<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w=\"%d\" w:type=\"dxa\"/>" % (
+        # tblLayout fixed: العرض اللي مكتوب هو العرض اللي بيتنفّذ. من غيره
+        # (autofit، وهو الافتراضي في OOXML) عارض ممكن يوسّع عمود عشان كلمة
+        # طويلة ويرجّع الجدول بره الهامش تاني.
+        "<w:tbl><w:tblPr><w:bidiVisual/><w:tblLayout w:type=\"fixed\"/>"
+        "<w:tblW w:w=\"%d\" w:type=\"dxa\"/>" % (
             sum(_DOCX_COLUMNS))
         + _BORDERS + "</w:tblPr>"
         "<w:tblGrid>" + "".join('<w:gridCol w:w="%d"/>' % width for width in _DOCX_COLUMNS)
@@ -252,9 +257,13 @@ def write_docx(path, rows, title=""):
     body.extend(lines)
     body.append(
         '<w:p><w:pPr><w:bidi/></w:pPr></w:p>'
-        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
-        '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" '
+        # نفس الأرقام اللي الخانات بتتجمّع منها، من نفس المكان: لو الهامش
+        # اتغيّر هنا بس، الجدول يفضل على عرض الصفحة القديمة وما حدش ياخد باله.
+        '<w:sectPr><w:pgSz w:w="%d" w:h="%d"/>'
+        '<w:pgMar w:top="%d" w:right="%d" w:bottom="%d" w:left="%d" '
         'w:header="709" w:footer="709" w:gutter="0"/></w:sectPr>'
+        % (_DOCX_PAGE_WIDTH, _DOCX_PAGE_HEIGHT, _DOCX_MARGIN, _DOCX_MARGIN,
+           _DOCX_MARGIN, _DOCX_MARGIN)
     )
     document = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'

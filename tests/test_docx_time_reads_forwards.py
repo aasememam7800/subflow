@@ -74,6 +74,32 @@ class DocxTimeReadsForwards(unittest.TestCase):
             widths = [int(width) for width in re.findall(r'<w:tcW w:w="(\d+)"', row)]
             self.assertEqual(widths, grid, "a row disagrees with the table grid: %r" % (widths,))
 
+    def test_the_table_declares_its_widths_are_fixed(self):
+        """حارس، مش إثبات عيب: الملف بيقول إن العرض ثابت، ومش بيقول إن Word
+        بيحترمه — Word مش موجود على الجهاز اللي شغّل الاختبار.
+
+        اللي بيتم إثباته: العنصر اللي بيخلّي العرض اللي مكتوب هو العرض اللي
+        بيتنفّذ موجود، وtblW بوحدات مطلقة (dxa) بتساوي مجموع الأعمدة، والمجموع
+        بيساوي عرض الصفحة ناقص الهامشين — يعني الملف متسق جوّاه. اللي مش بيتم
+        إثباته: إن Word فعلاً بيرسمه كده. من غير العنصر ده الافتراضي في OOXML
+        هو autofit، وعارض ممكن يوسّع عمود عشان كلمة طويلة ويرجّع الجدول بره
+        الهامش تاني — نفس العيب اللي فوق راجع من باب تاني.
+        """
+        table_props = re.search(r"<w:tblPr>.*?</w:tblPr>", self.xml, re.S).group(0)
+        self.assertIn('<w:tblLayout w:type="fixed"/>', table_props,
+                      "the table leaves its column widths to the renderer's autofit")
+        tbl_w = re.search(r'<w:tblW w:w="(\d+)" w:type="(\w+)"/>', table_props)
+        self.assertIsNotNone(tbl_w, "the table declares no width at all")
+        self.assertEqual(tbl_w.group(2), "dxa", "the table width is not absolute")
+        grid = [int(width) for width in re.findall(r'<w:gridCol w:w="(\d+)"', self.xml)]
+        page = int(re.search(r'<w:pgSz w:w="(\d+)"', self.xml).group(1))
+        margins = re.search(r'<w:pgMar [^>]*w:right="(\d+)"[^>]*w:left="(\d+)"', self.xml)
+        usable = page - int(margins.group(1)) - int(margins.group(2))
+        self.assertEqual(int(tbl_w.group(1)), sum(grid),
+                         "tblW and the grid disagree about how wide the table is")
+        self.assertEqual(sum(grid), usable,
+                         "the grid is %d twips and the page gives it %d" % (sum(grid), usable))
+
 
 if __name__ == "__main__":
     unittest.main()
