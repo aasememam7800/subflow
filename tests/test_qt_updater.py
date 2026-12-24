@@ -29,6 +29,7 @@ class Preferences(QtCore.QObject):
 
 class Server(ThreadingHTTPServer):
     feed_status = 200
+    feed_body = None          # جسم بديل للخلاصة: صفحة HTML مثلاً
     asset_status = 200
     asset = BODY
     asset_length = len(BODY)
@@ -39,7 +40,11 @@ class Server(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests.append(self.path)
-        if self.path == "/feed":
+        if self.path == "/feed" and self.server.feed_body is not None:
+            data = self.server.feed_body
+            status = self.server.feed_status
+            length = len(data)
+        elif self.path == "/feed":
             data = json.dumps({"tag_name": "v" + VERSION, "draft": False, "prerelease": False,
                                "assets": [{"name": NAME, "state": "uploaded", "size": len(BODY),
                                            "digest": "sha256:" + hashlib.sha256(BODY).hexdigest(),
@@ -283,6 +288,66 @@ class QtUpdaterTests(unittest.TestCase):
         self.notice._clear_note()
         self.assertFalse(self.notice.notice.isVisible(),
                          "the line has to go, not sit there forever")
+
+    def _failed_manual_check(self, shape):
+        """فحص يدوي على شكل فشل معيّن، وبيرجّع السطر اللي اتكتب.
+
+        كل الأشكال دي عدّت من نفس الباب: `check(force=True)` على الـUpdateNotice
+        الحقيقي، بسيرفر محلي حقيقي على 127.0.0.1. مفيش mock للشبكة هنا.
+        """
+        if shape == "html":
+            self.server.feed_body = b"<html><body>Rate limited</body></html>"
+        elif shape == "offline":
+            self.enterContext(patch.object(updater, "FEED_URL", "http://127.0.0.1:9/feed"))
+        else:
+            self.server.feed_status = int(shape)
+        notice = updater.UpdateNotice(self.window, "3.4.36", self.dir,
+                                      self.log.append,
+                                      {CHECKED_AT_SETTING: int(time.time())})
+        self.addCleanup(notice.stop)
+        self.app.processEvents()
+        self.assertTrue(notice.check(force=True))
+        self.wait_until(lambda: notice.checked_note != "")
+        return notice
+
+    def test_a_feed_that_answers_with_html_is_not_up_to_date(self):
+        notice = self._failed_manual_check("html")
+        self.assertNotEqual(updater.tr("update_up_to_date"), notice.notice.text(),
+                            "a feed we could not read was reported as 'you are current'")
+        self.assertEqual(updater.tr("update_check_failed"), notice.notice.text())
+        self.assertTrue(notice.notice.isVisible(), "the person asked and got no answer on screen")
+
+    def test_a_server_error_is_not_up_to_date(self):
+        notice = self._failed_manual_check("500")
+        self.assertNotEqual(updater.tr("update_up_to_date"), notice.notice.text())
+        self.assertEqual(updater.tr("update_check_failed"), notice.notice.text())
+
+    def test_a_rate_limited_check_is_not_up_to_date(self):
+        notice = self._failed_manual_check("403")
+        self.assertNotEqual(updater.tr("update_up_to_date"), notice.notice.text())
+        self.assertEqual(updater.tr("update_check_failed"), notice.notice.text())
+
+    def test_an_offline_check_is_not_up_to_date(self):
+        notice = self._failed_manual_check("offline")
+        self.assertNotEqual(updater.tr("update_up_to_date"), notice.notice.text(),
+                            "being offline was reported as 'you are current'")
+        self.assertEqual(updater.tr("update_check_failed"), notice.notice.text())
+
+    def test_a_failed_check_clears_the_up_to_date_line_from_an_earlier_one(self):
+        """سطر «آخر نسخة» من فحص ناجح ما يفضلش بعد فحص فاشل."""
+        notice = updater.UpdateNotice(self.window, "9.9.9", self.dir,
+                                      self.log.append,
+                                      {CHECKED_AT_SETTING: int(time.time())})
+        self.addCleanup(notice.stop)
+        self.app.processEvents()
+        self.assertTrue(notice.check(force=True))
+        self.wait_until(lambda: notice.checked_note != "")
+        self.assertEqual(updater.tr("update_up_to_date"), notice.notice.text())
+        self.server.feed_status = 500
+        self.assertTrue(notice.check(force=True))
+        self.wait_until(lambda: notice.checked_note != "")
+        self.assertEqual(updater.tr("update_check_failed"), notice.notice.text(),
+                         "the earlier 'you are current' line survived a failed check")
 
     def test_the_automatic_check_still_says_nothing_while_it_runs(self):
         self.start()
