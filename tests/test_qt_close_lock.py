@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -432,6 +433,23 @@ class CloseTest(unittest.TestCase):
         self.assertFalse(getattr(fake, "exited", None),
                          "the window exited hard although cutting the command was enough")
         self.assertFalse(window.is_busy(), "the worker survived the close")
+
+    def test_a_force_close_asks_the_translate_page_to_stop(self):
+        """القفل الاضطراري بيسأل شغل صفحة الترجمة يقف، ما بيسيبهوش وراه."""
+        folder, logs = self.data_dir()
+        fake, window = self.make(logs, StubbornEngine, wedged=True)
+        window.add_paths([test_qt.make_video(folder, "one.mp4")])
+        self.assertTrue(window.start_batch())
+        self.wait_started(fake, window)
+        self.wait_busy(window)
+        self.addCleanup(fake.release.set)
+        page = mock.Mock()
+        page.is_busy.return_value = True
+        window._translate_dialog = mock.Mock(page=page)
+
+        window._force_close("user")
+
+        page.cancel.assert_called_once_with()
 
     def test_a_worker_that_cannot_be_stopped_does_not_hold_the_window(self):
         """عامل متجمّد: النافذة بتقفل والقفل بيتفك، والعملية بتخرج."""
