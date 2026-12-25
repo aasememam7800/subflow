@@ -168,7 +168,8 @@ class BurnSettings(QtWidgets.QFrame):
     # ---------- تعبئة ----------
     def _fill(self):
         self.size.blockSignals(True)
-        index = self.size.findData(int(self.settings.get("font_size", 28) or 28))
+        index = self.size.findData(int(self.settings.get("font_size", subtitles.DEFAULT_FONT_SIZE)
+                                 or subtitles.DEFAULT_FONT_SIZE))
         self.size.setCurrentIndex(max(0, index))
         self.size.blockSignals(False)
         self._fill_positions()
@@ -246,7 +247,7 @@ class BurnSettings(QtWidgets.QFrame):
     # ---------- الحالة ----------
     def style(self):
         family = "" if self.auto_font.isChecked() else (self.font.currentData() or "")
-        return {"font_size": int(self.size.currentData() or 28),
+        return {"font_size": int(self.size.currentData() or subtitles.DEFAULT_FONT_SIZE),
                 "color_label": self.color.currentData() or "White",
                 "position": self.pos.currentData() or "Bottom",
                 "outline": int(self.outline.currentData() or 0),
