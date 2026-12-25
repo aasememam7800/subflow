@@ -1148,7 +1148,7 @@ def auto_style(settings, srt_path=""):
     else:
         family = current_family(settings)
     font = settings.get("font_name") or _subtitles.font_for(family)
-    return _vc.burn_style(settings.get("font_size", 22),
+    return _vc.burn_style(settings.get("font_size", _subtitles.DEFAULT_FONT_SIZE),
                           dict(_vc.COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
                           settings.get("position", "Bottom"),
                           # "" مش رقم: نفس المُحلّل اللي البانل والكتّاب بيستخدموه.
@@ -2085,7 +2085,8 @@ def export_subs(path, kind):
         family = _subtitles.family_from_text(sample) if sample.strip() else "arabic"
         _exports.write_ssa(target, rows,
                            font=style.get("font_name") or _subtitles.font_for(family),
-                           size=int(style.get("font_size", 22) or 22),
+                           size=int(style.get("font_size", _subtitles.DEFAULT_FONT_SIZE)
+                         or _subtitles.DEFAULT_FONT_SIZE),
                            color=dict(_vc.COLORS).get(style.get("font_color", "White"), "#FFFFFF"),
                            # «بدون حدود» (0) اختيار حقيقي، و"" غياب: القرار في
                            # مُحلّل واحد بدل نسخة تانية من القاعدة هنا
