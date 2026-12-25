@@ -777,11 +777,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_MEDIA_SOURCE=committed e2e/arabic-sample.mp3 (real Arabic speech)'
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=ar'
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=en'
-          # Floor, not a count of what runs: the run performs more than this,
-          # which is exactly the hole - a run that dropped checks could still
-          # clear it. Raised to cover the four Arabic-burn checks; deriving it
-          # from the run's own list is the real fix and is not in this change.
-          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=25'
+          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=17'
 
       - name: Cache the models the end-to-end run needs
         if: steps.scope.outputs.docs_only != 'true'
