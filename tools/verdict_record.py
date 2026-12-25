@@ -360,6 +360,29 @@ def bind(record, ctx):
             return _reject("names tested merge %s, which does not have the "
                            "head %s as a parent"
                            % (tested[:7], record["head_sha"][:7]))
+        # A commit with the head as one parent is not necessarily the merge
+        # that lands. A verdict names one composition - this base, then this
+        # head, in that order, because that is the merge GitHub makes when it
+        # merges the pull request - and a merge that arranges the same two
+        # commits the other way round tests a tree nobody will ever ship. So
+        # the tested merge has to be exactly base-then-head, and a commit that
+        # is not a two-parent merge at all is refused for its own reason.
+        if len(parents) != 2:
+            return _reject("names tested merge %s, which has %d parent%s and is "
+                           "not a merge of the base and the head"
+                           % (tested[:7], len(parents),
+                              "" if len(parents) == 1 else "s"))
+        if parents != [record["base_sha"], record["head_sha"]]:
+            if parents == [record["head_sha"], record["base_sha"]]:
+                return _reject("names tested merge %s, whose parents are the "
+                               "head then the base; the merge that lands is "
+                               "base %s then head %s"
+                               % (tested[:7], record["base_sha"][:7],
+                                  record["head_sha"][:7]))
+            return _reject("names tested merge %s, whose first parent is %s, "
+                           "not the base %s it names"
+                           % (tested[:7], parents[0][:7],
+                              record["base_sha"][:7]))
     return {"ok": True, "reason": ""}
 
 
