@@ -2186,11 +2186,10 @@ def audio_peaks(path, buckets=220, should_stop=None, chunk_bytes=1 << 16):
     if not ffmpeg or not path:
         return []
     try:
-        proc = subprocess.Popen(
+        proc = childproc.spawn(
             [ffmpeg, "-v", "quiet", "-i", path, "-ac", "1", "-ar", "4000",
              "-f", "s16le", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            **childproc.spawn_kwargs())
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except Exception:
         log_exception("audio_peaks failed")
         return []

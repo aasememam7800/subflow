@@ -7,7 +7,6 @@
 - الخادم مربوط بـ127.0.0.1 فقط وبمفتاح جلسة عشوائي لا يتسجل.
 - أي فشل يرجع بخطأ مصنّف يغذّي قاطع الدائرة، لا نجاح زائف.
 """
-import childproc
 import hashlib
 import json
 import os
@@ -484,11 +483,9 @@ class LlamaServer:
                     "--port", str(self.port), "--model", self.model,
                     "--api-key", self.api_key]
             try:
-                # مجموعة خاصة بالطفل: llama-server بيقوم بعمّال تحته، وقتل
-                # الأب لوحده بيسيبهم شغالين على المنفذ بعد ما الترجمة اتلغت.
                 self.process = self.popen(
                     args, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, **childproc.spawn_kwargs())
+                    stderr=subprocess.DEVNULL)
             except Exception as error:
                 raise HyMT3Error("llama-server failed to start: %s" % error,
                                  kind="unavailable")
@@ -514,7 +511,14 @@ class LlamaServer:
     def stop(self):
         process, self.process = self.process, None
         if process is not None and process.poll() is None:
-            childproc.kill_tree(process)
+            try:
+                process.terminate()
+                process.wait(timeout=5)
+            except Exception:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
         if self._job is not None:
             try:
                 import ctypes

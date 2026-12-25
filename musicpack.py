@@ -9,13 +9,14 @@
 """
 
 import json
-import childproc
 import diag
 import math
 import os
 import shutil
 import struct
 import subprocess
+
+import childproc
 import sys
 import threading
 import time
@@ -257,15 +258,11 @@ def find_vocals(root):
 
 
 def stream_run(cmd, env=None, timeout=3600, on_line=None, owner=None):
-    """بيشغّل أمر وبيقرأ سطوره. بيرجع (code, output).
-
-    الطفل بيتولد في مجموعة خاصة بيه (childproc) عشان ينفع يتقتل هو وكل اللي
-    طلّعه: demucs بيقوم بمفسّر تاني تحته، وقتل الأب لوحده بيسيب الابن بيحرق
-    المعالج بعد ما الشاشة قالت إن الشغل اتلغى.
-    """
+    """بيشغّل أمر وبيقرأ سطوره. بيرجع (code, output)."""
+    flags = 0x08000000 if os.name == "nt" else 0
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                **childproc.spawn_kwargs(env=env))
+        proc = childproc.spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               env=env)
     except Exception as error:
         return 1, str(error)
     if owner is not None:
@@ -274,11 +271,6 @@ def stream_run(cmd, env=None, timeout=3600, on_line=None, owner=None):
     started = time.time()
     try:
         for raw in iter(proc.stdout.readline, b""):
-            # الإلغاء بيتشاف جوّه الحلقة كمان: الطفل اللي بيطبع سطور بيفضل
-            # شغال، والقراءة اللي مستنية EOF مش هتشوف الإلغاء غير بعد ما يخلص.
-            if owner is not None and owner.cancel.is_set():
-                childproc.kill_tree(proc)
-                break
             line = raw.decode("utf-8", "replace").rstrip()
             if line:
                 lines.append(line)
@@ -286,18 +278,22 @@ def stream_run(cmd, env=None, timeout=3600, on_line=None, owner=None):
                     on_line(line)
             if time.time() - started > timeout:
                 break
+            if owner is not None and owner.cancel.is_set():
+                break
     finally:
         try:
             proc.stdout.close()
         except Exception:
             diag.swallowed()
     if owner is not None and owner.cancel.is_set():
+        # القتل لازم يشمل الشجرة: demucs بيسيب python بياكل المعالج وماسك
+        # ملف الستيم، وllama-server بيسيب عمال ماسكين البورت.
         childproc.kill_tree(proc)
     try:
         code = proc.wait(timeout=30)
     except Exception:
         try:
-            childproc.kill_tree(proc)
+            proc.kill()
             code = proc.wait(timeout=10)
         except Exception:
             code = 1
