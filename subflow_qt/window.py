@@ -13,7 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import export_destination
 import i18n
 import filestate
-from . import UI_NAME, UI_VERSION, closelog, routing, theme, worker
+from . import UI_NAME, UI_VERSION, closelog, routing, theme, widgets, worker
 from .lines import LinesPanel
 from .logview import LogDialog
 from .preflight import PreflightDialog
@@ -1076,7 +1076,7 @@ class MainWindow(QtWidgets.QMainWindow):
             page = TranslatePage(self.engine, self.settings)
             dialog = _BusyPageDialog(page, self)
             dialog.setWindowTitle(tr("nav_translate"))
-            dialog.setMinimumSize(760, 620)
+            widgets.cap_to_screen(dialog, 760, 620)
             QtWidgets.QVBoxLayout(dialog).addWidget(page)
             self._translate_dialog = dialog
         dialog.page.picker.set_path(path)
@@ -2906,7 +2906,7 @@ class MainWindow(QtWidgets.QMainWindow):
         page.keysChanged.connect(lambda: self.workspace.refresh())
         dialog = SettingsDialog(page, self)
         dialog.setWindowTitle(tr("nav_settings"))
-        dialog.setMinimumSize(620, 520)
+        widgets.cap_to_screen(dialog, 620, 520)
         QtWidgets.QVBoxLayout(dialog).addWidget(page)
         return dialog
 
@@ -3008,7 +3008,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from .pages_music import MusicPage
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle(tr("nav_music"))
-        dialog.setMinimumSize(560, 320)
+        widgets.cap_to_screen(dialog, 560, 320)
         layout = QtWidgets.QVBoxLayout(dialog)
         layout.addWidget(MusicPage(self.engine, self.settings))
         dialog.exec()

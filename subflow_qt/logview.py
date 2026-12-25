@@ -8,6 +8,7 @@ from . import closelog
 
 from .strings import tr
 from .widgets import button, label
+from . import widgets
 
 MAX_BYTES = 200_000
 
@@ -24,7 +25,7 @@ class LogDialog(QtWidgets.QDialog):
         super().__init__(parent)
         self.engine = engine
         self.path = str(path or "")
-        self.setMinimumSize(620, 420)
+        widgets.cap_to_screen(self, 620, 420)
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)

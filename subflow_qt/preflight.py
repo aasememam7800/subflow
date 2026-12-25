@@ -720,8 +720,11 @@ class PreflightDialog(QtWidgets.QDialog):
         for column, width in ((1, 96), (2, 152), (3, 122)):
             self.table.horizontalHeader().setSectionResizeMode(column, QtWidgets.QHeaderView.Fixed)
             self.table.setColumnWidth(column, width)
-        self.table.verticalHeader().setDefaultSectionSize(30)
-        self.table.horizontalHeader().setFixedHeight(26)
+        # ارتفاع الصف من مقاس الخط مش رقم ثابت: ٣٠ كانت بتقص العربي لما
+        # المستخدم يكبّر الواجهة (١٤٠٪)، والقايمة جوه الخلية بتطلع بره الصف.
+        self.table.verticalHeader().setDefaultSectionSize(
+            max(30, self.fontMetrics().height() + 14))
+        self.table.horizontalHeader().setFixedHeight(max(26, self.fontMetrics().height() + 8))
         # الطابور كان مقفول عند 238 بكسل ومن غير شريط تمرير: من الملف السابع
         # الباقي مش على الشاشة أصلًا، ولغته ما تتظبطش، والفحص ما بيقولش إن فيه
         # باقي. الشريط رجع، والارتفاع سقف من الشاشة المتاحة مش رقم ثابت.
@@ -786,16 +789,18 @@ class PreflightDialog(QtWidgets.QDialog):
         شريط تمرير. السقف هنا نسبة من الشاشة اللي النافذة عليها، والأرضية
         صف واحد - فالجدول بيطول مع الملفات لحد السقف، وبعدها بيتنقل بالشريط.
         """
-        header = 26
-        row_height = 30
+        header = max(26, self.table.horizontalHeader().height())
+        row_height = max(30, self.table.verticalHeader().defaultSectionSize())
         try:
             screen = self.screen() or QtWidgets.QApplication.primaryScreen()
             available = screen.availableGeometry().height() if screen else 800
         except Exception:
             available = 800
         ceiling = max(header + row_height, int(available * 0.42))
-        wanted = header + max(1, int(rows)) * row_height + 4
-        return min(ceiling, wanted)
+        # صفوف كاملة بس: نصف صف في الآخر شكله عطل، ومش بيقول إن تحتيه باقي
+        fits = max(1, (ceiling - header) // row_height)
+        visible = max(1, min(int(rows) or 1, fits))
+        return header + visible * row_height + 2
 
     def refresh(self):
         self._sync_start_state()
@@ -822,7 +827,9 @@ class PreflightDialog(QtWidgets.QDialog):
             if not isinstance(box, QtWidgets.QComboBox):
                 box = QtWidgets.QComboBox()
                 box.setObjectName("Small")
-                box.setFixedHeight(24)
+                # ارتفاع القايمة من مقاس الخط: ٢٤ كانت بتقص «تلقائي» لما
+                # الواجهة تتكبّر، والنص بيبان نصّه بره الصندوق
+                box.setFixedHeight(max(24, self.fontMetrics().height() + 12))
                 # عرض ثابت للقايمة: من غير سقف بتتمدّ بره عمودها وتغطي
                 # «الوقت المتوقع»، ومن غير حد أدنى العمود بيسحقها
                 box.setMinimumWidth(88)
