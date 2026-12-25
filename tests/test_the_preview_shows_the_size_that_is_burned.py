@@ -127,22 +127,43 @@ class NoFontSizeLiteralInTheBurnPath(unittest.TestCase):
 
     FILES = ("engine.py", "video_clean.py", "subflow_qt/burnpanel.py", "exports.py")
 
+    @staticmethod
+    def reads_the_font_size(node):
+        """`.get("font_size", ...)` - الشكل اللي بيقرأ الإعداد."""
+        import ast
+        if not isinstance(node, ast.Call):
+            return False
+        function = node.func
+        if not (isinstance(function, ast.Attribute) and function.attr == "get"):
+            return False
+        if not node.args:
+            return False
+        key = node.args[0]
+        return isinstance(key, ast.Constant) and key.value == "font_size"
+
     def literals(self, source):
+        """كل رقم حجم خط مكتوب في الملف، بأي شكل بيوصله للحرق.
+
+        الشكلين اللي بيسيبوا رقم في الملف: `.get("font_size", 22)` و
+        `.get("font_size") or 22`. التاني كان بيعدّي - الرقم مكتوب برضه،
+        والقيمة الافتراضية اللي بيوعد بيها البانل مش هي اللي بتتحرق.
+        """
         import ast
         found = []
         for node in ast.walk(ast.parse(source)):
-            if not isinstance(node, ast.Call):
+            if self.reads_the_font_size(node):
+                if len(node.args) >= 2:
+                    default = node.args[1]
+                    if isinstance(default, ast.Constant) and isinstance(default.value, int):
+                        found.append((node.lineno, default.value))
                 continue
-            function = node.func
-            if not (isinstance(function, ast.Attribute) and function.attr == "get"):
-                continue
-            if len(node.args) < 2:
-                continue
-            key = node.args[0]
-            default = node.args[1]
-            if isinstance(key, ast.Constant) and key.value == "font_size" \
-                    and isinstance(default, ast.Constant) and isinstance(default.value, int):
-                found.append((node.lineno, default.value))
+            if isinstance(node, ast.BoolOp) and any(
+                    isinstance(value, ast.Constant) and isinstance(value.value, int)
+                    for value in node.values):
+                if any(self.reads_the_font_size(value) for value in node.values):
+                    number = [value.value for value in node.values
+                              if isinstance(value, ast.Constant) and isinstance(value.value, int)]
+                    found.append((node.lineno, number[0]))
         return found
 
     def test_no_module_in_the_burn_path_writes_a_font_size_number(self):
