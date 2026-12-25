@@ -2423,6 +2423,7 @@
     "tests/test_the_bench_fetches_and_says_how_it_ran.py",
     "tests/test_the_e2e_check_count_has_one_source.py",
     "tests/test_the_estimate_comes_from_a_measured_rate.py",
+    "tests/test_the_guard_checks_the_recorded_bypass_read.py",
     "tests/test_the_word_clock_is_asked_for.py",
     "tests/test_the_word_clock_reaches_the_finished_subtitle.py",
     "tests/test_the_word_timestamps_checkbox_is_gone.py",
