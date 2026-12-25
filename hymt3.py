@@ -35,6 +35,19 @@ MANIFEST_NAME = "hymt3.json"
 DEFAULT_FILENAME = "hy-mt3.gguf"
 
 
+def _ownership_stop(port, where=""):
+    """رسالة التوقف اللي المستخدم بيقراها لما البورت يبقى مش بتاعنا.
+
+    بتقول تلات حاجات: إيه اللي وقف، وإن مفيش نص اتبعت للعملية التانية،
+    وإن اللي على القرص هو اللي كان قبل المحاولة دي.
+    """
+    return ("Translation stopped%s: the program could no longer confirm that "
+            "the engine answering on port %s is the one it started, so it "
+            "stopped sending text. Nothing was sent to that other program, "
+            "and the files on disk are the ones from before this run."
+            % (where, port))
+
+
 class HyMT3Error(RuntimeError):
     """خطأ بمصنّف لقاطع الدائرة: kind من engine_resilience."""
 
@@ -291,6 +304,72 @@ def find_server_binary(models_dir=None, environ=None):
     return None
 
 
+def _port_owner_pid(port):
+    """PID العملية اللي بتسمع على البورت ده، لو النظام يقدر يقول. None = مش عارف."""
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return None
+    if os.name == "nt":
+        try:
+            output = subprocess.check_output(
+                ["netstat", "-ano", "-p", "tcp"], stderr=subprocess.DEVNULL,
+                text=True, errors="replace", creationflags=0x08000000)
+        except Exception:
+            return None
+        for line in output.splitlines():
+            fields = line.split()
+            if (len(fields) >= 5 and fields[0].upper() == "TCP"
+                    and fields[3].upper() == "LISTENING"
+                    and fields[1].rsplit(":", 1)[-1] == str(port)):
+                try:
+                    return int(fields[4])
+                except (TypeError, ValueError):
+                    return None
+        return None
+
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(table, "r", encoding="ascii") as handle:
+                lines = handle.readlines()[1:]
+        except Exception:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 10 or fields[3] != "0A":
+                continue
+            try:
+                if int(fields[1].rsplit(":", 1)[-1], 16) == port:
+                    inodes.add(fields[9])
+            except (TypeError, ValueError):
+                continue
+    if not inodes:
+        return None
+    try:
+        pids = [name for name in os.listdir("/proc") if name.isdigit()]
+    except Exception:
+        return None
+    for pid in pids:
+        folder = "/proc/%s/fd" % pid
+        try:
+            descriptors = os.listdir(folder)
+        except Exception:
+            continue
+        for descriptor in descriptors:
+            try:
+                target = os.readlink(os.path.join(folder, descriptor))
+            except Exception:
+                continue
+            if target.startswith("socket:[") and target.endswith("]"):
+                if target[8:-1] in inodes:
+                    try:
+                        return int(pid)
+                    except ValueError:
+                        return None
+    return None
+
+
 def _free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -377,6 +456,23 @@ class LlamaServer:
         except Exception:
             return False
 
+    def _port_belongs_to_us(self):
+        """اللي بيرد على البورت هو العملية اللي إحنا شغلناها؟
+
+        /health بيرد 200 من أي خادم، فحدوده الوحيدة إن «فيه حد بيرد». قبل ما
+        نبعت نص المستخدم لازم نتأكد إن اللي بيرد هو خادمنا: العملية اللي كسبت
+        سباق البورت بين _free_port والتنفيذ كانت هتاخد الترجمة كلها. النظام
+        اللي مش قادر يقول صاحب البورت ما بيوقفش التنزيل - الغياب مش دليل.
+        """
+        owner = _port_owner_pid(self.port)
+        if owner is None:
+            # مش قادرين نعرف مين ماسك البورت: بنقبل بس لو العملية اللي شغلناها
+            # لسه عايشة، يعني فيه خادم بتاعنا ممكن يكون هو اللي بيرد. لو ماتت،
+            # اللي بيرد على البورت مش بتاعنا مهما كان.
+            return self.process is not None and self.process.poll() is None
+        pid = getattr(self.process, "pid", None)
+        return bool(pid) and int(owner) == int(pid)
+
     def start(self, attempts=3):
         if self.process is not None and self.process.poll() is None:
             return self
@@ -400,7 +496,11 @@ class LlamaServer:
                     last = "llama-server exited early (port race?)"
                     break
                 if self._health():
-                    return self
+                    if self._port_belongs_to_us():
+                        return self
+                    # حد تاني بيرد: مش بنبعتله نص المستخدم، وبنحاول على بورت تاني
+                    last = "another process answered on the local port"
+                    break
                 time.sleep(0.2)
             else:
                 last = "llama-server health timeout"
@@ -437,6 +537,11 @@ class HyMT3Client:
         self.timeout = timeout
 
     def translate_one(self, text, src, dst, prev_text="", next_text=""):
+        # قبل كل سطر: البورت اللي هنبعت عليه لسه بتاع الخادم اللي إحنا شغلناه؟
+        # الفحص وقت التشغيل مش كفاية: لو خادمنا مات وسط الشغل وحد تاني خد
+        # البورت، السطر الجاي كان هيتبعتله هو.
+        if not self.server._port_belongs_to_us():
+            raise HyMT3Error(_ownership_stop(self.server.port), kind="config")
         # كارت الموديل (tencent/Hy-MT3-1.8B-GGUF) بيقول صريح إن target_lang
         # لازم يكون اسم اللغة الكامل، وبيقدم قالب واحد للترجمة الافتراضية.
         # قبل كده كنا بنبعت الكود الخام («from en to ar»)، والموديل كان
@@ -512,6 +617,11 @@ class HyMT3Client:
             if not str(text or "").strip():
                 output.append(text)
             else:
+                if not self.server._port_belongs_to_us():
+                    raise HyMT3Error(
+                        _ownership_stop(self.server.port,
+                                        " at line %d of %d" % (index + 1, len(texts))),
+                        kind="config")
                 prev_text = str(texts[index - 1]) if context and index else ""
                 next_text = (str(texts[index + 1])
                              if context and index + 1 < len(texts) else "")
