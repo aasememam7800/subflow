@@ -234,6 +234,38 @@ class CloseTest(unittest.TestCase):
         self.assertFalse(getattr(fake, "exited", None),
                          "the window exited hard with a worker that stopped by itself")
 
+    def test_a_quit_the_program_started_stops_the_work_and_writes_the_session(self):
+        """خروج برمجي وسط الشغل: مفيش سؤال، والشغل بيتوقف، والجلسة بتتكتب.
+
+        ده اللي بيحصل لما البرنامج يقفل نفسه (`_finish_close` بينادي
+        `_request_quit()`)، أو بعد تحديث. قبل الإصلاح كان بيسأل سؤال محدش
+        بيجاوبه فيتع hangs؛ وبعد ما اتشال السؤال لازم يبان إن الشغل ما ضاعش
+        بصمت: العامل بيوقف، والجلسة مكتوبة، والسبب مكتوب في `closelog`.
+        """
+        folder, logs = self.data_dir()
+        fake, window = self.make(logs, StubbornEngine)
+        self.addCleanup(fake.release.set)
+        clip = test_qt.make_video(folder, "one.mp4")
+        window.add_paths([clip])
+        self.assertTrue(window.start_batch())
+        self.wait_started(fake, window)
+        self.wait_busy(window)
+        path = window.session_path()
+        asked = []
+        window.ask_quit = lambda: asked.append(True) or True
+
+        window._request_quit()
+
+        self.assertEqual(asked, [], "a programmatic quit asked a question nobody answers")
+        self.assertTrue(window._close_pending, "no pending close was started")
+        self.assertTrue(os.path.exists(path), "a programmatic quit mid-work wrote no session")
+        fake.release.set()
+        self.assertTrue(self.wait_for(lambda: not window._close_pending),
+                        "the pending close never finished after the work stopped")
+        self.assertFalse(window.is_busy(), "the worker was still running after the quit")
+        self.assertTrue(getattr(fake, "lock_released", False),
+                        "the session lock was left behind")
+
     def test_a_close_with_a_full_queue_brings_every_file_back(self):
         """قفل بطابور مليان وشغل شغال: كل الملفات ترجع، واللي كان شغال يستنى."""
         folder, logs = self.data_dir()

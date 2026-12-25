@@ -421,6 +421,10 @@ class FolderWatchQtTest(unittest.TestCase):
         self.wait_state(path, "done")
         self.window._request_quit()
         reopened = MainWindow(self.engine, self.engine.saved[-1].copy())
+        # النافذة التانية بتتبني من غير setUp، فبتاخد `_ask_quit` الحقيقي:
+        # لو الشغل لسه شغال وقت التنظيف بتفتح مودال ومحدش بيجاوب، والتست
+        # بيسيب وراه تعليق بدل فشل. الاختبار ده كان أول واحد يقع كده.
+        reopened.ask_quit = lambda: True
         self.addCleanup(reopened._request_quit)
         self.watch = reopened.watch
         self.watch.timer.setInterval(30)

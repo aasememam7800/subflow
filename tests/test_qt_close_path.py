@@ -50,6 +50,74 @@ class ClosePathTests(WorkspaceFixture, unittest.TestCase):
         self.assertFalse(closed, "a programmatic close was accepted synchronously")
         self.assertTrue(window._close_pending, "a programmatic close did not go pending")
 
+    def test_a_quit_the_program_started_does_not_ask_the_quit_question(self):
+        """`_request_quit()` برمجي: البرنامج بيقفل نفسه، مفيش حد يجاوب.
+
+        `_finish_close` بينادي `_request_quit()` بعد ما الشغل يقف. قبل الإصلاح
+        الدالة دي كانت بتعلّم `_quitting`، و`_close_app` كان بيقراها كإن «فيه
+        واحد طلب الخروج» فبيسأل - والنتيجة تعليق أبدي لو الشغل لسه شغال.
+        """
+        _engine, window = self.make(behavior={}, lang="en")
+        asked = []
+        window.ask_quit = lambda: asked.append(True) or True
+        window.busy = True
+        window._request_quit()
+        self.assertEqual(
+            asked, [],
+            "a quit the program started asked the quit question; nobody answers "
+            "it outside a desktop, so the process hangs instead of failing")
+        self.assertTrue(window._close_pending,
+                        "a programmatic quit did not go pending")
+
+    def test_a_quit_a_person_asked_still_asks_the_question(self):
+        """الضغط من القايمة أو شريط النظام لسه بيسأل - ده القرار اللي بنحميه."""
+        _engine, window = self.make(behavior={}, lang="en")
+        asked = []
+        window.ask_quit = lambda: asked.append(True) or False
+        window.busy = True
+        window._request_quit(True)
+        self.assertEqual(asked, [True],
+                         "a quit a person asked for stopped asking the question")
+
+    def test_the_tray_and_menu_quit_entries_ask_the_question(self):
+        """الإدخالين اللي المستخدم بيضغطهم فعلًا لازم يوصّلوا «واحد طلب».
+
+        الدالة بتاخد العلم، ولو الإدخالين اترجعوا لـ`self._request_quit` من غير
+        وسيط، كل اختبارات الإغلاق بتفضل خضراء والقفل بيقفل من غير سؤال - وده
+        بالظبط القرار اللي الإصلاح ده بيحميه. فالاختبار بيضغط الإدخالين نفسهما.
+        """
+        _engine, window = self.make(behavior={}, lang="en")
+        asked = []
+        window.ask_quit = lambda: asked.append(True) or False
+        window.busy = True
+        window.quit_action.trigger()
+        self.assertEqual(asked, [True],
+                         "the tray Quit entry closed without asking the question")
+        window.app_quit_action.trigger()
+        self.assertEqual(asked, [True, True],
+                         "the app menu Quit entry (Ctrl+Q) closed without asking")
+
+    def test_a_refused_person_quit_does_not_make_the_next_programmatic_one_a_person(self):
+        """العلم بيخص المحاولة، مش النافذة: «لأ» بعدها قفل برمجي ما بيسألش.
+
+        من غير تصفير العلم في `finally`، القفل البرمجي اللي بعده بيتحسب كإن
+        واحد طلبه، وبيقفل من غير ما ياخد طريق «بيقفل» المؤجّل.
+        """
+        _engine, window = self.make(behavior={}, lang="en")
+        asked = []
+        window.ask_quit = lambda: asked.append(True) or False
+        window.busy = True
+        window._request_quit(True)                 # واحد طلب، وقال «لأ»
+        self.assertEqual(asked, [True], "the person's quit did not ask")
+        window.ask_quit = lambda: asked.append("again") or True
+        # قفل برمجي مجرّد، مش من `_request_quit`: ده اللي بيقرا العلم اللي فضل
+        self.assertFalse(window.close(), "the programmatic close was accepted at once")
+        self.assertEqual(asked, [True],
+                         "a refused quit left the person mark raised, so the next "
+                         "programmatic quit asked a question nobody can answer")
+        self.assertTrue(window._close_pending,
+                        "the programmatic quit did not go pending")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -332,6 +332,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.watch.notice.connect(self._watch_notice)
             self.watch.configured.connect(self._sync_tray)
         self._quitting = False
+        # «مين طلب الخروج» مش «فيه خروج مطلوب»: البرنامج بيقفل نفسه كمان
+        self._quit_asked_by_a_person = False
         # قفل بيستنى الشغل يقف من غير ما يجمّد الواجهة: الحالة دي بتخلي
         # الواجهة بتترسم، والمؤقت بيسأل «اقفل دلوقتي» لو الشغل طول
         self._close_pending = False
@@ -3061,7 +3063,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if frozen.enabled("folder_watch"):
             self.activity_action = self.tray_menu.addAction("", self._open_watch_activity)
         self.tray_menu.addSeparator()
-        self.quit_action = self.tray_menu.addAction("", self._request_quit)
+        self.quit_action = self.tray_menu.addAction(
+            "", lambda _checked=False: self._request_quit(True))
         self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self._tray_activated)
         self.tray.messageClicked.connect(self._open_watch_activity)
@@ -3072,7 +3075,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # مفيش محدّث = مفيش مدخل، مش مدخل رمادي بيدّعي حاجة مش موجودة.
         self.app_menu_separator = self.app_menu.addSeparator()
         self.update_check_action = None
-        self.app_quit_action = self.app_menu.addAction("", self._request_quit)
+        self.app_quit_action = self.app_menu.addAction(
+            "", lambda _checked=False: self._request_quit(True))
         self.app_quit_action.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
         self.retranslate_tray()
 
@@ -3146,16 +3150,26 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tray.showMessage(tr("watch_activity"), str(text),
                                   QtWidgets.QSystemTrayIcon.Warning)
 
-    def _request_quit(self):
+    def _request_quit(self, asked_by_a_person=False):
+        """طلب خروج. `asked_by_a_person` بيتحط من القايمة/شريط النظام بس.
+
+        الافتراضي False مقصود: البرنامج بيقفل نفسه (بعد تحديث، في تست، في
+        استعادة جلسة) ومفيش حد واقف قدام شاشة يجاوب سؤال «تقفل والشغل شغال؟».
+        """
         if self._quitting:
             return
         self._quitting = True
+        self._quit_asked_by_a_person = bool(asked_by_a_person)
         if self._tray_hidden:
             self._restore_window()
         try:
             self.close()
         finally:
+            # العلم بيخص المحاولة دي بس: القفل المؤجّل بياخد نسخته
+            # (`_close_asked_by_a_person`)، فلو فضل مرفوع كان أي قفل برمجي
+            # بعد كده هيتحسب كإن واحد طلبه.
             self._quitting = False
+            self._quit_asked_by_a_person = False
 
     def set_update_check(self, enabled):
         """مفتاح الإعدادات بيتطبّق على سطر التحديث اللي في شريط الحالة."""
@@ -3291,7 +3305,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # حد يجاوب `QMessageBox`، فالسؤال فيه بيتحوّل لتعليق أبدي بدل فشل -
             # شظية #173 قعدت 53 دقيقة جوه `_ask_quit`. الباقي زي ما هو: القفل
             # المؤجّل بيكمّل بنفس المسار تحت.
-            asked_by_a_person = event.spontaneous() or self._quitting
+            asked_by_a_person = event.spontaneous() or self._quit_asked_by_a_person
             if asked_by_a_person and not self._standing_down and not self.ask_quit():
                 self._close_saved = False    # القفل اتلغى: الضغطة الجاية بتحفظ من جديد
                 event.ignore()
