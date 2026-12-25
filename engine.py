@@ -1103,6 +1103,16 @@ def burn_vertical(video, srt, job, on_status, style):
         _discard(temp)
 
 
+def video_track(video):
+    """إجابة ffprobe زي ما هي: True/False، أو None لو مش معروفة.
+
+    `has_video_stream` تحت بتخمّن على الامتداد لما الإجابة مش معروفة، وده
+    قرار المحرك. اللي بيعرض للمستخدم بينادي الدالة دي عشان يقول «مش عارف»
+    بدل ما يوريه تخمين على إنه قياس.
+    """
+    return _vc.video_track(video)
+
+
 def has_video_stream(video):
     """فيه مسار فيديو فعلي؟ (نفس سؤال المحرك، عشان الخطوة التلقائية تعرف تتخطى الحرق لملف صوت)."""
     try:

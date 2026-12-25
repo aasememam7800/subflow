@@ -783,6 +783,9 @@ class BatchFile(object):
         self.duration = 0.0
         self.size = 0
         self.language = ""
+        # True/False من ffprobe، وNone معناها إن السؤال ما اتقاسش لسه أو
+        # ffprobe ما قدرش يجيب إجابة.
+        self.video_track = None
         self.error = ""
         self.log_path = ""
         self.srt = ""
@@ -810,8 +813,14 @@ class BatchFile(object):
     def name(self):
         return os.path.basename(self.path)
 
-    def plan(self, settings, mode, has_video=True):
-        """مراحل التشغيل الحالي: اللي مش جزء منه مش بيتعرض خالص."""
+    def plan(self, settings, mode, has_video=None):
+        """مراحل التشغيل الحالي: اللي مش جزء منه مش بيتعرض خالص.
+
+        `has_video` تلات حالات: True، False، وNone معناها «مش مقاس لسه».
+        None بتحط المراحل اللي بتعتمد على وجود فيديو، عشان المرحلة تتعرض لو
+        حصلت فعلًا، والواجهة بتقول إن المسار مش معروف بدل ما تعلن إجابة.
+        """
+        self.video_track = has_video
         self.pipeline = stages.Pipeline(stages.plan(settings, mode, has_video))
         return self.pipeline
 
