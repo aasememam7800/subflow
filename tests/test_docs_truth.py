@@ -154,6 +154,29 @@ class ConstitutionTests(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("rule 1 is numbered twice", result.stdout)
 
+    def test_a_constitution_with_no_readable_article_5_row_fails(self):
+        """جدول مفيش فيه صف مقروء = الفحص ماقاسش حاجة، ولازم يفشل مش يعدّي.
+
+        الحراسة دي كانت بلا اختبار: شيلها من الأداة ومفيش تست بيحمرّ، يعني
+        دستور بجدول فاضي كان هيعدّي كإنه اتفحص.
+        """
+        empty = CONSTITUTION.format(sha=self.repo.merge_sha).replace(
+            "| Vertical output | merged | Verified against main `%s` | `%s` (merge #80) |"
+            % (self.repo.merge_sha, self.repo.merge_sha),
+            "| nothing here | | | |")
+        result = self.check(empty)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("no Article 5 row was read", result.stdout)
+
+    def test_a_constitution_with_no_numbered_rule_fails(self):
+        """مفيش قاعدة مرقّمة = كل إشارة لـ«Rule N» هتعدّي على الفاضي."""
+        bare = CONSTITUTION.format(sha=self.repo.merge_sha).replace(
+            "1. **Nothing is dropped silently.** A merge names it.\n", "").replace(
+            "2. **A check must be able to fail.** A gate that compares nothing.\n", "")
+        result = self.check(bare)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("no numbered rule was found", result.stdout)
+
     def test_a_merged_row_whose_sha_is_not_merged_fails(self):
         # كوميت موجود ومش سلف للـmain المطلوب: الحالة "merged" بقت كدبة.
         text = CONSTITUTION.format(sha=self.repo.head_sha).replace(

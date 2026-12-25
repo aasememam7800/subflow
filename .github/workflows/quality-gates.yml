@@ -339,7 +339,7 @@ jobs:
   # البوّابات دي اتعملت عشانه.
   verdict:
     name: gate verdict
-    needs: [identity, merge-tree, docs-refs, recurring-errors, gate-self-tests]
+    needs: [identity, merge-tree, docs-refs, recurring-errors, gate-self-tests, docs-truth]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -377,7 +377,7 @@ jobs:
           # ومفيش job زيادة، وكل شهادة على نفس الـcommit والشجرة.
           python3 tools/ci_identity.py judge --expected "$GITHUB_SHA" \
             --evidence evidence \
-            --expect-jobs identity,merge-tree,docs-refs,recurring-errors,gate-self-tests
+            --expect-jobs identity,merge-tree,docs-refs,recurring-errors,gate-self-tests,docs-truth
 
       - name: The verdict, in the run summary
         if: success()
