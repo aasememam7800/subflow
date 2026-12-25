@@ -6,6 +6,8 @@
 Table 1 ranks the engines on quality, speed, size and licence.
 Table 2 is the integrity table: copied-through lines and wrong-language output,
 which BLEU hides and a user notices.
+Table 3 carries the two pairs Argos cannot do directly (en->ja, en->ko), where
+the baselines are older than the scores beside them and the table says so.
 
 Every quality number comes from metrics.json (sacrebleu, written by score.py),
 every speed number from speed.json, every flag from copycheck.json and
@@ -81,7 +83,7 @@ def load(path):
 def score(entry, target):
     if not entry or not entry.get("bleu"):
         return "unmeasured"
-    metric = "chrF %.1f" % entry["chrf"]
+    metric = "chrF2++ %.1f" % entry["chrf"]
     if target in ("ar", "en"):
         metric = "BLEU %.1f / %s" % (entry["bleu"], metric)
     return "%s (%d lines)" % (metric, entry["lines"])
@@ -98,8 +100,11 @@ def method_line(metrics):
                        if isinstance(entry, dict) and entry.get("threads") is not None})
     missing = sorted(name for name, entry in metrics.items()
                      if not (isinstance(entry, dict) and entry.get("threads") is not None))
-    head = ("Method: FLORES-200 devtest, 1012 sentences per pair, sacrebleu 2.6.0, "
-            "CPU-only CTranslate2 int8.")
+    head = ("Method: FLORES-200 devtest, sacrebleu 2.6.0, BLEU with the 13a tokenizer "
+            "and chrF2++ with word_order=2 (`sacrebleu.metrics.CHRF(word_order=2)`), "
+            "CPU only (CTranslate2 int8 for Argos and OPUS-MT, llama.cpp for the GGUF "
+            "engines). Each row states its own line count: 1012 for ar<->en, 300 for "
+            "en->ja and en->ko.")
     if not recorded:
         return (head + " These scores do not record their intra-op thread count; a "
                 "re-run has to state one (`quality.py --threads N`) before its number "
@@ -168,6 +173,25 @@ def main():
         out.append("- %s: %s (%d wrong of %d)" % (
             name, "pass" if entry["ok"] else "FAIL",
             entry["wrong"], entry["lines"]))
+
+    # The ja/ko pairs, kept apart from Table 1 for a reason a reader has to see:
+    # the Hy-MT3 rows are a new run and the Argos rows beside them are not.
+    out.append("\n### Table 3 - the pairs Argos does not do directly (en->ja, en->ko)\n")
+    out.append("| engine | en->ja | en->ko |")
+    out.append("|---|---|---|")
+    for engine in ORDER:
+        info = MODELS[engine]
+        out.append("| %s | %s | %s |" % (
+            info["label"],
+            score(metrics.get("%s.en-ja" % engine), "ja"),
+            score(metrics.get("%s.en-ko" % engine), "ko")))
+    out.append("")
+    out.append("The Argos rows here are the earlier 300-line run and were not "
+               "re-measured on this machine, so a delta against them is not a "
+               "same-machine delta. BLEU for en->ja and en->ko is in "
+               "`results/metrics.json` and is not shown here: the tokenizer behind "
+               "the Hy-MT3 ja/ko scores was not supplied with its run, and a 13a "
+               "number cannot be read against a char number.")
 
     text = "\n".join(out) + "\n"
     open(args.out, "w", encoding="utf-8").write(text)
