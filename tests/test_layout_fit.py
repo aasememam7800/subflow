@@ -601,7 +601,13 @@ class LayoutFitTest(unittest.TestCase):
                               min(opening_h, screen.height()))
                 for _ in range(6):
                     self.app.processEvents()
+                # الشريط السفلي برّه منطقة السكرول دلوقتي (تخطيط النافذة:
+                # السكرول فوق والشريط تحته)، فطلب المحتوى اللي الحارس بيقيسه
+                # هو طلب المساحة + الشريط اللي لازم يبان معاها.
+                bar_hint = window.workspace.export_bar.sizeHint()
                 need = window.workspace.minimumSizeHint()
+                need = QtCore.QSize(max(need.width(), bar_hint.width()),
+                                    need.height() + bar_hint.height())
 
                 # (١) بيرفض تحت الحارس: الحد مفروض، مش محسوب.
                 window.resize(guard.width() - 1, guard.height())
@@ -617,14 +623,18 @@ class LayoutFitTest(unittest.TestCase):
                 for _ in range(6):
                     self.app.processEvents()
                 at_guard = window.workspace.minimumSizeHint()
+                bar_h = window.workspace.export_bar.sizeHint().height()
                 self.assertLessEqual(
                     at_guard.width(), guard.width() + PIXELS,
                     "%s %d%%: at the guard the content needs %d px of width and "
                     "the guard is %d" % (lang, scale, at_guard.width(), guard.width()))
+                # الارتفاع اللي المساحة بتاخده عند الحارس هو الحارس ناقص
+                # الشريط الثابت، مش الحارس كله.
                 self.assertLessEqual(
-                    at_guard.height(), guard.height() + PIXELS,
-                    "%s %d%%: at the guard the content needs %d px of height and "
-                    "the guard is %d" % (lang, scale, at_guard.height(), guard.height()))
+                    at_guard.height(), guard.height() - bar_h + PIXELS,
+                    "%s %d%%: at the guard the content needs %d px of height, the "
+                    "guard is %d and the pinned bar takes %d"
+                    % (lang, scale, at_guard.height(), guard.height(), bar_h))
 
                 # (٣) مش أوسع من اللازم: الحارس = طلب المحتوى عند العرض
                 # المرجعي + سمك الشريطين، والسماحية بتغطي فرق اللفّ بين
@@ -654,13 +664,28 @@ class LayoutFitTest(unittest.TestCase):
                     "%s %d%%: the guard asks %d px of a %d px screen"
                     % (lang, scale, guard.height(), screen.height()))
                 port = scroll.viewport()
-                for target, bar, inside, where in (
-                        (window.workspace.export_bar, scroll.verticalScrollBar(),
-                         lambda box: box.top() >= 0 and box.bottom() < port.height(),
-                         "the export bar at the bottom"),
+                # الشريط السفلي مش جوه منطقة السكرول خلاص: مكانه ثابت تحت
+                # النافذة، والتأكيد عليه إنه داخل مستطيل النافذة وتحت حرف
+                # السكرول - ده أقوى من «التمرير بيوصّله».
+                bar_widget = window.workspace.export_bar
+                bar_rect = QtCore.QRect(
+                    bar_widget.mapTo(window, QtCore.QPoint(0, 0)), bar_widget.size())
+                self.assertTrue(
+                    window.rect().contains(bar_rect),
+                    "%s %d%%: the pinned bar sits at %s in a %dx%d window"
+                    % (lang, scale, bar_rect, window.width(), window.height()))
+                self.assertGreaterEqual(
+                    bar_widget.mapTo(window, QtCore.QPoint(0, 0)).y(),
+                    scroll.mapTo(window, QtCore.QPoint(0, scroll.height())).y() - PIXELS,
+                    "%s %d%%: the bar overlaps the scrolling body" % (lang, scale))
+                self.assertGreater(
+                    scroll.verticalScrollBar().maximum(), 0,
+                    "%s %d%%: the content is taller than its viewport and nothing "
+                    "scrolls" % (lang, scale))
+                for target, bar, inside, where in [
                         (window.workspace.media, scroll.horizontalScrollBar(),
                          lambda box: box.left() >= 0 and box.right() < port.width(),
-                         "the media column at the right")):
+                         "the media column at the right")]:
                     if bar.maximum() <= 0:
                         box = QtCore.QRect(target.mapTo(port, QtCore.QPoint(0, 0)),
                                            target.size())
@@ -913,10 +938,20 @@ class LayoutFitTest(unittest.TestCase):
         # التمرير ما كانش. كل اتجاه بيتقاس لوحده، عشان التمرير الأفقي
         # ما يصلحش ارتفاع وعنصر طويل يفضل مقصوص من فوق.
         port = scroll.viewport()
+        # الشريط السفلي بقى ثابت برّه السكرول، فوصوله مش بالتمرير: بيتأكد إنه
+        # داخل مستطيل النافذة وتحت حرف السكرول، وإن المحتوى اللي فوقه هو اللي
+        # بيسكرول.
+        bar_widget = window.workspace.export_bar
+        bar_rect = QtCore.QRect(bar_widget.mapTo(window, QtCore.QPoint(0, 0)),
+                                bar_widget.size())
+        self.assertTrue(window.rect().contains(bar_rect),
+                        "the pinned bar sits at %s in a %dx%d window"
+                        % (bar_rect, window.width(), window.height()))
+        self.assertGreaterEqual(
+            bar_widget.mapTo(window, QtCore.QPoint(0, 0)).y(),
+            scroll.mapTo(window, QtCore.QPoint(0, scroll.height())).y() - 1,
+            "the pinned bar overlaps the scrolling body on a small screen")
         checks = (
-            ("the export bar at the bottom of the content",
-             window.workspace.export_bar, scroll.verticalScrollBar(),
-             lambda box: box.top() >= 0 and box.bottom() < port.height()),
             ("the media column at the right of the content",
              window.workspace.media, scroll.horizontalScrollBar(),
              lambda box: box.left() >= 0 and box.right() < port.width()),
