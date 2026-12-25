@@ -117,15 +117,24 @@ def limits(family, overrides=None):
 
 
 def _cut_point(text, limit):
-    """مكان القطع: بعد ترقيم لو فيه، وإلا عند مسافة، وإلا عند الحد."""
-    window = text[:limit + 1]
-    for position in range(len(window) - 1, 0, -1):
-        if window[position] in SPLIT_AFTER:
+    """مكان القطع: بعد ترقيم لو فيه، وإلا عند مسافة، وإلا عند الحد.
+
+    الحد بيتقاس باللي بيتقري، والمكان اللي بنقصّ عنده خام. التحويل بينهم من
+    `subtitles.raw_index_for_readable`، وإلا القطع بيعدّ الحروف ويقصّ الخام
+    فبيقطع بلوك ASS نصّه في سطر ونصّه في التاني.
+    """
+    end = subtitles.raw_index_for_readable(text, limit)
+    # الترقيم والمسافة بيتدوّروا في الأماكن اللي القارئ شايفها بس: الفاصلة اللي
+    # جوه `{\pos(10,20)}` مش مكان ينفع القطع عنده.
+    for position in reversed(subtitles.readable_positions(text[:end])):
+        if position == 0:
+            continue
+        if text[position] in SPLIT_AFTER:
             return position + 1
-    space = text.rfind(" ", 0, limit + 1)
-    if space > 0:
-        return space
-    return limit
+    for position in reversed(subtitles.readable_positions(text[:end])):
+        if position > 0 and text[position] == " ":
+            return position
+    return end
 
 
 def _split_text(text, limit):
