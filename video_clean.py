@@ -1411,6 +1411,21 @@ def install_locked(names, run=None, lock_path=None, log=None):
         for filename, digest in sorted(hashes.items()):
             requirement, package, version = wheel_requirement(filename, digest)
             earlier = lock.get(package)
+            # قفل مكتوب بشكل قديم أو نص migration: التحقق مش ناقص، هو مستحيل.
+            # بنقف ونقول أنهي حقل ناقص لأنهي حزمة، لأن السكوت هنا معناه تركيب
+            # غير متحقق منه وهو شكله سليم - وده أسوأ من الفشل.
+            if earlier is not None:
+                # شكل قديم (بصمة لوحدها مش قاموس) بيتعامل كحقلين ناقصين،
+                # مش كقفل سليم.
+                entry = earlier if isinstance(earlier, dict) else {}
+                missing = [field for field in ("version", "sha256")
+                           if not str(entry.get(field) or "").strip()]
+                if missing:
+                    raise PackageLockError(
+                        "the lock entry for %s has no %s, so it cannot be verified. "
+                        "Nothing was installed. Delete %s and install again to write "
+                        "a complete entry."
+                        % (package, " or ".join(missing), lock_path))
             # نفس النسخة ببايتات مختلفة = حد بدّل الملف. نسخة جديدة ببايتات
             # مختلفة = تحديث، وده اللي المستخدم طلبه لما دوس «تحديث». المقارنة
             # بالنسخة الأول، لأن القفل اللي بيرفض أي بصمة جديدة بيقفل باب
