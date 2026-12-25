@@ -3,7 +3,9 @@
 
 كل حالة بتشتغل على ملف جلسة وبورتات مؤقتة في مجلد مؤقت، عشان ما نلمسش جلسة حقيقية.
 """
+import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -466,3 +468,186 @@ class OneHeartbeatTest(unittest.TestCase):
                         "the heartbeat has to be gone before the process exits")
         self.assertEqual(self.beats(), [],
                          "no heartbeat thread may survive the session teardown")
+
+
+class ListenerAuthenticationTests(unittest.TestCase):
+    """بورت القفل بيثبت مين بيتكلم: توكن الجلسة هو الباب.
+
+    العيب اللي المجموعة دي بتمسكه: البورت كان بياخد «subflow open [...]» من أي
+    عملية محلية ويدفع لحد 32 مسار للطابور، وأي عملية ماسكة البورت كانت ترد
+    «subflow <pid>» وتخلي النسخة الجديدة تفتح. الاختبارات هنا بتشتغل على
+    مستمع حقيقي في نفس العملية وعلى بورت عشوائي، وبتتكلم معاه بسوكيت زي أي
+    عملية تانية - نفس الباب اللي العملية الغريبة بتدخل منه.
+    """
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.saved = (video_clean.LOCK_FILE, video_clean.LOCK_PORTS)
+        video_clean.LOCK_FILE = os.path.join(self.folder, "session.lock")
+        video_clean.take_open_paths()
+        self.addCleanup(self._restore)
+        self._write_session()
+        self.sock = video_clean._bind_lock(0)
+        video_clean._answer_probes(self.sock)
+        self.port = self.sock.getsockname()[1]
+        video_clean.LOCK_PORTS = (self.port,)
+
+    def _restore(self):
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+        video_clean.take_open_paths()
+        (video_clean.LOCK_FILE, video_clean.LOCK_PORTS) = self.saved
+
+    def _write_session(self, pid=None, token=None):
+        with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+            handle.write("%d %s %s" % (os.getpid() if pid is None else pid, "1",
+                                       video_clean.session_token() if token is None
+                                       else token))
+
+    def _say(self, line, expect=128):
+        probe = socket.create_connection(("127.0.0.1", self.port), timeout=2)
+        try:
+            probe.settimeout(2)
+            probe.sendall(line)
+            return probe.recv(expect).decode("ascii", "ignore").strip()
+        finally:
+            probe.close()
+
+    def _signed_open(self, paths, token=None):
+        payload = json.dumps(paths)
+        nonce = "n0nce"
+        mac = video_clean._mac("open %s %s" % (nonce, payload),
+                               video_clean.session_token() if token is None else token)
+        return ("subflow open %s %s %s\n" % (nonce, mac, payload)).encode("utf-8")
+
+    def test_an_open_without_the_token_never_reaches_the_queue(self):
+        """الطلب القديم، من عملية محلية: مرفوض، والطابور فاضي."""
+        reply = self._say(b'subflow open ["C:\\\\x\\\\evil.mp4"]\n')
+        self.assertIn("ignored unauthenticated", reply)
+        self.assertNotIn("took", reply)
+        self.assertEqual([], video_clean.take_open_paths(),
+                         "an unauthenticated request put paths in the queue")
+
+    def test_an_open_signed_with_the_session_token_is_taken(self):
+        """النسخة اللي معاها التوكن (من ملف الجلسة) لسه بتسلّم عادي."""
+        paths = [r"C:\x\a.mp4", r"C:\x\b.srt"]
+        reply = self._say(self._signed_open(paths))
+        self.assertIn("took 2", reply)
+        self.assertEqual(paths, video_clean.take_open_paths(),
+                         "a signed request did not reach the queue")
+
+    def test_a_session_file_from_an_earlier_session_does_not_work(self):
+        """التوكن بيموت مع الجلسة: ملف جلسة قديم ما بيسلّمش لحاجة جديدة.
+
+        المستمع شغال بتوكن الجلسة دي، والملف اللي بيروح للنسخة اللي بعدها
+        بيحمل توكن الجلسة اللي كتبته. ملف قديم بتوكن جلسة سابقة بيتبعت
+        ويتترفض - فالملف القديم مش مفتاح.
+        """
+        self._write_session(token="token-from-an-earlier-session")
+        self.assertFalse(video_clean.open_in_running_copy([r"C:\x\a.mp4"], wait=0),
+                         "a request signed with an old session's token was accepted")
+        self.assertEqual([], video_clean.take_open_paths())
+
+    def test_a_probe_does_not_leak_the_token(self):
+        """سؤال عادي بيرد بالـpid وبإثبات، والتوكن نفسه ما بيمشيش على السلك."""
+        reply = self._say(b"subflow? n0nce\n")
+        token = video_clean.session_token()
+        self.assertTrue(reply.startswith("subflow "), reply)
+        self.assertNotIn(token, reply, "the session token went over the socket")
+        self.assertIn(video_clean._mac("probe n0nce", token), reply)
+
+    def test_a_foreign_process_on_the_port_is_not_a_live_copy(self):
+        """عملية تانية ماسكة البورت وبترد «subflow <pid>»: مش دليل حياة."""
+        self._write_session(pid=os.getpid())
+        fake = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        fake.bind(("127.0.0.1", 0))
+        fake.listen(2)
+        port = fake.getsockname()[1]
+        video_clean.LOCK_PORTS = (port,)
+        self.addCleanup(fake.close)
+
+        def answer():
+            try:
+                connection, _ = fake.accept()
+                connection.settimeout(1.0)
+                connection.recv(128)
+                connection.sendall(b"subflow 4242 took 1 deadbeef\n")
+                connection.close()
+            except Exception:
+                pass
+
+        threading.Thread(target=answer, daemon=True).start()
+        self.assertFalse(video_clean._probe_lock(port).get("alive"),
+                         "a reply with no matching MAC was accepted as a live copy")
+        self.assertEqual(0, video_clean._live_subflow_pid())
+
+    def test_a_foreign_took_does_not_take_the_files(self):
+        """«took» من عملية تانية ما بتاخدش الملفات: الحارس على جهة العميل.
+
+        `_try_open_ports` بيرفض «took» الـMAC بتاعه مش مطابق للـnonce اللي
+        بعتناه، ومحدش كان بيقيس الحارس ده: الاختبار اللي فوق بيقيس `_probe_lock`،
+        وده مسار تاني. من غيره، أي عملية محلية ترد «took» كانت بتخلي النسخة دي
+        تقفل وتسيب الملف في الطابور بتاعها.
+        """
+        self._write_session(pid=os.getpid())
+        fake = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        fake.bind(("127.0.0.1", 0))
+        fake.listen(4)
+        port = fake.getsockname()[1]
+        video_clean.LOCK_PORTS = (port,)
+        self.addCleanup(fake.close)
+
+        def answer():
+            while True:
+                try:
+                    connection, _ = fake.accept()
+                except Exception:
+                    return
+                try:
+                    connection.settimeout(1.0)
+                    connection.recv(128)
+                    connection.sendall(b"subflow 4242 took 1 deadbeef\n")
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        connection.close()
+                    except Exception:
+                        pass
+
+        threading.Thread(target=answer, daemon=True).start()
+        while video_clean.take_open_paths():
+            pass
+        handed = video_clean.open_in_running_copy(["clip.srt"], timeout=0.5, wait=0.0)
+        self.assertFalse(handed,
+                         "a 'took' with no matching MAC was accepted as a handoff")
+        self.assertEqual([], video_clean.take_open_paths(),
+                         "the files were handed to a process that did not prove it "
+                         "was the running copy")
+
+    def test_a_session_file_whose_process_is_gone_is_not_probed(self):
+        """ملف باسم عملية ميتة مش جلسة: مفيش سؤال بورت أصلًا."""
+        self._write_session(pid=999999)
+        fake = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        fake.bind(("127.0.0.1", 0))
+        fake.listen(2)
+        port = fake.getsockname()[1]
+        video_clean.LOCK_PORTS = (port,)
+        self.addCleanup(fake.close)
+        accepted = []
+
+        def answer():
+            try:
+                connection, _ = fake.accept()
+                accepted.append(True)
+                connection.close()
+            except Exception:
+                pass
+
+        threading.Thread(target=answer, daemon=True).start()
+        self.assertEqual(0, video_clean._live_subflow_pid())
+        time.sleep(0.2)
+        self.assertEqual([], accepted,
+                         "a session file naming a dead process was still probed")

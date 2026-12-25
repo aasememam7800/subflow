@@ -376,6 +376,11 @@ class HandoffLoopTest(_WindowTest):
             video_clean.LOCK_PORTS = (port, port + 1, port + 2)
             video_clean.LOCK_SOCKET = sock
             video_clean._answer_probes(sock)
+            # صاحب الجلسة بيكتب ملفه قبل ما يخدم القفل: التوكن اللي في الملف هو
+            # اللي بيسمح بالتسليم، ومن غيره مفيش نسخة بتاخد مسارات.
+            with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+                handle.write("%d %s %s" % (os.getpid(), "1",
+                                           video_clean.session_token()))
             return sock
         raise last or OSError("no free port for the lock service")
 
@@ -478,6 +483,11 @@ class SecondLaunchTest(unittest.TestCase):
             video_clean.LOCK_PORTS = (port, port + 1, port + 2)
             video_clean.LOCK_SOCKET = sock
             video_clean._answer_probes(sock)
+            # صاحب الجلسة بيكتب ملفه قبل ما يخدم القفل: التوكن اللي في الملف هو
+            # اللي بيسمح بالتسليم، ومن غيره مفيش نسخة بتاخد مسارات.
+            with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
+                handle.write("%d %s %s" % (os.getpid(), "1",
+                                           video_clean.session_token()))
             return sock
         raise last or OSError("no free port for the lock service")
 

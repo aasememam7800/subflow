@@ -557,14 +557,48 @@ class Handover(unittest.TestCase):
         self.assertTrue(reply.split()[1].isdigit())
 
     def test_a_broken_request_is_refused_and_named(self):
+        """طلب مثبت بالتوكن بس جسمه مش JSON: الرفض بيقول السبب."""
         self._holder()
         port = self._live_port()
         probe = socket.create_connection(("127.0.0.1", port), timeout=2)
         self.addCleanup(probe.close)
-        probe.sendall(b"subflow open not-json\n")
+        nonce, payload = "abc123", "not-json"
+        mac = video_clean._mac("open %s %s" % (nonce, payload),
+                               video_clean._session_file_token())
+        probe.sendall(("subflow open %s %s %s\n"
+                       % (nonce, mac, payload)).encode("ascii"))
         reply = probe.recv(64).decode("ascii", "ignore").strip()
         self.assertIn("ignored unreadable", reply)
-        self.assertFalse(video_clean.open_in_running_copy([r"C:\x\a.mp4"]) is None)
+        self.assertNotIn("took", reply)
+
+    def test_a_request_without_the_session_token_is_refused(self):
+        """الباب اللي العيب ده عنه: عملية محلية تعرف البورت ومعهاش التوكن.
+
+        الطلب القديم (مسارات JSON على طول) كان بيتقبل من أي حد. دلوقتي بيتقال
+        للمرسل إنه مرفوض، ومفيش «took» في الرد، يعني مفيش مسار دخل الطابور.
+        """
+        self._holder()
+        port = self._live_port()
+        probe = socket.create_connection(("127.0.0.1", port), timeout=2)
+        self.addCleanup(probe.close)
+        probe.sendall(b'subflow open ["C:\\\\x\\\\evil.mp4"]\n')
+        reply = probe.recv(64).decode("ascii", "ignore").strip()
+        self.assertIn("ignored unauthenticated", reply)
+        self.assertNotIn("took", reply)
+
+    def test_a_forged_mac_is_refused(self):
+        """توكن غلط أو MAC مش مطابق: نفس الرفض، مش تخمين شكله."""
+        self._holder()
+        port = self._live_port()
+        probe = socket.create_connection(("127.0.0.1", port), timeout=2)
+        self.addCleanup(probe.close)
+        nonce, payload = "abc123", '["C:\\\\x\\\\evil.mp4"]'
+        mac = video_clean._mac("open %s %s" % (nonce, payload), "not-the-token")
+        probe.sendall(("subflow open %s %s %s\n"
+                       % (nonce, mac, payload)).encode("ascii"))
+        reply = probe.recv(64).decode("ascii", "ignore").strip()
+        self.assertIn("ignored unauthenticated", reply)
+        self.assertNotIn("took", reply)
 
     def test_the_queue_hands_over_once(self):
         video_clean.OPEN_PATHS.put([r"C:\a.mp4"])
