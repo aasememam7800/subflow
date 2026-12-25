@@ -52,7 +52,13 @@ class BottomBarTest(WorkspaceFixture, unittest.TestCase):
         window.resize(minimum)
         for _ in range(20):
             self.app.processEvents()
-        self.assertLessEqual(window.height(), max(minimum.height(), window.height()))
+        # النافذة فعلاً نزلت للمقاس الأدنى: ده اللي الشرط اللي بعده بيفترضه،
+        # و`height() <= max(minimum, height())` كان بيعبّر عن نفسه.
+        self.assertLessEqual(window.height(), minimum.height(),
+                             "the window did not take its minimum size: %dx%d "
+                             "against a %dx%d minimum"
+                             % (window.width(), window.height(),
+                                minimum.width(), minimum.height()))
         bar = window.workspace.export_bar
         self.assertEqual(outside_controls(window, bar), [])
         # ومش راكب على المحتوى: الشريط تحت منطقة السكرول، مش فوقها

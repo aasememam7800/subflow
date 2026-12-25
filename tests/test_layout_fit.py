@@ -40,6 +40,11 @@ TOUCH = 2
 # فرق بكسلات في قياس العرض: القياس بيتاخد والارتفاع مختلف شوية، والنص الملفوف
 # بيرجّع عرض مختلف ببكسلات مع الارتفاع. العيب اللي الاختبار ده بيمسكه ٣٠-١٣٠.
 PIXELS = 4
+# أطول طول مسموح لشريط التصدير السفلي: الشريط بيدخل في حارس النافذة،
+# فلو كبر الحارس بيكبر معاه. المقيس 54 عند 1366 و64 عند أضيق عرض.
+BAR_HEIGHT_CEILING = 80
+# أقصى فرق مسموح بين قاع آخر عنصر وحرف الـviewport بعد التمرير لآخره.
+REACH_SLACK = 40
 # تراكب مقصود: الشارة بتترسم فوق سطح الفيديو عن قصد، وده تصميم مش عيب
 OVERLAYS = {"PlayerBadge"}
 
@@ -605,6 +610,20 @@ class LayoutFitTest(unittest.TestCase):
                 # السكرول فوق والشريط تحته)، فطلب المحتوى اللي الحارس بيقيسه
                 # هو طلب المساحة + الشريط اللي لازم يبان معاها.
                 bar_hint = window.workspace.export_bar.sizeHint()
+                # سقف لطول الشريط نفسه: الشريط بيدخل في الحارس، فشريط بيكبر
+                # بيكبّر الحارس معاه من غير ما حد يلاحظ. السقف مقيس: 54 عند
+                # 1366 و64 عند أضيق عرض، فالـ80 فوق الاتنين وبيسيب مساحة
+                # للخطوط الكبيرة من غير ما يسمح بشريط 200.
+                # الطول الفعلي بعد التخطيط، مش sizeHint: الـhint ما بيتحركش
+                # لما الحد الأدنى للشريط يتغيّر (اتقاس: setMinimumHeight(200)
+                # ساب الـhint 54 وخلّى الشريط 200)، فالتأكيد على الـhint كان
+                # بيتعدّي شريط كبر فعلًا.
+                laid_out_bar = window.workspace.export_bar.height()
+                self.assertLessEqual(
+                    laid_out_bar, BAR_HEIGHT_CEILING,
+                    "%s %d%%: the bottom bar is laid out %d px tall (ceiling %d), "
+                    "and the guard grows with it"
+                    % (lang, scale, laid_out_bar, BAR_HEIGHT_CEILING))
                 need = window.workspace.minimumSizeHint()
                 need = QtCore.QSize(max(need.width(), bar_hint.width()),
                                     need.height() + bar_hint.height())
@@ -682,6 +701,10 @@ class LayoutFitTest(unittest.TestCase):
                     scroll.verticalScrollBar().maximum(), 0,
                     "%s %d%%: the content is taller than its viewport and nothing "
                     "scrolls" % (lang, scale))
+                # الوصول الرأسي: عنصر مسمّى في آخر المحتوى اللي بيسكرول
+                # (لوحة السطور) - قاعه تحت الـviewport عند أول السكرول، وجواه
+                # وقريب من حرفه عند آخر السكرول. `maximum() > 0` لوحده بيقول
+                # إن فيه مدى، مش إن التمرير بيوصّل آخر المحتوى.
                 for target, bar, inside, where in [
                         (window.workspace.media, scroll.horizontalScrollBar(),
                          lambda box: box.left() >= 0 and box.right() < port.width(),
@@ -724,6 +747,44 @@ class LayoutFitTest(unittest.TestCase):
                         "%s %d%%: after scrolling to the end %s sits at %s in a "
                         "%dx%d viewport" % (lang, scale, where, after,
                                             port.width(), port.height()))
+
+                # الوصول الرأسي بلوحة السطور: قبل التمرير قاعها تحت الشاشة،
+                # وبعده جوه الـviewport وقريب من حرفه - يعني التمرير وصل آخر
+                # المحتوى مش بس إن فيه مدى.
+                lines_panel = window.workspace.lines
+                vertical = scroll.verticalScrollBar()
+                vertical.setValue(0)
+                for _ in range(4):
+                    self.app.processEvents()
+                start_box = QtCore.QRect(
+                    lines_panel.mapTo(port, QtCore.QPoint(0, 0)), lines_panel.size())
+                vertical.setValue(vertical.maximum())
+                for _ in range(4):
+                    self.app.processEvents()
+                end_box = QtCore.QRect(
+                    lines_panel.mapTo(port, QtCore.QPoint(0, 0)), lines_panel.size())
+                if lines_panel.height() <= port.height():
+                    # مفيش overflow رأسي: الشرط بيتقال صريح بدل ما يعدّي كأنه أثبت وصول
+                    self.assertLessEqual(
+                        start_box.bottom(), port.height(),
+                        "%s %d%%: nothing overflows vertically and the lines panel "
+                        "still ends at %d in a %d px viewport"
+                        % (lang, scale, start_box.bottom(), port.height()))
+                else:
+                    self.assertGreater(
+                        start_box.bottom(), port.height() - 1,
+                        "%s %d%%: the lines panel already ends inside the viewport "
+                        "at the start, so scrolling to it proves nothing"
+                        % (lang, scale))
+                    self.assertLess(
+                        end_box.bottom(), port.height(),
+                        "%s %d%%: after scrolling to the end the lines panel still "
+                        "ends at %d in a %d px viewport"
+                        % (lang, scale, end_box.bottom(), port.height()))
+                    self.assertGreaterEqual(
+                        end_box.bottom(), port.height() - REACH_SLACK,
+                        "%s %d%%: the scroll range stops %d px short of the end of "
+                        "the content" % (lang, scale, port.height() - end_box.bottom()))
 
                 # (٥) رقم المعادلة يتطبع كدليل، مش يتأكد عليه.
                 hint = window.minimumSizeHint()
