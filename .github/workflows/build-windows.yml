@@ -395,6 +395,11 @@ jobs:
     # over 300 s.
     name: Timings table matches the run
     needs: [tests]
+    # بيفضل يشتغل حتى لو شارد فشل: من غير `always()` كان بيتخطّى بالظبط في
+    # الحالة اللي محتاجينه فيها - شارد ماقفلش فماكتبش ملف، فالفحص اختفى بدل ما
+    # يفشل. حصلت تلات مرات في ليلة واحدة (25 ديسمبر) وكل مرة كان السطر اللي
+    # بيقول الحقيقة مفقود.
+    if: always()
     runs-on: windows-latest
     timeout-minutes: 10
     steps:

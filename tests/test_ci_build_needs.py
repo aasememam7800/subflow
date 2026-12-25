@@ -85,6 +85,20 @@ def test_the_build_still_builds_and_runs_the_installed_app():
     assert "End-to-end on the installed app" in build, "the installed-app e2e is gone"
 
 
+def test_the_timings_check_runs_even_when_a_shard_failed():
+    """الفحص مايختفيش بالظبط في الحالة اللي موجود عشانها.
+
+    الوظيفة عندها `needs: [tests]`، وGitHub بيتخطّى الوظيفة التابعة لما اللي
+    قبلها يفشل أو يتلغى. يعني في الليلة اللي شارد فيها ماقفلش ومالكتبش ملف،
+    الفحص كان بيتخطّى بدل ما يفشل - والسطر اللي بيقول الحقيقة كان هو المفقود.
+    """
+    block = _job_block(_read(), "timings")
+    assert re.search(r"^\s{4}if:\s*always\(\)\s*$", block, re.MULTILINE), (
+        "the timings job is skippable again: without `if: always()` it is "
+        "skipped exactly when a shard failed and wrote no completion file, "
+        "which is the one case it exists to catch")
+
+
 def _root_with(matrix, expect):
     """A copy of the workflow whose matrix and --expect are what the test says."""
     root = tempfile.mkdtemp()
