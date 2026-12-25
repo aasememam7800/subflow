@@ -562,7 +562,8 @@
   "Still working, no output for %d seconds: %s": "لسه شغال، مفيش ناتج من %d ثانية: %s",
   "The transcription is from an earlier attempt, continuing from there": "التفريغ ده من محاولة سابقة، وبنكمّل منه",
   "The command stopped responding (no output for %d seconds) and was stopped: %s. What it had already finished is kept: %s": "الأمر بطّل يستجيب (مفيش ناتج لمدة %d ثانية) فاتوقف: %s. اللي كان خلّصه محفوظ: %s",
-  "The command stopped responding (no output for %d seconds) and was stopped: %s. It had written nothing yet, so nothing was kept.": "الأمر بطّل يستجيب (مفيش ناتج لمدة %d ثانية) فاتوقف: %s. مكانش كتب حاجة لسه، فمفيش حاجة محفوظة."
+  "The command stopped responding (no output for %d seconds) and was stopped: %s. It had written nothing yet, so nothing was kept.": "الأمر بطّل يستجيب (مفيش ناتج لمدة %d ثانية) فاتوقف: %s. مكانش كتب حاجة لسه، فمفيش حاجة محفوظة.",
+  "srt came with it: %s": "معاه ترجمة: %s"
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1127,6 +1128,7 @@
   "Still working, no output for %d seconds: %s": "Still working, no output for %d seconds: %s",
   "The transcription is from an earlier attempt, continuing from there": "The transcription is from an earlier attempt, continuing from there",
   "The command stopped responding (no output for %d seconds) and was stopped: %s. What it had already finished is kept: %s": "The command stopped responding (no output for %d seconds) and was stopped: %s. What it had already finished is kept: %s",
-  "The command stopped responding (no output for %d seconds) and was stopped: %s. It had written nothing yet, so nothing was kept.": "The command stopped responding (no output for %d seconds) and was stopped: %s. It had written nothing yet, so nothing was kept."
+  "The command stopped responding (no output for %d seconds) and was stopped: %s. It had written nothing yet, so nothing was kept.": "The command stopped responding (no output for %d seconds) and was stopped: %s. It had written nothing yet, so nothing was kept.",
+  "srt came with it: %s": "srt came with it: %s"
  }
 }
