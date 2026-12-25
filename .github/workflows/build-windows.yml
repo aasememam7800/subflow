@@ -498,7 +498,17 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         run: |
           python -m pip install --upgrade pip
+          # نفس القفل اللي أول تشغيل بيثبت منه، وبنفس الـhashes: الـexe لازم
+          # يتعمل من البايتات اللي المشروع اختبرها، مش من اللي PyPI بيقدمه
+          # النهارده. قبل كده القفل كان بيتفحص في job تاني والـexe بيتعمل من
+          # requirements غير مثبتة - فحص بيحرس حاجة غير اللي بتتشحن.
+          # اللي القفل مش بيغطيه، ومكتوب هنا بالاسم: PySide6 (القفل للـruntime
+          # بتاع أول تشغيل، مش للواجهة) وpyinstaller (بيبني، مش بيتثبت على جهاز
+          # حد). الاتنين لسه بالنسخة من غير hash - ثغرة معروفة، مش مغطاة هنا.
           python -m pip install -r requirements-qt.txt -r requirements-build.txt
+          # والقفل آخر حاجة، عشان هو اللي بيقول الكلمة الأخيرة في نسخ الـruntime:
+          # لو التثبيت اللي فوق غيّر حزمة داخلة في القفل، السطر ده بيرجّعها.
+          python -m pip install --require-hashes --no-cache-dir -r requirements-win-py311.txt
 
       - name: Put ffmpeg and ffprobe in build\tools
         if: steps.scope.outputs.docs_only != 'true'

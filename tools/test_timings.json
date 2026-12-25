@@ -2353,6 +2353,7 @@
   },
   "_unmeasured": [
     "tests/test_the_space_check_stays_off_the_ui_thread.py",
+    "tests/test_the_exe_is_built_from_the_lock.py",
     "tests/test_no_duplicate_keys_in_allowlists.py",
     "tests/test_the_online_switch_refuses_a_send.py",
     "tests/test_the_setup_report_uses_the_feature_search.py",
