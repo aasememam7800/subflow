@@ -2372,6 +2372,7 @@
     "tests/test_completeness_runs_on_the_audio_used.py",
     "tests/test_cue_peaks_are_bounded_and_cancellable.py",
     "tests/test_delivery_check_sees_the_file.py",
+    "tests/test_docs_truth.py",
     "tests/test_docx_and_pdf_keep_the_old_file.py",
     "tests/test_docx_time_reads_forwards.py",
     "tests/test_engine_default_setting.py",

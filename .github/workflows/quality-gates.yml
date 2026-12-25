@@ -300,6 +300,39 @@ jobs:
           path: ci-identity-${{ github.job }}.json
           if-no-files-found: warn
 
+  docs-truth:
+    # الشجرة والدستور بيفشلوا لما يبقوا مش صحيحين: الشجرة اتعدلت بإيد مرتين في
+    # 18 ديسمبر وفيها حالة CI حيّة، ومحدش وقف حاجة. الفحصين في أداة واحدة،
+    # وبيدخلوا من نفس الباب اللي الشخص بيدخل منه.
+    name: the tree and the constitution still describe the repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code with its history
+        uses: actions/checkout@v4
+        with:
+          # Rows marked merged are checked against the commit they name, and a
+          # merge has to be an ancestor of main. Without the history the check
+          # would be answering from a shallow copy.
+          fetch-depth: 0
+
+      - name: Record the run identity
+        run: python3 tools/ci_identity.py --out "ci-identity-${GITHUB_JOB}.json"
+
+      - name: The feature tree carries no PR number, CI state, price or unknown SHA
+        run: python3 tools/docs_truth.py --tree docs/FEATURE-TREE.md --main-ref origin/main
+
+      - name: Every rule referenced exists, no number repeats, and Article 5 matches the merges
+        run: python3 tools/docs_truth.py --constitution docs/CONSTITUTION.md --main-ref origin/main
+
+      - name: Keep the identity for the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-identity-docs-truth
+          path: ci-identity-${{ github.job }}.json
+          if-no-files-found: warn
+
   # الاسم بيقول اللي الـjob بيعمله بالظبط: حكم على البوّابات دي، مش حكم
   # جاهزية للـPR. فحوصات ويندوز المطلوبة في workflow تاني ومش جزء من الـneeds
   # هنا، فالاسم القديم كان بيوعد بأكتر من اللي بيقيسه — وده نفس نوع الخطأ اللي
