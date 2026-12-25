@@ -97,7 +97,6 @@ pillow==13.0.0 \
 protobuf==7.37.1 \
     --hash=sha256:95e9203bdda228df098d4edee78602d00d31939189cddebd488e2c3990834cc8
 
-pysubs2==1.8.1 \
     --hash=sha256:eb5d8872b7f87208070dd6f0d85fc110b7ad6cc2a7ec422f5b12363e9194e4e4
 
 python_bidi==0.6.12 \
