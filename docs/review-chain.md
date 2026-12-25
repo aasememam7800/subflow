@@ -3,6 +3,12 @@
 Written 19 December 2026, after an audit of every merge into `main` between
 `2026-12-18T23:43Z` and `2026-12-19T21:23Z` (#147 through #173, sixteen merges).
 
+Updated 25 December 2026. Section 1 now says what a signature here is and is
+not, which is Aasem's decision of 24 December: a signature is discipline, not
+verification, and the gate tells you what was approved, not who approved.
+Section 2 carries the required contexts as they stand today, twenty of them, and
+section 4 covers the on-device layer and why it is not a second signature.
+
 ## What the audit found
 
 - Every merge was a pull-request merge, and every merge commit's tree was
@@ -112,9 +118,21 @@ request being merged, right now:
    being paid.
    This rule is the reviewer's: he approved the ancestry proposal on the
    condition that the tree that will land is exactly the tree that was read.
-6. **`tested_merge_sha`, when present, must be a commit in this repository and
-   must have `head_sha` as a parent**, so a fabricated or mismatched merge ref
-   does not pass.
+6. **`tested_merge_sha`, when present, must be the merge that lands.** It has
+   to be a commit in this repository with exactly two parents: the `base_sha`
+   the record names as the first parent, and the `head_sha` it names as the
+   second. That is the commit GitHub builds when it merges the pull request, and
+   it is the only composition that tests the tree which will actually ship
+   (#436, `bind()` in `tools/verdict_record.py`). Three refusals, each saying
+   which one it is: a commit that is not a two-parent merge is refused for that
+   reason; a merge whose parents are the head then the base is refused by name,
+   because it arranges the same two commits the other way round and tests a tree
+   nobody will ship; a merge whose first parent is some other commit is refused
+   with the sha it actually has. What this means for a person reading the
+   record: `tested_merge_sha` does not mean "a merge I ran the tests on". It
+   means "the tree that will land", and a record whose tested merge was built
+   the other way round is not a weaker verdict, it is a verdict about something
+   else.
 7. **An unclosed or unparseable block is an error, not a skip.** A verdict the
    gate cannot read is not a verdict, and the failed check names the block it
    could not read instead of reporting only that no verdict was found.
@@ -123,6 +141,29 @@ The newest valid record per layer wins, so a rejection can be superseded by a
 later approval and an approval can be withdrawn by a later rejection.
 
 ### What a record does not prove, and who may issue one
+
+**A signature is discipline, not verification.** That is Aasem's decision of 24
+December 2026. There is no second person reviewing here, so this document stops
+implying that there are two: a signature is what a person put their name to, and
+it is not evidence that a different person read the change. The gate tells you
+what was approved, not who approved. Every paragraph below is the mechanism
+behind that sentence, and none of it should be read as independence the platform
+can check.
+
+**What does the work, concretely.** `verdict_gate.collect()` reads the pull
+request's comments, keeps the ones carrying a `subflow-verdict` block, validates
+each block and checks its prose and its signature line, then hands the survivors
+to `verdict_record.evaluate()`. `evaluate()` groups them by layer, keeps the
+newest valid record in each, and a layer passes only when that record's
+`verdict` is `approve`. The function that decides whether a record governs this
+pull request at all is `verdict_record.bind()`, and its first two checks are the
+ones a reader should know: `pr` must be this pull request, and `head_sha` must
+equal the head GitHub reports right now, compared as a string, with the refusal
+naming both ("names head `34c5d88`, but the pull request head is `9f1e2b4`").
+There is no ancestor test, no tolerance and no close enough: a head that moved
+by one commit needs a new record. The two results become the job checks
+`verdict/code` and `verdict/readiness`, both are required contexts on `main`, so
+the refusal is a red required check and GitHub will not merge past it.
 
 **The gate binds a record to a head.** It does not prove an independent issuer, and it does not prove that advisory comments were read or acted on. A reviewer's advisory notes are separate comments; they never make `verdict/code` green, and a record posted by the same side that wrote the change certifies the composition, not a second opinion.
 
@@ -285,6 +326,39 @@ When the switch is flipped, every open pull request immediately needs a valid
 verdict for its current head. That is the intended effect and the reason the
 switch is a decision, not a follow-up.
 
+**The switch is flipped. This is the state read live on 25 December 2026.** The
+ruleset `main: pull request, required checks, up to date` (id 29845570,
+`enforcement: active`, last updated `2026-12-25T12:23:39Z`) requires twenty
+status contexts:
+
+`static`, `tests (shard 1 of 4)`, `tests (shard 2 of 4)`, `tests (shard 3 of 4)`,
+`tests (shard 4 of 4)`, `build`, `parity`, `verdict/code`, `verdict/readiness`,
+`upgrade`, `pinned-install`, `Timings table matches the run`, `Qt tests on the
+real Windows display`, `run identity`, `merge tree is deterministic`, `docs
+references resolve`, `the tree and the constitution still describe the
+repository`, `recurring errors have tests`, `every gate can still fail`, `gate
+verdict`.
+
+It also sets `strict_required_status_checks_policy: true`, so a branch has to be
+up to date with `main`, and `required_approving_review_count: 0`, so the platform
+asks for no approving review.
+
+Two consequences, and they are not the same consequence:
+
+- **The green tick is enforced.** The platform refuses a merge with a red
+  required check, and `verdict/code` and `verdict/readiness` are required
+  contexts, so a merge with no valid verdict for the exact head is refused by
+  GitHub and not by anyone's discipline. The audit above found that no workflow
+  read a comment, so a missing verdict blocked nothing; that is no longer true.
+- **The record is not.** Nothing in the platform checks who wrote the comment. A
+  green `verdict/code` says a record naming this head, posted by a login on the
+  issuer list, exists. It does not say a person read the change. That part is
+  discipline, and section 1 is where it is written down.
+
+The ruleset is a settings page, so the live read is the source of truth and the
+list above is a dated record of it, not a condition to meet from memory. Section
+5 is the check that it has not moved without a record.
+
 ## 3. The merge queue
 
 A merge queue builds and tests the merge commit *before* it lands, instead of
@@ -339,6 +413,30 @@ decide. This document records the state of the platform, not the decision:
   reference and time. It is recorded and shown in the check output; it is not
   treated as a second identity, because a reference inside a comment is still
   written by whoever holds the account.
+
+### The on-device layer, and why it is not a second signature
+
+Serag's opinion on a candidate, formed after the device check, is a second layer
+in the sense that matters to a release: it can stop one. `docs/STABILITY-PLAN.md`
+gives him the technical verdict on a candidate after the device check and the
+right to object, and a stability objection stops the work until it is answered.
+Constitution rule 12 is the same fact in the release's own terms: a release
+candidate is one build from one commit, installed on clean Windows, against a
+mandatory and ordered checklist, and any single failure means no release.
+
+Two things follow, and the second is the one a reader has to hold on to:
+
+- **It is not a check.** `tools/verdict_record.py` has exactly two layers,
+  `code` and `readiness`, and nothing in `tools/verdict_gate.py` reads an
+  on-device opinion. The opinion stops a release because a person stops it and
+  says so, not because a required context turns red. A green board is not
+  evidence that the opinion was given.
+- **It comes from the same account, so it does not establish a second
+  identity.** This repository has one account and more than one person using it,
+  and rule 37 is explicit that the author field proves the account and never the
+  author. An on-device opinion recorded as a comment on that account carries the
+  same limit as every other verdict here: the gate can bind it to a head, and
+  nothing binds it to a different person.
 
 ## 5. The gate that protects the gate
 
