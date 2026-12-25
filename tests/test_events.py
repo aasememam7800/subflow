@@ -205,21 +205,105 @@ class EventLogTests(unittest.TestCase):
     def test_the_watchdog_names_the_blocking_frame(self):
         saved = events.STALL_SECONDS
         events.STALL_SECONDS = (1, 30, 120)
+        # الـdump بيتعمّد يكون بطيء جوّه التست. من غيره الترتيب (عيّنة عند
+        # القرار قبل الـdump) محمي بالبناء بس: رجّع العيّنة بعد الـdump على
+        # مشغّل عادي، والهامش كفاية، والتست يفضل أخضر والضمان مش متحرس.
+        real_dump = events._dump_stacks
+
+        def slow_dump(state, moment):
+            time.sleep(1.5)
+            return real_dump(state, moment)
+
         try:
-            self.start(watchdog=True)
-            events.beat()
-            time.sleep(2.2)
+            with patch.object(events, "_dump_stacks", slow_dump):
+                self.start(watchdog=True)
+                events.beat()
+                # 3.0 ثانية: النوم بيخلص بعد القرار (حوالي 2.0) وقبل ما
+                # الـdump البطيء يخلص، فالخيط الرئيسي بيدخل join بتاع الشاهد
+                # - وده المكان اللي العيّنة المتأخرة بتقع فيه.
+                time.sleep(3.0)
         finally:
             events.STALL_SECONDS = saved
             events.stop_session()
         stalled = [line for line in records(events.session_dir()) if line["ev"] == "ui.stalled"]
         self.assertTrue(stalled, "a stalled main thread was not recorded")
         self.assertIn("test_events.py", stalled[0]["data"]["top_frame"])
+        # بالدالة مش بالسطر: السطر بيتزحزح مع أي تعديل، والدالة لأ. الاسم
+        # هنا بيقول إن العيّنة اتاخدت والتست واقف في السطر اللي واقف فيه.
+        self.assertIn("in test_the_watchdog_names_the_blocking_frame",
+                      stalled[0]["data"]["top_frame"],
+                      "the watchdog sampled a frame this test never blocked in")
         self.assertEqual(stalled[0]["lvl"], "error")
         stacks = os.path.join(events.session_dir(), stalled[0]["data"]["stacks"])
         self.assertTrue(os.path.exists(stacks), "no stack dump was written")
         with open(stacks, encoding="utf-8") as handle:
             self.assertIn("Thread", handle.read())
+
+    def test_a_stall_names_the_worker_the_main_thread_waits_on(self):
+        # الشغل هنا على عمّال، فالخيط الرئيسي بيقضي الوقفة في join. السطر
+        # اللي بيقول `threading.py ... join` مش بيقول لحد مين اللي واقف،
+        # والتشخيص موجود عشان يقول.
+        saved = events.STALL_SECONDS
+        events.STALL_SECONDS = (1, 30, 120)
+        started = threading.Event()
+
+        def worker():
+            started.set()
+            time.sleep(3.0)
+
+        try:
+            self.start(watchdog=True)
+            thread = threading.Thread(target=worker, name="subflow-worker")
+            thread.start()
+            started.wait(2.0)
+            thread.join()
+        finally:
+            events.STALL_SECONDS = saved
+            events.stop_session()
+        stalled = [line for line in records(events.session_dir()) if line["ev"] == "ui.stalled"]
+        self.assertTrue(stalled, "a stalled main thread was not recorded")
+        data = stalled[0]["data"]
+        self.assertEqual(data.get("top_thread"), "subflow-worker",
+                         "the record names the join, not the thread being waited on")
+        self.assertIn("in worker", data["top_frame"],
+                      "the record does not point at the worker's frame")
+        self.assertEqual(data.get("frame_rule"), "waiting-on-thread")
+
+    def test_a_wait_on_a_queue_names_the_worker_and_the_rule_it_used(self):
+        # الرئيسي مستني على Queue.get: الإطار في queue.py ومفيهوش خيط نستني
+        # عليه، فالقاعدة التانية بتختار أول خيط شغال في كود المنتج - والسجل
+        # بيقول إن دي القاعدة اللي اتخدمت.
+        import queue as queue_module
+        saved = events.STALL_SECONDS
+        events.STALL_SECONDS = (1, 30, 120)
+        started = threading.Event()
+        box = queue_module.Queue()
+
+        def worker():
+            started.set()
+            time.sleep(3.0)
+            box.put("done")
+
+        try:
+            self.start(watchdog=True)
+            thread = threading.Thread(target=worker, name="subflow-queue-worker")
+            thread.start()
+            started.wait(2.0)
+            try:
+                box.get(timeout=6.0)
+            except queue_module.Empty:
+                pass
+            thread.join()
+        finally:
+            events.STALL_SECONDS = saved
+            events.stop_session()
+        stalled = [line for line in records(events.session_dir()) if line["ev"] == "ui.stalled"]
+        self.assertTrue(stalled, "a stalled main thread was not recorded")
+        data = stalled[0]["data"]
+        self.assertEqual(data.get("top_thread"), "subflow-queue-worker")
+        self.assertIn("in worker", data["top_frame"])
+        self.assertEqual(data.get("frame_rule"), "first-product-thread",
+                         "the record does not say which rule named the thread")
 
     def test_a_beating_main_thread_is_not_reported_as_stalled(self):
         saved = events.STALL_SECONDS
