@@ -83,3 +83,40 @@ def check(source, destination):
     if same_file(source, destination):
         raise SourceIsTheDestination(source, destination)
     return destination
+
+
+class OutsideTheFolder(ValueError):
+    """The destination is not inside the output folder, and the export will not write it.
+
+    The template is the person's to type, and a template with a separator or a
+    `..` in it used to resolve wherever it liked - beside the video, in the
+    folder above, anywhere the process could write. This is the backstop: even
+    if a name arrives unsanitised, the write only happens inside the folder the
+    person chose.
+    """
+
+    def __init__(self, destination, folder):
+        self.destination = str(destination or "")
+        self.folder = str(folder or "")
+        self.resolved = resolved(self.destination)
+        super(OutsideTheFolder, self).__init__(
+            "the export's destination is outside the output folder: %s" % (self.resolved,))
+
+
+def inside(destination, folder):
+    """True when the destination is the folder itself or something under it."""
+    if not destination or not folder:
+        return False
+    target = resolved(destination)
+    root = resolved(folder)
+    if not root:
+        return False
+    return target == root or target.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def check_folder(destination, folder):
+    """Return the destination, or raise because it is outside the folder."""
+    if not inside(destination, folder):
+        raise OutsideTheFolder(destination, folder)
+    return destination
+
