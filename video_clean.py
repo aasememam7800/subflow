@@ -1372,7 +1372,9 @@ def write_package_lock(path, lock):
     folder = os.path.dirname(path)
     if folder:
         os.makedirs(folder, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
+    # القفل بيتكتب ذريًا زي أي ملف تاني: قفل مقطوع بعد انقطاع كهربا معناه
+    # بصمات ضايعة، والمرة الجاية بتقارن نفسها بحاجة نصّها مش موجود.
+    with atomic_write(path, encoding="utf-8") as handle:
         json.dump(lock, handle, indent=1, sort_keys=True)
 
 
@@ -1419,7 +1421,7 @@ def install_locked(names, run=None, lock_path=None, log=None):
             recorded[package] = {"version": version, "sha256": digest,
                                  "wheel": filename}
         requirements = os.path.join(folder, "requirements.lock.txt")
-        with open(requirements, "w", encoding="utf-8") as handle:
+        with atomic_write(requirements, encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
         # 3. التركيب: من الفولدر اللي نزّلناه، بالبصمات، وبلا فهرس.
         run(pip_command(["install", "--no-index", "--find-links", folder,
