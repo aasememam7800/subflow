@@ -125,7 +125,7 @@ def constitution_problems(text, root=".", main_ref="origin/main"):
     if not seen:
         problems.append("no numbered rule was found in Article 7, so every "
                         "reference below would pass for measuring nothing")
-    for match in []:
+    for match in RULE_REFERENCE.finditer(text):
         for group in match.groups():
             if group is None:
                 continue
