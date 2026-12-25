@@ -479,8 +479,19 @@ class MoreButton(QtWidgets.QPushButton):
         super().__init__(text, parent)
         self.setObjectName("Mini")
         self.setCursor(QtCore.Qt.PointingHandCursor)
-        # مساحة على اليمين للسهم، والنص بيتوسّط في الباقي
-        self.setStyleSheet("padding-right: 20px;")
+        # مساحة للسهم في الجهة اللي السهم فيها. في العربي السهم على الشمال،
+        # والحشو على اليمين كان بيسيب السهم فوق أول حرف.
+        self._place_the_arrow()
+
+    def _place_the_arrow(self):
+        """السهم في الجهة اللي النص بيبدأ منها، والحشو في الجهة التانية."""
+        rtl = self.layoutDirection() == QtCore.Qt.RightToLeft
+        self.setStyleSheet("padding-left: 20px;" if rtl else "padding-right: 20px;")
+
+    def changeEvent(self, event):
+        if event.type() == QtCore.QEvent.LayoutDirectionChange:
+            self._place_the_arrow()
+        super().changeEvent(event)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -488,7 +499,8 @@ class MoreButton(QtWidgets.QPushButton):
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
         painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ButtonText), 1.6,
                                   QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
-        cx, cy = self.width() - 11.0, self.height() / 2.0
+        rtl = self.layoutDirection() == QtCore.Qt.RightToLeft
+        cx, cy = (11.0 if rtl else self.width() - 11.0), self.height() / 2.0
         half_w, half_h = 3.4, 1.8
         painter.drawPolyline([QtCore.QPointF(cx - half_w, cy - half_h),
                               QtCore.QPointF(cx, cy + half_h),

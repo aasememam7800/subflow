@@ -354,3 +354,24 @@ class SliderField(QtWidgets.QWidget):
     def setValue(self, value):
         self.slider.setValue(int(value))
         self.number.setText(str(self.slider.value()))
+
+
+def cap_to_screen(dialog, width, height):
+    """حد أدنى للنافذة، مقصوص على الشاشة اللي هي عليها.
+
+    الأرقام الثابتة كانت بتعمل نافذة أكبر من شاشة اللابتوب الصغيرة، فالزرار
+    اللي تحت (الموافقة، الإلغاء) بيطلع بره الشاشة ومفيش طريقة توصل له.
+    السقف من `availableGeometry` مش من مقاس الشاشة الكلي: الشريط وشرايط
+    النظام مش مساحة لينا.
+    """
+    screen = None
+    try:
+        screen = dialog.screen() or QtWidgets.QApplication.primaryScreen()
+    except Exception:
+        screen = None
+    available = screen.availableGeometry() if screen is not None else None
+    if available is not None:
+        width = min(int(width), max(320, int(available.width()) - 40))
+        height = min(int(height), max(240, int(available.height()) - 40))
+    dialog.setMinimumSize(int(width), int(height))
+    return dialog
