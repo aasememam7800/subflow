@@ -57,6 +57,39 @@ class TheWaveformIsBounded(unittest.TestCase):
                         "so it is bounded by the file and not by the bucket count"
                         % (peak / 1024.0 / 1024.0))
 
+    def test_a_half_second_tone_stays_where_it_is(self):
+        """الأعمدة بعرض الوقت مش بعرض الشريحة: نغمة نص ثانية تفضل نص ثانية.
+
+        أول نسخة من الإصلاح كانت بتاخد المتوسط لكل شريحة 64 كيلوبايت، وده
+        8.192 ثانية على 4 كيلوهرتز: نغمة نص ثانية عند 10 ثانية في ملف 30
+        ثانية طلّعت 55 عمود من 7.5 لـ14.9 ثانية، كلهن 1.0، والأساس 4 أعمدة.
+        الموجة هي اللي الشخص بيبص عليها عشان يعرف الصوت فين، فعمود معناه
+        «متوسط 8 ثواني» مش بيوري حد الكارت.
+
+        الإصلاح: كل 100 مللي (400 عينة) بتتحول لرقم واحد، والقايمة بتتقصّر
+        بالنص لما تكبر، فالأعمدة بتفضل بعرض الوقت مهما طال الملف.
+        """
+        mixed = os.path.join(self.home, "mixed.wav")
+        ffmpeg = engine._vc.tool_path("ffmpeg")
+        # صمت 10 ثانية، نغمة نص ثانية، صمت 19.5 - فالطفرة عند 10.0 بالظبط
+        subprocess.run([ffmpeg, "-y", "-loglevel", "error",
+                        "-f", "lavfi", "-i", "anullsrc=r=4000:cl=mono:d=10",
+                        "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5:sample_rate=4000",
+                        "-f", "lavfi", "-i", "anullsrc=r=4000:cl=mono:d=19.5",
+                        "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]",
+                        "-map", "[a]", "-ac", "1", "-ar", "4000", mixed],
+                       check=True, timeout=120)
+        peaks = engine.audio_peaks(mixed, 220)
+        self.assertEqual(len(peaks), 220)
+        loud = [index for index, value in enumerate(peaks) if value > 0.2]
+        self.assertTrue(loud, "the tone produced no bars at all")
+        self.assertLessEqual(len(loud), 12,
+                             "a half-second tone lit %d bars of 220, so the wave "
+                             "smears the sound instead of showing where it is" % len(loud))
+        expected = int(10.0 / 30.0 * 220)
+        self.assertLessEqual(abs(max(loud, key=lambda i: peaks[i]) - expected), 4,
+                             "the loudest bar is not where the tone is")
+
     def test_a_cancel_stops_the_computation(self):
         started = time.time()
         full = engine.audio_peaks(self.path, 220)

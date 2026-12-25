@@ -2095,18 +2095,20 @@ def _preview_burn_source(video, srt, job, on_status, style, top, seconds):
 def audio_peaks(path, buckets=220, should_stop=None, chunk_bytes=1 << 16):
     """أعمدة الموجة من الصوت نفسه (ffmpeg → pcm)، مرجّعة 0..1.
 
-    لو ffmpeg مش موجود أو الملف مش مقروء بترجع قايمة فاضية، والواجهة بترسم
+    لو ffmpeg مش موجود أو الملف مش مقروء بترجّع قايمة فاضية، والواجهة بترسم
     شكل من السطور بدل ما الشاشة تبقى فاضية.
 
-    الذاكرة محدودة بعدد الأعمدة مش بطول الملف: البايتات بتتقري شريحة شريحة،
-    وكل شريحة بتتحول لرقم واحد (متوسط |العينة|) قبل ما اللي بعدها يتقري. قبل
-    كده كان `subprocess.run(stdout=PIPE)` بيمسك تفريغ الملف كله في الذاكرة -
-    فيلم ساعتين على 4 كيلوهرتز يعني ~57 ميجا، وأربع ساعات ~115 - عشان يرسم
-    220 عمود.
+    الذاكرة محدودة بعدد الأعمدة: البايتات بتتقري شريحة شريحة، وكل 100 مللي
+    (400 عينة على 4 كيلوهرتز) بتتحول لقمة واحدة، والقايمة بتتقصّر بالنص لما
+    تعدّي 4 أضعاف عدد الأعمدة. فاللي بيتحفظ قايمة صغيرة، مش تفريغ الملف.
+
+    والقمة مش المتوسط: المتوسط بيمسح الطفرة على عرض الشريحة كلها، فنقرة نص
+    ثانية كانت بتطلع بلوك 8 ثواني (قياس على ملف 30 ثانية فيه نغمة نص ثانية
+    عند 10 ثانية: الأساس 4 أعمدة فوق 0.2، والمتوسط 55 عمود من 7.5 لـ14.9
+    ثانية). القمة بتحافظ على مكان الصوت وعرضه.
 
     و`should_stop` بيتسأل بين الشرائح: الإلغاء بيقفل العملية ويرجّع [] بدل ما
-    يستنى التفريغ كله. قبل كده كان الإلغاء بيستنى لحد 120 ثانية (الـtimeout)
-    والعملية كانت بتكمل لحد آخر الملف.
+    يستنى التفريغ كله.
     """
     import array
     import subprocess
@@ -2123,33 +2125,43 @@ def audio_peaks(path, buckets=220, should_stop=None, chunk_bytes=1 << 16):
         log_exception("audio_peaks failed")
         return []
 
-    def stop():
-        if proc.poll() is not None:
-            return True
-        try:
-            return bool(should_stop and should_stop())
-        except Exception:
-            return False
+    bin_samples = max(1, PEAK_BIN_SAMPLES)
+    keep = max(4, 4 * int(buckets or 1))
+    bins = []
+    pending = array.array("h")
 
-    sums = []
+    def shorten(values):
+        """نصّ القايمة بالاحتفاظ بقمة كل جوز: الذاكرة تفضل محدودة والدقة تقل بنص."""
+        for index in range(len(values) // 2):
+            left = values[2 * index]
+            right = values[2 * index + 1]
+            values[index] = left if left > right else right
+        del values[len(values) // 2:]
+
     try:
         while True:
-            if should_stop is not None and stop():
-                _kill_quietly(proc)
-                return []
+            if should_stop is not None:
+                try:
+                    stopping = bool(should_stop())
+                except Exception:
+                    stopping = False
+                if stopping or proc.poll() is not None:
+                    _kill_quietly(proc)
+                    return []
             chunk = proc.stdout.read(chunk_bytes)
             if not chunk:
                 break
-            usable = chunk[:len(chunk) // 2 * 2]
-            if not usable:
-                continue
-            # array مش tuple: 32 ألف عدد بايثون كانوا بيكلفوا ميجا لكل شريحة،
-            # وده اللي كان بيخلي الذاكرة تكبر مع حجم الشريحة مش مع عدد الأعمدة.
-            values = array.array("h")
-            values.frombytes(usable)
-            if not len(values):
-                continue
-            sums.append(sum(abs(value) for value in values) / float(len(values)))
+            pending.frombytes(chunk[:len(chunk) // 2 * 2])
+            while len(pending) >= bin_samples:
+                piece = pending[:bin_samples]
+                del pending[:bin_samples]
+                peak = max(max(piece), -min(piece)) / 32768.0
+                bins.append(peak)
+                if len(bins) >= keep:
+                    shorten(bins)
+        if len(pending):
+            piece = pending[:]
+            bins.append(max(max(piece), -min(piece)) / 32768.0)
         proc.wait(timeout=30)
     except Exception:
         _kill_quietly(proc)
@@ -2162,17 +2174,19 @@ def audio_peaks(path, buckets=220, should_stop=None, chunk_bytes=1 << 16):
         except Exception:
             _vc.diag.swallowed()
 
-    if not sums:
+    if not bins:
         return []
-    # كل شريحة بقت رقم؛ بنلمّهم في عدد الأعمدة المطلوب
     peaks = []
     for index in range(buckets):
-        left = index * len(sums) // buckets
-        right = max(left + 1, (index + 1) * len(sums) // buckets)
-        group = sums[left:right]
-        peaks.append(sum(group) / float(max(1, len(group))))
+        left = index * len(bins) // buckets
+        right = max(left + 1, (index + 1) * len(bins) // buckets)
+        peaks.append(max(bins[left:right]))
     top = max(peaks) or 1.0
     return [min(1.0, value / top) for value in peaks]
+
+
+# 100 مللي على 4 كيلوهرتز: أضيق من أي كارت، وواسع كفاية إن القايمة تفضل صغيرة.
+PEAK_BIN_SAMPLES = 400
 
 
 def _kill_quietly(proc):
