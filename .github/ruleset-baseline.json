@@ -1,13 +1,29 @@
 {
  "bypass": 0,
+ "bypass_read": {
+  "at": "2026-12-25T15:27:00Z",
+  "by": "the ruleset settings page (ruleset 29845570), read by Aasem",
+  "value": "empty"
+ },
  "contexts": [
+  "Qt tests on the real Windows display",
+  "Timings table matches the run",
   "build",
+  "docs references resolve",
+  "every gate can still fail",
+  "gate verdict",
+  "merge tree is deterministic",
   "parity",
+  "pinned-install",
+  "recurring errors have tests",
+  "run identity",
   "static",
   "tests (shard 1 of 4)",
   "tests (shard 2 of 4)",
   "tests (shard 3 of 4)",
   "tests (shard 4 of 4)",
+  "the tree and the constitution still describe the repository",
+  "upgrade",
   "verdict/code",
   "verdict/readiness"
  ],
@@ -22,5 +38,5 @@
   "required_status_checks"
  ],
  "strict": true,
- "updated_at": "2026-12-20T19:38:35Z"
+ "updated_at": "2026-12-25T12:23:39Z"
 }
