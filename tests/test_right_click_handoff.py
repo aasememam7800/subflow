@@ -57,8 +57,14 @@ class FakeOwner(threading.Thread):
                 break
             try:
                 conn.settimeout(0.5)
-                self.received.append(conn.recv(4096))
-                conn.sendall(("subflow %d took 1\n" % self.pid).encode("ascii"))
+                request = conn.recv(4096)
+                self.received.append(request)
+                # الرد بيتثبت زي ما المحرك بيعمل: HMAC على الـnonce اللي في الطلب
+                # بالتوكن اللي في ملف الجلسة. رد من غير إثبات مش قبول.
+                nonce = video_clean._request_nonce(request)
+                mac = video_clean._mac("took %s 1" % nonce,
+                                       video_clean._session_file_token())
+                conn.sendall(("subflow %d took 1 %s\n" % (self.pid, mac)).encode("ascii"))
             except OSError:
                 pass
             finally:
@@ -107,9 +113,9 @@ class HandoffTest(unittest.TestCase):
         real_try = video_clean._try_open_ports
         real_sleep = video_clean.sleep
 
-        def counting(line, timeout):
+        def counting(line, nonce, timeout):
             attempts["count"] += 1
-            return real_try(line, timeout)
+            return real_try(line, nonce, timeout)
 
         def recording(seconds):
             sleeps.append(seconds)
@@ -121,9 +127,13 @@ class HandoffTest(unittest.TestCase):
         return attempts, sleeps
 
     def _live_session_file(self):
-        """ملف جلسة باسم عملية عايشة: النسخة التانية موجودة بس لسه بتفتح."""
+        """ملف جلسة باسم عملية عايشة: النسخة التانية موجودة بس لسه بتفتح.
+
+        الملف بيحمل توكن الجلسة زي ما صاحب الجلسة بيكتبه، ومن غيره مفيش
+        تسليم أصلًا - ده اللي بيمنع أي عملية محلية من دفع مسارات للطابور.
+        """
         with open(video_clean.LOCK_FILE, "w", encoding="utf-8") as handle:
-            handle.write("%d %s" % (os.getpid(), "1"))
+            handle.write("%d %s %s" % (os.getpid(), "1", video_clean.session_token()))
 
     def _log_text(self):
         try:
@@ -177,6 +187,7 @@ class HandoffTest(unittest.TestCase):
 
     # ---------------------------------------------------------------- السجل
     def test_the_log_names_the_files_and_whether_they_were_handed(self):
+        self._live_session_file()
         owner = FakeOwner(self.port, delay=0.0)
         owner.start()
         self.addCleanup(owner.stop)
@@ -189,6 +200,7 @@ class HandoffTest(unittest.TestCase):
         self.assertNotIn("Ben 10", text, "the log carries the user's folder path")
 
     def test_a_launch_with_no_copy_logs_that_nothing_took_the_file(self):
+        self._live_session_file()
         video_clean.open_in_running_copy([self.video])
         text = self._log_text()
 
