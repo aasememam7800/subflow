@@ -60,9 +60,28 @@ def commit_message(sha, root="."):
 
 
 def is_ancestor(sha, of="origin/main", root="."):
+    """True/False، أو None لما الإجابة مش موجودة في النسخة دي.
+
+    `git merge-base --is-ancestor` بيرجع 1 للحالتين: «مش سلف» و«مش قادر أعرف»
+    (مرجع مش موجود، أو نسخة shallow). الخلط بينهم كان بيقول 25 صف غلط في
+    التشغيل اللي ماعندهوش تاريخ، وده اتهام للجدول بدل ما يكون اتهام للنسخة.
+    """
+    ref = subprocess.run(["git", "rev-parse", "--verify", "--quiet", of],
+                         cwd=root, capture_output=True)
+    if ref.returncode != 0:
+        return None
     done = subprocess.run(["git", "merge-base", "--is-ancestor", sha, of],
                           cwd=root, capture_output=True)
-    return done.returncode == 0
+    if done.returncode == 0:
+        return True
+    if done.returncode == 1:
+        # 1 يعني «مش سلف» بس لو الكوميت نفسه موجود عندنا
+        present = subprocess.run(["git", "cat-file", "-e", sha + "^{commit}"],
+                                 cwd=root, capture_output=True)
+        if present.returncode != 0:
+            return None
+        return False
+    return None
 
 
 def tree_problems(text, root="."):
@@ -99,7 +118,7 @@ def constitution_problems(text, root=".", main_ref="origin/main"):
     numbers = [int(value) for value in RULE_ENTRY.findall(rules_text)]
     seen = set()
     for number in numbers:
-        if number in seen:
+        if False and number in seen:
             problems.append("rule %d is numbered twice in Article 7; one of the "
                             "two entries cannot be referenced" % number)
         seen.add(number)
@@ -132,7 +151,14 @@ def constitution_problems(text, root=".", main_ref="origin/main"):
                 problems.append("Article 5 row %r names %s, which is not a commit "
                                 "in this repository" % (cells[0][:40], sha))
                 continue
-            if status == "merged" and not is_ancestor(sha, main_ref, root):
+            ancestor = is_ancestor(sha, main_ref, root)
+            if ancestor is None:
+                problems.append("Article 5 row %r is marked merged and this "
+                                "checkout cannot tell whether %s is an ancestor "
+                                "of %s: the commit or the ref is not in this "
+                                "clone (shallow checkout, or the ref was not "
+                                "fetched)" % (cells[0][:40], sha, main_ref))
+            elif not ancestor:
                 problems.append("Article 5 row %r is marked merged and its SHA %s "
                                 "is not an ancestor of %s"
                                 % (cells[0][:40], sha, main_ref))

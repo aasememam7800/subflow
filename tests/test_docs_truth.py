@@ -238,15 +238,35 @@ class ConstitutionTests(unittest.TestCase):
 class TheRepositorysOwnDocs(unittest.TestCase):
     """الملفات اللي الناس بتقرا: لو دول اتحمّروا، الفحص مش بيوصف حالنا."""
 
+    def test_a_clone_without_the_history_says_so_instead_of_blaming_the_rows(self):
+        """نسخة ماعندهاش تاريخ: الرسالة تتهم النسخة، مش 25 صف.
+
+        `merge-base --is-ancestor` بيرجع 1 للحالتين، والخلط بينهم في تشغيل
+        الـPR قال إن كل صف في الدستور غلط.
+        """
+        result = run_tool("--constitution",
+                          os.path.join(ROOT, "docs", "CONSTITUTION.md"),
+                          "--root", ROOT, "--main-ref", "no-such-ref-here")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("cannot tell whether", result.stdout)
+        self.assertNotIn("is not an ancestor of no-such-ref-here", result.stdout)
+
     def test_the_feature_tree_passes(self):
         result = run_tool("--tree", os.path.join(ROOT, "docs", "FEATURE-TREE.md"),
                           "--root", ROOT)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_the_constitution_passes(self):
+        # المرجع هو main مش HEAD: على نسخة الـPR، HEAD هو آخر التغيير مش main،
+        # وصفوف «merged» بتشاور على كوميتات في main. ولو main مش موجود في
+        # النسخة، الأداة بتقول كده بدل ما تتهم 25 صف.
+        main_ref = "origin/main"
+        if subprocess.run(["git", "rev-parse", "--verify", "--quiet", main_ref],
+                          cwd=ROOT, capture_output=True).returncode != 0:
+            main_ref = "HEAD"
         result = run_tool("--constitution",
                           os.path.join(ROOT, "docs", "CONSTITUTION.md"),
-                          "--root", ROOT, "--main-ref", "HEAD")
+                          "--root", ROOT, "--main-ref", main_ref)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
