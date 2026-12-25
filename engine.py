@@ -2092,42 +2092,99 @@ def _preview_burn_source(video, srt, job, on_status, style, top, seconds):
     return target
 
 
-def audio_peaks(path, buckets=220):
+def audio_peaks(path, buckets=220, should_stop=None, chunk_bytes=1 << 16):
     """أعمدة الموجة من الصوت نفسه (ffmpeg → pcm)، مرجّعة 0..1.
 
     لو ffmpeg مش موجود أو الملف مش مقروء بترجع قايمة فاضية، والواجهة بترسم
     شكل من السطور بدل ما الشاشة تبقى فاضية.
+
+    الذاكرة محدودة بعدد الأعمدة مش بطول الملف: البايتات بتتقري شريحة شريحة،
+    وكل شريحة بتتحول لرقم واحد (متوسط |العينة|) قبل ما اللي بعدها يتقري. قبل
+    كده كان `subprocess.run(stdout=PIPE)` بيمسك تفريغ الملف كله في الذاكرة -
+    فيلم ساعتين على 4 كيلوهرتز يعني ~57 ميجا، وأربع ساعات ~115 - عشان يرسم
+    220 عمود.
+
+    و`should_stop` بيتسأل بين الشرائح: الإلغاء بيقفل العملية ويرجّع [] بدل ما
+    يستنى التفريغ كله. قبل كده كان الإلغاء بيستنى لحد 120 ثانية (الـtimeout)
+    والعملية كانت بتكمل لحد آخر الملف.
     """
-    import struct
+    import array
     import subprocess
     ffmpeg = _vc.tool_path("ffmpeg")
     if not ffmpeg or not path:
         return []
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [ffmpeg, "-v", "quiet", "-i", path, "-ac", "1", "-ar", "4000",
              "-f", "s16le", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception:
         log_exception("audio_peaks failed")
         return []
-    data = proc.stdout or b""
-    count = len(data) // 2
-    if count < buckets:
+
+    def stop():
+        if proc.poll() is not None:
+            return True
+        try:
+            return bool(should_stop and should_stop())
+        except Exception:
+            return False
+
+    sums = []
+    try:
+        while True:
+            if should_stop is not None and stop():
+                _kill_quietly(proc)
+                return []
+            chunk = proc.stdout.read(chunk_bytes)
+            if not chunk:
+                break
+            usable = chunk[:len(chunk) // 2 * 2]
+            if not usable:
+                continue
+            # array مش tuple: 32 ألف عدد بايثون كانوا بيكلفوا ميجا لكل شريحة،
+            # وده اللي كان بيخلي الذاكرة تكبر مع حجم الشريحة مش مع عدد الأعمدة.
+            values = array.array("h")
+            values.frombytes(usable)
+            if not len(values):
+                continue
+            sums.append(sum(abs(value) for value in values) / float(len(values)))
+        proc.wait(timeout=30)
+    except Exception:
+        _kill_quietly(proc)
+        log_exception("audio_peaks failed")
         return []
-    step = max(1, count // buckets)
+    finally:
+        try:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        except Exception:
+            _vc.diag.swallowed()
+
+    if not sums:
+        return []
+    # كل شريحة بقت رقم؛ بنلمّهم في عدد الأعمدة المطلوب
     peaks = []
     for index in range(buckets):
-        start = index * step
-        chunk = data[start * 2:(start + step) * 2]
-        total = 0
-        values = struct.unpack("<%dh" % (len(chunk) // 2), chunk[:len(chunk) // 2 * 2]) if chunk else ()
-        for value in values:
-            total += abs(value)
-        peaks.append(total / float(max(1, len(values))) / 32768.0)
+        left = index * len(sums) // buckets
+        right = max(left + 1, (index + 1) * len(sums) // buckets)
+        group = sums[left:right]
+        peaks.append(sum(group) / float(max(1, len(group))))
     top = max(peaks) or 1.0
     return [min(1.0, value / top) for value in peaks]
+
+
+def _kill_quietly(proc):
+    """إغلاق عملية بلا ضجة: الإلغاء مسار عادي مش خطأ."""
+    try:
+        proc.kill()
+    except Exception:
+        _vc.diag.swallowed()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        _vc.diag.swallowed()
 
 
 def outputs_for(video, srt="", txt="", extras=(), burned=""):

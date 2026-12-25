@@ -1098,7 +1098,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return
 
         def work(_ctx):
-            return self.engine.audio_peaks(entry.path, 220)
+            # الإلغاء بيمشي جوّه الحساب: الموجة بتتقري شريحة شريحة، وكل شريحة
+            # بتسأل الإلغاء قبلها، فالخروج بيحصل في أقل من ثانية بدل ما يستنى
+            # تفريغ الملف كله.
+            return self.engine.audio_peaks(entry.path, 220,
+                                           should_stop=_ctx.cancel.is_set)
 
         runner = self._spawn_runner()
         runner.result.connect(lambda values: self._peaks_ready(entry, values))
