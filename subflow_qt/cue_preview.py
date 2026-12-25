@@ -28,6 +28,7 @@
   فالفروق بينهم هي فروق ضغط الصورة بس.
 """
 import os
+import childproc
 import subprocess
 import tempfile
 import time
@@ -122,22 +123,23 @@ def _tail(text, limit=300):
 
 
 def _stop(proc):
-    for step in (proc.terminate, proc.kill):
-        try:
-            step()
-            proc.wait(5)
-            return
-        except Exception:
-            continue
+    """بيموّت ffmpeg وكل اللي طلّعه معاه.
+
+    قبل كده كان terminate() وبعده kill() على العملية اللي شغّلناها بس، والطفل
+    كان بيتولد في مجموعة العملية الأب، فمفيش شجرة تتقتل. المعاينة بتشغّل
+    ffmpeg لكل كادر، فسيبان طفل واحد معناه عملية بتفضل بتاكل المعالج بعد ما
+    المستخدم قفل أو غيّر الملف.
+    """
+    childproc.kill_tree(proc)
 
 
 def run_frame(command, workdir, log_path, cancel=None, timeout=FRAME_TIMEOUT):
     """بيشغّل ffmpeg لكادر واحد، وبيقبل الإلغاء من غير ما يسيب عملية شغالة."""
     handle = open(log_path, "w", encoding="utf-8", errors="replace")
     try:
-        proc = subprocess.Popen(command, cwd=workdir, stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                 stdout=handle, stderr=subprocess.STDOUT,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                **childproc.spawn_kwargs(cwd=workdir))
     except Exception as error:
         handle.close()
         raise PreviewError("cue_preview_failed", str(error))
