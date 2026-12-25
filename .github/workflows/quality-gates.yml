@@ -346,7 +346,7 @@ jobs:
   # البوّابات دي اتعملت عشانه.
   verdict:
     name: gate verdict
-    needs: [identity, merge-tree, docs-refs, recurring-errors, gate-self-tests, docs-truth]
+    needs: [identity, merge-tree, docs-refs, recurring-errors, gate-self-tests, docs-truth, version-ahead]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -398,3 +398,29 @@ jobs:
             echo "Windows build, the test shards and the end-to-end run are separate"
             echo "workflows, and a pull request is ready only when they are green too."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  version-ahead:
+    name: the version can be offered as an update
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Prove the gate can fail
+        run: python3 tools/version_ahead.py --self-test
+
+      - name: The tree's version is ahead of the latest published release
+        if: github.event_name != 'push'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/version_ahead.py
+
+      # بعد إصدار، main بيحمل رقم الإصدار نفسه عن قصد لحد أول تغيير. المساواة
+      # مسموحة هنا والأقدم لأ: بوّابة بتحمر كل يوم بعد إصدار بتعلّم الناس
+      # يتجاهلوا الأحمر، والقاعدة اللي بتفرق هي اللي بتفضل مقروءة.
+      - name: On main, the released number itself is allowed
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/version_ahead.py --allow-equal
