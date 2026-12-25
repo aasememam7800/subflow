@@ -9,7 +9,9 @@
 كل حالة بتشتغل على ملف جلسة وبورتات مؤقتة في مجلد مؤقت، زي tests/test_lock.py.
 """
 import os
+import re
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -29,10 +31,17 @@ class FakeOwner(threading.Thread):
     delay بيحاكي النسخة اللي لسه بتفتح: النافذة وخدمة القفل لسه ما بدأوش.
     """
 
-    def __init__(self, port, delay=0.0, pid=None):
+    def __init__(self, delay=0.0, pid=None):
         super(FakeOwner, self).__init__()
         self.daemon = True
-        self.port = int(port)
+        # البورت بيتاخد من النظام هنا، وقبل ما الخيط يبدأ: الاختبار لازم يعرف
+        # رقمه عشان يسأل عليه، ومدى ثابت كان بيخلي تشغيلين يتخانقوا على رقم واحد.
+        # مش بنعمل listen هنا: النسخة اللي لسه بتفتح لازم ترفض الاتصال لحد الـdelay.
+        sock = socket.socket()
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", 0))
+        self.sock = sock
+        self.port = sock.getsockname()[1]
         self.delay = float(delay)
         self.pid = int(pid or (os.getpid() + 1))
         self.received = []
@@ -40,12 +49,7 @@ class FakeOwner(threading.Thread):
 
     def run(self):
         time.sleep(self.delay)
-        sock = socket.socket()
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            sock.bind(("127.0.0.1", self.port))
-        except OSError:
-            return
+        sock = self.sock
         sock.listen(4)
         sock.settimeout(0.2)
         while not self._done.is_set():
@@ -86,14 +90,11 @@ class HandoffTest(unittest.TestCase):
         self.saved = (video_clean.LOCK_FILE, video_clean.LOCK_PORTS,
                       video_clean.LOCK_SOCKET, video_clean.RUN_LOG)
         video_clean.LOCK_FILE = os.path.join(self.home, "session.lock")
-        base = 53200 + (os.getpid() % 40) * 10
-        # بورت لكل اختبار: خادم اختبار سايب مفتوح ما يخدش طلب الاختبار اللي بعده
-        HandoffTest.port_offset = getattr(HandoffTest, "port_offset", 0) + 3
-        base += HandoffTest.port_offset
-        video_clean.LOCK_PORTS = (base, base + 1, base + 2)
+        # مفيش مستمع لحد ما الاختبار يفتح واحد على بورت من النظام. مدى ثابت
+        # هنا كان بيدي كل اختبار رقمه، وده اللي كان بيتعارض مع تشغيل تاني.
+        video_clean.LOCK_PORTS = ()
         video_clean.LOCK_SOCKET = None
         video_clean.RUN_LOG = self.log
-        self.port = video_clean.LOCK_PORTS[0]
         self.video = r"E:\episodes\Ben 10\1.mp4"
         self.addCleanup(self._restore)
 
@@ -146,8 +147,14 @@ class HandoffTest(unittest.TestCase):
     def test_a_copy_that_is_still_starting_still_takes_the_file(self):
         """نسخة لسه بتفتح: التسليم بيستنى لحد ما خدمة القفل ترد."""
         self._live_session_file()
-        owner = FakeOwner(self.port, delay=0.6)
+        owner = FakeOwner(delay=0.6)
+        # حارس على الشكل اللي بنحاكيه مش على المنتج: النسخة اللي لسه بتفتح مش
+        # ماسكة البورت، فالبورت بيرفض. لو المزدوج بقى يحجز البورت ويسكت،
+        # الاختبار ده بيفشل بدل ما يعدّي وهو بيختبر سلوك مش موجود في البرنامج.
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", owner.port), timeout=1).close()
         owner.start()
+        video_clean.LOCK_PORTS = (owner.port,)
         self.addCleanup(owner.stop)
 
         started = time.time()
@@ -188,8 +195,9 @@ class HandoffTest(unittest.TestCase):
     # ---------------------------------------------------------------- السجل
     def test_the_log_names_the_files_and_whether_they_were_handed(self):
         self._live_session_file()
-        owner = FakeOwner(self.port, delay=0.0)
+        owner = FakeOwner(delay=0.0)
         owner.start()
+        video_clean.LOCK_PORTS = (owner.port,)
         self.addCleanup(owner.stop)
 
         video_clean.open_in_running_copy([self.video])
@@ -261,6 +269,38 @@ class RaiseTest(unittest.TestCase):
         engine.other_window_pid = lambda: 0
         video_clean._find_window_for_pid = lambda _pid: self.fail("searched for a window")
         self.assertFalse(engine.raise_other_window(wait=0))
+
+
+class RepeatedRunTests(unittest.TestCase):
+    """ملف التسليم لازم يبقى أخضر مرتين ورا بعض، مش مرة على جهاز نضيف.
+
+    العيب اللي بيمسكه: الاختبارات دي بتشغّل صاحب جلسة حقيقي على بورت. لما كان
+    المدى ثابت لكل تشغيل، صاحب جلسة سابته محاولة سابقة كان بيمسك نفس البورت،
+    والتشغيل اللي بعده كان بيفشل - وكل مرة اختبار مختلف. الفحص اللي نتيجته
+    بتعتمد على اللي اشتغل قبله مش فحص.
+    """
+
+    def test_the_handover_file_is_green_twice_in_a_row(self):
+        runner = os.path.join(ROOT, "tools", "run_tests.py")
+        target = os.path.join(ROOT, "tests", "test_explorer_menu.py")
+        passed = []
+        for attempt in (1, 2):
+            done = subprocess.run([sys.executable, runner, target], cwd=ROOT,
+                                  capture_output=True, text=True, timeout=600)
+            self.assertEqual(
+                0, done.returncode,
+                "run %d of the handover file failed:\n%s\n%s"
+                % (attempt, done.stdout[-2500:], done.stderr[-1500:]))
+            found = re.search(r"TOTAL pass=(\d+)", done.stdout)
+            self.assertIsNotNone(
+                found, "run %d printed no total:\n%s" % (attempt, done.stdout[-2500:]))
+            passed.append(int(found.group(1)))
+        # تشغيلين مش دليل إن حاجة اتشغلت مرتين: لو الملف ما شغّلش ولا اختبار
+        # (ولا كلهم اتخطّوا) الاتنين بيرجعوا صفر من غير ما يقيسوا حاجة.
+        self.assertGreater(passed[0], 0, "the file ran no tests at all")
+        self.assertEqual(
+            passed[0], passed[1],
+            "the two runs did not run the same tests: %r" % (passed,))
 
 
 if __name__ == "__main__":

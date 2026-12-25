@@ -7230,7 +7230,7 @@ def acquire_single_instance():
     ولو الـpid مات، أو الرقم بقى لعملية تانية، أو الملف فاضي/مش مفهوم، بنعتبره قفل ميت
     وناخده — عشان ما نقفلش البرنامج على المستخدم بعد كراش ولا بعد إعادة استخدام pid.
     """
-    global LOCK_SOCKET
+    global LOCK_SOCKET, LOCK_PORTS
     for attempt in range(4):
         try:
             _take_session_file()
@@ -7317,6 +7317,10 @@ def acquire_single_instance():
         except OSError:
             continue
         LOCK_SOCKET = sock
+        if port == 0:
+            # صفر معناه «سيب النظام يختار»: البورت اللي اتاخد هو اللي بيتسأل بعد
+            # كده. من غيره كل سؤال بعد كده بيروح لبورت صفر ومحدش بيرد.
+            LOCK_PORTS = (sock.getsockname()[1],)
         _answer_probes(sock)
         break
     try:

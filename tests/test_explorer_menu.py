@@ -405,6 +405,8 @@ video_clean.LOCK_FILE = os.environ["LOCK_FILE"]
 video_clean.LOCK_PORTS = tuple(int(p) for p in os.environ["LOCK_PORTS"].split(","))
 video_clean.LOCK_SOCKET = None
 print("CLAIM", video_clean.acquire_single_instance(), flush=True)
+sock = video_clean.LOCK_SOCKET
+print("PORT", sock.getsockname()[1] if sock is not None else 0, flush=True)
 end = time.time() + float(os.environ.get("HOLD", "10"))
 while time.time() < end:
     time.sleep(0.05)
@@ -424,10 +426,10 @@ class Handover(unittest.TestCase):
         self.home = tempfile.mkdtemp()
         self.old = (video_clean.LOCK_FILE, video_clean.LOCK_PORTS, video_clean.LOCK_SOCKET)
         video_clean.LOCK_FILE = os.path.join(self.home, "session.lock")
-        # بورت لكل اختبار: اختبارين ورا بعض بنفس البورتات بيسيبوا واحد منهم مش قادر
-        # يربط، والقفل بيفضل شغال من غير بورت - فالاختبار يفشل لسبب مش بتاعه
-        base = 52300 + (next(_PORTS) % 300) * 4
-        video_clean.LOCK_PORTS = (base, base + 1, base + 2)
+        # البورت بيجي من النظام في `_holder` (صفر = أي بورت). المدى الثابت هنا
+        # كان بيلف مع عدّاد في نفس التشغيل، وبيبدأ من نفس الرقم في كل تشغيل،
+        # فصاحب جلسة سابته محاولة سابقة بيفضل ماسك بورت المحاولة الجديدة.
+        video_clean.LOCK_PORTS = (0,)
         video_clean.LOCK_SOCKET = None
         video_clean.OPEN_PATHS.queue.clear()
         self.child = None
@@ -452,13 +454,22 @@ class Handover(unittest.TestCase):
         with open(script, "w", encoding="utf-8") as handle:
             handle.write(CHILD % ROOT)
         env = dict(os.environ)
+        # البورت صفر: صاحب الجلسة بياخد بورت من النظام ويقول اللي خده. قبل كده
+        # كان المدى ثابت لكل تشغيل، فصاحب جلسة سابته محاولة سابقة بيفضل ماسك
+        # نفس البورت، والاختبار اللي بعديه يفشل لسبب مش بتاعه.
         env.update({"LOCK_FILE": video_clean.LOCK_FILE,
-                    "LOCK_PORTS": ",".join(str(port) for port in video_clean.LOCK_PORTS),
+                    "LOCK_PORTS": "0",
                     "HOLD": hold})
         self.child = subprocess.Popen([sys.executable, script], env=env,
                                       stdout=subprocess.PIPE, text=True)
         self.assertEqual(self.child.stdout.readline().strip(), "CLAIM True",
                          "the helper could not take the session")
+        line = self.child.stdout.readline().strip()
+        self.assertTrue(line.startswith("PORT "),
+                        "the helper did not say which port it took: %r" % (line,))
+        port = int(line.split()[1])
+        self.assertTrue(port, "the helper took the session without a port")
+        video_clean.LOCK_PORTS = (port,)
         self._start_reader()
         return self.child
 
