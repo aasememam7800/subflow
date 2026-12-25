@@ -27,7 +27,8 @@ import video_clean
 video_clean.LOCK_FILE = os.environ["LOCK_FILE"]
 video_clean.LOCK_PORTS = tuple(int(p) for p in os.environ["LOCK_PORTS"].split(","))
 video_clean.LOCK_SOCKET = None
-print("CLAIM", video_clean.acquire_single_instance(), flush=True)
+print("CLAIM", video_clean.acquire_single_instance(), video_clean.LOCK_PORTS[0],
+      flush=True)
 time.sleep(float(os.environ.get("HOLD", "10")))
 """
 
@@ -39,7 +40,8 @@ import video_clean
 video_clean.LOCK_FILE = os.environ["LOCK_FILE"]
 video_clean.LOCK_PORTS = tuple(int(p) for p in os.environ["LOCK_PORTS"].split(","))
 video_clean.LOCK_SOCKET = None
-print("CLAIM", video_clean.acquire_single_instance(), flush=True)
+print("CLAIM", video_clean.acquire_single_instance(), video_clean.LOCK_PORTS[0],
+      flush=True)
 video_clean.shutdown()
 os._exit(0)
 """
@@ -53,7 +55,8 @@ video_clean.LOCK_FILE = os.environ["LOCK_FILE"]
 video_clean.LOCK_PORTS = tuple(int(p) for p in os.environ["LOCK_PORTS"].split(","))
 video_clean.LOCK_SOCKET = None
 video_clean.SESSION_HEARTBEAT = float(os.environ.get("BEAT", "0.1"))
-print("CLAIM", video_clean.acquire_single_instance(), flush=True)
+print("CLAIM", video_clean.acquire_single_instance(), video_clean.LOCK_PORTS[0],
+      flush=True)
 time.sleep(float(os.environ.get("HOLD", "10")))
 """
 
@@ -69,8 +72,9 @@ class LockTest(unittest.TestCase):
         self.home = tempfile.mkdtemp()
         self.old = (video_clean.LOCK_FILE, video_clean.LOCK_PORTS, video_clean.LOCK_SOCKET)
         video_clean.LOCK_FILE = os.path.join(self.home, "session.lock")
-        base = 52100 + (os.getpid() % 40) * 10
-        video_clean.LOCK_PORTS = (base, base + 1, base + 2)
+        # صفر: النظام هو اللي يختار البورت. مدى ثابت كان بيخلي تشغيلين متوازيين
+        # يتخانقوا على نفس الرقم، واللي بيخسر بيبان كأنه عيب في القفل.
+        video_clean.LOCK_PORTS = (0,)
         video_clean.LOCK_SOCKET = None
         video_clean._SESSION_LOST[0] = False
         self._old_beat = (video_clean.SESSION_HEARTBEAT, video_clean.SESSION_STALE_SECONDS)
@@ -91,12 +95,18 @@ class LockTest(unittest.TestCase):
             handle.write(source % ROOT if "%r" in source else source)
         env = dict(os.environ)
         env.update({"LOCK_FILE": video_clean.LOCK_FILE,
-                    "LOCK_PORTS": ",".join(str(p) for p in video_clean.LOCK_PORTS),
+                    "LOCK_PORTS": "0",
                     "HOLD": hold,
                     "BEAT": os.environ.get("BEAT", "0.1")})
         child = subprocess.Popen([sys.executable, script], env=env,
                                  stdout=subprocess.PIPE, text=True)
         first = child.stdout.readline().strip()
+        # الابن بيقول البورت اللي النظام اداهوله، والأب بيتبناه: من غير كده
+        # الأب بيسأل بورت مش بتاع حد ويقرا «مفيش نسخة» وهو فيه.
+        parts = first.split()
+        if len(parts) == 3 and parts[2].isdigit() and int(parts[2]):
+            video_clean.LOCK_PORTS = (int(parts[2]),)
+            first = " ".join(parts[:2])
         def cleanup():
             child.kill()
             child.wait(timeout=10)
@@ -123,6 +133,15 @@ class LockTest(unittest.TestCase):
         self.assertTrue(video_clean.acquire_single_instance())
         with open(video_clean.LOCK_FILE, encoding="utf-8") as handle:
             self.assertEqual(int(handle.read().split()[0]), os.getpid())
+
+    def test_the_port_the_system_chose_is_the_one_that_gets_asked(self):
+        """بورت صفر معناه «سيب النظام يختار»: السؤال بعد كده لازم يروح للبورت
+        اللي اتاخد فعلًا، مش لصفر اللي محدش بيرد عليه."""
+        self.assertTrue(video_clean.acquire_single_instance())
+        self.assertNotEqual(0, video_clean.LOCK_PORTS[0],
+                            "the port the system chose was never recorded")
+        self.assertEqual(os.getpid(), video_clean._live_subflow_pid(),
+                         "nobody answered on the port we actually own")
 
     def test_a_live_copy_blocks_the_new_one(self):
         self._holder()
