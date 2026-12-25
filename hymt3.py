@@ -251,7 +251,17 @@ def download_model(models_dir, spec, consent=False, progress=None,
     if progress:
         progress(spec.size, spec.size, "verifying", 0)
     if sha256_file(part) != spec.sha256:
-        raise HyMT3Error("Hy-MT3 SHA-256 mismatch; model not activated",
+        # الحجم اتأكد فوق، فالجزء ده كامل ومش النموذج: مفيش بايت ناقص نستكمله.
+        # الاحتفاظ بيه «للاستكمال» معناه إن كل محاولة جاية بتقرا نفس البايتات
+        # الغلط وتفشل، والنموذج ما يتركبش أبدًا من غير ما المستخدم يمسح الملف
+        # بإيده. فبيتشال هنا، والمحاولة الجاية تبدأ من الأول.
+        for stale in (part, _meta_path(part)):
+            try:
+                os.remove(stale)
+            except OSError:
+                pass
+        raise HyMT3Error("Hy-MT3 SHA-256 mismatch; the file was deleted so the "
+                         "next attempt starts from the beginning",
                          kind="transient")
     os.replace(part, final)
     try:
