@@ -272,7 +272,6 @@ class TranscribeWorker(QtCore.QObject):
                         self.file_done.emit(video, "", "", 0,
                                             {"extras": list(extras or []), "state": filestate.NO_SPEECH})
                         continue
-                    successes += 1
                     engine.log("Done: %s and %s" % (srt, txt))
                     info = {"extras": list(extras or []), "auto": None,
                             "state": filestate.DONE, "errors": []}
@@ -306,8 +305,12 @@ class TranscribeWorker(QtCore.QObject):
                             # هيفشل بنفس السبب، والاستبدال الصامت بمحرك تاني
                             # هو نفس الضرر اللي الفتحة دي كانت بتعمله.
                             failures += 1
+                            # النص اللي اتفرّغ موجود، والفشل بيقوله: الصف اللي
+                            # بيقول «المحرك مش قادر» وبس بيخلّي اللي بيقرا
+                            # يفكر إن مفيش حاجة اتكتبت.
                             self.file_failed.emit(video, str(error)[:300],
-                                                {"engine_stopped": True})
+                                                {"engine_stopped": True,
+                                                 "partial_srt": srt})
                             break
                         except Exception as error:
                             # السلسلة وقعت في النص: التفريغ سليم، والخطوات اللي
@@ -328,6 +331,10 @@ class TranscribeWorker(QtCore.QObject):
                     info["auto_state"] = info["state"]
                     if info.get("tail"):
                         info["state"] = filestate.DONE_CHECK_TAIL
+                    # النجاح بيتعدّ هنا، مش قبل السلسلة: ملف وقفت سلسلته ما
+                    # وصّلش لآخرها، وحسابه نجاح في مكان وفشل في مكان تاني
+                    # بيسيب الدفعة تقول حاجتين متضادتين عن ملف واحد.
+                    successes += 1
                     self.file_done.emit(video, srt, txt, int(rows), info)
         except BaseException:
             # BaseException مش Exception: SystemExit أو أي حاجة تانية كانت بتطلع
