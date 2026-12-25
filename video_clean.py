@@ -1411,12 +1411,18 @@ def install_locked(names, run=None, lock_path=None, log=None):
         for filename, digest in sorted(hashes.items()):
             requirement, package, version = wheel_requirement(filename, digest)
             earlier = lock.get(package)
-            if earlier and str(earlier.get("sha256", "")) != digest:
+            # نفس النسخة ببايتات مختلفة = حد بدّل الملف. نسخة جديدة ببايتات
+            # مختلفة = تحديث، وده اللي المستخدم طلبه لما دوس «تحديث». المقارنة
+            # بالنسخة الأول، لأن القفل اللي بيرفض أي بصمة جديدة بيقفل باب
+            # التحديث من أول تركيب.
+            if (earlier and str(earlier.get("version", "")) == version
+                    and str(earlier.get("sha256", "")) != digest):
                 raise PackageLockError(
-                    "%s is a different file from the one this machine installed "
-                    "before: the index now serves %s, and %s is recorded. Nothing "
-                    "was installed." % (package, digest[:12],
-                                        str(earlier.get("sha256", ""))[:12]))
+                    "%s %s is a different file from the one this machine installed "
+                    "before: the index now serves %s for the same version, and %s is "
+                    "recorded. Nothing was installed."
+                    % (package, version, digest[:12],
+                       str(earlier.get("sha256", ""))[:12]))
             lines.append(requirement)
             recorded[package] = {"version": version, "sha256": digest,
                                  "wheel": filename}

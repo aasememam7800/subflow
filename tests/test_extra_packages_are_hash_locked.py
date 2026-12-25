@@ -135,6 +135,42 @@ class TheExtrasPathIsLocked(unittest.TestCase):
         self.assertEqual(again.installs(), [],
                          "a changed wheel was installed anyway")
 
+    def test_a_newer_version_is_an_update_and_installs(self):
+        """التحديث لازم يعدي: النسخة الجديدة ملف تاني، وده مش تبديل ولا هجوم.
+
+        العيب اللي الاختبار ده اتكتب عشانه: القفل كان بيقارن البصمة بس، فأي
+        نسخة جديدة كانت بتترفض كأن حد بدّل الملف، وصفحة الحزم كانت بتقول
+        «فيه ملف تاني» على تحديث عادي. النسخة الأولى في القفل هي اللي بتفرّق
+        بين تحديث وتبديل.
+        """
+        pip = FakePip(contents={"demo-1.0-py3-none-any.whl": b"one"})
+        self.install(pip)
+        upgrade = FakePip(wheels=("demo-2.0-py3-none-any.whl",),
+                          contents={"demo-2.0-py3-none-any.whl": b"two"})
+        self.install(upgrade)
+        self.assertEqual(len(upgrade.installs()), 1,
+                         "a normal upgrade was refused as if the wheel had been swapped")
+        lock = json.load(open(self.lock, encoding="utf-8"))["demo"]
+        self.assertEqual(lock["version"], "2.0", "the lock did not move to the new version")
+        self.assertEqual(len(lock["sha256"]), 64)
+
+    def test_an_update_that_brings_a_new_dependency_installs(self):
+        pip = FakePip(wheels=("demo-1.0-py3-none-any.whl",
+                              "demo_helper-2.1-py3-none-any.whl"),
+                      contents={"demo-1.0-py3-none-any.whl": b"one",
+                                "demo_helper-2.1-py3-none-any.whl": b"helper-1"})
+        self.install(pip)
+        upgrade = FakePip(wheels=("demo-2.0-py3-none-any.whl",
+                                  "demo_helper-3.0-py3-none-any.whl"),
+                          contents={"demo-2.0-py3-none-any.whl": b"two",
+                                    "demo_helper-3.0-py3-none-any.whl": b"helper-2"})
+        self.install(upgrade)
+        self.assertEqual(len(upgrade.installs()), 1,
+                         "an upgrade that moves a dependency was refused")
+        lock = json.load(open(self.lock, encoding="utf-8"))
+        self.assertEqual(lock["demo"]["version"], "2.0")
+        self.assertEqual(lock["demo-helper"]["version"], "3.0")
+
     def test_a_reinstall_of_the_same_bytes_is_allowed(self):
         pip = FakePip(contents={"demo-1.0-py3-none-any.whl": b"same bytes"})
         self.install(pip)
