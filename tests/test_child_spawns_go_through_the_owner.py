@@ -81,6 +81,7 @@ ALLOWED = {
     ("tools/run_tests.py", "kill_tree"): (1, "the test runner's own Windows kill, on the child it spawned"),
     ("tools/run_tests.py", "run_one_in_child"): (1, "the test runner's child, which its own kill_tree owns"),
     ("tools/verdict_gate.py", "_run_git"): (1, "a git read for the verdict gate, awaited"),
+    ("tools/version_ahead.py", "base_version"): (1, "a git read for the version gate, awaited: the base's number"),
     ("tools/version_stamp.py", "tags_at_head"): (1, "a git read for the version stamp, awaited"),
 }
 
