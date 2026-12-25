@@ -75,7 +75,7 @@ class StubbornEngine(test_qt.FakeEngine):
             job["proc"] = self.proc
         return job
 
-    def process_one(self, video, settings, job, on_status, on_progress, on_cue=None):
+    def process_one(self, video, settings, job, on_status, on_progress, on_cue=None, batch=None):
         self.calls.append((video, dict(settings)))
         on_status("Working on " + os.path.basename(video))
         self.started.set()
@@ -92,7 +92,7 @@ class SlowEngine(test_qt.FakeEngine):
         super(SlowEngine, self).__init__(folder=folder)
         self.started = threading.Event()
 
-    def process_one(self, video, settings, job, on_status, on_progress, on_cue=None):
+    def process_one(self, video, settings, job, on_status, on_progress, on_cue=None, batch=None):
         self.calls.append((video, dict(settings)))
         on_status("Working on " + os.path.basename(video))
         self.started.set()

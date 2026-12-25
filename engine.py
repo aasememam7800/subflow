@@ -5,6 +5,7 @@
 شكل المحرك الداخلي (أو اتنقل لملف تاني) بنعدّل هنا بس وما نلمسش الواجهة.
 المحرك نفسه (process_one وغيره) مش بيتغيّر: بنناديه زي ما تاب التفريغ في Tk بيناديه.
 """
+import gc
 import os
 import subprocess as _subprocess
 import tempfile
@@ -53,8 +54,47 @@ def new_job():
     return {"cancel": threading.Event(), "proc": None}
 
 
-def process_one(video, settings, job, on_status, on_progress, on_cue=None):
-    return _vc.process_one(video, settings, job, on_status, on_progress, on_cue=on_cue)
+class Batch(object):
+    """دفعة ملفات: الموديل بيتحمّل مرة واحدة وبيتحرر لما الدفعة تقفل.
+
+    الموديل ملك الدفعة مش ملك العملية. كاش على مستوى العملية بيعيش أطول من
+    اللي عمله، و«بيتحرر لما الدفعة تخلص» بيبقى «بيتحرر لما حد يفتكر يقفله».
+    """
+
+    def __init__(self):
+        self._model = None
+        self._key = None
+
+    @staticmethod
+    def _key_for(name, args):
+        return (str(name), str((args or {}).get("device")),
+                str((args or {}).get("compute_type")))
+
+    def cached(self, name, args):
+        """الموديل لو الدفعة شايلاه بنفس الإعدادات، وإلا None."""
+        if self._model is not None and self._key == self._key_for(name, args):
+            return self._model
+        return None
+
+    def remember(self, name, args, model):
+        # موديل تاني بيحل محل الأول: اتنين مع بعض في نفس العملية مش استكمال
+        self.close()
+        self._key = self._key_for(name, args)
+        self._model = model
+
+    def close(self):
+        self._model = None
+        self._key = None
+        gc.collect()
+
+
+def begin_batch():
+    return Batch()
+
+
+def process_one(video, settings, job, on_status, on_progress, on_cue=None, batch=None):
+    return _vc.process_one(video, settings, job, on_status, on_progress,
+                           on_cue=on_cue, batch=batch)
 
 
 def completeness_for(srt_path):
