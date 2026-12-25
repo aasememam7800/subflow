@@ -748,13 +748,31 @@ class Preset(object):
                    data.get("engine_chosen", False))
 
     def output_name(self, source_path):
-        """تسمية الملف الناتج من قالب التسمية، والامتداد بيتحسب بعدين."""
+        """تسمية الملف الناتج من قالب التسمية، والامتداد بيتحسب بعدين.
+
+        القالب بيكتبه المستخدم، ولو فيه فاصل مجلدات أو `..` كان الاسم بيخرج من
+        فولدر الخرج ويكتب في مكان محدش طلبه. الاسم هنا اسم ملف وبس: آخر جزء من
+        اللي القالب طلعه، ومن غير `..`.
+        """
         base = os.path.splitext(os.path.basename(str(source_path or "")))[0]
         try:
             name = self.naming.format(name=base, lang=self.dst, src=self.src)
         except Exception:
             name = base
-        return name or base
+        return _as_filename(name) or _as_filename(base) or "output"
+
+
+def _as_filename(name):
+    """اسم الملف من نص المستخدم: مفيش فولدرات ومفيش `..`، مهما كتب.
+
+    `sub/name` بيبقى `name`، و`../escaped` بيبقى `escaped`. الاسم اللي بيطلع
+    فاضي (`.`) بيرجع فاضي، واللي بينادي عليه بيدوّر على بديل.
+    """
+    text = str(name or "").replace("\\", "/")
+    text = text.split("/")[-1].strip()
+    if text in ("", ".", ".."):
+        return ""
+    return text
 
 
 PHASE_KEYS = {

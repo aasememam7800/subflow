@@ -2227,7 +2227,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _export_srt(self, entry):
         try:
-            target = os.path.join(self.batch.preset.out_dir or self.engine.output_dir(),
+            folder = self.batch.preset.out_dir or self.engine.output_dir()
+            target = os.path.join(folder,
                                   self.batch.preset.output_name(entry.path) + ".srt")
             rows = [[line.start, line.end, line.text] for line in self.lineset.lines]
             if not rows:
@@ -2238,7 +2239,9 @@ class MainWindow(QtWidgets.QMainWindow):
             # مش بنكتب جنبه باسم تاني هو ما اختاروش.
             try:
                 export_destination.check(self.lineset.path, target)
-            except export_destination.SourceIsTheDestination as refused:
+                export_destination.check_folder(target, folder)
+            except (export_destination.SourceIsTheDestination,
+                    export_destination.OutsideTheFolder) as refused:
                 self._say_export_refused(refused)
                 return
             os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
@@ -2252,7 +2255,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _say_export_refused(self, refused):
         """الرفض بيوصل للمستخدم: نافذة بتقوله الملف اللي اتحمي، وسطر في الشريط."""
-        message = tr("export_is_the_source") % refused.resolved
+        if isinstance(refused, export_destination.OutsideTheFolder):
+            message = tr("export_outside_the_folder") % refused.resolved
+        else:
+            message = tr("export_is_the_source") % refused.resolved
         self.workspace.lines.status_message(message)
         QtWidgets.QMessageBox.information(self, UI_NAME, message)
 
