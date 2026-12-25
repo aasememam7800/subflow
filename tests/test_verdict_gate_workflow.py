@@ -521,9 +521,24 @@ class TheConcurrencyGroup(unittest.TestCase):
         block = concurrency_block(read())
         self.assertIn("github.run_id", block)
 
-    def test_a_new_run_still_cancels_the_old_one(self):
+    def test_a_push_run_still_cancels_the_older_push_run(self):
         block = concurrency_block(read())
-        self.assertIn("cancel-in-progress: true", block)
+        line = re.search(r"^  cancel-in-progress: (.+)$", block, re.MULTILINE)
+        self.assertTrue(line, "the concurrency block does not say whether to cancel")
+        expression = line.group(1).strip()
+        self.assertIn("github.event_name != 'issue_comment'", expression,
+                      "a push run must still cancel an older push run, or two "
+                      "decisions for two heads both finish: %r" % expression)
+        self.assertNotIn("true", expression.replace("issue_comment", ""),
+                         "cancel-in-progress is unconditional: a comment run would "
+                         "cancel another comment run and leave red checks in a "
+                         "newer suite that a later green cannot clear: %r" % expression)
+
+    def test_a_comment_run_never_cancels_another_comment_run(self):
+        """اللي حصل على #398: run ملغي ساب فشل في suite أحدث من اللي عدّاه."""
+        block = concurrency_block(read())
+        self.assertNotIn("cancel-in-progress: true", block,
+                         "a comment run cancels another comment run again")
 
     def test_the_rehearsal_trigger_uses_the_same_group(self):
         def group_line(text):
@@ -879,3 +894,34 @@ class TheDecidingJobIsNotCalledTheVerdict(unittest.TestCase):
         self.assertIn("verdict/readiness", names)
         self.assertNotIn("verdict", names,
                          "the ruleset requires the bare 'verdict' context")
+
+class TheDecidingJob(unittest.TestCase):
+    """الجوب اللي بيحكم ما بيشتغلش في حتة ما يقدرش يحكم فيها."""
+
+    def test_it_does_not_run_on_a_comment_that_is_not_a_pull_request(self):
+        block = job_block(read(), "verdict")
+        line = re.search(r"^    if: (.+)$", block, re.MULTILINE)
+        self.assertTrue(line, "the deciding job has no condition, so a comment on a "
+                              "plain issue runs it and it goes green having judged nothing")
+        condition = line.group(1).strip()
+        self.assertIn("github.event.issue.pull_request", condition,
+                      "the condition does not ask whether the issue is a pull request: %r"
+                      % condition)
+        self.assertIn("issue_comment", condition,
+                      "the condition does not name the event it is protecting: %r" % condition)
+
+    def test_a_cancelled_decision_is_not_reported_as_a_failed_verdict(self):
+        text = read()
+        for job, layer in (("verdict-code", "code"), ("verdict-readiness", "readiness")):
+            block = job_block(text, job)
+            self.assertIn("DECIDED: ${{ needs.verdict.result }}", block,
+                          "%s cannot tell a cancelled decision from a failed one" % job)
+            cancelled = re.search(r'if \[ "\$\{DECIDED:-\}" = "cancelled" \]; then'
+                                  r'.*?exit 1', block, re.DOTALL)
+            self.assertTrue(cancelled,
+                            "%s reports a cancelled decision as a verdict on the code" % job)
+            message = re.search(r'::error::verdict/%s ([^"]+)"' % layer, cancelled.group(0))
+            self.assertTrue(message, "%s has no message for the cancelled case" % job)
+            self.assertIn("no verdict", message.group(1),
+                          "%s does not say that no verdict was issued: %r"
+                          % (job, message.group(1)))
