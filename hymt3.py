@@ -35,6 +35,19 @@ MANIFEST_NAME = "hymt3.json"
 DEFAULT_FILENAME = "hy-mt3.gguf"
 
 
+def _ownership_stop(port, where=""):
+    """رسالة التوقف اللي المستخدم بيقراها لما البورت يبقى مش بتاعنا.
+
+    بتقول تلات حاجات: إيه اللي وقف، وإن مفيش نص اتبعت للعملية التانية،
+    وإن اللي على القرص هو اللي كان قبل المحاولة دي.
+    """
+    return ("Translation stopped%s: the program could no longer confirm that "
+            "the engine answering on port %s is the one it started, so it "
+            "stopped sending text. Nothing was sent to that other program, "
+            "and the files on disk are the ones from before this run."
+            % (where, port))
+
+
 class HyMT3Error(RuntimeError):
     """خطأ بمصنّف لقاطع الدائرة: kind من engine_resilience."""
 
@@ -524,6 +537,11 @@ class HyMT3Client:
         self.timeout = timeout
 
     def translate_one(self, text, src, dst, prev_text="", next_text=""):
+        # قبل كل سطر: البورت اللي هنبعت عليه لسه بتاع الخادم اللي إحنا شغلناه؟
+        # الفحص وقت التشغيل مش كفاية: لو خادمنا مات وسط الشغل وحد تاني خد
+        # البورت، السطر الجاي كان هيتبعتله هو.
+        if not self.server._port_belongs_to_us():
+            raise HyMT3Error(_ownership_stop(self.server.port), kind="config")
         # كارت الموديل (tencent/Hy-MT3-1.8B-GGUF) بيقول صريح إن target_lang
         # لازم يكون اسم اللغة الكامل، وبيقدم قالب واحد للترجمة الافتراضية.
         # قبل كده كنا بنبعت الكود الخام («from en to ar»)، والموديل كان
@@ -599,6 +617,11 @@ class HyMT3Client:
             if not str(text or "").strip():
                 output.append(text)
             else:
+                if not self.server._port_belongs_to_us():
+                    raise HyMT3Error(
+                        _ownership_stop(self.server.port,
+                                        " at line %d of %d" % (index + 1, len(texts))),
+                        kind="config")
                 prev_text = str(texts[index - 1]) if context and index else ""
                 next_text = (str(texts[index + 1])
                              if context and index + 1 < len(texts) else "")
