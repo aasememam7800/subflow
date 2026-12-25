@@ -184,7 +184,7 @@ def tool_path(name):
         if os.path.exists(candidate):
             return candidate
     return shutil.which(name)
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.1.0"
 # رقم المحرك (فوق-الصوت/الترجمة) بيتابع لوحده: 3.4.36 لسه هو، ومش جزء من
 # ترقية نسخة البرنامج. أي مكان بيعرض «المحرك» لازم يقرا من هنا.
 ENGINE_VERSION = "3.4.36"
