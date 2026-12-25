@@ -68,7 +68,7 @@ CATALOGUE = {
     "watchdog.on": (("reason",), ()),
     "watchdog.absent": (("reason",), ()),
     "log.no_text_log": (("chars",), ()),
-    "ui.stalled": (("for_s", "stacks", "top_frame"), ("main_thread",)),
+    "ui.stalled": (("for_s", "stacks", "top_frame"), ("main_thread", "top_thread", "frame_rule")),
     "app.crash": (("kind", "frames", "where"), ("thread",)),
     "close.requested": (("origin", "control"), ()),
     "close.dialog": (("control",), ()),
@@ -466,19 +466,80 @@ def beat():
     _BEAT.set()
 
 
+_MACHINERY = ("threading.py", "queue.py")
+
+
+def _frame_text(frame):
+    return "%s:%d in %s" % (os.path.basename(frame.f_code.co_filename),
+                            frame.f_lineno, frame.f_code.co_name)
+
+
+def _outer_frame(frame):
+    """أول إطار بره الشاهد في الخيط ده."""
+    while frame is not None:
+        if os.path.basename(frame.f_code.co_filename) != "events.py":
+            return _frame_text(frame)
+        frame = frame.f_back
+    return "?"
+
+
+def _product_frame(frames, thread_id):
+    """أول إطار في كود المنتج لخيط: مش threading ولا queue ولا الشاهد."""
+    frame = frames.get(thread_id)
+    while frame is not None:
+        name = os.path.basename(frame.f_code.co_filename)
+        if name not in _MACHINERY and name != "events.py":
+            return _frame_text(frame)
+        frame = frame.f_back
+    return "?"
+
+
+def _waited_on(frame):
+    """الخيط اللي الإطار ده مستني عليه، لو الإطار في join/انتظار خيط."""
+    candidate = frame.f_locals.get("self") if frame is not None else None
+    if isinstance(candidate, threading.Thread):
+        return candidate
+    return None
+
+
 def _blocked_frame():
     """أعمق إطار في الخيط الرئيسي، ومعه الملف والسطر."""
     main_id = _THREADS.get("main")
     if main_id is None:
         main_id = threading.main_thread().ident
-    frame = sys._current_frames().get(main_id)
-    while frame is not None:
-        name = os.path.basename(frame.f_code.co_filename)
-        if name != "events.py":
-            # أول إطار بره الشاهد = اللي الخيط واقف فيه فعلًا
-            return "%s:%d in %s" % (name, frame.f_lineno, frame.f_code.co_name)
-        frame = frame.f_back
-    return "?"
+    return _outer_frame(sys._current_frames().get(main_id))
+
+
+def _blocking_thread():
+    """الخيط اللي الوقفة بتحصل فيه فعلًا: (اسمه، إطاره، القاعدة اللي اتختار بيها).
+
+    الخيط الرئيسي هنا بيستنى على عمّال، فسطر بيقول `threading.py ... join` مش
+    بيقول لحد مين اللي واقف. لو إطار الرئيسي في آلة انتظار، بنسجل الخيط اللي
+    مستني عليه؛ ولو مش معروف من الإطار، أول خيط مش ديمون ومش الشاهد وإطاره في
+    كود المنتج. القاعدة بتتكتب في السجل عشان السطر يبقى مقروء من غير تخمين.
+    """
+    main_id = _THREADS.get("main")
+    if main_id is None:
+        main_id = threading.main_thread().ident
+    frames = sys._current_frames()
+    frame = frames.get(main_id)
+    text = _outer_frame(frame)
+    main_name = threading.main_thread().name
+    if os.path.basename(str(text).split(":")[0]) not in _MACHINERY:
+        return main_name, text, "main-thread"
+    target = _waited_on(frame)
+    if target is not None and target.ident in frames:
+        return target.name, _product_frame(frames, target.ident), "waiting-on-thread"
+    watchdog = _state().get("watchdog")
+    for thread in threading.enumerate():
+        if thread is threading.current_thread() or thread is watchdog:
+            continue
+        if thread.daemon or thread.ident is None or thread.ident == main_id:
+            continue
+        candidate = _product_frame(frames, thread.ident)
+        if candidate != "?":
+            return thread.name, candidate, "first-product-thread"
+    return main_name, text, "main-thread"
 
 
 def _scrub_text(text):
@@ -555,10 +616,17 @@ def _watchdog():
             if waited >= limit and state["stalled_at"] < limit:
                 state["stalled_at"] = limit
                 moment = _now()
+                # العيّنة بتتاخد عند القرار، قبل الـdump: الـdump والتنضيف
+                # بياخدوا وقت، ولو العيّنة اتاخدت بعديهم السطر اللي بيتسجل
+                # بيبقى اللي الخيط وصل له بعد ما نافذة الوقفة قفلت - أو
+                # join بتاع خيط الشاهد نفسه. سطر بيشاور على مكان غلط أسوأ من
+                # إننا ما نسجلش سطر خالص.
+                thread_name, top_frame, rule = _blocking_thread()
                 stacks = _dump_stacks(state, moment)
                 state["failed"] = True
                 emit("ui.stalled", {"for_s": int(waited), "stacks": stacks,
-                                    "top_frame": _blocked_frame(),
+                                    "top_frame": top_frame, "top_thread": thread_name,
+                                    "frame_rule": rule,
                                     "main_thread": "blocked"}, lvl="error")
                 break
 
