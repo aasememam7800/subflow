@@ -863,6 +863,25 @@ jobs:
           $checks = [int]$summary[0].Groups[1].Value
           "e2e_checks=$checks"
           if ($checks -lt [int]$env:E2E_EXPECTED_CHECKS) { Write-Error "the e2e run reported $checks checks, expected at least $($env:E2E_EXPECTED_CHECKS): it skipped work"; exit 1 }
+          # The count is a floor and a floor is not a guarantee: the run performs
+          # more checks than the floor, so a check that disappears - deleted, or
+          # skipped because its gate changed - still leaves the count above it.
+          # The Arabic burn checks are named here for that reason. A missing name
+          # is a failure, not a smaller number.
+          $required = @(
+            '9f the transcript being burned is Arabic',
+            '9g burning the Arabic transcript produced a video',
+            '9h the Arabic burn matches the source length',
+            '9i the Arabic subtitle is visible in the burned video'
+          )
+          foreach ($name in $required) {
+            $pattern = '^\s*PASS\s+' + [regex]::Escape($name)
+            if (-not (Select-String -Path $report -Pattern $pattern -Quiet)) {
+              Write-Error "the e2e report shows no PASS for '$name': the Arabic burn is not proven on this build"
+              exit 1
+            }
+          }
+          "e2e_required_names=$($required.Count)"
           if ($p.ExitCode -ne 0) { Write-Error "the e2e run exited $($p.ExitCode)"; exit 1 }
 
       # Nothing in this workflow signs anything: no step imports a certificate

@@ -697,7 +697,9 @@ def main(argv=None):
     # السطر، والنتيجة اللي المستخدم بيشوفها. الحرق هنا بالنص العربي اللي
     # التفريغ نفسه طلعه، والقياس على الكادر اللي في الملف الناتج - مش على
     # كود الخروج، لأن أمر بينجح وملف من غير حرف مش تسليم.
-    if args.src == "ar" and srt and os.path.exists(srt):
+    # نفس اختبار اللغة اللي في البلوك اللي فوق: `--src AR` أو `ar-EG`
+    # كانوا بيعدّوا من غير ما يشغلوا ولا فحص من الأربعة، والفحص يفضل أخضر.
+    if str(args.src or "").lower().startswith("ar") and srt and os.path.exists(srt):
         transcript_text = file_text(srt)
         report.add("9f the transcript being burned is Arabic",
                    arabic_chars(transcript_text) >= 20,
@@ -716,8 +718,15 @@ def main(argv=None):
                    "%d bytes" % os.path.getsize(arabic_burned) if arabic_ok
                    else (arabic_burned or "missing"))
         if arabic_ok:
+            # 9h بتتضاف دايمًا لما يكون فيه ملف: مدة ما تتقريش معناها إن الملف
+            # اللي اتسلّم مش مفهوم، مش إن الفحص مالوش لازمة. الفحص اللي بيختفي
+            # لما القياس يفشل بيسيب أخضر على ملف مجهول.
             arabic_seconds = probe_duration(ffprobe, arabic_burned)
-            if source_seconds and arabic_seconds:
+            if not source_seconds or not arabic_seconds:
+                report.add("9h the Arabic burn matches the source length", False,
+                           "could not read the length: source %r, burned %r"
+                           % (source_seconds, arabic_seconds))
+            else:
                 drift = abs(arabic_seconds - source_seconds)
                 report.add("9h the Arabic burn matches the source length", drift <= 0.5,
                            "source %.2fs, burned %.2fs, drift %.2fs"
