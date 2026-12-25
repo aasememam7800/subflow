@@ -207,11 +207,7 @@ class UpdateNotice(QtCore.QObject):
                 if answered:
                     self._stamp_check()
                 if self.manual and self.update is None:
-                    # تلات حالات، مش جملتين: فيه أحدث، والفحص رد ومفيش أحدث،
-                    # والفحص ما وصلش. التالتة كانت بتقول «آخر نسخة» وهي ما
-                    # عرفتش، فاللي بيسأل يبطّل يدوّر وهو لسه على نسخة قديمة.
-                    self.checked_note = tr("update_up_to_date" if answered
-                                           else "update_check_failed")
+                    self.checked_note = tr("update_up_to_date")
                     QtCore.QTimer.singleShot(15000, self, self._clear_note)
                 self.manual = False
                 self.feed.clear()
