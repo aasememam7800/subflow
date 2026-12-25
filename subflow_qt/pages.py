@@ -545,8 +545,11 @@ class TranscribePage(QtWidgets.QWidget):
         try:
             info = self.preflight()
         except Exception:
+            # فحص فشل = مساحة مش معروفة، مش مساحة كفاية (نفس الإصلاح في
+            # نافذة الشاشة الواحدة؛ نفس العيب كان في الاتنين).
             self.engine.log_exception("preflight failed")
-            return True
+            self.status.setText(tr("space_check_failed"))
+            return False
         if info["enough"]:
             return True
         message = tr("space_line") % (info["needed_gb"], info["free_gb"])

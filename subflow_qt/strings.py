@@ -656,6 +656,17 @@ _TABLE = {
     "space_title": ("مساحة القرص", "Disk space"),
     "space_continue": ("تحب تكمل برضه؟", "Continue anyway?"),
     "space_cancelled": ("اتلغى: مساحة القرص مش كفاية.", "Cancelled: not enough disk space."),
+    "space_check_failed": ("مساحة القرص: الفحص نفسه فشل، فالتشغيل ما بدأش. التفاصيل في السجل.",
+                           "Disk space: the check itself failed, so the run did not start. "
+                           "Details are in the log."),
+    "watch_space_unknown": ("مساحة القرص: الفحص فشل، فالتشغيل ما بدأش.",
+                            "Disk space: the check failed, so the run did not start."),
+    "delivery_check_could_not_run": ("تم الحرق، وفحص التسليم ما اشتغلش - الملف محتاج مراجعة.",
+                                     "Burned, and the delivery check could not run - "
+                                     "the file needs review."),
+    "video_track_unknown": ("مش قادرين نقرا مسارات الملف: لو ده فيديو، الحرق بيقرر لوحده وبيقول اللي حصل.",
+                            "Could not read this file's streams: if it is a video, the burn "
+                            "step decides for itself and says what happened."),
     "preset": ("قالب جاهز", "Preset"),
     "preset_none": ("من غير قالب", "None"),
     "vertical_preset": ("%s | 9:16", "%s | 9:16"),

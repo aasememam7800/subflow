@@ -164,12 +164,23 @@ class SettingsDialog(_BusyPageDialog):
 
 
 def _delivery_ready(report):
-    """فحص التسليم عدّى؟ (نفس delivery_qa.ready، من غير استيراد على مستوى الملف)"""
+    """فحص التسليم: True عدّى، False فشل، None ما قدرناش نفحص.
+
+    (نفس delivery_qa.ready، من غير استيراد على مستوى الملف.)
+    الـNone مش «عدّى»: الاستيراد بيفشل، والفحص بيرمي، ومفيش تقرير أصلًا -
+    كلها حالات ما نعرفش فيها. حارس بيفتح على «تم» لما الفحص نفسه يتعطّل
+    بيسيب ملف ما اتفحصش في إيد المستخدم على إنه اتفحص.
+    """
+    if report is None:
+        return None
     try:
         import delivery_qa
+    except Exception:
+        return None
+    try:
         return bool(delivery_qa.ready(report))
     except Exception:
-        return True
+        return None
 
 
 class _WatchHost(QtWidgets.QWidget):
@@ -206,7 +217,11 @@ class _WatchHost(QtWidgets.QWidget):
             space = self.engine.preflight([path], dict(self.settings))
         except Exception:
             self.engine.log_exception("watch preflight failed")
-            space = {"enough": True}
+            # مساحة مش معروفة = مش معروفة، مش كفاية. المتابعة بتسجّل نتيجة
+            # في السجل بدل ما تفتح نافذة، فبتسجّل اللي حصل.
+            self.watchedOutcome.emit(path, "failed", "watch_space_unknown",
+                                     tr("watch_space_unknown"), "")
+            return False
         if not space.get("enough", True):
             self.watchedOutcome.emit(path, "failed", "watch_low_space",
                                      tr("watch_low_space") % (space.get("needed_gb", 0),
@@ -1215,8 +1230,12 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             info = self.engine.preflight(queue_paths or [], settings or self.settings)
         except Exception:
+            # فحص فشل يعني المساحة مش معروفة، مش إنها كفاية. تشغيل بيكمّل
+            # على التخمين ده بيموت عند الكتابة بعد ساعات شغل.
             self.engine.log_exception("preflight failed")
-            return True
+            QtWidgets.QMessageBox.warning(self, tr("space_title"),
+                                          tr("space_check_failed"))
+            return False
         if info.get("enough", True):
             return True
         message = tr("space_line") % (info.get("needed_gb", 0), info.get("free_gb", 0))
@@ -1291,16 +1310,18 @@ class MainWindow(QtWidgets.QMainWindow):
             return self._start_translate_only(files, settings)
 
         queue = [entry.path for entry in files]
+        # المسار مش مقاس هنا: `has_video_stream` بيشغّل ffprobe بمهلة ٣٠
+        # ثانية، وكان بيتنادى على خيط الواجهة مرة لكل ملف في الدفعة، فالنافذة
+        # بتجمّد وتقول «مش بيستجيب». العامل بيقراه في خيطه وبيبعت الإجابة
+        # قبل ما الملف يبدأ، والخطة بتتصحّح عليها هنا. الخطة الأولى بتفترض
+        # إنه ممكن يكون فيديو عشان المرحلة تتعرض لو حصلت.
+        self._plan_settings = dict(settings)
         for entry in files:
             entry.state = RUNNING
             entry.progress = 0
             entry.error = ""
             entry.outputs = []
-            try:
-                has_video = bool(self.engine.has_video_stream(entry.path))
-            except Exception:
-                has_video = True
-            entry.plan(settings, self.batch.mode, has_video)
+            entry.plan(settings, self.batch.mode, None)
         self.batch.changed.emit()
         self.busy = True
         self._paused_at = None
@@ -1323,6 +1344,7 @@ class MainWindow(QtWidgets.QMainWindow):
         worker_.status.connect(self._on_status)
         worker_.progress.connect(self._on_progress)
         worker_.file_started.connect(self._on_file_started)
+        worker_.file_planned.connect(self._on_file_planned)
         worker_.partial.connect(self._on_partial)
         worker_.file_done.connect(self._on_file_done)
         worker_.file_failed.connect(self._on_file_failed)
@@ -1664,6 +1686,26 @@ class MainWindow(QtWidgets.QMainWindow):
             self._progress_emit.stop()
         self._flush_progress()
 
+    def _on_file_planned(self, video, answer):
+        """خطة الملف على إجابة ffprobe اللي العامل قاسها، مش على تخمين."""
+        entry, index = self._entry_for(video)
+        if entry is None:
+            return
+        settings = getattr(self, "_plan_settings", None) or dict(self.settings)
+        entry.plan(settings, self.batch.mode, answer)
+        if answer is None:
+            # ffprobe ما قدرش يقول. مش «فيديو» ومش «صوت»: المراحل اللي
+            # بتعتمد على وجود فيديو بتفضل معروضة ومعلمة بكده، والحرق بيقرر
+            # بنفسه (المحرك بيمشي على الامتداد) وبيقول اللي حصل.
+            note = tr("video_track_unknown")
+            for stage_id in (stage_defs.CLEAN_VIDEO, stage_defs.BURN):
+                stage = entry.pipeline.get(stage_id)
+                if stage is not None:
+                    stage.result = note
+            self.workspace.lines.status_message(note)
+            self.engine.log("Video track unknown: %s" % video)
+        self.batch.fileChanged.emit(index)
+
     def _on_stage_message(self, video, value, rendered):
         """رسالة المحرك الحقيقية بتحرّك مرحلة الملف — مفيش تقدّم مخترع."""
         entry, index = self._entry_for(video)
@@ -1826,9 +1868,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.engine.log_exception("collecting the outputs failed")
             self._remember_last_run()
             report = self._delivery_check(entry, burned)
-            if report is not None and not _delivery_ready(report):
+            verdict = _delivery_ready(report)
+            if verdict is False:
                 # فحص التسليم اللي ما عدّاش ما بيسيبش الصف «تم»
                 entry.state = REVIEW
+            elif verdict is None:
+                # الفحص نفسه ما اشتغلش: الملف ما ينفعش يبقى «تم» على كلام
+                # ما اتقالش. نفس حالة الحرق اليدوي لما الفحص ما يقدرش يتأكد.
+                entry.phase = "delivery_unverified"
+                entry.state = REVIEW
+                entry.error = tr("delivery_check_could_not_run")
         self.batch.fileChanged.emit(index)
         self.batch.changed.emit()
         watched_state = entry.state

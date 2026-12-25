@@ -715,6 +715,19 @@ def main(argv=None):
                        % (os.path.basename(srt2 or ""),
                           os.path.getsize(srt2) if produced else 0,
                           "" if not errors else ", errors: %s" % errors))
+            # الافتراضي للمستخدم الجديد: تفريغ وبس - مفيش ترجمة ومفيش حرق،
+            # وده مقصود: حد بيفتح البرنامج أول مرة ما ينفعش ياخد ترجمة وحرق
+            # ما طلبهمش. السطور اللي تحت بتقيس اللي الافتراضي بيعمله فعلًا،
+            # فاليوم اللي حد يغيّره فيه - بقرار أو بالغلط - الفحص بيقول
+            # قبل ما المستخدم يشوف النتيجة.
+            translated2 = (auto2 or {}).get("translated") or ""
+            burned2 = (auto2 or {}).get("burned") or ""
+            payload["defaults_run_translated"] = translated2
+            payload["defaults_run_burned"] = burned2
+            report.add("10b shipped defaults translate nothing", not translated2,
+                       "translated file: %s" % (translated2 or "none"))
+            report.add("10c shipped defaults burn nothing", not burned2,
+                       "burned file: %s" % (burned2 or "none"))
 
     return _finish(report, payload, out_dir, args)
 
