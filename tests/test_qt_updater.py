@@ -94,16 +94,32 @@ class QtUpdaterTests(unittest.TestCase):
         self.notice = updater.UpdateNotice(self.window, "3.4.36", self.dir, self.log.append, settings)
         self.window.update_notice = self.notice
         self.addCleanup(self.notice.stop)
-        self.wait_until(lambda: self.notice.mode == "offer")
+        self.wait_until(lambda: self.notice.mode == "offer", "the feed answer to become an offer")
 
-    def wait_until(self, check):
-        end = time.monotonic() + 4
-        while time.monotonic() < end:
+    def wait_until(self, check, what="the update event"):
+        """Spin the loop until the named event happens, bounded by the program's own abort.
+
+        The old helper gave a loopback answer four seconds and then failed with
+        "Timed out waiting for update event" - no event named, no elapsed time,
+        no state. Four seconds is shorter than the updater's own
+        CHECK_EXPIRY_MS, so a slow but legitimate answer failed the test, and
+        the message said nothing that would tell a slow answer from a wrong one.
+        """
+        started = time.monotonic()
+        bound = (updater.CHECK_EXPIRY_MS / 1000.0) + 5.0
+        while time.monotonic() - started < bound:
             self.app.processEvents()
             if check():
                 return
             time.sleep(0.003)
-        self.fail("Timed out waiting for update event")
+        self.fail("Waited %.1f s for %s (the updater aborts a check at %.1f s); "
+                  "mode=%r checked_note=%r update=%r reply=%r"
+                  % (time.monotonic() - started, what,
+                     updater.CHECK_EXPIRY_MS / 1000.0,
+                     getattr(self.notice, "mode", None),
+                     getattr(self.notice, "checked_note", None),
+                     getattr(self.notice, "update", None),
+                     getattr(self.notice, "reply", None)))
 
     def click(self, answer):
         with patch.object(QtWidgets.QMessageBox, "question", return_value=answer):
@@ -153,7 +169,7 @@ class QtUpdaterTests(unittest.TestCase):
     def test_verified_installer_requires_a_separate_user_action(self):
         self.start()
         self.begin_download()
-        self.wait_until(lambda: self.notice.mode == "ready")
+        self.wait_until(lambda: self.notice.mode == "ready", "the download to finish and the update to be ready")
         self.assertEqual(self.server.requests, ["/feed", "/installer"])
         self.assertEqual(self.notice.target.read_bytes(), BODY)
         self.mark.assert_called_once_with(self.notice.target.with_name("installer.verified"))
@@ -171,14 +187,14 @@ class QtUpdaterTests(unittest.TestCase):
             with self.subTest(size=len(data)):
                 self.server.asset = data
                 self.begin_download()
-                self.wait_until(lambda: self.notice.mode == "offer")
+                self.wait_until(lambda: self.notice.mode == "offer", "the feed answer to become an offer")
                 self.assertEqual(list(self.dir.iterdir()), [])
                 self.assertTrue(self.notice.button.isVisible())
         self.assertEqual(self.error.call_count, 2)
         self.mark.assert_not_called()
         self.server.asset = BODY
         self.begin_download()
-        self.wait_until(lambda: self.notice.mode == "ready")
+        self.wait_until(lambda: self.notice.mode == "ready", "the download to finish and the update to be ready")
 
     def test_cancel_during_transfer_discards_partial(self):
         self.server.asset_part_sent = threading.Event()
@@ -186,7 +202,7 @@ class QtUpdaterTests(unittest.TestCase):
         self.addCleanup(self.server.send_rest.set)
         self.start()
         self.begin_download()
-        self.wait_until(lambda: self.notice.verifier.received > 0)
+        self.wait_until(lambda: self.notice.verifier.received > 0, "the first bytes of the download")
         self.notice.button.click()
         self.server.send_rest.set()
         self.app.processEvents()
@@ -213,7 +229,7 @@ class QtUpdaterTests(unittest.TestCase):
         self.addCleanup(self.server.send_rest.set)
         self.start(settings)
         self.begin_download()
-        self.wait_until(lambda: self.notice.verifier.received > 0)
+        self.wait_until(lambda: self.notice.verifier.received > 0, "the first bytes of the download")
         # مفيش صفحات في الشاشة الواحدة: الـstub هنا مش صفحة، والاختبار بيعرضه
         # على نافذة عادية. اللي بيتأكد منه هو الـcheckbox وسلوك الحفظ.
         self.assertTrue(self.window.prefs.update_cb.isChecked())
@@ -234,7 +250,7 @@ class QtUpdaterTests(unittest.TestCase):
         self.assertIsNotNone(self.notice.reply, "opt-out canceled the approved installer transfer")
         self.assertTrue(self.notice.button.isVisible())
         self.server.send_rest.set()
-        self.wait_until(lambda: self.notice.mode == "ready")
+        self.wait_until(lambda: self.notice.mode == "ready", "the download to finish and the update to be ready")
         self.assertEqual(self.notice.target.read_bytes(), BODY)
         self.assertTrue(self.notice.button.isVisible(), "opt-out hid the verified installer")
         self.assertEqual(self.server.requests, ["/feed", "/installer"])
@@ -265,7 +281,7 @@ class QtUpdaterTests(unittest.TestCase):
         self.assertTrue(self.notice.check(force=True))
         self.assertEqual(self.notice.notice.text(), updater.tr("update_checking"),
                          "a manual check has to say it is running")
-        self.wait_until(lambda: self.notice.mode == "offer")
+        self.wait_until(lambda: self.notice.mode == "offer", "the feed answer to become an offer")
         self.assertEqual(self.server.requests, ["/feed"])
         self.assertIn(VERSION, self.notice.notice.text())
 
@@ -276,7 +292,7 @@ class QtUpdaterTests(unittest.TestCase):
         self.addCleanup(self.notice.stop)
         self.app.processEvents()
         self.assertTrue(self.notice.check(force=True))
-        self.wait_until(lambda: self.notice.mode == "offer")
+        self.wait_until(lambda: self.notice.mode == "offer", "the feed answer to become an offer")
         self.assertTrue(self.notice.notice.isVisible())
         self.assertEqual(self.notice.notice.text(), updater.tr("update_up_to_date"))
         self.assertFalse(self.notice.button.isVisible(), "nothing to download")
@@ -313,7 +329,7 @@ class QtUpdaterTests(unittest.TestCase):
             pump_events()
             self.assertEqual(self.server.requests, ["/feed"], "hidden window fetched the feed")
             self.window.show()
-            self.wait_until(lambda: len(self.server.requests) == 2 and self.notice.mode == "offer")
+            self.wait_until(lambda: len(self.server.requests) == 2 and self.notice.mode == "offer", "the second feed request to become an offer")
             self.assertEqual(settings[CHECKED_AT_SETTING], now)
             self.window.hide()
             self.window.show()
