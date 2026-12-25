@@ -2407,6 +2407,7 @@
     "tests/test_stale_parts_are_swept.py",
     "tests/test_suspect_stops_the_chain.py",
     "tests/test_a_quiet_command_that_is_working_is_not_a_hang.py",
+    "tests/test_a_quiet_step_says_it_is_working.py",
     "tests/test_the_bench_fetches_and_says_how_it_ran.py",
     "tests/test_the_estimate_comes_from_a_measured_rate.py",
     "tests/test_the_word_clock_is_asked_for.py",
