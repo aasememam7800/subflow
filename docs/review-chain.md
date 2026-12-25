@@ -122,6 +122,16 @@ request being merged, right now:
 The newest valid record per layer wins, so a rejection can be superseded by a
 later approval and an approval can be withdrawn by a later rejection.
 
+### What a record does not prove, and who may issue one
+
+**The gate binds a record to a head.** It does not prove an independent issuer, and it does not prove that advisory comments were read or acted on. A reviewer's advisory notes are separate comments; they never make `verdict/code` green, and a record posted by the same side that wrote the change certifies the composition, not a second opinion.
+
+**One issuer today: `aasememam7800`.** `.github/verdict-issuers.txt` lists the logins allowed to issue a verdict, one per line, and `tools/verdict_gate.py` reads that file from the base branch. A record whose `issuer` is not on the list is refused, and a record posted by an account other than the issuer it names is refused with both names.
+
+**To add an issuer**, add the login to `.github/verdict-issuers.txt` in a pull request and get it merged. Nothing else changes: the gate reads the file from the base branch, so the new issuer takes effect on the next pull request rather than on the one that carries the change, and a pull request cannot add itself to the list it is judged by.
+
+**The signature line names the account's owner, not the role.** A record ends with a line naming the issuer, the phrase `written by his assistant`, and optionally the role the assistant worked under - `under the role name Mohamed` on the blocks on this repository. The gate checks that the line names the issuer's own name; a line that names only the role is refused, because a signature that disagrees with the account is exactly what the check exists to catch. The role name is a convention for the reader, not a second issuer.
+
 ## 2. The two checks
 
 `.github/workflows/verdict-gate.yml` runs on `pull_request_target`,

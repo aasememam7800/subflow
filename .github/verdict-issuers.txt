@@ -8,4 +8,15 @@
 # two layers were reviewed by two different people: both layers post from the
 # account below today, which the gate reports as same-person dual coverage.
 # See docs/review-chain.md, "The independence question".
+#
+# To add an issuer: add the login below, one per line, in a pull request and
+# get it merged. The gate reads this file from the base branch, so the new
+# issuer takes effect on the next pull request rather than on the one that
+# carries the change, and a pull request cannot add itself to the list it is
+# judged by. Until a login is here, a record it signs is refused - including a
+# record posted from an allowed account with someone else's name on it.
+#
+# The signature line names the issuer's own name and may add the role the
+# assistant worked under ("under the role name Mohamed"). The role is not an
+# issuer; a line that names only the role is refused.
 aasememam7800
