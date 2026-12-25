@@ -74,10 +74,47 @@ def spawn_calls(path):
             first = node.args[0].elts[0]
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
                 command = first.value
-        yield node.lineno, function.attr, command, keywords
+        yield node.lineno, function.attr, command, keywords, node
+
+
+def _spawns_through_the_owner(node):
+    """الـ**kwargs جاية من childproc.spawn_kwargs؟ ده المالك اللي بيحط العلامة.
+
+    الفحص بيرفض **kwargs لأن الوسائط مش ظاهرة فيه، وده صح: ما ينفعش نشهد على
+    حاجة مش شايفينها. بس لما الوسائط تيجي من المالك الوحيد اللي بيحط
+    CREATE_NO_WINDOW، الشهادة بتتحوّل من الاستدعاء نفسه للسطر اللي بيعمل
+    العلامة - والاختبار اللي تحت بيثبت إن المالك بيحطها فعلًا.
+    """
+    for keyword in node.keywords:
+        if keyword.arg is not None:
+            continue
+        value = keyword.value
+        if not isinstance(value, ast.Call):
+            return False
+        func = value.func
+        if isinstance(func, ast.Name):
+            # داخل childproc.py نفسه: النداء بالاسم المجرّد
+            return func.id == "spawn_kwargs"
+        return (isinstance(func, ast.Attribute) and func.attr == "spawn_kwargs"
+                and isinstance(func.value, ast.Name) and func.value.id == "childproc")
+    return False
 
 
 class NoConsoleWindowTest(unittest.TestCase):
+    def test_the_owner_puts_the_flag_in_every_spawn_it_makes(self):
+        """الإعفاء اللي فوق بيتسند على الحقيقة دي، مش على الثقة."""
+        import childproc
+        # العلامة نفسها موجودة على ويندوز بس: على لينكس مفيش كونسول يتخبّى،
+        # والقيمة صفر. السؤال اللي بيتسأل هنا هو إن المالك بيعدّي العلامة
+        # للـPopen على النظام اللي العلامة ليها معنى فيه.
+        if childproc.WINDOWS:
+            self.assertTrue(childproc.spawn_flags() & childproc.NO_WINDOW,
+                            "childproc.spawn_flags() no longer carries the no-console flag")
+        else:
+            self.assertEqual(0, childproc.NO_WINDOW)
+        kwargs = childproc.spawn_kwargs()
+        self.assertIn("creationflags", kwargs)
+        self.assertEqual(childproc.spawn_flags(), kwargs["creationflags"])
     def test_the_walk_reaches_the_whole_tree(self):
         """الفحص مش قايمة: الملفات اللي في الشجرة كلها داخلة، والمستثنى مكتوب."""
         files = tree_files()
@@ -104,13 +141,16 @@ class NoConsoleWindowTest(unittest.TestCase):
                 unreadable.append("%s: %s" % (path, error))
                 continue
             scanned += len(calls)
-            for line, name, command, keywords in calls:
+            for line, name, command, keywords, node in calls:
                 if "creationflags" in keywords:
                     continue
                 if os.path.basename(command) in NON_WINDOWS_COMMANDS:
                     continue
                 if None in keywords:
                     # **kwargs: الوسائط مش ظاهرة هنا، فما ينفعش نشهد إنها سليمة
+                    # - إلا لو جاية من المالك اللي بيحط العلامة بنفسه.
+                    if _spawns_through_the_owner(node):
+                        continue
                     offenders.append("%s:%d %s(**kwargs)" % (path, line, name))
                     continue
                 offenders.append("%s:%d %s(%s)" % (path, line, name, command or "?"))
