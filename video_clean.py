@@ -1889,13 +1889,20 @@ class _SavingSegments(object):
     فالانهيار ما بيبلعش الشغل اللي خلص.
     """
 
-    def __init__(self, segments, video, settings):
+    def __init__(self, segments, video, settings, saved_rows=(), saved_signals=()):
         self._segments = segments
         self._video = video
         self._settings = settings
-        self.rows = []
+        # السطور اللي خلصت في محاولة سابقة بتتبني هنا، مش في آخر الدالة: نقطة
+        # الاستكمال بتتكتب من `self.rows`، فمحاولة مكمّلة بتبدأ فاضية كانت
+        # بتكتب الـ20 سطر الجديدة فوق الـ500 اللي قبلها. انهيار تاني ساعتها
+        # بيسجّل الذيل كأنه الشغل كله، والمحاولة اللي بعده بتكمّل من الذيل -
+        # والمخرج النهائي بيطلع ذيل، وفحص الاكتمال بيقيس عليه.
+        self.saved_rows = [tuple(row) for row in (saved_rows or ())]
+        self.saved_signals = list(saved_signals or ())
+        self.rows = list(self.saved_rows)
         self.segments = []
-        self.saved_at = 0
+        self.saved_at = len(self.saved_rows)
 
     def __iter__(self):
         try:
@@ -1909,9 +1916,14 @@ class _SavingSegments(object):
             # الانهيار بيسيب اللي خلص: الحفظ قبل الرمي، مش بعده
             if len(self.rows) > self.saved_at:
                 _save_checkpoint(self._video, self._settings, self.rows,
-                                signals=getattr(self, "signals", None))
+                                signals=self._signals_now())
                 self.saved_at = len(self.rows)
             raise
+
+    def _signals_now(self):
+        """إشارات الصفوف اللي هتتكتب: إشارات المحاولة السابقة ثم دي."""
+        fresh = list(getattr(self, "signals", None) or ())
+        return self.saved_signals + fresh
 
     def keep(self, row):
         """الحلقة بتقول إن الصف ده مقبول. مكان واحد بيقرر إيه هو الصف."""
@@ -1920,7 +1932,7 @@ class _SavingSegments(object):
             # النقطة بتتكتب والسطر اللي بعده لسه ما اتفرّغش، فمحاولة بتقع
             # بعد كده بترجع من هنا مش من الأول
             _save_checkpoint(self._video, self._settings, self.rows,
-                                signals=getattr(self, "signals", None))
+                                signals=self._signals_now())
             self.saved_at = len(self.rows)
 
 
@@ -2615,7 +2627,9 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
     # اللف بيتعمل هنا، على أي طريق وصّل لهنا: تفريغ جديد، ولا تفريغ متعاد
     # من الكاش. الحلقة بتقرا من اللف مش من المولّد، فالحفظ الدوري بيلحق
     # يشتغل قبل أي انهيار.
-    saving = _SavingSegments(segments, video, settings)
+    saving = _SavingSegments(segments, video, settings,
+                             saved_rows=saved_rows,
+                             saved_signals=_saved_signals(video, settings))
     segments = saving
     rows = []
     word_clock = []
@@ -2674,10 +2688,10 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
 
     rows = saving.rows
     if saved_rows:
-        # المحاولة المكمّلة: السطور اللي خلصت في المحاولة اللي قبلها بتتقدّم
-        # الصفوف الجديدة، والقوايم المتوازية معاها بتتقدّم بنفس الطول عشان
-        # كل قراءة بالفهرس تفضل على نفس السطر.
-        rows = list(saved_rows) + rows
+        # المحاولة المكمّلة: السطور اللي خلصت في المحاولة اللي قبلها موجودة في
+        # `saving.rows` من البداية، فمفيش حاجة تتلزق هنا. القوايم المتوازية
+        # بتتقدّم بنفس الطول عشان كل قراءة بالفهرس تفضل على نفس السطر.
+        rows = saving.rows
         kept = _saved_signals(video, settings)
         if len(kept) < len(saved_rows):
             # علامة قديمة اتكتبت قبل ما الإشارات تتكتب: الصفوف دي محدش قاسها،
