@@ -2410,6 +2410,7 @@
     "tests/test_the_bench_fetches_and_says_how_it_ran.py",
     "tests/test_the_estimate_comes_from_a_measured_rate.py",
     "tests/test_the_word_clock_is_asked_for.py",
+    "tests/test_the_word_clock_reaches_the_finished_subtitle.py",
     "tests/test_the_word_timestamps_checkbox_is_gone.py",
     "tests/test_tm_key_keeps_the_language_pair.py",
     "tests/test_tool_check_runs_off_the_ui_thread.py",
