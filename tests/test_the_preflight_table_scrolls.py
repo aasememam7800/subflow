@@ -72,5 +72,32 @@ class ThePreflightTableScrolls(WorkspaceFixture, unittest.TestCase):
                         % (big, screen))
 
 
+    def test_the_row_is_as_tall_as_the_font_needs(self):
+        """ارتفاع الصف من مقاس الخط، مش 30 ثابتة.
+
+        الاختبار بيبني النافذة على 140% زي ما التطبيق بيعمل، ويقيس القاعدة
+        (ارتفاع الخط + الهامش) والنتيجة على الشاشة: الصف 44 مش 30.
+        """
+        _engine, window = self.make(lang="en")
+        self.addCleanup(window.set_font_scale, window.settings.get("font_scale", 100))
+        window.set_font_scale(140)
+        folder, paths = self.files(*["clip%02d.mp4" % i for i in range(3)])
+        window.add_paths(paths)
+        from subflow_qt.preflight import PreflightDialog
+        dialog = PreflightDialog(window.batch, window)
+        self.addCleanup(dialog.deleteLater)
+        table = dialog.table
+        needed = table.fontMetrics().height() + 14
+        self.assertEqual(max(30, needed),
+                         table.verticalHeader().defaultSectionSize(),
+                         "the row height is not following the font: the font needs "
+                         "%d and the row is %d"
+                         % (needed, table.verticalHeader().defaultSectionSize()))
+        self.assertGreaterEqual(table.verticalHeader().defaultSectionSize(), 44,
+                                "at 140%% the row is %d pixels, and the Arabic row "
+                                "needs 44"
+                                % table.verticalHeader().defaultSectionSize())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
