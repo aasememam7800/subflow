@@ -1645,9 +1645,15 @@ class MainWindow(QtWidgets.QMainWindow):
         return None
 
     def cancel(self):
-        # المزامنة مش بتخلي busy=True، فكان الإلغاء بيرجع من غير ما يعمل حاجة
-        if not (self.busy or self._syncing):
+        # المزامنة ولا التنزيل مش بيخلّوا busy=True، فكان الإلغاء بيرجع من غير
+        # ما يعمل حاجة. الإغلاق بينده `cancel()`، فتنزيل موديل شغّال كان بيفضل
+        # شغّال بعد ما النافذة تقفل، ومحدش بيملكه.
+        download = self._download_runner
+        running_download = download is not None and download.is_running()
+        if not (self.busy or self._syncing or running_download):
             return
+        if running_download:
+            self._download_stop()
         if self._sync_runner is not None and self._sync_runner.is_running():
             self._sync_runner.cancel()
             self.workspace.lines.status_message(tr("sync_cancelled"))
