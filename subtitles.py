@@ -311,6 +311,60 @@ def text_length(text):
     return len(readable_text(text))
 
 
+def readable_positions(text):
+    """أماكن الحروف اللي بتتقري في السلسلة الخام.
+
+    القطع بيدوّر على ترقيم أو مسافة قبل الحد. لو الدوران ده على السلسلة الخام
+    بيلاقي فاصلة جوه `{\\pos(10,20)}` ويقصّ عندها - فالفحص لازم يشوف الأماكن
+    اللي القارئ شايفها بس.
+    """
+    text = str(text or "")
+    positions = []
+    index = 0
+    length = len(text)
+    while index < length:
+        match = _ASS_TAG.match(text, index) or _HTML_TAG.match(text, index)
+        if match is not None:
+            index = match.end()
+            continue
+        if not _BIDI_MARK.match(text[index]):
+            positions.append(index)
+        index += 1
+    return positions
+
+
+def raw_index_for_readable(text, count):
+    """أول مكان في السلسلة الخام اللي بيخلي اللي بيتقري `count` حرف.
+
+    القطع بيحصل على مكان في السلسلة الخام، والعدّ بيحصل على اللي بيتقري. من غير
+    الدالة دي القطع بيعدّ الحروف وبيقصّ الخام، فبيقطع جوه بلوك ASS
+    (`{\\pos(10,20)\\an8}` بيطلع نصّه في سطر ونصّه في التاني).
+    """
+    text = str(text or "")
+    try:
+        count = int(count)
+    except (TypeError, ValueError):
+        return len(text)
+    if count <= 0:
+        return 0
+    index = 0
+    seen = 0
+    length = len(text)
+    while index < length:
+        match = _ASS_TAG.match(text, index) or _HTML_TAG.match(text, index)
+        if match is not None:
+            index = match.end()
+            continue
+        if _BIDI_MARK.match(text[index]):
+            index += 1
+            continue
+        index += 1
+        seen += 1
+        if seen >= count:
+            return index
+    return length
+
+
 def reading_speed(text, seconds):
     """حروف في الثانية: نفس الرقم اللي qc وdelivery_qa بيحكموا بيه.
 
