@@ -57,7 +57,7 @@ that only he can use, it is recorded here and Rule 37 does not change.
 
 ## Required contexts on main
 
-The branch ruleset on main requires seven contexts: `static`, `tests (shard 1 of 4)`, `tests (shard 2 of 4)`, `tests (shard 3 of 4)`, `tests (shard 4 of 4)`, `build`, `parity`. Read from ruleset 29845570 on 19 December 2026.
+The branch ruleset on main requires nine contexts: `static`, `tests (shard 1 of 4)`, `tests (shard 2 of 4)`, `tests (shard 3 of 4)`, `tests (shard 4 of 4)`, `build`, `parity`, `verdict/code`, `verdict/readiness`. Read from the active ruleset "main: pull request, required checks, up to date" on 25 December 2026. The earlier count of seven was wrong in the direction that matters: it left out both verdict checks, so a reader of this note could conclude the gate was optional. `check_release.py` compares this list with the checks the build workflow produces, so a context added to one and not the other fails rather than drifting.
 
 ## The windowed job
 

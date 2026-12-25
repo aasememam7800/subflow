@@ -370,6 +370,47 @@ def license_problems(root=HERE):
         problems.append("ffmpeg.json fallback sha256 not pinned")
     if not str(fallback.get("url", "")).startswith("https://"):
         problems.append("ffmpeg.json fallback url missing")
+    # القايمة بتقول إنها بتوصف اللي البيلد بينزّله. الهاش لوحده ما بيثبتش ده:
+    # مانيفست بيشاور على أرشيف rolling وبصمة أرشيف مثبّت بيفضل أخضر، واللي
+    # بيتبع تعليماتنا بينزّل ملف تاني. فالمقارنة بالـURL كمان.
+    workflow = text(".github/workflows/build-windows.yml")
+    for field, env_name in (("url", "FFMPEG_URL"), ("fallback.url", "FFMPEG_FALLBACK_URL")):
+        value = manifest.get(field.split(".")[0]) if "." in field else manifest.get(field)
+        if "." in field:
+            value = (manifest.get(field.split(".")[0]) or {}).get(field.split(".")[1])
+        match = re.search(r"%s:\s*'([^']+)'" % env_name, workflow)
+        if not match:
+            problems.append("%s is not in the build workflow, so the manifest cannot be checked"
+                            % env_name)
+        elif str(value or "") != match.group(1):
+            problems.append("ffmpeg.json %s is %r but the build downloads %r"
+                            % (field, value, match.group(1)))
+    # الملاحظات التشغيلية بتقول إن الـruleset بيطلب أنهي contexts. اللي كان
+    # مكتوب فيها سبعة ساب الاثنين بتوع الـverdict بره، فأي حد بيقراها يقدر
+    # يستنتج إن البوابة اختيارية. الحارس هنا بيقارن العدد باللي مكتوب،
+    # وبيمنع القايمة من إنها تنزل من غيرهم تاني.
+    notes = text("docs/OPERATING-NOTES.md")
+    claimed = re.search(r"requires (\w+) contexts:([^\n]+)", notes)
+    if not claimed:
+        problems.append("OPERATING-NOTES.md no longer states the required contexts")
+    else:
+        words = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+                 "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+        said = words.get(claimed.group(1).lower())
+        if said is None:
+            try:
+                said = int(claimed.group(1))
+            except ValueError:
+                said = None
+        # القايمة بتخلص عند أول نقطة: اللي بعدها كلام عن الحارس، ومش context.
+        named = re.findall(r"`([^`]+)`", claimed.group(2).split(". ")[0])
+        if said is not None and said != len(named):
+            problems.append("OPERATING-NOTES.md says %r required contexts and lists %d"
+                            % (claimed.group(1), len(named)))
+        for context in ("verdict/code", "verdict/readiness"):
+            if context not in named:
+                problems.append("OPERATING-NOTES.md omits %r from the required contexts, so a "
+                                "reader can conclude the verdict gate is optional" % context)
     inventory = text("THIRD_PARTY_LICENSES.md")
     for row in COLLECT_ALL_ROWS:
         if row.lower() not in inventory.lower():
