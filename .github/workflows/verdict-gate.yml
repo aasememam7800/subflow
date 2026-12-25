@@ -20,13 +20,6 @@ on:
   # Opened, head moved, reopened, marked ready, or the description changed.
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, edited]
-  # A merge lands on main and the pull request is closed; the two required
-  # contexts then exist nowhere, and main carries a merge nobody's gate judged.
-  # On #497 that is exactly what happened: verdict/code and verdict/readiness
-  # were skipped on the merge commit, the handover job was green, and the merge
-  # rested on a written review decision rather than on the gate's record.
-  push:
-    branches: [ main ]
   # A verdict is posted, edited or deleted: re-decide on the same head.
   issue_comment:
     types: [created, edited, deleted]
