@@ -2444,6 +2444,7 @@
     "tests/test_no_two_labels_share_a_cell.py",
     "tests/test_childproc_scope.py",
     "tests/test_close_stops_the_download.py",
-    "tests/test_the_preview_follows_the_line.py"
+    "tests/test_the_preview_follows_the_line.py",
+    "tests/test_upgrade_uses_the_shipped_release.py"
   ]
 }
