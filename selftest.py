@@ -169,7 +169,7 @@ def t_srt_parse():
 def t_export_size():
     rows = [[0.0, 6.0, "Placed here"]]
     ass = os.path.join(SANDBOX, "x.ass")
-    subtitles.write_ass(ass, rows, font="Arial", size=28)
+    subtitles.write_ass(ass, rows, font="Arial", size=28, literal=True)
     srt = os.path.join(SANDBOX, "x.srt")
     subtitles.write_srt(srt, rows)
     burned = os.path.join(SANDBOX, "size_burn.mp4")
