@@ -674,6 +674,13 @@ _TABLE = {
     "extra_audio": ("الصوت لوحده: %s", "Audio alone: %s"),
     "extra_clean": ("فيديو بصوت نضيف: %s", "Clean-audio video: %s"),
     "pre_model_ready": ("موديل الجودة دي جاهز على الجهاز.", "The model for this quality is already on this PC."),
+    "space_ask_estimated": ("المساحة: طول الفيديو لسه مش معروف، فمحتاج %.1f جيجا على الأقل والمتاح %.1f جيجا.",
+                            "Space: this video's length is not known yet, so at least %.1f GB is needed"
+                            " and %.1f GB is free."),
+    "space_line_estimated": ("المساحة: محتاج حوالي %.1f جيجا على الأقل (مدة الفيديو لسه مش معروفة)،"
+                             " والمتاح %.1f جيجا.",
+                             "Space: at least about %.1f GB needed (a video's length is not known yet),"
+                             " %.1f GB free."),
     "space_line": ("المساحة: محتاج حوالي %.1f جيجا، والمتاح %.1f جيجا.",
                    "Space: about %.1f GB needed, %.1f GB free."),
     "space_low": ("المساحة المتاحة أقل من المطلوب.", "There is less free space than this needs."),
