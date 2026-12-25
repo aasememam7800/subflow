@@ -94,14 +94,24 @@ class ScopeTests(unittest.TestCase):
             new.stop()
 
     def test_the_spawn_sets_its_own_process_group(self):
-        if os.name == "nt":
-            self.skipTest("the group is a POSIX concept; Windows stops with taskkill /T")
+        """المجموعة بتتحط عند الولادة، وكل نظام ليه الدليل بتاعه.
+
+        على POSIX الدليل إن الـpgid بتاع الطفل هو رقمه هو. على ويندوز مفيش
+        مجموعات بنفس الشكل، فالدليل هو إن العلامة اللي `taskkill /T` بيحتاجها
+        بتتعدّى فعلًا - والعملية اللي اتولدت بتتنضف في الحالتين.
+        """
         scope = childproc.Scope()
         proc = scope.spawn([sys.executable, "-c", "import time; time.sleep(60)"])
         try:
-            self.assertEqual(proc.pid, os.getpgid(proc.pid),
-                             "the child was left in the parent's group, so it cannot "
-                             "be killed as a tree")
+            if childproc.WINDOWS:
+                flags = childproc.spawn_kwargs()["creationflags"]
+                self.assertTrue(flags & childproc.NEW_GROUP,
+                                "the child was spawned without its own process group, "
+                                "so taskkill /T has no tree to walk")
+            else:
+                self.assertEqual(proc.pid, os.getpgid(proc.pid),
+                                 "the child was left in the parent's group, so it "
+                                 "cannot be killed as a tree")
         finally:
             scope.stop()
 
