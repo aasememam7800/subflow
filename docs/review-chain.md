@@ -370,6 +370,10 @@ not being wrong about the branch. It is reporting that the branch was left in a
 state nobody measured, and the fix is to run it again properly rather than to
 teach the detector that cancellation counts as success.
 
+**A cancelled verdict gate cannot be cleared by a later green, and that is why it must not happen.** On 25 December a body edit cancelled an in-flight gate run on #398. The cancelled run's `verdict/code` and `verdict/readiness` had already reported failure (suite `139725167947`, 01:26:57Z), and the green suite that superseded it (`139722257777`, 01:27:37Z) did not clear them: the merge was refused with "2 of 9 required status checks are failing" until the cancelled run itself was re-run, which updates its check runs in place. A required context is resolved per check suite, not per check run, so a green in a newer suite is not enough.
+
+Two consequences, both now in `verdict-gate.yml`. A comment run never cancels another comment run: the concurrency group still separates the comment path from the gate path, and cancellation is now conditional on the event, so a push still supersedes an older push run for a head that moved. And when the deciding job is cancelled, the two reporting jobs say exactly that - `verdict/code issued no verdict: the decision was cancelled` - instead of the "did not pass" line that reads as a judgement on the code. They stay red, because nothing was judged and the merge must wait; what changes is the claim the check makes.
+
 ## 8. Who may re-run a required check, and why a shard looks hung
 
 **A cancelled required check is evidence, not noise.** Only the owner of the

@@ -57,7 +57,15 @@ concurrency:
   # `github.run_id` is the last resort so a dispatch, which has no pull request
   # and no merge group, gets its own group instead of sharing an empty one.
   group: verdict-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha || github.run_id }}-${{ github.event_name == 'issue_comment' && 'comment' || 'gate' }}
-  cancel-in-progress: true
+  # A comment run must not cancel another comment run. Cancelling one leaves
+  # its two verdict checks red in a check suite that is NEWER than the run that
+  # supersedes it, and GitHub resolves a required context per suite, not per
+  # check: on #398 the green suite (139722257777, 01:27:39Z) could not clear the
+  # failures the cancelled suite (139725167947, 01:26:57Z) had already written,
+  # and the merge was refused with "2 of 9 required status checks are failing"
+  # until that cancelled run was re-run. A push still cancels an older push run,
+  # because a moved head makes the older decision worthless rather than wrong.
+  cancel-in-progress: ${{ github.event_name != 'issue_comment' }}
 
 jobs:
   # Decides, and hands the two verdicts to the jobs below. It no longer posts
@@ -66,6 +74,11 @@ jobs:
   # verdicts could never block a merge. The verdict now travels as the check of
   # a job whose name is exactly the context the ruleset requires.
   verdict:
+    # تعليق على مسألة مش pull request مالهاش حكم: البوابة كانت بتتنفّذ، تسأل
+    # /pulls/<n>، تاخد 404، وتخرج خضراء من غير ما تحكم حاجة. الشرط هنا بيمنع
+    # الجوب من إنه يشتغل أصلًا في الحالة دي، فاللي بيتسجل هو إنه ما اشتغلش -
+    # مش حكم أخضر على لا شيء.
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request != null
     # الاسم بيتكتب صريح. من غيره الـcontext هو معرّف الجوب `verdict`، والاسم
     # ده بيتقري كأن الجوب ده هو الحكم — وعلى main الجوب ده بيبقى أخضر وتحته
     # verdict/code وverdict/readiness الاتنين skipped، لأن ولاد الاتنين
@@ -325,12 +338,17 @@ jobs:
       - name: verdict/code
         env:
           RESULT: ${{ needs.verdict.outputs.code }}
+          DECIDED: ${{ needs.verdict.result }}
           REASON: ${{ needs.verdict.outputs.code_reason }}
         run: |
           set -euo pipefail
           if [ "${RESULT:-}" = "pass" ]; then
             echo "verdict/code: pass"
             exit 0
+          fi
+          if [ "${DECIDED:-}" = "cancelled" ]; then
+            echo "::error::verdict/code issued no verdict: the decision was cancelled, so nothing was judged for this head - re-run the cancelled gate run rather than reading this as a verdict on the code"
+            exit 1
           fi
           echo "::error::verdict/code did not pass (${RESULT:-no decision from the gate}): ${REASON:-the gate produced no decision}"
           exit 1
@@ -345,12 +363,17 @@ jobs:
       - name: verdict/readiness
         env:
           RESULT: ${{ needs.verdict.outputs.readiness }}
+          DECIDED: ${{ needs.verdict.result }}
           REASON: ${{ needs.verdict.outputs.readiness_reason }}
         run: |
           set -euo pipefail
           if [ "${RESULT:-}" = "pass" ]; then
             echo "verdict/readiness: pass"
             exit 0
+          fi
+          if [ "${DECIDED:-}" = "cancelled" ]; then
+            echo "::error::verdict/readiness issued no verdict: the decision was cancelled, so nothing was judged for this head - re-run the cancelled gate run rather than reading this as a verdict on the code"
+            exit 1
           fi
           echo "::error::verdict/readiness did not pass (${RESULT:-no decision from the gate}): ${REASON:-the gate produced no decision}"
           exit 1
