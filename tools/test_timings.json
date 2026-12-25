@@ -2352,6 +2352,7 @@
     "tests/test_workflow_powershell_parses.py::TheParse.test_the_braced_form_parses": 0.282
   },
   "_unmeasured": [
+    "tests/test_no_duplicate_keys_in_allowlists.py",
     "tests/test_the_setup_report_uses_the_feature_search.py",
     "tests/test_the_disclosure_is_on_the_surface.py",
     "tests/test_the_bottom_bar_stays_inside_the_window.py",
