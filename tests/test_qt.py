@@ -766,9 +766,11 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertFalse(ws.burn_panel.isVisible())          # بانل صغير مقفول
         self.assertFalse(hasattr(window, "stack"))           # مفيش ويزارد
         self.assertFalse(hasattr(window, "nav"))
-        # العنوان بيقول النسخة من 4.0.0 (قرار المستخدم)، فالتأكيد بقى على
-        # الشكل نفسه بدل «مفيش رقم في الواجهة» اللي كان قبل القرار ده.
-        self.assertEqual(window.windowTitle(), "Mihbar 4.0.0")
+        # العنوان بيقول النسخة (قرار المستخدم). التأكيد بيقرا الرقم من مكانه
+        # الواحد بدل ما يكتبه هنا: الرقم المكتوب في التست خلى رفع النسخة
+        # يفشل في شظية على ويندوز، والتست كان بيثبت نسخة مش بيثبت السلوك.
+        from subflow_qt import UI_VERSION
+        self.assertEqual(window.windowTitle(), "Mihbar " + UI_VERSION)
 
     def test_a_fade_runs_and_then_leaves_nothing_behind(self):
         from subflow_qt import motion
