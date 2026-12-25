@@ -5531,7 +5531,8 @@ def write_ass_file(path, rows, settings):
                                # «بدون حدود» (0) اختيار حقيقي، و"" غياب: القرار
                                # في مُحلّل واحد بدل نسخة تانية من القاعدة هنا
                                outline=subtitles.outline_width(settings.get("outline")),
-                               position=settings.get("position", "Bottom"))
+                               position=settings.get("position", "Bottom"),
+                               literal=True)
 
 
 def write_srt_rows(path, rows):
