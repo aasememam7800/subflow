@@ -132,6 +132,8 @@ later approval and an approval can be withdrawn by a later rejection.
 
 **The signature line names the account's owner, not the role.** A record ends with a line naming the issuer, the phrase `written by his assistant`, and optionally the role the assistant worked under - `under the role name Mohamed` on the blocks on this repository. The gate checks that the line names the issuer's own name; a line that names only the role is refused, because a signature that disagrees with the account is exactly what the check exists to catch. The role name is a convention for the reader, not a second issuer.
 
+**Why the role name is allowed at all.** Because the line also says, in the same sentence, that an assistant wrote the block. The role is the name the assistant worked under; it discloses who drafted the text, and the `written by his assistant` half is what makes that a disclosure rather than a claim to authority. A reader who knows the account owner's name is not left thinking that a second person at the company reviewed the change: the line names the owner, says an assistant wrote it, and gives the role that assistant answered to. What it must never do is name only the role, or name the role as the `issuer` - the gate refuses both, because then the signature would be claiming an authority that does not exist rather than describing who held the pen.
+
 ## 2. The two checks
 
 `.github/workflows/verdict-gate.yml` runs on `pull_request_target`,
