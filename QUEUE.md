@@ -25,17 +25,19 @@ States, and only these: **QUEUED**, **OPEN PR #n (head sha)**, **RED (reason)**,
 
 ## THEN - the pre-trial features
 
-14. Fix common errors: cleans overlapping lines and separators. Bridge gaps: closes small gaps between lines. One branch, because both walk the lines. The engine takes a named rule set as input and every rule reports what it changed and why, per line. **QUEUED**
-15. Shortcuts; merge and split. **QUEUED**
-16. Netflix checks: the second named rule set on the same engine, carrying the wider rules that "overlapping lines and separators" does not cover. **QUEUED**
-17. Undo/redo: reverses an edit or redoes it, across every screen, on one stack. **QUEUED**
+The trial comes after every item in this section, not after some of them.
+
+14. Undo/redo: reverses an edit or redoes it, across every screen, on one stack. First in this section, because a stack that exists before a feature means that feature gets undo for free; built last, every screen before it gets revisited. **QUEUED**
+15. Fix common errors: cleans overlapping lines and separators. Bridge gaps: closes small gaps between lines. One branch, because both walk the lines. The engine takes a named rule set as input, every rule reports what it changed and why per line, and each report goes into the undo stack from the first commit rather than being wired in later. **QUEUED**
+16. Shortcuts; merge and split. **QUEUED**
+17. Netflix checks: the second named rule set on the same engine, carrying the wider rules that "overlapping lines and separators" does not cover. **QUEUED**
+18. Waveform: shows the audio waveform. Shot changes: shows the scene boundaries. The biggest remaining work, not the least important. **QUEUED**
+19. Point sync: moves the subtitle against the video, from a point the person picks. **QUEUED**
+20. Visual sync: moves the subtitle against the video. Depends on the waveform, so it stays behind it. **QUEUED**
 
 ## AFTER THE TRIAL
 
-18. Batch convert. **QUEUED**
-19. Waveform: shows the audio waveform. Shot changes: shows the scene boundaries. The biggest remaining work, not the least important. **QUEUED**
-20. Point sync: moves the subtitle against the video, from a point the person picks. **QUEUED**
-21. Visual sync: moves the subtitle against the video. Depends on the waveform, so it stays behind it. **QUEUED**
+21. Batch convert. **QUEUED**
 22. OCR. **QUEUED**
 23. Text to speech. **QUEUED**
 24. The wider format list. **QUEUED**
