@@ -13,7 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import export_destination
 import i18n
 import filestate
-from . import UI_NAME, UI_VERSION, closelog, routing, theme, worker
+from . import UI_NAME, UI_VERSION, closelog, routing, theme, widgets, worker
 from .lines import LinesPanel
 from .logview import LogDialog
 from .preflight import PreflightDialog
@@ -39,6 +39,9 @@ from .worker import TaskRunner, TranscribeWorker, release_thread, track_thread
 # الخروج: قد إيه بنستنى الشغل يقف، وقد إيه بنستنى بعد ما نقطع الأمر الجاري.
 # الرقم الأول هو نفس المدة اللي القفل كان بيستناها قبل كده؛ التاني قصير لأن
 # قطع العملية بيسيب الإلغاء يتشاف على طول.
+# الحفظ التلقائي للجلسة بعد آخر تغيير. قصير عشان ما يضيعش شغل، وطويل
+# عشان سحب عشرين ملف ما يكتبش عشرين مرة.
+SESSION_SAVE_DELAY_MS = 1500
 CLOSE_GRACE_MS = 8000
 CLOSE_FORCE_MS = 2000
 
@@ -339,6 +342,17 @@ class MainWindow(QtWidgets.QMainWindow):
         # عند انتهاء المهلة، لأن اللي مالوش حد يجاوب مايتسألش.
         self._close_asked_by_a_person = False
         self._close_saved = False
+        # الطابور بيتحفظ أثناء الشغل كمان، مش عند القفل بس: القفل مرتب
+        # (بياخد أول ضغطة)، والانهيار أو القتل أو قطع الكهرباء مش مرتب. من
+        # غير ده، كل اللي في الطابور والسطور بيضيع مع أول انهيار.
+        self._closing_started = False
+        self._session_timer = QtCore.QTimer(self)
+        self._session_timer.setSingleShot(True)
+        self._session_timer.setInterval(SESSION_SAVE_DELAY_MS)
+        self._session_timer.timeout.connect(self._save_session_now)
+        for signal in (self.batch.changed, self.batch.fileChanged,
+                       self.lineset.changed):
+            signal.connect(self._schedule_session_save)
         # الانتظار نفسه في closing.py، زي نافذة الصفحة: مؤقت، مش خيط واجهة
         # واقف. القرارات هنا، والقاعدة هناك.
         self._closing = _closing.ClosingWait(self._close_work_running,
@@ -462,6 +476,28 @@ class MainWindow(QtWidgets.QMainWindow):
             except Exception:
                 return ""
         return session_store.session_path(base) if base else ""
+
+    def _schedule_session_save(self, *_args):
+        """تغيير في الطابور أو السطور: حفظ واحد بعد ما يهدى الشغل.
+
+        المؤقت بيتعاد تشغيله مع كل تغيير، فسحب عشرين ملف بيكتب مرة واحدة
+        بعد آخرهم - مش عشرين مرة، وكل مرة بتكتب الملف كله.
+        """
+        if self._closing_started:
+            return
+        timer = getattr(self, "_session_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _save_session_now(self):
+        """الحفظ اللي المؤقت بيوصله. القفل بيوقف المؤقت، عشان ترتيبه."""
+        if self._closing_started:
+            return
+        try:
+            self.lineset.save()
+        except Exception:
+            self.engine.log_exception("Session: saving the edited lines failed")
+        self.save_session()
 
     def save_session(self):
         """بيحفظ الطابور والسطور. الكتابة ذرّية، والفشل بيتسجل مش بيوقف القفل."""
@@ -1040,7 +1076,7 @@ class MainWindow(QtWidgets.QMainWindow):
             page = TranslatePage(self.engine, self.settings)
             dialog = _BusyPageDialog(page, self)
             dialog.setWindowTitle(tr("nav_translate"))
-            dialog.setMinimumSize(760, 620)
+            widgets.cap_to_screen(dialog, 760, 620)
             QtWidgets.QVBoxLayout(dialog).addWidget(page)
             self._translate_dialog = dialog
         dialog.page.picker.set_path(path)
@@ -2870,7 +2906,7 @@ class MainWindow(QtWidgets.QMainWindow):
         page.keysChanged.connect(lambda: self.workspace.refresh())
         dialog = SettingsDialog(page, self)
         dialog.setWindowTitle(tr("nav_settings"))
-        dialog.setMinimumSize(620, 520)
+        widgets.cap_to_screen(dialog, 620, 520)
         QtWidgets.QVBoxLayout(dialog).addWidget(page)
         return dialog
 
@@ -2972,7 +3008,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from .pages_music import MusicPage
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle(tr("nav_music"))
-        dialog.setMinimumSize(560, 320)
+        widgets.cap_to_screen(dialog, 560, 320)
         layout = QtWidgets.QVBoxLayout(dialog)
         layout.addWidget(MusicPage(self.engine, self.settings))
         dialog.exec()
@@ -3232,6 +3268,10 @@ class MainWindow(QtWidgets.QMainWindow):
         # الحفظ بيحصل عند أول ضغطة، مش عند كل خطوة في تسلسل القفل: cancel()
         # بترجّع الملف من «شغال» لـ«مستني»، فحفظ تاني بعدها بيمسح السطور اللي
         # كانت على الشاشة من ملف الجلسة.
+        self._closing_started = True
+        timer = getattr(self, "_session_timer", None)
+        if timer is not None:
+            timer.stop()
         if not self._close_saved:
             try:
                 self.lineset.save()

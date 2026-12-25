@@ -172,6 +172,11 @@ class ExportBar(QtWidgets.QWidget):
         self.formats_btn.setToolTip("\n".join(chosen) if chosen else tr("formats_none"))
 
     def set_counts(self, low, total):
+        # مفيش سطور خالص: مفيش حاجة تتقال. «كل السطور تمام» على طابور فاضي
+        # جملة بتطمن على حاجة مش موجودة.
+        if not int(total or 0):
+            self.count.setText("")
+            return
         if low:
             self.count.setText("\u25cf " + (tr("low_left") % int(low)))
         else:

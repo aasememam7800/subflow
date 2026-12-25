@@ -223,7 +223,10 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(pair_widget, 0, 3)
         grid.addWidget(self.engine_label, 0, 4)
         grid.addWidget(engine_widget, 0, 5)
-        grid.addWidget(self.family_note, 2, 0, 1, 6)
+        # ملاحظة العيلة في صف لوحدها: كانت في صف المساحة (2) وبتمتد على
+        # الأعمدة 0-5، وصف المساحة فيه كمان device_hint في 4-5 - النصّين
+        # كانوا بيترسموا فوق بعض، وده اللي بيبان في العربي عند ١٤٠٪.
+        grid.addWidget(self.family_note, 5, 0, 1, 6)
         grid.addWidget(self.out_label, 1, 0)
         grid.addWidget(self.out, 1, 1)
         grid.addWidget(self.naming_label, 1, 2)
@@ -234,7 +237,9 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(self.device, 2, 1, 1, 2)
         grid.addWidget(self.music_btn, 2, 3)
         grid.addWidget(self.download_btn, 2, 5)
-        grid.addWidget(self.device_hint, 2, 4, 1, 2)
+        # التلميح في عمود واحد: كان ممتد على 4-5، والعمود 5 فيه زرار
+        # التنزيل - النص كان بيتكتب تحت الزرار.
+        grid.addWidget(self.device_hint, 2, 4, 1, 1)
         grid.addWidget(self.quality_label, 3, 0)
         grid.addWidget(self.quality, 3, 1, 1, 2)
         grid.addWidget(self.quality_note, 4, 0, 1, 6)
@@ -720,10 +725,16 @@ class PreflightDialog(QtWidgets.QDialog):
         for column, width in ((1, 96), (2, 152), (3, 122)):
             self.table.horizontalHeader().setSectionResizeMode(column, QtWidgets.QHeaderView.Fixed)
             self.table.setColumnWidth(column, width)
-        self.table.verticalHeader().setDefaultSectionSize(30)
-        self.table.horizontalHeader().setFixedHeight(26)
-        self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.table.setFixedHeight(238)
+        # ارتفاع الصف من مقاس الخط مش رقم ثابت: ٣٠ كانت بتقص العربي لما
+        # المستخدم يكبّر الواجهة (١٤٠٪)، والقايمة جوه الخلية بتطلع بره الصف.
+        self.table.verticalHeader().setDefaultSectionSize(
+            max(30, self.fontMetrics().height() + 14))
+        self.table.horizontalHeader().setFixedHeight(max(26, self.fontMetrics().height() + 8))
+        # الطابور كان مقفول عند 238 بكسل ومن غير شريط تمرير: من الملف السابع
+        # الباقي مش على الشاشة أصلًا، ولغته ما تتظبطش، والفحص ما بيقولش إن فيه
+        # باقي. الشريط رجع، والارتفاع سقف من الشاشة المتاحة مش رقم ثابت.
+        self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.table.setFixedHeight(self._table_height(0))
         root.addWidget(self.table)
 
         self.modes = ModeRow()
@@ -776,10 +787,31 @@ class PreflightDialog(QtWidgets.QDialog):
         self._sync_start_state()
 
     # ---------- بيانات ----------
+    def _table_height(self, rows):
+        """ارتفاع الجدول: قد اللي فيه، وبسقف من الشاشة المتاحة.
+
+        238 كانت بتغطي سبع صفوف على شاشة كبيرة وستة على شاشة صغيرة، ومفيش
+        شريط تمرير. السقف هنا نسبة من الشاشة اللي النافذة عليها، والأرضية
+        صف واحد - فالجدول بيطول مع الملفات لحد السقف، وبعدها بيتنقل بالشريط.
+        """
+        header = max(26, self.table.horizontalHeader().height())
+        row_height = max(30, self.table.verticalHeader().defaultSectionSize())
+        try:
+            screen = self.screen() or QtWidgets.QApplication.primaryScreen()
+            available = screen.availableGeometry().height() if screen else 800
+        except Exception:
+            available = 800
+        ceiling = max(header + row_height, int(available * 0.42))
+        # صفوف كاملة بس: نصف صف في الآخر شكله عطل، ومش بيقول إن تحتيه باقي
+        fits = max(1, (ceiling - header) // row_height)
+        visible = max(1, min(int(rows) or 1, fits))
+        return header + visible * row_height + 2
+
     def refresh(self):
         self._sync_start_state()
         files = self.batch.files
         self.table.setRowCount(len(files))
+        self.table.setFixedHeight(self._table_height(len(files)))
         try:
             languages = list(self.batch.engine.LANGUAGES)
         except Exception:
@@ -800,7 +832,9 @@ class PreflightDialog(QtWidgets.QDialog):
             if not isinstance(box, QtWidgets.QComboBox):
                 box = QtWidgets.QComboBox()
                 box.setObjectName("Small")
-                box.setFixedHeight(24)
+                # ارتفاع القايمة من مقاس الخط: ٢٤ كانت بتقص «تلقائي» لما
+                # الواجهة تتكبّر، والنص بيبان نصّه بره الصندوق
+                box.setFixedHeight(max(24, self.fontMetrics().height() + 12))
                 # عرض ثابت للقايمة: من غير سقف بتتمدّ بره عمودها وتغطي
                 # «الوقت المتوقع»، ومن غير حد أدنى العمود بيسحقها
                 box.setMinimumWidth(88)

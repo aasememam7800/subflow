@@ -2434,6 +2434,10 @@
     "tests/test_a_check_that_cannot_run_is_not_a_pass.py",
     "tests/test_an_unknown_space_check_stops_the_run.py",
     "tests/test_the_shipped_defaults_are_a_transcript.py",
-    "tests/test_the_ui_does_not_wait_for_ffprobe.py"
+    "tests/test_the_ui_does_not_wait_for_ffprobe.py",
+    "tests/test_the_interface_does_not_lie_about_what_is_there.py",
+    "tests/test_the_preflight_table_scrolls.py",
+    "tests/test_the_queue_survives_a_kill.py",
+    "tests/test_no_two_labels_share_a_cell.py"
   ]
 }
