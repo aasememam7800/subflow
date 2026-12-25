@@ -56,6 +56,14 @@ NOT_COVERED_HERE = {
                      "checks would have nothing to read",
 }
 
+# عدد الفحوص اللي تشغيل الـCI بيعمله بالظبط: نفس الوسائط اللي في
+# build-windows.yml (--negative-control و--defaults-run، ومن غير أي تجاوز
+# للإعدادات أو للموديل والمحرك). الرقم ده عقد مش حد أدنى: فحص اختفى - اتشال،
+# أو اتخطّى لأن الشرط اللي بيشغّله اتغيّر - بيمين الرقم ده والتشغيل بيفشل،
+# بدل ما يعدّي تحت رقم أصغر. الحد الأدنى كان بيسمح بالضبط بكده: 17 وهو بيعمل
+# 25، فأي فحص يختفي بيسيب الرقم فوق الحد وما حدش بياخد باله.
+EXPECTED_CHECKS = 25
+
 # اللي الفحص بيفرضه على إعدادات الترجمة والحرق: مصدر وهدف وموضع وكلمات
 # موقوتة. دي مش إعدادات البرنامج الافتراضية، والجهاز اللي بيشغّل الفحص
 # مالوش إعداد محفوظ، فالتقرير بيسميها صريح بدل ما يسمّي التشغيل كله
@@ -248,6 +256,22 @@ def requested_settings(args):
         if asked is not None:
             values[key] = asked
     return values
+
+
+def expected_checks_for(args, values):
+    """الرقم المتوقع للفحوص، أو None لتشغيل مش هو تشغيل الـCI.
+
+    تشغيل محلي بوسائط أقل، أو بإعداد متجاوز، أو بموديل أو محرك مطلوب صراحة،
+    بيعمل فحوص مختلفة - ومقارنته بالرقم ده مش قياس، فبنقول «مش ده التشغيل»
+    بدل ما نفشل تشغيل سليم. الرقم بيتقارن في التشغيل اللي الـCI بيعمله بالظبط.
+    """
+    if not (getattr(args, "negative_control", None) and getattr(args, "defaults_run", False)):
+        return None
+    if getattr(args, "model", None) or getattr(args, "engine", None):
+        return None
+    if changed_settings(values):
+        return None
+    return EXPECTED_CHECKS
 
 
 def changed_settings(values):
@@ -795,6 +819,15 @@ def main(argv=None):
 
 
 def _finish(report, payload, out_dir, args):
+    # الفحص اللي اختفى مش رقم أصغر: هو فحص ناقص. بنقارن بالرقم اللي التشغيل
+    # بيعمله فعلًا، وبنسجّل الفرق كفحص فاشل عشان السطر الأخير يقول FAIL
+    # والأرقام تفضل صادقة.
+    expected = expected_checks_for(args, requested_settings(args))
+    payload["expected_checks"] = expected
+    if expected is not None and len(report.checks) != expected:
+        report.add("0 the run performed every check it expects", False,
+                   "%d checks, expected %d: a check was removed or skipped"
+                   % (len(report.checks), expected))
     payload["ok"] = report.ok
     payload["log"] = _log_path()
     summary = ("result: %s (%d checks, %d failed)"
