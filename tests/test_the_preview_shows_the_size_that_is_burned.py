@@ -1,0 +1,156 @@
+# -*- coding: utf-8 -*-
+"""اللي البانل بيعرضه هو اللي بيتحرق.
+
+كان في رقمين: الحرق بياخد 22 لما الإعداد مش موجود، والبانل بيعرض 28. يعني
+المستخدم يشوف 28 على الشاشة ويطلع له ملف بحجم 22 - المعاينة مش بتوصف الملف.
+
+التست مش بيسأل «الاتنين 28» - ده هيعدّي لو الرقمين اتغيّروا مع بعض بالغلط.
+بيسأل إن الاتنين بيقروا نفس القيمة من نفس المكان: البانل الحقيقي على الشاشة،
+والستايل اللي الحرق بيبنيه من نفس الإعدادات الفاضية.
+"""
+import io
+import os
+import sys
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import tkstub  # noqa: E402
+
+tkstub.install()
+
+MISSING = ""
+try:
+    from PySide6 import QtWidgets  # noqa: E402
+    import engine  # noqa: E402
+    import i18n  # noqa: E402
+    import subtitles  # noqa: E402
+    from subflow_qt import theme  # noqa: E402
+    from subflow_qt.burnpanel import BurnSettings as BurnPanel  # noqa: E402
+    from qt_teardown import destroy  # noqa: E402
+    HAVE_QT = True
+except Exception as error:                            # pragma: no cover
+    # الحارس اللي بيقول «PySide6» وهو مش الناقص بيبعت اللي بيقرا يدوّر في
+    # المكان الغلط. الرسالة بتسمّي اللي وقع فعلًا.
+    HAVE_QT = False
+    MISSING = "%s: %s" % (type(error).__name__, error)
+
+
+@unittest.skipUnless(HAVE_QT, "cannot import what this test drives - " + MISSING)
+class ThePreviewShowsTheBurnedSize(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        i18n.load()
+
+    def burned_size(self, settings):
+        """الرقم اللي الحرق بيبنيه فعلًا، مقروء من ستايل ASS نفسه."""
+        style = engine.auto_style(settings)
+        for part in str(style).split(","):
+            if part.startswith("FontSize="):
+                return int(part.split("=", 1)[1])
+        self.fail("the burn style carries no FontSize: %r" % (style,))
+
+    class Engine(object):
+        """محرك بيسجّل: البانل بينده عليه وهو بيتبني، والمحرك الحقيقي مش هنا."""
+
+        def __init__(self):
+            self.exceptions = []
+
+        def log_exception(self, *args, **kwargs):
+            self.exceptions.append(args)
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: None
+
+    def make_panel(self, settings):
+        theme.apply(self.app, True, 100)
+        engine_stub = self.Engine()
+        panel = BurnPanel(engine_stub, dict(settings))
+        self.addCleanup(destroy, panel)
+        return panel, engine_stub
+
+    def panel_size(self, settings):
+        panel, engine_stub = self.make_panel(settings)
+        self.assertEqual([], engine_stub.exceptions,
+                         "building the panel logged an exception: %r" % (engine_stub.exceptions,))
+        return int(panel.size.currentData())
+
+    def test_the_panel_and_the_burn_read_the_same_default(self):
+        self.assertEqual(self.burned_size({}), self.panel_size({}),
+                         "the panel shows a different size from the one the burn uses")
+
+    def test_a_chosen_size_still_wins_in_both(self):
+        # 32 من قايمة الأحجام في البانل: الحجم اللي مش في القايمة بيقع على أول
+        # واحد فيها، وده عيب تاني (مش موضوعنا هنا) - التست ده بيقيس الحجم اللي
+        # المستخدم يقدر يختاره فعلًا.
+        settings = {"font_size": 32}
+        self.assertEqual(32, self.burned_size(settings))
+        self.assertEqual(32, self.panel_size(settings))
+
+    def test_the_default_lives_in_one_place(self):
+        self.assertIsInstance(subtitles.DEFAULT_FONT_SIZE, int)
+        self.assertEqual(subtitles.DEFAULT_FONT_SIZE, self.burned_size({}))
+
+    def test_both_follow_the_constant_wherever_it_moves(self):
+        """الرقم بيتغيّر، والاتنين بيمشوا معاه.
+
+        تست بيشوف قيمة واحدة مش بيفرّق بين مصدر واحد ورقمين متساويين. هنا
+        الثابت بيتغيّر لقيمتين من قايمة البانل، والمفروض الحرق والبانل يقرأوا
+        الجديدة - ولو حد كتب رقم تاني في أي مكان في مسار الحرق، واحد منهم
+        هيفضل على القديم والتست بيحمر.
+        """
+        original = subtitles.DEFAULT_FONT_SIZE
+        try:
+            for value in (32, 22):
+                subtitles.DEFAULT_FONT_SIZE = value
+                self.assertEqual(value, self.burned_size({}),
+                                 "the burn did not follow the constant at %d" % value)
+                self.assertEqual(value, self.panel_size({}),
+                                 "the panel did not follow the constant at %d" % value)
+        finally:
+            subtitles.DEFAULT_FONT_SIZE = original
+
+
+class NoFontSizeLiteralInTheBurnPath(unittest.TestCase):
+    """مفيش رقم حجم خط مكتوب في مسار الحرق: كلهم بيقروا الثابت.
+
+    الاختبار اللي بيشوف قيمة واحدة مش بيفرّق بين مصدر واحد ورقمين متساويين -
+    وده اللي خلّى أول نسخة من التست ده تعدّي والرقم 22 لسه مكتوب في مكان تاني.
+    القاعدة هنا مش على قيمة، على الشكل: `.get("font_size", <رقم>)` في أي ملف
+    من ملفات مسار الحرق بيفشل ويقول file:line.
+    """
+
+    FILES = ("engine.py", "video_clean.py", "subflow_qt/burnpanel.py", "exports.py")
+
+    def literals(self, source):
+        import ast
+        found = []
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            if not (isinstance(function, ast.Attribute) and function.attr == "get"):
+                continue
+            if len(node.args) < 2:
+                continue
+            key = node.args[0]
+            default = node.args[1]
+            if isinstance(key, ast.Constant) and key.value == "font_size" \
+                    and isinstance(default, ast.Constant) and isinstance(default.value, int):
+                found.append((node.lineno, default.value))
+        return found
+
+    def test_no_module_in_the_burn_path_writes_a_font_size_number(self):
+        problems = []
+        for name in self.FILES:
+            path = os.path.join(ROOT, name.replace("/", os.sep))
+            with io.open(path, encoding="utf-8") as handle:
+                for line, value in self.literals(handle.read()):
+                    problems.append("%s:%d defaults the font size to %d instead of "
+                                    "subtitles.DEFAULT_FONT_SIZE" % (name, line, value))
+        self.assertEqual([], problems)
