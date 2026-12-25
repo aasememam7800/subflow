@@ -64,6 +64,12 @@ class FakeEngine(object):
     class Cancelled(Exception):
         pass
 
+    def begin_batch(self):
+        # العامل بيسأل المحرك عن دفعة قبل ما يبدأ: الموديل بيتحمّل مرة للقايمة.
+        # البديل الوهمي لازم يجاوب على نفس السؤال، وإلا الخيط بيموت في أول ملف.
+        import engine as real_engine
+        return real_engine.Batch()
+
     def __init__(self, behavior=None, folder=None):
         self.behavior = behavior or {}
         self.session_is_lost = False
@@ -92,7 +98,7 @@ class FakeEngine(object):
     def new_job(self):
         return {"cancel": threading.Event(), "proc": None}
 
-    def process_one(self, video, settings, job, on_status, on_progress, on_cue=None):
+    def process_one(self, video, settings, job, on_status, on_progress, on_cue=None, batch=None):
         self.calls.append((video, dict(settings)))
         mode = self.behavior.get(os.path.basename(video), "ok")
         on_status("Working on " + os.path.basename(video))

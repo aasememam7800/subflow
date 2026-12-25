@@ -42,7 +42,7 @@ def _stub_modules(calls, cuda=False):
 
     # الاسم الأول `video` زي المحرك الحقيقي: بوابة tests/test_process_one_signatures
     # بتقارن كل بديل بتوقيع الدالة الأصلية.
-    def process_one(video, settings, job, on_status=None, on_progress=None, on_cue=None):
+    def process_one(video, settings, job, on_status=None, on_progress=None, on_cue=None, batch=None):
         calls["process_one"].append(dict(settings))
         srt = os.path.join(os.path.dirname(video), "out.srt")
         with open(srt, "w", encoding="utf-8") as handle:

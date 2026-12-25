@@ -1022,13 +1022,18 @@ def engine_blocker(name, settings=None, src="", dst=""):
     مخزّن كان بيتقال عليه «مفيش مفتاح».
     """
     _ensure_keys(settings)
-    return _translate.engine_blocker(name, settings, src, dst)
+    return _translate.engine_blocker(name, settings, src, dst, models_dir=_vc.MODELS_DIR)
+
+
+def missing_models(src="", dst=""):
+    """الحزم الناقصة للزوج ده: [(الزوج, ميجا)]، عشان البطاقة تقول الاسم والحجم."""
+    return _translate.missing_models(_vc.MODELS_DIR, src, dst)
 
 
 def engine_note(name, settings=None, src="", dst=""):
     """النص اللي بيتكتب جنب المحرك: السبب، أو إفصاح عن اللي بيطلع من الجهاز."""
     _ensure_keys(settings)
-    return _translate.engine_note(name, settings, src, dst)
+    return _translate.engine_note(name, settings, src, dst, models_dir=_vc.MODELS_DIR)
 
 
 def engine_run_problem(name, settings=None, src="", dst=""):
@@ -1135,7 +1140,9 @@ def auto_style(settings, srt_path=""):
     return _vc.burn_style(settings.get("font_size", 22),
                           dict(_vc.COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
                           settings.get("position", "Bottom"),
-                          settings.get("outline", _subtitles.DEFAULT_OUTLINE), font=font)
+                          # "" مش رقم: نفس المُحلّل اللي البانل والكتّاب بيستخدموه.
+                          # int("") هنا كان بيرمي ValueError قبل الحرق خالص.
+                          _subtitles.outline_width(settings.get("outline")), font=font)
 
 
 AUTO_NOTE_TIDY = "tidy"
@@ -1726,8 +1733,15 @@ def fix_missing(progress=None, cancel=None):
     if _vc.FROZEN:
         raise RuntimeError(_i18n.t("This version comes with its tools inside it, so there is nothing to install here. "
                                    "Use the normal setup.bat version if a tool is missing."))
-    command = [_vc.console_python(), "-m", "pip", "install", "--disable-pip-version-check"] + packages
-    _vc.log("Installing: " + " ".join(packages))
+    # الأمر من firstrun، وهو نفس الملف المثبّت بالبصمة اللي أول تشغيل بيستخدمه.
+    # `pip install <اسم>` الحر هنا كان بيقدر يحرّك الجهاز بعيد عن المجموعة اللي
+    # setup.bat ثبّتها للتو، ويجيب إصدار مش اللي البرنامج اتجرب عليه.
+    command = _vc.firstrun.install_command()
+    if not command:
+        raise RuntimeError(_i18n.t(
+            "The pinned package list is missing from the program folder, so nothing can "
+            "be installed from it. Run setup.bat again or reinstall the app."))
+    _vc.log("Installing from " + _vc.firstrun.PINNED_REQUIREMENTS + ": " + " ".join(packages))
     job = {"cancel": cancel or threading.Event(), "proc": None}
     output = _vc.run_cmd(command, job, on_line=(lambda line: progress(str(line).strip()) if progress else None))
     tail = [line for line in str(output or "").strip().splitlines() if line.strip()][-2:]
@@ -2039,15 +2053,13 @@ def export_subs(path, kind):
         style = _vc.load_settings()
         sample = " ".join(str(row[2]) for row in rows[:5])
         family = _subtitles.family_from_text(sample) if sample.strip() else "arabic"
-        # «بدون حدود» (0) اختيار حقيقي في بانل الحرق، والحرق بيسيبه 0؛ الغياب لوحده معناه 2.
-        outline = style.get("outline", _subtitles.DEFAULT_OUTLINE)
-        if outline in (None, ""):
-            outline = _subtitles.DEFAULT_OUTLINE
         _exports.write_ssa(target, rows,
                            font=style.get("font_name") or _subtitles.font_for(family),
                            size=int(style.get("font_size", 22) or 22),
                            color=dict(_vc.COLORS).get(style.get("font_color", "White"), "#FFFFFF"),
-                           outline=int(outline),
+                           # «بدون حدود» (0) اختيار حقيقي، و"" غياب: القرار في
+                           # مُحلّل واحد بدل نسخة تانية من القاعدة هنا
+                           outline=_subtitles.outline_width(style.get("outline")),
                            position=style.get("position", "Bottom"))
     elif kind == "txt":
         _exports.write_txt(target, rows)
@@ -2087,15 +2099,19 @@ def preview_burn(video, srt, job, on_status, style, top=False, seconds=30):
 
 def _preview_burn_source(video, srt, job, on_status, style, top, seconds):
     import shutil
+    import tempfile
     ffmpeg = _vc.tool_path("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(_i18n.t("ffmpeg is not in PATH"))
     if not _vc.has_video_stream(video):
         raise RuntimeError(_i18n.t("Burning needs a file with a video track, and this file has none"))
     os.makedirs(_vc.OUT_DIR, exist_ok=True)
-    burn_dir = os.path.join(_vc.WORK_DIR, "burn")
-    shutil.rmtree(burn_dir, ignore_errors=True)
-    os.makedirs(burn_dir, exist_ok=True)
+    # كل معاينة ليها فولدرها. الفولدر الثابت `WORK_DIR/burn` كان بيخلي معاينتين
+    # في نفس الوقت ياخدوا نفس المكان: واحدة بتشيل فولدر التانية وهي شغالة،
+    # والـsubtitles بتاعتها بتتبدّل تحت رجليها. نفس الغلطة اللي في #360، من
+    # الباب اللي جنبها.
+    os.makedirs(_vc.WORK_DIR, exist_ok=True)
+    burn_dir = tempfile.mkdtemp(prefix="burn-", dir=_vc.WORK_DIR)
     _vc.write_burnable_srt(srt, os.path.join(burn_dir, "subs.srt"), top=bool(top))
     name = _vc.fit_name(os.path.splitext(os.path.basename(video))[0])
     target = _vc.unique_path(os.path.join(_vc.OUT_DIR, name + "_preview.mp4"))
@@ -2110,47 +2126,119 @@ def _preview_burn_source(video, srt, job, on_status, style, top, seconds):
     except BaseException:
         _vc._remove_quietly(target)
         raise
-    shutil.rmtree(burn_dir, ignore_errors=True)
+    finally:
+        shutil.rmtree(burn_dir, ignore_errors=True)
     _vc.log("Preview burned: " + target)
     return target
 
 
-def audio_peaks(path, buckets=220):
+def audio_peaks(path, buckets=220, should_stop=None, chunk_bytes=1 << 16):
     """أعمدة الموجة من الصوت نفسه (ffmpeg → pcm)، مرجّعة 0..1.
 
-    لو ffmpeg مش موجود أو الملف مش مقروء بترجع قايمة فاضية، والواجهة بترسم
+    لو ffmpeg مش موجود أو الملف مش مقروء بترجّع قايمة فاضية، والواجهة بترسم
     شكل من السطور بدل ما الشاشة تبقى فاضية.
+
+    الذاكرة محدودة بعدد الأعمدة: البايتات بتتقري شريحة شريحة، وكل 100 مللي
+    (400 عينة على 4 كيلوهرتز) بتتحول لقمة واحدة، والقايمة بتتقصّر بالنص لما
+    تعدّي 4 أضعاف عدد الأعمدة. فاللي بيتحفظ قايمة صغيرة، مش تفريغ الملف.
+
+    والقمة مش المتوسط: المتوسط بيمسح الطفرة على عرض الشريحة كلها، فنقرة نص
+    ثانية كانت بتطلع بلوك 8 ثواني (قياس على ملف 30 ثانية فيه نغمة نص ثانية
+    عند 10 ثانية: الأساس 4 أعمدة فوق 0.2، والمتوسط 55 عمود من 7.5 لـ14.9
+    ثانية). القمة بتحافظ على مكان الصوت وعرضه.
+
+    و`should_stop` بيتسأل بين الشرائح: الإلغاء بيقفل العملية ويرجّع [] بدل ما
+    يستنى التفريغ كله.
     """
-    import struct
+    import array
     import subprocess
     ffmpeg = _vc.tool_path("ffmpeg")
     if not ffmpeg or not path:
         return []
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [ffmpeg, "-v", "quiet", "-i", path, "-ac", "1", "-ar", "4000",
              "-f", "s16le", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception:
         log_exception("audio_peaks failed")
         return []
-    data = proc.stdout or b""
-    count = len(data) // 2
-    if count < buckets:
+
+    bin_samples = max(1, PEAK_BIN_SAMPLES)
+    keep = max(4, 4 * int(buckets or 1))
+    bins = []
+    pending = array.array("h")
+
+    def shorten(values):
+        """نصّ القايمة بالاحتفاظ بقمة كل جوز: الذاكرة تفضل محدودة والدقة تقل بنص."""
+        for index in range(len(values) // 2):
+            left = values[2 * index]
+            right = values[2 * index + 1]
+            values[index] = left if left > right else right
+        del values[len(values) // 2:]
+
+    try:
+        while True:
+            if should_stop is not None:
+                try:
+                    stopping = bool(should_stop())
+                except Exception:
+                    stopping = False
+                if stopping or proc.poll() is not None:
+                    _kill_quietly(proc)
+                    return []
+            chunk = proc.stdout.read(chunk_bytes)
+            if not chunk:
+                break
+            pending.frombytes(chunk[:len(chunk) // 2 * 2])
+            while len(pending) >= bin_samples:
+                piece = pending[:bin_samples]
+                del pending[:bin_samples]
+                peak = max(max(piece), -min(piece)) / 32768.0
+                bins.append(peak)
+                if len(bins) >= keep:
+                    shorten(bins)
+        if len(pending):
+            piece = pending[:]
+            bins.append(max(max(piece), -min(piece)) / 32768.0)
+        proc.wait(timeout=30)
+    except Exception:
+        _kill_quietly(proc)
+        log_exception("audio_peaks failed")
         return []
-    step = max(1, count // buckets)
+    finally:
+        try:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        except Exception:
+            _vc.diag.swallowed()
+
+    if not bins:
+        return []
     peaks = []
     for index in range(buckets):
-        start = index * step
-        chunk = data[start * 2:(start + step) * 2]
-        total = 0
-        values = struct.unpack("<%dh" % (len(chunk) // 2), chunk[:len(chunk) // 2 * 2]) if chunk else ()
-        for value in values:
-            total += abs(value)
-        peaks.append(total / float(max(1, len(values))) / 32768.0)
+        left = index * len(bins) // buckets
+        right = max(left + 1, (index + 1) * len(bins) // buckets)
+        peaks.append(max(bins[left:right]))
     top = max(peaks) or 1.0
     return [min(1.0, value / top) for value in peaks]
+
+
+# 100 مللي على 4 كيلوهرتز: أضيق من أي كارت، وواسع كفاية إن القايمة تفضل صغيرة.
+PEAK_BIN_SAMPLES = 400
+
+
+def _kill_quietly(proc):
+    """إغلاق عملية بلا ضجة: الإلغاء مسار عادي مش خطأ."""
+    try:
+        proc.kill()
+    except Exception:
+        _vc.diag.swallowed()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        _vc.diag.swallowed()
 
 
 def outputs_for(video, srt="", txt="", extras=(), burned=""):

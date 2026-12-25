@@ -2406,6 +2406,7 @@
     "tests/test_ruleset_guard_history.py",
     "tests/test_script_of_counts_the_letters.py",
     "tests/test_batch_loads_the_model_once.py",
+    "tests/test_every_engine_fake_answers_the_worker.py",
     "tests/test_shard_plan_unmeasured.py",
     "tests/test_balance_does_not_merge_across_a_silence.py",
     "tests/test_split_keeps_the_line_confidence.py",
