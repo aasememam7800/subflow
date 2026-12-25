@@ -290,6 +290,25 @@ class RunnerGuards(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("inventory check could not run", result.stdout)
 
+    def test_a_plain_run_with_no_base_does_not_claim_the_inventory(self):
+        """تشغيل عادي من غير base: بيقول إن الجرد ما اتقارنش، مش إنه تمام.
+
+        الشظية بتشتغل من غير base لما الـcheckout مالوش تاريخ، وساعتها السطر
+        الأخير كان بيقول «كل تست في الـbase لسه موجود» وهو ما قارن حاجة.
+        """
+        bare = self.root / "bare"
+        shutil.copytree(str(self.root / "tests"), str(bare / "tests"))
+        (bare / "tools").mkdir()
+        shutil.copyfile(RUNNER, bare / "tools" / "run_tests.py")
+        result = run_captured(
+            [sys.executable, str(bare / "tools" / "run_tests.py")], cwd=str(bare))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("NO BASE", result.stdout)
+        self.assertNotIn("every test in the base commit is still in the tree",
+                         result.stdout,
+                         "the run claims an inventory it never compared")
+        self.assertIn("inventory was NOT compared", result.stdout)
+
     def test_a_stray_test_suffix_file_is_reported_even_for_a_selected_run(self):
         """*_test.py مش بيتجمع؛ التشغيل المختار كان بيتخطى الحارس ده."""
         (self.root / "tests" / "extra_test.py").write_text(BETA, encoding="utf-8")
