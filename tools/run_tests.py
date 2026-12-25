@@ -1563,6 +1563,16 @@ def main(argv):
         except Exception as error:
             print("could not write the completion marker: %s" % error)
             return 1
+    # الجملة الأخيرة بتقول اللي اتعمل فعلًا: لما مفيش base، الجرد ما اتقارنش،
+    # و«كل تست في الـbase لسه موجود» كانت بتتقال من غير ما حد يقارن حاجة -
+    # نجاح بيكدب على القارئ أهم من فشل.
+    if base_error:
+        print("OK: every discovered file and test executed; no unexplained "
+              "skip. The inventory was NOT compared in this process (%s), so "
+              "nothing about the base commit's tests is proved here; the static "
+              "job runs it over the whole tree with --check-baseline, where a "
+              "missing base is a failure." % base_error)
+        return 0
     print("OK: every discovered file and test executed; no unexplained "
           "skip; every test in the base commit is still in the tree.")
     return 0
