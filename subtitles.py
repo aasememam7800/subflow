@@ -270,8 +270,30 @@ def join_lines(lines):
     return "\n".join(lines)
 
 
+# الوسوم اللي مش نص: كتل ASS بين { } اللي بتبدأ بأمر (\pos, \an, \i ...)،
+# ووسوم HTML زي <i> و<font ...>، وعلامات الاتجاه اللي بتتكتب عشان العرض.
+# `{\...}` بس، مش أي `{...}`: الأقواس الحرفية اللي الحرق بيهرّبها (`\{name\}`)
+# نص بيقراه القارئ وبتتحسب.
+_ASS_TAG = re.compile(r"\{\\[^{}]*\}")
+_HTML_TAG = re.compile(r"<[^<>]*>")
+_BIDI_MARK = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def readable_text(text):
+    """النص اللي القارئ بيقراه: بلا وسوم ASS ولا HTML ولا علامات اتجاه.
+
+    العدّاد كان بيعدّ `{\an8}` و`<i>` وRLM كإنهم حروف، فسطر مليان وسوم كان
+    بيطلع طويل وسطر قصير كان بيطلع أطول من الحقيقة - وكل حكم CPS مبني على
+    الرقم ده كان غلط معاه.
+    """
+    value = _ASS_TAG.sub("", str(text or ""))
+    value = _HTML_TAG.sub("", value)
+    value = _BIDI_MARK.sub("", value)
+    return " ".join(value.split())
+
+
 def text_length(text):
-    return len(" ".join(str(text or "").split()))
+    return len(readable_text(text))
 
 
 def vertical_line_length(text, family):
