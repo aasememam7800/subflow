@@ -722,8 +722,11 @@ class PreflightDialog(QtWidgets.QDialog):
             self.table.setColumnWidth(column, width)
         self.table.verticalHeader().setDefaultSectionSize(30)
         self.table.horizontalHeader().setFixedHeight(26)
-        self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.table.setFixedHeight(238)
+        # الطابور كان مقفول عند 238 بكسل ومن غير شريط تمرير: من الملف السابع
+        # الباقي مش على الشاشة أصلًا، ولغته ما تتظبطش، والفحص ما بيقولش إن فيه
+        # باقي. الشريط رجع، والارتفاع سقف من الشاشة المتاحة مش رقم ثابت.
+        self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.table.setFixedHeight(self._table_height(0))
         root.addWidget(self.table)
 
         self.modes = ModeRow()
@@ -776,10 +779,29 @@ class PreflightDialog(QtWidgets.QDialog):
         self._sync_start_state()
 
     # ---------- بيانات ----------
+    def _table_height(self, rows):
+        """ارتفاع الجدول: قد اللي فيه، وبسقف من الشاشة المتاحة.
+
+        238 كانت بتغطي سبع صفوف على شاشة كبيرة وستة على شاشة صغيرة، ومفيش
+        شريط تمرير. السقف هنا نسبة من الشاشة اللي النافذة عليها، والأرضية
+        صف واحد - فالجدول بيطول مع الملفات لحد السقف، وبعدها بيتنقل بالشريط.
+        """
+        header = 26
+        row_height = 30
+        try:
+            screen = self.screen() or QtWidgets.QApplication.primaryScreen()
+            available = screen.availableGeometry().height() if screen else 800
+        except Exception:
+            available = 800
+        ceiling = max(header + row_height, int(available * 0.42))
+        wanted = header + max(1, int(rows)) * row_height + 4
+        return min(ceiling, wanted)
+
     def refresh(self):
         self._sync_start_state()
         files = self.batch.files
         self.table.setRowCount(len(files))
+        self.table.setFixedHeight(self._table_height(len(files)))
         try:
             languages = list(self.batch.engine.LANGUAGES)
         except Exception:
