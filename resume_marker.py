@@ -149,7 +149,10 @@ def settle(state_dir, output_path, marker, actual_cues, expected):
     return actual
 
 
-def mark(state_dir, output_path, expected, cues, complete=False, rows=None):
+SIGNAL_KEYS = ("avg_logprob", "no_speech_prob", "compression_ratio")
+
+
+def mark(state_dir, output_path, expected, cues, complete=False, rows=None, signals=None):
     """تقدّم العلامة. السطور نفسها بتتحفظ معاها، مش عدد بس.
 
     العدد اللي من غير سطوره دعوى: العلامة كانت بتقول «١٢٠ سطر» والمخرج بيتكتب
@@ -160,7 +163,33 @@ def mark(state_dir, output_path, expected, cues, complete=False, rows=None):
             "complete": bool(complete)}
     if rows is not None:
         data["rows"] = [[float(row[0]), float(row[1]), str(row[2])] for row in rows]
+    if signals is not None:
+        # إشارات الثقة بتتكتب مع السطور: من غيرها محاولة مكمّلة بتفقد القياس
+        # اللي المحاولة الأولى عملته، والتقرير بيطلع من غير قياس - أو ما بيطلعش
+        # خالص (شوف tests/test_the_report_survives_a_resume.py).
+        data["signals"] = [None if signal is None else
+                           {key: signal.get(key) for key in SIGNAL_KEYS}
+                           for signal in signals]
     return write(state_dir, output_path, data)
+
+
+def signals(marker):
+    """إشارات الثقة المحفوظة مع السطور، أو [] لو مفيش أو مش مقروءة.
+
+    عنصر None معناه «الصف ده اتكتب قبل ما الإشارات تتكتب» - مش صفر ولا «سليم».
+    """
+    saved = marker.get("signals") if isinstance(marker, dict) else None
+    if not isinstance(saved, list):
+        return []
+    out = []
+    for item in saved:
+        if item is None:
+            out.append(None)
+        elif isinstance(item, dict):
+            out.append({key: item.get(key) for key in SIGNAL_KEYS})
+        else:
+            return []
+    return out
 
 
 def rows(marker):
