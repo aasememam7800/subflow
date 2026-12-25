@@ -1086,6 +1086,15 @@ def is_online_engine(name):
     return str(name or "").strip().lower() in (set(ONLINE_ENGINES) | set(CLOUD_ENGINES))
 
 
+def is_offline_engine(name):
+    """المحرك ده بيشتغل على الجهاز؟
+
+    الاسم اللي مش في القايمة مش محلي: `is_online_engine` بترجّع False لأي اسم
+    ما تعرفهوش، فالسؤال ده بيفرّق بين «مش أونلاين» و«مش معروف».
+    """
+    return str(name or "").strip().lower() in set(OFFLINE_ENGINES)
+
+
 def set_online_allowed(allowed):
     """تفعيل/إيقاف المحركات الأونلاين. الافتراضي مقفول، والتفعيل قرار المستخدم."""
     global ONLINE_ALLOWED

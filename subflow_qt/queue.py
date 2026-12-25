@@ -155,6 +155,38 @@ def footer_text(label, place):
     return text
 
 
+def disclosure_text(label, place):
+    """السطر اللي بيقول النص بيروح فين، جنب زر البدء.
+
+    زر البدء بيدخل التشغيل من أربع طرق، وواحدة بس منها بتعدّي على بطاقة
+    «قبل البدء» اللي فيها الجملة دي. فالسطر ده على السطح نفسه، في كل الطرق.
+
+    والمكان بيتقال على قد اللي نعرفه: محرك أونلاين بيقول إن النص بيروح لخدمة
+    بره، والمحلي بيقول إنه بيفضل على الجهاز، والاسم اللي مش معروف بيقول إننا
+    مش عارفين - مش «على الجهاز» احتياطي.
+    """
+    place = place if place in PLACE_TEXT else "unknown"
+    # الاسم الفاضي بيسيب «بيروح لـ، خدمة برّه» - جملة مكسورة. الفاضي بياخد
+    # كلمة «محرك» بدل ما يعدّي فاضي.
+    label = str(label or "").strip() or tr("engine_word")
+    if place == "online":
+        return tr("disclosure_online") % label
+    if place == "on_device":
+        return tr("disclosure_on_device") % label
+    return tr("disclosure_unknown") % label
+
+
+def watch_activity_text(label, place):
+    """سطر سجل المراقبة: بيقول النص بيروح فين، مش إن فيه ملف جه بس.
+
+    الملف اللي بيتلقّط الساعة ٣ الفجر بيتنفّذ من غير حد قدام الشاشة، فالسطر
+    اللي بيتشاف بعدين لازم يقول النص راح فين - وإلا التشغيل غير المراقَب
+    بيقول «حصل» ومش بيقول «فين».
+    """
+    return tr("watch_activity_place") % (tr("watch_activity"),
+                                         disclosure_text(label, place))
+
+
 def engine_place(engine_name):
     """المحرك ده على الجهاز ولا بيبعت النص بره؟ ("on_device" أو "online")
 
@@ -163,12 +195,23 @@ def engine_place(engine_name):
     ومش محتاج نت. السؤال بيتحسب من نفس القايمة اللي الترجمة بتستخدمها.
     """
     try:
-        online = bool(translate.is_online_engine(engine_name))
+        if translate.is_online_engine(engine_name):
+            return "online"
+        # الاسم اللي مش في قايمة المحليين برضه مش إجابة: `is_online_engine`
+        # بترجّع False لأي اسم ما تعرفهوش، فاسم مش محرك كان بيتقال عليه
+        # «محلي / من غير إنترنت» - جملة خصوصية غلط على حاجة مش معروفة.
+        if translate.is_offline_engine(engine_name):
+            return "on_device"
+        # «تلقائي» مش محرك: بيختار واحد. وبيختار محلي طول ما الأونلاين مقفول
+        # (وده الافتراضي)، فبيبقى على الجهاز؛ ولو الأونلاين مفتوح ممكن يختار
+        # محرك بيبعت النص بره، فالإجابة الصحيحة ساعتها «مش معروف».
+        if str(engine_name or "").strip().lower() == "auto":
+            return "unknown" if translate.online_allowed() else "on_device"
+        return "unknown"
     except Exception:
         # مش عارفين جهة المحرك: «على الجهاز» تبويب مش إجابة، و«من غير إنترنت»
         # على محرك أونلاين جملة غلط. فالتصنيف اللي بيفشل بيقول «مش معروف».
         return "unknown"
-    return "online" if online else "on_device"
 
 
 class _ChevronButton(QtWidgets.QPushButton):
@@ -813,6 +856,12 @@ class QueuePanel(QtWidgets.QWidget):
         start_row.addWidget(self.start_btn, 1)
         start_row.addWidget(self.pause_btn)
         root.addLayout(start_row)
+        # السطر اللي بيقول النص بيروح فين، تحت زر البدء على طول: التشغيل
+        # بيدخل من هنا ومن إعادة المحاولة ومن المتابعة، والجملة لازم تكون
+        # موجودة قبل الضغط مش في بطاقة ممكن حد ما يعدّيش عليها.
+        self.disclosure = label("", "Hint")
+        self.disclosure.setWordWrap(True)
+        root.addWidget(self.disclosure)
 
         self.summary = QtWidgets.QFrame()
         self.summary.setObjectName("Summary")
@@ -921,6 +970,8 @@ class QueuePanel(QtWidgets.QWidget):
         self.clear_btn.setText(tr("queue_clear"))
         self.clear_btn.setToolTip(tr("queue_clear_tip"))
         self.empty.setText(tr("queue_empty"))
+        if getattr(self, "disclosure", None) is not None:
+            self.disclosure.setText(disclosure_text(self._engine_label(), self._engine_place()))
         self.rebuild()
 
     # ---------- بناء ----------
@@ -1023,6 +1074,8 @@ class QueuePanel(QtWidgets.QWidget):
         self.summary_mode.setText(tr(MODE_TEXT.get(self.batch.mode, "mode_transcribe_short")))
         self.summary_states.setText(self._states_line())
         self.footer.setText(footer_text(self._engine_label(), self._engine_place()))
+        if getattr(self, "disclosure", None) is not None:
+            self.disclosure.setText(disclosure_text(self._engine_label(), self._engine_place()))
 
     def _states_line(self):
         """سطر الأعداد: كل حالة بفلوسها، من filestate نفسه مش من تخمين هنا."""

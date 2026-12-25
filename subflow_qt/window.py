@@ -14,6 +14,7 @@ import export_destination
 import i18n
 import filestate
 from . import UI_NAME, UI_VERSION, closelog, routing, theme, widgets, worker
+from . import queue as queue_module
 from .lines import LinesPanel
 from .logview import LogDialog
 from .preflight import PreflightDialog
@@ -3145,11 +3146,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def retranslate_tray(self):
         self.open_action.setText(tr("tray_open"))
         if self.activity_action is not None:
-            self.activity_action.setText(tr("watch_activity"))
+            self._refresh_watch_activity_text()
         self.quit_action.setText(tr("tray_quit"))
         self.app_menu.setTitle(tr("watch_app_menu"))
         if self.app_activity_action is not None:
-            self.app_activity_action.setText(tr("watch_activity"))
+            self._refresh_watch_activity_text()
         self.app_quit_action.setText(tr("tray_quit"))
         if self.update_check_action is not None:
             self.update_check_action.setText(tr("update_check_now"))
@@ -3157,6 +3158,9 @@ class MainWindow(QtWidgets.QMainWindow):
                              if frozen.enabled("folder_watch") else "Mihbar")
 
     def _sync_tray(self):
+        if getattr(self, "watch", None) is not None:
+            self.watch.refresh_disclosure(self.batch.run_engine())
+        self._refresh_watch_activity_text()
         active = bool(getattr(self.watch, "folder", "")) and \
             QtWidgets.QSystemTrayIcon.isSystemTrayAvailable()
         self.watch.has_tray = active
@@ -3165,6 +3169,21 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             self.engine.log_exception("watch status refresh failed")
         self.tray.setVisible(active)
+
+    def _refresh_watch_activity_text(self):
+        """سطر المراقبة بيقول النص بيروح فين، مش إن فيه ملف جه بس.
+
+        الملف اللي بيتلقّط لوحده محدش كان قدامه ساعتها، فالسطر اللي بيتشاف
+        بعدين هو اللي بيقول المكان - وبيتحدّث مع تغيّر المحرك، مش مع تغيّر
+        اللغة بس.
+        """
+        engine_name = self.batch.run_engine()
+        text = queue_module.watch_activity_text(
+            engine_name, queue_module.engine_place(engine_name))
+        for action in (getattr(self, "activity_action", None),
+                       getattr(self, "app_activity_action", None)):
+            if action is not None:
+                action.setText(text)
 
     def _tray_activated(self, reason):
         if reason in (QtWidgets.QSystemTrayIcon.Trigger, QtWidgets.QSystemTrayIcon.DoubleClick):
