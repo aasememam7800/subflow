@@ -36,7 +36,6 @@ tm.py
 glossary_tm.py
 updates.py
 subflow_update.py
-localmodel.py
 engine_api.py
 job_queue.py
 project_controller.py
