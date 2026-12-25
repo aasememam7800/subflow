@@ -1,0 +1,72 @@
+{
+ "what": "the Hy-MT3 quality run behind the four hymt3 entries in metrics.json",
+ "reported": "2026-12-25",
+ "engine": "hymt3",
+ "pairs": [
+  "ar-en",
+  "en-ar",
+  "en-ja",
+  "en-ko"
+ ],
+ "model": "Hy-MT3-1.8B-Q4_K_M.gguf",
+ "model_revision": "02969629feae5b30a9c084179517a5de188f8862",
+ "model_sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+ "model_pin_source": "bench/mt/fetch.py GGUF_MODELS; the run reported that the revision it used matched this pin",
+ "data": "FLORES-200 devtest, from the tarball fetch.py downloads",
+ "scorer": "sacrebleu 2.6.0: BLEU with the 13a tokenizer, chrF2++ with word_order=2",
+ "machine": "one Xeon vCPU, 1.98 GB RAM, CPU only, no swap, mmap",
+ "runtime": "llama.cpp, CPU only",
+ "threads": 1,
+ "decoding": "greedy, temperature 0, context 1024, max_tokens 160",
+ "lines": {
+  "ar-en": 1012,
+  "en-ar": 1012,
+  "en-ja": 300,
+  "en-ko": 300
+ },
+ "command": "",
+ "command_note": "not supplied with the run. The scores are complete; the reproduction is not, and a re-run has to state its own command before its number can be compared with these.",
+ "signatures": "not supplied: the four hymt3 entries in metrics.json carry the scores without sacrebleu signature strings, which is why score.py would have to be re-run on the hypotheses before a tokenizer could be quoted for the en-ja and en-ko BLEU.",
+ "production_defaults": "no: the app does not run one thread, greedy decoding, context 1024 or max_tokens 160 by default, so these are not the numbers a user gets.",
+ "repeat_run_variation": "unmeasured: each pair was run once",
+ "argos_baselines": {
+  "note": "the en-ja and en-ko Argos rows in metrics.json were not re-measured on this machine; they are the earlier 300-line run, so a delta against them is not a same-machine delta",
+  "rerun": {
+   "ar-en": {
+    "bleu": 29.35,
+    "chrf": 55.53
+   },
+   "en-ar": {
+    "bleu": 17.19,
+    "chrf": 41.87
+   }
+  },
+  "rerun_note": "the ar-en and en-ar Argos rows were re-run on this machine at one thread: BLEU identical, chrF2 55.53 and 41.87 against the recorded 55.54 and 41.86"
+ },
+ "language_check": {
+  "pair": "en-ar",
+  "lines": 1012,
+  "wrong": 0,
+  "identifiers": {
+   "ar": 1007,
+   "ary": 4,
+   "arz": 1
+  },
+  "not_plain_ar": 5,
+  "note": "every output was Arabic and none Persian, which is the defect langcheck.py was written for. Five of the 1,012 came back as Arabic dialects rather than plain ar - 4 ary, 1 arz - so they are not a wrong-language finding, and the identifiers are the ones the run reported with its classifier unnamed.",
+  "argos_beside_it": {
+   "lines": 1012,
+   "wrong_language": 112,
+   "source": "metrics.json argos.en-ar, the same classification over the same lines"
+  }
+ },
+ "copycheck": "not run on this output: copycheck.json still records lines 0 for the two hymt3 pairs",
+ "packages": {
+  "sacrebleu": "2.6.0",
+  "llama.cpp": "",
+  "py3langid": "",
+  "note": "only sacrebleu's version was supplied with the run; the llama.cpp build and the identifier's version were not, and a reproduction has to state them"
+ },
+ "data_sha256": "",
+ "data_sha256_note": "the run did not report the FLORES tarball's sha256, and fetch.py downloads it without pinning one, so the data side of the reproduction is a URL and a version, not a hash"
+}

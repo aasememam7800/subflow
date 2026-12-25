@@ -11,15 +11,25 @@ not a verdict.
 
 ## The ranking
 
-1. **Hy-MT3-1.8B** (Apache-2.0). Quality on ar->en is **unmeasured here**: no
-   score for it exists in `results/table.md`, `results/metrics.json` has no entry
-   for it, and `results/copycheck.json` records `lines: 0` for both directions.
-   The only thing measured is the wrong-language check in `langcheck.py` (6
-   FLORES cues per pair), which is correctness and not quality. What it does
-   have is the widest language coverage of any engine listed (102 per its model
-   card) and context handling. A number, if one is ever recorded, belongs in
-   `results/table.md` beside the others, on the same text and with the same
-   scorer.
+1. **Hy-MT3-1.8B** (Apache-2.0). Measured on the same text and the same scorer
+   as every other row here: FLORES-200 devtest, sacrebleu 2.6.0, BLEU with the
+   13a tokenizer and chrF2++ with word_order=2, one thread, CPU only. It is higher than Argos on all four pairs the app offers -
+   ar->en **BLEU 34.96 / chrF2++ 61.53** against 29.35 / 55.54, and en->ar
+   **BLEU 23.77 / chrF2++ 52.09** against 17.19 / 41.86, both on 1,012 lines; on
+   the 300-line en->ja and en->ko subsample **chrF2++ 31.69 and 34.23** against
+   Argos's 23.40 and 22.16. Scores and line counts in `results/table.md`; what
+   the run was, and what it did not supply, in `results/hymt3-run.json`.
+
+   What that does not say: FLORES is encyclopaedic text, not subtitles, so this
+   ranks the two engines against each other and does not predict subtitle
+   quality; the en->ja and en->ko Argos baselines were not re-measured beside
+   it, so those two deltas are not same-machine deltas; and the run used
+   settings the app does not default to, once per pair. Separately, on
+   correctness rather than quality, the wrong-language check now passes on the
+   engine: all 1,012 en->ar outputs came back Arabic - 1,007 `ar`, 4 `ary`,
+   1 `arz` - and none Persian, which closes the defect `langcheck.py` was
+   written for. What it also has is the widest language coverage of any engine
+   listed (102 per its model card) and context handling.
 2. **Argos** (ships today as the default). Respectable ar->en, weak en->ar, and
    a disqualifying defect: it returns the English source unchanged on 77 of 1012
    en->ar lines (7.6%), plus 33 more that are edited but still English. Those are
@@ -40,9 +50,11 @@ not a verdict.
 
 Hy-MT3 becomes the default when its model and server are present, which is what
 `translate.AUTO_ORDER` already says; the change the product needs is to make
-"present" the normal case rather than an expert setup. Argos stays selectable,
-because it is the only engine that works with no download at all beyond its own
-162 MB of packages.
+"present" the normal case rather than an expert setup. The order and the
+measurement now agree, which is the only reason the order may stand as written:
+while the quality was unmeasured it was a preference, and this file said so.
+Argos stays selectable, because it is the only engine that works with no
+download at all beyond its own 162 MB of packages.
 
 ## What the runner-up costs
 
