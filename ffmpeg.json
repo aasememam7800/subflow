@@ -2,7 +2,7 @@
   "name": "FFmpeg (gyan.dev release essentials, win64 static) with a verified BtbN fallback",
   "version": "9.1",
   "build": "9.1-essentials_build-www.gyan.dev",
-  "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+  "url": "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip",
   "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
   "license": "GPL-3.0",
   "source": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
@@ -13,7 +13,7 @@
     "LICENSE",
     "README.txt"
   ],
-  "note": "URLs move and hosts go down: the build tries the primary, then the fallback, and refuses to build if neither downloads and matches its own sha256. The two archives are different builds, not the same bytes, so each carries its own hash - never reuse one hash for both. Update a URL and its hash together, and keep this manifest, .github/workflows/build-windows.yml, THIRD_PARTY_LICENSES.md and the source offer in step when bumping.",
+  "note": "URLs move and hosts go down: the build tries the primary, then the fallback, and refuses to build if neither downloads and matches its own sha256. The two archives are different builds, not the same bytes, so each carries its own hash - never reuse one hash for both. The primary URL is the version-pinned archive the build downloads, not the rolling release-essentials.zip: a rolling URL with a pinned hash names a file whose hash we do not have, and check_release compares this manifest with build-windows.yml so the two cannot drift apart again. Update a URL and its hash together, and keep this manifest, .github/workflows/build-windows.yml, THIRD_PARTY_LICENSES.md and the source offer in step when bumping.",
   "fallback": {
     "name": "FFmpeg (BtbN autobuild, win64 gpl, 9.1 branch)",
     "version": "9.1 (n9.1-53-gc00b149001)",
