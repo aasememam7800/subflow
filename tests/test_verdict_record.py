@@ -218,8 +218,15 @@ class BindingTests(unittest.TestCase):
         self.assertIn("is not the head tree", verdict["reason"])
 
     def test_an_older_base_is_accepted_when_the_merge_lands_as_read(self):
-        """قاعدة قديمة والرأس بيحتويها ونفس الشجرة: الحكم لسه بيوصف اللي هينزل."""
-        verdict = self.bind(record(base_sha=OTHER), lands=lambda head, tip: (True, ""))
+        """قاعدة قديمة والرأس بيحتويها ونفس الشجرة: الحكم لسه بيوصف اللي هينزل.
+
+        الـtested merge هنا على القاعدة اللي الحكم بيسّمها (OTHER)، مش على
+        الـtip الجديد: الحكم بيوصف تركيبة واحدة، والتركيبة دي اتبنت على قاعدة
+        الحكم. الـ`lands` هو اللي بيقول إنها لسه بتنزل زي ما اتقريت.
+        """
+        verdict = self.bind(record(base_sha=OTHER),
+                            merge_parents={MERGE: [OTHER, HEAD]},
+                            lands=lambda head, tip: (True, ""))
         self.assertTrue(verdict["ok"], verdict["reason"])
 
     def test_an_older_base_with_no_merge_tree_evidence_is_refused(self):
@@ -259,6 +266,36 @@ class BindingTests(unittest.TestCase):
         verdict = self.bind(record(), merge_parents={})
         self.assertFalse(verdict["ok"])
         self.assertIn("not a commit in this repository", verdict["reason"])
+
+    # The four cases below are one rule from four sides: the tested merge has
+    # to be the merge that lands, which is base then head, in that order. A
+    # commit carrying the head as a parent is not enough - the other way round
+    # is a tree nobody merges, a different first parent is a different
+    # composition, and a single-parent commit is not a merge at all.
+    def test_a_tested_merge_that_is_the_head_then_the_base_is_refused(self):
+        verdict = self.bind(record(), merge_parents={MERGE: [HEAD, BASE]})
+        self.assertFalse(verdict["ok"])
+        self.assertIn("the head then the base", verdict["reason"])
+
+    def test_a_tested_merge_on_a_different_base_is_refused(self):
+        verdict = self.bind(record(), merge_parents={MERGE: [OTHER, HEAD]})
+        self.assertFalse(verdict["ok"])
+        self.assertIn("not the base", verdict["reason"])
+        self.assertIn(OTHER[:7], verdict["reason"])
+
+    def test_a_tested_commit_that_is_not_a_merge_of_two_is_refused(self):
+        # An octopus merge carries the head as a parent and is still not the
+        # merge that lands. (A single-parent commit never reaches this rule: it
+        # has no head among its parents and is refused one line earlier, as
+        # test_a_tested_merge_that_does_not_contain_the_head_is_refused shows.)
+        verdict = self.bind(record(), merge_parents={MERGE: [BASE, HEAD, OTHER]})
+        self.assertFalse(verdict["ok"])
+        self.assertIn("not a merge of the base and the head", verdict["reason"])
+        self.assertIn("3 parents", verdict["reason"])
+
+    def test_the_base_then_head_merge_is_accepted(self):
+        verdict = self.bind(record(), merge_parents={MERGE: [BASE, HEAD]})
+        self.assertTrue(verdict["ok"], verdict["reason"])
 
     def test_a_lazy_mapping_that_is_empty_until_asked_still_answers(self):
         # The gate fills its parent lookup on demand, so at the moment bind
