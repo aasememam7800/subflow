@@ -45,16 +45,20 @@ where `en -> ar` returned Persian for every cue.
 ## The machine
 
 One vCPU (Xeon 8375C), 2 GB RAM, no GPU, CPU-only CTranslate2 4.9.3 with int8
-weights, beam 4, batch 16. Absolute times are therefore pessimistic for a
+weights, beam 4, batch 16, **one intra-op thread (`--threads 1`)**. The thread
+count is part of the measurement, not a detail: at the library's own default
+this same engine scored 29.28 / 55.40 instead of 29.35 / 55.53 on ar->en, which
+is 0.07 BLEU of drift from a setting nobody wrote down. Absolute times are therefore pessimistic for a
 desktop: a typical 4-8 core laptop at the same settings is faster, but that is
 an estimate and it is not in the table.
 
 ## Re-running it
 
 ```
-python fetch.py   --data ../data --models ../models          # data + models, pinned
+python fetch.py   --data ../data --models ../models --pairs ar-en   # only what a run needs
 python quality.py --models ../models --data ../data/flores200_dataset/devtest \
-                  --engine argos --pair ar-en --out results/hyps/argos.ar-en.jsonl
+                  --engine argos --pair ar-en --threads 1 \
+                  --out results/hyps/argos.ar-en.jsonl
 python score.py   --data ../data/flores200_dataset/devtest --hyps results/hyps \
                   --out results/metrics.json
 python speed.py   --models ../models --data ../data/flores200_dataset/devtest \
@@ -66,6 +70,13 @@ python table.py   --results results --out results/table.md
 
 `quality.py` is resumable: re-running the same command continues where it
 stopped, which is how the slow models were measured across several sittings.
+It also writes `<out>.run.json` beside the hypotheses, and `score.py` copies the
+thread count into `metrics.json`, so `table.md` can state it with the score.
+
+`fetch.py --pairs ar-en` downloads only the packages that run needs: the Argos
+packages and the CTranslate2 builds are per pair, and the GGUF builds are whole
+models, so a pair-scoped fetch leaves them alone unless `--with-gguf` is passed.
+A package that fails is named and the others still land.
 
 ## Local engines
 

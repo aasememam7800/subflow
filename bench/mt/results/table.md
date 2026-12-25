@@ -1,5 +1,7 @@
 ### Table 1 - ranking
 
+Method: FLORES-200 devtest, 1012 sentences per pair, sacrebleu 2.6.0, CPU-only CTranslate2 int8. These scores do not record their intra-op thread count; a re-run has to state one (`quality.py --threads N`) before its number can be compared with them.
+
 | engine | ar->en | en->ar | s/cue | 25-min video | download | coverage | licence | ships? |
 |---|---|---|---|---|---|---|---|---|
 | Argos Translate (ships today as the default) | BLEU 29.4 / chrF 55.5 (1012 lines) | BLEU 17.2 / chrF 41.9 (1012 lines) | unmeasured | unmeasured | 78 + 84 MB | only the pairs in translate.PACKAGES (ar/en/ko/ja), pivoting through English | CC0 per the maintainer's audit; no licence file inside the packages | yes, attribution recommended |

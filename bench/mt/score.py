@@ -21,6 +21,8 @@ import os
 
 import sacrebleu
 
+import runrecord
+
 LANG_FILE = {"ar": "arb_Arab", "en": "eng_Latn", "ja": "jpn_Jpan", "ko": "kor_Hang"}
 LANGID_CODE = {"ar": "ar", "en": "en", "ja": "ja", "ko": "ko"}
 
@@ -108,6 +110,9 @@ def main():
             continue
         entry["engine"] = engine
         entry["pair"] = pair
+        settings = runrecord.run_settings(path)
+        if "threads" in settings:
+            entry["threads"] = settings["threads"]
         results[name] = entry
         print("%-16s %-6s lines %-5d BLEU %6.2f  chrF %6.2f  wrong-lang %s/%s" % (
             engine, pair, entry["lines"], entry["bleu"], entry["chrf"],
