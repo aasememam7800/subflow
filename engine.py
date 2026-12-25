@@ -5,6 +5,7 @@
 شكل المحرك الداخلي (أو اتنقل لملف تاني) بنعدّل هنا بس وما نلمسش الواجهة.
 المحرك نفسه (process_one وغيره) مش بيتغيّر: بنناديه زي ما تاب التفريغ في Tk بيناديه.
 """
+import childproc
 import gc
 import os
 import subprocess as _subprocess
@@ -2170,7 +2171,7 @@ def audio_peaks(path, buckets=220, should_stop=None, chunk_bytes=1 << 16):
             [ffmpeg, "-v", "quiet", "-i", path, "-ac", "1", "-ar", "4000",
              "-f", "s16le", "-"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            **childproc.spawn_kwargs())
     except Exception:
         log_exception("audio_peaks failed")
         return []
@@ -2240,11 +2241,12 @@ PEAK_BIN_SAMPLES = 400
 
 
 def _kill_quietly(proc):
-    """إغلاق عملية بلا ضجة: الإلغاء مسار عادي مش خطأ."""
-    try:
-        proc.kill()
-    except Exception:
-        _vc.diag.swallowed()
+    """إغلاق عملية بلا ضجة: الإلغاء مسار عادي مش خطأ.
+
+    وبيموّت الشجرة معاها: قراءة القمم بتشغّل ffmpeg، وffmpeg بيطلّع عملية
+    تانية. `proc.kill()` كان بيسيب الطفل شغال بعد ما القارئ يقفل.
+    """
+    childproc.kill_tree(proc)
     try:
         proc.wait(timeout=5)
     except Exception:

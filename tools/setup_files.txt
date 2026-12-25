@@ -23,6 +23,7 @@ editor_document.py
 firstrun.py
 bootstrap.py
 musicpack.py
+childproc.py
 lastrun.py
 diag.py
 events.py

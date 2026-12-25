@@ -2441,6 +2441,7 @@
     "tests/test_the_interface_does_not_lie_about_what_is_there.py",
     "tests/test_the_preflight_table_scrolls.py",
     "tests/test_the_queue_survives_a_kill.py",
-    "tests/test_no_two_labels_share_a_cell.py"
+    "tests/test_no_two_labels_share_a_cell.py",
+    "tests/test_childproc_scope.py"
   ]
 }
