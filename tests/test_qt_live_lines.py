@@ -92,7 +92,7 @@ class LiveLinesTest(unittest.TestCase):
     def test_the_engine_passes_the_cue_callback_through(self):
         seen = {}
 
-        def fake_process_one(video, settings, job, on_status, on_progress, on_cue=None):
+        def fake_process_one(video, settings, job, on_status, on_progress, on_cue=None, batch=None):
             seen["on_cue"] = on_cue
             if on_cue is not None:
                 on_cue(0.0, 1.0, "one")
