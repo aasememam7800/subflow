@@ -5,10 +5,17 @@ name: Upgrade over an old install
 # pointing at an exe the new Setup deleted, and a registry key moved under an installed copy.
 # Both pass every job that installs onto an empty runner.
 #
-# This job builds an old installer from a pinned commit, installs it, changes what a person
+# This job installs the release a person would actually download, changes what a person
 # would have changed, installs this branch's installer over it, and looks at what is left.
-# The old commit is built rather than downloaded because the published release is a hand
-# upload, and a commit can be read.
+#
+# The "before" is the published release v4.0.0 and not a commit built here, because the
+# question is what happens to an install that exists in the world - built from the same
+# bytes a person gets, checked against the hash GitHub records for the asset. Building the
+# old commit proved the tree could be built, which no user does.
+#
+# v4.0.0 is the only published release, so this is "upgrade from the only shipped release"
+# and says so rather than implying a history it does not have. When a second release exists,
+# the pin moves and this sentence moves with it.
 #
 # The pin is not the pull request's base, on purpose. The job tests upgrading a SubFlow
 # install into a Mihbar one, so the before-build has to be the pre-rename product: a base
@@ -20,20 +27,21 @@ name: Upgrade over an old install
 # 364f408 is the last commit before f510af9 renamed what a person sees. Do not move this
 # back to the base commit without changing what this job claims to test.
 #
-# It is deliberately not a required check: it builds twice and takes far longer than the
-# rest, and a slow job must not hold up an unrelated change. It reports on the pull request
-# and on a dispatch, and nothing else waits for it.
+# It is a required check on main. It used to say it could not be one because it built twice
+# and was slow; it no longer builds the old version at all, so what is left is one build of
+# this branch plus two installs.
 
 on:
+  # Runs on every pull request. The path filter that used to be here made this
+  # job invisible on exactly the changes that can break an upgrade: a rename, a
+  # registry key, an installer step that touches the data folder. It ran on 25
+  # December only on the one head that touched the installer files, and on none
+  # of the other thirteen. And a check that runs on some changes cannot be a
+  # required check - required plus absent blocks every merge that does not touch
+  # its paths - so "required" forces "runs on every change". The minutes are the
+  # price of the release gate.
   pull_request:
     branches: [ main ]
-    paths:
-      - 'installer*.iss'
-      - 'installer*.nsi'
-      - 'subflow_qt.spec'
-      - 'subflow.spec'
-      - '.github/workflows/upgrade-over-old-install.yml'
-      - 'tools/check_upgrade.py'
   workflow_dispatch:
 
 permissions:
@@ -111,49 +119,34 @@ jobs:
           Remove-Item ffmpeg.zip -Force
           Remove-Item ffmpeg-tmp -Recurse -Force
 
-      # ---- the "before" state: a real pre-rename SubFlow install ----
-      - name: Build the old install's installer
+      # ---- the "before" state: the release a person downloads ----
+      - name: Download the shipped release and check its hash
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # Pinned on purpose, see the note at the top of this file. The pull request's base
-          # is whatever main is that day, and once main carried the rename that base built a
-          # Mihbar install, which is the state this job upgrades *to*.
-          $base = '364f4084c5878d3f0c176537ba6185ce53f4e44f'
-          "before_commit=$base"
-          git worktree add --detach base $base
-          if (-not (Test-Path 'base\installer_qt.iss')) { Write-Error 'the before commit has no Qt installer'; exit 1 }
-          # The premise, asserted rather than assumed: the before-tree has to be the
-          # pre-rename product. If it is not, the two installs below are Mihbar over Mihbar
-          # and this job passes without testing the thing it exists for.
-          $iss = Get-Content 'base\installer_qt.iss' -Raw
-          if ($iss -notmatch 'OutputBaseFilename=SubFlow4_Setup_v') {
-            Write-Error 'the before-tree is not an old install: base\installer_qt.iss does not build SubFlow4_Setup_v*.exe'
+          # v4.0.0 is the only published release: the pre-rename SubFlow 4 build. The pin is
+          # the asset's sha256 as GitHub records it for the release, so the bytes are checked
+          # and not just the URL.
+          $tag = 'v4.0.0'
+          $asset = 'SubFlow4_Setup_v4.0.0.exe'
+          $sha = '6ce619dc9acd366c6acfe6c7873b0496152b0d32767b7c2bbb03301634316218'
+          $url = "https://github.com/aasememam7800/subflow/releases/download/$tag/$asset"
+          "before_release=$tag before_asset=$asset before_sha256=$sha"
+          Invoke-WebRequest -Uri $url -OutFile $asset -UseBasicParsing -TimeoutSec 900
+          $actual = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $sha) {
+            Write-Error "the shipped release's hash changed: $actual is not $sha"
             exit 1
           }
-          $spec = Get-Content 'base\subflow_qt.spec' -Raw
-          if ($spec -notmatch 'name="SubFlow4"') {
-            Write-Error 'the before-tree is not an old install: base\subflow_qt.spec does not collect dist\SubFlow4'
+          # The premise, asserted rather than assumed: the asset has to be the pre-rename
+          # product. A Mihbar installer here would be the "after" state and every assertion
+          # below would compare Mihbar with Mihbar and pass while testing nothing.
+          if ($asset -notmatch '^SubFlow4_Setup_v') {
+            Write-Error "the pinned asset is not the old product: $asset"
             exit 1
           }
-          "before_installer_script names SubFlow 4, spec collects SubFlow4"
-          $tools = Join-Path $PWD 'build\tools'
-          New-Item -ItemType Directory -Force -Path 'base\build\tools' | Out-Null
-          Copy-Item "$tools\*" 'base\build\tools' -Force
-          Push-Location base
-          python -m PyInstaller --noconfirm --clean subflow_qt.spec
-          if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error 'the base exe did not build'; exit 1 }
-          $match = Select-String -Path 'video_clean.py' -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
-          $baseVersion = $match.Matches[0].Groups[1].Value
-          Add-Content -Path $env:GITHUB_ENV -Value "BASE_VERSION=$baseVersion"
-          "base_version=$baseVersion"
-          choco install innosetup --no-progress -y
-          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$baseVersion" installer_qt.iss
-          if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error 'the base installer did not build'; exit 1 }
-          Pop-Location
-          $setup = Resolve-Path "base\dist\SubFlow4_Setup_v$baseVersion.exe"
-          "base_setup=$setup"
-          Add-Content -Path $env:GITHUB_ENV -Value "BASE_SETUP=$setup"
+          Add-Content -Path $env:GITHUB_ENV -Value "BASE_VERSION=$($tag.TrimStart('v'))"
+          Add-Content -Path $env:GITHUB_ENV -Value "BASE_SETUP=$(Resolve-Path $asset)"
 
       # ---- this branch's installer ----
       - name: Build this branch's installer
