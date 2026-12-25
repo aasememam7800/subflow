@@ -351,13 +351,23 @@ def evaluate_bypass_read(live, baseline, stream=None):
                 "page, record the value and the time in the baseline, and land "
                 "that with the baseline in one change"]
     print("bypass: %s, read %s by %s" % (value, at, who), file=stream)
-    updated = (live or {}).get("updated_at")
-    if updated and str(updated) > str(at):
+    # The record is written by hand, in the reader's own timezone, so `at` can
+    # arrive with an offset. Comparing the digits of `2026-12-25T13:00:00+02:00`
+    # with a UTC `updated_at` calls 11:00Z later than 12:23Z and passes a stale
+    # read; the mirror case refuses a fresh one. Both go through canonical_time,
+    # which is why that function exists in this file.
+    updated = canonical_time((live or {}).get("updated_at"))
+    read_at = canonical_time(at)
+    if not (str(updated).endswith("Z") and str(read_at).endswith("Z")):
+        return ["the recorded read time %r and the ruleset's %r are not both "
+                "timestamps this can compare, so nothing here can say whether "
+                "the read is older than the last edit" % (at, (live or {}).get("updated_at"))]
+    if updated > read_at:
         return ["the ruleset changed at %s, and the bypass list was last read at "
-                "%s: re-read the settings page and record it in the same change "
-                "as the baseline. If the page cannot be read, say so and record "
-                "bypass as unverified with the reason rather than leaving the "
-                "old read in place" % (updated, at)]
+                "%s (%s): re-read the settings page and record it in the same "
+                "change as the baseline. If the page cannot be read, say so and "
+                "record bypass as unverified with the reason rather than leaving "
+                "the old read in place" % (updated, read_at, at)]
     return []
 
 

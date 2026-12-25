@@ -29,6 +29,9 @@ def ruleset(**overrides):
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"],
                                     "exclude": []}},
         "bypass_actors": [],
+        # A real ruleset always carries one, and the recorded bypass read is
+        # compared against it as an instant.
+        "updated_at": "2026-12-20T19:38:35Z",
         "rules": [
             {"type": "deletion"},
             {"type": "non_fast_forward"},

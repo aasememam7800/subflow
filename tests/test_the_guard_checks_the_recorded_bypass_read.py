@@ -57,6 +57,33 @@ class TheRecordedReadIsChecked(unittest.TestCase):
         # الرسالة لازم تقول الطريقين: قراءة جديدة، أو تسجيل "مش متحقق" بسببها
         self.assertIn("unverified", problems[0])
 
+    def test_a_record_with_an_offset_is_compared_as_an_instant_not_as_digits(self):
+        """The record is written by hand in the reader's own timezone.
+
+        `2026-12-25T13:00:00+02:00` is 11:00Z - before the 12:23:39Z edit - so it
+        is a stale read and must be refused. Compared as text it reads "13" >
+        "12" and passes, which is the wrong answer in the silent direction.
+        """
+        stream = io.StringIO()
+        problems = ruleset_guard.evaluate_bypass_read(
+            ruleset_guard.fingerprint(_live()), _baseline(at="2026-12-25T13:00:00+02:00"), stream)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("2026-12-25T11:00:00Z", problems[0])
+
+    def test_an_offset_record_after_the_edit_passes(self):
+        """The mirror case: `2026-12-25T10:00:00-05:00` is 15:00Z, after the edit."""
+        stream = io.StringIO()
+        problems = ruleset_guard.evaluate_bypass_read(
+            ruleset_guard.fingerprint(_live()), _baseline(at="2026-12-25T10:00:00-05:00"), stream)
+        self.assertEqual([], problems)
+
+    def test_a_read_time_that_is_not_a_timestamp_is_refused(self):
+        stream = io.StringIO()
+        problems = ruleset_guard.evaluate_bypass_read(
+            ruleset_guard.fingerprint(_live()), _baseline(at="yesterday afternoon"), stream)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("not both timestamps", problems[0])
+
     def test_a_baseline_with_no_read_is_refused(self):
         stream = io.StringIO()
         problems = ruleset_guard.evaluate_bypass_read(
