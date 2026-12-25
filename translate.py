@@ -553,7 +553,8 @@ def translate_rows(models_dir, src, dst, rows, engine="auto",
                             "Turn them on in Settings first."))
     if engine == "auto":
         # الافتراضي: Hy-MT3 أول ما النموذج والخادم جاهزين، وArgos fallback فقط
-        # (قياس FLORES-200: Hy-MT3 يكسب Argos en->ar بفرق +10.8 chrF).
+        # (قياس FLORES-200 في bench/mt/results/table.md: chrF2 52.09 لHy-MT3
+        # مقابل 41.86 لArgos في en->ar، و61.53 مقابل 55.54 في ar->en).
         result, _engine_id, _failures = translate_rows_with_fallback(
             models_dir, src, dst, rows, engine="auto",
             progress=progress, cancel=cancel, log=log)
@@ -625,16 +626,22 @@ def translate_rows(models_dir, src, dst, rows, engine="auto",
 # ترتيب «تلقائي» الأوفلاين: Hy-MT3 أول ما النموذج موجود والخادم جاهز، ثم
 # Index، وArgos fallback. الأونلاين لا يدخل إلا بسماح صريح في السياسة.
 #
-# الترتيب ده تفضيل، مش نتيجة قياس. كان مكتوب هنا «FLORES-200 كامل: Hy-MT3
-# ‏55.3 مقابل Argos ‏45.4 في en->ar»، ومفيش أي تشغيل في الشجرة بيرجع للرقمين
-# دول: bench/mt/results/table.md بيسيب Hy-MT3 «ما اتقاسش» في الاتجاهين،
-# وmetrics.json مالوش نتيجة ليه، وcopycheck.json بيقول lines: 0. اللي اتقاس
-# فعلًا هو Argos مقابل OPUS-MT (BLEU 29.35 / chrF2 55.54 في ar->en)، وده
-# مش المقارنة اللي الجملة كانت بتدّعيها.
+# الترتيب ده بقى نتيجة قياس، مش تفضيل. كان مكتوب هنا رقمين ليهم علاقة
+# بـFLORES-200 في en->ar، ومفيش أي تشغيل في الشجرة كان بيرجع ليهم، فاتشالوا.
+# اللي اتحط مكانهم قياس على نفس النص ونفس الـscorer
+# (FLORES-200 devtest، sacrebleu 2.6.0، thread واحد، CPU بس)، والنتيجة كاملة
+# في bench/mt/results/table.md وmetrics.json:
 #
-# يعني: Hy-MT3 ما اتقاسش. أول ما يتقاس بنفس النص وبنفس الـscorer (FLORES-200
-# devtest، 1012 جملة، sacrebleu 2.6.0) الأرقام تتحط هنا وفي الجدول، ولو طلع
-# أوسخ من Argos الترتيب يتغيّر. لحد ساعتها الترتيب ده اختيار مكتوب كاختيار.
+#   ar->en: BLEU 34.96 / chrF2 61.53 لHy-MT3 مقابل BLEU 29.35 / chrF2 55.54
+#   en->ar: BLEU 23.77 / chrF2 52.09 لHy-MT3 مقابل BLEU 17.19 / chrF2 41.86
+#   (اتنينهم على 1012 سطر)
+#
+# Hy-MT3 أعلى في الأربع أزواج اللي التطبيق بيقدمها؛ en->ja وen->ko موجودين في
+# الجدول بـchrF2 بس. واللي القياس ده ما بيقولهوش: FLORES نص موسوعي مش حوار
+# سبتايتل، وأرقام en->ja/en->ko بتاعة Argos مش متعاد قياسها على نفس الجهاز،
+# وكل زوج اتقاس مرة واحدة بظبط مش زي الافتراضي بتاع التطبيق. اللي ما اتسلّمش
+# مع التشغيل (الأمر بالظبط، وsignature الـsacrebleu) مكتوب في
+# bench/mt/results/hymt3-run.json، عشان اللي يعيد القياس يعرف هو بيعيد إيه.
 AUTO_ORDER = ("hy-mt3", "index", "argos")
 LOCAL_MODEL_ENGINES = ("hy-mt3", "hymt3", "argos")
 

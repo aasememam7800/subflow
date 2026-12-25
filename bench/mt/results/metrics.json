@@ -8,7 +8,8 @@
   "wrong_language": 0,
   "wrong_language_checked": 1012,
   "engine": "argos",
-  "pair": "ar-en"
+  "pair": "ar-en",
+  "threads": null
  },
  "argos.en-ar": {
   "lines": 1012,
@@ -19,7 +20,8 @@
   "wrong_language": 112,
   "wrong_language_checked": 1012,
   "engine": "argos",
-  "pair": "en-ar"
+  "pair": "en-ar",
+  "threads": null
  },
  "opus.ar-en": {
   "lines": 300,
@@ -30,7 +32,8 @@
   "wrong_language": 3,
   "wrong_language_checked": 300,
   "engine": "opus",
-  "pair": "ar-en"
+  "pair": "ar-en",
+  "threads": null
  },
  "argos.en-ja": {
   "lines": 300,
@@ -41,7 +44,8 @@
   "wrong_language": 0,
   "wrong_language_checked": 300,
   "engine": "argos",
-  "pair": "en-ja"
+  "pair": "en-ja",
+  "threads": null
  },
  "argos.en-ko": {
   "lines": 300,
@@ -52,7 +56,8 @@
   "wrong_language": 1,
   "wrong_language_checked": 300,
   "engine": "argos",
-  "pair": "en-ko"
+  "pair": "en-ko",
+  "threads": null
  },
  "opus.en-ar": {
   "lines": 300,
@@ -63,7 +68,8 @@
   "wrong_language": 2,
   "wrong_language_checked": 300,
   "engine": "opus",
-  "pair": "en-ar"
+  "pair": "en-ar",
+  "threads": null
  },
  "opus.en-ja": {
   "lines": 300,
@@ -74,7 +80,8 @@
   "wrong_language": 0,
   "wrong_language_checked": 300,
   "engine": "opus",
-  "pair": "en-ja"
+  "pair": "en-ja",
+  "threads": null
  },
  "opus.en-ko": {
   "lines": 16,
@@ -85,6 +92,39 @@
   "wrong_language": 3,
   "wrong_language_checked": 16,
   "engine": "opus",
-  "pair": "en-ko"
+  "pair": "en-ko",
+  "threads": null
+ },
+ "hymt3.ar-en": {
+  "lines": 1012,
+  "bleu": 34.96,
+  "chrf": 61.53,
+  "engine": "hymt3",
+  "pair": "ar-en",
+  "threads": 1
+ },
+ "hymt3.en-ar": {
+  "lines": 1012,
+  "bleu": 23.77,
+  "chrf": 52.09,
+  "engine": "hymt3",
+  "pair": "en-ar",
+  "threads": 1
+ },
+ "hymt3.en-ja": {
+  "lines": 300,
+  "bleu": 48.76,
+  "chrf": 31.69,
+  "engine": "hymt3",
+  "pair": "en-ja",
+  "threads": 1
+ },
+ "hymt3.en-ko": {
+  "lines": 300,
+  "bleu": 41.59,
+  "chrf": 34.23,
+  "engine": "hymt3",
+  "pair": "en-ko",
+  "threads": 1
  }
 }
