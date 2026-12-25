@@ -58,22 +58,27 @@ MESSAGES = {
 }
 
 
-def plan(settings, mode, has_video=True):
-    """المراحل اللي التشغيل ده بيعملها فعلًا، بترتيب المحرك."""
+def plan(settings, mode, has_video=None):
+    """المراحل اللي التشغيل ده بيعملها فعلًا، بترتيب المحرك.
+
+    `has_video` None معناها إن السؤال ما اتقاسش: بنحط مراحل الفيديو عشان
+    المرحلة تتعرض لو حصلت، واللي بيعلّمها «مش معروف» هي الشاشة.
+    """
     settings = settings or {}
+    may_have_video = has_video is not False
     stages = [AUDIO]
     if settings.get("demucs"):
         stages.append(SEPARATE)
     if settings.get("denoise"):
         stages.append(DENOISE)
-    if settings.get("clean_video") and has_video:
+    if settings.get("clean_video") and may_have_video:
         stages.append(CLEAN_VIDEO)
     stages.append(TRANSCRIBE)
     if mode in ("transcribe_translate", "translate"):
         stages.append(TRANSLATE)
     if settings.get("sync_after"):
         stages.append(SYNC)
-    if settings.get("auto_burn") and has_video:
+    if settings.get("auto_burn") and may_have_video:
         stages.append(BURN)
     return stages
 

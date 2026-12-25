@@ -245,14 +245,17 @@ def probe_audio_offset(video):
         return 0.0, "aligned"
     return offset, ("late" if offset > 0 else "early")
 
-def has_video_stream(path):
-    """فيه مسار فيديو فعلي جوه الملف؟ بنسأل ffprobe مرة واحدة وبنخزّن الإجابة.
+def video_track(path):
+    """فيه مسار فيديو فعلي جوه الملف؟ True/False، أو None لو ffprobe مش قادر يقول.
 
     الامتداد مش دليل: ممكن ملف اسمه .wav وجوّاه فيديو، وصورة غلاف الألبوم
     بتظهر عند ffprobe كـstream نوعه video بـattached_pic=1، فلو حسبناها
     فيديو كان أي mp3 فيه cover art بيتعامل كفيديو ويتحرق له mp4 فاضي. عشان
-    كده بنعدّه فيديو بس لو attached_pic=0. ولو ffprobe مش موجود أو خرج
-    بكود خطأ، بنمشي على الامتداد عشان الفيديو ما يفقدش الحرق بتاعه.
+    كده بنعدّه فيديو بس لو attached_pic=0.
+
+    الإجابة اللي ffprobe ما يعرفهاش بترجع None، مش False: الملف ممكن يكون
+    فيديو وffprobe مش موجود أو مش قادر يفتحه. `has_video_stream` تحت بتاخد
+    القرار للمحرك، والواجهة بتقول «مش معروف» بدل ما تخمّن.
     """
     name = str(path or "")
     try:
@@ -285,9 +288,20 @@ def has_video_stream(path):
                             result = True
     except Exception:
         log("Could not check the file for a video track:\n" + traceback.format_exc())
-    if result is None:
-        result = not is_audio(path)
     _VIDEO_TRACK_CACHE[key] = result
+    return result
+
+
+def has_video_stream(path):
+    """القرار النهائي للمحرك: مسار فيديو؟ ولو الإجابة مش معروفة بنمشي على الامتداد.
+
+    الفرق بين الدالتين مقصود: المحرك لازم يقرر (ملف فيديو من غير حرق أسوأ من
+    محاولة حرق فاشلة بتتقال)، والواجهة لازم تقول إنها مش عارفة بدل ما تعلن
+    حاجة ما اتقاستش.
+    """
+    result = video_track(path)
+    if result is None:
+        return not is_audio(path)
     return result
 
 QUALITIES = [("Fast (small model)", "small"),

@@ -177,11 +177,20 @@ at all fails.
 | `ui-registry:buttons[vtt]` | reached | subflow_qt/workspace.py:FORMATS | tests/test_parity_controls.py::test_buttons_vtt_is_wired |
 | `ui-registry:op_buttons[check]` | reached | subflow_qt/lines.py:tidyRequested | tests/test_parity_controls.py::test_op_buttons_check_is_wired |
 | `ui-registry:op_buttons[tidy]` | reached | subflow_qt/lines.py:tidyRequested | tests/test_parity_controls.py::test_op_buttons_tidy_is_wired |
+| `engine:has_video_stream` | reached | video_clean.py:video_track | tests/test_the_ui_does_not_wait_for_ffprobe.py::test_a_video_file_keeps_the_burn_stage |
 | `engine:current_family` | reached | subflow_qt/window.py:current_family | tests/test_parity_controls.py::test_current_family_is_wired |
 | `engine:engine_note` | reached | subflow_qt/preflight.py:engine_note | tests/test_parity_controls.py::test_engine_note_is_wired |
 | `engine:missing_packages` | reached | subflow_qt/setup_panel.py:packages | tests/test_parity_controls.py::test_missing_packages_is_wired |
 | `engine:read_subs` | reached | subflow_qt/state.py:read_subs | tests/test_auto_keeps_edits.py::test_the_batch_run_keeps_the_edited_line |
 | `engine:translate_languages` | reached | subflow_qt/preflight.py:translate_languages | tests/test_qt_real_engine.py::test_phase2_facade_against_the_real_engine |
+
+`engine:has_video_stream` kept the capability and changed the question. The window
+called it on the UI thread once per file, and the answer it gave was a bool that turned a
+probe which threw into "this is a video". The probe now answers True, False or None
+(`video_clean.video_track`), the worker asks it on its own thread, and the shell plans the
+file on the answer it gets; `has_video_stream` stays for the engine's own decision, where a
+video with no burn is worse than a burn that fails and says so. The row names the symbol
+the app builds now call, because that is the capability main had.
 
 The two rows marked reached are the two the reviewer caught: both were called from
 code the shell builds, which is why they say reached here and not gap. The rest are gaps

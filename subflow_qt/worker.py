@@ -118,6 +118,9 @@ class TranscribeWorker(QtCore.QObject):
     status = QtCore.Signal(str)
     progress = QtCore.Signal(int, object, str, bool)   # نسبة، وقت متبقي، ملاحظة، شريط بيلف
     file_started = QtCore.Signal(int, int, str)
+    # إجابة ffprobe للملف قبل ما يبدأ: فيديو، إسفيديو، ولا مش معروف (None).
+    # بتوصل قبل file_started عشان خطة المراحل تتبني على اللي اتقاس.
+    file_planned = QtCore.Signal(str, object)
     file_done = QtCore.Signal(str, str, str, int, object)   # فيديو، srt، txt، عدد السطور، تفاصيل
     file_failed = QtCore.Signal(str, str, object)   # فيديو، رسالة، تفاصيل
     # رسالة المحرك الخام + نصها المترجم: منها بتتحرك مراحل الملف في الشاشة الواحدة
@@ -180,6 +183,13 @@ class TranscribeWorker(QtCore.QObject):
             self.watch_deferred.emit(path, "")
         return False
 
+    def _video_track(self, video):
+        """إجابة ffprobe للملف: True/False، أو None لو المحرك ما قدرش يقول."""
+        try:
+            return self.engine.video_track(video)
+        except Exception:
+            return None
+
     @QtCore.Slot()
     def run(self):
         engine = self.engine
@@ -198,6 +208,12 @@ class TranscribeWorker(QtCore.QObject):
                     self.paused.emit(index - 1, total, os.path.basename(video))
                     break
                 name = os.path.basename(video)
+                # ffprobe بياخد لحد ٣٠ ثانية على ملف بطيء أو تالف، وكان
+                # بيتنادى من خيط الواجهة في start_batch قبل ما الخيط يبدأ -
+                # مرة لكل ملف في الدفعة، والنافذة بتقول «مش بيستجيب».
+                # هنا في الخيط، وقبل أول رسالة مرحلة، فالخطة بتتبني على
+                # اللي اتقاس - و«مش عارف» بتوصل على إنها كده مش على إنها نعم.
+                self.file_planned.emit(video, self._video_track(video))
                 self.file_started.emit(index, total, name)
                 # بنصوّر مجلد الخرج قبل الملف: لو التفريغ وقع بعد ما كتب
                 # ترجمة جزئية، الفرق ده هو الدليل إن فيه ملف اتحفظ فعلاً.

@@ -64,6 +64,12 @@ class FakeEngine(object):
     class Cancelled(Exception):
         pass
 
+    def video_track(self, path):
+        # الواجهة بقت بتاخد إجابة ffprobe من العامل بدل ما تسأل بنفسها؛
+        # البديل الوهمي لازم يجاوب على نفس السؤال (زي ما بيجاوب على
+        # has_video_stream)، وإلا الخيط بيموت في أول ملف.
+        return self.behavior.get("video_track", True)
+
     def begin_batch(self):
         # العامل بيسأل المحرك عن دفعة قبل ما يبدأ: الموديل بيتحمّل مرة للقايمة.
         # البديل الوهمي لازم يجاوب على نفس السؤال، وإلا الخيط بيموت في أول ملف.
