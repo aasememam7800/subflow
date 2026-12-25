@@ -563,7 +563,11 @@
   "The transcription is from an earlier attempt, continuing from there": "التفريغ ده من محاولة سابقة، وبنكمّل منه",
   "The command stopped responding (no output for %d seconds) and was stopped: %s. What it had already finished is kept: %s": "الأمر بطّل يستجيب (مفيش ناتج لمدة %d ثانية) فاتوقف: %s. اللي كان خلّصه محفوظ: %s",
   "The command stopped responding (no output for %d seconds) and was stopped: %s. It had written nothing yet, so nothing was kept.": "الأمر بطّل يستجيب (مفيش ناتج لمدة %d ثانية) فاتوقف: %s. مكانش كتب حاجة لسه، فمفيش حاجة محفوظة.",
-  "srt came with it: %s": "معاه ترجمة: %s"
+  "srt came with it: %s": "معاه ترجمة: %s",
+  "The subtitle text goes to %s, an external service.": "نص الترجمة بيروح لـ%s، وده خدمة برّه الجهاز.",
+  "The subtitle text stays on this machine: %s runs here.": "نص الترجمة بيفضل على الجهاز: %s بيشتغل هنا.",
+  "Where the subtitle text goes is not known for %s.": "مش معروف فين بيروح نص الترجمة مع %s.",
+  "%s · %s": "%s · %s"
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1129,6 +1133,10 @@
   "The transcription is from an earlier attempt, continuing from there": "The transcription is from an earlier attempt, continuing from there",
   "The command stopped responding (no output for %d seconds) and was stopped: %s. What it had already finished is kept: %s": "The command stopped responding (no output for %d seconds) and was stopped: %s. What it had already finished is kept: %s",
   "The command stopped responding (no output for %d seconds) and was stopped: %s. It had written nothing yet, so nothing was kept.": "The command stopped responding (no output for %d seconds) and was stopped: %s. It had written nothing yet, so nothing was kept.",
-  "srt came with it: %s": "srt came with it: %s"
+  "srt came with it: %s": "srt came with it: %s",
+  "The subtitle text goes to %s, an external service.": "The subtitle text goes to %s, an external service.",
+  "The subtitle text stays on this machine: %s runs here.": "The subtitle text stays on this machine: %s runs here.",
+  "Where the subtitle text goes is not known for %s.": "Where the subtitle text goes is not known for %s.",
+  "%s · %s": "%s · %s"
  }
 }

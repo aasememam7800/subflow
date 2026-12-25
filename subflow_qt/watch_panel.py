@@ -86,6 +86,13 @@ class WatchPanel(QtWidgets.QWidget):
             item.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
             layout.addWidget(item)
 
+        # السطر اللي بيقول النص بيروح فين، جنب إعداد الفولدر: هنا الشخص
+        # بيقرر يراقب فولدر، فهنا بيعرف اللي هيحصل للملفات اللي هتنزل فيه -
+        # مش في بطاقة بيعدّي عليها مرة واحدة.
+        self.disclosure = label("", "Muted", wrap=True)
+        self.disclosure.setTextFormat(QtCore.Qt.PlainText)
+        layout.addWidget(self.disclosure)
+
         row = QtWidgets.QHBoxLayout()
         self.period_label = label("", "Muted")
         self.period = QtWidgets.QComboBox()
@@ -386,9 +393,19 @@ class WatchPanel(QtWidgets.QWidget):
         self.period.setCurrentIndex(self.period.findData(self.interval))
         self.period.blockSignals(False)
         self.activity_button.setText(tr("watch_activity"))
+        self.refresh_disclosure()
         self._refresh_status()
         if self.activity_dialog:
             self._render_activity()
+
+    def refresh_disclosure(self, engine_name=None):
+        """السطر اللي بيقول النص بيروح فين، من نفس تصنيف المحرك اللي في الطابور."""
+        from . import queue as queue_module
+        if engine_name is None:
+            engine_name = str(self.settings.get("translate_engine") or "")
+        place = queue_module.engine_place(engine_name)
+        self.disclosure.setText(queue_module.disclosure_text(engine_name, place))
+        self.disclosure.setToolTip(queue_module.disclosure_text(engine_name, place))
 
     def _show_newest(self):
         self.before = None
