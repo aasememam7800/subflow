@@ -20,6 +20,13 @@ on:
   # Opened, head moved, reopened, marked ready, or the description changed.
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, edited]
+  # A merge lands on main and the pull request is closed; the two required
+  # contexts then exist nowhere, and main carries a merge nobody's gate judged.
+  # On #497 that is exactly what happened: verdict/code and verdict/readiness
+  # were skipped on the merge commit, the handover job was green, and the merge
+  # rested on a written review decision rather than on the gate's record.
+  push:
+    branches: [ main ]
   # A verdict is posted, edited or deleted: re-decide on the same head.
   issue_comment:
     types: [created, edited, deleted]
@@ -92,6 +99,10 @@ jobs:
       readiness: ${{ steps.decide.outputs.readiness }}
       code_reason: ${{ steps.decide.outputs.code_reason }}
       readiness_reason: ${{ steps.decide.outputs.readiness_reason }}
+      # على push: الـPR اللي ادمج والـhead بتاعه، عشان الطبقتين يقدروا يجيبوا
+      # الدليل من الـhead بدل ما يدّعوا إن مفيش حاجة اتحكمت.
+      pr: ${{ steps.base.outputs.pr }}
+      head: ${{ steps.base.outputs.head }}
     steps:
       - name: Resolve the base ref this gate must run from
         id: base
@@ -124,6 +135,21 @@ jobs:
             workflow_dispatch)
               ref="$(jq -r .repository.default_branch "$GITHUB_EVENT_PATH")"
               ;;
+            push)
+              # الدمج خلّى الـPR مقفول، والـcontexts المطلوبة مالهاش وجود على
+              # الـmerge commit. الحكم اللي اتحكم على الـhead هو الدليل الوحيد
+              # اللي موجود، فبنجيبه من الـmerge commit نفسه.
+              ref="$(jq -r .repository.default_branch "$GITHUB_EVENT_PATH")"
+              merged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+                          --jq '.[0] | "\(.number) \(.head.sha)"' 2>/dev/null || true)"
+              if [ -z "$merged" ]; then
+                echo "::notice::this push is not a merged pull request, so there is no head whose verdict could be carried; nothing is claimed about it"
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "pr=${merged%% *}" >> "$GITHUB_OUTPUT"
+              echo "head=${merged##* }" >> "$GITHUB_OUTPUT"
+              ;;
             *)
               ref="$(jq -r .pull_request.base.ref "$GITHUB_EVENT_PATH")"
               ;;
@@ -155,8 +181,17 @@ jobs:
             docs/review-chain.md
           sparse-checkout-cone-mode: false
 
+      # على push مفيش PR تتحكم عليه: الحكم اللي بيتنقل هو اللي اتحكم على الـhead
+      # قبل الدمج، والجوبين بتوع الطبقتين هما اللي بيتأكدوا منه. تشغيل الحكم هنا
+      # كان هيسأل عن PR مش موجود ويرجع أحمر على كل دمج.
+      - name: On main, name the head whose verdict is being carried
+        if: github.event_name == 'push' && steps.base.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          echo "this merge of pull request #${{ steps.base.outputs.pr }} carries the verdicts of head ${{ steps.base.outputs.head }}; the two required contexts check that head's evidence themselves, and a merge without a passing verdict fails there" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Decide the two verdicts
-        if: steps.base.outputs.skip != 'true'
+        if: steps.base.outputs.skip != 'true' && github.event_name != 'push'
         id: decide
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -340,8 +375,27 @@ jobs:
           RESULT: ${{ needs.verdict.outputs.code }}
           DECIDED: ${{ needs.verdict.result }}
           REASON: ${{ needs.verdict.outputs.code_reason }}
+          EVENT: ${{ github.event_name }}
+          HEAD: ${{ needs.verdict.outputs.head || github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # على main مفيش PR، فالحكم اللي بيتنقل هو اللي اتحكم على الـhead قبل
+          # الدمج. لو مش موجود، أو مش ناجح، ده «مفيش دليل» - مش نجاح.
+          if [ "${EVENT:-}" = "push" ]; then
+            if [ -z "${HEAD:-}" ]; then
+              echo "::error::verdict/code: this merge names no pull request head, so there is no verdict to carry and main carries a merge nobody judged"
+              exit 1
+            fi
+            found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" \
+                       --jq '[.check_runs[] | select(.name == "verdict/code") | .conclusion] | last // "none"')"
+            if [ "$found" != "success" ]; then
+              echo "::error::verdict/code: no evidence on main - the verdict on the merged head $HEAD is $found, not a pass; a merge without a passing verdict is a merge nobody's gate judged"
+              exit 1
+            fi
+            echo "verdict/code: pass, carried from the merged head $HEAD"
+            exit 0
+          fi
           if [ "${RESULT:-}" = "pass" ]; then
             echo "verdict/code: pass"
             exit 0
@@ -365,8 +419,27 @@ jobs:
           RESULT: ${{ needs.verdict.outputs.readiness }}
           DECIDED: ${{ needs.verdict.result }}
           REASON: ${{ needs.verdict.outputs.readiness_reason }}
+          EVENT: ${{ github.event_name }}
+          HEAD: ${{ needs.verdict.outputs.head || github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # على main مفيش PR، فالحكم اللي بيتنقل هو اللي اتحكم على الـhead قبل
+          # الدمج. لو مش موجود، أو مش ناجح، ده «مفيش دليل» - مش نجاح.
+          if [ "${EVENT:-}" = "push" ]; then
+            if [ -z "${HEAD:-}" ]; then
+              echo "::error::verdict/readiness: this merge names no pull request head, so there is no verdict to carry and main carries a merge nobody judged"
+              exit 1
+            fi
+            found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" \
+                       --jq '[.check_runs[] | select(.name == "verdict/readiness") | .conclusion] | last // "none"')"
+            if [ "$found" != "success" ]; then
+              echo "::error::verdict/readiness: no evidence on main - the verdict on the merged head $HEAD is $found, not a pass; a merge without a passing verdict is a merge nobody's gate judged"
+              exit 1
+            fi
+            echo "verdict/readiness: pass, carried from the merged head $HEAD"
+            exit 0
+          fi
           if [ "${RESULT:-}" = "pass" ]; then
             echo "verdict/readiness: pass"
             exit 0
