@@ -2406,6 +2406,7 @@
     "tests/test_ruleset_guard_history.py",
     "tests/test_script_of_counts_the_letters.py",
     "tests/test_shard_plan_unmeasured.py",
+    "tests/test_balance_does_not_merge_across_a_silence.py",
     "tests/test_split_keeps_the_line_confidence.py",
     "tests/test_ssa_text_is_text.py",
     "tests/test_stale_parts_are_swept.py",
