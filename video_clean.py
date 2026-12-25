@@ -94,6 +94,7 @@ import json
 import types
 import secrets
 import os
+import resume_marker
 import queue
 
 import atomic_write as _atomic
@@ -1819,6 +1820,169 @@ class _ShiftedSegment(object):
             self._end = float(boundary)
 
 
+CHECKPOINT_CUES = 20       # كل كام سطر بنحفظ نقطة استكمال
+CHECKPOINT_OVERLAP = 0.5    # تراكب صغير عند نقطة الاستكمال، عشان كلمة على الحد
+
+
+def _checkpoint_identity(video, settings):
+    """هوية علامة التفريغ: المصدر وإعداداته، من غير اسم المخرج.
+
+    التفريغ بيختار اسم مخرجه في كل محاولة (unique_base)، وعلامة مفتاحها اسم
+    مخرج بتضيع بالظبط في الحالة اللي محتاجينها: محاولة وقفت في النص.
+    """
+    return resume_marker.fingerprint(video, None, settings)
+
+
+def _saved_rows(video, settings):
+    """السطور اللي محفوظة من محاولة سابقة لنفس المصدر ونفس الإعدادات."""
+    identity = _checkpoint_identity(video, settings)
+    marker = resume_marker.read(WORK_DIR, video)
+    if not marker:
+        return []
+    if not resume_marker.matches(marker, identity):
+        # علامة لمصدر أو إعدادات تانية: مش بنكمّل عليها، وبنشيلها
+        resume_marker.clear(WORK_DIR, video)
+        return []
+    return resume_marker.rows(marker)
+
+
+def _save_checkpoint(video, settings, rows, complete=False):
+    return resume_marker.mark(WORK_DIR, video, _checkpoint_identity(video, settings),
+                              len(rows), complete=complete, rows=rows)
+
+
+class _SavingSegments(object):
+    """مولّد الموديل زي ما هو، ونقطة الاستكمال بتتكتب وهو بيتقرا.
+
+    العيب اللي الكلاس ده موجود عشانه: `list(segments)` كان بيجمّع كل المولّد
+    قبل حلقة الصفوف، فأي انهيار جوّه الموديل كان بيطلع من `list()` قبل ما
+    أي سطر يتكتب - والحفظ الدوري اللي في الحلقة ما كانش بيوصل له أبدًا.
+
+    الكلاس ده بيلف المولّد: كل مقطع بيعدّي زي ما هو (الحلقة هي اللي بتبني
+    الصف، بمكان واحد)، والحلقة بتقول للسجل إن الصف ده اتقبل بـ`keep()`،
+    فالحفظ بيحصل على الصفوف المقبولة فعلًا - مش على كل مقطع شافه الموديل.
+    ولو المولّد وقع، بنحفظ آخر دفعة مكتملة **قبل** ما نرمي الاستثناء فوق،
+    فالانهيار ما بيبلعش الشغل اللي خلص.
+    """
+
+    def __init__(self, segments, video, settings):
+        self._segments = segments
+        self._video = video
+        self._settings = settings
+        self.rows = []
+        self.segments = []
+        self.saved_at = 0
+
+    def __iter__(self):
+        try:
+            for segment in self._segments:
+                # المولّد بيتقرا مرة واحدة: الصف بيتقبل في الحلقة زي ما هو،
+                # والمقاطع بتتجمّع هنا عشان الكاش يتكتب بعد الحلقة على تفريغ
+                # خلص، مش على تفريغ وقع في نصه.
+                self.segments.append(segment)
+                yield segment
+        except BaseException:
+            # الانهيار بيسيب اللي خلص: الحفظ قبل الرمي، مش بعده
+            if len(self.rows) > self.saved_at:
+                _save_checkpoint(self._video, self._settings, self.rows)
+                self.saved_at = len(self.rows)
+            raise
+
+    def keep(self, row):
+        """الحلقة بتقول إن الصف ده مقبول. مكان واحد بيقرر إيه هو الصف."""
+        self.rows.append(row)
+        if len(self.rows) % CHECKPOINT_CUES == 0:
+            # النقطة بتتكتب والسطر اللي بعده لسه ما اتفرّغش، فمحاولة بتقع
+            # بعد كده بترجع من هنا مش من الأول
+            _save_checkpoint(self._video, self._settings, self.rows)
+            self.saved_at = len(self.rows)
+
+
+def _clear_checkpoint(video):
+    resume_marker.clear(WORK_DIR, video)
+
+
+class _ShiftedSegment(object):
+    """مقطع من نافذة: وقته مطلق، وباقي خصائصه زي ما المولّد طلعها."""
+
+    def __init__(self, segment, offset, language="", text=None):
+        self._segment = segment
+        self._offset = offset
+        self.language = language
+        self.text = text
+        self._end = None
+
+    def __getattr__(self, name):
+        return getattr(self._segment, name)
+
+    @property
+    def start(self):
+        return self._segment.start + self._offset
+
+    @property
+    def end(self):
+        return self._end if self._end is not None else self._segment.end + self._offset
+
+    def trim_to(self, boundary):
+        """قص آخر السطر عند حد النافذة الجديدة: التراكب ما يبانش مرتين."""
+        if boundary > self.start + 0.01:
+            self._end = float(boundary)
+
+
+class _ResumedSegments(object):
+    """مقاطع محاولة مكمّلة: أوقاتها مطلقة، ومجلد القص بيعيش لحد آخر مقطع.
+
+    المولّد ما بيقبلش «ابدأ من ثانية»، فبنقص الصوت من آخر سطر محفوظ. القص
+    بيسيب مجلد، والمجلد ما ينفعش يتشال قبل ما المقاطع تتقرا، فبيتشال في
+    finally حول التكرار نفسه - سواء الشغل خلص أو وقع.
+    """
+
+    def __init__(self, folder, segments, offset, saved_rows):
+        self._folder = folder
+        self._segments = segments
+        self._offset = offset
+        self._last_end = float(saved_rows[-1][1]) if saved_rows else 0.0
+        self._last_text = saved_rows[-1][2] if saved_rows else ""
+
+    def __iter__(self):
+        first = True
+        try:
+            for segment in self._segments:
+                if segment.end + self._offset <= self._last_end + 1e-6:
+                    continue          # السطر ده اتفرّغ في المحاولة اللي قبلها
+                text = segment.text
+                if first and self._last_text:
+                    text = qc.drop_seam_repeat(self._last_text, text)
+                if not str(text or "").strip():
+                    continue
+                first = False
+                yield _ShiftedSegment(segment, self._offset,
+                                      str(getattr(segment, "language", "") or ""), text)
+        finally:
+            qc.remove_slice_folder(self._folder)
+
+
+def _resumed_transcribe(model, path, kwargs, saved_rows, duration, ffmpeg):
+    """تفريغ من نقطة الاستكمال، أو من الأول لو مفيش نقطة أو القص فشل."""
+    start = float(saved_rows[-1][1]) - CHECKPOINT_OVERLAP if saved_rows else 0.0
+    if start <= 0 or duration <= 0:
+        return model.transcribe(path, **kwargs)
+    sliced = qc.slice_audio(path, start, duration, ffmpeg=ffmpeg)
+    if not sliced:
+        log("Could not cut the audio at %.2f s to resume the transcription; "
+            "starting it from the beginning" % start)
+        return model.transcribe(path, **kwargs)
+    folder, clip = sliced
+    try:
+        found, info = model.transcribe(clip, **kwargs)
+    except Exception:
+        qc.remove_slice_folder(folder)
+        raise
+    log("Resuming the transcription at %.2f s (%d line(s) are already done)"
+        % (start, len(saved_rows)))
+    return _ResumedSegments(folder, found, start, saved_rows), info
+
+
 def speech_silences(path):
     """فترات السكوت في ملف الصوت، من VAD الموديل نفسه مش من كشف طاقة.
 
@@ -2278,6 +2442,8 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
     asr_track = speech
     cached_transcript = load_transcript(transcript_path, transcript_state)
     window_langs = []
+    # التفريغ المتعاد من الكاش مالوش نقطة استكمال: هو خلص أصلًا.
+    saved_rows = []
     if cached_transcript is not None:
         # المحاولة اللي فاتت فكّت الترميز خلاص: بنكمّل من التفريغ المحفوظ بدل ما
         # نعيد أغلى خطوة في الملف كله عشان خطوة بعدها فشلت.
@@ -2324,6 +2490,8 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
 
         on_status(msg("Transcribing"))
         asr_track = speech
+        # نقطة استكمال لنفس المصدر ونفس الإعدادات: بنكمّل من آخر سطر محفوظ
+        saved_rows = _saved_rows(video, settings)
         # ملف بيغيّر لغته ما ينفعش يتفرّغ بلغة واحدة: المولّد بيقرر لغة لكل نداء.
         # بنقيس لغة كل نافذة بنداء خفيف الأول؛ لو اللغات واحدة، التفريغ زي الأول
         # بالظبط، فالميزة ما بتكلّفش ملف عادي تفريغ إضافي.
@@ -2337,6 +2505,13 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
         if mixed:
             log("The file changes language across %d window(s): %s"
                 % (len(windows), ", ".join(language or "?" for language in languages)))
+            if saved_rows:
+                # النوافذ بتتفلتر بعدها بحارس الكلام، فنقطة محفوظة على حدودها
+                # كانت هتخزّن سطور قبل الفلتر. الملف ده يبدأ من الأول.
+                log("This file changes language across windows, so a saved checkpoint "
+                    "does not apply; transcribing it from the beginning")
+                _clear_checkpoint(video)
+                saved_rows = []
             segments, window_langs = windowed_transcribe(
                 model, asr_track, windows, kwargs, tool_path("ffmpeg"))
             info = None
@@ -2353,8 +2528,12 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
             if LAST_DETECTED:
                 log("Dominant language for translation and burn: %s" % LAST_DETECTED)
         else:
-            segments, info = model.transcribe(asr_track, **kwargs)
+            segments, info = _resumed_transcribe(model, asr_track, kwargs, saved_rows,
+                                                 total_seconds, tool_path("ffmpeg"))
             duration = getattr(info, "duration", 0) or 0
+            if saved_rows:
+                # المدة اللي الحكم بيتقاس عليها هي مدة الملف، مش مدة الجزء المكمّل
+                duration = total_seconds
         # Denoise can erase weak speech before the VAD ever lets Whisper see it.
         # If VAD kept nothing, retry once on the same track before denoising.
         if (not mixed and speech != before_denoise
@@ -2363,11 +2542,16 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
                 raise Cancelled()
             log("Voice activity detection kept no audio after denoising; retrying without denoise")
             asr_track = before_denoise
+            if saved_rows:
+                log("The checkpoint does not apply to the retry without denoise; "
+                    "transcribing from the beginning")
+                saved_rows = []
             segments, info = model.transcribe(asr_track, **kwargs)
             duration = getattr(info, "duration", 0) or duration
-        segments = list(segments)
-        save_transcript(transcript_path, transcript_state, segments, mixed,
-                        window_langs, info, duration)
+        # المولّد بيتقرا في الحلقة سطر بسطر، مش `list()` قبله: الحفظ الدوري
+        # بيلحق يشتغل قبل أي انهيار، والكاش بيتكتب بعد الحلقة - أي على تفريغ
+        # خلص. القاعدة اللي كانت «الكاش الأول وبعدين النقطة» اتغيّرت لسبب:
+        # الصفوف ما بتوجدش قبل ما المولّد يخلص، فحفظ النقطة كان مستحيل.
     log("Voice activity detection kept %s of %.3f s" % (
         getattr(info, "duration_after_vad", "unknown"), duration))
     if not mixed:
@@ -2402,6 +2586,11 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
         index = bisect_left(ends, segment.start)
         return index == len(starts) or starts[index] > segment.end
 
+    # اللف بيتعمل هنا، على أي طريق وصّل لهنا: تفريغ جديد، ولا تفريغ متعاد
+    # من الكاش. الحلقة بتقرا من اللف مش من المولّد، فالحفظ الدوري بيلحق
+    # يشتغل قبل أي انهيار.
+    saving = _SavingSegments(segments, video, settings)
+    segments = saving
     rows = []
     word_clock = []
     decoded_rows = []
@@ -2432,7 +2621,8 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
                 % (segment.start, segment.end, reason,
                    signal["no_speech_prob"], signal["avg_logprob"]))
         else:
-            rows.append(row)
+            # الصف بيتقبل في مكان واحد: السجل هو اللي بيحفظ، والحلقة بتقرا منه
+            saving.keep(row)
             signals.append(signal)
             for word in (getattr(segment, "words", None) or []):
                 word_clock.append((word.start, word.end, word.word))
@@ -2452,6 +2642,19 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
             report(14 + int(81 * share),
                    human_seconds(left) if left is not None else None,
                    msg("Finished %d%% of the audio", int(share * 100)))
+
+    rows = saving.rows
+    if saved_rows:
+        # المحاولة المكمّلة: السطور اللي خلصت في المحاولة اللي قبلها بتتقدّم
+        # الصفوف الجديدة، والقوايم المتوازية معاها بتتقدّم بنفس الطول عشان
+        # كل قراءة بالفهرس تفضل على نفس السطر.
+        rows = list(saved_rows) + rows
+        signals = [None] * len(saved_rows) + signals
+        row_languages = [""] * len(saved_rows) + row_languages
+    # التفريغ خلص (المولّد رجع لوحده): ده الوقت اللي يتكتب فيه الكاش. تفريغ
+    # وقع بيرمي قبل السطر ده، فالكاش ما بيتكتبش لملف ما خلصش أبدًا.
+    save_transcript(transcript_path, transcript_state, saving.segments, mixed,
+                    window_langs, info, duration)
 
     if job["cancel"].is_set():
         raise Cancelled()
@@ -2483,6 +2686,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
         LAST_DETECTED = ""
         note = msg("No speech found in this file")
         log("No speech found in this file; no subtitles written")
+        _clear_checkpoint(video)
         on_status(note)
         report(100, None, note)
         return "", "", extras, 0
@@ -2494,6 +2698,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
                           completeness["tail_gap"] or 0))
 
     fingerprint(rows, settings, duration)
+    _save_checkpoint(video, settings, rows)
 
     on_status(msg("Saving the files"))
     report(96)
@@ -2548,6 +2753,9 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
     if completeness["verdict"] == "suspect":
         on_status(msg("The transcript ends well before the end of the "
                       "file; check the tail before translating or burning"))
+    # الشغل خلص: النقطة بتتشال. الحالة الوحيدة اللي بتفضل فيها هي «مبتور»،
+    # لأن هناك الملف محتاج محاولة تانية تكمّل من نفس المكان.
+    _clear_checkpoint(video)
 
     note = ""
     if audio_fallbacks and speech_from == "original":
