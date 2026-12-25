@@ -2451,6 +2451,7 @@
     "tests/test_the_cut_never_splits_a_tag.py",
     "tests/test_a_cue_ends_where_its_word_does.py",
     "tests/test_the_report_survives_a_resume.py",
-    "tests/test_one_file_one_state.py"
+    "tests/test_one_file_one_state.py",
+    "tests/test_a_failed_translation_is_not_a_skipped_one.py"
   ]
 }

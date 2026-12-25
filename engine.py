@@ -1162,6 +1162,7 @@ AUTO_NOTE_NO_VIDEO = "no_video"
 AUTO_NOTE_BURN = _filestate.NOTE_BURN
 AUTO_NOTE_BLOCKED = "blocked_cues"
 AUTO_NOTE_ALREADY = _filestate.NOTE_ALREADY
+AUTO_NOTE_TRANSLATE_FAILED = _filestate.NOTE_TRANSLATE_FAILED
 
 
 _LAST_MERGE = {}
@@ -1421,7 +1422,8 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
     on_status = on_status or (lambda text: None)
     progress = progress or (lambda *args: None)
     out = {"srt": srt, "lines": 0, "translated": "", "burned": "", "notes": [],
-           "errors": [], "state": _filestate.DONE, "already_in": "", "engine": ""}
+           "errors": [], "state": _filestate.DONE, "already_in": "", "engine": "",
+           "translation": ""}
 
     def note(code, step=None, error=None):
         """تسجيل خطوة اتخطّت أو فشلت: رمز في notes، ورسالة الخطأ لو فيه."""
@@ -1433,6 +1435,9 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
 
     def finish():
         out["state"] = _filestate.state_for(out["notes"])
+        # السبب بيتحسب من نفس الملاحظات، فالصف والتقرير يقولو «وقعت» ولا
+        # «اتخطّت» بدل ما الاتنين يبقوا «من غير ترجمة» وخلاص.
+        out["translation"] = _filestate.translation_reason(out["notes"])
         return out
 
     family = current_family(settings, srt)
@@ -1547,7 +1552,7 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
                 raise
             except Exception as error:
                 log_exception("Automatic translation failed")
-                note(AUTO_NOTE_TRANSLATE, error=error)
+                note(AUTO_NOTE_TRANSLATE_FAILED, step=AUTO_NOTE_TRANSLATE, error=error)
 
     if not has_video_stream(video):
         _vc.log("Audio input - skipping the burn step")
@@ -1574,6 +1579,12 @@ def auto_after(video, srt, settings, on_status, job=None, progress=None,
         out["notes"].append(AUTO_NOTE_BLOCKED)
         out["state"] = _filestate.state_for(out["notes"])
     if settings.get("auto_burn", True):
+        # النص اللي بيتحرق بيتقال: ملف بيتحرق بنص المصدر بعد ترجمة وقعت مش
+        # زي ملف اتحرق بترجمته، واللي بيقرا السجل لازم يعرف إيه اللي اتحرق.
+        source_text = not out["translated"]
+        out["burn_text"] = "source" if source_text else "translated"
+        if source_text:
+            _vc.log("Burning the source text: there is no translation for this file")
         on_status(_i18n.t("Burning the subtitles into the video (re-encode, takes time)"))
         try:
             out["burned"] = burn(video, srt, job, on_status, auto_style(settings, srt),
