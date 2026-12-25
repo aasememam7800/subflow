@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import hymt3  # noqa: E402
@@ -92,7 +93,13 @@ class DownloadTests(unittest.TestCase):
             opener=lambda req, timeout=0: FakeResponse(DATA, status=200))
         self.assertTrue(hymt3.verify_model(self.dir, spec))
 
-    def test_bad_sha_never_activates_and_keeps_part(self):
+    def test_bad_sha_never_activates_and_drops_the_complete_part(self):
+        """حجم صح وبصمة غلط: الجزء ده كامل ومش النموذج، فما يفضلش على القرص.
+
+        الحجم بيتأكد قبل البصمة، فالوصول للبصمة معناه إن مفيش بايت ناقص
+        نستكمله. الاحتفاظ بيه كان بيخلي كل محاولة جاية تقرا نفس البايتات
+        الغلط وتفشل، والنموذج ما يتركبش أبدًا.
+        """
         bad = b"Z" * len(DATA)
         with self.assertRaises(hymt3.HyMT3Error):
             hymt3.download_model(
@@ -100,8 +107,42 @@ class DownloadTests(unittest.TestCase):
                 opener=lambda req, timeout=0: FakeResponse(bad))
         self.assertFalse(os.path.exists(
             os.path.join(self.dir, "hy-mt3.gguf")))
-        self.assertTrue(os.path.exists(
-            os.path.join(self.dir, "hy-mt3.gguf.part")))
+        self.assertFalse(os.path.exists(
+            os.path.join(self.dir, "hy-mt3.gguf.part")),
+            "the part that failed the fingerprint was kept for a resume that "
+            "can never succeed")
+
+    def test_a_part_that_can_never_match_is_dropped_and_the_next_attempt_installs(self):
+        """الباب هنا هو باب الاستكمال: جزء كامل موجود على القرص قبل الطلب.
+
+        السيرفر الحقيقي بيرد 416 على Range بيبدأ عند آخر بايت، والكود القديم
+        كان بيقرا 416 على إنها «الملف كامل» وبعدين يفشل على البصمة ويسيب
+        الجزء - فالمحاولة اللي بعدها بتعمل نفس الحاجة بالظبط.
+        """
+        spec = spec_for()
+        part = os.path.join(self.dir, "hy-mt3.gguf.part")
+        with open(part, "wb") as handle:
+            handle.write(b"Z" * len(DATA))
+        hymt3._write_meta(part, {"url": spec.url, "sha256": spec.sha256,
+                                 "size": spec.size, "etag": '"v1"'})
+        asked = []
+
+        def server(request, timeout=0):
+            headers = {key.lower(): value for key, value in request.header_items()}
+            asked.append(headers)
+            if headers.get("range"):
+                raise urllib.error.HTTPError(
+                    spec.url, 416, "range not satisfiable", {}, None)
+            return FakeResponse(DATA, headers={"ETag": '"v1"'})
+
+        with self.assertRaises(hymt3.HyMT3Error):
+            hymt3.download_model(self.dir, spec, consent=True, opener=server)
+        self.assertFalse(os.path.exists(part),
+                         "the part was kept, so every later attempt re-reads it")
+        hymt3.download_model(self.dir, spec, consent=True, opener=server)
+        self.assertNotIn("range", asked[-1],
+                         "the second attempt asked for a range instead of starting over")
+        self.assertTrue(hymt3.verify_model(self.dir, spec))
 
     def test_cancel_keeps_partial_for_resume(self):
         cancel = threading.Event()
