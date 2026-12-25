@@ -11,6 +11,7 @@
 """
 import json
 import os
+import subprocess
 import sys
 import urllib.request
 
@@ -42,25 +43,40 @@ def published_version(releases):
     return best
 
 
-def check(tree_version, published, allow_equal=False):
-    """بترمي لو الشجرة مش قدام المنشور، وبترجّع الشجرة لو قدامه.
+def base_version(root, base):
+    """APP_VERSION عند الـbase، أو None لو مقدرناش نقراه.
 
-    `allow_equal` للـpush على main بعد إصدار: الشجرة ساعتها بتحمل رقم الإصدار
-    نفسه عن قصد، ولازم ترجع تسبقه عند أول تغيير. المساواة مسموحة هناك، والأقدم
-    لأ - والفرق بين الحالتين هو اللي بيمنع البوّابة من إنها تبقى حمرا كل يوم
-    بعد إصدار، وده اللي بيعلّم الناس يتجاهلوا الأحمر.
+    القاعدة كلها بتقوم على سؤال واحد: هل الرقم اتغيّر في الـPR؟ فمحتاجين رقم
+    الأساس، مش بس رقم الشجرة.
     """
+    if not base:
+        return None
+    result = subprocess.run(["git", "-C", root, "show", "%s:video_clean.py" % base],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    if result.returncode != 0:
+        return None
+    found = version_stamp.APP_VERSION_LINE.search(result.stdout or "")
+    return found.group(1) if found else None
+
+
+def check(tree_version, published, base=None):
+    """الرقم مينفعش يتغيّر إلا لحاجة قدام المنشور.
+
+    - الـPR اللي مش بيلمس الرقم بيعدّي على أي حدث: main بيحمل رقم الإصدار نفسه
+      عن قصد بين الإصدار والتغيير اللي بعده، ومفيش حاجة اتغيّرت في الإصدار.
+    - الـPR اللي بيغيّر الرقم لازم يحطه قدام المنشور. المساواة أو الأقدم أحمر،
+      على أي حدث - ودي الحالة اللي كانت بتعدّي لما المساواة كانت مسموحة بالحدث:
+      PR بيرجّع الرقم لرقم منشور.
+    """
+    if base is not None and str(tree_version) == str(base):
+        return tree_version          # الرقم ما اتغيّرش
     if not published:
         return tree_version          # مفيش إصدار منشور: كل حاجة قدامه
-    tree_key = version_stamp.version_tuple(tree_version)
-    published_key = version_stamp.version_tuple(published)
-    if allow_equal and tree_key == published_key:
-        return tree_version
-    if tree_key <= published_key:
+    if version_stamp.version_tuple(tree_version) <= version_stamp.version_tuple(published):
         raise VersionNotAhead(
-            "the tree says %s and the published release is %s: an update is only "
-            "offered when the tree's number is greater, so this build would reach "
-            "nobody" % (tree_version, published))
+            "the tree changes the version to %s and the published release is %s: a "
+            "number may only change to something ahead of the published one, or the "
+            "build it names would reach nobody" % (tree_version, published))
     return tree_version
 
 
@@ -75,25 +91,37 @@ def latest_release(repo, token):
 
 
 def self_test():
-    """البوّابة على الحالات اللي بتفرق: مساوية، أقدم، أحدث."""
-    check("4.1.0", "4.0.0")
-    check("4.1.0", "")
-    for tree, published in (("4.0.0", "4.0.0"), ("4.0.0", "4.1.0")):
+    """البوّابة على الحالات اللي بتفرق، على القاعدة كما هي مكتوبة."""
+    check("4.1.0", "4.0.0", base="4.0.0")          # اتغيّر لقدام: يعدّي
+    check("4.0.0", "4.0.0", base="4.0.0")          # ما اتغيّرش: يعدّي
+    for tree, published, base in (("4.0.0", "4.0.0", "4.1.0"),   # رجع لرقم منشور
+                                  ("4.0.0", "4.1.0", "4.2.0"),   # أقدم من المنشور
+                                  ("4.1.0", "4.1.0", "4.0.0"),  # ساوي المنشور
+                                  ("4.0.0", "4.0.0", None)):     # ما فيش أساس: بيتعامل كتغيير
         try:
-            check(tree, published)
+            check(tree, published, base=base)
         except VersionNotAhead:
             continue
-        raise SystemExit("the gate passed %s against %s, so it cannot fail" % (tree, published))
-    print("version gate self-test: it fails on equal and older, and passes on newer")
+        raise SystemExit("the gate passed %s against %s from %s, so it cannot fail"
+                         % (tree, published, base))
+    print("version gate self-test: a changed number must be ahead; an unchanged one passes")
 
 
 def main(argv):
     if "--self-test" in argv:
         self_test()
         return 0
-    allow_equal = "--allow-equal" in argv
+    base = ""
+    if "--base" in argv:
+        index = argv.index("--base")
+        if index + 1 < len(argv):
+            base = argv[index + 1]
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     tree_version = version_stamp.app_version(root)
+    base_number = base_version(root, base)
+    if base_number is not None and base_number == tree_version:
+        print("the version did not change (%s), so there is nothing to judge" % tree_version)
+        return 0
     repo = os.environ.get("GITHUB_REPOSITORY") or "aasememam7800/subflow"
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
     try:
@@ -103,11 +131,8 @@ def main(argv):
               "this tree, and a check that cannot judge is not a pass" % (error,))
         return 1
     published = published_version(releases)
-    check(tree_version, published, allow_equal=allow_equal)
-    if allow_equal and published and tree_version == published:
-        print("main carries the released number %s: allowed on a push to main, and the "
-              "next change must be ahead of it" % (tree_version,))
-    print("the tree says %s and the latest published release is %s"
+    check(tree_version, published, base=base_number)
+    print("the tree changes the version to %s; the latest published release is %s"
           % (tree_version, published or "(none)"))
     return 0
 

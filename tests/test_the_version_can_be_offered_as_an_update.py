@@ -54,11 +54,21 @@ class TheGateRefusesAnInvisibleBuildTest(unittest.TestCase):
                     {"tag_name": "nightly", "draft": False, "prerelease": False}]
         self.assertEqual("4.1.5", version_ahead.published_version(releases))
 
-    def test_equality_is_allowed_only_when_asked(self):
-        """على push لـmain بعد إصدار، رقم الإصدار نفسه مسموح - والأقدم لأ."""
-        self.assertEqual("4.0.0", version_ahead.check("4.0.0", "4.0.0", allow_equal=True))
+    def test_a_version_that_did_not_move_passes_on_any_event(self):
+        """main بيحمل رقم الإصدار نفسه بين الإصدار والتغيير اللي بعده - مش عطل."""
+        self.assertEqual("4.0.0", version_ahead.check("4.0.0", "4.0.0", base="4.0.0"))
+
+    def test_a_version_set_back_to_a_published_number_is_refused(self):
+        """الحالة اللي كانت بتعدّي لما المساواة كانت مسموحة بالحدث."""
         with self.assertRaises(version_ahead.VersionNotAhead):
-            version_ahead.check("3.9.0", "4.0.0", allow_equal=True)
+            version_ahead.check("4.0.0", "4.0.0", base="4.1.0")
+
+    def test_a_version_that_moved_backwards_is_refused(self):
+        with self.assertRaises(version_ahead.VersionNotAhead):
+            version_ahead.check("4.0.0", "4.1.0", base="4.2.0")
+
+    def test_a_version_that_moved_ahead_passes(self):
+        self.assertEqual("4.1.0", version_ahead.check("4.1.0", "4.0.0", base="4.0.0"))
 
 
 class EveryPlaceTheNumberIsWrittenTest(unittest.TestCase):
