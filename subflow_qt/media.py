@@ -10,7 +10,7 @@ import random
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from subtitles import DEFAULT_OUTLINE
+from subtitles import DEFAULT_OUTLINE, reading_speed
 
 from . import bidi, burn_text, theme
 from .strings import tr
@@ -1053,7 +1053,7 @@ class LineDetail(QtWidgets.QWidget):
         self.to_edit.setText(bidi.srt_stamp(line.end))
         self.flag_btn.setChecked(bool(line.flagged))
         seconds = max(0.1, line.end - line.start)
-        speed = len(line.text) / seconds
+        speed = reading_speed(line.text, seconds)
         self.speed.setText(tr("reading_speed") % bidi.number("%.0f" % speed, tr("chars_second")))
         self.speed_bar.setValue(int(max(0, min(100, speed * 4))))
         self._paint_style()
