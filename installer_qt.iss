@@ -1,5 +1,5 @@
 ; Mihbar 4 installer (Qt UI) for the one-folder build in dist\Mihbar4.
-; Build: ISCC.exe /DMyAppVersion=4.0.0 installer_qt.iss
+; Build: ISCC.exe /DMyAppVersion=4.1.0 installer_qt.iss
 ;
 ; NOT VERIFIED ON WINDOWS. It is written to match installer.nsi (the Tk one) step for step,
 ; but nobody has run makensis on it yet, and the installer has never been installed on a
