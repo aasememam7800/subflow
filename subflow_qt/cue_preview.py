@@ -134,7 +134,12 @@ def still_current(previewed, current):
     """
     if previewed is None or current is None:
         return False
-    return tuple(previewed) == tuple(current)
+    try:
+        return tuple(previewed) == tuple(current)
+    except TypeError:
+        # اللي مش كارت (رقم قديم مثلاً) مش «حالي»: الحارس بيقفل على الخطأ بدل
+        # ما يرمي استثناء جوه مسار الرسم.
+        return False
 
 
 def _stop(proc):

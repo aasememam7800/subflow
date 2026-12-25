@@ -65,6 +65,11 @@ class StillCurrentTests(unittest.TestCase):
                          "the index-only rule stopped accepting stale frames, so this "
                          "test no longer describes the defect it was written for")
 
+    def test_something_that_is_not_a_cue_is_not_current(self):
+        """رقم قديم أو أي حاجة مش كارت: لا، مش استثناء جوه مسار الرسم."""
+        self.assertFalse(cue_preview.still_current(0, cue(1, "x")))
+        self.assertFalse(cue_preview.still_current(cue(1, "x"), 7))
+
     def test_nothing_previewed_is_not_current(self):
         self.assertFalse(cue_preview.still_current(None, cue(1, "x")))
         self.assertFalse(cue_preview.still_current(cue(1, "x"), None))
