@@ -89,6 +89,7 @@ except Exception:
 from bisect import bisect_left
 import importlib.util
 import json
+import types
 import os
 import queue
 
@@ -1351,7 +1352,7 @@ RUNS_DIR_NAME = "runs"
 # اللي محاولة فاشلة بتسيبه عشان اللي بعدها تكمّل منه: الصوت المستخرج، الكاش،
 # الصوت المنزوع الضوضاء، وفصل الموسيقى. الأسماء دي ثابتة عن قصد: المحاولة
 # الجاية بتدور عليها في نفس المكان اللي كانت فيه قبل ما الفولدرات تتفرّق.
-SAVED_WORK_NAMES = ("audio.wav", "cache.json", "speech_clean.wav", "sep")
+SAVED_WORK_NAMES = ("audio.wav", "cache.json", "speech_clean.wav", "sep", "transcript.json")
 # فولدر تشغيل ما اتلمسش ٢٤ ساعة صاحبه مات من غير ما يقفل (Task Manager،
 # كهربا). أطول تشغيل بيكتب في فولدره كل شوية، فالعمر ده مش ممكن يكون تشغيل حي.
 STALE_RUN_SECONDS = 24 * 3600
@@ -1526,6 +1527,106 @@ def cache_reusable(cache, signature, offset):
     except Exception:
         same_offset = False
     return bool(signature) and stored == signature and same_offset
+
+
+TRANSCRIPT_SCHEMA = "subflow.transcript/v1"
+# لو طريقة التفريغ نفسها اتغيّرت (نداء المولّد، الفلاتر، الترتيب)، النسخة دي
+# بتتغيّر معاها فالكاش القديم ما بيتقراش. رقم في الكود، مش تاريخ.
+TRANSCRIPT_VERSION = 1
+
+
+def _file_stamp(path):
+    """بصمة الملف اللي التفريغ اتغذّى عليه: حجمه ووقت تعديله."""
+    try:
+        return {"size": os.path.getsize(path), "mtime": int(os.path.getmtime(path))}
+    except Exception:
+        return None
+
+
+def transcript_key(signature, offset, speech, settings):
+    """مفتاح التفريغ: كل حاجة بتغيّر النص اللي بيطلع.
+
+    المصدر (مسار/حجم/وقت) + إزاحته + الملف اللي المولّد سمعه فعلًا + الإعدادات
+    اللي بتغيّر التفريغ نفسه. أي اختلاف = تفريغ تاني، ومفيش إعادة استخدام.
+    """
+    return {"schema": TRANSCRIPT_SCHEMA,
+            "version": TRANSCRIPT_VERSION,
+            "signature": signature,
+            "audio_offset": round(float(offset or 0.0), 3),
+            "speech": _file_stamp(speech),
+            "language": str(settings.get("language") or ""),
+            "quality": str(settings.get("quality") or settings.get("model") or ""),
+            "device": str(settings.get("device") or ""),
+            "denoise": bool(settings.get("denoise")),
+            "demucs": bool(settings.get("demucs")),
+            "skip_silence": bool(settings.get("skip_silence")),
+            "model_by_language": bool(settings.get("model_by_language"))}
+
+
+class CachedWord(object):
+    """كلمة من محاولة سابقة بنفس الخصائص اللي المولّد بيرجّعها."""
+
+    __slots__ = ("start", "end", "word")
+
+    def __init__(self, start, end, word):
+        self.start = start
+        self.end = end
+        self.word = word
+
+
+class CachedSegment(object):
+    """مقطع من محاولة سابقة: نفس الخصائص اللي التفريغ بيطلّعها، بلا موديل."""
+
+    def __init__(self, record):
+        self.start = float(record.get("start") or 0.0)
+        self.end = float(record.get("end") or 0.0)
+        self.text = str(record.get("text") or "")
+        self.language = str(record.get("language") or "")
+        self.avg_logprob = record.get("avg_logprob")
+        self.no_speech_prob = record.get("no_speech_prob")
+        self.compression_ratio = record.get("compression_ratio")
+        self.words = [CachedWord(float(word[0]), float(word[1]), str(word[2]))
+                      for word in record.get("words") or []]
+
+
+def save_transcript(path, key, segments, mixed, window_langs, info, duration):
+    """بيكتب التفريغ جنب الشغل، عشان محاولة بعد كده ما تعيدش فك الترميز."""
+    payload = {"key": key,
+               "mixed": bool(mixed),
+               "window_langs": list(window_langs or []),
+               "duration": float(duration or 0),
+               "duration_after_vad": getattr(info, "duration_after_vad", None),
+               "language": str(getattr(info, "language", "") or ""),
+               "language_probability": getattr(info, "language_probability", None),
+               "segments": [{"start": float(segment.start), "end": float(segment.end),
+                             "text": str(segment.text),
+                             "language": str(getattr(segment, "language", "") or ""),
+                             "avg_logprob": getattr(segment, "avg_logprob", None),
+                             "no_speech_prob": getattr(segment, "no_speech_prob", None),
+                             "compression_ratio": getattr(segment, "compression_ratio", None),
+                             "words": [[float(word.start), float(word.end), str(word.word)]
+                                       for word in (getattr(segment, "words", None) or [])]}
+                            for segment in segments]}
+    try:
+        with atomic_write(path, encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+    except Exception:
+        # الكاش راحة مش نتيجة: فشل كتابته ما يوقفش الشغل
+        diag.swallowed()
+
+
+def load_transcript(path, key):
+    """تفريغ محفوظ لو نفس الشغل بالظبط، وإلا None."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or payload.get("key") != key:
+        return None
+    if not isinstance(payload.get("segments"), list):
+        return None
+    return payload
 
 
 MULTI_WINDOW_MIN = 45.0   # أقصر ملف يستاهل يتفرّغ بنوافذ بلغات مختلفة
@@ -2011,66 +2112,103 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
     log("Transcription timing: compute_type=%s, word timestamps on, vad=on"
         % model_args(settings).get("compute_type"))
 
-    if settings.get("model_by_language") and settings.get("language") in (None, "", "auto"):
-        # كشف اللغة بنداء خفيف (بدون تايم كودات) قبل ما نشغّل الموديل على الفيديو كله
-        try:
-            probe, probe_info = model.transcribe(speech, beam_size=1, vad_filter=True,
-                                                 without_timestamps=True,
-                                                 condition_on_previous_text=False)
-            del probe
-            probed = str(getattr(probe_info, "language", "") or "")
-            wanted = model_for_language(probed, chosen)
-            if probed and wanted != chosen:
-                log("Language %s: switching the model from %s to %s" % (probed, chosen, wanted))
-                chosen = wanted
-                model = WhisperModel(chosen, **model_args(settings))
-        except Exception:
-            log("Language probe failed, keeping the %s model:\n%s"
-                % (chosen, traceback.format_exc()))
-
-    on_status(msg("Transcribing"))
+    transcript_path = os.path.join(work, "transcript.json")
+    transcript_state = transcript_key(signature, offset, speech, settings)
+    # المسار اللي التفريغ اتغذّى عليه: بيتحدد في الحالتين، لأن الفحص اللي بعد
+    # التفريغ بيسأل هل الصوت ده هو الأصلي ولا نسخة معالجة.
     asr_track = speech
-    # ملف بيغيّر لغته ما ينفعش يتفرّغ بلغة واحدة: المولّد بيقرر لغة لكل نداء.
-    # بنقيس لغة كل نافذة بنداء خفيف الأول؛ لو اللغات واحدة، التفريغ زي الأول
-    # بالظبط، فالميزة ما بتكلّفش ملف عادي تفريغ إضافي.
-    windows = []
-    languages = []
-    if settings["language"] == "auto" and total_seconds >= MULTI_WINDOW_MIN:
-        windows = qc.plan_windows(total_seconds, speech_silences(asr_track))
-        if len(windows) > 1:
-            languages = window_languages(model, asr_track, windows, tool_path("ffmpeg"))
-    mixed = len({language for language in languages if language}) > 1
-    if mixed:
-        log("The file changes language across %d window(s): %s"
-            % (len(windows), ", ".join(language or "?" for language in languages)))
-        segments, window_langs = windowed_transcribe(
-            model, asr_track, windows, kwargs, tool_path("ffmpeg"))
-        info = None
-        duration = total_seconds
-        # اللغة الأغلب: اللي بتظهر في أكتر نوافذ، والأولى لو التعادل
-        best, best_count = "", 0
-        for language in window_langs:
-            if not language:
-                continue
-            count = window_langs.count(language)
-            if count > best_count:
-                best, best_count = language, count
-        LAST_DETECTED = best
-        if LAST_DETECTED:
-            log("Dominant language for translation and burn: %s" % LAST_DETECTED)
+    cached_transcript = load_transcript(transcript_path, transcript_state)
+    window_langs = []
+    if cached_transcript is not None:
+        # المحاولة اللي فاتت فكّت الترميز خلاص: بنكمّل من التفريغ المحفوظ بدل ما
+        # نعيد أغلى خطوة في الملف كله عشان خطوة بعدها فشلت.
+        segments = [CachedSegment(record) for record in cached_transcript.get("segments") or []]
+        mixed = bool(cached_transcript.get("mixed"))
+        window_langs = list(cached_transcript.get("window_langs") or [])
+        duration = float(cached_transcript.get("duration") or 0) or total_seconds
+        info = types.SimpleNamespace(
+            duration=duration,
+            duration_after_vad=cached_transcript.get("duration_after_vad"),
+            language=str(cached_transcript.get("language") or ""),
+            language_probability=cached_transcript.get("language_probability") or 0)
+        if mixed:
+            best, best_count = "", 0
+            for language in window_langs:
+                if not language:
+                    continue
+                count = window_langs.count(language)
+                if count > best_count:
+                    best, best_count = language, count
+            LAST_DETECTED = best
+        else:
+            LAST_DETECTED = str(cached_transcript.get("language") or "")
+        log("Transcription reused from an earlier attempt: %d segment(s), %s"
+            % (len(segments), LAST_DETECTED or "unknown language"))
+        on_status(msg("The transcription is from an earlier attempt, continuing from there"))
     else:
-        segments, info = model.transcribe(asr_track, **kwargs)
-        duration = getattr(info, "duration", 0) or 0
-    # Denoise can erase weak speech before the VAD ever lets Whisper see it.
-    # If VAD kept nothing, retry once on the same track before denoising.
-    if (not mixed and speech != before_denoise
-            and getattr(info, "duration_after_vad", None) == 0):
-        if job["cancel"].is_set():
-            raise Cancelled()
-        log("Voice activity detection kept no audio after denoising; retrying without denoise")
-        asr_track = before_denoise
-        segments, info = model.transcribe(asr_track, **kwargs)
-        duration = getattr(info, "duration", 0) or duration
+        if settings.get("model_by_language") and settings.get("language") in (None, "", "auto"):
+            # كشف اللغة بنداء خفيف (بدون تايم كودات) قبل ما نشغّل الموديل على الفيديو كله
+            try:
+                probe, probe_info = model.transcribe(speech, beam_size=1, vad_filter=True,
+                                                     without_timestamps=True,
+                                                     condition_on_previous_text=False)
+                del probe
+                probed = str(getattr(probe_info, "language", "") or "")
+                wanted = model_for_language(probed, chosen)
+                if probed and wanted != chosen:
+                    log("Language %s: switching the model from %s to %s" % (probed, chosen, wanted))
+                    chosen = wanted
+                    model = WhisperModel(chosen, **model_args(settings))
+            except Exception:
+                log("Language probe failed, keeping the %s model:\n%s"
+                    % (chosen, traceback.format_exc()))
+
+        on_status(msg("Transcribing"))
+        asr_track = speech
+        # ملف بيغيّر لغته ما ينفعش يتفرّغ بلغة واحدة: المولّد بيقرر لغة لكل نداء.
+        # بنقيس لغة كل نافذة بنداء خفيف الأول؛ لو اللغات واحدة، التفريغ زي الأول
+        # بالظبط، فالميزة ما بتكلّفش ملف عادي تفريغ إضافي.
+        windows = []
+        languages = []
+        if settings["language"] == "auto" and total_seconds >= MULTI_WINDOW_MIN:
+            windows = qc.plan_windows(total_seconds, speech_silences(asr_track))
+            if len(windows) > 1:
+                languages = window_languages(model, asr_track, windows, tool_path("ffmpeg"))
+        mixed = len({language for language in languages if language}) > 1
+        if mixed:
+            log("The file changes language across %d window(s): %s"
+                % (len(windows), ", ".join(language or "?" for language in languages)))
+            segments, window_langs = windowed_transcribe(
+                model, asr_track, windows, kwargs, tool_path("ffmpeg"))
+            info = None
+            duration = total_seconds
+            # اللغة الأغلب: اللي بتظهر في أكتر نوافذ، والأولى لو التعادل
+            best, best_count = "", 0
+            for language in window_langs:
+                if not language:
+                    continue
+                count = window_langs.count(language)
+                if count > best_count:
+                    best, best_count = language, count
+            LAST_DETECTED = best
+            if LAST_DETECTED:
+                log("Dominant language for translation and burn: %s" % LAST_DETECTED)
+        else:
+            segments, info = model.transcribe(asr_track, **kwargs)
+            duration = getattr(info, "duration", 0) or 0
+        # Denoise can erase weak speech before the VAD ever lets Whisper see it.
+        # If VAD kept nothing, retry once on the same track before denoising.
+        if (not mixed and speech != before_denoise
+                and getattr(info, "duration_after_vad", None) == 0):
+            if job["cancel"].is_set():
+                raise Cancelled()
+            log("Voice activity detection kept no audio after denoising; retrying without denoise")
+            asr_track = before_denoise
+            segments, info = model.transcribe(asr_track, **kwargs)
+            duration = getattr(info, "duration", 0) or duration
+        segments = list(segments)
+        save_transcript(transcript_path, transcript_state, segments, mixed,
+                        window_langs, info, duration)
     log("Voice activity detection kept %s of %.3f s" % (
         getattr(info, "duration_after_vad", "unknown"), duration))
     if not mixed:
