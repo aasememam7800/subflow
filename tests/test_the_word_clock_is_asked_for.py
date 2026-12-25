@@ -133,18 +133,24 @@ class TheWordClockIsAskedForAndUsed(unittest.TestCase):
         FakeSegment.__init__ = with_words
         self.addCleanup(setattr, FakeSegment, "__init__", original)
         seen = {}
-        real = video_clean.subtitles.word_starts_for
+        real = video_clean.subtitles.word_spans_for
 
         def spy(rows, clock):
             seen["clock"] = list(clock)
             return real(rows, clock)
 
-        video_clean.subtitles.word_starts_for = spy
-        self.addCleanup(setattr, video_clean.subtitles, "word_starts_for", real)
+        video_clean.subtitles.word_spans_for = spy
+        self.addCleanup(setattr, video_clean.subtitles, "word_spans_for", real)
         self._transcribe_kwargs(dict(self.settings))
         self.assertEqual([round(entry[0], 3) for entry in seen.get("clock", [])],
                          [0.0, 0.4],
                          "the word clock never reached the splitter")
+        # النهاية بتوصل كمان: الساعة اللي بتوصل للقارئ فيها البداية والنهاية.
+        # إن القارئ نفسه بيسيبها هو اللي بيقيسه
+        # tests/test_a_cue_ends_where_its_word_does.py، مش السطر ده.
+        self.assertEqual([round(entry[1], 3) for entry in seen.get("clock", [])],
+                         [0.4, 0.9],
+                         "the word ends were dropped before the splitter saw them")
 
 
 if __name__ == "__main__":
