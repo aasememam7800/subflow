@@ -27,6 +27,13 @@ def mark_internet_download(path):
     Path(str(path) + ":Zone.Identifier").write_bytes(b"[ZoneTransfer]\r\nZoneId=3\r\n")
 
 
+# الفحص بيلغي نفسه بعد المدة دي: الشبكة اللي ما بتردش ما تعلّقش الواجهة.
+# الرقم كان مكتوب جوّه singleShot، والاختبار كان بيستنى ٤ ثواني وبس - أقصر من
+# إلغاء البرنامج نفسه، فإجابة بطيئة لكن سليمة كانت بتفشل الاختبار برسالة
+# ما بتقولش أي حدث ولا استنى قد إيه.
+CHECK_EXPIRY_MS = 20000
+
+
 class UpdateNotice(QtCore.QObject):
     def __init__(self, window, installed, download_dir, log, settings=None,
                  save_settings=None):
@@ -146,7 +153,7 @@ class UpdateNotice(QtCore.QObject):
         reply.finished.connect(self._finished)
         if self.mode == "check":
             # Inactivity timeout is not a deadline if the server trickles bytes.
-            QtCore.QTimer.singleShot(20000, self, lambda: self._expire_check(reply))
+            QtCore.QTimer.singleShot(CHECK_EXPIRY_MS, self, lambda: self._expire_check(reply))
 
     def _expire_check(self, reply):
         if reply is self.reply:
