@@ -22,6 +22,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -170,6 +171,57 @@ class TheExtrasPathIsLocked(unittest.TestCase):
         lock = json.load(open(self.lock, encoding="utf-8"))
         self.assertEqual(lock["demo"]["version"], "2.0")
         self.assertEqual(lock["demo-helper"]["version"], "3.0")
+
+    def _write_lock(self, entry):
+        with open(self.lock, "w", encoding="utf-8") as handle:
+            json.dump({"demo": entry}, handle)
+
+    def test_an_entry_with_no_version_refuses_instead_of_skipping_the_check(self):
+        """قفل قديم من غير نسخة: التحقق مستحيل، فبينقف - مش بيعدّي في صمت."""
+        self._write_lock({"sha256": "0" * 64})
+        pip = FakePip()
+        with self.assertRaises(vc.PackageLockError) as caught:
+            self.install(pip)
+        message = str(caught.exception)
+        self.assertIn("version", message, "the refusal does not name the missing field")
+        self.assertIn("demo", message, "the refusal does not name the package")
+        self.assertEqual(pip.installs(), [],
+                         "an entry that cannot be verified still installed")
+
+    def test_an_entry_with_no_hash_refuses_instead_of_skipping_the_check(self):
+        self._write_lock({"version": "1.0"})
+        pip = FakePip()
+        with self.assertRaises(vc.PackageLockError) as caught:
+            self.install(pip)
+        self.assertIn("sha256", str(caught.exception),
+                      "the refusal does not name the missing field")
+        self.assertEqual(pip.installs(), [],
+                         "an entry that cannot be verified still installed")
+
+    def test_a_lock_in_the_older_shape_refuses(self):
+        """الشكل القديم (بصمة لوحدها، مش قاموس) ما يعدّيش كأنه قفل سليم."""
+        with open(self.lock, "w", encoding="utf-8") as handle:
+            json.dump({"demo": "0" * 64}, handle)
+        pip = FakePip()
+        with self.assertRaises(vc.PackageLockError) as caught:
+            self.install(pip)
+        self.assertIn("demo", str(caught.exception))
+        self.assertEqual(pip.installs(), [],
+                         "a lock in the older shape still installed")
+
+    def test_the_lock_is_written_through_the_atomic_path(self):
+        """القفل بيتكتب ذريًا: لولا ده، انقطاع كهربا بيسيب بصمات نصها ضايع."""
+        real = vc.atomic_write
+        seen = []
+
+        def watched(path, *args, **kwargs):
+            seen.append(str(path))
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(vc, "atomic_write", watched):
+            self.install(FakePip())
+        self.assertIn(os.path.abspath(self.lock), [os.path.abspath(path) for path in seen],
+                      "packages.lock.json was not written through atomic_write")
 
     def test_a_reinstall_of_the_same_bytes_is_allowed(self):
         pip = FakePip(contents={"demo-1.0-py3-none-any.whl": b"same bytes"})
