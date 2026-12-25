@@ -43,8 +43,11 @@ PIXELS = 4
 # أطول طول مسموح لشريط التصدير السفلي: الشريط بيدخل في حارس النافذة،
 # فلو كبر الحارس بيكبر معاه. المقيس 54 عند 1366 و64 عند أضيق عرض.
 BAR_HEIGHT_CEILING = 80
-# أقصى فرق مسموح بين قاع آخر عنصر وحرف الـviewport بعد التمرير لآخره.
-REACH_SLACK = 40
+# أقصى فرق مسموح بين قاع لوحة السطور وحرف الـviewport بعد التمرير لآخره.
+# المقيس في سبع حالات (en/ar × 100/125/140 عند العرض المرجعي، و1010×477،
+# و1000×560): 13 بكسل في كلها. السقف 20 بيسيب سبعة بكسل هامش، وأي
+# تقصير في مدى السكرول بيطلع أكبر من كده.
+REACH_SLACK = 20
 # تراكب مقصود: الشارة بتترسم فوق سطح الفيديو عن قصد، وده تصميم مش عيب
 OVERLAYS = {"PlayerBadge"}
 
@@ -983,6 +986,13 @@ class LayoutFitTest(unittest.TestCase):
         self.assertLessEqual(window.width(), 1024)
         self.assertLessEqual(window.height(), 600)
         scroll = window.scroll
+        # نفس التأكيدين اللي في اختبار العرض المرجعي، على الشاشة الصغيرة:
+        # هنا الشريط اتقاس 64 بكسل (مش 54)، والحارس بيتسقّف على الشاشة.
+        self.assertLessEqual(
+            window.workspace.export_bar.height(), BAR_HEIGHT_CEILING,
+            "on a small screen the bottom bar is laid out %d px tall (ceiling %d), "
+            "and the guard grows with it"
+            % (window.workspace.export_bar.height(), BAR_HEIGHT_CEILING))
         # الشريط الأفقي مسموح لما الشاشة نفسها أضيق من المحتوى: من غير كده
         # المحتوى بيتقصّ أفقيًا ومفيش طريق توصله. وبيبقى مقفول على أي شاشة
         # بتشيل عرض المحتوى، فالنافذة اللي اتضيّقت عن قصد مش بتاخده.
@@ -1042,6 +1052,34 @@ class LayoutFitTest(unittest.TestCase):
                 inside(after),
                 "%s: after scrolling to the end of the content it sits at %s in "
                 "a %dx%d viewport" % (where, after, port.width(), port.height()))
+
+        # الوصول الرأسي على الشاشة الصغيرة: قاع لوحة السطور تحت الـviewport
+        # عند أول السكرول، وجواه وقريب من حرفه عند آخره. `maximum() > 0`
+        # اللي فوق بيقول إن فيه مدى، مش إن التمرير بيوصّل آخر المحتوى.
+        lines_panel = window.workspace.lines
+        vertical = scroll.verticalScrollBar()
+        vertical.setValue(0)
+        for _ in range(6):
+            self.app.processEvents()
+        start_box = QtCore.QRect(lines_panel.mapTo(port, QtCore.QPoint(0, 0)),
+                                 lines_panel.size())
+        vertical.setValue(vertical.maximum())
+        for _ in range(6):
+            self.app.processEvents()
+        end_box = QtCore.QRect(lines_panel.mapTo(port, QtCore.QPoint(0, 0)),
+                               lines_panel.size())
+        self.assertGreater(
+            start_box.bottom(), port.height() - 1,
+            "the lines panel already ends inside the viewport at the start, so "
+            "scrolling to it proves nothing on a small screen")
+        self.assertLess(
+            end_box.bottom(), port.height(),
+            "on a small screen, after scrolling to the end the lines panel still "
+            "ends at %d in a %d px viewport" % (end_box.bottom(), port.height()))
+        self.assertGreaterEqual(
+            end_box.bottom(), port.height() - REACH_SLACK,
+            "on a small screen the scroll range stops %d px short of the end of "
+            "the content" % (port.height() - end_box.bottom()))
 
     def test_moving_to_a_bigger_screen_releases_the_clamp(self):
         """الحارس بيتقاس تاني لما الشاشة تتغير، في الاتجاهين.
