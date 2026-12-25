@@ -40,6 +40,11 @@ class FakeResponse(io.BytesIO):
 class FakeServer:
     base_url = "http://127.0.0.1:9"
     api_key = "k"
+    port = 9
+
+    def _port_belongs_to_us(self):
+        # العميل بيسأل قبل كل سطر مين ماسك البورت؛ الخادم الوهمي ده بتاعنا.
+        return True
 
 
 class Capture(object):

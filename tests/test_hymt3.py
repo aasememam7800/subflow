@@ -4,9 +4,12 @@ import hashlib
 import io
 import json
 import os
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 
@@ -156,8 +159,9 @@ class DownloadTests(unittest.TestCase):
 
 
 class FakeProcess:
-    def __init__(self):
+    def __init__(self, pid=4242):
         self._poll = None
+        self.pid = pid
 
     def poll(self):
         return self._poll
@@ -173,8 +177,15 @@ class FakeProcess:
 
 
 class ServerClientTests(unittest.TestCase):
+    def _owner(self, pid):
+        """صاحب البورت اللي النظام هيقوله. None = النظام مش عارف."""
+        real = hymt3._port_owner_pid
+        hymt3._port_owner_pid = lambda port: pid
+        self.addCleanup(lambda: setattr(hymt3, "_port_owner_pid", real))
+
     def test_server_localhost_key_and_health(self):
         calls = []
+        self._owner(4242)
 
         def popen(args, **kw):
             calls.append(args)
@@ -195,6 +206,10 @@ class ServerClientTests(unittest.TestCase):
         class Srv:
             base_url = "http://127.0.0.1:9"
             api_key = "secret-key"
+            port = 9
+
+            def _port_belongs_to_us(self):
+                return True
 
         body = json.dumps({"choices": [
             {"message": {"content": " مرحبا 123 "}}]}).encode()
@@ -210,6 +225,71 @@ class ServerClientTests(unittest.TestCase):
         with self.assertRaises(hymt3.HyMT3Error) as ctx:
             client.translate_one("x", "en", "ar")
         self.assertEqual(ctx.exception.kind, "transient")
+
+
+class PortOwnerTests(unittest.TestCase):
+    """البورت اللي بنبعت عليه نص المستخدم لازم يكون بتاع خادمنا.
+
+    /health بيرد 200 من أي خادم، فحدوده الوحيدة إن «فيه حد بيرد». العملية اللي
+    كسبت سباق البورت بين `_free_port` والتنفيذ كانت بتاخد الترجمة كلها.
+    """
+
+    def _owner(self, pid):
+        real = hymt3._port_owner_pid
+        hymt3._port_owner_pid = lambda port: pid
+        self.addCleanup(lambda: setattr(hymt3, "_port_owner_pid", real))
+
+    def _server(self, calls):
+        def popen(args, **kw):
+            calls.append(args)
+            return FakeProcess(pid=4242)
+
+        return hymt3.LlamaServer(
+            "llama-server", "model.gguf", popen=popen, health_timeout=0.4,
+            opener=lambda req, timeout=0: FakeResponse(b"{}", 200))
+
+    def test_a_server_that_is_not_ours_on_the_port_is_refused(self):
+        calls = []
+        self._owner(999999)
+        server = self._server(calls)
+        with self.assertRaises(hymt3.HyMT3Error) as caught:
+            server.start()
+        self.assertIn("another process", str(caught.exception))
+        self.assertEqual(3, len(calls), "it did not retry on a fresh port")
+        self.assertIsNone(server.process, "a refused server was left running")
+
+    def test_our_own_server_on_the_port_is_accepted(self):
+        calls = []
+        self._owner(4242)
+        server = self._server(calls)
+        self.assertIs(server, server.start())
+        self.assertEqual(1, len(calls))
+        server.stop()
+
+    def test_a_platform_that_cannot_name_the_owner_still_starts(self):
+        """مش قادرين نعرف صاحب البورت ≠ فيه حد تاني: الغياب مش دليل."""
+        calls = []
+        self._owner(None)
+        server = self._server(calls)
+        self.assertIs(server, server.start())
+        server.stop()
+
+    def test_an_unknown_owner_with_a_dead_server_is_not_accepted(self):
+        """لما السؤال مش له جواب، الحكم على العملية اللي شغلناها.
+
+        الباب هنا `_port_belongs_to_us` نفسها، واللي بينادي عليها `start`.
+        الحالة اللي بتفرق: النظام مش عارف مين ماسك البورت، والعملية اللي
+        شغلناها ماتت - يعني اللي بيرد مش بتاعنا مهما كان.
+        """
+        self._owner(None)
+        server = self._server([])
+        server.port = 1234
+        server.process = FakeProcess(pid=4242)
+        self.assertTrue(server._port_belongs_to_us(),
+                        "a live process of ours was refused when the owner is unknown")
+        server.process._poll = 0
+        self.assertFalse(server._port_belongs_to_us(),
+                         "a dead server of ours was accepted because the owner was unknown")
 
 
 class ManagerTests(unittest.TestCase):
@@ -273,6 +353,112 @@ class BundledManifestTests(unittest.TestCase):
                 d, environ={"SUBFLOW_HYMT3_SIZE": "42"})
         self.assertEqual(spec.size, 42)
         self.assertEqual(spec.repo, "tencent/Hy-MT3-1.8B-GGUF")
+
+class MidSessionTakeoverTests(unittest.TestCase):
+    """خادمنا بيموت وسط الشغل، وحد تاني بياخد البورت: السطر الجاي ما يتبعتش.
+
+    الفحص وقت التشغيل لوحده كان بيخلّي العنوان أوسع من الميكانيزم: العنوان
+    بيقول «مش بيبعت غير لخادمه»، والكود كان بيسأل مرة واحدة عند التشغيل.
+    """
+
+    def _free_port(self):
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        return port
+
+    def _foreign_listener(self):
+        """عملية تانية بجد ماسكة البورت - مش محاكاة."""
+        port = self._free_port()
+        script = (
+            "import socket, sys, time\n"
+            "s = socket.socket()\n"
+            "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "s.bind(('127.0.0.1', %d))\n"
+            "s.listen(1)\n"
+            "sys.stdout.write('ready\\n')\n"
+            "sys.stdout.flush()\n"
+            "time.sleep(60)\n" % port)
+        child = subprocess.Popen([sys.executable, "-c", script],
+                                 stdout=subprocess.PIPE)
+
+        def stop_child():
+            child.kill()
+            child.wait()
+            child.stdout.close()
+
+        self.addCleanup(stop_child)
+        line = child.stdout.readline()
+        self.assertEqual(b"ready", line.strip(), "the listener never bound")
+        return port, child
+
+    def _server(self, port, pid=4242, dead=False):
+        server = hymt3.LlamaServer("llama-server", "model.gguf",
+                                   health_timeout=0.2)
+        server.port = port
+        server.process = FakeProcess(pid=pid)
+        if dead:
+            server.process._poll = 0
+        return server
+
+    def test_a_dead_server_and_a_stranger_on_the_port_stops_the_next_send(self):
+        port, child = self._foreign_listener()
+        server = self._server(port, pid=child.pid + 1, dead=True)
+        sent = []
+
+        def opener(request, timeout=0):
+            sent.append(request)
+            return FakeResponse(b"{}", 200)
+
+        client = hymt3.HyMT3Client(server, opener=opener)
+        with self.assertRaises(hymt3.HyMT3Error) as caught:
+            client.translate_one("hello", "en", "ar")
+        self.assertEqual([], sent, "the text was sent to the process on the port")
+        message = str(caught.exception)
+        self.assertIn(str(port), message, "the message does not name the port")
+        self.assertIn("Nothing was sent", message)
+        self.assertIn("files on disk", message)
+        self.assertEqual("config", caught.exception.kind,
+                         "a takeover must stop the run, not be retried")
+
+    def test_an_owner_that_is_not_ours_stops_the_send_even_while_ours_lives(self):
+        port = self._free_port()
+        server = self._server(port, pid=4242)
+        real = hymt3._port_owner_pid
+        hymt3._port_owner_pid = lambda candidate: 999999
+        self.addCleanup(lambda: setattr(hymt3, "_port_owner_pid", real))
+        sent = []
+        client = hymt3.HyMT3Client(
+            server, opener=lambda request, timeout=0: sent.append(request))
+        with self.assertRaises(hymt3.HyMT3Error) as caught:
+            client.translate_one("hello", "en", "ar")
+        self.assertEqual([], sent)
+        self.assertIn("Nothing was sent", str(caught.exception))
+
+    def test_the_refusal_names_the_line_and_the_lines_before_it_were_sent(self):
+        port = self._free_port()
+        server = self._server(port, pid=4242)
+        answers = [4242, 4242, 999999]          # ours for line 1, a stranger after
+        real = hymt3._port_owner_pid
+
+        def owner(candidate):
+            return answers.pop(0) if answers else 999999
+
+        hymt3._port_owner_pid = owner
+        self.addCleanup(lambda: setattr(hymt3, "_port_owner_pid", real))
+        body = json.dumps({"choices": [{"message": {"content": "مرحبا"}}]}).encode()
+        sent = []
+
+        def opener(request, timeout=0):
+            sent.append(request)
+            return FakeResponse(body, 200)
+
+        client = hymt3.HyMT3Client(server, opener=opener)
+        with self.assertRaises(hymt3.HyMT3Error) as caught:
+            client.translate_texts(["one", "two", "three"], "en", "ar")
+        self.assertEqual(1, len(sent), "the second line was sent to the stranger")
+        self.assertIn("line 2 of 3", str(caught.exception))
 
 
 if __name__ == "__main__":
