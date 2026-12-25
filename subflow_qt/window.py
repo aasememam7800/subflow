@@ -934,6 +934,10 @@ class MainWindow(QtWidgets.QMainWindow):
         folders = [p for p in paths if os.path.isdir(p)]
         added = self.add_paths(media + folders) if (media or folders) else 0
         if added:
+            # ترجمة جت مع الفيديو في نفس الدروب: الصف بيقول كده. الدروب بيسيب
+            # الترجمة في المحرر والفيديو في الطابور، فالصف كان بيبان كأن مفيش
+            # ترجمة جت معاه.
+            self._note_sibling_subtitles(groups.get(routing.SUBTITLE) or [])
             # مش بنبدأ من هنا: الملف جه من كليك يمين، وده طلب فتح البرنامج
             # بالملف. اللي بيقرر يبدأ هو اللي بيشوف الطابور والإعدادات قدامه.
             self.workspace.lines.status_message(
@@ -944,6 +948,31 @@ class MainWindow(QtWidgets.QMainWindow):
             said.extend(self._route_dropped(others))
         if said:
             self._drop_notice("  \u00b7  ".join(said))
+
+    def _note_sibling_subtitles(self, subtitles):
+        """الترجمة اللي جت مع الفيديو في نفس الدروب بتتكتب على صف الفيديو.
+
+        السطر ده عرض بس: مش بيمنع التفريغ، ومش بيغيّر مسار التصدير، والبدء
+        بيعمل اللي بيعمله سواء الترجمة دي جت مع الفيديو أو لا. اللي بيقرا
+        الملف هو المحرر (والحرق بياخد الملف المفتوح في المحرر).
+        """
+        by_stem = {}
+        for path in subtitles:
+            stem = os.path.splitext(os.path.basename(path))[0].casefold()
+            by_stem.setdefault(stem, path)
+        if not by_stem:
+            return 0
+        marked = 0
+        for entry in self.batch.files:
+            stem = os.path.splitext(os.path.basename(entry.path))[0].casefold()
+            srt = by_stem.get(stem)
+            if not srt or entry.sibling_srt == srt:
+                continue
+            entry.sibling_srt = srt
+            marked += 1
+        if marked:
+            self.batch.changed.emit()
+        return marked
 
     def _subtitle_has_lines(self, path):
         """الملف بيتقرا كترجمة؟ بنسأل قبل التحميل، عشان المحرر ما يتفضّاش بملف مش مقروء."""

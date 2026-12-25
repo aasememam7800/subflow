@@ -206,6 +206,9 @@ _TABLE = {
                    "result is a translated text file (%s)."),
     "explorer_ready": ("%d جاهز في الطابور. اضغط «%s» عشان يبدأ.",
                        "%d ready in the queue. Press \u201c%s\u201d to begin."),
+    # ترجمة جت مع الفيديو في نفس الدروب: الصف بيقول كده، ومش بيدّعي إن البدء
+    # بيستخدمها - البدء بيفرّغ الفيديو زي ما هو.
+    "srt_arrived_with_video": ("معاه ترجمة: %s", "srt came with it: %s"),
     "start_no_files": ("مفيش ملفات في الطابور: ضيف ملف أو اسحبه على الشاشة.",
                        "No files in the queue: add one, or drop it on the window."),
     "queue_clear_confirm": ("نشيل كل الملفات من الطابور؟ الملفات على الجهاز ما بتتمسحش.",
