@@ -223,7 +223,10 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(pair_widget, 0, 3)
         grid.addWidget(self.engine_label, 0, 4)
         grid.addWidget(engine_widget, 0, 5)
-        grid.addWidget(self.family_note, 2, 0, 1, 6)
+        # ملاحظة العيلة في صف لوحدها: كانت في صف المساحة (2) وبتمتد على
+        # الأعمدة 0-5، وصف المساحة فيه كمان device_hint في 4-5 - النصّين
+        # كانوا بيترسموا فوق بعض، وده اللي بيبان في العربي عند ١٤٠٪.
+        grid.addWidget(self.family_note, 5, 0, 1, 6)
         grid.addWidget(self.out_label, 1, 0)
         grid.addWidget(self.out, 1, 1)
         grid.addWidget(self.naming_label, 1, 2)
@@ -234,7 +237,9 @@ class PresetCard(QtWidgets.QFrame):
         grid.addWidget(self.device, 2, 1, 1, 2)
         grid.addWidget(self.music_btn, 2, 3)
         grid.addWidget(self.download_btn, 2, 5)
-        grid.addWidget(self.device_hint, 2, 4, 1, 2)
+        # التلميح في عمود واحد: كان ممتد على 4-5، والعمود 5 فيه زرار
+        # التنزيل - النص كان بيتكتب تحت الزرار.
+        grid.addWidget(self.device_hint, 2, 4, 1, 1)
         grid.addWidget(self.quality_label, 3, 0)
         grid.addWidget(self.quality, 3, 1, 1, 2)
         grid.addWidget(self.quality_note, 4, 0, 1, 6)
