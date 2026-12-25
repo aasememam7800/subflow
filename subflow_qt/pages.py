@@ -699,7 +699,13 @@ class TranscribePage(QtWidgets.QWidget):
         self.last_info = info
         if burned:
             self._burned.append(burned)
-        self._set_state(video, state, info.get("errors") or [], reason=tail_reason)
+        # سبب الترجمة بيتقال في الصف: «وقعت» ولا «ما اشتغلتش»، والاتنين معناها
+        # إن اللي اتحرق هو نص المصدر - وده اللي اللي بيقرا محتاج يعرفه.
+        translation = str(auto.get("translation") or "")
+        why = {"failed": tr("translation_failed"),
+               "skipped": tr("translation_skipped")}.get(translation, "")
+        self._set_state(video, state, info.get("errors") or [],
+                        reason=" ".join(part for part in (tail_reason, why) if part))
 
     def _tail_reason(self, info):
         """سبب «راجع آخر الملف»: الأرقام الحقيقية، ومعاها حالة الخطوات

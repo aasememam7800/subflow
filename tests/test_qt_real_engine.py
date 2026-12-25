@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 try:
     from PySide6 import QtWidgets
     import engine
+    import filestate
     HAVE = True
     WHY = ""
 except Exception as error:  # pragma: no cover
@@ -420,7 +421,10 @@ class RealEngine(unittest.TestCase):
                     # محرك محلي: نفس السبب، الاختبار ده عن فشل الترجمة
                     "translate_engine": "auto", "auto_burn": False}
         out = engine.auto_after(media() or "/nonexistent.mp4", path, settings, lambda text: None)
-        self.assertIn("translate", out["notes"])
+        # الملاحظة بقت تفرّق بين ترجمة وقعت وترجمة اتخطّت: الاختبار ده عن
+        # الوقوع، فبيتأكد من الملاحظة الأدق مش من الاسم القديم العام.
+        self.assertIn(filestate.NOTE_TRANSLATE_FAILED, out["notes"])
+        self.assertEqual(out["translation"], "failed")
         self.assertEqual(out["translated"], "")
         self.assertEqual(out["srt"], path)
     # ---- الفحص المسبق على المحرك الحقيقي ----

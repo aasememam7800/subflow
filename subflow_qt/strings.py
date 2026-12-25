@@ -218,7 +218,13 @@ _TABLE = {
     "glossary_ready": ("ملف جاهز للاستيراد: %s", "Ready to import: %s"),
     "done_incomplete": ("خلصنا، بس فيه ملفات ناقصة.", "Finished, but some files are incomplete."),
     "state_done": ("تم", "Done"),
-    "state_without_translation": ("تم من غير ترجمة", "Done without translation"),
+    "state_without_translation": ("تم من غير ترجمة", "Done without translation"),    "state_without_translation": ("تم من غير ترجمة", "Done without translation"),
+    # السبب بيتقال جنب الحالة: ترجمة وقعت في النص مش زي ترجمة ما اشتغلتش،
+    # والاتنين بيسيبوا الفيديو بنص المصدر - واللي بيقرا لازم يعرف أنهي واحدة.
+    "translation_failed": ("الترجمة وقفت في النص: الفيديو فيه النص الأصلي.",
+                           "The translation broke part way: the video carries the original text."),
+    "translation_skipped": ("الترجمة ما اشتغلتش: الفيديو فيه النص الأصلي.",
+                            "The translation did not run: the video carries the original text."),
     "state_without_burn": ("تم من غير حرق", "Done without burn"),
     "state_without_translation_and_burn": ("تم من غير ترجمة ولا حرق",
                                            "Done without translation or burn"),

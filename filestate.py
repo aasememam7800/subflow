@@ -24,6 +24,10 @@ FAILED = "failed"
 
 # رموز الخطوات في notes (نفس AUTO_NOTE_* في المحرك)
 NOTE_TRANSLATE = "translate"
+# الترجمة اتجرّبت ووقعت في النص - مش زي إنها اتخطّت لأن المحرك أو الموديل مش
+# موجود. الاتنين بيسيبوا الملف من غير ترجمة، بس واحد عيب في التشغيل والتاني
+# اختيار ناقص، واللي بيقرا التقرير لازم يفرّق بينهم.
+NOTE_TRANSLATE_FAILED = "translate_failed"
 NOTE_MODEL = "model"
 NOTE_BURN = "burn"
 # الملف أصلًا باللغة المطلوبة: الترجمة مش محتاجة، مش متخطّية ولا فاشلة.
@@ -51,7 +55,8 @@ def state_for(notes=(), failed=False, check_tail=False):
         # فالحالة تقول «راجع آخر الملف» حتى لو الترجمة أو الحرق عدّوا.
         return DONE_CHECK_TAIL
     notes = set(notes or ())
-    no_translation = NOTE_TRANSLATE in notes or NOTE_MODEL in notes
+    no_translation = (NOTE_TRANSLATE in notes or NOTE_MODEL in notes
+                      or NOTE_TRANSLATE_FAILED in notes)
     no_burn = NOTE_BURN in notes
     if no_translation and no_burn:
         return DONE_WITHOUT_TRANSLATION_AND_BURN
@@ -60,6 +65,21 @@ def state_for(notes=(), failed=False, check_tail=False):
     if no_burn:
         return DONE_WITHOUT_BURN
     return DONE
+
+
+def translation_reason(notes=()):
+    """ليه الملف من غير ترجمة: "failed" ولا "skipped" ولا "" (اتترجم أو مش مطلوب).
+
+    الحالة واحدة في الحالتين، والسبب لازم يتفرّق: «الترجمة وقعت» عيب في
+    التشغيل، و«الموديل مش موجود» نقص في التجهيز، واللي بيصلّح واحد مش زي
+    اللي بيصلّح التاني.
+    """
+    notes = set(notes or ())
+    if NOTE_TRANSLATE_FAILED in notes:
+        return "failed"
+    if NOTE_TRANSLATE in notes or NOTE_MODEL in notes:
+        return "skipped"
+    return ""
 
 
 def is_partial(state):
