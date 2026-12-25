@@ -23,6 +23,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, "tools", "run_tests.py")
 HANG_A = "tests/fixtures_timeout/hang_a.py"
+HANG_B = "tests/fixtures_timeout/hang_b.py"
 HANG_C = "tests/fixtures_timeout/hang_c.py"
 # ملف حقيقي سليم من الشجرة، عشان «بعد التعليق الشارد بيكمّل» يبان على ملف
 # حقيقي مش على fixture: لو الشارد كمّل، الملف ده بيتنفّذ بالكامل.
@@ -155,6 +156,28 @@ class FileTimeoutTests(unittest.TestCase):
             counts[0], counts[1],
             "the healthy file discovered %d test(s) and ran %d, so work "
             "inside a healthy file was skipped" % counts)
+
+    def test_a_hang_in_a_test_case_method_names_that_method(self):
+        """التعليق بيقول اسم الاختبار اللي كان شغال، مش اسم الملف وبس.
+
+        ده اللي اتحرق ليلة 2026-12-25: الشارد قتل الطفل عند 160 ثانية والسطر
+        قال «كتب 4392 حرف» ومقالش أي اختبار. الأب بقى بيقرا آخر سطر كتبه الطفل
+        قبل القتل.
+        """
+        result = run_runner([HANG_B], 3)
+        stdout = read_text(result.stdout)
+        self.assertIn("TIMEOUT %s after" % HANG_B, stdout)
+        self.assertIn("test_this_one_never_returns", stdout,
+                      "the timeout names the file but not the test it hung "
+                      "in:\n%s" % stdout)
+
+    def test_a_hang_in_a_plain_function_names_that_function(self):
+        result = run_runner([HANG_A], 3)
+        stdout = read_text(result.stdout)
+        self.assertIn("TIMEOUT %s after" % HANG_A, stdout)
+        self.assertIn("test_never_returns", stdout,
+                      "the timeout names the file but not the plain function "
+                      "it hung in:\n%s" % stdout)
 
     def test_the_timeout_is_its_own_field_in_the_timings_file(self):
         with tempfile.TemporaryDirectory() as tmp:
