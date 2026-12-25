@@ -583,6 +583,50 @@ class ListenerAuthenticationTests(unittest.TestCase):
                          "a reply with no matching MAC was accepted as a live copy")
         self.assertEqual(0, video_clean._live_subflow_pid())
 
+    def test_a_foreign_took_does_not_take_the_files(self):
+        """«took» من عملية تانية ما بتاخدش الملفات: الحارس على جهة العميل.
+
+        `_try_open_ports` بيرفض «took» الـMAC بتاعه مش مطابق للـnonce اللي
+        بعتناه، ومحدش كان بيقيس الحارس ده: الاختبار اللي فوق بيقيس `_probe_lock`،
+        وده مسار تاني. من غيره، أي عملية محلية ترد «took» كانت بتخلي النسخة دي
+        تقفل وتسيب الملف في الطابور بتاعها.
+        """
+        self._write_session(pid=os.getpid())
+        fake = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        fake.bind(("127.0.0.1", 0))
+        fake.listen(4)
+        port = fake.getsockname()[1]
+        video_clean.LOCK_PORTS = (port,)
+        self.addCleanup(fake.close)
+
+        def answer():
+            while True:
+                try:
+                    connection, _ = fake.accept()
+                except Exception:
+                    return
+                try:
+                    connection.settimeout(1.0)
+                    connection.recv(128)
+                    connection.sendall(b"subflow 4242 took 1 deadbeef\n")
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        connection.close()
+                    except Exception:
+                        pass
+
+        threading.Thread(target=answer, daemon=True).start()
+        while video_clean.take_open_paths():
+            pass
+        handed = video_clean.open_in_running_copy(["clip.srt"], timeout=0.5, wait=0.0)
+        self.assertFalse(handed,
+                         "a 'took' with no matching MAC was accepted as a handoff")
+        self.assertEqual([], video_clean.take_open_paths(),
+                         "the files were handed to a process that did not prove it "
+                         "was the running copy")
+
     def test_a_session_file_whose_process_is_gone_is_not_probed(self):
         """ملف باسم عملية ميتة مش جلسة: مفيش سؤال بورت أصلًا."""
         self._write_session(pid=999999)
