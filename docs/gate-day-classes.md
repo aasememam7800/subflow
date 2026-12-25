@@ -12,6 +12,19 @@ rather than being filled in.
 The numbering is fixed at 1 to 8. No class is renumbered: not when it closes,
 not when it turns out to be uncovered, and not when a new one is proposed.
 
+## How a dispute is settled here
+
+This file is the authority for the class ids, names and coverage limits. A
+dispute about a category is settled on this text.
+
+A cell marked "Not stated in the source comment." is not evidence in either
+direction: it means the source was silent. A dispute about one of those cells is
+a decision, not a reading, and the decision is written into that cell with the
+date it was made.
+
+Where this file and a comment on an issue disagree, this file wins, and the
+comment is corrected rather than quoted.
+
 ## The eight classes
 
 | id | name | what evidence closes it | what it cannot close |
