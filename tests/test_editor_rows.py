@@ -638,7 +638,9 @@ class CuePreviewPanelTest(unittest.TestCase):
 
     def test_a_render_that_finishes_for_another_cue_is_dropped(self):
         window, panel = self.make()
-        panel._preview_cue = 0
+        # الكارت اللي اترسم: الكارت كله، مش رقمه. الرقم لوحده بقى مش كفاية بعد
+        # ما إصلاح الجودة بقى بيغيّر النص ويسيب الرقم.
+        panel._preview_cue = (0, 0.0, 1.0, "rendered for the first line")
         window.workspace.lines.select_source(1)
         self.app.processEvents()
         panel._on_frames({"times": [1.0, 2.0], "start": "", "end": "", "workdir": ""})

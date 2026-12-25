@@ -151,7 +151,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
         self.video = ""
         self.burn_style_provider = None
         self._frames = None
-        self._preview_cue = -1
+        self._preview_cue = None
         self._workdir = ""
         # آخر رسالة بتتخزن كدالة بترجّع النص، مش كنص جاهز: النص المحفوظ
         # كان بيفضل بلغة قديمة بعد تغيير لغة الواجهة.
@@ -379,7 +379,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
         """يمسح الكادرين ويحفظ آخر رسالة كمفتاح، عشان تتحوّل مع اللغة."""
         self._frames = None
         self._frame_times = None
-        self._preview_cue = -1
+        self._preview_cue = None
         for name in ("start", "end"):
             self.frame_labels[name].clear()
             self.frame_labels[name].setText(tr("cue_preview_placeholder"))
@@ -442,6 +442,8 @@ class CuePreviewPanel(QtWidgets.QFrame):
     # ---------- رسم ----------
     def render(self):
         if self.runner.is_running():
+            # الضغطة مش بتضيع: `_on_finished` بيقارن السطر اللي على الشاشة
+            # باللي اترسم، ولو اتغيّر بيرسمه. فآخر ضغطة هي اللي تتشاف.
             return False
         cue = self._cue()
         if cue is None:
@@ -463,7 +465,7 @@ class CuePreviewPanel(QtWidgets.QFrame):
         self.clear("")
         self._last_status = _status_maker("cue_preview_rendering")
         self.status.setText(self._last_status())
-        self._preview_cue = row
+        self._preview_cue = cue
         self.busyChanged.emit(True)
         self.runner.start(
             lambda ctx: cue_preview.render(self.video, rows, row, style, top=top,
@@ -474,8 +476,9 @@ class CuePreviewPanel(QtWidgets.QFrame):
 
     def _on_frames(self, result):
         cue = self._cue()
-        if not isinstance(result, dict) or cue is None or cue[0] != self._preview_cue:
-            # الكارت اتغيّر وهو بيتعرض: الكادرين دول مش بتوعه
+        if not isinstance(result, dict) or not cue_preview.still_current(self._preview_cue, cue):
+            # الكارت اتغيّر وهو بيتعرض: الكادرين دول مش بتوعه. المقارنة على
+            # الكارت كله مش على رقمه: إصلاح الجودة بيغيّر النص ويسيب الرقم.
             self.clear("cue_preview_cleared")
             return
         times = list(result.get("times") or [0.0, 0.0])
@@ -516,3 +519,8 @@ class CuePreviewPanel(QtWidgets.QFrame):
     def _on_finished(self):
         self.busyChanged.emit(False)
         self._sync()
+        # السطر اللي على الشاشة اتغيّر والرسمة كانت شغالة (إصلاح جودة مثلاً):
+        # بنرسمه دلوقتي، فآخر ضغطة هي اللي تتشاف مش أول واحدة.
+        cue = self._cue()
+        if cue is not None and not cue_preview.still_current(self._preview_cue, cue):
+            self.render()
