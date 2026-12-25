@@ -1019,8 +1019,56 @@ def _still_working(proc, sample_seconds=0.5):
     return second > first + 0.01
 
 
+class StoppedWhileQuiet(RuntimeError):
+    """أمر سكت لحد ما مهلته خلصت وهو مش بيعمل حاجة، فاتوقف.
+
+    بيحمل الجملة اللي الشخص بيقراها (رسالة مؤجلة) وأسماء اللي كان اتحفظ، عشان
+    اللي بيمسك الخطأ يقول الاتنين من غير ما يعيد القياس.
+    """
+
+    def __init__(self, note, kept):
+        RuntimeError.__init__(self, render(note))
+        self.note = note
+        self.kept = kept
+
+
+def kept_parts(folder):
+    """أسماء اللي اتحفظ من الشغل في فولدر التشغيل لحد دلوقتي."""
+    if not folder:
+        return []
+    out = []
+    for name in SAVED_WORK_NAMES:
+        try:
+            if os.path.exists(os.path.join(folder, name)):
+                out.append(name)
+        except OSError:
+            diag.swallowed()
+    return out
+
+
+def stopped_note(seconds, command, kept):
+    """جملة التوقف: إنه اتوقف، وبعدها إيه اللي فضل - أو إن مفيش حاجة فضلت."""
+    if kept:
+        return msg("The command stopped responding (no output for %d seconds) and was "
+                   "stopped: %s. What it had already finished is kept: %s",
+                   int(seconds), command, ", ".join(kept))
+    return msg("The command stopped responding (no output for %d seconds) and was "
+               "stopped: %s. It had written nothing yet, so nothing was kept.",
+               int(seconds), command)
+
+
+def _say(on_status, note):
+    """الشاشة مش جزء من النتيجة: فشل التحديث ما يوقفش الشغل."""
+    if on_status is None:
+        return
+    try:
+        on_status(note)
+    except Exception:
+        diag.swallowed()
+
+
 def run_cmd(cmd, job=None, cwd=None, on_line=None, tick=None, tick_every=1.0, timeout=None,
-            env=None, idle_timeout=DEFAULT_IDLE_TIMEOUT):
+            env=None, idle_timeout=DEFAULT_IDLE_TIMEOUT, on_status=None):
     """يشغّل أمر من غير نافذة سوداء، وبيقبل الإلغاء.
 
     الغلاف ده بيضمن إن الـpipe بتتقفل في كل مسارات الخروج (عادي، إلغاء، مهلة، خطأ). قبل كده
@@ -1034,7 +1082,7 @@ def run_cmd(cmd, job=None, cwd=None, on_line=None, tick=None, tick_every=1.0, ti
     holder = {}
     try:
         return _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder,
-                        idle_timeout)
+                        idle_timeout, on_status)
     finally:
         reader_thread, proc = holder.get("reader"), holder.get("proc")
         if reader_thread is not None:
@@ -1046,7 +1094,8 @@ def run_cmd(cmd, job=None, cwd=None, on_line=None, tick=None, tick_every=1.0, ti
                 diag.swallowed()
 
 
-def _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder, idle_timeout):
+def _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder, idle_timeout,
+             on_status=None):
     global LAST_COMMAND
     LAST_COMMAND = " ".join(cmd)
     log("Command: " + LAST_COMMAND)
@@ -1100,14 +1149,17 @@ def _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder, idl
             # بيمدّ المهلة - مش رقم أكبر مخمّن.
             if _still_working(proc):
                 alive["last"] = time.time()
-                log("Command printed nothing for %d seconds but is still working: %s"
-                    % (int(idle_timeout), LAST_COMMAND))
+                note = msg("Still working, no output for %d seconds: %s",
+                           int(idle_timeout), LAST_COMMAND)
+                log(render(note))
+                _say(on_status, note)
             else:
                 _end_process(proc)
-                log("Command printed nothing for %d seconds and was stopped: %s"
-                    % (int(idle_timeout), LAST_COMMAND))
-                raise RuntimeError(t("The command stopped responding (no output for %d seconds) "
-                                     "and was stopped: ") % int(idle_timeout) + LAST_COMMAND)
+                kept = kept_parts(cwd)
+                note = stopped_note(idle_timeout, LAST_COMMAND, kept)
+                log(render(note))
+                _say(on_status, note)
+                raise StoppedWhileQuiet(note, kept)
         if job is not None and job["cancel"].is_set():
             _end_process(proc)
             raise Cancelled()
@@ -1700,7 +1752,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
         """ffmpeg بخطوة معروفة الطول: بنقرا تقدّمه الحقيقي من -progress."""
         if not total_seconds:
             with Ticker(working, low, note):
-                return run_cmd(cmd, job)
+                return run_cmd(cmd, job, on_status=on_status)
         state = {"t0": time.time()}
 
         def on_line(text):
@@ -1717,7 +1769,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
             report(int(low + (high - low) * share), None, note)
 
         progress_cmd = [cmd[0], "-progress", "pipe:1", "-nostats"] + list(cmd[1:])
-        return run_cmd(progress_cmd, job, on_line=on_line)
+        return run_cmd(progress_cmd, job, on_line=on_line, on_status=on_status)
 
     if reused and os.path.exists(wav):
         on_status(msg("The extracted audio is from an earlier attempt, continuing from there"))
@@ -1796,7 +1848,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
                     run_cmd(demucs_command(["--two-stems=vocals"]
                                            + demucs_device(settings)
                                            + ["-o", sep_dir, wav]),
-                            job, env=demucs_env())
+                            job, env=demucs_env(), on_status=on_status)
                 if os.path.exists(vocals):
                     speech = vocals
                     speech_from = "demucs"
