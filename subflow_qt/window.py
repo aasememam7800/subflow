@@ -212,13 +212,28 @@ class _WatchHost(QtWidgets.QWidget):
     def is_busy(self):
         return self.window.is_busy()
 
+    def _watch_hours(self, path):
+        """ساعات الملف اللي جاي من المتابعة، من الطابور مش من ffprobe.
+
+        الطابور بيعرف الملف ده قبل البدء، فمدة معروفة بتتحسب، ومدة 0.0 معناها
+        «مش معروفة» - نفس الشكل الأمين اللي السؤال بيستخدمه، بدل ما نجيب ffprobe
+        على خيط الواجهة في اللحظة اللي المفروض الملف يبدأ فيها.
+        """
+        for entry in self.window.batch.files:
+            if getattr(entry, "path", "") == path:
+                seconds = float(getattr(entry, "duration", 0.0) or 0.0)
+                return seconds / 3600.0, seconds <= 0
+        return 0.0, True
+
     def start_watched(self, path, signature):
         if self.window.is_busy():
             raise RuntimeError("The conversion engine is busy")
         # المتابعة مش بتفتح سؤال: مفيش حد قاعد قدامها. مساحة مش كفاية =
         # نتيجة مسجلة في السجل، مش نافذة مستنية.
+        hours, estimated = self._watch_hours(path)
         try:
-            space = self.engine.preflight([path], dict(self.settings))
+            space = self.engine.preflight([path], dict(self.settings),
+                                          hours=hours, estimated=estimated)
         except Exception:
             self.engine.log_exception("watch preflight failed")
             # مساحة مش معروفة = مش معروفة، مش كفاية. المتابعة بتسجّل نتيجة
@@ -1305,21 +1320,37 @@ class MainWindow(QtWidgets.QMainWindow):
             lambda pairs: self.download_translation_models(pairs, dialog))
         dialog.exec()
 
+    def _space_hours(self, entries):
+        """ساعات الدفعة من المدد اللي الطابور شايلها، من غير ffprobe على خيط الواجهة.
+
+        المدة اللي الطابور مش عارفها بتخلي الرقم حد أدنى، وده بيتبلّغ للسطر؛
+        السكوت عنها كان بيخلي السطر يبان قرار وهو تخمين.
+        """
+        durations = [float(getattr(entry, "duration", 0.0) or 0.0) for entry in entries]
+        return sum(durations) / 3600.0, any(value <= 0 for value in durations)
+
     def _fill_space_line(self, dialog):
         """سطر المساحة في «قبل البدء»: نفس أرقام فحص المساحة اللي بيسأل قبل التشغيل."""
+        hours, estimated = self._space_hours(self.batch.files)
         try:
-            info = self.engine.preflight([entry.path for entry in self.batch.files], self.settings)
+            info = self.engine.preflight([entry.path for entry in self.batch.files], self.settings,
+                                         hours=hours, estimated=estimated)
         except Exception:
             self.engine.log_exception("preflight failed")
             dialog.set_space()
             return
-        dialog.set_space(info.get("needed_gb"), info.get("free_gb"), info.get("enough", True))
+        dialog.set_space(info.get("needed_gb"), info.get("free_gb"), info.get("enough", True),
+                         info.get("hours_estimated", False))
 
     # ---------- التشغيل ----------
     def _space_is_enough(self, queue_paths=None, settings=None):
         """نفس حماية التاب القديم: مساحة أقل من المطلوب بتتسأل قبل ما تبدأ."""
+        paths = list(queue_paths or [])
+        entries = [entry for entry in self.batch.files if not paths or entry.path in paths]
+        hours, estimated = self._space_hours(entries)
         try:
-            info = self.engine.preflight(queue_paths or [], settings or self.settings)
+            info = self.engine.preflight(paths, settings or self.settings,
+                                         hours=hours, estimated=estimated)
         except Exception:
             # فحص فشل يعني المساحة مش معروفة، مش إنها كفاية. تشغيل بيكمّل
             # على التخمين ده بيموت عند الكتابة بعد ساعات شغل.
@@ -1327,9 +1358,18 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, tr("space_title"),
                                           tr("space_check_failed"))
             return False
-        if info.get("enough", True):
+        needed = float(info.get("needed_gb", 0) or 0)
+        free = float(info.get("free_gb", 0) or 0)
+        estimated = bool(info.get("hours_estimated", estimated))
+        # مدة مش معروفة = الرقم حد أدنى، فالمقارنة المباشرة بتعدي دايمًا وهي
+        # الحالة اللي بتوجع. القاعدة: أقل من ضعف الحد الأدنى بيتسأل، وأكتر منه
+        # السطر بيقول إن الرقم حد أدنى والتشغيل بيكمل. المضاعف مش تقدير:
+        # بيخلي الجواب ما يتعلقش برقم هو نفسه تخمين.
+        tight = estimated and free < 2 * needed
+        if info.get("enough", True) and not tight:
             return True
-        message = tr("space_line") % (info.get("needed_gb", 0), info.get("free_gb", 0))
+        shape = "space_ask_estimated" if estimated else "space_line"
+        message = tr(shape) % (needed, free)
         answer = QtWidgets.QMessageBox.question(
             self, tr("space_title"), message + "\n\n" + tr("space_continue"),
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
@@ -1951,11 +1991,10 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             entry.state = REVIEW if needs_eye else DONE
         self._finish_pipeline(entry, srt=srt, txt=txt, info=info, lines=int(rows or 0))
-        if not entry.duration:
-            try:
-                entry.duration = float(self.engine.video_hours(video) or 0.0) * 3600.0
-            except Exception:
-                pass
+        # المدة هنا بتيجي من القياس اللي بيشتغل على خيط تاني (_measure_added)،
+        # مش من ffprobe على خيط الواجهة: ده slot بيتنادى من إشارة العامل لما
+        # الملف يخلص. لو القياس فشل، المدة تفضل 0.0 يعني «مش معروفة»، والسطر
+        # بيقول كده بدل ما الشاشة تتجمّد عشان رقم تخميني.
         # الحرق التلقائي كان بيسيب أثر ناقص: مفيش entry.burned، ولا فحص تسليم،
         # ولا ذاكرة آخر تشغيل — يعني نفس الفتحة اللي شيلناها من الحرق اليدوي.
         burned = str(auto.get("burned") or "")

@@ -1957,21 +1957,29 @@ def video_hours(path):
         return 0.0
 
 
-def preflight(videos, settings):
+def preflight(videos, settings, hours=None, estimated=False):
     """حساب المساحة قبل التشغيل بنفس معادلة Tk: جيجا أساسي + الموديل لو مش منزّل +
-    ساعة وربع لكل ساعة فيديو (مضروبة في 2.2 لو فصل الموسيقى شغال)."""
+    ساعة وربع لكل ساعة فيديو (مضروبة في 2.2 لو فصل الموسيقى شغال).
+
+    `hours` بييجي من اللي الطابور عارفه، عشان اللي على خيط الواجهة ما يشغّلش
+    ffprobe وهو واقف. `estimated` معناها إن الرقم ده حد أدنى: فيه ملفات مدتها
+    لسه مش معروفة، والسطر بيقول كده بدل ما يبان قرار.
+    """
     settings = settings or {}
     quality = settings.get("quality", "small")
     cached = model_cached(quality)
     free = free_space_gb()
-    hours = video_hours(videos[0]) if videos else 0.0
+    if hours is None:
+        hours = video_hours(videos[0]) if videos else 0.0
+        estimated = False
     factor = 2.2 if settings.get("demucs") else 1.0
     size_mb = model_sizes().get(quality, 464)
     model_gb = 0.0 if cached else size_mb / 1024.0
     needed = 1.0 + model_gb + hours * 1.2 * factor
     return {"free_gb": round(free, 1), "needed_gb": round(needed, 1),
             "model_mb": 0 if cached else size_mb, "model_cached": cached,
-            "hours": round(hours, 2), "enough": free >= needed}
+            "hours": round(hours, 2), "hours_estimated": bool(estimated),
+            "enough": free >= needed}
 
 # ---------- آخر تشغيل (الفيديوهات اللي اتحرقت) ----------
 def last_run():

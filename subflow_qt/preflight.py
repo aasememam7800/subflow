@@ -881,13 +881,18 @@ class PreflightDialog(QtWidgets.QDialog):
                 child.setParent(None)
                 child.deleteLater()
 
-    def set_space(self, needed_gb=None, free_gb=None, enough=True):
-        """المساحة المطلوبة والمتاحة. من غير أرقام مفيش سطر، مش صفر."""
+    def set_space(self, needed_gb=None, free_gb=None, enough=True, estimated=False):
+        """المساحة المطلوبة والمتاحة. من غير أرقام مفيش سطر، مش صفر.
+
+        `estimated` معناها إن الرقم حد أدنى لأن مدة فيديو مش معروفة، والسطر
+        بيقول كده في الكلام بدل ما يبان قرار.
+        """
         if needed_gb is None or free_gb is None or not self.batch.files:
             self.space_line.hide()
             self.space_line.setText("")
             return
-        self.space_line.setText(tr("space_line") % (float(needed_gb), float(free_gb)))
+        shape = tr("space_line_estimated") if estimated else tr("space_line")
+        self.space_line.setText(shape % (float(needed_gb), float(free_gb)))
         self.space_line.setVisible(True)
 
     def _refresh_totals(self):
