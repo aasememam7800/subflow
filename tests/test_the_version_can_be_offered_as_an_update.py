@@ -53,3 +53,30 @@ class TheGateRefusesAnInvisibleBuildTest(unittest.TestCase):
                     {"tag_name": "v4.3.0", "draft": False, "prerelease": True},
                     {"tag_name": "nightly", "draft": False, "prerelease": False}]
         self.assertEqual("4.1.5", version_ahead.published_version(releases))
+
+    def test_equality_is_allowed_only_when_asked(self):
+        """على push لـmain بعد إصدار، رقم الإصدار نفسه مسموح - والأقدم لأ."""
+        self.assertEqual("4.0.0", version_ahead.check("4.0.0", "4.0.0", allow_equal=True))
+        with self.assertRaises(version_ahead.VersionNotAhead):
+            version_ahead.check("3.9.0", "4.0.0", allow_equal=True)
+
+
+class EveryPlaceTheNumberIsWrittenTest(unittest.TestCase):
+    """الرقم بيتكتب في خمس أماكن، ومفيش واحدة منهم بتتقري لوحدها.
+
+    `check_release.py:138-139` بيفشل لو عنوان README.txt مش بيسمّي النسخة -
+    وده اللي وقع على أول رأس في #497. تعليق installer_qt.iss محدش بيقراه أصلاً،
+    فبيمشي مع الرفع بالعادة. الاتنين هنا بيتأكدوا من نفس الرقم.
+    """
+
+    def test_the_readme_header_names_the_version(self):
+        with open(os.path.join(ROOT, "README.txt"), encoding="utf-8-sig") as handle:
+            header = " ".join(handle.read().splitlines()[:2])
+        self.assertIn(video_clean.APP_VERSION, header,
+                      "README.txt's header does not name the version the build claims")
+
+    def test_the_installer_build_comment_names_the_version(self):
+        with open(os.path.join(ROOT, "installer_qt.iss"), encoding="utf-8") as handle:
+            head = "\n".join(handle.read().splitlines()[:4])
+        self.assertIn("MyAppVersion=" + video_clean.APP_VERSION, head,
+                      "the installer's build comment names a different version")

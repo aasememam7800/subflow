@@ -42,11 +42,21 @@ def published_version(releases):
     return best
 
 
-def check(tree_version, published):
-    """بترمي لو الشجرة مش قدام المنشور، وبترجّع الشجرة لو قدامه."""
+def check(tree_version, published, allow_equal=False):
+    """بترمي لو الشجرة مش قدام المنشور، وبترجّع الشجرة لو قدامه.
+
+    `allow_equal` للـpush على main بعد إصدار: الشجرة ساعتها بتحمل رقم الإصدار
+    نفسه عن قصد، ولازم ترجع تسبقه عند أول تغيير. المساواة مسموحة هناك، والأقدم
+    لأ - والفرق بين الحالتين هو اللي بيمنع البوّابة من إنها تبقى حمرا كل يوم
+    بعد إصدار، وده اللي بيعلّم الناس يتجاهلوا الأحمر.
+    """
     if not published:
         return tree_version          # مفيش إصدار منشور: كل حاجة قدامه
-    if version_stamp.version_tuple(tree_version) <= version_stamp.version_tuple(published):
+    tree_key = version_stamp.version_tuple(tree_version)
+    published_key = version_stamp.version_tuple(published)
+    if allow_equal and tree_key == published_key:
+        return tree_version
+    if tree_key <= published_key:
         raise VersionNotAhead(
             "the tree says %s and the published release is %s: an update is only "
             "offered when the tree's number is greater, so this build would reach "
@@ -81,6 +91,7 @@ def main(argv):
     if "--self-test" in argv:
         self_test()
         return 0
+    allow_equal = "--allow-equal" in argv
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     tree_version = version_stamp.app_version(root)
     repo = os.environ.get("GITHUB_REPOSITORY") or "aasememam7800/subflow"
@@ -92,7 +103,10 @@ def main(argv):
               "this tree, and a check that cannot judge is not a pass" % (error,))
         return 1
     published = published_version(releases)
-    check(tree_version, published)
+    check(tree_version, published, allow_equal=allow_equal)
+    if allow_equal and published and tree_version == published:
+        print("main carries the released number %s: allowed on a push to main, and the "
+              "next change must be ahead of it" % (tree_version,))
     print("the tree says %s and the latest published release is %s"
           % (tree_version, published or "(none)"))
     return 0
