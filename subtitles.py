@@ -226,7 +226,9 @@ def _split_words(text, limit):
     current = ""
     for word in words:
         candidate = (current + " " + word).strip()
-        if len(candidate) <= limit or not current:
+        # العدّاد هو اللي القارئ بيقراه، مش طول السلسلة: الوسم `{\an8}` بياخد
+        # ستة حروف من الحد، فالسطر بيتقسم بدري والنص لسه واسع.
+        if len(readable_text(candidate)) <= limit or not current:
             current = candidate
         else:
             lines.append(current)
@@ -234,6 +236,19 @@ def _split_words(text, limit):
     if current:
         lines.append(current)
     return lines
+
+
+def _readable_so_far(text):
+    """طول اللي بيتقري في سطر لسه بيتجمّع حرف حرف.
+
+    `readable_text` بيشيل البلوك الكامل `{\\...}`، وبلوك لسه مفتوح (زي `{\\a` في
+    نص السطر) بيتحسب حروف عادية. في اللف الصيني السطر بيتبني حرف حرف، فالوسم
+    بيعدّي على الحالة الناقصة دي وبياخد من الحد حروف مش موجودة في الصورة.
+    """
+    opened = text.rfind("{")
+    if opened >= 0 and text.find("}", opened) < 0:
+        text = text[:opened]
+    return len(readable_text(text))
 
 
 def _split_cjk(text, limit):
@@ -246,7 +261,7 @@ def _split_cjk(text, limit):
                 continue
             current = char
             continue
-        if len(current) >= limit:
+        if _readable_so_far(current) >= limit:
             if char in NO_START:
                 current += char
                 lines.append(current)
