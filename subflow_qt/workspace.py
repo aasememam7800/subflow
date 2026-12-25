@@ -382,7 +382,8 @@ class Workspace(QtWidgets.QWidget):
         self.export_bar.lastRunRequested.connect(self.lastRunRequested.emit)
         self.export_bar.logRequested.connect(lambda: self.logRequested.emit(-1))
         self.export_bar.setupRequested.connect(self.setupRequested.emit)
-        root.addWidget(self.export_bar)
+        # الشريط بيتحط في تخطيط النافذة تحت منطقة السكرول (window.py)، مش هنا:
+        # جوه المساحة كان بيسكرول مع المحتوى ويطلع برّه النافذة.
 
         self.batch.changed.connect(self.refresh)
         self.lineset.changed.connect(self.refresh_counts)
