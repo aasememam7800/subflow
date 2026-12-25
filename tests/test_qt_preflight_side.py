@@ -62,6 +62,30 @@ class SideUnknownTest(WorkspaceFixture, unittest.TestCase):
         self.assertFalse(card.cloud_chip.isChecked())
         self.assertEqual(card.note.text(), tr("engine_note"))
 
+    def test_a_paid_engine_lights_the_cloud_chip(self):
+        """الشريحة تصريح خصوصية: محرك مدفوع لازم يقول إن النص بيطلع من الجهاز.
+
+        الاختبارات التانية بتمشي على `argos`، وهو محلي وغير مدفوع، فالحالة
+        الموجبة الوحيدة كانت للاتجاه المجاني. تصنيف بيرجّع False لكل اسم من غير
+        ما يرمي - كل المحركات «على الجهاز» - كان بيعدّي الثمانية كلهم: الشريحة
+        تضيء «محلي» وDeepL مختار، وده كلام غلط للشخص عن خصوصيته.
+        """
+        from subflow_qt.strings import tr
+        engine, window = self.make(lang="en", settings={"translate_engine": "deepl"})
+        dialog, card = self.card_for(window)
+        # المحرك بالاسم، مش بالتصنيف: لو التصنيف هو اللي اختار المحرك،
+        # الاختبار بيفشل على اختياره بدل ما يفشل على الشريحة.
+        index = card.engine.findData("deepl")
+        self.assertGreaterEqual(index, 0, "the card does not list deepl")
+        card.engine.setCurrentIndex(index)
+        card._sync_side()
+        self.assertTrue(card.cloud_chip.isChecked(),
+                        "DeepL is selected and the chip does not say the text leaves "
+                        "the machine")
+        self.assertFalse(card.local_chip.isChecked(),
+                         "DeepL is selected and the chip says the text stays on this PC")
+        self.assertEqual(card.note.text(), tr("engine_note"))
+
     def test_pressing_local_never_lands_on_an_engine_it_could_not_classify(self):
         engine, window = self.make(lang="en")
         dialog, card = self.card_for(window)
