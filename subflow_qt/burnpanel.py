@@ -285,7 +285,8 @@ class BurnSettings(QtWidgets.QFrame):
             for widget in widgets:
                 widget.blockSignals(True)
             try:
-                self.size.setCurrentIndex(max(0, self.size.findData(int(style.get("font_size", 28) or 28))))
+                self.size.setCurrentIndex(max(0, self.size.findData(int(style.get("font_size", subtitles.DEFAULT_FONT_SIZE)
+                                                                       or subtitles.DEFAULT_FONT_SIZE))))
                 self.outline.setCurrentIndex(max(0, self.outline.findData(int(style.get("outline", DEFAULT_OUTLINE) or 0))))
                 # القراءة بأسماء style() نفسها، مش بأسماء تانية بتتشابه معاها
                 self.color.setCurrentIndex(max(0, self.color.findData(
