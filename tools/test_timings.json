@@ -2448,6 +2448,7 @@
     "tests/test_upgrade_uses_the_shipped_release.py",
     "tests/test_the_wrap_counts_what_a_person_reads.py",
     "tests/test_the_speed_is_the_number_qc_judges.py",
-    "tests/test_the_cut_never_splits_a_tag.py"
+    "tests/test_the_cut_never_splits_a_tag.py",
+    "tests/test_a_cue_ends_where_its_word_does.py"
   ]
 }
