@@ -558,6 +558,12 @@ class QueueRow(QtWidgets.QFrame):
                 bits.append(size)
             if entry.duration:
                 bits.append(bidi.duration(entry.duration))
+            # الترجمة اللي جت مع الفيديو في نفس الدروب: من غير السطر ده الطابور
+            # بيوري فيديو مستني التفريغ ومفيش أي إشارة إن ترجمة جت معاه.
+            sibling = str(getattr(entry, "sibling_srt", "") or "")
+            if sibling:
+                bits.append(tr("srt_arrived_with_video")
+                            % bidi.filename(os.path.basename(sibling)))
         return "  ·  ".join(bits)
 
     # ---------- أحداث ----------
