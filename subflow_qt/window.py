@@ -3159,7 +3159,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._quitting:
             return
         self._quitting = True
-        self._quit_asked_by_a_person = bool(asked_by_a_person) or self._quit_asked_by_a_person
+        self._quit_asked_by_a_person = bool(asked_by_a_person)
         if self._tray_hidden:
             self._restore_window()
         try:
