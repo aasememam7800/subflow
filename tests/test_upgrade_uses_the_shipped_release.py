@@ -54,6 +54,20 @@ class UpgradeUsesTheShippedRelease(unittest.TestCase):
                       "the pinned asset is no longer the pre-rename product, so the job "
                       "would upgrade Mihbar with Mihbar and pass while testing nothing")
 
+    def test_the_installer_removes_the_previous_internals(self):
+        """الترقية بتمسح مجلد البناء الداخلي القديم قبل ما تنسخ الجديد.
+
+        اتشاف على ترقية حقيقية من v4.0.0: httpcore2 وhttpx2 فضلوا في _internal
+        بعد الترقية بـdist-info بتاعتهم، والتطبيق بيستورد من مجلد نصه من نسختين.
+        """
+        iss = os.path.join(ROOT, "installer_qt.iss")
+        with open(iss, encoding="utf-8") as handle:
+            body = handle.read()
+        section = body.split("[InstallDelete]", 1)[1].split("[", 1)[0]
+        self.assertIn('Type: filesandordirs; Name: "{app}\\_internal"', section,
+                      "the installer no longer clears _internal before copying, so a "
+                      "package the previous build shipped outlives the upgrade")
+
     def test_the_header_says_which_release_it_upgrades_from(self):
         body = text()
         self.assertIn("only published release", body,
