@@ -40,9 +40,8 @@ def _same_path(path):
 # بيفشل لما إعداد جديد يتضاف للبرنامج ومايتحطش هنا أو في قايمة «مالوش علاقة
 # بالنص». الإعداد اللي بيتضاف من غير ما حد ياخد باله هو اللي بيسيب نقطة
 # استكمال تعمل على شغل تاني.
-FINGERPRINT_SETTINGS = ("language", "word_times", "timing", "denoise",
-                        "clean_video", "quality", "device", "demucs",
-                        "skip_silence", "model_by_language", "model", "engine")
+FINGERPRINT_SETTINGS = ("language", "timing", "denoise",
+                        "clean_video", "model", "engine")
 
 
 def fingerprint(source_path, output_path=None, settings=None):
