@@ -2064,8 +2064,13 @@ class MainWindow(QtWidgets.QMainWindow):
         QtWidgets.QMessageBox.information(self, UI_NAME, message)
 
     def _export_as(self, kind):
+        # المسار بيتقرأ هنا، على خيط الواجهة، قبل ما الخيط يبدأ. قرايته جوه
+        # `work` كانت بتقرا الملف اللي المستخدم فتحه بعد ما داس تصدير: تصدير
+        # vtt وفيه ملف تاني اتفتح كان بيطلّع نسخة من التاني باسم الأول.
+        path = self.lineset.path
+
         def work(_ctx):
-            return self.engine.export_subs(self.lineset.path, kind)
+            return self.engine.export_subs(path, kind)
 
         runner = self._spawn_runner()
         # المستخدم لازم يعرف إن التصدير خلص أو فشل: مش سطر في السجل بس
