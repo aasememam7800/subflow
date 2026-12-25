@@ -3165,7 +3165,11 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             self.close()
         finally:
+            # العلم بيخص المحاولة دي بس: القفل المؤجّل بياخد نسخته
+            # (`_close_asked_by_a_person`)، فلو فضل مرفوع كان أي قفل برمجي
+            # بعد كده هيتحسب كإن واحد طلبه.
             self._quitting = False
+            self._quit_asked_by_a_person = False
 
     def set_update_check(self, enabled):
         """مفتاح الإعدادات بيتطبّق على سطر التحديث اللي في شريط الحالة."""

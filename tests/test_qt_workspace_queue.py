@@ -220,11 +220,12 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
     def test_closing_while_busy_asks_first_and_a_no_keeps_the_window(self):
         """منقول من اختبار النافذة القديمة: القفل بيسأل الأول، و«لأ» بتسيب الشغل ماشي.
 
-        الإغلاق اللي بيطلبه المستخدم هو اللي بيسأل: `_request_quit` هي اللي
-        القائمة وCtrl+Q بينادوها، وبتعلّم `_quitting` قبل `close()`. الإغلاق
-        البرمجي المجرّد (اختبار، استعادة جلسة) بقى ما بيسألش: مفيش حد يجاوب
-        `QMessageBox` في تشغيل آلي، فالاستنى كان بيتحوّل لتعليق أبدي بدل فشل -
-        شظية #173 قعدت 53 دقيقة جوه `_ask_quit`.
+        الإغلاق اللي بيطلبه المستخدم هو اللي بيسأل: القائمة وCtrl+Q بينادوا
+        `_request_quit(True)`، وده اللي بيعلّم إن فيه واحد واقف قدام الشاشة.
+        الإغلاق البرمجي المجرّد (`_request_quit()` من غير وسيط، اختبار،
+        استعادة جلسة، قفل بعد تحديث) ما بيسألش: مفيش حد يجاوب `QMessageBox`
+        في تشغيل آلي، فالاستنى كان بيتحوّل لتعليق أبدي بدل فشل - شظية #173
+        قعدت 53 دقيقة جوه `_ask_quit`.
         """
         engine, window = self.make(behavior={"a.mp4": "slow"})
         window.add_paths([make_video(None, "a.mp4")])
@@ -232,7 +233,8 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertTrue(wait_until(self.app, lambda: window.batch.files[0].state == "running",
                                    timeout=10))
         window.ask_quit = lambda: False
-        window._request_quit()                        # «لأ»: النافذة والشغل زي ما هما
+        window._request_quit(True)   # زي ما القائمة وCtrl+Q بينادوها: «لأ»
+                                     # والنافذة والشغل زي ما هما
         self.assertTrue(window.isVisible())
         self.assertTrue(window.is_busy())
         self.assertFalse(window._close_pending, "a refused close left a pending close behind")
