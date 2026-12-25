@@ -19,6 +19,11 @@ import sys
 import urllib.request
 import zipfile
 
+# argos-net answers 403 to urllib's default agent (`Python-urllib/3.x`), so the
+# documented route failed at the first package on a clean machine. Identify
+# ourselves the way the app does, and say who is asking.
+USER_AGENT = "SubFlow-bench/1.0 (+https://github.com/aasememam7800/subflow)"
+
 FLORES_URL = "https://dl.fbaipublicfiles.com/nllb/flores200_dataset.tar.gz"
 FLORES_LANGS = ["arb_Arab", "eng_Latn", "jpn_Jpan", "kor_Hang"]
 
@@ -62,7 +67,8 @@ def download(url, path, expected_sha256=""):
         return path
     os.makedirs(os.path.dirname(path), exist_ok=True)
     print("get ", url)
-    with urllib.request.urlopen(url, timeout=120) as response, open(path, "wb") as handle:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=120) as response, open(path, "wb") as handle:
         while True:
             chunk = response.read(1 << 20)
             if not chunk:
@@ -111,17 +117,37 @@ class _tar(object):
         return False
 
 
-def fetch_argos(models_dir):
-    for pair, (version, url) in ARGOS.items():
+def pair_key(name):
+    """`ar-en` and `ar_en` are the same pair; the CLI takes either."""
+    return str(name or "").strip().replace("-", "_")
+
+
+def fetch_argos(models_dir, pairs=None):
+    """Download the Argos packages, only the pairs asked for.
+
+    A run needs one direction, not the whole set: `--pairs ar-en` fetches one
+    package instead of four. A package that fails is named and the rest still
+    land, because losing a 100 MB download over an unrelated pair is the
+    failure this loop used to have.
+    """
+    wanted = [pair for pair in ARGOS if pairs is None or pair in pairs]
+    failed = []
+    for pair in wanted:
+        version, url = ARGOS[pair]
         target = os.path.join(models_dir, "argos-" + pair)
         archive = os.path.join(models_dir, "argos-%s.argosmodel" % pair)
         if os.path.isdir(os.path.join(target, "model")):
             print("have", target)
             continue
-        download(url, archive)
-        os.makedirs(target, exist_ok=True)
-        with zipfile.ZipFile(archive) as bundle:
-            bundle.extractall(target)
+        try:
+            download(url, archive)
+            os.makedirs(target, exist_ok=True)
+            with zipfile.ZipFile(archive) as bundle:
+                bundle.extractall(target)
+        except Exception as error:
+            failed.append((pair, error))
+            print("FAILED argos %s: %s" % (pair, error))
+            continue
         # the payload sits one directory down; flatten it like translate.py does
         if not os.path.isdir(os.path.join(target, "model")):
             for name in os.listdir(target):
@@ -131,15 +157,25 @@ def fetch_argos(models_dir):
                         os.replace(os.path.join(inner, item), os.path.join(target, item))
                     os.rmdir(inner)
                     break
+    return failed
 
 
-def fetch_ct2(models_dir):
+def fetch_ct2(models_dir, pairs=None):
+    failed = []
     for name, spec in CT2_MODELS.items():
+        if pairs is not None and pair_key(name.split("opus-", 1)[-1]) not in pairs:
+            continue
         target = os.path.join(models_dir, name)
         for filename in spec["files"]:
             url = "https://huggingface.co/%s/resolve/%s/%s" % (
                 spec["repo"], spec["revision"], filename)
-            download(url, os.path.join(target, filename))
+            try:
+                download(url, os.path.join(target, filename))
+            except Exception as error:
+                failed.append((name, error))
+                print("FAILED ct2 %s %s: %s" % (name, filename, error))
+                break
+    return failed
 
 
 def fetch_gguf(models_dir):
@@ -153,14 +189,25 @@ def main():
     parser.add_argument("--models", required=True)
     parser.add_argument("--skip-models", action="store_true")
     parser.add_argument("--manifest", default="")
+    parser.add_argument("--pairs", default="",
+                        help="comma-separated pairs a run needs, e.g. ar-en,en-ar; "
+                             "default is every pinned package")
+    parser.add_argument("--with-gguf", action="store_true",
+                        help="with --pairs, also fetch the GGUF builds (not per pair)")
     args = parser.parse_args()
 
+    pairs = {pair_key(p) for p in args.pairs.split(",") if p.strip()} or None
     fetch_flores(args.data)
     if args.skip_models:
         return
-    fetch_argos(args.models)
-    fetch_ct2(args.models)
-    fetch_gguf(args.models)
+    failed = fetch_argos(args.models, pairs) + fetch_ct2(args.models, pairs)
+    # The GGUF builds are not per pair: they are whole models, so a pair-scoped
+    # fetch leaves them alone unless asked, and says so rather than silently
+    # pulling 1.35 GB for a 100 MB job.
+    if pairs is None or args.with_gguf:
+        fetch_gguf(args.models)
+    elif pairs is not None:
+        print("skipped the GGUF builds (not per pair); pass --with-gguf to include them")
 
     manifest = {}
     for base, _dirs, files in os.walk(args.models):
@@ -173,6 +220,9 @@ def main():
         json.dump(manifest, open(args.manifest, "w"), indent=1, sort_keys=True)
         print("manifest ->", args.manifest)
     print("models ready in", args.models)
+    if failed:
+        print("FAILED, %d item(s): %s" % (len(failed), ", ".join(str(name) for name, _ in failed)))
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ import sys
 import time
 
 import engines
+import runrecord
 
 LANG_FILE = {"ar": "arb_Arab", "en": "eng_Latn", "ja": "jpn_Jpan", "ko": "kor_Hang"}
 
@@ -78,6 +79,17 @@ def main():
         kwargs.pop("intra_threads", None)
         kwargs["threads"] = args.threads or 1
     engine = engines.build(args.engine, args.models, src, dst, **kwargs)
+
+    # What this run was, written beside the hypotheses. A score whose thread
+    # count nobody wrote down is not reproducible: the same engine on a machine
+    # with more cores measured 29.28 / 55.40 against 29.35 / 55.54 here, and
+    # that reads as "the engine got worse" when it is the same engine.
+    runrecord.write_run_settings(args.out, {
+        "engine": args.engine, "pair": args.pair, "threads": args.threads,
+        "beam": args.beam, "batch": args.batch, "model_name": args.model_name,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+    print("%s %s: threads %s" % (args.engine, args.pair,
+                                 args.threads or "library default (unstated)"))
 
     started = time.time()
     written = 0
