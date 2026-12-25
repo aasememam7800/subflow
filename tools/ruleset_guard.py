@@ -13,9 +13,12 @@ So this reads two things and fails on either:
 
 1. **The live ruleset for main.** It must still require a pull request, must
    still list exactly the nine contexts the code requires, and must
-   have an empty bypass list. If the token cannot see the bypass list, that is
-   said out loud rather than passed over: an unreadable guard is not a passing
-   guard.
+   have an empty bypass list. The API omits that list without Administration,
+   which a workflow token cannot hold, so the list is a documented read kept in
+   the baseline: what a person saw on the ruleset settings page, when, and who
+   read it. This fails as soon as the ruleset is edited after that read, so a
+   re-baseline without a fresh read is refused. A bypass list that is readable
+   and non-empty still fails here.
 
 2. **What actually landed on main.** The last N commits on the first-parent
    line must each be a merge commit whose committer is GitHub's noreply address
@@ -40,13 +43,24 @@ API = "https://api.github.com"
 # The nine contexts the gate depends on. A change here is a change to the gate,
 # so it belongs in a reviewed diff rather than in a settings page.
 EXPECTED_CONTEXTS = (
+    "build",
+    "docs references resolve",
+    "every gate can still fail",
+    "gate verdict",
+    "merge tree is deterministic",
+    "parity",
+    "pinned-install",
+    "Qt tests on the real Windows display",
+    "recurring errors have tests",
+    "run identity",
     "static",
     "tests (shard 1 of 4)",
     "tests (shard 2 of 4)",
     "tests (shard 3 of 4)",
     "tests (shard 4 of 4)",
-    "build",
-    "parity",
+    "the tree and the constitution still describe the repository",
+    "Timings table matches the run",
+    "upgrade",
     "verdict/code",
     "verdict/readiness",
 )
@@ -316,11 +330,46 @@ def fingerprint(ruleset):
     }
 
 
+def evaluate_bypass_read(live, baseline, stream=None):
+    """The bypass list is a documented read, and this checks the record is fresh.
+
+    The API does not return `bypass_actors` without Administration, and the
+    workflow token cannot hold Administration, so CI cannot read the list. What
+    CI can do is check the record: a person reads the ruleset settings page
+    ("Bypass list is empty"), writes what they saw and when into the baseline,
+    and this fails as soon as the ruleset is edited after that read. A
+    re-baseline without a fresh read is then refused, which is the point - the
+    two acts are one act.
+    """
+    stream = stream or sys.stdout
+    recorded = (baseline or {}).get("bypass_read") or {}
+    value = recorded.get("value")
+    at = recorded.get("at")
+    who = recorded.get("by") or "an unnamed reader"
+    if not value or not at:
+        return ["the baseline carries no bypass read: read the ruleset settings "
+                "page, record the value and the time in the baseline, and land "
+                "that with the baseline in one change"]
+    print("bypass: %s, read %s by %s" % (value, at, who), file=stream)
+    updated = (live or {}).get("updated_at")
+    if updated and str(updated) > str(at):
+        return ["the ruleset changed at %s, and the bypass list was last read at "
+                "%s: re-read the settings page and record it in the same change "
+                "as the baseline. If the page cannot be read, say so and record "
+                "bypass as unverified with the reason rather than leaving the "
+                "old read in place" % (updated, at)]
+    return []
+
+
 def compare_to_baseline(live, baseline):
     """Every field that differs, in words."""
     problems = []
     for key in sorted(set(live) | set(baseline)):
         if key == "updated_at":
+            continue
+        if key == "bypass_read":
+            # The documented read, not something the API returns: it is owned by
+            # evaluate_bypass_read, which compares it against updated_at.
             continue
         if key == "bypass" and live.get("bypass") == "unreadable":
             # Covered by updated_at: a bypass can only be added by editing the
@@ -431,9 +480,11 @@ def main(argv=None):
     # An Actions token cannot read the bypass list on every plan, but a bypass
     # can only be added by editing the ruleset, and an edit moves updated_at.
     # So the list needs reading only when the ruleset has changed since review.
-    untouched = bool(baseline) and live.get("updated_at") == baseline.get("updated_at")
-    problems = evaluate_rulesets(rulesets, expected,
-                                require_bypass=not untouched)
+    # CI cannot read the bypass list: the API omits it without Administration
+    # and the workflow token cannot hold that scope. The recorded read below is
+    # what stands in its place, and it is checked for staleness rather than
+    # trusted. A bypass list that IS readable and non-empty still fails.
+    problems = evaluate_rulesets(rulesets, expected, require_bypass=False)
     if baseline:
         missing_known = [name for name in EXPECTED_CONTEXTS
                          if name not in (baseline.get("contexts") or [])]
@@ -443,6 +494,7 @@ def main(argv=None):
                 "(%s): a baseline records the ruleset, it cannot narrow the guard"
                 % (args.baseline, ", ".join(missing_known)))
         problems += compare_to_baseline(live, baseline)
+        problems += evaluate_bypass_read(live, baseline)
     else:
         problems.append("no baseline at %s, so nothing records what the gate "
                         "looked like when it was last reviewed" % args.baseline)
@@ -461,6 +513,7 @@ def main(argv=None):
         "rulesets": [_label(ruleset) for ruleset in rulesets],
         "history": {"requested": args.history, "walked": len(walked),
                     "ran_out": ran_out},
+        "bypass_read": (baseline or {}).get("bypass_read") if baseline else None,
         "ok": not problems,
         "problems": problems,
     }
