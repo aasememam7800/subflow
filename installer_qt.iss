@@ -73,6 +73,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: files; Name: "{app}\SubFlow4.exe"
 Type: files; Name: "{autoprograms}\SubFlow 4.lnk"
 Type: files; Name: "{autodesktop}\SubFlow 4.lnk"
+; ومجلد البرنامج الداخلي بيتشال كله: البناء الجديد بيجي بمجموعته، وأي باكدج من
+; النسخة القديمة ما بيتشالش بيفضل جنبه بـdist-info بتاعته - والتطبيق بيستورد من
+; مجلد مش مطابق للبناء. اتشاف ده على ترقية حقيقية من v4.0.0: httpcore2 وhttpx2
+; فضلوا في _internal بعد الترقية. الثمن: لو النسخ وقف في نصه، التطبيق ما بيشتغلش
+; لحد ما الإعداد يتشغّل تاني - وده أهون من مجلد نصه من نسختين.
+Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
 Source: "dist\Mihbar4\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

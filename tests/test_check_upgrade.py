@@ -278,20 +278,23 @@ class UpgradeCheckTest(unittest.TestCase):
 
 
 class WorkflowWiringTest(unittest.TestCase):
-    def test_the_before_build_is_a_pinned_pre_rename_commit(self):
-        """الـ"قبل" مثبّت على كوميت قديم، ومش base الـpull request.
+    def test_the_before_install_is_the_shipped_release(self):
+        """الـ"قبل" هو الإصدار اللي نزل فعلًا، ومش base الـpull request.
 
         أول تشغيل للجوب فشل لأن الـbase بقى Mihbar خلاص: البي-build اللي قبله بقى
-        بيطلع Mihbar4_Setup، والجوب بيدوّر على SubFlow4_Setup. التثبيت ده هو اللي
-        بيمنع التكرار، والتأكيد جوه الستيب بيمنع حد إنه "يصلّحه" ويرجّعه للـbase.
+        بيطلع Mihbar4_Setup، والجوب بيدوّر على SubFlow4_Setup. والنسخة اللي نزلت
+        (v4.0.0) هي SubFlow4 فعلًا، فالتثبيت عليها هو اللي بيمنع التكرار - وأقوى
+        من كده: بيتأكد بالهاش، فالبايتات هي اللي الشخص بينزّلها.
         """
         path = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
         with open(path, encoding="utf-8") as handle:
             body = handle.read()
-        self.assertIn("364f4084c5878d3f0c176537ba6185ce53f4e44f", body)
+        self.assertIn("releases/download", body)
+        self.assertIn("6ce619dc9acd366c6acfe6c7873b0496152b0d32767b7c2bbb03301634316218", body)
+        self.assertIn("SubFlow4_Setup_v", body)
         self.assertNotIn("github.event.pull_request.base.sha", body)
-        self.assertIn("the before-tree is not an old install", body)
-        self.assertIn("OutputBaseFilename=SubFlow4_Setup_v", body)
+        # ومفيش بناء للنسخة القديمة: اللي بيتنزّل هو اللي الشخص بياخده.
+        self.assertNotIn("git worktree add --detach base", body)
 
     def test_the_upgrade_job_runs_the_checker_around_a_real_install(self):
         path = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
