@@ -4581,7 +4581,7 @@ class App:
         else:
             family = self.current_family()
         font = self.settings.get("font_name") or subtitles.font_for(family)
-        return burn_style(self.settings.get("font_size", 22),
+        return burn_style(self.settings.get("font_size", subtitles.DEFAULT_FONT_SIZE),
                           dict(COLORS).get(self.settings.get("font_color", "White"), "#FFFFFF"),
                           self.settings.get("position", "Bottom"),
                           self.settings.get("outline", subtitles.DEFAULT_OUTLINE), font=font)
@@ -5540,7 +5540,8 @@ def write_ass_file(path, rows, settings):
     family = subtitles.family_from_text(sample) if sample.strip() else "arabic"
     font = settings.get("font_name") or subtitles.font_for(family)
     return subtitles.write_ass(path, rows, font=font,
-                               size=int(settings.get("font_size", 22) or 22),
+                               size=int(settings.get("font_size", subtitles.DEFAULT_FONT_SIZE)
+                                  or subtitles.DEFAULT_FONT_SIZE),
                                color=dict(COLORS).get(settings.get("font_color", "White"), "#FFFFFF"),
                                # «بدون حدود» (0) اختيار حقيقي، و"" غياب: القرار
                                # في مُحلّل واحد بدل نسخة تانية من القاعدة هنا
@@ -6102,7 +6103,7 @@ class BurnTab:
         options.pack(fill="x", pady=(12, 0))
         self.size_box = cell(options, 0, 0, t("Font size"),
                              lambda p: ttk.Spinbox(p, from_=10, to=72, width=5))
-        self.size_box.set(settings.get("font_size", 22))
+        self.size_box.set(settings.get("font_size", subtitles.DEFAULT_FONT_SIZE))
         self.color_box = cell(options, 0, 1, t("Colour"),
                               lambda p: ttk.Combobox(p, state="readonly", width=10,
                                                      values=[t(label) for label, _ in COLORS]))
@@ -6273,7 +6274,7 @@ class BurnTab:
         presets = self.settings.get("presets") or {}
         if name in presets:
             style = presets[name]
-            self.size_box.set(style.get("font_size", 22))
+            self.size_box.set(style.get("font_size", subtitles.DEFAULT_FONT_SIZE))
             self.color_box.set(t(style.get("font_color", "White")))
             self.position_box.set(t(style.get("position", "Bottom")))
             self.outline_box.set(style.get("outline", subtitles.DEFAULT_OUTLINE))
