@@ -293,7 +293,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         self.scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         self.scroll.setWidget(self.workspace)
-        self.setCentralWidget(self.scroll)
+        # شريط التصدير بره المنطقة اللي بتسكرول: هو جزء ثابت من النافذة،
+        # والمحتوى هو اللي بيسكرول تحته. قبل كده كان آخر عنصر في تخطيط
+        # المساحة، فلما المساحة تبقى أطول من النافذة الشريط بيتحرّك مع
+        # السكرول ويطلع برّه القاع - الأزرار كانت بتترسم مقصوصة على حرف
+        # النافذة عند ١٣٦٦×٧٠٠.
+        central = QtWidgets.QWidget()
+        central.setObjectName("Root")
+        column = QtWidgets.QVBoxLayout(central)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self.scroll, 1)
+        bar = getattr(self.workspace, "export_bar", None)
+        if bar is not None:
+            bar.setParent(central)
+            column.addWidget(bar, 0)
+        self.setCentralWidget(central)
         # المتابعة: بانل تحت الطابور، لأن ناتجه ملف بيدخل الطابور.
         # مقفولة لحد قرار الفتح: البانل نفسه مش بيتبني، فمفيش مدخل يوصله
         # المستخدم - لا بالماوس ولا بالكيبورد ولا بتخطيط محفوظ.
@@ -683,9 +698,17 @@ class MainWindow(QtWidgets.QMainWindow):
         limit = self._screen_limit()
         ref_w = opening_w if limit is None else min(opening_w, limit.width())
         ref_h = opening_h if limit is None else min(opening_h, limit.height())
+        # الشريط السفلي بقى برّه المساحة، فطوله بيتحسب هنا: المساحة بتتقاس
+        # على الارتفاع اللي فضلها فعلًا (النافذة ناقص الشريط)، والحارس بيرجّع
+        # الارتفاع ده + الشريط.
+        bar_h = 0
+        bar = getattr(self.workspace, "export_bar", None)
+        if bar is not None:
+            bar_h = max(0, int(bar.sizeHint().height()))
         need = self._workspace_need(max(1, ref_w - chrome_w),
-                                    max(1, ref_h - chrome_h))
-        return QtCore.QSize(need.width() + chrome_w, need.height() + chrome_h)
+                                    max(1, ref_h - chrome_h - bar_h))
+        return QtCore.QSize(need.width() + chrome_w,
+                            need.height() + chrome_h + bar_h)
 
     def _apply_minimum_size(self):
         """الحارس: النافذة ما بتنزلش تحت المحتوى، ولا تطلب أكتر من الشاشة."""
