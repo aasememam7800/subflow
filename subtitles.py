@@ -1257,13 +1257,40 @@ def is_blank(row):
     return not str(row[2] if len(row) > 2 else "").strip()
 
 
+# حروف WebVTT المشفّرة اللي بتتفك على القراءة. `&amp;` هي الحالة اللي بتوجع:
+# من غير فك، "Tom &amp; Jerry" بيتقرا كنص، ويتكتب "&amp;amp;"، ويتضاعف كل دورة.
+# `&lt;` و`&gt;` مقصود إنهم ما بيتفكّوش: بعد الفك بيبقوا `<`، والحرق بيعامل `<i>`
+# كوسم - يعني فكّهم بيخلق وسم من نص المستخدم. اللي بيفضل ظاهر `&lt;` أهون من
+# وسم بيتنفّذ.
+_VTT_ENTITIES = (("&amp;", "&"), ("&#38;", "&"), ("&#x26;", "&"))
+
+
+def decode_vtt_entities(text):
+    """نص الكارت بعد فك الحروف اللي WebVTT بيلزم تشفيرها، مرة واحدة."""
+    value = str(text or "")
+    for encoded, plain in _VTT_ENTITIES:
+        value = value.replace(encoded, plain)
+    return value
+
+
+def _decoded(rows, ext):
+    """فك الحروف على كروت VTT، في المسارين: pysubs2 والاحتياطي."""
+    if ext != ".vtt":
+        return rows
+    return [[row[0], row[1], decode_vtt_entities(row[2])] for row in rows]
+
+
 def read_subs(path, encoding=None):
     """Read decoded subtitle cues; ambiguous legacy files require a chosen encoding."""
     ext = os.path.splitext(str(path))[1].lower()
     text = read_text(path, encoding=encoding)
     try:
         import pysubs2
-        subs = pysubs2.SSAFile.from_string(text)
+        # `keep_html_tags` بيسيب `<i>` زي ما هو. من غيره pysubs2 بيحوّله لوسم
+        # ASS (`{\i1}`) جوه نص الكارت، والصفوف عندنا نص عادي - فالوسم بيتخزن
+        # كنص، و`ass_literal` بيهرّب الأقواس، والمايل بيتحول لأقواس على الشاشة،
+        # والحفظ بيكتب `{\i1}` في ملف المستخدم.
+        subs = pysubs2.SSAFile.from_string(text, keep_html_tags=True)
         rows = []
         for line in subs:
             # \N is an explicit line break; preserve it in the parsed cue.
@@ -1271,11 +1298,11 @@ def read_subs(path, encoding=None):
             # الكارت الفاضي بيتحفظ: ده كارت بيخلّي الشاشة فاضية من وقته، ومش
             # عطل في الملف. شوف is_blank.
             rows.append([float(line.start) / 1000.0, float(line.end) / 1000.0, body])
-        return rows
+        return _decoded(rows, ext)
     except Exception:
         diag.swallowed()
     if ext in (".srt", ".vtt", ""):
-        return parse_srt_text(text)
+        return _decoded(parse_srt_text(text), ext)
     raise RuntimeError(t("Could not read this file: ") + os.path.basename(str(path)))
 
 
