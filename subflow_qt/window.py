@@ -1659,10 +1659,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.workspace.lines.status_message(tr("sync_cancelled"))
         if self.worker is not None:
             self.worker.cancel()
-        if self._runner.is_running():
-            self._runner.cancel()
-        if self._burn_runner is not None and self._burn_runner.is_running():
-            self._burn_runner.cancel()
+        # كل عامل بيتعمل بـ_spawn_runner وبيتسجّل في _runners، والإلغاء كان
+        # بينادي أربعة منهم بالاسم. العامل اللي مش في الأربعة - تصليح الأدوات
+        # اللي بيتعمل بـ_spawn_runner مباشرة - كان بيفضل شغال بعد ما النافذة
+        # تقفل، أو بعد ما نسخة تانية تاخد الجلسة: نفس ملفات المخرجات بتتكتب
+        # من نسختين. القايمة هي المصدر، مش قايمة أسماء بتتحدّث لما حد يفتكر.
+        for runner in list(self._runners):
+            if runner.is_running():
+                runner.cancel()
         for entry in self.batch.files:
             if entry.state == RUNNING:
                 entry.state = WAITING
