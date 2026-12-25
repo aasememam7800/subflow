@@ -631,6 +631,26 @@ def load_module(path):
     return module
 
 
+def progress_writer(progress):
+    """Records the test that is running now, so a killed child still names it.
+
+    A child killed at the deadline writes no result file, so the parent's only
+    evidence about where it stopped is this sidecar. One line per start, opened
+    and flushed per write: the kill does not wait for a buffer to drain.
+    """
+    if not progress:
+        return lambda _tid: None
+
+    def note(tid):
+        try:
+            with open(progress, "a", encoding="utf-8") as handle:
+                handle.write(str(tid) + "\n")
+                handle.flush()
+        except OSError:
+            pass
+    return note
+
+
 class RecordingResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -825,7 +845,7 @@ def python_version_problem(version_info=None):
 
 
 
-def run_one(path, rel):
+def run_one(path, rel, progress=None):
     """Runs one test file here and returns everything the caller must know.
 
     This is the only place a file is executed. main() calls it directly for a
@@ -875,8 +895,15 @@ def run_one(path, rel):
         suite, suite_problems = build_suite(module, methods)
         for problem in suite_problems:
             outcome["problems"].append("%s: %s" % (rel, problem))
+        note = progress_writer(progress)
+
+        class ProgressResult(RecordingResult):
+            def startTest(self, test):
+                note(RecordingResult._tid(test))
+                super().startTest(test)
+
         runner = unittest.TextTestRunner(verbosity=1,
-                                         resultclass=RecordingResult)
+                                         resultclass=ProgressResult)
         result = runner.run(suite)
     except Exception:
         outcome["problems"].append("%s: TestCase suite failed to run\n%s"
@@ -903,7 +930,9 @@ def run_one(path, rel):
         for mid, reason in result.skipped_ids.items():
             outcome["skipped"][mid] = reason
 
+    note = progress_writer(progress)
     for name in plain:
+        note(name)
         plain_started = time.monotonic()
         status, detail = run_plain(module, name)
         outcome["timings"][name] = time.monotonic() - plain_started
@@ -967,9 +996,11 @@ def run_one_in_child(rel, timeout):
     """
     handle, out_path = tempfile.mkstemp(prefix="one-file-", suffix=".json")
     os.close(handle)
+    handle, progress_path = tempfile.mkstemp(prefix="one-file-progress-", suffix=".txt")
+    os.close(handle)
     command = [sys.executable, "-X", "faulthandler", "-u",
                str(Path(__file__).resolve()), "--exec-one", rel,
-               "--out", out_path]
+               "--out", out_path, "--progress", progress_path]
     env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONFAULTHANDLER="1")
     started = time.monotonic()
     process = subprocess.Popen(
@@ -1003,9 +1034,22 @@ def run_one_in_child(rel, timeout):
         os.unlink(out_path)
     except OSError:
         pass
+    where = ""
+    try:
+        lines = [line.strip() for line in
+                 Path(progress_path).read_text(encoding="utf-8",
+                                               errors="replace").splitlines()
+                 if line.strip()]
+        where = lines[-1] if lines else ""
+    except OSError:
+        where = ""
+    try:
+        os.unlink(progress_path)
+    except OSError:
+        pass
     return {"timed_out": timed_out, "seconds": seconds,
             "stdout": output or "", "stdout_unread": output_unread,
-            "outcome": outcome, "exit": process.returncode}
+            "outcome": outcome, "exit": process.returncode, "progress": where}
 
 
 # أكواد استثناءات ويندوز اللي بتوصل ككود خروج للعملية. الرقم لوحده مش
@@ -1104,6 +1148,14 @@ def main(argv):
             print("--file-timeout must be at least 1 second")
             return 2
         argv = argv[:index] + argv[index + 2:]
+    exec_progress = ""
+    if "--progress" in argv:
+        index = argv.index("--progress")
+        if index + 1 >= len(argv):
+            print("--progress needs a path")
+            return 2
+        exec_progress = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
     exec_one = ""
     if "--exec-one" in argv:
         index = argv.index("--exec-one")
@@ -1174,7 +1226,7 @@ def main(argv):
         one_path = Path(exec_one) if os.path.isabs(exec_one) else ROOT / exec_one
         one_rel = (one_path.relative_to(ROOT).as_posix()
                    if one_path.is_relative_to(ROOT) else str(one_path))
-        outcome = run_one(one_path, one_rel)
+        outcome = run_one(one_path, one_rel, progress=exec_progress)
         try:
             Path(exec_out).write_text(json.dumps(outcome), encoding="utf-8")
         except OSError as error:
@@ -1328,6 +1380,12 @@ def main(argv):
             else:
                 written = ("The child had written %d character(s) of output "
                            "when it was killed" % len(child["stdout"] or ""))
+            if child.get("progress"):
+                where = ("The child was in %s when it was killed"
+                         % child["progress"])
+            else:
+                where = ("The child had written no test id, so it died before "
+                         "the first test started")
             problems.append(
                 "TIMEOUT %s: killed after %.1f second(s); the configured "
                 "--file-timeout is %d. Recorded as an explicit timeout, not a "
@@ -1335,10 +1393,10 @@ def main(argv):
                 "file; this line does not say how many of them ran, because a "
                 "killed child writes no result and unittest prints TestCase "
                 "methods as unnamed dots. The missing/extra/duplicate guard "
-                "never ran for this file. %s. The shard continued with the "
-                "remaining files."
+                "never ran for this file. %s. %s. The shard continued with "
+                "the remaining files."
                 % (rel, child["seconds"], file_timeout,
-                   len(plain) + len(methods), written))
+                   len(plain) + len(methods), written, where))
             print("TIMEOUT %s after %.1fs (killed; the shard continues)"
                   % (rel, child["seconds"]), flush=True)
             finished.add(rel)
