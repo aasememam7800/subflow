@@ -322,8 +322,15 @@ jobs:
       - name: The feature tree carries no PR number, CI state, price or unknown SHA
         run: python3 tools/docs_truth.py --tree docs/FEATURE-TREE.md --main-ref origin/main
 
-      - name: Every rule referenced exists, no number repeats, and Article 5 matches the merges
-        run: python3 tools/docs_truth.py --constitution docs/CONSTITUTION.md --main-ref origin/main
+      - name: Every rule referenced exists, no number repeats, and the table was read
+        run: python3 tools/docs_truth.py --constitution docs/CONSTITUTION.md
+
+      # النص وحده مش كفاية: الصفوف اللي بتقول «merged» لازم تتأكد من التاريخ،
+      # وده بيتسأل هنا لأن main هو الـcheckout. الفرع بيبقى أقدم من merges في
+      # main، فالسؤال ده مش سؤال الـshard. ومابيسكتش لو التاريخ مش موجود:
+      # مرجع مش موجود = فشل باسمه.
+      - name: Every SHA in the table is a commit, and every merged row is an ancestor of main
+        run: python3 tools/docs_truth.py --constitution-history docs/CONSTITUTION.md --main-ref origin/main
 
       - name: Keep the identity for the verdict
         if: always()

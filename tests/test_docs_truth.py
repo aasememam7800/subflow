@@ -129,9 +129,15 @@ class ConstitutionTests(unittest.TestCase):
         self.addCleanup(self.repo.cleanup)
 
     def check(self, text):
+        """النص وحده: مفيش git، فمفيش مراجع ولا تاريخ."""
         path = self.repo.write("CONSTITUTION.md", text)
-        return run_tool("--constitution", path, "--root", self.repo.directory,
-                        "--main-ref", self.repo.head_sha)
+        return run_tool("--constitution", path, "--root", self.repo.directory)
+
+    def check_history(self, text, main_ref=None):
+        path = self.repo.write("CONSTITUTION.md", text)
+        return run_tool("--constitution-history", path,
+                        "--root", self.repo.directory,
+                        "--main-ref", main_ref or self.repo.head_sha)
 
     def clean(self, extra=""):
         return CONSTITUTION.format(sha=self.repo.merge_sha) + extra
@@ -181,16 +187,14 @@ class ConstitutionTests(unittest.TestCase):
         # كوميت موجود ومش سلف للـmain المطلوب: الحالة "merged" بقت كدبة.
         text = CONSTITUTION.format(sha=self.repo.head_sha).replace(
             "merge #80", "merge #81")
-        path = self.repo.write("CONSTITUTION.md", text)
-        result = run_tool("--constitution", path, "--root", self.repo.directory,
-                          "--main-ref", self.repo.merge_sha)
+        result = self.check_history(text, main_ref=self.repo.merge_sha)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("is not an ancestor of", result.stdout)
 
     def test_a_merge_number_no_sha_names_fails(self):
         text = CONSTITUTION.format(sha=self.repo.merge_sha).replace(
             "merge #80", "merge #81")
-        result = self.check(text)
+        result = self.check_history(text)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("does not name that pull request", result.stdout)
 
@@ -201,7 +205,7 @@ class ConstitutionTests(unittest.TestCase):
             "`{0}` (merge #80)".format(self.repo.merge_sha),
             "`{0}`, carried further by `{1}` (merge #80)".format(
                 self.repo.merge_sha, self.repo.head_sha))
-        result = self.check(text)
+        result = self.check_history(text)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("does not name that pull request", result.stdout)
 
@@ -211,7 +215,7 @@ class ConstitutionTests(unittest.TestCase):
             "`{0}` (merge #80)".format(self.repo.merge_sha),
             "`{0}` (merge #80), carried further by `{1}`".format(
                 self.repo.merge_sha, self.repo.head_sha))
-        result = self.check(text)
+        result = self.check_history(text)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("1 Article 5 row(s)", result.stdout)
 
@@ -230,7 +234,7 @@ class ConstitutionTests(unittest.TestCase):
         # "merge of #61" كانت صيغة بتعدي من غير فحص لأن الفحص كان بيدور على
         # "(merge #N)" بالظبط. دلوقتي الرقم الغلط في الصيغة دي بيفشل.
         text = self.clean().replace("(merge #80)", "merge of #81")
-        result = self.check(text)
+        result = self.check_history(text)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("does not name that pull request", result.stdout)
 
@@ -244,12 +248,26 @@ class TheRepositorysOwnDocs(unittest.TestCase):
         `merge-base --is-ancestor` بيرجع 1 للحالتين، والخلط بينهم في تشغيل
         الـPR قال إن كل صف في الدستور غلط.
         """
-        result = run_tool("--constitution",
+        result = run_tool("--constitution-history",
                           os.path.join(ROOT, "docs", "CONSTITUTION.md"),
                           "--root", ROOT, "--main-ref", "no-such-ref-here")
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("cannot tell whether", result.stdout)
         self.assertNotIn("is not an ancestor of no-such-ref-here", result.stdout)
+
+    def test_the_gate_runs_the_history_half_too(self):
+        """الـjob لازم يشغّل الفحصين: النص والتاريخ.
+
+        لو الخطوة التانية اتشالت، الفحص التاريخي بيبقى موجود في الأداة ومش
+        بيتشغّل - وده بالظبط «فحص بيسيب نفسه».
+        """
+        workflow = os.path.join(ROOT, ".github", "workflows", "quality-gates.yml")
+        with open(workflow, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn("tools/docs_truth.py --constitution docs/CONSTITUTION.md",
+                      text)
+        self.assertIn("tools/docs_truth.py --constitution-history "
+                      "docs/CONSTITUTION.md --main-ref origin/main", text)
 
     def test_the_feature_tree_passes(self):
         result = run_tool("--tree", os.path.join(ROOT, "docs", "FEATURE-TREE.md"),
@@ -257,16 +275,14 @@ class TheRepositorysOwnDocs(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_the_constitution_passes(self):
-        # المرجع هو main مش HEAD: على نسخة الـPR، HEAD هو آخر التغيير مش main،
-        # وصفوف «merged» بتشاور على كوميتات في main. ولو main مش موجود في
-        # النسخة، الأداة بتقول كده بدل ما تتهم 25 صف.
-        main_ref = "origin/main"
-        if subprocess.run(["git", "rev-parse", "--verify", "--quiet", main_ref],
-                          cwd=ROOT, capture_output=True).returncode != 0:
-            main_ref = "HEAD"
+        """النص وحده - ده اللي أي checkout يقدر يجيبه.
+
+        التاريخ بيتسأل في الـjob اللي main هو الـcheckout بتاعه، لأن الفرع
+        بيبقى أقدم من merges في main فسؤال «سلف main؟» مش سؤال الفرع.
+        """
         result = run_tool("--constitution",
                           os.path.join(ROOT, "docs", "CONSTITUTION.md"),
-                          "--root", ROOT, "--main-ref", main_ref)
+                          "--root", ROOT)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
