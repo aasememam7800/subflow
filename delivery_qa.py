@@ -135,14 +135,28 @@ def profile_for(overrides=None):
 # ---------- قراءة السطور ----------
 
 def _lines(text):
-    """سطور الكارت بعد توحيد المسافات (السطر الصريح = \\n زي باقي المشروع)."""
+    """سطور الكارت بعد توحيد المسافات (السطر الصريح = \\n زي باقي المشروع).
+
+    كل سطر بيعدّي على `subtitles.readable_text`، فالوسوم وعلامات الاتجاه
+    مابتدخلش في الطول - نفس العدّاد اللي المشروع بيستخدمه في مكان واحد.
+    """
     body = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
-    return [" ".join(part.split()) for part in body.split("\n")]
+    return [subtitles.readable_text(part) for part in body.split("\n")]
 
 
 def _plain(text):
     """نص الكارت كله في سطر واحد، بنفس حساب subtitles.text_length."""
-    return " ".join(str(text or "").split())
+    return subtitles.readable_text(text)
+
+
+def _raw_lines(text):
+    """السطور زي ما هي في الملف، بعلامات الاتجاه والوسوم.
+
+    الفحوص اللي بتدور على علامة اتجاه (check_bidi) لازم تشوف العلامة، مش
+    النص المقروء: عدّاد الطول بيشيلها، والفحص ده بيشتغل عليها.
+    """
+    body = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return [" ".join(part.split()) for part in body.split("\n")]
 
 
 def _cps(text, duration):
@@ -380,7 +394,7 @@ def check_bidi(rows, profile):
     hard_bad, soft_bad, hard_count, soft_count = [], [], 0, 0
     for index, row in enumerate(rows):
         hard = soft = 0
-        for line in _lines(row[2]):
+        for line in _raw_lines(row[2]):
             stripped = line.rstrip()
             for position, char in enumerate(line):
                 if char in _BIDI_STRONG or char == _BOM:
