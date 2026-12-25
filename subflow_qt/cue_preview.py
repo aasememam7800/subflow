@@ -157,9 +157,8 @@ def run_frame(command, workdir, log_path, cancel=None, timeout=FRAME_TIMEOUT):
     """بيشغّل ffmpeg لكادر واحد، وبيقبل الإلغاء من غير ما يسيب عملية شغالة."""
     handle = open(log_path, "w", encoding="utf-8", errors="replace")
     try:
-        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
-                                stdout=handle, stderr=subprocess.STDOUT,
-                                **childproc.spawn_kwargs(cwd=workdir))
+        proc = childproc.spawn(command, stdin=subprocess.DEVNULL,
+                               stdout=handle, stderr=subprocess.STDOUT, cwd=workdir)
     except Exception as error:
         handle.close()
         raise PreviewError("cue_preview_failed", str(error))

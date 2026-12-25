@@ -49,31 +49,112 @@ def spawn_kwargs(env=None, cwd=None, **extra):
     return kwargs
 
 
+def spawn(command, env=None, cwd=None, **extra):
+    """Popen + هوية المجموعة بتتسجّل عند الولادة.
+
+    القتل بييجي بعدين، وساعتها الأب ممكن يكون مات خلاص: getpgid على pid ميت
+    بيرمي ProcessLookupError، والرمي المبلوع كان بيسيب الابن التاني شغال. فالهوية
+    (pgid على POSIX، Job Object على ويندوز) بتتاخد هنا، وقت ما الطفل لسه حي.
+    """
+    return remember_group(subprocess.Popen(command, **spawn_kwargs(env=env, cwd=cwd, **extra)))
+
+
+def remember_group(proc):
+    """تسجيل هوية المجموعة لعملية اتعملت Popen بره spawn (زي بديل بيتحقن في تست).
+
+    من غير التسجيل ده، القتل بيحل المجموعة وقت القتل - وساعتها الأب ممكن يكون
+    مات، وgetpgid بيرمي، والرمي المبلوع كان بيسيب الشجرة شغالة.
+    """
+    if proc is None:
+        return proc
+    if WINDOWS:
+        if getattr(proc, "tree_job", None) is None:
+            proc.tree_job = _job_for(proc)
+    else:
+        try:
+            proc.tree_pgid = os.getpgid(proc.pid)
+        except OSError:
+            proc.tree_pgid = None
+    return proc
+
+
+def _job_for(proc):
+    """Job Object بمحدودية «اقتل الكل لما يتقفل»: بيموت الشجرة حتى لو الأب مات."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                        ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD),
+                        ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t),
+                        ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t),
+                        ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", Basic),
+                        ("IoInfo", ctypes.c_uint64 * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        limits = Extended()
+        limits.BasicLimitInformation.LimitFlags = 0x2000      # KILL_ON_JOB_CLOSE
+        if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits),
+                                                ctypes.sizeof(limits)):
+            kernel32.CloseHandle(job)
+            return None
+        if not kernel32.AssignProcessToJobObject(job, int(proc._handle)):  # noqa: SLF001
+            kernel32.CloseHandle(job)
+            return None
+        return job
+    except Exception:
+        diag.swallowed()
+        return None
+
+
+class KillFailed(RuntimeError):
+    """القتل ما اتعملش. النداء اللي فوق لازم يشوف ده، مش يتقال له إنه نجح."""
+
+
 def kill_tree(proc, grace=5.0):
-    """بيموّت الأمر وكل اللي طلّعه معاه. مسار واحد لكل العمليات في البرنامج."""
+    """بيموّت الأمر وكل اللي طلّعه معاه، بالهوية اللي اتسجلت وقت الولادة."""
     if proc is None:
         return
-    try:
-        if WINDOWS:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                           creationflags=NO_WINDOW, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=15)
-        else:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-    except Exception:
-        diag.swallowed()          # ماتت لوحدها بين السطر اللي فوق واللي بعده
-    try:
-        proc.wait(grace)
+    if WINDOWS:
+        job = getattr(proc, "tree_job", None)
+        if not job:
+            # مفيش Job مسجّل: taskkill محتاج الأب حي، وده بالظبط الحالة اللي بتفشل.
+            # بنقولها بدل ما ننادي قتل ممكن يرجع بنجاح والأبناء لسه عايشين.
+            raise KillFailed("no job object was recorded for pid %d at spawn, so its "
+                             "tree cannot be killed" % proc.pid)
+        try:
+            import ctypes
+            ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(job)
+        except Exception as error:
+            raise KillFailed("the job object of pid %d could not be closed: %s"
+                             % (proc.pid, error))
         return
-    except Exception:
-        diag.swallowed()
+    pgid = getattr(proc, "tree_pgid", None)
+    if pgid is None:
+        # مفيش هوية مسجّلة: بنقولها، مش بنقتل الأب وندّي انطباع إن الشجرة ماتت.
+        raise KillFailed("the process group of pid %d was never recorded at spawn"
+                         % proc.pid)
     try:
-        if WINDOWS:
-            proc.kill()
-        else:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-    except Exception:
-        diag.swallowed()
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        return                    # المجموعة خلصت خلاص: ده نجاح مش خطأ
+    except OSError as error:
+        raise KillFailed("the process group %d could not be killed: %s" % (pgid, error))
     try:
         proc.wait(grace)
     except Exception:
@@ -92,7 +173,7 @@ class Scope(object):
         self._procs = []
 
     def spawn(self, command, env=None, cwd=None, **extra):
-        proc = subprocess.Popen(command, **spawn_kwargs(env=env, cwd=cwd, **extra))
+        proc = spawn(command, env=env, cwd=cwd, **extra)
         self._procs.append(proc)
         self._forget_dead()
         return proc

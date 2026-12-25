@@ -15,6 +15,8 @@ import os
 import shutil
 import struct
 import subprocess
+
+import childproc
 import sys
 import threading
 import time
@@ -259,8 +261,8 @@ def stream_run(cmd, env=None, timeout=3600, on_line=None, owner=None):
     """بيشغّل أمر وبيقرأ سطوره. بيرجع (code, output)."""
     flags = 0x08000000 if os.name == "nt" else 0
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                env=env, creationflags=flags)
+        proc = childproc.spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               env=env)
     except Exception as error:
         return 1, str(error)
     if owner is not None:
@@ -276,16 +278,17 @@ def stream_run(cmd, env=None, timeout=3600, on_line=None, owner=None):
                     on_line(line)
             if time.time() - started > timeout:
                 break
+            if owner is not None and owner.cancel.is_set():
+                break
     finally:
         try:
             proc.stdout.close()
         except Exception:
             diag.swallowed()
     if owner is not None and owner.cancel.is_set():
-        try:
-            proc.kill()
-        except Exception:
-            diag.swallowed()
+        # القتل لازم يشمل الشجرة: demucs بيسيب python بياكل المعالج وماسك
+        # ملف الستيم، وllama-server بيسيب عمال ماسكين البورت.
+        childproc.kill_tree(proc)
     try:
         code = proc.wait(timeout=30)
     except Exception:
