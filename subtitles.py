@@ -134,6 +134,11 @@ _FAMILY_LAYOUTS = {
 # أقصر مدة كارت مسموحة لكل عائلة: حد توقيت، مش من التلاتة اللي فوق.
 MIN_SECONDS = {"arabic": 0.9, "latin": 0.8, "japanese": 1.0, "korean": 1.0}
 
+# أقصى صمت بين كارتين يسمح بلمّهم في كارت واحد. اللمّ بيمدّ الأول لحد نهاية
+# التاني، فلو بينهم صمت أطول من كده نص التاني بيظهر على الشاشة قبل وقته
+# بالصمت كله. نص ثانية هو اللي بيتقري كلام متصل؛ أطول من كده جملتين.
+MERGE_GAP_SECONDS = 0.5
+
 # شكل القاموس القديم، مشتق من الـlayouts عشان أي مستدعي قديم يفضل شغال
 # من غير ما يبقى عنده رقم تاني.
 LIMITS = {family: dict(layout.limits(), min_seconds=MIN_SECONDS[family])
@@ -620,7 +625,11 @@ def balance(rows, family, sources=None, hard_breaks=None):
             # فيه تمن سطور في نفس اللحظة.
             span = row[1] - previous[0]
             readable = span >= text_length(combined) / float(info["cps"] or 1)
-            if short and fits and readable and span <= 7.0:
+            # الصمت بين الكارتين حد: اللمّ بيمدّ الأول لحد نهاية التاني، فبينما
+            # الصمت جوّه الكارت، نص التاني بيتقري من بداية الأول - يعني قبل
+            # ما يتقال بالصمت كله.
+            gap = float(row[0]) - float(previous[1])
+            if short and fits and readable and span <= 7.0 and gap <= MERGE_GAP_SECONDS:
                 previous[1] = row[1]
                 previous[2] = wrap_forced(combined, family)
                 continue
