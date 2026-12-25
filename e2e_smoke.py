@@ -690,6 +690,68 @@ def main(argv=None):
                    "best bottom-band gain %.4f over %d sample(s)" % (best, len(gains))
                    if best is not None else "could not read frames")
 
+    # 9f-9i: حرق الترجمة العربية نفسها، والقياس على الملف اللي اتسلّم.
+    #
+    # العيب: كل اللي فوق بيحرق ترجمة إنجليزي (ar -> en)، فالمنتج العربي ما
+    # اتجربش فيه ولا مرة على البناء المسطّب: تشكيل الحروف، والخط، واتجاه
+    # السطر، والنتيجة اللي المستخدم بيشوفها. الحرق هنا بالنص العربي اللي
+    # التفريغ نفسه طلعه، والقياس على الكادر اللي في الملف الناتج - مش على
+    # كود الخروج، لأن أمر بينجح وملف من غير حرف مش تسليم.
+    # نفس اختبار اللغة اللي في البلوك اللي فوق: `--src AR` أو `ar-EG`
+    # كانوا بيعدّوا من غير ما يشغلوا ولا فحص من الأربعة، والفحص يفضل أخضر.
+    if str(args.src or "").lower().startswith("ar") and srt and os.path.exists(srt):
+        transcript_text = file_text(srt)
+        report.add("9f the transcript being burned is Arabic",
+                   arabic_chars(transcript_text) >= 20,
+                   "%d Arabic characters in the transcript" % arabic_chars(transcript_text))
+        arabic_burned = ""
+        try:
+            arabic_burned = engine.burn(media, srt, engine.new_job(), status,
+                                        engine.auto_style(dict(settings), srt))
+        except Exception:
+            vc.log("e2e: the Arabic burn failed\n" + traceback.format_exc())
+            arabic_burned = ""
+        payload["arabic_burned"] = arabic_burned
+        arabic_ok = (bool(arabic_burned) and os.path.exists(arabic_burned)
+                     and os.path.getsize(arabic_burned) > 100000)
+        report.add("9g burning the Arabic transcript produced a video", arabic_ok,
+                   "%d bytes" % os.path.getsize(arabic_burned) if arabic_ok
+                   else (arabic_burned or "missing"))
+        if arabic_ok:
+            # 9h بتتضاف دايمًا لما يكون فيه ملف: مدة ما تتقريش معناها إن الملف
+            # اللي اتسلّم مش مفهوم، مش إن الفحص مالوش لازمة. الفحص اللي بيختفي
+            # لما القياس يفشل بيسيب أخضر على ملف مجهول.
+            arabic_seconds = probe_duration(ffprobe, arabic_burned)
+            if not source_seconds or not arabic_seconds:
+                report.add("9h the Arabic burn matches the source length", False,
+                           "could not read the length: source %r, burned %r"
+                           % (source_seconds, arabic_seconds))
+            else:
+                drift = abs(arabic_seconds - source_seconds)
+                report.add("9h the Arabic burn matches the source length", drift <= 0.5,
+                           "source %.2fs, burned %.2fs, drift %.2fs"
+                           % (source_seconds, arabic_seconds, drift))
+            # النص العربي لازم يبان في الكادر، بنفس قياس الحرق الإنجليزي فوق.
+            # من غير السطر ده "اتحرق" معناها إن الأمر نجح، مش إن حرف بان.
+            if source_seconds:
+                marks = [max(0.2, source_seconds * f) for f in (0.25, 0.5, 0.75)]
+                size = probe_size(ffprobe, media)
+                before, after = [], []
+                for at in marks:
+                    before.append(bright_fraction(gray_frame(ffmpeg, media, at), size))
+                    after.append(bright_fraction(gray_frame(ffmpeg, arabic_burned, at), size))
+                payload["arabic_bright_fraction"] = {"at": marks, "source": before,
+                                                     "burned": after}
+                pairs = [(b, a) for b, a in zip(before, after)
+                         if a is not None and b is not None]
+                gains = [a - b for b, a in pairs]
+                best = max(gains) if gains else None
+                report.add("9i the Arabic subtitle is visible in the burned video",
+                           best is not None and best >= 0.005,
+                           "best bottom-band gain %.4f over %d sample(s)"
+                           % (best, len(gains)) if best is not None
+                           else "could not read frames")
+
     # 10: تشغيل تاني بالإعدادات اللي المستخدم بياخدها فعلًا: مفيش إعداد مفروض،
     # والبداية من `default_settings()` مش من ملف الجهاز. التشغيل اللي فوق
     # بيثبت إن المسار شغال بإعدادات الفحص؛ ده بيثبت الإعداد اللي المستخدم
