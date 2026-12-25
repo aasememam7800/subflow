@@ -150,9 +150,14 @@ class FakeEngine(object):
             handle.write("1\n00:00:00,000 --> 00:00:02,000\ntranslated\n")
         return {"srt": target, "lines": 2, "translated": target, "burned": "", "notes": []}
 
-    def preflight(self, videos, settings=None):
+    def preflight(self, videos, settings=None, hours=None, estimated=False):
+        # نفس توقيع المحرك الحقيقي: الواجهة بتمرر الساعات اللي الطابور عارفها
+        # عشان ما يتشغّلش ffprobe على خيط الواجهة. بديل بيتقبل وسطين بس بيرمي
+        # TypeError، والواجهة بتحوّله لصندوق تحذير مودال - وده اللي وقّف ثلاث
+        # ملفات Qt لحد الـtimeout في shard 3.
         return {"free_gb": self.free_gb, "needed_gb": self.needed_gb, "model_mb": 0,
-                "model_cached": True, "hours": 0.01,
+                "model_cached": True, "hours": 0.01 if hours is None else round(float(hours), 2),
+                "hours_estimated": bool(estimated),
                 "enough": self.free_gb >= self.needed_gb}
 
     # ---- السطور ----

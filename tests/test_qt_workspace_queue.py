@@ -306,7 +306,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         window.lineset.load(path)
         self.app.processEvents()
         window.ask_quit = lambda: True
-        engine.preflight = lambda paths, settings: {"enough": False, "needed_gb": 9.5,
+        engine.preflight = lambda paths, settings, **rest: {"enough": False, "needed_gb": 9.5,
                                                     "free_gb": 1.2}
         asked = []
         import subflow_qt.window as window_module
@@ -320,7 +320,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
 
     def test_a_low_disk_warning_can_be_declined(self):
         engine, window = self.make(behavior={}, lang="en")
-        engine.preflight = lambda paths, settings: {"enough": False, "needed_gb": 3,
+        engine.preflight = lambda paths, settings, **rest: {"enough": False, "needed_gb": 3,
                                                     "free_gb": 1}
         import subflow_qt.window as window_module
         real_question = window_module.QtWidgets.QMessageBox.question
