@@ -166,11 +166,25 @@ def disclosure_text(label, place):
     مش عارفين - مش «على الجهاز» احتياطي.
     """
     place = place if place in PLACE_TEXT else "unknown"
+    # الاسم الفاضي بيسيب «بيروح لـ، خدمة برّه» - جملة مكسورة. الفاضي بياخد
+    # كلمة «محرك» بدل ما يعدّي فاضي.
+    label = str(label or "").strip() or tr("engine_word")
     if place == "online":
         return tr("disclosure_online") % label
     if place == "on_device":
         return tr("disclosure_on_device") % label
     return tr("disclosure_unknown") % label
+
+
+def watch_activity_text(label, place):
+    """سطر سجل المراقبة: بيقول النص بيروح فين، مش إن فيه ملف جه بس.
+
+    الملف اللي بيتلقّط الساعة ٣ الفجر بيتنفّذ من غير حد قدام الشاشة، فالسطر
+    اللي بيتشاف بعدين لازم يقول النص راح فين - وإلا التشغيل غير المراقَب
+    بيقول «حصل» ومش بيقول «فين».
+    """
+    return tr("watch_activity_place") % (tr("watch_activity"),
+                                         disclosure_text(label, place))
 
 
 def engine_place(engine_name):

@@ -2,6 +2,8 @@
 """الجملة اللي بتقول النص بيروح فين موجودة على السطح، مش في بطاقة بس."""
 import unittest
 
+from unittest import mock
+
 from test_qt import HAVE_QT, WorkspaceFixture, wait_until
 
 
@@ -52,3 +54,29 @@ class DisclosureTest(WorkspaceFixture, unittest.TestCase):
             self.app.processEvents()
         self.assertEqual(window.workspace.queue.disclosure.text(), before)
         self.assertTrue(window.workspace.queue.disclosure.isVisibleTo(window.workspace.queue))
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class WatchDisclosureTest(WorkspaceFixture, unittest.TestCase):
+    def test_a_watched_folder_says_where_the_text_goes(self):
+        # الملف اللي بيتلقّط من فولدر مراقَب بيتنفّذ من غير حد قدام الشاشة،
+        # فالسطر لازم يكون في بانل المراقبة (مكان قرار المراقبة) وفي سطر
+        # المراقبة في الشريط (المكان اللي بيتشاف بعدين) - مش في بطاقة.
+        # الميزة مقفولة افتراضيًا، والتست بيفتحها عشان سطر الشريط يتبني.
+        import subflow_qt.frozen as frozen_module
+        real_enabled = frozen_module.enabled
+        with mock.patch.object(frozen_module, "enabled",
+                               lambda name: True if name == "folder_watch" else real_enabled(name)):
+            _engine, window = self.make(lang="en")
+        # المحرك اللي التشغيل بيمشي بيه فعلًا هو اختيار البطاقة لما يكون
+        # مختار؛ تسمية القالب لوحدها مش اختيار.
+        window.batch.settings["translate_engine"] = "google"
+        window._sync_tray()
+        self.assertEqual(window.batch.run_engine(), "google",
+                         "the run engine is not the one this test sets, so it proves nothing")
+        self.assertIn("external service", window.watch.disclosure.text(),
+                      "the watch panel does not say where the text goes")
+        self.assertIsNotNone(window.activity_action,
+                             "the watch line was not built, so this proves nothing")
+        self.assertIn("external service", window.activity_action.text(),
+                      "the watch activity line does not say where the text goes")

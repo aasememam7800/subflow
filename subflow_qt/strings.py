@@ -217,6 +217,9 @@ _TABLE = {
                              "The subtitle text stays on this machine: %s runs here."),
     "disclosure_unknown": ("مش معروف فين بيروح نص الترجمة مع %s.",
                            "Where the subtitle text goes is not known for %s."),
+    # سطر سجل المراقبة: المكان اللي النص راحه، لأن اللي بيتلقّط لوحده ساعتها
+    # محدش كان قدامه.
+    "watch_activity_place": ("%s · %s", "%s · %s"),
     "start_no_files": ("مفيش ملفات في الطابور: ضيف ملف أو اسحبه على الشاشة.",
                        "No files in the queue: add one, or drop it on the window."),
     "queue_clear_confirm": ("نشيل كل الملفات من الطابور؟ الملفات على الجهاز ما بتتمسحش.",

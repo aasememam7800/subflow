@@ -566,7 +566,8 @@
   "srt came with it: %s": "معاه ترجمة: %s",
   "The subtitle text goes to %s, an external service.": "نص الترجمة بيروح لـ%s، وده خدمة برّه الجهاز.",
   "The subtitle text stays on this machine: %s runs here.": "نص الترجمة بيفضل على الجهاز: %s بيشتغل هنا.",
-  "Where the subtitle text goes is not known for %s.": "مش معروف فين بيروح نص الترجمة مع %s."
+  "Where the subtitle text goes is not known for %s.": "مش معروف فين بيروح نص الترجمة مع %s.",
+  "%s · %s": "%s · %s"
  },
  "en": {
   "\n\nContinue anyway?": "\n\nContinue anyway?",
@@ -1135,6 +1136,7 @@
   "srt came with it: %s": "srt came with it: %s",
   "The subtitle text goes to %s, an external service.": "The subtitle text goes to %s, an external service.",
   "The subtitle text stays on this machine: %s runs here.": "The subtitle text stays on this machine: %s runs here.",
-  "Where the subtitle text goes is not known for %s.": "Where the subtitle text goes is not known for %s."
+  "Where the subtitle text goes is not known for %s.": "Where the subtitle text goes is not known for %s.",
+  "%s · %s": "%s · %s"
  }
 }
