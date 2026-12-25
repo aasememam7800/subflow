@@ -6,7 +6,10 @@ import diag  # noqa: F401
 import hymt3
 
 class FakeServer:
-    base_url="http://127.0.0.1:9"; api_key="k"
+    base_url="http://127.0.0.1:9"; api_key="k"; port=9
+    def _port_belongs_to_us(self):
+        # العميل بيسأل قبل كل سطر مين ماسك البورت؛ الخادم الوهمي ده بتاعنا.
+        return True
 class Resp:
     def __init__(self, content): self.content=content
     def read(self): return json.dumps({"choices":[{"message":{"content":self.content}}]}).encode()
