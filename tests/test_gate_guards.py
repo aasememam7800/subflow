@@ -29,6 +29,9 @@ def ruleset(**overrides):
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"],
                                     "exclude": []}},
         "bypass_actors": [],
+        # A real ruleset always carries one, and the recorded bypass read is
+        # compared against it as an instant.
+        "updated_at": "2026-12-20T19:38:35Z",
         "rules": [
             {"type": "deletion"},
             {"type": "non_fast_forward"},
@@ -248,7 +251,13 @@ class WalkTests(unittest.TestCase):
         import json as jsonlib
         api = FakeApi([merge_chain(5)], rulesets=[ruleset()])
         handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-        jsonlib.dump(ruleset_guard.fingerprint(ruleset()), handle)
+        shape = ruleset_guard.fingerprint(ruleset())
+        # The baseline carries the documented bypass read as well: CI cannot
+        # read that list, so the record stands in its place (see
+        # tests/test_the_guard_checks_the_recorded_bypass_read.py).
+        shape["bypass_read"] = {"value": "empty", "at": "2026-12-25T15:27:00Z",
+                                "by": "the ruleset settings page"}
+        jsonlib.dump(shape, handle)
         handle.close()
         original = ruleset_guard.Api
         ruleset_guard.Api = lambda *a, **k: api
