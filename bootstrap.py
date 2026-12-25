@@ -35,10 +35,10 @@ OPTIONAL_PACKAGES = {"uharfbuzz"}
 # <اسم> الحر هو اللي كان بيجيب نسخة مختلفة كل مرة من غير ما حد يعرف.
 PINNED_REQUIREMENTS = "requirements-win-py311.txt"
 
-SUBTITLE_PATHS = [
-    r"C:\Program Files\Subtitle Edit\SubtitleEdit.exe",
-    r"C:\Program Files (x86)\Subtitle Edit\SubtitleEdit.exe",
-]
+# مكان Subtitle Edit بيتسأل من نفس البحث اللي الميزة بتستخدمه (video_clean)،
+# مش من قايمة تانية هنا: القايمة دي كانت بتقول «مش متثبت» لجهاز البرنامج
+# بيلاقيه فيه وبيشتغل بيه، لأن البحث بيدوّر في ProgramFiles وProgramFiles(x86)
+# وLOCALAPPDATA والاسمين.
 
 
 def out(text=""):
@@ -82,10 +82,14 @@ def have_winget():
 
 
 def subtitle_edit():
-    for path in SUBTITLE_PATHS:
-        if os.path.exists(path):
-            return path
-    return ""
+    """مسار Subtitle Edit من البحث اللي الحرق بيستخدمه.
+
+    مش قايمة تانية: القايمة اللي كانت هنا كانت بتغطي مكانين، والبحث بيغطي
+    التلاتة اللي البرنامج بيشتغل منها فعلاً - فالتقرير كان بيقول «مش متثبت»
+    لجهاز التطبيق نفسه بيلاقيه فيه.
+    """
+    import video_clean
+    return video_clean.find_subtitle_edit()
 
 
 def winget_install(package_id, name):
