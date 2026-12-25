@@ -134,9 +134,10 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
     def test_closing_during_a_burn_asks_first_and_cancels_it(self):
         """الإغلاق اللي بيطلبه المستخدم هو اللي بيسأل، مش أي إغلاق برمجي.
 
-        `_request_quit` هي اللي القائمة وCtrl+Q بينادوها، وبتعلّم `_quitting`
-        قبل `close()`. الإغلاق البرمجي المجرّد ما بيسألش لأن مفيش حد يجاوب
-        `QMessageBox` في تشغيل آلي - شظية #173 قعدت 53 دقيقة جوه `_ask_quit`.
+        القائمة وCtrl+Q بينادوا `_request_quit(True)`، وده اللي بيعلّم إن فيه
+        واحد واقف قدام الشاشة. الإغلاق البرمجي المجرّد (`_request_quit()` من
+        غير وسيط) ما بيسألش لأن مفيش حد يجاوب `QMessageBox` في تشغيل آلي -
+        شظية #173 قعدت 53 دقيقة جوه `_ask_quit`.
         """
         engine, window = self.make(behavior={"burn": "slow"}, lang="en")
         path = make_srt(None, "clip.srt", lines=3)
@@ -149,7 +150,7 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         self.assertTrue(window.busy)
         asked = []
         window.ask_quit = lambda: asked.append(1) or True
-        window._request_quit()
+        window._request_quit(True)   # زي ما القائمة وCtrl+Q بينادوها
         self.app.processEvents()
         self.assertEqual(asked, [1], "closing while a burn ran did not ask")
         self.assertTrue(wait_until(self.app, lambda: not window.busy, timeout=15))
