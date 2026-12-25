@@ -1847,6 +1847,15 @@ def _checkpoint_identity(video, settings):
     return resume_marker.fingerprint(video, None, settings)
 
 
+def _saved_signals(video, settings):
+    """إشارات الثقة المحفوظة مع السطور، لو المحاولة اللي قبلها كتبتها."""
+    identity = _checkpoint_identity(video, settings)
+    marker = resume_marker.read(WORK_DIR, video)
+    if not marker or not resume_marker.matches(marker, identity):
+        return []
+    return resume_marker.signals(marker)
+
+
 def _saved_rows(video, settings):
     """السطور اللي محفوظة من محاولة سابقة لنفس المصدر ونفس الإعدادات."""
     identity = _checkpoint_identity(video, settings)
@@ -1860,9 +1869,10 @@ def _saved_rows(video, settings):
     return resume_marker.rows(marker)
 
 
-def _save_checkpoint(video, settings, rows, complete=False):
+def _save_checkpoint(video, settings, rows, complete=False, signals=None):
     return resume_marker.mark(WORK_DIR, video, _checkpoint_identity(video, settings),
-                              len(rows), complete=complete, rows=rows)
+                              len(rows), complete=complete, rows=rows,
+                              signals=signals)
 
 
 class _SavingSegments(object):
@@ -1898,7 +1908,8 @@ class _SavingSegments(object):
         except BaseException:
             # الانهيار بيسيب اللي خلص: الحفظ قبل الرمي، مش بعده
             if len(self.rows) > self.saved_at:
-                _save_checkpoint(self._video, self._settings, self.rows)
+                _save_checkpoint(self._video, self._settings, self.rows,
+                                signals=getattr(self, "signals", None))
                 self.saved_at = len(self.rows)
             raise
 
@@ -1908,7 +1919,8 @@ class _SavingSegments(object):
         if len(self.rows) % CHECKPOINT_CUES == 0:
             # النقطة بتتكتب والسطر اللي بعده لسه ما اتفرّغش، فمحاولة بتقع
             # بعد كده بترجع من هنا مش من الأول
-            _save_checkpoint(self._video, self._settings, self.rows)
+            _save_checkpoint(self._video, self._settings, self.rows,
+                                signals=getattr(self, "signals", None))
             self.saved_at = len(self.rows)
 
 
@@ -2609,6 +2621,9 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
     word_clock = []
     decoded_rows = []
     signals = []
+    # السطور بتتحفظ مع الإشارات اللي اتقاست معاها، وإلا المحاولة المكمّلة
+    # بتفقد القياس وتقرير الثقة بيطلع عن سطور محدش قاسها.
+    saving.signals = signals
     row_languages = []
     first_decoded = last_decoded = None
     dropped_no_speech = 0
@@ -2663,7 +2678,12 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
         # الصفوف الجديدة، والقوايم المتوازية معاها بتتقدّم بنفس الطول عشان
         # كل قراءة بالفهرس تفضل على نفس السطر.
         rows = list(saved_rows) + rows
-        signals = [None] * len(saved_rows) + signals
+        kept = _saved_signals(video, settings)
+        if len(kept) < len(saved_rows):
+            # علامة قديمة اتكتبت قبل ما الإشارات تتكتب: الصفوف دي محدش قاسها،
+            # وده اللي التقرير هيقوله بدل ما يعدّيها سليمة.
+            kept = [None] * (len(saved_rows) - len(kept)) + kept
+        signals = kept[:len(saved_rows)] + signals
         row_languages = [""] * len(saved_rows) + row_languages
     # التفريغ خلص (المولّد رجع لوحده): ده الوقت اللي يتكتب فيه الكاش. تفريغ
     # وقع بيرمي قبل السطر ده، فالكاش ما بيتكتبش لملف ما خلصش أبدًا.
@@ -2712,7 +2732,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
                           completeness["tail_gap"] or 0))
 
     fingerprint(rows, settings, duration)
-    _save_checkpoint(video, settings, rows)
+    _save_checkpoint(video, settings, rows, signals=signals)
 
     on_status(msg("Saving the files"))
     report(96)
@@ -2771,8 +2791,25 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
             log("Confidence: %d of %d line(s) need review (see %s)"
                 % (confidence_data["needs_review"], confidence_data["total"],
                    os.path.basename(confidence_path)))
+        if confidence_data.get("unmeasured"):
+            # القياس الناقص بيتقال: «مش مقاس» مش «سليم»، وعدده على الشاشة.
+            log("Confidence: %d of %d line(s) were not measured (see %s)"
+                % (confidence_data["unmeasured"], confidence_data["total"],
+                   os.path.basename(confidence_path)))
+            on_status(msg("%d line(s) were not measured, so their confidence is unknown",
+                          confidence_data["unmeasured"]))
     except Exception:
+        # الابتلاع ده هو اللي خلّى الانهيار يبقى ملف ناقص بدل خطأ مقروء:
+        # الملف بيتكتب برضه، وجوّاه اللي اتمسك.
         log("Writing the confidence report failed:\n" + traceback.format_exc())
+        try:
+            with atomic_write(confidence_path, encoding="utf-8") as handle:
+                json.dump({"version": 1, "total": len(fixed_rows),
+                           "report_error": traceback.format_exc().strip().splitlines()[-1],
+                           "needs_review": None}, handle, ensure_ascii=False, indent=1)
+        except Exception:
+            log("The confidence report could not be written at all:\n"
+                + traceback.format_exc())
 
     if completeness["verdict"] == "truncated":
         # الملفات الجزئية محفوظة للفحص، لكن الشغل لا ينتهي "done" ولا
