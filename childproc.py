@@ -132,17 +132,17 @@ def kill_tree(proc, grace=5.0):
         return
     if WINDOWS:
         job = getattr(proc, "tree_job", None)
-        if job:
-            try:
-                import ctypes
-                ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(job)
-            except Exception:
-                diag.swallowed()
-        else:
-            # مفيش Job: الـtaskkill محتاج الأب حي، وده بالظبط الحالة اللي بتفشل
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                           creationflags=NO_WINDOW, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=15)
+        if not job:
+            # مفيش Job مسجّل: taskkill محتاج الأب حي، وده بالظبط الحالة اللي بتفشل.
+            # بنقولها بدل ما ننادي قتل ممكن يرجع بنجاح والأبناء لسه عايشين.
+            raise KillFailed("no job object was recorded for pid %d at spawn, so its "
+                             "tree cannot be killed" % proc.pid)
+        try:
+            import ctypes
+            ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(job)
+        except Exception as error:
+            raise KillFailed("the job object of pid %d could not be closed: %s"
+                             % (proc.pid, error))
         return
     pgid = getattr(proc, "tree_pgid", None)
     if pgid is None:
