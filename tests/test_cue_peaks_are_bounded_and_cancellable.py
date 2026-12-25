@@ -20,6 +20,7 @@ import tempfile
 import time
 import tracemalloc
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -91,25 +92,55 @@ class TheWaveformIsBounded(unittest.TestCase):
                              "the loudest bar is not where the tone is")
 
     def test_a_cancel_stops_the_computation(self):
+        """الإلغاء بيتأكد بحالة، مش بمدة.
+
+        المدة اللي كانت هنا (`elapsed < max(0.4, full/2)`) بتقيس إزاي الجهاز
+        بيفتح عملية جديدة: `childproc.kill_tree` بينادي `taskkill /T /F` على
+        ويندوز، وده spawn كامل، فالمدة بتطلع أكبر من التشغيل الكامل نفسه على
+        ماكينة مشغولة. على نفس الشجرة الأخضر مرة والأحمر مرتين - والرقم مش
+        بيفرّق بين «الحساب وقف» و«الماكينة كانت مشغولة».
+
+        الحالة اللي بتتأكد هنا: should_stop اتسأل، والنتيجة []، والعملية اللي
+        اتفتحت للقراءة بقت ميتة بعد ما النداء رجع. والمدة بتتطبع كدليل.
+        """
         started = time.time()
         full = engine.audio_peaks(self.path, 220)
         full_seconds = time.time() - started
         self.assertEqual(len(full), 220, "the baseline run produced no peaks")
 
         seen = []
+        killed = []
+        real_kill = engine._kill_quietly
+
+        def record_kill(proc):
+            # حالة العملية وقت ما القتل وصلها، مش بعده: طفل مات خلاص
+            # بيعدّي `poll() is not None` برضه، فالسطر ده هو اللي بيفرّق
+            # بين إلغاء قطع حساب شغال وإلغاء استنى الحساب يخلص.
+            killed.append((proc, proc.poll()))
+            real_kill(proc)
 
         def should_stop():
             seen.append(1)
             return len(seen) >= 1
 
-        started = time.time()
-        cancelled = engine.audio_peaks(self.path, 220, should_stop=should_stop)
-        elapsed = time.time() - started
+        with mock.patch.object(engine, "_kill_quietly", record_kill):
+            started = time.time()
+            cancelled = engine.audio_peaks(self.path, 220, should_stop=should_stop)
+            elapsed = time.time() - started
+
         self.assertEqual(cancelled, [], "a cancelled computation returned a result")
         self.assertTrue(seen, "should_stop was never asked")
-        self.assertLess(elapsed, max(0.4, full_seconds / 2.0),
-                        "the cancel waited %.2fs for a run that takes %.2fs, so it is "
-                        "not cancelling anything" % (elapsed, full_seconds))
+        self.assertTrue(killed, "the cancel path never killed the process it started")
+        proc, alive_at_kill = killed[0]
+        self.assertIsNone(
+            alive_at_kill,
+            "the child had already exited when the kill landed, so the cancel waited "
+            "for the computation instead of stopping it")
+        self.assertIsNotNone(
+            proc.poll(),
+            "the process the cancel killed was still running when the call returned")
+        print("\ncancel: asked=%d killed=%d elapsed=%.3fs full=%.3fs"
+              % (len(seen), len(killed), elapsed, full_seconds))
 
 
 if __name__ == "__main__":
