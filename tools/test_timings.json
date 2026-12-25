@@ -2415,6 +2415,7 @@
     "tests/test_uninstall_deletes_what_it_lists.py",
     "tests/test_uninstall_list_is_the_shipped_set.py",
     "tests/test_vertical_carries_the_default_track.py",
-    "tests/test_vtt_text_is_text.py"
+    "tests/test_vtt_text_is_text.py",
+    "tests/test_a_command_cannot_run_forever.py"
   ]
 }
