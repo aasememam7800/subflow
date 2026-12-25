@@ -244,6 +244,37 @@ jobs:
           "upgraded_exe_sha256=$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())"
           "built_exe_sha256=$((Get-FileHash 'dist\Mihbar4\Mihbar4.exe' -Algorithm SHA256).Hash.ToLower())"
 
+      # P1-20 changed the first-run install path: the hash-pinned requirements
+      # file arrived today, and an install that predates it meets it for the
+      # first time on upgrade. The upgrade above cannot reach that case - it
+      # installs a frozen exe and compares files, so bootstrap never runs - and
+      # this reaches it directly: a Python environment missing one of the
+      # packages the pinned file lists, which is what bootstrap repairs.
+      #
+      # What this is worth, said plainly: the environment is a venv on a runner,
+      # not a person's app folder from v4.0.0. It proves bootstrap installs what
+      # the pinned file lists, and does not prove a real v4.0.0 environment
+      # looks like this venv.
+      - name: Bootstrap repairs a machine that is missing a pinned package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $venv = Join-Path $env:RUNNER_TEMP 'upgrade-bootstrap'
+          python -m venv $venv
+          $py = Join-Path $venv 'Scripts\python.exe'
+          & $py -m pip install --require-hashes --no-cache-dir -r requirements-win-py311.txt
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the pinned set did not install into the scratch environment'; exit 1 }
+          # One package bootstrap.PACKAGES lists, removed on purpose: without a
+          # missing package bootstrap has nothing to repair and this step would
+          # prove that pip works rather than that the pinned file is complete.
+          & $py -m pip uninstall -y pysubs2
+          & $py -c "import pysubs2"
+          if ($LASTEXITCODE -eq 0) { Write-Error 'pysubs2 is still importable, so the scratch environment is not missing anything'; exit 1 }
+          & $py bootstrap.py --packages-only
+          if ($LASTEXITCODE -ne 0) { Write-Error 'bootstrap did not repair the missing package from the pinned file'; exit 1 }
+          & $py -c "import pysubs2; print('repaired from the pinned file')"
+          if ($LASTEXITCODE -ne 0) { Write-Error 'pysubs2 is still missing after bootstrap ran'; exit 1 }
+
       # The log of both installs, kept whether or not the job passed: an upgrade that fails
       # is only diagnosable from what Setup said at the time.
       - name: Keep both install logs
