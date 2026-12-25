@@ -184,6 +184,8 @@ class TranscribeWorker(QtCore.QObject):
     def run(self):
         engine = self.engine
         cancelled, failures, successes = False, 0, 0
+        # الدفعة بتملك الموديل: بيتحمّل مرة واحدة للقايمة كلها، وبيتحرر هنا
+        batch = engine.begin_batch()
         try:
             total = len(self.queue)
             for index, video in enumerate(self.queue, 1):
@@ -226,7 +228,8 @@ class TranscribeWorker(QtCore.QObject):
                         video, settings, self.job, on_status,
                         lambda percent, eta, note, busy=False: self.progress.emit(
                             int(percent or 0), eta, _text(note), bool(busy)),
-                        on_cue=lambda start, end, text, path=video: self._cue(path, start, end, text))
+                        on_cue=lambda start, end, text, path=video: self._cue(path, start, end, text),
+                        batch=batch)
                     if (self.watch_signature is not None and (rows or srt)
                             and (not srt or not os.path.isfile(srt))):
                         raise RuntimeError(tr("watch_missing_output"))
@@ -316,6 +319,7 @@ class TranscribeWorker(QtCore.QObject):
             engine.log_exception("Worker crashed")
             failures += 1
         finally:
+            batch.close()
             self.all_done.emit(cancelled, failures, successes)
 
 

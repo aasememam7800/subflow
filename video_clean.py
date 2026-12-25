@@ -1255,6 +1255,25 @@ def build_txt(rows):
     return "\n".join(line for line in lines if line) + "\n"
 
 
+def _transcription_model(settings, chosen, batch, note, working):
+    """الموديل: مرة واحدة للدفعة، أو واحد للملف لما مفيش دفعة.
+
+    تحميل الموديل أغلى من تفريغ ملف قصير، ودفعة من عشرة ملفات كانت بتحمّله عشر
+    مرات. الدفعة بتملك الموديل، فتحريره بيحصل لما تقفل هي، مش لما حد يفتكر.
+    """
+    args = model_args(settings)
+    if batch is not None:
+        cached = batch.cached(chosen, args)
+        if cached is not None:
+            return cached
+    from faster_whisper import WhisperModel
+    with Ticker(working, 14, note):
+        model = WhisperModel(chosen, **args)
+    if batch is not None:
+        batch.remember(chosen, args, model)
+    return model
+
+
 def unique_base(name):
     """اسم جديد من غير ما يمسح ملفات قديمة بنفس الاسم."""
     base = name
@@ -1784,7 +1803,7 @@ def _fallback_name(item):
     return _FALLBACK_NAMES.get(str(item.get("step")), str(item.get("step")))
 
 
-def process_one(video, settings, job, on_status, on_progress, on_cue=None):
+def process_one(video, settings, job, on_status, on_progress, on_cue=None, batch=None):
     """Process one file. No speech is a normal result with empty subtitle paths.
 
     on_cue(start, end, text) بيتنادى لكل سطر مقبول وهو لسه بيتولّد، عشان
@@ -1799,7 +1818,8 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
     work = new_run_work()
     take_saved_work(work)
     try:
-        return _process_one(video, settings, job, on_status, on_progress, on_cue, work)
+        return _process_one(video, settings, job, on_status, on_progress, on_cue, work,
+                            batch=batch)
     except BaseException:
         keep_work_for_retry(work)
         raise
@@ -1807,7 +1827,7 @@ def process_one(video, settings, job, on_status, on_progress, on_cue=None):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
+def _process_one(video, settings, job, on_status, on_progress, on_cue, work, batch=None):
     """البدن الحقيقي: كل مساراته في فولدر التشغيل اللي اتبعت له."""
     # اللغة اللي الترجمة والحرق بيقروا، وملف متعدد اللغات بيحسبها من نوافذه
     global LAST_DETECTED
@@ -2055,7 +2075,6 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
 
     note = msg("Loading the transcription model (first time it downloads)")
     on_status(note)
-    from faster_whisper import WhisperModel
 
     chosen = settings["quality"]
     if settings.get("model_by_language") and settings.get("language") not in (None, "", "auto"):
@@ -2064,8 +2083,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
             log("Language %s: using the %s model instead of %s"
                 % (settings["language"], chosen, settings["quality"]))
     try:
-        with Ticker(working, 14, note):
-            model = WhisperModel(chosen, **model_args(settings))
+        model = _transcription_model(settings, chosen, batch, note, working)
     except Exception as error:
         if is_avx_error(error):
             log("Model load failed with a CPU instruction error:\n" + traceback.format_exc())
@@ -2161,7 +2179,7 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work):
                 if probed and wanted != chosen:
                     log("Language %s: switching the model from %s to %s" % (probed, chosen, wanted))
                     chosen = wanted
-                    model = WhisperModel(chosen, **model_args(settings))
+                    model = _transcription_model(settings, chosen, batch, note, working)
             except Exception:
                 log("Language probe failed, keeping the %s model:\n%s"
                     % (chosen, traceback.format_exc()))
