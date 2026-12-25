@@ -489,17 +489,25 @@ def confidence_report(rows, signals, languages=None):
     """
     entries = []
     flagged = 0
+    unmeasured = 0
     for index, row in enumerate(rows or []):
-        signal = signals[index] if signals and index < len(signals) else confidence_signal(None)
-        review = needs_review(signal)
+        signal = signals[index] if signals and index < len(signals) else None
+        # الصف اللي إشاراته مش موجودة مش صف سليم: القياس ما حصلش. قبل كده كان
+        # `None` هنا بيتحسب {} فيعدّي «مش محتاج مراجعة»، والتقرير كان بيقول
+        # «كله تمام» عن سطور محدش قاسها - وكمان `signal.get` على None كان
+        # بيرمي، فالاستثناء اللي حوالين التقرير كان بيمنع الملف كله.
+        measured = isinstance(signal, dict)
+        review = needs_review(signal) if measured else None
         flagged += 1 if review else 0
+        unmeasured += 0 if measured else 1
         entries.append({
             "index": index,
             "start": round(float(row[0]), 3),
             "end": round(float(row[1]), 3),
-            "avg_logprob": signal.get("avg_logprob"),
-            "no_speech_prob": signal.get("no_speech_prob"),
-            "compression_ratio": signal.get("compression_ratio"),
+            "measured": measured,
+            "avg_logprob": signal.get("avg_logprob") if measured else None,
+            "no_speech_prob": signal.get("no_speech_prob") if measured else None,
+            "compression_ratio": signal.get("compression_ratio") if measured else None,
             "needs_review": review,
             "language": (languages[index] if languages and index < len(languages) else ""),
         })
@@ -508,6 +516,7 @@ def confidence_report(rows, signals, languages=None):
         "version": 1,
         "thresholds": dict(CONFIDENCE_THRESHOLDS),
         "total": total,
+        "unmeasured": unmeasured,
         "needs_review": flagged,
         "needs_review_ratio": round(flagged / total, 4) if total else 0.0,
         "segments": entries,
