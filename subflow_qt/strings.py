@@ -276,6 +276,10 @@ _TABLE = {
     "update_check_now": ("اتأكد من التحديث دلوقتي", "Check for updates now"),
     "update_checking": ("بنسأل GitHub عن تحديث…", "Checking GitHub for an update…"),
     "update_up_to_date": ("مفيش تحديث جديد: اللي عندك هو آخر نسخة.", "You are on the newest version."),
+    # جواب تالت غير الاتنين: الفحص ما وصلش لسؤال، فمفيش جواب. «آخر نسخة» هنا
+    # كانت كذبة بتخلّي اللي بيسأل يبطّل يدوّر.
+    "update_check_failed": ("ما قدرناش نتأكد من التحديث دلوقتي. يمكن ما تكونش على آخر نسخة.",
+                            "Could not check for updates just now. You may not be on the newest version."),
     "update_check_save_failed": ("ما قدرناش نحفظ اختيار التحديث. هيتطبّق دلوقتي، بس ممكن يرجع زي ما كان لما تفتح البرنامج تاني.",
                                  "Couldn't save your update setting. It applies now, but may revert when you reopen Mihbar."),
     "ui_language": ("لغة الواجهة", "Interface language"),
