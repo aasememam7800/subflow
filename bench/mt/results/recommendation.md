@@ -11,9 +11,15 @@ not a verdict.
 
 ## The ranking
 
-1. **Hy-MT3-1.8B** (Apache-2.0). Best measured quality on ar->en, and the only
-   engine that both takes context and produces the right language every time it
-   has been checked. Numbers and sample sizes in `results/table.md`.
+1. **Hy-MT3-1.8B** (Apache-2.0). Quality on ar->en is **unmeasured here**: no
+   score for it exists in `results/table.md`, `results/metrics.json` has no entry
+   for it, and `results/copycheck.json` records `lines: 0` for both directions.
+   The only thing measured is the wrong-language check in `langcheck.py` (6
+   FLORES cues per pair), which is correctness and not quality. What it does
+   have is the widest language coverage of any engine listed (102 per its model
+   card) and context handling. A number, if one is ever recorded, belongs in
+   `results/table.md` beside the others, on the same text and with the same
+   scorer.
 2. **Argos** (ships today as the default). Respectable ar->en, weak en->ar, and
    a disqualifying defect: it returns the English source unchanged on 77 of 1012
    en->ar lines (7.6%), plus 33 more that are edited but still English. Those are

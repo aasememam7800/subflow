@@ -87,6 +87,31 @@ def score(entry, target):
     return "%s (%d lines)" % (metric, entry["lines"])
 
 
+def method_line(metrics):
+    """One line saying how the scores below were produced.
+
+    The machine, the scorer and the thread count belong with the number: a BLEU
+    whose thread count is unstated depends on the machine that ran it, which is
+    the same defect as a BLEU without its tokenizer.
+    """
+    recorded = sorted({entry["threads"] for entry in metrics.values()
+                       if isinstance(entry, dict) and entry.get("threads") is not None})
+    missing = sorted(name for name, entry in metrics.items()
+                     if not (isinstance(entry, dict) and entry.get("threads") is not None))
+    head = ("Method: FLORES-200 devtest, 1012 sentences per pair, sacrebleu 2.6.0, "
+            "CPU-only CTranslate2 int8.")
+    if not recorded:
+        return (head + " These scores do not record their intra-op thread count; a "
+                "re-run has to state one (`quality.py --threads N`) before its number "
+                "can be compared with them.")
+    threads = ", ".join(str(value) if value else "library default" for value in recorded)
+    line = head + " Intra-op threads: %s." % threads
+    if missing:
+        line += (" %d score(s) below predate the record and do not state one: %s."
+                 % (len(missing), ", ".join(missing)))
+    return line
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", default="results")
@@ -103,6 +128,8 @@ def main():
 
     out = []
     out.append("### Table 1 - ranking\n")
+    out.append(method_line(metrics))
+    out.append("")
     out.append("| engine | ar->en | en->ar | s/cue | 25-min video | download | coverage | licence | ships? |")
     out.append("|---|---|---|---|---|---|---|---|---|")
     for engine in ORDER:
