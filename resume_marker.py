@@ -36,12 +36,22 @@ def _same_path(path):
 
 
 # الإعدادات اللي بتغيّر النص نفسه. لو أي واحدة اتغيرت، الشغل ده مش نفس الشغل.
-FINGERPRINT_SETTINGS = ("language", "timing", "denoise",
-                        "clean_video", "model", "engine")
+# القايمة دي واحدة في مكان واحد، وعندها حارس (tests/test_transcription_checkpoint)
+# بيفشل لما إعداد جديد يتضاف للبرنامج ومايتحطش هنا أو في قايمة «مالوش علاقة
+# بالنص». الإعداد اللي بيتضاف من غير ما حد ياخد باله هو اللي بيسيب نقطة
+# استكمال تعمل على شغل تاني.
+FINGERPRINT_SETTINGS = ("language", "word_times", "timing", "denoise",
+                        "clean_video", "quality", "device", "demucs",
+                        "skip_silence", "model_by_language", "model", "engine")
 
 
-def fingerprint(source_path, output_path, settings=None):
-    """هوية الشغل: المصدر (حجمه ووقته) + المخرج + الإعدادات اللي بتغيّر النص."""
+def fingerprint(source_path, output_path=None, settings=None):
+    """هوية الشغل: المصدر (حجمه ووقته) + المخرج + الإعدادات اللي بتغيّر النص.
+
+    المخرج اختياري: التفريغ بيختار اسم مخرجه في كل محاولة (unique_base)، فاللي
+    بيكتب علامة تفريغ بيمسكها بالمصدر وإعداداته بس. علامة مفتاحها اسم مخرج
+    بيتغيّر كانت بتضيع بالظبط في الحالة اللي محتاجاها.
+    """
     try:
         info = os.stat(source_path)
         size, mtime = int(info.st_size), int(info.st_mtime_ns)
@@ -54,10 +64,12 @@ def fingerprint(source_path, output_path, settings=None):
             chosen[key] = value
         else:
             chosen[key] = str(value)
-    return {"source": _same_path(source_path),
-            "size": size, "mtime": mtime,
-            "output": _same_path(output_path),
-            "settings": chosen}
+    identity = {"source": _same_path(source_path),
+                "size": size, "mtime": mtime,
+                "settings": chosen}
+    if output_path is not None:
+        identity["output"] = _same_path(output_path)
+    return identity
 
 
 def key_for(output_path):
@@ -138,8 +150,34 @@ def settle(state_dir, output_path, marker, actual_cues, expected):
     return actual
 
 
-def mark(state_dir, output_path, expected, cues, complete=False):
-    """تقدّم العلامة بعد ما المخرج اتكتب: المخرج الأول، وبعدين العلامة."""
-    return write(state_dir, output_path,
-                 {"fingerprint": expected, "cues": int(cues or 0),
-                  "complete": bool(complete)})
+def mark(state_dir, output_path, expected, cues, complete=False, rows=None):
+    """تقدّم العلامة. السطور نفسها بتتحفظ معاها، مش عدد بس.
+
+    العدد اللي من غير سطوره دعوى: العلامة كانت بتقول «١٢٠ سطر» والمخرج بيتكتب
+    في الآخر، فمحاولة وقفت في النص كانت بتسيب رقم من غير أي نص وراه. اللي
+    بيكتب علامة بيكتب السطور اللي اتفرّغت، واللي بيقراها بيكمّل منها.
+    """
+    data = {"fingerprint": expected, "cues": int(cues or 0),
+            "complete": bool(complete)}
+    if rows is not None:
+        data["rows"] = [[float(row[0]), float(row[1]), str(row[2])] for row in rows]
+    return write(state_dir, output_path, data)
+
+
+def rows(marker):
+    """السطور المحفوظة في العلامة، أو [] لو مفيش أو مش مقروءة."""
+    saved = marker.get("rows") if isinstance(marker, dict) else None
+    if not isinstance(saved, list):
+        return []
+    clean = []
+    for row in saved:
+        if not isinstance(row, list) or len(row) != 3:
+            return []
+        try:
+            start, end = float(row[0]), float(row[1])
+        except (TypeError, ValueError):
+            return []
+        if end <= start:
+            return []
+        clean.append((start, end, str(row[2])))
+    return clean
