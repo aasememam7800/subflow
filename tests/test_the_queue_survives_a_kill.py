@@ -11,7 +11,6 @@
 """
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -72,7 +71,11 @@ class TheQueueSurvivesAKill(unittest.TestCase):
             while time.time() < deadline and not os.path.exists(session):
                 time.sleep(0.05)
             # الملف ظهر: بنقتل العملية دلوقتي، من غير قفل ومن غير فرصة تكتب تاني
-            child.send_signal(signal.SIGKILL)
+            # `kill()` هي SIGKILL على POSIX وTerminateProcess على ويندوز:
+            # `signal.SIGKILL` مش موجود على ويندوز، فالتست اللي بيثبت
+            # إن الطابور بينجو من قتل كان بيفشل على المنصة الوحيدة
+            # اللي المنتج بيتشحن لها.
+            child.kill()
             output = child.communicate(timeout=20)[0]
         finally:
             if child.poll() is None:
