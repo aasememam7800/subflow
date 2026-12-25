@@ -209,6 +209,14 @@ _TABLE = {
     # ترجمة جت مع الفيديو في نفس الدروب: الصف بيقول كده، ومش بيدّعي إن البدء
     # بيستخدمها - البدء بيفرّغ الفيديو زي ما هو.
     "srt_arrived_with_video": ("معاه ترجمة: %s", "srt came with it: %s"),
+    # النص بيروح فين: بيتقال على قد اللي نعرفه، والاسم اللي مش معروف بيقول
+    # إننا مش عارفين بدل ما يدّعي إنه محلي.
+    "disclosure_online": ("نص الترجمة بيروح لـ%s، وده خدمة برّه الجهاز.",
+                          "The subtitle text goes to %s, an external service."),
+    "disclosure_on_device": ("نص الترجمة بيفضل على الجهاز: %s بيشتغل هنا.",
+                             "The subtitle text stays on this machine: %s runs here."),
+    "disclosure_unknown": ("مش معروف فين بيروح نص الترجمة مع %s.",
+                           "Where the subtitle text goes is not known for %s."),
     "start_no_files": ("مفيش ملفات في الطابور: ضيف ملف أو اسحبه على الشاشة.",
                        "No files in the queue: add one, or drop it on the window."),
     "queue_clear_confirm": ("نشيل كل الملفات من الطابور؟ الملفات على الجهاز ما بتتمسحش.",
