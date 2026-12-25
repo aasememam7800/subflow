@@ -311,6 +311,22 @@ def text_length(text):
     return len(readable_text(text))
 
 
+def reading_speed(text, seconds):
+    """حروف في الثانية: نفس الرقم اللي qc وdelivery_qa بيحكموا بيه.
+
+    الشاشة كانت بتقيس `len(text)`، فالوسوم بتتحسب حروف والرقم اللي الشخص
+    بيشوفه بيخالف الرقم اللي الفحص بيحكم بيه على نفس السطر - والاتنين على
+    نفس الشاشة.
+    """
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError):
+        return 0.0
+    if seconds <= 0:
+        return 0.0
+    return text_length(text) / seconds
+
+
 def vertical_line_length(text, family):
     """Arabic counts base letters/digits; real ink width is checked separately."""
     if family == "arabic":
