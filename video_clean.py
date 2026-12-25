@@ -891,6 +891,134 @@ def _end_process(proc):
         diag.swallowed()
 
 
+def _group_cpu_seconds(pid):
+    """ثواني المعالج اللي صرفتها العملية دي واللي طلّعته، أو None لو مش مقدرين نقيس.
+
+    على POSIX بنقرا /proc لمجموعة العمليات اللي الأمر اتشغّل فيها
+    (start_new_session)، فالمجموع بيغطي الأب وأبنائه. على ويندوز مفيش /proc،
+    فبنستخدم GetProcessTimes على مقبض العملية (ctypes من المكتبة القياسية،
+    من غير أي اعتمادية) وبنضيف أبناءها المباشرين من Toolhelp snapshot.
+
+    لو مقدرناش نقيس بنرجع None، والنداء بيفضل على السلوك القديم - الحكم على
+    الناتج - بدل ما يخمّن إن العملية شغالة.
+    """
+    if WINDOWS:
+        return _windows_cpu_seconds(pid)
+    if not os.path.isdir("/proc"):
+        return None
+    try:
+        pgid = os.getpgid(pid)
+        ticks = float(os.sysconf("SC_CLK_TCK"))
+    except Exception:
+        return None
+    total = 0.0
+    try:
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open("/proc/%s/stat" % name, "r", encoding="utf-8",
+                          errors="replace") as handle:
+                    fields = handle.read().rsplit(")", 1)[1].split()
+            except Exception:
+                continue
+            # بعد اسم العملية: state ppid pgrp ... utime stime
+            if len(fields) < 15 or int(fields[2]) != pgid:
+                continue
+            total += (int(fields[11]) + int(fields[12])) / ticks
+    except Exception:
+        return None
+    return total
+
+
+def _windows_cpu_seconds(pid):
+    """نفس القياس على ويندوز: العملية اللي شغّلناها + أبناؤها المباشرين.
+
+    GetProcessTimes بيرجّع وقت النواة ووقت المستخدم بمضاعفات 100 نانوثانية.
+    الأبناء المباشرين من Toolhelp snapshot: demucs بيشغّل بايثون تاني، فمن
+    غيرهم القياس بيقول «واقفة» عن عملية شغالة.
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    except Exception:
+        return None
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    TH32CS_SNAPPROCESS = 0x00000002
+
+    class FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", wintypes.DWORD),
+                    ("dwHighDateTime", wintypes.DWORD)]
+
+    class PROCESSENTRY32(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD),
+                    ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                    ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long),
+                    ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_char * 260)]
+
+    def cpu_of(handle):
+        created, exited, kernel, user = FILETIME(), FILETIME(), FILETIME(), FILETIME()
+        if not kernel32.GetProcessTimes(handle, ctypes.byref(created),
+                                        ctypes.byref(exited), ctypes.byref(kernel),
+                                        ctypes.byref(user)):
+            return 0.0
+        def seconds(ft):
+            return ((ft.dwHighDateTime << 32) | ft.dwLowDateTime) / 1e7
+        return seconds(kernel) + seconds(user)
+
+    total = 0.0
+    try:
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if handle:
+            total += cpu_of(handle)
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return None
+    try:
+        snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if snapshot and snapshot != -1:
+            entry = PROCESSENTRY32()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32)
+            more = kernel32.Process32First(snapshot, ctypes.byref(entry))
+            while more:
+                if int(entry.th32ParentProcessID) == int(pid):
+                    child = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False,
+                                                 int(entry.th32ProcessID))
+                    if child:
+                        total += cpu_of(child)
+                        kernel32.CloseHandle(child)
+                more = kernel32.Process32Next(snapshot, ctypes.byref(entry))
+            kernel32.CloseHandle(snapshot)
+    except Exception:
+        return None
+    return total
+
+
+def _still_working(proc, sample_seconds=0.5):
+    """الأمر بيسكت بس شغال؟ - الحكم على المعالج مش على الناتج.
+
+    ffmpeg وdemucs بيكتبوا وهم شغالين، فالسكوت الطويل عادة يعني وقفة. بس مش
+    دايماً: خطوة بتفك ضغط أو بتحسب في صمت، وقتلها بيضيّع شغل حقيقي. البوابة
+    دي بتسأل السؤال الصح - «لسه بتاكل معالج؟» - ولو مقدرناش نقيس بترجع False،
+    يعني السلوك القديم، مش تخمين.
+    """
+    first = _group_cpu_seconds(proc.pid)
+    if first is None:
+        return False
+    time.sleep(sample_seconds)
+    second = _group_cpu_seconds(proc.pid)
+    if second is None:
+        return False
+    return second > first + 0.01
+
+
 def run_cmd(cmd, job=None, cwd=None, on_line=None, tick=None, tick_every=1.0, timeout=None,
             env=None, idle_timeout=DEFAULT_IDLE_TIMEOUT):
     """يشغّل أمر من غير نافذة سوداء، وبيقبل الإلغاء.
@@ -967,11 +1095,19 @@ def _run_cmd(cmd, job, cwd, on_line, tick, tick_every, timeout, env, holder, idl
             log("Command timed out after %d seconds: %s" % (int(timeout), LAST_COMMAND))
             raise RuntimeError(t("The command took too long: ") + LAST_COMMAND)
         if idle_timeout and now - alive["last"] > idle_timeout:
-            _end_process(proc)
-            log("Command printed nothing for %d seconds and was stopped: %s"
-                % (int(idle_timeout), LAST_COMMAND))
-            raise RuntimeError(t("The command stopped responding (no output for %d seconds) "
-                                 "and was stopped: ") % int(idle_timeout) + LAST_COMMAND)
+            # السكوت مش دليل الوقفة لوحده: عملية بتاكل معالج لسه بتشتغل،
+            # وقتلها هنا بيضيّع شغل حقيقي. البوابة بتقيس، والقياس هو اللي
+            # بيمدّ المهلة - مش رقم أكبر مخمّن.
+            if _still_working(proc):
+                alive["last"] = time.time()
+                log("Command printed nothing for %d seconds but is still working: %s"
+                    % (int(idle_timeout), LAST_COMMAND))
+            else:
+                _end_process(proc)
+                log("Command printed nothing for %d seconds and was stopped: %s"
+                    % (int(idle_timeout), LAST_COMMAND))
+                raise RuntimeError(t("The command stopped responding (no output for %d seconds) "
+                                     "and was stopped: ") % int(idle_timeout) + LAST_COMMAND)
         if job is not None and job["cancel"].is_set():
             _end_process(proc)
             raise Cancelled()
