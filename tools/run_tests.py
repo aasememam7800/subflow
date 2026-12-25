@@ -92,6 +92,13 @@ EXPLICIT_SKIPS = {
     "test_cancelling_takes_the_children_with_it":
         "POSIX process groups only; the Windows stop is pinned by its own test "
         "in the same file",
+    # The POSIX sampler is proved by the two tests above it in the same file;
+    # this one reads /proc, which Windows does not have. The Windows branch of
+    # the sampler is proved by the same file on the Windows job instead.
+    "tests/test_a_quiet_command_that_is_working_is_not_a_hang.py::"
+    "AQuietCommandThatIsWorkingIsNotAHang.test_the_reading_moves_with_real_work":
+        "POSIX /proc only; the Windows sampler is proved by this file on the "
+        "Windows job",
     "tests/test_layout_fit.py::LayoutFitTest.test_the_opening_size_fits_the_screen":
         "the offscreen screen is a virtual 800x800, not a product screen; the fit "
         "is checked on the real-display job, which runs the same file",

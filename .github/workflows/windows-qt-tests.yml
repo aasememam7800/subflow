@@ -204,7 +204,13 @@ jobs:
             'tests/test_qt_workspace_queue.py',
             'tests/test_qt_workspace_drops.py',
             'tests/test_qt_start_control.py',
-            'tests/test_qt_download_window.py'
+            'tests/test_qt_download_window.py',
+            # The idle deadline's liveness sample has a Windows branch
+            # (GetProcessTimes plus a Toolhelp snapshot) that no other job can
+            # execute: the shards run on Linux, where that code never loads.
+            # This file is where the Windows branch is proved rather than
+            # assumed, which is the only reason it is on a list of Qt files.
+            'tests/test_a_quiet_command_that_is_working_is_not_a_hang.py'
           )
           $files = @($wanted | Where-Object { Test-Path $_ })
           $missing = @($wanted | Where-Object { -not (Test-Path $_) })
