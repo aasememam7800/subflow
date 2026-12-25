@@ -2725,8 +2725,21 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
         detected = LAST_DETECTED
     family = subtitles.family_for(detected)
     fixed = subtitles.fix_timings(rows)
+    # النهايات بتتقرا هنا مرة واحدة وبتفضل: الكارت اللي مداه أطول من كلامه
+    # (محاذاة كلمة جوّه قطعة VAD مفتوحة) بيتصلّح في subtitles، والرفض بيتكتب
+    # في السجل وفي تقرير الثقة بدل ما يعدّي ساكت.
+    word_spans = subtitles.word_spans_for(fixed, word_clock)
+    timing_refused = []
     fixed_rows, fixed_sources = subtitles.reflow_with_source(
-        fixed, family, words=subtitles.word_starts_for(fixed, word_clock))
+        fixed, family, words=[[start for start, _end in row] for row in word_spans],
+        word_spans=word_spans, notes=timing_refused)
+    for note in timing_refused:
+        log("Timing refused: cue at %.2f s claimed %.2f s, ended at %.2f s (%s)"
+            % (note["start"], note["claimed_end"], note["used_end"], note["reason"]))
+    unfillable = qc.spans_its_text_cannot_fill(fixed_rows, family)
+    for item in unfillable:
+        log("Cue %d claims %.2f s for text that needs %.2f s"
+            % (item["index"] + 1, item["seconds"], item["needed"]))
     srt_path = os.path.join(OUT_DIR, name + ".srt")
     txt_path = os.path.join(OUT_DIR, name + ".txt")
     with atomic_write(srt_path, encoding="utf-8") as handle:
@@ -2747,6 +2760,10 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
         confidence_data["audio_fallbacks"] = list(audio_fallbacks)
         confidence_data["speech_from"] = speech_from
         confidence_data["output_fallbacks"] = list(output_fallbacks)
+        # المدى اللي اترفض، والكروت اللي لسه بتدّعي أكتر من اللي نصّها يقدر
+        # يملاه. الاتنين في الملف اللي الشخص بيفتحه بعدين، مش في السجل بس.
+        confidence_data["timing_refused"] = list(timing_refused)
+        confidence_data["cues_claiming_more_than_their_text"] = list(unfillable)
         confidence_path = os.path.join(OUT_DIR, name + ".confidence.json")
         with atomic_write(confidence_path, encoding="utf-8") as handle:
             json.dump(confidence_data, handle, ensure_ascii=False, indent=1)

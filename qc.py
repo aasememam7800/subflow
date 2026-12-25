@@ -667,6 +667,31 @@ def model_speech_seconds(model, path, start, end, ffmpeg=None):
         remove_slice_folder(folder)
 
 
+def spans_its_text_cannot_fill(rows, family=None):
+    """الكروت اللي مداها أطول من اللي نصّها يقدر يملاه، بسقف كارت واحد.
+
+    المدى الطويل اللي جوّه كلمة واحدة مش مدى كلام: محاذاة الموديل جوّه قطعة
+    VAD فضلت مفتوحة بتدّي الكلمة بداية ونهاية مش مكان الكلام. السقف هو أطول
+    مدة ممكنة لكارت، فاللي يعدّي اللي النص محتاجه + السقف مش كلام.
+
+    الكارت المرفوض نهايته بيتصلّح في subtitles، وده الفحص اللي بيقول إن حد
+    لسه بيصدّر المدى الخام - ترجمة من SRT قديم، أو سطر جوّه المحرر.
+    """
+    info = subtitles.limits_for(family) if family else {}
+    cap = float(subtitles.MAX_CUE_SECONDS)
+    floor = float(info.get("min_seconds") or 0.9)
+    cps = float(info.get("cps") or 20.0)
+    out = []
+    for index, (start, end, text) in enumerate(rows):
+        span = float(end) - float(start)
+        needed = max(floor, subtitles.text_length(text) / cps)
+        if span > needed + cap + 1e-6:
+            out.append({"index": index, "start": float(start), "end": float(end),
+                        "seconds": round(span, 3), "needed": round(needed, 3),
+                        "text": text})
+    return out
+
+
 def _gaps(rows, total):
     """الفراغات: بين كل سطر واللي بعده، وبعد آخر سطر لحد آخر الملف."""
     spans = []

@@ -485,38 +485,51 @@ def _halve_text(text, family):
     return " ".join(words[:best_cut]), " ".join(words[best_cut:])
 
 
-def word_starts_for(rows, word_clock):
-    """بدايات كلمات كل صف، من ساعة كلمات التفريغ، بالترتيب.
+def word_spans_for(rows, word_clock):
+    """(بداية، نهاية) كل كلمة في كل صف، من ساعة كلمات التفريغ، بالترتيب.
 
     word_clock: [(start, end, text), ...] لكل كلمة فرّغها الموديل، بالترتيب.
     الصف اللي عدد كلماته مش مطابق لعدده في الساعة بياخد []، والتقسيم بيرجع
     للسلوك القديم بدل ما ياخد توقيت غلط - التطابق الغلط أسوأ من عدمه.
+
+    النهاية بتتقرا هنا وبتفضل مع الكلمة. قبل كده القارئ ده كان بيرميها
+    (word_starts_for) ويسيب البدايات بس، فالمكان الوحيد اللي كان بيعرف إن
+    مدى الكارت مش مدى كلامه كان بيضيّع الدليل قبل ما حد يستخدمه: كارت
+    139.55 ثانية بكلمة واحدة وصل من تشغيل حقيقي، ومحدش عرف يقوله إن الكلمة
+    نفسها مبتاخدش المدى ده.
     """
     tokens = []
     for word in word_clock or []:
         text = _bare_token(word[2] if len(word) > 2 else "")
         if text:
-            tokens.append((text, float(word[0])))
+            start = float(word[0])
+            end = float(word[1]) if len(word) > 1 and word[1] is not None else start
+            tokens.append((text, start, end))
     out = []
     probe = 0
     for row in rows:
         wanted = [t for t in (_bare_token(word) for word in str(row[2]).split()) if t]
-        starts = []
+        spans = []
         local = 0
         cursor = probe
         while local < len(wanted) and cursor < len(tokens):
             if tokens[cursor][0] == wanted[local]:
-                starts.append(tokens[cursor][1])
+                spans.append((tokens[cursor][1], tokens[cursor][2]))
                 local += 1
                 cursor += 1
             else:
                 cursor += 1
         if local == len(wanted) and wanted:
             probe = cursor
-            out.append(starts)
+            out.append(spans)
         else:
             out.append([])
     return out
+
+
+def word_starts_for(rows, word_clock):
+    """بدايات كلمات كل صف - من نفس القارئ اللي بيحتفظ بالنهايات."""
+    return [[start for start, _end in spans] for spans in word_spans_for(rows, word_clock)]
 
 
 def _bare_token(word):
@@ -545,7 +558,33 @@ def _cut_by_word_clock(text, word_starts, target):
     return best
 
 
-def _fit_duration(start, end, text, family, cap, floor, word_starts=None):
+def _end_its_word_supports(start, end, text, floor, cap, word_spans):
+    """نهاية الكارت اللي ما ينفعش يتقسّم: عند آخر كلمة، وإلا عند السقف.
+
+    بيرجّع (النهاية المستخدمة، سبب الرفض أو None). السبب None معناه إن الكلمة
+    نفسها بتقول إن الكارت بيخلص هنا، فمفيش حاجة مرفوضة تتكتب.
+
+    المدى الطويل اللي جوّاه كلمة واحدة جاي من محاذاة الموديل جوّه قطعة VAD
+    فضلت مفتوحة، مش من كلام: الكلمة مبتاخدش 139 ثانية. السقف مش نهاية مخترعة
+    - ده حكم مقبول من قبل (#352) - والكلمة اللي بتقول نهايتها بنفسها هي الدليل
+    الوحيد المسموح بيه لنهاية أطول من السقف.
+    """
+    last = None
+    if word_spans:
+        last = float(word_spans[-1][1])
+    if last is None:
+        return float(start) + cap, "no word clock for this cue"
+    if last < float(start) - 1e-6:
+        return float(start) + cap, ("the last word ends at %.2f s, before the cue "
+                                    "starts at %.2f s" % (last, float(start)))
+    if last > float(start) + cap + 1e-6:
+        return float(start) + cap, ("the last word's own span runs to %.2f s, which no "
+                                    "word can occupy" % (last,))
+    return max(last, float(start) + floor), None
+
+
+def _fit_duration(start, end, text, family, cap, floor, word_starts=None,
+                  word_spans=None, notes=None):
     """يقسّم كارت واحد لحد ما كل جزء يبقى <= cap، عند حدود الكلمات.
 
     التقسيم بيقسم النص، فلما النص ما ينفعش يتقسم أكتر (كلمة واحدة) والمدى
@@ -569,13 +608,22 @@ def _fit_duration(start, end, text, family, cap, floor, word_starts=None):
         if mid <= float(start) + 1e-6 or mid >= float(end) - 1e-6:
             return [[float(start), float(end), text]]
         return (_fit_duration(start, mid, left, family, cap, floor,
-                              word_starts[:clock_cut])
+                              word_starts[:clock_cut],
+                              (word_spans or [])[:clock_cut], notes)
                 + _fit_duration(mid, end, right, family, cap, floor,
-                                word_starts[clock_cut:]))
+                                word_starts[clock_cut:],
+                                (word_spans or [])[clock_cut:], notes))
     halves = _halve_text(text, family)
     if not halves:
-        # كلمة واحدة أطول من السقف: الكلمة كاملة، والكارت عند السقف
-        return [[float(start), float(start) + cap, text]]
+        # كلمة واحدة أطول من السقف: الكلمة كاملة، والكارت بينتهي عند الكلمة لو
+        # الكلمة بتقول نهايتها، وإلا عند السقف مع سبب مكتوب
+        used, reason = _end_its_word_supports(start, end, text, floor, cap, word_spans)
+        if reason and notes is not None:
+            notes.append({"start": round(float(start), 3),
+                          "claimed_end": round(float(end), 3),
+                          "used_end": round(float(used), 3),
+                          "reason": reason})
+        return [[float(start), float(used), text]]
     left, right = halves
     # الوقت بيتوزّع بعدد الكلمات مش بعدد الحروف: الحرف مش وحدة صوت، والكلمة
     # الطويلة في الكتابة بتتقال في وقت قصير. القياس على 100 ثانية كلام حقيقي
@@ -589,7 +637,8 @@ def _fit_duration(start, end, text, family, cap, floor, word_starts=None):
             + _fit_duration(mid, end, right, family, cap, floor, word_starts))
 
 
-def _enforce_duration(rows, family, max_seconds=None, sources=None, words=None):
+def _enforce_duration(rows, family, max_seconds=None, sources=None, words=None,
+                      word_spans=None, notes=None):
     cap = float(MAX_CUE_SECONDS if max_seconds is None else max_seconds)
     floor = max(0.4, float(limits_for(family)["min_seconds"]))
     out = []
@@ -597,8 +646,10 @@ def _enforce_duration(rows, family, max_seconds=None, sources=None, words=None):
     for position, (start, end, text) in enumerate(rows):
         source = sources[position] if sources is not None and position < len(sources) else position
         starts = words[position] if words and position < len(words) else None
+        spans = word_spans[position] if word_spans and position < len(word_spans) else None
         for piece_start, piece_end, piece_text in _fit_duration(
-                float(start), float(end), str(text), family, cap, floor, starts):
+                float(start), float(end), str(text), family, cap, floor, starts,
+                spans, notes):
             out.append([round(piece_start, 3), round(piece_end, 3),
                         wrap_forced(piece_text, family)])
             out_sources.append(source)
@@ -627,24 +678,27 @@ def _snap_to_word(starts, estimate, low, high):
     return nearest
 
 
-def reflow(rows, family, max_chars=None, extend=True, max_seconds=None, words=None):
+def reflow(rows, family, max_chars=None, extend=True, max_seconds=None, words=None,
+           word_spans=None, notes=None):
     """بيقسّم الكروت الطويلة لكروت أكتر، بس لو فيه وقت كفاية للقراءة."""
-    return _reflow(rows, family, max_chars, extend, max_seconds, words=words)[0]
+    return _reflow(rows, family, max_chars, extend, max_seconds, words=words,
+                   word_spans=word_spans, notes=notes)[0]
 
 
 def reflow_with_source(rows, family, max_chars=None, extend=True, max_seconds=None,
-                       hard_breaks=None, words=None):
+                       hard_breaks=None, words=None, word_spans=None, notes=None):
     """زي reflow، وبيرجّع كمان فهرس الصف الأصلي لكل كارت ناتج.
 
     محتاجينها عشان تقرير الثقة يتكتب على نفس كروت الـSRT النهائي: كل كارت
     جديد بياخد إشارات الصف اللي اتقسم منه. وhard_breaks صفوف ما تتلمش مع
     اللي جنبها، فالسطر المحجوب يفضل كارت لوحده ومكانه معروف.
     """
-    return _reflow(rows, family, max_chars, extend, max_seconds, hard_breaks, words)
+    return _reflow(rows, family, max_chars, extend, max_seconds, hard_breaks, words,
+                   word_spans=word_spans, notes=notes)
 
 
 def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None,
-            hard_breaks=None, words=None):
+            hard_breaks=None, words=None, word_spans=None, notes=None):
     info = limits_for(family)
     limit = int(max_chars or info["max_chars"])
     per_card = limit * info["max_lines"]
@@ -689,7 +743,8 @@ def _reflow(rows, family, max_chars=None, extend=True, max_seconds=None,
             cursor = piece_end
     if extend:
         result, sources = balance(result, family, sources, hard_breaks=hard_breaks)
-    return _enforce_duration(result, family, max_seconds, sources, words)
+    return _enforce_duration(result, family, max_seconds, sources, words,
+                             word_spans=word_spans, notes=notes)
 
 
 def balance(rows, family, sources=None, hard_breaks=None):
