@@ -2424,6 +2424,7 @@
     "tests/test_tool_check_runs_off_the_ui_thread.py",
     "tests/test_two_burns_of_one_video.py",
     "tests/test_bench_numbers_are_recorded.py",
+    "tests/test_extra_packages_are_hash_locked.py",
     "tests/test_uninstall_deletes_what_it_lists.py",
     "tests/test_uninstall_list_is_the_shipped_set.py",
     "tests/test_vertical_carries_the_default_track.py",

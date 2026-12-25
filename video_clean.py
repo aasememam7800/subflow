@@ -1306,17 +1306,132 @@ def valid_package_names(text):
     return names
 
 
-def pip_command(args, install=False):
+def pip_command(args, install=False, download=False):
     """أمر pip. جوّه الحزمة مفيش بايثون: البرنامج نفسه بيشغّل pip بوضع --pip
-    وبيحط الإضافات في فولدر المستخدم (حزم wheel بس)."""
+    وبيحط الإضافات في فولدر المستخدم (حزم wheel بس).
+
+    download=True للخطوة اللي بتنزّل الـwheels في فولدر مؤقت: مش بنضيف --path
+    ولا --target، لأن الاتنين مش خيارات في `pip download`."""
     if FROZEN:
         command = [sys.executable, "--pip"] + list(args)
         if install:
             command += ["--target", EXTRA_DIR, "--only-binary=:all:"]
-        else:
+        elif not download:
             command += ["--path", EXTRA_DIR]
         return command + ["--disable-pip-version-check"]
     return [console_python(), "-m", "pip"] + list(args) + ["--disable-pip-version-check"]
+
+
+EXTRA_LOCK = os.path.join(APP_DATA, "packages.lock.json")
+
+
+class PackageLockError(Exception):
+    """التركيب اتوقف لأن الملفات مش هي اللي المفروض تتركّب."""
+
+
+def file_sha256(path):
+    hasher = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+def wheel_requirement(filename, digest):
+    """`name==version --hash=sha256:...` من اسم الـwheel نفسه.
+
+    اسم الـwheel بيبقى name-version-...whl، وفيه شرطة في الاسم بتتحول لـ_،
+    فالاسم بيرجع للشكل اللي pip بيعرفه.
+    """
+    parts = filename[:-4].split("-")
+    if len(parts) < 2:
+        raise PackageLockError("unreadable wheel name: %s" % filename)
+    return ("%s==%s --hash=sha256:%s" % (parts[0].replace("_", "-"), parts[1], digest),
+            parts[0].replace("_", "-").lower(), parts[1])
+
+
+def wheel_hashes(folder):
+    """{wheel filename: sha256} لكل wheel نزل في الفولدر."""
+    found = {}
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".whl"):
+            found[name] = file_sha256(os.path.join(folder, name))
+    return found
+
+
+def read_package_lock(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_package_lock(path, lock):
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(lock, handle, indent=1, sort_keys=True)
+
+
+def install_locked(names, run=None, lock_path=None, log=None):
+    """ينزّل الـwheels، يبصمهم، يركّب من البصمات، ويسجّل البصمات.
+
+    القاعدة: كل حاجة بتتركّب من صفحة الحزم لازم تكون مقفولة بالنسخة وبالبصمة.
+    خطوة التنزيل لوحدها مش كفاية - البصمة بتتحسب بعد التنزيل وبتتكتب في ملف
+    قفل جنب البرنامج، فأي تركيب أو تحديث تاني لنفس الحزمة على الجهاز بيتقارن
+    بالبصمة المسجلة، ولو الفهرس بقى بيقدّم ملف تاني بيرفض بصوت عالي.
+
+    wheel بس: بناء من sdist على جهاز المستخدم أسوأ الحالتين، فلو مفيش wheel
+    للجهاز ده بنقف ونقول، مش نكمّل بالطريقة التانية.
+    """
+    run = run or run_cmd
+    names = [str(name) for name in (names or []) if str(name).strip()]
+    if not names:
+        raise PackageLockError("no package name was given")
+    lock_path = lock_path or EXTRA_LOCK
+    folder = tempfile.mkdtemp(prefix="subflow-packages-")
+    try:
+        # 1. التنزيل: الحزمة واعتمادياتها، كلها wheels.
+        run(pip_command(["download", "--only-binary=:all:", "--timeout", "20",
+                         "--retries", "1", "-d", folder] + names, download=True))
+        hashes = wheel_hashes(folder)
+        if not hashes:
+            raise PackageLockError(
+                "%s has no wheel for this machine, so nothing was installed."
+                % ", ".join(names))
+        # 2. البصمات: كل wheel نزل، مش بس اللي المستخدم كتبه.
+        lock = read_package_lock(lock_path)
+        lines = []
+        recorded = {}
+        for filename, digest in sorted(hashes.items()):
+            requirement, package, version = wheel_requirement(filename, digest)
+            earlier = lock.get(package)
+            if earlier and str(earlier.get("sha256", "")) != digest:
+                raise PackageLockError(
+                    "%s is a different file from the one this machine installed "
+                    "before: the index now serves %s, and %s is recorded. Nothing "
+                    "was installed." % (package, digest[:12],
+                                        str(earlier.get("sha256", ""))[:12]))
+            lines.append(requirement)
+            recorded[package] = {"version": version, "sha256": digest,
+                                 "wheel": filename}
+        requirements = os.path.join(folder, "requirements.lock.txt")
+        with open(requirements, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        # 3. التركيب: من الفولدر اللي نزّلناه، بالبصمات، وبلا فهرس.
+        run(pip_command(["install", "--no-index", "--find-links", folder,
+                         "-r", requirements, "--require-hashes"], install=True))
+        # 4. القفل بيفضل بعد التركيب: البصمات هي اللي بتتحقق في المرة الجاية.
+        lock.update(recorded)
+        write_package_lock(lock_path, lock)
+        if log:
+            log("Locked %d wheel(s) for %s" % (len(recorded), ", ".join(names)))
+        return recorded
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def friendly_error(error):
@@ -7798,8 +7913,7 @@ class PackagesPanel:
         names = list(names)
 
         def work():
-            output = run_cmd(pip_command(["install", "--upgrade"] + names, install=True))
-            self.tail(output)
+            install_locked(names, log=self.log)
             return names
 
         def done(result):
@@ -7858,8 +7972,7 @@ class PackagesPanel:
             return
 
         def work():
-            output = run_cmd(pip_command(["install"] + names, install=True))
-            self.tail(output)
+            install_locked(names, log=self.log)
             return names
 
         def done(result):
