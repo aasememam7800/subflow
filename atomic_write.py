@@ -45,6 +45,7 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 
@@ -99,6 +100,38 @@ class AtomicWriteError(OSError):
         super(AtomicWriteError, self).__init__(
             "could not replace %s after %d attempt(s): %s"
             % (destination, attempts, reason))
+
+
+# Our own writers race each other: autosave over a manual save, two exports of
+# one file, eight threads saving one project. The retry below cannot help with
+# that - it is our own process holding the destination for a moment, and a
+# bounded retry is a race with a budget, not a queue. It lost that race on
+# Windows: run 51561125203 gave up after five attempts on a project save.
+#
+# So writers to one destination queue on a lock, and the retry stays for what a
+# lock cannot reach: a scanner, a sync client, or another process holding the
+# destination. Both halves are needed; either one alone leaves a failure mode.
+#
+# The lock is per destination, not one lock for the module: two saves to
+# different files have no reason to wait for each other, and a global lock would
+# turn every export into a queue behind the slowest one. Locks are kept for the
+# life of the process - they are a few dozen bytes each and the number of
+# destinations a person saves to in one run is small, but it does mean the map
+# only grows. Dropping a lock while another thread holds it would hand the next
+# writer a different lock for the same file, which is the race itself.
+_LOCKS = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def destination_lock(path):
+    """The lock every writer of this destination takes. RLock: a caller that
+    writes the same path from inside its own write must not deadlock."""
+    key = os.path.normcase(os.path.abspath(path))
+    with _LOCKS_GUARD:
+        lock = _LOCKS.get(key)
+        if lock is None:
+            lock = _LOCKS[key] = threading.RLock()
+        return lock
 
 
 def _replace(temp, destination):
@@ -211,27 +244,33 @@ def atomic_path(path):
     every platform. The directory is fsynced where the platform allows it, and
     that is best effort on Windows, which cannot open a directory to fsync it.
     """
-    folder = os.path.dirname(os.path.abspath(path)) or "."
-    os.makedirs(folder, exist_ok=True)
-    prefix = part_prefix(path)
-    # قبل ما نعمل الملف المؤقت بتاعنا، بنشيل اللي سابته كتابة ماتت لنفس الهدف.
-    # التنضيف ما بيقررش نجاح الحفظ: أي حاجة تفشل هنا بتتسجل وبتتساب والحفظ بيكمل
-    try:
-        _sweep_stale_parts(folder, prefix)
-    except Exception as error:
-        LOGGER.warning("could not sweep stale parts beside %s: %s", path, error)
-    descriptor, temp = tempfile.mkstemp(prefix=prefix, suffix=".part", dir=folder)
-    os.close(descriptor)
-    try:
-        yield temp
-        _sync_file(temp)
-        if os.path.exists(path):
-            _keep_mode(path, temp)
-        _replace(temp, path)
-        _sync_folder(folder)
-    except BaseException:
-        _remove_quietly(temp)
-        raise
+    # القفل على الهدف نفسه: الحفظ التلقائي والحفظ اليدوي بيتزاحموا على نفس
+    # الملف، واللي بيخسر كان بياخد الخطأ بعد خمس محاولات - يعني تعديل ضايع.
+    # الهدف بيتقفل من أول الملف المؤقت لحد ما الاسم يتغيّر، لأن التسلسل هو
+    # اللي بيمنع الاتنين من إنهم يشيلوا بعض.
+    with destination_lock(path):
+        folder = os.path.dirname(os.path.abspath(path)) or "."
+        os.makedirs(folder, exist_ok=True)
+        prefix = part_prefix(path)
+        # قبل ما نعمل الملف المؤقت بتاعنا، بنشيل اللي سابته كتابة ماتت لنفس
+        # الهدف. التنضيف ما بيقررش نجاح الحفظ: أي حاجة تفشل هنا بتتسجل وبتتساب
+        # والحفظ بيكمل
+        try:
+            _sweep_stale_parts(folder, prefix)
+        except Exception as error:
+            LOGGER.warning("could not sweep stale parts beside %s: %s", path, error)
+        descriptor, temp = tempfile.mkstemp(prefix=prefix, suffix=".part", dir=folder)
+        os.close(descriptor)
+        try:
+            yield temp
+            _sync_file(temp)
+            if os.path.exists(path):
+                _keep_mode(path, temp)
+            _replace(temp, path)
+            _sync_folder(folder)
+        except BaseException:
+            _remove_quietly(temp)
+            raise
 
 
 def unique_path(path):
