@@ -12,7 +12,7 @@ States, and only these: **QUEUED**, **OPEN PR #n (head sha)**, **RED (reason)**,
 1. The version the tree carries is ahead of the last published release, and CI says so when it is not. **MERGED (94778756)**
 2. A resumed transcription keeps what the first attempt already transcribed instead of overwriting it with the tail. **MERGED (b9340a47)**
 3. The completeness check on a resumed run judges the whole file, not only the tail it resumed from. **QUEUED**
-4. The burn uses the font size the panel shows, from one constant. **OPEN PR #499 (e786a6ee)**
+4. The burn uses the font size the panel shows, from one constant. **MERGED (185e6f5d)**
 5. Exported DOCX, PDF, SSA and VTT carry the person's markup as formatting, never as text. **QUEUED**
 6. Blocked or copied lines never reach the exported subtitle: identical, or less than half, does not ship. **QUEUED**
 7. Uninstall and upgrade are exercised in CI: silent install, launch, uninstall, then the folder, the registry entry and the shortcuts are gone and the data folder is untouched. **QUEUED**
