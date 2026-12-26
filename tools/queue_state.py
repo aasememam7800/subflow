@@ -39,9 +39,14 @@ def refresh(text, lookup):
             continue
         # الرقم بيتقري قبل ما الحالة تتشال: سطر مكتوب عليه حالة بالإيد بيحمل
         # الرقم جوه الحالة، ولو شيلناها الأول الرقم يضيع ويبقى QUEUED.
-        number = NUMBER.search(body)
+        numbers = sorted(set(NUMBER.findall(body)))
+        if len(numbers) > 1:
+            raise ValueError("item %s names %d pull requests (%s); a line carries one, "
+                             "so the state it gets is not a guess"
+                             % (match.group("number"), len(numbers),
+                                ", ".join("#" + n for n in numbers)))
         body = STATE.sub("", body).rstrip()
-        state = "QUEUED" if number is None else lookup(int(number.group(1)))
+        state = "QUEUED" if not numbers else lookup(int(numbers[0]))
         out.append("%s. %s **%s**" % (match.group("number"), body, state))
     return "\n".join(out)
 
