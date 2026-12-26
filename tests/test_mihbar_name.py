@@ -8,6 +8,7 @@
 ولا في عنوان النافذة ولا في عنوان صناديق الرسايل رجع للاسم القديم. لو حد رجّع
 سطر واحد، أو رجّع العنوان، بيفشل.
 """
+import io
 import os
 import sys
 import unittest
@@ -42,13 +43,73 @@ class InterfaceStringsTest(unittest.TestCase):
                                 "almost nothing in the table names the product any more: %r"
                                 % (naming,))
 
-    def test_no_interface_string_hands_the_token_to_a_person(self):
-        """التوكن بيتحوّل في مكان واحد، والاختبار ده هو اللي بيشوف المكان ده.
+    def is_arabic(self, shown):
+        """فيه حرف عربي واحد على الأقل: النص ده عربي فعلًا مش مفتاح إنجليزي."""
+        import re as _re
+        return bool(_re.search("[\u0600-\u06FF]", shown))
 
-        لو `tr` بطّلت تحوّل، الجملة بتوصل للشخص فيها `{product}` - والعدّاد
-        ما بيلاحظش، لأن النص في الجدول سليم. الاختبار بيسأل عن النص اللي
-        بيتقرا فعلًا، في اللغتين.
+    def wreckage(self, shown):
+        """علامات إن التوكن عدّى للشخص بدل ما يتحوّل."""
+        return [mark for mark in ("{", "}", "product") if mark in shown]
+
+    def test_the_arabic_interface_never_shows_the_token_or_the_latin_name(self):
+        """الشخص اللي بيقرا العربي ما يشوفش قوس ولا كلمة product ولا الاسم اللاتيني.
+
+        الاختبار بيقرا النص اللي بيطلع فعلًا من `i18n.t` على قيم lang.json -
+        الملف اللي فيه تسع قيم كانت بتطلع بأقواس - ومش على الجدول بتاع Qt لوحده.
+        وbidi بيلفّ التشغيل اللاتيني بعلامات اتجاه، فلو الاسم اتحوّل بعد
+        تثبيت الاتجاه كان التوكن اتكسر وما اتلاقاش: التست بيدوّر على الحطام
+        (قوس، أو كلمة product) مش على التوكن بالحرف.
         """
+        import i18n
+        was = i18n.language()
+        self.addCleanup(i18n.set_language, was)
+        i18n.load()
+        i18n.set_language("ar")
+        seen = 0
+        for key in list(i18n._strings.get("ar", {})):
+            if strings.PRODUCT not in key:
+                continue
+            shown = i18n.t(key)
+            seen += 1
+            self.assertEqual([], self.wreckage(shown),
+                             "the Arabic reader sees the token: %r" % (shown,))
+            self.assertNotIn(brand.PRODUCT_NAME, shown,
+                             "the Arabic sentence carries the Latin name: %r" % (shown,))
+            self.assertIn(brand.PRODUCT_NAME_AR, shown,
+                          "the Arabic sentence does not name the product: %r" % (shown,))
+            self.assertTrue(self.is_arabic(shown),
+                            "the Arabic reader got an English key back: %r" % (shown,))
+        self.assertGreaterEqual(seen, 9,
+                                "the sweep found %d Arabic values with the name" % seen)
+
+    def test_the_first_run_splash_and_done_line_read_right_in_arabic(self):
+        """الاتنين دول كانوا بيدخلوا `t(brand.say(...))`: التحويل قبل الترجمة،
+        فالمفتاح ما يتلاقاش والنص العربي بيرجع إنجليزي بالاسم جواه.
+
+        الاختبار بيقارن اللي `firstrun` بيرجّعه بالقيمة العربية اللي في
+        lang.json - مش بشكل النص. لو النداء رجع للترتيب الغلط، اللي بيطلع
+        مفتاح إنجليزي متحوّل، وما بيساويش القيمة العربية.
+        """
+        import json
+        import i18n
+        was = i18n.language()
+        self.addCleanup(i18n.set_language, was)
+        i18n.load()
+        i18n.set_language("ar")
+        import firstrun
+        with io.open(os.path.join(os.path.dirname(HERE), "lang.json"),
+                     encoding="utf-8-sig") as handle:
+            stored = json.load(handle)["ar"]
+        for key, shown in (("Getting {product} ready", firstrun.splash_text()),
+                           ("Done. Starting {product}.", firstrun.done_text())):
+            expected = i18n.bidi(brand.say(stored[key], "ar"))
+            self.assertEqual(expected, shown,
+                             "the first run line is not the Arabic sentence stored "
+                             "for %r" % (key,))
+            self.assertEqual([], self.wreckage(shown), shown)
+
+    def test_the_qt_table_never_hands_the_token_to_a_person(self):
         import i18n
         was = i18n.language()
         self.addCleanup(i18n.set_language, was)
@@ -59,26 +120,31 @@ class InterfaceStringsTest(unittest.TestCase):
                 if strings.PRODUCT not in side:
                     continue
                 shown = strings.tr(key)
-                self.assertNotIn(strings.PRODUCT, shown,
+                self.assertEqual([], self.wreckage(shown),
                                  "%s hands the token to a person in %s"
                                  % (key, language))
-                # كل لغة بتقرا الاسم بخطها: العربي بالعربي واللاتيني باللاتيني.
                 expected = (brand.PRODUCT_NAME_AR if language == "ar"
                             else brand.PRODUCT_NAME)
                 self.assertIn(expected, shown,
-                              "%s does not name the product in %s"
-                              % (key, language))
+                              "%s does not name the product in %s" % (key, language))
 
     def test_the_interface_identity_is_the_new_brand(self):
-        self.assertIn(NEW, UI_NAME)
+        # الاسم في UI_NAME بيتقرا بالخط اللي اللغة الحالية بتقراه، فالاتنين صح.
+        self.assertTrue(NEW in UI_NAME or brand.PRODUCT_NAME_AR in UI_NAME,
+                        "UI_NAME says %r" % (UI_NAME,))
         self.assertNotIn(OLD, UI_NAME)
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class WindowTitleTest(WorkspaceFixture, unittest.TestCase):
+    def named(self):
+        """الاسم بالخط اللي الواجهة الحالية بتقرا بيه."""
+        import i18n
+        return brand.PRODUCT_NAME_AR if i18n.language() == "ar" else brand.PRODUCT_NAME
+
     def test_the_window_title_is_the_new_brand(self):
         _engine, window = self.make()
-        self.assertEqual("%s %s" % (NEW, UI_VERSION), window.windowTitle())
+        self.assertEqual("%s %s" % (self.named(), UI_VERSION), window.windowTitle())
         self.assertNotIn(OLD, window.windowTitle(),
                          "the window title still carries the old name")
 
@@ -92,8 +158,8 @@ class WindowTitleTest(WorkspaceFixture, unittest.TestCase):
         frozen.UNLOCKED.add("folder_watch")
         self.addCleanup(frozen.UNLOCKED.discard, "folder_watch")
         _engine, window = self.make()
-        self.assertEqual(NEW, window.workspace.brand.text())
-        self.assertTrue(window.tray.toolTip().startswith(NEW + ": "),
+        self.assertEqual(self.named(), window.workspace.brand.text())
+        self.assertTrue(window.tray.toolTip().startswith(self.named() + ": "),
                         "the tray tooltip says %r" % (window.tray.toolTip(),))
 
     def test_the_about_box_names_the_new_brand(self):
@@ -107,7 +173,7 @@ class WindowTitleTest(WorkspaceFixture, unittest.TestCase):
         # السطر الأول هو الاسم والنسخة. السطر التاني مسار فولدر الشغل، وفولدر
         # الشغل اسمه من ضمن الهوية اللي بتتغيّر في خطوة تانية، مش هنا.
         first = text.splitlines()[0]
-        self.assertEqual("%s v%s" % (NEW, engine.APP_VERSION), first,
+        self.assertEqual("%s v%s" % (self.named(), engine.APP_VERSION), first,
                          "the About box says %r" % (text,))
 
 

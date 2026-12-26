@@ -771,7 +771,10 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         # الواحد بدل ما يكتبه هنا: الرقم المكتوب خلى رفع النسخة يفشل في شظية
         # على ويندوز، والتست كان بيثبت نسخة مش بيثبت السلوك.
         from subflow_qt import UI_VERSION
-        self.assertEqual(window.windowTitle(), brand.PRODUCT_NAME + " " + UI_VERSION)
+        import i18n
+        named = (brand.PRODUCT_NAME_AR if i18n.language() == "ar"
+                 else brand.PRODUCT_NAME)
+        self.assertEqual(window.windowTitle(), named + " " + UI_VERSION)
 
     def test_a_fade_runs_and_then_leaves_nothing_behind(self):
         from subflow_qt import motion

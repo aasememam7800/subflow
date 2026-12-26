@@ -120,6 +120,15 @@ def _pip_install():
     return process.returncode == 0, tail[-160:]
 
 
+def splash_text():
+    """السطر اللي بيتقرا أول ما النافذة تفتح. الترجمة الأول، والاسم بعدها."""
+    return t("Getting {product} ready")
+
+
+def done_text():
+    """السطر اللي بيتقرا لما البرنامج يبقى جاهز."""
+    return t("Done. Starting {product}.")
+
 def run(parent=None):
     """يفتح نافذة تقدم ويحمّل الناقص. بيرجع True لو كل حاجة بقت جاهزة."""
     import ui
@@ -133,7 +142,7 @@ def run(parent=None):
     except Exception:
         diag.swallowed()
 
-    title = ui.Label(window, text=t(brand.say("Getting {product} ready")), font=("Segoe UI", 16, "bold"),
+    title = ui.Label(window, text=splash_text(), font=("Segoe UI", 16, "bold"),
                      anchor="e")
     title.pack(fill="x", padx=18, pady=(16, 4))
     status = ui.Label(window, text=t("Checking what is already on this PC..."),
@@ -164,7 +173,7 @@ def run(parent=None):
                 events.put(("error", 100, package))
         else:
             events.put(("note", 100, t("Installed: ") + names))
-        events.put(("done", 100, t(brand.say("Done. Starting {product}."))))
+        events.put(("done", 100, done_text()))
 
     def pump():
         try:

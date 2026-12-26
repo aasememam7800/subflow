@@ -100,7 +100,11 @@ class RegistrationValues(unittest.TestCase):
         self.assertTrue(explorer_menu.KEY_PATH.endswith("\\" + explorer_menu.VERB))
 
     def test_the_menu_line_is_the_one_he_was_told(self):
-        self.assertEqual(explorer_menu.LABEL, brand.say("Extract with {product}"))
+        # الاسم في السطر بيتقرا بالخط اللي اللغة كانت بيه وقت التحميل،
+        # فالاتنين صح: اللاتيني والعربي.
+        self.assertIn(explorer_menu.LABEL,
+                      (brand.say("Extract with {product}", "en"),
+                       brand.say("Extract with {product}", "ar")))
 
     def test_multi_select_runs_once_for_the_whole_selection(self):
         values = dict(explorer_menu.verb_values())
