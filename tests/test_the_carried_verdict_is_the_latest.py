@@ -72,6 +72,38 @@ class TheLatestCompletedWins(unittest.TestCase):
             os.remove(path)
 
 
+class ASkippedRowIsNotAVerdict(unittest.TestCase):
+    """صف محجوز على نفس الـcommit مش حكم - وهو اللي بيلخبط القراءة.
+
+    البوابة القديمة بتسيب صفوف محجوزة على main: تشغيل تعليق بيخلّي الجوبين
+    محجوزين، فبقى على الـmerge commit صف نجاح من الوركفلو الجديد وصف محجوز
+    أحدث منه من القديم. اللي بياخد «آخر صف» بياخد المحجوز، واللي بياخد آخر
+    حكم اتقال فعلًا بياخد النجاح.
+    """
+
+    def test_the_newer_skipped_row_does_not_beat_the_success(self):
+        rows = [{"id": 1, "name": "verdict/code", "conclusion": "success",
+                 "completed_at": "2026-12-26T01:18:24Z"},
+                {"id": 2, "name": "verdict/code", "conclusion": "skipped",
+                 "completed_at": "2026-12-26T01:19:59Z"}]
+        self.assertEqual(("success", 1, "2026-12-26T01:18:24Z"),
+                         carried_verdict.latest(rows, "verdict/code"))
+
+    def test_a_skipped_row_alone_is_no_evidence(self):
+        rows = [{"id": 2, "name": "verdict/code", "conclusion": "skipped",
+                 "completed_at": "2026-12-26T01:19:59Z"}]
+        self.assertEqual(("none", None, None), carried_verdict.latest(rows, "verdict/code"))
+
+    def test_the_latest_real_verdict_still_wins_among_its_own(self):
+        rows = [{"id": 1, "name": "verdict/readiness", "conclusion": "failure",
+                 "completed_at": "2026-12-26T01:10:00Z"},
+                {"id": 2, "name": "verdict/readiness", "conclusion": "skipped",
+                 "completed_at": "2026-12-26T01:15:00Z"},
+                {"id": 3, "name": "verdict/readiness", "conclusion": "success",
+                 "completed_at": "2026-12-26T01:20:00Z"}]
+        self.assertEqual("success", carried_verdict.latest(rows, "verdict/readiness")[0])
+
+
 class TheWorkflowAsksThatQuestion(unittest.TestCase):
     def test_the_workflow_uses_the_tool_rather_than_the_last_row(self):
         path = os.path.join(ROOT, ".github", "workflows", "verdict-on-merge.yml")
