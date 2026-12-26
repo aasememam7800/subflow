@@ -1494,7 +1494,7 @@ def write_srt(path, rows, newline="\r\n"):
 
 def write_ass(path, rows, font="Arial", size=None, color="#FFFFFF",
               outline=2, position="Bottom", *, play_res=(384, 288),
-              margins=(30, 30, 30), literal=False, wrap_style=0):
+              margins=(30, 30, 30), literal=True, wrap_style=0):
     """يكتب ملف ass للمعاينة والتصدير، عن طريق الكاتب الوحيد `ass_writer`.
 
     الدالة دي كانت بتبني هيدر الستايل بنفسها، والترميز (Encoding) كان مكتوبًا
@@ -1506,10 +1506,19 @@ def write_ass(path, rows, font="Arial", size=None, color="#FFFFFF",
     دلوقتي مفيش هيدر تاني: كل حاجة بتمر على `ass_writer.write_ass`، فالملف
     اللي بيتصدّر هو نفسه اللي الحرق بيرسمه من نفس السطور.
 
-    `literal` فضلت في التوقيع عشان المنادي القديم ما يتغيّرش، ومعناها بقى
-    واحد: النص بيتكتب نصًا. الحرق بيهرّب دايمًا، فالمعاينة بتعمل زيه.
+    `literal` فضلت في التوقيع عشان المنادي القديم ما يتغيّرش، لكن ما بقاش ليها
+    معنى تاني: الكاتب الوحيد بيهرّب دايمًا. وباراميتر ميّت بيغيّر معناه في
+    صمت فخّ، فاللي يمرّر `literal=False` بيرفض بدل ما يتجاهله - لو محتاج
+    نصًا مش مهرّب، ده مش المكان.
     """
     import ass_writer
+
+    if literal is not True:
+        raise ValueError(
+            "subtitles.write_ass always escapes the cue text now: the single "
+            "writer escapes it for the burn, and a file that is not escaped "
+            "loses {braces} and \\N to libass. literal=%r is refused rather "
+            "than ignored" % (literal,))
 
     return ass_writer.write_ass(path, rows, font=font, size=size, color=color,
                                 outline=outline_width(outline), position=position,

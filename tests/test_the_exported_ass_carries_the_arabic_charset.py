@@ -130,3 +130,40 @@ def test_the_preview_settings_reach_the_writer():
     assert "PlayResX: 1080" in text and "PlayResY: 1920" in text, text[:300]
     assert "WrapStyle: 2" in text, text[:300]
     assert _style_line(path).endswith(",12,34,56,178"), _style_line(path)
+
+
+def test_a_top_position_still_lands_on_alignment_eight():
+    """المرور العمودي بيطلب Top، والكاتب الجديد لازم يحطّها 8 زي الأول.
+
+    المحاذاة في ass أرقام كيباد (8 فوق في النص، 2 تحت)، والقيمة دي كانت
+    بتتحسب في الهيدر القديم. دلوقتي بتتحسب في الكاتب الوحيد، والفحص بيقراها
+    من الملف - الديف بيوري إن الاتنين متساويين، والاختبار ده بيثبّتها.
+    """
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, "top.ass")
+    subtitles.write_ass(path, ARABIC_ROWS, font="Arial", size=28, position="Top")
+    fields = _style_line(path).split(",")
+    # Name, Fontname, Fontsize, Primary, Secondary, Outline, Back, Bold, Italic,
+    # Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline,
+    # Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+    assert fields[18] == "8", _style_line(path)
+    bottom = os.path.join(folder, "bottom.ass")
+    subtitles.write_ass(bottom, ARABIC_ROWS, font="Arial", size=28, position="Bottom")
+    assert _style_line(bottom).split(",")[18] == "2", _style_line(bottom)
+
+
+def test_a_literal_false_call_is_refused_rather_than_ignored():
+    """باراميتر ميّت بيغيّر معناه في صمت فخّ: `literal=False` بيرفض.
+
+    الكاتب الوحيد بيهرّب دايمًا. اللي يمرّر `literal=False` كان هياخد ملفًا
+    مهرّبًا وهو فاكر إنه طلب غير كده، فالنداء ده بيرمي بدل ما يتجاهل.
+    """
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, "refused.ass")
+    try:
+        subtitles.write_ass(path, ARABIC_ROWS, literal=False)
+    except ValueError as error:
+        assert "literal" in str(error), error
+    else:
+        raise AssertionError("literal=False was accepted; the file %s exists: %s"
+                             % (path, os.path.exists(path)))

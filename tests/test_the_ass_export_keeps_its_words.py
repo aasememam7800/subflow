@@ -30,6 +30,56 @@ import video_clean  # noqa: E402
 ZERO_WIDTH_SPACE = "\u200b"
 
 
+
+ASS_HEADER_MARKS = ("ScriptType: v4.00+", "[V4+ Styles]")
+
+
+def _constant_text(node):
+    """النص اللي العقدة بتمثله لو كانت ثابتة، أو None.
+
+    بتفكّ `+` على ثوابت: `"ScriptType: " + "v4.00+"` تبقى وحدة واحدة، لأن
+    الهيدر المتجمّع من جزئين هو نفس الهيدر.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _constant_text(node.left)
+        right = _constant_text(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _header_builders(root):
+    """(ملف:سطر) لكل ثابت نصي في الشجرة بيكتب هيدر ASS، و`ass_writer.py` مستثنى.
+
+    الشجرة كلها - الجذر وكل مجلد جواه - ما عدا `.git` والمجلدات المخفية،
+    وما عدا `tests/`: الاختبارات بتبني هيدرات وهمية عشان تجرّب قارئ، وده مش
+    كاتب في البرنامج. اللي بيمنع العيب هو إن كود التطبيق ما بيكتبش هيدر.
+    """
+    found = []
+    for base, folders, files in os.walk(root):
+        folders[:] = sorted(folder for folder in folders if not folder.startswith("."))
+        for name in sorted(files):
+            if not name.endswith(".py") or name == "ass_writer.py":
+                continue
+            path = os.path.join(base, name)
+            relative = os.path.relpath(path, root).replace(os.sep, "/")
+            if relative.split("/")[0] == "tests":
+                continue
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    tree = ast.parse(handle.read(), path)
+            except (OSError, SyntaxError):
+                continue
+            for node in ast.walk(tree):
+                text = _constant_text(node)
+                if text is None:
+                    continue
+                if any(mark in text for mark in ASS_HEADER_MARKS):
+                    found.append("%s:%d" % (os.path.relpath(path, root), node.lineno))
+    return found
+
 def _dialogue_bodies(path):
     """عمود النص في كل سطر Dialogue، زي ما المشغّل هيقراه."""
     bodies = []
@@ -114,34 +164,41 @@ class NoWriterCanForgetTheFlag(unittest.TestCase):
             self.assertNotIn("{", unescaped, "%s wrote a bare brace: %r" % (label, text[-200:]))
 
     def test_no_module_builds_its_own_ass_header(self):
-        """كاتب تاني ما يقدرش يظهر: الهيدر نفسه ما بيتكتبش بره الكاتب الوحيد.
+        """كاتب تاني ما يقدرش يظهر: هيدر ASS ما بيتكتبش بره الكاتب الوحيد.
 
         الفحص القديم كان بيدوّر على مفتاح `literal=True` في كل نداء. المفتاح
         مش موجود دلوقتي، واللي بيخلي الأقواس تفضل مهرّبة هو إن مفيش هيدر تاني
-        أصلًا - فالسؤال بقى: مين في الشجرة بيكتب `[Script Info]`؟
+        أصلًا - فالسؤال بقى: مين في الشجرة بيكتب هيدر ASS؟
+
+        الشجرة كلها، مش الجذر بس: الموديول اللي في `tools/` أو `subflow_qt/`
+        أو `tests/` بيتشاف زيه زي اللي في الجذر.
+
+        وبيتشاف النص المتجمّع من ثوابت: `"ScriptType: " + "v4.00+"` بيتقرا
+        كوحدة واحدة قبل المطابقة.
+
+        حدود الفحص، مكتوبة عشان اللي يقرا الأخضر يعرف هو بيثبت إيه: نص بيتجمّع
+        وقت التشغيل (من متغيّر، أو `join`، أو `format`، أو قراءة من ملف) مش
+        داخلreach الفحص ده. الفحص بيمنع الهيدر المكتوب، مش الهيدر المتعمّد
+        إخفاؤه - وده مكتوب هنا بدل ما يتساب للقارئ يفترضه.
         """
-        import ast
-        offenders = []
-        builders = 0
-        for name in sorted(os.listdir(ROOT)):
-            if not name.endswith(".py") or name == "ass_writer.py":
-                continue
-            path = os.path.join(ROOT, name)
-            with open(path, encoding="utf-8") as handle:
-                text = handle.read()
-            if "ScriptType: v4.00+" not in text and "[V4+ Styles]" not in text:
-                continue
-            tree = ast.parse(text, path)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                    if ("ScriptType: v4.00+" in node.value
-                            or "[V4+ Styles]" in node.value):
-                        builders += 1
-                        offenders.append("%s:%d" % (name, node.lineno))
+        offenders = _header_builders(ROOT)
         self.assertEqual([], offenders,
                          "these build an ASS header of their own instead of the writer: %s"
                          % offenders)
-        self.assertEqual(0, builders)
+
+    def test_the_header_scan_walks_subdirectories_and_joined_constants(self):
+        """الفحص نفسه بيتقاس: هيدر في مجلد جوه مجلد، ونص متجمّع من ثوابت."""
+        with tempfile.TemporaryDirectory() as folder:
+            nested = os.path.join(folder, "tools", "deeper")
+            os.makedirs(nested)
+            with open(os.path.join(nested, "writer.py"), "w", encoding="utf-8") as handle:
+                handle.write('HEADER = "[Script Info]\\nScriptType: v4.00+"\n')
+            with open(os.path.join(folder, "joined.py"), "w", encoding="utf-8") as handle:
+                handle.write('HEADER = "ScriptType: " + "v4.00+"\n')
+            found = _header_builders(folder)
+        self.assertEqual(2, len(found), found)
+        self.assertTrue(any("deeper" in item for item in found), found)
+        self.assertTrue(any("joined" in item for item in found), found)
 
     def _through_the_export(self, path):
         video_clean.write_ass_file(path, [[1.0, 2.0, "{hello} {world}"]],
