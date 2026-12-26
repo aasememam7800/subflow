@@ -110,24 +110,40 @@ _LITERAL_TAG = re.compile(r"</?[ibu]>", re.IGNORECASE)
 
 
 def _ssa_body(text):
-    """نص الـDialogue: كل مقطع بيقفل اللي فتحه، ومفيش حالة بتفضل شغالة بعده.
+    r"""نص الـDialogue: كل مقطع بيكتب حالته لما تتغير، ومفيش حالة بتفضل شغالة بعده.
 
     ASS ما بيعرفش `<i>`؛ اللي بيعرفه `{\\i1}`، والحالة دي بتفضل شغالة لحد ما
     حاجة تقفلها - مش لحد آخر المقطع. المقطع العادي كان بيتكتب من غير بلوك،
-    فالميل اللي قبله كان بيفضل شغال على الكلمات اللي بين المقاطع: السطر
-    `<i>a</i> b` كان بيطلع `a` و`b` مايلين. فكل مقطع بقى بيكتب حالته كاملة.
+    فالميل اللي قبله كان بيفضل شغال على الكلمات اللي بين المقاطع: `<i>a</i> b`
+    كان بيطلع `a` و`b` مايلين. البلوك بقى بيتكتب لما الحالة تتغير بس، فالسطر
+    العادي اللي مافيهوش وسم بيفضل زي ما هو، والمقطع اللي بعد ميل بيتقفل.
+
+    و`\N` مش قفلة: ASS بيكمّل الحالة على السطر اللي بعده، فكل سطر بيقفل حالته
+    قبل القطع، والسطر اللي بعده بيفتحها تاني من `markup_lines` - الوسم اللي
+    بيفتح في سطر ويقفل في اللي بعده بيكمل مايل في الاتنين، وبينتهي مع السطر.
 
     الوسم اللي مالوش قفلة بيفضل نص، زي كل صيغة تانية، وبيتكتب `<{}i>` مش
     `<i>`: بلوك الأوامر الفاضي مش بيتطبع، فاللي بيتعرض `<i>`، والقارئ اللي
     بيفسّر وسوم HTML (libass) ما بيلاقيش وسم يتفسّره.
     """
     pieces = []
-    for segment, bold, italic, underline in subtitles.markup_runs(str(text).replace("\r\n", "\n")):
-        escaped = subtitles.ass_literal(segment)
-        escaped = _LITERAL_TAG.sub(lambda match: "<{}" + match.group(0)[1:], escaped)
-        pieces.append("{\\b%d\\i%d\\u%d}%s" % (
-            1 if bold else 0, 1 if italic else 0, 1 if underline else 0, escaped))
-    return "".join(pieces).replace("\n", "\\N")
+    current = (False, False, False)
+    for index, runs in enumerate(subtitles.markup_lines(str(text))):
+        if index:
+            if current != (False, False, False):
+                pieces.append("{\\b0\\i0\\u0}")
+                current = (False, False, False)
+            pieces.append("\\N")
+        for segment, bold, italic, underline in runs:
+            escaped = _LITERAL_TAG.sub(lambda match: "<{}" + match.group(0)[1:],
+                                       subtitles.ass_literal(segment))
+            state = (bool(bold), bool(italic), bool(underline))
+            if state != current:
+                escaped = "{\\b%d\\i%d\\u%d}%s" % (
+                    1 if bold else 0, 1 if italic else 0, 1 if underline else 0, escaped)
+                current = state
+            pieces.append(escaped)
+    return "".join(pieces)
 
 
 def write_ssa(path, rows, font="Arial", size=None, color="#FFFFFF",
