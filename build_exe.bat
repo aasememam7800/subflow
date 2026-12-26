@@ -7,7 +7,7 @@ cd /d "%~dp0"
 set "VER="
 for /f "tokens=3" %%V in ('findstr /b /c:"APP_VERSION = " "video_clean.py" 2^>nul') do set "VER=%%~V"
 if not defined VER ( echo ERROR: APP_VERSION not found in video_clean.py & exit /b 1 )
-echo === Mihbar %VER% : building the exe ===
+echo === building the exe %VER% ===
 
 set "PY="
 py -3.11 -c "import sys" >nul 2>&1 && set "PY=py -3.11"

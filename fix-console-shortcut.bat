@@ -1,8 +1,8 @@
 @echo off
 setlocal EnableExtensions
-title Mihbar - fix the console window
+title fix the console window
 echo ==================================================
-echo   Mihbar: fix the shortcut that opens a black window
+echo   Fix the shortcut that opens a black window
 echo ==================================================
 echo.
 set "DEST=%LOCALAPPDATA%\SubFlow"
@@ -35,7 +35,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$w=New-Object -ComObject
 
 :done
 echo.
-echo   Done. Close this window and open Mihbar from the shortcut.
+echo   Done. Close this window and open the app from the shortcut.
 echo   The shortcut now opens the program with no console window.
 echo.
 pause

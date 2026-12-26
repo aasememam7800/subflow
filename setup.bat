@@ -12,7 +12,7 @@ set "VER="
 for /f "tokens=3" %%V in ('findstr /b /c:"APP_VERSION = " "%SRC%video_clean.py" 2^>nul') do set "VER=%%~V"
 
 echo ==============================================
-echo   Mihbar v%VER% - installer
+echo   installer v%VER%
 echo ==============================================
 echo Source: "%SRC%"
 echo Target: "%DEST%"
@@ -39,8 +39,8 @@ if not exist "%SRC%video_clean.py" (
 REM If the app is running, the copy can fail and leave old files behind
 tasklist /fi "imagename eq pythonw.exe" 2>nul | find /i "pythonw.exe" >nul
 if not errorlevel 1 (
-    echo WARNING: a Python program is running, and it may be Mihbar ^(pythonw.exe^).
-    echo If Mihbar is open, close it, otherwise the files may not be replaced.
+    echo WARNING: a Python program is running, and it may be this app ^(pythonw.exe^).
+    echo If the app is open, close it, otherwise the files may not be replaced.
     choice /c yn /n /m "Continue anyway? [y/n] "
     if errorlevel 2 exit /b 1
 )
@@ -51,7 +51,7 @@ if not exist "%DEST%" (
     pause
     exit /b 1
 )
-echo Mihbar v%VER% setup started %DATE% %TIME% > "%INSTLOG%"
+echo setup v%VER% started %DATE% %TIME% > "%INSTLOG%"
 echo source: %SRC% >> "%INSTLOG%"
 echo target: %DEST% >> "%INSTLOG%"
 
@@ -65,7 +65,7 @@ for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py t
         )
     )
 )
-REM The Qt interface (Mihbar 4) is a folder of modules: copy it when it is there.
+REM The Qt interface is a folder of modules: copy it when it is there.
 if exist "%SRC%subflow_qt" (
     if exist "%DEST%\subflow_qt" rmdir /s /q "%DEST%\subflow_qt"
     xcopy /y /i /e /q "%SRC%subflow_qt" "%DEST%\subflow_qt" >nul
@@ -77,7 +77,7 @@ if exist "%SRC%subflow_qt" (
 
 if "%COPYFAIL%"=="1" (
     echo.
-    echo ERROR: one or more files could not be copied. Close Mihbar and run setup.bat again.
+    echo ERROR: one or more files could not be copied. Close the app and run setup.bat again.
     echo ERROR: one or more files could not be copied. >> "%INSTLOG%"
     pause
     exit /b 1
@@ -210,7 +210,7 @@ if defined PYFULL (
     echo python: %PYFULL% >> "%INSTLOG%"
 )
 
-REM قايمة كليك يمين: "استخراج بـ Mihbar" على أي ملف. HKCU بس، فمفيش سؤال أدمن.
+REM قايمة كليك يمين: "استخراج" على أي ملف. HKCU بس، فمفيش سؤال أدمن.
 REM الموديول هو اللي بيكتب القيم، عشان مكان واحد بس يعرف شكل الريجستري.
 "%PYEXE%" %PYARGS% "%DEST%\explorer_menu.py" --register-shell
 echo explorer menu exit code: %errorlevel%
@@ -246,7 +246,7 @@ echo.
 echo ==============================================
 echo   Done
 echo ==============================================
-echo Mihbar v%VER% is installed in:
+echo installed v%VER% in:
 echo   "%DEST%"
 echo The shortcut runs this file (no black window):
 echo   "%DEST%\SubFlow.vbs"

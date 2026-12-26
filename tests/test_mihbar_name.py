@@ -62,7 +62,10 @@ class InterfaceStringsTest(unittest.TestCase):
                 self.assertNotIn(strings.PRODUCT, shown,
                                  "%s hands the token to a person in %s"
                                  % (key, language))
-                self.assertIn(brand.PRODUCT_NAME, shown,
+                # كل لغة بتقرا الاسم بخطها: العربي بالعربي واللاتيني باللاتيني.
+                expected = (brand.PRODUCT_NAME_AR if language == "ar"
+                            else brand.PRODUCT_NAME)
+                self.assertIn(expected, shown,
                               "%s does not name the product in %s"
                               % (key, language))
 

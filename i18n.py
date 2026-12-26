@@ -7,6 +7,8 @@
 """
 
 import json
+
+import brand
 import diag
 import os
 import re
@@ -108,10 +110,12 @@ def t(text):
         return text
     value = (_strings.get(_current) or {}).get(text)
     if value:
-        return value
+        # الاسم بيتحوّل بعد البحث: لو اتحوّل قبله، المفتاح ما يتلاقاش في
+        # lang.json والعربي بيرجع إنجليزي - وده اللي حصل في تسع جمل.
+        return brand.say(value, _current)
     if text and _current == "ar" and text not in _missing and len(_missing) < 400:
         _missing.append(text)
-    return text
+    return brand.say(text, _current)
 
 
 def t_raw(text):

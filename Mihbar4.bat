@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-REM Mihbar 4 - the Qt interface, running on the same engine as Mihbar (Tk).
+REM The Qt interface, running on the same engine as the Tk one.
 REM It needs PySide6 once:  pip install PySide6==6.12.1
 cd /d "%~dp0"
 
@@ -12,10 +12,10 @@ if not defined PY ( echo Python 3.11 was not found. Install it from python.org f
 %PY% -c "import PySide6" >nul 2>&1
 if errorlevel 1 (
     echo.
-    echo Mihbar 4 needs PySide6 one time:
+    echo This interface needs PySide6 one time:
     echo     %PY% -m pip install PySide6==6.12.1
     echo.
-    echo The normal Mihbar window does not need it and still works.
+    echo The normal window does not need it and still works.
     pause
     exit /b 1
 )

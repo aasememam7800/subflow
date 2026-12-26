@@ -3573,7 +3573,7 @@ def pack_failure(detail):
     if detail == "disk":
         return t("Not enough disk space for the music separation tool: it needs about 900 MB free.")
     if detail == "busy":
-        return t(brand.say("Another {product} window is installing it now. Wait for it to finish."))
+        return t("Another {product} window is installing it now. Wait for it to finish.")
     if detail == "no-pip":
         return t("This copy cannot install it by itself. Run the Setup version once, then try again.")
     if detail == "wrong-version":
@@ -5782,7 +5782,7 @@ class EditorTab:
             self.log("No subtitle lines found in: " + str(path))
             messagebox.showwarning(
                 t("Could not open the subtitles"),
-                t(brand.say("This file has no subtitle lines that {product} can read, so it was not opened.")))
+                t("This file has no subtitle lines that {product} can read, so it was not opened."))
             return
         self.rows = rows
         self.history = []
@@ -5806,7 +5806,7 @@ class EditorTab:
                 self.log("Refused to write an empty file over: " + self.path)
                 messagebox.showwarning(
                     t("Nothing was saved"),
-                    t(brand.say("{product} will not overwrite %s with an empty file."))
+                    t("{product} will not overwrite %s with an empty file.")
                     % os.path.basename(self.path))
                 return
         except Exception:
@@ -8640,7 +8640,7 @@ def main():
                 log(brand.say("Another {product} owns the session - leaving this copy"))
             _OWNS_SETTINGS[0] = False
             try:
-                messagebox.showinfo(brand.say("{product}"), t(brand.say("The other {product} window is open now.")))
+                messagebox.showinfo(brand.say("{product}"), t("The other {product} window is open now."))
             except Exception:
                 diag.swallowed()
             try:
@@ -8690,7 +8690,7 @@ def main():
                 except Exception:
                     log("Session: cancel failed:\n" + traceback.format_exc())
                 try:
-                    message = t(brand.say("Another copy of {product} took over, so this window will close to avoid a conflict."))
+                    message = t("Another copy of {product} took over, so this window will close to avoid a conflict.")
                     try:
                         # مفيش عندنا علامة «متعدل» في تاب Tk، فالجملة شرطية وبتفضل صح في الحالتين
                         if app.editor is not None and getattr(app.editor, "rows", None):

@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
 REM FALLBACK LAUNCHER ONLY.
-REM The normal Mihbar shortcut opens the app with pythonw.exe and
+REM The normal shortcut opens the app with pythonw.exe and
 REM shows no console window. Use this file only if the shortcut is
 REM missing or broken.
 REM ============================================================
@@ -14,7 +14,7 @@ if not errorlevel 1 (
 where pythonw >nul 2>nul
 if errorlevel 1 (
     echo.
-    echo   Mihbar needs Python 3.11, and pythonw was not found.
+    echo   This needs Python 3.11, and pythonw was not found.
     echo   Install Python 3.11 from python.org, tick "Add python.exe to PATH",
     echo   then run setup.bat again.
     echo.

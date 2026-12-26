@@ -1116,7 +1116,8 @@ def tr(key):
     pair = _TABLE[key]
     # الاسم بيتحوّل هنا وبس: مكان واحد، فنداء جديد ما يقدرش ينسى التحويل،
     # والمترجم ما بيشوفش الاسم أصلًا عشان يترجمه أو يحرّفه.
-    return brand.say(pair[0] if i18n.language() == "ar" else pair[1])
+    return brand.say(pair[0] if i18n.language() == "ar" else pair[1],
+                     i18n.language())
 
 
 def edited_count(count):

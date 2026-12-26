@@ -3,7 +3,7 @@ setlocal
 set "DEST=%LOCALAPPDATA%\SubFlow"
 
 echo ==============================================
-echo   Mihbar - uninstall
+echo   uninstall
 echo ==============================================
 echo This removes the program from: "%DEST%"
 echo.
@@ -30,8 +30,8 @@ if not exist "%DEST%\output" goto removeall
 choice /c yn /n /m "Keep your output files (subtitles and videos)? [y/n] "
 if errorlevel 2 goto removeall
 
-set "KEEP=%USERPROFILE%\Desktop\Mihbar-output"
-if exist "%KEEP%" set "KEEP=%USERPROFILE%\Desktop\Mihbar-output-%RANDOM%"
+set "KEEP=%USERPROFILE%\Desktop\output"
+if exist "%KEEP%" set "KEEP=%USERPROFILE%\Desktop\output-%RANDOM%"
 echo Moving your files to: "%KEEP%"
 move "%DEST%\output" "%KEEP%" >nul
 echo move exit code: %errorlevel%
@@ -99,17 +99,17 @@ reg delete "HKCU\Software\SubFlow" /f >nul 2>nul
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow" /f >nul 2>nul
 if "%DELFAIL%"=="1" (
     echo.
-    echo WARNING: some program files could not be deleted. Close Mihbar and try again.
+    echo WARNING: some program files could not be deleted. Close the program and try again.
     pause
     exit /b 1
 )
 echo.
 if exist "%DEST%\output" (
-    echo Done. Mihbar was removed, and your output folder was kept here:
+    echo Done. The program was removed, and your output folder was kept here:
     echo   "%DEST%\output"
     echo You can move it wherever you like and delete this folder yourself.
 ) else (
-    echo Done. Mihbar was removed.
+    echo Done. The program was removed.
 )
 pause
 REM The script deletes itself last, after everything else is done
