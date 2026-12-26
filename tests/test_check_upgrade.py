@@ -26,6 +26,19 @@ def run(*args):
                           capture_output=True, text=True)
 
 
+
+def _workflow_steps(body):
+    """(name, script) for every step that has both, in file order."""
+    import re as _re
+    steps = []
+    pattern = _re.compile(r"^      - name: (?P<name>.+?)\n(?P<body>(?:        .*\n|\n)*)", _re.M)
+    for match in pattern.finditer(body):
+        script = "\n".join(line for line in match.group("body").splitlines()
+                           if line.strip())
+        steps.append((match.group("name").strip(), script))
+    return steps
+
+
 class UpgradeCheckTest(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
@@ -303,10 +316,23 @@ class WorkflowWiringTest(unittest.TestCase):
             body = handle.read()
         self.assertIn("tools/check_upgrade.py record", body)
         self.assertIn("tools/check_upgrade.py verify", body)
-        # بينسطّب القديم، وبيغيّر حاجة، وبعدين الجديد فوقه
         self.assertIn("installer_qt.iss", body)
-        self.assertIn("/VERYSILENT", body)
-        self.assertEqual(2, body.count("/VERYSILENT"), "it must install twice: old, then new")
+        # العدّ على علامة مشتركة مش اختبار: خطوة إزالة التثبيت بتستخدم نفس
+        # /VERYSILENT، فالعدّ بيفضل صح لو خطوة من التسطيبين اتشالت وبقت
+        # الإزالة مكانها. الاختبار بيسأل عن الخطوتين نفسيهما.
+        steps = _workflow_steps(body)
+        by_name = {name: script for name, script in steps}
+        old_step = by_name.get("Install the base build")
+        new_step = by_name.get("Install this branch's build over it")
+        self.assertIsNotNone(old_step, "no step installs the old build")
+        self.assertIsNotNone(new_step, "no step installs this branch's build")
+        self.assertIn("$env:BASE_SETUP", old_step, "the old install does not run the base installer")
+        self.assertIn("$env:NEW_SETUP", new_step, "the upgrade does not run this build's installer")
+        for name, script in (("old", old_step), ("new", new_step)):
+            self.assertIn("/VERYSILENT", script, "the %s install is not silent" % name)
+            self.assertIn("Start-Process", script, "the %s install does not wait for Setup" % name)
+        uninstall = by_name.get("Start from no installed copy", "")
+        self.assertNotIn("$env:NEW_SETUP", uninstall)
 
 
 if __name__ == "__main__":

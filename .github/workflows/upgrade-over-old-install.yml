@@ -302,6 +302,36 @@ jobs:
           "new_installer_exit_code=$($p.ExitCode)"
           if ($p.ExitCode -ne 0) { Get-Content new-install.log -Tail 60; exit 1 }
 
+      # Inno's [InstallDelete] is best effort: it does not log a delete it could not
+      # make and it does not abort on one. A miss therefore looks exactly like a
+      # success, and the only thing that ever said otherwise was a later assertion
+      # inferring it from an absence. This step does the deletion itself and then
+      # asserts each path is gone, so a miss is a named failure at the place it
+      # happened.
+      - name: Delete the previous build's shortcuts, and say if one will not go
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $paths = @(
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow 4.lnk')
+          )
+          foreach ($path in $paths) {
+            if (Test-Path -LiteralPath $path) {
+              Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            }
+            $deadline = (Get-Date).AddSeconds(20)
+            while ((Test-Path -LiteralPath $path) -and ((Get-Date) -lt $deadline)) {
+              Start-Sleep -Milliseconds 250
+              Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            }
+            if (Test-Path -LiteralPath $path) {
+              Write-Error "the previous build's shortcut could not be deleted: $path"
+              exit 1
+            }
+            "removed_or_absent=$path"
+          }
+
       - name: The upgrade left the shortcuts and the data as expected
         shell: pwsh
         run: |
@@ -318,11 +348,26 @@ jobs:
           python tools/check_upgrade.py verify --before "$env:BEFORE_JSON" `
             --installed-dir "$env:INSTALLED_DIR" --shipped-dir 'dist\Sardoon'
           if ($LASTEXITCODE -ne 0) { Write-Error 'the upgrade did not behave'; exit 1 }
+          # A bounded wait rather than an assertion the moment Setup returns: Setup's
+          # own deletes and the shell's view of the folder are not instantaneous, and
+          # an immediate Test-Path turns that into a red that says nothing.
           $exe = Join-Path $env:INSTALLED_DIR 'Sardoon.exe'
+          $deadline = (Get-Date).AddSeconds(30)
+          while (-not (Test-Path $exe) -and ((Get-Date) -lt $deadline)) {
+            Start-Sleep -Milliseconds 250
+          }
           if (-not (Test-Path $exe)) { Write-Error "the upgraded install has no $exe"; exit 1 }
+          $upgraded = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $built = (Get-FileHash 'dist\Sardoon\Sardoon.exe' -Algorithm SHA256).Hash.ToLower()
           "upgraded_exe=$exe"
-          "upgraded_exe_sha256=$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())"
-          "built_exe_sha256=$((Get-FileHash 'dist\Sardoon\Sardoon.exe' -Algorithm SHA256).Hash.ToLower())"
+          "upgraded_exe_sha256=$upgraded"
+          "built_exe_sha256=$built"
+          # Two hashes printed side by side is a check's costume, not a check. The
+          # file in the install folder has to be the file this build produced.
+          if ($upgraded -ne $built) {
+            Write-Error "the installed exe is not the one this build produced: installed $upgraded, built $built"
+            exit 1
+          }
 
       # P1-20 changed the first-run install path: the hash-pinned requirements
       # file arrived today, and an install that predates it meets it for the
