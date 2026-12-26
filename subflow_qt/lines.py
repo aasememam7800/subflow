@@ -173,11 +173,11 @@ class LineDelegate(QtWidgets.QStyledItemDelegate):
         if selected:
             # اللون من الـpalette: النص بيتلون بـ$text، فخلفية ثابتة غامقة في
             # الثيم الفاتح بتخلي السطر المحدد هو السطر اللي مش مقروء.
-            painter.setBrush(QtGui.QColor(colors.get("selection", "#cfe9e1")))
-            painter.setPen(QtGui.QPen(QtGui.QColor(colors.get("blue", "#2f6fed")), 1))
+            painter.setBrush(QtGui.QColor(colors.get("row_selected", "#cfe9e1")))
+            painter.setPen(QtGui.QPen(QtGui.QColor(colors.get("row_selected_border", "#2f6fed")), 1))
             painter.drawRoundedRect(QtCore.QRectF(rect), 9, 9)
         elif option.state & QtWidgets.QStyle.State_MouseOver:
-            painter.setBrush(QtGui.QColor(colors.get("row_hover", "#efece8")))
+            painter.setBrush(QtGui.QColor(colors.get("row_hover_row", "#efece8")))
             painter.setPen(QtCore.Qt.NoPen)
             painter.drawRoundedRect(QtCore.QRectF(rect), 9, 9)
 
