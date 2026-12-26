@@ -122,7 +122,7 @@ def main(argv):
     if base_number is not None and base_number == tree_version:
         print("the version did not change (%s), so there is nothing to judge" % tree_version)
         return 0
-    repo = os.environ.get("GITHUB_REPOSITORY") or "aasememam7800/subflow"
+    repo = os.environ.get("GITHUB_REPOSITORY") or "aasememam7800/sardoon"
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
     try:
         releases = latest_release(repo, token)

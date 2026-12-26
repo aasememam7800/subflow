@@ -53,7 +53,7 @@ def _list_parity_problems(copied, verified):
 
 def _launcher_files():
     """كل ملف بيشغّله SubFlow4.bat."""
-    text = _read("Mihbar4.bat")
+    text = _read("Sardoon.bat")
     return sorted(set(re.findall(r"([A-Za-z0-9_.]+\.py)", text)))
 
 
@@ -238,7 +238,8 @@ class InstallTest(unittest.TestCase):
         except subprocess.TimeoutExpired:
             child.kill()                      # واجهة شغالة: ده هو المطلوب
             child.wait(timeout=10)
-        logs = os.path.join(home, "SubFlow", "logs")
+        import brand
+        logs = os.path.join(home, brand.PRODUCT_NAME, "logs")
         text = ""
         if os.path.isdir(logs):
             for name in sorted(os.listdir(logs)):
@@ -248,8 +249,16 @@ class InstallTest(unittest.TestCase):
                     continue
                 with io.open(os.path.join(logs, name), encoding="utf-8", errors="replace") as handle:
                     text += handle.read()
+        # الفشل لازم يقول السبب: مخرجات العملية نفسها، ومكان اللوج اللي اتقرا،
+        # مش "مفيش لوج" - الرسالة دي سابت سبب مجهول مرة قبل كده.
+        output = ""
+        try:
+            output = (child.stdout.read() or "")[-600:] if child.stdout else ""
+        except Exception:
+            output = ""
         self.assertIn("starting on engine", text,
-                      "the installed copy did not start: " + (text[-400:] or "no log"))
+                      "the installed copy did not start. log dir %r, log text %r, output %r"
+                      % (logs, text[-300:], output))
 
 
 if __name__ == "__main__":

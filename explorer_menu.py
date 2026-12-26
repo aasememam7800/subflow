@@ -38,8 +38,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KEY_ROOT = "Software\\Classes"
 # Which program a key belongs to: (verb under *\shell, the menu line).
 PRODUCTS = {
-    "subflow": ("SubFlow", brand.say("Extract with {product}")),
-    "subflow4": ("SubFlow4", brand.say("Extract with {product} 4")),
+    "subflow": (brand.PRODUCT_NAME, brand.say("Extract with {product}")),
+    "subflow4": (brand.PRODUCT_NAME + "4", brand.say("Extract with {product} 4")),
 }
 # The Tk program's key is the older one and stays the default, because setup.bat
 # runs this module from source where the command line says nothing about which

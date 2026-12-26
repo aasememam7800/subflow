@@ -7,6 +7,7 @@
 - الخادم مربوط بـ127.0.0.1 فقط وبمفتاح جلسة عشوائي لا يتسجل.
 - أي فشل يرجع بخطأ مصنّف يغذّي قاطع الدائرة، لا نجاح زائف.
 """
+import brand
 import hashlib
 import json
 import os
@@ -192,7 +193,7 @@ def download_model(models_dir, spec, consent=False, progress=None,
         meta = {}
         if os.path.exists(part):
             os.remove(part)
-    headers = {"User-Agent": "SubFlow"}
+    headers = {"User-Agent": brand.PRODUCT_NAME}
     if have:
         headers["Range"] = "bytes=%d-" % have
         if meta.get("etag"):

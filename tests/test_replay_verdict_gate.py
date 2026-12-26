@@ -66,7 +66,7 @@ class TheComparison(unittest.TestCase):
 
 class TheLastRunIsTheOneThatCounts(unittest.TestCase):
     class Api(object):
-        repo = "aasememam7800/subflow"
+        repo = "aasememam7800/sardoon"
 
         def __init__(self, runs):
             self.runs = runs
@@ -88,7 +88,7 @@ class TheLastRunIsTheOneThatCounts(unittest.TestCase):
 class AComparisonThatCannotBeMade(unittest.TestCase):
     def test_no_token_is_not_agreement(self):
         with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "", "GH_TOKEN": ""}):
-            self.assertEqual(2, rg.main(["--repo", "aasememam7800/subflow",
+            self.assertEqual(2, rg.main(["--repo", "aasememam7800/sardoon",
                                          "--pr", "532"]))
 
 

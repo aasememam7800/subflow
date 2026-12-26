@@ -6,24 +6,18 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-GH_REPO = "aasememam7800/subflow"
+GH_REPO = "aasememam7800/sardoon"
 FEED_URL = f"https://api.github.com/repos/{GH_REPO}/releases/latest"
 FEED_LIMIT = 1024 * 1024
 ASSET_LIMIT = 2 * 1024**3  # GitHub's per-asset limit
 INSTALL_MUTEX = "SubFlow4_Running_9C1B4A2E"
 
 # The installer's file name is the first thing a person sees, before any download,
-# so it carries the product name: Mihbar4_Setup_vX.Y.Z.exe.
+# so it carries the product name: Sardoon_Setup_vX.Y.Z.exe.
 #
-# A copy installed from the old build runs the old updater, and that code only
-# knows the old name. Publishing a release under the new name alone would leave
-# every existing installation unable to reach any later release: its check would
-# find no asset it recognises and it would report nothing to install, forever.
-# So the names below are both accepted, newest first. A release that carries the
-# same bytes under both names is readable by old and new copies alike, and the
-# old name can be dropped from the release once the installed base has moved.
-ASSET_NAME = "Mihbar4_Setup_v%s.exe"
-LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe",)
+# There is no second name: no copy of this program was ever installed under the
+# old one, so a release ships the installer under this name and nothing else.
+ASSET_NAME = "Sardoon_Setup_v%s.exe"
 _VERSION = re.compile(r"v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})", re.ASCII)
 _SHA256 = re.compile(r"sha256:([0-9a-fA-F]{64})", re.ASCII)
 _ASSET_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
@@ -124,29 +118,47 @@ def parse_release(raw, installed):
     assets = release.get("assets")
     if not isinstance(assets, list) or any(not isinstance(asset, dict) for asset in assets):
         raise UpdateError("Missing release assets")
-    # The current name wins. The legacy name is the same installer under the name
-    # an older copy looks for, and only matters when the current one is absent.
     # Two assets under one name is ambiguous and stays an error: a release that
     # ships two different installers must not be guessed at.
-    chosen = None
-    for template in (ASSET_NAME,) + LEGACY_ASSET_NAMES:
-        candidate = template % version
-        matches = [asset for asset in assets if asset.get("name") == candidate]
-        if len(matches) > 1:
-            raise UpdateError("Expected exactly one matching installer")
-        if matches:
-            chosen = (candidate, matches[0])
-            break
-    if chosen is None:
+    name = ASSET_NAME % version
+    matches = [asset for asset in assets if asset.get("name") == name]
+    if len(matches) != 1:
         raise UpdateError("Expected exactly one matching installer")
-    name, asset = chosen
+    asset = matches[0]
     url = f"https://github.com/{GH_REPO}/releases/download/{tag}/{name}"
     size, digest = asset.get("size"), asset.get("digest")
     match = _SHA256.fullmatch(digest) if isinstance(digest, str) else None
-    if (asset.get("state") != "uploaded" or asset.get("browser_download_url") != url
+    if (asset.get("state") != "uploaded"
+            or not release_download_url(asset.get("browser_download_url"), tag, name)
             or type(size) is not int or not 0 < size < ASSET_LIMIT or not match):
         raise UpdateError("Invalid installer metadata")
     return Update(version, name, url, size, match[1].lower())
+
+
+def release_download_url(candidate, tag, name):
+    """Is this the release's own download URL for this tag and this file?
+
+    The owner and repository are read out of the URL rather than compared to a
+    written one. A repository that gets renamed keeps serving its releases, and
+    the API then answers with the new name - a comparison against the old literal
+    would reject every release and look exactly like "there is no update".
+    What still has to hold is the part that identifies the file: GitHub's host,
+    the release path, the tag and the installer's name.
+    """
+    if not isinstance(candidate, str):
+        return False
+    try:
+        parts = urlsplit(candidate)
+    except ValueError:
+        return False
+    if parts.scheme != "https" or parts.netloc != "github.com" or parts.query or parts.fragment:
+        return False
+    segments = [segment for segment in parts.path.split("/") if segment]
+    return (len(segments) == 6
+            and segments[2] == "releases"
+            and segments[3] == "download"
+            and segments[4] == tag
+            and segments[5] == name)
 
 
 def asset_redirect_allowed(url):

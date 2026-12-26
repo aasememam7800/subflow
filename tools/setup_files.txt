@@ -63,7 +63,7 @@ lang.json
 run.bat
 uninstall.bat
 app.ico
-SubFlow.vbs
+Sardoon.vbs
 fix-console-shortcut.bat
 check-tools.bat
 check-release.bat
@@ -71,7 +71,7 @@ check_release.py
 selftest.py
 e2e_smoke.py
 README.txt
-Mihbar4.bat
+Sardoon.bat
 subflow_qt_main.py
 resume_marker.py
 requirements-win-py311.txt

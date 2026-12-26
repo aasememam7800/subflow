@@ -58,7 +58,7 @@ def body_for(rec):
 def candidate(rec, comment_id=1, author="aasememam7800", when=NOW):
     return {"record": vr.validate(rec), "comment_id": comment_id,
             "author": author, "comment_at": when,
-            "url": "https://github.com/aasememam7800/subflow/pull/173#c%d" % comment_id}
+            "url": "https://github.com/aasememam7800/sardoon/pull/173#c%d" % comment_id}
 
 
 def ctx(**overrides):

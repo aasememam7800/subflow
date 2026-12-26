@@ -62,23 +62,23 @@ class TargetTest(unittest.TestCase):
 
 
 class ArtifactTest(unittest.TestCase):
-    def test_both_names_for_the_version_are_required(self):
-        names = rehearsal.pair_names("4.0.0")
-        self.assertEqual(2, len(names))
-        self.assertTrue(rehearsal.artifact_problems("4.0.0", names[:1], True),
-                        "one name is not the pair")
+    def test_the_installer_for_the_version_is_required(self):
+        names = rehearsal.installer_names("4.0.0")
+        self.assertEqual(["Sardoon_Setup_v4.0.0.exe"], names)
+        self.assertTrue(rehearsal.artifact_problems("4.0.0", [], False),
+                        "an artifact with no installer passes")
 
-    def test_a_complete_pair_passes(self):
-        names = rehearsal.pair_names("4.0.0")
-        self.assertEqual([], rehearsal.artifact_problems("4.0.0", names, True))
+    def test_the_installer_passes(self):
+        names = rehearsal.installer_names("4.0.0")
+        self.assertEqual([], rehearsal.artifact_problems("4.0.0", names))
 
     def test_names_for_another_version_are_refused(self):
-        names = rehearsal.pair_names("4.0.1")
-        self.assertTrue(rehearsal.artifact_problems("4.0.0", names, True))
+        names = rehearsal.installer_names("4.0.1")
+        self.assertTrue(rehearsal.artifact_problems("4.0.0", names))
 
-    def test_the_pair_must_be_the_same_bytes(self):
-        names = rehearsal.pair_names("4.0.0")
-        self.assertTrue(rehearsal.artifact_problems("4.0.0", names, False))
+    def test_a_second_name_is_not_part_of_the_artifact(self):
+        names = rehearsal.installer_names("4.0.0") + ["SubFlow4_Setup_v4.0.0.exe"]
+        self.assertTrue(rehearsal.artifact_problems("4.0.0", names))
 
 
 class ReadResultTest(unittest.TestCase):
@@ -174,9 +174,8 @@ class CommandTest(unittest.TestCase):
                            "--release", path)
         self.assertNotEqual(0, done.returncode, done.stdout)
 
-    def test_check_artifact_refuses_a_single_name(self):
-        done = self.run_it("--check-artifact", "--version", "4.0.0",
-                           "--present", rehearsal.pair_names("4.0.0")[0], "--same-bytes")
+    def test_check_artifact_refuses_an_artifact_with_no_installer(self):
+        done = self.run_it("--check-artifact", "--version", "4.0.0")
         self.assertNotEqual(0, done.returncode, done.stdout)
 
 

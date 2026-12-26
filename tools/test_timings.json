@@ -2485,6 +2485,7 @@
     "tests/test_markup_is_formatting_in_exports.py",
     "tests/test_the_product_name_is_one_constant.py",
     "tests/test_the_build_reads_the_pinned_file.py",
-    "tests/test_replay_verdict_gate.py"
+    "tests/test_replay_verdict_gate.py",
+    "tests/test_the_installer_stops_a_running_copy.py"
   ]
 }

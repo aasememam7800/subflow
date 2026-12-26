@@ -34,17 +34,17 @@ STEP_DIR = os.path.join(HERE, "tools", "publish_steps")
 # comparison that moved to another step should be a visible edit here.
 COMPARISONS = {
     "the digest compared to this build's checksum":
-        ("Read the release back and refuse if it is not the pair this build made",
+        ("Read the release back and refuse if it is not the installer this build made",
          '[ "$got_digest" != "sha256:$want_hash" ]'),
     "releases/latest compared to this tag":
-        ("Read the release back and refuse if it is not the pair this build made",
+        ("Read the release back and refuse if it is not the installer this build made",
          '[ "$latest_tag" != "$tag" ]'),
     "the exact asset set compared to this build's names":
-        ("Read the release back and refuse if it is not the pair this build made",
+        ("Read the release back and refuse if it is not the installer this build made",
          '[ "${on_release[*]:-}" != "${wanted[*]:-}" ]'),
-    "both names uploaded, not the new one only":
-        ("Put both installers on the release for this version",
-         'for name in "$INSTALLER_NAME" "$INSTALLER_LEGACY_NAME"; do'),
+    "the installer uploaded":
+        ("Put the installer on the release for this version",
+         'for name in "$INSTALLER_NAME"; do'),
 }
 
 

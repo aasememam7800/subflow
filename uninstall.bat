@@ -1,6 +1,8 @@
 @echo off
 setlocal
-set "DEST=%LOCALAPPDATA%\SubFlow"
+for /f "delims=" %%D in ('python -c "import brand; print(brand.PRODUCT_NAME)" 2^>nul') do set "NAME=%%D"
+if not defined NAME ( echo ERROR: the product name could not be read & exit /b 1 )
+set "DEST=%LOCALAPPDATA%\%NAME%"
 
 echo ==============================================
 echo   uninstall
@@ -18,7 +20,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[Environment]::GetFol
 REM قايمة كليك يمين بتاعتنا، فبتمشي مع البرنامج: خيار ميت على كل ملف أسوأ من مفيش خيار
 REM المفتاح ده بتاع SubFlow (Tk) وبس. SubFlow 4 بيكتب مفتاحه هو (SubFlow4) وبيمسحه
 REM uninstaller بتاعه، فالبرنامجين مش بيشيلوا قايمة بعض.
-reg delete "HKCU\Software\Classes\*\shell\SubFlow" /f >nul 2>nul
+if exist "%DEST%\explorer_menu.py" "%PYEXE%" "%DEST%\explorer_menu.py" --unregister-shell >nul 2>nul
 
 if not exist "%DEST%" (
     echo The program folder was not found. Nothing to remove.
@@ -50,7 +52,7 @@ REM Files are deleted one by one like the installer does it, never the whole
 REM folder in one blow: settings.json, the models and the logs may matter to the user.
 set "DELFAIL=0"
 if exist "%DEST%\subflow_qt" rmdir /s /q "%DEST%\subflow_qt"
-for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py explorer_menu.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat setup.bat app.ico SubFlow.vbs Mihbar4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt setup-log.txt startup-error.txt Uninstall.exe resume_marker.py requirements-win-py311.txt hymt3.json) do (
+for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py explorer_menu.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat setup.bat app.ico Sardoon.vbs Sardoon.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt setup-log.txt startup-error.txt Uninstall.exe resume_marker.py requirements-win-py311.txt hymt3.json) do (
     if exist "%DEST%\%%F" (
         del /q "%DEST%\%%F" >nul 2>nul
         if exist "%DEST%\%%F" (

@@ -127,7 +127,7 @@ class TheSpecs(unittest.TestCase):
             self.assertIsNone(version_stamp.LITERAL_VERSION.search(_read(name)), name)
 
     def test_each_spec_stamps_its_own_exe(self):
-        self.assertIn('exe_name="Mihbar4"', _read("subflow_qt.spec"))
+        self.assertIn("exe_name=brand.PRODUCT_NAME", _read("subflow_qt.spec"))
         self.assertIn('exe_name="Mihbar"', _read("subflow.spec"))
 
     def test_a_spec_without_the_stamp_is_refused(self):

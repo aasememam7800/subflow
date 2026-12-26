@@ -39,15 +39,22 @@ IDENTITY = re.compile(
     r"|Mihbar4"             # مجلد ومشغّل نسخة Qt
     r"|Mihbar_Setup"        # اسم ملف المثبّت
     r"|dist\\Mihbar"        # مجلد البناء
+    r"|Sardoon_Setup"       # اسم ملف المثبّت الجديد: عنوان بيتنزّل بالاسم ده
+    r"|Programs\\Sardoon"   # فولدر التسطيب: عنوان على الجهاز، والترقية بتعرفه بيه
+    r"|Sardoon\.exe"         # اسم الـexe الجديد: taskkill والمسح بينادوا عليه
+    r"|dist\\Sardoon"       # مجلد البناء الجديد
     r"|Mihbar\.lnk"         # الاختصار القديم اللي بيتشال بالاسم القديم
     r"|Mihbar 4\.lnk"       # واختصار نسخة Qt، بيتشال عند التركيب برضه
     r"|Mihbar4\.bat"        # مشغّل النسخة
     r'|exe_name="Mihbar"'   # الستامب في الـspec
     r'|_generated_version_resource\("Mihbar"'  # التست بيبني الستامب بنفس الاسم
     r'|name="Mihbar"'                           # اسم الـexe في الـspec
-    r'|"subflow.spec", "Mihbar"'                # الـexe اسمه في جدول التست
+    "|subflow\\.spec\", '\"Mihbar\"'"          # الـexe اسمه في جدول التست
+    r"|Sardoon\.bat"        # اسم ملف مشغّل بيتسلّم: عنوان على الجهاز
+    r"|Sardoon\.vbs"        # واسم السكربت اللي الاختصار بينادي عليه
+    r"|APP_DATA = "         # فولدر بيانات البرنامج: عنوان على الجهاز، واتنقل مرة واحدة
     r"|SubFlow"             # الـAppId وفولدر البيانات والمفاتيح
-    r"|aasememam7800/subflow"
+    r"|aasememam7800/sardoon"
     r"|\.subflow")
 
 

@@ -57,9 +57,12 @@ class TheReadBack(unittest.TestCase):
         # The exe the readback opens has to be the one the Qt spec builds. Typing the
         # name here instead is how this step kept reading dist\SubFlow4\SubFlow4.exe
         # after the exe became Mihbar4.exe: the check agreed with the stale path.
-        match = re.search(r'^\s+name="([^"]+)"', _read("subflow_qt.spec"), re.M)
+        # الـspec بياخد الاسم من brand، مش نص مكتوب بالإيد - فالقارئ بيحلّه
+        # بنفس الطريقة اللي PyInstaller بيحلّه بيها.
+        import brand
+        match = re.search(r'^\s+name=(?:"([^"]+)"|brand\.PRODUCT_NAME)', _read("subflow_qt.spec"), re.M)
         self.assertTrue(match, "subflow_qt.spec has no EXE name= line")
-        name = match.group(1)
+        name = match.group(1) or brand.PRODUCT_NAME
         self.assertIn(r"dist\%s\%s.exe" % (name, name), block)
         self.assertIn("VersionInfo", block)
 
@@ -239,7 +242,7 @@ def problems_after(workflow, script, change):
 
 
 PUBLISH = os.path.join(".github", "workflows", "publish-installer.yml")
-BUILD_ZERO_STEP = "Produce the pre-rename installer name as well"
+BUILD_ZERO_STEP = "Record the installer and the version inside it"
 
 
 class TheInstallerPremise(unittest.TestCase):
@@ -312,39 +315,25 @@ class ThePublishLastMile(unittest.TestCase):
             lambda body: body.replace('echo "INSTALLER_VERSION=$version"\n', ""))
         self.assertTrue(any("INSTALLER_VERSION" in p for p in problems), problems)
 
-    def test_a_missing_legacy_export_is_refused(self):
-        problems = problems_after(
-            self.text, "check-pair.sh",
-            lambda body: body.replace('echo "INSTALLER_LEGACY_NAME=$old_name"\n', ""))
-        self.assertTrue(any("INSTALLER_LEGACY_NAME" in p for p in problems), problems)
-
-    def test_the_legacy_hash_dropped_from_the_checksum_is_refused(self):
-        problems = problems_after(
-            self.text, "push-parts.sh",
-            lambda body: body.replace('sha256sum "$base" "$legacy"',
-                                      'sha256sum "$base"'))
-        self.assertTrue(any("checksum" in p or "both installer names" in p
-                            for p in problems), problems)
-
-    def test_an_unguarded_legacy_read_is_refused(self):
+    def test_an_unguarded_installer_name_read_is_refused(self):
         # من غير الحماية الملف بيموت بـunbound variable في الـsplit، ومش بيقول
         # إن التصدير هو الناقص.
         problems = problems_after(
             self.text, "push-parts.sh",
-            lambda body: body.replace('legacy="${INSTALLER_LEGACY_NAME:-}"',
-                                      'legacy="$INSTALLER_LEGACY_NAME"'))
+            lambda body: body.replace('base="${INSTALLER_NAME:-}"',
+                                      'base="$INSTALLER_NAME"'))
         self.assertTrue(any("unbound variable" in p for p in problems), problems)
 
     def test_a_workflow_without_the_upload_is_refused(self):
         mutated = self.text.replace(
-            "      - name: Put both installers on the release for this version",
+            "      - name: Put the installer on the release for this version",
             "      - name: Renamed away")
         self.assertNotEqual(mutated, self.text)
         self.assertTrue(any("by hand" in p for p in version_stamp.publish_problems(mutated)))
 
     def test_a_workflow_without_the_release_readback_is_refused(self):
         mutated = self.text.replace(
-            "      - name: Read the release back and refuse if it is not the pair this build made",
+            "      - name: Read the release back and refuse if it is not the installer this build made",
             "      - name: Renamed away")
         self.assertNotEqual(mutated, self.text)
         self.assertTrue(any("what the release actually carries" in p
@@ -370,7 +359,7 @@ class TheReleaseConditions(unittest.TestCase):
     def asset(self, name):
         return {"name": name, "state": "uploaded", "size": 182104549,
                 "digest": "sha256:" + "ab" * 32,
-                "browser_download_url": ("https://github.com/aasememam7800/subflow/"
+                "browser_download_url": ("https://github.com/aasememam7800/sardoon/"
                                          "releases/download/v4.0.0/%s" % name)}
 
     def release(self, **overrides):
@@ -414,7 +403,7 @@ class TheReleaseConditions(unittest.TestCase):
         "state": "uploaded",
         "size": 182104549,
         "digest": "sha256:6ce619dc9acd366c6acfe6c7873b0496152b0d32767b7c2bbb03301634316218",
-        "browser_download_url": ("https://github.com/aasememam7800/subflow/releases/"
+        "browser_download_url": ("https://github.com/aasememam7800/sardoon/releases/"
                                  "download/v4.0.0/SubFlow4_Setup_v4.0.0.exe"),
     }
 
@@ -523,7 +512,7 @@ class TheReleaseConditions(unittest.TestCase):
                         "assets": [{"name": name, "state": "uploaded", "size": 10,
                                     "digest": "sha256:" + digest,
                                     "browser_download_url": (
-                                        "https://github.com/aasememam7800/subflow/"
+                                        "https://github.com/aasememam7800/sardoon/"
                                         "releases/download/v4.0.0/" + name)}]}, handle)
         with open(latest, "w", encoding="utf-8") as handle:
             _json.dump({"tag_name": "v4.0.0"}, handle)

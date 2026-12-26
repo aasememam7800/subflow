@@ -79,7 +79,7 @@ def github(repo, number, token=None):
 def main(argv):
     path = "QUEUE.md"
     write = "--write" in argv
-    repo = os.environ.get("GITHUB_REPOSITORY", "aasememam7800/subflow")
+    repo = os.environ.get("GITHUB_REPOSITORY", "aasememam7800/sardoon")
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if not token:
         raise SystemExit("no token: set GITHUB_TOKEN so the states come from GitHub")
