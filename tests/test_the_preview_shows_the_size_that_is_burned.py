@@ -177,11 +177,26 @@ class NoFontSizeLiteralInTheBurnPath(unittest.TestCase):
     من ملفات مسار الحرق بيفشل ويقول file:line.
     """
 
-    FILES = ("engine.py", "video_clean.py", "subflow_qt/burnpanel.py", "exports.py",
-             "subtitles.py", "ass_writer.py",
-             "subflow_qt/cuepreview_panel.py", "subflow_qt/pages_editor.py",
-             "subflow_qt/pages_tools.py", "subflow_qt/media.py",
-             "subflow_qt/burn_text.py", "subflow_qt/preflight.py")
+    # الجذر: الملفات اللي بتتوصل بمسار الحرق من بره الحزمة.
+    ROOT_MODULES = ("engine.py", "video_clean.py", "subtitles.py", "exports.py",
+                    "ass_writer.py")
+    # استثناء بيتكتب مرة واحدة وسببه: ملف مش بيوصّل رقم للحجم اللي بيتحرق.
+    EXCLUDED = {}
+
+    @classmethod
+    def files(cls):
+        """كل ملف ممكن يكتب رقم حجم في مسار الحرق، مكتشف مش مكتوب بالإيد.
+
+        القائمة الثابتة كانت هي العيب: #505 أضاف المعاينة ومرّت، وملف جديد
+        في subflow_qt بيمرّ برضه. اللي بيتشيك عليه هنا هو كل حاجة، والاستثناء
+        لازم يقول سببه - ولو ملف جديد اتضاف، بيفشل لحد ما يتشيك أو يتستثنى.
+        """
+        found = list(cls.ROOT_MODULES)
+        folder = os.path.join(ROOT, "subflow_qt")
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".py"):
+                found.append("subflow_qt/" + name)
+        return [name for name in found if name not in cls.EXCLUDED]
 
     @staticmethod
     def reads_the_font_size(node):
@@ -228,8 +243,12 @@ class NoFontSizeLiteralInTheBurnPath(unittest.TestCase):
                             and isinstance(value, ast.Constant) and isinstance(value.value, int):
                         found.append((node.lineno, value.value))
                 continue
-            # دالة بتاخد الحجم كوسيط بقيمة افتراضية: def write_ass(..., size=22).
-            if isinstance(node, ast.FunctionDef):
+            # كاتب ملف ترجمة بياخد الحجم كوسيط بقيمة افتراضية:
+            # def write_ass(..., size=22). القاعدة على الكُتّاب مش على أي دالة
+            # ليها وسيط اسمه size: حجم الأيقونة وحجم خط الواجهة أرقام تانية
+            # مالهاش علاقة بالحجم اللي بيتحرق.
+            if isinstance(node, ast.FunctionDef) and (
+                    node.name.startswith("write_") or node.name.endswith("_style_line")):
                 arguments = node.args.args + node.args.kwonlyargs
                 defaults = list(node.args.defaults) + list(node.args.kw_defaults)
                 named = {argument.arg: default for argument, default in
@@ -241,9 +260,18 @@ class NoFontSizeLiteralInTheBurnPath(unittest.TestCase):
                         found.append((node.lineno, default.value))
         return found
 
+    def test_every_exclusion_says_why(self):
+        for name, reason in self.EXCLUDED.items():
+            self.assertTrue(str(reason).strip(), "%s is excluded without a reason" % name)
+
+    def test_the_discovery_is_not_empty_and_names_the_preview(self):
+        files = self.files()
+        self.assertIn("subflow_qt/cuepreview_panel.py", files)
+        self.assertGreater(len(files), 12)
+
     def test_no_module_in_the_burn_path_writes_a_font_size_number(self):
         problems = []
-        for name in self.FILES:
+        for name in self.files():
             path = os.path.join(ROOT, name.replace("/", os.sep))
             with io.open(path, encoding="utf-8") as handle:
                 for line, value in self.literals(handle.read()):
