@@ -14,7 +14,8 @@ LIGHT = dict(bg="#f5f3f1", card="#ffffff", border="#e3ded9", text="#201e1d", mut
              deep="#eeeae6", panel="#ffffff", row="#f7f5f3", row_hover="#efece8",
              border_soft="#e6e1dc", blue="#1f6feb", blue_hover="#1a5fd0",
              amber="#7a5210", green="#1f7a64", chip_text="#4a453f",
-             reason="#a3261f")
+             reason="#a3261f",
+             danger_soft="#fbecec", danger_border="#e7c3c3")
 DARK = dict(bg="#151617", card="#1e2022", border="#2d3033", text="#eceae8", muted="#9b9792",
             accent="#35a085", accent_hover="#2b8970", accent_text="#0d1512",
             danger="#ef7070", danger_hover="#d95a5a", soft="#272a2d", input_bg="#181a1c",
@@ -22,7 +23,8 @@ DARK = dict(bg="#151617", card="#1e2022", border="#2d3033", text="#eceae8", mute
             deep="#0d0f11", panel="#14171a", row="#191d21", row_hover="#1d2227",
             border_soft="#23282d", blue="#2f6fed", blue_hover="#3b7bf5",
             amber="#d9a13b", green="#35a085", chip_text="#8b9299",
-            reason="#f2a29c")
+            reason="#f2a29c",
+            danger_soft="#1c1315", danger_border="#3a1a1a")
 
 # ويندوز: Segoe UI فيه عربي. الباقي احتياطي لو الخط مش موجود.
 # الخط بيتبعت مع البرنامج (fonts/) ومش معتمد على اللي على جهاز المستخدم: خط
@@ -160,7 +162,7 @@ QLabel#SummaryMode { color: $green; font-size: 13px; }
 QScrollArea#QueueScroll, QWidget#QueueHolder { background: transparent; border: none; }
 QFrame#QueueRow { background: $row; border: 1px solid transparent; border-radius: 10px; }
 QFrame#QueueRow:hover { background: $row_hover; }
-QFrame#QueueRow[state="failed"] { background: #1c1315; border-color: #3a1a1a; }
+QFrame#QueueRow[state="failed"] { background: $danger_soft; border-color: $danger_border; }
 QFrame#QueueRow[selected="true"] { border-color: $blue; }
 QLabel#QueueName { font-size: 13px; font-weight: 600; }
 QLabel#QueueMeta { color: $chip_text; font-size: 13px; }
@@ -213,13 +215,13 @@ QLabel#StatusText { color: $amber; font-size: 13px; }
 QFrame#DetailCard { background: $row; border: 1px solid $border_soft; border-radius: 10px; }
 QLabel#DetailTitle { font-size: 14px; font-weight: 600; }
 QLabel#DetailMeta { color: $chip_text; font-size: 13px; }
-QLineEdit#TimeField { background: #0f1418; border: 1px solid $border_soft; border-radius: 6px;
+QLineEdit#TimeField { background: $input_bg; border: 1px solid $border_soft; border-radius: 6px;
                       padding: 3px 8px; font-size: 13px; }
 QWidget#StageList, QWidget#PipelineStrip { background: transparent; }
 QLabel#StageTitle { color: $chip_text; font-size: 13px; font-weight: 600; }
 QLabel#StageLine { font-size: 13px; }
 QLabel#OutputName { color: $chip_text; font-size: 13px; }
-QFrame#TimeBox { background: #0f1418; border: 1px solid $border_soft; border-radius: 7px; }
+QFrame#TimeBox { background: $input_bg; border: 1px solid $border_soft; border-radius: 7px; }
 QLabel#TimeCaption { color: $chip_text; font-size: 13px; }
 QLineEdit#TimeField { background: transparent; border: none; padding: 0px 2px; }
 QFrame#Preflight { background: $panel; border: 1px solid $border; border-radius: 14px; }
