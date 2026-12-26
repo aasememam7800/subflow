@@ -270,21 +270,16 @@ class FilesThatMoved(object):
     between two unrelated commits proves nothing.
     """
 
-    def __init__(self, api, number, root=None):
+    def __init__(self, api, number, root=None, git=None):
         self.api = api
         self.number = number
         self._root = root or os.getcwd()
+        # The gate already has one place that starts git (LandsAsRead._run_git,
+        # named in the child-process census). This borrows it rather than
+        # adding a second, so the census keeps describing the tree.
+        self._git = git or LandsAsRead(self._root)._run_git
         self._cache = {}
         self._files = None
-
-    def _git(self, *args):
-        try:
-            proc = subprocess.run(("git",) + args, cwd=self._root,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        except OSError as error:
-            return 1, "", str(error)
-        return (proc.returncode, proc.stdout.decode("utf-8", "replace"),
-                proc.stderr.decode("utf-8", "replace"))
 
     def _pull_files(self):
         if self._files is not None:
