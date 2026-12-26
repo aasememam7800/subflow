@@ -125,3 +125,28 @@ def test_a_pull_request_with_no_file_list_proves_nothing():
     separate, why = mover(OLD_BASE, TIP)
     assert separate is False, why
     assert "no files" in why, why
+
+
+def test_a_base_that_is_not_an_ancestor_of_the_tip_is_refused_even_when_disjoint():
+    """قاعدة من فرع تاني مش قاعدة الـPR ده قعد عليها، والانفصال ما بيثبتش حاجة.
+
+    الانفصال بين كوميتين مالهمش علاقة ببعض بيقول إن مفيش ملف مشترك، مش إن
+    اللي بينهم حصل قبل الريكورد. عشان كده الأنساب بتترفض لوحدها، قبل سؤال
+    الملفات - وإلا كان تخفيف `lands` شال الرفض معاه.
+    """
+    mover = verdict_gate.FilesThatMoved(_FakeApi([{"filename": "subflow_qt/theme.py"}]),
+                                        7, root="/tmp")
+    calls = []
+
+    def fake_git(*args):
+        calls.append(args)
+        if args[:1] == ("merge-base",):
+            return 1, "", "not an ancestor"
+        return 0, "tools/verdict_gate.py\n", ""
+
+    mover._git = fake_git
+    separate, why = mover(OLD_BASE, TIP)
+    assert separate is False, why
+    assert "not an ancestor" in why, why
+    assert not any(args[:1] == ("diff",) for args in calls), (
+        "the diff was read for a base that is not behind the tip")

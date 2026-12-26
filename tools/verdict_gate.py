@@ -258,10 +258,16 @@ class FilesThatMoved(object):
     between the base the record names and the tip now, against the pull
     request's own file list from the API, with every page read.
 
-    It is not a claim of behavioural independence. Two files can interact
-    without being the same file - a moved base can add a test this code now
-    fails - so the shards on the merged head are what catches that, and this
-    answer only says the review's files were not among the ones that changed.
+    It is the smaller claim, in both directions: the record no longer claims
+    the composition was tested - it claims that the files it reviewed are not
+    the ones that moved. What looks at the composition is the shard run on the
+    merged head, and nothing else here does. Two files can interact without
+    being the same file, a moved base can add a test this code now fails, and
+    neither is visible from a file list.
+
+    The record's base must also be an ancestor of the tip: a commit from
+    another branch is not a base this pull request sat on, and disjointness
+    between two unrelated commits proves nothing.
     """
 
     def __init__(self, api, number, root=None):
@@ -316,6 +322,19 @@ class FilesThatMoved(object):
         if code != 0:
             last = ((err or "").strip().splitlines() or ["no message"])[-1]
             return False, "the two commits could not be fetched (%s)" % last
+        # The record's base has to be behind the tip. A commit from another
+        # branch is not a base this pull request ever sat on, and a diff
+        # between two unrelated commits can be disjoint while saying nothing
+        # about what happened between them - so ancestry is refused on its own,
+        # before disjointness is asked. Before this rule existed, `lands` was
+        # what refused that shape; loosening `lands` would otherwise have
+        # removed the refusal with it.
+        code, _out, _err = self._git("merge-base", "--is-ancestor",
+                                     record_base, base_tip)
+        if code != 0:
+            return False, ("%s is not an ancestor of the tip %s, so the record's "
+                           "base is not a composition this pull request ever sat "
+                           "on" % (record_base[:7], base_tip[:7]))
         code, out, err = self._git("diff", "--name-only", record_base, base_tip)
         if code != 0:
             last = ((err or "").strip().splitlines() or ["no message"])[-1]
