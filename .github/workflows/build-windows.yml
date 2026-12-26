@@ -663,7 +663,8 @@ jobs:
           "app_version=$version"
           Add-Content -Path $env:GITHUB_ENV -Value "APP_VERSION=$version"
           choco install innosetup --no-progress -y
-          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" installer_qt.iss
+          $product = (python -c "import brand; print(brand.PRODUCT_NAME)").Trim()
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" "/DProductName=$product" installer_qt.iss
 
       - name: Check the installer file
         if: steps.scope.outputs.docs_only != 'true'

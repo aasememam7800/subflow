@@ -162,7 +162,8 @@ jobs:
           if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
             choco install innosetup --no-progress -y
           }
-          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" installer_qt.iss
+          $product = (python -c "import brand; print(brand.PRODUCT_NAME)").Trim()
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" "/DProductName=$product" installer_qt.iss
           if ($LASTEXITCODE -ne 0) { Write-Error 'the new installer did not build'; exit 1 }
           $setup = Resolve-Path "dist\Mihbar4_Setup_v$version.exe"
           "new_setup=$setup"
