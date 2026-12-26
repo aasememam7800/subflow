@@ -5,6 +5,7 @@
 الـPDF بيستخدم fpdf2 ومكتبات تشكيل العربي؛ HarfBuzz اختياري للضبط الأدق.
 """
 
+import brand
 import os
 import re
 import unicodedata
@@ -444,8 +445,8 @@ class PdfFontCoverageError(RuntimeError):
         self.font_path = font_path
         listed = _join_names(self.scripts)
         super().__init__(
-            "PDF not written: %s has no %s glyphs, so those lines would be "
-            "missing from the page. No font Mihbar can use on this PC covers %s."
+            brand.say("PDF not written: %s has no %s glyphs, so those lines would be "
+            "missing from the page. No font {product} can use on this PC covers %s.")
             % (font_name, listed, listed))
 
 

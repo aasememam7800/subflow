@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The Explorer right-click entry: "Extract with Mihbar" on any file.
+"""The Explorer right-click entry: "Extract with Sardoon" on any file.
 
 Why this shape:
 
@@ -28,6 +28,7 @@ compact menu needs a packaged app (IExplorerCommand), which this is not.
 Stdlib only: setup.bat and uninstall.bat run this module from the installed
 folder, where Qt and tkinter may not be installed at all.
 """
+import brand
 import os
 import re
 import sys
@@ -37,8 +38,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KEY_ROOT = "Software\\Classes"
 # Which program a key belongs to: (verb under *\shell, the menu line).
 PRODUCTS = {
-    "subflow": ("SubFlow", "Extract with Mihbar"),
-    "subflow4": ("SubFlow4", "Extract with Mihbar 4"),
+    "subflow": ("SubFlow", brand.say("Extract with {product}")),
+    "subflow4": ("SubFlow4", brand.say("Extract with {product} 4")),
 }
 # The Tk program's key is the older one and stays the default, because setup.bat
 # runs this module from source where the command line says nothing about which

@@ -1,0 +1,8 @@
+# نهايات السطور للأصناف اللي ويندوز بيقراها بنفسه: باتش، وسكربتات التسطيب،
+# وVBScript. الكتابة النصية من لينكس بتحوّلها LF، وcmd بينكسر عند الـgoto
+# واللصق اللي على أكتر من سطر - فالملكية هنا، مش في كل كوميت.
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.nsi   text eol=crlf
+*.iss   text eol=crlf
+*.vbs   text eol=crlf

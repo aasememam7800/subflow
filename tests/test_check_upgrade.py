@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import brand
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(ROOT, "tools", "check_upgrade.py")
@@ -39,7 +40,7 @@ class UpgradeCheckTest(unittest.TestCase):
         self.output = self.path("SubFlow", "output", "probe.srt")
         self.old_desktop = self.path("Desktop", "SubFlow 4.lnk")
         self.old_start = self.path("Programs", "SubFlow 4.lnk")
-        self.new_start = self.path("Programs", "Mihbar 4.lnk")
+        self.new_start = self.path("Programs", brand.PRODUCT_NAME + " 4.lnk")
         self.before = self.path("before.json")
 
     def path(self, *parts):
@@ -281,7 +282,7 @@ class WorkflowWiringTest(unittest.TestCase):
     def test_the_before_install_is_the_shipped_release(self):
         """الـ"قبل" هو الإصدار اللي نزل فعلًا، ومش base الـpull request.
 
-        أول تشغيل للجوب فشل لأن الـbase بقى Mihbar خلاص: البي-build اللي قبله بقى
+        أول تشغيل للجوب فشل لأن الـbase بقى Sardoon خلاص: البي-build اللي قبله بقى
         بيطلع Mihbar4_Setup، والجوب بيدوّر على SubFlow4_Setup. والنسخة اللي نزلت
         (v4.0.0) هي SubFlow4 فعلًا، فالتثبيت عليها هو اللي بيمنع التكرار - وأقوى
         من كده: بيتأكد بالهاش، فالبايتات هي اللي الشخص بينزّلها.

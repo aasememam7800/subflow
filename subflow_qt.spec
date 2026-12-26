@@ -15,10 +15,12 @@ TOOLS = os.path.join(HERE, "build", "tools")
 # number comes from APP_VERSION in video_clean.py so it cannot drift from the
 # release tag (tools/version_stamp.py refuses a tag that disagrees).
 sys.path.insert(0, os.path.join(HERE, "tools"))
+import brand
 import version_stamp
 VERSION_FILE = version_stamp.build(os.path.join(HERE, "build", "version_info_qt.txt"),
-                                   exe_name="Mihbar4", product_name="Mihbar 4",
-                                   description="Mihbar 4", root=HERE)
+                                   exe_name="Mihbar4",
+                                   product_name=brand.PRODUCT_NAME + " 4",
+                                   description=brand.PRODUCT_NAME + " 4", root=HERE)
 
 # ffmpeg / ffprobe must ship inside the app (video_clean.tool_path looks in tools/).
 for needed in ("ffmpeg.exe", "ffprobe.exe", "LICENSE", "README.txt"):

@@ -7,7 +7,7 @@ cd /d "%~dp0"
 set "VER="
 for /f "tokens=3" %%V in ('findstr /b /c:"APP_VERSION = " "video_clean.py" 2^>nul') do set "VER=%%~V"
 if not defined VER ( echo ERROR: APP_VERSION not found in video_clean.py & exit /b 1 )
-echo === Mihbar %VER% : building the exe ===
+echo === building the exe %VER% ===
 
 set "PY="
 py -3.11 -c "import sys" >nul 2>&1 && set "PY=py -3.11"
@@ -41,7 +41,13 @@ if errorlevel 1 (
     echo NSIS not found: skipping the installer. The app folder is dist\Mihbar
     exit /b 0
 )
-makensis /DVERSION=%VER% installer.nsi || ( echo ERROR: makensis failed & exit /b 1 )
+for /f "usebackq delims=" %%N in (`python -c "import brand; print(brand.PRODUCT_NAME)"`) do set "APPNAME=%%N"
+if not defined APPNAME (
+    echo ERROR: could not read the product name from brand.py.
+    echo Python 3 is needed: run this from the folder that holds brand.py, with python on PATH.
+    exit /b 1
+)
+makensis /DVERSION=%VER% /DPRODUCTNAME=%APPNAME% installer.nsi || ( echo ERROR: makensis failed & exit /b 1 )
 echo.
 echo DONE: dist\Mihbar_Setup_v%VER%.exe
 echo Next: sign it ^(signtool^), then test on a clean Windows VM with no Python installed.

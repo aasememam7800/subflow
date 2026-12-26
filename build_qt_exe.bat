@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-REM EXPERIMENTAL: builds the PySide6 UI (Mihbar 4). The stable Tk build is build_exe.bat.
+REM EXPERIMENTAL: builds the PySide6 UI. The stable Tk build is build_exe.bat.
 cd /d "%~dp0"
 if not exist ".venv-build\Scripts\python.exe" ( echo Run build_exe.bat once first to create .venv-build & exit /b 1 )
 set "VPY=.venv-build\Scripts\python.exe"

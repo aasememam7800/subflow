@@ -1,10 +1,13 @@
-; Mihbar installer for the standalone exe build (dist\Mihbar\*).
+; Installer for the standalone exe build (dist\Mihbar\*).
 ; Build: makensis /DVERSION=3.4.35 installer.nsi   (build_exe.bat does this)
 Unicode true
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
-!define APPNAME "Mihbar"
+!ifndef PRODUCTNAME
+  !error "PRODUCTNAME is not defined: build with /DPRODUCTNAME=<brand.PRODUCT_NAME>, so the installer never holds a second copy of the name"
+!endif
+!define APPNAME "${PRODUCTNAME}"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow"
 
 Name "${APPNAME} ${VERSION}"
@@ -33,7 +36,7 @@ Function CheckRunning
   nsExec::ExecToStack 'cmd /c tasklist /fi "imagename eq Mihbar.exe" | find /i "Mihbar.exe"'
   Pop $0
   ${If} $0 == 0
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Mihbar is running. Close it, then press Retry." IDRETRY retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APPNAME} is running. Close it, then press Retry." IDRETRY retry
     Abort
   ${EndIf}
 FunctionEnd
@@ -45,8 +48,12 @@ Section "Install"
 
   ; Clean up the old source-based install (Python + .py files + VBS launcher). Models,
   ; outputs, logs and settings in that folder are user data and are NOT touched.
+  ; كل جيل قبل الحالي بيتشال عند التركيب، مش عند إزالة التثبيت بس: اختصار
+  ; بيشاور على exe اتمسح بيفتح ولا حاجة، وده اللي الترقية لازم تصلّحه.
   Delete "$DESKTOP\SubFlow.lnk"
+  Delete "$DESKTOP\Mihbar.lnk"
   Delete "$SMPROGRAMS\SubFlow.lnk"
+  Delete "$SMPROGRAMS\Mihbar.lnk"
   Delete "$SMPROGRAMS\SubFlow\SubFlow.lnk"
   Delete "$SMPROGRAMS\SubFlow\Uninstall.lnk"
   RMDir "$SMPROGRAMS\SubFlow"
@@ -61,8 +68,8 @@ Section "Install"
   ; the rest of the old install (Delete "$DESKTOP\SubFlow.lnk" and the Start Menu entry):
   ; leaving either behind gives a folder with two exes, or a shortcut that opens nothing.
   Delete "$INSTDIR\SubFlow.exe"
-  CreateShortcut "$DESKTOP\Mihbar.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
-  CreateShortcut "$SMPROGRAMS\Mihbar.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
+  CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
+  CreateShortcut "$SMPROGRAMS\${APPNAME}.lnk" "$INSTDIR\Mihbar.exe" "" "$INSTDIR\Mihbar.exe" 0
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
@@ -93,7 +100,7 @@ Function CleanOldSourceInstall
   Delete "$1\uninstall.bat"
   Delete "$1\check-tools.bat"
   Delete "$1\fix-console-shortcut.bat"
-  ; Mihbar 4 files: leaving them behind makes a half-installed app that cannot run
+  ; The Qt build's files: leaving them behind makes a half-installed app that cannot run
   Delete "$1\engine.py"
   Delete "$1\diag.py"
   Delete "$1\qc.py"

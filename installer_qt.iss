@@ -28,9 +28,13 @@
   #define MyAppVersion "0.0.0"
 #endif
 
+#ifndef ProductName
+  #error ProductName is not defined: build with /DProductName=<brand.PRODUCT_NAME>
+#endif
+
 [Setup]
 AppId={{9C1B4A2E-5D7F-4E3B-8A61-2F0C7D5B1E44}
-AppName=Mihbar 4
+AppName={#ProductName} 4
 AppVersion={#MyAppVersion}
 ; The installer exe's own version resource. Inno writes 0.0.0.0 when these are
 ; not set, so the version read back out of the installer is a constant that says
@@ -39,7 +43,7 @@ AppVersion={#MyAppVersion}
 VersionInfoVersion={#MyAppVersion}
 VersionInfoProductVersion={#MyAppVersion}
 DefaultDirName={localappdata}\Programs\SubFlow4
-DefaultGroupName=Mihbar 4
+DefaultGroupName={#ProductName} 4
 PrivilegesRequired=lowest
 OutputDir=dist
 OutputBaseFilename=Mihbar4_Setup_v{#MyAppVersion}
@@ -73,6 +77,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: files; Name: "{app}\SubFlow4.exe"
 Type: files; Name: "{autoprograms}\SubFlow 4.lnk"
 Type: files; Name: "{autodesktop}\SubFlow 4.lnk"
+Type: files; Name: "{autoprograms}\Mihbar 4.lnk"
+Type: files; Name: "{autodesktop}\Mihbar 4.lnk"
+Type: files; Name: "{autodesktop}\SubFlow 4.lnk"
 ; ومجلد البرنامج الداخلي بيتشال كله: البناء الجديد بيجي بمجموعته، وأي باكدج من
 ; النسخة القديمة ما بيتشالش بيفضل جنبه بـdist-info بتاعته - والتطبيق بيستورد من
 ; مجلد مش مطابق للبناء. اتشاف ده على ترقية حقيقية من v4.0.0: httpcore2 وhttpx2
@@ -84,8 +91,8 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "dist\Mihbar4\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Mihbar 4"; Filename: "{app}\Mihbar4.exe"
-Name: "{autodesktop}\Mihbar 4"; Filename: "{app}\Mihbar4.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#ProductName} 4"; Filename: "{app}\Mihbar4.exe"
+Name: "{autodesktop}\{#ProductName} 4"; Filename: "{app}\Mihbar4.exe"; Tasks: desktopicon
 
 [Run]
 ; The right-click entry writes itself through the program, so the registry values
@@ -93,7 +100,7 @@ Name: "{autodesktop}\Mihbar 4"; Filename: "{app}\Mihbar4.exe"; Tasks: desktopico
 ; --product subflow4: this program owns its own key, so the Tk SubFlow uninstaller
 ; cannot remove this menu entry and this uninstaller cannot remove the Tk one.
 Filename: "{app}\Mihbar4.exe"; Parameters: "--register-shell --product subflow4"; Flags: runhidden
-Filename: "{app}\Mihbar4.exe"; Description: "{cm:LaunchProgram,Mihbar 4}"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\Mihbar4.exe"; Description: "{cm:LaunchProgram,{#ProductName} 4}"; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
 Filename: "{app}\Mihbar4.exe"; Parameters: "--unregister-shell --product subflow4"; Flags: runhidden
