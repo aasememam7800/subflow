@@ -179,6 +179,60 @@ class UpgradeCheckTest(unittest.TestCase):
                      "--installed-dir", installed, "--shipped-dir", shipped)
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_a_shared_file_the_upgrade_did_not_replace_fails(self):
+        """الملف اللي النسختين بتنزّله: الاسم موجود، فالقاعدة القديمة كانت بتعدّيه.
+
+        الملف اللي الترقية ما استبدلتوش هو بالظبط الحالة اللي القاعدة موجودة
+        عشانها، والاسم لوحده مش دليل إنه اتستبدل.
+        """
+        installed = self.path("Programs", "SubFlow4")
+        shipped = self.path("dist", "Mihbar4")
+        self.write(os.path.join(installed, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(installed, "_internal", "app.ico"), "OLD icon")
+        self.write(os.path.join(shipped, "Mihbar4.exe"), "new exe")
+        self.write(os.path.join(shipped, "_internal", "app.ico"), "NEW icon")
+        self.install_old()
+        result = run("record", "--before", self.before, "--installed-dir", installed,
+                     "--old-shortcut", self.old_desktop, "--old-shortcut", self.old_start,
+                     "--new-shortcut", self.new_start,
+                     "--data", self.settings, "--data", self.output)
+        self.assertEqual(0, result.returncode, result.stderr)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        result = run("verify", "--before", self.before,
+                     "--installed-dir", installed, "--shipped-dir", shipped)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("was not replaced", result.stderr)
+        self.assertIn("app.ico", result.stderr)
+
+    def test_a_shortcut_pointing_at_a_deleted_exe_fails(self):
+        """الوجود مش الضمانة: الاختصار اللي بيشاور على ملف اتمسح موجود برضه."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("check_upgrade_under_test", TOOL)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.install_old()
+        self.assertEqual(0, self.record().returncode)
+        os.remove(self.old_desktop)
+        os.remove(self.old_start)
+        self.write(self.new_start, "shortcut")
+        module.shortcut_target = lambda path: self.path("gone", "Sardoon.exe")
+        problems, _compared = module.verify(self.before)
+        self.assertTrue(any("points at a file that is not there" in p for p in problems), problems)
+
+    def test_a_leftover_shortcut_says_what_it_points_at(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("check_upgrade_under_test2", TOOL)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.install_old()
+        self.assertEqual(0, self.record().returncode)
+        self.write(self.new_start, "shortcut")
+        module.shortcut_target = lambda path: self.path("Programs", "SubFlow4", "SubFlow4.exe")
+        problems, _compared = module.verify(self.before)
+        self.assertTrue(any("it points at" in p for p in problems), problems)
+
     def test_the_uninstaller_setup_writes_itself_is_not_a_leftover(self):
         """unins000.exe و unins000.dat بيكتبهم Setup نفسه في كل تسطيب.
 
@@ -333,6 +387,23 @@ class WorkflowWiringTest(unittest.TestCase):
             self.assertIn("Start-Process", script, "the %s install does not wait for Setup" % name)
         uninstall = by_name.get("Start from no installed copy", "")
         self.assertNotIn("$env:NEW_SETUP", uninstall)
+
+
+    def test_the_job_compares_the_hash_it_prints_and_deletes_what_it_expects_gone(self):
+        """اللي بيطبع رقمين جانب بعض مش فحص، والحذف اللي مش بيتقال مش بيحصل."""
+        path = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
+        with open(path, encoding="utf-8") as handle:
+            body = handle.read()
+        by_name = dict(_workflow_steps(body))
+        assert_step = by_name.get("The upgrade left the shortcuts and the data as expected", "")
+        self.assertIn("$upgraded -ne $built", assert_step,
+                      "the job prints both hashes without comparing them")
+        self.assertIn("is not the one this build produced", assert_step)
+        delete_step = by_name.get("Delete the previous build's shortcuts, and say if one will not go", "")
+        self.assertTrue(delete_step, "no step deletes the previous build's shortcuts itself")
+        self.assertIn("Remove-Item", delete_step)
+        self.assertIn("could not be deleted", delete_step,
+                      "a shortcut that will not go is not named")
 
 
 if __name__ == "__main__":
