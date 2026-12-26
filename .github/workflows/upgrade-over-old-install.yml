@@ -231,6 +231,36 @@ jobs:
           )
           foreach ($lnk in $shortcuts) { if (-not (Test-Path $lnk)) { Write-Error "the old install wrote no shortcut at $lnk"; exit 1 } }
 
+      # ---- stop the copy the base install left running ----
+      # The base installer's Run entry launches the old exe with
+      # `--register-shell` as its last act, so the old build is running when the
+      # new Setup starts. Windows will not delete a running exe, so the upgrade
+      # leaves it behind - which is exactly the failure attempt 1 recorded on
+      # 26 December ("the previous build's exe is still there after the
+      # upgrade") while attempt 2 passed on the same commit, because whether the
+      # process had exited by then was a matter of timing. A person who upgrades
+      # gets the same thing: the old exe stays unless Setup stops it first.
+      - name: Stop the base build before upgrading over it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stopped = @()
+          foreach ($name in @('SubFlow4', 'Mihbar4')) {
+            Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object {
+              $stopped += "$name ($($_.Id))"
+              Stop-Process -Id $_.Id -Force
+            }
+          }
+          $deadline = (Get-Date).AddSeconds(20)
+          while ((Get-Date) -lt $deadline) {
+            $left = @(Get-Process -Name 'SubFlow4','Mihbar4' -ErrorAction SilentlyContinue)
+            if ($left.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          $left = @(Get-Process -Name 'SubFlow4','Mihbar4' -ErrorAction SilentlyContinue)
+          if ($left.Count -ne 0) { Write-Error "a copy is still running before the upgrade: $($left | ForEach-Object { $_.Name })"; exit 1 }
+          "stopped before the upgrade: $($stopped -join ', ')"
+
       - name: Leave a settings file and an output file, as a user would have
         shell: pwsh
         run: |
