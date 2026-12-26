@@ -19,7 +19,7 @@ line alone.
 
 1. The version the tree carries is ahead of the last published release, and CI says so when it is not. #497 **MERGED #497**
 2. A resumed transcription keeps what the first attempt already transcribed instead of overwriting it with the tail. #498 **MERGED #498**
-3. The completeness check on a resumed run judges the whole file, not only the tail it resumed from. **QUEUED**
+3. The completeness check on a resumed run judges the whole file, not only the tail it resumed from. #511 **OPEN PR #511**
 4. The burn uses the font size the panel shows, from one constant. #499 **MERGED #499**
 5. The preview draws the size the burn uses, and the census covers the files that draw it. #506 **MERGED #506**
 6. Exported DOCX, PDF, SSA and VTT carry the person's markup as formatting, never as text. **QUEUED**
@@ -30,7 +30,7 @@ line alone.
 11. The light theme is readable wherever text is unreadable today. **QUEUED**
 12. The failed-file card, the batch summary card, the clipped two-line entry and the 150% overflow. **QUEUED**
 13. Hygiene: the missing-tools repair can be cancelled on close, the FFmpeg download step is not duplicated, and the installer comment is not stale. **QUEUED**
-14. main carries the verdict of the head it merged: a merge commit has a `verdict/code` and a `verdict/readiness` result, and the handover goes red when it does not. Proved already, with the refusal quoted rather than described: GitHub refuses a merge while the two checks are red (pull request 507, HTTP 405, "11 of 20 required status checks have not succeeded: 2 expected and 2 failing"), and cancelling a decision then re-running it stays red on a head with no records. Still open: 185e6f5d carries a verdict row about 1573e10, a head it never merged, because a cancelled decision writes a red that reads like a real one. #510 **OPEN PR #510**
+14. main carries the verdict of the head it merged: a merge commit has a `verdict/code` and a `verdict/readiness` result, and the handover goes red when it does not. Proved already, with the refusal quoted rather than described: GitHub refuses a merge while the two checks are red (pull request 507, HTTP 405, "11 of 20 required status checks have not succeeded: 2 expected and 2 failing"), and cancelling a decision then re-running it stays red on a head with no records. Still open: 185e6f5d carries a verdict row about 1573e10, a head it never merged, because a cancelled decision writes a red that reads like a real one. #510 **MERGED #510**
 
 ## THEN - the pre-trial features
 
