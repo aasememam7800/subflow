@@ -201,7 +201,8 @@ def ssa_alignment(position):
 
 
 def ass_style_line(font="Arial", size=None, color="#FFFFFF", outline=2,
-                   position="Bottom", encoding=DEFAULT_ENCODING, box=False):
+                   position="Bottom", encoding=DEFAULT_ENCODING, box=False,
+                   margins=(30, 30, 30)):
     """سطر Style بترتيب خانات ass (v4.00+).
 
     BorderStyle=3 مع BackColour شبه شفاف: الصندوق هو اللي بيضمن القراءة على
@@ -216,9 +217,10 @@ def ass_style_line(font="Arial", size=None, color="#FFFFFF", outline=2,
     border = 3 if box else 1
     back = "&H4D000000" if box else "&H00000000"
     return ("Style: Default,%s,%d,%s,&H00FFFFFF,%s,%s,"
-            "0,0,0,0,100,100,0,0,%d,%d,0,%d,30,30,30,%d"
+            "0,0,0,0,100,100,0,0,%d,%d,0,%d,%d,%d,%d,%d"
             % (font or "Arial", int(size), ass_colour(color), ass_colour("#000000"),
-               back, border, int(outline), ass_alignment(position), int(encoding)))
+               back, border, int(outline), ass_alignment(position),
+               int(margins[0]), int(margins[1]), int(margins[2]), int(encoding)))
 
 
 def ssa_style_line(font="Arial", size=None, color="#FFFFFF", outline=2,
@@ -243,8 +245,14 @@ def _write(path, lines):
 
 
 def write_ass(path, rows, font="Arial", size=None, color="#FFFFFF",
-              outline=2, position="Bottom", rtl_marks=False, encoding=None):
-    """يكتب ملف ass (v4.00+). نفس واجهة write_srt: (المسار، السطور) وخلاص."""
+              outline=2, position="Bottom", rtl_marks=False, encoding=None,
+              play_res=(384, 288), margins=(30, 30, 30), wrap_style=0):
+    """يكتب ملف ass (v4.00+). نفس واجهة write_srt: (المسار، السطور) وخلاص.
+
+    play_res وmargins وwrap_style موجودين عشان المعاينة والتصدير يقدروا
+    يطلبوا نفس الكادر اللي الحرق بيرسمه، من غير ما يكتبوا ملف تاني: الكاتب
+    ده هو الكاتب الوحيد، والقيم الافتراضية هي اللي كان الكود بيحطها بنفسه.
+    """
     if size is None:
         # الرقم في مكان واحد: نفس الثابت اللي البانل والحرق والمعاينة بيقروا منه.
         from subtitles import DEFAULT_FONT_SIZE
@@ -252,15 +260,15 @@ def write_ass(path, rows, font="Arial", size=None, color="#FFFFFF",
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
-        "WrapStyle: 0",      # 0 = لف ذكي: فواصلنا الصريحة تفضل، والطويل بيتلفّ
+        "WrapStyle: %d" % int(wrap_style),  # 0 = لف ذكي: فواصلنا الصريحة تفضل، والطويل بيتلفّ
         "ScaledBorderAndShadow: yes",
-        "PlayResX: 384",
-        "PlayResY: 288",
+        "PlayResX: %d" % int(play_res[0]),
+        "PlayResY: %d" % int(play_res[1]),
         "",
         "[V4+ Styles]",
         ASS_STYLE_FORMAT,
         ass_style_line(font, size, color, outline, position,
-                       _encoding_for(rows, encoding)),
+                       _encoding_for(rows, encoding), margins=margins),
         "",
         "[Events]",
         ASS_EVENT_FORMAT,
