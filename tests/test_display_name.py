@@ -408,6 +408,23 @@ class EveryGenerationIsCleanedUp(unittest.TestCase):
             self.assertIn("APPNAME", body,
                           "%s does not read the name it creates" % name)
 
+    def test_the_shortcut_repair_reads_the_folder_from_the_name(self):
+        """The repair script builds its data folder from the name it reads.
+
+        %LOCALAPPDATA%\\SubFlow stood here and both of the script's PowerShell
+        blocks were built from that literal. The name has moved, so a literal
+        here repairs the shortcut to point at a folder nothing writes to, and
+        the script still exits 0 saying it fixed it.
+        """
+        body = _read("fix-console-shortcut.bat")
+        self.assertIn('set "DEST=%LOCALAPPDATA%\\%APPNAME%"', body,
+                      "fix-console-shortcut.bat does not build DEST from the name")
+        self.assertNotIn("Join-Path $env:LOCALAPPDATA 'SubFlow'", body,
+                         "fix-console-shortcut.bat still passes the old folder literal")
+        self.assertEqual(
+            2, body.count("$dest=Join-Path $env:LOCALAPPDATA $env:APPNAME"),
+            "both repair blocks must take the folder from $env:APPNAME")
+
     def test_the_batch_files_keep_their_windows_line_endings(self):
         import glob
         pinned = _read(".gitattributes")
