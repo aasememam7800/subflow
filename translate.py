@@ -9,6 +9,7 @@
 عربي → إنجليزي → كوري.
 """
 
+import brand
 import hashlib
 import json
 import diag  # noqa: E402

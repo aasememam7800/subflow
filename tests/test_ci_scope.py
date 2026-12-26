@@ -242,7 +242,7 @@ def test_every_step_that_reads_the_built_exe_is_skipped_for_a_docs_only_change()
     """A step that consumes the build output must be skipped with the step that makes it.
 
     The gate on the heavy steps is not enough on its own: a light step that reads
-    dist\\Mihbar4\\Mihbar4.exe runs on a docs-only change, where PyInstaller was
+    dist\\Sardoon\\Sardoon.exe runs on a docs-only change, where PyInstaller was
     skipped and the file does not exist, and under shell: pwsh a missing path is a
     terminating error. That turns a documentation-only pull request red - the case
     the workflow comment says these gates exist to keep green. So the rule is about
@@ -250,7 +250,8 @@ def test_every_step_that_reads_the_built_exe_is_skipped_for_a_docs_only_change()
     """
     text = _read()
     steps = _steps(_job_block(text, "build"))
-    readers = [step for step in steps if "Mihbar4.exe" in step]
+    import brand
+    readers = [step for step in steps if "%s.exe" % brand.PRODUCT_NAME in step]
     assert readers, "no step in the build job reads the built exe"
     for step in readers:
         assert "steps.scope.outputs.docs_only" in step, (
