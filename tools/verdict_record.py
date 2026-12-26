@@ -442,8 +442,11 @@ def _note_uncounted(entry, layer, refused, chosen, ctx):
     refused reject must not.
     """
     notes = []
+    # A block that names another head is reported by the gate and charged to
+    # no layer: it never described this head, so it cannot fail it.
     unreadable = [item for item in (ctx.get("unreadable") or [])
-                  if not item.get("layers") or layer in item.get("layers")]
+                  if not item.get("other_head")
+                  and (not item.get("layers") or layer in item.get("layers"))]
     if unreadable:
         first = unreadable[0]
         entry["passed"] = False
