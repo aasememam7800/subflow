@@ -1,0 +1,86 @@
+name: Probe steps base and checkout
+'on':
+  push:
+    branches:
+    - scratch/push-shape-probe
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  actions: write
+concurrency:
+  group: verdict-gate-${{ github.event.pull_request.number || github.event.issue.number
+    || github.event.merge_group.head_sha || github.run_id }}-${{ github.event_name
+    == 'issue_comment' && 'comment' || 'gate' }}
+  cancel-in-progress: ${{ github.event_name != 'issue_comment' }}
+jobs:
+  verdict:
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request !=
+      null
+    name: verdict gate (hands the two layers over)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.decide.outputs.code }}
+      readiness: ${{ steps.decide.outputs.readiness }}
+      code_reason: ${{ steps.decide.outputs.code_reason }}
+      readiness_reason: ${{ steps.decide.outputs.readiness_reason }}
+      pr: ${{ steps.base.outputs.pr }}
+      head: ${{ steps.base.outputs.head }}
+    steps:
+    - name: Resolve the base ref this gate must run from
+      id: base
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: "set -euo pipefail\ncase \"$GITHUB_EVENT_NAME\" in\n  issue_comment)\n\
+        \    # A comment can land on a plain issue, not only on a pull request.\n\
+        \    # Asked blind, pulls/<n> is a 404 for an issue, the ref came back\n \
+        \   # empty, and this step failed on the default branch - a gate that\n  \
+        \  # was never asked to decide anything, recorded as a red. So the\n    #\
+        \ question is asked first: is this issue a pull request at all?\n    number=\"\
+        ${{ github.event.issue.number }}\"\n    kind=\"$(gh api \"repos/$GITHUB_REPOSITORY/issues/$number\"\
+        \ --jq '.pull_request // \"none\"' 2>/dev/null || echo unreadable)\"\n   \
+        \ if [ \"$kind\" = \"none\" ]; then\n      echo \"::notice::issue #$number\
+        \ is not a pull request; there is no verdict to decide for it, and this run\
+        \ decides nothing\"\n      echo \"skip=true\" >> \"$GITHUB_OUTPUT\"\n    \
+        \  exit 0\n    fi\n    # Unreadable is not the same answer as \"not a pull\
+        \ request\": it\n    # falls through to the read below, which fails loudly,\
+        \ because a\n    # broken action must not look like a quiet no-op.\n    ref=\"\
+        $(gh api \"repos/$GITHUB_REPOSITORY/pulls/$number\" --jq .base.ref)\"\n  \
+        \  ;;\n  merge_group)\n    ref=\"$(jq -r .merge_group.base_ref \"$GITHUB_EVENT_PATH\"\
+        \ | sed 's|^refs/heads/||')\"\n    ;;\n  workflow_dispatch)\n    ref=\"$(jq\
+        \ -r .repository.default_branch \"$GITHUB_EVENT_PATH\")\"\n    ;;\n  push)\n\
+        \    # الدمج خلّى الـPR مقفول، والـcontexts المطلوبة مالهاش وجود على\n   \
+        \ # الـmerge commit. الحكم اللي اتحكم على الـhead هو الدليل الوحيد\n    #\
+        \ اللي موجود، فبنجيبه من الـmerge commit نفسه.\n    ref=\"$(jq -r .repository.default_branch\
+        \ \"$GITHUB_EVENT_PATH\")\"\n    merged=\"$(gh api \"repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls\"\
+        \ \\\n                --jq '.[0] | \"\\(.number) \\(.head.sha)\"' 2>/dev/null\
+        \ || true)\"\n    if [ -z \"$merged\" ]; then\n      echo \"::notice::this\
+        \ push is not a merged pull request, so there is no head whose verdict could\
+        \ be carried; nothing is claimed about it\"\n      echo \"skip=true\" >> \"\
+        $GITHUB_OUTPUT\"\n      exit 0\n    fi\n    echo \"pr=${merged%% *}\" >> \"\
+        $GITHUB_OUTPUT\"\n    echo \"head=${merged##* }\" >> \"$GITHUB_OUTPUT\"\n\
+        \    ;;\n  *)\n    ref=\"$(jq -r .pull_request.base.ref \"$GITHUB_EVENT_PATH\"\
+        )\"\n    ;;\nesac\nif [ -z \"$ref\" ] || [ \"$ref\" = \"null\" ]; then\n \
+        \ echo \"::error::could not resolve the base ref for $GITHUB_EVENT_NAME\"\n\
+        \  exit 1\nfi\n# The gate is read from the base branch by name, not from a\
+        \ sha frozen\n# into the event: the newest gate is the one that should judge,\
+        \ and a\n# sha that predates the last fix judges with the old rules.\necho\
+        \ \"resolved base ref $ref for $GITHUB_EVENT_NAME\"\necho \"ref=$ref\" >>\
+        \ \"$GITHUB_OUTPUT\"\n"
+    - name: Check out the gate from that commit
+      if: steps.base.outputs.skip != 'true'
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ steps.base.outputs.ref }}
+        fetch-depth: 0
+        sparse-checkout: 'tools/verdict_record.py
+
+          tools/verdict_gate.py
+
+          .github/verdict-issuers.txt
+
+          docs/review-chain.md
+
+          '
+        sparse-checkout-cone-mode: false
