@@ -90,31 +90,42 @@ class TheExportKeepsItsWords(unittest.TestCase):
 
 
 class NoWriterCanForgetTheFlag(unittest.TestCase):
-    def test_every_write_ass_call_in_the_tree_passes_literal_true(self):
-        """كاتب جديد بينسى `literal=True` بيقع هنا، مش في مشغّل عند إنسان."""
-        offenders = []
-        calls = 0
-        for name in sorted(os.listdir(ROOT)):
-            if not name.endswith(".py") or name.startswith("test_"):
-                continue
-            path = os.path.join(ROOT, name)
-            with open(path, encoding="utf-8") as handle:
-                tree = ast.parse(handle.read(), path)
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                if called != "write_ass":
-                    continue
-                calls += 1
-                keyword = [k for k in node.keywords if k.arg == "literal"]
-                if not keyword or not (isinstance(keyword[0].value, ast.Constant)
-                                       and keyword[0].value.value is True):
-                    offenders.append("%s:%d" % (name, node.lineno))
-        # لو الفحص مالقاش حاجة يبقى الفحص نفسه باظ، مش الشجرة نظيفة.
-        self.assertGreaterEqual(calls, 4, "the scan found %d write_ass calls; it used to find 4" % calls)
-        self.assertEqual([], offenders, "these write ASS without escaping the cue text: %s" % offenders)
+    def test_every_writer_in_the_tree_escapes_the_cue_text(self):
+        """كل باب بيكتب ASS بيهرّب الأقواس، بالملف اللي بيكتبه مش بالنص اللي فيه.
+
+        الفحص القديم كان بيدوّر على `literal=True` في كل نداء `write_ass` في
+        الشجرة. المفتاح ده اتشال مع التفويض: الكاتب الوحيد بيهرّب دايمًا، فما
+        بقاش فيه مفتاح ينساه حد - والفحص بقى بيسأل الأسئلة اللي بتفرق: كل باب
+        بيكتب ملف، والملف اللي كتبه فيه `\\{hello\\}` ولا لأ.
+        """
+        cases = [
+            ("video_clean.write_ass_file", self._through_the_export),
+            ("subtitles.write_ass", self._through_the_writer),
+            ("ass_writer.write_ass", self._through_the_burn_writer),
+        ]
+        for label, writer in cases:
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "escaped.ass")
+                writer(path)
+                with open(path, encoding="utf-8-sig") as handle:
+                    text = handle.read()
+            unescaped = text.replace("\\{hello\\}", "").replace("\\{world\\}", "")
+            self.assertIn("\\{hello\\}", text, "%s lost the braces: %r" % (label, text[-200:]))
+            self.assertNotIn("{", unescaped, "%s wrote a bare brace: %r" % (label, text[-200:]))
+
+    def _through_the_export(self, path):
+        video_clean.write_ass_file(path, [[1.0, 2.0, "{hello} {world}"]],
+                                   {"font_name": "Arial", "font_size": 28,
+                                    "font_color": "White", "outline": 2,
+                                    "position": "Bottom"})
+
+    def _through_the_writer(self, path):
+        import subtitles
+        subtitles.write_ass(path, [[1.0, 2.0, "{hello} {world}"]])
+
+    def _through_the_burn_writer(self, path):
+        import ass_writer
+        ass_writer.write_ass(path, [[1.0, 2.0, "{hello} {world}"]])
 
 
 if __name__ == "__main__":

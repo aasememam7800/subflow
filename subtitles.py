@@ -1495,44 +1495,26 @@ def write_srt(path, rows, newline="\r\n"):
 def write_ass(path, rows, font="Arial", size=None, color="#FFFFFF",
               outline=2, position="Bottom", *, play_res=(384, 288),
               margins=(30, 30, 30), literal=False, wrap_style=0):
-    """يكتب ملف ass بسيط بنفس شكل الحرق، عشان المعاينة تبقى مطابقة."""
-    if size is None:
-        size = DEFAULT_FONT_SIZE
-    value = str(color).lstrip("#")
-    if len(value) != 6:
-        value = "FFFFFF"
-    ass_colour = "&H00%s%s%s" % (value[4:6], value[2:4], value[0:2])
-    align = 8 if str(position).lower() in ("top",) else 2
-    style = ("Style: Default,%s,%d,%s,&H00FFFFFF,&H00000000,&H00000000,"
-             "0,0,0,0,100,100,0,0,1,%d,0,%d,%d,%d,%d,1"
-             % ((font or "Arial", int(size), ass_colour, outline_width(outline), align) + margins))
-    lines = [
-        "[Script Info]",
-        "ScriptType: v4.00+",
-        "WrapStyle: %d" % wrap_style,  # 0: smart wrap. 2: explicit breaks only.
-        "ScaledBorderAndShadow: yes",
-        "PlayResX: %d" % play_res[0],
-        "PlayResY: %d" % play_res[1],
-        "",
-        "[V4+ Styles]",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
-        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, "
-        "ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
-        "MarginL, MarginR, MarginV, Encoding",
-        style,
-        "",
-        "[Events]",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
-    ]
-    for start, end, text in rows:
-        body = str(text).replace("\r\n", "\n")
-        if literal:
-            body = ass_literal(body)
-        body = body.replace("\n", "\\N")
-        lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (
-            ass_time(start), ass_time(end), body))
-    with atomic_write(path, encoding="utf-8-sig", newline="\r\n") as handle:
-        handle.write("\n".join(lines))
+    """يكتب ملف ass للمعاينة والتصدير، عن طريق الكاتب الوحيد `ass_writer`.
+
+    الدالة دي كانت بتبني هيدر الستايل بنفسها، والترميز (Encoding) كان مكتوبًا
+    فيها `1`: ملف العربي اللي بيتصدّر كان بيتفتح في مشغّل ويندوز على ترميز
+    لاتيني، والكاتب اللي الملف بيقول إنه الوحيد بيكتب `178`. وكمان الأقواس
+    كانت بتتكتب زي ما هي، وlibass بيقراها بلوك أوامر فالكلمة تختفي من
+    المعاينة - الحرق كان بيهرّبها.
+
+    دلوقتي مفيش هيدر تاني: كل حاجة بتمر على `ass_writer.write_ass`، فالملف
+    اللي بيتصدّر هو نفسه اللي الحرق بيرسمه من نفس السطور.
+
+    `literal` فضلت في التوقيع عشان المنادي القديم ما يتغيّرش، ومعناها بقى
+    واحد: النص بيتكتب نصًا. الحرق بيهرّب دايمًا، فالمعاينة بتعمل زيه.
+    """
+    import ass_writer
+
+    return ass_writer.write_ass(path, rows, font=font, size=size, color=color,
+                                outline=outline_width(outline), position=position,
+                                play_res=play_res, margins=margins,
+                                wrap_style=wrap_style)
 
 
 def ass_time(seconds):
