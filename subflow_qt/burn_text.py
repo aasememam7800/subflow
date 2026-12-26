@@ -17,6 +17,7 @@
 import math
 
 from PySide6 import QtCore, QtGui
+import subtitles
 from subtitles import DEFAULT_OUTLINE
 
 from . import bidi, theme
@@ -128,7 +129,7 @@ def draw(painter, rect, text, style=None, anchor=None):
     rect = QtCore.QRectF(rect)
     if not str(text or "").strip() or rect.width() <= 2 or rect.height() <= 2:
         return []
-    font = font_for(style, paint_size(rect.height(), style.get("font_size", 28)))
+    font = font_for(style, paint_size(rect.height(), style.get("font_size", subtitles.DEFAULT_FONT_SIZE)))
     room = max(1.0, rect.width() - 2 * PAD)
     rows, font = lines(text, font, room)
     if not rows:

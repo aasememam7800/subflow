@@ -2360,6 +2360,7 @@
     "tests/test_the_disclosure_is_on_the_surface.py",
     "tests/test_the_bottom_bar_stays_inside_the_window.py",
     "tests/test_queue_sibling_subtitle.py",
+    "tests/test_the_queue_state_is_read_from_github.py",
     "tests/test_cancel_reaches_every_runner.py",
     "tests/test_the_ass_export_keeps_its_words.py",
     "tests/test_the_count_is_what_a_person_reads.py",

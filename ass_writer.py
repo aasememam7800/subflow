@@ -200,7 +200,7 @@ def ssa_alignment(position):
     return 6 if _is_top(position) else 2
 
 
-def ass_style_line(font="Arial", size=22, color="#FFFFFF", outline=2,
+def ass_style_line(font="Arial", size=None, color="#FFFFFF", outline=2,
                    position="Bottom", encoding=DEFAULT_ENCODING, box=False):
     """سطر Style بترتيب خانات ass (v4.00+).
 
@@ -209,6 +209,10 @@ def ass_style_line(font="Arial", size=22, color="#FFFFFF", outline=2,
     ١.٣:١ حتى لو الحدود ٣ بكسل، لأن جوه الحرف نفسه أبيض على أبيض. الصندوق
     بيخلي النص على أسود ٥٠٪ مهما كان اللي تحته.
     """
+    if size is None:
+        # الرقم في مكان واحد: نفس الثابت اللي البانل والحرق والمعاينة بيقروا منه.
+        from subtitles import DEFAULT_FONT_SIZE
+        size = DEFAULT_FONT_SIZE
     border = 3 if box else 1
     back = "&H4D000000" if box else "&H00000000"
     return ("Style: Default,%s,%d,%s,&H00FFFFFF,%s,%s,"
@@ -217,9 +221,13 @@ def ass_style_line(font="Arial", size=22, color="#FFFFFF", outline=2,
                back, border, int(outline), ass_alignment(position), int(encoding)))
 
 
-def ssa_style_line(font="Arial", size=22, color="#FFFFFF", outline=2,
+def ssa_style_line(font="Arial", size=None, color="#FFFFFF", outline=2,
                    position="Bottom", encoding=DEFAULT_ENCODING):
     """سطر Style بترتيب خانات ssa (v4.00): 18 خانة، ومكان الحدود TertiaryColour."""
+    if size is None:
+        # الرقم في مكان واحد: نفس الثابت اللي البانل والحرق والمعاينة بيقروا منه.
+        from subtitles import DEFAULT_FONT_SIZE
+        size = DEFAULT_FONT_SIZE
     return ("Style: Default,%s,%d,%s,%s,%s,&H000000,0,0,1,%d,0,%d,30,30,30,0,%d"
             % (font or "Arial", int(size), ssa_colour(color), ssa_colour(color),
                ssa_colour("#000000"), int(outline), ssa_alignment(position),
@@ -234,9 +242,13 @@ def _write(path, lines):
     return None
 
 
-def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
+def write_ass(path, rows, font="Arial", size=None, color="#FFFFFF",
               outline=2, position="Bottom", rtl_marks=False, encoding=None):
     """يكتب ملف ass (v4.00+). نفس واجهة write_srt: (المسار، السطور) وخلاص."""
+    if size is None:
+        # الرقم في مكان واحد: نفس الثابت اللي البانل والحرق والمعاينة بيقروا منه.
+        from subtitles import DEFAULT_FONT_SIZE
+        size = DEFAULT_FONT_SIZE
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -260,9 +272,13 @@ def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
     return _write(path, lines)
 
 
-def write_ssa(path, rows, font="Arial", size=22, color="#FFFFFF",
+def write_ssa(path, rows, font="Arial", size=None, color="#FFFFFF",
               outline=2, position="Bottom", rtl_marks=False, encoding=None):
     """يكتب ملف ssa (v4.00 القديمة). نفس واجهة write_ass بالظبط."""
+    if size is None:
+        # الرقم في مكان واحد: نفس الثابت اللي البانل والحرق والمعاينة بيقروا منه.
+        from subtitles import DEFAULT_FONT_SIZE
+        size = DEFAULT_FONT_SIZE
     lines = [
         "[Script Info]",
         "ScriptType: v4.00",

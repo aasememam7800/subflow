@@ -87,7 +87,7 @@ def write_txt(path, rows):
 
 
 # ---------------------------------------------------------------- ssa
-def write_ssa(path, rows, font="Arial", size=22, color="#FFFFFF",
+def write_ssa(path, rows, font="Arial", size=None, color="#FFFFFF",
               outline=2, position="Bottom"):
     """يكتب SSA (v4.00): نفس ستايل الحرق، بصيغة أقدم من ASS.
 
@@ -95,6 +95,8 @@ def write_ssa(path, rows, font="Arial", size=22, color="#FFFFFF",
     فيها TertiaryColour وAlphaLevel، وDialogue بيبدأ بـMarked، وأرقام المحاذاة
     في v4 مختلفة (6 = فوق، مش 8).
     """
+    if size is None:
+        size = subtitles.DEFAULT_FONT_SIZE
     value = str(color).lstrip("#")
     if len(value) != 6:
         value = "FFFFFF"
