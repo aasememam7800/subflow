@@ -1,4 +1,5 @@
 # The one list of files the installer copies and verifies.
+brand.py
 #
 # setup.bat needs the same list in five places: the copy loop, the verify loop,
 # the empty-file check and the byte-size comparison that tests/setup-verify-sizes

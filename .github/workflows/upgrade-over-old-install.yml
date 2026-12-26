@@ -209,7 +209,7 @@ jobs:
             --installed-dir "$installed" `
             --old-shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk') `
             --old-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow 4.lnk') `
-            --new-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'Mihbar 4.lnk') `
+            --new-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) "$product 4.lnk") `
             --data (Join-Path $data 'settings.json') `
             --data (Join-Path $data 'output\upgrade-probe.srt')
           if ($LASTEXITCODE -ne 0) { Write-Error 'the before-snapshot could not be written'; exit 1 }
