@@ -23,24 +23,37 @@ BUILD = os.path.join(ROOT, ".github", "workflows", "build-windows.yml")
 EXE_IN_ISS = re.compile(r'\{app\}\\([A-Za-z0-9_.-]+\.exe)')
 
 
+def expand(body):
+    """`{#ProductName}` هو اسم المنتج في الـiss: بيتحوّل قبل أي مطابقة."""
+    import brand
+    return body.replace("{#ProductName}", brand.PRODUCT_NAME)
+
+
 def read(path):
     with io.open(path, encoding="utf-8") as handle:
         return handle.read()
 
 
 def spec_exe_name():
-    """الاسم اللي PyInstaller بيطلّعه، من السطر اللي بيعرّف الـexe."""
+    """الاسم اللي PyInstaller بيطلّعه، من السطر اللي بيعرّف الـexe.
+
+    الـspec بياخد الاسم من brand بدل ما يكتبه، فالقارئ بيحلّ التعبيرين
+    (`exe_name="X"` أو `exe_name=brand.PRODUCT_NAME`) بنفس الطريقة.
+    """
     body = read(SPEC)
     match = re.search(r'exe_name="([A-Za-z0-9_.-]+)"', body)
-    if not match:
-        raise AssertionError("subflow_qt.spec no longer names its exe with exe_name=")
-    return match.group(1)
+    if match:
+        return match.group(1)
+    if re.search(r"exe_name=brand\.PRODUCT_NAME", body):
+        import brand
+        return brand.PRODUCT_NAME
+    raise AssertionError("subflow_qt.spec no longer names its exe with exe_name=")
 
 
 class TheExeNameAgreesEverywhere(unittest.TestCase):
     def test_the_spec_and_the_installer_name_the_same_exe(self):
         name = spec_exe_name()
-        iss = read(INSTALLER)
+        iss = expand(read(INSTALLER))
         named = set(EXE_IN_ISS.findall(iss))
         # [InstallDelete] بيمسح الاسم القديم عن قصد وقت الترقية: ده مش تناقض،
         # ده بالظبط اللي بيخلي الترقية تنضّف اللي قبله.
@@ -52,7 +65,7 @@ class TheExeNameAgreesEverywhere(unittest.TestCase):
 
     def test_every_shortcut_and_shell_call_uses_that_exe(self):
         name = spec_exe_name() + ".exe"
-        iss = read(INSTALLER)
+        iss = expand(read(INSTALLER))
         launched = re.findall(r'Filename: "\{app\}\\([A-Za-z0-9_.-]+\.exe)"', iss)
         self.assertTrue(launched, "the installer launches nothing; the pattern is stale")
         self.assertEqual(set(launched), {name},
