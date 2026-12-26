@@ -8,7 +8,6 @@ set "PYARGS="
 set "PYFULL="
 
 REM The version is read from the program itself, so it can never drift
-for /f "usebackq delims=" %%N in (`python -c "import brand; print(brand.PRODUCT_NAME)"`) do set "APPNAME=%%N"
 set "VER="
 for /f "tokens=3" %%V in ('findstr /b /c:"APP_VERSION = " "%SRC%video_clean.py" 2^>nul') do set "VER=%%~V"
 
@@ -235,6 +234,12 @@ if not "%BOOTCODE%"=="0" (
 
 echo.
 echo Removing old shortcuts and creating new ones...
+for /f "usebackq delims=" %%N in (`python -c "import brand; print(brand.PRODUCT_NAME)"`) do set "APPNAME=%%N"
+if not defined APPNAME (
+    echo ERROR: could not read the product name from brand.py.
+    echo Python 3 is needed: run this from the folder that holds brand.py, with python on PATH.
+    exit /b 1
+)
 REM The old shortcuts lived inside a SubFlow folder, so remove that folder too.
 REM Only our own shortcut and our own Start Menu folder. A folder the user
 REM happens to have named SubFlow on the Desktop is not ours to delete. The

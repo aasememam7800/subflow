@@ -288,6 +288,54 @@ class PrintedNameTest(unittest.TestCase):
         self.assertIn('Delete "$DESKTOP\\SubFlow.lnk"', _read("installer.nsi"))
 
 
+class TheNameIsReadNotAssumed(unittest.TestCase):
+    """السكربتات بتقرا الاسم من brand، ولازم تفشل بصوت عالي لو ما جابتوش.
+
+    الاختبار بيشغّل الأمر اللي السكربت بيشغّله، مش بيدوّر على كلمة APPNAME:
+    لو الأمر بقى بيرجّع فاضي أو وقع، التست بتحمر. والبوابة اللي بتوقف السكربت
+    لازم تكون قبل أول استخدام للاسم.
+    """
+
+    LOOKUP = 'python -c "import brand; print(brand.PRODUCT_NAME)"'
+    SCRIPTS = {
+        "setup.bat": "CreateShortcut",
+        "fix-console-shortcut.bat": "CreateShortcut",
+        "build_exe.bat": "makensis /D",
+    }
+
+    def _python(self):
+        import sys
+        return sys.executable
+
+    def test_the_command_each_script_runs_prints_the_name(self):
+        import brand
+        for name in self.SCRIPTS:
+            body = _read(name)
+            self.assertIn(self.LOOKUP, body, name + " does not read the name from brand")
+            out = subprocess.run([self._python(), "-c",
+                                  "import brand; print(brand.PRODUCT_NAME)"],
+                                 cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(0, out.returncode,
+                             name + ": the name lookup fails: " + out.stderr[-200:])
+            printed = out.stdout.strip()
+            self.assertTrue(printed, name + ": the name lookup prints nothing")
+            self.assertEqual(brand.PRODUCT_NAME, printed, name + ": wrong name")
+
+    def test_an_empty_name_stops_the_script_before_it_creates_anything(self):
+        for name, first_use in self.SCRIPTS.items():
+            lines = _read(name).splitlines()
+            guard = [i for i, line in enumerate(lines)
+                     if line.strip().lower().startswith("if not defined appname")]
+            self.assertEqual(1, len(guard), name + " has no empty-name guard")
+            window = "\n".join(lines[guard[0]:guard[0] + 6]).lower()
+            self.assertIn("exit /b 1", window, name + ": the guard does not fail")
+            self.assertIn("error", window, name + ": the guard says nothing")
+            uses = [i for i, line in enumerate(lines) if first_use in line]
+            self.assertTrue(uses, name + " never uses the name")
+            self.assertLess(guard[0], uses[0],
+                            name + " creates something before it checks the name")
+
+
 class EveryGenerationIsCleanedUp(unittest.TestCase):
     """الاختصار اللي بيشاور على exe اتمسح بيفتح ولا حاجة.
 

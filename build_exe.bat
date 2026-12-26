@@ -42,6 +42,11 @@ if errorlevel 1 (
     exit /b 0
 )
 for /f "usebackq delims=" %%N in (`python -c "import brand; print(brand.PRODUCT_NAME)"`) do set "APPNAME=%%N"
+if not defined APPNAME (
+    echo ERROR: could not read the product name from brand.py.
+    echo Python 3 is needed: run this from the folder that holds brand.py, with python on PATH.
+    exit /b 1
+)
 makensis /DVERSION=%VER% /DPRODUCTNAME=%APPNAME% installer.nsi || ( echo ERROR: makensis failed & exit /b 1 )
 echo.
 echo DONE: dist\Mihbar_Setup_v%VER%.exe
