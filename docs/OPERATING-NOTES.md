@@ -61,7 +61,11 @@ The branch ruleset on main requires 20 contexts: `build`, `docs references resol
 
 ## The windowed job
 
-Workflow `.github/workflows/windows-qt-tests.yml`, "Windowed evidence for #182 (lock, close, queue)", on the branch `probe/poster-windowed-186`. It carries two jobs: "Lock, close and queue tests on the synthetic merge of #182" and "140 toolbar, list height and one outputs row on the synthetic merge". Neither is a required context on main, so a pull request can read "all checks passed" with the job that applies to it never having run. Read on 19 December 2026.
+Workflow `.github/workflows/windows-qt-tests.yml` carries one job, "Qt tests on the real Windows display", and it runs on every pull request to main and on every push to main. It is one of the twenty required contexts listed above, so its result gates a merge; the push run is the record that main still passes it. The job exercises the window's paint path, the close and lock path and the layout guard on a real Windows display - which is why `tests/test_layout_fit.py` skips its real-screen assertion under the offscreen platform the shards use.
+
+The earlier version of this note described two jobs on the branch `probe/poster-windowed-186` and said neither was required. Both halves were wrong by 26 December 2026: the workflow is on main with one job, and that job is required.
+
+One half of this claim cannot be checked from inside the repository: whether a context is required lives in the branch ruleset, and reading it needs administration scope. That half comes from a read of the active ruleset on 25 December 2026 and it is written here with its date for that reason. The other half is checked: `tests/test_the_required_list_matches_the_workflows.py` fails if the document names a context no workflow produces, or if a workflow calls a required job optional.
 
 ## The check and the client must not disagree on the same field
 

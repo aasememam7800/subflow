@@ -23,8 +23,9 @@ on:
   pull_request:
     branches: [ main ]
   # Also after every merge: this is the only job that runs on a real display,
-  # so a push run is the record that main still passes it. It is not a required
-  # context, so a red push run blocks nothing - it is evidence, not a gate.
+  # so a push run is the record that main still passes it. This job IS one of
+  # the required contexts on main (docs/OPERATING-NOTES.md, "Required contexts
+  # on main"), so a red run blocks the next merge until it is green.
   push:
     branches: [ main ]
   workflow_dispatch:
