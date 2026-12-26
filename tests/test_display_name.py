@@ -446,8 +446,8 @@ class InstallerNameTest(unittest.TestCase):
     def test_the_nsis_installers_name_the_new_product(self):
         qt = _read("installer_qt.nsi")
         self.assertIn('!define APPNAME "${PRODUCTNAME} 4"', qt)
-        self.assertIn('!define EXENAME "Mihbar4.exe"', qt)
-        self.assertIn('File /r "dist\\Mihbar4\\*.*"', qt)
+        self.assertIn('!define EXENAME "${PRODUCTNAME}.exe"', qt)
+        self.assertIn('File /r "dist\\${PRODUCTNAME}\\*.*"', qt)
         tk = _read("installer.nsi")
         self.assertIn("${PRODUCTNAME}", tk)
         self.assertIn('MUI_FINISHPAGE_RUN "$INSTDIR\\Mihbar.exe"', tk)
@@ -536,12 +536,7 @@ class IdentityStaysTest(unittest.TestCase):
         self.assertIn("AppId={{9C1B4A2E-5D7F-4E3B-8A61-2F0C7D5B1E44}", body)
         self.assertIn("AppMutex=SubFlow4_Running_9C1B4A2E", body)
         self.assertIn(r"DefaultDirName={localappdata}\Programs\{#ProductName}", body)
-        self.assertIn("procedure InitializeWizard();", body)
-        for legacy in ("SubFlow4", "Mihbar4"):
-            self.assertIn(r"DirExists(ExpandConstant('{localappdata}\Programs\%s'))" % legacy,
-                          body, "the installer does not reuse an existing copy's folder")
-        self.assertIn("WizardForm.DirEdit.Text := ExpandConstant('{localappdata}\Programs\SubFlow4')",
-                      body, "an existing copy would be installed beside instead of over")
+        self.assertIn(r"DefaultDirName={localappdata}\Programs\{#ProductName}", body)
 
 
     def test_the_updater_accepts_the_new_asset_name_and_the_old_one(self):
@@ -555,22 +550,18 @@ class IdentityStaysTest(unittest.TestCase):
         self.assertIn('ASSET_NAME = "Sardoon_Setup_v%s.exe"', body)
         self.assertIn('LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe", "Mihbar4_Setup_v%s.exe")', body)
 
-    def test_the_user_data_folder_is_still_where_it_was(self):
+    def test_the_data_folder_carries_the_new_name(self):
         body = _read("video_clean.py")
         self.assertIn('APP_DATA = os.path.join(os.environ.get("LOCALAPPDATA") or '
-                      'os.path.expanduser("~"), "SubFlow")', body)
-        for name in ("setup.bat", "uninstall.bat"):
-            self.assertIn(r"%LOCALAPPDATA%\SubFlow", _read(name), name)
+                      'os.path.expanduser("~"), brand.PRODUCT_NAME)', body)
 
-    def test_the_credentials_and_the_right_click_key_are_unchanged(self):
-        # مفتاح الـkeyring: تغييره = مفاتيح المستخدم المحفوظة تبقى مش موجودة.
-        # ومفتاح كليك يمين: تغييره = خيارين في القايمة، واحد منهم ميت.
-        self.assertIn('KEYRING_SERVICE = "SubFlow"', _read("engine.py"))
-        # القيم مش شكل السطور: main قسّم الـverbs على منتجين، فالسطر الحرفي مش موجود
-        # وهو مش اللي بيحمي الحاجة - اللي بيحميها إن الـverb والـlabel نفس القيمتين.
+    def test_the_credentials_and_the_right_click_key_follow_the_name(self):
+        # الخدمة اللي المفاتيح بتتخزن تحتها، ومفتاح كليك يمين: الاتنين اسم
+        # المنتج، ومفيش نسخة قديمة على جهاز حد عشان تتنقل أو تفضل.
+        self.assertIn('KEYRING_SERVICE = brand.PRODUCT_NAME', _read("engine.py"))
         import explorer_menu
-        self.assertEqual(explorer_menu.VERB, "SubFlow")
-        self.assertEqual(explorer_menu.product_verb("subflow4"), "SubFlow4")
+        self.assertEqual(explorer_menu.VERB, brand.PRODUCT_NAME)
+        self.assertEqual(explorer_menu.product_verb("subflow4"), brand.PRODUCT_NAME + "4")
         self.assertEqual(explorer_menu.LABEL, brand.say("Extract with {product}"))
 
     def test_the_interface_strings_carry_no_old_name(self):

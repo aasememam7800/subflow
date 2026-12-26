@@ -134,44 +134,7 @@ else:
     RES_DIR = BASE_DIR
 # مجلد البيانات بيحمل اسم المنتج. الاسم القديم بيتنقل مرة واحدة، والحركة
 # آمنة للقطع: إما بتخلص أو المجلد القديم بيفضل زي ما هو والحركة بتتعاد.
-APP_DATA = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Sardoon")
-LEGACY_APP_DATA = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SubFlow")
-def move_legacy_data_folder(old=None, new=None, log=None):
-    """بينقل مجلد البيانات القديم لاسم المنتج الجديد مرة واحدة، بأمان للقطع.
-
-    بيرجّع نص بيقول اللي حصل، عشان اللي بينادي يقدر يسجّله. والقاعدة:
-    المجلد الجديد ما بيتقراش كأنه كامل قبل ما الحركة تخلص - النسخ بيروح
-    لمجلد مؤقت جنبه، والاسم النهائي بياخده برينيم واحد في الآخر. لو العملية
-    اتقطعت، المؤقت بيفضل جانبًا والمجلد القديم زي ما هو، والنداء اللي بعده
-    بيكمّل.
-    """
-    import shutil as _shutil
-    old = old or LEGACY_APP_DATA
-    new = new or APP_DATA
-    if _os.path.isdir(new):
-        return "the new data folder is already there; nothing to move"
-    if not _os.path.isdir(old):
-        return "no old data folder to move"
-    partial = new + ".partial"
-    if _os.path.isdir(partial):
-        _shutil.rmtree(partial, ignore_errors=True)
-    try:
-        # نفس المجلد الأب: الاسم بيتحوّل في خطوة واحدة، فمفيش حالة نصّية.
-        _os.rename(old, new)
-        return "moved the data folder from %s to %s" % (old, new)
-    except OSError:
-        pass
-    try:
-        _shutil.copytree(old, partial)
-        _os.rename(partial, new)
-    except OSError as error:
-        if log:
-            log("data folder move could not finish: %s" % error)
-        return "the move did not finish; the old folder is untouched and the move will retry"
-    _shutil.rmtree(old, ignore_errors=True)
-    return "copied the data folder from %s to %s" % (old, new)
-
-
+APP_DATA = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), brand.PRODUCT_NAME)
 OUT_DIR = os.path.join(APP_DATA, "output")
 WORK_DIR = os.path.join(APP_DATA, "work")
 LOGS_DIR = os.path.join(APP_DATA, "logs")

@@ -16,6 +16,7 @@ import traceback
 import sys as _sys
 import threading
 
+import brand
 import exports as _exports
 import i18n as _i18n
 import video_clean as _vc
@@ -431,7 +432,7 @@ def default_engine():
     return _translate.DEFAULT_ENGINE
 
 
-KEYRING_SERVICE = "SubFlow"
+KEYRING_SERVICE = brand.PRODUCT_NAME
 KEY_FIELDS = ("deepl_key", "google_cloud_key")
 
 

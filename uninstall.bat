@@ -1,6 +1,8 @@
 @echo off
 setlocal
-set "DEST=%LOCALAPPDATA%\SubFlow"
+for /f "delims=" %%D in ('python -c "import brand; print(brand.PRODUCT_NAME)" 2^>nul') do set "NAME=%%D"
+if not defined NAME ( echo ERROR: the product name could not be read & exit /b 1 )
+set "DEST=%LOCALAPPDATA%\%NAME%"
 
 echo ==============================================
 echo   uninstall
@@ -18,7 +20,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[Environment]::GetFol
 REM قايمة كليك يمين بتاعتنا، فبتمشي مع البرنامج: خيار ميت على كل ملف أسوأ من مفيش خيار
 REM المفتاح ده بتاع SubFlow (Tk) وبس. SubFlow 4 بيكتب مفتاحه هو (SubFlow4) وبيمسحه
 REM uninstaller بتاعه، فالبرنامجين مش بيشيلوا قايمة بعض.
-reg delete "HKCU\Software\Classes\*\shell\SubFlow" /f >nul 2>nul
+if exist "%DEST%\explorer_menu.py" "%PYEXE%" "%DEST%\explorer_menu.py" --unregister-shell >nul 2>nul
 
 if not exist "%DEST%" (
     echo The program folder was not found. Nothing to remove.

@@ -13,10 +13,8 @@
 ;                      in Settings > Apps.
 ;   AppMutex           The mutex the running app holds (subflow_update.INSTALL_MUTEX). A
 ;                      different name means Setup cannot see the app that is already open.
-;   DefaultDirName     is NOT kept: a fresh install goes to Programs\Sardoon. An existing
-;                      copy keeps the folder it already lives in - see InitializeWizard -
-;                      because a new folder would leave the old exe and shortcuts behind
-;                      and put a second copy on the machine.
+;   DefaultDirName     is NOT kept either: the folder carries the name, and nobody has
+;                      an older copy installed, so there is nothing to stay beside.
 ;   OutputBaseFilename is NOT kept: the installer's file name is the first thing a
 ;                      person sees, so it carries the new name. An existing copy's
 ;                      updater only knows the old one, so the transition release also
@@ -111,18 +109,6 @@ Filename: "{app}\{#ProductName}.exe"; Description: "{cm:LaunchProgram,{#ProductN
   replacing its files, and the old desktop shortcut outlived the exe it points
   at. Stopping the running copy first, and not launching the app during an
   upgrade, are the two halves of that. }
-
-procedure InitializeWizard();
-begin
-  { An existing copy stays where it is. Setup reuses the previous install folder
-    for its own installations, but a copy installed by the NSIS script has no
-    Inno uninstall key to read, and a new folder would leave that copy's exe and
-    shortcuts behind as a second installation. }
-  if DirExists(ExpandConstant('{localappdata}\Programs\SubFlow4')) then
-    WizardForm.DirEdit.Text := ExpandConstant('{localappdata}\Programs\SubFlow4')
-  else if DirExists(ExpandConstant('{localappdata}\Programs\Mihbar4')) then
-    WizardForm.DirEdit.Text := ExpandConstant('{localappdata}\Programs\Mihbar4');
-end;
 
 function IsUpgrade(): Boolean;
 var

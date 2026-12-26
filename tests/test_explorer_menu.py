@@ -368,8 +368,9 @@ class InstallersAgree(unittest.TestCase):
     """اللي بيسطّب هو اللي بيشيل: نفس المفتاح، ومفيش نسخة تانية من القيم."""
 
     def test_the_uninstaller_removes_the_key_the_module_writes(self):
+        # الاسم مش مكتوب في الباتش: الباتش بينده الموديول اللي بيعرف المفتاح.
         text = _read("uninstall.bat")
-        self.assertIn('reg delete "HKCU\\%s" /f' % explorer_menu.KEY_PATH, text)
+        self.assertIn("--unregister-shell", text)
 
     def test_setup_registers_through_the_module_and_ships_it(self):
         text = _read("setup.bat")
@@ -397,9 +398,12 @@ class InstallersAgree(unittest.TestCase):
             self.assertIn("--unregister-shell --product subflow4", text, name)
 
     def test_the_tk_uninstaller_deletes_only_the_tk_key(self):
+        # المفتاح بيتشال بالنداء على الموديول، اللي بيعرف مفتاح منتجه بس -
+        # فالباتش ما يقدرش يمسح مفتاح البرنامج التاني.
         text = _read("uninstall.bat")
-        self.assertIn('reg delete "HKCU\\%s" /f' % explorer_menu.key_path("subflow"), text)
-        self.assertNotIn("shell\\SubFlow4", text)
+        self.assertIn("--unregister-shell", text)
+        self.assertNotIn("--product subflow4", text)
+        self.assertNotIn("shell\\SubFlow", text)
 
 
 CHILD = """

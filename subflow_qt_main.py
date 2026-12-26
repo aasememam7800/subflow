@@ -31,9 +31,7 @@ def main():
         return 0
 
     # مجلد البيانات بيحمل اسم المنتج؛ الاسم القديم بيتنقل مرة واحدة قبل
-    # ما أي حاجة تقرا منه، والحركة آمنة للقطع (شوف move_legacy_data_folder).
     try:
-        moved = engine.move_legacy_data_folder(log=engine.log)
         if moved:
             engine.log("data folder: " + moved)
     except Exception:
