@@ -422,11 +422,20 @@ class EvaluateTests(unittest.TestCase):
     # on its head and a green verdict/code check.
 
     def test_a_readiness_record_must_name_the_code_record_it_rests_on(self):
+        """The missing-field rule, not any error that happens to name the field.
+
+        Both this rule and the wrong-type rule mention `code_comment_id`, so a
+        test that looks for the field name alone goes green when this rule is
+        deleted and the type check catches the None instead. The assertion is
+        the sentence this rule owns, and it says the other rule did not fire.
+        """
         rec = record(layer="readiness")
         del rec["code_comment_id"]
         with self.assertRaises(vr.VerdictError) as caught:
             vr.validate(rec)
-        self.assertIn("code_comment_id", str(caught.exception))
+        message = str(caught.exception)
+        self.assertIn("must name the code record it rests on", message)
+        self.assertNotIn("positive integer", message)
 
     def test_a_code_record_may_not_name_a_code_record(self):
         with self.assertRaises(vr.VerdictError) as caught:
