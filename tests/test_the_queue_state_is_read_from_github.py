@@ -65,11 +65,99 @@ class TheStateComesFromThePullRequest(unittest.TestCase):
         queue_state.refresh("1. One. #497\n2. Two. #505\n3. Three.\n", lookup)
         self.assertEqual([497, 505], asked)
 
+    def test_two_numbers_on_one_line_are_refused(self):
+        """سطر فيه رقمين مش سطر: الحالة اللي هتتكتب عليه مش معروفة."""
+        with self.assertRaises(ValueError) as caught:
+            self.refresh("3. Wait for #498 before landing #505.\n", {498: "MERGED #498"})
+        self.assertIn("#498", str(caught.exception))
+        self.assertIn("#505", str(caught.exception))
+
+    def test_one_number_anywhere_on_the_line_is_the_item_s(self):
+        self.assertEqual("4. Landing #506 next. **OPEN PR #506**\n",
+                         self.refresh("4. Landing #506 next.\n", {506: "OPEN PR #506"}))
+
     def test_the_rest_of_the_file_is_untouched(self):
         text = "# The queue\n\nSome prose about the order.\n\n## NOW\n\n1. An item. #497\n"
         self.assertEqual("# The queue\n\nSome prose about the order.\n\n## NOW\n\n"
                          "1. An item. #497 **MERGED #497**\n",
                          self.refresh(text, {497: "MERGED #497"}))
+
+
+class GithubIsAskedAndAnswered(unittest.TestCase):
+    """الوظيفة الوحيدة اللي بتكلم GitHub - متختبرة على ردود مسجلة.
+
+    refresh() بتاخد جدول جاهز، فكل التستات اللي فوق بتعدي لو github() نفسها
+    بتغلط. الفرق بين مقفول ومتدمج موجود هنا وبس، والملف ده اللي بيفضل أمين
+    على حالة القائمة - فلازم يتسأل عن الحالتين.
+    """
+
+    class Response(object):
+        def __init__(self, payload):
+            import json
+            self.payload = json.dumps(payload).encode("utf-8")
+
+        def read(self):
+            return self.payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def ask(self, issue, pull=None, token="t"):
+        import queue_state
+        asked = []
+
+        def urlopen(request, timeout=None):
+            asked.append(request.full_url)
+            if request.full_url.endswith("/pulls/1") or "/pulls/" in request.full_url:
+                return self.Response(pull or {})
+            return self.Response(issue)
+
+        original = queue_state.urllib.request.urlopen
+        queue_state.urllib.request.urlopen = urlopen
+        try:
+            answer = queue_state.github("owner/repo", 1, token)
+        finally:
+            queue_state.urllib.request.urlopen = original
+        return answer, asked
+
+    def test_an_open_pull_request_reads_open(self):
+        answer, asked = self.ask({"state": "open", "pull_request": {"url": "x"}})
+        self.assertEqual("OPEN PR #1", answer)
+        self.assertEqual(1, len(asked), "an open pull request does not need the second question")
+
+    def test_a_merged_pull_request_reads_merged(self):
+        answer, _ = self.ask({"state": "closed", "pull_request": {"url": "x"}},
+                             {"merged": True})
+        self.assertEqual("MERGED #1", answer)
+
+    def test_a_pull_request_closed_without_merging_reads_closed(self):
+        """الحالة اللي مالهاش سابقة في تاريخ المستودع: مقفول من غير دمج."""
+        answer, _ = self.ask({"state": "closed", "pull_request": {"url": "x"}},
+                             {"merged": False})
+        self.assertEqual("CLOSED #1", answer)
+
+    def test_a_closed_issue_that_is_not_a_pull_request_is_refused(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.ask({"state": "open"})
+        self.assertIn("not a pull request", str(caught.exception))
+
+    def test_no_token_is_refused_before_anything_is_asked(self):
+        import os
+        import queue_state
+        kept = {name: os.environ.get(name) for name in ("GITHUB_TOKEN", "GH_TOKEN")}
+        try:
+            for name in kept:
+                os.environ.pop(name, None)
+            with self.assertRaises(SystemExit) as caught:
+                queue_state.main([])
+            self.assertIn("token", str(caught.exception))
+        finally:
+            for name, value in kept.items():
+                if value is not None:
+                    os.environ[name] = value
 
 
 if __name__ == "__main__":
