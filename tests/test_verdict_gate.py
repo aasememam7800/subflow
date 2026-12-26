@@ -152,6 +152,12 @@ class TheRunSummaryNamesWhatWasNotCounted(unittest.TestCase):
         self.assertIn("Verdict blocks that were not counted", summary,
                       "the block never reaches the run summary")
         self.assertIn("8083420915", summary)
+        # العنوان لوحده بيقول "مش محسوب" من غير ما يقول إيه اللي مش محسوب،
+        # والجملة اللي تحته هي اللي بتفرّق بين بلوك مكسور وبلوك مرفوض.
+        self.assertIn("unreadable, or readable but refused", summary,
+                      "the summary does not say which kinds land here")
+        self.assertIn("prose that does not say who wrote it", summary,
+                      "the summary does not name the prose refusal")
 
     def test_a_clean_decision_says_nothing(self):
         out, summary = self.run_program({
