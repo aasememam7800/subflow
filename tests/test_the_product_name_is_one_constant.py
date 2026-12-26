@@ -40,6 +40,7 @@ IDENTITY = re.compile(
     r"|Mihbar_Setup"        # اسم ملف المثبّت
     r"|dist\\Mihbar"        # مجلد البناء
     r"|Mihbar\.lnk"         # الاختصار القديم اللي بيتشال بالاسم القديم
+    r"|Mihbar 4\.lnk"       # واختصار نسخة Qt، بيتشال عند التركيب برضه
     r"|Mihbar4\.bat"        # مشغّل النسخة
     r'|exe_name="Mihbar"'   # الستامب في الـspec
     r'|_generated_version_resource\("Mihbar"'  # التست بيبني الستامب بنفس الاسم
