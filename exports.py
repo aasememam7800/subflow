@@ -65,7 +65,9 @@ def vtt_text(text):
                     escaped = "<%s>%s</%s>" % (tag, escaped, tag)
             pieces.append(escaped)
         out.append("".join(pieces))
-    return "\n".join(out)
+    # السطر الفاضي في WebVTT فاصل، مش سطر: لو طلع سطر فاضي جوه الكارت، الكارت
+    # بيتقفل عنده والباقي بيبقى بره. فالسطور اللي مافيهاش حاجة بتتشال.
+    return "\n".join(line for line in out if line.strip())
 
 
 

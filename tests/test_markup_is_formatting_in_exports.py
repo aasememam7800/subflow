@@ -177,6 +177,36 @@ class ASpanAcrossALineBreak(unittest.TestCase):
         self.assertNotIn("&lt;i&gt;", xml, "the tag was printed as text")
         self.assertIn("and a second", xml)
 
+    def test_a_tags_only_line_does_not_swallow_the_cue(self):
+        """سطر كله وسوم جنب سطر فيه كلام: الكارت لازم يوصل بجسمه.
+
+        الحكم على «كله وسوم» كان على الكارت قبل القسمة، فسطر `<i></i>` كان
+        بيطلع سطر فاضي - والسطر الفاضي في WebVTT بيقفل الكارت، فالنص اللي في
+        السطر التاني بيبقى بره الكارت خالص. ده مش تنسيق غلط، ده ترجمة ضايعة.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "tags.srt")
+            with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:02,000\n<i></i>\nthe words that must ship\n\n")
+            rows = subtitles.read_subs(path)
+            target = os.path.join(folder, "tags.vtt")
+            exports.write_vtt(target, rows)
+            with io.open(target, encoding="utf-8") as handle:
+                text = handle.read()
+        cue = text.split("--> 00:00:02.000", 1)[1]
+        self.assertIn("the words that must ship", cue,
+                      "the cue lost its body: an empty line closed it")
+        self.assertIn("&lt;i&gt;&lt;/i&gt;", cue,
+                      "the tags-only line was dropped instead of shipped as the text the person wrote")
+
+    def test_a_blank_line_inside_a_cue_does_not_end_it(self):
+        """السطر الفاضي فاصل في WebVTT: الكاتب ما يطلّعوش جوه كارت."""
+        written = exports.vtt_text("first\n\nsecond")
+        self.assertIn("first", written)
+        self.assertIn("second", written)
+        self.assertNotIn("\n\n", written,
+                         "an empty line was written into the cue, which ends it")
+
     def test_the_ssa_keeps_it_too(self):
         with tempfile.TemporaryDirectory() as folder:
             _path, rows = self.rows(folder)
