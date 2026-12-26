@@ -28,7 +28,7 @@ SKIP_DIRS = {".git", "__pycache__", "build", "dist", "node_modules"}
 # الهوية اللي مش بتتغيّر: السطور اللي فيها الاسم القديم لأن ده اسم ملف على
 # الجهاز أو مفتاح في الريجستري، مش اسم بيقراه الشخص.
 IDENTITY = re.compile(
-    r"Mihbar\.exe|Mihbar4|Mihbar_Setup|dist\\Mihbar|Mihbar\.lnk|"
+    r"Mihbar\.exe|Mihbar4|Mihbar4\.bat|Mihbar_Setup|dist\\Mihbar|Mihbar\.lnk|"
     r'exe_name="Mihbar"|_generated_version_resource\("Mihbar"|'
     r'"subflow.spec", "Mihbar"|SubFlow|aasememam7800/subflow|\.subflow')
 

@@ -58,7 +58,6 @@ import tarfile
 import tempfile
 import time
 import traceback
-import brand
 import unittest
 from pathlib import Path
 
@@ -1126,6 +1125,11 @@ def main(argv):
         problem = "the Python version could not be read"
     if problem:
         try:
+            # اسم المنتج بيتقرا من مكانه بعد ما الجذر يبقى على المسار: الملف ده
+            # بيتشغّل من tools/، و brand.py في الجذر.
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            import brand
             print("%s %s (%s). No tests were run."
                   % (brand.PRODUCT_NAME, problem, sys.executable),
                   file=sys.stderr)
