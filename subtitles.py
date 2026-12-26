@@ -925,32 +925,65 @@ def ass_literal(text):
 
 
 _EMPHASIS_TAG = re.compile(r"</?([ibu])>", re.IGNORECASE)
+_EMPHASIS = ("b", "i", "u")
+
+
+def _matched_tags(value):
+    """الوسوم اللي ليها قفلة: {بداية: (نهاية, الوسم, مقفول؟)}.
+
+    الوسم اللي اتفتح وما اتقفلش، أو اللي بيقفل حاجة مش مفتوحة، مش وسم: مالوش
+    معنى واحد. `<i>open` لو اتفسّر «مايل لحد آخر السطر» يبقى إحنا اخترعنا
+    قفلة المستخدم ما كتبهاش، ولو اتكتب في VTT كده الملف بيبقى غير صالح
+    واللاعب ممكن يميل باقي الكارت أو باقي الملف. فالقرار: الوسم غير المتطابق
+    بيفضل نص زي ما هو، وده نفس قاعدة الوسم اللي ما بنعرفوش.
+    """
+    matched = {}
+    open_tags = []
+    for match in _EMPHASIS_TAG.finditer(value):
+        tag = match.group(1).lower()
+        if match.group(0).startswith("</"):
+            for position in range(len(open_tags) - 1, -1, -1):
+                if open_tags[position][0] == tag:
+                    opened = open_tags.pop(position)
+                    matched[opened[1]] = (opened[2], tag, False)
+                    matched[match.start()] = (match.end(), tag, True)
+                    break
+        else:
+            open_tags.append((tag, match.start(), match.end()))
+    return matched
 
 
 def markup_runs(text):
     """المقاطع اللي السطر بيتكوّن منها: (نص, bold, italic, underline).
 
     الوسوم اللي بنعرفها تلاتة - <i> و<b> و<u> - ودي اللي الحرق بيرسمها. أي وسم
-    تاني بيفضل نص، لأن اللي مش معروف ما ينفعش يتفسّر: <font color> مش تأكيد،
-    ولو شيلناه بنكون غيّرنا كلام المستخدم بدل ما ننسّقه.
+    تاني بيفضل نص، والوسم غير المتطابق بيفضل نص كمان: اللي مش مفهوم ما ينفعش
+    يتفسّر.
 
-    التبديل boolean مش مكدّس: `<i>a<b>b</i>c</b>` حالة غلط في المستخدم، والقرار
-    هنا إن الوسم اللي بيتفتح بيقفل باللي يقفله، مش بترتيب تخيلي.
+    السطر اللي كله وسوم (`<i></i>`) مالوش كلام يتنسّق، فبيرجع زي ما هو: كارت
+    فاضي في كل صيغة بيبان زي ملف اتظبط، والنص الخام بيوري المستخدم اللي كتبه.
     """
     value = str(text or "")
+    matched = _matched_tags(value)
     runs = []
-    state = {"b": False, "i": False, "u": False}
+    state = dict.fromkeys(_EMPHASIS, False)
+    segment_start = 0
     position = 0
-    for match in _EMPHASIS_TAG.finditer(value):
-        if match.start() > position:
-            runs.append((value[position:match.start()],
-                         state["b"], state["i"], state["u"]))
-        state[match.group(1).lower()] = not match.group(0).startswith("</")
-        position = match.end()
-    if position < len(value):
-        runs.append((value[position:], state["b"], state["i"], state["u"]))
-    if not runs:
-        runs.append(("", False, False, False))
+    while position < len(value):
+        if position in matched:
+            end, tag, closing = matched[position]
+            if position > segment_start:
+                runs.append((value[segment_start:position],
+                             state["b"], state["i"], state["u"]))
+            state[tag] = not closing
+            position = end
+            segment_start = end
+            continue
+        position += 1
+    if segment_start < len(value):
+        runs.append((value[segment_start:], state["b"], state["i"], state["u"]))
+    if not "".join(run[0] for run in runs).strip():
+        return [(value, False, False, False)]
     return runs
 
 
