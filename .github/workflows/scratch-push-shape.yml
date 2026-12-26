@@ -1,0 +1,30 @@
+name: Scratch push shape probe
+
+# تجربة، مش جزء من البوابة: الشكل اللي اتضاف في #500 (push على فرع) اتسبب في
+# startup_failure من غير ولا جوب. الملف ده بيسأل سؤال واحد: الشكل ده بيبدأ
+# أصلًا على فرع، ولا الشكل نفسه هو المشكلة؟ بيتشال بعد التجربة.
+
+on:
+  push:
+    branches: [ scratch/push-shape-probe ]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Pull request number to re-evaluate'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scratch-push-shape-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: the shape starts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: say what fired
+        run: echo "event $GITHUB_EVENT_NAME on $GITHUB_REF"
