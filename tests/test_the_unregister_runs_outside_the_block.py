@@ -80,5 +80,27 @@ class TheUnregisterIsOutsideAnyBlock(unittest.TestCase):
                          "sets are expanded too early")
 
 
+    def test_the_windows_job_measures_the_registry_not_the_message(self):
+        """ويندوز هو اللي بيقيس: المفتاح اختفى، مش إن السطر طبع كلمة.
+
+        الشكل بيتقاس هنا، والتأثير بيتقاس في جوب Qt على ويندوز - لأنه الجهاز
+        الوحيد في المستودع اللي عنده cmd.exe وريجستري حقيقي. الرسالة بتتسجل
+        وبتتقرا، بس ما بيتحكمش عليها: رسالة "اتشال" فوق مفتاح لسه موجود هي
+        بالظبط العيب اللي الجوب موجود عشانه.
+        """
+        path = os.path.join(ROOT, ".github", "workflows", "windows-qt-tests.yml")
+        with io.open(path, encoding="utf-8") as handle:
+            body = handle.read()
+        start = body.index("The source uninstall removes the right-click entry")
+        step = body[start:]
+        self.assertIn("--register-shell", step, "the step does not register the entry first")
+        self.assertIn("uninstall.bat < nul", step, "the step does not run the uninstall")
+        self.assertIn("Test-Path -LiteralPath $key", step)
+        self.assertIn("is still there", step,
+                      "the step does not fail when the key survives")
+        self.assertIn('ForEach-Object { "uninstall: $_" }', step,
+                      "the printed message is not merely logged")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
