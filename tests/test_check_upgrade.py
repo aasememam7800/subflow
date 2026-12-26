@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -513,6 +514,28 @@ class WorkflowWiringTest(unittest.TestCase):
                          "the shortcuts are still left to best-effort [InstallDelete]")
         self.assertIn("could not be removed", iss,
                       "a shortcut the installer could not remove is not named")
+
+    def test_the_installer_names_exactly_the_old_shortcuts_and_reports_deletefile(self):
+        """الأسامي بالظبط، والنجاح هو ناتج DeleteFile مش ثابت.
+
+        Inno ما بتشتغلش هنا، فالـ.iss بيتقرا نص والتشغيل الحقيقي في الجوب على
+        ويندوز - وعشان كده النص لازم يكون بالظبط. اسم غلط في القايمة يعني
+        اختصار قديم بيفضل على سطح المكتب، و`if True then` يعني المثبّت بيقول
+        إنه مسح اختصار وهو ما مسحوش.
+        """
+        with open(os.path.join(ROOT, "installer_qt.iss"), encoding="utf-8") as handle:
+            iss = handle.read()
+        # القسم نفسه، من أول السطر: تعليق بينادي على [Code] مش هو القسم.
+        header = re.search(r"^\[Code\]", iss, re.M)
+        self.assertIsNotNone(header, "no [Code] section")
+        code = iss[header.end():]
+        names = re.findall(r"Names\[\d\] := '([^']+)';", code)
+        self.assertEqual(["SubFlow 4.lnk", "SubFlow.lnk", "Mihbar 4.lnk", "Mihbar.lnk"], names,
+                         "the installer does not remove exactly the previous build's shortcuts")
+        self.assertIn("if DeleteFile(Shortcut) then", code,
+                      "the removal is not gated by DeleteFile's own result")
+        self.assertNotIn("if True then", code,
+                         "a constant decides whether a shortcut was removed")
 
     def test_the_wait_for_the_upgraded_exe_is_bounded_and_a_missing_one_fails(self):
         """الانتظار 30 ثانية محدود، وغياب الملف بعدها فشل - والاتنين محتاجين حماية."""
