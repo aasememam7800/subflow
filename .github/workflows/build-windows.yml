@@ -796,7 +796,6 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_MEDIA_SOURCE=committed e2e/arabic-sample.mp3 (real Arabic speech)'
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_SRC=ar'
           Add-Content -Path $env:GITHUB_ENV -Value 'E2E_DST=en'
-          Add-Content -Path $env:GITHUB_ENV -Value 'E2E_EXPECTED_CHECKS=25'
 
       - name: Cache the models the end-to-end run needs
         if: steps.scope.outputs.docs_only != 'true'
@@ -872,22 +871,30 @@ jobs:
             exit 1
           }
           if (-not (Select-String -Path $report -Pattern '^result: PASS' -Quiet)) { Write-Error 'the e2e report does not say PASS'; exit 1 }
-          # The count is what this step grades, and it is compared for equality
-          # below. Wall-clock time is not: with the models restored from the
-          # cache the whole step legitimately finishes in about four seconds, so
-          # a seconds threshold would fail a good run and a low one would catch
-          # nothing.
-          $summary = (Select-String -Path $report -Pattern '^result: PASS \((\d+) checks, 0 failed\)$').Matches
-          if (-not $summary) { Write-Error 'the e2e report has no "result: PASS (N checks, 0 failed)" line'; exit 1 }
+          # The gate is skips, not a count. A count grades one run shape: a
+          # check that disappeared - deleted, or skipped because its gate
+          # changed - only made the number smaller, and a smaller number under a
+          # floor passed. The report now names every check it registered and
+          # every one it skipped, and PASS means zero of both, so a skipped
+          # check cannot hide behind a total. The registry is e2e_smoke.CHECKS
+          # and its ids are pinned by
+          # tests/test_the_e2e_checks_cannot_skip_silently.py.
+          # Wall-clock time is not graded either: with the models restored from
+          # the cache the whole step legitimately finishes in about four
+          # seconds, so a seconds threshold would fail a good run and a low one
+          # would catch nothing.
+          $summary = (Select-String -Path $report -Pattern '^result: PASS \((\d+) checks, 0 failed, 0 skipped\)$').Matches
+          if (-not $summary) { Write-Error 'the e2e report is not "result: PASS (N checks, 0 failed, 0 skipped)": a registered check failed or was skipped'; exit 1 }
           $checks = [int]$summary[0].Groups[1].Value
           "e2e_checks=$checks"
-          # The count is the number this run performs, not a floor under it. A
-          # floor of 17 against a run that performs 25 let a check disappear -
-          # deleted, or skipped because its gate changed - and still pass. The
-          # number here is the same number e2e_smoke.EXPECTED_CHECKS holds, and
-          # tests/test_the_e2e_check_count_has_one_source.py fails if the two
-          # ever disagree.
-          if ($checks -ne [int]$env:E2E_EXPECTED_CHECKS) { Write-Error "the e2e run reported $checks checks, expected exactly $($env:E2E_EXPECTED_CHECKS): a check was removed or skipped"; exit 1 }
+          # The census in the report has to agree with the count: registered is
+          # what the registry holds, checks is what reported. They differ only
+          # when a registered check never reported, which the report also fails
+          # on - this line puts the numbers in the job log next to it.
+          $registered = (Select-String -Path $report -Pattern '^registered checks: (\d+)$').Matches
+          if (-not $registered) { Write-Error 'the e2e report does not say how many checks it registered'; exit 1 }
+          "e2e_registered=$($registered[0].Groups[1].Value)"
+          if ([int]$registered[0].Groups[1].Value -ne $checks) { Write-Error "the e2e run registered $($registered[0].Groups[1].Value) checks and reported ${checks}: a registered check never reported"; exit 1 }
           # The named checks stay as well: the count says how many ran, not
           # which. A missing name is a failure, not a smaller number.
           $required = @(

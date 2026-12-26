@@ -23,8 +23,11 @@ tiny/argos مبيثبتش حاجة عن النسخة اللي المستخدم �
 للتفريغ، وبعده `auto_after` للترتيب والترجمة والحرق، فمفيش مسار تاني
 مكتوب مخصوص للاختبار.
 
-كل فحص بيرجع (اسم، نجح؟، تفصيل)، والنتيجة كلها بتتكتب JSON لو اتطلب
-`--json`، وكود الخروج 1 لو أي فحص فشل.
+كل فحص مسجّل في `CHECKS` بمعرّف ثابت وشرط بيقول إمتى ينفع يشتغل. التشغيل
+بيمشي على السجل: كل فحص بيتنفذ أو بيتخطى بسبب مكتوب في التقرير، والفحص
+المسجّل اللي محدش بلّغ عنه بيفشّل التشغيل. مفيش عدّاد: العدّاد كان بيقيس
+رقم في تشغيل واحد بعينه، وما بيفرقش بين فحص ما اشتغلش وفحص اتشال.
+والنتيجة كلها بتتكتب JSON لو اتطلب `--json`، وكود الخروج 1 لو أي فحص فشل.
 """
 import argparse
 import json
@@ -56,13 +59,6 @@ NOT_COVERED_HERE = {
                      "checks would have nothing to read",
 }
 
-# عدد الفحوص اللي تشغيل الـCI بيعمله بالظبط: نفس الوسائط اللي في
-# build-windows.yml (--negative-control و--defaults-run، ومن غير أي تجاوز
-# للإعدادات أو للموديل والمحرك). الرقم ده عقد مش حد أدنى: فحص اختفى - اتشال،
-# أو اتخطّى لأن الشرط اللي بيشغّله اتغيّر - بيمين الرقم ده والتشغيل بيفشل،
-# بدل ما يعدّي تحت رقم أصغر. الحد الأدنى كان بيسمح بالضبط بكده: 17 وهو بيعمل
-# 25، فأي فحص يختفي بيسيب الرقم فوق الحد وما حدش بياخد باله.
-EXPECTED_CHECKS = 25
 
 # اللي الفحص بيفرضه على إعدادات الترجمة والحرق: مصدر وهدف وموضع وكلمات
 # موقوتة. دي مش إعدادات البرنامج الافتراضية، والجهاز اللي بيشغّل الفحص
@@ -120,6 +116,26 @@ def probe_size(ffprobe, path):
         return (int(width), int(height))
     except ValueError:
         return (0, 0)
+
+
+def probe_streams(ffprobe, path):
+    """(فيه فيديو؟، فيه صوت؟) من الملف نفسه، أو None لو مقدرناش نقراه.
+
+    الحجم مش دليل على إن الملف فيديو: ملف نصي 200 كيلوبايت كان بيعدّي
+    فحص الحرق لأن الفحص كان بيقيس البايتات. اللي بيثبت الحرق هو إن الملف
+    اللي اتسلّم فيه ستريم فيديو وطوله بيتقري منه.
+    """
+    if not ffprobe or not path or not os.path.exists(path):
+        return None
+    code, out, _err = _run([ffprobe, "-v", "error", "-show_entries",
+                            "stream=codec_type", "-of",
+                            "default=nw=1:nk=1", path])
+    if code != 0:
+        return None
+    kinds = [line.strip() for line in out.splitlines() if line.strip()]
+    if not kinds:
+        return None
+    return ("video" in kinds, "audio" in kinds)
 
 
 def gray_frame(ffmpeg, path, at):
@@ -202,6 +218,8 @@ def file_text(path):
 class Report(object):
     def __init__(self):
         self.checks = []
+        self.skipped = []
+        self.unreported = []
 
     def add(self, name, passed, detail=""):
         self.checks.append({"check": name, "ok": bool(passed),
@@ -209,11 +227,117 @@ class Report(object):
         print("  %s  %-34s %s" % ("PASS" if passed else "FAIL", name, detail))
         return bool(passed)
 
+    def skip(self, name, reason):
+        """فحص مش داخل التشغيل ده، بسبب مكتوب: مش فحص اختفى."""
+        self.skipped.append({"check": name, "reason": str(reason)[:400]})
+        print("  SKIP  %-34s %s" % (name, str(reason)[:400]))
+
+    @property
+    def failed(self):
+        return [item for item in self.checks if not item["ok"]]
+
     @property
     def ok(self):
         # all() على تقرير فاضي بترجع True: تشغيل ما عملش ولا فحص كان بيقول
-        # «نجح». مفيش فحص معناه مفيش دليل، مش دليل على النجاح.
-        return bool(self.checks) and all(item["ok"] for item in self.checks)
+        # «نجح». مفيش فحص معناه مفيش دليل، مش دليل على النجاح. والفحص
+        # المسجّل اللي محدش بلّغ عنه دليل ناقص، مش فحص ناجح.
+        return bool(self.checks) and not self.failed and not self.unreported
+
+
+# ---------- سجل الفحوص ----------
+
+# السجل هو المصدر الوحيد للفحوص: لكل فحص معرّف ثابت، واسم، وشرط بيقول
+# إمتى ينفع يشتغل. التشغيل بيمشي عليه بالترتيب، فمفيش فحص بيختفي لما
+# الشرط اللي حواليه في الكود يتغيّر: اللي شرطه مش متحقق بيتكتب SKIP مع
+# السبب، واللي في السجل ومحدش بلّغ عنه بيتكتب FAIL في آخر التشغيل.
+#
+# ليه ده بدل عدّاد: العدّاد كان بيقارن رقم في تشغيل واحد بعينه (تشغيل
+# الـCI)، فأي تشغيل تاني كان بيعدّي بأي عدد، والفحص اللي بيختفي ما كانش
+# بيفرق عن فحص ما اشتغلش - الاتنين كانوا «رقم أقل»، والرقم ده ما كانش
+# بيتقاس في مكان تاني. المعرّف الثابت هو اللي بيفرّق.
+CHECKS = []
+
+
+def check(check_id, name, run, when=None, why_not=None):
+    """يسجّل فحص: معرّف ثابت، اسم، والشرط اللي بيخلّيه ينفع يشتغل."""
+    CHECKS.append({"id": check_id, "name": name, "run": run,
+                   "when": when, "why_not": why_not})
+
+
+def _skip_reason(entry, context):
+    why_not = entry.get("why_not")
+    if callable(why_not):
+        try:
+            return why_not(context)
+        except BaseException:
+            pass
+    elif why_not:
+        return why_not
+    return "the run did not reach this check"
+
+
+class Harness(object):
+    """بيمشي على السجل: كل فحص بيتنفذ أو بيتخطى بسبب مكتوب، ومفيش تالت.
+
+    الفحص نفسه دالة على الحقائق اللي التشغيل جمعها، مش سطر بينده `add` في
+    نص المسار: السطر اللي في نص المسار هو اللي كان بيختفي لما الشرط حواليه
+    يتغيّر، ومحدش كان بياخد باله.
+    """
+
+    def __init__(self, context, registry=None, report=None):
+        self.context = context
+        self.registry = list(CHECKS if registry is None else registry)
+        self.report = report if report is not None else Report()
+        self.reported = []
+
+    def run_all(self):
+        for entry in self.registry:
+            self.run_one(entry)
+        self._every_check_reported()
+        return self.report
+
+    def run_one(self, entry):
+        try:
+            name = (entry["name"](self.context)
+                    if callable(entry["name"]) else entry["name"])
+        except BaseException:
+            name = entry["id"]
+        when = entry.get("when")
+        try:
+            ready = True if when is None else bool(when(self.context))
+        except BaseException:
+            ready = False
+        if not ready:
+            self.report.skip(name, _skip_reason(entry, self.context))
+        else:
+            try:
+                passed, detail = entry["run"](self.context)
+            except BaseException:
+                # المحرك بيقفل بـSystemExit مش Exception، والفحص لازم يسجّل
+                # الفشل بدل ما يموت من غير سطر.
+                passed, detail = False, traceback.format_exc().splitlines()[-1]
+            self.report.add(name, passed, detail)
+        self.reported.append(entry["id"])
+
+    def _every_check_reported(self):
+        """الفحص المسجّل اللي محدش بلّغ عنه: فحص اختفى، مش فحص ناجح."""
+        missing = [entry["id"] for entry in self.registry
+                   if entry["id"] not in self.reported]
+        if missing:
+            self.report.unreported = missing
+            self.report.add("registry: every registered check reported", False,
+                            "never reported: %s" % ", ".join(missing))
+
+
+def is_arabic_source(src):
+    """المصدر عربي؟ البوابة اللي بتشغّل الفحوص العربية.
+
+    `--src AR` و`--src ar-EG` كانوا بيعدّوا من غير ما يشغّلوا ولا فحص من
+    الفحوص العربية، والتشغيل يفضل أخضر. القيمة بتتطبّع هنا مرة واحدة،
+    والاختبارات بتقيسها على الحالات اللي المستخدم بيكتبها.
+    """
+    text = str(src or "").strip().lower().replace("_", "-")
+    return text.split("-")[0] == "ar"
 
 
 def resolve_settings(shipped, model=None, engine=None):
@@ -256,22 +380,6 @@ def requested_settings(args):
         if asked is not None:
             values[key] = asked
     return values
-
-
-def expected_checks_for(args, values):
-    """الرقم المتوقع للفحوص، أو None لتشغيل مش هو تشغيل الـCI.
-
-    تشغيل محلي بوسائط أقل، أو بإعداد متجاوز، أو بموديل أو محرك مطلوب صراحة،
-    بيعمل فحوص مختلفة - ومقارنته بالرقم ده مش قياس، فبنقول «مش ده التشغيل»
-    بدل ما نفشل تشغيل سليم. الرقم بيتقارن في التشغيل اللي الـCI بيعمله بالظبط.
-    """
-    if not (getattr(args, "negative_control", None) and getattr(args, "defaults_run", False)):
-        return None
-    if getattr(args, "model", None) or getattr(args, "engine", None):
-        return None
-    if changed_settings(values):
-        return None
-    return EXPECTED_CHECKS
 
 
 def changed_settings(values):
@@ -319,8 +427,8 @@ def expected_auto_engine(module, models_dir, src, dst):
     return (ready[0] if ready else ""), ready
 
 
-def add_engine_check(report, module, payload, engine_name, models_dir, src, dst):
-    """7d: المحرك اللي اشتغل فعلًا، مقابل أول محرك جاهز في AUTO_ORDER.
+def engine_check_result(module, payload, engine_name, models_dir, src, dst):
+    """7d: (الاسم، نجح؟، تفصيل) للمحرك اللي اشتغل فعلًا، مقابل أول جاهز.
 
     auto ممنوع يوصل لمحرك أونلاين أو غير رسمي (قاعدة المنتج)، فلازم يكون من
     AUTO_ORDER — وأول واحد جاهز تحديدًا، مش أي عضو في السلسلة.
@@ -338,11 +446,11 @@ def add_engine_check(report, module, payload, engine_name, models_dir, src, dst)
     else:
         allowed = (engine_name,)
         wanted = "the engine the run was told to use"
-    return report.add("7d translation engine is %s" % wanted,
-                      payload.get("engine_used") in allowed,
-                      "used %s, expected %s (engine setting %s, ready: %s)"
-                      % (payload.get("engine_used") or "nothing", expected or "none",
-                         engine_name, ", ".join(ready) or "none"))
+    return ("7d translation engine is %s" % wanted,
+            payload.get("engine_used") in allowed,
+            "used %s, expected %s (engine setting %s, ready: %s)"
+            % (payload.get("engine_used") or "nothing", expected or "none",
+               engine_name, ", ".join(ready) or "none"))
 
 
 def report_source(shipped_source, changed):
@@ -460,24 +568,402 @@ def build_parser():
     return parser
 
 
-def main(argv=None):
-    args = build_parser().parse_args(argv)
+# ---------- الفحوص ----------
+#
+# كل دالة هنا بتقرا الحقائق اللي `collect` جمعها وترجّع (نجح؟، تفصيل). مفيش
+# واحدة فيهم بتعمل شغل أو بتضيف سطر بنفسها: الـHarness هو اللي بيسجّل، فسطر
+# الفحص مش ممكن يختفي من نص المسار.
 
-    media = os.path.abspath(args.media)
-    out_dir = os.path.abspath(args.out or os.path.join(os.getcwd(), "e2e-report"))
-    try:
-        os.makedirs(out_dir, exist_ok=True)
-    except OSError:
-        pass
+def _arg(context, name, default=None):
+    return getattr(context.get("args"), name, default)
 
-    report = Report()
-    payload = {"media": media, "src": args.src, "dst": args.dst,
-               "model": args.model, "engine": args.engine,
-               "media_source": args.media_source, "checks": report.checks}
 
-    if not report.add("1 media exists", os.path.exists(media), media):
-        return _finish(report, payload, out_dir, args)
+def _stopped(context):
+    """سبب إن التشغيل ما وصلش للخطوة دي، بيتكتب في سطر التخطّي."""
+    return context.get("stop") or "the run did not reach this step"
 
+
+def _because_source_is_not_arabic(context):
+    return ("the source is %r, not Arabic, so there is no Arabic transcript "
+            "to check" % str(_arg(context, "src") or ""))
+
+
+def _because_no_transcript(context):
+    return "the run produced no transcript: %s" % _stopped(context)
+
+
+def _because_no_auto(context):
+    return ("the automatic steps did not finish: %s"
+            % (context.get("stop") or "auto_after produced nothing"))
+
+
+def _because_no_burn(context):
+    return ("the run produced no burned video to measure: %s"
+            % (context.get("stop") or "the burn produced nothing"))
+
+
+def _because_no_arabic_burn(context):
+    return ("the Arabic burn produced no file to measure: %s"
+            % (context.get("stop") or "the burn produced nothing"))
+
+
+def _because_no_defaults_run(context):
+    return "this run did not ask for the shipped-defaults pass (--defaults-run)"
+
+
+def _because_defaults_pass_failed(context):
+    return ("the shipped-defaults pass produced no transcript: %s"
+            % (context.get("defaults_error") or "the pass did not finish"))
+
+
+def _because_dst_is_not_a_language_we_check(context):
+    return ("the target is %r: the language line only reads Arabic and English"
+            % str(_arg(context, "dst") or ""))
+
+
+def _because_no_control_clip(context):
+    return "this run passed no --negative-control clip"
+
+
+def _check_media_exists(context):
+    media = context.get("media") or ""
+    return os.path.exists(media), media
+
+
+def _check_engine_loads(context):
+    error = context.get("load_error")
+    return not error, error or "engine, video_clean, translate imported"
+
+
+def _check_ffmpeg(context):
+    ffmpeg = context.get("ffmpeg") or ""
+    return bool(ffmpeg), ffmpeg or "not found"
+
+
+def _check_ffprobe(context):
+    ffprobe = context.get("ffprobe") or ""
+    return bool(ffprobe), ffprobe or "not found"
+
+
+def _check_media_readable(context):
+    seconds = context.get("source_seconds")
+    return seconds is not None, ("%.2fs" % seconds if seconds else "unreadable")
+
+
+def _check_model_present(context):
+    missing = context.get("model_missing")
+    if missing is None:
+        return True, "ready (this engine needs no offline model)"
+    return not missing, ", ".join(missing) or "ready"
+
+
+def _check_device(context):
+    return device_check((context.get("values") or {}).get("device"),
+                        context.get("device_used"))
+
+
+def _check_transcribe(context):
+    srt = context.get("srt") or ""
+    cues, chars = context.get("cues") or 0, context.get("chars") or 0
+    return (bool(srt) and os.path.exists(srt) and cues >= 2 and chars >= 20,
+            "%d cues, %d chars" % (cues, chars))
+
+
+def _check_detected_arabic(context):
+    detected = context.get("detected_language") or ""
+    return detected == "ar", "auto-detected: %s" % (detected or "nothing")
+
+
+def _check_transcript_arabic(context):
+    count = arabic_chars(context.get("srt_text") or "")
+    return count >= 20, "%d Arabic characters" % count
+
+
+def _check_control_language(context):
+    control = context.get("control_language") or ""
+    return control == "en", "control auto-detected: %s" % (control or "nothing")
+
+
+def _check_next_steps(context):
+    errors = context.get("auto_errors") or []
+    return not errors, errors or "none"
+
+
+def _check_translate(context):
+    translated = context.get("translated") or ""
+    cues = context.get("translated_cues") or 0
+    return (bool(translated) and os.path.exists(translated) and cues >= 2,
+            "%d cues, %d chars" % (cues, context.get("translated_chars") or 0))
+
+
+def _name_translation_language(context):
+    return ("7b translation is Arabic" if str(_arg(context, "dst") or "").lower() == "ar"
+            else "7b translation is English")
+
+
+def _check_translation_language(context):
+    text = context.get("translated_text") or ""
+    if str(_arg(context, "dst") or "").lower() == "ar":
+        return (has_arabic(text),
+                "%.0f%% Arabic characters" % (100.0 * arabic_chars(text) / max(1, len(text))))
+    return latin_letters(text) >= 20, "%d Latin letters" % latin_letters(text)
+
+
+def _check_translation_differs(context):
+    text = context.get("translated_text") or ""
+    source = context.get("srt_text") or ""
+    return bool(text) and text.strip() != source.strip(), "compared with the source srt"
+
+
+def _engine_result(context):
+    return engine_check_result(context["tr"], context["payload"],
+                               context.get("engine_name") or "",
+                               context["vc"].MODELS_DIR,
+                               _arg(context, "src"), _arg(context, "dst"))
+
+
+def _name_engine(context):
+    name, _passed, _detail = _engine_result(context)
+    return name
+
+
+def _check_engine(context):
+    _name, passed, detail = _engine_result(context)
+    return passed, detail
+
+
+def _check_burn(context):
+    """الحرق بيتقاس بالملف نفسه: ستريم فيديو، وطوله بيتقري منه.
+
+    الحجم كان الفحص: ملف 200 كيلوبايت بيعدّي، وفيديو ناقص كبير بيعدّي،
+    وملف نصي بيعدّي. اللي بيثبت إن الملف ده فيديو متحرق هو اللي جوّاه.
+    """
+    burned = context.get("burned") or ""
+    if not burned or not os.path.exists(burned):
+        return False, burned or "missing"
+    streams = context.get("burned_streams")
+    seconds = context.get("burned_seconds")
+    if not streams:
+        return False, "the burned file could not be read: %s" % burned
+    if not streams[0]:
+        return False, "the burned file carries no video stream: %s" % burned
+    if not seconds:
+        return False, "the burned file's own duration does not read back: %s" % burned
+    return True, "video stream, %.2fs, %d bytes" % (seconds, os.path.getsize(burned))
+
+
+def _check_burn_length(context):
+    source = context.get("source_seconds")
+    burned = context.get("burned_seconds")
+    if not burned:
+        # ما تتقريش معناه إن الملف اللي اتسلّم مش مفهوم، مش إن الفحص مالوش
+        # لازمة: الفحص اللي بيختفي لما القياس يفشل بيسيب أخضر على ملف مجهول.
+        return False, "could not read the length: source %r, burned %r" % (source, burned)
+    drift = abs(burned - source)
+    return drift <= 0.5, "source %.2fs, burned %.2fs, drift %.2fs" % (source, burned, drift)
+
+
+def _check_subtitles_visible(context):
+    gains = context.get("bright_gains") or []
+    best = max(gains) if gains else None
+    if best is None:
+        return False, "could not read frames"
+    return best >= 0.005, "best bottom-band gain %.4f over %d sample(s)" % (best, len(gains))
+
+
+def _check_arabic_transcript(context):
+    count = arabic_chars(context.get("srt_text") or "")
+    return count >= 20, "%d Arabic characters in the transcript" % count
+
+
+def _check_arabic_burn_produced(context):
+    path = context.get("arabic_burned") or ""
+    if not path or not os.path.exists(path):
+        return False, path or "missing"
+    streams = context.get("arabic_streams")
+    seconds = context.get("arabic_seconds")
+    if not streams:
+        return False, "the Arabic burn could not be read: %s" % path
+    if not streams[0]:
+        return False, "the Arabic burn carries no video stream: %s" % path
+    if not seconds:
+        return False, "the Arabic burn's own duration does not read back: %s" % path
+    return True, "video stream, %.2fs, %d bytes" % (seconds, os.path.getsize(path))
+
+
+def _check_arabic_burn_length(context):
+    source = context.get("source_seconds")
+    burned = context.get("arabic_seconds")
+    if not burned:
+        return False, "could not read the length: source %r, burned %r" % (source, burned)
+    drift = abs(burned - source)
+    return drift <= 0.5, "source %.2fs, burned %.2fs, drift %.2fs" % (source, burned, drift)
+
+
+def _check_arabic_subtitle_visible(context):
+    gains = context.get("arabic_bright_gains") or []
+    best = max(gains) if gains else None
+    if best is None:
+        return False, "could not read frames"
+    return best >= 0.005, "best bottom-band gain %.4f over %d sample(s)" % (best, len(gains))
+
+
+def _check_defaults_run(context):
+    error = context.get("defaults_error")
+    if error:
+        return False, error
+    srt2 = context.get("defaults_srt") or ""
+    produced = bool(srt2) and os.path.exists(srt2) and os.path.getsize(srt2) > 0
+    errors = context.get("defaults_errors") or []
+    return (produced and not errors,
+            "%s (%d bytes), settings from default_settings()%s"
+            % (os.path.basename(srt2 or ""),
+               os.path.getsize(srt2) if produced else 0,
+               "" if not errors else ", errors: %s" % errors))
+
+
+def _check_defaults_translate_nothing(context):
+    translated = context.get("defaults_translated") or ""
+    return not translated, "translated file: %s" % (translated or "none")
+
+
+def _check_defaults_burn_nothing(context):
+    burned = context.get("defaults_burned") or ""
+    return not burned, "burned file: %s" % (burned or "none")
+
+
+# ---------- شروط الفحوص ----------
+#
+# الشرط بيقول إمتى الفحص ينفع يشتغل، والسبب بيقول ليه لأ. الاتنين مكتوبين
+# في السجل، فالتخطّي بيبان في التقرير بسطر وسبب بدل ما يختفي.
+
+def _reached_the_import(context):
+    return bool(context.get("reached_import"))
+
+
+def _arabic_source(context):
+    return is_arabic_source(_arg(context, "src"))
+
+
+def _arabic_source_with_transcript(context):
+    return is_arabic_source(_arg(context, "src")) and bool(context.get("srt"))
+
+
+def _arabic_source_with_control(context):
+    return (is_arabic_source(_arg(context, "src"))
+            and bool(_arg(context, "negative_control")))
+
+
+def _has_transcript(context):
+    return bool(context.get("srt"))
+
+
+def _has_auto_result(context):
+    return context.get("auto") is not None
+
+
+def _has_burned_video(context):
+    return bool(context.get("burned"))
+
+
+def _has_burned_video_and_source_length(context):
+    return bool(context.get("burned")) and bool(context.get("source_seconds"))
+
+
+def _has_arabic_burn(context):
+    return bool(context.get("arabic_burned"))
+
+
+def _has_arabic_burn_and_source_length(context):
+    return bool(context.get("arabic_burned")) and bool(context.get("source_seconds"))
+
+
+def _asked_for_the_defaults_run(context):
+    return bool(_arg(context, "defaults_run"))
+
+
+def _defaults_pass_produced_a_transcript(context):
+    return bool(_arg(context, "defaults_run")) and bool(context.get("defaults_srt"))
+
+
+def _dst_is_a_language_we_check(context):
+    return str(_arg(context, "dst") or "").lower() in ("ar", "en")
+
+
+check("1", "1 media exists", _check_media_exists)
+check("2-load", "2 engine loads", _check_engine_loads,
+      when=_reached_the_import, why_not=_stopped)
+check("2-ffmpeg", "2 ffmpeg found", _check_ffmpeg,
+      when=_reached_the_import, why_not=_stopped)
+check("2b", "2b ffprobe found", _check_ffprobe,
+      when=_reached_the_import, why_not=_stopped)
+check("3", "3 media readable", _check_media_readable,
+      when=_reached_the_import, why_not=_stopped)
+check("4", "4 translation model present", _check_model_present,
+      when=_reached_the_import, why_not=_stopped)
+check("4b", "4b the device that ran is the one asked for", _check_device,
+      when=_reached_the_import, why_not=_stopped)
+check("5", "5 transcribe", _check_transcribe,
+      when=_reached_the_import, why_not=_stopped)
+check("5a", "5a detected language is Arabic", _check_detected_arabic,
+      when=_arabic_source_with_transcript, why_not=_because_source_is_not_arabic)
+check("5b", "5b transcript is Arabic script", _check_transcript_arabic,
+      when=_arabic_source_with_transcript, why_not=_because_source_is_not_arabic)
+check("5c", "5c control: English clip is English", _check_control_language,
+      when=_arabic_source_with_control, why_not=_because_no_control_clip)
+check("6", "6 next steps without errors", _check_next_steps,
+      when=_has_transcript, why_not=_because_no_transcript)
+check("7", "7 translate produced a file", _check_translate,
+      when=_has_auto_result, why_not=_because_no_auto)
+check("7b", _name_translation_language, _check_translation_language,
+      when=_dst_is_a_language_we_check, why_not=_because_dst_is_not_a_language_we_check)
+check("7c", "7c translation is not the source text", _check_translation_differs,
+      when=_has_auto_result, why_not=_because_no_auto)
+check("7d", _name_engine, _check_engine,
+      when=_has_auto_result, why_not=_because_no_auto)
+check("8", "8 burn produced a video", _check_burn,
+      when=_has_auto_result, why_not=_because_no_auto)
+check("8b", "8b burned length matches", _check_burn_length,
+      when=_has_burned_video_and_source_length, why_not=_because_no_burn)
+check("9", "9 subtitles are visible in the burned video", _check_subtitles_visible,
+      when=_has_burned_video_and_source_length, why_not=_because_no_burn)
+check("9f", "9f the transcript being burned is Arabic", _check_arabic_transcript,
+      when=_arabic_source_with_transcript, why_not=_because_source_is_not_arabic)
+check("9g", "9g burning the Arabic transcript produced a video",
+      _check_arabic_burn_produced,
+      when=_arabic_source_with_transcript, why_not=_because_source_is_not_arabic)
+check("9h", "9h the Arabic burn matches the source length", _check_arabic_burn_length,
+      when=_has_arabic_burn, why_not=_because_no_arabic_burn)
+check("9i", "9i the Arabic subtitle is visible in the burned video",
+      _check_arabic_subtitle_visible,
+      when=_has_arabic_burn_and_source_length, why_not=_because_no_arabic_burn)
+check("10", "10 shipped defaults run", _check_defaults_run,
+      when=_asked_for_the_defaults_run, why_not=_because_no_defaults_run)
+check("10b", "10b shipped defaults translate nothing", _check_defaults_translate_nothing,
+      when=_defaults_pass_produced_a_transcript, why_not=_because_defaults_pass_failed)
+check("10c", "10c shipped defaults burn nothing", _check_defaults_burn_nothing,
+      when=_defaults_pass_produced_a_transcript, why_not=_because_defaults_pass_failed)
+
+
+# ---------- الشغل ----------
+
+def collect(context):
+    """اللي الفحص بيعمله فعلًا: تفريغ، ترجمة، حرق، والمرور التاني.
+
+    الدالة دي بتجمع الحقائق في `context` ومش بتسجّل فحص: الـHarness بعدها
+    بيمشي على السجل ويقرر كل فحص من الحقائق دي. لما التشغيل يوقف (فيديو
+    مش موجود، المحرك ما اتحمّلش، التفريغ وقع) بيسجّل السبب في `stop`
+    وبيرجع، والفحوص اللي بعده بتتخطى بالسبب ده مكتوب.
+    """
+    args = context["args"]
+    media = context["media"]
+    payload = context["payload"]
+
+    if not os.path.exists(media):
+        context["stop"] = "the media file does not exist"
+        return
+
+    context["reached_import"] = True
     # المحرك بيقفل بـSystemExit لو ملفاته ناقصة (مش Exception)، والفحص لازم
     # يطلّع تقرير في الحالة دي كمان بدل ما يموت من غير أثر.
     try:
@@ -485,8 +971,10 @@ def main(argv=None):
         import video_clean as vc
         import translate as tr
     except BaseException:
-        report.add("2 engine loads", False, traceback.format_exc().splitlines()[-1])
-        return _finish(report, payload, out_dir, args)
+        context["load_error"] = traceback.format_exc().splitlines()[-1]
+        context["stop"] = "the engine did not load"
+        return
+    context.update({"engine": engine, "vc": vc, "tr": tr})
 
     # الـexe بيتشغّل من غير كونسول (console=False)، فالسجل هو المكان الوحيد اللي
     # التتبع الكامل بيتحفظ فيه. من غير start_log الدالة log() بترجع فورًا وما
@@ -498,13 +986,11 @@ def main(argv=None):
 
     ffmpeg = vc.tool_path("ffmpeg")
     ffprobe = vc.tool_path("ffprobe")
-    report.add("2 ffmpeg found", bool(ffmpeg), ffmpeg or "not found")
-    report.add("2b ffprobe found", bool(ffprobe), ffprobe or "not found")
+    context.update({"ffmpeg": ffmpeg, "ffprobe": ffprobe})
 
     source_seconds = probe_duration(ffprobe, media)
     payload["source_seconds"] = source_seconds
-    report.add("3 media readable", source_seconds is not None,
-               "%.2fs" % source_seconds if source_seconds else "unreadable")
+    context["source_seconds"] = source_seconds
 
     # الترجمة الأوفلاين محتاجة موديل على القرص. بنسطّبه هنا صريح بدل ما
     # auto_after يتخطى الترجمة بهدوء ويفضل الفحص أخضر من غير ترجمة.
@@ -519,6 +1005,7 @@ def main(argv=None):
                     "shipped_model": shipped.get("quality"),
                     "shipped_engine": shipped.get("translate_engine"),
                     "settings_source": settings_source})
+    context.update({"model": model, "engine_name": engine_name, "shipped": shipped})
 
     # إعدادات المستخدم: اللي الفحص بيثبته، وأي قيمة طلبها اللي بيشغّل الفحص
     # من سطر الأوامر. التشغيل اللي بيغيّر واحدة منهم بيتكتب "overridden"،
@@ -533,21 +1020,23 @@ def main(argv=None):
                     # تشغيل على جهاز فيه إعدادات محفوظة بيتقري كأنه افتراضي
                     "machine_settings": machine_profile_settings(
                         loaded, vc.default_settings())})
+    context["values"] = values
     settings = build_settings(loaded, model, engine_name, values,
                               src=args.src, dst=args.dst)
+    context["settings"] = settings
 
     # Argos هو احتياطي auto المضمون (AUTO_ORDER)، فوجوده لازم في الحالتين:
     # محرك صريح argos، أو auto اللي ممكن ينزل عليه لو Hy-MT3 مش جاهز.
     needs_argos = engine_name in ("argos", "auto")
-    missing = tr.missing(vc.MODELS_DIR, args.src, args.dst) if needs_argos else []
-    if missing:
-        print("installing translation model(s): %s" % ", ".join(missing))
-        for pair in missing:
-            tr.install(vc.MODELS_DIR, pair,
-                       progress=lambda *a, **k: None, cancel=None)
-    report.add("4 translation model present", not tr.missing(
-        vc.MODELS_DIR, args.src, args.dst) if needs_argos else True,
-        ", ".join(tr.missing(vc.MODELS_DIR, args.src, args.dst)) or "ready")
+    context["model_missing"] = None
+    if needs_argos:
+        missing = tr.missing(vc.MODELS_DIR, args.src, args.dst)
+        if missing:
+            print("installing translation model(s): %s" % ", ".join(missing))
+            for pair in missing:
+                tr.install(vc.MODELS_DIR, pair,
+                           progress=lambda *a, **k: None, cancel=None)
+        context["model_missing"] = tr.missing(vc.MODELS_DIR, args.src, args.dst)
     # Hy-MT3 مش بيتسطّب من هنا (نموذج 1.35 جيجا وخادم بيجيبه المستخدم)،
     # فالتقرير بيقول جاهز ولا لأ عشان اللي بيقرأ يعرف أي محرك auto اختار.
     try:
@@ -564,8 +1053,7 @@ def main(argv=None):
         device_used = ""
     payload["device_used"] = device_used
     payload["not_covered"] = not_covered(device_used)
-    device_ok, device_detail = device_check(values.get("device"), device_used)
-    report.add("4b the device that ran is the one asked for", device_ok, device_detail)
+    context["device_used"] = device_used
 
     def status(text):
         # المحرك بيبعت الرسائل مؤجلة (مفتاح + معاملات) مش نص جاهز، و"%s" % tuple
@@ -598,11 +1086,13 @@ def main(argv=None):
 
     detected_language = detect_language(media, "clip")
     payload["detected_language"] = detected_language
+    context["detected_language"] = detected_language
     control_language = ""
     if args.negative_control:
         control_language = detect_language(os.path.abspath(args.negative_control),
                                            "control")
         payload["control_language"] = control_language
+    context["control_language"] = control_language
 
     job = engine.new_job()
     try:
@@ -610,32 +1100,14 @@ def main(argv=None):
                                                     status, progress)
     except Exception:
         vc.log("e2e: transcribe failed\n" + traceback.format_exc())
-        report.add("5 transcribe", False, traceback.format_exc().splitlines()[-1])
-        return _finish(report, payload, out_dir, args)
+        context["stop"] = "the transcribe step failed"
+        return
 
     payload["srt"] = srt
     cues, chars = read_cues(srt)
     payload["cues"] = cues
-    report.add("5 transcribe", os.path.exists(srt) and cues >= 2 and chars >= 20,
-               "%d cues, %d chars" % (cues, chars))
-
-    # لما الملف عربي: اللغة المكتشفة لازم تبقى عربي، والنص لازم يبقى بحروف
-    # عربية. الاتنين دول هما اللي بيثبتوا إن الموديل سمع عربي فعلاً، مش إن
-    # الملف اتدخل عليه نص إنجليزي أو إن التفريغ رجع فاضي.
-    if str(args.src or "").lower().startswith("ar"):
-        # 5a بيقرا نتيجة مرور الكشف (auto) مش القيمة اللي إحنا فرضناها
-        report.add("5a detected language is Arabic",
-                   payload.get("detected_language") == "ar",
-                   "auto-detected: %s" % (payload.get("detected_language") or "nothing"))
-        srt_text = file_text(srt)
-        report.add("5b transcript is Arabic script", arabic_chars(srt_text) >= 20,
-                   "%d Arabic characters" % arabic_chars(srt_text))
-        if args.negative_control:
-            # الدليل إن الفحص ده ممكن يفشل: نفس الكود على مقطع إنجليزي لازم
-            # يقول en. من غير السطر ده الادعاء كله بلا سند.
-            report.add("5c control: English clip is English",
-                       control_language == "en",
-                       "control auto-detected: %s" % (control_language or "nothing"))
+    context.update({"srt": srt, "cues": cues, "chars": chars,
+                    "srt_text": file_text(srt)})
 
     # المحرك اللي ترجم فعلًا: auto بيختار، والفحص لازم يقول أي واحد اشتغل
     # بدل ما يفترض. في CI Hy-MT3 مش مسطّب، فالمتوقع Argos؛ وعلى جهاز فيه
@@ -650,54 +1122,35 @@ def main(argv=None):
                                  on_engine=on_engine)
     except Exception:
         vc.log("e2e: the automatic next steps failed\n" + traceback.format_exc())
-        report.add("6 next steps", False, traceback.format_exc().splitlines()[-1])
-        return _finish(report, payload, out_dir, args)
+        context["stop"] = "the automatic next steps failed"
+        return
 
     payload["engine_used"] = used_engine[0] or str(auto.get("engine") or "")
     payload["auto"] = {key: auto.get(key) for key in
                        ("srt", "translated", "burned", "notes", "errors", "state")}
-    report.add("6 next steps without errors", not auto.get("errors"),
-               auto.get("errors") or "none")
+    context.update({"engine_used": payload["engine_used"], "auto": auto,
+                    "auto_errors": auto.get("errors") or []})
 
     translated = auto.get("translated") or ""
     t_cues, t_chars = read_cues(translated) if translated else (0, 0)
     t_text = file_text(translated)
     payload["translated_cues"] = t_cues
     payload["translated_chars"] = t_chars
-    report.add("7 translate produced a file",
-               bool(translated) and os.path.exists(translated) and t_cues >= 2,
-               "%d cues, %d chars" % (t_cues, t_chars))
-    if args.dst == "ar":
-        report.add("7b translation is Arabic", has_arabic(t_text),
-                   "%.0f%% Arabic characters" % (
-                       100.0 * arabic_chars(t_text) / max(1, len(t_text))))
-    elif args.dst == "en":
-        report.add("7b translation is English", latin_letters(t_text) >= 20,
-                   "%d Latin letters" % latin_letters(t_text))
-    report.add("7c translation is not the source text",
-               bool(t_text) and t_text.strip() != file_text(srt).strip(),
-               "compared with the source srt")
-    add_engine_check(report, tr, payload, engine_name,
-                     vc.MODELS_DIR, args.src, args.dst)
+    context.update({"translated": translated, "translated_cues": t_cues,
+                    "translated_chars": t_chars, "translated_text": t_text})
 
     burned = auto.get("burned") or ""
     payload["burned"] = burned
-    burned_ok = bool(burned) and os.path.exists(burned) and os.path.getsize(burned) > 100000
-    report.add("8 burn produced a video", burned_ok,
-               "%d bytes" % os.path.getsize(burned) if burned_ok else burned or "missing")
-
-    burned_seconds = probe_duration(ffprobe, burned)
+    context["burned"] = burned
+    burned_seconds = probe_duration(ffprobe, burned) if burned else None
     payload["burned_seconds"] = burned_seconds
-    if burned_ok and source_seconds and burned_seconds:
-        drift = abs(burned_seconds - source_seconds)
-        report.add("8b burned length matches", drift <= 0.5,
-                   "source %.2fs, burned %.2fs, drift %.2fs"
-                   % (source_seconds, burned_seconds, drift))
+    context.update({"burned_seconds": burned_seconds,
+                    "burned_streams": probe_streams(ffprobe, burned) if burned else None})
 
     # الدليل الحقيقي على الحرق: شريط الترجمة في الكادر. بنقيس ثلاث لحظات
     # ونطلب واحدة على الأقل يبان فيها فرق واضح، عشان لحظة ساقطة في فراغ
     # بين سطرين ما تفشّلش الفحص من غير سبب.
-    if burned_ok and source_seconds:
+    if burned and source_seconds:
         marks = [max(0.2, source_seconds * f) for f in (0.25, 0.5, 0.75)]
         size = probe_size(ffprobe, media)
         payload["frame_size"] = size
@@ -706,13 +1159,8 @@ def main(argv=None):
             before.append(bright_fraction(gray_frame(ffmpeg, media, at), size))
             after.append(bright_fraction(gray_frame(ffmpeg, burned, at), size))
         payload["bright_fraction"] = {"at": marks, "source": before, "burned": after}
-        pairs = [(b, a) for b, a in zip(before, after) if a is not None and b is not None]
-        gains = [a - b for b, a in pairs]
-        best = max(gains) if gains else None
-        report.add("9 subtitles are visible in the burned video",
-                   best is not None and best >= 0.005,
-                   "best bottom-band gain %.4f over %d sample(s)" % (best, len(gains))
-                   if best is not None else "could not read frames")
+        context["bright_gains"] = [a - b for b, a in zip(before, after)
+                                   if a is not None and b is not None]
 
     # 9f-9i: حرق الترجمة العربية نفسها، والقياس على الملف اللي اتسلّم.
     #
@@ -721,13 +1169,7 @@ def main(argv=None):
     # السطر، والنتيجة اللي المستخدم بيشوفها. الحرق هنا بالنص العربي اللي
     # التفريغ نفسه طلعه، والقياس على الكادر اللي في الملف الناتج - مش على
     # كود الخروج، لأن أمر بينجح وملف من غير حرف مش تسليم.
-    # نفس اختبار اللغة اللي في البلوك اللي فوق: `--src AR` أو `ar-EG`
-    # كانوا بيعدّوا من غير ما يشغلوا ولا فحص من الأربعة، والفحص يفضل أخضر.
-    if str(args.src or "").lower().startswith("ar") and srt and os.path.exists(srt):
-        transcript_text = file_text(srt)
-        report.add("9f the transcript being burned is Arabic",
-                   arabic_chars(transcript_text) >= 20,
-                   "%d Arabic characters in the transcript" % arabic_chars(transcript_text))
+    if is_arabic_source(args.src) and srt and os.path.exists(srt):
         arabic_burned = ""
         try:
             arabic_burned = engine.burn(media, srt, engine.new_job(), status,
@@ -736,25 +1178,11 @@ def main(argv=None):
             vc.log("e2e: the Arabic burn failed\n" + traceback.format_exc())
             arabic_burned = ""
         payload["arabic_burned"] = arabic_burned
-        arabic_ok = (bool(arabic_burned) and os.path.exists(arabic_burned)
-                     and os.path.getsize(arabic_burned) > 100000)
-        report.add("9g burning the Arabic transcript produced a video", arabic_ok,
-                   "%d bytes" % os.path.getsize(arabic_burned) if arabic_ok
-                   else (arabic_burned or "missing"))
-        if arabic_ok:
-            # 9h بتتضاف دايمًا لما يكون فيه ملف: مدة ما تتقريش معناها إن الملف
-            # اللي اتسلّم مش مفهوم، مش إن الفحص مالوش لازمة. الفحص اللي بيختفي
-            # لما القياس يفشل بيسيب أخضر على ملف مجهول.
+        context["arabic_burned"] = arabic_burned
+        if arabic_burned and os.path.exists(arabic_burned):
             arabic_seconds = probe_duration(ffprobe, arabic_burned)
-            if not source_seconds or not arabic_seconds:
-                report.add("9h the Arabic burn matches the source length", False,
-                           "could not read the length: source %r, burned %r"
-                           % (source_seconds, arabic_seconds))
-            else:
-                drift = abs(arabic_seconds - source_seconds)
-                report.add("9h the Arabic burn matches the source length", drift <= 0.5,
-                           "source %.2fs, burned %.2fs, drift %.2fs"
-                           % (source_seconds, arabic_seconds, drift))
+            context["arabic_seconds"] = arabic_seconds
+            context["arabic_streams"] = probe_streams(ffprobe, arabic_burned)
             # النص العربي لازم يبان في الكادر، بنفس قياس الحرق الإنجليزي فوق.
             # من غير السطر ده "اتحرق" معناها إن الأمر نجح، مش إن حرف بان.
             if source_seconds:
@@ -766,15 +1194,9 @@ def main(argv=None):
                     after.append(bright_fraction(gray_frame(ffmpeg, arabic_burned, at), size))
                 payload["arabic_bright_fraction"] = {"at": marks, "source": before,
                                                      "burned": after}
-                pairs = [(b, a) for b, a in zip(before, after)
-                         if a is not None and b is not None]
-                gains = [a - b for b, a in pairs]
-                best = max(gains) if gains else None
-                report.add("9i the Arabic subtitle is visible in the burned video",
-                           best is not None and best >= 0.005,
-                           "best bottom-band gain %.4f over %d sample(s)"
-                           % (best, len(gains)) if best is not None
-                           else "could not read frames")
+                context["arabic_bright_gains"] = [
+                    a - b for b, a in zip(before, after)
+                    if a is not None and b is not None]
 
     # 10: تشغيل تاني بالإعدادات اللي المستخدم بياخدها فعلًا: مفيش إعداد مفروض،
     # والبداية من `default_settings()` مش من ملف الجهاز. التشغيل اللي فوق
@@ -790,49 +1212,63 @@ def main(argv=None):
                                       engine.new_job())
         except Exception:
             vc.log("e2e: the shipped-defaults run failed\n" + traceback.format_exc())
-            report.add("10 shipped defaults run", False,
-                       traceback.format_exc().splitlines()[-1])
+            context["defaults_error"] = traceback.format_exc().splitlines()[-1]
         else:
-            produced = bool(srt2) and os.path.exists(srt2) and os.path.getsize(srt2) > 0
-            errors = list((auto2 or {}).get("errors") or [])
             payload["defaults_run_srt"] = srt2
-            report.add("10 shipped defaults run", produced and not errors,
-                       "%s (%d bytes), settings from default_settings()%s"
-                       % (os.path.basename(srt2 or ""),
-                          os.path.getsize(srt2) if produced else 0,
-                          "" if not errors else ", errors: %s" % errors))
             # الافتراضي للمستخدم الجديد: تفريغ وبس - مفيش ترجمة ومفيش حرق،
             # وده مقصود: حد بيفتح البرنامج أول مرة ما ينفعش ياخد ترجمة وحرق
-            # ما طلبهمش. السطور اللي تحت بتقيس اللي الافتراضي بيعمله فعلًا،
+            # ما طلبهمش. الفحوص 10b و10c بتقيس اللي الافتراضي بيعمله فعلًا،
             # فاليوم اللي حد يغيّره فيه - بقرار أو بالغلط - الفحص بيقول
             # قبل ما المستخدم يشوف النتيجة.
-            translated2 = (auto2 or {}).get("translated") or ""
-            burned2 = (auto2 or {}).get("burned") or ""
-            payload["defaults_run_translated"] = translated2
-            payload["defaults_run_burned"] = burned2
-            report.add("10b shipped defaults translate nothing", not translated2,
-                       "translated file: %s" % (translated2 or "none"))
-            report.add("10c shipped defaults burn nothing", not burned2,
-                       "burned file: %s" % (burned2 or "none"))
+            context.update({"defaults_srt": srt2,
+                            "defaults_errors": list((auto2 or {}).get("errors") or []),
+                            "defaults_translated": (auto2 or {}).get("translated") or "",
+                            "defaults_burned": (auto2 or {}).get("burned") or ""})
+            payload["defaults_run_translated"] = context["defaults_translated"]
+            payload["defaults_run_burned"] = context["defaults_burned"]
 
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+
+    media = os.path.abspath(args.media)
+    out_dir = os.path.abspath(args.out or os.path.join(os.getcwd(), "e2e-report"))
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    report = Report()
+    payload = {"media": media, "src": args.src, "dst": args.dst,
+               "model": args.model, "engine": args.engine,
+               "media_source": args.media_source, "checks": report.checks}
+    context = {"args": args, "media": media, "out_dir": out_dir,
+               "payload": payload, "report": report}
+
+    try:
+        collect(context)
+    except BaseException:
+        # تقرير مكتوب دائمًا: اللي بيقرا لازم يعرف إن التشغيل ما خلصش، مش
+        # يلاقي ملف ناقص أو حاجة صامتة.
+        context["stop"] = traceback.format_exc().splitlines()[-1]
+
+    Harness(context, report=report).run_all()
     return _finish(report, payload, out_dir, args)
 
 
 def _finish(report, payload, out_dir, args):
-    # الفحص اللي اختفى مش رقم أصغر: هو فحص ناقص. بنقارن بالرقم اللي التشغيل
-    # بيعمله فعلًا، وبنسجّل الفرق كفحص فاشل عشان السطر الأخير يقول FAIL
-    # والأرقام تفضل صادقة.
-    expected = expected_checks_for(args, requested_settings(args))
-    payload["expected_checks"] = expected
-    if expected is not None and len(report.checks) != expected:
-        report.add("0 the run performed every check it expects", False,
-                   "%d checks, expected %d: a check was removed or skipped"
-                   % (len(report.checks), expected))
+    # الفحص اللي اختفى مش رقم أصغر: هو فحص ناقص. السجل بيمنع الاختفاء من
+    # أوله (كل فحص مسجّل بيتنفذ أو بيتخطى بمكتوب)، والعداد اللي كان هنا
+    # اتشال لأنه كان بيقيس رقم في تشغيل واحد بس، وما كانش بيفرّق بين فحص
+    # ما اشتغلش وفحص اتشال.
     payload["ok"] = report.ok
+    payload["skipped"] = report.skipped
+    payload["unreported"] = report.unreported
+    payload["registered"] = len(CHECKS)
     payload["log"] = _log_path()
-    summary = ("result: %s (%d checks, %d failed)"
+    summary = ("result: %s (%d checks, %d failed, %d skipped)"
                % ("PASS" if report.ok else "FAIL", len(report.checks),
-                  sum(1 for item in report.checks if not item["ok"])))
+                  len(report.failed), len(report.skipped)))
     print("")
     print(summary)
     path = os.path.join(out_dir, "e2e-report.json")
@@ -889,9 +1325,18 @@ def _finish(report, payload, out_dir, args):
             if payload.get("control_language") is not None and args.negative_control:
                 handle.write("language by the model on the control clip (auto): %s\n"
                              % (payload.get("control_language") or "nothing"))
+            handle.write("registered checks: %d\n" % len(CHECKS))
             for item in report.checks:
                 handle.write("%s  %-38s %s\n" % (
                     "PASS" if item["ok"] else "FAIL", item["check"], item["detail"]))
+            # التخطّي سطر في التقرير زي النجاح والفشل: فحص مش داخل التشغيل ده
+            # بسبب مكتوب، مش فحص اتشال من غير أثر.
+            for item in report.skipped:
+                handle.write("SKIP  %-38s %s\n" % (item["check"], item["reason"]))
+            handle.write("skipped: %s\n" % (
+                "none" if not report.skipped else
+                "%d (%s)" % (len(report.skipped),
+                             ", ".join(item["check"] for item in report.skipped))))
             handle.write("\n%s\n" % summary)
     except OSError as error:
         print("could not write the text report: %s" % error)
