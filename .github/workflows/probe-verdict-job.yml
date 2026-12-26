@@ -1,0 +1,32 @@
+name: Probe verdict job shape
+'on':
+  push:
+    branches:
+    - scratch/push-shape-probe
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  actions: write
+concurrency:
+  group: verdict-gate-${{ github.event.pull_request.number || github.event.issue.number
+    || github.event.merge_group.head_sha || github.run_id }}-${{ github.event_name
+    == 'issue_comment' && 'comment' || 'gate' }}
+  cancel-in-progress: ${{ github.event_name != 'issue_comment' }}
+jobs:
+  verdict:
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request !=
+      null
+    name: verdict gate (hands the two layers over)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.decide.outputs.code }}
+      readiness: ${{ steps.decide.outputs.readiness }}
+      code_reason: ${{ steps.decide.outputs.code_reason }}
+      readiness_reason: ${{ steps.decide.outputs.readiness_reason }}
+      pr: ${{ steps.base.outputs.pr }}
+      head: ${{ steps.base.outputs.head }}
+    steps:
+    - name: say what fired
+      run: echo "$GITHUB_EVENT_NAME"
