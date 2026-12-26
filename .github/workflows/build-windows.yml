@@ -184,7 +184,11 @@ jobs:
       - name: Install dependencies
         if: steps.scope.outputs.docs_only != 'true'
         run: |
+          # البناء بيحتاج حزمه المثبّتة، والاختبارات بتحتاج الـruntime كمان
+          # (fpdf وfaster-whisper وأمثالهم). الاتنين مثبّتين بالبصمات، والـruntime
+          # آخر واحد عشان هو اللي بيقول الكلمة الأخيرة.
           python -m pip install --require-hashes --no-cache-dir -r requirements-win-build.txt
+          python -m pip install --require-hashes --no-cache-dir -r requirements-win-py311.txt
 
       # البوّابة الساكنة بتحرس قواعد الـrunner بنسخة منها، والنسخة مش هي القاعدة.
       # الخطوة دي بتشغّل build_suite الحقيقي على نفس الملفات اللي البوّابة
