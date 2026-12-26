@@ -35,13 +35,47 @@ class TheBuildInstallsThePinnedSet(unittest.TestCase):
         for name in ("build-windows.yml", "upgrade-over-old-install.yml"):
             for which in (PINNED, BUILD):
                 lines = self.install_lines(name, which)
-                if which == BUILD and name != "build-windows.yml":
-                    continue  # upgrade job does not build the exe
                 self.assertTrue(lines, "%s never installs %s" % (name, which))
                 for line in lines:
                     self.assertIn("--require-hashes", line,
                                   "%s installs %s without its hashes: %s"
                                   % (name, which, line))
+
+    def test_every_job_that_builds_an_installer_installs_from_a_hashed_file(self):
+        """الوظيفة اللي بتبني exe أو مثبّت ما بتثبّتش من غير بصمات.
+
+        ده العيب اللي عاش بعد ما البناء اتصلح: الحارس كان بيدوّر على سطور
+        بتسمّي الملفين المبصومين بس، فسطر `pip install -r requirements-qt.txt`
+        في وظيفة بتبني exe كان بيعدّي من غير ما حد يشوفه. القاعدة هنا على
+        الوظيفة مش على السطر: لو الوظيفة بتشغّل PyInstaller أو ISCC، كل سطر
+        تثبيت فيها لازم يمرّر --require-hashes ومن غير الملفين غير المبصومين.
+        """
+        builds = {}
+        for name in sorted(os.listdir(os.path.join(ROOT, ".github", "workflows"))):
+            if not name.endswith(".yml"):
+                continue
+            text = workflow(name)
+            builds_installer = ("PyInstaller" in text or "ISCC" in text
+                                or "iscc" in text)
+            if builds_installer:
+                builds[name] = text
+        self.assertTrue(builds, "no workflow was found that builds an installer")
+        for name, text in builds.items():
+            for line in text.splitlines():
+                # السطر اللي بيثبّت من ملف هو اللي بيتحاكم. سطر
+                # `pip install --upgrade pip` مش بيثبّت من ملف، والملف المبصوم
+                # اللي بعده بيرجّع pip نفسه لنسخته المبصومة - الحد ده مذكور
+                # هنا بدل ما يتساب مقروء غلط.
+                if "pip install" not in line or " -r " not in line + " ":
+                    continue
+                stripped = line.strip()
+                self.assertIn("--require-hashes", stripped,
+                              "%s installs without hashes in a job that builds an "
+                              "installer: %s" % (name, stripped))
+                for unpinned in ("requirements-qt.txt", "requirements-build.txt"):
+                    self.assertNotIn(unpinned, stripped,
+                                     "%s installs the unpinned set in a job that "
+                                     "builds an installer: %s" % (name, stripped))
 
     def test_the_build_file_holds_nothing_without_a_hash(self):
         path = os.path.join(ROOT, BUILD)
