@@ -149,9 +149,15 @@ class TheRunSummaryNamesWhatWasNotCounted(unittest.TestCase):
         self.assertIn("::warning::", out,
                       "the block is not announced on the run")
         self.assertIn("8083420915", out)
-        self.assertIn("Verdict blocks that could not be read", summary,
+        self.assertIn("Verdict blocks that were not counted", summary,
                       "the block never reaches the run summary")
         self.assertIn("8083420915", summary)
+        # العنوان لوحده بيقول "مش محسوب" من غير ما يقول إيه اللي مش محسوب،
+        # والجملة اللي تحته هي اللي بتفرّق بين بلوك مكسور وبلوك مرفوض.
+        self.assertIn("unreadable, or readable but refused", summary,
+                      "the summary does not say which kinds land here")
+        self.assertIn("prose that does not say who wrote it", summary,
+                      "the summary does not name the prose refusal")
 
     def test_a_clean_decision_says_nothing(self):
         out, summary = self.run_program({
@@ -202,7 +208,7 @@ class UnreadableBlocks(unittest.TestCase):
         result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"})
         reason = result["layers"]["code"]["reason"]
         self.assertFalse(result["layers"]["code"]["passed"])
-        self.assertIn("could not be read", reason)
+        self.assertIn("were not counted", reason)
         self.assertIn("not JSON", reason)
 
     def test_a_block_that_never_closes_is_named_in_the_failure(self):
