@@ -1,0 +1,122 @@
+name: Verdict on the merge
+
+# A merge lands on main and the pull request is closed, so the two required
+# contexts exist nowhere on the commit that main carries: `verdict/code` and
+# `verdict/readiness` were reported on the head, and the head is not what main
+# has. On #497 that is what happened - both layers were skipped on the merge
+# commit, the handover job was green, and the merge rested on a written review
+# decision rather than on the gate's record.
+#
+# This workflow is the required context itself, not the gate wearing a new name:
+# it runs only on a push to main, it always runs, and it fails when no verdict
+# is bound to the head that was merged. A skip cannot read as success because
+# nothing here is skipped.
+#
+# Why a second file instead of a push trigger on verdict-gate.yml: the same
+# content with a push trigger at that path fails at startup with zero jobs,
+# while the identical content at any other path starts. The path is the
+# discriminator, and a workflow that cannot start reports nothing.
+#
+# The first merge that lands this file is not evidence: main did not carry the
+# trigger when that merge was pushed, so it may produce no run at all. The
+# first push after it is the evidence, and these contexts become required only
+# after that push has reported them.
+
+on:
+  push:
+    branches: [ scratch/prove-on-merge ]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: read
+
+concurrency:
+  # One decision per merge commit. A newer push to main does not cancel an
+  # older one: a moved main makes the older answer worthless rather than wrong,
+  # and a cancelled run would leave a red nobody asked for.
+  group: verdict-on-merge-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  merged:
+    # Hands the merged pull request and its head to the two layers below. The
+    # name says what it does; it does not claim to be a verdict.
+    name: the merge names the head it carries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      head: ${{ steps.resolve.outputs.head }}
+      pr: ${{ steps.resolve.outputs.pr }}
+    steps:
+      - name: Resolve the pull request this push merged, and its head
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          merged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+                      --jq '.[0] | "\(.number) \(.head.sha)"' 2>/dev/null || true)"
+          if [ -z "$merged" ]; then
+            # A push to main that merged no pull request. There is no head whose
+            # verdict could be carried, and that is not a pass: it is a merge
+            # nobody's gate judged, which is what the two layers below report.
+            echo "::error::this push to main merged no pull request, so no head carries a verdict for it"
+            echo "pr=" >> "$GITHUB_OUTPUT"
+            echo "head=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "pr=${merged%% *}" >> "$GITHUB_OUTPUT"
+          echo "head=${merged##* }" >> "$GITHUB_OUTPUT"
+          echo "main carries the merge of pull request #${merged%% *}; the head whose verdict is carried is ${merged##* }" >> "$GITHUB_STEP_SUMMARY"
+
+  verdict-code:
+    name: verdict/code
+    needs: merged
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Carry the code verdict of the merged head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD: ${{ needs.merged.outputs.head }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HEAD:-}" ]; then
+            echo "::error::verdict/code: this merge names no pull request head, so there is no verdict to carry and main carries a merge nobody judged"
+            exit 1
+          fi
+          found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" \
+                     --jq '[.check_runs[] | select(.name == "verdict/code") | .conclusion] | last // "none"')"
+          if [ "$found" != "success" ]; then
+            echo "::error::verdict/code: no evidence on main - the verdict on the merged head $HEAD is $found, not a pass; a merge without a passing verdict is a merge nobody's gate judged"
+            exit 1
+          fi
+          echo "verdict/code: pass, carried from the merged head $HEAD"
+
+  verdict-readiness:
+    name: verdict/readiness
+    needs: merged
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Carry the readiness verdict of the merged head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD: ${{ needs.merged.outputs.head }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HEAD:-}" ]; then
+            echo "::error::verdict/readiness: this merge names no pull request head, so there is no verdict to carry and main carries a merge nobody judged"
+            exit 1
+          fi
+          found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" \
+                     --jq '[.check_runs[] | select(.name == "verdict/readiness") | .conclusion] | last // "none"')"
+          if [ "$found" != "success" ]; then
+            echo "::error::verdict/readiness: no evidence on main - the verdict on the merged head $HEAD is $found, not a pass; a merge without a passing verdict is a merge nobody's gate judged"
+            exit 1
+          fi
+          echo "verdict/readiness: pass, carried from the merged head $HEAD"
