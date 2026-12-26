@@ -218,27 +218,6 @@ def blocks(body):
     return found
 
 
-HEAD_IN_BLOCK = re.compile(r'"head_sha"\s*:\s*"([^"]*)"')
-FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
-
-
-def head_in_block(text):
-    """The single head one block names inside itself, or None.
-
-    Only one unambiguous, full, well-formed sha counts. Two different values,
-    a value that is not forty lowercase hex characters, or no head field at all
-    returns None, and the block is then charged exactly as it was before. An
-    exclusion has to be as certain as the failure it prevents: a guess from a
-    prefix, or a pick between two, would let a block that governs this head go
-    uncounted.
-    """
-    values = set(found.group(1) for found in HEAD_IN_BLOCK.finditer(text))
-    if len(values) != 1:
-        return None
-    value = values.pop()
-    return value if FULL_SHA.match(value) else None
-
-
 def layers_in_block(text):
     """Every layer one block names inside itself, in the order they appear.
 
@@ -257,16 +236,15 @@ def layers_in_block(text):
     return seen
 
 
-def _uncounted_note(comment, error, named_head, head_sha, other_head):
+def _uncounted_note(comment, error):
     """The line a run reports for a block it could not count.
 
-    A block naming another head says so in the line, so a person reading the
-    summary can tell a stale comment from a block about this head.
+    One shape for every unreadable block: the comment id and why it could not
+    be read. There is no second shape for a block that seems to be about some
+    other head, because nothing inside a block the parser cannot read is read
+    for anything, and a block that is about another head is excluded by binding
+    only when it is readable.
     """
-    if other_head:
-        return ("comment %s: %s (the block names head %s, not %s, so it does "
-                "not govern this head)" % (comment.get("id"), error,
-                                           named_head[:7], head_sha[:7]))
     return "comment %s: %s" % (comment.get("id"), error)
 
 
@@ -300,34 +278,21 @@ def collect(api, number, head_sha, issuers, comments=None, lands=None):
         for block in blocks(body):
             text = block["text"]
             layers = layers_in_block(text)
-            # A block that names a head other than the one being judged does
-            # not govern it. It is still reported, because it was written and
-            # not counted, but it cannot fail a layer it was never about: an
-            # old broken comment on a pull request would otherwise block every
-            # new head on it forever, with editing history as the only escape.
-            named_head = head_in_block(text)
-            other_head = bool(named_head) and named_head != head_sha
             try:
                 records = vr.parse_body(text)
             except vr.VerdictError as error:
-                problems.append(_uncounted_note(comment, error, named_head,
-                                                head_sha, other_head))
+                problems.append(_uncounted_note(comment, error))
                 note = {"comment_id": comment.get("id"), "layers": layers,
                         "message": str(error), "offset": block["start"]}
-                if other_head:
-                    note["other_head"] = named_head
                 unreadable.append(note)
                 continue
             for raw in records:
                 try:
                     validated = vr.validate(raw)
                 except vr.VerdictError as error:
-                    problems.append(_uncounted_note(comment, error, named_head,
-                                                    head_sha, other_head))
+                    problems.append(_uncounted_note(comment, error))
                     note = {"comment_id": comment.get("id"), "layers": layers,
                             "message": str(error), "offset": block["start"]}
-                    if other_head:
-                        note["other_head"] = named_head
                     unreadable.append(note)
                     continue
                 why = vr.check_prose(body, validated)
