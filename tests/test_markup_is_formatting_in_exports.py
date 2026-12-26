@@ -193,6 +193,28 @@ class TheSsaCarriesItAsOverrideTags(unittest.TestCase):
         self.assertIn("{\\b0\\i0\\u0} end", line,
                       "the emphasis stayed in force to the end of the line")
 
+    def test_a_span_across_a_line_break_holds_on_both_lines_and_closes_each(self):
+        """`\\N` مش قفلة: ASS بيكمّل الميل على السطر اللي بعده.
+
+        الوسم اللي بيفتح في سطر ويقفل في اللي بعده لازم يبقى مايل في الاتنين،
+        وكل سطر لازم يقفل حالته قبل القطع، وإلا الميل يسري على اللي بعده.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "break.srt")
+            with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:02,000\n<i>one line\nand a second</i> plain\n\n")
+            rows = subtitles.read_subs(path)
+            target = os.path.join(folder, "break.ssa")
+            exports.write_ssa(target, rows)
+            with io.open(target, encoding="utf-8-sig") as handle:
+                line = [l for l in handle.read().splitlines() if l.startswith("Dialogue")][0]
+        self.assertIn("{\\b0\\i1\\u0}one line", line)
+        self.assertIn("{\\b0\\i1\\u0}and a second", line,
+                      "the span did not carry across the line break")
+        self.assertIn("{\\b0\\i0\\u0}\\N", line,
+                      "the first line did not close its state before the break")
+        self.assertIn("{\\b0\\i0\\u0} plain", line)
+
     def test_a_brace_in_the_text_is_still_escaped(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "brace.srt")
