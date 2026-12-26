@@ -8,6 +8,12 @@ echo.
 set "DEST=%LOCALAPPDATA%\SubFlow"
 set "VBS=%DEST%\SubFlow.vbs"
 
+for /f "usebackq delims=" %%N in (`python -c "import brand; print(brand.PRODUCT_NAME)"`) do set "APPNAME=%%N"
+if not defined APPNAME (
+    echo ERROR: could not read the product name from brand.py.
+    echo Python 3 is needed: run this from the folder that holds brand.py, with python on PATH.
+    exit /b 1
+)
 if exist "%VBS%" goto usevbs
 
 set "PYW="
@@ -26,12 +32,6 @@ exit /b 1
 
 :usevbs
 echo   Using the silent launcher: %VBS%
-for /f "usebackq delims=" %%N in (`python -c "import brand; print(brand.PRODUCT_NAME)"`) do set "APPNAME=%%N"
-if not defined APPNAME (
-    echo ERROR: could not read the product name from brand.py.
-    echo Python 3 is needed: run this from the folder that holds brand.py, with python on PATH.
-    exit /b 1
-)
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$w=New-Object -ComObject WScript.Shell; $dest=Join-Path $env:LOCALAPPDATA 'SubFlow'; $vbs=Join-Path $dest 'SubFlow.vbs'; $dirs=@([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')); foreach($p in $dirs){ if($p){ Get-ChildItem -LiteralPath $p -Filter *.lnk -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { try { $s=$w.CreateShortcut($_.FullName); $t=$s.TargetPath; $a=$s.Arguments; if(($t -and ($t -like '*SubFlow*' -or $t -like '*VideoClean*')) -or ($a -and $a -like '*SubFlow*')){ Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue } } catch {} } } }; foreach($p in $dirs){ if($p){ $s=$w.CreateShortcut((Join-Path $p ($env:APPNAME + '.lnk'))); $s.TargetPath=(Join-Path $env:SystemRoot 'System32\wscript.exe'); $s.Arguments='"' + $vbs + '"'; $s.WorkingDirectory=$dest; $icon=Join-Path $dest 'app.ico'; if(Test-Path $icon){ $s.IconLocation=$icon }; $s.Save(); Write-Host ('Fixed: ' + (Join-Path $p ($env:APPNAME + '.lnk')) + ' -> wscript.exe') } }"
 goto done
 

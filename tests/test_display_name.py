@@ -322,18 +322,46 @@ class TheNameIsReadNotAssumed(unittest.TestCase):
             self.assertEqual(brand.PRODUCT_NAME, printed, name + ": wrong name")
 
     def test_an_empty_name_stops_the_script_before_it_creates_anything(self):
+        # الضمانة مش "بوابة واحدة" - الضمانة إن كل مكان بيبني اسم اختصار أو
+        # بيسلّم الاسم لـmakensis بيجي بعد قراءة وفحص. سكربت فيه مسارين
+        # (usevbs وfound) محتاج الاتنين محميين، ومفيش عدّ للبوابات.
         for name, first_use in self.SCRIPTS.items():
             lines = _read(name).splitlines()
             guard = [i for i, line in enumerate(lines)
                      if line.strip().lower().startswith("if not defined appname")]
-            self.assertEqual(1, len(guard), name + " has no empty-name guard")
+            self.assertTrue(guard, name + " has no empty-name guard")
             window = "\n".join(lines[guard[0]:guard[0] + 6]).lower()
             self.assertIn("exit /b 1", window, name + ": the guard does not fail")
             self.assertIn("error", window, name + ": the guard says nothing")
             uses = [i for i, line in enumerate(lines) if first_use in line]
             self.assertTrue(uses, name + " never uses the name")
-            self.assertLess(guard[0], uses[0],
-                            name + " creates something before it checks the name")
+            for use in uses:
+                self.assertTrue(any(g < use for g in guard),
+                                "%s uses the name at line %d before checking it"
+                                % (name, use + 1))
+
+    def test_no_text_attribute_covers_a_file_with_nuls(self):
+        # ملف UTF-16 فيه NULs لو اتعلن text، git بيحوّله في الشغل ويقارنه
+        # بالـblob، فالملف بيفضل "متعدّل" للأبد. -text بيسيب البايتات.
+        import fnmatch
+        rules = []
+        for line in _read(".gitattributes").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            pattern, _, attrs = line.partition(" ")
+            rules.append((pattern, attrs.split()))
+        for path in sorted(os.listdir(ROOT)):
+            full = os.path.join(ROOT, path)
+            if not os.path.isfile(full):
+                continue
+            with io.open(full, "rb") as handle:
+                if b"\x00" not in handle.read():
+                    continue
+            for pattern, attrs in rules:
+                if fnmatch.fnmatch(path, pattern):
+                    self.assertIn("-text", attrs,
+                                  "%s carries NULs but %s declares it text" % (path, pattern))
 
 
 class EveryGenerationIsCleanedUp(unittest.TestCase):
