@@ -342,10 +342,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STEP_CALL = re.compile(r"run:\s*bash\s+(tools/publish_steps/[A-Za-z0-9_.-]+\.sh)\s*$", re.M)
 PUBLISH_STEPS = ("Work out which run to copy from",
                  "Check the build has binaries to publish",
-                 "The artifact carries both names, for this exact version",
+                 "The artifact carries the installer for this exact version",
                  "Split into parts and push to the builds branch",
-                 "Put both installers on the release for this version",
-                 "Read the release back and refuse if it is not the pair this build made")
+                 "Put the installer on the release for this version",
+                 "Read the release back and refuse if it is not the installer this build made")
 
 
 def step_call(workflow, name):
@@ -421,16 +421,16 @@ def readback_problems(workflow):
     return problems
 
 
-BUILT_VERSION_STEP = "The artifact carries both names, for this exact version"
+BUILT_VERSION_STEP = "The artifact carries the installer for this exact version"
 SPLIT_STEP = "Split into parts and push to the builds branch"
-UPLOAD_STEP = "Put both installers on the release for this version"
-RELEASE_READBACK_STEP = ("Read the release back and refuse if it is not the pair "
+UPLOAD_STEP = "Put the installer on the release for this version"
+RELEASE_READBACK_STEP = ("Read the release back and refuse if it is not the installer "
                          "this build made")
 ZEROS = re.compile(r"^0+(?:\.0+){1,3}$")
 # الشكل اللي الفحص بيتكتب بيه في الـworkflow، عشان الاختبار يشوف نفس اللي بيشتغل.
 ZERO_REFUSAL = re.compile(r"\^0\+\(\\\.0\+\)\{1,3\}")
-SHA_BOTH = re.compile(r'sha256sum\s+"\$base"\s+"\$legacy"')
-GUARDED_LEGACY = re.compile(r'legacy="\$\{INSTALLER_LEGACY_NAME:-\}"')
+SHA_ONE = re.compile(r'sha256sum\s+"\$base"')
+GUARDED_NAME = re.compile(r'base="\$\{INSTALLER_NAME:-\}"')
 ISS_VERSION_KEYS = ("VersionInfoVersion", "VersionInfoProductVersion")
 # المقارنات نفسها، مش الحقول: أربع مقارنات في خطوات النشر كان ممكن تتشال
 # والاختبارات كلها تفضل خضرا لأنها كانت بتدور على اسم الحقل مش على المقارنة.
@@ -440,8 +440,8 @@ REQUIRED_COMPARISONS = {
     "releases/latest compared to this tag": '[ "$latest_tag" != "$tag" ]',
     "the exact asset set compared to this build's names":
         '[ "${on_release[*]:-}" != "${wanted[*]:-}" ]',
-    "both names uploaded, not the new one only":
-        'for name in "$INSTALLER_NAME" "$INSTALLER_LEGACY_NAME"; do',
+    "the installer uploaded":
+        'for name in "$INSTALLER_NAME"; do',
 }
 
 
@@ -581,7 +581,7 @@ def release_problems(release, version, names, hashes=None, latest_tag=None):
                 problems.append("%s on the release is in state %r, not 'uploaded': an "
                                 "installed copy refuses metadata in any other state"
                                 % (name, asset.get("state")))
-            want_url = ("https://github.com/aasememam7800/subflow/releases/download/"
+            want_url = ("https://github.com/aasememam7800/sardoon/releases/download/"
                         "%s/%s" % (want, name))
             if asset.get("browser_download_url") != want_url:
                 problems.append("%s on the release points at %r where the updater builds "
@@ -623,7 +623,7 @@ def publish_problems(workflow, root=None):
             problems.append("the publish step refuses an empty built version but not one "
                             "written as zeros, so 0.0.0.0 passes as a version and every "
                             "release is refused forever")
-        for name in ("INSTALLER_LEGACY_PATH", "INSTALLER_LEGACY_NAME", "INSTALLER_VERSION"):
+        for name in ("INSTALLER_NAME", "INSTALLER_VERSION"):
             if "%s=" % name not in built:
                 problems.append("the publish step does not export %s, so a later step "
                                 "reads nothing where the pair or its tag should be" % name)
@@ -631,17 +631,17 @@ def publish_problems(workflow, root=None):
     if not split:
         problems.append("publish-installer.yml has no step named %r" % SPLIT_STEP)
     else:
-        if not SHA_BOTH.search(split):
-            problems.append("setup.sha256 does not cover both installer names, so the "
-                            "legacy asset is published with no checksum to verify it by")
-        if not GUARDED_LEGACY.search(split):
-            problems.append("the split step reads INSTALLER_LEGACY_NAME without checking "
-                            "it, so a missing export dies as an unbound variable under "
-                            "set -u instead of naming what is missing")
+        if not SHA_ONE.search(split):
+            problems.append("setup.sha256 does not cover the installer, so what is "
+                            "published has no checksum to verify it by")
+        if not GUARDED_NAME.search(split):
+            problems.append("the split step reads INSTALLER_NAME without checking it, so "
+                            "a missing export dies as an unbound variable under set -u "
+                            "instead of naming what is missing")
     upload = step_text(workflow, UPLOAD_STEP, root)
-    if upload and REQUIRED_COMPARISONS["both names uploaded, not the new one only"] not in upload:
-        problems.append("the upload step does not loop over both installer names, so the "
-                        "legacy asset can be dropped without a test noticing")
+    if upload and REQUIRED_COMPARISONS["the installer uploaded"] not in upload:
+        problems.append("the upload step does not attach the installer, so it can be "
+                        "dropped without a test noticing")
     if not upload:
         problems.append("publish-installer.yml has no step named %r, so the installers "
                         "reach the release by hand or not at all" % UPLOAD_STEP)

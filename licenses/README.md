@@ -18,7 +18,7 @@ https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz and the build scripts at
 https://github.com/GyanD/codexffmpeg . Written offer: for at least three
 years from the date you received this copy, you may request the complete
 corresponding source for the exact bundled FFmpeg build by opening an issue
-on the SubFlow repository (https://github.com/aasememam7800/subflow) titled
+on the SubFlow repository (https://github.com/aasememam7800/sardoon) titled
 "FFmpeg corresponding source request"; it will be provided at no charge via
 a network download.
 

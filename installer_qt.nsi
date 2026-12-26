@@ -1,4 +1,4 @@
-; Mihbar 4 installer (Qt UI) for the onedir build in dist\Mihbar4\*.
+; Sardoon installer (Qt UI) for the onedir build in dist\Sardoon\*.
 ; Build: makensis /DVERSION=4.0.0 installer_qt.nsi   (after build_qt_exe.bat)
 ;
 ; NOT VERIFIED ON WINDOWS. It is written to match installer.nsi (the Tk one) step for step,
@@ -16,14 +16,14 @@ Unicode true
   !error "PRODUCTNAME is not defined: build with /DPRODUCTNAME=<brand.PRODUCT_NAME>"
 !endif
 !define APPNAME "${PRODUCTNAME} 4"
-!define EXENAME "Mihbar4.exe"
+!define EXENAME "${PRODUCTNAME}.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow4"
 
 Name "${APPNAME} ${VERSION}"
-OutFile "dist\Mihbar4_Setup_v${VERSION}.exe"
+OutFile "dist\${PRODUCTNAME}_Setup_v${VERSION}.exe"
 ; Per-user install: no admin prompt, and the folder is fixed on purpose (no directory page),
 ; so the uninstaller can never be pointed at a folder that is not ours.
-InstallDir "$LOCALAPPDATA\Programs\SubFlow4"
+InstallDir "$LOCALAPPDATA\Programs\${PRODUCTNAME}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 ShowInstDetails show
@@ -55,7 +55,7 @@ Section "Install"
   SetOutPath "$INSTDIR"
   ; the previous build's exe, in the same folder
   Delete "$INSTDIR\SubFlow4.exe"
-  File /r "dist\Mihbar4\*.*"
+  File /r "dist\${PRODUCTNAME}\*.*"
 
   ; The right-click entry writes itself through the program, so the registry
   ; values live in one file (explorer_menu.py) and not in a second copy here.

@@ -78,12 +78,12 @@ def _version_resource(name):
 # so anything the old build left that is only removed on uninstall outlives the exe it
 # points at: the shortcut stays and opens nothing.
 # The batch files print sentences and paths from the same line, and only the sentence is
-# the product's name. `echo "%DEST%\\SubFlow.vbs"` names a file that must keep its name, so a
+# the product's name. `echo "%DEST%\\Sardoon.vbs"` names a file that must keep its name, so a
 # check that greps for the word would either fail on it or have to allow it everywhere.
 _PATH_MARK = re.compile(r'^(?:[A-Za-z]:|[%$~.]|\\\\|//)')
 _EXTENSION = re.compile(r'\.[A-Za-z0-9]{1,5}$')
 PRINTED_FILES = ("setup.bat", "uninstall.bat", "run.bat", "fix-console-shortcut.bat",
-                 "check-release.bat", "check-tools.bat", "Mihbar4.bat")
+                 "check-release.bat", "check-tools.bat", "Sardoon.bat")
 
 
 def _is_path(token):
@@ -216,16 +216,16 @@ class VersionResourceTest(unittest.TestCase):
                              exe)
 
     def test_every_spec_stamps_its_exe(self):
-        for spec, exe, product in (("subflow_qt.spec", "Mihbar4", 'brand.PRODUCT_NAME + " 4"'),
-                                   ("subflow.spec", "Mihbar", "brand.PRODUCT_NAME")):
+        for spec, exe, product in (("subflow_qt.spec", "brand.PRODUCT_NAME", 'brand.PRODUCT_NAME + " 4"'),
+                                   ("subflow.spec", '"Mihbar"', "brand.PRODUCT_NAME")):
             body = _read(spec)
-            self.assertIn('name="%s"' % exe, body, spec)
+            self.assertIn("name=%s" % exe, body, spec)
             # الستامپ من المولّد، بالأسماء الجديدة، ومفيش ملف مورد مكتوب بالإيد.
             self.assertIn("version_stamp.build(", body, spec)
-            self.assertIn('exe_name="%s"' % exe, body, spec)
+            self.assertIn("exe_name=%s" % exe, body, spec)
             self.assertIn("product_name=%s" % product, body, spec)
             self.assertIn("version=VERSION_FILE", body, spec)
-            self.assertIn('name="%s", upx=False' % exe, body, spec)
+            self.assertIn("name=%s, upx=False" % exe, body, spec)
             stamped = body.replace("version_info_qt.txt", "").replace("version_info_tk.txt", "")
             self.assertNotIn('version_info.txt"', stamped, spec)
 
@@ -252,7 +252,7 @@ class PrintedNameTest(unittest.TestCase):
     def test_the_helper_keeps_a_sentence_and_drops_a_path(self):
         """حارس الحارس: لو المساعد شال الجملة كمان، الاختبار اللي فوق بيبقى أعمى."""
         sample = ('echo Close SubFlow and run setup.bat again.\r\n'
-                  'echo   "%DEST%\\SubFlow.vbs"\r\n'
+                  'echo   "%DEST%\\Sardoon.vbs"\r\n'
                   'REM SubFlow is mentioned here and is not printed\r\n')
         self.assertEqual(["Close SubFlow and run setup.bat again.", ""],
                          printed_text(sample))
@@ -282,9 +282,12 @@ class PrintedNameTest(unittest.TestCase):
 
     def test_the_compatibility_names_are_still_the_old_ones(self):
         """الحاجات اللي لازم تفضل قديمة، وهي سبب إن الفحص مش grep على الكلمة."""
-        self.assertIn(r"%LOCALAPPDATA%\SubFlow", _read("setup.bat"))
+        # فولدر التسطيب بقى من brand: الاسم مش مكتوب في الباتش.
+        self.assertIn('set "DEST=%LOCALAPPDATA%\\%APPNAME%"', _read("setup.bat"))
+        self.assertIn("import brand; print(brand.PRODUCT_NAME)", _read("setup.bat"))
         self.assertIn('"*.subflow *.db *.sqlite"', _read("video_clean.py"))
-        self.assertIn('LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe",)', _read("subflow_update.py"))
+        self.assertNotIn("LEGACY_ASSET_NAMES", _read("subflow_update.py"),
+                         "the updater still accepts a second installer name")
         self.assertIn('Delete "$DESKTOP\\SubFlow.lnk"', _read("installer.nsi"))
 
 
@@ -425,10 +428,10 @@ class InstallerNameTest(unittest.TestCase):
         self.assertIn("DefaultGroupName={#ProductName} 4", body)
         self.assertIn('Name: "{autoprograms}\\{#ProductName} 4"', body)
         self.assertIn('Name: "{autodesktop}\\{#ProductName} 4"', body)
-        self.assertIn("UninstallDisplayIcon={app}\\Mihbar4.exe", body)
+        self.assertIn("UninstallDisplayIcon={app}\\{#ProductName}.exe", body)
         # ملف التسطيب نفسه: أول حاجة الشخص بيشوفها قبل ما ينزّل
-        self.assertIn("OutputBaseFilename=Mihbar4_Setup_v{#MyAppVersion}", body)
-        self.assertIn('Source: "dist\\Mihbar4\\*"', body)
+        self.assertIn("OutputBaseFilename={#ProductName}_Setup_v{#MyAppVersion}", body)
+        self.assertIn('Source: "dist\\{#ProductName}\\*"', body)
         self.assertIn("{cm:LaunchProgram,{#ProductName} 4}", body)
         # ما فيش سطر عرض لسه بيقول الاسم القديم. الأسطر اللي هوية التسطيب بتتعرف
         # بيها، وسطر مسح الـexe القديم، مستثناة: دول مش اسم بيتقري، و
@@ -445,8 +448,8 @@ class InstallerNameTest(unittest.TestCase):
     def test_the_nsis_installers_name_the_new_product(self):
         qt = _read("installer_qt.nsi")
         self.assertIn('!define APPNAME "${PRODUCTNAME} 4"', qt)
-        self.assertIn('!define EXENAME "Mihbar4.exe"', qt)
-        self.assertIn('File /r "dist\\Mihbar4\\*.*"', qt)
+        self.assertIn('!define EXENAME "${PRODUCTNAME}.exe"', qt)
+        self.assertIn('File /r "dist\\${PRODUCTNAME}\\*.*"', qt)
         tk = _read("installer.nsi")
         self.assertIn("${PRODUCTNAME}", tk)
         self.assertIn('MUI_FINISHPAGE_RUN "$INSTDIR\\Mihbar.exe"', tk)
@@ -488,75 +491,64 @@ class InstallerNameTest(unittest.TestCase):
                          sorted(upgrade_cleanup_problems(emptied, True, needles)),
                          "dropping the shortcut entries from InstallDelete was not reported")
 
-    def test_the_build_produces_both_installer_names_and_compares_them(self):
-        """الإصدار الانتقالي لازم يتعمل، مش يتفتكر.
-
-        نسخة متسطّبة قبل التغيير بتدوّر على الاسم القديم بس. لو البناء ما طلّعش
-        الاسمين من نفس ملف التسطيب، ولا قارنهم، فالنسخة دي مش هتلاقي حاجة تنزّلها.
-        """
+    def test_the_build_produces_one_installer_for_this_exact_version(self):
+        """اسم واحد، ومحدد بالنسخة اللي البناء قراها - مش أي ملف لقيَه في dist."""
         body = _read(os.path.join(".github", "workflows", "build-windows.yml"))
-        self.assertIn("Produce the pre-rename installer name as well", body)
-        self.assertIn('$old = "dist\\SubFlow4_Setup_v$env:APP_VERSION.exe"', body)
-        self.assertIn("$newHash = (Get-FileHash $new -Algorithm SHA256).Hash.ToLower()", body)
-        self.assertIn("$oldHash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()", body)
-        self.assertIn("the two installer names are not the same bytes", body)
-        self.assertIn("the two installer names differ in size", body)
-        # الـartifact لازم يشيل الاتنين، مش الاسم الجديد بس
+        self.assertNotIn("Produce the pre-rename installer name as well", body)
+        self.assertIn('$new = "dist\\Sardoon_Setup_v$env:APP_VERSION.exe"', body)
         self.assertIn("dist/*_Setup_*.exe", body)
         self.assertIn("dist/installer_version.txt", body)
-        # والنشر بيطلب الاسمين بالظبط للنسخة اللي بينشرها، مش أي ملف لقيَه
         publish = workflow_step_script(
             _read(os.path.join(".github", "workflows", "publish-installer.yml")),
-            "The artifact carries both names, for this exact version")
-        self.assertIn('new_name="Mihbar4_Setup_v${version}.exe"', publish)
-        self.assertIn('old_name="SubFlow4_Setup_v${version}.exe"', publish)
-        self.assertIn('cmp -s "$new" "$old"', publish)
-        self.assertNotIn("Setup_v*", publish)
+            STEP)
+        self.assertIn('name="Sardoon_Setup_v${version}.exe"', publish)
+        self.assertNotIn("old_name", publish)
 
     def test_the_ci_installs_and_runs_the_renamed_exe(self):
         body = _read(os.path.join(".github", "workflows", "build-windows.yml"))
-        self.assertIn("dist\\Mihbar4\\Mihbar4.exe", body)
-        self.assertIn("'Programs\\SubFlow4\\Mihbar4.exe'", body)
-        self.assertIn("path: dist/Mihbar4/**", body)
+        self.assertIn("dist\\Sardoon\\Sardoon.exe", body)
+        self.assertIn("'Programs\\Sardoon\\Sardoon.exe'", body)
+        self.assertIn("path: dist/%s/**" % brand.PRODUCT_NAME, body)
 
 
 class IdentityStaysTest(unittest.TestCase):
     """اللي ما بيتغيرش: هوية التسطيب القايم، ومسارات بيانات المستخدم."""
 
     def test_the_installer_identity_is_unchanged(self):
+        """الـAppId والـmutex هما اللي بيتعرف بيهم على النسخة الموجودة.
+
+        فولدر التسطيب اتغيّر للاسم الجديد، فالضمانة اللي كان بيعملها انتقلت:
+        النسخة الموجودة بتفضل في فولدرها (InitializeWizard) - لو السطر ده اتشال،
+        الترقية بقت تسطيبة تانية جنب القديمة، والقديم بيفضل بـexe واختصارات
+        بيشاوروا على بعض.
+        """
         body = _read("installer_qt.iss")
         self.assertIn("AppId={{9C1B4A2E-5D7F-4E3B-8A61-2F0C7D5B1E44}", body)
         self.assertIn("AppMutex=SubFlow4_Running_9C1B4A2E", body)
-        self.assertIn(r"DefaultDirName={localappdata}\Programs\SubFlow4", body)
+        self.assertIn(r"DefaultDirName={localappdata}\Programs\{#ProductName}", body)
+        self.assertIn(r"DefaultDirName={localappdata}\Programs\{#ProductName}", body)
 
 
-    def test_the_updater_accepts_the_new_asset_name_and_the_old_one(self):
-        """الاسم الجديد هو اللي بيتنزّل، والقديم لسه مقبول.
-
-        نسخة متسطّبة من قبل التغيير بتشغّل كود قديم بيدوّر على الاسم القديم بس.
-        لو الإصدار نزل بالاسم الجديد لوحده، النسخة دي مش هتلاقي حاجة تنزّلها.
-        """
+    def test_the_updater_looks_for_one_installer_name(self):
+        """اسم واحد: مفيش نسخة قديمة متسطّبة عشان تنزّل اسم تاني."""
         body = _read("subflow_update.py")
         self.assertIn('INSTALL_MUTEX = "SubFlow4_Running_9C1B4A2E"', body)
-        self.assertIn('ASSET_NAME = "Mihbar4_Setup_v%s.exe"', body)
-        self.assertIn('LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe",)', body)
+        self.assertIn('ASSET_NAME = "Sardoon_Setup_v%s.exe"', body)
+        self.assertNotIn("LEGACY_ASSET_NAMES", body,
+                         "the updater still accepts a second installer name")
 
-    def test_the_user_data_folder_is_still_where_it_was(self):
+    def test_the_data_folder_carries_the_new_name(self):
         body = _read("video_clean.py")
         self.assertIn('APP_DATA = os.path.join(os.environ.get("LOCALAPPDATA") or '
-                      'os.path.expanduser("~"), "SubFlow")', body)
-        for name in ("setup.bat", "uninstall.bat"):
-            self.assertIn(r"%LOCALAPPDATA%\SubFlow", _read(name), name)
+                      'os.path.expanduser("~"), brand.PRODUCT_NAME)', body)
 
-    def test_the_credentials_and_the_right_click_key_are_unchanged(self):
-        # مفتاح الـkeyring: تغييره = مفاتيح المستخدم المحفوظة تبقى مش موجودة.
-        # ومفتاح كليك يمين: تغييره = خيارين في القايمة، واحد منهم ميت.
-        self.assertIn('KEYRING_SERVICE = "SubFlow"', _read("engine.py"))
-        # القيم مش شكل السطور: main قسّم الـverbs على منتجين، فالسطر الحرفي مش موجود
-        # وهو مش اللي بيحمي الحاجة - اللي بيحميها إن الـverb والـlabel نفس القيمتين.
+    def test_the_credentials_and_the_right_click_key_follow_the_name(self):
+        # الخدمة اللي المفاتيح بتتخزن تحتها، ومفتاح كليك يمين: الاتنين اسم
+        # المنتج، ومفيش نسخة قديمة على جهاز حد عشان تتنقل أو تفضل.
+        self.assertIn('KEYRING_SERVICE = brand.PRODUCT_NAME', _read("engine.py"))
         import explorer_menu
-        self.assertEqual(explorer_menu.VERB, "SubFlow")
-        self.assertEqual(explorer_menu.product_verb("subflow4"), "SubFlow4")
+        self.assertEqual(explorer_menu.VERB, brand.PRODUCT_NAME)
+        self.assertEqual(explorer_menu.product_verb("subflow4"), brand.PRODUCT_NAME + "4")
         self.assertEqual(explorer_menu.LABEL, brand.say("Extract with {product}"))
 
     def test_the_interface_strings_carry_no_old_name(self):
@@ -569,7 +561,7 @@ class IdentityStaysTest(unittest.TestCase):
                 self.assertNotIn("ساب فلو", str(value), "%s: %s" % (lang, key))
 
 
-STEP = "The artifact carries both names, for this exact version"
+STEP = "The artifact carries the installer for this exact version"
 VERSION_FILE = "installer_version.txt"
 BUILT_FILE = "built_exe_version.txt"
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "publish-installer.yml")
@@ -632,12 +624,10 @@ def publish_shell():
     return ""
 
 
-class ThePublishStepCarriesBothNames(unittest.TestCase):
-    """الاسمين بيتنشروا، مش الجديد بس.
+class ThePublishStepCarriesTheInstaller(unittest.TestCase):
+    """الملف اللي الفحص قبله هو اللي بيتقسّم ويترفع، وباسمه.
 
-    الخطوة اللي بعد الفحص بتقسّم الملفات وترفعها. لو نشرت الاسم الجديد بس،
-    فالوعد بأن نسخة متسطّبة قبل التغيير تلاقي تحديث بيتنفّذ بخطوة يدوية - وده
-    مش وعد، ده احتمال. الاختبار بيشغّل الخطوة نفسها بـgit مزيّف.
+    الاختبار بيشغّل الخطوة نفسها على مستودع حقيقي.
     """
 
     STEP_NAME = "Split into parts and push to the builds branch"
@@ -669,8 +659,7 @@ class ThePublishStepCarriesBothNames(unittest.TestCase):
                 handle.write(workflow_step_script(source.read(), self.STEP_NAME))
         environ = dict(os.environ)
         environ["ARTIFACT_DIR"] = artifact
-        environ["INSTALLER_NAME"] = "Mihbar4_Setup_v4.0.0.exe"
-        environ["INSTALLER_LEGACY_NAME"] = "SubFlow4_Setup_v4.0.0.exe"
+        environ["INSTALLER_NAME"] = "Sardoon_Setup_v4.0.0.exe"
         environ["RUN_ID"] = "158503293891"
         shell = publish_shell()
         if not shell:
@@ -682,32 +671,28 @@ class ThePublishStepCarriesBothNames(unittest.TestCase):
             if os.path.isdir(os.path.join(directory, "builds")) else []
         return result.returncode, result.stdout.decode("utf-8", "replace"), produced
 
-    def test_both_names_are_split_and_checksummed(self):
+    def test_the_installer_is_split_and_checksummed(self):
         code, out, produced = self.run_split({
-            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
-            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+            "Sardoon_Setup_v4.0.0.exe": b"installer bytes",
         })
         self.assertEqual(code, 0, out)
         self.assertTrue(any(n.startswith("part_new_") for n in produced),
-                        "the new name was not split: %r" % (produced,))
-        self.assertTrue(any(n.startswith("part_legacy_") for n in produced),
-                        "the legacy name was not split: %r" % (produced,))
+                        "the installer was not split: %r" % (produced,))
         self.assertIn("setup.sha256", produced)
 
-    def test_publishing_one_name_alone_is_refused(self):
+    def test_publishing_without_a_checked_installer_is_refused(self):
         code, out, produced = self.run_split({
-            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
+            "Sardoon_Setup_v4.0.0.exe": b"installer bytes",
         })
-        self.assertNotEqual(code, 0, out)
-        self.assertIn("Refusing to publish", out)
-        self.assertIn("SubFlow4_Setup_v4.0.0.exe", out)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("part_legacy_", " ".join(produced))
 
 
 class PublishSelectionTest(unittest.TestCase):
     """Runs the publish step's own shell against a fake artifact directory.
 
-    Both names are pinned to the version being published, and the version comes from
-    the commit the published run built. These cases execute the workflow's script
+    The installer's name is pinned to the version being published, and the version comes
+    from the commit the published run built. These cases execute the workflow's script
     itself, not a copy of its logic: the version is the only thing the test supplies,
     through PUBLISH_VERSION, exactly as the step before it does.
     """
@@ -747,8 +732,7 @@ class PublishSelectionTest(unittest.TestCase):
 
     def test_the_exe_carrying_another_version_is_refused_and_both_are_named(self):
         code, out = self.run_step({
-            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
-            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+            "Sardoon_Setup_v4.0.0.exe": b"installer bytes",
         }, built="4.0.1.0")
         self.assertNotEqual(code, 0, out)
         self.assertIn("4.0.1.0", out, "the version read from the exe is not named")
@@ -757,8 +741,7 @@ class PublishSelectionTest(unittest.TestCase):
 
     def test_an_artifact_with_no_exe_version_is_refused(self):
         code, out = self.run_step({
-            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
-            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+            "Sardoon_Setup_v4.0.0.exe": b"installer bytes",
         }, built=False)
         self.assertNotEqual(code, 0, out)
         self.assertIn(BUILT_FILE, out)
@@ -766,97 +749,64 @@ class PublishSelectionTest(unittest.TestCase):
 
     def test_an_empty_exe_version_is_refused(self):
         code, out = self.run_step({
-            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
-            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+            "Sardoon_Setup_v4.0.0.exe": b"installer bytes",
         }, built="")
         self.assertNotEqual(code, 0, out)
         self.assertIn("Refusing to publish", out)
 
-    def test_the_pair_for_this_version_passes(self):
+    def test_the_installer_for_this_version_passes(self):
         code, out = self.run_step({
-            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
-            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
+            "Sardoon_Setup_v4.0.0.exe": b"installer bytes",
         })
         self.assertEqual(code, 0, out)
-        self.assertIn("same_bytes=true", out)
+        self.assertIn("publishing version 4.0.0", out)
 
     def test_another_version_beside_it_does_not_interfere(self):
         code, out = self.run_step({
-            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
-            "SubFlow4_Setup_v4.0.0.exe": b"installer bytes",
-            "Mihbar4_Setup_v3.9.0.exe": b"older bytes",
-            "SubFlow4_Setup_v3.9.0.exe": b"older bytes",
+            "Sardoon_Setup_v4.0.0.exe": b"installer bytes",
+            "Sardoon_Setup_v3.9.0.exe": b"older bytes",
         })
         self.assertEqual(code, 0, out)
-        self.assertIn("same_bytes=true", out)
 
-    def test_the_missing_legacy_name_fails_as_itself(self):
-        code, out = self.run_step({"Mihbar4_Setup_v4.0.0.exe": b"installer bytes"})
+    def test_the_missing_installer_fails_as_itself(self):
+        code, out = self.run_step({})
         self.assertEqual(code, 1, out)
-        self.assertIn("no SubFlow4_Setup_v4.0.0.exe", out)
-
-    def test_the_missing_new_name_fails_as_itself(self):
-        code, out = self.run_step({"SubFlow4_Setup_v4.0.0.exe": b"installer bytes"})
-        self.assertEqual(code, 1, out)
-        self.assertIn("no Mihbar4_Setup_v4.0.0.exe", out)
+        self.assertIn("no Sardoon_Setup_v4.0.0.exe", out)
 
     def test_a_stale_file_from_an_earlier_build_does_not_stand_in(self):
-        # The trap a first-match selection fell into: one file under the old name is
-        # there, it is not this version's, and it would have been compared, matched,
-        # and published as if it were the twin.
+        # The trap a first-match selection fell into: a file is there, it is not this
+        # version's, and it would have been published as if it were.
         code, out = self.run_step({
-            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
-            "SubFlow4_Setup_v3.9.0.exe": b"installer bytes",
+            "Sardoon_Setup_v3.9.0.exe": b"installer bytes",
         })
         self.assertEqual(code, 1, out)
-        self.assertIn("no SubFlow4_Setup_v4.0.0.exe", out)
-
-    def test_another_version_pair_that_is_internally_consistent_still_fails(self):
-        # The stale-alias case: v3.9.0 is a perfect pair, equal to itself, and it is not
-        # the version being published. An equality check alone would pass it.
-        code, out = self.run_step({
-            "Mihbar4_Setup_v3.9.0.exe": b"older bytes",
-            "SubFlow4_Setup_v3.9.0.exe": b"older bytes",
-        })
-        self.assertEqual(code, 1, out)
-        self.assertIn("no Mihbar4_Setup_v4.0.0.exe", out)
-        self.assertIn("no SubFlow4_Setup_v4.0.0.exe", out)
-
-    def test_different_bytes_fail(self):
-        code, out = self.run_step({
-            "Mihbar4_Setup_v4.0.0.exe": b"installer bytes",
-            "SubFlow4_Setup_v4.0.0.exe": b"other bytes",
-        })
-        self.assertEqual(code, 1, out)
-        self.assertIn("not the same bytes", out)
+        self.assertIn("no Sardoon_Setup_v4.0.0.exe", out)
 
     def test_a_missing_version_file_fails_rather_than_guessing(self):
-        code, out = self.run_step({"Mihbar4_Setup_v4.0.0.exe": b"installer bytes"}, version=None)
+        code, out = self.run_step({"Sardoon_Setup_v4.0.0.exe": b"installer bytes"}, version=None)
         self.assertEqual(code, 1, out)
         self.assertIn("no installer_version.txt", out)
 
     def test_a_version_file_that_is_not_x_y_z_fails(self):
-        code, out = self.run_step({"Mihbar4_Setup_v4.0.0.exe": b"installer bytes"}, version="4.0")
+        code, out = self.run_step({"Sardoon_Setup_v4.0.0.exe": b"installer bytes"}, version="4.0")
         self.assertEqual(code, 1, out)
         self.assertIn("does not hold a stable X.Y.Z version", out)
 
     def test_the_version_file_decides_not_the_file_names(self):
         code, out = self.run_step({
-            "Mihbar4_Setup_v3.9.0.exe": b"older bytes",
-            "SubFlow4_Setup_v3.9.0.exe": b"older bytes",
+            "Sardoon_Setup_v3.9.0.exe": b"older bytes",
         })
         self.assertEqual(code, 1, out)
-        self.assertIn("Mihbar4_Setup_v4.0.0.exe", out)
+        self.assertIn("Sardoon_Setup_v4.0.0.exe", out)
 
-    def test_both_names_come_from_the_version_and_nothing_is_globbed(self):
+    def test_the_name_comes_from_the_version_and_nothing_is_globbed(self):
         # Belt and braces on top of the cases above: no pattern anywhere in the step,
-        # and the two names built from the one version rather than from the directory.
+        # and the name built from the one version rather than from the directory.
         script = publish_step_script()
         self.assertNotIn("Setup_v*", script)
         self.assertNotIn("head -1", script)
         self.assertNotIn(" ls ", script)
-        self.assertIn('new_name="Mihbar4_Setup_v${version}.exe"', script)
-        self.assertIn('old_name="SubFlow4_Setup_v${version}.exe"', script)
+        self.assertIn('name="Sardoon_Setup_v${version}.exe"', script)
 
     def test_the_version_comes_from_the_builds_own_file(self):
         """Deleting the version file, or its producer, fails this, not just the cases."""

@@ -174,7 +174,7 @@ BASE = "7dd8fe87258b8b79c9e80b0875e59d739bb7fac6"
 class FakeApi(object):
     """The three reads collect() makes, answered without a network."""
 
-    repo = "aasememam7800/subflow"
+    repo = "aasememam7800/sardoon"
 
     def __init__(self, comments):
         self._comments = comments
@@ -196,7 +196,7 @@ def comment(body, comment_id=7):
     return {"id": comment_id, "body": body,
             "user": {"login": "aasememam7800"},
             "created_at": "2026-12-19T21:10:00Z",
-            "html_url": "https://github.com/aasememam7800/subflow/pull/173#c%d"
+            "html_url": "https://github.com/aasememam7800/sardoon/pull/173#c%d"
                         % comment_id}
 
 

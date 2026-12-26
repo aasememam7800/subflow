@@ -35,12 +35,12 @@ fi
 # الشكل معناه إن اللي اترفع مش اللي اتبنى.
 mapfile -t on_release < <(jq -r '.assets[]?.name
   | select(test("_Setup_v[0-9]+\\.[0-9]+\\.[0-9]+\\.exe$"))' /tmp/release.json | sort)
-mapfile -t wanted < <(printf '%s\n' "$INSTALLER_NAME" "$INSTALLER_LEGACY_NAME" | sort)
+mapfile -t wanted < <(printf '%s\n' "$INSTALLER_NAME" | sort)
 if [ "${on_release[*]:-}" != "${wanted[*]:-}" ]; then
-  echo "the release for $tag carries [${on_release[*]:-nothing}] where this build made [${wanted[*]}]. Refusing: the release is not the pair that was built."
+  echo "the release for $tag carries [${on_release[*]:-nothing}] where this build made [${wanted[*]}]. Refusing: the release is not the installer that was built."
   exit 1
 fi
-for name in "$INSTALLER_NAME" "$INSTALLER_LEGACY_NAME"; do
+for name in "$INSTALLER_NAME"; do
   want_size=$(stat -c %s "$artifact/$name")
   want_hash=$(awk -v n="$name" '$2 == n {print $1}' "$artifact/setup.sha256")
   if [ -z "$want_hash" ]; then
@@ -85,6 +85,6 @@ done
 python3 tools/version_stamp.py --check-release \
   --release /tmp/release.json --latest /tmp/latest.json \
   --version "$INSTALLER_VERSION" \
-  --name "$INSTALLER_NAME" --name "$INSTALLER_LEGACY_NAME" \
+  --name "$INSTALLER_NAME" \
   --hashes "$artifact/setup.sha256"
-echo "the release for $tag carries $INSTALLER_NAME and $INSTALLER_LEGACY_NAME, at the sizes and hashes this build recorded"
+echo "the release for $tag carries $INSTALLER_NAME, at the size and hash this build recorded"

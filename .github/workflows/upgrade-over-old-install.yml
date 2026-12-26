@@ -134,7 +134,9 @@ jobs:
           $tag = 'v4.0.0'
           $asset = 'SubFlow4_Setup_v4.0.0.exe'
           $sha = '6ce619dc9acd366c6acfe6c7873b0496152b0d32767b7c2bbb03301634316218'
-          $url = "https://github.com/aasememam7800/subflow/releases/download/$tag/$asset"
+          # The repository this run is in, not a written name: a renamed repository
+          # would otherwise make this step fetch from a place that does not exist.
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$asset"
           "before_release=$tag before_asset=$asset before_sha256=$sha"
           Invoke-WebRequest -Uri $url -OutFile $asset -UseBasicParsing -TimeoutSec 900
           $actual = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
@@ -169,7 +171,7 @@ jobs:
           $product = (python -c "import brand; print(brand.PRODUCT_NAME)").Trim()
           & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" "/DProductName=$product" installer_qt.iss
           if ($LASTEXITCODE -ne 0) { Write-Error 'the new installer did not build'; exit 1 }
-          $setup = Resolve-Path "dist\Mihbar4_Setup_v$version.exe"
+          $setup = Resolve-Path "dist\Sardoon_Setup_v$version.exe"
           "new_setup=$setup"
           Add-Content -Path $env:GITHUB_ENV -Value "NEW_SETUP=$setup"
 
@@ -244,13 +246,13 @@ jobs:
           # And the whole folder: every file the old install put there that this
           # build does not ship is a leftover, whatever it is called.
           python tools/check_upgrade.py verify --before "$env:BEFORE_JSON" `
-            --installed-dir "$env:INSTALLED_DIR" --shipped-dir 'dist\Mihbar4'
+            --installed-dir "$env:INSTALLED_DIR" --shipped-dir 'dist\Sardoon'
           if ($LASTEXITCODE -ne 0) { Write-Error 'the upgrade did not behave'; exit 1 }
-          $exe = Join-Path $env:INSTALLED_DIR 'Mihbar4.exe'
+          $exe = Join-Path $env:INSTALLED_DIR 'Sardoon.exe'
           if (-not (Test-Path $exe)) { Write-Error "the upgraded install has no $exe"; exit 1 }
           "upgraded_exe=$exe"
           "upgraded_exe_sha256=$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())"
-          "built_exe_sha256=$((Get-FileHash 'dist\Mihbar4\Mihbar4.exe' -Algorithm SHA256).Hash.ToLower())"
+          "built_exe_sha256=$((Get-FileHash 'dist\Sardoon\Sardoon.exe' -Algorithm SHA256).Hash.ToLower())"
 
       # P1-20 changed the first-run install path: the hash-pinned requirements
       # file arrived today, and an install that predates it meets it for the

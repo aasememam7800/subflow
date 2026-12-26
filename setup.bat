@@ -1,7 +1,9 @@
 @echo off
 setlocal EnableExtensions
 set "SRC=%~dp0"
-set "DEST=%LOCALAPPDATA%\SubFlow"
+for /f "usebackq delims=" %%N in (`python -c "import brand; print(brand.PRODUCT_NAME)" 2^>nul`) do set "APPNAME=%%N"
+if not defined APPNAME ( echo ERROR: the product name could not be read from brand.py & exit /b 1 )
+set "DEST=%LOCALAPPDATA%\%APPNAME%"
 set "INSTLOG=%DEST%\setup-log.txt"
 set "PYEXE="
 set "PYARGS="
@@ -56,7 +58,7 @@ echo source: %SRC% >> "%INSTLOG%"
 echo target: %DEST% >> "%INSTLOG%"
 
 set "COPYFAIL=0"
-for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do (
+for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico Sardoon.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Sardoon.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do (
     if exist "%SRC%%%F" (
         copy /y "%SRC%%%F" "%DEST%\%%F" >nul
         if errorlevel 1 (
@@ -90,7 +92,7 @@ echo.
 echo Checking copied files:
 set "COUNT=0"
 set "TOTAL=0"
-for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do (
+for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico Sardoon.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Sardoon.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do (
     set /a TOTAL+=1
     if exist "%DEST%\%%F" (
         set /a COUNT+=1
@@ -115,11 +117,11 @@ REM name, passes the check above and leaves the app broken. Compare the bytes.
 echo.
 echo Checking the copied files match the package:
 set "BADCOPY="
-for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do for %%D in ("%DEST%\%%F") do if exist "%%~fD" if "%%~zD"=="0" (
+for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico Sardoon.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Sardoon.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do for %%D in ("%DEST%\%%F") do if exist "%%~fD" if "%%~zD"=="0" (
     echo   EMPTY      %%F
     set "BADCOPY=1"
 )
-for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do for %%S in ("%SRC%%%F") do for %%D in ("%DEST%\%%F") do if exist "%%~fS" if exist "%%~fD" if not "%%~zS"=="%%~zD" (
+for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico Sardoon.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Sardoon.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do for %%S in ("%SRC%%%F") do for %%D in ("%DEST%\%%F") do if exist "%%~fS" if exist "%%~fD" if not "%%~zS"=="%%~zD" (
     echo   DIFFERENT  %%F  - %%~zS bytes in the package, %%~zD installed
     set "BADCOPY=1"
 )
@@ -137,7 +139,7 @@ REM own. Report a module this version does not ship; never delete anything.
 echo.
 echo Checking for modules this version does not ship:
 > "%TEMP%\subflow-known.txt" (
-for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico SubFlow.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Mihbar4.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do (
+for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py explorer_menu.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat uninstall.bat app.ico Sardoon.vbs fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt Sardoon.bat subflow_qt_main.py resume_marker.py requirements-win-py311.txt hymt3.json) do (
     echo %%F
 )
 )
@@ -201,11 +203,11 @@ exit /b 1
 
 :havepython
 echo Using: %PYEXE% %PYARGS%
-REM Store the same path the installer writes, so SubFlow.vbs can find Python
+REM Store the same path the installer writes, so Sardoon.vbs can find Python
 "%PYEXE%" %PYARGS% -c "import sys;print(sys.executable)" > "%TEMP%\sf_pyfull.txt" 2>nul
 set /p PYFULL=<"%TEMP%\sf_pyfull.txt"
 if defined PYFULL (
-    reg add "HKCU\Software\SubFlow" /v Python /t REG_SZ /d "%PYFULL%" /f >nul 2>nul
+    reg add "HKCU\Software\%APPNAME%" /v Python /t REG_SZ /d "%PYFULL%" /f >nul 2>nul
     echo Saved the Python path for the launcher: %PYFULL%
     echo python: %PYFULL% >> "%INSTLOG%"
 )
@@ -246,7 +248,7 @@ REM happens to have named SubFlow on the Desktop is not ours to delete. The
 REM folder name stays because it is where an installed copy already keeps its
 REM settings, models and output.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); if($d){ $l=Join-Path $d 'SubFlow.lnk'; if(Test-Path $l){ Remove-Item $l -Force -ErrorAction SilentlyContinue; Write-Host ('Removed old shortcut: ' + $l) } }; $s=[Environment]::GetFolderPath('Programs'); if($s){ $sub=Join-Path $s 'SubFlow'; if(Test-Path $sub){ Remove-Item $sub -Recurse -Force -ErrorAction SilentlyContinue; Write-Host ('Removed old start-menu folder: ' + $sub) } }"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$w=New-Object -ComObject WScript.Shell; $dest=Join-Path $env:LOCALAPPDATA 'SubFlow'; $vbs=Join-Path $dest 'SubFlow.vbs'; $dirs=@([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')); foreach($p in $dirs){ if($p){ Get-ChildItem -LiteralPath $p -Filter *.lnk -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { try { $sc=$w.CreateShortcut($_.FullName); $t=$sc.TargetPath; $a=$sc.Arguments; if(($t -and ($t -like '*SubFlow*' -or $t -like '*VideoClean*')) -or ($a -and $a -like '*SubFlow*')){ Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue } } catch {} } } }; foreach($p in $dirs){ if($p){ $sc=$w.CreateShortcut((Join-Path $p ($env:APPNAME + '.lnk'))); if (Test-Path $vbs) { $sc.TargetPath=(Join-Path $env:SystemRoot 'System32\wscript.exe'); $sc.Arguments='"' + $vbs + '"' } else { $sc.TargetPath=(Join-Path $dest 'run.bat') }; $sc.WorkingDirectory=$dest; $icon=Join-Path $dest 'app.ico'; if(Test-Path $icon){ $sc.IconLocation=$icon } else { $sc.IconLocation='%SystemRoot%\System32\shell32.dll,137' }; $sc.Save(); Write-Host ('Shortcut: ' + (Join-Path $p ($env:APPNAME + '.lnk')) + ' -> ' + $sc.TargetPath) } }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$w=New-Object -ComObject WScript.Shell; $dest=Join-Path $env:LOCALAPPDATA $env:APPNAME; $vbs=Join-Path $dest 'Sardoon.vbs'; $dirs=@([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')); foreach($p in $dirs){ if($p){ Get-ChildItem -LiteralPath $p -Filter *.lnk -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { try { $sc=$w.CreateShortcut($_.FullName); $t=$sc.TargetPath; $a=$sc.Arguments; if(($t -and ($t -like '*SubFlow*' -or $t -like '*VideoClean*')) -or ($a -and $a -like '*SubFlow*')){ Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue } } catch {} } } }; foreach($p in $dirs){ if($p){ $sc=$w.CreateShortcut((Join-Path $p ($env:APPNAME + '.lnk'))); if (Test-Path $vbs) { $sc.TargetPath=(Join-Path $env:SystemRoot 'System32\wscript.exe'); $sc.Arguments='"' + $vbs + '"' } else { $sc.TargetPath=(Join-Path $dest 'run.bat') }; $sc.WorkingDirectory=$dest; $icon=Join-Path $dest 'app.ico'; if(Test-Path $icon){ $sc.IconLocation=$icon } else { $sc.IconLocation='%SystemRoot%\System32\shell32.dll,137' }; $sc.Save(); Write-Host ('Shortcut: ' + (Join-Path $p ($env:APPNAME + '.lnk')) + ' -> ' + $sc.TargetPath) } }"
 
 echo.
 echo ==============================================
@@ -255,7 +257,7 @@ echo ==============================================
 echo installed v%VER% in:
 echo   "%DEST%"
 echo The shortcut runs this file (no black window):
-echo   "%DEST%\SubFlow.vbs"
+echo   "%DEST%\Sardoon.vbs"
 echo Settings, logs and output are saved in the same folder.
 echo Full install log: "%INSTLOG%"
 echo install finished %DATE% %TIME% >> "%INSTLOG%"

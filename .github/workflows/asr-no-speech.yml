@@ -58,7 +58,7 @@ jobs:
           cd "$SUBFLOW_ASR_FIXTURES"
           fetch() {
             curl --fail --silent --show-error --location --retry 3 --max-time 180 \
-              --user-agent 'SubFlow acoustic regression (https://github.com/aasememam7800/subflow)' \
+              --user-agent 'SubFlow acoustic regression (https://github.com/aasememam7800/sardoon)' \
               --output "$1" "$2"
             test -s "$1"
           }
@@ -72,7 +72,7 @@ jobs:
           if [ "$SUBFLOW_ASR_DEMUCS" = 1 ]; then
             acceptance_dir="$RUNNER_TEMP/subflow-asr-sentinels"
             mkdir -p "$acceptance_dir"
-            fixture_ref='https://raw.githubusercontent.com/aasememam7800/subflow/de2aadcc2070666798894023cb93da55caef30de/tests/acceptance-video/media'
+            fixture_ref='https://raw.githubusercontent.com/aasememam7800/sardoon/de2aadcc2070666798894023cb93da55caef30de/tests/acceptance-video/media'
             for clip in music_only sports silence applause beat noise; do
               fetch "$acceptance_dir/$clip.mp4" "$fixture_ref/$clip.mp4"
             done

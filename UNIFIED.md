@@ -1,6 +1,6 @@
 # UNIFIED - one engine, two interfaces (2026-12-14)
 
-This tree is the single source of truth. The Tk app (`video_clean.py` / `SubFlow.vbs`) and the
+This tree is the single source of truth. The Tk app (`video_clean.py` / `Sardoon.vbs`) and the
 Qt app (`subflow_qt_main.py` / `SubFlow4.bat`) both run on the same engine modules. The Qt
 interface is named **SubFlow 4**, version **4.0.0**; the program version in `video_clean.py`
 (`APP_VERSION`) stays **3.4.36** and is what the status bar, `setup.bat` and `apply-update.bat`
@@ -608,7 +608,7 @@ The steps someone runs on Windows, in order:
 3. Run `build_qt_exe.bat`. It prints the tests, then PyInstaller's output, and ends with
    `DONE: dist\SubFlow4\SubFlow4.exe`. If the tests fail it stops before building.
 4. Install NSIS 3, then from the same folder: `makensis /DVERSION=4.0.0 installer_qt.nsi`.
-   That produces `dist\Mihbar4_Setup_v4.0.0.exe`.
+   That produces `dist\Sardoon_Setup_v4.0.0.exe`.
 5. Install that on a clean Windows machine with no Python, and go through: launch, transcribe a
    short clip, translate it, burn it, open the editor, open the Check page.
 

@@ -635,8 +635,8 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
-          if (-not (Test-Path 'dist\Mihbar4\Mihbar4.exe')) { Write-Error 'dist\Mihbar4\Mihbar4.exe was not produced'; exit 1 }
-          Get-Item 'dist\Mihbar4\Mihbar4.exe' | Select-Object FullName, Length
+          if (-not (Test-Path 'dist\Sardoon\Sardoon.exe')) { Write-Error 'dist\Sardoon\Sardoon.exe was not produced'; exit 1 }
+          Get-Item 'dist\Sardoon\Sardoon.exe' | Select-Object FullName, Length
 
       # tools/version_stamp.py writes the resource; this reads it back out of the
       # file we actually ship. Building the resource and Windows being able to see
@@ -645,7 +645,7 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
-          $exe = (Resolve-Path 'dist\Mihbar4\Mihbar4.exe').Path
+          $exe = (Resolve-Path 'dist\Sardoon\Sardoon.exe').Path
           $info = (Get-Item $exe).VersionInfo
           "file_version=$($info.FileVersion)"
           "product_version=$($info.ProductVersion)"
@@ -673,7 +673,7 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
-          $setup = "dist\Mihbar4_Setup_v$env:APP_VERSION.exe"
+          $setup = "dist\Sardoon_Setup_v$env:APP_VERSION.exe"
           if (-not (Test-Path $setup)) { Write-Error "$setup was not produced"; exit 1 }
           $f = Get-Item $setup
           "setup_path=$($f.FullName)"
@@ -688,33 +688,19 @@ jobs:
       # leave every one of those copies finding no asset it recognises. Both names are
       # produced here, from this one build, and compared byte for byte, so the transition
       # release is something the build does rather than something a person has to remember.
-      - name: Produce the pre-rename installer name as well
+      - name: Record the installer and the version inside it
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $new = "dist\Mihbar4_Setup_v$env:APP_VERSION.exe"
-          $old = "dist\SubFlow4_Setup_v$env:APP_VERSION.exe"
+          $new = "dist\Sardoon_Setup_v$env:APP_VERSION.exe"
           if (-not (Test-Path $new)) { Write-Error "$new is missing"; exit 1 }
-          Copy-Item -LiteralPath $new -Destination $old -Force
-          # The version goes into the artifact with the pair, so publishing reads it
+          # The version goes into the artifact with the installer, so publishing reads it
           # from the build instead of resolving it again: one line, the same APP_VERSION
-          # that named both files.
+          # that named the file.
           Set-Content -LiteralPath "dist\installer_version.txt" -Value $env:APP_VERSION -NoNewline -Encoding ascii
-          $newHash = (Get-FileHash $new -Algorithm SHA256).Hash.ToLower()
-          $oldHash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()
-          $newSize = (Get-Item $new).Length
-          $oldSize = (Get-Item $old).Length
-          "mihbar_installer=$new"
-          "mihbar_sha256=$newHash"
-          "legacy_installer=$old"
-          "legacy_sha256=$oldHash"
-          "same_bytes=$($newHash -eq $oldHash -and $newSize -eq $oldSize)"
-          # The two names are only a transition if they are the same installer. Two
-          # different files under one version is the failure this check exists to catch,
-          # and it fails the build rather than leaving it for the updater to notice.
-          if ($newSize -ne $oldSize) { Write-Error 'the two installer names differ in size'; exit 1 }
-          if ($newHash -ne $oldHash) { Write-Error 'the two installer names are not the same bytes'; exit 1 }
+          "installer=$new"
+          "installer_sha256=$((Get-FileHash $new -Algorithm SHA256).Hash.ToLower())"
           # ما اسم الملف بيقولش إيه اللي جوّه: النسخة اللي جوّا الـexe بتتقرا من الملف
           # نفسه، بالـAPI بتاع النظام، على الجهاز اللي بنى الملف. بتتكتب في الـartifact
           # جنب installer_version.txt، والنشر بيقارن الاتنين. من غير السطر ده النشر
@@ -738,10 +724,10 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
-          $setup = (Resolve-Path "dist\Mihbar4_Setup_v$env:APP_VERSION.exe").Path
+          $setup = (Resolve-Path "dist\Sardoon_Setup_v$env:APP_VERSION.exe").Path
           $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait -PassThru
           "installer_exit_code=$($p.ExitCode)"
-          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\Mihbar4.exe'
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Sardoon\Sardoon.exe'
           if (-not (Test-Path $exe)) { Get-Content install.log -Tail 40; Write-Error "the installed exe was not found at $exe"; exit 1 }
           $i = Get-Item $exe
           "installed_exe_size_bytes=$($i.Length)"
@@ -814,12 +800,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\Mihbar4.exe'
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Sardoon\Sardoon.exe'
           if (-not (Test-Path $exe)) { Write-Error "the installed exe is not there: $exe"; exit 1 }
           "running the installed binary: $exe"
           # Prove the exe that runs is the exe this build produced, not some other
           # copy that happens to sit at that path.
-          $built = 'dist\Mihbar4\Mihbar4.exe'
+          $built = 'dist\Sardoon\Sardoon.exe'
           if (-not (Test-Path $built)) { Write-Error "the built exe is missing: $built"; exit 1 }
           $builtHash = (Get-FileHash $built -Algorithm SHA256).Hash
           $installedHash = (Get-FileHash $exe -Algorithm SHA256).Hash
@@ -927,8 +913,8 @@ jobs:
           SIGNING_PFX_BASE64: ${{ secrets.SUBFLOW_SIGNING_PFX_BASE64 }}
         run: |
           $targets = @(
-            (Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4\Mihbar4.exe'),
-            (Resolve-Path "dist\Mihbar4_Setup_v$env:APP_VERSION.exe").Path
+            (Join-Path $env:LOCALAPPDATA 'Programs\Sardoon\Sardoon.exe'),
+            (Resolve-Path "dist\Sardoon_Setup_v$env:APP_VERSION.exe").Path
           )
           if ($env:SIGNING_PFX_BASE64) {
             Write-Error 'SUBFLOW_SIGNING_PFX_BASE64 is set, but signing is not implemented in this workflow: no step imports the certificate or runs signtool, so these artefacts are unsigned and this check cannot pass. Remove the secret, or add a signing step before this one.'
@@ -971,7 +957,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SubFlow4-onedir
-          path: dist/Mihbar4/**
+          path: dist/Sardoon/**
           retention-days: 3
 
       - name: Upload the installer
