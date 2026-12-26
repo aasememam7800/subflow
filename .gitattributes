@@ -5,4 +5,5 @@
 *.cmd   text eol=crlf
 *.nsi   text eol=crlf
 *.iss   text eol=crlf
-*.vbs   text eol=crlf
+# الـVBS ملف UTF-16 فيه NULs: -text بيسيب البايتات زي ما هي، والـeol لسه مثبّت.
+*.vbs   -text eol=crlf
