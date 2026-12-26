@@ -47,20 +47,21 @@ further along, in this order.
 ## THEN - the pre-trial features
 
 18. Direction in the export: what the person's text must look like in each of the four formats, for Arabic and for a mixed Arabic-Latin line, and the test that proves it is a written file read back rather than a helper's return value. SSA adds RTL marks and is covered; VTT leaves direction to the player, so a cue needs a direction setting or the player guesses; DOCX never sets the RTL property on the run, which is very likely the same root as the left-aligned Arabic DOCX in the audit; PDF has one font face and no shaping, so Arabic may not be shaped at all. One item, because these are three symptoms of one thing and fixing them one at a time produces three partial fixes. The language work is not finished until this is right: nine languages translate and four are in the interface, and a product that translates Arabic correctly and then exports it left-aligned has not done the language work. **QUEUED**
-19. Undo/redo: reverses an edit or redoes it, across every screen, on one stack. First in this section, because a stack that exists before a feature means that feature gets undo for free; built last, every screen before it gets revisited. **QUEUED**
-20. Burn style before burning: the font, its style, and where it sits. The preview, the panel and the burn read one style object, so a property added later cannot be read from a second literal. Fonts are the ones actually installed plus the ones shipped with the program, and a font that is not present says so instead of silently falling back to another, because that is the case that produces a file that looks right on one machine and wrong on another. Position is the nine alignments plus margins; dragging on the preview comes after if he wants it, and per-line overrides stay an exception rather than the base model. **QUEUED**
-21. Fix common errors: cleans overlapping lines and separators. Bridge gaps: closes small gaps between lines. One branch, because both walk the lines. The engine takes a named rule set as input, every rule reports what it changed and why per line, and each report goes into the undo stack from the first commit rather than being wired in later. **QUEUED**
-22. Shortcuts; merge and split. **QUEUED**
-23. Netflix checks: the second named rule set on the same engine, carrying the wider rules that "overlapping lines and separators" does not cover. **QUEUED**
-24. Waveform: shows the audio waveform. Shot changes: shows the scene boundaries. The biggest remaining work, not the least important. **QUEUED**
-25. Point sync: moves the subtitle against the video, from a point the person picks. **QUEUED**
-26. Visual sync: moves the subtitle against the video. Depends on the waveform, so it stays behind it. **QUEUED**
+19. Translation is offered in nine languages - Arabic, English, French, German, Turkish, Korean, Japanese, Spanish, Chinese - and Spanish and Chinese are added to both the interface and translation. The interface stays at four for now and the other five come after the stable release. The languages come after the repairs and before the trial build, so they are pre-candidate and the candidate is not cut until they land. This line and item 18 close together or not at all: neither is done while the other is open, because a product that translates nine languages and exports Arabic left-aligned has not done the language work. **QUEUED**
+20. Undo/redo: reverses an edit or redoes it, across every screen, on one stack. First in this section, because a stack that exists before a feature means that feature gets undo for free; built last, every screen before it gets revisited. **QUEUED**
+21. Burn style before burning: the font, its style, and where it sits. The preview, the panel and the burn read one style object, so a property added later cannot be read from a second literal. Fonts are the ones actually installed plus the ones shipped with the program, and a font that is not present says so instead of silently falling back to another, because that is the case that produces a file that looks right on one machine and wrong on another. Position is the nine alignments plus margins; dragging on the preview comes after if he wants it, and per-line overrides stay an exception rather than the base model. **QUEUED**
+22. Fix common errors: cleans overlapping lines and separators. Bridge gaps: closes small gaps between lines. One branch, because both walk the lines. The engine takes a named rule set as input, every rule reports what it changed and why per line, and each report goes into the undo stack from the first commit rather than being wired in later. **QUEUED**
+23. Shortcuts; merge and split. **QUEUED**
+24. Netflix checks: the second named rule set on the same engine, carrying the wider rules that "overlapping lines and separators" does not cover. **QUEUED**
+25. Waveform: shows the audio waveform. Shot changes: shows the scene boundaries. The biggest remaining work, not the least important. **QUEUED**
+26. Point sync: moves the subtitle against the video, from a point the person picks. **QUEUED**
+27. Visual sync: moves the subtitle against the video. Depends on the waveform, so it stays behind it. **QUEUED**
 The trial comes after every item in this section, not after some of them.
 
 
 ## AFTER THE TRIAL
 
-27. Batch convert. **QUEUED**
-28. OCR. **QUEUED**
-29. Text to speech. **QUEUED**
-30. The wider format list. **QUEUED**
+28. Batch convert. **QUEUED**
+29. OCR. **QUEUED**
+30. Text to speech. **QUEUED**
+31. The wider format list. **QUEUED**
