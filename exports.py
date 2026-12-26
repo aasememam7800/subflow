@@ -42,26 +42,31 @@ _VTT_INLINE = re.compile(r"(</?[ibu]>)", re.IGNORECASE)
 
 
 def vtt_text(text):
-    """نص الكارت: وسوم التأكيد بتفضل وسم، وأي حرف تاني بيتقفل.
+    """نص الكارت سطر سطر: وسوم التأكيد بتفضل وسم، وأي حرف تاني بيتقفل.
 
     `<i>` في WebVTT مايل حقيقي؛ اللي كان بيحصل إن `<` اتقفلت، فالمشاهد كان
     بيقرا `&lt;i&gt;` حوالين الكلمة بدل ما يقراها مايلة.
 
     الوسوم اللي بتتكتب هي اللي `subtitles.markup_runs` قررها، مش اللي شكلها
-    وسم: القرار واحد في المكان الواحد، فوسم مفتوح بلا قفلة بيتكتب نصّ مقدّس
-    بدل ما يطلع `<i>` غير متوازن في ملف WebVTT. وكل مقطع بيتكتب بقفلته،
-    فالملف متوازن دايمًا.
+    وسم: القرار واحد في المكان الواحد. والقسمة على السطور من
+    `subtitles.markup_lines`: الوسم اللي بيفتح في سطر ويقفل في اللي بعده بيتكتب
+    مقفول في كل سطر، لأن WebVTT بيقرا السطر وحده - والوسم اللي ما اتقفلش في
+    سطر بيسري على اللي بعده.
     """
-    pieces = []
-    for segment, bold, italic, underline in subtitles.markup_runs(str(text or "")):
-        escaped = segment
-        for raw, replacement in _VTT_ESCAPES:
-            escaped = escaped.replace(raw, replacement)
-        for flag, tag in ((italic, "i"), (bold, "b"), (underline, "u")):
-            if flag:
-                escaped = "<%s>%s</%s>" % (tag, escaped, tag)
-        pieces.append(escaped)
-    return "".join(pieces)
+    out = []
+    for runs in subtitles.markup_lines(str(text or "")):
+        pieces = []
+        for segment, bold, italic, underline in runs:
+            escaped = segment
+            for raw, replacement in _VTT_ESCAPES:
+                escaped = escaped.replace(raw, replacement)
+            for flag, tag in ((italic, "i"), (bold, "b"), (underline, "u")):
+                if flag:
+                    escaped = "<%s>%s</%s>" % (tag, escaped, tag)
+            pieces.append(escaped)
+        out.append("".join(pieces))
+    return "\n".join(out)
+
 
 
 def write_vtt(path, rows):
@@ -70,7 +75,9 @@ def write_vtt(path, rows):
         body = str(row[2]).replace("\r\n", "\n").replace("\r", "\n")
         lines.append(str(index))
         lines.append("%s --> %s" % (vtt_time(row[0]), vtt_time(row[1])))
-        lines.extend(vtt_text(line) for line in body.split("\n"))
+        # الكارت بيتقري مرة واحدة: القسمة على السطور جوه vtt_text، فوسم بيفتح
+        # في سطر ويقفل في اللي بعده بيتكتب مقفول في كل سطر بدل ما يطلع نص.
+        lines.extend(vtt_text(body).split("\n"))
         lines.append("")
     with atomic_write(path, encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(lines))
@@ -256,23 +263,24 @@ def _docx_run_props(bold=False, italic=False, underline=False, size=None):
     return props
 
 
-def _docx_paragraph(text, bold=False, size=None, align="right"):
+def _docx_paragraph(text="", bold=False, size=None, align="right", runs=None):
     """فقرة واحدة: وسم المستخدم بيتحوّل تشكيل على الـrun، مش حروف.
 
     `<i>` في Word مش وسم - الميل على الـrun نفسه (`<w:i/>`). السطر كان بيتكتب
     كـrun واحد بنصه الخام، فالوسم كان بيطلع في الملف حروفًا.
     """
-    runs = []
-    for segment, run_bold, run_italic, run_underline in subtitles.markup_runs(str(text)):
-        runs.append(
+    pieces = []
+    for segment, run_bold, run_italic, run_underline in (
+            runs if runs is not None else subtitles.markup_runs(str(text))):
+        pieces.append(
             '<w:r><w:rPr>%s</w:rPr><w:t xml:space="preserve">%s</w:t></w:r>'
             % (_docx_run_props(bold=bold or run_bold, italic=run_italic,
                                underline=run_underline, size=size), escape(segment)))
-    if not runs:
-        runs.append('<w:r><w:rPr>%s</w:rPr><w:t xml:space="preserve"></w:t></w:r>'
-                    % _docx_run_props(bold=bold, size=size))
+    if not pieces:
+        pieces.append('<w:r><w:rPr>%s</w:rPr><w:t xml:space="preserve"></w:t></w:r>'
+                      % _docx_run_props(bold=bold, size=size))
     return ('<w:p><w:pPr><w:bidi/><w:jc w:val="%s"/></w:pPr>%s</w:p>'
-            % (align, "".join(runs)))
+            % (align, "".join(pieces)))
 
 
 def _docx_cell(text, width, bold=False, shade=None):
@@ -325,7 +333,7 @@ def write_docx(path, rows, title=""):
         text = str(row[2]).replace("\r\n", "\n").replace("\r", "\n")
         text_cell = (
             '<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/></w:tcPr>' % text_w
-            + "".join(_docx_paragraph(part) for part in (text.split("\n") or [""]))
+            + "".join(_docx_paragraph(runs=runs) for runs in subtitles.markup_lines(text))
             + "</w:tc>"
         )
         lines.append("<w:tr>"

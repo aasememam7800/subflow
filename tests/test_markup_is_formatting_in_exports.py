@@ -135,6 +135,59 @@ class TheVttCarriesItAsMarkup(unittest.TestCase):
         self.assertEqual("a &amp; b &lt;c&gt;", exports.vtt_text("a & b <c>"))
 
 
+class ASpanAcrossALineBreak(unittest.TestCase):
+    """الوسم اللي بيفتح في سطر ويقفل في اللي بعده: الكارت بيتقري مرة واحدة.
+
+    VTT وDOCX بيمشوا سطر سطر، فلو كل سطر اتقري لوحده الوسم في السطر التاني
+    يطلع نص. القراءة على الكارت كله، والكتابة على السطر، والحالة بتوصل مع
+    السطر - وكل سطر بيتكتب مقفول، لأن WebVTT بيقرا السطر وحده.
+    """
+
+    CUE = "<i>one line\nand a second</i> plain"
+
+    def rows(self, folder):
+        path = os.path.join(folder, "break.srt")
+        with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("1\n00:00:00,000 --> 00:00:02,000\n" + self.CUE + "\n\n")
+        return path, subtitles.read_subs(path)
+
+    def test_vtt_keeps_the_span_on_both_lines_and_closes_each(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _path, rows = self.rows(folder)
+            target = os.path.join(folder, "break.vtt")
+            exports.write_vtt(target, rows)
+            with io.open(target, encoding="utf-8") as handle:
+                text = handle.read()
+        self.assertIn("<i>one line</i>", text)
+        self.assertIn("<i>and a second</i> plain", text,
+                      "the span was printed as text on the second line")
+        self.assertNotIn("&lt;i&gt;", text)
+        for tag in ("i", "b", "u"):
+            self.assertEqual(text.count("<%s>" % tag), text.count("</%s>" % tag),
+                             "the written vtt carries an unbalanced <%s>" % tag)
+
+    def test_docx_keeps_the_span_on_both_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _path, rows = self.rows(folder)
+            target = os.path.join(folder, "break.docx")
+            exports.write_docx(target, rows)
+            xml = zipfile.ZipFile(target).read("word/document.xml").decode("utf-8")
+        self.assertEqual(2, xml.count("<w:i/>"),
+                         "the span did not carry across the line break")
+        self.assertNotIn("&lt;i&gt;", xml, "the tag was printed as text")
+        self.assertIn("and a second", xml)
+
+    def test_the_ssa_keeps_it_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _path, rows = self.rows(folder)
+            target = os.path.join(folder, "break.ssa")
+            exports.write_ssa(target, rows)
+            with io.open(target, encoding="utf-8-sig") as handle:
+                line = [l for l in handle.read().splitlines() if l.startswith("Dialogue")][0]
+        self.assertIn("{\\b0\\i1\\u0}one line", line)
+        self.assertIn("{\\b0\\i1\\u0}and a second", line)
+
+
 class TheSsaCarriesItAsOverrideTags(unittest.TestCase):
     def dialogue(self, folder):
         path, rows = read_rows(folder)
