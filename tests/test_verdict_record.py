@@ -42,6 +42,11 @@ def record(**overrides):
         "not_tested": ["windowed Windows layer"],
     }
     base.update(overrides)
+    # A readiness verdict names the code record it rests on (#536). The default
+    # here is the code record most of these tests post first, so a fixture that
+    # does not care about the reference still binds.
+    if base.get("layer") == "readiness" and "code_comment_id" not in base:
+        base["code_comment_id"] = 1
     return base
 
 
@@ -67,6 +72,11 @@ def ctx(**overrides):
         "issuers": {"aasememam7800"},
     }
     base.update(overrides)
+    # A readiness verdict names the code record it rests on (#536). The default
+    # here is the code record most of these tests post first, so a fixture that
+    # does not care about the reference still binds.
+    if base.get("layer") == "readiness" and "code_comment_id" not in base:
+        base["code_comment_id"] = 1
     return base
 
 
@@ -352,7 +362,7 @@ class EvaluateTests(unittest.TestCase):
         """
         later = NOW + datetime.timedelta(minutes=10)
         result = vr.evaluate(
-            [candidate(record(layer="readiness",
+            [candidate(record(layer="readiness", code_comment_id=2,
                               issued_at="2026-12-19T21:21:36Z"), 1, when=NOW),
              candidate(record(issued_at="2026-12-19T21:31:36Z"), 2, when=later)],
             ctx())
@@ -395,7 +405,8 @@ class EvaluateTests(unittest.TestCase):
         result = vr.evaluate(
             [candidate(record(verdict="reject"), 1),
              candidate(record(verdict="approve"), 2, when=later),
-             candidate(record(layer="readiness"), 3, when=later)], ctx())
+             candidate(record(layer="readiness", code_comment_id=2), 3,
+                       when=later)], ctx())
         self.assertTrue(result["layers"]["code"]["passed"])
         self.assertEqual(2, result["layers"]["code"]["chosen"]["comment_id"])
 
@@ -405,6 +416,119 @@ class EvaluateTests(unittest.TestCase):
             [candidate(record(verdict="approve"), 1),
              candidate(record(verdict="reject"), 2, when=later)], ctx())
         self.assertFalse(result["layers"]["code"]["passed"])
+
+    # ---- a record the gate could not use never helps the layer it names ----
+    # Decided by the reviewer on 2026-12-26, after #532 merged with a rejection
+    # on its head and a green verdict/code check.
+
+    def test_a_readiness_record_must_name_the_code_record_it_rests_on(self):
+        rec = record(layer="readiness")
+        del rec["code_comment_id"]
+        with self.assertRaises(vr.VerdictError) as caught:
+            vr.validate(rec)
+        self.assertIn("code_comment_id", str(caught.exception))
+
+    def test_a_code_record_may_not_name_a_code_record(self):
+        with self.assertRaises(vr.VerdictError) as caught:
+            vr.validate(record(code_comment_id=4))
+        self.assertIn("readiness record", str(caught.exception))
+
+    def test_a_readiness_record_resting_on_a_record_that_does_not_decide_fails(self):
+        """#532's shape: readiness rests on an approve the head no longer keeps."""
+        later = NOW + datetime.timedelta(minutes=10)
+        result = vr.evaluate(
+            [candidate(record(), 1),
+             candidate(record(layer="readiness", code_comment_id=1), 2,
+                       when=NOW),
+             candidate(record(), 3, when=later)], ctx())
+        readiness = result["layers"]["readiness"]
+        self.assertFalse(readiness["passed"])
+        self.assertEqual("code_record_not_the_one_that_binds",
+                         readiness["refused_by"])
+        self.assertIn("code comment 1", readiness["reason"])
+
+    def test_a_readiness_record_on_a_head_whose_code_record_is_a_reject_fails(self):
+        later = NOW + datetime.timedelta(minutes=10)
+        result = vr.evaluate(
+            [candidate(record(), 1),
+             candidate(record(layer="readiness", code_comment_id=1), 2,
+                       when=NOW),
+             candidate(record(verdict="reject"), 3, when=later)], ctx())
+        readiness = result["layers"]["readiness"]
+        self.assertFalse(readiness["passed"])
+        self.assertEqual("no_code_verdict", readiness["refused_by"])
+
+    def test_a_readiness_record_resting_on_a_missing_record_fails(self):
+        result = vr.evaluate(
+            [candidate(record(), 1),
+             candidate(record(layer="readiness", code_comment_id=99), 2)], ctx())
+        readiness = result["layers"]["readiness"]
+        self.assertFalse(readiness["passed"])
+        self.assertEqual("code_record_absent", readiness["refused_by"])
+
+    def test_an_unreadable_block_fails_the_layer_it_names(self):
+        result = vr.evaluate(
+            [candidate(record(), 1),
+             candidate(record(layer="readiness", code_comment_id=1), 2)],
+            ctx(unreadable=[{"comment_id": 9, "layer": "code",
+                             "message": "a verdict block opens and never closes"}]))
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertIn("comment 9", result["layers"]["code"]["reason"])
+        self.assertIn("never closes", result["layers"]["code"]["reason"])
+        # Readiness cannot stand on a code layer that failed.
+        self.assertFalse(result["layers"]["readiness"]["passed"])
+
+    def test_an_unreadable_block_with_no_layer_fails_both(self):
+        result = vr.evaluate(
+            [candidate(record(), 1),
+             candidate(record(layer="readiness", code_comment_id=1), 2)],
+            ctx(unreadable=[{"comment_id": 9, "layer": None,
+                             "message": "the verdict block is not JSON"}]))
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertFalse(result["layers"]["readiness"]["passed"])
+
+    def test_a_refused_approve_naming_this_head_cannot_pass(self):
+        later = NOW + datetime.timedelta(minutes=10)
+        result = vr.evaluate(
+            [candidate(record(), 1),
+             candidate(record(base_sha=OTHER), 2, when=later)],
+            ctx(lands=lambda head, tip: (False, "the merge does not land as read")))
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertIn("cannot pass the layer",
+                      result["layers"]["code"]["reason"])
+
+    def test_a_refused_approve_older_than_the_binding_record_is_superseded(self):
+        """The ordinary re-approval: approved, base moved, approved again."""
+        later = NOW + datetime.timedelta(minutes=10)
+        result = vr.evaluate(
+            [candidate(record(base_sha=OTHER), 1),
+             candidate(record(), 2, when=later)],
+            ctx(lands=lambda head, tip: (False, "the merge does not land as read")))
+        self.assertTrue(result["layers"]["code"]["passed"],
+                        result["layers"]["code"].get("reason"))
+        self.assertEqual(2, result["layers"]["code"]["chosen"]["comment_id"])
+        self.assertIn("supersedes it", result["layers"]["code"]["reason"])
+
+    def test_a_refused_reject_newer_than_the_binding_record_blocks(self):
+        later = NOW + datetime.timedelta(minutes=10)
+        result = vr.evaluate(
+            [candidate(record(), 1),
+             candidate(record(base_sha=OTHER, verdict="reject"), 2, when=later)],
+            ctx(lands=lambda head, tip: (False, "the merge does not land as read")))
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertEqual("uncounted_reject",
+                         result["layers"]["code"]["refused_by"])
+        self.assertIn("comment 2", result["layers"]["code"]["reason"])
+
+    def test_a_refused_reject_older_than_the_binding_record_is_superseded(self):
+        later = NOW + datetime.timedelta(minutes=10)
+        result = vr.evaluate(
+            [candidate(record(base_sha=OTHER, verdict="reject"), 1),
+             candidate(record(), 2, when=later)],
+            ctx(lands=lambda head, tip: (False, "the merge does not land as read")))
+        self.assertTrue(result["layers"]["code"]["passed"],
+                        result["layers"]["code"].get("reason"))
+        self.assertIn("supersedes it", result["layers"]["code"]["reason"])
 
     def test_a_misdirected_verdict_is_reported_as_refused(self):
         result = vr.evaluate([candidate(record(pr=191))], ctx())
