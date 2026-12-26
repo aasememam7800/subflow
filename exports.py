@@ -110,25 +110,23 @@ _LITERAL_TAG = re.compile(r"</?[ibu]>", re.IGNORECASE)
 
 
 def _ssa_body(text):
-    """نص الـDialogue: وسوم التأكيد بتتحول لأوامر ASS، مش تفضل حروف.
+    """نص الـDialogue: كل مقطع بيقفل اللي فتحه، ومفيش حالة بتفضل شغالة بعده.
 
-    ASS ما بيعرفش `<i>`؛ اللي بيعرفه `{\\i1}`. السطر اللي فيه `<i>` كان بيتكتب
-    حرفيًا، فالمشاهد بيقرا الوسم. القوس في نص المستخدم بيتقفل زي الأول
-    (subtitles.ass_literal)، والوسوم اللي بنكتبها إحنا بتتضاف بعده.
+    ASS ما بيعرفش `<i>`؛ اللي بيعرفه `{\\i1}`، والحالة دي بتفضل شغالة لحد ما
+    حاجة تقفلها - مش لحد آخر المقطع. المقطع العادي كان بيتكتب من غير بلوك،
+    فالميل اللي قبله كان بيفضل شغال على الكلمات اللي بين المقاطع: السطر
+    `<i>a</i> b` كان بيطلع `a` و`b` مايلين. فكل مقطع بقى بيكتب حالته كاملة.
 
-    الوسم اللي مالوش قفلة بيفضل نص، زي كل صيغة تانية. وبيتكتب `<{}i>` مش `<i>`:
-    بلوك الأوامر الفاضي مش بيتطبع، فاللي بيتعرض `<i>`، والقارئ اللي بيفسّر
-    وسوم HTML (libass) ما بيلاقيش وسم يتفسّره فيميل باقي السطر.
+    الوسم اللي مالوش قفلة بيفضل نص، زي كل صيغة تانية، وبيتكتب `<{}i>` مش
+    `<i>`: بلوك الأوامر الفاضي مش بيتطبع، فاللي بيتعرض `<i>`، والقارئ اللي
+    بيفسّر وسوم HTML (libass) ما بيلاقيش وسم يتفسّره.
     """
     pieces = []
     for segment, bold, italic, underline in subtitles.markup_runs(str(text).replace("\r\n", "\n")):
         escaped = subtitles.ass_literal(segment)
-        if bold or italic or underline:
-            escaped = "{\\b%d\\i%d\\u%d}%s" % (
-                1 if bold else 0, 1 if italic else 0, 1 if underline else 0, escaped)
-        else:
-            escaped = _LITERAL_TAG.sub(lambda match: "<{}" + match.group(0)[1:], escaped)
-        pieces.append(escaped)
+        escaped = _LITERAL_TAG.sub(lambda match: "<{}" + match.group(0)[1:], escaped)
+        pieces.append("{\\b%d\\i%d\\u%d}%s" % (
+            1 if bold else 0, 1 if italic else 0, 1 if underline else 0, escaped))
     return "".join(pieces).replace("\n", "\\N")
 
 

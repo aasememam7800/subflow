@@ -172,6 +172,27 @@ class TheSsaCarriesItAsOverrideTags(unittest.TestCase):
         self.assertNotIn("<i>", line, "an unmatched tag reached the file as a tag")
         self.assertNotIn("<\\i1>", line)
 
+    def test_the_plain_segment_between_two_styled_runs_is_plain(self):
+        """ASS بتفضل شغالة على آخر حالة: المقطع العادي لازم يقفل اللي قبله.
+
+        `<i>a</i> plain <i>b</i>`: لو المقطع العادي اتكتب من غير بلوك، الميل
+        اللي فتحه `a` بيفضل شغال على `plain`. الاختبار بيسأل عن الكلمة اللي
+        بينهم، مش عن وجود الميل في المقاطع المايلة.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "between.srt")
+            with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:02,000\n<i>a</i> plain <i>b</i> end\n\n")
+            rows = subtitles.read_subs(path)
+            target = os.path.join(folder, "between.ssa")
+            exports.write_ssa(target, rows)
+            with io.open(target, encoding="utf-8-sig") as handle:
+                line = [l for l in handle.read().splitlines() if l.startswith("Dialogue")][0]
+        self.assertIn("{\\b0\\i0\\u0} plain", line,
+                      "the plain segment carried the emphasis of the run before it")
+        self.assertIn("{\\b0\\i0\\u0} end", line,
+                      "the emphasis stayed in force to the end of the line")
+
     def test_a_brace_in_the_text_is_still_escaped(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "brace.srt")
