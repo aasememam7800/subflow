@@ -161,6 +161,93 @@ def aware(text):
     return datetime.datetime.fromisoformat(text)
 
 
+LAYER_IN_BLOCK = re.compile(r'"layer"\s*:\s*"(code|readiness)"')
+
+# The block's own terminator, in either form, and the fence that closes the
+# code block it lives in. A block that cannot be parsed still has an end in the
+# text, and the search for its layer has to stop there.
+BLOCK_ENDS = ("-->", "--&gt;")
+FENCE = "```"
+
+
+def blocks(body):
+    """Every verdict block in a comment, each with its own text and offset.
+
+    `verdict_record.parse_body` walks the blocks and raises on the first one it
+    cannot close, so the caller never learns which block failed. This walks the
+    same boundaries and hands each block back on its own, so a failure is
+    charged to the block that failed and to nothing else: not to the prose
+    around it, and not to another block in the same comment.
+
+    Each entry is {"start": offset, "stop": offset or None, "closed": bool,
+    "text": the block's own text}. An unclosed block runs to the end of the
+    comment, so its text is cut at the escaped terminator or the closing fence
+    when either is there - the only text that can be attributed to it.
+    """
+    found = []
+    index = 0
+    while True:
+        start = body.find(vr.BEGIN, index)
+        if start < 0:
+            break
+        # The end of this block is the nearest terminator of either form. The
+        # literal one closes the block; the escaped one is a block that never
+        # closed, and it still marks where this block stops and the next text
+        # begins - without that, a comment carrying an escaped terminator and a
+        # later literal one would be read as a single block.
+        ends = [(body.find(marker, start), marker) for marker in BLOCK_ENDS]
+        ends = [(at, marker) for at, marker in ends if at >= 0]
+        if not ends:
+            tail = body[start:]
+            cut = len(tail)
+            fence = tail.find(FENCE, len(vr.BEGIN))
+            if fence >= 0:
+                cut = fence
+            found.append({"start": start, "stop": None, "closed": False,
+                          "text": tail[:cut]})
+            break
+        at, marker = min(ends)
+        if marker == vr.END:
+            found.append({"start": start, "stop": at, "closed": True,
+                          "text": body[start:at + len(vr.END)]})
+            index = at + len(vr.END)
+        else:
+            found.append({"start": start, "stop": None, "closed": False,
+                          "text": body[start:at]})
+            index = at + len(marker)
+    return found
+
+
+def layers_in_block(text):
+    """Every layer one block names inside itself, in the order they appear.
+
+    The argument is a single block's own text, never a whole comment: the
+    answer has to come from the block that failed. A block that names one layer
+    fails that layer. A block that names both - a field saying code and a
+    sentence inside the same block about the readiness record - fails both,
+    because the block is unreadable and nothing inside it can be trusted to say
+    which layer it was for. An empty list means it names none, which fails both
+    for the same reason. Unreadable is not "no verdict".
+    """
+    seen = []
+    for found in LAYER_IN_BLOCK.finditer(text):
+        if found.group(1) not in seen:
+            seen.append(found.group(1))
+    return seen
+
+
+def _uncounted_note(comment, error):
+    """The line a run reports for a block it could not count.
+
+    One shape for every unreadable block: the comment id and why it could not
+    be read. There is no second shape for a block that seems to be about some
+    other head, because nothing inside a block the parser cannot read is read
+    for anything, and a block that is about another head is excluded by binding
+    only when it is readable.
+    """
+    return "comment %s: %s" % (comment.get("id"), error)
+
+
 def collect(api, number, head_sha, issuers, comments=None, lands=None):
     """The validated, bound decision for one pull request."""
     pull = api.pull(number)
@@ -180,34 +267,57 @@ def collect(api, number, head_sha, issuers, comments=None, lands=None):
         comments = api.issue_comments(number)
     candidates = []
     problems = []
+    unreadable = []
     for comment in comments:
         body = comment.get("body") or ""
         if vr.BEGIN not in body:
             continue
-        try:
-            records = vr.parse_body(body)
-        except vr.VerdictError as error:
-            problems.append("comment %s: %s" % (comment.get("id"), error))
-            continue
-        for raw in records:
+        # Block by block, so a block that cannot be read is charged to itself.
+        # A comment may carry one block per layer, and the first of them being
+        # readable says nothing about the second.
+        for block in blocks(body):
+            text = block["text"]
+            layers = layers_in_block(text)
             try:
-                validated = vr.validate(raw)
+                records = vr.parse_body(text)
             except vr.VerdictError as error:
-                problems.append("comment %s: %s" % (comment.get("id"), error))
+                problems.append(_uncounted_note(comment, error))
+                note = {"comment_id": comment.get("id"), "layers": layers,
+                        "message": str(error), "offset": block["start"]}
+                unreadable.append(note)
                 continue
-            why = vr.check_prose(body, validated)
-            if why:
-                # A record that does not say who says it is not a verdict the
-                # gate may count, however well-formed its block is.
-                problems.append("comment %s: %s" % (comment.get("id"), why))
-                continue
-            candidates.append({
-                "record": validated,
-                "comment_id": comment.get("id"),
-                "author": (comment.get("user") or {}).get("login", ""),
-                "comment_at": aware(comment.get("created_at")),
-                "url": comment.get("html_url"),
-            })
+            for raw in records:
+                try:
+                    validated = vr.validate(raw)
+                except vr.VerdictError as error:
+                    problems.append(_uncounted_note(comment, error))
+                    note = {"comment_id": comment.get("id"), "layers": layers,
+                            "message": str(error), "offset": block["start"]}
+                    unreadable.append(note)
+                    continue
+                why = vr.check_prose(body, validated)
+                if why:
+                    # A record that does not say who says it is not a verdict
+                    # the gate may count, however well-formed its block is.
+                    problems.append("comment %s: %s"
+                                    % (comment.get("id"), why))
+                    unreadable.append({"comment_id": comment.get("id"),
+                                       "layers": [validated.get("layer")],
+                                       "message": why,
+                                       "offset": block["start"]})
+                    continue
+                # Only a record that passed both checks is a candidate. The
+                # append used to sit outside this loop, so a failure fell
+                # through to it with whatever `validated` held - an
+                # UnboundLocalError when the failure was a parse error, and a
+                # refused record offered as the chosen one otherwise.
+                candidates.append({
+                    "record": validated,
+                    "comment_id": comment.get("id"),
+                    "author": (comment.get("user") or {}).get("login", ""),
+                    "comment_at": aware(comment.get("created_at")),
+                    "url": comment.get("html_url"),
+                })
     ctx = {
         "pr": number,
         "head_sha": head_sha,
@@ -217,19 +327,9 @@ def collect(api, number, head_sha, issuers, comments=None, lands=None):
         "author": "",
         "comment_at": aware(pull.get("created_at")),
         "issuers": issuers,
+        "unreadable": unreadable,
     }
     result = vr.evaluate(candidates, ctx)
-    if problems:
-        # A block that exists and cannot be read is not the same as no verdict.
-        # Without this the check says "no valid verdict" and the reviewer posts
-        # the same block again, which the parser refuses for the same reason.
-        for layer in vr.LAYERS:
-            entry = result["layers"][layer]
-            if not entry["passed"]:
-                entry["reason"] = (
-                    "%s; %d verdict block(s) on this pull request were not "
-                    "counted, first: %s" % (entry["reason"], len(problems),
-                                         problems[0]))
     result["problems"] = problems
     result["pr"] = number
     result["head_sha"] = head_sha

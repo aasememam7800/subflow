@@ -217,6 +217,46 @@ class UnreadableBlocks(unittest.TestCase):
         reason = result["layers"]["readiness"]["reason"]
         self.assertIn("never closes", reason)
 
+    def test_a_broken_readiness_block_fails_readiness_and_leaves_code_alone(self):
+        """#536: بلوك مش مقروء بيسقّط الطبقة اللي بيسميها، مش بيتخطاها."""
+        rec = {
+            "schema": "subflow.verdict/v1", "pr": 173, "layer": "code",
+            "verdict": "approve", "issuer": "aasememam7800",
+            "issued_at": "2026-12-19T21:09:00Z", "head_sha": HEAD,
+            "base_sha": BASE, "scope": "engine.py", "evidence": ["7/7 checks"],
+            "not_tested": [],
+        }
+        code = signed("<!-- subflow-verdict v1\n%s\n-->" % json.dumps(rec))
+        broken = ('<!-- subflow-verdict v1\n{"layer": "readiness", "pr": 173}'
+                  '\n-->')
+        api = FakeApi([comment(code, 1), comment(broken, 2)])
+        result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"},
+                                      lands=lambda head, tip: (True, ""))
+        self.assertTrue(result["layers"]["code"]["passed"],
+                        result["layers"]["code"].get("reason"))
+        self.assertFalse(result["layers"]["readiness"]["passed"])
+        self.assertIn("comment 2", result["layers"]["readiness"]["reason"])
+
+    def test_a_broken_block_naming_no_layer_fails_both(self):
+        rec = {
+            "schema": "subflow.verdict/v1", "pr": 173, "layer": "code",
+            "verdict": "approve", "issuer": "aasememam7800",
+            "issued_at": "2026-12-19T21:09:00Z", "head_sha": HEAD,
+            "base_sha": BASE, "scope": "engine.py", "evidence": ["7/7 checks"],
+            "not_tested": [],
+        }
+        ready = dict(rec, layer="readiness", code_comment_id=1)
+        api = FakeApi([comment(signed("<!-- subflow-verdict v1\n%s\n-->"
+                                     % json.dumps(rec)), 1),
+                       comment(signed("<!-- subflow-verdict v1\n%s\n-->"
+                                     % json.dumps(ready)), 2),
+                       comment("<!-- subflow-verdict v1\n{not json}\n-->", 3)])
+        result = verdict_gate.collect(api, 173, HEAD, {"aasememam7800"},
+                                      lands=lambda head, tip: (True, ""))
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertFalse(result["layers"]["readiness"]["passed"])
+        self.assertIn("comment 3", result["layers"]["code"]["reason"])
+
     def test_a_verdict_issued_on_another_base_does_not_bind(self):
         rec = {
             "schema": "subflow.verdict/v1", "pr": 173, "layer": "code",
@@ -363,6 +403,193 @@ def signed(body, name="Aasem Emam"):
     """A comment the way a real record arrives: prose, then the signature."""
     return (body + "\n\nThis is the record for this head, and this is why it "
             "says what it says.\n\n\u2014 %s, written by his assistant" % name)
+
+
+class WhichLayerABrokenBlockBelongsTo(unittest.TestCase):
+    """#536: طبقة البلوك المكسور بتتقرا من جوه البلوك نفسه، مش من غيره."""
+
+    def test_an_example_after_the_block_does_not_decide_its_layer(self):
+        body = ('<!-- subflow-verdict v1\n{"pr": 173, "verdict": "reject"}\n'
+                '--&gt;\n```\n\nThe shape, for reference:\n\n```\n'
+                '<!-- subflow-verdict v1\n{"layer": "readiness"}\n-->\n```\n')
+        found = verdict_gate.blocks(body)
+        self.assertEqual(2, len(found))
+        self.assertEqual([], verdict_gate.layers_in_block(found[0]["text"]))
+        self.assertEqual(["readiness"],
+                         verdict_gate.layers_in_block(found[1]["text"]))
+
+    def test_a_block_that_names_its_layer_keeps_it_against_later_prose(self):
+        body = ('<!-- subflow-verdict v1\n{"layer": "code", "pr": 173}\n'
+                '--&gt;\n```\n\nReadiness was checked separately, and the '
+                'readiness record is the next comment.\n')
+        found = verdict_gate.blocks(body)
+        self.assertEqual(["code"],
+                         verdict_gate.layers_in_block(found[0]["text"]))
+
+    def test_a_readiness_block_is_read_as_readiness(self):
+        body = ('<!-- subflow-verdict v1\n{"layer": "readiness", "pr": 173}\n'
+                '--&gt;\n```\n')
+        found = verdict_gate.blocks(body)
+        self.assertEqual(["readiness"],
+                         verdict_gate.layers_in_block(found[0]["text"]))
+
+    def test_a_block_that_names_both_layers_is_charged_to_both(self):
+        """The fail-safe: an unreadable block that names both fails both.
+
+        A block copied from another layer and half edited is the shape: the
+        field says one thing, the text inside says the other, and neither can
+        be trusted because the block cannot be read.
+        """
+        body = ('<!-- subflow-verdict v1\n{"layer": "code", "pr": 173,\n'
+                ' "layer": "readiness"\n--&gt;\n```\n')
+        found = verdict_gate.blocks(body)
+        self.assertEqual(["code", "readiness"],
+                         verdict_gate.layers_in_block(found[0]["text"]))
+
+
+def code_record(**overrides):
+    rec = {
+        "schema": "subflow.verdict/v1", "pr": 173, "layer": "code",
+        "verdict": "approve", "issuer": "aasememam7800",
+        "issued_at": "2026-12-19T21:09:00Z", "head_sha": HEAD,
+        "base_sha": BASE, "scope": "engine.py", "evidence": ["7/7 checks"],
+        "not_tested": [],
+    }
+    rec.update(overrides)
+    return rec
+
+
+PROSE = ("This is the record for this head, and this is why it says what it "
+         "says.\n\n\u2014 Aasem Emam, written by his assistant\n\n")
+
+
+class OneCommentTwoBlocks(unittest.TestCase):
+    """#536: تعليق فيه بلوكين - اللي مااتقريش بيتحسب على طبقه هو بس.
+
+    الطبقة كانت بتتاخد من أول بلوك في التعليق، فبلوك readiness مكسور بعد بلوك
+    code سليم كان بيتحسب على code والـreadiness بتعدي. دي نفس الفتحة اللي
+    الباتش موجود عشانها، لسه مفتوحة.
+    """
+
+    def collect(self, comments):
+        api = FakeApi(comments)
+        return verdict_gate.collect(api, 173, HEAD, {"aasememam7800"},
+                                    lands=lambda head, tip: (True, ""))
+
+    def test_a_readable_code_block_then_an_unreadable_readiness_block(self):
+        body = (PROSE
+                + "<!-- subflow-verdict v1\n%s\n-->\n\n" % json.dumps(code_record())
+                + "<!-- subflow-verdict v1\n{\"layer\": \"readiness\", "
+                  "\"pr\": 173")
+        result = self.collect([comment(body, 1)])
+        self.assertTrue(result["layers"]["code"]["passed"],
+                        result["layers"]["code"].get("reason"))
+        self.assertFalse(result["layers"]["readiness"]["passed"])
+        self.assertIn("never closes", result["layers"]["readiness"]["reason"])
+
+    def test_an_unreadable_block_then_an_invalid_record_does_not_crash(self):
+        """v3 raised UnboundLocalError here: a parse failure fell through to
+        the append with whatever the previous record left in `validated`."""
+        body = (PROSE
+                + "<!-- subflow-verdict v1\n{\"layer\": \"code\", "
+                  "\"pr\": 173\n--&gt;\n```\n\n"
+                + "<!-- subflow-verdict v1\n{\"schema\": "
+                  "\"subflow.verdict/v1\", \"pr\": 173, "
+                  "\"layer\": \"code\"}\n-->\n")
+        result = self.collect([comment(body, 1)])
+        self.assertIsNone(result["layers"]["code"]["chosen"])
+        self.assertFalse(result["layers"]["code"]["passed"])
+
+    def test_an_unsigned_block_is_not_a_candidate(self):
+        """A refused record is not a choice: `chosen` stays None."""
+        body = ("<!-- subflow-verdict v1\n%s\n-->" % json.dumps(code_record()))
+        result = self.collect([comment(body, 1)])
+        self.assertIsNone(result["layers"]["code"]["chosen"])
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertIn("only a verdict block", " ".join(result["problems"]))
+
+    def test_an_unreadable_code_block_takes_readiness_with_it(self):
+        body = (PROSE
+                + "<!-- subflow-verdict v1\n{\"layer\": \"code\", "
+                  "\"pr\": 173")
+        result = self.collect([comment(body, 1)])
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertFalse(result["layers"]["readiness"]["passed"])
+        self.assertIn("never closes", result["layers"]["code"]["reason"])
+
+
+class AnUnreadableBlockCannotWaiveTheFailClosedRule(unittest.TestCase):
+    """#536: مفيش نص جوه بلوك مكسور بيعدّيه.
+
+    The gate used to read a head out of an unreadable block's own text and
+    exclude the block when that head was not the one under judgement. The peer
+    side proposed the exception, measured it, and withdrew it: a readable
+    record naming another head is already kept out by binding, and reading a
+    sha out of raw text is a guess in the one place whose job is not to guess.
+    So the rule is one sentence - an unreadable block fails its layer - and
+    these cases pin the text that used to buy a pass.
+    """
+
+    OTHER = "0123456789abcdef0123456789abcdef01234567"
+
+    def collect(self, comments):
+        api = FakeApi(comments)
+        return verdict_gate.collect(api, 173, HEAD, {"aasememam7800"},
+                                    lands=lambda head, tip: (True, ""))
+
+    def broken(self, text=""):
+        return ("<!-- subflow-verdict v1\n{\"layer\": \"code\", \"pr\": 173"
+                + text + "\n--&gt;\n```\n")
+
+    def valid_code(self):
+        return signed("<!-- subflow-verdict v1\n%s\n-->" % json.dumps(code_record()))
+
+    def assert_no_text_buys_a_pass(self, text):
+        result = self.collect([comment(self.valid_code(), 1),
+                               comment(self.broken(text), 2)])
+        reason = result["layers"]["code"]["reason"]
+        self.assertFalse(result["layers"]["code"]["passed"], text)
+        self.assertIn("were not counted", reason)
+        self.assertNotIn(self.OTHER, reason)
+        self.assertNotIn("does not govern", " ".join(result["problems"]))
+
+    def test_a_full_sha_in_the_text_changes_nothing(self):
+        self.assert_no_text_buys_a_pass("\n# the head under review was %s" % self.OTHER)
+
+    def test_a_sentence_naming_another_head_changes_nothing(self):
+        self.assert_no_text_buys_a_pass(
+            "\nthis block was written about head %s, not this one" % self.OTHER)
+
+    def test_a_line_that_looks_like_a_head_field_changes_nothing(self):
+        self.assert_no_text_buys_a_pass(', "head_sha": "%s"' % self.OTHER)
+
+    def test_a_block_with_nothing_in_it_fails_the_same_way(self):
+        self.assert_no_text_buys_a_pass("")
+
+    def test_a_sha_outside_the_block_is_not_read_at_all(self):
+        body = ("the head this was written for is %s\n" % self.OTHER) + self.broken("")
+        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
+        self.assertFalse(result["layers"]["code"]["passed"])
+        self.assertIn("were not counted", result["layers"]["code"]["reason"])
+
+    def test_a_block_naming_no_layer_fails_both(self):
+        body = "<!-- subflow-verdict v1\n{\"pr\": 173\n--&gt;\n```\n"
+        result = self.collect([comment(body, 2)])
+        for layer in ("code", "readiness"):
+            self.assertFalse(result["layers"][layer]["passed"], layer)
+            self.assertIn("were not counted", result["layers"][layer]["reason"])
+
+    def test_a_readable_record_for_another_head_is_kept_out_by_binding(self):
+        """The one path that still keeps an old record out, and it is enough."""
+        other = signed("<!-- subflow-verdict v1\n%s\n-->"
+                       % json.dumps(code_record(head_sha=self.OTHER)))
+        together = self.collect([comment(other, 1), comment(self.valid_code(), 2)])
+        self.assertTrue(together["layers"]["code"]["passed"],
+                        together["layers"]["code"].get("reason"))
+        self.assertEqual(together["layers"]["code"]["chosen"]["comment_id"], 2)
+        alone = self.collect([comment(other, 1)])
+        self.assertFalse(alone["layers"]["code"]["passed"])
+        self.assertNotIn("were not counted", alone["layers"]["code"]["reason"])
 
 
 class ARecordHasToSayWhoSaysIt(unittest.TestCase):
