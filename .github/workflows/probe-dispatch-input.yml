@@ -1,0 +1,14 @@
+name: Probe required dispatch input
+on:
+  push:
+    branches: [ scratch/push-shape-probe ]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Pull request number to re-evaluate'
+        required: true
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "$GITHUB_EVENT_NAME"

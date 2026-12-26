@@ -1,0 +1,14 @@
+name: Probe concurrency expression
+on:
+  push:
+    branches: [ scratch/push-shape-probe ]
+permissions:
+  contents: read
+concurrency:
+  group: probe-conc-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha || github.run_id }}-${{ github.event_name == 'issue_comment' && 'comment' || 'gate' }}
+  cancel-in-progress: ${{ github.event_name != 'issue_comment' }}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "$GITHUB_EVENT_NAME"
