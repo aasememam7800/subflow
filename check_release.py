@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Mihbar release gate - static checks that run anywhere, no Windows needed.
+"""Sardoon release gate - static checks that run anywhere, no Windows needed.
 
     py -3.11 check_release.py            # static checks only
     py -3.11 check_release.py --selftest # static checks + the behaviour tests
 
 Exit code 0 means everything passed. Any failure prints the rule and the file.
 """
+import brand
 import ast
 import json
 import os
@@ -777,7 +778,7 @@ def run_rules():
 
 
 def main():
-    print("Mihbar release check - %s" % HERE)
+    print(brand.say("{product} release check - %s") % HERE)
     print("=" * 62)
     try:
         run_rules()

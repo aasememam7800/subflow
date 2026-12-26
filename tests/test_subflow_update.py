@@ -1,3 +1,4 @@
+import brand
 import hashlib
 import json
 import unittest
@@ -82,7 +83,7 @@ class UpdateContractTests(unittest.TestCase):
         self.assertTrue(update.url.endswith("/" + legacy))
 
     def test_the_transition_release_prefers_the_new_name(self):
-        """Both names, same bytes: a new copy downloads the Mihbar file name."""
+        """Both names, same bytes: a new copy downloads the same file name."""
         data = release_fixture("4.0.0")
         legacy = dict(data["assets"][0])
         legacy["name"] = "SubFlow4_Setup_v4.0.0.exe"

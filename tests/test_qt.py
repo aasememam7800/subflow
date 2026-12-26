@@ -30,6 +30,7 @@ except Exception:                                     # pragma: no cover
 
 # بعد الحارس: الملف بيتستورد من غير Qt، وdestroy بترجع من غير ما تعمل حاجة
 from qt_teardown import destroy  # noqa: E402
+import brand
 
 
 def wait_until(app, condition, timeout=5.0):
@@ -770,7 +771,10 @@ class WorkspaceTest(WorkspaceFixture, unittest.TestCase):
         # الواحد بدل ما يكتبه هنا: الرقم المكتوب خلى رفع النسخة يفشل في شظية
         # على ويندوز، والتست كان بيثبت نسخة مش بيثبت السلوك.
         from subflow_qt import UI_VERSION
-        self.assertEqual(window.windowTitle(), "Mihbar " + UI_VERSION)
+        import i18n
+        named = (brand.PRODUCT_NAME_AR if i18n.language() == "ar"
+                 else brand.PRODUCT_NAME)
+        self.assertEqual(window.windowTitle(), named + " " + UI_VERSION)
 
     def test_a_fade_runs_and_then_leaves_nothing_behind(self):
         from subflow_qt import motion

@@ -20,10 +20,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import brand
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OLD = "SubFlow"
-NEW = "Mihbar"
+NEW = brand.PRODUCT_NAME
+# الـQt build اسمه بيحمل رقم الإصدار الكبير: Sardoon 4.
+QT_NEW = NEW + " 4"
 
 
 def _read(name):
@@ -188,15 +191,15 @@ def _generated_version_resource(exe_name, product_name, description):
 
 class VersionResourceTest(unittest.TestCase):
     def test_the_qt_exe_carries_the_new_name_in_its_properties(self):
-        info, table = _generated_version_resource("Mihbar4", "Mihbar 4", "Mihbar 4")
-        self.assertEqual(table["ProductName"], "Mihbar 4")
-        self.assertEqual(table["FileDescription"], "Mihbar 4")
+        info, table = _generated_version_resource("Mihbar4", QT_NEW, QT_NEW)
+        self.assertEqual(table["ProductName"], QT_NEW)
+        self.assertEqual(table["FileDescription"], QT_NEW)
         self.assertEqual(table["OriginalFilename"], "Mihbar4.exe")
         self.assertNotIn(OLD, " ".join(table.values()))
 
     def test_the_tk_exe_carries_the_new_name_in_its_properties(self):
-        info, table = _generated_version_resource("Mihbar", "Mihbar", "Mihbar")
-        self.assertEqual(table["ProductName"], "Mihbar")
+        info, table = _generated_version_resource("Mihbar", NEW, NEW)
+        self.assertEqual(table["ProductName"], NEW)
         self.assertEqual(table["OriginalFilename"], "Mihbar.exe")
         self.assertNotIn(OLD, " ".join(table.values()))
 
@@ -213,14 +216,14 @@ class VersionResourceTest(unittest.TestCase):
                              exe)
 
     def test_every_spec_stamps_its_exe(self):
-        for spec, exe, product in (("subflow_qt.spec", "Mihbar4", "Mihbar 4"),
-                                   ("subflow.spec", "Mihbar", "Mihbar")):
+        for spec, exe, product in (("subflow_qt.spec", "Mihbar4", 'brand.PRODUCT_NAME + " 4"'),
+                                   ("subflow.spec", "Mihbar", "brand.PRODUCT_NAME")):
             body = _read(spec)
             self.assertIn('name="%s"' % exe, body, spec)
             # الستامپ من المولّد، بالأسماء الجديدة، ومفيش ملف مورد مكتوب بالإيد.
             self.assertIn("version_stamp.build(", body, spec)
             self.assertIn('exe_name="%s"' % exe, body, spec)
-            self.assertIn('product_name="%s"' % product, body, spec)
+            self.assertIn("product_name=%s" % product, body, spec)
             self.assertIn("version=VERSION_FILE", body, spec)
             self.assertIn('name="%s", upx=False' % exe, body, spec)
             stamped = body.replace("version_info_qt.txt", "").replace("version_info_tk.txt", "")
@@ -285,18 +288,120 @@ class PrintedNameTest(unittest.TestCase):
         self.assertIn('Delete "$DESKTOP\\SubFlow.lnk"', _read("installer.nsi"))
 
 
+class TheNameIsReadNotAssumed(unittest.TestCase):
+    """السكربتات بتقرا الاسم من brand، ولازم تفشل بصوت عالي لو ما جابتوش.
+
+    الاختبار بيشغّل الأمر اللي السكربت بيشغّله، مش بيدوّر على كلمة APPNAME:
+    لو الأمر بقى بيرجّع فاضي أو وقع، التست بتحمر. والبوابة اللي بتوقف السكربت
+    لازم تكون قبل أول استخدام للاسم.
+    """
+
+    LOOKUP = 'python -c "import brand; print(brand.PRODUCT_NAME)"'
+    SCRIPTS = {
+        "setup.bat": "CreateShortcut",
+        "fix-console-shortcut.bat": "CreateShortcut",
+        "build_exe.bat": "makensis /D",
+    }
+
+    def _python(self):
+        import sys
+        return sys.executable
+
+    def test_the_command_each_script_runs_prints_the_name(self):
+        import brand
+        for name in self.SCRIPTS:
+            body = _read(name)
+            self.assertIn(self.LOOKUP, body, name + " does not read the name from brand")
+            out = subprocess.run([self._python(), "-c",
+                                  "import brand; print(brand.PRODUCT_NAME)"],
+                                 cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(0, out.returncode,
+                             name + ": the name lookup fails: " + out.stderr[-200:])
+            printed = out.stdout.strip()
+            self.assertTrue(printed, name + ": the name lookup prints nothing")
+            self.assertEqual(brand.PRODUCT_NAME, printed, name + ": wrong name")
+
+    def test_an_empty_name_stops_the_script_before_it_creates_anything(self):
+        for name, first_use in self.SCRIPTS.items():
+            lines = _read(name).splitlines()
+            guard = [i for i, line in enumerate(lines)
+                     if line.strip().lower().startswith("if not defined appname")]
+            self.assertEqual(1, len(guard), name + " has no empty-name guard")
+            window = "\n".join(lines[guard[0]:guard[0] + 6]).lower()
+            self.assertIn("exit /b 1", window, name + ": the guard does not fail")
+            self.assertIn("error", window, name + ": the guard says nothing")
+            uses = [i for i, line in enumerate(lines) if first_use in line]
+            self.assertTrue(uses, name + " never uses the name")
+            self.assertLess(guard[0], uses[0],
+                            name + " creates something before it checks the name")
+
+
+class EveryGenerationIsCleanedUp(unittest.TestCase):
+    """الاختصار اللي بيشاور على exe اتمسح بيفتح ولا حاجة.
+
+    الاختصارات بتتشال عند التركيب مش عند إزالة التثبيت بس: الترقية فوق نسخة
+    قديمة لازم تسيب اختصار واحد شغال، بالاسم الحالي. والباتشات محتاجة نهايات
+    سطور ويندوز: cmd بيتكسر عند الـgoto لو الملف بقى LF.
+    """
+
+    PRIOR = ("SubFlow", "Mihbar")
+
+    def test_every_installer_removes_the_earlier_generations_at_install(self):
+        # كل مثبّت بيشيل أجياله: التك بيسمّي "SubFlow" و"Mihbar"، والـQt
+        # بيسمّيهم " 4" لأن نسخته اتسمّت كده.
+        for name, suffix in (("installer.nsi", ""),
+                             ("installer_qt.nsi", " 4"),
+                             ("installer_qt.iss", " 4")):
+            body = _read(name)
+            install = body.split('Section "Uninstall"')[0]
+            for generation in self.PRIOR:
+                folders = ("{autodesktop}", "{autoprograms}") if "{autoprograms}" in body \
+                    else ("$DESKTOP", "$SMPROGRAMS")
+                for where in folders:
+                    wanted = where + "\\" + generation + suffix + ".lnk"
+                    self.assertIn(wanted, install,
+                                  "%s does not remove %s at install" % (name, wanted))
+
+    def test_the_legacy_build_passes_the_name_the_installer_requires(self):
+        body = _read("build_exe.bat")
+        for line in body.splitlines():
+            if line.strip().startswith("makensis"):
+                self.assertIn("/DPRODUCTNAME=", line,
+                              "build_exe.bat calls makensis without the name: " + line)
+
+    def test_source_setup_creates_only_the_current_name(self):
+        for name in ("setup.bat", "fix-console-shortcut.bat"):
+            body = _read(name)
+            self.assertNotIn("Mihbar.lnk", body,
+                             "%s still creates the old shortcut" % name)
+            self.assertIn("APPNAME", body,
+                          "%s does not read the name it creates" % name)
+
+    def test_the_batch_files_keep_their_windows_line_endings(self):
+        import glob
+        pinned = _read(".gitattributes")
+        for pattern in ("*.bat", "*.nsi", "*.iss", "*.vbs"):
+            self.assertIn(pattern, pinned, "the endings are not pinned for " + pattern)
+        for path in sorted(glob.glob(os.path.join(ROOT, "*.bat"))):
+            raw = io.open(path, "rb").read()
+            bare = raw.replace(b"\r\n", b"").count(b"\n")
+            self.assertEqual(0, bare,
+                             "%s has %d line(s) without a carriage return"
+                             % (os.path.basename(path), bare))
+
+
 class InstallerNameTest(unittest.TestCase):
     def test_the_inno_installer_names_the_new_product(self):
         body = _read("installer_qt.iss")
-        self.assertIn("AppName=Mihbar 4", body)
-        self.assertIn("DefaultGroupName=Mihbar 4", body)
-        self.assertIn('Name: "{autoprograms}\\Mihbar 4"', body)
-        self.assertIn('Name: "{autodesktop}\\Mihbar 4"', body)
+        self.assertIn("AppName={#ProductName} 4", body)
+        self.assertIn("DefaultGroupName={#ProductName} 4", body)
+        self.assertIn('Name: "{autoprograms}\\{#ProductName} 4"', body)
+        self.assertIn('Name: "{autodesktop}\\{#ProductName} 4"', body)
         self.assertIn("UninstallDisplayIcon={app}\\Mihbar4.exe", body)
         # ملف التسطيب نفسه: أول حاجة الشخص بيشوفها قبل ما ينزّل
         self.assertIn("OutputBaseFilename=Mihbar4_Setup_v{#MyAppVersion}", body)
         self.assertIn('Source: "dist\\Mihbar4\\*"', body)
-        self.assertIn("{cm:LaunchProgram,Mihbar 4}", body)
+        self.assertIn("{cm:LaunchProgram,{#ProductName} 4}", body)
         # ما فيش سطر عرض لسه بيقول الاسم القديم. الأسطر اللي هوية التسطيب بتتعرف
         # بيها، وسطر مسح الـexe القديم، مستثناة: دول مش اسم بيتقري، و
         # IdentityStaysTest بيتأكد من الأول، واللي بعده بيتأكد من التاني.
@@ -311,14 +416,14 @@ class InstallerNameTest(unittest.TestCase):
 
     def test_the_nsis_installers_name_the_new_product(self):
         qt = _read("installer_qt.nsi")
-        self.assertIn('!define APPNAME "Mihbar 4"', qt)
+        self.assertIn('!define APPNAME "${PRODUCTNAME} 4"', qt)
         self.assertIn('!define EXENAME "Mihbar4.exe"', qt)
         self.assertIn('File /r "dist\\Mihbar4\\*.*"', qt)
         tk = _read("installer.nsi")
-        self.assertIn('!define APPNAME "Mihbar"', tk)
+        self.assertIn("${PRODUCTNAME}", tk)
         self.assertIn('MUI_FINISHPAGE_RUN "$INSTDIR\\Mihbar.exe"', tk)
         self.assertIn('File /r "dist\\Mihbar\\*.*"', tk)
-        self.assertIn('CreateShortcut "$DESKTOP\\Mihbar.lnk"', tk)
+        self.assertIn('CreateShortcut "$DESKTOP\\${APPNAME}.lnk"', tk)
         self.assertIn('OutFile "dist\\Mihbar_Setup_v${VERSION}.exe"', tk)
 
     def test_every_installer_clears_the_old_exe_and_shortcuts_at_install(self):
@@ -424,7 +529,7 @@ class IdentityStaysTest(unittest.TestCase):
         import explorer_menu
         self.assertEqual(explorer_menu.VERB, "SubFlow")
         self.assertEqual(explorer_menu.product_verb("subflow4"), "SubFlow4")
-        self.assertEqual(explorer_menu.LABEL, "Extract with Mihbar")
+        self.assertEqual(explorer_menu.LABEL, brand.say("Extract with {product}"))
 
     def test_the_interface_strings_carry_no_old_name(self):
         import json

@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-REM Mihbar - check the tools only. This does not reinstall anything.
+REM Check the tools only. This does not reinstall anything.
 set "DEST=%~dp0"
 if "%DEST:~-1%"=="\" set "DEST=%DEST:~0,-1%"
 set "PYEXE="

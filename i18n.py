@@ -7,6 +7,8 @@
 """
 
 import json
+
+import brand
 import diag
 import os
 import re
@@ -73,6 +75,11 @@ def load(path=None):
             for key, value in table.items():
                 if isinstance(key, str) and isinstance(value, str) and value.strip():
                     clean[key] = value
+        # الاسم بيتحوّل قبل تثبيت الاتجاه، مش بعده: bidi بيلفّ التشغيل
+        # اللاتيني بعلامات اتجاه، فلو التوكن كان لسه في النص كانت العلامات
+        # دخلت جوه الأقواس وما بقاش يتلاقى - والنص العربي كان بيطلع فيه
+        # «{product}» حرفيًا.
+        clean = dict((key, brand.say(value, lang)) for key, value in clean.items())
         if lang == "ar":
             # كل نص عربي بيتثبّت اتجاهه مرة واحدة وقت التحميل، فاللي بيتعرض
             # واللي بيتقارن في البحث العكسي بيمشوا على نفس النص بالظبط.
@@ -108,10 +115,12 @@ def t(text):
         return text
     value = (_strings.get(_current) or {}).get(text)
     if value:
-        return value
+        # الاسم بيتحوّل بعد البحث: لو اتحوّل قبله، المفتاح ما يتلاقاش في
+        # lang.json والعربي بيرجع إنجليزي - وده اللي حصل في تسع جمل.
+        return brand.say(value, _current)
     if text and _current == "ar" and text not in _missing and len(_missing) < 400:
         _missing.append(text)
-    return text
+    return brand.say(text, _current)
 
 
 def t_raw(text):

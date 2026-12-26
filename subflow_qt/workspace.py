@@ -5,6 +5,7 @@
 الفيديو والموجة وتفاصيل السطر على الشمال، والتصدير تحت. أي حاجة عايزها المستخدم
 موجودة في نفس الشاشة.
 """
+import brand
 import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -399,7 +400,7 @@ class Workspace(QtWidgets.QWidget):
         layout = QtWidgets.QHBoxLayout(header)
         layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(8)
-        self.brand = label("Mihbar", "Brand")
+        self.brand = label(brand.ui("{product}"), "Brand")
         self.preset_chip = QtWidgets.QPushButton()
         self.preset_chip.setObjectName("HeaderChip")
         self.preset_chip.setCursor(QtCore.Qt.PointingHandCursor)
@@ -454,6 +455,9 @@ class Workspace(QtWidgets.QWidget):
         self.watch_slot.addWidget(panel)
 
     def retranslate(self):
+        # الاسم بيتقرا بخط اللغة اللي شغالة، فتبديل اللغة لازم يعيد كتابته
+        # زي أي لابل تاني في النافذة - وإلا النافذة بتقول اسمين.
+        self.brand.setText(brand.ui("{product}"))
         self.queue.retranslate()
         self.lines.retranslate()
         self.player.retranslate()

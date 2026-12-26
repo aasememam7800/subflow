@@ -11,6 +11,7 @@
 import os
 import re
 import unittest
+import brand
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "upgrade-over-old-install.yml")
@@ -52,7 +53,7 @@ class UpgradeUsesTheShippedRelease(unittest.TestCase):
         body = text()
         self.assertIn("SubFlow4_Setup_v", body,
                       "the pinned asset is no longer the pre-rename product, so the job "
-                      "would upgrade Mihbar with Mihbar and pass while testing nothing")
+                      "would upgrade the product with itself and pass while testing nothing")
 
     def test_the_installer_removes_the_previous_internals(self):
         """الترقية بتمسح مجلد البناء الداخلي القديم قبل ما تنسخ الجديد.

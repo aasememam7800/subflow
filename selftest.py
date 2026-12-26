@@ -6,6 +6,7 @@
 It never touches your own videos or your real output folder: everything happens
 in a temporary folder, and the app is pointed at it before it is imported.
 """
+import brand
 import importlib.machinery
 import json
 import os
@@ -303,7 +304,7 @@ def t_tool_mode():
 
 
 def main():
-    print("Mihbar self-test")
+    print(brand.say("{product} self-test"))
     print("=" * 60)
     try:
         build_media()

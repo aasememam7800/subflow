@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-REM Mihbar - release check. Reads only, changes nothing.
+REM Release check. Reads only, changes nothing.
 cd /d "%~dp0"
 set "PYEXE="
 set "PYARGS="
@@ -22,7 +22,7 @@ if not defined PYEXE (
     exit /b 1
 )
 echo ==============================================
-echo   Mihbar - release check
+echo   release check
 echo ==============================================
 "%PYEXE%" %PYARGS% "%~dp0check_release.py" --selftest
 set "CODE=%errorlevel%"

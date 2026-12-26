@@ -162,7 +162,8 @@ jobs:
           if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
             choco install innosetup --no-progress -y
           }
-          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" installer_qt.iss
+          $product = (python -c "import brand; print(brand.PRODUCT_NAME)").Trim()
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" "/DProductName=$product" installer_qt.iss
           if ($LASTEXITCODE -ne 0) { Write-Error 'the new installer did not build'; exit 1 }
           $setup = Resolve-Path "dist\Mihbar4_Setup_v$version.exe"
           "new_setup=$setup"
@@ -204,11 +205,14 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "BEFORE_JSON=$before"
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4'
           Add-Content -Path $env:GITHUB_ENV -Value "INSTALLED_DIR=$installed"
+          # اسم المنتج من مكانه الواحد: كل خطوة PowerShell ليها جلستها، فالاسم
+          # بيتقرا هنا تاني بدل ما يعتمد على متغير من خطوة تانية.
+          $product = (python -c "import brand; print(brand.PRODUCT_NAME)").Trim()
           python tools/check_upgrade.py record --before "$before" `
             --installed-dir "$installed" `
             --old-shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk') `
             --old-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow 4.lnk') `
-            --new-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'Mihbar 4.lnk') `
+            --new-shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) "$product 4.lnk") `
             --data (Join-Path $data 'settings.json') `
             --data (Join-Path $data 'output\upgrade-probe.srt')
           if ($LASTEXITCODE -ne 0) { Write-Error 'the before-snapshot could not be written'; exit 1 }

@@ -7,6 +7,7 @@ SubFlow bootstrap
 لو عايز تشوف الحالة بس من غير تثبيت:  py -3.11 bootstrap.py --check
 """
 
+import brand
 import importlib.util
 import os
 import shutil
@@ -221,7 +222,7 @@ def main():
     packages_only = "--packages-only" in sys.argv
     ffmpeg_only = "--ffmpeg-only" in sys.argv
     out("")
-    out("Mihbar v%s - فحص الأدوات" % APP_VERSION)
+    out(brand.say("{product} v%s - فحص الأدوات") % APP_VERSION)
     out("=" * 46)
 
     results = {}
@@ -238,7 +239,7 @@ def main():
         results["packages"] = install_packages()
         out("")
         out("=" * 46)
-        out("packages report - Mihbar v%s" % APP_VERSION)
+        out(brand.say("packages report - {product} v%s") % APP_VERSION)
         for module, package in PACKAGES:
             out("  %s  %s" % (package_status(module), package))
         out("")
@@ -271,7 +272,7 @@ def main():
 
     out("")
     out("=" * 46)
-    out("التقرير النهائي - Mihbar v%s" % APP_VERSION)
+    out(brand.say("التقرير النهائي - {product} v%s") % APP_VERSION)
     out("  %s  Python 3.11" % ("OK  " if results["python"] else "FAILED"))
     out("  %s  ffmpeg" % ("OK  " if results["ffmpeg"] else "FAILED"))
     # القايمة من PACKAGES نفسها. السطور المكتوبة بالإيد كانت بتسيب أربع حزم

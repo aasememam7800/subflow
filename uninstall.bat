@@ -3,7 +3,7 @@ setlocal
 set "DEST=%LOCALAPPDATA%\SubFlow"
 
 echo ==============================================
-echo   Mihbar - uninstall
+echo   uninstall
 echo ==============================================
 echo This removes the program from: "%DEST%"
 echo.
@@ -30,8 +30,8 @@ if not exist "%DEST%\output" goto removeall
 choice /c yn /n /m "Keep your output files (subtitles and videos)? [y/n] "
 if errorlevel 2 goto removeall
 
-set "KEEP=%USERPROFILE%\Desktop\Mihbar-output"
-if exist "%KEEP%" set "KEEP=%USERPROFILE%\Desktop\Mihbar-output-%RANDOM%"
+set "KEEP=%USERPROFILE%\Desktop\output"
+if exist "%KEEP%" set "KEEP=%USERPROFILE%\Desktop\output-%RANDOM%"
 echo Moving your files to: "%KEEP%"
 move "%DEST%\output" "%KEEP%" >nul
 echo move exit code: %errorlevel%
@@ -50,7 +50,7 @@ REM Files are deleted one by one like the installer does it, never the whole
 REM folder in one blow: settings.json, the models and the logs may matter to the user.
 set "DELFAIL=0"
 if exist "%DEST%\subflow_qt" rmdir /s /q "%DEST%\subflow_qt"
-for %%F in (video_clean.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py explorer_menu.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat setup.bat app.ico SubFlow.vbs Mihbar4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt setup-log.txt startup-error.txt Uninstall.exe resume_marker.py requirements-win-py311.txt hymt3.json) do (
+for %%F in (video_clean.py brand.py ui.py i18n.py exports.py subtitles.py ass_writer.py translate.py editor_document.py firstrun.py bootstrap.py musicpack.py childproc.py lastrun.py diag.py events.py engine.py engine_resilience.py hymt3.py qc.py report.py tm.py glossary_tm.py updates.py subflow_update.py explorer_menu.py engine_api.py job_queue.py project_controller.py project_session.py project_store.py project_writer.py tk_project_adapter.py translation_qa.py delivery_qa.py vertical_output.py memory_io.py atomic_write.py export_destination.py project_memory.py project_translation_memory.py documents.py text_translate.py tighten.py project.py langs.py filestate.py lang.json run.bat setup.bat app.ico SubFlow.vbs Mihbar4.bat subflow_qt_main.py fix-console-shortcut.bat check-tools.bat check-release.bat check_release.py selftest.py e2e_smoke.py README.txt setup-log.txt startup-error.txt Uninstall.exe resume_marker.py requirements-win-py311.txt hymt3.json) do (
     if exist "%DEST%\%%F" (
         del /q "%DEST%\%%F" >nul 2>nul
         if exist "%DEST%\%%F" (
@@ -99,17 +99,17 @@ reg delete "HKCU\Software\SubFlow" /f >nul 2>nul
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubFlow" /f >nul 2>nul
 if "%DELFAIL%"=="1" (
     echo.
-    echo WARNING: some program files could not be deleted. Close Mihbar and try again.
+    echo WARNING: some program files could not be deleted. Close the program and try again.
     pause
     exit /b 1
 )
 echo.
 if exist "%DEST%\output" (
-    echo Done. Mihbar was removed, and your output folder was kept here:
+    echo Done. The program was removed, and your output folder was kept here:
     echo   "%DEST%\output"
     echo You can move it wherever you like and delete this folder yourself.
 ) else (
-    echo Done. Mihbar was removed.
+    echo Done. The program was removed.
 )
 pause
 REM The script deletes itself last, after everything else is done
