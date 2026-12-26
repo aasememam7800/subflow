@@ -1261,6 +1261,32 @@ def burn_copy_rows(rows, blocked_indexes):
     return blanked
 
 
+def export_rows(srt, rows):
+    """السطور اللي بيتكتب منها التصدير: المحجوب فيها مسافة، مش نص المصدر.
+
+    نفس القرار اللي الحرق بياخده، ولنفس السبب: السطر اللي الترجمة رفضته -
+    طلع زي الأصل بالظبط، أو أقصر من نص الأصل - ما ينفعش يوصل للمشاهد في أي
+    صيغة. الملف اللي المستخدم بيفتحه بيفضل فيه نص المصدر عشان يشوف إيه اللي
+    محتاج تصليح، والحرق بيسيبه صامت؛ التصدير كان بيسيب النص، فالصيغة اللي
+    بتتسلّم كانت بتقول إن السطر ده مترجم وهو مش مترجم.
+
+    التوقيت بيفضل مكانه: مسافة مش نص فاضي، زي burn_copy_rows. ولو كل السطور
+    محجوبة بنرفض بدل ما نطلّع ملف فاضي - ملف فاضي بيبان زي ملف اتظبط.
+    """
+    blocked, why = _document_blocked(srt, rows)
+    if why:
+        _vc.log("Export: the blocked set could not be applied - %s; the file is exported as it is"
+                % why)
+        return [list(row) for row in rows], []
+    if not blocked:
+        return [list(row) for row in rows], []
+    if len(blocked) >= len(rows):
+        raise RuntimeError(
+            "Every line in this subtitle file is blocked, so the export would be an empty "
+            "subtitle. Repair one line and export again.")
+    return burn_copy_rows(rows, blocked), blocked
+
+
 def _discard(path):
     """مسح ملف مؤقت: ملف مش موجود مايوقفش التنضيف."""
     if not path:
@@ -2071,6 +2097,8 @@ def export_subs(path, kind):
     rows = _subtitles.read_subs(path)
     if not rows:
         raise RuntimeError(_i18n.t("No subtitle lines in this file."))
+    # المحجوب ما بيتصدّرش: نفس القرار اللي الحرق بياخده، من نفس المستند.
+    rows, blocked = export_rows(path, rows)
     base = os.path.splitext(os.path.basename(str(path)))[0]
     os.makedirs(_vc.OUT_DIR, exist_ok=True)
     target = _vc.unique_path(os.path.join(_vc.OUT_DIR, base + "." + kind))
@@ -2100,7 +2128,11 @@ def export_subs(path, kind):
         if not pdf_available():
             raise RuntimeError(_i18n.t("PDF export needs one extra library (fpdf2) - run the setup again to install it"))
         _exports.write_pdf(target, rows, title=base)
-    _vc.log("Exported: " + target)
+    if blocked:
+        _vc.log("Exported: %s (%d blocked line(s) blanked: %s)"
+                % (target, len(blocked), ",".join(str(place + 1) for place in blocked[:5])))
+    else:
+        _vc.log("Exported: " + target)
     return target, len(rows)
 
 
