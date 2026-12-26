@@ -19,6 +19,26 @@ sys.path.insert(0, ROOT)
 import exports  # noqa: E402
 import subtitles  # noqa: E402
 
+try:
+    from test_pdf_actual_text import extracted_lines
+except Exception:                                     # pragma: no cover
+    extracted_lines = None
+
+
+def _pdf_ready():
+    """fpdf2 موجود وخط عربي موجود: الاتنين شرط لكتابة PDF هنا."""
+    if extracted_lines is None:
+        return False
+    try:
+        import fpdf  # noqa: F401
+    except Exception:
+        return False
+    try:
+        font_path, _name = exports._find_font()
+    except Exception:
+        return False
+    return bool(font_path)
+
 SRT = ("1\n00:00:00,000 --> 00:00:02,000\n"
        "<i>italic</i> and <b>bold</b> and <u>under</u> and <font color=red>red</font>\n\n")
 
@@ -45,6 +65,55 @@ class TheRunsOfALine(unittest.TestCase):
 
     def test_the_plain_form_keeps_every_word(self):
         self.assertEqual("abc", subtitles.plain_markup("<i>a<b>b</i>c</b>"))
+
+
+class AnUnbalancedTagIsNotInterpreted(unittest.TestCase):
+    """الوسم اللي مالوش قفلة بيفضل نص: مفيش قفلة بنخترعها.
+
+    `<i>open` لو اتفسّر «مايل لحد آخر السطر» يبقى إحنا غيّرنا اللي المستخدم
+    كتبه، وفي VTT الملف بيطلع غير صالح: `<i>` مفتوح في كارت، واللاعب ممكن يميل
+    باقي الكارت أو باقي الملف. والقفلة اللي لوحدها كانت بتتشال بهدوء، وده تغيير
+    صامت برضه.
+    """
+
+    def test_an_unclosed_tag_stays_text(self):
+        self.assertEqual([("<i>open", False, False, False)],
+                         subtitles.markup_runs("<i>open"))
+
+    def test_a_close_with_no_open_stays_text(self):
+        self.assertEqual([("</i>stray", False, False, False)],
+                         subtitles.markup_runs("</i>stray"))
+
+    def test_a_line_of_tags_only_stays_text_rather_than_an_empty_cue(self):
+        """`<i></i>` مالوش كلام: كارت فاضي بيبان زي ملف اتظبط."""
+        self.assertEqual([("<i></i>", False, False, False)],
+                         subtitles.markup_runs("<i></i>"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "tags.srt")
+            with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:02,000\n<i></i>\n\n")
+            rows = subtitles.read_subs(path)
+            target = os.path.join(folder, "tags.vtt")
+            exports.write_vtt(target, rows)
+            with io.open(target, encoding="utf-8") as handle:
+                text = handle.read()
+        self.assertIn("&lt;i&gt;&lt;/i&gt;", text,
+                      "a line of tags became an empty cue instead of the text the person wrote")
+
+    def test_the_written_vtt_never_carries_an_unclosed_tag(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "mixed.srt")
+            with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:02,000\n<i>open and <b>bold</b>\n\n"
+                             "2\n00:00:02,000 --> 00:00:03,000\n</u>stray and <u>fine</u>\n\n")
+            rows = subtitles.read_subs(path)
+            target = os.path.join(folder, "mixed.vtt")
+            exports.write_vtt(target, rows)
+            with io.open(target, encoding="utf-8") as handle:
+                text = handle.read()
+        for tag in ("i", "b", "u"):
+            self.assertEqual(text.count("<%s>" % tag), text.count("</%s>" % tag),
+                             "the written vtt carries an unbalanced <%s>" % tag)
 
 
 class TheVttCarriesItAsMarkup(unittest.TestCase):
@@ -81,6 +150,27 @@ class TheSsaCarriesItAsOverrideTags(unittest.TestCase):
         self.assertIn("{\\b0\\i1\\u0}italic", line)
         self.assertNotIn("<i>", line, "the tag was written as text")
         self.assertIn("{\\b1\\i0\\u0}bold", line)
+
+    def test_an_unmatched_tag_is_written_so_no_renderer_reads_it(self):
+        """libass بيفسّر `<i>`؛ الوسم غير المتطابق بيتكتب `<{}i>` فما بيتفسّرش.
+
+        بلوك الأوامر الفاضي مش بيتطبع، فاللي بيتعرض `<i>`. لو كتبناه `<i>` كان
+        القارئ هيميل باقي السطر - نفس التغيير الصامت اللي في VTT، بس محصور في
+        السطر بدل الملف.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "open.srt")
+            with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("1\n00:00:00,000 --> 00:00:02,000\n<i>open and </u>stray\n\n")
+            rows = subtitles.read_subs(path)
+            target = os.path.join(folder, "open.ssa")
+            exports.write_ssa(target, rows)
+            with io.open(target, encoding="utf-8-sig") as handle:
+                line = [l for l in handle.read().splitlines() if l.startswith("Dialogue")][0]
+        self.assertIn("<{}i>open", line)
+        self.assertIn("<{}/u>stray", line)
+        self.assertNotIn("<i>", line, "an unmatched tag reached the file as a tag")
+        self.assertNotIn("<\\i1>", line)
 
     def test_a_brace_in_the_text_is_still_escaped(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -123,6 +213,25 @@ class ThePdfDropsItRatherThanPrintingIt(unittest.TestCase):
         plain, title = exports._pdf_plain(rows, "<b>Title</b>")
         self.assertEqual([[0.0, 2.0, "italic and plain"]], plain)
         self.assertEqual("Title", title)
+
+    def test_the_written_pdf_carries_the_words_and_no_tag(self):
+        """الملف نفسه، مش الصفوف اللي قبله: الحقل اللي بيتقرا من الـPDF.
+
+        الاختبار اللي فوق بيسأل دالة قبل الكاتب؛ لو السطر اللي بيستخدمها اتشال
+        من write_pdf كل الاختبارات تفضل خضرا. ده بيقرا الملف المكتوب.
+        """
+        if not _pdf_ready():
+            raise unittest.SkipTest("no fpdf2 or no font with Arabic support here; CI has both")
+        with tempfile.TemporaryDirectory() as folder:
+            target = os.path.join(folder, "markup.pdf")
+            exports.write_pdf(target, [[0.0, 2.0, "<i>italic</i> and plain"]], title="<b>Title</b>")
+            lines = extracted_lines(target)
+        joined = " ".join(" ".join(line) for line in lines if isinstance(line, (list, tuple))) \
+            if lines and isinstance(lines[0], (list, tuple)) else " ".join(lines)
+        self.assertIn("italic", joined, "the word did not reach the pdf text layer")
+        self.assertIn("plain", joined)
+        self.assertNotIn("<i>", joined, "the tag was printed into the pdf")
+        self.assertNotIn("Title<", joined)
 
 
 if __name__ == "__main__":
