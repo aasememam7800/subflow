@@ -175,6 +175,46 @@ jobs:
           "new_setup=$setup"
           Add-Content -Path $env:GITHUB_ENV -Value "NEW_SETUP=$setup"
 
+      # ---- start from a machine state this job controls ----
+      # The check below asks whether the upgrade removes the old exe. On
+      # 26 December the same commit failed that check once and passed it on a
+      # retry, because what the run started from was not the same both times:
+      # a copy left by an earlier attempt decides the answer, and a check whose
+      # verdict depends on the runner's history is blind by default. This step
+      # removes any installed copy and any shortcut first, so the only install
+      # on the machine when the base build goes on is the one this job made.
+      - name: Start from no installed copy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $roots = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Mihbar4')
+          )
+          foreach ($root in $roots) {
+            $uninstaller = Join-Path $root 'unins000.exe'
+            if (Test-Path $uninstaller) {
+              $p = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+              "uninstalled $root with exit code $($p.ExitCode)"
+            }
+          }
+          Start-Sleep -Seconds 2
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              Remove-Item -Recurse -Force $root
+              "removed a leftover directory: $root"
+            }
+          }
+          foreach ($lnk in @(
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow 4.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'SubFlow.lnk')
+          )) { if (Test-Path $lnk) { Remove-Item -Force $lnk; "removed a leftover shortcut: $lnk" } }
+          $left = @($roots | Where-Object { Test-Path $_ })
+          if ($left.Count -ne 0) { Write-Error "a copy is still installed before the base build: $left"; exit 1 }
+          "no installed copy is present; the data folder is left alone on purpose"
+
       # ---- install the old build, and leave something of the user's in place ----
       - name: Install the base build
         shell: pwsh
@@ -191,11 +231,46 @@ jobs:
           )
           foreach ($lnk in $shortcuts) { if (-not (Test-Path $lnk)) { Write-Error "the old install wrote no shortcut at $lnk"; exit 1 } }
 
+      # ---- stop the copy the base install left running ----
+      # The base installer's Run entry launches the old exe with
+      # `--register-shell` as its last act, so the old build is running when the
+      # new Setup starts. Windows will not delete a running exe, so the upgrade
+      # leaves it behind - which is exactly the failure attempt 1 recorded on
+      # 26 December ("the previous build's exe is still there after the
+      # upgrade") while attempt 2 passed on the same commit, because whether the
+      # process had exited by then was a matter of timing. A person who upgrades
+      # gets the same thing: the old exe stays unless Setup stops it first.
+      - name: Stop the base build before upgrading over it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stopped = @()
+          foreach ($name in @('SubFlow4', 'Mihbar4')) {
+            Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object {
+              $stopped += "$name ($($_.Id))"
+              Stop-Process -Id $_.Id -Force
+            }
+          }
+          $deadline = (Get-Date).AddSeconds(20)
+          while ((Get-Date) -lt $deadline) {
+            $left = @(Get-Process -Name 'SubFlow4','Mihbar4' -ErrorAction SilentlyContinue)
+            if ($left.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          $left = @(Get-Process -Name 'SubFlow4','Mihbar4' -ErrorAction SilentlyContinue)
+          if ($left.Count -ne 0) { Write-Error "a copy is still running before the upgrade: $($left | ForEach-Object { $_.Name })"; exit 1 }
+          "stopped before the upgrade: $($stopped -join ', ')"
+
       - name: Leave a settings file and an output file, as a user would have
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $data = Join-Path $env:LOCALAPPDATA 'SubFlow'
+          # مجلد البيانات من مكانه الواحد: التطبيق بيقول فين بيكتب. حرفي هنا
+          # كان بيفضل يكتب في مجلد النسخة القديمة والفحص يعدّي وهو بيتأكد من
+          # مجلد التطبيق ما بيفتحهوش.
+          $data = (python -c "import brand; print(brand.data_dir())").Trim()
+          if (-not $data) { Write-Error 'the app did not say where its data folder is'; exit 1 }
+          "the app writes its data under $data"
           New-Item -ItemType Directory -Force -Path (Join-Path $data 'output') | Out-Null
           # Stands in for what the old build writes: the assertion is that Setup leaves the
           # data folder alone, not that this is the app's exact schema.
@@ -206,7 +281,8 @@ jobs:
       - name: Record what the old install left
         shell: pwsh
         run: |
-          $data = Join-Path $env:LOCALAPPDATA 'SubFlow'
+          $data = (python -c "import brand; print(brand.data_dir())").Trim()
+          if (-not $data) { Write-Error 'the app did not say where its data folder is'; exit 1 }
           $before = Join-Path $env:RUNNER_TEMP 'before.json'
           Add-Content -Path $env:GITHUB_ENV -Value "BEFORE_JSON=$before"
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4'
@@ -232,6 +308,11 @@ jobs:
           "new_installer_exit_code=$($p.ExitCode)"
           if ($p.ExitCode -ne 0) { Get-Content new-install.log -Tail 60; exit 1 }
 
+      # The previous build's shortcuts are removed by the installer itself, in
+      # [Code], and it says in its log what it removed. This job does not delete
+      # them: a check that removes what it then asserts is gone cannot tell a
+      # Setup that stopped removing it from a working one. The assertion below is
+      # the measurement; the install log says what the product did.
       - name: The upgrade left the shortcuts and the data as expected
         shell: pwsh
         run: |
@@ -248,11 +329,26 @@ jobs:
           python tools/check_upgrade.py verify --before "$env:BEFORE_JSON" `
             --installed-dir "$env:INSTALLED_DIR" --shipped-dir 'dist\Sardoon'
           if ($LASTEXITCODE -ne 0) { Write-Error 'the upgrade did not behave'; exit 1 }
+          # A bounded wait rather than an assertion the moment Setup returns: Setup's
+          # own deletes and the shell's view of the folder are not instantaneous, and
+          # an immediate Test-Path turns that into a red that says nothing.
           $exe = Join-Path $env:INSTALLED_DIR 'Sardoon.exe'
+          $deadline = (Get-Date).AddSeconds(30)
+          while (-not (Test-Path $exe) -and ((Get-Date) -lt $deadline)) {
+            Start-Sleep -Milliseconds 250
+          }
           if (-not (Test-Path $exe)) { Write-Error "the upgraded install has no $exe"; exit 1 }
+          $upgraded = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $built = (Get-FileHash 'dist\Sardoon\Sardoon.exe' -Algorithm SHA256).Hash.ToLower()
           "upgraded_exe=$exe"
-          "upgraded_exe_sha256=$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())"
-          "built_exe_sha256=$((Get-FileHash 'dist\Sardoon\Sardoon.exe' -Algorithm SHA256).Hash.ToLower())"
+          "upgraded_exe_sha256=$upgraded"
+          "built_exe_sha256=$built"
+          # Two hashes printed side by side is a check's costume, not a check. The
+          # file in the install folder has to be the file this build produced.
+          if ($upgraded -ne $built) {
+            Write-Error "the installed exe is not the one this build produced: installed $upgraded, built $built"
+            exit 1
+          }
 
       # P1-20 changed the first-run install path: the hash-pinned requirements
       # file arrived today, and an install that predates it meets it for the

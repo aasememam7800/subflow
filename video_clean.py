@@ -132,9 +132,9 @@ if FROZEN:
 else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
     RES_DIR = BASE_DIR
-# مجلد البيانات بيحمل اسم المنتج. الاسم القديم بيتنقل مرة واحدة، والحركة
-# آمنة للقطع: إما بتخلص أو المجلد القديم بيفضل زي ما هو والحركة بتتعاد.
-APP_DATA = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), brand.PRODUCT_NAME)
+# مجلد البيانات بيحمل اسم المنتج، ومن مكانه الواحد في brand. مفيش ترحيل ومفيش
+# حركة: الاسم اتغيّر قبل ما أي نسخة تتسطّب على جهاز حد، فمفيش مجلد قديم يتنقل.
+APP_DATA = brand.data_dir()
 OUT_DIR = os.path.join(APP_DATA, "output")
 WORK_DIR = os.path.join(APP_DATA, "work")
 LOGS_DIR = os.path.join(APP_DATA, "logs")
