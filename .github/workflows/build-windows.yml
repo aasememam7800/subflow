@@ -184,8 +184,7 @@ jobs:
       - name: Install dependencies
         if: steps.scope.outputs.docs_only != 'true'
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-qt.txt -r requirements-build.txt
+          python -m pip install --require-hashes --no-cache-dir -r requirements-win-build.txt
 
       # البوّابة الساكنة بتحرس قواعد الـrunner بنسخة منها، والنسخة مش هي القاعدة.
       # الخطوة دي بتشغّل build_suite الحقيقي على نفس الملفات اللي البوّابة
@@ -502,10 +501,10 @@ jobs:
           # يتعمل من البايتات اللي المشروع اختبرها، مش من اللي PyPI بيقدمه
           # النهارده. قبل كده القفل كان بيتفحص في job تاني والـexe بيتعمل من
           # requirements غير مثبتة - فحص بيحرس حاجة غير اللي بتتشحن.
-          # اللي القفل مش بيغطيه، ومكتوب هنا بالاسم: PySide6 (القفل للـruntime
-          # بتاع أول تشغيل، مش للواجهة) وpyinstaller (بيبني، مش بيتثبت على جهاز
-          # حد). الاتنين لسه بالنسخة من غير hash - ثغرة معروفة، مش مغطاة هنا.
-          python -m pip install -r requirements-qt.txt -r requirements-build.txt
+          # البناء بيقرا ملفه المثبّت بالبصمات: PySide6 (وEssentials وAddons
+          # وWebEngine وPdf) وpyinstaller واعتمادياته وPyYAML وpip نفسه.
+          # مفيش حزمة بتتثبت بالنسخة من غير بصمة هنا خلاص.
+          python -m pip install --require-hashes --no-cache-dir -r requirements-win-build.txt
           # والقفل آخر حاجة، عشان هو اللي بيقول الكلمة الأخيرة في نسخ الـruntime:
           # لو التثبيت اللي فوق غيّر حزمة داخلة في القفل، السطر ده بيرجّعها.
           python -m pip install --require-hashes --no-cache-dir -r requirements-win-py311.txt

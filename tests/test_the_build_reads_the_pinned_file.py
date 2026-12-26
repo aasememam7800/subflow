@@ -13,6 +13,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PINNED = "requirements-win-py311.txt"
+BUILD = "requirements-win-build.txt"
 
 
 def workflow(name):
@@ -35,6 +36,45 @@ class TheBuildInstallsThePinnedSet(unittest.TestCase):
                 self.assertIn("--require-hashes", line,
                               "%s installs %s without its hashes: %s"
                               % (name, PINNED, line))
+
+    def test_the_build_file_holds_nothing_without_a_hash(self):
+        path = os.path.join(ROOT, BUILD)
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        entries = [line for line in text.splitlines()
+                   if line.strip() and not line.strip().startswith("#")]
+        # السطور بتيجي على شكل "اسم==نسخة \\" وبعدها سطر البصمة
+        joined = " ".join(part.strip().rstrip("\\") for part in entries)
+        blocks = [block for block in joined.split("  ") if block.strip()]
+        pins = re.findall(r"([A-Za-z0-9_.\-]+)==([0-9][^\s\\]*)", joined)
+        hashes = re.findall(r"--hash=sha256:([0-9a-f]{64})", joined)
+        self.assertTrue(pins, "the build file pins nothing")
+        self.assertEqual(len(pins), len(hashes),
+                         "%d pins but %d hashes: every package needs its own"
+                         % (len(pins), len(hashes)))
+        for line in workflow("build-windows.yml").splitlines():
+            if "pip install" in line:
+                self.assertNotIn("requirements-qt.txt", line,
+                                 "the build still installs the unpinned UI set: " + line.strip())
+                self.assertNotIn("requirements-build.txt", line,
+                                 "the build still installs the unpinned build set: " + line.strip())
+
+    def test_every_package_the_build_needed_before_is_still_pinned(self):
+        pinned = set()
+        with open(os.path.join(ROOT, BUILD), encoding="utf-8") as handle:
+            for name, _version in re.findall(r"([A-Za-z0-9_.\-]+)==([^\s\\]+)",
+                                             handle.read()):
+                pinned.add(name.lower().replace("_", "-"))
+        for old in ("requirements-qt.txt", "requirements-build.txt"):
+            with open(os.path.join(ROOT, old), encoding="utf-8") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line or line.startswith("#") or line.startswith("-"):
+                        continue
+                    name = re.split(r"[=\[<>! ]", line)[0].lower().replace("_", "-")
+                    self.assertIn(name, pinned,
+                                  "%s is in %s but not pinned for the build"
+                                  % (name, old))
 
     def test_the_exe_build_installs_it_after_the_ui_and_build_packages(self):
         text = workflow("build-windows.yml")
