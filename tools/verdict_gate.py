@@ -248,7 +248,105 @@ def _uncounted_note(comment, error):
     return "comment %s: %s" % (comment.get("id"), error)
 
 
-def collect(api, number, head_sha, issuers, comments=None, lands=None):
+class FilesThatMoved(object):
+    """Are the files that moved between the record's base and the tip disjoint?
+
+    The gate bound a record's base to the tip exactly, so every merge staled
+    every approved head - including heads whose files nobody had touched. The
+    rule set on 22 December accepts a moved base when the two file sets do not
+    meet. This answers that question and nothing else: `git diff --name-only`
+    between the base the record names and the tip now, against the pull
+    request's own file list from the API, with every page read.
+
+    It is the smaller claim, in both directions: the record no longer claims
+    the composition was tested - it claims that the files it reviewed are not
+    the ones that moved. What looks at the composition is the shard run on the
+    merged head, and nothing else here does. Two files can interact without
+    being the same file, a moved base can add a test this code now fails, and
+    neither is visible from a file list.
+
+    The record's base must also be an ancestor of the tip: a commit from
+    another branch is not a base this pull request sat on, and disjointness
+    between two unrelated commits proves nothing.
+    """
+
+    def __init__(self, api, number, root=None, git=None):
+        self.api = api
+        self.number = number
+        self._root = root or os.getcwd()
+        # The gate already has one place that starts git (LandsAsRead._run_git,
+        # named in the child-process census). This borrows it rather than
+        # adding a second, so the census keeps describing the tree.
+        self._git = git or LandsAsRead(self._root)._run_git
+        self._cache = {}
+        self._files = None
+
+    def _pull_files(self):
+        if self._files is not None:
+            return self._files
+        found = set()
+        page = 1
+        while True:
+            batch = self.api.get("/repos/%s/pulls/%d/files?per_page=100&page=%d"
+                                 % (self.api.repo, self.number, page))
+            if not batch:
+                break
+            found.update(item.get("filename") or "" for item in batch)
+            if len(batch) < 100:
+                break
+            page += 1
+        self._files = {name for name in found if name}
+        return self._files
+
+    def __call__(self, record_base, base_tip):
+        key = (record_base, base_tip)
+        if key not in self._cache:
+            self._cache[key] = self._answer(record_base, base_tip)
+        return self._cache[key]
+
+    def _answer(self, record_base, base_tip):
+        try:
+            mine = self._pull_files()
+        except (ApiError, KeyError, TypeError) as error:
+            return False, ("this pull request's file list could not be read: %s"
+                           % error)
+        if not mine:
+            return False, "this pull request lists no files, so nothing is shown to be disjoint"
+        code, out, err = self._git("fetch", "--no-tags", "--quiet", "origin",
+                                   record_base, base_tip)
+        if code != 0:
+            last = ((err or "").strip().splitlines() or ["no message"])[-1]
+            return False, "the two commits could not be fetched (%s)" % last
+        # The record's base has to be behind the tip. A commit from another
+        # branch is not a base this pull request ever sat on, and a diff
+        # between two unrelated commits can be disjoint while saying nothing
+        # about what happened between them - so ancestry is refused on its own,
+        # before disjointness is asked. Before this rule existed, `lands` was
+        # what refused that shape; loosening `lands` would otherwise have
+        # removed the refusal with it.
+        code, _out, _err = self._git("merge-base", "--is-ancestor",
+                                     record_base, base_tip)
+        if code != 0:
+            return False, ("%s is not an ancestor of the tip %s, so the record's "
+                           "base is not a composition this pull request ever sat "
+                           "on" % (record_base[:7], base_tip[:7]))
+        code, out, err = self._git("diff", "--name-only", record_base, base_tip)
+        if code != 0:
+            last = ((err or "").strip().splitlines() or ["no message"])[-1]
+            return False, ("the files that moved between %s and %s could not be "
+                           "read (%s)" % (record_base[:7], base_tip[:7], last))
+        moved = {line.strip() for line in (out or "").splitlines() if line.strip()}
+        overlap = sorted(moved & mine)
+        if overlap:
+            return False, ("the files that moved include %s, which this pull "
+                           "request also changes" % ", ".join(overlap[:5]))
+        return True, ("%d file(s) moved between %s and %s, none of them among "
+                      "this pull request's %d" % (len(moved), record_base[:7],
+                                                  base_tip[:7], len(mine)))
+
+
+def collect(api, number, head_sha, issuers, comments=None, lands=None,
+            disjoint=None):
     """The validated, bound decision for one pull request."""
     pull = api.pull(number)
     # The tip of the base branch now, and only that. The sha frozen onto the
@@ -323,6 +421,8 @@ def collect(api, number, head_sha, issuers, comments=None, lands=None):
         "head_sha": head_sha,
         "base_tip": base_tip,
         "lands": lands if lands is not None else LandsAsRead(os.getcwd()),
+        "disjoint": (disjoint if disjoint is not None
+                     else FilesThatMoved(api, number)),
         "merge_parents": _MergeParents(api, candidates),
         "author": "",
         "comment_at": aware(pull.get("created_at")),
