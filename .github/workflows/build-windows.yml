@@ -803,8 +803,10 @@ jobs:
             ~/.cache/huggingface
           # Keyed on the configuration the run uses, which is now the shipped one
           # (small + auto, so the Argos fallback models plus the whisper small
-          # weights). A change to either default belongs in this key.
-          key: subflow-e2e-models-${{ runner.os }}-shipped-small-auto-ar-en-v3
+          # weights), and on both directions the end-to-end run uses: ar->en for
+          # the first pass and en->ar for the Arabic burn pass. A change to
+          # either default belongs in this key.
+          key: subflow-e2e-models-${{ runner.os }}-shipped-small-auto-ar-en-en-ar-v4
 
       - name: End-to-end on the installed app (transcribe, translate, burn)
         if: steps.scope.outputs.docs_only != 'true'
@@ -877,6 +879,30 @@ jobs:
           if (-not $summary) { Write-Error 'the e2e report has no "result: PASS (N checks, 0 failed)" line'; exit 1 }
           $checks = [int]$summary[0].Groups[1].Value
           "e2e_checks=$checks"
+
+          # الجولة التانية: إنجليزي -> عربي. الجولة الأولى بتترجم عربي -> إنجليزي
+          # فبتحرق الإنجليزي، والحاجة اللي البند 14 بيقولها إن الحرق العربي على
+          # الـexe نفسه مااتجربش ولا مرة. الكليب هنا هو كليب التحكم الإنجليزي،
+          # والترجمة والحرق زي ما المستخدم بيعملهم بالظبط - مفيش وضع خاص
+          # بالاختبار.
+          $outAr = Join-Path $PWD 'e2e\out-ar'
+          New-Item -ItemType Directory -Force -Path $outAr | Out-Null
+          $arglineAr = '--e2e --media "{0}" --out "{1}" --src en --dst ar --media-source "{2}" --negative-control "{3}" --defaults-run' -f $control, $outAr, 'SAPI English control clip (en -> ar burn pass)', $media
+          $pAr = Start-Process -FilePath $exe -ArgumentList $arglineAr -Wait -PassThru
+          "e2e_ar_exit_code=$($pAr.ExitCode)"
+          $reportAr = Join-Path $outAr 'e2e-report.txt'
+          if (-not (Test-Path $reportAr)) { Write-Error 'the Arabic burn pass wrote no report, so it did not finish'; exit 1 }
+          '--- e2e report (en -> ar)'
+          Get-Content $reportAr
+          if (-not (Select-String -Path $reportAr -Pattern '^result: PASS' -Quiet)) {
+            Write-Error 'the Arabic burn pass did not pass (see its report above)'
+            exit 1
+          }
+          if (-not (Select-String -Path $reportAr -Pattern '7b translation is Arabic' -Quiet)) {
+            Write-Error 'the second pass did not translate into Arabic, so the burn it made was not Arabic'
+            exit 1
+          }
+          "e2e_arabic_burn=passed"
           # The count is the number this run performs, not a floor under it. A
           # floor of 17 against a run that performs 25 let a check disappear -
           # deleted, or skipped because its gate changed - and still pass. The

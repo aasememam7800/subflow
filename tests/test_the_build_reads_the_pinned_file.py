@@ -88,3 +88,28 @@ class TheBuildInstallsThePinnedSet(unittest.TestCase):
         # في البيئة هو نسخة غير مثبّتة.
         self.assertGreater(max(pinned), min(build),
                            "the pinned set is installed before the build packages")
+
+class TheEndToEndBurnsArabic(unittest.TestCase):
+    """الجولة الأولى بتحرق الإنجليزي، فلازم جولة تانية تحرق عربي على الـexe.
+
+    البند 14: E2E_SRC=ar وE2E_DST=en، يعني اللي بيترجم إنجليزي واللي بيتحرق
+    إنجليزي. الحرق العربي على الباينري المثبّت ماكانش متجرب. الاختبار بيمنع
+    رجوع الجولة التانية، وبيمنع كاش الموديلات إنه ينسى اتجاه en->ar.
+    """
+
+    def test_a_second_pass_translates_into_arabic(self):
+        text = workflow("build-windows.yml")
+        self.assertIn("--src en --dst ar", text,
+                      "no end-to-end pass translates into Arabic")
+        self.assertIn("7b translation is Arabic", text,
+                      "the Arabic pass does not check that its text is Arabic")
+        self.assertIn("e2e_arabic_burn=passed", text,
+                      "the Arabic pass has no line the log can be read for")
+
+    def test_the_model_cache_names_both_directions(self):
+        text = workflow("build-windows.yml")
+        keys = [line for line in text.splitlines() if "subflow-e2e-models-" in line]
+        self.assertTrue(keys, "the e2e model cache has no key")
+        key = keys[0]
+        self.assertIn("ar-en", key, "the first pass's direction is not in the key")
+        self.assertIn("en-ar", key, "the Arabic burn pass's direction is not in the key")
