@@ -1875,6 +1875,17 @@ def _save_checkpoint(video, settings, rows, complete=False, signals=None):
                               signals=signals)
 
 
+def completeness_rows(saved_rows, decoded_rows):
+    """السطور اللي الحكم على اكتمال التفريغ بيتقال عليها: كل الملف.
+
+    `decoded_rows` في محاولة مكمّلة هو الذيل بس: المولّد بيرجع من نقطة
+    الاستكمال، فالصفوف اللي المحاولة اللي قبلها فرّغتها مش بتمر هنا. الحكم
+    عليها لوحدها معناه إن الملف اتقاس على آخره - وفراغ في نصه، فيه كلام
+    مسموع، ما حدش شافه. الحكم بيتقال على السطور المحفوظة والجديدة مع بعض.
+    """
+    return list(saved_rows or ()) + list(decoded_rows or ())
+
+
 class _SavingSegments(object):
     """مولّد الموديل زي ما هو، ونقطة الاستكمال بتتكتب وهو بيتقرا.
 
@@ -2719,8 +2730,12 @@ def _process_one(video, settings, job, on_status, on_progress, on_cue, work, bat
     # اتمفرغ هو before_denoise، وspeech هو الملف المنضّف اللي VAD مش لاقي فيه
     # كلام (ده سبب الـretry نفسه)، فالسؤال «فيه كلام في الفراغ ده؟» كان بيتسأل
     # على تراك فاضي بالبناء، والحكم بيطلع «سليم» على تفريغ مقطوع.
+    # المحاولة المكمّلة بتفرّغ الذيل بس، فالحكم على `decoded_rows` لوحده
+    # معناه إن نص الملف ما اتقاسش. السطور المحفوظة من المحاولة اللي قبلها
+    # بتتحسب مع الجديدة، والحكم بيبقى على الملف.
     completeness = qc.transcription_completeness(
-        decoded_rows, duration or total_seconds, audio=asr_track, model=model)
+        completeness_rows(saving.saved_rows, decoded_rows),
+        duration or total_seconds, audio=asr_track, model=model)
 
     if settings.get("skip_silence"):
         kept_rows, dropped = subtitles.drop_repetitions(rows)
