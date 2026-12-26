@@ -134,7 +134,9 @@ jobs:
           $tag = 'v4.0.0'
           $asset = 'SubFlow4_Setup_v4.0.0.exe'
           $sha = '6ce619dc9acd366c6acfe6c7873b0496152b0d32767b7c2bbb03301634316218'
-          $url = "https://github.com/aasememam7800/sardoon/releases/download/$tag/$asset"
+          # The repository this run is in, not a written name: a renamed repository
+          # would otherwise make this step fetch from a place that does not exist.
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$asset"
           "before_release=$tag before_asset=$asset before_sha256=$sha"
           Invoke-WebRequest -Uri $url -OutFile $asset -UseBasicParsing -TimeoutSec 900
           $actual = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
