@@ -17,7 +17,7 @@ name: Publish rehearsal
 # What is therefore still unproven, and is named rather than implied: the force-push to
 # the real builds branch, and the upload to the real release. Both are the only calls that
 # change public state, both fail loudly, and both are followed by the read-back that
-# refuses a release which does not carry this build's pair. The difference between what
+# refuses a release which does not carry this build's installer. The difference between what
 # runs here and what runs there is the intermediary.
 
 on:
@@ -99,7 +99,7 @@ jobs:
           echo "ARTIFACT_DIR=$artifact" >> "$GITHUB_ENV"
 
       # The real step, unmodified. This is the one that refuses a stale name, a version
-      # that disagrees with the file inside the installer, and two names that are not the
+      # that disagrees with the file inside the installer, and a name that is not the
       # same bytes.
       - name: The installer check runs for real
         env:
@@ -187,26 +187,22 @@ jobs:
             exit 1
           fi
           count=$(printf '%s\n' "$listing" | grep -c '^builds/part_' || true)
-          if [ "$count" -lt 2 ]; then
-            echo "::error::the parts push left $count part files; both names are split, so there should be at least two"
+          if [ "$count" -lt 1 ]; then
+            echo "::error::the parts push left $count part files; the installer is split, so there should be at least one"
             exit 1
           fi
           if ! git --git-dir="$RUNNER_TEMP/remote.git" cat-file -p refs/heads/builds:builds/setup.sha256 | grep -q 'Sardoon_Setup_v4.0.0.exe'; then
             echo "::error::setup.sha256 on the pushed branch does not cover the new name"
             exit 1
           fi
-          if ! git --git-dir="$RUNNER_TEMP/remote.git" cat-file -p refs/heads/builds:builds/setup.sha256 | grep -q 'Sardoon_Setup_v4.0.0.exe'; then
-            echo "::error::setup.sha256 on the pushed branch does not cover the legacy name, so an installed copy before the rename has nothing to verify"
-            exit 1
-          fi
-          echo "both names are on the pushed branch with checksums"
+          echo "the installer is on the pushed branch with its checksum"
 
       # The read-back and the upload are not run: both need a release on the real
       # repository. What runs instead is the rule they call, against a release shaped
-      # like the one this build would make, so a wrong pair, a missing digest and a
+      # like the one this build would make, so a wrong name, a missing digest and a
       # releases/latest that points elsewhere are refused here rather than at publish
       # time.
-      - name: The read-back rule refuses a release that is not this build's pair
+      - name: The read-back rule refuses a release that is not this build's installer
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/release-bad.json" <<'JSON'
