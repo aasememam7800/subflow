@@ -177,9 +177,9 @@ the refusal is a red required check and GitHub will not merge past it.
 
 ## 2. The two checks
 
-`.github/workflows/verdict-gate.yml` runs on `pull_request_target`,
-`issue_comment` and `merge_group`, and reports two checks on the commit the
-pull request is on:
+`.github/workflows/verdict-gate.yml` runs on `pull_request_target` and
+`merge_group`, plus a manual `workflow_dispatch`, and reports two checks on the
+commit the pull request is on:
 
 - `verdict/code`
 - `verdict/readiness`
@@ -198,27 +198,43 @@ status check is satisfied by a `successful`, `skipped` or `neutral` status (see
 GitHub's protected-branch documentation), so a gate that skips itself on the
 pull request it judges reports a pass it never decided.
 
-A comment needs one extra step, because a comment-triggered run happens on the
-default branch and its check suite belongs to that branch: the comment does not
-publish anything itself. It reads the pull request's head **at that moment**,
-not from the comment's own payload, then finds the `pull_request_target` run
-whose event was that exact head **on that pull request** — a run from another
-pull request that happens to share the head is refused — and re-runs it. No
-matching run, or a run still in progress, fails the step with that reason
-instead of re-running something else. That run keeps the same event and the
-same base-branch checkout, and its job checks land on the head — so the check
-that carries a verdict is always a job check, on every path, and there is only
-one mechanism writing those two names.
+A comment is a different workflow, `.github/workflows/verdict-comment.yml`,
+because a comment-triggered run happens on the default branch and its check
+suite belongs to that branch: the comment does not publish anything itself. It
+reads the pull request's head **at that moment**, not from the comment's own
+payload, then finds the gate's `pull_request_target` run whose event was that
+exact head **on that pull request** (a run from another pull request that
+happens to share the head is refused) and re-runs it. No matching run, or a run
+still in progress, stops with that reason instead of re-running something else.
+That run keeps the same event and the same base-branch checkout, and its job
+checks land on the head. The check that carries a verdict is always a job check,
+on every path, and there is only one mechanism writing those two names.
 
-The two reporting jobs are therefore gated on the event, never on a value the
-gate produced: `if: always() && github.event_name != 'issue_comment'`. A
-comment run's suite belongs to the default branch, and a comment with no
-re-runnable run left the deciding job with no output at all, which a condition
-on that output could not see — the two jobs ran and recorded a failure against
-`main`'s tip instead of against the pull request. With the event in the
-condition they do not run on a comment, so no failure of theirs is recorded on
-`main`; what such a run records there is two `skipped` checks, which are not a
-failure and are not a decision about any pull request.
+The comment path is its own workflow for one reason, and it cost a night to
+learn: **a run records a check for every job in it, including the jobs whose
+`if` is false.** The gate used to take `issue_comment` itself and gate its two
+reporting jobs off that event, so every comment on a merged pull request wrote
+a `skipped` `verdict/code` and `verdict/readiness` onto whatever commit was
+main's tip at that moment, beside the `success` rows the `pull_request_target`
+run had already written on the head. One commit, one context name, two
+producers, and the newer row was the one that judged nothing: a reader that
+took the last row took the skip. Nothing about the merge decision was wrong,
+and the record of what had been decided was.
+
+So the two reporting jobs live in a workflow that can only ever run on a pull
+request head, a merge-queue commit, or a dispatch on a branch, and the comment
+path is a workflow whose one job carries its own name. No event starts the gate
+without deciding, and no comment run writes a name a required context reads.
+
+The two reporting jobs are gated on nothing but `if: always()`, and that is
+safe only because the workflow has no event that cannot decide: the
+`pull_request_target` run, the `merge_group` run and a dispatch on a branch all
+have a commit whose head they can judge. They are never gated on a value the
+deciding job produced. A comment with no re-runnable run once left the deciding
+job with no output at all, which a condition on that output could not see, and
+the two jobs then recorded a failure against `main`'s tip instead of against
+the pull request. `always()` plus a trigger set that cannot arrive without a
+decision is the pair that holds; either one alone does not.
 
 Five named cases on the comment path report a warning and stop instead of
 failing the deciding job:

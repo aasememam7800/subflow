@@ -20,9 +20,6 @@ on:
   # Opened, head moved, reopened, marked ready, or the description changed.
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, edited]
-  # A verdict is posted, edited or deleted: re-decide on the same head.
-  issue_comment:
-    types: [created, edited, deleted]
   # The merge queue builds its own merge of the base and the queued pull
   # requests. A check that does not fire here makes the queue reject every
   # entry, so this gate has to answer on the queue's commit too.
@@ -41,10 +38,6 @@ permissions:
   contents: read
   pull-requests: read
   issues: read
-  # A comment re-runs the pull_request_target run instead of publishing check
-  # runs through the API, so this workflow needs to start a run and no longer
-  # needs to write checks.
-  actions: write
 
 concurrency:
   # One decision per pull request at a time, and the two paths do not cancel
@@ -56,7 +49,7 @@ concurrency:
   # comment and a push only supersedes an older run of the gate.
   # `github.run_id` is the last resort so a dispatch, which has no pull request
   # and no merge group, gets its own group instead of sharing an empty one.
-  group: verdict-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha || github.run_id }}-${{ github.event_name == 'issue_comment' && 'comment' || 'gate' }}
+  group: verdict-gate-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.run_id }}
   # A comment run must not cancel another comment run. Cancelling one leaves
   # its two verdict checks red in a check suite that is NEWER than the run that
   # supersedes it, and GitHub resolves a required context per suite, not per
@@ -65,7 +58,7 @@ concurrency:
   # and the merge was refused with "2 of 9 required status checks are failing"
   # until that cancelled run was re-run. A push still cancels an older push run,
   # because a moved head makes the older decision worthless rather than wrong.
-  cancel-in-progress: ${{ github.event_name != 'issue_comment' }}
+  cancel-in-progress: true
 
 jobs:
   # Decides, and hands the two verdicts to the jobs below. It no longer posts
@@ -78,7 +71,6 @@ jobs:
     # /pulls/<n>، تاخد 404، وتخرج خضراء من غير ما تحكم حاجة. الشرط هنا بيمنع
     # الجوب من إنه يشتغل أصلًا في الحالة دي، فاللي بيتسجل هو إنه ما اشتغلش -
     # مش حكم أخضر على لا شيء.
-    if: github.event_name != 'issue_comment' || github.event.issue.pull_request != null
     # الاسم بيتكتب صريح. من غيره الـcontext هو معرّف الجوب `verdict`، والاسم
     # ده بيتقري كأن الجوب ده هو الحكم — وعلى main الجوب ده بيبقى أخضر وتحته
     # verdict/code وverdict/readiness الاتنين skipped، لأن ولاد الاتنين
@@ -104,24 +96,6 @@ jobs:
         run: |
           set -euo pipefail
           case "$GITHUB_EVENT_NAME" in
-            issue_comment)
-              # A comment can land on a plain issue, not only on a pull request.
-              # Asked blind, pulls/<n> is a 404 for an issue, the ref came back
-              # empty, and this step failed on the default branch - a gate that
-              # was never asked to decide anything, recorded as a red. So the
-              # question is asked first: is this issue a pull request at all?
-              number="${{ github.event.issue.number }}"
-              kind="$(gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq '.pull_request // "none"' 2>/dev/null || echo unreadable)"
-              if [ "$kind" = "none" ]; then
-                echo "::notice::issue #$number is not a pull request; there is no verdict to decide for it, and this run decides nothing"
-                echo "skip=true" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              # Unreadable is not the same answer as "not a pull request": it
-              # falls through to the read below, which fails loudly, because a
-              # broken action must not look like a quiet no-op.
-              ref="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .base.ref)"
-              ;;
             merge_group)
               ref="$(jq -r .merge_group.base_ref "$GITHUB_EVENT_PATH" | sed 's|^refs/heads/||')"
               ;;
@@ -202,102 +176,14 @@ jobs:
           # comment re-runs the pull_request_target run for this head instead:
           # same event, same base-branch checkout, and this time the checks are
           # the jobs' own.
-          if [ "$GITHUB_EVENT_NAME" = "issue_comment" ]; then
-            number="${{ github.event.issue.number }}"
-            # The head and the base are read here, now, and not taken from the
-            # comment's own payload: the payload is stamped when the comment is
-            # created, so a push after it would leave it naming a head that is
-            # gone. Both are read in one call so the pair this run acts on is
-            # one reading of one pull request.
-            read_state() {
-              gh api "repos/$GITHUB_REPOSITORY/pulls/$number" \
-                --jq '"\(.head.sha) \(.base.ref) \(.base.sha)"' 2>/tmp/state.err
-            }
-            # Why a read failed, in a few words that are safe to print: the
-            # status says whether this is a wrong number, a refusal, a limit or
-            # a server fault, and never the body of the response.
-            # The run's own result, on the summary page, so "no verdict was
-            # evaluated" and "a re-run was requested" are told apart without
-            # reading the log. The two named contexts are not reported by this
-            # run at all, so this line is the only place its outcome is written.
-            result_note() {
-              printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
-            }
-            read_reason() {
-              status="$(grep -o 'HTTP [0-9][0-9][0-9]' /tmp/state.err 2>/dev/null | head -n 1 || true)"
-              case "$status" in
-                "HTTP 404") echo "the pull request is not readable (404)" ;;
-                "HTTP 403"|"HTTP 429") echo "the API refused or rate-limited the read ($status)" ;;
-                "HTTP 5"*) echo "the API returned a server error ($status)" ;;
-                "") echo "the API call failed" ;;
-                *) echo "the API call failed ($status)" ;;
-              esac
-            }
-            if ! state="$(read_state)"; then
-              echo "::warning::no verdict was evaluated for PR #$number: its head and base could not be read — $(read_reason) — so this comment re-decided nothing and nothing was published"
-              result_note "no verdict evaluated — the head and base could not be read ($(read_reason)) — PR #$number"
-              exit 0
-            fi
-            head_sha="$(printf '%s\n' "$state" | cut -d' ' -f1)"
-            base_ref="$(printf '%s\n' "$state" | cut -d' ' -f2)"
-            base_sha="$(printf '%s\n' "$state" | cut -d' ' -f3)"
-            if [ -z "$head_sha" ] || [ -z "$base_ref" ] || [ -z "$base_sha" ]; then
-              echo "::warning::no verdict was evaluated for PR #$number: its head and base came back empty — so this comment re-decided nothing and nothing was published"
-              result_note "no verdict evaluated — the head and base came back empty — PR #$number"
-              exit 0
-            fi
-            # The runs are filtered by head at the source, so what comes back is
-            # only runs whose own head is this one, and then by pull request
-            # number here, because two pull requests can share a head. A re-run
-            # re-executes the run's own event, so a run that decided another
-            # head or another pull request is not a candidate.
-            if ! matches="$(gh api --paginate \
-              "repos/$GITHUB_REPOSITORY/actions/workflows/verdict-gate.yml/runs?event=pull_request_target&head_sha=$head_sha&per_page=100" \
-              --jq ".workflow_runs[] | select(.head_sha == \"$head_sha\") | select(any(.pull_requests[]?; .number == $number)) | \"\(.id) \(.status)\"" 2>/tmp/runs.err)"; then
-              # Left failing on purpose: a run list that could not be read is a
-              # broken action, not a quiet no-op, and the message says exactly
-              # what was and was not sent.
-              echo "::error::no re-run was sent for PR #$number at head $head_sha on base $base_ref@$base_sha: the run list could not be read ($(tr '\n' ' ' </tmp/runs.err | cut -c1-200)), so no verdict was evaluated and nothing was published"
-              result_note "no re-run sent and no verdict evaluated — the run list could not be read — PR #$number head $head_sha base $base_ref@$base_sha"
-              exit 1
-            fi
-            if [ -z "$matches" ]; then
-              echo "::warning::no verdict was evaluated for PR #$number at head $head_sha on base $base_ref@$base_sha: GitHub returned no pull_request_target run of verdict-gate.yml for this head (filtered by head at the source and by pull request number here), so this comment re-decided nothing and nothing was published"
-              result_note "no verdict evaluated — no pull_request_target run for this head — PR #$number head $head_sha base $base_ref@$base_sha"
-              exit 0
-            fi
-            run_id="$(printf '%s\n' "$matches" | sed -n '1s/ .*//p')"
-            run_status="$(printf '%s\n' "$matches" | sed -n '1s/^[^ ]* //p')"
-            if [ "$run_status" != "completed" ]; then
-              echo "::warning::no verdict was evaluated by this comment for PR #$number at head $head_sha on base $base_ref@$base_sha: run $run_id is $run_status, not completed, so it is already deciding this head; nothing was published"
-              result_note "no verdict evaluated — run $run_id is already deciding this head — PR #$number head $head_sha base $base_ref@$base_sha"
-              exit 0
-            fi
-            if ! gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/rerun" >/tmp/rerun.json 2>/tmp/rerun.err; then
-              echo "::warning::no verdict was evaluated by this comment for PR #$number at head $head_sha on base $base_ref@$base_sha: GitHub refused to re-run $run_id ($(tr '\n' ' ' </tmp/rerun.err | cut -c1-200)); the re-run was not sent and nothing was published"
-              result_note "no verdict evaluated and no re-run sent — GitHub refused the re-run — PR #$number head $head_sha base $base_ref@$base_sha"
-              exit 0
-            fi
-            echo "re-run requested for $run_id: this run evaluated no verdict and published nothing; the re-run decides PR #$number at head $head_sha on base $base_ref@$base_sha"
-            result_note "re-run requested for $run_id — no verdict evaluated by this run — PR #$number head $head_sha base $base_ref@$base_sha"
-            # The pair is read again after the re-run starts. The re-run decides
-            # on whatever is current and the gate binds a verdict to an exact
-            # head and base, so a move here cannot publish a stale decision —
-            # but the status has to say which pair the re-run was sent for, and
-            # whether that pair still holds.
-            if after="$(read_state)"; then
-              after_head="$(printf '%s\n' "$after" | cut -d' ' -f1)"
-              after_base="$(printf '%s\n' "$after" | cut -d' ' -f3)"
-              if [ "$after_head" != "$head_sha" ] || [ "$after_base" != "$base_sha" ]; then
-                echo "::warning::the re-run was sent for PR #$number at head $head_sha on base $base_ref@$base_sha, and the pair moved before it started: head -> ${after_head:-unreadable}, base -> ${after_base:-unreadable}. The re-run judges the pair it was sent for; it cannot publish a decision on the new pair, and this run published nothing itself"
-              else
-                echo "the re-run was sent for PR #$number at head $head_sha on base $base_ref@$base_sha, and that pair still holds"
-              fi
-            else
-              echo "::warning::the re-run was sent for PR #$number at head $head_sha on base $base_ref@$base_sha, and the pair could not be re-read ($(read_reason)), so whether it still holds is unknown; this run published nothing itself"
-            fi
-            exit 0
-          fi
+          # A comment is not this workflow's business: it re-runs a
+          # pull_request_target run of this workflow, from verdict-comment.yml.
+          # A job that is skipped still records a check, so a comment run of
+          # this workflow wrote a skipped `verdict/code` and `verdict/readiness`
+          # onto whatever commit was main's tip. One commit then carried two
+          # rows for one context, from two producers, and the newest was the
+          # one that judged nothing. The comment path lives in its own
+          # workflow, whose only job carries its own name.
           python3 tools/verdict_gate.py \
             --event "$GITHUB_EVENT_PATH" \
             --event-name "$GITHUB_EVENT_NAME" \
@@ -359,7 +245,7 @@ jobs:
   verdict-code:
     name: verdict/code
     needs: verdict
-    if: always() && github.event_name != 'issue_comment'
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -403,7 +289,7 @@ jobs:
   verdict-readiness:
     name: verdict/readiness
     needs: verdict
-    if: always() && github.event_name != 'issue_comment'
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(HERE, ".github", "workflows", "verdict-gate.yml")
 REHEARSAL = os.path.join(HERE, ".github", "workflows",
                          "verdict-gate-rehearsal.yml")
+COMMENT = os.path.join(HERE, ".github", "workflows", "verdict-comment.yml")
 
 
 def read(path=WORKFLOW):
@@ -47,15 +48,46 @@ def concurrency_block(text):
 class TheTwoReportingJobs(unittest.TestCase):
     """شرطهم نوع الحدث، مش قيمة جوب تاني."""
 
-    def test_they_are_gated_on_the_event(self):
+    def test_they_are_gated_on_nothing_but_always(self):
+        """مافيش حدث تاني في الوركفلو ده، فمافيش حدث يتستبعد.
+
+        التعليق مكانه وركفلو تاني. الجوب اللي بيتخطّى بيسجّل check برضه، فالحدث
+        اللي مالوش حكم ما يصحّش يشغّل الوركفلو ده أصلًا - مش يتخطى جوباته.
+        """
         text = read()
         for job in ("verdict-code", "verdict-readiness"):
             block = job_block(text, job)
             line = re.search(r"^    if: (.+)$", block, re.MULTILINE)
             self.assertTrue(line, "%s has no condition" % job)
-            self.assertEqual("always() && github.event_name != 'issue_comment'",
-                             line.group(1).strip(),
-                             "%s is gated on something other than the event" % job)
+            self.assertEqual("always()", line.group(1).strip(),
+                             "%s is gated on something other than always(): a skipped "
+                             "job records a check, so an event that cannot decide must "
+                             "not start this workflow at all" % job)
+
+    def test_the_comment_event_is_not_a_trigger_of_this_workflow(self):
+        """التعليق مش بيبدأ البوابة، فمافيش صف محجوز بيتكتب على main."""
+        self.assertNotIn("issue_comment", read(),
+                         "the gate still sees comments, so a comment run records "
+                         "skipped verdict rows on the default branch")
+        self.assertIn("issue_comment", read(COMMENT),
+                      "the comment path exists nowhere, so a verdict posted as a "
+                      "comment is never re-decided")
+
+    def test_no_workflow_outside_the_gate_can_publish_a_verdict_name(self):
+        """منتج واحد لكل اسم على الكوميت الواحد.
+
+        جوب بيتخطّى بيسجّل check برضه، فلو وركفلو التعليق فيه جوب بالاسم
+        المطلوب، بيتكتب صف محجوز على main - وده اللي حصل مرتين على نفس
+        الـmerge commit.
+        """
+        text = read(COMMENT)
+        names = [line.strip() for line in text.splitlines()
+                 if re.match(r"^\s*name: ", line)]
+        for context in ("verdict/code", "verdict/readiness"):
+            self.assertFalse([name for name in names if context in name],
+                             "a job in the comment workflow is called %s, so a "
+                             "comment run records a skipped row under a required "
+                             "context: %r" % (context, names))
 
     def test_no_condition_reads_a_value_from_the_deciding_job(self):
         # القيمة اللي مش مكتوبة بتتقري كـ''، فمقارنة عليها بتنجح بالغلط.
@@ -95,10 +127,10 @@ class TheCommentPath(unittest.TestCase):
     """مسار التعليق: بيوقف بتحذير في حالات مسمّاة، وبيفشل بصوت عالي في حالة واحدة."""
 
     def comment_block(self):
-        text = read()
-        start = text.index('if [ "$GITHUB_EVENT_NAME" = "issue_comment" ]; then')
-        end = text.index("python3 tools/verdict_gate.py", start)
-        return text[start:end]
+        # مسار التعليق بقى وركفلو لوحده، والـstep بتاعه هو الملف كله: مافيش
+        # marker جوه البوابة ندوّر عليه.
+        text = read(COMMENT)
+        return text[text.index("run: |") + len("run: |"):]
 
     def warnings(self, block):
         return [l for l in block.splitlines() if "::warning::" in l]
@@ -434,8 +466,8 @@ class ACommentOnAPlainIssue(unittest.TestCase):
     """
 
     def test_a_comment_on_an_issue_ends_green_and_decides_nothing(self):
-        text = read()
-        script = step_script(text, "Resolve the base ref this gate must run from", number=259)
+        text = read(COMMENT)
+        script = step_script(text, "Re-run the gate for this pull request", number=259)
         result, written, asked = run_step(script, "issue", number=259)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("skip=true", written)
@@ -444,28 +476,31 @@ class ACommentOnAPlainIssue(unittest.TestCase):
         self.assertFalse([path for path in asked if "/pulls/" in path], asked)
         self.assertNotIn("::error::", result.stdout + result.stderr)
 
-    def test_a_comment_on_a_pull_request_still_resolves_its_base(self):
-        text = read()
-        script = step_script(text, "Resolve the base ref this gate must run from", number=150)
+    def test_a_comment_on_a_pull_request_reads_its_head_and_base(self):
+        text = read(COMMENT)
+        script = step_script(text, "Re-run the gate for this pull request", number=150)
         result, written, asked = run_step(script, "pull", number=150)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("ref=main", written)
-        self.assertNotIn("skip=true", written)
+        self.assertNotIn("skip=true", written,
+                         "a comment on a pull request took the plain-issue path")
         self.assertTrue([path for path in asked if "/pulls/150" in path], asked)
+        self.assertIn("no verdict was evaluated", result.stdout + result.stderr,
+                      "the step did not say what it did with the unreadable run list")
 
     def test_the_question_is_asked_before_the_pull_request_is_read(self):
-        block = step_block(read(), "Resolve the base ref this gate must run from")
+        block = step_block(read(COMMENT), "Re-run the gate for this pull request")
         asked = block.index(".pull_request")
         pulled = block.index("/pulls/")
         self.assertLess(asked, pulled,
                         "the step reads pulls/<n> before asking whether it is a pull request")
 
-    def test_the_steps_after_it_are_gated_on_the_skip(self):
-        text = read()
-        for name in ("Check out the gate from that commit", "Decide the two verdicts"):
-            block = step_block(text, name)
-            self.assertIn("steps.base.outputs.skip != 'true'", block,
-                          "%s runs even when the gate was asked about a plain issue" % name)
+    def test_the_comment_workflow_has_one_job_and_one_step(self):
+        """مافيش خطوة تانية تقدر تشتغل بعد ما السؤال يقرر إن ده مش PR."""
+        text = read(COMMENT)
+        self.assertEqual(1, len(re.findall(r"^  [a-z][a-z0-9-]*:\n", text, re.MULTILINE)),
+                         "the comment workflow grew a second job")
+        self.assertEqual(1, text.count("      - name: "),
+                         "the comment workflow grew a second step, and a step after "
+                         "the plain-issue answer would run having decided nothing")
 
     def test_the_old_step_fails_on_the_same_bash(self):
         """التحكم السالب: على نفس الـbash، الخطوة القديمة لازم تفشل مش تتخطى.
@@ -497,24 +532,32 @@ class ACommentOnAPlainIssue(unittest.TestCase):
 
     def test_an_unreadable_issue_does_not_take_the_quiet_path(self):
         """A failed read is not the same answer as "not a pull request"."""
-        block = step_block(read(), "Resolve the base ref this gate must run from")
+        block = step_block(read(COMMENT), "Re-run the gate for this pull request")
         self.assertIn("unreadable", block)
-        # the fall-through to the pull request read is what makes it loud
-        self.assertLess(block.index("unreadable"), block.index("ref=\"$(gh api"))
+        # the fall-through to the pull request read is what keeps it loud
+        self.assertLess(block.index("unreadable"), block.index("read_state"))
 
 
 class TheConcurrencyGroup(unittest.TestCase):
     """المسارين ما بيمسحوش بعض، وكل واحد بيخص PR واحد."""
 
-    def test_the_group_names_the_pull_request(self):
-        block = concurrency_block(read())
-        self.assertIn("pull_request.number", block)
-        self.assertIn("issue.number", block)
+    def test_each_workflow_groups_by_the_thing_it_is_about(self):
+        gate = concurrency_block(read())
+        self.assertIn("pull_request.number", gate)
+        comment = concurrency_block(read(COMMENT))
+        self.assertIn("issue.number", comment,
+                      "comments for one pull request are not serialised")
 
-    def test_the_group_separates_the_two_paths(self):
-        block = concurrency_block(read())
-        self.assertIn("github.event_name == 'issue_comment' && 'comment' || 'gate'",
-                      block)
+    def test_the_two_paths_never_share_a_group(self):
+        """وركفلوان، فمجموعة واحدة كانت هتخلي واحد يلغي التاني."""
+        def group_line(text):
+            return re.search(r"^  group: (.+)$", concurrency_block(text),
+                             re.MULTILINE).group(1).strip()
+        self.assertNotEqual(group_line(read()), group_line(read(COMMENT)))
+        self.assertTrue(group_line(read()).startswith("verdict-gate-"),
+                        group_line(read()))
+        self.assertTrue(group_line(read(COMMENT)).startswith("verdict-comment-"),
+                        group_line(read(COMMENT)))
 
     def test_a_dispatch_gets_its_own_group(self):
         # من غير run_id، كل dispatch بياخد group فاضي مشترك ويقطع التاني.
@@ -526,19 +569,16 @@ class TheConcurrencyGroup(unittest.TestCase):
         line = re.search(r"^  cancel-in-progress: (.+)$", block, re.MULTILINE)
         self.assertTrue(line, "the concurrency block does not say whether to cancel")
         expression = line.group(1).strip()
-        self.assertIn("github.event_name != 'issue_comment'", expression,
-                      "a push run must still cancel an older push run, or two "
-                      "decisions for two heads both finish: %r" % expression)
-        self.assertNotIn("true", expression.replace("issue_comment", ""),
-                         "cancel-in-progress is unconditional: a comment run would "
-                         "cancel another comment run and leave red checks in a "
-                         "newer suite that a later green cannot clear: %r" % expression)
+        self.assertEqual("true", expression,
+                         "a push must still cancel an older push run, or two decisions "
+                         "for two heads both finish, and this workflow has no comment "
+                         "run left to protect: %r" % expression)
 
     def test_a_comment_run_never_cancels_another_comment_run(self):
         """اللي حصل على #398: run ملغي ساب فشل في suite أحدث من اللي عدّاه."""
-        block = concurrency_block(read())
-        self.assertNotIn("cancel-in-progress: true", block,
-                         "a comment run cancels another comment run again")
+        block = concurrency_block(read(COMMENT))
+        self.assertIn("cancel-in-progress: false", block,
+                      "a comment run can cancel another comment run again")
 
     def test_the_rehearsal_trigger_uses_the_same_group(self):
         def group_line(text):
@@ -898,17 +938,14 @@ class TheDecidingJobIsNotCalledTheVerdict(unittest.TestCase):
 class TheDecidingJob(unittest.TestCase):
     """الجوب اللي بيحكم ما بيشتغلش في حتة ما يقدرش يحكم فيها."""
 
-    def test_it_does_not_run_on_a_comment_that_is_not_a_pull_request(self):
-        block = job_block(read(), "verdict")
-        line = re.search(r"^    if: (.+)$", block, re.MULTILINE)
-        self.assertTrue(line, "the deciding job has no condition, so a comment on a "
-                              "plain issue runs it and it goes green having judged nothing")
-        condition = line.group(1).strip()
-        self.assertIn("github.event.issue.pull_request", condition,
-                      "the condition does not ask whether the issue is a pull request: %r"
-                      % condition)
-        self.assertIn("issue_comment", condition,
-                      "the condition does not name the event it is protecting: %r" % condition)
+    def test_a_plain_issue_never_reaches_a_deciding_job(self):
+        """السؤال بقى في وركفلو التعليق، والبوابة ما بقتش بتشوف تعليق أصلًا."""
+        self.assertNotIn("issue_comment", read())
+        block = step_block(read(COMMENT), "Re-run the gate for this pull request")
+        self.assertLess(block.index("issues/$number"),
+                        block.index("pulls/$number"),
+                        "the comment step reads the pull request before asking "
+                        "whether the issue is one")
 
     def test_a_cancelled_decision_is_not_reported_as_a_failed_verdict(self):
         text = read()

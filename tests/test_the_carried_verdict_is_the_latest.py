@@ -104,6 +104,58 @@ class ASkippedRowIsNotAVerdict(unittest.TestCase):
         self.assertEqual("success", carried_verdict.latest(rows, "verdict/readiness")[0])
 
 
+class TheProducerIsNamed(unittest.TestCase):
+    """صفين على نفس الكوميت من منتجين: القراءة لازم تقول مين اللي اتاخد.
+
+    البوابة (نجاح، سويت أ) والبوابة القديمة (محجوز، سويت ب) بيسيبوا صفين على
+    نفس الاسم على نفس الكوميت. الحقل اللي بيفرّقهم في البيانات هو
+    `check_suite.id`، مش الترتيب ولا الذاكرة - فالقراءة اللي مش بتقوله مش
+    بتثبت إنها خدت الصح.
+    """
+
+    rows = [
+        {"id": 160385497053, "name": "verdict/code", "conclusion": "success",
+         "completed_at": "2026-12-26T01:18:24Z", "check_suite": {"id": 140221202067}},
+        {"id": 160386092389, "name": "verdict/code", "conclusion": "skipped",
+         "completed_at": "2026-12-26T01:19:59Z", "check_suite": {"id": 140221692299}},
+    ]
+
+    def test_the_row_it_takes_is_the_one_from_the_gate(self):
+        newest = carried_verdict.latest_run(self.rows, "verdict/code")
+        self.assertEqual(160385497053, newest["id"])
+        self.assertEqual(140221202067, carried_verdict.suite_of(newest),
+                         "the reader took the row the old gate wrote")
+
+    def test_the_command_prints_the_suite_it_took(self):
+        path = os.path.join(ROOT, "tests", "_carried_payload_suites.json")
+        with io.open(path, "w", encoding="utf-8") as handle:
+            json.dump({"check_runs": self.rows}, handle)
+        try:
+            import contextlib
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                carried_verdict.main(["--name", "verdict/code", "--payload", path])
+            self.assertEqual("success 160385497053 2026-12-26T01:18:24Z "
+                             "suite=140221202067", out.getvalue().strip())
+        finally:
+            os.remove(path)
+
+    def test_a_row_without_a_suite_still_prints_the_verdict(self):
+        """الصفوف القديمة في الـAPI مالهاش سويت، والسطر ما يصحّش يبقى فاضي."""
+        payload = {"check_runs": [run(9, "success", "2026-12-26T00:20:00Z")]}
+        path = os.path.join(ROOT, "tests", "_carried_payload_nosuite.json")
+        with io.open(path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+        try:
+            import contextlib
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                carried_verdict.main(["--name", "verdict/code", "--payload", path])
+            self.assertEqual("success 9 2026-12-26T00:20:00Z", out.getvalue().strip())
+        finally:
+            os.remove(path)
+
+
 class TheWorkflowAsksThatQuestion(unittest.TestCase):
     def test_the_workflow_uses_the_tool_rather_than_the_last_row(self):
         path = os.path.join(ROOT, ".github", "workflows", "verdict-on-merge.yml")
