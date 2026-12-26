@@ -123,3 +123,55 @@ class ACheckThatDisappearsFailsTheRun(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ACheckThatDisappearsMustSayWhy(unittest.TestCase):
+    """الرقم وكيل؛ الضمانة إن كل فحص إما اتعمل أو قال ليه مااتعملش.
+
+    فحص مشروط جديد بيكسر الرقم، لكنه ما بيكسرش القاعدة دي: طول ما الفحص
+    بيسجّل نفسه مخطّى بسبب، والتقرير ما بيسيبش فحص يختفي في صمت.
+    """
+
+    def _run(self, checks, skipped=()):
+        report = e2e_smoke.Report()
+        for name in checks:
+            report.add(name, True, "")
+        for name in skipped:
+            report.skip(name, "not applicable to this run")
+        folder = tempfile.mkdtemp()
+        payload = {"real_run": True, "checks": report.checks}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            e2e_smoke._finish(report, payload, folder, _ci_args())
+        return out.getvalue(), payload
+
+    def test_a_check_that_neither_runs_nor_says_why_fails_the_run(self):
+        names = e2e_smoke.emittable_checks()
+        output, payload = self._run(names[1:])
+        self.assertIn("no check disappeared without a reason", output)
+        self.assertEqual([names[0]], payload["checks_missing_without_reason"])
+
+    def test_a_non_arabic_source_declares_the_arabic_checks_skipped(self):
+        report = e2e_smoke.Report()
+        e2e_smoke.declare_source_skips(report, _ci_args(src="en", dst="ar"))
+        names = [item["check"] for item in report.checks if item.get("skipped")]
+        self.assertIn("5a detected language is Arabic", names)
+        self.assertIn("5b transcript is Arabic script", names)
+        self.assertIn("5c control: English clip is English", names)
+
+    def test_an_arabic_source_declares_nothing_skipped(self):
+        report = e2e_smoke.Report()
+        e2e_smoke.declare_source_skips(report, _ci_args(src="ar", dst="en"))
+        self.assertEqual([], report.checks)
+
+    def test_the_burn_check_does_not_use_a_byte_floor(self):
+        import inspect
+        source = inspect.getsource(e2e_smoke)
+        self.assertNotIn("getsize(burned) > 100000", source,
+                         "a byte floor describes one sample, not the guarantee")
+
+    def test_the_same_check_skipped_with_a_reason_passes(self):
+        names = e2e_smoke.emittable_checks()
+        output, payload = self._run(names[1:], skipped=[names[0]])
+        self.assertEqual([], payload["checks_missing_without_reason"])
+        self.assertNotIn("no check disappeared", output)
