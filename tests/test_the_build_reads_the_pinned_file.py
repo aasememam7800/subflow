@@ -35,13 +35,77 @@ class TheBuildInstallsThePinnedSet(unittest.TestCase):
         for name in ("build-windows.yml", "upgrade-over-old-install.yml"):
             for which in (PINNED, BUILD):
                 lines = self.install_lines(name, which)
-                if which == BUILD and name != "build-windows.yml":
-                    continue  # upgrade job does not build the exe
                 self.assertTrue(lines, "%s never installs %s" % (name, which))
                 for line in lines:
                     self.assertIn("--require-hashes", line,
                                   "%s installs %s without its hashes: %s"
                                   % (name, which, line))
+
+    def offences(self, text):
+        """السطور اللي بتثبّت من ملف في وظيفة بتبني مثبّت، من غير بصمات.
+
+        الأعلام بتتقري كـtokens مش كنص: `-rrequirements-qt.txt` صيغة pip صحيحة،
+        و`\` في آخر السطر بيكمّل الأمر على السطر اللي بعده. الاتنين كانوا
+        بيعدّوا من غير ما الحارس يشوفهم.
+
+        الحدود المعروفة، ومقصودة هنا: الحارس بيعرف الوظيفة اللي بتبني مثبّت من
+        إنها بتذكر PyInstaller أو ISCC في الملف، فبناء بيمرّ من سكربت .bat أو
+        .ps1 اسمه في خطوة مش هيبان - ده البند الهيكلي المنفصل. والملفين
+        asr-no-speech.yml وwindows-qt-tests.yml بيثبّتوا من غير بصمات وبيشغّلوا
+        البرنامج بس وما بيبنوش حاجة، فبره القاعدة دي عن قصد: المستودع مش
+        «مبصوم بالكامل» بعد التغيير ده.
+        """
+        joined = []
+        buffer = ""
+        for line in text.splitlines():
+            stripped = line.rstrip()
+            if stripped.endswith("\\"):
+                buffer += stripped[:-1] + " "
+                continue
+            joined.append(buffer + stripped)
+            buffer = ""
+        if buffer:
+            joined.append(buffer)
+        found = []
+        for line in joined:
+            tokens = line.split()
+            if "pip" not in tokens or "install" not in tokens:
+                continue
+            files = []
+            for index, token in enumerate(tokens):
+                if token == "-r" and index + 1 < len(tokens):
+                    files.append(tokens[index + 1])
+                elif token.startswith("-r") and token != "-r":
+                    files.append(token[2:])
+            if not files:
+                continue
+            hashed = "--require-hashes" in tokens
+            unpinned = [name for name in files
+                        if name.endswith("requirements-qt.txt")
+                        or name.endswith("requirements-build.txt")]
+            if not hashed or unpinned:
+                found.append(line.strip())
+        return found
+
+    def test_every_job_that_builds_an_installer_installs_from_a_hashed_file(self):
+        """الوظيفة اللي بتبني exe أو مثبّت ما بتثبّتش من غير بصمات.
+
+        ده العيب اللي عاش بعد ما البناء اتصلح: الحارس كان بيدوّر على سطور
+        بتسمّي الملفين المبصومين بس، فسطر `pip install -r requirements-qt.txt`
+        في وظيفة بتبني exe كان بيعدّي من غير ما حد يشوفه.
+        """
+        builds = {}
+        for name in sorted(os.listdir(os.path.join(ROOT, ".github", "workflows"))):
+            if not name.endswith(".yml"):
+                continue
+            text = workflow(name)
+            if "PyInstaller" in text or "ISCC" in text or "iscc" in text:
+                builds[name] = text
+        self.assertTrue(builds, "no workflow was found that builds an installer")
+        for name, text in builds.items():
+            self.assertEqual(self.offences(text), [],
+                             "%s installs without hashes in a job that builds an "
+                             "installer" % name)
 
     def test_the_build_file_holds_nothing_without_a_hash(self):
         path = os.path.join(ROOT, BUILD)
