@@ -91,6 +91,23 @@ def _run(cmd, binary=False, **kwargs):
     return (proc.returncode, out, proc.stderr.decode("utf-8", "replace"))
 
 
+def probe_video_stream(ffprobe, path):
+    """كوديك الفيديو في الملف، أو "" لو مفيش مسار فيديو.
+
+    بيتقرا من الملف المنتج نفسه: وجود ملف بحجم ما مش دليل إنه فيديو.
+    """
+    if not path or not os.path.exists(path):
+        return ""
+    try:
+        done = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1", path],
+            capture_output=True, text=True, timeout=60)
+    except Exception:
+        return ""
+    return (done.stdout or "").strip().splitlines()[0].strip() if done.stdout.strip() else ""
+
+
 def probe_duration(ffprobe, path):
     """طول الملف بالثواني، أو None لو ffprobe ما قدرش يقراه."""
     if not ffprobe or not path or not os.path.exists(path):
@@ -682,9 +699,17 @@ def main(argv=None):
 
     burned = auto.get("burned") or ""
     payload["burned"] = burned
-    burned_ok = bool(burned) and os.path.exists(burned) and os.path.getsize(burned) > 100000
+    # الحجم مش دليل: 100000 بايت رقم بيوصف المقطع اللي اتقاس عليه (20 ثانية)،
+    # ومقطع 7 ثواني سليم بيطلع أصغر منه. الدليل إن الملف موجود، وفيه مسار
+    # فيديو، وطوله زي طول المصدر - والتلاتة دول بيتقروا من الملف نفسه.
+    burned_ok = bool(burned) and os.path.exists(burned) and os.path.getsize(burned) > 0
     report.add("8 burn produced a video", burned_ok,
                "%d bytes" % os.path.getsize(burned) if burned_ok else burned or "missing")
+    if burned_ok:
+        video_stream = probe_video_stream(ffprobe, burned)
+        payload["burned_video_stream"] = video_stream
+        report.add("8a the burned file has a video stream", bool(video_stream),
+                   video_stream or "no video stream in the file")
 
     burned_seconds = probe_duration(ffprobe, burned)
     payload["burned_seconds"] = burned_seconds
@@ -819,9 +844,6 @@ def main(argv=None):
 
 
 def _finish(report, payload, out_dir, args):
-    # الفحص اللي اختفى مش رقم أصغر: هو فحص ناقص. بنقارن بالرقم اللي التشغيل
-    # بيعمله فعلًا، وبنسجّل الفرق كفحص فاشل عشان السطر الأخير يقول FAIL
-    # والأرقام تفضل صادقة.
     expected = expected_checks_for(args, requested_settings(args))
     payload["expected_checks"] = expected
     if expected is not None and len(report.checks) != expected:
