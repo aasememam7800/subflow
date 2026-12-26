@@ -32,10 +32,10 @@ STEP_DIR = os.path.join(HERE, "publish_steps")
 STEPS = [
     ("Work out which run to copy from", "pick-run.sh"),
     ("Check the build has binaries to publish", "check-binaries.sh"),
-    ("The artifact carries both names, for this exact version", "check-pair.sh"),
+    ("The artifact carries the installer for this exact version", "check-pair.sh"),
     ("Split into parts and push to the builds branch", "push-parts.sh"),
-    ("Put both installers on the release for this version", "upload-assets.sh"),
-    ("Read the release back and refuse if it is not the pair this build made",
+    ("Put the installer on the release for this version", "upload-assets.sh"),
+    ("Read the release back and refuse if it is not the installer this build made",
      "read-back.sh"),
 ]
 

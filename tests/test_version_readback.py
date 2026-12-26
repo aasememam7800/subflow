@@ -242,7 +242,7 @@ def problems_after(workflow, script, change):
 
 
 PUBLISH = os.path.join(".github", "workflows", "publish-installer.yml")
-BUILD_ZERO_STEP = "Produce the pre-rename installer name as well"
+BUILD_ZERO_STEP = "Record the installer and the version inside it"
 
 
 class TheInstallerPremise(unittest.TestCase):
@@ -314,20 +314,6 @@ class ThePublishLastMile(unittest.TestCase):
             self.text, "check-pair.sh",
             lambda body: body.replace('echo "INSTALLER_VERSION=$version"\n', ""))
         self.assertTrue(any("INSTALLER_VERSION" in p for p in problems), problems)
-
-    def test_a_missing_legacy_export_is_refused(self):
-        problems = problems_after(
-            self.text, "check-pair.sh",
-            lambda body: body.replace('echo "INSTALLER_LEGACY_NAME=$old_name"\n', ""))
-        self.assertTrue(any("INSTALLER_LEGACY_NAME" in p for p in problems), problems)
-
-    def test_the_legacy_hash_dropped_from_the_checksum_is_refused(self):
-        problems = problems_after(
-            self.text, "push-parts.sh",
-            lambda body: body.replace('sha256sum "$base" "$legacy"',
-                                      'sha256sum "$base"'))
-        self.assertTrue(any("checksum" in p or "both installer names" in p
-                            for p in problems), problems)
 
     def test_an_unguarded_legacy_read_is_refused(self):
         # من غير الحماية الملف بيموت بـunbound variable في الـsplit، ومش بيقول

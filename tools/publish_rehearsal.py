@@ -77,8 +77,8 @@ def release_problems(release):
     return problems
 
 
-def artifact_problems(version, names_present, same_bytes):
-    """Why this artifact cannot stand in for a build's pair, as sentences."""
+def artifact_problems(version, names_present, same_bytes=False):
+    """Why this artifact cannot stand in for a build's output, as sentences."""
     problems = []
     text = str(version or "").strip()
     if not text:
@@ -87,26 +87,22 @@ def artifact_problems(version, names_present, same_bytes):
     elif not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+$", text):
         problems.append("%r is not a stable X.Y.Z version" % (text,))
     else:
-        wanted = pair_names(text)
+        wanted = installer_names(text)
         present = [str(name) for name in (names_present or ())]
         missing = [name for name in wanted if name not in present]
         if missing:
             problems.append("the artifact does not carry %s: the rehearsal would exercise "
-                            "an upload of a pair it does not have" % ", ".join(missing))
+                            "an upload of an installer it does not have" % ", ".join(missing))
         extra = [name for name in present if name not in wanted]
         if extra:
-            problems.append("the artifact carries %s, which is not part of the pair for "
+            problems.append("the artifact carries %s, which is not the installer for "
                             "this version" % ", ".join(sorted(extra)))
-    if not same_bytes:
-        problems.append("the two names are not the same bytes: the publish step refuses "
-                        "that, and a rehearsal of a case the publish refuses proves "
-                        "nothing about the case it allows")
     return problems
 
 
-def pair_names(version):
-    """The two names a release carries for this version, newest first."""
-    return ["Sardoon_Setup_v%s.exe" % version, "SubFlow4_Setup_v%s.exe" % version]
+def installer_names(version):
+    """The installer a release carries for this version."""
+    return ["Sardoon_Setup_v%s.exe" % version]
 
 
 # What "it is not there" actually says, per kind of target. A read can fail for a
@@ -150,7 +146,7 @@ def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         print("usage: publish_rehearsal.py --check-target --branch B --release FILE | "
-              "--check-artifact --version V --present NAME --present NAME [--same-bytes]")
+              "--check-artifact --version V --present NAME")
         return 2
     mode = args.pop(0)
     if mode == "--read-result":
@@ -174,7 +170,6 @@ def main(argv=None):
         return {"gone": 0, "present": 1, "unknown": 2}[verdict]
     values = {"--branch": None, "--release": None, "--version": None}
     present = []
-    same_bytes = False
     while args:
         key = args.pop(0)
         if key == "--present":
@@ -182,9 +177,6 @@ def main(argv=None):
                 print("--present needs a value")
                 return 2
             present.append(args.pop(0))
-            continue
-        if key == "--same-bytes":
-            same_bytes = True
             continue
         if key not in values:
             print("unknown option: %s" % key)
@@ -207,7 +199,7 @@ def main(argv=None):
                 problems.append("the release file could not be read (%s): a rehearsal "
                                 "writes nothing it cannot read" % (error,))
     elif mode == "--check-artifact":
-        problems = artifact_problems(values["--version"], present, same_bytes)
+        problems = artifact_problems(values["--version"], present)
 
     else:
         print("unknown mode: %s" % mode)

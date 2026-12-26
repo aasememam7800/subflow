@@ -25,11 +25,11 @@ if [ "$release_tag" != "$tag" ]; then
   echo "the release's tag is '$release_tag' where this build is '$tag'. The updater takes the version from the tag, so a tag that is not v plus the version makes every installed copy check, fail and stay silent. Refusing."
   exit 1
 fi
-for name in "$INSTALLER_NAME" "$INSTALLER_LEGACY_NAME"; do
+for name in "$INSTALLER_NAME"; do
   if [ ! -f "$artifact/$name" ]; then
     echo "no $name in the artifact, so there is nothing to attach under that name. Refusing."
     exit 1
   fi
   gh release upload "$tag" "$artifact/$name" --clobber --repo "$REPO"
 done
-echo "attached $INSTALLER_NAME and $INSTALLER_LEGACY_NAME to $tag"
+echo "attached $INSTALLER_NAME to $tag"

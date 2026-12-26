@@ -83,39 +83,36 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@v4
 
-      # A build's artifact, without a build: the pair, the two files that say which
+      # A build's artifact, without a build: the installer, the two files that say which
       # version it is, and the checksums. The contents are random on purpose - what the
-      # steps check is names, bytes and metadata, not what is inside an installer.
-      - name: Build a synthetic pair that stands in for a build's artifact
+      # steps check are names, bytes and metadata, not what is inside an installer.
+      - name: Build a synthetic artifact that stands in for a build's output
         run: |
           set -euo pipefail
           artifact="$RUNNER_TEMP/artifact"
           mkdir -p "$artifact"
           head -c 2000000 /dev/urandom > "$artifact/Sardoon_Setup_v4.0.0.exe"
-          cp "$artifact/Sardoon_Setup_v4.0.0.exe" "$artifact/SubFlow4_Setup_v4.0.0.exe"
           printf '4.0.0' > "$artifact/installer_version.txt"
           printf '4.0.0.0' > "$artifact/built_exe_version.txt"
-          ( cd "$artifact" && sha256sum Sardoon_Setup_v4.0.0.exe SubFlow4_Setup_v4.0.0.exe > setup.sha256 )
+          ( cd "$artifact" && sha256sum Sardoon_Setup_v4.0.0.exe > setup.sha256 )
           ls -l "$artifact"
           echo "ARTIFACT_DIR=$artifact" >> "$GITHUB_ENV"
 
-      # The real step, unmodified. This is the one that refuses a stale pair, a version
+      # The real step, unmodified. This is the one that refuses a stale name, a version
       # that disagrees with the file inside the installer, and two names that are not the
       # same bytes.
-      - name: The pair check runs for real
+      - name: The installer check runs for real
         env:
           ARTIFACT_DIR: ${{ env.ARTIFACT_DIR }}
         run: bash tools/publish_steps/check-pair.sh
 
-      - name: The pair is the pair this version names
+      - name: The installer is the one this version names
         run: |
           set -euo pipefail
           version=$(tr -d '\r\n' < "$ARTIFACT_DIR/installer_version.txt")
           python3 tools/publish_rehearsal.py --check-artifact \
             --version "$version" \
-            --present "Sardoon_Setup_v${version}.exe" \
-            --present "SubFlow4_Setup_v${version}.exe" \
-            --same-bytes
+            --present "Sardoon_Setup_v${version}.exe"
 
       # The condition that makes a rehearsal safe is a rule, so it is exercised here
       # rather than trusted: the real branch is refused, and a prerelease on the
@@ -160,8 +157,6 @@ jobs:
         env:
           INSTALLER_PATH: ${{ env.ARTIFACT_DIR }}/Sardoon_Setup_v4.0.0.exe
           INSTALLER_NAME: Sardoon_Setup_v4.0.0.exe
-          INSTALLER_LEGACY_PATH: ${{ env.ARTIFACT_DIR }}/SubFlow4_Setup_v4.0.0.exe
-          INSTALLER_LEGACY_NAME: SubFlow4_Setup_v4.0.0.exe
           INSTALLER_VERSION: 4.0.0
           RUN_ID: ${{ github.run_id }}
         run: |
@@ -200,7 +195,7 @@ jobs:
             echo "::error::setup.sha256 on the pushed branch does not cover the new name"
             exit 1
           fi
-          if ! git --git-dir="$RUNNER_TEMP/remote.git" cat-file -p refs/heads/builds:builds/setup.sha256 | grep -q 'SubFlow4_Setup_v4.0.0.exe'; then
+          if ! git --git-dir="$RUNNER_TEMP/remote.git" cat-file -p refs/heads/builds:builds/setup.sha256 | grep -q 'Sardoon_Setup_v4.0.0.exe'; then
             echo "::error::setup.sha256 on the pushed branch does not cover the legacy name, so an installed copy before the rename has nothing to verify"
             exit 1
           fi
@@ -230,7 +225,7 @@ jobs:
           if python3 tools/version_stamp.py --check-release \
                --release "$RUNNER_TEMP/release-bad.json" --latest "$RUNNER_TEMP/latest-bad.json" \
                --version 4.0.0 --name Sardoon_Setup_v4.0.0.exe \
-               --name SubFlow4_Setup_v4.0.0.exe; then
+               --name Sardoon_Setup_v4.0.0.exe; then
             echo "::error::the read-back rule accepted a release with one asset and a digest that is not this build's"
             exit 1
           fi

@@ -688,33 +688,19 @@ jobs:
       # leave every one of those copies finding no asset it recognises. Both names are
       # produced here, from this one build, and compared byte for byte, so the transition
       # release is something the build does rather than something a person has to remember.
-      - name: Produce the pre-rename installer name as well
+      - name: Record the installer and the version inside it
         if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $new = "dist\Sardoon_Setup_v$env:APP_VERSION.exe"
-          $old = "dist\SubFlow4_Setup_v$env:APP_VERSION.exe"
           if (-not (Test-Path $new)) { Write-Error "$new is missing"; exit 1 }
-          Copy-Item -LiteralPath $new -Destination $old -Force
-          # The version goes into the artifact with the pair, so publishing reads it
+          # The version goes into the artifact with the installer, so publishing reads it
           # from the build instead of resolving it again: one line, the same APP_VERSION
-          # that named both files.
+          # that named the file.
           Set-Content -LiteralPath "dist\installer_version.txt" -Value $env:APP_VERSION -NoNewline -Encoding ascii
-          $newHash = (Get-FileHash $new -Algorithm SHA256).Hash.ToLower()
-          $oldHash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()
-          $newSize = (Get-Item $new).Length
-          $oldSize = (Get-Item $old).Length
-          "mihbar_installer=$new"
-          "mihbar_sha256=$newHash"
-          "legacy_installer=$old"
-          "legacy_sha256=$oldHash"
-          "same_bytes=$($newHash -eq $oldHash -and $newSize -eq $oldSize)"
-          # The two names are only a transition if they are the same installer. Two
-          # different files under one version is the failure this check exists to catch,
-          # and it fails the build rather than leaving it for the updater to notice.
-          if ($newSize -ne $oldSize) { Write-Error 'the two installer names differ in size'; exit 1 }
-          if ($newHash -ne $oldHash) { Write-Error 'the two installer names are not the same bytes'; exit 1 }
+          "installer=$new"
+          "installer_sha256=$((Get-FileHash $new -Algorithm SHA256).Hash.ToLower())"
           # ما اسم الملف بيقولش إيه اللي جوّه: النسخة اللي جوّا الـexe بتتقرا من الملف
           # نفسه، بالـAPI بتاع النظام، على الجهاز اللي بنى الملف. بتتكتب في الـartifact
           # جنب installer_version.txt، والنشر بيقارن الاتنين. من غير السطر ده النشر

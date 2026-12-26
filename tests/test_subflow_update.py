@@ -66,22 +66,6 @@ class UpdateContractTests(unittest.TestCase):
         with self.assertRaises(UpdateError):
             parse_release(json.dumps(data), "3.4.36")
 
-    def test_a_release_that_carries_only_the_old_name_still_updates(self):
-        """A copy installed before the rename only knows the old asset name.
-
-        That copy runs the old updater, so nothing in this build can teach it a new
-        name. A release published under the new name alone would leave it finding no
-        asset it recognises, with nothing to report and no way forward.
-        """
-        data = release_fixture("4.0.0")
-        legacy = "SubFlow4_Setup_v4.0.0.exe"
-        data["assets"][0]["name"] = legacy
-        data["assets"][0]["browser_download_url"] = (
-            f"https://github.com/{GH_REPO}/releases/download/v4.0.0/{legacy}")
-        update = parse_release(json.dumps(data), "3.4.36")
-        self.assertEqual(update.name, legacy)
-        self.assertTrue(update.url.endswith("/" + legacy))
-
     def test_the_transition_release_prefers_the_new_name(self):
         """Both names, same bytes: a new copy downloads the same file name."""
         data = release_fixture("4.0.0")
@@ -96,7 +80,7 @@ class UpdateContractTests(unittest.TestCase):
 
     def test_two_assets_under_one_name_are_still_ambiguous(self):
         """Two different installers under one name must not be guessed at."""
-        for name in ("Mihbar4_Setup_v4.0.0.exe", "SubFlow4_Setup_v4.0.0.exe"):
+        for name in ("Sardoon_Setup_v4.0.0.exe",):
             data = release_fixture("4.0.0")
             data["assets"][0]["name"] = name
             data["assets"][0]["browser_download_url"] = (

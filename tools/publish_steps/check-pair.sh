@@ -40,30 +40,15 @@ if [ "$built_short" != "$version" ]; then
   exit 1
 fi
 echo "built_exe_version=$built"
-new_name="Sardoon_Setup_v${version}.exe"
-old_name="SubFlow4_Setup_v${version}.exe"
-new="$artifact/$new_name"
-old="$artifact/$old_name"
+name="Sardoon_Setup_v${version}.exe"
+installer="$artifact/$name"
 echo "publishing version $version"
-missing=0
-for path in "$new" "$old"; do
-  if [ ! -f "$path" ]; then
-    echo "no $(basename "$path") in the artifact: version $version is not there under that name, so this release could not reach either new or existing copies. Refusing to publish."
-    missing=1
-  fi
-done
-if [ "$missing" -ne 0 ]; then
+if [ ! -f "$installer" ]; then
+  echo "no $name in the artifact: version $version is not there under that name. Refusing to publish."
   exit 1
 fi
-if ! cmp -s "$new" "$old"; then
-  echo "the two installers for $version are not the same bytes: $new_name and $old_name. Refusing to publish."
-  exit 1
-fi
-echo "same_bytes=true"
 {
-  echo "INSTALLER_PATH=$new"
-  echo "INSTALLER_NAME=$new_name"
-  echo "INSTALLER_LEGACY_PATH=$old"
-  echo "INSTALLER_LEGACY_NAME=$old_name"
+  echo "INSTALLER_PATH=$installer"
+  echo "INSTALLER_NAME=$name"
   echo "INSTALLER_VERSION=$version"
 } >> "$env_file"

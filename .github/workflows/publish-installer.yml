@@ -78,7 +78,7 @@ jobs:
       # equality check and is still not this release). So the version comes from the file
       # the build wrote into this artifact, and both names are built from it: no wildcard,
       # no first match, no fallback, and nothing here reaches the network.
-      - name: The artifact carries both names, for this exact version
+      - name: The artifact carries the installer for this exact version
         if: ${{ steps.check.outputs.found == 'yes' }}
         env:
           ARTIFACT_DIR: /tmp/artifact
@@ -94,7 +94,7 @@ jobs:
       # الملفين بيترفعوا من نفس الـartifact اللي اتبنى واتعمله checksum، في نفس
       # التشغيل. الإصدار نفسه (tag وملاحظات) لسه بيتعمل بقرار حد: الخطوة دي
       # بتفشل لو الإصدار مش موجود بدل ما تعمله من غير حد.
-      - name: Put both installers on the release for this version
+      - name: Put the installer on the release for this version
         if: ${{ steps.check.outputs.found == 'yes' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -103,7 +103,7 @@ jobs:
       # الشرط مش إن الخطوة اللي فوق نجحت: النجاح معناه إن الأمر رجع صفر، مش إن
       # اللي على الإصدار هو اللي اتبنى. الخطوة دي بتقرا الإصدار من الـAPI
       # وبتقارن الأسماء والأحجام والبصمات باللي في الـartifact.
-      - name: Read the release back and refuse if it is not the pair this build made
+      - name: Read the release back and refuse if it is not the installer this build made
         if: ${{ steps.check.outputs.found == 'yes' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

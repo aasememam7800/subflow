@@ -78,8 +78,8 @@ class TheExeNameAgreesEverywhere(unittest.TestCase):
         self.assertTrue(subflow_update.ASSET_NAME.startswith(name),
                         "the updater looks for %r, the build produces %r"
                         % (subflow_update.ASSET_NAME, name))
-        for legacy in subflow_update.LEGACY_ASSET_NAMES:
-            self.assertIsInstance(legacy, str)
+        self.assertFalse(hasattr(subflow_update, "LEGACY_ASSET_NAMES"),
+                         "the updater still accepts a second installer name")
 
     def test_the_windows_build_runs_the_exe_it_produced(self):
         name = spec_exe_name()
