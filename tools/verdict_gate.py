@@ -227,8 +227,8 @@ def collect(api, number, head_sha, issuers, comments=None, lands=None):
             entry = result["layers"][layer]
             if not entry["passed"]:
                 entry["reason"] = (
-                    "%s; %d verdict block(s) on this pull request could not be "
-                    "read, first: %s" % (entry["reason"], len(problems),
+                    "%s; %d verdict block(s) on this pull request were not "
+                    "counted, first: %s" % (entry["reason"], len(problems),
                                          problems[0]))
     result["problems"] = problems
     result["pr"] = number
