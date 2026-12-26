@@ -162,6 +162,43 @@ class WindowTitleTest(WorkspaceFixture, unittest.TestCase):
         self.assertTrue(window.tray.toolTip().startswith(self.named() + ": "),
                         "the tray tooltip says %r" % (window.tray.toolTip(),))
 
+    def test_every_widget_that_names_the_product_switches_with_the_language(self):
+        """مش لابل واحد: كل ويدجت بيسمّي المنتج لازم يتكتب تاني مع تبديل اللغة.
+
+        الاختبار بيدوّر على كل ويدجت في النافذة بيحمل الاسم بأي خط، وبيسأل
+        بعد التبديل إنه ما بقاش بيحمل خط التاني. لابل واحد في تست معناه
+        لابل واحد في الضمانة.
+        """
+        import i18n
+        was = i18n.language()
+        self.addCleanup(i18n.set_language, was)
+        _engine, window = self.make()
+        for language in ("ar", "en"):
+            i18n.set_language(language)
+            window.retranslate()
+            expected = (brand.PRODUCT_NAME_AR if language == "ar"
+                        else brand.PRODUCT_NAME)
+            other = (brand.PRODUCT_NAME if language == "ar"
+                     else brand.PRODUCT_NAME_AR)
+            seen = 0
+            for widget in window.findChildren(object):
+                text = ""
+                for getter in ("text", "toolTip", "windowTitle"):
+                    value = getattr(widget, getter, None)
+                    if callable(value):
+                        try:
+                            text += " " + (value() or "")
+                        except Exception:
+                            continue
+                if expected in text or other in text:
+                    seen += 1
+                    self.assertNotIn(other, text,
+                                     "%s still says the other script after switching "
+                                     "to %s: %r" % (type(widget).__name__, language, text))
+            self.assertGreaterEqual(seen, 3,
+                                    "the walk found %d widgets naming the product in %s"
+                                    % (seen, language))
+
     def test_the_about_box_names_the_new_brand(self):
         # صفحة الإعدادات الحقيقية، مش نسخة بتحاكيها: النص اللي بيتقري في «حول»
         # هو اللي بيتأكد منه هنا.
