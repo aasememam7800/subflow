@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import os
 """اسم المنتج في مكان واحد.
 
 الاسم اللي الشخص بيقراه - عنوان النافذة، الهيدر، تلميح الـtray، صندوق «حول»،
@@ -12,6 +13,15 @@
 PRODUCT_NAME = "Sardoon"
 PRODUCT_NAME_AR = "سَردون"
 
+
+def data_dir():
+    """مجلد بيانات البرنامج: اسم المنتج تحت LOCALAPPDATA.
+
+    مكان واحد للاسم وللمسار مع بعض. التطبيق بيسأل هنا، والفحص اللي بيتأكد إن
+    الترقية ما لمستش البيانات بيسأل هنا - فمافيش حرفي تاني يقدر يبعد عن الاسم.
+    """
+    root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return os.path.join(root, PRODUCT_NAME)
 
 def say(text, language="en"):
     """جملة فيها اسم المنتج: التوكن بيتحوّل هنا، مش في كل مكان بينادي.

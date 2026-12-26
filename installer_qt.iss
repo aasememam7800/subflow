@@ -73,11 +73,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; nothing because the exe is deleted on the next line.
 Type: files; Name: "{app}\SubFlow4.exe"
 Type: files; Name: "{app}\Mihbar4.exe"
-Type: files; Name: "{autoprograms}\SubFlow 4.lnk"
-Type: files; Name: "{autodesktop}\SubFlow 4.lnk"
-Type: files; Name: "{autoprograms}\Mihbar 4.lnk"
-Type: files; Name: "{autodesktop}\Mihbar 4.lnk"
-Type: files; Name: "{autodesktop}\SubFlow 4.lnk"
+; الاختصارات مش هنا: القسم ده بيحاول وما بيقولش لو فشل، والاختصار اللي
+; بيفضل بيبقى بيشاور على exe اتشال. المسح بقى في كود المثبّت بمحاولة واحدة
+; بتقول بالاسم اتمسح إيه وفشل إيه.
 ; ومجلد البرنامج الداخلي بيتشال كله: البناء الجديد بيجي بمجموعته، وأي باكدج من
 ; النسخة القديمة ما بيتشالش بيفضل جنبه بـdist-info بتاعته - والتطبيق بيستورد من
 ; مجلد مش مطابق للبناء. اتشاف ده على ترقية حقيقية من v4.0.0: httpcore2 وhttpx2
@@ -101,12 +99,14 @@ Filename: "{app}\{#ProductName}.exe"; Parameters: "--register-shell --product su
 Filename: "{app}\{#ProductName}.exe"; Description: "{cm:LaunchProgram,{#ProductName} 4}"; Flags: nowait postinstall skipifsilent unchecked; Check: not IsUpgrade
 
 [Code]
-{ Two things this installer does that the old one did not, both learned from a
+{ Three things this installer does that the old one did not, all learned from a
   failed upgrade on 26 December: the previous build's installer launched the old
   exe as its last act, so a second copy started at the user while Setup was
-  replacing its files, and the old desktop shortcut outlived the exe it points
-  at. Stopping the running copy first, and not launching the app during an
-  upgrade, are the two halves of that. }
+  replacing its files; the old desktop shortcut outlived the exe it points at;
+  and the removal of that shortcut was left to the installer's delete list,
+  which is best effort and does not log a miss. Stopping the running copy first, removing the
+  previous build's shortcuts here where a failure is named, and not launching
+  the app during an upgrade are the three halves of that. }
 
 function IsUpgrade(): Boolean;
 var
@@ -135,9 +135,77 @@ begin
     Result := 'a running copy could not be closed (taskkill exit code ' + IntToStr(ResultCode) + ')';
 end;
 
+function RemoveOldShortcuts(): String;
+var
+  Folders: TArrayOfString;
+  Names: TArrayOfString;
+  Folder: String;
+  Shortcut: String;
+  Removed: String;
+  i, j: Integer;
+begin
+  { The installer's delete list is best effort: Inno does not abort on a delete it could not
+    make and does not record one, so a shortcut that survived the upgrade looked
+    exactly like one that was removed. This deletes each previous build's
+    shortcut once, names the ones it removed in the log, and returns a sentence
+    for every one it could not remove - so the install log says what happened
+    instead of leaving it to be inferred from what is left on the desktop. }
+  SetArrayLength(Folders, 2);
+  Folders[0] := ExpandConstant('{autoprograms}');
+  Folders[1] := ExpandConstant('{autodesktop}');
+  SetArrayLength(Names, 4);
+  Names[0] := 'SubFlow 4.lnk';
+  Names[1] := 'SubFlow.lnk';
+  Names[2] := 'Mihbar 4.lnk';
+  Names[3] := 'Mihbar.lnk';
+  Removed := '';
+  Result := '';
+  { بلا Continue: Pascal Script في Inno ما بيعرفهاش في كل النسخ المدعومة،
+    والشرط المتداخل بيشتغل في كلها. }
+  for i := 0 to GetArrayLength(Folders) - 1 do
+  begin
+    Folder := Folders[i];
+    if Folder <> '' then
+    begin
+      for j := 0 to GetArrayLength(Names) - 1 do
+      begin
+        Shortcut := AddBackslash(Folder) + Names[j];
+        if FileExists(Shortcut) then
+        begin
+          if DeleteFile(Shortcut) then
+          begin
+            if Removed <> '' then
+              Removed := Removed + ', ';
+            Removed := Removed + Shortcut;
+          end
+          else
+          begin
+            if Result <> '' then
+              Result := Result + '; ';
+            Result := Result + 'the previous build''s shortcut could not be removed: ' + Shortcut;
+          end;
+        end;
+      end;
+    end;
+  end;
+  if Removed <> '' then
+    Log('removed the previous build''s shortcuts: ' + Removed)
+  else
+    Log('no shortcut from a previous build was there to remove');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ShortcutProblem: String;
 begin
   Result := StopRunningCopies();
+  ShortcutProblem := RemoveOldShortcuts();
+  if ShortcutProblem <> '' then
+  begin
+    if Result <> '' then
+      Result := Result + '; ';
+    Result := Result + ShortcutProblem;
+  end;
 end;
 
 [UninstallRun]

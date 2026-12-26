@@ -31,17 +31,29 @@ def _read(name):
 
 
 def _section(text, name):
-    """The body of one Inno section, up to the next section header."""
-    start = text.index("[%s]" % name)
-    rest = text[start + len(name) + 2:]
+    """The body of one Inno section, up to the next section header.
+
+    The header is matched at the start of a line: a comment that names a section
+    is not that section, and reading from the first mention found one.
+    """
+    header = re.search(r"^\[%s\]" % re.escape(name), text, re.M)
+    if header is None:
+        raise AssertionError("no [%s] section in the installer" % name)
+    rest = text[header.end():]
     match = re.search(r"^\[", rest, re.M)
     return rest[:match.start()] if match else rest
 
 
 def _function(text, name):
-    """The body of one Pascal function, from its header to its `end;`."""
-    start = text.index("function %s(" % name)
-    return text[start:text.index("\nend;", start)]
+    """The body of one Pascal function, from its header to its `end;`.
+
+    Anchored at a line start, so a sentence that mentions the function is not
+    read as its header.
+    """
+    header = re.search(r"^function %s\(" % re.escape(name), text, re.M)
+    if header is None:
+        raise AssertionError("no function %s in the installer's code" % name)
+    return text[header.start():text.index("\nend;", header.start())]
 
 
 class TheUpgradeDoesNotFightItself(unittest.TestCase):

@@ -63,6 +63,7 @@ ALLOWED = {
     # أدوات مطوّرين: بتشتغل على الجهاز وقت التطوير، مش جوه التطبيق.
     ("tools/capability_parity.py", "git"): (1, "a git read for the parity gate, awaited"),
     ("tools/capability_parity.py", "extract_ref"): (1, "a git archive read, awaited"),
+    ("tools/check_upgrade.py", "shortcut_target"): (1, "a PowerShell read of a shortcut's target, awaited with a 60s timeout; the upgrade check is a build tool, not the app"),
     ("tools/ci_identity.py", "git"): (1, "a git read for the CI gate, awaited"),
     ("tools/ci_scope.py", "_git"): (1, "a git read for the CI gate, awaited"),
     ("tools/coverage_audit.py", "media_duration"): (1, "an ffprobe duration read, awaited"),

@@ -57,6 +57,30 @@ def _tree(root):
     return sorted(found)
 
 
+def shortcut_target(path):
+    """What a .lnk points at, or "" when it cannot be read here.
+
+    The shortcut's existence is not the guarantee. A shortcut that exists and
+    points at a file the new Setup deleted is exactly the failure this file
+    exists for, and a check that only asks "is the file there?" cannot tell it
+    from a working one. Windows answers through its own shell object; anywhere
+    else this returns "" and the caller says it could not look rather than
+    guessing either way.
+    """
+    if os.name != "nt":
+        return ""
+    try:
+        import subprocess
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "(New-Object -ComObject WScript.Shell).CreateShortcut('%s').TargetPath"
+             % str(path).replace("'", "''")],
+            capture_output=True, text=True, timeout=60)
+    except Exception:
+        return ""
+    return (out.stdout or "").strip()
+
+
 def record(old_shortcuts, new_shortcuts, data_files, out, installed_dir=""):
     """Write what the machine looks like before the upgrade."""
     snapshot = {
@@ -97,12 +121,28 @@ def verify(before_path, installed_dir="", shipped_dir=""):
     problems = []
     for path in snapshot.get("old_shortcuts", []):
         if os.path.exists(path):
-            problems.append("the previous build's shortcut is still there after the upgrade: "
-                            "%s. It points at an exe the new Setup deleted, so it opens nothing"
-                            % path)
+            target = shortcut_target(path)
+            if target:
+                problems.append("the previous build's shortcut is still there after the "
+                                "upgrade: %s, and it points at %s" % (path, target))
+            else:
+                problems.append("the previous build's shortcut is still there after the "
+                                "upgrade: %s (its target could not be read here)" % path)
     for path in snapshot.get("new_shortcuts", []):
         if not os.path.exists(path):
             problems.append("the new build's shortcut is missing after the upgrade: %s" % path)
+            continue
+        # الوجود مش الضمانة: الاختصار اللي بيشاور على ملف اتمسح موجود برضه. ولو
+        # الهدف ما اتقراش، ما ينفعش نعدّي: الضمانة بتصير ساكتة بالظبط في اللحظة
+        # اللي القراية فيها فشلت، ومفيش حاجة بتقول إنها ما شافتش.
+        target = shortcut_target(path)
+        if not target:
+            problems.append("the new build's shortcut is there and its target could not be "
+                            "read here, so nothing says it points at a file that exists: %s"
+                            % path)
+        elif not os.path.exists(target):
+            problems.append("the new build's shortcut points at a file that is not there: "
+                            "%s -> %s" % (path, target))
     for path, digest in sorted(snapshot.get("data", {}).items()):
         if not os.path.exists(path):
             problems.append("a file the old install wrote is gone after the upgrade: %s" % path)
@@ -116,8 +156,25 @@ def verify(before_path, installed_dir="", shipped_dir=""):
     compared = {"installed": len(old_files), "not_shipped": 0, "still_present": 0}
     if old_files and installed_dir and shipped_dir:
         shipped = set(_tree(shipped_dir))
+        # ملفات النسختين: الاسم موجود، فالقاعدة القديمة كانت بتعدّيه من غير ما
+        # تقارن بايت واحد - يعني ملف الترقية ما استبدلتوش بيعدّي. المقارنة هنا.
         for relative in old_files:
-            if relative in shipped or _is_setup_own(relative):
+            if relative in shipped:
+                installed_path = os.path.join(installed_dir, relative.replace("/", os.sep))
+                shipped_path = os.path.join(shipped_dir, relative.replace("/", os.sep))
+                compared["replaced"] = compared.get("replaced", 0) + 1
+                # الغياب مش أقل من الاختلاف: ملف البناء ده بيشحنه والترقية ما
+                # حطّتوش يعني الترقية ناقصة، مش إن الملف سليم.
+                if not os.path.exists(installed_path):
+                    problems.append("this build ships %s and the upgrade did not install it: %s"
+                                    % (relative, installed_path))
+                elif _digest(installed_path) != _digest(shipped_path):
+                    problems.append("a file both builds ship was not replaced by the upgrade: "
+                                    "%s (installed %s, shipped %s)"
+                                    % (installed_path, _digest(installed_path),
+                                       _digest(shipped_path)))
+                continue
+            if _is_setup_own(relative):
                 continue
             compared["not_shipped"] += 1
             if os.path.exists(os.path.join(installed_dir, relative.replace("/", os.sep))):
