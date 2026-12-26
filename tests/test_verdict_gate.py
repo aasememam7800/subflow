@@ -518,11 +518,16 @@ class OneCommentTwoBlocks(unittest.TestCase):
         self.assertIn("never closes", result["layers"]["code"]["reason"])
 
 
-class AnUnreadableBlockNamingAnotherHead(unittest.TestCase):
-    """#536: بلوك مكسور بيسمّي head تاني ما بيحبسش الـhead اللي بنحكم عليه.
+class AnUnreadableBlockCannotWaiveTheFailClosedRule(unittest.TestCase):
+    """#536: مفيش نص جوه بلوك مكسور بيعدّيه.
 
-    العكس برضه: أي حاجة غير sha كامل واحد واضح بتفشل زي الأول - مفيش تخمين
-    من بادئة، ومفيش اختيار واحد من اتنين.
+    The gate used to read a head out of an unreadable block's own text and
+    exclude the block when that head was not the one under judgement. The peer
+    side proposed the exception, measured it, and withdrew it: a readable
+    record naming another head is already kept out by binding, and reading a
+    sha out of raw text is a guess in the one place whose job is not to guess.
+    So the rule is one sentence - an unreadable block fails its layer - and
+    these cases pin the text that used to buy a pass.
     """
 
     OTHER = "0123456789abcdef0123456789abcdef01234567"
@@ -532,43 +537,59 @@ class AnUnreadableBlockNamingAnotherHead(unittest.TestCase):
         return verdict_gate.collect(api, 173, HEAD, {"aasememam7800"},
                                     lands=lambda head, tip: (True, ""))
 
-    def broken(self, fields):
+    def broken(self, text=""):
         return ("<!-- subflow-verdict v1\n{\"layer\": \"code\", \"pr\": 173"
-                + fields + "\n--&gt;\n```\n")
+                + text + "\n--&gt;\n```\n")
 
     def valid_code(self):
         return signed("<!-- subflow-verdict v1\n%s\n-->" % json.dumps(code_record()))
 
-    def test_a_block_naming_a_different_full_sha_does_not_fail_the_layer(self):
-        body = self.broken(', \"head_sha\": \"%s\"' % self.OTHER)
-        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
-        self.assertTrue(result["layers"]["code"]["passed"],
-                        result["layers"]["code"].get("reason"))
-        reported = " ".join(result["problems"])
-        self.assertIn("does not govern this head", reported)
-        self.assertIn(self.OTHER[:7], reported)
+    def assert_no_text_buys_a_pass(self, text):
+        result = self.collect([comment(self.valid_code(), 1),
+                               comment(self.broken(text), 2)])
+        reason = result["layers"]["code"]["reason"]
+        self.assertFalse(result["layers"]["code"]["passed"], text)
+        self.assertIn("were not counted", reason)
+        self.assertNotIn(self.OTHER, reason)
+        self.assertNotIn("does not govern", " ".join(result["problems"]))
 
-    def test_a_block_naming_the_current_head_fails_the_layer(self):
-        body = self.broken(', \"head_sha\": \"%s\"' % HEAD)
+    def test_a_full_sha_in_the_text_changes_nothing(self):
+        self.assert_no_text_buys_a_pass("\n# the head under review was %s" % self.OTHER)
+
+    def test_a_sentence_naming_another_head_changes_nothing(self):
+        self.assert_no_text_buys_a_pass(
+            "\nthis block was written about head %s, not this one" % self.OTHER)
+
+    def test_a_line_that_looks_like_a_head_field_changes_nothing(self):
+        self.assert_no_text_buys_a_pass(', "head_sha": "%s"' % self.OTHER)
+
+    def test_a_block_with_nothing_in_it_fails_the_same_way(self):
+        self.assert_no_text_buys_a_pass("")
+
+    def test_a_sha_outside_the_block_is_not_read_at_all(self):
+        body = ("the head this was written for is %s\n" % self.OTHER) + self.broken("")
         result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
         self.assertFalse(result["layers"]["code"]["passed"])
         self.assertIn("were not counted", result["layers"]["code"]["reason"])
 
-    def test_a_block_with_no_head_field_fails_the_layer(self):
-        body = self.broken("")
-        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
-        self.assertFalse(result["layers"]["code"]["passed"])
+    def test_a_block_naming_no_layer_fails_both(self):
+        body = "<!-- subflow-verdict v1\n{\"pr\": 173\n--&gt;\n```\n"
+        result = self.collect([comment(body, 2)])
+        for layer in ("code", "readiness"):
+            self.assertFalse(result["layers"][layer]["passed"], layer)
+            self.assertIn("were not counted", result["layers"][layer]["reason"])
 
-    def test_a_block_with_an_abbreviated_head_fails_the_layer(self):
-        body = self.broken(', \"head_sha\": \"%s\"' % self.OTHER[:8])
-        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
-        self.assertFalse(result["layers"]["code"]["passed"])
-
-    def test_a_block_with_two_different_heads_fails_the_layer(self):
-        body = self.broken(', \"head_sha\": \"%s\", \"head_sha\": \"%s\"'
-                           % (self.OTHER, HEAD))
-        result = self.collect([comment(self.valid_code(), 1), comment(body, 2)])
-        self.assertFalse(result["layers"]["code"]["passed"])
+    def test_a_readable_record_for_another_head_is_kept_out_by_binding(self):
+        """The one path that still keeps an old record out, and it is enough."""
+        other = signed("<!-- subflow-verdict v1\n%s\n-->"
+                       % json.dumps(code_record(head_sha=self.OTHER)))
+        together = self.collect([comment(other, 1), comment(self.valid_code(), 2)])
+        self.assertTrue(together["layers"]["code"]["passed"],
+                        together["layers"]["code"].get("reason"))
+        self.assertEqual(together["layers"]["code"]["chosen"]["comment_id"], 2)
+        alone = self.collect([comment(other, 1)])
+        self.assertFalse(alone["layers"]["code"]["passed"])
+        self.assertNotIn("were not counted", alone["layers"]["code"]["reason"])
 
 
 class ARecordHasToSayWhoSaysIt(unittest.TestCase):
