@@ -30,7 +30,7 @@ line alone.
 11. The light theme is readable wherever text is unreadable today. **QUEUED**
 12. The failed-file card, the batch summary card, the clipped two-line entry and the 150% overflow. **QUEUED**
 13. Hygiene: the missing-tools repair can be cancelled on close, the FFmpeg download step is not duplicated, and the installer comment is not stale. **QUEUED**
-14. main carries the verdict of the head it merged: a merge commit has a `verdict/code` and a `verdict/readiness` result, and the handover goes red when it does not. Proved already, with the refusal quoted rather than described: GitHub refuses a merge while the two checks are red (pull request 507, HTTP 405, "11 of 20 required status checks have not succeeded: 2 expected and 2 failing"), and cancelling a decision then re-running it stays red on a head with no records. Still open: 185e6f5d carries a verdict row about 1573e10, a head it never merged, because a cancelled decision writes a red that reads like a real one.
+14. main carries the verdict of the head it merged: a merge commit has a `verdict/code` and a `verdict/readiness` result, and the handover goes red when it does not. Proved already, with the refusal quoted rather than described: GitHub refuses a merge while the two checks are red (pull request 507, HTTP 405, "11 of 20 required status checks have not succeeded: 2 expected and 2 failing"), and cancelling a decision then re-running it stays red on a head with no records. Still open: 185e6f5d carries a verdict row about 1573e10, a head it never merged, because a cancelled decision writes a red that reads like a real one. #509 **OPEN PR #509**
 
 ## THEN - the pre-trial features
 
