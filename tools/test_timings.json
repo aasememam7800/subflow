@@ -2488,6 +2488,7 @@
     "tests/test_replay_verdict_gate.py",
     "tests/test_the_installer_stops_a_running_copy.py",
     "tests/test_the_uninstaller_unregisters_the_menu.py",
-    "tests/test_the_unregister_runs_outside_the_block.py"
+    "tests/test_the_unregister_runs_outside_the_block.py",
+    "tests/test_the_ui_language_default.py"
   ]
 }
