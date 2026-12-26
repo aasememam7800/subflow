@@ -9,6 +9,7 @@ import os
 
 from PySide6 import QtCore, QtGui, QtGui as _QtGui, QtWidgets
 
+import subtitles
 from subtitles import DEFAULT_OUTLINE, SUBTITLE_FORMATS
 
 import editor_document
@@ -626,7 +627,8 @@ class EditorPage(QtWidgets.QWidget):
         outline = self.settings.get("outline", DEFAULT_OUTLINE)
         if outline in (None, ""):
             outline = DEFAULT_OUTLINE
-        style = self.engine.burn_style(int(self.settings.get("font_size", 22) or 22),
+        style = self.engine.burn_style(int(self.settings.get("font_size", subtitles.DEFAULT_FONT_SIZE)
+                                      or subtitles.DEFAULT_FONT_SIZE),
                                       self.settings.get("font_color", "White"),
                                       self.settings.get("position", "Bottom"),
                                       int(outline), family)

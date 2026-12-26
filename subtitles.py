@@ -1391,10 +1391,12 @@ def write_srt(path, rows, newline="\r\n"):
         handle.write(newline.join(blocks))
 
 
-def write_ass(path, rows, font="Arial", size=22, color="#FFFFFF",
+def write_ass(path, rows, font="Arial", size=None, color="#FFFFFF",
               outline=2, position="Bottom", *, play_res=(384, 288),
               margins=(30, 30, 30), literal=False, wrap_style=0):
     """يكتب ملف ass بسيط بنفس شكل الحرق، عشان المعاينة تبقى مطابقة."""
+    if size is None:
+        size = DEFAULT_FONT_SIZE
     value = str(color).lstrip("#")
     if len(value) != 6:
         value = "FFFFFF"

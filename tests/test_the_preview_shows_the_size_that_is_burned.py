@@ -116,6 +116,58 @@ class ThePreviewShowsTheBurnedSize(unittest.TestCase):
             subtitles.DEFAULT_FONT_SIZE = original
 
 
+class ThePreviewDrawsTheBurnedSize(unittest.TestCase):
+    """المعاينة بترسم بنفس الرقم اللي بيتحرق.
+
+    #499 خلّى البانل والحرق يقرأوا ثابت واحد. المعاينة كانت لسه بترسم بـ22،
+    فالشخص بيحكم على صورة مش هي اللي في الملف. التست ده بينده الكود الحقيقي
+    اللي بيبني ستايل المعاينة - مش بيدوّر على الرقم في النص.
+    """
+
+    class Engine(object):
+        def __init__(self):
+            self.sizes = []
+            self.exceptions = []
+
+        def burn_style(self, size, color, position, outline, family):
+            self.sizes.append(size)
+            return "FontName=%s,FontSize=%d" % (family or "Arial", int(size))
+
+        def font_for_srt(self, path):
+            return "Arial"
+
+        def log_exception(self, *args, **kwargs):
+            self.exceptions.append(args)
+
+    def preview_size(self, settings):
+        from subflow_qt.cuepreview_panel import CuePreviewPanel
+        panel = CuePreviewPanel.__new__(CuePreviewPanel)
+        panel.engine = self.Engine()
+        panel.lineset = type("Lineset", (), {"path": "", "selected": None, "lines": []})()
+        panel.settings = dict(settings)
+        burn = panel._style()
+        self.assertEqual([], panel.engine.exceptions,
+                         "building the preview style logged an exception: %r" % (panel.engine.exceptions,))
+        return int(str(burn["style"]).split("FontSize=")[1].split(",")[0])
+
+    def test_the_preview_and_the_burn_draw_the_same_default(self):
+        self.assertEqual(subtitles.DEFAULT_FONT_SIZE, self.preview_size({}),
+                         "the preview draws a different size from the one that is burned")
+
+    def test_a_chosen_size_reaches_the_preview(self):
+        self.assertEqual(32, self.preview_size({"font_size": 32}))
+
+    def test_the_preview_follows_the_constant_wherever_it_moves(self):
+        original = subtitles.DEFAULT_FONT_SIZE
+        try:
+            for value in (32, 22):
+                subtitles.DEFAULT_FONT_SIZE = value
+                self.assertEqual(value, self.preview_size({}),
+                                 "the preview did not follow the constant at %d" % value)
+        finally:
+            subtitles.DEFAULT_FONT_SIZE = original
+
+
 class NoFontSizeLiteralInTheBurnPath(unittest.TestCase):
     """مفيش رقم حجم خط مكتوب في مسار الحرق: كلهم بيقروا الثابت.
 
@@ -125,7 +177,11 @@ class NoFontSizeLiteralInTheBurnPath(unittest.TestCase):
     من ملفات مسار الحرق بيفشل ويقول file:line.
     """
 
-    FILES = ("engine.py", "video_clean.py", "subflow_qt/burnpanel.py", "exports.py")
+    FILES = ("engine.py", "video_clean.py", "subflow_qt/burnpanel.py", "exports.py",
+             "subtitles.py", "ass_writer.py",
+             "subflow_qt/cuepreview_panel.py", "subflow_qt/pages_editor.py",
+             "subflow_qt/pages_tools.py", "subflow_qt/media.py",
+             "subflow_qt/burn_text.py", "subflow_qt/preflight.py")
 
     @staticmethod
     def reads_the_font_size(node):
@@ -164,6 +220,25 @@ class NoFontSizeLiteralInTheBurnPath(unittest.TestCase):
                     number = [value.value for value in node.values
                               if isinstance(value, ast.Constant) and isinstance(value.value, int)]
                     found.append((node.lineno, number[0]))
+                continue
+            # ستايل مكتوب كقاموس: {"font_size": 28} - الرقم في الملف برضه.
+            if isinstance(node, ast.Dict):
+                for key, value in zip(node.keys, node.values):
+                    if isinstance(key, ast.Constant) and key.value == "font_size" \
+                            and isinstance(value, ast.Constant) and isinstance(value.value, int):
+                        found.append((node.lineno, value.value))
+                continue
+            # دالة بتاخد الحجم كوسيط بقيمة افتراضية: def write_ass(..., size=22).
+            if isinstance(node, ast.FunctionDef):
+                arguments = node.args.args + node.args.kwonlyargs
+                defaults = list(node.args.defaults) + list(node.args.kw_defaults)
+                named = {argument.arg: default for argument, default in
+                         zip(node.args.args[len(node.args.args) - len(node.args.defaults):]
+                             + node.args.kwonlyargs, defaults)}
+                for name, default in named.items():
+                    if name == "size" and isinstance(default, ast.Constant) \
+                            and isinstance(default.value, int):
+                        found.append((node.lineno, default.value))
         return found
 
     def test_no_module_in_the_burn_path_writes_a_font_size_number(self):
