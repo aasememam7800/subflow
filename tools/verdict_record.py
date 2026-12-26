@@ -357,15 +357,39 @@ def bind(record, ctx):
                        "this verdict names cannot be confirmed")
     if base_sha != base_tip:
         lands = ctx.get("lands")
-        if lands is None:
-            return _reject("names base %s, but the base tip is %s, and no merge "
-                           "tree was supplied to show it still lands as read"
-                           % (base_sha[:7], base_tip[:7]))
-        unchanged, why = lands(record["head_sha"], base_tip)
+        unchanged, why = (False, "no merge tree was supplied to show it still "
+                                 "lands as read") if lands is None else lands(
+            record["head_sha"], base_tip)
         if not unchanged:
-            return _reject("names base %s, but the base tip is %s and the merge "
-                           "does not land as read: %s"
-                           % (base_sha[:7], base_tip[:7], why or "no reason given"))
+            # The composition has moved on: the head no longer merges onto the
+            # tip as the reviewer read it. A verdict is still about the files
+            # this pull request changes, so it holds when nothing that moved
+            # between the base it names and the tip is a file this pull request
+            # touches. That is a weaker claim than "behaviourally independent",
+            # and the difference is deliberate: disjoint files do not prove the
+            # two changes cannot interact - a base change can add a test this
+            # code now fails, or change a helper's meaning without touching the
+            # file - so the shards on the merged head are what catches that, not
+            # this record. What it does remove is the toll: every merge moved
+            # main and staled every approved head, including heads whose files
+            # nobody had touched.
+            disjoint = ctx.get("disjoint")
+            if disjoint is None:
+                separate, why_disjoint = False, "no file list was supplied"
+            else:
+                try:
+                    separate, why_disjoint = disjoint(base_sha, base_tip)
+                except Exception as error:  # a question that cannot be asked is a refusal
+                    separate, why_disjoint = False, ("the file lists could not "
+                                                     "be read: %s" % error)
+            if not separate:
+                return _reject("names base %s, but the base tip is %s and the "
+                               "merge does not land as read: %s; and the files "
+                               "that moved are not disjoint from this pull "
+                               "request's: %s"
+                               % (base_sha[:7], base_tip[:7],
+                                  why or "no reason given",
+                                  why_disjoint or "no reason given"))
     tested = record.get("tested_merge_sha")
     if tested:
         # Not `ctx.get(...) or {}`: a lazy mapping is empty until its first
