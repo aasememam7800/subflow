@@ -65,8 +65,11 @@ Section "Install"
 
   ; The previous build's shortcuts point at the exe deleted a few lines up. NSIS does not
   ; track them across versions, so they are removed here rather than only in Uninstall.
+  ; كل جيل قبل الحالي، عند التركيب: الاختصار القديم بيشاور على exe اتمسح.
   Delete "$DESKTOP\SubFlow 4.lnk"
+  Delete "$DESKTOP\Mihbar 4.lnk"
   Delete "$SMPROGRAMS\SubFlow 4.lnk"
+  Delete "$SMPROGRAMS\Mihbar 4.lnk"
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
   CreateShortcut "$SMPROGRAMS\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
 

@@ -288,6 +288,60 @@ class PrintedNameTest(unittest.TestCase):
         self.assertIn('Delete "$DESKTOP\\SubFlow.lnk"', _read("installer.nsi"))
 
 
+class EveryGenerationIsCleanedUp(unittest.TestCase):
+    """الاختصار اللي بيشاور على exe اتمسح بيفتح ولا حاجة.
+
+    الاختصارات بتتشال عند التركيب مش عند إزالة التثبيت بس: الترقية فوق نسخة
+    قديمة لازم تسيب اختصار واحد شغال، بالاسم الحالي. والباتشات محتاجة نهايات
+    سطور ويندوز: cmd بيتكسر عند الـgoto لو الملف بقى LF.
+    """
+
+    PRIOR = ("SubFlow", "Mihbar")
+
+    def test_every_installer_removes_the_earlier_generations_at_install(self):
+        # كل مثبّت بيشيل أجياله: التك بيسمّي "SubFlow" و"Mihbar"، والـQt
+        # بيسمّيهم " 4" لأن نسخته اتسمّت كده.
+        for name, suffix in (("installer.nsi", ""),
+                             ("installer_qt.nsi", " 4"),
+                             ("installer_qt.iss", " 4")):
+            body = _read(name)
+            install = body.split('Section "Uninstall"')[0]
+            for generation in self.PRIOR:
+                folders = ("{autodesktop}", "{autoprograms}") if "{autoprograms}" in body \
+                    else ("$DESKTOP", "$SMPROGRAMS")
+                for where in folders:
+                    wanted = where + "\\" + generation + suffix + ".lnk"
+                    self.assertIn(wanted, install,
+                                  "%s does not remove %s at install" % (name, wanted))
+
+    def test_the_legacy_build_passes_the_name_the_installer_requires(self):
+        body = _read("build_exe.bat")
+        for line in body.splitlines():
+            if line.strip().startswith("makensis"):
+                self.assertIn("/DPRODUCTNAME=", line,
+                              "build_exe.bat calls makensis without the name: " + line)
+
+    def test_source_setup_creates_only_the_current_name(self):
+        for name in ("setup.bat", "fix-console-shortcut.bat"):
+            body = _read(name)
+            self.assertNotIn("Mihbar.lnk", body,
+                             "%s still creates the old shortcut" % name)
+            self.assertIn("APPNAME", body,
+                          "%s does not read the name it creates" % name)
+
+    def test_the_batch_files_keep_their_windows_line_endings(self):
+        import glob
+        pinned = _read(".gitattributes")
+        for pattern in ("*.bat", "*.nsi", "*.iss", "*.vbs"):
+            self.assertIn(pattern, pinned, "the endings are not pinned for " + pattern)
+        for path in sorted(glob.glob(os.path.join(ROOT, "*.bat"))):
+            raw = io.open(path, "rb").read()
+            bare = raw.replace(b"\r\n", b"").count(b"\n")
+            self.assertEqual(0, bare,
+                             "%s has %d line(s) without a carriage return"
+                             % (os.path.basename(path), bare))
+
+
 class InstallerNameTest(unittest.TestCase):
     def test_the_inno_installer_names_the_new_product(self):
         body = _read("installer_qt.iss")

@@ -77,6 +77,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: files; Name: "{app}\SubFlow4.exe"
 Type: files; Name: "{autoprograms}\SubFlow 4.lnk"
 Type: files; Name: "{autodesktop}\SubFlow 4.lnk"
+Type: files; Name: "{autoprograms}\Mihbar 4.lnk"
+Type: files; Name: "{autodesktop}\Mihbar 4.lnk"
+Type: files; Name: "{autodesktop}\SubFlow 4.lnk"
 ; ومجلد البرنامج الداخلي بيتشال كله: البناء الجديد بيجي بمجموعته، وأي باكدج من
 ; النسخة القديمة ما بيتشالش بيفضل جنبه بـdist-info بتاعته - والتطبيق بيستورد من
 ; مجلد مش مطابق للبناء. اتشاف ده على ترقية حقيقية من v4.0.0: httpcore2 وhttpx2

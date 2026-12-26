@@ -48,8 +48,12 @@ Section "Install"
 
   ; Clean up the old source-based install (Python + .py files + VBS launcher). Models,
   ; outputs, logs and settings in that folder are user data and are NOT touched.
+  ; كل جيل قبل الحالي بيتشال عند التركيب، مش عند إزالة التثبيت بس: اختصار
+  ; بيشاور على exe اتمسح بيفتح ولا حاجة، وده اللي الترقية لازم تصلّحه.
   Delete "$DESKTOP\SubFlow.lnk"
+  Delete "$DESKTOP\Mihbar.lnk"
   Delete "$SMPROGRAMS\SubFlow.lnk"
+  Delete "$SMPROGRAMS\Mihbar.lnk"
   Delete "$SMPROGRAMS\SubFlow\SubFlow.lnk"
   Delete "$SMPROGRAMS\SubFlow\Uninstall.lnk"
   RMDir "$SMPROGRAMS\SubFlow"

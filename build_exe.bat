@@ -41,7 +41,8 @@ if errorlevel 1 (
     echo NSIS not found: skipping the installer. The app folder is dist\Mihbar
     exit /b 0
 )
-makensis /DVERSION=%VER% installer.nsi || ( echo ERROR: makensis failed & exit /b 1 )
+for /f "usebackq delims=" %%N in (`python -c "import brand; print(brand.PRODUCT_NAME)"`) do set "APPNAME=%%N"
+makensis /DVERSION=%VER% /DPRODUCTNAME=%APPNAME% installer.nsi || ( echo ERROR: makensis failed & exit /b 1 )
 echo.
 echo DONE: dist\Mihbar_Setup_v%VER%.exe
 echo Next: sign it ^(signtool^), then test on a clean Windows VM with no Python installed.
