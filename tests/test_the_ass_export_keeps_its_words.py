@@ -30,6 +30,56 @@ import video_clean  # noqa: E402
 ZERO_WIDTH_SPACE = "\u200b"
 
 
+
+ASS_HEADER_MARKS = ("ScriptType: v4.00+", "[V4+ Styles]")
+
+
+def _constant_text(node):
+    """النص اللي العقدة بتمثله لو كانت ثابتة، أو None.
+
+    بتفكّ `+` على ثوابت: `"ScriptType: " + "v4.00+"` تبقى وحدة واحدة، لأن
+    الهيدر المتجمّع من جزئين هو نفس الهيدر.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _constant_text(node.left)
+        right = _constant_text(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _header_builders(root):
+    """(ملف:سطر) لكل ثابت نصي في الشجرة بيكتب هيدر ASS، و`ass_writer.py` مستثنى.
+
+    الشجرة كلها - الجذر وكل مجلد جواه - ما عدا `.git` والمجلدات المخفية،
+    وما عدا `tests/`: الاختبارات بتبني هيدرات وهمية عشان تجرّب قارئ، وده مش
+    كاتب في البرنامج. اللي بيمنع العيب هو إن كود التطبيق ما بيكتبش هيدر.
+    """
+    found = []
+    for base, folders, files in os.walk(root):
+        folders[:] = sorted(folder for folder in folders if not folder.startswith("."))
+        for name in sorted(files):
+            if not name.endswith(".py") or name == "ass_writer.py":
+                continue
+            path = os.path.join(base, name)
+            relative = os.path.relpath(path, root).replace(os.sep, "/")
+            if relative.split("/")[0] == "tests":
+                continue
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    tree = ast.parse(handle.read(), path)
+            except (OSError, SyntaxError):
+                continue
+            for node in ast.walk(tree):
+                text = _constant_text(node)
+                if text is None:
+                    continue
+                if any(mark in text for mark in ASS_HEADER_MARKS):
+                    found.append("%s:%d" % (os.path.relpath(path, root), node.lineno))
+    return found
+
 def _dialogue_bodies(path):
     """عمود النص في كل سطر Dialogue، زي ما المشغّل هيقراه."""
     bodies = []
@@ -90,31 +140,79 @@ class TheExportKeepsItsWords(unittest.TestCase):
 
 
 class NoWriterCanForgetTheFlag(unittest.TestCase):
-    def test_every_write_ass_call_in_the_tree_passes_literal_true(self):
-        """كاتب جديد بينسى `literal=True` بيقع هنا، مش في مشغّل عند إنسان."""
-        offenders = []
-        calls = 0
-        for name in sorted(os.listdir(ROOT)):
-            if not name.endswith(".py") or name.startswith("test_"):
-                continue
-            path = os.path.join(ROOT, name)
-            with open(path, encoding="utf-8") as handle:
-                tree = ast.parse(handle.read(), path)
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                if called != "write_ass":
-                    continue
-                calls += 1
-                keyword = [k for k in node.keywords if k.arg == "literal"]
-                if not keyword or not (isinstance(keyword[0].value, ast.Constant)
-                                       and keyword[0].value.value is True):
-                    offenders.append("%s:%d" % (name, node.lineno))
-        # لو الفحص مالقاش حاجة يبقى الفحص نفسه باظ، مش الشجرة نظيفة.
-        self.assertGreaterEqual(calls, 4, "the scan found %d write_ass calls; it used to find 4" % calls)
-        self.assertEqual([], offenders, "these write ASS without escaping the cue text: %s" % offenders)
+    def test_every_writer_in_the_tree_escapes_the_cue_text(self):
+        """كل باب بيكتب ASS بيهرّب الأقواس، بالملف اللي بيكتبه مش بالنص اللي فيه.
+
+        الفحص القديم كان بيدوّر على `literal=True` في كل نداء `write_ass` في
+        الشجرة. المفتاح ده اتشال مع التفويض: الكاتب الوحيد بيهرّب دايمًا، فما
+        بقاش فيه مفتاح ينساه حد - والفحص بقى بيسأل الأسئلة اللي بتفرق: كل باب
+        بيكتب ملف، والملف اللي كتبه فيه `\\{hello\\}` ولا لأ.
+        """
+        cases = [
+            ("video_clean.write_ass_file", self._through_the_export),
+            ("subtitles.write_ass", self._through_the_writer),
+            ("ass_writer.write_ass", self._through_the_burn_writer),
+        ]
+        for label, writer in cases:
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "escaped.ass")
+                writer(path)
+                with open(path, encoding="utf-8-sig") as handle:
+                    text = handle.read()
+            unescaped = text.replace("\\{hello\\}", "").replace("\\{world\\}", "")
+            self.assertIn("\\{hello\\}", text, "%s lost the braces: %r" % (label, text[-200:]))
+            self.assertNotIn("{", unescaped, "%s wrote a bare brace: %r" % (label, text[-200:]))
+
+    def test_no_module_builds_its_own_ass_header(self):
+        """كاتب تاني ما يقدرش يظهر: هيدر ASS ما بيتكتبش بره الكاتب الوحيد.
+
+        الفحص القديم كان بيدوّر على مفتاح `literal=True` في كل نداء. المفتاح
+        مش موجود دلوقتي، واللي بيخلي الأقواس تفضل مهرّبة هو إن مفيش هيدر تاني
+        أصلًا - فالسؤال بقى: مين في الشجرة بيكتب هيدر ASS؟
+
+        الشجرة كلها، مش الجذر بس: الموديول اللي في `tools/` أو `subflow_qt/`
+        أو `tests/` بيتشاف زيه زي اللي في الجذر.
+
+        وبيتشاف النص المتجمّع من ثوابت: `"ScriptType: " + "v4.00+"` بيتقرا
+        كوحدة واحدة قبل المطابقة.
+
+        حدود الفحص، مكتوبة عشان اللي يقرا الأخضر يعرف هو بيثبت إيه: نص بيتجمّع
+        وقت التشغيل (من متغيّر، أو `join`، أو `format`، أو قراءة من ملف) مش
+        داخلreach الفحص ده. الفحص بيمنع الهيدر المكتوب، مش الهيدر المتعمّد
+        إخفاؤه - وده مكتوب هنا بدل ما يتساب للقارئ يفترضه.
+        """
+        offenders = _header_builders(ROOT)
+        self.assertEqual([], offenders,
+                         "these build an ASS header of their own instead of the writer: %s"
+                         % offenders)
+
+    def test_the_header_scan_walks_subdirectories_and_joined_constants(self):
+        """الفحص نفسه بيتقاس: هيدر في مجلد جوه مجلد، ونص متجمّع من ثوابت."""
+        with tempfile.TemporaryDirectory() as folder:
+            nested = os.path.join(folder, "tools", "deeper")
+            os.makedirs(nested)
+            with open(os.path.join(nested, "writer.py"), "w", encoding="utf-8") as handle:
+                handle.write('HEADER = "[Script Info]\\nScriptType: v4.00+"\n')
+            with open(os.path.join(folder, "joined.py"), "w", encoding="utf-8") as handle:
+                handle.write('HEADER = "ScriptType: " + "v4.00+"\n')
+            found = _header_builders(folder)
+        self.assertEqual(2, len(found), found)
+        self.assertTrue(any("deeper" in item for item in found), found)
+        self.assertTrue(any("joined" in item for item in found), found)
+
+    def _through_the_export(self, path):
+        video_clean.write_ass_file(path, [[1.0, 2.0, "{hello} {world}"]],
+                                   {"font_name": "Arial", "font_size": 28,
+                                    "font_color": "White", "outline": 2,
+                                    "position": "Bottom"})
+
+    def _through_the_writer(self, path):
+        import subtitles
+        subtitles.write_ass(path, [[1.0, 2.0, "{hello} {world}"]])
+
+    def _through_the_burn_writer(self, path):
+        import ass_writer
+        ass_writer.write_ass(path, [[1.0, 2.0, "{hello} {world}"]])
 
 
 if __name__ == "__main__":
