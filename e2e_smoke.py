@@ -226,6 +226,13 @@ class Report(object):
         print("  %s  %-34s %s" % ("PASS" if passed else "FAIL", name, detail))
         return bool(passed)
 
+    def skip(self, name, reason):
+        """فحص مااتعملش، بسبب مكتوب: مش فحص ناجح، ومش فحص اختفى."""
+        self.checks.append({"check": name, "ok": True, "skipped": str(reason)[:400],
+                            "detail": "skipped: %s" % str(reason)[:360]})
+        print("  SKIP  %-34s %s" % (name, reason))
+        return True
+
     @property
     def ok(self):
         # all() على تقرير فاضي بترجع True: تشغيل ما عملش ولا فحص كان بيقول
@@ -287,6 +294,12 @@ def expected_checks_for(args, values):
     if getattr(args, "model", None) or getattr(args, "engine", None):
         return None
     if changed_settings(values):
+        return None
+    # الرقم بيوصف تشغيل الـCI بالظبط: عربي -> إنجليزي. تشغيل بلغتين تانيين
+    # بيعمل فحوص مختلفة (فحوص المصدر العربي مش بتنطبق)، فمقارنته بالرقم ده
+    # مش قياس - واللي بيحرس الاختفاء هو فحص "0 no check disappeared".
+    if (str(getattr(args, "src", "") or "").lower() != "ar"
+            or str(getattr(args, "dst", "") or "").lower() != "en"):
         return None
     return EXPECTED_CHECKS
 
@@ -488,7 +501,7 @@ def main(argv=None):
         pass
 
     report = Report()
-    payload = {"media": media, "src": args.src, "dst": args.dst,
+    payload = {"real_run": True, "media": media, "src": args.src, "dst": args.dst,
                "model": args.model, "engine": args.engine,
                "media_source": args.media_source, "checks": report.checks}
 
@@ -639,7 +652,18 @@ def main(argv=None):
     # لما الملف عربي: اللغة المكتشفة لازم تبقى عربي، والنص لازم يبقى بحروف
     # عربية. الاتنين دول هما اللي بيثبتوا إن الموديل سمع عربي فعلاً، مش إن
     # الملف اتدخل عليه نص إنجليزي أو إن التفريغ رجع فاضي.
-    if str(args.src or "").lower().startswith("ar"):
+    arabic_source = str(args.src or "").lower().startswith("ar")
+    if not arabic_source:
+        # المصدر مش عربي، فالفحوص دي مش بتنطبق - وبتتسجل مخطّاة بسببها بدل
+        # ما تختفي، عشان التقرير يفضل يقول إيه اللي اتفحص وإيه اللي لأ.
+        report.skip("5a detected language is Arabic",
+                    "the source language of this run is not Arabic")
+        report.skip("5b transcript is Arabic script",
+                    "the source language of this run is not Arabic")
+        if args.negative_control:
+            report.skip("5c control: English clip is English",
+                        "the source language of this run is not Arabic")
+    if arabic_source:
         # 5a بيقرا نتيجة مرور الكشف (auto) مش القيمة اللي إحنا فرضناها
         report.add("5a detected language is Arabic",
                    payload.get("detected_language") == "ar",
@@ -843,8 +867,34 @@ def main(argv=None):
     return _finish(report, payload, out_dir, args)
 
 
+def emittable_checks():
+    """أسماء الفحوص اللي الملف ده يقدر يطلعها، من مصدره نفسه."""
+    import io as _io
+    import re
+    with _io.open(__file__, encoding="utf-8") as handle:
+        text = handle.read()
+    names = set(re.findall(r'report\.add\(\s*"([^"]+)"', text))
+    return sorted(name for name in names
+                  if name and not name.startswith("0 ") and name.strip(".") != "")
+
+
 def _finish(report, payload, out_dir, args):
     expected = expected_checks_for(args, requested_settings(args))
+
+    # الفحص اللي اختفى مش رقم أصغر: كل فحص ممكن يطلع لازم يكون اتعمل أو
+    # اتخطى بسبب مكتوب. الرقم لوحده وكيل، والوكيل بيكسر أول ما تبقى الفحوص
+    # مشروطة. ده بيتنفذ في التشغيل الحقيقي (اللي بيملا payload بالوسائط)،
+    # مش على تقرير متشيَّد في اختبار.
+    if payload.get("real_run"):
+        missing = [name for name in emittable_checks()
+                   if name not in set(item["check"] for item in report.checks)
+                   and name not in set(item["check"] for item in report.checks
+                                      if item.get("skipped"))]
+        payload["checks_missing_without_reason"] = missing
+        if missing:
+            report.add("0 no check disappeared without a reason", False,
+                       "%d check(s) neither ran nor said why: %s"
+                       % (len(missing), "; ".join(missing[:6])))
     payload["expected_checks"] = expected
     if expected is not None and len(report.checks) != expected:
         report.add("0 the run performed every check it expects", False,
