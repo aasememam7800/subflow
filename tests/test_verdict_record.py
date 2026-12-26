@@ -374,6 +374,29 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("later than the readiness verdict",
                       result["layers"]["readiness"]["reason"])
 
+    def test_the_later_issued_record_wins_over_the_later_comment(self):
+        """الترتيب: وقت الإصدار الأول، وبعده وقت التعليق، وبعده رقم التعليق.
+
+        ريكورد اتكتب 21:31 واتنشر 21:32، وريكورد اتكتب 21:21 واتنشر 21:50.
+        الأحدث هو اللي اتكتب متأخر، مش اللي تعليقه متأخر - والقاعدة مكتوبة في
+        المستند بالترتيب ده. لو أول عنصرين في `_moment` اتبدلوا، الاختيار بيقلب
+        والاختبار ده بيفشل.
+        """
+        later = NOW + datetime.timedelta(minutes=5)
+        much_later = NOW + datetime.timedelta(minutes=30)
+        early_issue_late_comment = candidate(
+            record(issued_at="2026-12-19T21:21:36Z"), 2, when=much_later)
+        late_issue_early_comment = candidate(
+            record(issued_at="2026-12-19T21:26:36Z"), 1, when=later)
+        result = vr.evaluate([early_issue_late_comment, late_issue_early_comment],
+                             ctx(comment_at=much_later))
+        self.assertTrue(result["layers"]["code"]["passed"],
+                        result["layers"]["code"].get("reason"))
+        chosen = result["layers"]["code"]["chosen"]
+        self.assertEqual(1, chosen["comment_id"],
+                         "the later comment won over the later issued_at")
+        self.assertEqual("2026-12-19T21:26:36Z", chosen["issued_at"])
+
     def test_code_then_readiness_in_that_order_passes(self):
         """The inverse, so the rule cannot be satisfied by refusing everything."""
         later = NOW + datetime.timedelta(minutes=10)

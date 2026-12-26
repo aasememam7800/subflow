@@ -569,7 +569,7 @@ def load_settings():
     # المستخدم لو اختار بنفسه، والافتراضي الجديد بيطبّق على أي إعداد جديد
     if saved.get("language") not in [code for _, code in LANGUAGES]:
         saved["language"] = defaults["language"]
-    _lang = str(saved.get("ui_language", "en")).lower()
+    _lang = str(saved.get("ui_language", i18n.DEFAULT_UI_LANGUAGE)).lower()
     if _lang.startswith("en"):
         saved["ui_language"] = "en"
     elif _lang.startswith("ar"):
@@ -3595,7 +3595,7 @@ class App:
         SAVE_REFUSED_HOOK[0] = self._save_refused
         self.root = root
         self.settings = load_settings()
-        i18n.set_language(self.settings.get("ui_language", "ar"))
+        i18n.set_language(i18n.settings_language(self.settings))
         self.job = None
         self.busy = False
         self.queue = []

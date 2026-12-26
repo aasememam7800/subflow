@@ -105,20 +105,35 @@ request being merged, right now:
    it, and a login that is not on the list cannot issue one.
 4. **`issued_at` may not be later than the comment that carries it** (by more
    than five minutes of clock skew).
-5. **`base_sha` binds the composition, and an older base survives only if the
-   merge still lands as read.** A verdict names the head and the base it was
-   issued on. The base moves as the queue merges, so the gate asks a different
-   question from "is this still the same sha": does the head contain the
-   current tip, and does merging the tip into the head produce the head's own
-   tree? Both are measured in git - `merge-base --is-ancestor` and
-   `merge-tree --write-tree` - and the second is the one that matters, because
-   a head can contain the tip and still have been changed after the review.
-   Any content change makes the merge tree differ from the head tree, and the
-   verdict is void: "names base <a>, but the base tip is <b> and the merge does
-   not land as read: the merge tree <t1> is not the head tree <t2>". A head
-   that does not contain the tip at all is refused the same way, because the
-   result would be something nobody read. If the base tip cannot be read, or no
-   merge tree could be computed, the gate fails rather than guessing.
+5. **`base_sha` binds the composition, and a moved base survives only when the
+   files that moved are not the pull request's.** A verdict names the head and
+   the base it was issued on, and the base moves as the queue merges. The gate
+   asks three questions, in this order.
+
+   **First, is the record's base an ancestor of the tip?** If it is not, the
+   record is refused before anything else is asked: a commit from another
+   branch is not a base this pull request ever sat on, and disjointness between
+   two unrelated commits proves nothing. This refusal is on its own and it is
+   not subject to the file question below.
+
+   **Second, if the base tip has not moved,** the record binds as it always
+   did, and the composition is still measured in git: merging the tip into the
+   head must produce the head's own tree (`merge-tree --write-tree`). A content
+   change there makes the merge tree differ from the head tree and the verdict
+   is void: "names base <a>, but the base tip is <b> and the merge does not
+   land as read: the merge tree <t1> is not the head tree <t2>".
+
+   **Third, if the base tip has moved,** the record still binds when the files
+   that changed between the record's base and the current tip are disjoint from
+   the files the pull request changes. That is measured with `git diff
+   --name-only` against the pull request's file list. The record does not claim
+   the composition was tested; it claims the files it reviewed are not the ones
+   that moved. What looks at the composition is the shard run on the merged
+   head, and nothing else does - a base change can add a test this code now
+   fails, or change a helper's meaning, without touching the same file.
+
+   If the base tip cannot be read, the file list cannot be read, or no merge
+   tree could be computed, the gate fails rather than guessing.
 
    The gate requires git 2.38, the version that added
    `merge-tree --write-tree`, and refuses with the version it found when it is
@@ -167,6 +182,43 @@ request being merged, right now:
 The newest valid record per layer wins, so a rejection can be superseded by a
 later approval and an approval can be withdrawn by a later rejection.
 
+**What "newest" means, exactly.** Newest is the largest of the tuple
+`(issued_at, the comment's created_at, the comment id)` - compared in that
+order, and the later elements only break ties. `tools/verdict_record.py` has
+one function that computes it, `_moment()`, and the sort that chooses the
+record calls that function rather than repeating the tuple, so a change to the
+rule cannot leave a second copy behind.
+
+The readiness-versus-code order is a different rule and worth saying so: it
+compares `issued_at` only, because a readiness record names the code record it
+rests on by id rather than by time.
+
+**`issued_at` is supplied by the issuer and is not independently verified.**
+The five-minute rule above bounds a timestamp that is *later* than the comment
+carrying it; it puts no bound at all on an earlier one, because a comment's
+`created_at` is the only anchor the platform gives us and a record can claim
+any time before it. So the record that decides a head is chosen first on a
+self-declared time, and publication order alone cannot tell you which one won.
+That is a property of the design, not a defect in it: the alternative is a
+trusted clock we do not have.
+
+**Two things the output distinguishes, and a reader should too.** A *parse
+failure* is a verdict block the gate could not read; it is listed in the "blocks
+that were not counted" section, and that section is absent when the list is
+empty. A *binding refusal* is a record the gate read and then declined to count,
+because it named another head, another base, or a merge tree that does not land
+as read; those are named in the layer's own reason, not in that section. So a
+missing "blocks that were not counted" section means nothing failed to parse -
+it does not mean nothing was refused, and the layer reason is where a refusal is
+read.
+
+**A superseded record is named, not hidden.** When a layer counts one record and
+an earlier record for the same head could not be counted, the reason says both:
+which record it counted, and which one it passed over and why ("names tested
+merge e1cb366, whose first parent is 8d33438, not the base 7e95a72 it names -
+and a later readable record supersedes it"). A gate that refuses silently and a
+gate that refuses legibly are the same gate until someone reads the output.
+
 ### What a record does not prove, and who may issue one
 
 **A signature is discipline, not verification.** That is Aasem's decision of 24
@@ -187,8 +239,10 @@ pull request at all is `verdict_record.bind()`, and its first two checks are the
 ones a reader should know: `pr` must be this pull request, and `head_sha` must
 equal the head GitHub reports right now, compared as a string, with the refusal
 naming both ("names head `34c5d88`, but the pull request head is `9f1e2b4`").
-There is no ancestor test, no tolerance and no close enough: a head that moved
-by one commit needs a new record. The two results become the job checks
+There is no tolerance on the head and no close enough: a head that moved by one
+commit needs a new record. The base is the one field that survives a move, and
+only under rule 5 - ancestry first, then the file question - so "the base moved"
+is never on its own a reason to accept a record. The two results become the job checks
 `verdict/code` and `verdict/readiness`, both are required contexts on `main`, so
 the refusal is a red required check and GitHub will not merge past it.
 
