@@ -25,6 +25,8 @@ import brand
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OLD = "SubFlow"
 NEW = brand.PRODUCT_NAME
+# الـQt build اسمه بيحمل رقم الإصدار الكبير: Sardoon 4.
+QT_NEW = NEW + " 4"
 
 
 def _read(name):
@@ -189,14 +191,14 @@ def _generated_version_resource(exe_name, product_name, description):
 
 class VersionResourceTest(unittest.TestCase):
     def test_the_qt_exe_carries_the_new_name_in_its_properties(self):
-        info, table = _generated_version_resource("Mihbar4", "Mihbar 4", "Mihbar 4")
-        self.assertEqual(table["ProductName"], "Mihbar 4")
-        self.assertEqual(table["FileDescription"], "Mihbar 4")
+        info, table = _generated_version_resource("Mihbar4", QT_NEW, QT_NEW)
+        self.assertEqual(table["ProductName"], QT_NEW)
+        self.assertEqual(table["FileDescription"], QT_NEW)
         self.assertEqual(table["OriginalFilename"], "Mihbar4.exe")
         self.assertNotIn(OLD, " ".join(table.values()))
 
     def test_the_tk_exe_carries_the_new_name_in_its_properties(self):
-        info, table = _generated_version_resource(NEW, NEW, NEW)
+        info, table = _generated_version_resource("Mihbar", NEW, NEW)
         self.assertEqual(table["ProductName"], NEW)
         self.assertEqual(table["OriginalFilename"], "Mihbar.exe")
         self.assertNotIn(OLD, " ".join(table.values()))
@@ -214,14 +216,14 @@ class VersionResourceTest(unittest.TestCase):
                              exe)
 
     def test_every_spec_stamps_its_exe(self):
-        for spec, exe, product in (("subflow_qt.spec", "Mihbar4", "Mihbar 4"),
-                                   ("subflow.spec", NEW, NEW)):
+        for spec, exe, product in (("subflow_qt.spec", "Mihbar4", 'brand.PRODUCT_NAME + " 4"'),
+                                   ("subflow.spec", "Mihbar", "brand.PRODUCT_NAME")):
             body = _read(spec)
             self.assertIn('name="%s"' % exe, body, spec)
             # الستامپ من المولّد، بالأسماء الجديدة، ومفيش ملف مورد مكتوب بالإيد.
             self.assertIn("version_stamp.build(", body, spec)
             self.assertIn('exe_name="%s"' % exe, body, spec)
-            self.assertIn('product_name="%s"' % product, body, spec)
+            self.assertIn("product_name=%s" % product, body, spec)
             self.assertIn("version=VERSION_FILE", body, spec)
             self.assertIn('name="%s", upx=False' % exe, body, spec)
             stamped = body.replace("version_info_qt.txt", "").replace("version_info_tk.txt", "")
@@ -289,15 +291,15 @@ class PrintedNameTest(unittest.TestCase):
 class InstallerNameTest(unittest.TestCase):
     def test_the_inno_installer_names_the_new_product(self):
         body = _read("installer_qt.iss")
-        self.assertIn("AppName=Mihbar 4", body)
-        self.assertIn("DefaultGroupName=Mihbar 4", body)
-        self.assertIn('Name: "{autoprograms}\\Mihbar 4"', body)
-        self.assertIn('Name: "{autodesktop}\\Mihbar 4"', body)
+        self.assertIn("AppName={#ProductName} 4", body)
+        self.assertIn("DefaultGroupName={#ProductName} 4", body)
+        self.assertIn('Name: "{autoprograms}\\{#ProductName} 4"', body)
+        self.assertIn('Name: "{autodesktop}\\{#ProductName} 4"', body)
         self.assertIn("UninstallDisplayIcon={app}\\Mihbar4.exe", body)
         # ملف التسطيب نفسه: أول حاجة الشخص بيشوفها قبل ما ينزّل
         self.assertIn("OutputBaseFilename=Mihbar4_Setup_v{#MyAppVersion}", body)
         self.assertIn('Source: "dist\\Mihbar4\\*"', body)
-        self.assertIn("{cm:LaunchProgram,Mihbar 4}", body)
+        self.assertIn("{cm:LaunchProgram,{#ProductName} 4}", body)
         # ما فيش سطر عرض لسه بيقول الاسم القديم. الأسطر اللي هوية التسطيب بتتعرف
         # بيها، وسطر مسح الـexe القديم، مستثناة: دول مش اسم بيتقري، و
         # IdentityStaysTest بيتأكد من الأول، واللي بعده بيتأكد من التاني.
@@ -312,7 +314,7 @@ class InstallerNameTest(unittest.TestCase):
 
     def test_the_nsis_installers_name_the_new_product(self):
         qt = _read("installer_qt.nsi")
-        self.assertIn('!define APPNAME "Mihbar 4"', qt)
+        self.assertIn('!define APPNAME "${PRODUCTNAME} 4"', qt)
         self.assertIn('!define EXENAME "Mihbar4.exe"', qt)
         self.assertIn('File /r "dist\\Mihbar4\\*.*"', qt)
         tk = _read("installer.nsi")

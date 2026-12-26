@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Mihbar 4.x (واجهة PySide6). تشغيل: python subflow_qt_main.py"""
+"""Sardoon 4.x (واجهة PySide6). تشغيل: python subflow_qt_main.py"""
 import brand
 import sys
 import traceback

@@ -29,7 +29,8 @@ SKIP_DIRS = {".git", "__pycache__", "build", "dist", "node_modules"}
 # الجهاز أو مفتاح في الريجستري، مش اسم بيقراه الشخص.
 IDENTITY = re.compile(
     r"Mihbar\.exe|Mihbar4|Mihbar_Setup|dist\\Mihbar|Mihbar\.lnk|"
-    r'exe_name="Mihbar"|SubFlow|aasememam7800/subflow|\.subflow')
+    r'exe_name="Mihbar"|_generated_version_resource\("Mihbar"|'
+    r'"subflow.spec", "Mihbar"|SubFlow|aasememam7800/subflow|\.subflow')
 
 SKIP_FILES = {"tests/test_the_product_name_is_one_constant.py"}
 
@@ -56,7 +57,9 @@ def census(root):
         for number, line in enumerate(text.splitlines(), 1):
             if OLD not in line:
                 continue
-            if IDENTITY.search(line):
+            # السطر ممكن يكون Python string فيه بكسلة مضاعفة (dist\\Mihbar)
+            # أو نص عادي (dist\Mihbar): الاتنين نفس الاسم على الجهاز.
+            if IDENTITY.search(line.replace("\\\\", "\\")):
                 continue
             found.append("%s:%d: %s" % (relative, number, line.strip()[:90]))
     return found

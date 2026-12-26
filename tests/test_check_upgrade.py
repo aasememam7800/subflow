@@ -40,7 +40,7 @@ class UpgradeCheckTest(unittest.TestCase):
         self.output = self.path("SubFlow", "output", "probe.srt")
         self.old_desktop = self.path("Desktop", "SubFlow 4.lnk")
         self.old_start = self.path("Programs", "SubFlow 4.lnk")
-        self.new_start = self.path("Programs", "Mihbar 4.lnk")
+        self.new_start = self.path("Programs", brand.PRODUCT_NAME + " 4.lnk")
         self.before = self.path("before.json")
 
     def path(self, *parts):

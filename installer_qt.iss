@@ -88,8 +88,8 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "dist\Mihbar4\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Mihbar 4"; Filename: "{app}\Mihbar4.exe"
-Name: "{autodesktop}\Mihbar 4"; Filename: "{app}\Mihbar4.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#ProductName} 4"; Filename: "{app}\Mihbar4.exe"
+Name: "{autodesktop}\{#ProductName} 4"; Filename: "{app}\Mihbar4.exe"; Tasks: desktopicon
 
 [Run]
 ; The right-click entry writes itself through the program, so the registry values
@@ -97,7 +97,7 @@ Name: "{autodesktop}\Mihbar 4"; Filename: "{app}\Mihbar4.exe"; Tasks: desktopico
 ; --product subflow4: this program owns its own key, so the Tk SubFlow uninstaller
 ; cannot remove this menu entry and this uninstaller cannot remove the Tk one.
 Filename: "{app}\Mihbar4.exe"; Parameters: "--register-shell --product subflow4"; Flags: runhidden
-Filename: "{app}\Mihbar4.exe"; Description: "{cm:LaunchProgram,Mihbar 4}"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\Mihbar4.exe"; Description: "{cm:LaunchProgram,{#ProductName} 4}"; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
 Filename: "{app}\Mihbar4.exe"; Parameters: "--unregister-shell --product subflow4"; Flags: runhidden

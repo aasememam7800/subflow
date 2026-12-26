@@ -5,7 +5,7 @@
 ; but nobody has run makensis on it yet, and the installer has never been installed on a
 ; clean Windows machine. Treat the first run as a test, not a release.
 ;
-; Separate install folder and separate uninstall key on purpose: Mihbar 4 and the stable
+; Separate install folder and separate uninstall key on purpose: this build and the stable
 ; the Tk build can sit side by side. Only one of them runs at a time, because the engine
 ; takes the same single-instance lock.
 Unicode true

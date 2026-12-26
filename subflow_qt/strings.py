@@ -3,6 +3,8 @@
 import brand
 import i18n
 
+PRODUCT = "{product}"
+
 _TABLE = {
     "player_cannot_open": ("المشغّل مش قادر يفتح الملف ده: %s",
                            "The player cannot open this file: %s"),

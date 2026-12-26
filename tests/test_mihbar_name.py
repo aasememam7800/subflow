@@ -37,10 +37,34 @@ class InterfaceStringsTest(unittest.TestCase):
 
     def test_the_strings_that_name_the_product_name_the_new_one(self):
         naming = [key for key, pair in strings._TABLE.items()
-                  if NEW in pair[0] or NEW in pair[1]]
+                  if strings.PRODUCT in pair[0] or strings.PRODUCT in pair[1]]
         self.assertGreaterEqual(len(naming), 10,
                                 "almost nothing in the table names the product any more: %r"
                                 % (naming,))
+
+    def test_no_interface_string_hands_the_token_to_a_person(self):
+        """التوكن بيتحوّل في مكان واحد، والاختبار ده هو اللي بيشوف المكان ده.
+
+        لو `tr` بطّلت تحوّل، الجملة بتوصل للشخص فيها `{product}` - والعدّاد
+        ما بيلاحظش، لأن النص في الجدول سليم. الاختبار بيسأل عن النص اللي
+        بيتقرا فعلًا، في اللغتين.
+        """
+        import i18n
+        was = i18n.language()
+        self.addCleanup(i18n.set_language, was)
+        for language in ("ar", "en"):
+            i18n.set_language(language)
+            for key, pair in strings._TABLE.items():
+                side = pair[0] if language == "ar" else pair[1]
+                if strings.PRODUCT not in side:
+                    continue
+                shown = strings.tr(key)
+                self.assertNotIn(strings.PRODUCT, shown,
+                                 "%s hands the token to a person in %s"
+                                 % (key, language))
+                self.assertIn(brand.PRODUCT_NAME, shown,
+                              "%s does not name the product in %s"
+                              % (key, language))
 
     def test_the_interface_identity_is_the_new_brand(self):
         self.assertIn(NEW, UI_NAME)

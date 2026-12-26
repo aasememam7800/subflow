@@ -96,7 +96,7 @@ Function CleanOldSourceInstall
   Delete "$1\uninstall.bat"
   Delete "$1\check-tools.bat"
   Delete "$1\fix-console-shortcut.bat"
-  ; Mihbar 4 files: leaving them behind makes a half-installed app that cannot run
+  ; The Qt build's files: leaving them behind makes a half-installed app that cannot run
   Delete "$1\engine.py"
   Delete "$1\diag.py"
   Delete "$1\qc.py"
