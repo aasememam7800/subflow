@@ -19,7 +19,7 @@ line alone.
 
 1. The version the tree carries is ahead of the last published release, and CI says so when it is not. #497 **MERGED #497**
 2. A resumed transcription keeps what the first attempt already transcribed instead of overwriting it with the tail. #498 **MERGED #498**
-3. The completeness check on a resumed run judges the whole file, not only the tail it resumed from. #511 **OPEN PR #511**
+3. The completeness check on a resumed run judges the whole file, not only the tail it resumed from. #511 **MERGED #511**
 4. The burn uses the font size the panel shows, from one constant. #499 **MERGED #499**
 5. The preview draws the size the burn uses, and the census covers the files that draw it. #506 **MERGED #506**
 6. Exported DOCX, PDF, SSA and VTT carry the person's markup as formatting, never as text. **QUEUED**
@@ -30,7 +30,16 @@ line alone.
 11. The light theme is readable wherever text is unreadable today. **QUEUED**
 12. The failed-file card, the batch summary card, the clipped two-line entry and the 150% overflow. **QUEUED**
 13. Hygiene: the missing-tools repair can be cancelled on close, the FFmpeg download step is not duplicated, and the installer comment is not stale. **QUEUED**
-14. main carries the verdict of the head it merged: a merge commit has a `verdict/code` and a `verdict/readiness` result, and the handover goes red when it does not. Proved already, with the refusal quoted rather than described: GitHub refuses a merge while the two checks are red (pull request 507, HTTP 405, "11 of 20 required status checks have not succeeded: 2 expected and 2 failing"), and cancelling a decision then re-running it stays red on a head with no records. Still open: 185e6f5d carries a verdict row about 1573e10, a head it never merged, because a cancelled decision writes a red that reads like a real one. #510 **MERGED #510**
+14. main carries the verdict of the head it merged: a merge commit has a `verdict/code` and a `verdict/readiness` result, and the handover goes red when it does not. Proved already, with the refusal quoted rather than described: GitHub refuses a merge while the two checks are red (pull request 507, HTTP 405, "11 of 20 required status checks have not succeeded: 2 expected and 2 failing"), and cancelling a decision then re-running it stays red on a head with no records. The merge now runs its own verdict workflow: run 51876460252 on 993cbd32 went green, and the merge commit carries both layers, each printing "carried from the merged head". Two things were open, and one was worse than it looked: a cancelled decision writes a red that reads like a real one, and a comment on a merged pull request wrote a skipped `verdict/code` and `verdict/readiness` onto main's tip beside the real rows, so one commit carried two producers of one name and a reader that took the newest row took the one that judged nothing. The reader now ignores rows that never completed and rows that are skipped. Still open: the carrier writes the verdict as a commit status rather than a red, and a cancelled decision stops writing anything. #510 **MERGED #510**
+
+**Deferred, both cleanup rather than leaks.** Two gate changes are held by the
+rule that the queue runs the repair list and nothing else. Neither is a leak:
+#512 already made the reader ignore skipped rows, so a merge cannot read "nothing
+was judged" while a judgement exists. They go back on when the repair list is
+further along, in this order.
+
+- D1. The merge workflow publishes `merge-verdict/code` and `merge-verdict/readiness`, so a merge context says what it is; the new names become required on main only after a merge commit has produced them. Deferred: a name that says what it is does not stop a merge that has no verdict, so it is visibility rather than protection, and visibility is not the repair list.
+- D2. The comment path moves out of the gate so a comment writes no verdict row under any name, which is what put a skipped `verdict/code` beside a real one on main's tip. Branch `gate/the-comment-path-is-not-a-producer`, pull request 516, built and green except its readiness record. Deferred: with #512 in place the reader ignores the skipped rows, so the double row is untidy rather than unsafe.
 
 ## THEN - the pre-trial features
 
