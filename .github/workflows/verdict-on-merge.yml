@@ -78,6 +78,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Check out the tool that picks the verdict
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tools/carried_verdict.py
+          sparse-checkout-cone-mode: false
+
       - name: Carry the code verdict of the merged head
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -88,8 +95,14 @@ jobs:
             echo "::error::verdict/code: this merge names no pull request head, so there is no verdict to carry and main carries a merge nobody judged"
             exit 1
           fi
-          found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" \
-                     --jq '[.check_runs[] | select(.name == "verdict/code") | .conclusion] | last // "none"')"
+          # آخر حكم خلص، مش آخر صف في المصفوفة: الترتيب مش الزمن.
+          # الأداة بتطبع "conclusion id completed_at" عشان اللي يقرا يعرف
+          # أنهي حكم اتنقل، مش بس إنه نجح.
+          carried="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" \
+                       | python3 tools/carried_verdict.py --name verdict/code)"
+          set -- $carried
+          found="${1:-none}"
+          echo "verdict/code carried: conclusion=$1 id=$2 completed=$3"
           if [ "$found" != "success" ]; then
             echo "::error::verdict/code: no evidence on main - the verdict on the merged head $HEAD is $found, not a pass; a merge without a passing verdict is a merge nobody's gate judged"
             exit 1
@@ -103,6 +116,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Check out the tool that picks the verdict
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tools/carried_verdict.py
+          sparse-checkout-cone-mode: false
+
       - name: Carry the readiness verdict of the merged head
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -113,8 +133,14 @@ jobs:
             echo "::error::verdict/readiness: this merge names no pull request head, so there is no verdict to carry and main carries a merge nobody judged"
             exit 1
           fi
-          found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" \
-                     --jq '[.check_runs[] | select(.name == "verdict/readiness") | .conclusion] | last // "none"')"
+          # آخر حكم خلص، مش آخر صف في المصفوفة: الترتيب مش الزمن.
+          # الأداة بتطبع "conclusion id completed_at" عشان اللي يقرا يعرف
+          # أنهي حكم اتنقل، مش بس إنه نجح.
+          carried="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" \
+                       | python3 tools/carried_verdict.py --name verdict/readiness)"
+          set -- $carried
+          found="${1:-none}"
+          echo "verdict/readiness carried: conclusion=$1 id=$2 completed=$3"
           if [ "$found" != "success" ]; then
             echo "::error::verdict/readiness: no evidence on main - the verdict on the merged head $HEAD is $found, not a pass; a merge without a passing verdict is a merge nobody's gate judged"
             exit 1
