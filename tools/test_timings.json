@@ -171,7 +171,8 @@
     "tests/test_watch_panel_request_id.py": 0.11,
     "tests/test_workflow_powershell_parses.py": 7.75,
     "tests/test_the_e2e_checks_cannot_skip_silently.py": 0.5,
-    "tests/test_the_exported_ass_carries_the_arabic_charset.py": 0.4
+    "tests/test_the_exported_ass_carries_the_arabic_charset.py": 0.4,
+    "tests/test_a_moved_base_keeps_a_verdict_when_the_files_are_disjoint.py": 0.3
   },
   "tests": {
     "tests/test_asr_eval_set.py::BuilderTests.test_digits_and_latin_are_counted_from_the_same_rule": 0.0,
