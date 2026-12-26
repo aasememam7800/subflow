@@ -327,6 +327,28 @@ jobs:
                    decision.get("base_sha") or "(unread)",
                    "pass" if decision.get("passed") else "blocked"))
           PY
+          # بلوك مش مقروء مش حكم، بس مش لا شيء كمان: حد كتبه ومااتحسبش. السطور
+          # دي بتسمّيه في ملخص الرن مهما كان القرار، عشان رن أخضر ما يخفّيش
+          # محاولة مااتقريتش - وده اللي حصل فعلًا قبل كده.
+          python3 - <<'PY'
+          import json
+          import os
+          with open("verdict-decision.json", encoding="utf-8") as handle:
+              decision = json.load(handle)
+          notes = decision.get("unreadable") or []
+          for note in notes:
+              print("::warning::a verdict block on this pull request was not "
+                    "counted: %s" % note.replace("\n", " "))
+          if notes:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a",
+                        encoding="utf-8") as summary:
+                  summary.write("### Verdict blocks that could not be read\n\n")
+                  summary.write("Not counted in the decision above, which may "
+                                "still have passed on other records:\n\n")
+                  for note in notes:
+                      summary.write("- %s\n" % note)
+                  summary.write("\n")
+          PY
 
   # The two required contexts. `if: always()` is the whole point: a skipped job
   # records a check with the conclusion `skipped`, and a required status check
