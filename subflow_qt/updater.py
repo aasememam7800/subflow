@@ -133,7 +133,7 @@ class UpdateNotice(QtCore.QObject):
         except Exception:
             saved = False
         if saved is False:
-            self.log(brand.say("Could not save the last update check; {product} may check again on next launch."))
+            self.log(brand.ui("Could not save the last update check; {product} may check again on next launch."))
 
     def _stamp_check(self):
         record_check(self.settings, time.time())
@@ -307,7 +307,7 @@ class UpdateNotice(QtCore.QObject):
     def _download(self):
         try:
             self.download_dir.mkdir(parents=True, exist_ok=True)
-            target_dir = Path(tempfile.mkdtemp(prefix=brand.say("{product}-"), dir=self.download_dir))
+            target_dir = Path(tempfile.mkdtemp(prefix=brand.ui("{product}-"), dir=self.download_dir))
             self.target = target_dir / self.update.name
             self.staged = target_dir / "installer.verified"
             self.output = QtCore.QSaveFile(str(self.staged))

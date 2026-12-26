@@ -410,7 +410,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # النافذتين اللي السحب بيفتحهم: بيفضلوا مرجعين هنا عشان ما يتقفلوش
         self._drop_settings = None
         self._translate_dialog = None
-        self.setWindowTitle(brand.say("{product} %s") % UI_VERSION)
+        self.setWindowTitle(brand.ui("{product} %s") % UI_VERSION)
         width, height = self._start_size()
         self.resize(width, height)
         # المقاس الأدنى بيتحسب من التخطيط في _apply_minimum_size، ومكانه
@@ -769,7 +769,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---------- نصوص ومظهر ----------
     def retranslate(self):
-        self.setWindowTitle(brand.say("{product} %s") % UI_VERSION)
+        self.setWindowTitle(brand.ui("{product} %s") % UI_VERSION)
         self.workspace.retranslate()
         # بانل المتابعة وقائمة الأيقونة نصوصهم من عندهم: من غير النداء ده
         # بيفضلوا بلغة البناء بعد ما الواجهة تتغيّر.
@@ -3200,8 +3200,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.app_quit_action.setText(tr("tray_quit"))
         if self.update_check_action is not None:
             self.update_check_action.setText(tr("update_check_now"))
-        self.tray.setToolTip((brand.say("{product}: ") + tr("watch_title"))
-                             if frozen.enabled("folder_watch") else brand.say("{product}"))
+        self.tray.setToolTip((brand.ui("{product}: ") + tr("watch_title"))
+                             if frozen.enabled("folder_watch") else brand.ui("{product}"))
 
     def _sync_tray(self):
         if getattr(self, "watch", None) is not None:
@@ -3400,7 +3400,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.hide()
                 if not getattr(self, "_tray_close_shown", False):
                     self._tray_close_shown = True
-                    self.tray.showMessage(brand.say("{product}"), tr("watch_tray_hint"))
+                    self.tray.showMessage(brand.ui("{product}"), tr("watch_tray_hint"))
                 return
         self._close_app(event)
 

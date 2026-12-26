@@ -38,7 +38,7 @@ def _startup_error(message):
     if getattr(_sys, "frozen", False):
         try:
             import ctypes
-            ctypes.windll.user32.MessageBoxW(None, message, brand.say("{product}"), 0x10)
+            ctypes.windll.user32.MessageBoxW(None, message, brand.ui("{product}"), 0x10)
             shown = True
         except Exception:
             shown = False
@@ -63,7 +63,7 @@ _APP_DIR = _os.path.dirname(_os.path.abspath(__file__))
 _missing_files = [] if getattr(_sys, "frozen", False) else [
     name for name in _APP_FILES if not _os.path.exists(_os.path.join(_APP_DIR, name))]
 if _missing_files:
-    _startup_error(brand.say("{product} is missing these files:\n\n  ")
+    _startup_error(brand.ui("{product} is missing these files:\n\n  ")
                    + "\n  ".join(_missing_files)
                    + "\n\nFolder: " + _APP_DIR
                    + "\n\nRun the installer again.")
@@ -82,7 +82,7 @@ try:
     import explorer_menu  # noqa: E402
     from i18n import t, sep  # noqa: E402
 except Exception:
-    _startup_error(brand.say("{product} could not load its own files.\n\n")
+    _startup_error(brand.ui("{product} could not load its own files.\n\n")
                    + _traceback.format_exc()
                    + "\nFolder: " + _APP_DIR)
     raise SystemExit(1)
@@ -618,8 +618,8 @@ def save_settings(settings):
     settings.pop("_loaded_from", None)
     if not _OWNS_SETTINGS[0]:
         # نسخة تانية هي اللي شغالة، فما نكتبش فوق إعداداتها
-        log(brand.say("Settings: not saving, another {product} copy owns this session"))
-        _refuse_save(brand.say("another {product} copy owns this session"))
+        log(brand.ui("Settings: not saving, another {product} copy owns this session"))
+        _refuse_save(brand.ui("another {product} copy owns this session"))
         return False
     if os.path.exists(SETTINGS_PATH) and str(_LAST_LOAD[0] or "") != str(SETTINGS_PATH):
         log("Settings: not saving, the file exists and was not read in this run (%s)"
@@ -3608,7 +3608,7 @@ class App:
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.report_callback_exception = self.report_exception
-        root.title(brand.say("{product} v") + APP_VERSION)
+        root.title(brand.ui("{product} v") + APP_VERSION)
         if sys.platform.startswith("win"):
             try:
                 icon = os.path.join(RES_DIR, "app.ico")
@@ -3658,7 +3658,7 @@ class App:
                                        command=self.toggle_language, width=10)
         self.language_btn.pack(side="right", padx=(0, 14))
 
-        self.statusbar = tk.Label(root, text=brand.say("{product} v") + APP_VERSION, bg="#f4efec",
+        self.statusbar = tk.Label(root, text=brand.ui("{product} v") + APP_VERSION, bg="#f4efec",
                                   fg="#585254", font=("Segoe UI", 10), anchor="e",
                                   padx=10, pady=5, relief="flat")
         self.statusbar.pack(fill="x", side="bottom")
@@ -4053,7 +4053,7 @@ class App:
         """رسالة واحدة واضحة بدل سطر في اللوج، وبعدها المستخدم يعرف إن الاختيار مؤقت."""
         try:
             messagebox.showwarning(
-                brand.say("{product}"),
+                brand.ui("{product}"),
                 t("The settings were not saved: the settings file exists but could not "
                   "be read in this run, so writing over it would wipe it. What you see "
                   "on this screen is in effect now and will not survive closing the app."))
@@ -4179,8 +4179,8 @@ class App:
         if self.project_adapter is None:
             return
         path = filedialog.askopenfilename(
-            title=brand.say("Open {product} project (experimental)"),
-            filetypes=[(brand.say("{product} project"), "*.subflow *.db *.sqlite"),
+            title=brand.ui("Open {product} project (experimental)"),
+            filetypes=[(brand.ui("{product} project"), "*.subflow *.db *.sqlite"),
                        ("All files", "*.*")])
         if not path:
             return
@@ -4188,7 +4188,7 @@ class App:
             self.project_adapter.open_project(path)
         except Exception as error:
             log("Experimental project open failed:\n" + traceback.format_exc())
-            messagebox.showerror(brand.say("{product}"), str(error))
+            messagebox.showerror(brand.ui("{product}"), str(error))
 
     def on_close(self):
         if self.project_adapter is not None and self.project_adapter.is_open:
@@ -4199,7 +4199,7 @@ class App:
                 log("Experimental project close failed:\n"
                     + traceback.format_exc())
                 if not messagebox.askyesno(
-                        brand.say("{product}"),
+                        brand.ui("{product}"),
                         "Project save failed: %s\nClose anyway?" % error):
                     return
         if self.busy or getattr(self.burn_tab, "busy", False):
@@ -4481,7 +4481,7 @@ class App:
         except Exception:
             diag.swallowed()
         try:
-            self.statusbar.configure(text=brand.say("%s   |   {product} v%s") % (text, APP_VERSION), fg=color)
+            self.statusbar.configure(text=brand.ui("%s   |   {product} v%s") % (text, APP_VERSION), fg=color)
         except Exception:
             diag.swallowed()
 
@@ -7325,7 +7325,7 @@ def acquire_single_instance():
             stored = _session_file_marker()
             live = _live_subflow_pid()
             if live and live != os.getpid():
-                log(brand.say("Lock: another {product} owns the session (pid %d) - not starting") % live)
+                log(brand.ui("Lock: another {product} owns the session (pid %d) - not starting") % live)
                 return False
             if not pid:
                 # ملف من غير pid: لو لسه طازة ممكن يكون نسخة بتكتبه دلوقتي، فبنستنى؛
@@ -7862,7 +7862,7 @@ class CheckTab:
 
     def render_subtitle(self):
         try:
-            self.subtitle.configure(text=brand.say("{product} v") + APP_VERSION
+            self.subtitle.configure(text=brand.ui("{product} v") + APP_VERSION
                                     + t(" - tools status on this PC"))
         except Exception:
             diag.swallowed()
@@ -8273,7 +8273,7 @@ class PackagesPanel:
             return
         names, blocked = self.split_bundled(picked)
         if blocked and not names:
-            self.say(msg(brand.say("This package is part of the program itself and cannot be updated from here. "
+            self.say(msg(brand.ui("This package is part of the program itself and cannot be updated from here. "
                          "Install the next {product} version instead.")), "#b4791a")
             return
         self.update_packages(names, "")
@@ -8294,7 +8294,7 @@ class PackagesPanel:
         if protected:
             self.log("Update all skipped core packages: " + " ".join(protected))
         if not names:
-            self.say(msg(brand.say("This package is part of the program itself and cannot be updated from here. "
+            self.say(msg(brand.ui("This package is part of the program itself and cannot be updated from here. "
                          "Install the next {product} version instead.")) if blocked else
                      msg("Only core packages have updates. Select them yourself to update them."), "#b4791a")
             return
@@ -8420,7 +8420,7 @@ def show_splash(root):
                 splash.iconbitmap(icon)
         except Exception:
             diag.swallowed()
-        tk.Label(splash, text=brand.say("{product}"), bg=colors["bg"], fg=colors["fg"],
+        tk.Label(splash, text=brand.ui("{product}"), bg=colors["bg"], fg=colors["fg"],
                  font=("Segoe UI", 24, "bold")).pack(pady=(48, 4))
         tk.Label(splash, text="v" + APP_VERSION, bg=colors["bg"], fg=colors["dim"],
                  font=("Segoe UI", 11)).pack()
@@ -8462,7 +8462,7 @@ def run_selftest():
     """فحص الحزمة نفسها: كل المكتبات والأدوات المدمجة بتتفتح؟ بيكتب النتيجة في
     %LOCALAPPDATA%\\SubFlow\\logs\\selftest.txt (الـexe من غير كونسول) وبيرجّع 0 لو كله تمام."""
     problems = []
-    lines = [brand.say("{product} %s selftest") % APP_VERSION]
+    lines = [brand.ui("{product} %s selftest") % APP_VERSION]
     for module in ("faster_whisper", "ctranslate2", "av", "tokenizers", "onnxruntime",
                    "sentencepiece", "pysubs2", "fpdf", "arabic_reshaper", "bidi",
                    "huggingface_hub", "tkinter", "pip"):
@@ -8598,7 +8598,7 @@ def main():
     except Exception:
         log("Building the window failed:\n" + traceback.format_exc())
         try:
-            messagebox.showwarning(brand.say("{product}"),
+            messagebox.showwarning(brand.ui("{product}"),
                                    t("Something went wrong while starting. Details are in the log."))
         except Exception:
             diag.swallowed()
@@ -8635,12 +8635,12 @@ def main():
             raised = raise_running_copy()
             log("Raised the other window: %s" % raised)
             if raised:
-                log(brand.say("Another {product} window was brought forward - leaving this copy"))
+                log(brand.ui("Another {product} window was brought forward - leaving this copy"))
             else:
-                log(brand.say("Another {product} owns the session - leaving this copy"))
+                log(brand.ui("Another {product} owns the session - leaving this copy"))
             _OWNS_SETTINGS[0] = False
             try:
-                messagebox.showinfo(brand.say("{product}"), t("The other {product} window is open now."))
+                messagebox.showinfo(brand.ui("{product}"), t("The other {product} window is open now."))
             except Exception:
                 diag.swallowed()
             try:
@@ -8699,7 +8699,7 @@ def main():
                             message += "\n" + t("The files on the disk were not changed.")
                     except Exception:
                         diag.swallowed()
-                    messagebox.showinfo(brand.say("{product}"), message)
+                    messagebox.showinfo(brand.ui("{product}"), message)
                 except Exception:
                     diag.swallowed()
                 try:

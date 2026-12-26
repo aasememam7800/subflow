@@ -400,7 +400,7 @@ class Workspace(QtWidgets.QWidget):
         layout = QtWidgets.QHBoxLayout(header)
         layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(8)
-        self.brand = label(brand.say("{product}"), "Brand")
+        self.brand = label(brand.ui("{product}"), "Brand")
         self.preset_chip = QtWidgets.QPushButton()
         self.preset_chip.setObjectName("HeaderChip")
         self.preset_chip.setCursor(QtCore.Qt.PointingHandCursor)

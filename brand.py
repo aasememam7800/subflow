@@ -13,7 +13,7 @@ PRODUCT_NAME = "Sardoon"
 PRODUCT_NAME_AR = "سَردون"
 
 
-def say(text, language=None):
+def say(text, language="en"):
     """جملة فيها اسم المنتج: التوكن بيتحوّل هنا، مش في كل مكان بينادي.
 
     `{product}` هو الشكل الوحيد المسموح لاسم المنتج جوه نص. التحويل في مكان
@@ -25,13 +25,19 @@ def say(text, language=None):
     اللي في lang.json - لو اتحوّل قبل البحث، المفتاح ما يتلاقاش والعربي يرجع
     إنجليزي من غير ما حد ياخد باله.
     """
-    if language is None:
-        # اللغة الحالية هي اللي بتقرر الاسم: الواجهة العربية بتقرا الاسم
-        # بالعربي، واللاتينية باللاتيني، من غير ما كل مكان بينادي يفتكر يمرّرها.
-        try:
-            import i18n
-            language = i18n.language()
-        except Exception:
-            language = "en"
     name = PRODUCT_NAME_AR if str(language).lower().startswith("ar") else PRODUCT_NAME
     return text.replace("{product}", name)
+
+
+def ui(text):
+    """زي `say` لكن باللغة اللي الواجهة شغالة بيها.
+
+    الأدوات اللي بتطبع على الكونسول بتفضل `say` (لاتيني): كونسول ويندوز
+    بيتكلم cp1252، والاسم العربي بيتكسره. الواجهة هي اللي بتقرا العربي.
+    """
+    try:
+        import i18n
+        language = i18n.language()
+    except Exception:
+        language = "en"
+    return say(text, language)

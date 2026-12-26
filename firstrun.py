@@ -135,7 +135,7 @@ def run(parent=None):
 
     todo = missing_packages()
     window = ui.Toplevel(parent)
-    window.title(brand.say("{product}"))
+    window.title(brand.ui("{product}"))
     window.geometry("520x260")
     try:
         window.resizable(False, False)
