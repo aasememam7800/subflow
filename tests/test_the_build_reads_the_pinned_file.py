@@ -24,18 +24,24 @@ def workflow(name):
 
 class TheBuildInstallsThePinnedSet(unittest.TestCase):
 
-    def install_lines(self, name):
+    def install_lines(self, name, which=None):
+        wanted = (PINNED, BUILD) if which is None else (which,)
         return [line.strip() for line in workflow(name).splitlines()
-                if "pip install" in line and PINNED in line]
+                if "pip install" in line and any(f in line for f in wanted)]
 
-    def test_every_install_of_the_pinned_file_requires_its_hashes(self):
+    def test_every_install_of_a_hashed_file_requires_its_hashes(self):
+        # الملفين الاتنين: الـruntime والبناء. الأول كان بيغطي الأول بس، فسطر
+        # بيinstall الـbuild file من غير --require-hashes كان بيعدّي.
         for name in ("build-windows.yml", "upgrade-over-old-install.yml"):
-            lines = self.install_lines(name)
-            self.assertTrue(lines, name + " never installs " + PINNED)
-            for line in lines:
-                self.assertIn("--require-hashes", line,
-                              "%s installs %s without its hashes: %s"
-                              % (name, PINNED, line))
+            for which in (PINNED, BUILD):
+                lines = self.install_lines(name, which)
+                if which == BUILD and name != "build-windows.yml":
+                    continue  # upgrade job does not build the exe
+                self.assertTrue(lines, "%s never installs %s" % (name, which))
+                for line in lines:
+                    self.assertIn("--require-hashes", line,
+                                  "%s installs %s without its hashes: %s"
+                                  % (name, which, line))
 
     def test_the_build_file_holds_nothing_without_a_hash(self):
         path = os.path.join(ROOT, BUILD)
