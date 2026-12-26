@@ -10,12 +10,24 @@
 مكان ffmpeg الحقيقي بتأخير صغير، والهوية هي اللي بتتحاكم، مش الوقت: الهوية
 مش بتتغيّر لما الجهاز يبقى بطيء.
 
-اللي الاختبار ما بيقولهوش: إن ffmpeg سريع، ولا إن الحساب بيتلغي لما المستخدم
-يقفل الملف - دول في tests/test_cue_peaks_are_bounded_and_cancellable.py.
-وما بيقولهوش كمان إن الموجة بتوصل للكارت بشكل صحيح، بس إنها وصلت.
+الباب اللي الاختبار بيدخل منه هو نفس الباب اللي المستخدم بيدخل منه:
+`add_paths`. الاختبار ما بينداءش `_load_peaks` بنفسه - لو ناداه، الاختبار
+بيثبت إن الدالة بتشتغل على خيط تاني، وده مش نفس الادعاء في العنوان: العنوان
+بيقول إن فتح ملف بيحسب الموجة بره خيط الواجهة. لو `show_file` بطّل ينادي
+`_load_peaks`، الاختبار لازم يبقى أحمر، وده اللي بيتأكد منه الطفرة التانية.
 
-الطفرة اللي بتحوّله أحمر: `_load_peaks` بينادي `self.engine.audio_peaks`
-مباشرة بدل ما يحطّه في `work` اللي بيتشغّل في `_spawn_runner`.
+اللي الاختبار ما بيقولهوش: إن ffmpeg سريع - السرعة مش مغطّاة في أي تست في
+الشجرة، ولا في الملف ده ولا في test_cue_peaks_are_bounded_and_cancellable.py
+اللي بيغطي التقييد والإلغاء بس. وما بيقولهوش كمان إن الموجة بترسم صح، بس
+إنها وصلت للكارت.
+
+الطفرات اللي بتحوّله أحمر: (١) `_load_peaks` بينادي `self.engine.audio_peaks`
+مباشرة بدل ما يحطّه في `work` اللي بيتشغّل في `_spawn_runner`؛ (٢) `show_file`
+ما بينادي `_load_peaks` خالص.
+
+ملاحظة على التكلفة: لما بيفشل، بيستنى الـ15 ثانية كاملة قبل ما يقول أحمر،
+فالتشغيل الأحمر بيكلّف أكتر من سْلُوته. ما اتغيّرش لإن الانتظار هو اللي
+بيمنع الاختبار من إنه يعدّي على آلة بطيئة.
 """
 import threading
 import time
@@ -42,10 +54,8 @@ class TheWaveIsComputedOffTheUiThread(WorkspaceFixture, unittest.TestCase):
         _folder, paths = self.files("clip.mp4")
         window.add_paths(paths)
         entry = window.batch.files[0]
-        entry._peaks = None                     # من غير كاش: النداء لازم يحصل
 
         widget_thread = self.app.thread()       # الخيط اللي بيملك النافذة
-        window._load_peaks(entry)
 
         self.assertTrue(wait_until(self.app, lambda: calls, timeout=15),
                         "the wave was never computed for the open file")
@@ -58,7 +68,7 @@ class TheWaveIsComputedOffTheUiThread(WorkspaceFixture, unittest.TestCase):
         self.assertTrue(
             all(py is not threading.main_thread() for py, _qt in calls),
             "engine.audio_peaks ran on the main thread, which is the UI thread")
-        self.assertTrue(wait_until(self.app, lambda: entry._peaks, timeout=15),
+        self.assertTrue(wait_until(self.app, lambda: getattr(entry, "_peaks", None), timeout=15),
                         "the wave was computed but never reached the card")
 
 
