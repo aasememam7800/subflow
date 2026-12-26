@@ -169,6 +169,74 @@ jobs:
             exit 1
           }
 
+      # The source uninstall's registry half, measured on the one machine in
+      # this repository that has cmd.exe and a real registry.
+      #
+      # The text tests beside this workflow assert the shape that makes the
+      # uninstall work - the interpreter lookup and the command are outside any
+      # parenthesised block, because cmd.exe expands a block before it runs it.
+      # Shape is not effect. This step measures the effect: register the
+      # right-click entry the way setup.bat does, run uninstall.bat, and ask the
+      # registry whether the entry is gone. The printed message is logged and
+      # never asserted on: a message that says "removed" over a key that is
+      # still there is exactly the defect this step exists for.
+      #
+      # What it touches, said exactly rather than reassuringly. It runs in a
+      # copy under its own LOCALAPPDATA, so no file of the runner's is read or
+      # written outside that copy - but the registry is the runner's own, and
+      # the uninstaller deletes more than the key this step asserts on: the
+      # product's entry under *\shell, the two legacy keys the script removes
+      # by name, a Mihbar shortcut on the desktop or in the start menu, and a
+      # start-menu folder called SubFlow. All of them belong to this product
+      # and none of them is expected on a clean runner; the step does not need
+      # to preserve them, and it would be dishonest to call it isolated.
+      - name: The source uninstall removes the right-click entry
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'uninstall-harness'
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+          $app = Join-Path $root 'localappdata'
+          $product = (python -c "import brand; print(brand.PRODUCT_NAME)").Trim()
+          if (-not $product) { Write-Error 'the product name could not be read'; exit 1 }
+          $dest = Join-Path $app $product
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          # What the uninstaller reads and runs, and nothing else: the script,
+          # the module it calls for the registry, and the name it asks for.
+          foreach ($name in @('uninstall.bat', 'explorer_menu.py', 'brand.py', 'i18n.py')) {
+            $source = Join-Path $env:GITHUB_WORKSPACE $name
+            if (-not (Test-Path $source)) { Write-Error "the harness needs $name and it is not in the tree"; exit 1 }
+            Copy-Item $source (Join-Path $dest $name) -Force
+          }
+          $key = "HKCU:\Software\Classes\*\shell\$product"
+
+          # 1. register, the way setup.bat does it
+          Push-Location $dest
+          try { python explorer_menu.py --register-shell } finally { $code = $LASTEXITCODE; Pop-Location }
+          if ($code -ne 0) { Write-Error "the registration failed (exit $code), so this step cannot measure the uninstall"; exit 1 }
+          if (-not (Test-Path -LiteralPath $key)) {
+            Write-Error "the registration wrote no key at $key, so this step would pass while measuring nothing"
+            exit 1
+          }
+          "registered: $key"
+          Push-Location $dest
+          try { python explorer_menu.py --show-shell } finally { Pop-Location }
+
+          # 2. uninstall, in its own LOCALAPPDATA. stdin is empty, so both
+          #    prompts take the conservative answer and nothing waits.
+          $env:LOCALAPPDATA = $app
+          Push-Location $dest
+          try { cmd /c "uninstall.bat < nul" 2>&1 | ForEach-Object { "uninstall: $_" } }
+          finally { $code = $LASTEXITCODE; Pop-Location }
+          "uninstall_exit_code=$code"
+
+          # 3. the assertion that matters: the key is gone from the registry
+          if (Test-Path -LiteralPath $key) {
+            Write-Error "the right-click entry survived the uninstall: $key is still there"
+            exit 1
+          }
+          "the right-click entry is gone: $key"
+
       - name: Qt tests on the real display
         shell: pwsh
         run: |

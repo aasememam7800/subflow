@@ -59,7 +59,7 @@ class TheSourceUninstallerTest(unittest.TestCase):
         body = _body()
         self.assertIn("could not be removed", body,
                       "the uninstaller does not say when it could not unregister")
-        self.assertIn("if defined PYEXE", body,
+        self.assertIn("if not defined PYEXE goto :menu_no_python", body,
                       "the unregister runs without checking that an interpreter was found")
 
     def test_the_old_form_with_the_variable_unset_is_gone(self):

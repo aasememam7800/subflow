@@ -23,16 +23,20 @@ REM uninstaller بتاعه، فالبرنامجين مش بيشيلوا قايم
 REM وPYEXE مش موجود هنا: setup.bat بيحطه في العملية بتاعته بس. من غير ما ندوّر عليه
 REM هنا، السطر بيتحوّل لـ"" "..." --unregister-shell وبيموت في صمت - والمفتاح بيفضل
 REM في الريجستري وهو بيشاور على برنامج اتشال.
-if exist "%DEST%\explorer_menu.py" (
-    call :find_python
-    if defined PYEXE (
-        "%PYEXE%" %PYARGS% "%DEST%\explorer_menu.py" --unregister-shell
-        echo Removed the right-click menu entry (exit code %errorlevel%)
-    ) else (
-        echo WARNING: Python was not found, so the right-click menu entry could not be removed.
-        echo If it is still there, remove it by hand: HKEY_CURRENT_USER\Software\Classes\*\shell
-    )
-)
+REM كل سطر لوحده، ومفيش قوسين حواليهم: cmd.exe بيوسّع %PYEXE% و%PYARGS% و
+REM %errorlevel% وقت ما بيقرا البلوك، قبل ما call :find_python تشتغل. جوّه بلوك
+REM واحد، الشرط بيبقى صح والتنفيذ اتبنى بمتغير فاضي - وده اللي كان بيخلي المفتاح
+REM يفضل في الريجستري والرسالة تقول إنه اتشال.
+if not exist "%DEST%\explorer_menu.py" goto :menu_done
+call :find_python
+if not defined PYEXE goto :menu_no_python
+"%PYEXE%" %PYARGS% "%DEST%\explorer_menu.py" --unregister-shell
+echo Removed the right-click menu entry (exit code %errorlevel%)
+goto :menu_done
+:menu_no_python
+echo WARNING: Python was not found, so the right-click menu entry could not be removed.
+echo If it is still there, remove it by hand: HKEY_CURRENT_USER\Software\Classes\*\shell
+:menu_done
 
 if not exist "%DEST%" (
     echo The program folder was not found. Nothing to remove.
