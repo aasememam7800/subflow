@@ -37,12 +37,26 @@ def vtt_time(seconds):
 _VTT_ESCAPES = (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"))
 
 
+# وسوم التأكيد اللي WebVTT نفسه بيعرفها (المواصفة، الوسوم الداخلية).
+_VTT_INLINE = re.compile(r"(</?[ibu]>)", re.IGNORECASE)
+
+
 def vtt_text(text):
-    """نص الكارت زي ما هو، بعد ما الحروف اللي WebVTT بيقراها كوسوم تتقفل."""
-    value = str(text or "")
-    for raw, escaped in _VTT_ESCAPES:
-        value = value.replace(raw, escaped)
-    return value
+    """نص الكارت: وسوم التأكيد بتفضل وسم، وأي حرف تاني بيتقفل.
+
+    `<i>` في WebVTT مايل حقيقي؛ اللي كان بيحصل إن `<` اتقفلت، فالمشاهد كان
+    بيقرا `&lt;i&gt;` حوالين الكلمة بدل ما يقراها مايلة. الوسوم التلاتة اللي
+    التطبيق بيرسمها هي اللي بتفضل، وأي وسم تاني بيفضل نص زي قبل كده.
+    """
+    pieces = []
+    for piece in _VTT_INLINE.split(str(text or "")):
+        if _VTT_INLINE.fullmatch(piece):
+            pieces.append(piece.lower())
+            continue
+        for raw, escaped in _VTT_ESCAPES:
+            piece = piece.replace(raw, escaped)
+        pieces.append(piece)
+    return "".join(pieces)
 
 
 def write_vtt(path, rows):
@@ -87,6 +101,23 @@ def write_txt(path, rows):
 
 
 # ---------------------------------------------------------------- ssa
+def _ssa_body(text):
+    """نص الـDialogue: وسوم التأكيد بتتحول لأوامر ASS، مش تفضل حروف.
+
+    ASS ما بيعرفش `<i>`؛ اللي بيعرفه `{\\i1}`. السطر اللي فيه `<i>` كان بيتكتب
+    حرفيًا، فالمشاهد بيقرا الوسم. القوس في نص المستخدم بيتقفل زي الأول
+    (subtitles.ass_literal)، والوسوم اللي بنكتبها إحنا بتتضاف بعده.
+    """
+    pieces = []
+    for segment, bold, italic, underline in subtitles.markup_runs(str(text).replace("\r\n", "\n")):
+        escaped = subtitles.ass_literal(segment)
+        if bold or italic or underline:
+            escaped = "{\\b%d\\i%d\\u%d}%s" % (
+                1 if bold else 0, 1 if italic else 0, 1 if underline else 0, escaped)
+        pieces.append(escaped)
+    return "".join(pieces).replace("\n", "\\N")
+
+
 def write_ssa(path, rows, font="Arial", size=None, color="#FFFFFF",
               outline=2, position="Bottom"):
     """يكتب SSA (v4.00): نفس ستايل الحرق، بصيغة أقدم من ASS.
@@ -128,8 +159,7 @@ def write_ssa(path, rows, font="Arial", size=None, color="#FFFFFF",
         # SSA نصه زي ASS: {..} بلوك أوامر و\\N قطع سطر و\\h مسافة صلبة، فالنص
         # بيتقفل بنفس القاعدة اللي الحرق وwrite_ass بيستخدموها (subtitles.ass_literal)
         # قبل تحويل الأسطر لـ\\N، عشان الـ\\N اللي بنكتبه إحنا ما يتقفلش.
-        body = subtitles.ass_literal(str(text).replace("\r\n", "\n"))
-        body = body.replace("\n", "\\N")
+        body = _ssa_body(str(text))
         lines.append("Dialogue: Marked=0,%s,%s,Default,,0,0,0,,%s" % (
             subtitles.ass_time(start), subtitles.ass_time(end), body))
     with atomic_write(path, encoding="utf-8-sig", newline="\r\n") as handle:
@@ -185,15 +215,36 @@ _BORDERS = (
 )
 
 
-def _docx_paragraph(text, bold=False, size=None, align="right"):
-    run_props = "<w:rtl/>" + ("<w:b/>" if bold else "")
+def _docx_run_props(bold=False, italic=False, underline=False, size=None):
+    props = "<w:rtl/>"
+    if bold:
+        props += "<w:b/>"
+    if italic:
+        props += "<w:i/>"
+    if underline:
+        props += '<w:u w:val="single"/>'
     if size:
-        run_props += '<w:sz w:val="%d"/><w:szCs w:val="%d"/>' % (size, size)
-    return (
-        '<w:p><w:pPr><w:bidi/><w:jc w:val="%s"/></w:pPr>'
-        '<w:r><w:rPr>%s</w:rPr><w:t xml:space="preserve">%s</w:t></w:r></w:p>'
-        % (align, run_props, escape(str(text)))
-    )
+        props += '<w:sz w:val="%d"/><w:szCs w:val="%d"/>' % (size, size)
+    return props
+
+
+def _docx_paragraph(text, bold=False, size=None, align="right"):
+    """فقرة واحدة: وسم المستخدم بيتحوّل تشكيل على الـrun، مش حروف.
+
+    `<i>` في Word مش وسم - الميل على الـrun نفسه (`<w:i/>`). السطر كان بيتكتب
+    كـrun واحد بنصه الخام، فالوسم كان بيطلع في الملف حروفًا.
+    """
+    runs = []
+    for segment, run_bold, run_italic, run_underline in subtitles.markup_runs(str(text)):
+        runs.append(
+            '<w:r><w:rPr>%s</w:rPr><w:t xml:space="preserve">%s</w:t></w:r>'
+            % (_docx_run_props(bold=bold or run_bold, italic=run_italic,
+                               underline=run_underline, size=size), escape(segment)))
+    if not runs:
+        runs.append('<w:r><w:rPr>%s</w:rPr><w:t xml:space="preserve"></w:t></w:r>'
+                    % _docx_run_props(bold=bold, size=size))
+    return ('<w:p><w:pPr><w:bidi/><w:jc w:val="%s"/></w:pPr>%s</w:p>'
+            % (align, "".join(runs)))
 
 
 def _docx_cell(text, width, bold=False, shade=None):
@@ -572,6 +623,17 @@ def _pdf_marked_line(pdf, height, drawn, logical, align="R"):
         pdf._out("EMC")
 
 
+def _pdf_plain(rows, title=""):
+    """صفوف PDF والعنوان: الوسم بيتشال، مش بيتطبع.
+
+    الخط اللي بيتبعت مع البرنامج وش واحد: مفيش له ميل ولا تخانة تانية، فـPDF
+    ما يقدرش يشكّل الوسم. اللي يقدر يعمله إنه ما يطبعوش - المشاهد يقرا الكلمة،
+    مش `<i>` حواليها.
+    """
+    return ([[row[0], row[1], subtitles.plain_markup(row[2])] for row in rows],
+            subtitles.plain_markup(title))
+
+
 def write_pdf(path, rows, title=""):
     """ملف PDF بجدول بسيط: الوقت والنص، بخط فيه عربي."""
     from fpdf import FPDF
@@ -579,6 +641,7 @@ def write_pdf(path, rows, title=""):
     font_path, font_name = _find_font()
     if not font_path:
         raise RuntimeError("No font with Arabic support was found on this PC")
+    rows, title = _pdf_plain(rows, title)
     _pdf_check_coverage(rows, title, font_path, font_name)
 
     pdf = FPDF(orientation="P", unit="mm", format="A4")

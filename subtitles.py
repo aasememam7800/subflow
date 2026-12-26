@@ -924,6 +924,41 @@ def ass_literal(text):
                             .replace("{", "\\{").replace("}", "\\}"))
 
 
+_EMPHASIS_TAG = re.compile(r"</?([ibu])>", re.IGNORECASE)
+
+
+def markup_runs(text):
+    """المقاطع اللي السطر بيتكوّن منها: (نص, bold, italic, underline).
+
+    الوسوم اللي بنعرفها تلاتة - <i> و<b> و<u> - ودي اللي الحرق بيرسمها. أي وسم
+    تاني بيفضل نص، لأن اللي مش معروف ما ينفعش يتفسّر: <font color> مش تأكيد،
+    ولو شيلناه بنكون غيّرنا كلام المستخدم بدل ما ننسّقه.
+
+    التبديل boolean مش مكدّس: `<i>a<b>b</i>c</b>` حالة غلط في المستخدم، والقرار
+    هنا إن الوسم اللي بيتفتح بيقفل باللي يقفله، مش بترتيب تخيلي.
+    """
+    value = str(text or "")
+    runs = []
+    state = {"b": False, "i": False, "u": False}
+    position = 0
+    for match in _EMPHASIS_TAG.finditer(value):
+        if match.start() > position:
+            runs.append((value[position:match.start()],
+                         state["b"], state["i"], state["u"]))
+        state[match.group(1).lower()] = not match.group(0).startswith("</")
+        position = match.end()
+    if position < len(value):
+        runs.append((value[position:], state["b"], state["i"], state["u"]))
+    if not runs:
+        runs.append(("", False, False, False))
+    return runs
+
+
+def plain_markup(text):
+    """السطر من غير وسوم التأكيد: للصيغة اللي ما بتعرفش تشكّل. """
+    return "".join(run[0] for run in markup_runs(text))
+
+
 def burn_ready_rows(rows, top=False):
     """سطور نسخة الحرق: النص محايد، ثم علامة الاتجاه، ثم علامة المكان فوق.
 
