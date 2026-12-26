@@ -113,6 +113,36 @@ class NoWriterCanForgetTheFlag(unittest.TestCase):
             self.assertIn("\\{hello\\}", text, "%s lost the braces: %r" % (label, text[-200:]))
             self.assertNotIn("{", unescaped, "%s wrote a bare brace: %r" % (label, text[-200:]))
 
+    def test_no_module_builds_its_own_ass_header(self):
+        """كاتب تاني ما يقدرش يظهر: الهيدر نفسه ما بيتكتبش بره الكاتب الوحيد.
+
+        الفحص القديم كان بيدوّر على مفتاح `literal=True` في كل نداء. المفتاح
+        مش موجود دلوقتي، واللي بيخلي الأقواس تفضل مهرّبة هو إن مفيش هيدر تاني
+        أصلًا - فالسؤال بقى: مين في الشجرة بيكتب `[Script Info]`؟
+        """
+        import ast
+        offenders = []
+        builders = 0
+        for name in sorted(os.listdir(ROOT)):
+            if not name.endswith(".py") or name == "ass_writer.py":
+                continue
+            path = os.path.join(ROOT, name)
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            if "ScriptType: v4.00+" not in text and "[V4+ Styles]" not in text:
+                continue
+            tree = ast.parse(text, path)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    if ("ScriptType: v4.00+" in node.value
+                            or "[V4+ Styles]" in node.value):
+                        builders += 1
+                        offenders.append("%s:%d" % (name, node.lineno))
+        self.assertEqual([], offenders,
+                         "these build an ASS header of their own instead of the writer: %s"
+                         % offenders)
+        self.assertEqual(0, builders)
+
     def _through_the_export(self, path):
         video_clean.write_ass_file(path, [[1.0, 2.0, "{hello} {world}"]],
                                    {"font_name": "Arial", "font_size": 28,
