@@ -128,11 +128,6 @@ class ExportBar(QtWidgets.QWidget):
         self.stop_btn.setVisible(bool(running))
 
     def retranslate(self):
-        # الاسم بيتقرا بخط اللغة اللي شغالة، فتبديل اللغة لازم يعيد كتابته
-        # زي أي لابل تاني في النافذة - وإلا النافذة بتقول اسمين.
-        brand_label = getattr(self, "brand", None)
-        if brand_label is not None:
-            brand_label.setText(brand.ui("{product}"))
         self.stop_btn.setText(tr("stop_word"))
         self.title.setText(tr("export_word"))
         self.export_btn.setText(tr("burn_and_export"))
@@ -460,6 +455,9 @@ class Workspace(QtWidgets.QWidget):
         self.watch_slot.addWidget(panel)
 
     def retranslate(self):
+        # الاسم بيتقرا بخط اللغة اللي شغالة، فتبديل اللغة لازم يعيد كتابته
+        # زي أي لابل تاني في النافذة - وإلا النافذة بتقول اسمين.
+        self.brand.setText(brand.ui("{product}"))
         self.queue.retranslate()
         self.lines.retranslate()
         self.player.retranslate()
