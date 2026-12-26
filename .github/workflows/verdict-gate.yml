@@ -342,8 +342,13 @@ jobs:
           if notes:
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a",
                         encoding="utf-8") as summary:
-                  summary.write("### Verdict blocks that could not be read\n\n")
-                  summary.write("Not counted in the decision above, which may "
+                  # العنوان بيغطي كل اللي في `problems`: بلوك مش مقروء،
+                  # وبلوك مقروء رفضه التحقق، وبلوك ناقصه سطر مين قاله.
+                  # "could not be read" كان بيوصف الأولى بس.
+                  summary.write("### Verdict blocks that were not counted\n\n")
+                  summary.write("Each one is either unreadable, or readable but "
+                                "refused: a missing field, or prose that does "
+                                "not say who wrote it. The decision above may "
                                 "still have passed on other records:\n\n")
                   for note in notes:
                       summary.write("- %s\n" % note)
