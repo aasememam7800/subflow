@@ -550,9 +550,9 @@ def evaluate(candidates, ctx):
                                 "comment_at": cand["comment_at"]})
                 continue
             valid.append(cand)
-        valid.sort(key=lambda c: (c["record"]["_issued"],
-                                  c["comment_at"],
-                                  c.get("comment_id") or 0))
+        # الترتيب في مكان واحد: `_moment` تحت. النسخة المكرّرة هنا كانت
+        # بتخلي تغيير واحدة يسيب التانية بتقول حاجة تانية.
+        valid.sort(key=_moment)
         if not valid:
             result["layers"][layer] = {
                 "passed": False,

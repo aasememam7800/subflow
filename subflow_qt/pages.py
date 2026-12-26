@@ -1113,7 +1113,7 @@ class SettingsPage(QtWidgets.QWidget):
         self.lang_box = QtWidgets.QComboBox()
         self.lang_box.addItem("العربية", "ar")
         self.lang_box.addItem("English", "en")
-        self.lang_box.setCurrentIndex(0 if str(settings.get("ui_language", "ar")) == "ar" else 1)
+        self.lang_box.setCurrentIndex(0 if str(settings.get("ui_language", "en")) == "ar" else 1)
         self.lang_box.currentIndexChanged.connect(
             lambda _i: self.languageChanged.emit(self.lang_box.currentData()))
         row.addWidget(self.lang_label)

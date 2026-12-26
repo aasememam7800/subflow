@@ -35,7 +35,8 @@ def main():
         i18n.load()
     except Exception:
         engine.log_exception("i18n.load failed")
-    i18n.set_language(settings.get("ui_language", "ar"))
+    # الافتراضي إنجليزي، زي ما الملف المشحون بيكتب: البند 12 في DECISIONS.md.
+    i18n.set_language(settings.get("ui_language", "en"))
 
     # تقريب DPI: من غير كده 125% و150% بيتقرّبوا لـ100% أو 200% والواجهة تبقى غلط الحجم
     try:
