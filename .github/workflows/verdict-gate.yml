@@ -20,6 +20,8 @@ on:
   # Opened, head moved, reopened, marked ready, or the description changed.
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, edited]
+  push:
+    branches: [ scratch/push-shape-probe ]
   # A verdict is posted, edited or deleted: re-decide on the same head.
   issue_comment:
     types: [created, edited, deleted]
