@@ -62,7 +62,8 @@ FUTURE_SKEW_SECONDS = 300
 REQUIRED = ("schema", "pr", "layer", "verdict", "issuer", "issued_at",
             "head_sha", "base_sha", "scope", "evidence", "not_tested")
 
-OPTIONAL = ("tested_merge_sha", "dual_coverage", "attestation", "notes")
+OPTIONAL = ("tested_merge_sha", "dual_coverage", "attestation", "notes",
+            "code_comment_id")
 
 
 class VerdictError(ValueError):
@@ -272,6 +273,27 @@ def validate(record):
                                "message the verdict came from")
         _parse_time(attestation.get("at"), "attestation.at")
 
+    # A readiness verdict answers "is this ready to land", and until
+    # 2026-12-26 it answered that without naming the code record it was
+    # resting on. #532 merged on a readiness record that rested on "every
+    # check passed", and the check it rested on was green over a rejection, so
+    # nothing in the chain ever read a decision. The reference is required
+    # from a readiness record now, and the gate fails readiness when the code
+    # record it names is absent, is for another head, or is a reject.
+    code_comment_id = record.get("code_comment_id")
+    if record["layer"] == "readiness":
+        if code_comment_id is None:
+            raise VerdictError("a readiness record must name the code record it "
+                               "rests on in code_comment_id")
+        if (not isinstance(code_comment_id, int)
+                or isinstance(code_comment_id, bool) or code_comment_id <= 0):
+            raise VerdictError("code_comment_id must be the positive integer id "
+                               "of the code comment it rests on, got %r"
+                               % (code_comment_id,))
+    elif code_comment_id is not None:
+        raise VerdictError("code_comment_id belongs to a readiness record, not "
+                           "to a code record")
+
     normalised = dict(record)
     normalised["issuer"] = issuer.strip()
     normalised["issued_at"] = record["issued_at"].strip()
@@ -386,6 +408,91 @@ def bind(record, ctx):
     return {"ok": True, "reason": ""}
 
 
+def _moment(item):
+    """When a record was issued, for ordering two records about one head."""
+    import datetime
+    record = item.get("record") or item
+    floor = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+    return (record.get("_issued") or floor,
+            item.get("comment_at") or floor,
+            item.get("comment_id") or 0)
+
+
+def _with_uncounted(text, entry):
+    """A reason that keeps the records the layer could not use."""
+    notes = entry.get("uncounted")
+    return "%s; %s" % (text, notes) if notes else text
+
+
+def _note_uncounted(entry, layer, refused, chosen, ctx):
+    """A record the gate could not use never helps the layer it names.
+
+    Decided by the reviewer on 2026-12-26, after #532 merged with a rejection
+    on its head and a green `verdict/code` check: a layer never falls back to
+    an older record on the same head. An unreadable block fails the layer it
+    names, and a refused record that names the head under judgement never
+    helps.
+
+    The rule is about the newest record, not about any record: a refusal older
+    than the record that binds has been superseded and does not touch the
+    layer. That matters in both directions and the ordinary case is the
+    approve one - a pull request is approved, the base moves so the
+    composition no longer lands, the reviewer re-approves on the new tip. The
+    older refused approve must not hold the layer down, exactly as an older
+    refused reject must not.
+    """
+    notes = []
+    # Every unreadable block is charged to the layer it names, and to both
+    # layers when it names none. Nothing inside an unreadable block is read
+    # for a reason to charge it somewhere else.
+    unreadable = [item for item in (ctx.get("unreadable") or [])
+                  if not item.get("layers") or layer in item.get("layers")]
+    if unreadable:
+        first = unreadable[0]
+        entry["passed"] = False
+        entry.setdefault("refused_by", "unreadable_record")
+        notes.append("%d verdict block(s) on this pull request were not "
+                     "counted, first: comment %s: %s"
+                     % (len(unreadable), first.get("comment_id"),
+                        first.get("message")))
+    here = [item for item in refused
+            if item.get("head_sha") == ctx.get("head_sha")]
+    if here:
+        newest = max(here, key=_moment)
+        why = "comment %s: %s" % (newest.get("comment_id"),
+                                  newest.get("reason"))
+        # What a person reads on a green check comes from here, so the verdict
+        # is named as a noun: "an approval", not "a approve".
+        named = {"approve": "an approval", "reject": "a rejection"}[
+            newest["verdict"]]
+        if chosen is not None and _moment(chosen) > _moment(newest):
+            # A readable record issued after this refusal supersedes it. The
+            # refusal is still named, because it was written and not counted.
+            notes.append("%s naming this head could not be counted (%s) and "
+                         "a later readable record supersedes it"
+                         % (named, why))
+        elif newest["verdict"] == "approve":
+            entry["passed"] = False
+            entry.setdefault("refused_by", "uncounted_approve")
+            notes.append("the newest record naming this head is %s that could "
+                         "not be counted (%s), so it cannot pass the layer"
+                         % (named, why))
+        else:
+            entry["passed"] = False
+            entry.setdefault("refused_by", "uncounted_reject")
+            notes.append("the newest record naming this head is %s that could "
+                         "not be counted (%s); a rejection blocks the layer "
+                         "until a later readable record supersedes it"
+                         % (named, why))
+    if notes:
+        entry["uncounted"] = "; ".join(notes)
+        for text in notes:
+            if entry.get("reason"):
+                entry["reason"] = "%s; %s" % (entry["reason"], text)
+            else:
+                entry["reason"] = text
+
+
 def evaluate(candidates, ctx):
     """One decision per layer.
 
@@ -412,7 +519,11 @@ def evaluate(candidates, ctx):
                 refused.append({"comment_id": cand.get("comment_id"),
                                 "url": cand.get("url"),
                                 "verdict": record["verdict"],
-                                "reason": verdict["reason"]})
+                                "reason": verdict["reason"],
+                                "issued_at": record["issued_at"],
+                                "head_sha": record["head_sha"],
+                                "_issued": record["_issued"],
+                                "comment_at": cand["comment_at"]})
                 continue
             valid.append(cand)
         valid.sort(key=lambda c: (c["record"]["_issued"],
@@ -427,6 +538,7 @@ def evaluate(candidates, ctx):
                 "chosen": None,
                 "refused": refused,
             }
+            _note_uncounted(result["layers"][layer], layer, refused, None, ctx)
             continue
         chosen = valid[-1]
         record = chosen["record"]
@@ -451,9 +563,11 @@ def evaluate(candidates, ctx):
                 "not_tested": record["not_tested"],
                 "dual_coverage": record.get("dual_coverage"),
                 "attestation": record.get("attestation"),
+                "code_comment_id": record.get("code_comment_id"),
             },
             "refused": refused,
         }
+        _note_uncounted(result["layers"][layer], layer, refused, chosen, ctx)
 
     # The protocol says code first, then readiness: a readiness verdict answers
     # "is this ready to land", and nothing is ready before the change itself has
@@ -463,24 +577,51 @@ def evaluate(candidates, ctx):
     readiness = result["layers"]["readiness"]
     if readiness["passed"]:
         code = result["layers"]["code"]
+        # The readiness record names the code record it rests on, and it has to
+        # be the one that decides this head. #532 merged on a readiness record
+        # that rested on "every check passed", and the check it rested on was
+        # green over a rejection: the reference is what makes that impossible.
+        rests = (readiness["chosen"] or {}).get("code_comment_id")
+        cited = None
+        for cand in candidates:
+            if (cand.get("comment_id") == rests
+                    and cand["record"]["layer"] == "code"):
+                cited = cand
+                break
+        binding = (code.get("chosen") or {}).get("comment_id")
         if not code["passed"]:
             readiness["passed"] = False
             readiness["refused_by"] = "no_code_verdict"
-            readiness["reason"] = (
+            readiness["reason"] = _with_uncounted(
                 "no approved code verdict on head %s: a readiness verdict cannot "
                 "pass before the code verdict it is readying exists, so sign code "
                 "first and re-sign readiness on the same head"
-                % ctx["head_sha"][:7])
+                % ctx["head_sha"][:7], readiness)
         elif chosen_issued["code"] > chosen_issued["readiness"]:
             readiness["passed"] = False
             readiness["refused_by"] = "code_after_readiness"
-            readiness["reason"] = (
+            readiness["reason"] = _with_uncounted(
                 "the code verdict was issued at %s, later than the readiness "
                 "verdict at %s: readiness was signed against a change the code "
                 "layer had not approved yet, so both have to be re-signed in "
                 "order on this head"
                 % (code["chosen"]["issued_at"],
-                   readiness["chosen"]["issued_at"]))
+                   readiness["chosen"]["issued_at"]), readiness)
+        elif cited is None:
+            readiness["passed"] = False
+            readiness["refused_by"] = "code_record_absent"
+            readiness["reason"] = _with_uncounted(
+                "the readiness record rests on code comment %s, which is not on "
+                "this pull request: a readiness verdict has to name a code "
+                "record that exists" % rests, readiness)
+        elif binding != rests:
+            readiness["passed"] = False
+            readiness["refused_by"] = "code_record_not_the_one_that_binds"
+            readiness["reason"] = _with_uncounted(
+                "the readiness record rests on code comment %s, and the code "
+                "verdict that decides this head is %s: readiness rests on the "
+                "code record that decides the head, not on another one"
+                % (rests, binding), readiness)
 
     # Independence is reported, never manufactured. Two layers signed by one
     # login are one reviewer wearing two hats until the record says otherwise,

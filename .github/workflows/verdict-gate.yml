@@ -417,6 +417,10 @@ jobs:
             exit 0
           fi
           if [ "${RESULT:-}" = "pass" ]; then
+            # الفحص الأخضر لازم يقول هو حسب إيه. الجوب check مالوش output
+            # summary، فالملاحظة دي هي المكان الوحيد اللي السبب بيوصل فيه
+            # للي بيقرا الفحص: الحكم اللي اتحسب، وكل بلوك مااتحسبش.
+            echo "::notice title=verdict/code counted::verdict/code: pass - ${REASON:-the gate produced no decision}"
             echo "verdict/code: pass"
             exit 0
           fi
@@ -461,6 +465,7 @@ jobs:
             exit 0
           fi
           if [ "${RESULT:-}" = "pass" ]; then
+            echo "::notice title=verdict/readiness counted::verdict/readiness: pass - ${REASON:-the gate produced no decision}"
             echo "verdict/readiness: pass"
             exit 0
           fi

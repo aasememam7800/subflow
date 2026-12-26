@@ -75,7 +75,21 @@ carry both, or two blocks (one per layer).
 | `not_tested` | yes | what it does not cover, may be `[]` |
 | `dual_coverage` | no | `{"same_person": true, "rests_on": "..."}` |
 | `attestation` | no | `{"channel": "...", "ref": "...", "at": "..."}` for a trusted-channel confirmation |
+| `code_comment_id` | readiness only | the comment id of the code record this readiness verdict rests on |
 | `notes` | no | free text for people |
+
+A readiness record has to name the code record it rests on, and readiness fails
+when that record is absent, is not the one that decides the head, or is a
+reject. It used to answer "is this ready to land" without naming what it rested
+on, and on 2026-12-26 #532 merged on a readiness record that rested on "every
+check passed" - a check that was green over a rejection - so nothing in the
+chain ever read a decision (#538).
+
+A readiness record posted before this field existed does not carry it, and rule
+7 makes a record the gate cannot read fail its layer rather than be skipped. So
+every readiness record already on a pull request stops counting the moment this
+lands, and has to be signed again with the reference. That is the whole set, not
+only the open pull requests.
 
 ### What the gate refuses
 
@@ -133,7 +147,20 @@ request being merged, right now:
    means "the tree that will land", and a record whose tested merge was built
    the other way round is not a weaker verdict, it is a verdict about something
    else.
-7. **An unclosed or unparseable block is an error, not a skip.** A verdict the
+7. **A record the gate could not use never helps the layer it names.** An
+   unreadable block fails the layer it names - both layers when the block does
+   not say which one - and a layer never falls back to an older record on the
+   same head. A refused record is judged by the newest record, not by any
+   record: a refused approve that is the newest cannot pass the layer, a
+   refused reject blocks it, and either is superseded by a later readable
+   record on the same head. That last clause is what keeps the ordinary
+   re-approval working - approved, the base moves so the composition no longer
+   lands, approved again on the new tip. Before this, an unreadable block was
+   skipped and the layer went on to an older approve on the same head, which is
+   how a green `verdict/code` can sit over a rejection (#538). The reason now
+   travels into the check's own annotations, so a green context states the
+   record it counted and every block it did not count.
+8. **An unclosed or unparseable block is an error, not a skip.** A verdict the
    gate cannot read is not a verdict, and the failed check names the block it
    could not read instead of reporting only that no verdict was found.
 
