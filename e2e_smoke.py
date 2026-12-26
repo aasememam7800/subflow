@@ -653,16 +653,7 @@ def main(argv=None):
     # عربية. الاتنين دول هما اللي بيثبتوا إن الموديل سمع عربي فعلاً، مش إن
     # الملف اتدخل عليه نص إنجليزي أو إن التفريغ رجع فاضي.
     arabic_source = str(args.src or "").lower().startswith("ar")
-    if not arabic_source:
-        # المصدر مش عربي، فالفحوص دي مش بتنطبق - وبتتسجل مخطّاة بسببها بدل
-        # ما تختفي، عشان التقرير يفضل يقول إيه اللي اتفحص وإيه اللي لأ.
-        report.skip("5a detected language is Arabic",
-                    "the source language of this run is not Arabic")
-        report.skip("5b transcript is Arabic script",
-                    "the source language of this run is not Arabic")
-        if args.negative_control:
-            report.skip("5c control: English clip is English",
-                        "the source language of this run is not Arabic")
+    declare_source_skips(report, args)
     if arabic_source:
         # 5a بيقرا نتيجة مرور الكشف (auto) مش القيمة اللي إحنا فرضناها
         report.add("5a detected language is Arabic",
@@ -865,6 +856,21 @@ def main(argv=None):
                        "burned file: %s" % (burned2 or "none"))
 
     return _finish(report, payload, out_dir, args)
+
+
+def declare_source_skips(report, args):
+    """الفحوص اللي بتخص المصدر العربي بتتسجل مخطّاة لما المصدر مش عربي.
+
+    مش بتختفي: التقرير لازم يقول إيه اللي اتفحص وإيه اللي لأ وليه.
+    """
+    if str(getattr(args, "src", "") or "").lower().startswith("ar"):
+        return []
+    reason = "the source language of this run is not Arabic"
+    skipped = [report.skip("5a detected language is Arabic", reason),
+               report.skip("5b transcript is Arabic script", reason)]
+    if getattr(args, "negative_control", None):
+        skipped.append(report.skip("5c control: English clip is English", reason))
+    return skipped
 
 
 def emittable_checks():
