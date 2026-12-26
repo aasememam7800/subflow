@@ -315,25 +315,25 @@ class ThePublishLastMile(unittest.TestCase):
             lambda body: body.replace('echo "INSTALLER_VERSION=$version"\n', ""))
         self.assertTrue(any("INSTALLER_VERSION" in p for p in problems), problems)
 
-    def test_an_unguarded_legacy_read_is_refused(self):
+    def test_an_unguarded_installer_name_read_is_refused(self):
         # من غير الحماية الملف بيموت بـunbound variable في الـsplit، ومش بيقول
         # إن التصدير هو الناقص.
         problems = problems_after(
             self.text, "push-parts.sh",
-            lambda body: body.replace('legacy="${INSTALLER_LEGACY_NAME:-}"',
-                                      'legacy="$INSTALLER_LEGACY_NAME"'))
+            lambda body: body.replace('base="${INSTALLER_NAME:-}"',
+                                      'base="$INSTALLER_NAME"'))
         self.assertTrue(any("unbound variable" in p for p in problems), problems)
 
     def test_a_workflow_without_the_upload_is_refused(self):
         mutated = self.text.replace(
-            "      - name: Put both installers on the release for this version",
+            "      - name: Put the installer on the release for this version",
             "      - name: Renamed away")
         self.assertNotEqual(mutated, self.text)
         self.assertTrue(any("by hand" in p for p in version_stamp.publish_problems(mutated)))
 
     def test_a_workflow_without_the_release_readback_is_refused(self):
         mutated = self.text.replace(
-            "      - name: Read the release back and refuse if it is not the pair this build made",
+            "      - name: Read the release back and refuse if it is not the installer this build made",
             "      - name: Renamed away")
         self.assertNotEqual(mutated, self.text)
         self.assertTrue(any("what the release actually carries" in p

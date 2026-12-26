@@ -342,10 +342,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STEP_CALL = re.compile(r"run:\s*bash\s+(tools/publish_steps/[A-Za-z0-9_.-]+\.sh)\s*$", re.M)
 PUBLISH_STEPS = ("Work out which run to copy from",
                  "Check the build has binaries to publish",
-                 "The artifact carries both names, for this exact version",
+                 "The artifact carries the installer for this exact version",
                  "Split into parts and push to the builds branch",
-                 "Put both installers on the release for this version",
-                 "Read the release back and refuse if it is not the pair this build made")
+                 "Put the installer on the release for this version",
+                 "Read the release back and refuse if it is not the installer this build made")
 
 
 def step_call(workflow, name):
@@ -421,7 +421,7 @@ def readback_problems(workflow):
     return problems
 
 
-BUILT_VERSION_STEP = "The artifact carries both names, for this exact version"
+BUILT_VERSION_STEP = "The artifact carries the installer for this exact version"
 SPLIT_STEP = "Split into parts and push to the builds branch"
 UPLOAD_STEP = "Put the installer on the release for this version"
 RELEASE_READBACK_STEP = ("Read the release back and refuse if it is not the installer "
