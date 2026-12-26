@@ -149,6 +149,24 @@ def run_rerender():
             diag.swallowed()
 
 
+DEFAULT_UI_LANGUAGE = "en"
+
+
+def settings_language(settings):
+    """اللغة اللي الإعدادات بتقولها، والافتراضي لما المفتاح ما يكونش موجود.
+
+    مكان واحد للافتراضي: تطبيق Tk وتطبيق Qt بيقروا من هنا، وما ينفعش نفس ملف
+    الإعدادات يفتح عربي في واحد وإنجليزي في التاني.
+    """
+    try:
+        value = (settings or {}).get("ui_language")
+    except AttributeError:
+        value = None
+    if value is None or not str(value).strip():
+        return DEFAULT_UI_LANGUAGE
+    return str(value).strip().lower()
+
+
 def language():
     return _current
 
