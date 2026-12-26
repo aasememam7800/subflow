@@ -90,7 +90,7 @@ class TheUpgradeDoesNotFightItself(unittest.TestCase):
     def test_the_check_reads_a_real_installer(self):
         """حارس الحارس: لو الملف ما بقاش فيه [Code]، الاختبارات فوق بتبقى عميا."""
         self.assertTrue(self.code.strip(), "the installer has no [Code] section")
-        self.assertIn("procedure InitializeWizard();", self.code)
+        self.assertIn("function PrepareToInstall(", self.code)
 
 
 if __name__ == "__main__":
