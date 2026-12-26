@@ -205,6 +205,9 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "BEFORE_JSON=$before"
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\SubFlow4'
           Add-Content -Path $env:GITHUB_ENV -Value "INSTALLED_DIR=$installed"
+          # اسم المنتج من مكانه الواحد: كل خطوة PowerShell ليها جلستها، فالاسم
+          # بيتقرا هنا تاني بدل ما يعتمد على متغير من خطوة تانية.
+          $product = (python -c "import brand; print(brand.PRODUCT_NAME)").Trim()
           python tools/check_upgrade.py record --before "$before" `
             --installed-dir "$installed" `
             --old-shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SubFlow 4.lnk') `
