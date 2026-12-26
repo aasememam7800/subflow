@@ -16,13 +16,11 @@
 ;   DefaultDirName     is NOT kept either: the folder carries the name, and nobody has
 ;                      an older copy installed, so there is nothing to stay beside.
 ;   OutputBaseFilename is NOT kept: the installer's file name is the first thing a
-;                      person sees, so it carries the new name. An existing copy's
-;                      updater only knows the old one, so the transition release also
-;                      ships the same bytes as SubFlow4_Setup_vX.Y.Z.exe (see
-;                      subflow_update.LEGACY_ASSET_NAMES and docs/windows-updates.md).
+;                      person sees, so it carries the new name, and it is the only
+;                      name a release carries (see docs/windows-updates.md).
 ;
-; %LOCALAPPDATA%\SubFlow (settings, presets, models, output) is user data. This installer
-; never touches it, under either name.
+; %LOCALAPPDATA%\<product> (settings, presets, models, output) is user data. This installer
+; never touches it.
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0"
 #endif
