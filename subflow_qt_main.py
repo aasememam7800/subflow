@@ -30,6 +30,14 @@ def main():
     if handed and engine.open_in_running_copy(handed):
         return 0
 
+    # مجلد البيانات بيحمل اسم المنتج؛ الاسم القديم بيتنقل مرة واحدة قبل
+    # ما أي حاجة تقرا منه، والحركة آمنة للقطع (شوف move_legacy_data_folder).
+    try:
+        moved = engine.move_legacy_data_folder(log=engine.log)
+        if moved:
+            engine.log("data folder: " + moved)
+    except Exception:
+        engine.log_exception("the data folder move could not run")
     settings = engine.load_settings()
     try:
         i18n.load()

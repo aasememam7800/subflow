@@ -13,7 +13,7 @@ ASSET_LIMIT = 2 * 1024**3  # GitHub's per-asset limit
 INSTALL_MUTEX = "SubFlow4_Running_9C1B4A2E"
 
 # The installer's file name is the first thing a person sees, before any download,
-# so it carries the product name: Mihbar4_Setup_vX.Y.Z.exe.
+# so it carries the product name: Sardoon_Setup_vX.Y.Z.exe.
 #
 # A copy installed from the old build runs the old updater, and that code only
 # knows the old name. Publishing a release under the new name alone would leave
@@ -22,8 +22,8 @@ INSTALL_MUTEX = "SubFlow4_Running_9C1B4A2E"
 # So the names below are both accepted, newest first. A release that carries the
 # same bytes under both names is readable by old and new copies alike, and the
 # old name can be dropped from the release once the installed base has moved.
-ASSET_NAME = "Mihbar4_Setup_v%s.exe"
-LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe",)
+ASSET_NAME = "Sardoon_Setup_v%s.exe"
+LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe", "Mihbar4_Setup_v%s.exe")
 _VERSION = re.compile(r"v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})", re.ASCII)
 _SHA256 = re.compile(r"sha256:([0-9a-fA-F]{64})", re.ASCII)
 _ASSET_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}

@@ -216,16 +216,16 @@ class VersionResourceTest(unittest.TestCase):
                              exe)
 
     def test_every_spec_stamps_its_exe(self):
-        for spec, exe, product in (("subflow_qt.spec", "Mihbar4", 'brand.PRODUCT_NAME + " 4"'),
-                                   ("subflow.spec", "Mihbar", "brand.PRODUCT_NAME")):
+        for spec, exe, product in (("subflow_qt.spec", "brand.PRODUCT_NAME", 'brand.PRODUCT_NAME + " 4"'),
+                                   ("subflow.spec", '"Mihbar"', "brand.PRODUCT_NAME")):
             body = _read(spec)
-            self.assertIn('name="%s"' % exe, body, spec)
+            self.assertIn("name=%s" % exe, body, spec)
             # الستامپ من المولّد، بالأسماء الجديدة، ومفيش ملف مورد مكتوب بالإيد.
             self.assertIn("version_stamp.build(", body, spec)
-            self.assertIn('exe_name="%s"' % exe, body, spec)
+            self.assertIn("exe_name=%s" % exe, body, spec)
             self.assertIn("product_name=%s" % product, body, spec)
             self.assertIn("version=VERSION_FILE", body, spec)
-            self.assertIn('name="%s", upx=False' % exe, body, spec)
+            self.assertIn("name=%s, upx=False" % exe, body, spec)
             stamped = body.replace("version_info_qt.txt", "").replace("version_info_tk.txt", "")
             self.assertNotIn('version_info.txt"', stamped, spec)
 
@@ -284,7 +284,8 @@ class PrintedNameTest(unittest.TestCase):
         """الحاجات اللي لازم تفضل قديمة، وهي سبب إن الفحص مش grep على الكلمة."""
         self.assertIn(r"%LOCALAPPDATA%\SubFlow", _read("setup.bat"))
         self.assertIn('"*.subflow *.db *.sqlite"', _read("video_clean.py"))
-        self.assertIn('LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe",)', _read("subflow_update.py"))
+        self.assertIn('LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe", "Mihbar4_Setup_v%s.exe")',
+                      _read("subflow_update.py"))
         self.assertIn('Delete "$DESKTOP\\SubFlow.lnk"', _read("installer.nsi"))
 
 
@@ -425,10 +426,10 @@ class InstallerNameTest(unittest.TestCase):
         self.assertIn("DefaultGroupName={#ProductName} 4", body)
         self.assertIn('Name: "{autoprograms}\\{#ProductName} 4"', body)
         self.assertIn('Name: "{autodesktop}\\{#ProductName} 4"', body)
-        self.assertIn("UninstallDisplayIcon={app}\\Mihbar4.exe", body)
+        self.assertIn("UninstallDisplayIcon={app}\\{#ProductName}.exe", body)
         # ملف التسطيب نفسه: أول حاجة الشخص بيشوفها قبل ما ينزّل
-        self.assertIn("OutputBaseFilename=Mihbar4_Setup_v{#MyAppVersion}", body)
-        self.assertIn('Source: "dist\\Mihbar4\\*"', body)
+        self.assertIn("OutputBaseFilename={#ProductName}_Setup_v{#MyAppVersion}", body)
+        self.assertIn('Source: "dist\\{#ProductName}\\*"', body)
         self.assertIn("{cm:LaunchProgram,{#ProductName} 4}", body)
         # ما فيش سطر عرض لسه بيقول الاسم القديم. الأسطر اللي هوية التسطيب بتتعرف
         # بيها، وسطر مسح الـexe القديم، مستثناة: دول مش اسم بيتقري، و
@@ -524,10 +525,23 @@ class IdentityStaysTest(unittest.TestCase):
     """اللي ما بيتغيرش: هوية التسطيب القايم، ومسارات بيانات المستخدم."""
 
     def test_the_installer_identity_is_unchanged(self):
+        """الـAppId والـmutex هما اللي بيتعرف بيهم على النسخة الموجودة.
+
+        فولدر التسطيب اتغيّر للاسم الجديد، فالضمانة اللي كان بيعملها انتقلت:
+        النسخة الموجودة بتفضل في فولدرها (InitializeWizard) - لو السطر ده اتشال،
+        الترقية بقت تسطيبة تانية جنب القديمة، والقديم بيفضل بـexe واختصارات
+        بيشاوروا على بعض.
+        """
         body = _read("installer_qt.iss")
         self.assertIn("AppId={{9C1B4A2E-5D7F-4E3B-8A61-2F0C7D5B1E44}", body)
         self.assertIn("AppMutex=SubFlow4_Running_9C1B4A2E", body)
-        self.assertIn(r"DefaultDirName={localappdata}\Programs\SubFlow4", body)
+        self.assertIn(r"DefaultDirName={localappdata}\Programs\{#ProductName}", body)
+        self.assertIn("procedure InitializeWizard();", body)
+        for legacy in ("SubFlow4", "Mihbar4"):
+            self.assertIn(r"DirExists(ExpandConstant('{localappdata}\Programs\%s'))" % legacy,
+                          body, "the installer does not reuse an existing copy's folder")
+        self.assertIn("WizardForm.DirEdit.Text := ExpandConstant('{localappdata}\Programs\SubFlow4')",
+                      body, "an existing copy would be installed beside instead of over")
 
 
     def test_the_updater_accepts_the_new_asset_name_and_the_old_one(self):
@@ -538,8 +552,8 @@ class IdentityStaysTest(unittest.TestCase):
         """
         body = _read("subflow_update.py")
         self.assertIn('INSTALL_MUTEX = "SubFlow4_Running_9C1B4A2E"', body)
-        self.assertIn('ASSET_NAME = "Mihbar4_Setup_v%s.exe"', body)
-        self.assertIn('LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe",)', body)
+        self.assertIn('ASSET_NAME = "Sardoon_Setup_v%s.exe"', body)
+        self.assertIn('LEGACY_ASSET_NAMES = ("SubFlow4_Setup_v%s.exe", "Mihbar4_Setup_v%s.exe")', body)
 
     def test_the_user_data_folder_is_still_where_it_was(self):
         body = _read("video_clean.py")

@@ -12,7 +12,7 @@ INSTALLER = b"MZ fake installer data for testing only"
 
 def release_fixture(version="3.4.37"):
     tag = "v" + version
-    name = f"Mihbar4_Setup_{tag}.exe"
+    name = f"Sardoon_Setup_{tag}.exe"
     return {"tag_name": tag, "draft": False, "prerelease": False, "assets": [{
         "name": name, "state": "uploaded", "size": len(INSTALLER),
         "browser_download_url": f"https://github.com/{GH_REPO}/releases/download/{tag}/{name}",
@@ -39,7 +39,7 @@ class UpdateContractTests(unittest.TestCase):
         data["assets"].insert(0, {"name": "SubFlow.zip"})
         update = parse_release(json.dumps(data), "3.4.36")
         self.assertEqual(update.version, "4.0.0")
-        self.assertEqual(update.name, "Mihbar4_Setup_v4.0.0.exe")
+        self.assertEqual(update.name, "Sardoon_Setup_v4.0.0.exe")
         self.assertEqual(update.size, len(INSTALLER))
         self.assertEqual(update.sha256, hashlib.sha256(INSTALLER).hexdigest())
 
@@ -91,8 +91,8 @@ class UpdateContractTests(unittest.TestCase):
             f"https://github.com/{GH_REPO}/releases/download/v4.0.0/SubFlow4_Setup_v4.0.0.exe")
         data["assets"].append(legacy)
         update = parse_release(json.dumps(data), "3.4.36")
-        self.assertEqual(update.name, "Mihbar4_Setup_v4.0.0.exe")
-        self.assertTrue(update.url.endswith("/Mihbar4_Setup_v4.0.0.exe"))
+        self.assertEqual(update.name, "Sardoon_Setup_v4.0.0.exe")
+        self.assertTrue(update.url.endswith("/Sardoon_Setup_v4.0.0.exe"))
 
     def test_two_assets_under_one_name_are_still_ambiguous(self):
         """Two different installers under one name must not be guessed at."""

@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec for Mihbar 4 (Qt UI, EXPERIMENTAL - not tested on Windows yet).
+# PyInstaller spec for Sardoon (Qt UI, EXPERIMENTAL - not tested on Windows yet).
 # Build with: pyinstaller --noconfirm subflow_qt.spec
 #
 # Why onedir and not onefile: onefile unpacks ~hundreds of MB to %TEMP% on every start
@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(HERE, "tools"))
 import brand
 import version_stamp
 VERSION_FILE = version_stamp.build(os.path.join(HERE, "build", "version_info_qt.txt"),
-                                   exe_name="Mihbar4",
+                                   exe_name=brand.PRODUCT_NAME,
                                    product_name=brand.PRODUCT_NAME + " 4",
                                    description=brand.PRODUCT_NAME + " 4", root=HERE)
 
@@ -90,10 +90,10 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
-    name="Mihbar4",
+    name=brand.PRODUCT_NAME,
     console=False,            # no black window
     icon=os.path.join(HERE, "app.ico"),
     version=VERSION_FILE,    # FileVersion/ProductVersion inside the exe
     upx=False,                # UPX-packed exes are flagged by antivirus far more often
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="Mihbar4", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name=brand.PRODUCT_NAME, upx=False)
