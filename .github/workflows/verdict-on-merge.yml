@@ -24,7 +24,7 @@ name: Verdict on the merge
 
 on:
   push:
-    branches: [ scratch/prove-on-merge ]
+    branches: [ main ]
 
 permissions:
   contents: read
